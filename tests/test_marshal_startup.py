@@ -29,11 +29,13 @@ class Ceiling(unittest.TestCase):
             def git(*a):
                 return subprocess.run(["git", "-C", h.repo] + list(a), check=True, capture_output=True, env=h.env)
             git("init", "-q", ".")
+            git("remote", "add", "origin", "/nonexistent/origin.git")        # the store checks that the switch's remote exists, and asks nothing of it (--no-fetch)
             line = MS.keygen(os.path.join(h.conf, "credentials", "marshal_ed25519"), "lead@host")
             os.makedirs(os.path.join(h.state, "marshal"))
             MS.signers_add(os.path.join(h.state, "marshal", "alpha.signers"), line)
             with open(os.path.join(h.state, "marshal", "alpha.enabled"), "w") as f:
-                json.dump({"backend": "refs", "remote": "origin", "enabled_at": "2026-01-01T00:00:00Z", "words": "w", "integrity": "strict"}, f)
+                json.dump({"switch": 2, "backend": "refs", "remote": "origin", "enabled_at": "2026-01-01T00:00:00Z", "words": "w", "integrity": "strict"}, f)
+            MR.stamp_write(h.state, "alpha", "origin", "2026-01-01T00:00:00Z")      # a read that fetches nothing answers only after one fetch from the switch's remote
             signer = MR.signer_for(h.conf, "alpha")
             self.assertIsNotNone(signer)
             when = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -43,9 +45,9 @@ class Ceiling(unittest.TestCase):
                 for i in range(1, RECORDS + 1):
                     name = "feat-%02d" % i
                     rec = {"feature": name, "project": "alpha", "status": "active", "goal": "goal %d" % i, "purpose": "", "plan": "", "note": "",
-                           "started": when, "renewed_at": when, "updated_at": when, "finished_at": None, "updated_by": "alice", "rev": 1,
-                           "lead": {"id": "alice", "user": "u", "host": "h", "since": when}}
-                    git("update-ref", "refs/qargi/features/" + name, MR.write(h.repo, rec, None, "marshal: %s rev 1" % name, signer))
+                           "started": when, "renewed_at": when, "updated_at": when, "finished_at": None, "updated_by": "alice", "rev": 1, "record": 2,
+                           "lead": {"id": "alice", "instance": "0123456789abcdef0123456789abcdef", "since": when}}
+                    git("update-ref", "refs/qargi/r2/features/" + name, MR.write(h.repo, rec, None, "marshal: %s rev 1" % name, signer))
             finally:
                 os.environ.clear()
                 os.environ.update(old_env)

@@ -7,7 +7,7 @@
        "members": [{"name", "roles", "file", "file_exists", "in_repo", "copy", "copy_exists"}],   the members of NAME in agents.json, by name; in_repo: the member file is inside the repository's work tree
        "members_sha": SHA256 of the raw record of the project in agents.json (every member as stored), "" when it has none,
        "approved": the id of the approved verify.environment declaration, "" when there is an entry for it that declares none, null when there is no entry,
-       "stays": [PATH],                                                                    files of the marshal that the removal leaves (the switch of the shared refs backend, the allowed signers),
+       "stays": [PATH],                                                                    files of the marshal that the removal leaves (the switch of the shared refs backend, its remote stamp, the allowed signers),
        "held": [{"code": REFUSAL-CODE, "values": {FIELD: TEXT}}]}                          what refuses the removal, in a fixed order
 
 The answers file holds the stored answers; the members are the entries of the project in the members file (config/agents.json) with the written member file
@@ -226,8 +226,8 @@ def leases(state, name, ttl, bad):
 
 
 def marshal_files(state, name):
-    """The files of the marshal that are kept for the project outside its records: the switch of the shared refs backend and the allowed signers."""
-    return [p for p in (os.path.join(state, "marshal", name + ext) for ext in (".enabled", ".signers")) if os.path.lexists(p)]
+    """The files of the marshal that are kept for the project outside its records: the switch of the shared refs backend, the remote stamp and the allowed signers."""
+    return [p for p in (os.path.join(state, "marshal", name + ext) for ext in (".enabled", ".remote", ".signers")) if os.path.lexists(p)]
 
 
 def shared(state, name, bad):

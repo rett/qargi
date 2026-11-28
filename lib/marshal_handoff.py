@@ -50,7 +50,7 @@ only they are not bounded.
 Exit status: 0 ok, 1 refused or failed (message on stderr; a refusal prints the contract line and the block of lib/refusals.json first), 2 usage,
 70 the --json document breaks its registry file or is no JSON (nothing is printed on standard output).
 Run through lib/marshal.sh; python3 -I, standard library only."""
-import argparse, contextlib, importlib.util, io, json, os, re, socket, subprocess, sys
+import argparse, contextlib, importlib.util, io, json, os, pwd, re, socket, subprocess, sys
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 CAP_BYTES = 16 * 1024
@@ -172,6 +172,22 @@ def head_of(path):
 
 
 # ---- the facts -----------------------------------------------------------------------------------------------------
+
+def os_host():
+    """This machine's host name, for the note's `where` only (a local note: no shared record carries it)."""
+    try:
+        return socket.gethostname()
+    except OSError:
+        return ""
+
+
+def os_user():
+    """The OS user of this session, for the note's `where` only."""
+    try:
+        return pwd.getpwuid(os.getuid()).pw_name
+    except (KeyError, OSError):
+        return ""
+
 
 def read_only_backend(M, a):
     """The backend of the project with the member-run mode on: no fetch, no write of the clock cache or of the acceptance marks."""
@@ -490,8 +506,10 @@ def collect(a, argv_name):
     except OSError:
         cwd = None
     where = {"repo": clean(a.repo or ""), "repo_is_work_tree": bool(repo), "head": head_of(repo) if repo else None, "cwd": cwd,
-             "develop": sha_of(repo, "refs/heads/develop") if repo else "", "host": clean(ctx.host), "user": clean(ctx.user),
+             "develop": sha_of(repo, "refs/heads/develop") if repo else "", "host": clean(os_host()), "user": clean(os_user()),
              "qargi_data_present": present, "answers_file": clean(answers_file)}
+    if ctx.instance_state == "ok" and ctx.instance:
+        where["instance"] = ctx.instance
     if repo and not where["head"]:
         notes.append("%s is not a git work tree on this host" % clean(a.repo))
 
@@ -539,7 +557,8 @@ def collect(a, argv_name):
         notes.append("%d feature(s) have no marshal record (started before the marshal, or by hand): no lead, goal or plan is stored: %s%s"
                      % (len(norec), " ".join(shown), " (and %d more)" % (len(norec) - len(shown)) if len(shown) < len(norec) else ""))
 
-    return {"schema": 1, "kind": "qargi-handoff", "project": clean(a.project), "generated_at": M.iso(ctx.t), "generated_by": clean(ctx.id),
+    return {"schema": 2, "kind": "qargi-handoff", "project": clean(a.project), "generated_at": M.iso(ctx.t), "generated_by": clean(ctx.id),
+            "instance": ctx.instance if ctx.instance_state == "ok" else None, "instance_state": ctx.instance_state,
             "where": where, "gates": gate_rows, "deviations": deviation_facts(answers, repo) if present else None, "features": feats, "worktrees_unattributed": wts_other, "agent_unattributed": unattributed, "backend": "refs" if ctx.be.refs else "local", "remote": M.remote_of(ctx), "backend_fallback": fallback, "integrity": ctx.be.integrity,
             "packs": packs_facts(a.state, a.project, repo or a.repo, os.path.join(os.path.dirname(HERE), "bin", "qargi"), prov) if present else None,
             "environment": environment_facts(a.state, a.project, (where["head"] or {}).get("sha", "")),
@@ -547,7 +566,7 @@ def collect(a, argv_name):
                            "repo_docs": [clean(os.path.join(repo, n)) for n in ("CLAUDE.md", "AGENTS.md") if repo and os.path.isfile(os.path.join(repo, n))],
                            "status_command": "qargi marshal status --all --history --project %s" % a.project,
                            "successor": [{"feature": f["name"], "lead": f["record"]["lead"]["id"]} for f in feats
-                                         if f["record"]["lead"] and f["record"]["lead"]["id"] == ctx.id]},
+                                         if M.is_me(ctx, f["record"]["lead"])]},
             "do_not_assume": list(DO_NOT_ASSUME), "notes": notes, "truncated": False}
 
 
@@ -719,15 +738,17 @@ def middle_lines(F):
     return L
 
 
-def record_lines(f):
-    """The marshal record of one feature; its goal, plan and note are data, printed under the DATA line."""
+def record_lines(f, instance=None):
+    """The marshal record of one feature; its goal, plan and note are data, printed under the DATA line. `instance` is this machine's instance id: a lead that holds it is
+    `this instance`, any other is shown by the first 12 characters of its own (no label is pushed)."""
     L = []
     A = L.append
     r = f["record"]
     A("feature %s" % f["name"])
     if r["lead"]:
         age = "?" if r["minutes_since_renewal"] is None else r["minutes_since_renewal"]
-        A("  lead: %s (%s@%s), lease %s, renewed %s min ago (ttl %s min)" % (r["lead"]["id"], r["lead"]["user"], r["lead"]["host"], r["lease"].upper(), age, r["ttl_minutes"]))
+        A("  lead: %s (%s), lease %s, renewed %s min ago (ttl %s min)" % (r["lead"]["id"], "this instance" if instance and r["lead"].get("instance") == instance else "instance " + (r["lead"].get("instance") or "?")[:12],
+                                                                         r["lease"].upper(), age, r["ttl_minutes"]))
     else:
         A("  lead: none")
     A("  status: %s%s%s, rev %s" % (r["status"], " (branch gone)" if r["ghost"] else "", " (provisional: not on the remote yet)" if r.get("provisional") else "", r["rev"]))
@@ -812,7 +833,7 @@ def rest_lines(F):
         A("repository instructions: " + d)
     A("the record, with history: %s" % rf["status_command"])
     for s in rf["successor"]:
-        A("next lead: the lead of %s is %s; a restarted session of the same user, host and worktree continues as the lead with: qargi marshal claim %s --as-successor-of %s" % (s["feature"], s["lead"], s["feature"], s["lead"]))
+        A("next lead: the lead of %s is %s; a restarted session of the same instance and worktree continues as the lead with: qargi marshal claim %s --as-successor-of %s" % (s["feature"], s["lead"], s["feature"], s["lead"]))
     return L
 
 
@@ -886,7 +907,7 @@ def render_text(F):
     mid, rest, tail, closing = middle_lines(F), rest_lines(F), notes_lines(F), closing_lines(F)
     feats = F["features"]
     names = [f["name"] for f in feats]
-    ents, recs = [entry_lines(f) for f in feats], [record_lines(f) for f in feats]
+    ents, recs = [entry_lines(f) for f in feats], [record_lines(f, F.get("instance")) for f in feats]
     flat = lambda ls: [x for l in ls for x in l]
     cum = [0]
     for e, r in zip(ents, recs):

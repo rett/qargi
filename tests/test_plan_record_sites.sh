@@ -233,14 +233,14 @@ $DA marshal signers add --project mar --line "$LA" --plan "$t" --approved go >/d
 t=$($DA marshal enable --project mar --integrity advisory | tok); want "$T/w" 'marshal enable %s %s integrity=%s' mar origin advisory
 site "$t" "marshal enable" "mar:origin" "words:name" "$T/w" "marshal enable --integrity advisory"
 $DA marshal enable --project mar --integrity advisory --plan "$t" --approved go >/dev/null 2>&1
-t=$($DA marshal resign f3 --project mar | tok); h3=$(git -C "$O" rev-parse refs/qargi/features/f3 2>/dev/null)
+t=$($DA marshal resign f3 --project mar | tok); h3=$(git -C "$O" rev-parse refs/qargi/r2/features/f3 2>/dev/null)
 want "$T/w" 'marshal resign %s %s head=%s rev=%s lead=%s goal=%s' mar f3 "$h3" 1 alice "the goal"
 site "$t" "marshal resign" "mar:f3" "words:name" "$T/w" "marshal resign"
 $DA marshal claim f4 --as alice --goal four --project mar >/dev/null 2>&1
-mk=$(jq -c '.f4' "$T/s/features/.accepted-mar.json" 2>/dev/null)
+mk=$(jq -c '.f4' "$T/s/features/.accepted-r2-mar.json" 2>/dev/null)
 t=$($DA marshal forget f4 --project mar | tok); want "$T/w" 'marshal forget %s %s rev=%s oid=%s' mar f4 "$(jq -r '.[0]' <<<"$mk")" "$(jq -r '.[1]' <<<"$mk")"
 site "$t" "marshal forget" "mar:f4" "words:name" "$T/w" "marshal forget"
-$DA marshal forget f4 --project mar --plan "$t" --approved go >/dev/null 2>&1 && [ "$(jq -c '.f4' "$T/s/features/.accepted-mar.json")" = null ] && ok "marshal forget: the token still applies" || no "forget apply"
+$DA marshal forget f4 --project mar --plan "$t" --approved go >/dev/null 2>&1 && [ "$(jq -c '.f4' "$T/s/features/.accepted-r2-mar.json")" = null ] && ok "marshal forget: the token still applies" || no "forget apply"
 t=$($DA marshal disable --project mar | tok); want "$T/w" 'marshal disable %s integrity=%s' mar advisory
 site "$t" "marshal disable" "mar:shared-refs" "words:name" "$T/w" "marshal disable (with integrity on)"
 

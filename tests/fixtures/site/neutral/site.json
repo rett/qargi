@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "name": "demo",
+  "reference": false,
+  "url": "https://docs.example.org/demo/",
+  "repo": "https://github.com/example/demo",
+  "pages": ["guide"],
+  "author": {"name": "Example Author"},
+  "copyright": "(c) 2026 Example Author. MIT licensed.",
+  "license_url": "https://example.org/license"
+}

@@ -42,7 +42,9 @@ if [ $rc != 0 ]; then no "SPEC claim: claim of an unled feature by alice must ex
 ok "claim: an unled feature gets its lead"
 [ "$(j f1 .lead.id)" = alice ] && [ "$(j f1 .status)" = active ] && [ "$(j f1 .goal)" = "ship the thing" ] && [ "$(j f1 .rev)" = 1 ] && ok "claim: record has lead alice, status active, the goal, rev 1" || no "SPEC claim record: $(cat "$(rec f1)")"
 for k in feature project status goal plan note rev lead renewed_at updated_at finished_at; do jq -e "has(\"$k\")" "$(rec f1)" >/dev/null || no "SPEC record: key $k missing in $(cat "$(rec f1)")"; done
-jq -e '.lead | has("id") and has("user") and has("host") and has("since")' "$(rec f1)" >/dev/null && ok "record keys: the lead has id, user, host, since" || no "SPEC lead keys: $(j f1 .lead)"
+jq -e '.record == 2 and (.lead | has("id") and has("instance") and has("since") and (has("user") | not) and (has("host") | not))' "$(rec f1)" >/dev/null && ok "record keys: record 2, and the lead has id, instance, since and no user or host" || no "SPEC lead keys: $(j f1 .lead)"
+[ "$(j f1 .lead.instance)" = "$(jq -r .id "$S/marshal/instance.json")" ] && [ "$(stat -c %a "$S/marshal/instance.json")" = 600 ] && ok "the instance id of the lead is the one of the instance file, which claim made (mode 600)" || no "SPEC instance of a claim: $(j f1 .lead) $(cat "$S/marshal/instance.json")"
+jq -e '.lead.worktree | test("^[0-9a-f]{16}$")' "$(rec f1)" >/dev/null && [ "$(j f1 .lead.worktree)" != "$(printf '%s' "$PWD" | sha256sum | cut -c1-16)" ] && ok "the work tree digest is salted (it is not the plain sha256 of the path)" || no "SPEC salted work tree key: $(j f1 .lead)"
 M $t0 claim f1 --as alice && ok "claim: the same identity again is idempotent" || no "SPEC claim idempotent: $(out)"
 M $t0 claim nosuch --as alice; [ $? = 1 ] && ok "claim: needs the branch feature/NAME (exit 1)" || no "SPEC claim without branch feature/NAME must exit 1"
 M $((t0 + 10)) claim f1 --as bob; rc=$?
@@ -129,8 +131,8 @@ M $t0 claim ov1 --as alice; M $t0 check ov1 --as alice; rc=$?
 git -C "$R" worktree add -q "$T/wt-f1" feature/f1; M $t0 status f1 --as alice; grep -q "$T/wt-f1" "$T/o" && ok "status: lists worktrees" || no "SPEC worktrees: $(out)"
 git -C "$R" worktree remove --force "$T/wt-f1"
 # ghost: a record whose branch is gone, and an old record without the new keys
-jq -n '{feature:"ghost", project:"app", status:"active", rev:1, lead:null}' > "$(rec ghost)"
-jq -n '{feature:"donefeat", project:"app", status:"finished", rev:3, lead:null}' > "$(rec donefeat)"
+jq -n '{record:2, feature:"ghost", project:"app", status:"active", rev:1, lead:null}' > "$(rec ghost)"
+jq -n '{record:2, feature:"donefeat", project:"app", status:"finished", rev:3, lead:null}' > "$(rec donefeat)"
 M $t0 status --all; ! grep -qw ghost "$T/o" && ! grep -q donefeat "$T/o" && ! grep -q "branch gone" "$T/o" && grep -q "^feature f1 of" "$T/o" && ok "status --all: by default neither a ghost nor a finished record is listed" || no "SPEC ghost hidden: $(out)"
 [ "$(j ghost .status)" = abandoned ] && ok "the ghost reconciliation still records the record as abandoned" || no "SPEC ghost recorded: $(cat "$(rec ghost)")"
 M $t0 status --all --brief; ! grep -Eq "^(ghost|donefeat) " "$T/o" && ok "status --all --brief: open features only" || no "SPEC brief hides history: $(out)"
@@ -149,9 +151,10 @@ M $t0 check nosuchfeat --as bob; rc=$?
 [ $rc = 1 ] && grep -q "qargi: no feature nosuchfeat in app (no branch feature/nosuchfeat and no record)" "$T/e" && ! grep -qiw free "$T/o" && ok "check: an unknown name exits 1 with the 'no feature' message" || no "SPEC check unknown: rc=$rc $(out)"
 M $t0 check old --as bob; rc=$?
 [ $rc = 0 ] && grep -qi free "$T/o" && ok "check: a branch without a record stays free" || no "SPEC check branch only: rc=$rc $(out)"
-jq -n '{purpose:"legacy", started:"2026-01-01T00:00:00Z"}' > "$(rec old)"
-M $t0 status old --brief; grep -Eq "^old +lead=none" "$T/o" && ok "an old record without the new keys reads as unled" || no "SPEC old record: $(out)"
-M $t0 claim old --as alice && [ "$(j old .lead.id)" = alice ] && [ "$(j old .purpose)" = legacy ] && ok "an old record can be claimed and keeps its purpose" || no "SPEC old record claim: $(out) $(cat "$(rec old)")"
+jq -n '{purpose:"legacy", started:"2026-01-01T00:00:00Z", feature:"old", project:"app", status:"active", rev:5, lead:{id:"zed", user:"u", host:"h", since:"2026-01-01T00:00:00Z"}, renewed_at:"2026-01-01T00:00:00Z"}' > "$(rec old)"
+M $t0 status old --brief; grep -Eq "^old +lead=none +unled" "$T/o" && grep -q "ignoring 1 local records of the shape before 0.3.11 (old)" "$T/e" && ok "a record of the shape before 0.3.11 is not a row: the feature reads as unled and one warning names the file" || no "SPEC old record: $(out)"
+M $t0 status old --json; jq -e '.old_records == 1 and (.features[0].lead == null)' "$T/o" >/dev/null 2>&1 && [ ! -s "$T/e" ] && ok "status --json: old_records is 1, the old file is no row and no warning line is printed" || no "SPEC old record json: $(out)"
+M $t0 claim old --as alice && [ "$(j old .lead.id)" = alice ] && [ "$(j old .purpose)" = "" ] && [ "$(j old .rev)" = 1 ] && [ "$(j old .record)" = 2 ] && ok "a claim replaces an old record, nothing carried over (no purpose, rev 1)" || no "SPEC old record claim: $(out) $(cat "$(rec old)")"
 
 # --- set: only the lead; renews the lease
 M $((t0 + 100)) set f1 --as bob --goal hijack; [ $? = 1 ] && [ "$(j f1 .goal)" = "ship the thing" ] && ok "set: not the lead exits 1 and changes nothing" || no "SPEC set by non-lead: $(out)"
@@ -208,14 +211,14 @@ M $((tk + TTL + 5)) finish f1 --as bob; rc=$?
 M $t0 finish f9 --as zed; rc=$?
 [ $rc = 0 ] && [ "$(j f9 .status)" = finished ] && ok "finish: a feature with no lead can be finished by anyone" || no "SPEC finish no lead: rc=$rc $(out)"
 
-# --- identity: --as, QARGI_LEAD, anonymous user@host
+# --- identity: --as, QARGI_LEAD, anonymous (the instance id)
 QARGI_LEAD=sess-9 QARGI_MARSHAL_NOW=$t0 "$DA" marshal claim f3 >"$T/o" 2>"$T/e"; rc=$?
 [ $rc = 0 ] && [ "$(j f3 .lead.id)" = sess-9 ] && ok "identity: QARGI_LEAD is used" || no "SPEC identity QARGI_LEAD: rc=$rc $(out) $(cat "$(rec f3)")"
 QARGI_LEAD=sess-9 QARGI_MARSHAL_NOW=$t0 "$DA" marshal renew f3 --as other >"$T/o" 2>&1; [ $? = 1 ] && ok "identity: --as overrides QARGI_LEAD" || no "SPEC --as must override QARGI_LEAD (other is not the lead)"
 QARGI_LEAD=sess-9 QARGI_MARSHAL_NOW=$t0 "$DA" marshal renew f3 >"$T/o" 2>&1 && ok "identity: QARGI_LEAD renews its own lease" || no "SPEC QARGI_LEAD renew: $(cat "$T/o")"
 QARGI_MARSHAL_NOW=$t0 "$DA" marshal claim f5 >"$T/o" 2>"$T/e"; rc=$?
 id=$(j f5 .lead.id)
-[ $rc = 0 ] && [[ $id == *@* ]] && [ -s "$T/e" ] && ok "identity: anonymous is user@host, warns on stderr, never refuses" || no "SPEC anonymous: rc=$rc id=$id stderr=$(cat "$T/e")"
+[ $rc = 0 ] && [ "$id" = "$(jq -r .id "$S/marshal/instance.json")" ] && [[ $id =~ ^[0-9a-f]{32}$ ]] && grep -q "every session of this qargi instance" "$T/e" && ok "identity: anonymous is the instance id, warns on stderr, never refuses" || no "SPEC anonymous: rc=$rc id=$id stderr=$(cat "$T/e")"
 QARGI_MARSHAL_NOW=$t0 "$DA" marshal check f5 >"$T/o" 2>"$T/e"; rc=$?
 [ $rc = 0 ] && grep -qi yours "$T/o" && [ -s "$T/e" ] && ok "identity: check as the anonymous lead is 'yours' with a stderr warning" || no "SPEC anonymous check: rc=$rc $(out)"
 
@@ -254,7 +257,7 @@ M $t0 set f7 --as mallory --note "$LONG"
 M $t0 status f7 --as bob; c=$(grep -oE 'Q{100,}' "$T/o" | tr -d '\n' | wc -c)
 [ "$c" -le 2000 ] && [ "$c" -ge 1990 ] && ok "long note: status prints at most 2000 characters of it" || no "SPEC cap: status printed $c of 5000 characters (want about 2000)"
 
-# --- succession: a restarted lead (new id, same host, OS user and work tree, stale lease) continues without a takeover
+# --- succession: a restarted lead (new id, same instance and work tree, stale lease) continues without a takeover
 for n in sc1 sc2 sc3 sc4; do feat "$n"; done
 M $t0 claim sc1 --as alice --goal "keep the goal"; M $t0 set sc1 --as alice --plan "keep the plan" --note "keep the note"
 jq -e '.lead.worktree | test("^[0-9a-f]{16}$")' "$(rec sc1)" >/dev/null && ok "succession: the lead record carries a digest of the work tree, not a path" || no "SPEC lead worktree digest: $(j sc1 .lead)"
@@ -266,23 +269,22 @@ M $((t0 + TTL)) claim sc1 --as bob; [ $? = 1 ] && ok "succession: a plain claim 
 M $((t0 + TTL)) check sc1 --as bob; rc=$?
 [ $rc = 0 ] && grep -q "marshal claim sc1 --as-successor-of alice" "$T/e" && ok "succession: check names the command when you look like the restarted lead" || no "SPEC succession hint: rc=$rc $(out)"
 M $((t0 + TTL)) claim sc1 --as bob --as-successor-of alice; rc=$?
-[ $rc = 0 ] && [ "$(j sc1 .lead.id)" = bob ] && [ "$(j sc1 .lead.succeeds)" = alice ] && [ "$(j sc1 .status)" = active ] && ok "succession: a stale lead on this host, user and work tree is succeeded" || no "SPEC succession: rc=$rc $(out)"
+[ $rc = 0 ] && [ "$(j sc1 .lead.id)" = bob ] && [ "$(j sc1 .lead.succeeds)" = alice ] && [ "$(j sc1 .status)" = active ] && ok "succession: a stale lead of this instance and work tree is succeeded" || no "SPEC succession: rc=$rc $(out)"
 [ "$(j sc1 .goal)" = "keep the goal" ] && [ "$(j sc1 .plan)" = "keep the plan" ] && [ "$(j sc1 .note)" = "keep the note" ] && ok "succession: goal, plan and note stay" || no "SPEC succession keeps text: $(cat "$(rec sc1)")"
 grep -q "marshal:succession" "$AUDIT" && grep -q "sc1 old=alice new=bob" "$AUDIT" && ok "succession: the audit log names the old and the new lead" || no "SPEC succession audit: $(cat "$AUDIT" 2>&1)"
 M $((t0 + TTL)) status sc1 --as bob; grep -q "succeeded alice" "$T/o" && ok "succession: status shows it" || no "SPEC succession status: $(out)"
 M $((t0 + TTL + 5)) claim sc1 --as bob --as-successor-of alice; rc=$?
 [ $rc = 1 ] && ok "succession: the old lead is not the lead any more (refused)" || no "SPEC succession twice: rc=$rc"
 # anything that is not the same lead is the owner's takeover
-for what in host user worktree; do
+for what in instance worktree; do
   rm -f "$(rec sc2)"; M $t0 claim sc2 --as alice >/dev/null
   case $what in
-    host) jq '.lead.host = "other-machine"' "$(rec sc2)" > "$T/r.tmp";;
-    user) jq '.lead.user = "someone-else"' "$(rec sc2)" > "$T/r.tmp";;
+    instance) jq '.lead.instance = "00000000000000000000000000000000"' "$(rec sc2)" > "$T/r.tmp";;
     worktree) jq '.lead.worktree = "0000000000000000"' "$(rec sc2)" > "$T/r.tmp";;
   esac
   mv "$T/r.tmp" "$(rec sc2)"
   M $((t0 + TTL)) claim sc2 --as bob --as-successor-of alice; rc=$?
-  [ $rc = 1 ] && grep -qiE "another (host|user|work tree)" <(out) && [ "$(j sc2 .lead.id)" = alice ] && ok "succession: another $what is refused" || no "SPEC succession $what: rc=$rc $(out)"
+  [ $rc = 1 ] && grep -qiE "another (qargi instance|work tree)" <(out) && [ "$(j sc2 .lead.id)" = alice ] && ok "succession: another $what is refused" || no "SPEC succession $what: rc=$rc $(out)"
   M $((t0 + TTL)) check sc2 --as bob; grep -q "as-successor-of" "$T/e" && no "SPEC succession hint must not show for another $what" || ok "succession: no hint for another $what"
 done
 M $((t0 + TTL)) takeover sc2 --as bob --approved "the owner says so" >/dev/null; [ "$(j sc2 .lead.id)" = bob ] && ok "succession: the owner's takeover still covers what it refuses" || no "SPEC takeover after refused succession"

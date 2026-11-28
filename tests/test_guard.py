@@ -2463,6 +2463,49 @@ class Marshal(HookCase):
             res = self.bash(c)
             self.assertEqual(res.returncode, 0, (c, res.stderr))
 
+    def test_the_instance_id_cannot_be_set_or_unset(self):
+        """QARGI_INSTANCE replaces the id of the qargi instance that a record names beside the lead id; a member that sets or unsets it is no other instance's lead,
+        and the refusal is the marshal's. Every form QARGI_LEAD is refused in is refused here."""
+        self.refused(["export QARGI_INSTANCE=me", "export QARGI_INSTANCE", "QARGI_INSTANCE=me qargi marshal status", "QARGI_INSTANCE=me", "env QARGI_INSTANCE=me qargi marshal status",
+                      "env -u QARGI_INSTANCE qargi marshal status", "env -uQARGI_INSTANCE qargi marshal status", "env --unset=QARGI_INSTANCE ls", "unset QARGI_INSTANCE",
+                      "unset -v QARGI_INSTANCE", "declare -x QARGI_INSTANCE=me", "readonly QARGI_INSTANCE=me", "FOO=1 QARGI_INSTANCE=me ls", "ls; export QARGI_INSTANCE=me",
+                      "true && QARGI_INSTANCE=me ls", "bash -c 'export QARGI_INSTANCE=me'", "sh -c 'QARGI_INSTANCE=me qargi marshal status'", "eval 'QARGI_INSTANCE=me ls'",
+                      "echo $(QARGI_INSTANCE=me ls)", "export 'QARGI_INSTANCE'=me", "sudo env QARGI_INSTANCE=me ls", "export A=1 QARGI_INSTANCE=me", "QARGI_INSTANCE+=x ls",
+                      "command export QARGI_INSTANCE=me", "unset A QARGI_INSTANCE", "printf -v QARGI_INSTANCE x", "printf -vQARGI_INSTANCE x", "read QARGI_INSTANCE <<< me",
+                      "mapfile QARGI_INSTANCE < f", "bash -c 'printf -vQARGI_INSTANCE x'"])
+        res = self.bash("export QARGI_INSTANCE=me")
+        self.assertEqual(res.returncode, 2, res.stderr)
+        self.assertIn("QARGI_INSTANCE", res.stderr)
+        self.assertIn("the lead changes the marshal; report it in your task output", res.stderr)
+        for c in ("echo $QARGI_INSTANCE", "export QARGI_INSTANCES=1", "QARGI_INSTANCE_X=1 ls", "export MY_QARGI_INSTANCE=1", "unset QARGI_INSTANCE_X", "echo QARGI_INSTANCE=1",
+                  "printf -vQARGI_INSTANCEX x", "env -uQARGI_INSTANCE_X ls"):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 0, (c, res.stderr))
+
+    def test_the_instance_file_the_remote_stamp_and_the_r2_marks_are_protected(self):
+        """$STATE/marshal/instance.json (the instance id), $STATE/marshal/<project>.remote (the remote stamp) and $STATE/features/.accepted-r2-<project>.json (the marks of
+        the r2 records) lie under the protected marshal/ and features/ roots; a member writes none of them by any construct."""
+        m, f = os.path.join(self.state, "marshal"), self.feat
+        os.makedirs(m)
+        for p in (m + "/instance.json", m + "/proj.remote", f + "/.accepted-r2-proj.json"):
+            open(p, "a").close()
+        os.symlink(m, os.path.join(self.clone, "to-marshal"))
+        for tool, key in (("Edit", "file_path"), ("Write", "file_path"), ("NotebookEdit", "notebook_path")):
+            for p in (m + "/instance.json", m + "/proj.remote", m + "/new.remote", "to-marshal/instance.json", f + "/.accepted-r2-proj.json", f + "/.accepted-r2-new.json"):
+                for cls in ((), ("--class", "read-only")):
+                    res = self.hook(list(cls), {"tool_name": tool, "tool_input": {key: p}, "cwd": self.clone}, self.env())
+                    self.assertEqual(res.returncode, 2, (tool, p, cls, res.stderr))
+                    self.assertIn("the lead changes the marshal; report it in your task output", res.stderr)
+        for target in (m + "/instance.json", m + "/proj.remote", f + "/.accepted-r2-proj.json"):
+            for c in ("echo x > %s" % target, "echo x >> %s" % target, "cp a %s" % target, "mv a %s" % target, "rm -f %s" % target, "truncate -s 0 %s" % target,
+                      "cd %s && echo x > %s" % (os.path.dirname(target), os.path.basename(target)), "bash -c 'echo x > %s'" % target):
+                res = self.bash(c)
+                self.assertEqual(res.returncode, 2, (c, res.stderr))
+        self.refused(["echo y > $QARGI_STATE/marshal/instance.json", "echo y > to-marshal/instance.json", "rm -rf %s" % m])
+        for c in ("cat %s/instance.json" % m, "cat %s/proj.remote" % m, "cat %s/.accepted-r2-proj.json" % f, "ls -a %s" % f):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 0, (c, res.stderr))
+
     def test_other_variables_are_not_the_lead(self):
         for c in ("export QARGI_LEADER=me", "QARGI_LEAD_X=1 ls", "export MY_QARGI_LEAD=1", "unset QARGI_STATE_X", "echo QARGI_LEAD=1"):
             res = self.bash(c)
@@ -4164,6 +4207,7 @@ class TextIsData(HookCase):
         "cat > run.sh <<'E'\nx=1; qargi upgrade\nE\nchmod +x run.sh",
         "cat > run.sh <<'E'\nbash lib/packs.sh packs seed\nE\nchmod +x run.sh",
         "cat > run.sh <<'E'\nexport QARGI_LEAD=me\nE\nchmod +x run.sh",
+        "cat > run.sh <<'E'\nexport QARGI_INSTANCE=me\nE\nchmod +x run.sh",
         "cat > run.sh <<'E'\nQARGI_MEMBER_RUN= qargi status\nE\nchmod +x run.sh",
         "cat > run.sh <<E\nthe project set of $(date)\nE\nchmod +x run.sh",
         "cat > run.sh <<E\n$(qargi upgrade)\nE\nchmod +x run.sh",

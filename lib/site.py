@@ -21,14 +21,23 @@ A hand page, and the changelog, are refused when a line outside a code fence sta
 tag: a Kramdown (Jekyll) page reads it as a raw HTML block and shows the rest of the page as plain text, and every other check stays green.
 Keep a code span that holds a placeholder on one line, or put the placeholder after other text.
 
+The generator is project-neutral: the project name, the command reference and the words whose command lines are checked come from
+site.json (below), and nothing but its own templates, stylesheet and script is read from the tree the generator lives in. With
+"reference": false the source needs only CHANGELOG.md, VERSION, LICENSE and README.md (no lib/commands.py), no /reference/ pages are made and
+no command line in a hand page is checked. Run it from any checkout against any source:
+`python3 -I QARGI/lib/site.py build --source OTHER_SRC --pages site/pages --config site/site.json --release V --out DIR`.
+
 Trust: reading the command line IMPORTS lib/commands.py of --source (and --source-old/--source-new for `diff`), which runs
 that source's code. Give only a source you trust. The import happens in a boxed child (python -I -S -B, an empty working
 folder, a minimal environment, limits on cpu time, memory, output size and time), which limits the damage but is not a sandbox.
 
 site.json (a JSON object; an unknown key is refused): schema, release (the release the site is built for), url (the site address, https), pages
 (the hand pages in menu order), forbidden (words no hand page, nor the copyright line, may contain), repo (the https address of the source, linked
-in every footer), og_image (a file in static/), name (the site name, default qargi), author ({"name": "...", "url": "https://..."}, the url optional),
-copyright (optional: one line of plain text, at most 200 characters, no < or >, shown escaped in the footer of every page, the 404 page included;
+in every footer), og_image (a file in static/), name (the site name, default qargi; it is the name in every title, the header, the footer stamp, the home and
+404 pages and the default descriptions), reference (true or false, default true: false leaves out the /reference/ pages, the import of
+lib/commands.py and the command checks), code_words (a list of program names, default ["qargi"] when the name is qargi and none for
+another name: a command line in a hand page that starts with one of them is checked against lib/commands.py; it needs "reference": true),
+author ({"name": "...", "url": "https://..."}, the url optional), copyright (optional: one line of plain text, at most 200 characters, no < or >, shown escaped in the footer of every page, the 404 page included;
 for example "(c) 2026 Example Author. MIT licensed.") and license_url (optional, an https address without a query or fragment: the words
 "MIT licensed" of the copyright line become a link to it; without those words it is not shown, and check warns).
 
@@ -74,6 +83,8 @@ FRONT_KEYS = ("title", "description", "doctype", "nav")
 DOCTYPES = ("tutorial", "how-to", "reference", "explanation")
 CODE_SHELL = ("bash", "sh", "shell", "console", "shell-session", "zsh")
 SITE_NAME = "qargi"
+NAME_MAX = 100                       # characters of the site name
+CODE_WORD = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 COPYRIGHT_MAX = 200                  # characters of the copyright line in the footer
 LICENSE_WORDS = "MIT licensed"       # the words of the copyright line that link to license_url
 
@@ -382,10 +393,11 @@ _REL_HEAD = re.compile(r"^## \[([^\]]+)\](?: - (\d{4}-\d{2}-\d{2}))?[ ]*$")
 
 
 class Source:
-    def __init__(self, path, release, allow_unreleased, rep):
+    def __init__(self, path, release, allow_unreleased, rep, name=SITE_NAME, reference=True):
         self.path = path
         self.release = release
-        self.cmds = load_commands(path)
+        self.name = name
+        self.cmds = load_commands(path) if reference else None
         vf = os.path.join(path, "VERSION")
         self.version = read_text(vf, 100).strip() if os.path.isfile(vf) else ""
         if not re.match(r"^\d+\.\d+\.\d+$", release):
@@ -440,7 +452,7 @@ class Source:
 
     @property
     def stamp(self):
-        return "qargi " + (self.release if not self.unreleased else "(unreleased)")
+        return "%s %s" % (self.name, self.release if not self.unreleased else "(unreleased)")
 
 
 # ------------------------------------------------------------------ the site configuration
@@ -448,7 +460,7 @@ class Config:
     def __init__(self, data, where):
         if not isinstance(data, dict):
             raise Refusal("%s: not an object" % where)
-        known = {"schema", "release", "url", "pages", "forbidden", "repo", "og_image", "name", "author", "copyright", "license_url"}
+        known = {"schema", "release", "url", "pages", "forbidden", "repo", "og_image", "name", "author", "copyright", "license_url", "reference", "code_words"}
         extra = set(data) - known
         if extra:
             raise Refusal("%s: unknown key(s) %s" % (where, ", ".join(sorted(extra))))
@@ -487,6 +499,25 @@ class Config:
         for k in ("url", "release", "repo", "og_image", "name"):
             if data.get(k) is not None and not isinstance(data[k], str):
                 raise Refusal("%s: %s must be a string" % (where, k))
+        if data.get("name") is not None and (not data["name"].strip() or len(data["name"]) > NAME_MAX or re.search(r"[\x00-\x1f\x7f]", data["name"])):
+            raise Refusal("%s: name must be one line of text, 1 to %d characters, with no control character" % (where, NAME_MAX))
+        self.reference = data.get("reference", True)
+        if not isinstance(self.reference, bool):
+            raise Refusal("%s: reference must be true or false (true, the default: the /reference/ pages are generated from lib/commands.py of the "
+                          "source; false: there are none and the source needs no lib/commands.py), not %s" % (where, json.dumps(self.reference)))
+        if "code_words" in data:
+            cw = data["code_words"]
+            if not isinstance(cw, list) or not all(isinstance(x, str) and CODE_WORD.match(x) for x in cw):
+                raise Refusal("%s: code_words must be a list of program names (letters, digits, dot, hyphen and underscore), "
+                              'for example ["demo"]; the command lines that start with one of them in a hand page are checked against lib/commands.py' % where)
+            if len(set(cw)) != len(cw):
+                raise Refusal("%s: code_words names a word twice" % where)
+            if cw and not self.reference:
+                raise Refusal('%s: code_words needs "reference": true (the command lines are checked against lib/commands.py, which is not read '
+                              "when reference is false); use [] or leave it out" % where)
+            self.code_words = list(cw)
+        else:
+            self.code_words = [SITE_NAME] if self.name == SITE_NAME and self.reference else []
         self.dir = None
 
 
@@ -693,13 +724,13 @@ def has_project_arg(args):
     return any((a[1].split(":")[0] if isinstance(a[1], str) else a[1]) == "project" and a[1] != "project:named" and not (a[2] if len(a) > 2 else False) for a in args)
 
 
-def usage_of(cmd, spec, verb=None):
+def usage_of(cmd, spec, verb=None, prog=SITE_NAME):
     vs = Cmds.verbs(spec)
     if verb:
         v = vs[verb]
-        return "qargi %s %s%s" % (cmd, verb, (" " + argstr(v["args"])) if v["args"] else "") + (" [OPTIONS]" if v["opts"] else "")
+        return "%s %s %s%s" % (prog, cmd, verb, (" " + argstr(v["args"])) if v["args"] else "") + (" [OPTIONS]" if v["opts"] else "")
     args = spec.get("usage", [])
-    return "qargi %s%s%s" % (cmd, (" " + argstr(args)) if args else "", " [OPTIONS]" if spec.get("opts") else "")
+    return "%s %s%s%s" % (prog, cmd, (" " + argstr(args)) if args else "", " [OPTIONS]" if spec.get("opts") else "")
 
 
 def opt_table(opts):
@@ -715,8 +746,9 @@ def sentence(s):
 
 
 class RefBuilder:
-    def __init__(self, cmds):
+    def __init__(self, cmds, prog=SITE_NAME):
         self.cmds = cmds
+        self.prog = prog
         self.used = set(PAGE_IDS)
 
     def uid(self, base):
@@ -729,8 +761,8 @@ class RefBuilder:
         spec = self.cmds.commands[name]
         parts, heads = [], []
         sid = self.uid(name)
-        heads.append((2, sid, "qargi " + name))
-        parts.append(h_html(2, sid, "qargi " + esc(name)))
+        heads.append((2, sid, "%s %s" % (self.prog, name)))
+        parts.append(h_html(2, sid, "%s %s" % (esc(self.prog), esc(name))))
         parts.append('<p class="summary">%s</p>' % esc(sentence(spec["summary"])))
         if spec.get("desc"):
             parts.append("<p>%s</p>" % esc(spec["desc"]))
@@ -740,20 +772,20 @@ class RefBuilder:
             parts.append(table(["Verb", "What it does"], rows))
             for v, vd in vs.items():
                 vid = self.uid("%s-%s" % (name, v))
-                heads.append((3, vid, "qargi %s %s" % (name, v)))
-                parts.append(h_html(3, vid, "qargi %s %s" % (esc(name), esc(v))))
-                parts.append('<p class="usage"><code>%s</code></p>' % esc(usage_of(name, spec, v)))
+                heads.append((3, vid, "%s %s %s" % (self.prog, name, v)))
+                parts.append(h_html(3, vid, "%s %s %s" % (esc(self.prog), esc(name), esc(v))))
+                parts.append('<p class="usage"><code>%s</code></p>' % esc(usage_of(name, spec, v, self.prog)))
                 parts.append("<p>%s</p>" % esc(sentence(vd["summary"])))
                 if vd["desc"]:
                     parts.append("<p>%s</p>" % esc(vd["desc"]))
                 if has_project_arg(vd["args"]):
-                    parts.append("<p>PROJECT can be left out inside the project's repository, or set QARGI_PROJECT.</p>")
+                    parts.append("<p>PROJECT can be left out inside the project's repository, or set %s_PROJECT.</p>" % re.sub(r"[^A-Za-z0-9]+", "_", self.prog).upper())
                 if vd["opts"]:
                     parts.append(opt_table(vd["opts"]))
                 if vd["examples"]:
                     parts.append(code_block("\n".join(vd["examples"]), "bash", "example commands"))
         else:
-            parts.append('<p class="usage"><code>%s</code></p>' % esc(usage_of(name, spec)))
+            parts.append('<p class="usage"><code>%s</code></p>' % esc(usage_of(name, spec, None, self.prog)))
             if spec.get("opts"):
                 parts.append(opt_table(spec["opts"]))
             if spec.get("examples"):
@@ -761,12 +793,14 @@ class RefBuilder:
         return "\n".join(parts), heads
 
 
-def generated_pages(src, rep, repo=None):
-    """The reference and releases pages from the source: a list of Page."""
+def reference_pages(src, prog):
+    """The /reference/ pages from the command description of the source (lib/commands.py): a list of Page. `prog` is the program name
+    the commands are shown with. The wording that describes qargi's own files and variables is qargi's; another program gets the general one."""
     c = src.cmds
+    own = prog == SITE_NAME
     pages = []
     ref_crumb = [("Home", ""), ("Reference", "reference/")]
-    rb = RefBuilder(c)
+    rb = RefBuilder(c, prog)
     group_pages = []
     seen = set()
     for title, names in c.groups:
@@ -781,34 +815,37 @@ def generated_pages(src, rep, repo=None):
             b, h = rb.command(n)
             body.append(b)
             heads += h
-        desc = ('Reference for the "%s" group of qargi commands: every verb with its arguments, options and examples, generated from the release.' % title)
+        desc = ('Reference for the "%s" group of %s commands: every verb with its arguments, options and examples, generated from the release.' % (title, prog))
         group_pages.append((title, slug, names))
         gp = Page("reference/%s/" % slug, "reference", "Reference: " + title, desc, "\n".join(body), heads, ref_crumb + [("Reference: " + title, "reference/%s/" % slug)])
         gp.nav, gp.group, gp.sub = title, True, [(n, n) for n in names]
         pages.append(gp)
     # topics
     body, heads = [], []
-    body.append("<p>Each topic is also printed by <code>qargi help TOPIC</code>.</p>")
+    body.append("<p>Each topic is also printed by <code>%s help TOPIC</code>.</p>" % esc(prog))
     for t, (ttitle, paras) in c.topics.items():
         sid = "topic-" + t
         heads.append((2, sid, ttitle))
         body.append(h_html(2, sid, esc(ttitle)))
         body += ["<p>%s</p>" % esc(p) for p in paras]
     pages.append(Page("reference/topics/", "reference", "Reference: help topics",
-                      "The qargi help topics: the ideas behind the commands, such as roles, approvals, the guard, naming, memory and who may push, as qargi help prints them.",
+                      ("The qargi help topics: the ideas behind the commands, such as roles, approvals, the guard, naming, memory and who may push, as qargi help prints them."
+                       if own else "The %s help topics: the ideas behind the commands, as %s help prints them." % (prog, prog)),
                       "\n".join(body), heads, ref_crumb + [("Reference: help topics", "reference/topics/")]))
     pages[-1].nav = "Help topics"
     # files
     rows = [["<code>%s</code>" % esc(p), esc(d)] for p, d in c.files]
     pages.append(Page("reference/files/", "reference", "Reference: files",
-                      "The files qargi reads and writes in its configuration and state directories: the answers, registry, profiles, packs, audit log and collected runs.",
-                      table(["Path", "What it holds"], rows) + '\n<p>Nothing is stored in a repository. See also <a href="/reference/topics/#topic-files">Where things are</a>.</p>',
+                      ("The files qargi reads and writes in its configuration and state directories: the answers, registry, profiles, packs, audit log and collected runs."
+                       if own else "The files %s reads and writes, and what each one holds." % prog),
+                      table(["Path", "What it holds"], rows) + ('\n<p>Nothing is stored in a repository. See also <a href="/reference/topics/#topic-files">Where things are</a>.</p>' if own else ""),
                       [], ref_crumb + [("Reference: files", "reference/files/")]))
     pages[-1].toc = False
     pages[-1].nav = "Files"
     rows = [["<code>%s</code>" % esc(k), esc(d)] for k, d in c.environment]
     pages.append(Page("reference/environment/", "reference", "Reference: environment",
-                      "The environment variables qargi reads, such as QARGI_HOME, QARGI_CONF, QARGI_STATE and QARGI_PROJECT, with what each one changes and its default.",
+                      ("The environment variables qargi reads, such as QARGI_HOME, QARGI_CONF, QARGI_STATE and QARGI_PROJECT, with what each one changes and its default."
+                       if own else "The environment variables %s reads, with what each one changes." % prog),
                       table(["Variable", "What it changes"], rows), [], ref_crumb + [("Reference: environment", "reference/environment/")]))
     pages[-1].toc = False
     pages[-1].nav = "Environment"
@@ -825,18 +862,22 @@ def generated_pages(src, rep, repo=None):
     heads.append((2, "more", "Topics, files and environment"))
     body.append(h_html(2, "more", "Topics, files and environment"))
     body.append('<ul><li><a href="/reference/topics/">Help topics</a>: the ideas behind the commands.</li>'
-                '<li><a href="/reference/files/">Files</a>: what qargi stores and where.</li>'
-                '<li><a href="/reference/environment/">Environment</a>: the variables it reads.</li></ul>')
+                '<li><a href="/reference/files/">Files</a>: what %s stores and where.</li>'
+                '<li><a href="/reference/environment/">Environment</a>: the variables it reads.</li></ul>' % esc(prog))
     heads.append((2, "typical-use", "Typical use"))
     body.append(h_html(2, "typical-use", "Typical use"))
     for t, lines in c.workflow:
         body.append("<p>%s</p>" % esc(t))
         body.append(code_block("\n".join(lines), "bash", "example commands"))
     pages.append(Page("reference/", "reference", "Command reference",
-                      "The qargi command reference: every command, verb, argument and option, the help topics, files and environment variables, from the release it names.",
+                      "The %s command reference: every command, verb, argument and option, the help topics, files and environment variables, from the release it names." % prog,
                       "\n".join(body), heads, ref_crumb[:1] + [("Command reference", "reference/")]))
     pages[-1].nav = "Overview"
-    # releases
+    return pages
+
+
+def releases_page(src, rep, repo=None):
+    """The /releases/ page, from the sections of CHANGELOG.md."""
     body, heads, ids, links = [], [], set(PAGE_IDS), []
     released = [s for s in src.sections if s[0].lower() != "unreleased"]
     if not released:
@@ -863,12 +904,17 @@ def generated_pages(src, rep, repo=None):
         heads += [(lv, i, t) for lv, i, t, _ in doc.headings]
     first_v = released[0][0] if released else "?"
     last_v = released[-1][0] if released else "?"
-    pages.append(Page("releases/", "releases", "Releases",
-                      "Release notes for qargi, from %s back to %s: what was added, changed, removed, fixed and secured in each version, from the changelog." % (first_v, last_v),
-                      "\n".join(body), heads, [("Home", ""), ("Releases", "releases/")]))
-    pages[-1].nav = "Release notes"
-    pages[-1].links = links
-    return pages
+    page = Page("releases/", "releases", "Releases",
+                "Release notes for %s, from %s back to %s: what was added, changed, removed, fixed and secured in each version, from the changelog." % (src.name, first_v, last_v),
+                "\n".join(body), heads, [("Home", ""), ("Releases", "releases/")])
+    page.nav = "Release notes"
+    page.links = links
+    return page
+
+
+def generated_pages(src, rep, repo=None, prog=SITE_NAME):
+    """The reference pages (none when the source has no command description: reference is false) and the releases page from the source."""
+    return (reference_pages(src, prog) if src.cmds is not None else []) + [releases_page(src, rep, repo)]
 
 
 def build_model(args, rep):
@@ -879,7 +925,7 @@ def build_model(args, rep):
     roots = allowed_roots(source, getattr(args, "allow_root", []) or [])
     pages_dir = safe_dir(args.pages, roots, "--pages") if args.pages else None
     cfg = find_config(args, pages_dir, roots)
-    src = Source(source, args.release, args.allow_unreleased, rep)
+    src = Source(source, args.release, args.allow_unreleased, rep, name=cfg.name if cfg else SITE_NAME, reference=cfg.reference if cfg else True)
     site = Site(src, cfg, roots)
     url = args.url or (cfg.url if cfg else None)
     if url:
@@ -890,7 +936,7 @@ def build_model(args, rep):
     if cfg and cfg.release and cfg.release != args.release:
         rep.err("site.json", "release is %s but --release is %s" % (cfg.release, args.release))
     hand = gather_hand(pages_dir, rep) if pages_dir else []
-    gen = generated_pages(src, rep, cfg.repo.rstrip("/") if cfg and cfg.repo else None)
+    gen = generated_pages(src, rep, cfg.repo.rstrip("/") if cfg and cfg.repo else None, site.prog)
     pages = {}
     for p in hand + gen:
         if p.path in pages:
@@ -898,7 +944,7 @@ def build_model(args, rep):
             continue
         pages[p.path] = p
     if "" not in pages:
-        pages[""] = default_home(src, hand)
+        pages[""] = default_home(src, hand, site.name)
     site.pages = pages
     # order: the home page, hand pages in the configured order, then the generated ones
     order = list(cfg.pages) if cfg else []
@@ -933,19 +979,31 @@ def build_model(args, rep):
                           "clone with full history to get each page's own date" % (len(shallow), src.release_date or "none"))
         for p in shallow:
             p.lastmod = src.release_date
-    pages["404"] = Page("404", "notfound", "Page not found", "The page you asked for is not part of the qargi documentation. Use the links below to reach the home page, the reference or the releases.", "")
+    pages["404"] = Page("404", "notfound", "Page not found", "The page you asked for is not part of the %s documentation. Use the links below to reach %s."
+                        % (site.name, "the home page, the reference or the releases" if src.cmds is not None else "the home page or the releases"), "")
     validate(site, hand, rep)
     site.index = search_index(site, rep)
     return site
 
 
-def default_home(src, hand):
+def default_home(src, hand, name=SITE_NAME):
+    """The home page of a site with no hand page index.md. With a command description (reference is true) it says what that describes; qargi's own
+    description is qargi's, any other name gets the general one."""
     c = src.cmds
     items = ["<li><a href=\"/%s\">%s</a></li>" % (esc(p.path), esc(p.title)) for p in sorted(hand, key=lambda p: p.slug) if p.path]
-    items += ['<li><a href="/reference/">Command reference</a></li>', '<li><a href="/releases/">Releases</a></li>']
-    body = "<p>%s</p>\n<p>%s</p>\n<h2 id=\"pages\">Pages %s</h2>\n<ul>%s</ul>" % (
-        esc(c.intro), esc(sentence(c.tagline)), MD.anchor_html("pages", "Pages"), "".join(items))
-    p = Page("", "home", "qargi documentation", "Documentation for qargi, which hands tasks to agents behind a best-effort text guard, not a sandbox, and takes the work back as patches you review.", body, [(2, "pages", "Pages")])
+    if c is not None:
+        items.append('<li><a href="/reference/">Command reference</a></li>')
+    items.append('<li><a href="/releases/">Releases</a></li>')
+    if c is not None:
+        lead = "<p>%s</p>\n<p>%s</p>\n" % (esc(c.intro), esc(sentence(c.tagline)))
+    else:
+        lead = "<p>Documentation for %s.</p>\n" % esc(name)
+    body = "%s<h2 id=\"pages\">Pages %s</h2>\n<ul>%s</ul>" % (lead, MD.anchor_html("pages", "Pages"), "".join(items))
+    if name == SITE_NAME and c is not None:
+        desc = "Documentation for qargi, which hands tasks to agents behind a best-effort text guard, not a sandbox, and takes the work back as patches you review."
+    else:
+        desc = "Documentation for %s: the guides%s and the release notes." % (name, ", the command reference" if c is not None else "")
+    p = Page("", "home", "%s documentation" % name, desc, body, [(2, "pages", "Pages")])
     p.toc = False
     return p
 
@@ -964,6 +1022,18 @@ class Site:
     @property
     def name(self):
         return self.cfg.name if self.cfg else SITE_NAME
+
+    @property
+    def code_words(self):
+        """The program names whose command lines in a hand page are checked against the command description."""
+        if self.cfg:
+            return self.cfg.code_words
+        return [SITE_NAME]
+
+    @property
+    def prog(self):
+        """The program name the reference shows its commands with: the first code word, else the site name."""
+        return self.code_words[0] if self.code_words else self.name
 
 
 # ------------------------------------------------------------------ checking hand pages
@@ -1002,8 +1072,9 @@ def tokens_of(line):
     return [s for s in segs if s]
 
 
-def qargi_words(seg):
-    """The words after `qargi` when the command is qargi (also as ./bin/qargi, after sudo, env, VAR=x, if, then, ...), else None."""
+def command_words(seg, names=(SITE_NAME,)):
+    """(the program, the words after it) when the command is one of the programs `names` (also as ./bin/NAME, after sudo, env, VAR=x, if, then,
+    ...), else None."""
     i = 0
     while i < len(seg):
         w = seg[i]
@@ -1019,13 +1090,19 @@ def qargi_words(seg):
                     i += 2 if seg[i] in ("-u", "-C", "-S") else 1
         else:
             break
-    if i < len(seg) and os.path.basename(seg[i]) == "qargi":
-        return seg[i + 1:]
+    if i < len(seg) and os.path.basename(seg[i]) in names:
+        return os.path.basename(seg[i]), seg[i + 1:]
     return None
 
 
-def check_words(cmds, words):
-    """None, or a message, for the words after `qargi`."""
+def qargi_words(seg, names=(SITE_NAME,)):
+    """The words after `qargi` (or another of the programs `names`) when the command is that program, else None."""
+    r = command_words(seg, names)
+    return r[1] if r else None
+
+
+def check_words(cmds, words, prog=SITE_NAME):
+    """None, or a message, for the words after the program `prog` (qargi, unless the site names another one)."""
     if not words:
         return None
     t0 = words[0]
@@ -1035,7 +1112,7 @@ def check_words(cmds, words):
         return "unknown option %s before the command name" % t0
     if t0 not in cmds.commands:
         near = difflib.get_close_matches(t0, list(cmds.commands), 1)
-        return "qargi has no command '%s'%s" % (t0, " (did you mean '%s'?)" % near[0] if near else "")
+        return "%s has no command '%s'%s" % (prog, t0, " (did you mean '%s'?)" % near[0] if near else "")
     spec = cmds.commands[t0]
     rest = words[1:]
     if t0 == "help":
@@ -1044,11 +1121,11 @@ def check_words(cmds, words):
                 return None
             if k == 0:
                 if w not in cmds.topics and w not in cmds.commands:
-                    return "qargi help: no command or topic '%s'" % w
+                    return "%s help: no command or topic '%s'" % (prog, w)
             else:
                 vs = Cmds.verbs(cmds.commands.get(rest[0], {}))
                 if rest[0] in cmds.commands and w not in vs:
-                    return "qargi %s has no verb '%s'" % (rest[0], w)
+                    return "%s %s has no verb '%s'" % (prog, rest[0], w)
         return None
     verbs = Cmds.verbs(spec)
     allowed = {}
@@ -1059,18 +1136,18 @@ def check_words(cmds, words):
         if v in ("--help", "-h"):
             return None
         if v.startswith("-"):
-            return "put the verb right after qargi %s (got %s)" % (t0, v)
+            return "put the verb right after %s %s (got %s)" % (prog, t0, v)
         if is_placeholder(v):
             return None
         if v not in verbs:
             near = difflib.get_close_matches(v, list(verbs), 1)
-            return "qargi %s has no verb '%s'%s; verbs: %s" % (t0, v, " (did you mean '%s'?)" % near[0] if near else "", ", ".join(verbs))
+            return "%s %s has no verb '%s'%s; verbs: %s" % (prog, t0, v, " (did you mean '%s'?)" % near[0] if near else "", ", ".join(verbs))
         allowed = cmds.opts_of(spec, v)
         rest = rest[1:]
-        where = "qargi %s %s" % (t0, v)
+        where = "%s %s %s" % (prog, t0, v)
     else:
         allowed = cmds.opts_of(spec)
-        where = "qargi " + t0
+        where = "%s %s" % (prog, t0)
     k = 0
     while k < len(rest):
         w = rest[k]
@@ -1093,22 +1170,22 @@ def check_words(cmds, words):
     return None
 
 
-def check_code(cmds, kind, text, line):
-    """Yield (line, message) for the qargi commands and options in one code span or fenced block.
-    Only qargi command lines are checked: in a shell block, the lines that are commands (not comments, the bodies of heredocs
+def check_code(cmds, kind, text, line, names=(SITE_NAME,)):
+    """Yield (line, message) for the commands and options of the programs `names` (qargi, unless the site names others) in one code span or
+    fenced block. Only command lines of those programs are checked: in a shell block, the lines that are commands (not comments, the bodies of heredocs
     or the rest of a quoted string), in a console block only the lines that start with `$ `."""
     if kind == "span":
         t = text.strip()
-        if t == "qargi" or t.startswith("qargi "):
+        if any(t == n or t.startswith(n + " ") for n in names):
             try:
                 segs = tokens_of(t)
             except ValueError as e:
                 yield line, "cannot read `%s` (%s)" % (t, e)
                 return
             for seg in segs:
-                words = qargi_words(seg)
-                if words is not None:
-                    msg = check_words(cmds, words)
+                found = command_words(seg, names)
+                if found is not None:
+                    msg = check_words(cmds, found[1], found[0])
                     if msg:
                         yield line, "`%s`: %s" % (t, msg)
         return
@@ -1130,7 +1207,7 @@ def check_code(cmds, kind, text, line):
             continue
         heredocs = [m.group(2) for m in _HEREDOC.finditer(s)]
         segs, problem = [], None
-        if "qargi" in s:
+        if any(n in s for n in names):
             while True:
                 if re.search(r"(?<!\\)(?:\\\\)*\\$", s):                         # a trailing backslash continues the command
                     if i < len(lines):
@@ -1156,9 +1233,9 @@ def check_code(cmds, kind, text, line):
             yield line + 1 + start, "cannot read the command line (%s)" % problem
             continue
         for seg in segs:
-            words = qargi_words(seg)
-            if words is not None:
-                msg = check_words(cmds, words)
+            found = command_words(seg, names)
+            if found is not None:
+                msg = check_words(cmds, found[1], found[0])
                 if msg:
                     yield line + 1 + start, msg
 
@@ -1266,9 +1343,9 @@ def validate(site, hand, rep):
             for w in (cfg.forbidden if cfg else []):
                 if w.lower() in low:
                     rep.err("%s:%d" % (where, k), "contains the forbidden word '%s'" % w)
-        # commands and options
-        for line, kind, text in p.doc.code:
-            for ln, msg in check_code(cmds, kind, text, line):
+        # commands and options (only with a command description, and for the programs the site names)
+        for line, kind, text in (p.doc.code if cmds is not None and site.code_words else ()):
+            for ln, msg in check_code(cmds, kind, text, line, site.code_words):
                 rep.err("%s:%d" % (where, ln), msg)
         check_links(site, p, p.doc.links, where, files, rep)
     for p in pages.values():
@@ -1401,7 +1478,8 @@ def sidebar_html(site, p, L):
     for q in ref:
         if q.path != "reference/" and not q.group:
             items.append("<li>%s</li>" % link(q.nav, q.path))
-    sections.append(section("Reference", items, p.kind == "reference"))
+    if ref:
+        sections.append(section("Reference", items, p.kind == "reference"))
     rel = [q for q in site.pages.values() if q.kind == "releases"]
     sections.append(section("Releases", ["<li>%s</li>" % link(q.nav, q.path) for q in rel], p.kind == "releases"))
     return '<div class="sidebar" id="sidebar">\n<nav aria-label="Site">\n%s\n</nav>\n</div>' % "\n".join(sections)
@@ -1419,7 +1497,7 @@ def render_page(site, p):
     nav, sidebar, menu_toggle, menu_button, script, layout = "", "", "", "", "", "layout solo"
     if absolute:
         lis = ['<li><a href="%s">%s</a></li>' % (esc(L(path)), esc(label)) for label, path in
-               [("Home", "")] + [(h.nav, h.path) for h in site.hand_order] + [("Reference", "reference/"), ("Releases", "releases/")]]
+               [("Home", "")] + [(h.nav, h.path) for h in site.hand_order] + ([("Reference", "reference/")] if "reference/" in site.pages else []) + [("Releases", "releases/")]]
         nav = '<nav aria-label="Site">\n<ul>\n%s\n</ul>\n</nav>' % "\n".join(lis)
     else:
         sidebar = sidebar_html(site, p, L)
@@ -1461,7 +1539,8 @@ def render_page(site, p):
     head_robots, head_canon, social, ld = "", "", "", ""
     if p.kind == "notfound":
         head_robots = '<meta name="robots" content="noindex">'
-        body = tmpl("404.html").substitute(home=esc(L("")), reference=esc(L("reference/")), releases=esc(L("releases/")))
+        ref_item = '<li><a href="%s">The command reference</a></li>\n' % esc(L("reference/")) if "reference/" in site.pages else ""
+        body = tmpl("404.html").substitute(home=esc(L("")), reference_item=ref_item, releases=esc(L("releases/")))
     else:
         head_canon = '<link rel="canonical" href="%s">' % esc(canon)
         og = [("og:type", "website" if p.kind == "home" else "article"), ("og:title", title), ("og:description", p.description),
@@ -1514,7 +1593,7 @@ def jsonld_for(site, p, canon, repo):
         if cfg.author.get("url"):
             author["url"] = cfg.author["url"]
     if p.kind == "home":
-        app = {"@type": "SoftwareApplication", "name": SITE_NAME, "description": p.description, "url": canon,
+        app = {"@type": "SoftwareApplication", "name": site.name, "description": p.description, "url": canon,
                "applicationCategory": "DeveloperApplication", "softwareVersion": site.src.release}
         if author:
             app["author"] = author
@@ -1528,7 +1607,7 @@ def jsonld_for(site, p, canon, repo):
         items.append({"@type": "ListItem", "position": k, "name": t, "item": url + path})
     art = {"@type": "TechArticle", "headline": p.title, "description": p.description, "url": canon, "inLanguage": "en",
            "isPartOf": {"@type": "WebSite", "name": site.name, "url": url},
-           "about": {"@type": "SoftwareApplication", "name": SITE_NAME}}
+           "about": {"@type": "SoftwareApplication", "name": site.name}}
     if author:
         art["author"] = author
     if p.lastmod:
@@ -1558,6 +1637,8 @@ def write_site(site, out):
         w.write(p.file, render_page(site, p))
     with open(CSS_FILE, "rb") as f:
         css = f.read()
+    # the stylesheet's first comment names the site (the comment of qargi's own site is the file as it is)
+    css = css.replace(b"/* qargi documentation:", ("/* %s documentation:" % site.name.replace("*/", "* /")).encode("utf-8"), 1)
     w.write("assets/site.css", css)
     with open(JS_FILE, "rb") as f:
         w.write("assets/search.js", f.read())

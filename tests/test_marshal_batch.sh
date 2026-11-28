@@ -132,12 +132,12 @@ XE a marshal status --all --brief --no-fetch; rc=$?
   && ok "a second read gives the same output and verifies all 14 signatures again (nothing is remembered between reads)" \
   || no "second read: rc=$rc, verifications $(vcount), output differs: $(diff "$T/o.first" "$T/o")"
 # f05 becomes a commit with the same parent and message and a changed record (the signature no longer covers it)
-R5=$(git -C "$T/m/a/app" rev-parse refs/qargi/features/f05)
+R5=$(git -C "$T/m/a/app" rev-parse refs/qargi/r2/features/f05)
 MSG=$(git -C "$T/m/a/app" cat-file commit "$R5" | sed '1,/^$/d')
 BAD=$(git -C "$T/m/a/app" cat-file -p "$R5:record.json" | jq '.goal = "tampered"' | git -C "$T/m/a/app" hash-object -w --stdin)
 TREE=$(printf '100644 blob %s\trecord.json\n' "$BAD" | git -C "$T/m/a/app" mktree)
 BADC=$(printf '%s\n' "$MSG" | git -C "$T/m/a/app" commit-tree "$TREE")
-git -C "$T/m/a/app" update-ref refs/qargi/features/f05 "$BADC"
+git -C "$T/m/a/app" update-ref refs/qargi/r2/features/f05 "$BADC"
 gcount0
 XE a marshal status --all --brief --no-fetch; rc=$?
 if grep -q 'warning.*f05' "$T/e" && ! grep -q tampered "$T/o" && [ "$(vcount)" -ge 14 ] && [ "$(gcount cat-file)" -le 6 ]; then
@@ -145,23 +145,23 @@ if grep -q 'warning.*f05' "$T/e" && ! grep -q tampered "$T/o" && [ "$(vcount)" -
 else no "tampered f05 must be refused with a warning (rc=$rc, verifications $(vcount), cat-file $(gcount cat-file)): $(out)"; fi
 XE a marshal status f05 --json --no-fetch
 grep -q tampered "$T/o" && no "status f05 --json shows the tampered goal" || ok "status f05 --json does not show the tampered goal"
-git -C "$T/m/a/app" update-ref refs/qargi/features/f05 "$R5"
+git -C "$T/m/a/app" update-ref refs/qargi/r2/features/f05 "$R5"
 
 # ============================================================ (3) compare and swap: a writer that gets in between the fetch and the push wins
 XE b marshal status --all --brief >/dev/null 2>&1
 hook_after_fetch b a marshal claim cas1 --as alice
 XE b marshal claim cas1 --as bob; rc=$?
-[ ! -e "$T/hooks/$(printf '%s' "$T/m/b/home" | tr / _)" ] && [ "$(orec refs/qargi/features/cas1 | jq -r .lead.id)" = alice ] && [ "$(ocount refs/qargi/features/cas1)" = 1 ] \
+[ ! -e "$T/hooks/$(printf '%s' "$T/m/b/home" | tr / _)" ] && [ "$(orec refs/qargi/r2/features/cas1 | jq -r .lead.id)" = alice ] && [ "$(ocount refs/qargi/r2/features/cas1)" = 1 ] \
   && [ $rc = 1 ] && grep -q "led by" <(out) \
   && ok "CAS (create): a created the ref between b's fetch and b's push; b refuses (exit 1, 'led by'), the origin keeps a's record" \
-  || no "CAS create: rc=$rc, lead $(orec refs/qargi/features/cas1 | jq -r .lead.id), count $(ocount refs/qargi/features/cas1): $(out)"
+  || no "CAS create: rc=$rc, lead $(orec refs/qargi/r2/features/cas1 | jq -r .lead.id), count $(ocount refs/qargi/r2/features/cas1): $(out)"
 XE a marshal claim cas2 --as alice >/dev/null 2>&1
 XE b QARGI_MARSHAL_MONO=0 marshal status cas2 --as bob >/dev/null
 hook_after_fetch b a marshal renew cas2 --as alice
 XE b QARGI_MARSHAL_MONO=$((TTL + 1)) marshal takeover cas2 --as bob --approved "$WORDS"; rc=$?
-if [ $rc = 1 ] && [ "$(ocount refs/qargi/features/cas2)" = 2 ] && [ "$(orec refs/qargi/features/cas2 | jq -r .lead.id)" = alice ]; then
+if [ $rc = 1 ] && [ "$(ocount refs/qargi/r2/features/cas2)" = 2 ] && [ "$(orec refs/qargi/r2/features/cas2 | jq -r .lead.id)" = alice ]; then
   ok "CAS (update): a renewed between b's fetch and b's takeover push; the takeover is refused and the origin keeps a's two commits"
-else no "CAS update: rc=$rc, count $(ocount refs/qargi/features/cas2), lead $(orec refs/qargi/features/cas2 | jq -r .lead.id): $(out)"; fi
+else no "CAS update: rc=$rc, count $(ocount refs/qargi/r2/features/cas2), lead $(orec refs/qargi/r2/features/cas2 | jq -r .lead.id): $(out)"; fi
 
 [ "$fail" = 0 ] && echo "all ok" || echo "FAILED"
 exit "$fail"
