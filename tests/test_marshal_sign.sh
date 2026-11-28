@@ -454,7 +454,7 @@ mv "$(KEY kp).pub" "$T/kp.pub.aside"; cp "$(EN kp)" "$T/kp.sw"
 XE kp marshal enable --integrity advisory; rc=$?
 { [ $rc = 1 ] && grep -q 'principal' "$T/e" && cmp -s "$(EN kp)" "$T/kp.sw"; } && ok "with the .pub moved away enable refuses the same way: a key with no readable comment has the principal of 0.3.10" || no "SPEC key with no .pub (rc=$rc): $(out)"
 P0=$(npush); XE kp marshal claim kpf --as alice --goal g; rc=$?
-{ [ $rc = 1 ] && grep -q 'principal' "$T/e" && [ "$(npush)" = "$P0" ] && [ -z "$(OG for-each-ref refs/qargi 2>/dev/null | grep kpf)" ]; } && ok "a claim with the switch already written refuses the key too and pushes nothing" || no "SPEC signed write with the principal of 0.3.10 (rc=$rc, pushes $P0 -> $(npush)): $(out)"
+{ [ $rc = 1 ] && grep -q 'principal' "$T/e" && [ "$(npush)" = "$P0" ] && [ -z "$(OG for-each-ref refs/qargi 2>/dev/null | grep '/kpf$')" ]; } && ok "a claim with the switch already written refuses the key too and pushes nothing" || no "SPEC signed write with the principal of 0.3.10 (rc=$rc, pushes $P0 -> $(npush)): $(out)"
 mv "$T/kp.pub.aside" "$(KEY kp).pub"
 
 # ============================================================ (3) the signers file

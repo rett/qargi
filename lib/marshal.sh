@@ -289,7 +289,7 @@ marshal_main() {
       if [ "$(jq -r '.reset' <<<"$facts")" = true ]; then
         from=$(jq -r '.moved_from // empty' <<<"$facts"); refs=$(jq -r '.refs' <<<"$facts"); nfiles=$(jq -r '.files | length' <<<"$facts")
         [ -z "$from" ] || echo "the shared records move from $from to $remote: records on $from are no longer read by this machine; each open feature is claimed again on $remote; a machine still enabled on $from keeps its own records there, and the two do not see each other"
-        echo "this machine will trust the first signed records it sees on $remote: the cache of the shared records is emptied first ($refs local ref(s) under refs/qargi/ and $nfiles local file(s): the observed times and the accepted marks); nothing on any remote changes"
+        echo "this machine will trust the first signed records it sees on $remote: the cache of the shared records is emptied first ($refs local ref(s) under refs/qargi/ and $nfiles local file(s): the observed times and the accepted marks${from:+, and the local copies on this machine of the records of $from}); nothing on any remote changes"
       fi
       prov=$(jq -r '.provisional | join(" ")' <<<"$facts")
       [ -z "$prov" ] || echo "it also removes the provisional claim file(s) made before 0.3.11 (never pushed): $prov"

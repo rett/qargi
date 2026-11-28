@@ -69,11 +69,16 @@ esac
 printf 'x%.0s' $(seq 9000) > "$T/marshal.out"; echo >> "$T/marshal.out"
 ctx=$(run "$sid" | jq -r '.hookSpecificOutput.additionalContext | split("\n\nLead card")[0]')
 [ "${#ctx}" -le 4000 ] && [ "${#ctx}" -gt 3000 ] && case $ctx in *"qargi marshal check <feature>") true;; *) false;; esac && ok "the block is capped at 4000 characters and keeps the reminder" || no "cap: ${#ctx}"
-for mode in fail unknown; do
-  echo $mode > "$T/mode"; printf 'feat-a  build\n' > "$T/marshal.out"
-  out=$(run "$sid"); rc=$?
-  [ "$rc" = 0 ] && ! printf '%s' "$out" | grep -q "Open features" && printf '%s' "$out" | jq -e . >/dev/null && ok "marshal mode '$mode': the block is omitted" || no "mode $mode: $out"
-done
+# a verb that answers that it is unknown adds nothing: no block, no line
+echo unknown > "$T/mode"; printf 'feat-a  build\n' > "$T/marshal.out"
+out=$(run "$sid"); rc=$?
+[ "$rc" = 0 ] && ! printf '%s' "$out" | grep -q "Open features" && ! printf '%s' "$out" | grep -q "could not be read" && printf '%s' "$out" | jq -e . >/dev/null && ok "marshal mode 'unknown': a verb that is not known adds no block and no line" || no "mode unknown: $out"
+# a read that fails (exit 3) with output on stdout: its output is not shown, one line says the open features could not be read
+echo fail > "$T/mode"
+out=$(run "$sid"); rc=$?
+ctx=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext | split("\n\nLead card")[0]' 2>/dev/null)
+[ "$rc" = 0 ] && ! printf '%s' "$out" | grep -q "Open features" && [ "$(printf '%s\n' "$ctx" | head -1)" = "qargi marshal: the open features of alpha could not be read (exit status 3); run qargi marshal status --project alpha to see why" ] \
+  && [ "$(printf '%s\n' "$ctx" | tail -1)" = "Before starting work or changing a plan run: qargi marshal check <feature>" ] && ok "marshal mode 'fail': the features are not shown, one line says the read could not be made (exit status 3), the reminder stays" || no "mode fail: rc $rc: $ctx"
 # a refusal (after the upgrade: the switch is old, or nothing was fetched yet): one line says the marshal could not be read and why, the reminder stays
 echo refuse > "$T/mode"
 out=$(run "$sid"); rc=$?
@@ -102,7 +107,9 @@ for i in "${!badv[@]}"; do
 done
 echo > "$T/mode"; mv "$T/root/bin/qargi" "$T/root/bin/qargi.off"
 out=$(run "$sid"); rc=$?
-[ "$rc" = 0 ] && ! printf '%s' "$out" | grep -q "Open features" && printf '%s' "$out" | jq -e .systemMessage >/dev/null && ok "no qargi binary: the block is omitted, the hook still answers" || no "absent: rc $rc $out"
+ctx=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext | split("\n\nLead card")[0]' 2>/dev/null)
+[ "$rc" = 0 ] && ! printf '%s' "$out" | grep -q "Open features" && printf '%s' "$out" | jq -e .systemMessage >/dev/null && [ "$(printf '%s\n' "$ctx" | grep -c 'the open features of alpha could not be read (')" = 1 ] \
+  && [ "$(printf '%s\n' "$ctx" | tail -1)" = "Before starting work or changing a plan run: qargi marshal check <feature>" ] && ok "no qargi binary (exit 127): no features, one line says they could not be read, the hook still answers" || no "absent: rc $rc $out"
 mv "$T/root/bin/qargi.off" "$T/root/bin/qargi"
 
 # a hostile line cannot break the JSON
