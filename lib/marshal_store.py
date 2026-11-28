@@ -28,6 +28,7 @@ Environment (read here and nowhere else):
   QARGI_MARSHAL_NOW       epoch seconds to use as "now" (tests inject the clock with it)
   QARGI_MARSHAL_AUDIT_OUT a file to write the one-line audit detail of a takeover into (marshal.sh appends it to the audit log)
   QARGI_MARSHAL_OVERRIDE_OUT a file that gets a line when claim or check went on without the remote (marshal.sh sets it with --assume-unreachable-ok)
+  QARGI_MARSHAL_REFUSAL_OUT a file that gets the code of the refusal that ended a verb with exit 1 (lib/feature.sh reads it: the verbs that print no contract line have none to read)
 
 Backends. The records above are the LOCAL backend: this machine only, the default. With --backend refs --remote R (or, when
 --backend is not given, a switch file $STATE/marshal/<project>.enabled {backend, remote, ...} written by the marshal enable verb)
@@ -2061,8 +2062,20 @@ def report_refusal(e, a, verb):
         pass
 
 
+def note_refusal(a, e):
+    """The code of a refusal for a caller that has to tell it from another one (a verb that prints no contract line): QARGI_MARSHAL_REFUSAL_OUT, when the caller set it."""
+    out = os.environ.get("QARGI_MARSHAL_REFUSAL_OUT")
+    if out:
+        try:
+            with open(out, "w") as f:
+                f.write("%s\n" % refusal_code(e, a)[0])
+        except OSError:
+            pass
+
+
 def refused(a, e, rc):
     """The end of a verb the marshal refused: the block for the verbs that have one, else the plain line; the status RC is the exception's."""
+    note_refusal(a, e)
     if a.verb in BLOCK_VERBS:
         report_refusal(e, a, "marshal " + a.verb)
     else:

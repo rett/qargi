@@ -336,6 +336,13 @@ out=$($F start v1 2>&1); rc=$?
 git -C "$R3" fetch -q origin; git -C "$R3" push -q "$U3" --delete feature/theirs
 out=$($F start theirs 2>&1); rc=$?
 [ $rc = 0 ] && git -C "$R3" rev-parse -q --verify refs/heads/feature/theirs >/dev/null && ok "a stale tracking ref of a branch that is gone from origin does not block the start" || no "start after delete rc=$rc: $out"
+# --- a marshal that refuses the start with a code the owner must act on (here the switch of 0.3.10) stops it before the branch is made
+mkdir -p "$T/s/marshal"; printf '{"backend": "refs", "remote": "origin", "enabled_at": "2026-01-01T00:00:00Z", "words": "w", "integrity": "advisory"}\n' > "$T/s/marshal/app3.enabled"
+out=$($F start oldsw 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "the marshal switch of app3 was written before 0.3.11" <<<"$out" && grep -q "feature start oldsw is refused: the marshal refused it" <<<"$out" && ! grep -q "was not written" <<<"$out" && ! git -C "$R3" rev-parse -q --verify refs/heads/feature/oldsw >/dev/null && ok "feature start with a switch of 0.3.10: the marshal's own refusal, exit 1, and no branch is made" || no "start with an old switch rc=$rc: $out"
+rm -f "$T/s/marshal/app3.enabled"
+out=$($F start oldsw 2>&1); rc=$?
+[ $rc = 0 ] && git -C "$R3" rev-parse -q --verify refs/heads/feature/oldsw >/dev/null && ok "and the same start goes through once the switch is gone" || no "start without the old switch rc=$rc: $out"
 # --- the parking branch: the main checkout rests on it, qargi moves develop under it and fast-forwards it
 R5=$T/app5; O5=$T/origin5.git; git init -q -b master "$R5"; git init -q --bare "$O5"
 echo 0.1.0 > "$R5/VERSION"; git -C "$R5" add -A && git -C "$R5" commit -q -m one && git -C "$R5" branch develop && git -C "$R5" remote add origin "$O5" && git -C "$R5" push -q origin master develop

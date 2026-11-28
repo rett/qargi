@@ -317,8 +317,14 @@ case $verb in
     esac
     if [ -n "$WORKTREE" ]; then wtp=$WT_ROOT/$BR; [ ! -e "$wtp" ] || die "$wtp exists already: nothing was created"; fi
     # the marshal keeps the record (purpose, started) and makes this identity the lead. It is asked first: a shared marshal that cannot be reached
-    # refuses the start (exit 3) before anything is made, unless --assume-unreachable-ok; any other failure leaves the feature without a record
-    mrc=0; marshal_flow marshal_start "$PROJ" "$NAME_ARG" "$PURPOSE" || mrc=$?
+    # refuses the start (exit 3) before anything is made, unless --assume-unreachable-ok; so does one that refuses with a code the owner must act on (an old
+    # switch, a moved or invalid instance, a missing remote, an old key: exit 1); any other failure leaves the feature without a record
+    mrc=0; mcode=$(mktemp "$DA_STATE/.marshal-refusal.XXXXXX" 2>/dev/null) || mcode=''
+    QARGI_MARSHAL_REFUSAL_OUT=$mcode marshal_flow marshal_start "$PROJ" "$NAME_ARG" "$PURPOSE" || mrc=$?
+    if [ "$mrc" = 1 ] && [ -n "$mcode" ] && grep -Eq '^marshal-(switch-old|instance-moved|instance-invalid|remote-absent|key-old)$' "$mcode"; then
+      rm -f "$mcode"; echo "qargi: feature start $NAME_ARG is refused: the marshal refused it (see above); nothing was created" >&2; exit 1
+    fi
+    [ -z "$mcode" ] || rm -f "$mcode"
     if [ "$mrc" = 3 ] && [ -z "$ASSUME_UNREACHABLE" ]; then marshal_unreachable_refuse "$NAME_ARG"; fi
     g branch "$BR" develop
     journal_ref "$REPO" "refs/heads/$BR" "" "$(sha_of "$BR")" feature:start
