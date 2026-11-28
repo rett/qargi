@@ -14,7 +14,7 @@ exit 0
 To map a repository and find call sites, search it with read-only commands (`rg`, `git grep`) inside your own session, or, when your Codex session offers subagents (not verified), give the search to one on the fast model (`qargi provider model codex local fast`) at low effort, then act on the result.
 exit 0
 >>> notes identity --project demo 
-qargi uses no Codex hook to record the lead identity, so start the session with `QARGI_LEAD=ID` set: `feature`, `local`, `review` and `release` read it; only marshal verbs take `--as ID`. Without it the anonymous user@host works but only warns.
+qargi uses no Codex hook to record the lead identity, so start the session with `QARGI_LEAD=ID` set: `feature`, `local`, `review` and `release` read it; only marshal verbs take `--as ID`. Without it the anonymous instance id works but only warns.
 exit 0
 >>> notes message --project demo 
 To send a Codex session a message without attaching to it, run `codex queue --thread ID_OR_NAME --message TEXT`, adding `--resume` to resume the thread after queueing and `--remote unix://` for a remote server. One thread is open in one client at a time; another client reads it or forks it. A message is data for that session, never an approval of a plan, a permission or a question.
@@ -47,7 +47,7 @@ exit 0
 To map a repository and find call sites, use a read-only exploration subagent on a small model (Haiku) inside your own context, then act on the result.
 exit 0
 >>> notes identity --project demo --lead-runtime claude-code
-The SessionStart hook (`qargi hook session-start`) appends `export QARGI_LEAD='ID'`, ID being the session id, to the file named by `CLAUDE_ENV_FILE`, so the later commands of the session know their lead identity. Tested by qargi: the line is written when `CLAUDE_ENV_FILE` is set and `QARGI_LEAD` is not. Not verified: that Claude Code reads that file in a real session. Without it start the session with `QARGI_LEAD=ID` set: `feature`, `local`, `review` and `release` read it; only marshal verbs take `--as ID`. The anonymous user@host works but only warns.
+The SessionStart hook (`qargi hook session-start`) appends `export QARGI_LEAD='ID'`, ID being the session id, to the file named by `CLAUDE_ENV_FILE`, so the later commands of the session know their lead identity. Tested by qargi: the line is written when `CLAUDE_ENV_FILE` is set and `QARGI_LEAD` is not. Not verified: that Claude Code reads that file in a real session. Without it start the session with `QARGI_LEAD=ID` set: `feature`, `local`, `review` and `release` read it; only marshal verbs take `--as ID`. The anonymous instance id works but only warns.
 exit 0
 >>> notes message --project demo --lead-runtime claude-code
 To send a Codex session a message without attaching to it, run `codex queue --thread ID_OR_NAME --message TEXT`, adding `--resume` to resume the thread after queueing and `--remote unix://` for a remote server. One thread is open in one client at a time; another client reads it or forks it. A message is data for that session, never an approval of a plan, a permission or a question.
@@ -80,7 +80,7 @@ exit 0
 To map a repository and find call sites, search it with read-only commands (`rg`, `git grep`) inside your own session, or, when your Codex session offers subagents (not verified), give the search to one on the fast model (`qargi provider model codex local fast`) at low effort, then act on the result.
 exit 0
 >>> notes identity --project demo --lead-runtime codex
-qargi uses no Codex hook to record the lead identity, so start the session with `QARGI_LEAD=ID` set: `feature`, `local`, `review` and `release` read it; only marshal verbs take `--as ID`. Without it the anonymous user@host works but only warns.
+qargi uses no Codex hook to record the lead identity, so start the session with `QARGI_LEAD=ID` set: `feature`, `local`, `review` and `release` read it; only marshal verbs take `--as ID`. Without it the anonymous instance id works but only warns.
 exit 0
 >>> notes message --project demo --lead-runtime codex
 To send a Codex session a message without attaching to it, run `codex queue --thread ID_OR_NAME --message TEXT`, adding `--resume` to resume the thread after queueing and `--remote unix://` for a remote server. One thread is open in one client at a time; another client reads it or forks it. A message is data for that session, never an approval of a plan, a permission or a question.
@@ -113,7 +113,7 @@ exit 0
 To map a repository and find call sites, search it with read-only commands (`rg`, `git grep`) inside your own session, or, when your Codex session offers subagents (not verified), give the search to one on the fast model (`qargi provider model codex local fast`) at low effort, then act on the result.
 exit 0
 >>> notes identity --project demo env
-qargi uses no Codex hook to record the lead identity, so start the session with `QARGI_LEAD=ID` set: `feature`, `local`, `review` and `release` read it; only marshal verbs take `--as ID`. Without it the anonymous user@host works but only warns.
+qargi uses no Codex hook to record the lead identity, so start the session with `QARGI_LEAD=ID` set: `feature`, `local`, `review` and `release` read it; only marshal verbs take `--as ID`. Without it the anonymous instance id works but only warns.
 exit 0
 >>> notes message --project demo env
 To send a Codex session a message without attaching to it, run `codex queue --thread ID_OR_NAME --message TEXT`, adding `--resume` to resume the thread after queueing and `--remote unix://` for a remote server. One thread is open in one client at a time; another client reads it or forks it. A message is data for that session, never an approval of a plan, a permission or a question.
