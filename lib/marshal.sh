@@ -276,6 +276,8 @@ marshal_main() {
   [ -z "$history" ] || opt+=(--history)
   [ -z "$nofetch" ] || opt+=(--no-fetch)
   [ -z "$nowrite" ] || opt+=(--no-write)
+  # forget reaches no backend, so the switch is checked here with the store's own check (a switch written before 0.3.11 is refused as for every other verb); signers is the machine's trust configuration, not a record of the old shape, and works under an old switch
+  [ "$verb" != forget ] || pymod marshal_store switch-check --state "$DA_STATE" --project "$PROJ" || exit $?
   if [ "$verb" = enable ]; then
     local remote facts tok url refs nfiles from prov
     # the checks come first (the remote exists in the repository, the instance id file is usable, the signing key has a principal of its own), then the plan
