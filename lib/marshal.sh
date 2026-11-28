@@ -24,7 +24,7 @@
 # enable without options prints the plan and a plan token; applying is --plan TOKEN --approved WORDS (audit line
 # marshal:enable). enable --remote NAME keeps the shared records on that remote (default: the remote of the switch, else origin; the branches and the ref journal stay
 # on origin). An enable on another remote than the one the stamp $DA_STATE/marshal/PROJECT.remote names, or the first of 0.3.11, empties this machine's cache of the shared
-# records first (the plan says so); a switch written before 0.3.11 is refused by every verb but enable, disable and handoff. The switch is the file $DA_STATE/marshal/PROJECT.enabled, written by marshal_refs.py, never a project
+# records first (the plan says so); a switch written before 0.3.11 is refused by every verb but enable, disable, handoff, signers and key init. The switch is the file $DA_STATE/marshal/PROJECT.enabled, written by marshal_refs.py, never a project
 # answer (project set refuses marshal.* but marshal.lease_minutes). enable and disable, like every verb that changes a record, are
 # refused (exit 2) inside a member run. So are key, signers add|remove, enable --integrity and resign, which are owner verbs too:
 # key init, signers add|remove and enable print a plan and a plan token first and apply with --plan TOKEN --approved WORDS (audit

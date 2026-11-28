@@ -459,11 +459,13 @@ COMMANDS = {
                  "old_records, the count of records of the shape before 0.3.11 that were ignored. "
                  "By default the records are local to this machine; "
                  "marshal enable switches the project to the shared backend, where each record is a commit on refs/qargi/r2/features/NAME of the remote "
-                 "named by --remote (default origin) so several machines and people see the same leads (takeover then waits for the record to stay unchanged for the ttl as seen by "
+                 "named by --remote (default: the remote of the switch, else origin; the branches and the ref journal stay on origin) so several machines and people see the same leads (takeover then waits for the record to stay unchanged for the ttl as seen by "
                  "the taker's own clock). Only the lead pushes those refs; a member run cannot. Records of the shape before 0.3.11 (refs/qargi/features/, "
                  "local P-NAME.json files without record 2, a switch without switch 2) are never read or changed: they are named in a warning, and a switch of that shape is "
-                 "refused until marshal enable is run again on this machine. "
-                 "Exit status 3 means the remote could not be checked. claim and check then refuse, saying what could not be reached (the records of the project on the remote) and why, and change nothing; "
+                 "refused (marshal-switch-old) by every verb but enable, disable, handoff, signers and key init until marshal enable is run again on this machine; "
+                 "the owner's procedure for upgrading a shared project is in docs/flow/marshal.md. "
+                 "A read that fetches nothing (--no-fetch, --no-write or a member run) is refused with exit 1, code marshal-remote-unfetched, until this machine has fetched from the remote since the enable (a status or a check without --no-fetch does it): run qargi marshal status once; repeating it does not cure it. "
+                 "Exit status 3 means the remote could not be checked, or that a fetch failed. claim and check then refuse, saying what could not be reached (the records of the project on the remote) and why, and change nothing; "
                  "with --assume-unreachable-ok they go on (a claim stays provisional until a later verb completes or drops it, a check answers from what this machine fetched last) and the audit log gets a marshal:unreachable-ok line. "
                  "The verbs of the flow that ask the marshal first (feature start, sync, merge, verify and finish) do the same and take the same flag: they refuse with exit 3 and change nothing, and with --assume-unreachable-ok go on and write the same audit line. "
                  "status shows the cache with a 'remote not checked' notice. "
@@ -475,7 +477,7 @@ COMMANDS = {
             "claim": verb("Become the lead of feature NAME (creates the record; refuses when another lead holds it)", [("NAME", "none")],
                           [PROJECT_OPT, AS_OPT, opt("--goal", "what the feature is to achieve", "TEXT"),
                            opt("--as-successor-of", "continue as the lead after a restart: the old lead's id (see marshal handoff)", "ID"), UNREACHABLE_OPT],
-                          desc=("With --as-successor-of ID you take over from the lead ID without the owner's words when that lead's lease is stale and its host, OS user and "
+                          desc=("With --as-successor-of ID you take over from the lead ID without the owner's words when that lead's lease is stale and its instance id (the one of this qargi state) and "
                                 "work tree are yours (a restart gives the session a new id and nothing else that tells it apart). The record keeps its goal, plan and note and "
                                 "names the succession; it is audited as marshal:succession. Any other case is refused: the owner's marshal takeover covers it. "
                                 "feature start continues the same way on its own, and status and check name the command when you look like the restarted lead."),
@@ -518,20 +520,20 @@ COMMANDS = {
             "key": verb("Create this machine's signing key for the marshal records (key init)", [("SUBCOMMAND", "none")],
                         [opt("--principal", "the name the key is trusted under (default qargi- and the first 16 characters of this qargi state's instance id, which key init makes when it is missing)", "ID"), opt("--plan", "the plan token printed by the first run", "TOKEN"), APPROVED],
                         desc=("`key init` makes $QARGI_CONF/credentials/marshal_ed25519 (mode 600), never overwrites it, and prints the signers line to trust on every lead machine. "
-                              "Audited as marshal:key-init. Not available in a member run.")),
+                              "It belongs to this machine, not to a project, so it runs under a switch written before 0.3.11 too. Audited as marshal:key-init. Not available in a member run.")),
             "signers": verb("List, add or remove the keys trusted to sign this project's marshal records (add | remove | list)", [("SUBCOMMAND", "none"), ("[PRINCIPAL]", "none")],
                             [PROJECT_OPT, opt("--line", "the signers line printed by key init (add)", "LINE"), opt("--plan", "the plan token printed by the first run", "TOKEN"), APPROVED],
-                            desc=("Edits $STATE/marshal/PROJECT.signers, which never goes into the repository or the refs. add and remove are audited as marshal:signers and refused in a member run; list is open to members.")),
+                            desc=("Edits $STATE/marshal/PROJECT.signers, which never goes into the repository or the refs. It is this machine's trust configuration, so it works under a switch written before 0.3.11 too (step 3 of the owner's procedure adds signers before enable). add and remove are audited as marshal:signers and refused in a member run; list is open to members.")),
             "resign": verb("Sign an unsigned open record (writes one more revision on top of it)", [("NAME", "none")], [PROJECT_OPT, opt("--plan", "the plan token printed by the first run", "TOKEN"), APPROVED],
                            desc=("Used when moving from advisory to strict. The plan shows the head, its lead and goal and its token covers exactly that head; it is refused for a lead other than the accepted one. "
                                  "Audited as marshal:resign. Not available in a member run.")),
             "forget": verb("Drop this machine's accepted mark of a feature, so a stale mark stops reporting rollback detected", [("NAME", "none")], [PROJECT_OPT, opt("--plan", "the plan token printed by the first run", "TOKEN"), APPROVED],
                            desc=("Only with integrity advisory or strict, and only for a feature that has a mark. The plan shows the mark's revision and commit and its token covers both, so a mark that moved since is refused. "
                                  "After it the next record found for the feature is trusted on first sight again and a rollback against the old revision is no longer detected; the refs on the remote are not touched. "
-                                 "Audited as marshal:forget. Not available in a member run.")),
+                                 "A switch written before 0.3.11 is refused (marshal-switch-old). Audited as marshal:forget. Not available in a member run.")),
             "handoff": verb("Print the note a fresh session starts from, built only from stored facts", [("[NAME]", "none")],
                             [PROJECT_OPT, AS_OPT, opt("--write", "write the note to this new file (mode 600) instead of printing it (with --json: print the document first, then create the file)", "FILE", "file"), opt("--json", "print the same facts as one JSON object of the kind qargi-handoff (qargi help json qargi-handoff)")],
-                            desc=("It needs no lease and changes no record, ref or audit line; only --write FILE makes a file and records when and where the note was written. Nothing is fetched: shared records are read from the cache this host holds, with a note, and a shared marshal that is off or unreachable falls back to the local records. "
+                            desc=("It needs no lease and changes no record, ref or audit line; only --write FILE makes a file and records when and where the note was written. Nothing is fetched: shared records are read from the cache this host holds, with a note, and a shared marshal that is off, whose switch was written before 0.3.11, whose remote this machine has not fetched since the enable, or whose records cannot be read falls back to the local records, with a note (it never refuses for these). "
                                   "The note has the repository path, HEAD there (a detached HEAD is said plainly), develop's sha, the host and whether the qargi data is present on it. "
                                   "Per feature it has the tip, whether the whole-suite run applies to it (the run's command is the project's test_command now, or with declared gates the feature-tier gates in order, `gates: NAME=COMMAND; ...`, as feature verify records them), the agent branches merged into it since it was cut from develop, the unmerged ones prepared against it (as the registry of local runs records) "
                                   "and the commits ahead of develop; with NAME only that feature, otherwise every open one; the agent branches of no open feature are said once, after the features. "
