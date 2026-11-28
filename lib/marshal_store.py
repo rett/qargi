@@ -2153,7 +2153,7 @@ def enable_facts(a):
              "old_switch": old_switch, "refs": 0, "files": [], "provisional": old_provisional(a)}
     if reset:
         facts["refs"] = len(R.cache_refs(a.repo))
-        facts["files"] = [os.path.basename(f) for f in R.cache_files(a.state, a.project)]
+        facts["files"] = [os.path.basename(f) for f in R.cache_files(a.state, a.project, moved=facts["moved_from"] is not None)]
     return facts
 
 
