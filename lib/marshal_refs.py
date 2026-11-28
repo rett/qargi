@@ -29,10 +29,15 @@ Environment: QARGI_REMOTE_TIMEOUT seconds for a fetch or push (default 10); QARG
 Command line (marshal.sh and the tests; python3 -I, standard library only):
   push-check REF               exit 0 when marshal_push may push REF, 2 otherwise; runs no git
   member-check VERB            exit 2 (and say so) inside a member run, else 0
-  switch-write --state S --project P --remote R --words W [--integrity off|advisory|strict]   write $S/marshal/P.enabled;
-                               without --integrity the mode the switch already has is kept
-  switch-remove --state S --project P                       remove it"""
-import argparse, json, os, re, signal, subprocess, sys, time
+  switch-write --state S --project P --remote R --words W [--integrity off|advisory|strict]   write $S/marshal/P.enabled
+                               ({"switch": 2, backend, remote, enabled_at, words[, integrity]}); without --integrity the mode the
+                               switch already has is kept
+  switch-remove --state S --project P                       remove it
+
+The remote stamp $S/marshal/P.remote {"remote": R, "fetched_at": ISO or null} is local, written by enable and by every successful
+fetch, and kept by disable: it says which remote this machine's cache of the shared records came from and whether it was fetched
+from it since the marshal was enabled (stamp_load, stamp_write, reset_cache)."""
+import argparse, fcntl, json, os, re, signal, subprocess, sys, time
 
 ZERO = "0" * 40
 PUSH_RE = re.compile(r"refs/qargi/(features|done)/[a-z0-9]+(-[a-z0-9]+)*")
@@ -55,6 +60,11 @@ def name_ok(name):
 
 def remote_ok(remote):
     return isinstance(remote, str) and REMOTE_RE.fullmatch(remote) is not None
+
+
+def remote_exists(repo, remote):
+    """Does the repository have a remote of this name (git remote get-url)? Nothing is contacted."""
+    return remote_ok(remote) and bool(repo) and run_git(repo, ["remote", "get-url", remote], 30)[0] == 0
 
 
 def clean(s):
@@ -410,7 +420,8 @@ class Signer:
 
 def signer_for(conf, project):
     """The Signer of this machine, or None when it has no key (a record is then written unsigned). The principal is the comment of the
-    public key beside the private one (key init puts it there), else user@host."""
+    public key beside the private one (key init puts it there) when that is a valid principal, else the one 0.3.10 gave a key made without
+    one (marshal_sign.old_default_principal): no other is substituted, and the store refuses to sign with that one (marshal-key-old)."""
     keyfile = key_path(conf) if conf else ""
     if not keyfile or not os.path.lexists(keyfile):
         return None
@@ -422,7 +433,7 @@ def signer_for(conf, project):
             principal = parts[2]
     except S.SignError:
         pass
-    return Signer(project, keyfile, principal or S.default_principal())
+    return Signer(project, keyfile, principal or S.old_default_principal())
 
 
 def write(repo, rec, parent, message, sign=None, kind="features"):
@@ -574,6 +585,7 @@ def switch_path(state, project):
 
 
 MODES = ("off", "advisory", "strict")
+SWITCH_V = 2          # the shape of the switch file; one without "switch": 2 was written before 0.3.11 and is refused until enable is run again
 
 
 def switch_load(state, project):
@@ -587,10 +599,10 @@ def switch_load(state, project):
 
 
 def switch_write(state, project, remote, words, integrity=None):
-    """integrity None keeps the mode a switch already has (enabling again never lowers it); the mode is never kept in refs."""
+    """integrity None keeps the mode a switch already has, of any shape (enabling again never lowers it); the mode is never kept in refs."""
     p = switch_path(state, project)
     old = switch_load(state, project)
-    sw = {"backend": "refs", "remote": remote, "enabled_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "words": words}
+    sw = {"switch": SWITCH_V, "backend": "refs", "remote": remote, "enabled_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "words": words}
     if integrity is None and old.get("integrity") in MODES:
         integrity = old["integrity"]
     if integrity is not None:
@@ -604,6 +616,76 @@ def switch_write(state, project, remote, words, integrity=None):
     os.replace(tmp, p)
 
 
+# ---- the remote stamp ----------------------------------------------------------------------------------------------
+
+def stamp_path(state, project):
+    return os.path.join(state, "marshal", "%s.remote" % project)
+
+
+def stamp_load(state, project):
+    """The stamp {remote, fetched_at} as a dict, None when there is none or it is not usable (a stamp that cannot be read says nothing was fetched)."""
+    try:
+        with open(stamp_path(state, project)) as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(st, dict) or not remote_ok(st.get("remote")) or not (st.get("fetched_at") is None or isinstance(st.get("fetched_at"), str)):
+        return None
+    return st
+
+
+def write_json_atomic(path, doc):
+    """A new file of mode 600 renamed over the name, in a directory of mode 700 (made when missing)."""
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    tmp = "%s.tmp.%d" % (path, os.getpid())
+    with open(tmp, "w") as f:
+        json.dump(doc, f, indent=1)
+        f.write("\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+def stamp_write(state, project, remote, fetched_at=None):
+    write_json_atomic(stamp_path(state, project), {"remote": remote, "fetched_at": fetched_at})
+
+
+def stamp_fetched(state, project, remote):
+    """Has this machine fetched the shared records from `remote` since the marshal was enabled on it (the stamp names it and has a time)?"""
+    st = stamp_load(state, project)
+    return bool(st) and st["remote"] == remote and st.get("fetched_at") is not None
+
+
+def cache_refs(repo):
+    """Every ref of the repository's own refs/qargi/ (the cache of the shared records, and anything else a tool put there), [] when none or git failed."""
+    rc, out, _, _ = run_git(repo, ["for-each-ref", "--format=%(refname)", "refs/qargi"], 30)
+    return [r for r in out.decode("utf-8", "replace").splitlines() if r.startswith("refs/qargi/")] if rc == 0 else []
+
+
+def cache_files(state, project):
+    """The local files that belong to the cache of one remote's records and that a change of remote empties: the observation cache and the r2 acceptance marks (those that exist)."""
+    return [p for p in (observed_path(state, project), os.path.join(state, "features", ".accepted-r2-%s.json" % project)) if os.path.lexists(p)]
+
+
+def reset_cache(repo, state, project, remote):
+    """The reset of an enable that changes the remote of the shared records (or the first one of this release): every local ref under refs/qargi/ is deleted (local
+    only; nothing is pushed), then the observation cache and the r2 acceptance marks, then the stamp is written naming `remote` with no fetch yet, so this machine trusts
+    the first signed records it sees there. Held under the lock of the cache. -> (refs deleted, files deleted)."""
+    os.makedirs(os.path.join(state, "features"), mode=0o700, exist_ok=True)
+    with open(os.path.join(state, "features", ".refs-%s.lock" % project), "a") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        refs = cache_refs(repo)
+        for ref in refs:
+            run_git(repo, ["update-ref", "-d", ref], 30)
+        files = cache_files(state, project)
+        for path in files:
+            try:
+                os.unlink(path)
+            except FileNotFoundError:
+                pass
+        stamp_write(state, project, remote, None)
+    return len(refs), len(files)
+
+
 def main(argv):
     if len(argv) == 2 and argv[0] == "push-check":
         return 0 if ref_ok(argv[1]) else 2
@@ -612,7 +694,7 @@ def main(argv):
     p.add_argument('verb', nargs="?", default="")
     p.add_argument('--state', default="")
     p.add_argument('--project', default="")
-    p.add_argument('--remote', default="origin")
+    p.add_argument('--remote', default="")
     p.add_argument('--words', default="")
     p.add_argument('--integrity', choices=MODES)
     a = p.parse_intermixed_args(argv)   # the optional verb may follow the options (Python before 3.13 needs this)

@@ -424,6 +424,39 @@ ensure_key a "$PA"; ensure_key b "$PB"; ensure_key rs "$PS"
 [ -n "$LA" ] || LA=$(lineof a "$PA"); [ -n "$LB" ] || LB=$(lineof b "$PB"); [ -n "$LS" ] || LS=$(lineof rs "$PS")
 NEEDLE_A=$(sed -n 3p "$(KEY a)" 2>/dev/null)          # a line of the private key, to look for in places it must never be
 
+# ============================================================ (2b) the principal of a key: qargi- and the instance id; the default of 0.3.10 is refused
+# a machine with no instance file: enable makes it, key init without --principal names the signer after its id (the file's, never QARGI_INSTANCE's)
+npush() { local n; n=$(grep -c "^push	" "$LOG" 2>/dev/null); echo "${n:-0}"; }
+make_machine kp; make_machine kq; make_machine ko; make_machine kn
+git -C "$T/m/kp/app" branch feature/kpf develop
+en kp || no "setup: enable of kp"
+KPI=$(jq -r '.id // empty' "$(S kp)/marshal/instance.json" 2>/dev/null)
+{ [ ${#KPI} = 32 ] && [ "$(stat -c %a "$(S kp)/marshal/instance.json")" = 600 ]; } && ok "enable makes the instance file (32 hex, mode 600)" || no "SPEC enable must make the instance id file (id '$KPI')"
+OWN kp key init; rc=$?; KPL=$(grep -m1 'namespaces="qargi-marshal" ssh-ed25519 ' "$T/o" | sed 's/^[[:space:]]*//')
+{ [ $rc = 0 ] && [ "${KPL%% *}" = "qargi-${KPI:0:16}" ] && [ "$(cut -d' ' -f1 "$(KEY kp).pub" >/dev/null; awk '{print $3}' "$(KEY kp).pub")" = "qargi-${KPI:0:16}" ]; } \
+  && ok "key init with no --principal: the signer is qargi- and the first 16 characters of the instance id (the line and the comment of the .pub)" || no "SPEC default principal qargi-ID16 (rc=$rc, line '$KPL', id $KPI): $(out)"
+XE kq QARGI_INSTANCE=a:b marshal key init; grep -q 'qargi- plus 16 hex of the instance id this step makes' "$T/o" && ok "key init's plan says the signer comes from the instance id this step makes, when there is no file yet" || no "SPEC key init plan on a machine with no instance file: $(out)"
+[ ! -e "$(S kq)/marshal/instance.json" ] && ok "the plan of key init makes no instance file" || no "a plan made the instance file"
+tk=$(tokof); XE kq QARGI_INSTANCE=a:b marshal key init --plan "$tk" --approved "$WORDS"; rc=$?; KQI=$(jq -r '.id // empty' "$(S kq)/marshal/instance.json" 2>/dev/null)
+KQL=$(grep -m1 'namespaces="qargi-marshal" ssh-ed25519 ' "$T/o" | sed 's/^[[:space:]]*//')
+{ [ $rc = 0 ] && [ ${#KQI} = 32 ] && [ "${KQL%% *}" = "qargi-${KQI:0:16}" ]; } && ok "key init with QARGI_INSTANCE=a:b set: the principal still comes from the file's id, which key init made" || no "SPEC QARGI_INSTANCE never feeds the principal (rc=$rc, id '$KQI', line '$KQL'): $(out)"
+# enable with integrity on: the default key and --principal qargi pass; the principal of 0.3.10 is refused, as is a key with no .pub comment to read
+en ko; en kn
+OWN ko key init --principal "$(id -un)@$(hostname -s)" >/dev/null 2>&1; OWN kn key init --principal qargi >/dev/null 2>&1
+OWN kp enable --integrity advisory; rc=$?
+{ [ $rc = 0 ] && [ "$(jq -r .integrity "$(EN kp)")" = advisory ]; } && ok "enable --integrity advisory passes for a key with the default principal" || no "SPEC enable passes for the default key (rc=$rc): $(out)"
+OWN kn enable --integrity strict; rc=$?
+{ [ $rc = 0 ] && [ "$(jq -r .integrity "$(EN kn)")" = strict ]; } && ok "enable --integrity strict passes for a key made with --principal qargi" || no "SPEC enable passes for a chosen principal (rc=$rc): $(out)"
+cp "$(EN ko)" "$T/ko.sw"
+XE ko marshal enable --integrity advisory; rc=$?
+{ [ $rc = 1 ] && grep -q "$(id -un)@$(hostname -s)" "$T/e" && grep -q 'principal' "$T/e" && cmp -s "$(EN ko)" "$T/ko.sw"; } && ok "enable --integrity advisory refuses a key whose principal is the OS user and the short host name (exit 1, the switch unchanged)" || no "SPEC marshal-key-old at enable (rc=$rc): $(out)"
+mv "$(KEY kp).pub" "$T/kp.pub.aside"; cp "$(EN kp)" "$T/kp.sw"
+XE kp marshal enable --integrity advisory; rc=$?
+{ [ $rc = 1 ] && grep -q 'principal' "$T/e" && cmp -s "$(EN kp)" "$T/kp.sw"; } && ok "with the .pub moved away enable refuses the same way: a key with no readable comment has the principal of 0.3.10" || no "SPEC key with no .pub (rc=$rc): $(out)"
+P0=$(npush); XE kp marshal claim kpf --as alice --goal g; rc=$?
+{ [ $rc = 1 ] && grep -q 'principal' "$T/e" && [ "$(npush)" = "$P0" ] && [ -z "$(OG for-each-ref refs/qargi 2>/dev/null | grep kpf)" ]; } && ok "a claim with the switch already written refuses the key too and pushes nothing" || no "SPEC signed write with the principal of 0.3.10 (rc=$rc, pushes $P0 -> $(npush)): $(out)"
+mv "$T/kp.pub.aside" "$(KEY kp).pub"
+
 # ============================================================ (3) the signers file
 XE a marshal signers list; [[ -z $(cat "$T/o") || $(cat "$T/o") != *"$PA"* ]] && ok "signers: nothing trusted before the first add" || no "signers list before add: $(out)"
 OWN a signers add --line "this is not a signers line"; rc=$?

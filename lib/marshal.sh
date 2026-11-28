@@ -40,7 +40,7 @@
 # the remote records is updated) and fetches nothing (it implies --no-fetch); the documents of --json then say remote "not-asked".
 #
 # The project answer marshal.lease_minutes is the lease length in minutes (a whole number from 1 to 1440, default 15): qargi project set P marshal.lease_minutes 20.
-# The identity is --as ID, else $QARGI_LEAD, else user@host (anonymous: only ever warns).
+# The identity is --as ID, else $QARGI_LEAD, else the instance id of this qargi state (anonymous: only ever warns; lib/instance_id.py).
 # Tests inject the clock with QARGI_MARSHAL_NOW=<epoch seconds> (honoured by marshal_store.py only) and shorten the
 # renewer's period with QARGI_MARSHAL_RENEW_SEC=<seconds>.
 #
@@ -170,12 +170,12 @@ marshal_main() {
   local verb=${1:-}; shift || true
   local usage="usage: qargi marshal claim|status|set|check|renew|release|take|takeover|finish [NAME] [--project P] [--as ID] [--as-successor-of ID] [--goal T] [--plan T] [--note T] [--status S] [--approved WORDS] [--all] [--history] [--brief] [--json] [--no-fetch] [--no-write] [--assume-unreachable-ok]
        qargi marshal handoff [NAME] [--project P] [--as ID] [--write FILE] [--json]
-       qargi marshal enable [--project P] [--integrity off|advisory|strict] [--plan TOKEN --approved WORDS] | disable [--project P] [--plan TOKEN --approved WORDS]
+       qargi marshal enable [--project P] [--remote NAME] [--integrity off|advisory|strict] [--plan TOKEN --approved WORDS] | disable [--project P] [--plan TOKEN --approved WORDS]
        qargi marshal key init [--principal P] [--plan TOKEN --approved WORDS]
        qargi marshal signers add --line L | remove PRINCIPAL [--project P] [--plan TOKEN --approved WORDS] | list [--project P]
        qargi marshal resign NAME [--project P] [--plan TOKEN --approved WORDS]
        qargi marshal forget NAME [--project P] [--plan TOKEN --approved WORDS]"
-  local name='' PROJ='' as='' all='' brief='' json='' history='' nofetch='' nowrite='' assume='' want sub='' line='' principal='' integ=''
+  local name='' PROJ='' as='' all='' brief='' json='' history='' nofetch='' nowrite='' assume='' want sub='' line='' principal='' integ='' rem=''
   local -a opt=()
   case $verb in
     key) sub=${1:-}; [ "$sub" = init ] || { echo "qargi: $usage" >&2; exit 2; }; shift;;
@@ -186,7 +186,7 @@ marshal_main() {
     signers) [ "$sub" = list ] || python3 -I "$MARSHAL_LIB/marshal_refs.py" member-check "signers $sub" || exit $?;;
   esac
   case $verb in
-    enable) want=' --project --plan --approved --integrity ';;
+    enable) want=' --project --plan --approved --integrity --remote ';;
     key) want=' --principal --plan --approved ';;
     signers) want=' --project --line --plan --approved ';;
     resign|forget) want=' --project --plan --approved ';;
@@ -216,6 +216,7 @@ marshal_main() {
           --line) line=$2;;
           --principal) principal=$2;;
           --integrity) integ=$2;;
+          --remote) rem=$2;;
           --plan) case $verb in enable|key|signers|resign|forget|disable) PLAN_ARG=$2; export PLAN_ARG;; *) opt+=("$1" "$2");; esac;;
           *) opt+=("$1" "$2");;
         esac
@@ -238,18 +239,25 @@ marshal_main() {
   [ "$verb" != status ] || [ -z "$all" ] || [ -z "$name" ] || { echo "qargi: marshal status takes NAME or --all, not both" >&2; exit 2; }
   if [ "$verb" = key ]; then
     # the key belongs to this machine, not to a project
-    local keyf=$DA_CONF/credentials/marshal_ed25519 ktok kline kobj
+    local keyf=$DA_CONF/credentials/marshal_ed25519 ktok kline kobj kprin
     if [ -e "$keyf" ] || [ -L "$keyf" ]; then die "a signing key exists already ($keyf): it is never overwritten; to rotate, remove it yourself (and the .pub beside it), then run key init again"; fi
     kobj=${principal//[[:cntrl:]]/}; kobj=${kobj:-default}   # the object of the record is one clean line of at most 200 characters; the hashed text keeps the principal as given
     ktok=$(printf 'marshal key init %s' "${principal:-default}" | plan_token --basis "words:name" --verb "marshal key" --target "machine:${kobj:0:200}")
     if [ -z "${APPROVED:-}" ] && [ -z "${PLAN_ARG:-}" ]; then
-      echo "would make this machine's signing key $keyf (ed25519, mode 600, no passphrase; it never leaves this machine) for the signer ${principal:-user@host}, and print the line the other machines trust for it"
+      if [ -n "$principal" ]; then kprin=$principal
+      else
+        kprin=$(pymod marshal_store instance-ensure --show --state "$DA_STATE") || exit $?
+        kprin=${kprin:-qargi- plus 16 hex of the instance id this step makes}
+      fi
+      echo "would make this machine's signing key $keyf (ed25519, mode 600, no passphrase; it never leaves this machine) for the signer $kprin, and print the line the other machines trust for it"
       echo "plan token: $ktok   (apply with: qargi marshal key init${principal:+ --principal $principal} --plan $ktok --approved \"...\")"
       exit 0
     fi
     [ -n "${APPROVED:-}" ] || die "key init needs --approved WORDS (the owner's words); run it without options for the plan"
     need_plan "$ktok"
-    kline=$(python3 -I "$MARSHAL_LIB/marshal_sign.py" keygen --key "$keyf" ${principal:+--principal "$principal"}) || exit $?
+    kprin=$principal
+    [ -n "$kprin" ] || kprin=$(pymod marshal_store instance-ensure --state "$DA_STATE") || exit $?   # the instance id is made first: its first 16 characters name the signer
+    kline=$(python3 -I "$MARSHAL_LIB/marshal_sign.py" keygen --key "$keyf" --principal "$kprin") || exit $?
     audit_log "marshal:key-init" "${kline%% *}"
     echo "made $keyf (mode 600); keep it on this machine"
     echo "trust this line on every machine that reads the records, each with: qargi marshal signers add --line '...'"
@@ -267,17 +275,26 @@ marshal_main() {
   [ -z "$nofetch" ] || opt+=(--no-fetch)
   [ -z "$nowrite" ] || opt+=(--no-write)
   if [ "$verb" = enable ]; then
-    local remote=origin tok
-    git -C "$(marshal_repo "$PROJ")" remote get-url "$remote" >/dev/null 2>&1 || die "the repository of $PROJ has no remote '$remote' to keep the shared refs on"
+    local remote facts tok url refs nfiles from prov
+    # the checks come first (the remote exists in the repository, the instance id file is usable, the signing key has a principal of its own), then the plan
+    facts=$(pymod marshal_store enable-check --state "$DA_STATE" --conf "$DA_CONF" --project "$PROJ" --repo "$(marshal_repo "$PROJ")" ${rem:+--remote "$rem"} ${integ:+--integrity "$integ"}) || exit $?
+    remote=$(jq -r '.remote' <<<"$facts"); url=$(jq -r '.url' <<<"$facts")
     tok=$(printf 'marshal enable %s %s%s' "$PROJ" "$remote" "${integ:+ integrity=$integ}" | plan_token --basis "words:name" --verb "marshal enable" --target "$PROJ:$remote")
     if [ -z "${APPROVED:-}" ] && [ -z "${PLAN_ARG:-}" ]; then
-      echo "would switch the marshal of $PROJ on this machine to the shared refs backend: the records live in refs/qargi/ on the remote $remote (claims, renewals and finishes are pushed there)${integ:+, with integrity $integ: off signs and checks nothing, advisory signs and shows whether each record is signed, strict ignores records that are not signed by a trusted key}"
-      echo "plan token: $tok   (apply with: qargi marshal enable --project $PROJ${integ:+ --integrity $integ} --plan $tok --approved \"...\")"
+      echo "would switch the marshal of $PROJ on this machine to the shared refs backend: the records live in refs/qargi/ on the remote $remote ($url) (claims, renewals and finishes are pushed there; the branches and the ref journal stay on origin)${integ:+, with integrity $integ: off signs and checks nothing, advisory signs and shows whether each record is signed, strict ignores records that are not signed by a trusted key}"
+      if [ "$(jq -r '.reset' <<<"$facts")" = true ]; then
+        from=$(jq -r '.moved_from // empty' <<<"$facts"); refs=$(jq -r '.refs' <<<"$facts"); nfiles=$(jq -r '.files | length' <<<"$facts")
+        [ -z "$from" ] || echo "the shared records move from $from to $remote: records on $from are no longer read by this machine; each open feature is claimed again on $remote; a machine still enabled on $from keeps its own records there, and the two do not see each other"
+        echo "this machine will trust the first signed records it sees on $remote: the cache of the shared records is emptied first ($refs local ref(s) under refs/qargi/ and $nfiles local file(s): the observed times and the accepted marks); nothing on any remote changes"
+      fi
+      prov=$(jq -r '.provisional | join(" ")' <<<"$facts")
+      [ -z "$prov" ] || echo "it also removes the provisional claim file(s) made before 0.3.11 (never pushed): $prov"
+      echo "plan token: $tok   (apply with: qargi marshal enable --project $PROJ${rem:+ --remote $rem}${integ:+ --integrity $integ} --plan $tok --approved \"...\")"
       exit 0
     fi
     [ -n "${APPROVED:-}" ] || die "enable needs --approved WORDS (the owner's words); run it without options for the plan"
     need_plan "$tok"
-    python3 -I "$MARSHAL_LIB/marshal_refs.py" switch-write --state "$DA_STATE" --project "$PROJ" --remote "$remote" --words "$APPROVED" ${integ:+--integrity "$integ"} || exit $?
+    pymod marshal_store enable-apply --state "$DA_STATE" --conf "$DA_CONF" --project "$PROJ" --repo "$(marshal_repo "$PROJ")" --remote "$remote" --words "$APPROVED" ${integ:+--integrity "$integ"} || exit $?
     audit_log "marshal:enable" "$PROJ $remote${integ:+ integrity=$integ}"
     # the mode in effect, not only the one asked for: an enable after a disable starts with integrity off and says so
     local eff

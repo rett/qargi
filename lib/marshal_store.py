@@ -72,6 +72,7 @@ Run through lib/marshal.sh; python3 -I, standard library only."""
 import argparse, calendar, fcntl, hashlib, io, json, os, pwd, re, socket, subprocess, sys, time
 
 FMT = "%Y-%m-%dT%H:%M:%SZ"
+RECORD_V = 2          # the shape of a record of this release: {"record": 2, lead: {id, instance, since, ...}}; a record without it was written before 0.3.11 and is ignored
 STATUSES = ("planned", "active", "blocked", "verifying", "released", "finished", "abandoned")
 SETTABLE = ("planned", "active", "blocked", "verifying")
 CAP = 2000
@@ -386,6 +387,48 @@ def write_local(path, rec):
     os.replace(tmp, path)
 
 
+INST_MOD = None
+
+
+def instance_mod():
+    """lib/instance_id.py (the instance id of this qargi state), loaded by path (python -I does not put this directory on sys.path)."""
+    global INST_MOD
+    if INST_MOD is None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("instance_id", os.path.join(os.path.dirname(os.path.realpath(__file__)), "instance_id.py"))
+        INST_MOD = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(INST_MOD)
+    return INST_MOD
+
+
+def instance_refusal(e):
+    """The refusal of an InstanceInvalid (marshal-instance-invalid) or an InstanceMoved (marshal-instance-moved); str(e) is the sentence."""
+    code = "marshal-instance-moved" if isinstance(e, instance_mod().InstanceMoved) else "marshal-instance-invalid"
+    return Refuse(str(e), code)
+
+
+def remote_absent(project, remote):
+    return Refuse("the repository of %s has no remote %s to keep the shared records on: add it (git remote add %s URL) or name another with --remote" % (project, clean(str(remote))[:60], clean(str(remote))[:60]),
+                  "marshal-remote-absent", [("project", project), ("remote", remote)])
+
+
+def switch_old(project):
+    return Refuse("the marshal switch of %s was written before 0.3.11; enable it again on this machine: qargi marshal enable --project %s [--remote NAME] (a plan, then --approved)" % (project, project),
+                  "marshal-switch-old", [("project", project)])
+
+
+def remote_unfetched(project, remote):
+    return Refuse("this machine has not fetched the shared records of %s from %s since the marshal was enabled: run qargi marshal status --project %s once with the remote reachable" % (project, clean(str(remote))[:60], project),
+                  "marshal-remote-unfetched", [("project", project), ("remote", remote)])
+
+
+def key_old(conf, principal):
+    kf = refs_mod().key_path(conf)
+    return Refuse("the signing key of this machine (%s) has the principal %s, the default of qargi before 0.3.11 (the OS user and the short host name joined by @), or no valid principal in %s.pub: move %s and %s.pub aside yourself, run qargi marshal key init "
+                  "(a plan, then --approved), and add the new line to the signers of each machine of the project" % (kf, clean(principal)[:128], kf, kf, kf),
+                  "marshal-key-old", [("principal", principal), ("keyfile", kf)])
+
+
 NOTE_KEYS = ("state", "done_seen")           # keys of the local note of a claim that was not pushed; never part of a pushed record
 REFS_MOD = None
 
@@ -675,6 +718,15 @@ class Integrity:
         return view, base, bad
 
 
+def checked_signer(R, ctx):
+    """The Signer of this machine, or None when it has no key; a key whose principal is the default 0.3.10 gave (the comment of its .pub is missing or not a principal, or
+    it is that default) is refused before anything is written or pushed (marshal-key-old)."""
+    sg = R.signer_for(ctx.conf, ctx.project)
+    if sg is not None and sg.principal == R.sign_mod().old_default_principal():
+        raise key_old(ctx.conf, sg.principal)
+    return sg
+
+
 class RefsBackend:
     """The records are commits on refs/qargi/features/NAME of the project's remote (lib/marshal_refs.py); the repository's own
     refs/qargi/ is their cache. The local file $STATE/features/<project>-<name>.json keeps the flock and holds a claim that has
@@ -723,11 +775,20 @@ class RefsBackend:
             raise Refuse("the shared refs backend needs the project's repository (repo.path)")
         why = None
         self.asked = bool(fetch)
+        if not R.remote_exists(ctx.repo, self.remote):
+            raise remote_absent(ctx.project, self.remote)
+        unfetched = not R.stamp_fetched(ctx.state, ctx.project, self.remote)
+        if unfetched and not fetch:
+            raise remote_unfetched(ctx.project, self.remote)      # nothing was fetched from this remote since the marshal was enabled: the cache is no answer, and repeating this call never cures it
         lk = self.repo_lock(ctx)
         try:
             if fetch:
                 ok, w = R.refresh(ctx.repo, self.remote)
                 why = None if ok else w
+                if not ok and unfetched:
+                    raise Unreachable(unreachable_refusal(ctx, w, ctx.name, "nothing was fetched from %s since the marshal was enabled, so there is no cache to answer from" % self.remote, override=False))
+                if ok and self.persist:
+                    R.stamp_write(ctx.state, ctx.project, self.remote, iso(ctx.t))
             heads = self.heads = {}
             guard = Integrity(self, ctx) if self.integrity != "off" else None
             feats, done, ignored = R.read(ctx.repo, sane, guard.verify if guard else None, heads, guard.prefetch if guard else None)
@@ -834,7 +895,7 @@ class RefsBackend:
         """The Signer for a write, or None (integrity off, or no key in advisory). Strict never writes a record its readers would ignore."""
         if self.integrity == "off":
             return None
-        sg = self.R.signer_for(ctx.conf, ctx.project)
+        sg = checked_signer(self.R, ctx)
         if sg is None and self.integrity == "strict":
             raise Refuse("integrity is strict but this machine has no signing key, so its records would be ignored: qargi marshal key init, then trust the line it prints on every machine (qargi marshal signers add)")
         return sg
@@ -1021,7 +1082,7 @@ def refs_resign(be, ctx, name, expect=None, show=False):
     -> the new rev, or None when the head is signed already. show: nothing is changed, the answer is what would be signed
     ({head, rev, lead, goal}, or None when signed already). expect: the head the plan showed; another head is refused."""
     R = be.R
-    sg = R.signer_for(ctx.conf, ctx.project)
+    sg = checked_signer(R, ctx)
     if sg is None:
         raise Refuse("this machine has no signing key: qargi marshal key init")
     path = ctx.path(name)
@@ -1829,6 +1890,18 @@ def refusal_block(code, pairs, verb, project, out):
         return refusal.refuse("marshal-handoff-file", pairs, verb=verb, project=project, out=out)
     if code == "marshal-remote-unreachable":
         return refusal.refuse("marshal-remote-unreachable", pairs, verb=verb, project=project, out=out)
+    if code == "marshal-instance-invalid":
+        return refusal.refuse("marshal-instance-invalid", pairs, verb=verb, project=project, out=out)
+    if code == "marshal-instance-moved":
+        return refusal.refuse("marshal-instance-moved", pairs, verb=verb, project=project, out=out)
+    if code == "marshal-switch-old":
+        return refusal.refuse("marshal-switch-old", pairs, verb=verb, project=project, out=out)
+    if code == "marshal-remote-absent":
+        return refusal.refuse("marshal-remote-absent", pairs, verb=verb, project=project, out=out)
+    if code == "marshal-key-old":
+        return refusal.refuse("marshal-key-old", pairs, verb=verb, project=project, out=out)
+    if code == "marshal-remote-unfetched":
+        return refusal.refuse("marshal-remote-unfetched", pairs, verb=verb, project=project, out=out)
     return refusal.refuse("marshal-refused", [], verb=verb, project=project, out=out)
 
 
@@ -1892,27 +1965,124 @@ def choose_backend(a):
             raise Refuse("the marshal switch %s cannot be read (%s); fix it, or remove it with the marshal disable verb" % (p, e))
         if not isinstance(sw, dict):
             raise Refuse("the marshal switch %s is not a JSON object; fix it, or remove it with the marshal disable verb" % p)
+        if type(sw.get("switch")) is not int or sw["switch"] != refs_mod().SWITCH_V:
+            raise switch_old(a.project)
         be, remote, integrity = sw.get("backend"), sw.get("remote"), sw.get("integrity", "off")
         if integrity not in ("off", "advisory", "strict"):
             raise Refuse("the integrity %r in the marshal switch %s is unknown (off, advisory or strict); fix it with: qargi marshal enable --integrity MODE" % (clean(str(integrity))[:40], p))
     if be == "local":
         return LocalBackend()
     if be == "refs":
-        remote = remote or "origin"
         if not isinstance(remote, str) or not refs_mod().remote_ok(remote):
             raise Refuse("the marshal remote %r is not a remote name" % (remote,))
         return RefsBackend(remote, integrity)
     raise Refuse("the marshal backend %r is unknown (local or refs)" % (be,))
 
 
+# ---- the verbs that need no backend: the instance id, enable ---------------------------------------------------------------
+# Run through lib/marshal.sh before it prints a plan or applies one (a refusal needs the literal refusal sites of this file; marshal.sh has none of its own).
+
+def v_instance_ensure(a):
+    """key init: make the instance id file when it is missing (--show: only look) and print the signing principal it gives, qargi- and the first 16 characters of the
+    file's id (empty with --show when there is no file). A malformed file or a moved state is a refusal."""
+    inst = instance_mod()
+    try:
+        if a.show:
+            if inst.read(a.state).state == "moved":
+                raise inst.InstanceMoved(inst.moved_text(inst.path(a.state)))
+        else:
+            inst.ensure(a.state)
+        print(inst.principal(a.state) or "")
+    except (inst.InstanceInvalid, inst.InstanceMoved) as e:
+        raise instance_refusal(e)
+
+
+def shown_url(url):
+    """A remote's URL without the user name and password a URL may carry (the plan is printed and logged)."""
+    return re.sub(r"^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@", r"\1", url.strip())
+
+
+def enable_facts(a):
+    """The checks of enable before a plan or an apply, in the order of the design: the remote exists in the repository, the instance id file is usable and not moved,
+    and with integrity on the key of this machine has a principal of its own -> the facts of the plan as a dict. Changes nothing."""
+    R, inst = refs_mod(), instance_mod()
+    sw = R.switch_load(a.state, a.project)
+    old_switch = bool(sw) and sw.get("switch") != R.SWITCH_V
+    remote = a.remote or (sw["remote"] if not old_switch and R.remote_ok(sw.get("remote")) else "origin")
+    if not R.remote_exists(a.repo, remote):
+        raise remote_absent(a.project, remote)
+    try:
+        if inst.read(a.state).state == "moved":
+            raise inst.InstanceMoved(inst.moved_text(inst.path(a.state)))
+    except (inst.InstanceInvalid, inst.InstanceMoved) as e:
+        raise instance_refusal(e)
+    integrity = a.integrity or (sw.get("integrity") if sw.get("integrity") in R.MODES else "off")
+    if integrity != "off":
+        sg = R.signer_for(a.conf, a.project)
+        if sg is not None and sg.principal == R.sign_mod().old_default_principal():
+            raise key_old(a.conf, sg.principal)
+    stamp = R.stamp_load(a.state, a.project)
+    reset = not (stamp and stamp["remote"] == remote)
+    url = (git_at(a.repo, "remote", "get-url", remote) or "").strip()
+    facts = {"remote": remote, "url": shown_url(url), "integrity": integrity, "reset": reset, "moved_from": stamp["remote"] if stamp and stamp["remote"] != remote else None,
+             "old_switch": old_switch, "refs": 0, "files": [], "provisional": old_provisional(a)}
+    if reset:
+        facts["refs"] = len(R.cache_refs(a.repo))
+        facts["files"] = [os.path.basename(f) for f in R.cache_files(a.state, a.project)]
+    return facts
+
+
+def old_provisional(a):
+    """The names of this project's provisional claim files that were made before 0.3.11 (a claim that was never pushed; they are never pushed or adopted now)."""
+    out, prefix = [], a.project + "-"
+    try:
+        entries = sorted(os.listdir(os.path.join(a.state, "features")))
+    except OSError:
+        return out
+    for f in entries:
+        if f.startswith(prefix) and f.endswith(".json") and NAME_RE.match(f[len(prefix):-5]):
+            rec = soft_rec(os.path.join(a.state, "features", f))
+            if rec and rec.get("state") == "provisional" and rec.get("record") != RECORD_V:
+                out.append(f[len(prefix):-5])
+    return out
+
+
+def v_enable_check(a):
+    """The checks of enable and the facts of its plan, as one JSON object on standard output (lib/marshal.sh reads it with jq)."""
+    print(json.dumps(enable_facts(a)))
+
+
+def v_enable_apply(a):
+    """An applied enable, in this order: the instance id is made (a refusal leaves everything as it was), the reset of the cache when the remote changes or this is the first
+    enable of this release, the provisional claim files made before 0.3.11 removed, the switch written."""
+    R, inst = refs_mod(), instance_mod()
+    if not " ".join((a.words or "").split()):
+        raise Refuse("enable needs the owner's words")
+    facts = enable_facts(a)
+    try:
+        inst.ensure(a.state)
+    except (inst.InstanceInvalid, inst.InstanceMoved) as e:
+        raise instance_refusal(e)
+    if facts["reset"]:
+        refs, files = R.reset_cache(a.repo, a.state, a.project, facts["remote"])
+        print("reset the cache of the shared records: %d local ref(s) under refs/qargi/ and %d local file(s) (%s) removed; nothing on any remote was changed" % (refs, files, ", ".join(facts["files"]) or "none"))
+    for n in facts["provisional"]:
+        try:
+            os.unlink(os.path.join(a.state, "features", "%s-%s.json" % (a.project, n)))
+        except FileNotFoundError:
+            continue
+        print("dropped the provisional claim of %s made before 0.3.11 (it was never pushed): claim it again" % n)
+    R.switch_write(a.state, a.project, facts["remote"], a.words, a.integrity or None)
+
+
 def main(argv):
     # flags are single-quoted: tests/test_help.py treats a double-quoted option string as a user-facing option that commands.py must
     # describe; --state, --repo, --conf, --ttl, --purpose, --lenient, --renew, --backend, --remote, --show, --need-remote and --expect-head are only passed by lib/marshal.sh (or come from the switch file)
     p = argparse.ArgumentParser(prog="marshal_store.py")
-    p.add_argument("verb", choices=["claim", "start", "status", "set", "check", "renew", "release", "take", "takeover", "finish", "resign"])
+    p.add_argument("verb", choices=["claim", "start", "status", "set", "check", "renew", "release", "take", "takeover", "finish", "resign", "instance-ensure", "enable-check", "enable-apply"])
     p.add_argument("name", nargs="?")
     p.add_argument('--state', required=True)
-    p.add_argument('--project', required=True)
+    p.add_argument('--project', default="")
     p.add_argument('--repo', default="")
     p.add_argument('--conf', default="")
     p.add_argument('--ttl', type=int, default=15)
@@ -1932,10 +2102,17 @@ def main(argv):
     p.add_argument('--expect-head', dest="expect_head")
     p.add_argument('--need-remote', dest="need_remote", action="store_true")
     p.add_argument('--no-write', dest="no_write", action="store_true")
+    p.add_argument('--integrity'), p.add_argument('--words')
     a = p.parse_intermixed_args(argv)   # NAME comes after the options: Python before 3.13 would take an empty optional positional too early
-    if a.verb not in ("status", "check") and not a.name:
+    plan_verbs = ("instance-ensure", "enable-check", "enable-apply")         # the verbs of the machine or of enable: no feature, no backend
+    if a.verb != "instance-ensure" and not a.project:
+        return usage_exit("%s needs --project" % a.verb)
+    if a.verb not in ("status", "check") + plan_verbs and not a.name:
         return usage_exit("%s needs a feature NAME" % a.verb)
     try:
+        if a.verb in plan_verbs:
+            globals()["v_" + a.verb.replace("-", "_")](a)
+            return 0
         ctx = Ctx(a, choose_backend(a))
         if ctx.be.refs and ctx.be.member and a.verb not in ("status", "check"):
             return usage_exit("marshal %s is not available in a member run: a member never changes the shared marshal or pushes; the lead does" % a.verb)

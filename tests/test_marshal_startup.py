@@ -29,11 +29,13 @@ class Ceiling(unittest.TestCase):
             def git(*a):
                 return subprocess.run(["git", "-C", h.repo] + list(a), check=True, capture_output=True, env=h.env)
             git("init", "-q", ".")
+            git("remote", "add", "origin", "/nonexistent/origin.git")        # the store checks that the switch's remote exists, and asks nothing of it (--no-fetch)
             line = MS.keygen(os.path.join(h.conf, "credentials", "marshal_ed25519"), "lead@host")
             os.makedirs(os.path.join(h.state, "marshal"))
             MS.signers_add(os.path.join(h.state, "marshal", "alpha.signers"), line)
             with open(os.path.join(h.state, "marshal", "alpha.enabled"), "w") as f:
-                json.dump({"backend": "refs", "remote": "origin", "enabled_at": "2026-01-01T00:00:00Z", "words": "w", "integrity": "strict"}, f)
+                json.dump({"switch": 2, "backend": "refs", "remote": "origin", "enabled_at": "2026-01-01T00:00:00Z", "words": "w", "integrity": "strict"}, f)
+            MR.stamp_write(h.state, "alpha", "origin", "2026-01-01T00:00:00Z")      # a read that fetches nothing answers only after one fetch from the switch's remote
             signer = MR.signer_for(h.conf, "alpha")
             self.assertIsNotNone(signer)
             when = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
