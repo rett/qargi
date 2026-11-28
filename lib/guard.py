@@ -150,7 +150,8 @@ Marshal: the feature marshal (`qargi marshal`) is changed only by the lead. The 
     with the key), refused with their own reason; and a write to the allowed signers ($QARGI_STATE/marshal/<project>.signers, under
     the marshal/ root above) or to the acceptance marks ($QARGI_STATE/features/.accepted-<project>.json, under features/), which the
     refusal names;
-  - setting or unsetting QARGI_LEAD (the lead identity): an assignment, export, declare, printf -v, read or mapfile, unset or env -u in a command.
+  - setting or unsetting QARGI_LEAD (the lead identity) or QARGI_INSTANCE (the id of this qargi instance, which a record names beside the lead id):
+    an assignment, export, declare, printf -v, read or mapfile, unset or env -u in a command.
 Signing key: the one credential a member may not even read is the lead's signing key for the marshal records,
   credentials/marshal_* (the private key and its public half) in any of the configuration directories above. The guard refuses
   the Read and Grep tools on it, and a Bash segment with any word that names it: after ~ and variables, braces,
@@ -1135,7 +1136,7 @@ BODY_WORDS = re.compile(r"[\s,{}]+")                         # a brace word ({qa
 ANSI_QUOTED = re.compile(r"\$['\"]")                         # $'..' and $".." spell words the plain split reads as the string they stand for (ansi_c)
 PROSE_WORD = re.compile(r"^[A-Za-z]+[,.:;!?]?$")
 BODY_NAMES = frozenset(SCRIPTS) | {"project"}               # a line of a body that starts a command with one of these names is a lead-only verb the receiver could run later
-BODY_MARKS = ("QARGI_LEAD", "QARGI_NESTED", MEMBER_MARK, KEY_PREFIX)   # and so is a line that sets one of the lead's variables or names the signing key
+BODY_MARKS = ("QARGI_LEAD", "QARGI_INSTANCE", "QARGI_NESTED", MEMBER_MARK, KEY_PREFIX)   # and so is a line that sets one of the lead's variables or names the signing key
 BODY_LEADS = WRAP | SHELLS | {"eval", "source", ".", "if", "then", "do", "else", "elif", "while", "until", "!", "python", "python3", "perl", "ruby", "node", "make", "doas", "coproc"}   # words that put a command after them
 
 
@@ -1153,7 +1154,7 @@ def runs_something(words):
 def starts_lead_verb(line):
     """True when a line of a heredoc body starts a command that the guard refuses, or sets a variable it protects: a command with the name of qargi or of one of its
     scripts (also behind sudo, env, a shell, a keyword, a redirection, a brace word: `then qargi upgrade`, `bash -c qargi upgrade`, `{qargi,x} upgrade`), the word
-    project, QARGI_LEAD, QARGI_NESTED, QARGI_MEMBER_RUN, marshal_ (the signing key), and a $'..' or $".." that could spell any of them. A name in the middle of a
+    project, QARGI_LEAD, QARGI_INSTANCE, QARGI_NESTED, QARGI_MEMBER_RUN, marshal_ (the signing key), and a $'..' or $".." that could spell any of them. A name in the middle of a
     sentence (`the project set of answers`) is no command."""
     if ANSI_QUOTED.search(line):
         return True
@@ -2993,12 +2994,14 @@ def names_lead(t, name="QARGI_LEAD"):
 
 
 def lead_refusal(toks, i):
-    """The reason a segment (its words toks, the program at i) sets or unsets QARGI_LEAD, or None. The names it sets are env_names()'s, as for QARGI_NESTED
+    """The reason a segment (its words toks, the program at i) sets or unsets QARGI_LEAD or QARGI_INSTANCE, or None. The names it sets are env_names()'s, as for QARGI_NESTED
     (VAR=x in front, export|declare|... NAME, printf -v NAME and -vNAME, read|mapfile NAME); names_lead() adds the words that unset it (unset NAME, env -u
     NAME) and the operands of the builtins."""
     prog, rest = (os.path.basename(toks[i]), toks[i + 1:]) if i < len(toks) else ("", [])
     if "QARGI_LEAD" in env_names(toks, i) or any(names_lead(t) for t in toks[:i + 1]) or (prog in LEAD_BUILTINS and any(names_lead(t) for t in rest)):
         return MarshalReason("setting or unsetting QARGI_LEAD changes who the lead is and is not available to an agent; " + MARSHAL_NOTE)
+    if "QARGI_INSTANCE" in env_names(toks, i) or any(names_lead(t, "QARGI_INSTANCE") for t in toks[:i + 1]) or (prog in LEAD_BUILTINS and any(names_lead(t, "QARGI_INSTANCE") for t in rest)):
+        return MarshalReason("setting or unsetting QARGI_INSTANCE changes which qargi instance the lead's records name, as QARGI_LEAD changes who the lead is, and is not available to an agent; " + MARSHAL_NOTE)
     if MEMBER_MARK in env_names(toks, i) or any(names_lead(t, MEMBER_MARK) for t in toks[:i + 1]) or (prog in LEAD_BUILTINS and any(names_lead(t, MEMBER_MARK) for t in rest)):
         return MarshalReason("setting or unsetting %s removes the mark that tells the marshal a member is running, so that its commands renew nothing, and is not available to an agent; %s"
                              % (MEMBER_MARK, MARSHAL_NOTE))
