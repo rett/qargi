@@ -128,7 +128,7 @@ ST() { REAL_SSHK=$REALSSHK REAL_GIT=$REALGIT python3 -I "$T/sigtool.py" "$@"; }
 : > "$T/ste"
 vok() { ST check "$ORIGIN" "$1" app "$2" "$3" 2>"$T/ste"; }          # COMMIT KIND SIGNERS-FILE
 chain_ok() { # REF SIGNERS: every commit on the ref verifies, parent signed, and the revs go up
-  local c kind=${1#refs/qargi/} prev=0 rv; kind=${kind%%/*}
+  local c kind=${1#refs/qargi/r2/} prev=0 rv; kind=${kind%%/*}
   for c in $(OG rev-list --reverse "$1"); do
     vok "$c" "$kind" "$2" || { echo "commit $c: $(cat "$T/ste" 2>/dev/null)"; return 1; }
     rv=$(OG cat-file -p "$c:record.json" | jq -r .rev); [ "$rv" -gt "$prev" ] 2>/dev/null || { echo "rev $rv not above $prev"; return 1; }; prev=$rv
@@ -154,7 +154,7 @@ forge() { # KIND FEATURE PARENT|- KEYFILE NS RECFILE [MODE]: a commit with a sig
   blob=$(OG hash-object -w "$rec"); trr=$(printf '100644 blob %s\trecord.json\n' "$blob" | OG mktree)
   if [ "$parent" = - ]; then OG commit-tree -m "$msg" "$trr"; else OG commit-tree -p "$parent" -m "$msg" "$trr"; fi
 }
-plantf() { local c; c=$(forge "$@") && OG update-ref "refs/qargi/$1/$2" "$c"; }    # plantf KIND FEATURE ... (as forge)
+plantf() { local c; c=$(forge "$@") && OG update-ref "refs/qargi/r2/$1/$2" "$c"; }    # plantf KIND FEATURE ... (as forge)
 copyto() { # SRCREF DSTREF JQFILTER: a root commit at DSTREF with the message of SRCREF's head and its record changed by the filter
   local c blob trr msg new
   c=$(oref "$1"); msg=$(OG show -s --format=%B "$c")
@@ -512,7 +512,7 @@ XE ro marshal status s2; rc=$?
 { [ $rc = 0 ] && grep -q bob <(out) && ! grep -qiwE 'warn(ing|ed|s)?|invalid' <(out); } && ok "old client: an integrity-off reader reads a signed record (extra keys, signature in the message) without complaint" || no "SPEC old clients read signed records (rc=$rc): $(out)"
 XE a marshal finish s1 --as alice; rc=$?
 [ $rc = 0 ] && [ "$(oref $S1)" = none ] && chain_ok refs/qargi/r2/done/s1 "$(SIG a)" >/dev/null && ok "signed finish: refs/qargi/r2/done/s1 is signed with kind done" || no "SPEC signed finish (rc=$rc): $(out); $(cat "$T/ste" 2>&1)"
-! OG cat-file --batch-all-objects --batch | grep -aq 'namespaces="qargi-marshal"' && [ "$(OG for-each-ref --format='%(refname)' | grep -vc '^refs/\(qargi/\(features\|done\)/\|heads/\)')" = 0 ] \
+! OG cat-file --batch-all-objects --batch | grep -aq 'namespaces="qargi-marshal"' && [ "$(OG for-each-ref --format='%(refname)' | grep -vc '^refs/\(qargi/r2/\(features\|done\)/\|heads/\)')" = 0 ] \
   && ok "refs: no signers line and no ref outside refs/qargi/r2/features, done and heads on the origin" || no "signers line or a stray ref on the origin: $(OG for-each-ref)"
 
 # ============================================================ (6) ssh-keygen that hangs: bounded, cannot verify
