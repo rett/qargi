@@ -203,7 +203,7 @@ class Ctx:
 
     def warn_anon(self):
         if self.anon:
-            print("qargi: warning: anonymous identity %s (every session of this qargi instance is the same lead): set QARGI_LEAD or pass --as" % (self.id or "(none: this qargi state has no instance id yet)"), file=sys.stderr)
+            print("qargi: warning: anonymous identity %s (every session of this qargi instance is the same lead): set QARGI_LEAD or pass --as" % (self.id or ("(none: this qargi state moved, see the warning above)" if self.instance_state == "moved" else "(none: this qargi state has no instance id yet)")), file=sys.stderr)
 
 
 # ---- records -------------------------------------------------------------------------------------------------------

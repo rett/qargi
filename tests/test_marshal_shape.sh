@@ -251,6 +251,8 @@ MV status --all --json; rc=$?
 MV check g1 --json --as alice; rc=$?
 { [ $rc = 1 ] || [ $rc = 0 ]; } && ! jq -e '.answer == "yours"' "$T/o" >/dev/null 2>&1 && ok "moved state: nothing is yours, not even the lead id of the original machine" || no "SPEC moved check (rc=$rc): $(out)"
 MV check g1 --as alice; { [ $? = 1 ] && grep -q "is led by alice" "$T/e"; } && ok "moved state: check as the original lead id is a refusal (held), not yours" || no "SPEC moved text check: $(out)"
+MV check g1 --json; rc=$?
+{ [ $rc = 0 ] || [ $rc = 1 ]; } && grep -q "anonymous identity (none: this qargi state moved" "$T/e" && ! grep -q "no instance id yet" "$T/e" && ok "moved state: the anonymous warning says the state moved, not that it has no instance id" || no "SPEC moved anonymous warning (rc=$rc): $(out)"
 mkdir -p "$T/s.moved/marshal"; cp "$T/s.moved/marshal/instance.json" "$T/inst.moved"
 XE a marshal status g1 >/dev/null 2>&1
 # an applied enable in a moved state refuses and leaves everything as it was
