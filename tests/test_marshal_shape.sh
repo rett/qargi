@@ -71,10 +71,17 @@ mach a; mach b; mach l; mach s; mach m
 
 # ============================================================ (1) an old switch is refused; a re-enable keeps its integrity mode
 mkdir -m 700 "$(S a)/marshal"; printf '{"backend": "refs", "remote": "origin", "enabled_at": "2026-01-01T00:00:00Z", "words": "w", "integrity": "advisory"}\n' > "$(EN a)"
-for v in "claim a --as alice" "check a --as alice" "status a" "renew a --as alice" "set a --as alice --goal g" "finish a --as alice" "forget a" "signers list" "signers add --line p" "signers remove p"; do
+for v in "claim a --as alice" "check a --as alice" "status a" "renew a --as alice" "set a --as alice --goal g" "finish a --as alice" "forget a"; do
   rk a marshal $v; { [ $RC = 1 ] && grep -q "marshal switch of app was written before 0.3.11; enable it again on this machine: qargi marshal enable --project app" "$T/e"; } \
     && ok "an old switch: marshal $v is refused (exit 1) with the way out" || no "SPEC marshal-switch-old for $v (rc=$RC): $(out)"
 done
+# signers is this machine's trust configuration: it works under an old switch (step 3 of the upgrade adds signers before step 4's enable)
+ssh-keygen -q -t ed25519 -N '' -f "$T/oldsw.key" >/dev/null 2>&1; SL="pold namespaces=\"qargi-marshal\" $(cut -d' ' -f1,2 "$T/oldsw.key.pub")"
+OWN a signers add --line "$SL" >/dev/null 2>&1; rc=$?
+{ [ $rc = 0 ] && grep -qF "$SL" "$(S a)/marshal/app.signers"; } && ok "an old switch: marshal signers add works (exit 0) and the signers file has the line" || no "SPEC signers add under an old switch (rc=$rc): $(cat "$(S a)/marshal/app.signers" 2>&1) $(out)"
+rk a marshal signers list; { [ $RC = 0 ] && grep -q "^pold .*$(cut -d' ' -f2 "$T/oldsw.key.pub")" "$T/o"; } && ok "an old switch: marshal signers list works (exit 0) and shows the line" || no "SPEC signers list under an old switch (rc=$RC): $(out)"
+OWN a signers remove pold >/dev/null 2>&1; rc=$?
+{ [ $rc = 0 ] && ! grep -q '^pold ' "$(S a)/marshal/app.signers"; } && ok "an old switch: marshal signers remove works (exit 0) and the line is gone" || no "SPEC signers remove under an old switch (rc=$rc): $(cat "$(S a)/marshal/app.signers" 2>&1) $(out)"
 rk a marshal status a; code_is marshal-switch-old 1 && ok "status: the contract line names marshal-switch-old" || no "SPEC switch-old line: $(out)"
 rk a marshal check a --json; { code_is marshal-switch-old 1 && [ ! -s "$T/o" ]; } && ok "check --json: marshal-switch-old and no document" || no "SPEC switch-old json: $(out)"
 OWN a enable; rc=$?
