@@ -185,6 +185,17 @@ jq -nc '{purpose:"was mine", started:"2026-01-01T00:00:00Z"}' > "$(S l)/features
 XE l feature list; { grep -q "feature/lb3: .*no purpose recorded" "$T/o" && ! grep -q "was mine" "$T/o"; } && ok "feature list: the purpose of a local file of the old shape is not shown (no purpose recorded)" || no "SPEC feature list of an old file: $(out)"
 XE l marshal claim lb3 --as carol --goal g >/dev/null 2>&1; jq '.purpose = "kept"' "$(S l)/features/app-lb3.json" > "$T/lb3.json" && cp "$T/lb3.json" "$(S l)/features/app-lb3.json"
 XE l feature list; grep -q "feature/lb3: .*kept" "$T/o" && ok "feature list: the purpose of a record of this shape is shown" || no "SPEC feature list of a record of this shape: $(out)"
+# a 0.3.10 binary on the same state keeps "record": 2 when it rewrites a file, and writes a lead of its own shape (user, host, no instance)
+git -C "$T/m/l/app" branch feature/lb4 develop
+jq -nc '{record:2, purpose:"", feature:"lb4", project:"app", status:"active", rev:3, renewed_at:"2026-01-01T00:00:00Z", lead:{id:"bob", user:"u", host:"h", since:"2026-01-01T00:00:00Z", worktree:"/w"}}' > "$(S l)/features/app-lb4.json"
+XE l marshal status --all --history --json; rc=$?
+{ [ $rc = 0 ] && valid qargi-marshal-status && jq -e '.old_records == 2 and ([.features[] | select(.feature == "lb4")] | all(.lead == null and .status == "unled" and .rev == 0))' "$T/o" >/dev/null && [ ! -s "$T/e" ]; } && ok "local: a file of record 2 whose lead has a user and a host and no instance is of the old shape: status --json is valid, old_records counts it, its feature is unled" || no "SPEC local r2 file of an old lead (rc=$rc): $(head -c 300 "$T/o") $(cat "$T/v" "$T/e")"
+XE l marshal check lb4 --json; rc=$?
+{ [ $rc = 0 ] && valid qargi-marshal-check && jq -e '.answer == "free" and .lead == null and .old_records == 2' "$T/o" >/dev/null; } && ok "local: check of it is free, valid, and counts it" || no "SPEC local r2 file of an old lead, check (rc=$rc): $(head -c 300 "$T/o") $(cat "$T/v" "$T/e")"
+jq -nc '{record:2, purpose:"", feature:"lb4", project:"app", status:"active", rev:3, renewed_at:"2026-01-01T00:00:00Z", lead:{id:"bob", instance:"i-1", user:"u", since:"2026-01-01T00:00:00Z"}}' > "$(S l)/features/app-lb4.json"
+XE l marshal status --all --history --json; rc=$?
+{ [ $rc = 0 ] && valid qargi-marshal-status && jq -e '.old_records == 2 and ([.features[] | select(.feature == "lb4")] | all(.lead == null and .status == "unled" and .rev == 0))' "$T/o" >/dev/null; } && ok "local: a lead with an instance and also a user is of the old shape too" || no "SPEC local r2 file with a user (rc=$rc): $(head -c 300 "$T/o") $(cat "$T/v" "$T/e")"
+rm -f "$(S l)/features/app-lb4.json"
 OWN l enable >/dev/null 2>&1
 
 # ============================================================ (7) the lead has a work tree key, salted per instance; the same lead id on two instances is two leads

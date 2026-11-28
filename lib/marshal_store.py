@@ -225,11 +225,21 @@ def is_r2(rec):
     return isinstance(rec, dict) and type(rec.get("record")) is int and rec["record"] == RECORD_V
 
 
+def local_r2(rec):
+    """Is this a local file of this release: "record": 2 and a lead that is null or names a valid instance and no user and no host? A 0.3.10 binary on the same state keeps
+    "record" when it rewrites the file but writes a lead of its own shape (user, host, no instance): that file is of the shape before 0.3.11, as `sane` takes it on the refs backend."""
+    if not is_r2(rec):
+        return False
+    ld = rec.get("lead")
+    return ld is None or (isinstance(ld, dict) and isinstance(ld.get("instance"), str) and ID_RE.fullmatch(ld["instance"]) is not None
+                          and "user" not in ld and "host" not in ld)
+
+
 def r2_rec(path):
     """The record of a local file; None when there is none or the file is of the shape before 0.3.11 (it is named in a warning, never read, replaced by a claim or a start).
     Its values are shown as it holds them: one the document does not allow is a defect when a document is made (exit 70), as before."""
     rec = read_rec(path)
-    return rec if is_r2(rec) else None
+    return rec if local_r2(rec) else None
 
 
 def same_lead(a, b):
@@ -421,7 +431,7 @@ class LocalBackend:
             for f in sorted(os.listdir(os.path.join(ctx.state, "features"))):
                 if f.startswith(prefix) and f.endswith(".json") and NAME_RE.match(f[len(prefix):-5]):
                     rec = soft_rec(os.path.join(ctx.state, "features", f))
-                    if rec is not None and not is_r2(rec):
+                    if rec is not None and not local_r2(rec):
                         out.append(f[len(prefix):-5])
         except OSError:
             pass
