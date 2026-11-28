@@ -83,6 +83,8 @@ OWN a enable --integrity off >/dev/null 2>&1
 OWN b enable >/dev/null 2>&1; OWN s enable >/dev/null 2>&1
 
 # ============================================================ (2) refs of the namespace before: named in one warning, never read, never pushed to
+XE s marshal status z --json; rc=$?
+{ [ $rc = 0 ] && jq -e '.old_records == 0 and .backend == "refs"' "$T/o" >/dev/null && ! grep -q "ignoring" "$T/e"; } && ok "refs backend, no old ref on the remote: old_records is 0 and there is no warning" || no "SPEC old_records 0 with no old refs (rc=$rc): $(head -c 300 "$T/o") $(cat "$T/e")"
 for n in a b c d e; do plant "refs/qargi/features/$n" "$(old_rec "$n" "$([ "$n" = a ] && echo alice || echo zed)")"; done
 plant refs/qargi/features/f '{"junk": true}'
 OLDA=$(oref refs/qargi/features/a)
@@ -99,7 +101,7 @@ XE b marshal check a --as alice; rc=$?
 XE a marshal claim a --as alice --goal fresh; rc=$?
 { [ $rc = 0 ] && [ "$(jq -r '.rev, .record, .goal' <(orec refs/qargi/r2/features/a) | tr '\n' ' ')" = "1 2 fresh " ] && [ "$(oref refs/qargi/features/a)" = "$OLDA" ]; } && ok "claim a: writes refs/qargi/r2/features/a at rev 1 and leaves the old ref as it was" || no "SPEC claim over an old ref (rc=$rc): $(orec refs/qargi/r2/features/a) $(out)"
 XE a marshal check a --json --as alice; jq -e '.answer == "yours"' "$T/o" >/dev/null && ok "and the new record is the caller's (yours: the instance and the id)" || no "SPEC yours after the claim: $(out)"
-XE s marshal status z --json; jq -e '.old_records == 0' "$T/o" >/dev/null 2>&1 || true
+XE s marshal status z --json; jq -e '.old_records == 6' "$T/o" >/dev/null 2>&1 && ok "refs backend: status of a feature that is not among the old refs still carries the full count (6)" || no "SPEC old_records is the full count for z: $(head -c 300 "$T/o")"
 OWN l enable >/dev/null 2>&1; XE l marshal status --all --json
 jq -e '.old_records == 6' "$T/o" >/dev/null 2>&1 && ok "a machine on the same remote sees the same count" || no "old_records on another machine: $(head -c 300 "$T/o")"
 
@@ -124,6 +126,17 @@ OWN s key init >/dev/null 2>&1; KL=$(grep -m1 'namespaces="qargi-marshal"' "$T/o
 OWN s signers add --line "$KL" >/dev/null 2>&1; OWN s enable --integrity strict >/dev/null 2>&1; XE s marshal claim g2 --as sam --goal signed >/dev/null 2>&1
 orec refs/qargi/r2/features/g2 > "$T/g2.json"
 { [ -n "$(jq -r .signer "$T/g2.json")" ] && [ -z "$(leaks "$T/g2.json")" ] && [ "$(jq -r .signer "$T/g2.json")" = "qargi-$(iid s | cut -c1-16)" ]; } && ok "strict: the signed record holds no user and no host either, and its signer is qargi- and the first 16 characters of the instance id" || no "SPEC signed record without names: $(cat "$T/g2.json") $(iid s)"
+
+# strict integrity: a read about one feature warns about the old refs only when that feature is among them (b is, z is not); the count is the full one either way
+OLDWARN='ignoring 6 records of the shape before 0.3.11 on origin'
+XE s marshal status b; rc=$?
+{ [ $rc = 0 ] && [ "$(grep -c "^qargi: warning: $OLDWARN" "$T/e")" = 1 ]; } && ok "strict: a read about b (an old ref) warns once about the 6 old refs" || no "SPEC strict warns for b (rc=$rc): $(out)"
+XE s marshal status z; rc=$?
+{ [ $rc = 0 ] && ! grep -q "$OLDWARN" "$T/e"; } && ok "strict: a read about z (no old ref) does not warn about them" || no "SPEC strict is silent for z (rc=$rc): $(out)"
+XE s marshal check z --json; rc=$?
+{ [ $rc = 0 ] && jq -e '.integrity == "strict" and .old_records == 6' "$T/o" >/dev/null; } && ok "strict: check z --json carries the full count (6) although z is not among the old refs" || no "SPEC strict old_records for check z (rc=$rc): $(head -c 300 "$T/o") $(cat "$T/e")"
+XE s marshal status b --json; rc=$?
+{ [ $rc = 0 ] && jq -e '.integrity == "strict" and .old_records == 6' "$T/o" >/dev/null && [ ! -s "$T/e" ]; } && ok "strict: status b --json carries the full count (6) and prints no warning line" || no "SPEC strict old_records for status b (rc=$rc): $(head -c 300 "$T/o") $(cat "$T/e")"
 
 # ============================================================ (4) a record of this shape that breaks its rules is bad; a record without a work tree key is not
 plant refs/qargi/r2/features/x1 "$(new_rec x1 mallory | jq -c 'del(.lead.instance)')"
