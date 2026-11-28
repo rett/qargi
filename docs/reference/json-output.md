@@ -111,7 +111,7 @@ The draft is not pinned: it has no fixtures, and its integer may be raised witho
 | `marshal-feature-held` | `marshal`, 1 | another live lead holds the feature (`marshal check`) |
 | `marshal-handoff-file` | `marshal`, 1 | the file of `--write` is refused, or cannot be written in a call that has printed no document |
 | `marshal-remote-unreachable` | `marshal-remote`, 3 | the fetch of the remote of the shared records failed (`marshal check` without `--assume-unreachable-ok`; also `marshal status`, which fetches, on a machine that has never fetched from that remote, because there is no cache to answer from) |
-| `marshal-remote-unfetched` | `marshal`, 1 | a call that fetches nothing (`--no-fetch`, `--no-write`, the handoff) on a machine that has not fetched the switch's remote since the marshal was enabled: there is no cache to answer from, and repeating the call never cures it |
+| `marshal-remote-unfetched` | `marshal`, 1 | a `marshal status` or `marshal check` that fetches nothing (`--no-fetch`, `--no-write`, a member run) on a machine that has not fetched the switch's remote since the marshal was enabled: there is no cache to answer from, and repeating the call never cures it. The handoff does not refuse: it falls back to the local records, with `backend_fallback` true and a note line |
 | `marshal-instance-invalid` | `marshal`, 1 | `QARGI_INSTANCE` is not a valid id, or the instance file of the state is malformed |
 | `marshal-switch-old` | `marshal`, 1 | the marshal switch of the project was written before 0.3.11 and has to be enabled again |
 | `marshal-remote-absent` | `marshal`, 1 | the repository has no remote of the name the switch keeps the shared records on |
