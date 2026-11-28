@@ -4,6 +4,9 @@
 # outputs, one file each, in the directory given as its only argument, and the scratch directory, host and user it ran with in `_context.json`:
 # `python3 tests/test_json_registry.py --regen` runs it, replaces what depends on the machine (paths, host, user) and writes the golden
 # files. A consumer of the fixtures does not need this file.
+# The instance id of this machine's qargi state is fixed: QARGI_INSTANCE is set to INSTANCE below for every call (a second machine of the refs backend runs as
+# OTHER_INSTANCE, a lead of another instance), and unset for the one state that must have no instance id yet. The bind word that the host's machine id gives the
+# instance file (`machine`, or `none` where no machine id is readable) is made the same everywhere by tests/test_json_registry.py --regen, as the host and the user are.
 # Run: bash tests/fixtures/json/scenario.sh OUTDIR   (from anywhere; the checkout it lives in is the qargi under test)
 set -u
 OUT=${1:?usage: scenario.sh OUTDIR}
@@ -17,9 +20,12 @@ trap 'kill_bg; rm -rf "$T" "$HERMETIC"' EXIT
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
 export GIT_COMMITTER_DATE="2026-01-01T00:00:00Z" GIT_AUTHOR_DATE="2026-01-01T00:00:00Z"
 export QARGI_PROJECT=app TMPDIR=$T/tmp; mkdir -p "$TMPDIR"
+INSTANCE=0123456789abcdef0123456789abcdef            # the instance id of every state of the scenario but the ones named below
+OTHER_INSTANCE=fedcba9876543210fedcba9876543210      # the machine of the refs backend that leads r2
+export QARGI_INSTANCE=$INSTANCE
 NOW=1000000            # the wall clock of the marshal (QARGI_MARSHAL_NOW), held
 die() { echo "scenario: $*" >&2; exit 1; }
-jq -n --arg t "$T" --arg h "$(hostname)" --arg u "$(id -un)" '{scratch: $t, host: $h, user: $u}' > "$OUT/_context.json"
+jq -n --arg t "$T" --arg h "$(hostname)" --arg u "$(id -un)" --arg i "$INSTANCE" '{scratch: $t, host: $h, user: $u, instance: $i}' > "$OUT/_context.json"
 # keep NAME CMD...: the stdout of CMD in OUT/NAME, which must exit 0
 keep() { local n=$1; shift; "$@" >"$OUT/$n" 2>"$T/err" || die "$n: exit $? ($(head -c 300 "$T/err"))"; }
 # refusal NAME CMD...: CMD must exit non-zero with nothing on stdout; the contract line of its stderr is kept in OUT/NAME
@@ -94,6 +100,27 @@ keep check.local-name.json L marshal check f1 --as bob --json
 keep check.local-successor.json L marshal check f2 --as bob --json
 keep handoff.local.json L marshal handoff --as alice --json
 
+# the same project read from three other states (all at the same clock): one that has no instance id yet (no instance file, no QARGI_INSTANCE: instance null,
+# state none, no bind), a copy of the state that was moved to another machine (the bind of its instance file is not this machine's: instance null, state moved, no
+# lead is this session's) and a copy that holds two records of the shape before 0.3.11 (their count is old_records; they are not rows)
+mkdir -p "$T/n/s/features"
+cp -a "$L0/s" "$T/mv.s"
+jq '.bind = "0000000000000000"' "$L0/s/marshal/instance.json" > "$T/mv.tmp" && cp "$T/mv.tmp" "$T/mv.s/marshal/instance.json" || die "the moved copy"
+cp -a "$L0/s" "$T/old.s"
+for n in o1 o2; do   # a record before 0.3.11 has no `record` key and a lead with a user and a host
+  jq -n --arg f "$n" '{feature:$f, project:"app", status:"active", goal:"old", rev:1, lead:{id:"zed", user:"u", host:"h", since:"2026-01-01T00:00:00Z"}, renewed_at:"2026-01-01T00:00:00Z", updated_at:"2026-01-01T00:00:00Z"}' > "$T/old.s/features/app-$n.json"
+done
+# LS STATE ARGS...: as L, in the state STATE; LN: the same with no QARGI_INSTANCE
+LS() { local s=$1; shift; (cd "$L0/wt-f1" && env HOME="$L0/home" QARGI_CONF="$L0/c" QARGI_STATE="$s" QARGI_MARSHAL_NOW="$NOW" QARGI_LEAD=op "$DA" "$@"); }
+LN() { local s=$1; shift; (cd "$L0/wt-f1" && env -u QARGI_INSTANCE HOME="$L0/home" QARGI_CONF="$L0/c" QARGI_STATE="$s" QARGI_MARSHAL_NOW="$NOW" QARGI_LEAD=op "$DA" "$@"); }
+keep status.local-none.json LN "$T/n/s" marshal status --all --json
+keep check.local-none.json LN "$T/n/s" marshal check f1 --as bob --json
+keep handoff.local-none.json LN "$T/n/s" marshal handoff --json
+[ ! -e "$T/n/s/marshal/instance.json" ] || die "a read made the instance file"
+keep status.local-moved.json LS "$T/mv.s" marshal status --all --json
+keep check.local-moved.json LS "$T/mv.s" marshal check f1 --as bob --json
+keep status.local-old-records.json LS "$T/old.s" marshal status --all --json
+
 # ================================================================ a project with more features than a handoff holds
 B0=$T/b
 mkdir -p "$B0/home" "$B0/c/projects" "$B0/s/features"
@@ -115,6 +142,13 @@ WORDS="the shared refs are fine for this project"
 tk=$(XE "$DA" marshal enable | sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p')
 XE "$DA" marshal enable --plan "$tk" --approved "$WORDS" >/dev/null || die "enable the shared refs"
 XE "$DA" marshal claim r1 --as alice --goal "shared" >/dev/null || die "claim r1"
+# machine o is another qargi instance on the same remote: it leads r2
+make_machine o
+git -C "$T/m/o/app" branch feature/r2 develop
+XO() { (cd "$T" && env HOME="$T/m/o/home" QARGI_CONF="$T/m/o/c" QARGI_STATE="$T/m/o/s" QARGI_MARSHAL_NOW="$NOW" QARGI_MARSHAL_MONO="${MONO:-1000}" QARGI_INSTANCE="$OTHER_INSTANCE" QARGI_LEAD=op "$@"); }
+tk=$(XO "$DA" marshal enable | sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p')
+XO "$DA" marshal enable --plan "$tk" --approved "$WORDS" >/dev/null || die "enable the shared refs on o"
+XO "$DA" marshal claim r2 --as bob --goal "another instance" >/dev/null || die "claim r2 on o"
 jq '.integrity = "advisory"' "$T/m/a/s/marshal/app.enabled" > "$T/en.tmp" && cp "$T/en.tmp" "$T/m/a/s/marshal/app.enabled"
 jq '.models = {provider: {local: "claude-code", cloud: "claude-platform"}}' "$T/m/a/c/projects/app.json" > "$T/p.tmp" && cp "$T/p.tmp" "$T/m/a/c/projects/app.json"
 XE "$DA" marshal status --all --json >/dev/null || die "the first read on the machine"
@@ -124,6 +158,10 @@ keep status.refs.json XE "$DA" marshal status --all --json
 keep check.refs-name.json XE "$DA" marshal check r1 --as alice --json
 keep check.refs.json XE "$DA" marshal check --json
 keep handoff.refs.json XE "$DA" marshal handoff --json
+# the lease of r2 lapses (50 minutes on the observed clock): the lead of another instance is free to take over
+MONO=4000
+keep check.refs-other.json XE "$DA" marshal check r2 --as alice --json
+MONO=1600
 
 # ================================================================ a keyed machine: its signed record is accepted, then the ref vanishes from the remote with no done record
 # (a doubt of the integrity reading: the check says it as a warning of severity damaging, besides the info warning that the feature has no lead)
@@ -140,6 +178,6 @@ jq '.integrity = "advisory"' "$T/m/k/s/marshal/app.enabled" > "$T/en.tmp" && cp 
 jq '.models = {provider: {local: "claude-code", cloud: "claude-platform"}}' "$T/m/k/c/projects/app.json" > "$T/p.tmp" && cp "$T/p.tmp" "$T/m/k/c/projects/app.json"
 XK "$DA" marshal claim v1 --as alice --goal "signed" >/dev/null || die "claim v1"
 XK "$DA" marshal status v1 --json >/dev/null || die "the read that accepts the signed record of v1"
-git --git-dir="$ORIGIN" update-ref -d refs/qargi/features/v1 || die "delete the ref of v1 on the remote"
+git --git-dir="$ORIGIN" update-ref -d refs/qargi/r2/features/v1 || die "delete the ref of v1 on the remote"
 keep check.refs-vanished.json XK "$DA" marshal check v1 --as alice --json
 echo "scenario done"

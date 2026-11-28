@@ -1,0 +1,31 @@
+{
+ "schema": 3,
+ "kind": "qargi-marshal-check",
+ "project": "app",
+ "integrity": "off",
+ "backend": "local",
+ "remote": "none",
+ "feature": "f2",
+ "answer": "free-stale",
+ "lead": {
+  "id": "dora-2",
+  "instance": "0123456789abcdef0123456789abcdef",
+  "since": "1970-01-12T14:03:40Z",
+  "worktree": "0123456789abcdef",
+  "succeeds": "dora"
+ },
+ "warnings": [
+  {
+   "text": "the lead of f2 (dora-2) is stale (renewed 90 min ago, ttl 15): qargi marshal takeover f2 --approved WORDS",
+   "severity": "info"
+  },
+  {
+   "text": "you look like the restarted session of that lead (same instance and work tree): qargi marshal claim f2 --as-successor-of dora-2 continues as the lead without a takeover",
+   "severity": "info"
+  }
+ ],
+ "instance": "0123456789abcdef0123456789abcdef",
+ "instance_state": "ok",
+ "instance_bind": "machine",
+ "old_records": 0
+}

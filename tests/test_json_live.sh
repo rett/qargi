@@ -101,7 +101,7 @@ for f in "$T"/raw/*; do
   k=$(kind_of "$f"); n=$((n + 1))
   msg=$(lint "$k" "$f" "$(basename "$f")") && ok "scenario $(basename "$f"): one valid $k document, no field the registry does not name" || no "scenario: $msg"
 done
-[ "$n" = 14 ] && ok "the scenario printed the 14 documents of the four kinds" || no "the scenario printed $n files, not 14"
+[ "$n" = 21 ] && ok "the scenario printed the 21 documents of the four kinds" || no "the scenario printed $n files, not 21"
 
 # ================================================================ (3) the local backend
 NOW=1000000
@@ -133,13 +133,13 @@ doc() { [ "$RC" = 0 ] || { echo "$2: exit $RC: $(head -c 300 "$T/e")"; return 1;
 L marshal claim f1 --as alice --goal "the goal" && [ "$RC" = 0 ] || no "setup: claim f1 ($RC): $(cat "$T/e")"
 NOW=$((NOW + 600))
 L marshal status --all --json
-msg=$(doc qargi-marshal-status "status --all --json") && jq -e '.kind == "qargi-marshal-status" and .schema == 2 and .integrity == "off" and .backend == "local" and .remote == "none" and (.features | length) == 3' "$T/o" >/dev/null \
-  && ok "local: status --all --json is one valid document, three rows, integrity off, backend local, remote none" || no "local status --all: ${msg:-$(head -c 300 "$T/o")}"
+msg=$(doc qargi-marshal-status "status --all --json") && jq -e '.kind == "qargi-marshal-status" and .schema == 3 and .integrity == "off" and .backend == "local" and .remote == "none" and (.features | length) == 3 and .instance_state == "ok" and (.instance | test("^[0-9a-f]{32}$")) and (.instance_bind | IN("machine", "none")) and .old_records == 0 and (.instance as $i | [.features[] | select(.lead != null) | .lead.instance] | all(. == $i))' "$T/o" >/dev/null \
+  && ok "local: status --all --json is one valid document, three rows, integrity off, backend local, remote none, the instance id of this state, old_records 0" || no "local status --all: ${msg:-$(head -c 300 "$T/o")}"
 L marshal status f1 --json
 msg=$(doc qargi-marshal-status "status f1 --json") && jq -e '(.features | length) == 1 and .features[0].lease_clock == "wall" and (.features[0].minutes_since_renewal | . == 10)' "$T/o" >/dev/null \
   && ok "local: status NAME --json is the same shape with one row; minutes_since_renewal is the integer 10 on the wall clock" || no "local status f1: ${msg:-$(head -c 300 "$T/o")}"
 L marshal check f1 --as alice --json
-msg=$(doc qargi-marshal-check "check f1 --json") && jq -e '.kind == "qargi-marshal-check" and .schema == 2 and .integrity == "off" and .answer == "yours" and (has("verb") | not)' "$T/o" >/dev/null \
+msg=$(doc qargi-marshal-check "check f1 --json") && jq -e '.kind == "qargi-marshal-check" and .schema == 3 and .integrity == "off" and .answer == "yours" and (has("verb") | not) and .instance_state == "ok" and .old_records == 0' "$T/o" >/dev/null \
   && ok "local: check NAME --json is a qargi-marshal-check document (the command table leaves --json alone), answer yours" || no "local check f1: ${msg:-$(head -c 300 "$T/o")}"
 L marshal check --json
 msg=$(doc qargi-marshal-check "check --json") && jq -e '.answer == null and (.features | length) == 3' "$T/o" >/dev/null && ok "local: check --json (no NAME) has one row for each open feature" || no "local check all: ${msg:-$(head -c 300 "$T/o")}"
@@ -220,6 +220,23 @@ for a in "status --all --json" "check --json" "handoff --json"; do
   env HOME="$T/m/a/home" QARGI_CONF="$T/m/a/c" QARGI_STATE="$T/m/a/s" QARGI_MARSHAL_NOW="$NOW" QARGI_MARSHAL_MONO=1600 QARGI_LEAD=op "$DA" marshal $a >&- 2>"$T/e"; RC=$?
   [ "$RC" != 0 ] && ! grep -q '^Traceback' "$T/e" && ok "refs: $a with stdout closed exits non-zero ($RC), no traceback" || no "refs $a closed stdout: rc=$RC $(head -c 300 "$T/e")"
 done
+
+# a machine that has enabled the shared records and not fetched since: a read that fetches nothing is refused with its own code (exit 1, not the exit 3 of
+# a fetch that failed), the contract line is the only output, and one fetching read answers
+make_machine b
+jq '.models = {provider: {local: "claude-code", cloud: "claude-platform"}}' "$T/m/b/c/projects/app.json" > "$T/p.tmp" && cp "$T/p.tmp" "$T/m/b/c/projects/app.json"
+XB() { env HOME="$T/m/b/home" QARGI_CONF="$T/m/b/c" QARGI_STATE="$T/m/b/s" QARGI_MARSHAL_NOW="$NOW" QARGI_MARSHAL_MONO=1600 QARGI_REMOTE_TIMEOUT=2 QARGI_LEAD=op "$DA" "$@" >"$T/o" 2>"$T/e"; RC=$?; }
+XB marshal enable; tk=$(tokof)
+XB marshal enable --plan "$tk" --approved "$WORDS"
+[ "$RC" = 0 ] && ok "setup: the shared records are enabled on machine b, which has fetched nothing" || no "setup: enable on b ($RC): $(cat "$T/e")"
+XB marshal status --all --json --no-write
+msg=$(refusal marshal-remote-unfetched 1) && ok "unfetched: status --json --no-write is marshal-remote-unfetched, exit 1, no document" || no "unfetched status: $msg"
+XB marshal check r1 --as alice --json --no-write
+msg=$(refusal marshal-remote-unfetched 1) && ok "unfetched: check --json --no-write is the same" || no "unfetched check: $msg"
+XB marshal status --all --json
+msg=$(doc qargi-marshal-status "status --all --json (b, fetching)") \
+  && jq -e '.remote == "checked" and .instance_state == "ok" and (.instance as $i | .features[] | select(.feature == "r1") | .lead.instance != $i)' "$T/o" >/dev/null \
+  && ok "unfetched: a status that fetches answers (remote checked); the lead of r1 is of another instance than machine b" || no "unfetched, fetching status: ${msg:-$(head -c 300 "$T/o")}"
 
 # ================================================================ (4) the remote of the shared records cannot be reached
 mv "$ORIGIN" "$ORIGIN.gone"
