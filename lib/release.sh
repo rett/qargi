@@ -740,22 +740,26 @@ cut_lead_only() { # WHAT: exit 2 in a member run or under QARGI_NESTED (the lead
   python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs as m; sys.exit(2 if m.in_member_run() else 0)' "$(dirname "$0")" && [ -z "${QARGI_NESTED:-}" ] \
     || { echo "qargi: $1 is not available in a member run or a nested call: it is the lead's, with the owner's words" >&2; exit 2; }
 }
-# cut_lead_id -> LEAD_ID, the identity of this lead as the marshal resolves it (marshal_store.Ctx: $QARGI_LEAD, else user@host, which is anonymous: every
-# session of the user on the host is that lead), and LEAD_WHY empty; when it cannot be determined (the identity is not valid, or the user cannot be looked
-# up) LEAD_ID is empty and LEAD_WHY says why.
+# cut_lead_id [ensure] -> LEAD_ID, the identity of this lead as the marshal resolves it (marshal_store.Ctx: $QARGI_LEAD, else the instance id of this qargi state,
+# which is anonymous: every session of this instance is that lead), and LEAD_WHY and LEAD_CODE empty; when it cannot be determined (the identity is not valid, the
+# state has no instance id or it moved) LEAD_ID is empty and LEAD_WHY says why (LEAD_CODE names the refusal when the marshal has one). With `ensure` (the approval of
+# the cut) the instance id is made when it is missing, so an anonymous cut records it; every later step only reads it.
 # The approval of the cut records LEAD_ID and every step under the cut must have the same one (cut_load). This binding is defence in depth only: QARGI_LEAD
 # is not authenticated, so it stops a confused or handed-over lead, not a hostile one that sets it to the recorded value; a project with no seat keeps that
 # gap, and the fence comes with the seat work in 0.3.4.
 cut_lead_id() {
   local out
-  LEAD_ID='' LEAD_WHY=''
+  LEAD_ID='' LEAD_WHY='' LEAD_CODE=''
   if ! out=$(python3 -I -c 'import sys, types; sys.path.insert(0, sys.argv[1]); import marshal_store as m
-try: c = m.Ctx(types.SimpleNamespace(state="", project="", repo="", ttl=0, as_id=None))
-except Exception as e: print(" ".join(str(e).split()) or type(e).__name__); sys.exit(1)
-print(("anon " if c.anon else "named ") + c.id)' "$(dirname "$0")" 2>/dev/null); then
-    LEAD_WHY=${out:-the marshal could not resolve it}; return 1
+try: c = m.Ctx(types.SimpleNamespace(state=sys.argv[2], project="", repo="", ttl=0, as_id=None, verb=sys.argv[3]))
+except Exception as e: print((getattr(e, "code", None) or "-") + " " + (" ".join(str(e).split()) or type(e).__name__)); sys.exit(1)
+print(("anon " if c.anon else "named ") + c.id)' "$(dirname "$0")" "$DA_STATE" "$([ "${1:-}" = ensure ] && echo claim || echo check)" 2>/dev/null); then
+    LEAD_CODE=${out%% *}; LEAD_WHY=${out#* }
+    [ "$LEAD_CODE" != - ] || LEAD_CODE=''
+    [ -n "$out" ] || LEAD_WHY="the marshal could not resolve it"
+    return 1
   fi
-  case $out in anon\ ?*) LEAD_ID=${out#anon };; named\ ?*) LEAD_ID=${out#named };; *) LEAD_WHY="the marshal gave no identity"; return 1;; esac
+  case $out in anon\ ?*) LEAD_ID=${out#anon };; named\ ?*) LEAD_ID=${out#named };; *) LEAD_WHY="the marshal gave no identity (this qargi state has no instance id: set QARGI_LEAD, or approve the cut again on this machine)"; return 1;; esac
 }
 # cut_lead_check: dies unless this lead is the one that approved the cut (the record's .lead.id); nothing has moved yet when it is called
 cut_lead_check() {
@@ -1044,7 +1048,13 @@ case $verb in
     cut_lead_only "approving the cut of a release"
     need_plan "$tok"
     # the approval is bound to the lead that records it (cut_lead_id; defence in depth only, see there): every step under the cut must be run by the same lead
-    cut_lead_id || die "the lead identity cannot be determined ($LEAD_WHY), so the cut of $VER cannot be bound to the lead that approves it: nothing was recorded"
+    cut_lead_id ensure || {
+      REFUSE_MORE=$LEAD_WHY
+      if [ "$LEAD_CODE" = marshal-instance-moved ]; then refuse marshal-instance-moved; fi
+      if [ "$LEAD_CODE" = marshal-instance-invalid ]; then refuse marshal-instance-invalid; fi
+      REFUSE_MORE=''
+      die "the lead identity cannot be determined ($LEAD_WHY), so the cut of $VER cannot be bound to the lead that approves it: nothing was recorded"
+    }
     mkdir -p "$DA_STATE/release"
     jq -n --arg p "$PROJ" --arg v "$VER" --arg k "$KIND" --arg tok "$tok" --arg at "$(now)" --arg date "$DATE" --arg keep "$KEEP" --arg ae "$ALLOW_EMPTY" --arg b0 "$b0" --arg m "$msha" \
       --arg second "$second" --arg st "$stok" --arg words "$APPROVED" --argjson steps "$(printf '%s\n' "${steps// /$'\n'}" | jq -R . | jq -sc .)" --arg lead "$LEAD_ID" \

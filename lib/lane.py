@@ -66,16 +66,9 @@ def alive(pid, start):
 
 
 def lead_identity():
-    """The identity of this lead as qargi names it: the coordinator label (QARGI_ACTOR) when there is one, else QARGI_LEAD, else user@host (the marshal's
-    anonymous identity), cut to plain characters."""
-    ident = os.environ.get("QARGI_ACTOR") or os.environ.get("QARGI_LEAD")
-    if not ident:
-        try:
-            import getpass
-            import socket
-            ident = "%s@%s" % (getpass.getuser(), socket.gethostname())
-        except (OSError, KeyError, ImportError):
-            ident = "unknown"
+    """The label of this lead in a lane record: the coordinator label (QARGI_ACTOR) when there is one, else QARGI_LEAD, else `anonymous` (neither is set). A local
+    label, never shared or compared: it reads no instance file and never fails."""
+    ident = os.environ.get("QARGI_ACTOR") or os.environ.get("QARGI_LEAD") or "anonymous"
     return plain(ident) or "unknown"
 
 
