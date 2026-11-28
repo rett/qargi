@@ -25,19 +25,19 @@ instruction, and a handoff transfers no approval. The guard refuses a member the
 (a best-effort check; `qargi help guard`). The identity is the id in `QARGI_LEAD`: the session id that the SessionStart hook puts there (this relies on
 Claude Code's `CLAUDE_ENV_FILE` and has not yet been verified in a real session), or one you set yourself. A marshal verb also takes
 `--as ID`, which wins over the variable for that command; without
-either the identity is anonymous and the marshal only warns. With the flow wiring, `feature start`
+either the identity is anonymous, which is the instance id of this qargi state (see [The instance id](#the-instance-id)), and the marshal only warns. With the flow wiring, `feature start`
 records its starter as lead, `feature merge|sync|verify|finish` and `local prepare --base feature/X`
 refuse while another live lead holds the feature, and `feature status|list` show the lead. The flow verbs take no `--as`
 (`qargi feature sync NAME --as ID` is refused as an unknown option): `feature`, `local`, `review` and `release` read the identity
 from `QARGI_LEAD` alone. A lead that claimed or took a feature with `--as ID` and has no `QARGI_LEAD` is therefore another lead to them,
 and `feature sync` and the like refuse it while the lease it holds under that id is live. Put the identity in `QARGI_LEAD`, in the
-session's environment or on the command (`QARGI_LEAD=ID qargi feature sync NAME`), before you claim or take a feature. Two lead sessions on one host
+session's environment or on the command (`QARGI_LEAD=ID qargi feature sync NAME`), before you claim or take a feature. Two lead sessions of one qargi instance
 need distinct identities: under one identity, the anonymous one included, the marshal answers both `yours` and refuses neither. See
 `qargi help marshal`.
 
 A restart gives the lead session a new id. `qargi marshal claim NAME --as-successor-of ID` (the `marshal handoff` note prints the line)
-continues as the lead without the owner's takeover when the old lease is stale and the old record's host, OS user and work tree are
-yours (the work tree is stored as a digest, not a path). The record keeps its goal, plan and note and names the succession, and the audit
+continues as the lead without the owner's takeover when the old lease is stale and the old record names this qargi instance and
+your work tree (the work tree is stored as a salted digest, not a path). The record keeps its goal, plan and note and names the succession, and the audit
 log has a `marshal:succession` line. `feature start` does the same on its own, and `marshal status` and `check` name the command when
 you look like the restarted lead; any other case stays the owner's takeover.
 
@@ -90,9 +90,10 @@ and prints what to re-read afterwards (the handoff note, `qargi marshal status`,
 person does.
 
 Several machines or people on one project: `qargi marshal enable` (plan and token, then `--plan TOKEN --approved "<your words>"`)
-switches the project from the local records to the shared ones. Each record is then a commit on `refs/qargi/features/NAME` of the
-remote `origin` (ordinary branches and tags are never touched), a claim is a create-only push so two machines cannot both win, every
-update is a push that must still match what was fetched, and `feature finish` moves the record to `refs/qargi/done/NAME`. A lease is
+switches the project from the local records to the shared ones. Each record is then a commit on `refs/qargi/r2/features/NAME` of the
+remote that `--remote NAME` names (default `origin`; ordinary branches and tags are never touched; see [The remote of the shared
+records](#the-remote-of-the-shared-records)), a claim is a create-only push so two machines cannot both win, every
+update is a push that must still match what was fetched, and `feature finish` moves the record to `refs/qargi/r2/done/NAME`. A lease is
 judged on the taker's own clock: a record that stayed unchanged for the ttl, as that machine observed it, may be taken over with your
 words; other machines' clocks are never compared. When the remote cannot be reached, `marshal claim` and `marshal check` refuse
 (exit 3, "remote not checked (why)"), saying what could not be reached and why, and change nothing: a claim made without the remote would be a
@@ -111,3 +112,52 @@ signers line, `qargi marshal signers add --line ...` trusts a key (on every lead
 repository), and `qargi marshal enable --integrity advisory|strict` chooses how readers treat records that are unsigned or not signed by a
 trusted key (advisory tags them, strict ignores them). Move from advisory to strict with `qargi marshal resign NAME` for each open record.
 Signing cannot stop someone with push access from deleting a ref; it makes forged and altered records visible and attributable to a key.
+
+## The instance id
+
+A shared record names no OS user and no host name. It names its lead by two values: the lead id (what `QARGI_LEAD` or `--as` gave, or the anonymous id below) and the instance id of the qargi state that holds the lead. The instance id is an opaque string that a qargi state makes for itself, once, and keeps in `$QARGI_STATE/marshal/instance.json` (never pushed; the directory is mode 700 and the file mode 600). Two OS users on one machine are two instances.
+
+The instance id is an identifier, not a credential: it is published with every record, and anyone who can push to the remote can write a record that names it. Only a signature (see the paragraph on signing above) says who wrote a record.
+
+- A record is mine when both its instance id and its lead id are mine. The same `QARGI_LEAD` on two machines is therefore two leads, and a claim over the other's lead is refused with the `led by` sentence and the first 12 characters of its instance. In a text answer a lead shows as its id and `this instance` or `instance` with those 12 characters; no label is pushed.
+- The anonymous identity (no `QARGI_LEAD`, no `--as`) is the instance id. Every session of that qargi state is then the same lead, and the marshal warns.
+- A read never makes the file. A verb that writes a record makes it first, and so do an applied `marshal enable`, `marshal key init` and the approval of a release cut (for a named lead as well as an anonymous one). With no file and no `QARGI_INSTANCE`, a read answers with no instance: nothing is mine, and the anonymous id is empty.
+- `QARGI_INSTANCE` replaces only the id that the marshal uses. It must be 1 to 128 characters of letters, digits and `. _ @ : + -`, else every marshal verb refuses (`marshal-instance-invalid`); it is never written. The file is still made and checked, and its salt and the default signing principal still come from it. A member cannot set or unset it (as for `QARGI_LEAD`), and a member run writes no record.
+- A malformed instance file is refused (`marshal-instance-invalid`): remove it yourself, and the next verb that writes a record makes a new one. qargi never repairs it.
+- The file is bound to the machine and the OS user that made it (a digest of the machine id and the user id). A copied home, or a clone whose machine id differs, reads as `moved`: reads go on with a warning and nothing is mine, a verb that writes a record refuses `marshal-instance-moved`, and you remove the file yourself. The features that copy led are then led by the original machine's id, so take them over with `qargi marshal takeover NAME --approved "<your words>"`. A machine with no machine id file (a sandbox, say) makes the file unbound (`instance_bind` `none`): moved detection is off there. A clone that keeps the machine id cannot be told apart, so an image or a clone must not carry `instance.json`; setting `QARGI_INSTANCE` per clone does not make up for it, because the clones would share the salt and the default signing principal.
+- The work tree digest in a lead is salted with the file's salt, so it can be compared only within one instance and a common path cannot be guessed from it. Succession and the "restarted session" hint look for the same instance in the same work tree.
+- `marshal status --json` and `marshal check --json` say which of these applies: `instance` (this machine's id, null unless `instance_state` is `ok`), `instance_state` (`ok`, `none` or `moved`) and `instance_bind` (`machine`; `none`, which says that moved detection is off and `ok` does not mean checked; or null with no file). They are described on [JSON output](../reference/json-output.md).
+- `qargi marshal key init`, without `--principal`, names the signing key `qargi-` and the first 16 characters of the instance id. A key made before 0.3.11 with the default principal, which was `user@host`, is refused when integrity is on, by `marshal enable` and by every signed write (`marshal-key-old`; a principal you chose is not inspected). Move the key and its `.pub` aside yourself, run `qargi marshal key init`, and add the new line to the signers of every machine of the project. qargi never moves a key.
+- The local records have the same shape. The label of a lane's lead (`QARGI_ACTOR`, else `QARGI_LEAD`, else `anonymous`) is local and reads no instance file.
+
+## The remote of the shared records
+
+`qargi marshal enable --project P --remote NAME` keeps the shared records on the remote NAME of the project's repository. Without `--remote` it keeps the remote of the project's current switch, else `origin`. The repository must have that remote (`marshal-remote-absent` otherwise: add it with `git remote add`, or name another). The plan names the remote and its URL (without credentials), and its token covers the remote, so the plan for one remote is not the plan for another. Branches, tags and the ref journal stay on `origin`, whatever `--remote` says.
+
+This machine keeps a stamp of where its cache of the records came from, `$QARGI_STATE/marshal/P.remote`: the remote, and when this machine last fetched from it. `marshal disable` keeps the stamp, and `project remove` lists it among the files that stay.
+
+- An enable on a remote that the stamp does not name (and the first enable of 0.3.11) first empties this machine's cache of the shared records: the local refs under `refs/qargi/`, the observed times and the accepted marks of integrity. Nothing on any remote changes. The plan says how many it removes, and that this machine will trust the first signed records it sees on the new remote. Disabling and enabling on another remote in between does the same.
+- A re-enable on the same remote, or one that changes only `--integrity`, resets nothing: the marks and the stale timers stay.
+- A change of remote is each machine's own. A machine still enabled on the old remote keeps its own records there, and the two do not see each other, so change the remote on every machine in one pass. Each open feature is claimed again on the new remote.
+- A read that fetches nothing (`--no-fetch`, `--no-write`, or in a member run) refuses `marshal-remote-unfetched` (exit 1) until this machine has fetched once from the switch's remote since the enable. Repeating it never cures it, and `--assume-unreachable-ok` does not apply: run `qargi marshal status --project P` once with the remote reachable. A read that does fetch (a `marshal status` or `check` without `--no-fetch`, a `claim`) and fails before that first fetch, right after the first enable of 0.3.11 or after a change of remote, is `marshal-remote-unreachable` (exit 3) as well, and `--assume-unreachable-ok` does not apply to it either, because there is no cache to answer from; a retry with the remote answering cures it.
+- `marshal handoff` fetches nothing and does not refuse in either case: it falls back to the local records, with a `note:` line that says why.
+- Before every fetch or push the refs backend checks that the remote is still in the repository (`marshal-remote-absent`).
+
+## Records and switches before 0.3.11
+
+Nothing of the old shape is converted, and no old record decides anything.
+
+- The records of 0.3.11 live under `refs/qargi/r2/features/` and `refs/qargi/r2/done/`, each with `"record": 2`. A machine on 0.3.10 lists only `refs/qargi/features/` and `refs/qargi/done/`, so it can neither read, renew nor overwrite a record of 0.3.11. The signed payload names the namespace `qargi-marshal-r2` (the ssh namespace and the lines of the signers files stay `qargi-marshal`), and the accepted marks are in `$QARGI_STATE/features/.accepted-r2-P.json`.
+- A read lists `refs/qargi/features/` by name only, and when it finds some it prints one line, `qargi: warning: ignoring N records of the shape before 0.3.11 ...`, with at most five names. With integrity on, a read about one feature prints it only when that feature is among them. Under `--json` the line is not printed: the count is `old_records` in the document, and the old records are no rows. On the local backend a `P-NAME.json` without `"record": 2`, open or finished, is ignored the same way (one warning line that says to remove the file yourself), and a claim or start of that name replaces it.
+- A provisional claim file made before 0.3.11 is never pushed: the verb that finds it drops it and says so, and an applied enable removes it.
+- A switch written before 0.3.11 is refused by every verb but `enable`, `disable`, `handoff`, `marshal signers` and `marshal key init` (`marshal-switch-old`; `marshal forget` refuses it too). `marshal key init` belongs to the machine, not to a project, and `marshal signers` is this machine's trust configuration, so both work under an old switch. Enable the project again: `qargi marshal enable --project P` (a plan, then `--approved`). A re-enable keeps the integrity mode of the old switch. `marshal handoff` under an old switch falls back to the local records with a note.
+- The stated limit: a machine on 0.3.10 and one on 0.3.11 do not see each other's leases, and a feature that a 0.3.10 machine leads reads free on a 0.3.11 machine. qargi does not enforce the order of the procedure below.
+
+### The owner's procedure for a shared project
+
+1. On 0.3.10, each lead releases or finishes its open features and notes the purpose, goal and plan of those it goes on with.
+2. Upgrade every machine of the project. Until the last one is upgraded, no machine claims or starts a feature of it.
+3. With integrity on, on each machine: run `qargi marshal key init` if `enable` would refuse `marshal-key-old` (move the old key aside first), and add every new principal to the signers of every machine (`qargi marshal signers add --line ...`).
+4. On each machine: `qargi marshal enable --project P` (a plan, then `--plan TOKEN --approved "<your words>"`), with `--remote NAME` for a remote other than the one the old switch kept.
+5. Claim the open features again, and set their purpose, goal and plan.
+6. Optionally, whoever owns the remote deletes the old refs (`refs/qargi/features/NAME`, each with `git push REMOTE --delete`), and on the local backend you remove the old `P-*.json` files. Each ends its warning.

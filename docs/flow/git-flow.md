@@ -222,7 +222,9 @@ refusal changes nothing.
      makes it), commit, then `release fix VERSION --record`: the fold is inside `fix_paths`. Without the answer nothing changes, and
      an empty unreleased section refuses with `release-notes-empty`, which names `--allow-empty-notes` and the answer.
    The approval is bound to the lead that recorded it: the record keeps that lead's identity, which is `QARGI_LEAD` when it is set
-   and otherwise `user@host` (the marshal verbs also honour `--as`; `release` takes no `--as`), and every step under the cut,
+   and otherwise the instance id of this qargi state (the marshal verbs also honour `--as`; `release` takes no `--as`; the approval
+   makes the instance id file when it is missing, for a named lead too, and refuses a moved or malformed one with
+   `marshal-instance-moved` or `marshal-instance-invalid` whatever the lead's label), and every step under the cut,
    including a cut-off `finish` that resumes, is refused before anything moves when run by another lead, when the identity cannot
    be determined, or when the record names no lead (a cut approved before this binding). The refusal names the remedy that fits the
    state. While the release has not begun, the cut is approved again (`release plan VERSION --again`, then `--plan` and
@@ -232,7 +234,7 @@ refusal changes nothing.
    step: nothing writes a lead into an existing record, so each later step under the cut token is refused again. When the refusal is
    for another lead, or for an identity that cannot be determined, the lead that approved the cut runs the step, or the other lead
    asks the owner to approve the step with its own plan. Leads without `QARGI_LEAD` are not told apart: every session of the same
-   user on the same host without it is one lead and passes the check, which includes a Codex lead unless its session was started
+   qargi instance without it is one lead and passes the check, which includes a Codex lead unless its session was started
    with `QARGI_LEAD` (see [Codex as the lead](../members-and-providers/codex.md#codex-as-the-lead)).
    This is defence in depth only:
    `QARGI_LEAD` is not authenticated, so it stops a confused or handed-over lead, not a hostile one; a project with no seat keeps

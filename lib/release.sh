@@ -743,7 +743,7 @@ cut_lead_only() { # WHAT: exit 2 in a member run or under QARGI_NESTED (the lead
 # cut_lead_id [ensure] -> LEAD_ID, the identity of this lead as the marshal resolves it (marshal_store.Ctx: $QARGI_LEAD, else the instance id of this qargi state,
 # which is anonymous: every session of this instance is that lead), and LEAD_WHY and LEAD_CODE empty; when it cannot be determined (the identity is not valid, the
 # state has no instance id or it moved) LEAD_ID is empty and LEAD_WHY says why (LEAD_CODE names the refusal when the marshal has one). With `ensure` (the approval of
-# the cut) the instance id is made when it is missing, so an anonymous cut records it; every later step only reads it.
+# the cut) the instance id is made when it is missing, for a named lead too, and an anonymous cut records it as its lead; every later step only reads it.
 # The approval of the cut records LEAD_ID and every step under the cut must have the same one (cut_load). This binding is defence in depth only: QARGI_LEAD
 # is not authenticated, so it stops a confused or handed-over lead, not a hostile one that sets it to the recorded value; a project with no seat keeps that
 # gap, and the fence comes with the seat work in 0.3.4.
