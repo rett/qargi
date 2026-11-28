@@ -142,6 +142,16 @@ $F start c1 --purpose "first theme" >/dev/null 2>&1; $F start c2 --purpose "seco
 for n in c1 c2; do w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "feature/$n"; echo "$n" > "$w/clash.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "$n"; git -C "$R" worktree remove --force "$w"; done
 out=$($F list 2>&1)
 grep -q "feature/c1: 1 ahead, 0 behind develop; first theme" <<<"$out" && grep -q "overlap feature/c1 / feature/c2: clash.txt" <<<"$out" && ok "list shows each open feature's purpose and the files two of them both change" || no "list: $out"
+# a local file that a 0.3.10 binary rewrote (a lead with a user and a host, or with no valid instance) is an old record for the marshal: its purpose is not shown either
+cp "$T/s/features/app-c2.json" "$T/c2.keep"
+for lead in '{"id":"bob","user":"u","host":"h","since":"2026-01-01T00:00:00Z","worktree":"/w"}' '{"id":"bob","instance":"i-1","user":"u","since":"2026-01-01T00:00:00Z"}' '{"id":"bob","instance":"not valid!","since":"2026-01-01T00:00:00Z"}'; do
+  jq --argjson l "$lead" '.lead = $l | .purpose = "second theme"' "$T/c2.keep" > "$T/s/features/app-c2.json"
+  out=$($F list 2>&1)
+  grep -q "feature/c2: .*no purpose recorded" <<<"$out" && ! grep -q "second theme" <<<"$out" && ok "list: a file of record 2 whose lead is of the shape before 0.3.11 shows no purpose" || no "list of an old lead $lead: $out"
+done
+jq '.lead = {id:"bob", instance:"i-1", since:"2026-01-01T00:00:00Z"} | .purpose = "second theme"' "$T/c2.keep" > "$T/s/features/app-c2.json"
+out=$($F list 2>&1); grep -q "feature/c2: .*second theme" <<<"$out" && ok "list: a lead of this release (an instance, no user, no host) keeps the purpose shown" || no "list of a lead of this release: $out"
+cp "$T/c2.keep" "$T/s/features/app-c2.json"
 $F verify c1 >/dev/null 2>&1; t=$($F finish c1 | tok); $F finish c1 --plan "$t" --approved go >/dev/null 2>&1
 $F status c2 | grep -q "1 commit(s) ahead of develop, [1-9][0-9]* behind" && ok "after c1 landed, c2 is behind develop" || no "behind: $($F status c2)"
 $F sync c2 >/dev/null 2>&1; rc=$?
