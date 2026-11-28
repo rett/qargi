@@ -70,7 +70,7 @@ new_rec() { # NAME LEAD: a record of this shape, planted by hand
 mach a; mach b; mach l; mach s; mach m
 
 # ============================================================ (1) an old switch is refused; a re-enable keeps its integrity mode
-mkdir -p -m 700 "$(S a)/marshal"; printf '{"backend": "refs", "remote": "origin", "enabled_at": "2026-01-01T00:00:00Z", "words": "w", "integrity": "advisory"}\n' > "$(EN a)"
+mkdir -m 700 "$(S a)/marshal"; printf '{"backend": "refs", "remote": "origin", "enabled_at": "2026-01-01T00:00:00Z", "words": "w", "integrity": "advisory"}\n' > "$(EN a)"
 for v in "claim a --as alice" "check a --as alice" "status a" "renew a --as alice" "set a --as alice --goal g" "finish a --as alice"; do
   rk a marshal $v; { [ $RC = 1 ] && grep -q "marshal switch of app was written before 0.3.11; enable it again on this machine: qargi marshal enable --project app" "$T/e"; } \
     && ok "an old switch: marshal $v is refused (exit 1) with the way out" || no "SPEC marshal-switch-old for $v (rc=$RC): $(out)"
