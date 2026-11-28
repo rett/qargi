@@ -1,7 +1,7 @@
 {
   "registry": 1,
   "kind": "qargi-handoff",
-  "schema": 1,
+  "schema": 2,
   "status": "pinned",
   "since": "0.3.9",
   "stream": "stdout",
@@ -10,9 +10,9 @@
   "writes": "Nothing, unless --write FILE is given: then the document is written to standard output first, the file is created with mode 600 (never overwritten), and the time and place of the note are recorded under the state directory.",
   "document": {
     "type": "object",
-    "required": ["schema", "kind", "project", "generated_at", "generated_by", "where", "gates", "deviations", "features", "worktrees_unattributed", "agent_unattributed", "backend", "remote", "backend_fallback", "integrity", "packs", "environment", "read_first", "do_not_assume", "notes", "truncated"],
+    "required": ["schema", "kind", "project", "generated_at", "generated_by", "where", "gates", "deviations", "features", "worktrees_unattributed", "agent_unattributed", "backend", "remote", "backend_fallback", "integrity", "packs", "environment", "read_first", "do_not_assume", "notes", "truncated", "instance", "instance_state"],
     "properties": {
-      "schema": {"const": 1},
+      "schema": {"const": 2},
       "kind": {"const": "qargi-handoff"},
       "project": {"type": "string"},
       "generated_at": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$", "description": "UTC."},
@@ -25,6 +25,8 @@
       "agent_unattributed": {"type": "array", "items": {"$ref": "#/$defs/agent"}, "description": "The agent branches of no open feature."},
       "backend": {"enum": ["local", "refs"], "description": "Where the records came from (local after a fallback)."},
       "remote": {"enum": ["none", "not-asked"], "x-since": "0.3.9", "description": "The handoff never asks the remote: none on the local backend, not-asked on the refs backend."},
+      "instance": {"type": ["string", "null"], "pattern": "^[A-Za-z0-9._@:+-]{1,128}$", "description": "This machine's instance id (QARGI_INSTANCE when set), or null when instance_state is not ok. A lead whose instance and id equal this instance and the caller's lead id is the caller's; with null, no lead is."},
+      "instance_state": {"enum": ["ok", "none", "moved"], "description": "ok: instance holds this machine's id. none: this machine has no instance id yet. moved: this qargi state was copied from another machine or OS user; no lead is this machine's until the owner removes the instance file."},
       "backend_fallback": {"type": "boolean", "x-since": "0.3.9", "description": "True when the project uses shared records that could not be read, or its marshal switch file cannot be used, and the note shows the local records of this host instead."},
       "integrity": {"enum": ["off", "advisory", "strict"]},
       "packs": {"$ref": "#/$defs/packs"},
@@ -58,8 +60,9 @@
           "head": {"$ref": "#/$defs/head", "description": "The work tree of the repository; null when it is not one."},
           "cwd": {"$ref": "#/$defs/head", "description": "The work tree the verb ran in; null when it is not one."},
           "develop": {"type": "string", "description": "The commit of develop; empty when there is none."},
-          "host": {"type": "string"},
-          "user": {"type": "string"},
+          "host": {"type": "string", "description": "This machine's host name: a local note, never in a shared record."},
+          "user": {"type": "string", "description": "The OS user of this session: a local note, never in a shared record."},
+          "instance": {"type": "string", "pattern": "^[A-Za-z0-9._@:+-]{1,128}$", "x-when": "This machine has an instance id.", "description": "This machine's instance id (QARGI_INSTANCE when set)."},
           "qargi_data_present": {"type": "boolean"},
           "answers_file": {"type": "string"}
         }
@@ -110,14 +113,13 @@
       },
       "lead": {
         "type": ["object", "null"],
-        "required": ["id", "user", "host", "since"],
+        "required": ["id", "instance", "since"],
         "properties": {
           "id": {"type": "string"},
-          "user": {"type": "string"},
-          "host": {"type": "string"},
+          "instance": {"type": "string", "pattern": "^[A-Za-z0-9._@:+-]{1,128}$", "description": "The opaque id of the qargi instance that holds the lead; a lead is the pair (instance, id). An identifier, not a credential."},
           "since": {"type": "string"},
-          "worktree": {"type": "string", "x-when": "The lead record names its work tree (a digest of its path)."},
-          "succeeds": {"type": "string", "x-when": "The lead took over as the successor of an earlier lead of the same host, user and work tree."}
+          "worktree": {"type": "string", "x-when": "The lead record names its work tree (a salted digest of its path).", "description": "A salted digest of the work tree's path, comparable only within one instance; every qargi writer emits it, a record from another tool may lack it. It is not part of the identity of a lead."},
+          "succeeds": {"type": "string", "x-when": "The lead took over as the successor of an earlier lead of the same instance and work tree.", "description": "An earlier lead of the same instance and work tree."}
         }
       },
       "task": {
@@ -294,5 +296,5 @@
       }
     }
   },
-  "history": [{"schema": 1, "since": "0.3.9", "change": "first pin of the document marked schema 1 since before the pin; minutes_since_renewal is an integer on every backend, and remote and backend_fallback are added"}]
+  "history": [{"schema": 1, "since": "0.3.9", "change": "first pin of the document marked schema 1 since before the pin; minutes_since_renewal is an integer on every backend, and remote and backend_fallback are added"}, {"schema": 2, "since": "0.3.11", "change": "a lead is {id, instance, since, worktree?, succeeds?}: user and host are removed and instance (ID_RE pattern) is required; the top-level instance (ID_RE or null) and instance_state are required, and where.instance is added"}]
 }

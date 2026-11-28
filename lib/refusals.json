@@ -1142,7 +1142,7 @@
       "why": "every shared record names the instance that wrote it, so an id that is not usable would put records under no one or under the wrong one",
       "class": "marshal",
       "exit": 1,
-      "status": "planned",
+      "status": "live",
       "fields": {},
       "message": "the instance id of this qargi state is not usable: QARGI_INSTANCE is not a valid id, or the instance file under the state directory (marshal/instance.json) is malformed",
       "next": {"lead": "set QARGI_INSTANCE to 32 lowercase hex digits or unset it; for a malformed file remove it yourself (qargi never repairs it): the next verb that writes a record makes a new one", "host": "set QARGI_INSTANCE to 32 lowercase hex digits or unset it; for a malformed file remove it yourself (qargi never repairs it): the next verb that writes a record makes a new one"}
@@ -1152,7 +1152,7 @@
       "why": "a copied home or a clone whose machine id changed would make two machines one lead under one instance id",
       "class": "marshal",
       "exit": 1,
-      "status": "planned",
+      "status": "live",
       "fields": {},
       "message": "this qargi state was made on another machine (or another OS user): its instance id would make two machines one lead",
       "next": {"lead": "remove the instance file under the state directory (marshal/instance.json) yourself; the next verb that writes a record makes a new id; features this copy led are then led by the original machine's id, so take them over with qargi marshal takeover NAME --approved WORDS", "host": "remove the instance file under the state directory (marshal/instance.json) yourself; the next verb that writes a record makes a new id; features this copy led are then led by the original machine's id, so take them over with qargi marshal takeover NAME --approved WORDS"}
@@ -1162,7 +1162,7 @@
       "why": "a switch written before 0.3.11 names no remote and keeps records in the old places, so a verb that went on from it would read and write the wrong ones",
       "class": "marshal",
       "exit": 1,
-      "status": "planned",
+      "status": "live",
       "fields": {"project": "label"},
       "message": "the marshal switch of {project} was written before 0.3.11",
       "next": {"lead": "enable it again on this machine: qargi marshal enable --project {project} [--remote NAME] (a plan, then --approved)", "host": "enable it again on this machine: qargi marshal enable --project {project} [--remote NAME] (a plan, then --approved)"}
@@ -1172,7 +1172,7 @@
       "why": "a verb cannot fetch or push the shared records through a remote the repository does not have",
       "class": "marshal",
       "exit": 1,
-      "status": "planned",
+      "status": "live",
       "fields": {"project": "label", "remote": "name"},
       "message": "the repository of {project} has no remote {remote} to keep the shared records on",
       "next": {"lead": "add it (git remote add {remote} URL) or name another with qargi marshal enable --project {project} --remote NAME", "host": "add it (git remote add {remote} URL) or name another with qargi marshal enable --project {project} --remote NAME"}
@@ -1182,17 +1182,17 @@
       "why": "the 0.3.10 default principal names a user and a host, which a shared record no longer carries, so a record signed with it could not be told from another machine's",
       "class": "marshal",
       "exit": 1,
-      "status": "planned",
-      "fields": {},
-      "message": "the marshal's signing key has the principal of 0.3.10 (or no valid principal in its public key comment)",
-      "next": {"lead": "move the old key aside, run qargi marshal key init, and add the new principal to the signers of every machine", "host": "move the old key aside, run qargi marshal key init, and add the new principal to the signers of every machine"}
+      "status": "live",
+      "fields": {"principal": "name", "keyfile": "path"},
+      "message": "the signing key of this machine ({keyfile}) has the principal {principal}, the default of qargi before 0.3.11 (or no valid principal in its public key comment)",
+      "next": {"lead": "move {keyfile} and {keyfile}.pub aside yourself, run qargi marshal key init (a plan, then --approved), and add the new line to the signers of each machine of the project", "host": "move {keyfile} and {keyfile}.pub aside yourself, run qargi marshal key init (a plan, then --approved), and add the new line to the signers of each machine of the project"}
     },
     "marshal-remote-unfetched": {
       "rule": "A verb that fetches nothing answers only from records this machine has fetched from the switch's remote",
       "why": "a machine that has never fetched the shared records would answer from nothing, and a retry without a fetch never cures it",
       "class": "marshal",
       "exit": 1,
-      "status": "planned",
+      "status": "live",
       "fields": {"project": "label", "remote": "name"},
       "message": "this machine has not fetched the shared records of {project} from {remote} since the marshal was enabled",
       "next": {"lead": "run qargi marshal status --project {project} once with the remote reachable, then repeat this call", "host": "run qargi marshal status --project {project} once with the remote reachable, then repeat this call"}

@@ -41,7 +41,9 @@ def rules(findings):
 
 # ---- documents that are valid against the four kinds ------------------------------------------------------------------------------
 
-LEAD = {"id": "lead-a", "user": "someone", "host": "somehost", "since": "2026-01-02T03:04:05Z"}
+INSTANCE = "0123456789abcdef0123456789abcdef"
+LEAD = {"id": "lead-a", "instance": INSTANCE, "since": "2026-01-02T03:04:05Z"}
+WHO = {"instance": INSTANCE, "instance_state": "ok"}       # the fields of every status, check and handoff document about this machine's instance
 
 
 def feature_row(**over):
@@ -61,15 +63,15 @@ def task(**over):
 
 def status_doc(**over):
     row = dict(feature_row(), tasks=[task()], agent_branches=["agent/s"], worktrees=[{"path": "/w", "branch": "agent/s"}], overlap={"other": ["a.txt"]})
-    d = {"schema": 2, "kind": "qargi-marshal-status", "project": "proj", "integrity": "off", "backend": "refs", "remote": "checked", "features": [row],
-         "agent_unattributed": [{"branch": "agent/x", "base": ""}]}
+    d = {"schema": 3, "kind": "qargi-marshal-status", "project": "proj", "integrity": "off", "backend": "refs", "remote": "checked", "features": [row],
+         "agent_unattributed": [{"branch": "agent/x", "base": ""}], "instance_bind": "machine", "old_records": 0, **WHO}
     d.update(over)
     return d
 
 
 def check_doc(**over):
-    d = {"schema": 2, "kind": "qargi-marshal-check", "project": "proj", "integrity": "off", "backend": "local", "remote": "none", "feature": "demo", "answer": "free-stale",
-         "lead": dict(LEAD), "warnings": [{"text": "the lead is stale", "severity": "info"}]}
+    d = {"schema": 3, "kind": "qargi-marshal-check", "project": "proj", "integrity": "off", "backend": "local", "remote": "none", "feature": "demo", "answer": "free-stale",
+         "lead": dict(LEAD), "warnings": [{"text": "the lead is stale", "severity": "info"}], "instance_bind": "machine", "old_records": 0, **WHO}
     d.update(over)
     return d
 
@@ -88,9 +90,9 @@ def handoff_doc(**over):
             "record": {"status": "active", "lease": "live", "minutes_since_renewal": 0, "ttl_minutes": 15, "rev": 1, "ghost": False,
                        "finished_at": None, "updated_by": "lead-a", "lead": dict(LEAD), "has_record": True,
                        "data": {"purpose": "", "goal": "g", "plan": "", "note": "", "truncated": [], "from": "lead-a"}}}
-    d = {"schema": 1, "kind": "qargi-handoff", "project": "proj", "generated_at": "2026-01-02T03:04:05Z", "generated_by": "lead-a",
+    d = {"schema": 2, "kind": "qargi-handoff", "project": "proj", "generated_at": "2026-01-02T03:04:05Z", "generated_by": "lead-a", **WHO,
          "where": {"repo": "/repo", "repo_is_work_tree": True, "head": head(), "cwd": None, "develop": "0" * 40, "host": "somehost", "user": "someone",
-                   "qargi_data_present": True, "answers_file": "/conf/projects/proj.json"},
+                   "instance": INSTANCE, "qargi_data_present": True, "answers_file": "/conf/projects/proj.json"},
          "gates": [{"tier": "feature", "name": "unit", "command": "make test"}],
          "deviations": {"accepted": [{"gap": "g", "reason": "r", "date": "2026-01-01", "status": "accepted"}], "open_gaps": None},
          "features": [feat], "worktrees_unattributed": [], "agent_unattributed": [], "backend": "local", "remote": "none", "backend_fallback": False,
@@ -184,7 +186,7 @@ class ParserHooks(unittest.TestCase):
 
 
 class Documents(unittest.TestCase):
-    """The rules of a document, each broken once, on the status kind (schema 2)."""
+    """The rules of a document, each broken once, on the status kind (schema 3)."""
     def check(self, text, kind="qargi-marshal-status"):
         return J.validate(os.path.join(KINDS, kind + ".json"), text)
 
@@ -199,6 +201,31 @@ class Documents(unittest.TestCase):
                           (check_doc(warnings=[{"text": "x"}]), "required-missing")):
             self.assertEqual(rules(self.check(dump(bad), "qargi-marshal-check")), {rule}, rule)
 
+    def test_a_lead_is_the_pair_instance_and_id_and_the_instance_is_an_id(self):
+        """A lead with a user and a host and no instance is the shape before 0.3.11; an instance, a lead's or the top level's, is checked against the pattern of an id."""
+        for kind, doc, make in (("qargi-marshal-status", status_doc, lambda lead: status_doc(features=[feature_row(lead=lead)])),
+                                ("qargi-marshal-check", check_doc, lambda lead: check_doc(lead=lead)),
+                                ("qargi-handoff", handoff_doc, None)):
+            with self.subTest(kind=kind):
+                self.assertEqual(self.check(dump(doc()), kind), [])
+                if make is not None:
+                    old = {"id": "lead-a", "user": "someone", "host": "somehost", "since": "2026-01-02T03:04:05Z"}
+                    self.assertEqual(rules(self.check(dump(make(old)), kind)), {"required-missing"}, "a lead with a user and no instance is invalid")
+                    self.assertEqual(rules(self.check(dump(make(dict(LEAD, instance="a b"))), kind)), {"pattern-mismatch"}, "a lead whose instance is not an id")
+                    self.assertEqual(rules(self.check(dump(make(dict(LEAD, worktree="0123456789abcdef"))), kind)), set(), "worktree is optional and a digest")
+                    no_worktree = {k: v for k, v in LEAD.items() if k != "worktree"}
+                    self.assertEqual(self.check(dump(make(no_worktree)), kind), [], "a lead without worktree is valid")
+                self.assertEqual(rules(self.check(dump(doc(instance="a b")), kind)), {"pattern-mismatch"}, "the top-level instance is an id")
+                self.assertEqual(self.check(dump(doc(instance=None, instance_state="none")), kind), [], "no instance: null")
+                self.assertEqual(rules(self.check(dump(doc(instance_state="copied")), kind)), {"enum-unknown"})
+        for kind, doc in (("qargi-marshal-status", status_doc), ("qargi-marshal-check", check_doc)):
+            with self.subTest(kind=kind, field="instance_bind"):
+                self.assertEqual(self.check(dump(doc(instance_bind=None, instance=None, instance_state="none")), kind), [])
+                self.assertEqual(self.check(dump(doc(instance_bind="none")), kind), [])
+                self.assertEqual(rules(self.check(dump(doc(instance_bind="host")), kind)), {"enum-unknown"})
+                self.assertEqual(rules(self.check(dump(doc(old_records="0")), kind)), {"integer-string"})
+                self.assertEqual(rules(self.check(dump({k: v for k, v in doc().items() if k != "old_records"}), kind)), {"required-missing"})
+
     def test_every_rule_of_a_document_has_a_broken_case(self):
         good = dump(status_doc())
         broken = {
@@ -208,8 +235,8 @@ class Documents(unittest.TestCase):
             "not-an-object": "[1, 2]",
             "schema-missing": dump({k: v for k, v in status_doc().items() if k != "schema"}),
             "schema-string": dump(status_doc(schema="1")),
-            "schema-float": good.replace('"schema": 2,', '"schema": 2.0,', 1),
-            "schema-unknown": dump(status_doc(schema=3)),
+            "schema-float": good.replace('"schema": 3,', '"schema": 3.0,', 1),
+            "schema-unknown": dump(status_doc(schema=4)),
             "kind-missing": dump({k: v for k, v in status_doc().items() if k != "kind"}),
             "kind-wrong": dump(status_doc(kind="qargi-marshal-check")),
             "required-missing": dump({k: v for k, v in status_doc().items() if k != "project"}),
@@ -478,7 +505,7 @@ class RegistryFormat(Tmp):
         self.assertEqual(J.kind_names(), sorted(FIRST_KINDS + DRAFT_KINDS))
         for kind in FIRST_KINDS:
             r = registry(kind)
-            schema = 2 if kind in ("qargi-marshal-status", "qargi-marshal-check") else 1      # 0.3.10: the required `integrity`
+            schema = {"qargi-marshal-status": 3, "qargi-marshal-check": 3, "qargi-handoff": 2}.get(kind, 1)      # 0.3.10: the required `integrity`; 0.3.11: the lead is {id, instance, since}
             self.assertEqual((r["registry"], r["schema"], r["status"], r["since"]), (1, schema, "pinned", "0.3.9"), kind)
 
     def test_the_run_plan_kinds_are_drafts_of_the_release_that_adds_them(self):

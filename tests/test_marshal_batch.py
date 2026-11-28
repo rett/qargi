@@ -54,7 +54,7 @@ class Repo:
 
 def populate(repo):
     """Every kind of ref; returns {ref: commit oid}."""
-    f, d = 'refs/qargi/features/', 'refs/qargi/done/'
+    f, d = 'refs/qargi/r2/features/', 'refs/qargi/r2/done/'
     out = {}
     for n in ('alpha', 'beta', 'gamma'):
         out[f + n] = repo.record(f + n, json.dumps(rec(n)), message='marshal: %s rev 1\n\nsignature goes here' % n)
@@ -145,7 +145,7 @@ class Batch(unittest.TestCase):
             self.assertIn('edge', feats)
             self.assertEqual(list(done), ['delta'])
             self.assertEqual(len(heads), 23)                                           # every ref of features/ and done/, valid or not
-            self.assertEqual(feats['child'][0], self.oids['refs/qargi/features/child'])
+            self.assertEqual(feats['child'][0], self.oids['refs/qargi/r2/features/child'])
         # the reasons are the ones read_one gives, whichever way a ref was read
         why = dict(ignored)
         for name, want in (('badjson', 'record.json is not valid JSON'), ('array', 'record.json is not a JSON object'),
@@ -156,14 +156,14 @@ class Batch(unittest.TestCase):
                            ('link', 'record.json is not a regular file'), ('noblob', 'its tree must hold record.json and nothing else'),
                            ('Bad_Name', 'not a feature name'), ('blobref', 'not a commit'), ('treeref', 'not a commit'),
                            ('same-commit', 'its feature is not same-commit')):
-            self.assertEqual(why.get('refs/qargi/features/' + name), want, name)
+            self.assertEqual(why.get('refs/qargi/r2/features/' + name), want, name)
 
     def test_the_processes_do_not_grow_with_the_refs(self):
         with Counting() as c:
             (feats, done, ignored), _, _ = reading(self.repo, True)
         self.assertEqual((c.count('for-each-ref'), c.count('cat-file'), len(c.calls)), (1, 2, 3), c.calls)
         for n in range(30):
-            self.repo.record('refs/qargi/features/more-%d' % n, json.dumps(rec('more-%d' % n)))
+            self.repo.record('refs/qargi/r2/features/more-%d' % n, json.dumps(rec('more-%d' % n)))
         with Counting() as c:
             (feats2, _, _), _, _ = reading(self.repo, True)
         self.assertEqual((c.count('for-each-ref'), c.count('cat-file'), len(c.calls)), (1, 2, 3), c.calls)
@@ -173,14 +173,14 @@ class Batch(unittest.TestCase):
         self.assertGreater(c.count('cat-file') + c.count('ls-tree'), 100)
 
     def test_a_record_over_the_limit_is_never_read(self):
-        big = self.oids['refs/qargi/features/big']
+        big = self.oids['refs/qargi/r2/features/big']
         with Counting() as c:
             reading(self.repo, True)
         sizes, objects = c.inputs
         self.assertEqual((sizes[0], objects[0]), ('--batch-check', '--batch'))
         self.assertIn(big + ':record.json', sizes[1])                                      # its size is asked
         self.assertNotIn(big + ':record.json', objects[1])                                 # its content is not
-        self.assertIn(self.oids['refs/qargi/features/edge'] + ':record.json', objects[1])
+        self.assertIn(self.oids['refs/qargi/r2/features/edge'] + ':record.json', objects[1])
 
     def test_nothing_to_read_runs_no_cat_file(self):
         empty = Repo()
@@ -188,9 +188,9 @@ class Batch(unittest.TestCase):
         with Counting() as c:
             self.assertEqual(R.read(empty.dir), ({}, {}, []))
         self.assertEqual(c.calls, ['for-each-ref'])
-        empty.record('refs/qargi/features/Bad_Name', '{}')
+        empty.record('refs/qargi/r2/features/Bad_Name', '{}')
         with Counting() as c:
-            self.assertEqual(R.read(empty.dir)[2], [('refs/qargi/features/Bad_Name', 'not a feature name')])
+            self.assertEqual(R.read(empty.dir)[2], [('refs/qargi/r2/features/Bad_Name', 'not a feature name')])
         self.assertEqual(c.count('cat-file'), 0)
 
     def test_verify_is_called_for_every_record_on_every_read(self):
@@ -202,19 +202,19 @@ class Batch(unittest.TestCase):
         self.assertEqual(seen[0], seen[2])
         self.assertEqual(len(seen[0]), 7)                                                  # alpha beta gamma delta exe child edge: the records that passed
         # a record that is replaced between two reads is judged again: verify sees the new commit and its refusal drops the record
-        c2 = self.repo.record('refs/qargi/features/alpha', json.dumps(rec('alpha', goal='changed')))
+        c2 = self.repo.record('refs/qargi/r2/features/alpha', json.dumps(rec('alpha', goal='changed')))
 
         def verify(kind, name, oid, record, parents, message):
             return 'not signed' if oid == c2 else None
         (feats, _, ignored), _, calls = reading(self.repo, True, None, verify)
         self.assertNotIn('alpha', feats)
-        self.assertIn(('refs/qargi/features/alpha', 'not signed'), ignored)
+        self.assertIn(('refs/qargi/r2/features/alpha', 'not signed'), ignored)
         self.assertIn(c2, [c[2] for c in calls])
 
     def test_verify_gets_the_real_parents_and_message(self):
         _, _, calls = reading(self.repo, True)
         got = {n: (p, m) for k, n, o, r, p, m in calls}
-        self.assertEqual(got['child'][0], [self.oids['refs/qargi/features/alpha']])
+        self.assertEqual(got['child'][0], [self.oids['refs/qargi/r2/features/alpha']])
         self.assertEqual(got['alpha'], ([], 'marshal: alpha rev 1\n\nsignature goes here\n'))
 
     def test_prefetch_gets_the_records_that_passed_check_once_before_any_verify(self):

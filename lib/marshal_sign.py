@@ -13,7 +13,10 @@ list (never a shell), with a timeout, in a scratch directory of mode 0700. The p
   sign(payload, keyfile, ns)   armored signature text (SignError when it cannot sign)
   verify(payload, armored, signers_file, principal, ns) -> (ok, why)  never raises
   armor_from_message(message)  the one signature block of a commit message -> (armor, why)
-  keygen(keyfile, principal)   a new ed25519 key (0600, never overwrites) -> the allowed signers line
+  keygen(keyfile, principal)   a new ed25519 key (0600, never overwrites) -> the allowed signers line; the principal is given (marshal.sh
+                               passes qargi- and the first 16 characters of the instance id, lib/instance_id.py)
+  old_default_principal()      the principal 0.3.10 gave a key made without one: the sanitized OS user and short host name joined by @; a key
+                               that has it is refused (marshal-key-old), never written with
   signers_add(file, line) / signers_remove(file, principal) / signers_list(file)   atomic edits of the allowed signers file
   record_ident(record, parent) -> (rev, record_sha256, parent) or None   what a signature covers of a record: two commits with the same
                                identity carry the same signed record, whatever their own oids (committer dates, formatting) are
@@ -24,7 +27,7 @@ Environment: QARGI_MARSHAL_KEYGEN the key tool (default ssh-keygen; tests inject
 for one call of it (default 10).
 
 Command line (the shell and the tests; python3 -I, standard library only):
-  keygen --key F [--principal P]                         create the key, print the signers line
+  keygen --key F --principal P                           create the key, print the signers line
   sign --key F [--ns NS]                                 payload on stdin, armored signature on stdout
   verify --signers F --principal P --sig FILE [--ns NS]  payload on stdin; exit 0 ok, 1 not verified (why on stderr)
   signers add --file F --line L | remove --file F --principal P | list --file F
@@ -33,6 +36,7 @@ Exit status 2: the call itself is wrong (message on stderr)."""
 import argparse, fcntl, getpass, hashlib, json, os, re, shutil, signal, socket, stat, subprocess, sys, tempfile
 
 NS = 'qargi-marshal'
+PAYLOAD_NS = 'qargi-marshal-r2'   # the `ns` the payload names (the ssh signature namespace stays NS, so the signers files keep their lines): records of refs/qargi/r2/ are signed over it, and a signature of one is no signature of the same record on a ref of the namespace before
 PAYLOAD_V = 1
 KINDS = ('features', 'done')
 MAX_ARMOR = 2048          # the signature block
@@ -106,7 +110,7 @@ def signed_payload(project, feature, kind, rev, parent, lead, record):
         raise ValueError('lead is a string or null')
     if not isinstance(record, dict):
         raise ValueError('record is an object')
-    return canonical_json({'v': PAYLOAD_V, 'ns': NS, 'project': project, 'feature': feature, 'kind': kind, 'rev': rev,
+    return canonical_json({'v': PAYLOAD_V, 'ns': PAYLOAD_NS, 'project': project, 'feature': feature, 'kind': kind, 'rev': rev,
                            'parent': parent, 'lead': lead, 'record_sha256': hashlib.sha256(canonical_json(record)).hexdigest()})
 
 
@@ -348,16 +352,16 @@ def _verify(payload, armored, signers_file, principal, ns):
 
 # ---- keys and the allowed signers file -----------------------------------------------------------------------------
 
-def default_principal():
+def old_default_principal():
+    """The principal a key got in 0.3.10 when it was made without one (the OS user and the short host name): kept to recognise such a key, never to name a new one."""
     raw = '%s@%s' % (getpass.getuser(), socket.gethostname().split('.')[0])
     p = re.sub(r'[^A-Za-z0-9._+@-]', '-', raw).lstrip('-.@+_')[:128]
     return p or 'lead@machine'
 
 
-def keygen(keyfile, principal=None):
+def keygen(keyfile, principal):
     """Create an ed25519 key at `keyfile` (mode 0600, no passphrase, `keyfile`.pub beside it) -> the allowed signers line for it.
     An existing file is never overwritten."""
-    principal = principal or default_principal()
     if not principal_ok(principal):
         raise SignError('%r is not a valid signer id (letters, digits and . _ + @ -, not starting with -)' % (principal,))
     keyfile = os.path.abspath(keyfile)
@@ -441,7 +445,7 @@ def signers_remove(path, principal):
 
 
 # ---- the accepted high-water mark ----------------------------------------------------------------------------------
-# $DA_STATE/features/.accepted-<project>.json: {name: [rev, oid]}, the newest record this machine has accepted for each
+# $DA_STATE/features/.accepted-r2-<project>.json: {name: [rev, oid]}, the newest record this machine has accepted for each
 # feature. A record whose rev is lower, or whose rev is the same with another oid (that is not the same signed record, see
 # record_ident), or that does not descend from the accepted oid, is a rollback. A machine with no mark yet trusts what it first sees.
 
@@ -579,7 +583,7 @@ def _cli(argv):
     sub = ap.add_subparsers(dest='cmd', required=True)
     k = sub.add_parser('keygen')
     k.add_argument('--key', required=True)
-    k.add_argument('--principal')
+    k.add_argument('--principal', required=True)
     sg = sub.add_parser('sign')
     sg.add_argument('--key', required=True)
     sg.add_argument('--ns', default=NS)

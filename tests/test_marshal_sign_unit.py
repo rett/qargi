@@ -75,7 +75,7 @@ class Canonical(unittest.TestCase):
         p = M.signed_payload('proj', 'feat', 'done', 0, None, None, {'x': 1})
         d = json.loads(p)
         self.assertEqual(sorted(d), ['feature', 'kind', 'lead', 'ns', 'parent', 'project', 'record_sha256', 'rev', 'v'])
-        self.assertEqual((d['v'], d['ns'], d['kind'], d['rev'], d['parent'], d['lead']), (1, 'qargi-marshal', 'done', 0, None, None))
+        self.assertEqual((d['v'], d['ns'], d['kind'], d['rev'], d['parent'], d['lead']), (1, 'qargi-marshal-r2', 'done', 0, None, None))
         self.assertEqual(len(d['record_sha256']), 64)
         self.assertEqual(p, M.signed_payload('proj', 'feat', 'done', 0, None, None, {'x': 1}))
         self.assertNotEqual(p, M.signed_payload('proj', 'feat', 'done', 0, None, None, {'x': 2}))

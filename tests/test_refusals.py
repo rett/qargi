@@ -63,15 +63,23 @@ class TheCatalogue(unittest.TestCase):
             self.assertIn(c, codes)
         self.assertTrue(any(e["class"] in R.SEAT_CLASSES for e in codes.values()))
 
-    def test_it_holds_the_six_codes_of_the_marshal_federation_as_planned_until_a_verb_raises_them(self):
+    def test_it_holds_the_six_codes_of_the_marshal_federation_as_live_codes_of_the_marshal_class(self):
         codes = real()["codes"]
         six = ("marshal-instance-invalid", "marshal-instance-moved", "marshal-switch-old", "marshal-remote-absent", "marshal-key-old",
                "marshal-remote-unfetched")
         for c in six:
             with self.subTest(code=c):
-                self.assertEqual((codes[c]["class"], codes[c]["exit"], codes[c]["status"]), ("marshal", 1, "planned"))
+                self.assertEqual((codes[c]["class"], codes[c]["exit"], codes[c]["status"]), ("marshal", 1, "live"))
         self.assertEqual(codes["marshal-remote-unreachable"]["exit"], 3, "the remote that cannot be asked keeps exit 3")
         self.assertEqual(len([c for c in codes if c.startswith("marshal-")]), 11, "the four marshal codes, the six new ones and marshal-remote-unreachable")
+
+    def test_the_key_refusal_names_the_principal_and_the_key_file(self):
+        e = real()["codes"]["marshal-key-old"]
+        self.assertEqual(e["fields"], {"principal": "name", "keyfile": "path"})
+        text, rc = R.render(real(), "marshal-key-old", [("principal", "alice@laptop"), ("keyfile", "/home/a/.config/qargi/credentials/marshal_ed25519")])
+        self.assertEqual(rc, 1)
+        self.assertIn("principal alice@laptop", text)
+        self.assertIn("/home/a/.config/qargi/credentials/marshal_ed25519.pub aside", text)
 
     def test_each_code_has_every_key_and_its_templates_name_only_its_fields(self):
         for code, e in real()["codes"].items():
