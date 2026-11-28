@@ -1,0 +1,16 @@
+{
+ "schema": 3,
+ "kind": "qargi-marshal-check",
+ "project": "app",
+ "integrity": "off",
+ "backend": "local",
+ "remote": "none",
+ "feature": null,
+ "answer": null,
+ "lead": null,
+ "warnings": [],
+ "instance": null,
+ "instance_state": "ok",
+ "instance_bind": null,
+ "old_records": 0
+}

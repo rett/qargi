@@ -31,6 +31,7 @@ FIX = os.path.join("tests", "fixtures", "json")
 PREFIX_BASE = "qargi-refusal/"
 UNKNOWN_FIELD = "x_unknown_field_a_reader_ignores"
 FIXED_WORKTREE = "0123456789abcdef"
+FIXED_INSTANCE = "0123456789abcdef0123456789abcdef"      # the id the scenario runs as; --regen puts it back whatever id the scenario ran with
 SCRATCH_LENGTH = 64     # the length of the directory the scenario makes its scratch directory in (regen)
 RELEASE_TAG = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 
@@ -63,11 +64,14 @@ RULE_IDS = [r[0] for r in RULES]
 
 # The raw outputs of scenario.sh that each valid file of a kind is made from (the file name in the scenario's output directory).
 GOLDEN = {
-    "qargi-marshal-status": {"valid.json": "status.local.json", "valid-name.json": "status.local-name.json", "valid-refs.json": "status.refs.json"},
+    "qargi-marshal-status": {"valid.json": "status.local.json", "valid-name.json": "status.local-name.json", "valid-refs.json": "status.refs.json",
+                             "valid-none.json": "status.local-none.json", "valid-moved.json": "status.local-moved.json", "valid-old-records.json": "status.local-old-records.json"},
     "qargi-marshal-check": {"valid.json": "check.local.json", "valid-name.json": "check.local-name.json", "valid-yours.json": "check.local-yours.json",
                             "valid-refs-name.json": "check.refs-name.json", "valid-refs.json": "check.refs.json", "valid-successor.json": "check.local-successor.json",
-                            "valid-vanished.json": "check.refs-vanished.json"},
-    "qargi-handoff": {"valid.json": "handoff.local.json", "valid-truncated.json": "handoff.local-truncated.json", "valid-refs.json": "handoff.refs.json"},
+                            "valid-vanished.json": "check.refs-vanished.json", "valid-other-instance.json": "check.refs-other.json",
+                            "valid-none.json": "check.local-none.json", "valid-moved.json": "check.local-moved.json"},
+    "qargi-handoff": {"valid.json": "handoff.local.json", "valid-truncated.json": "handoff.local-truncated.json", "valid-refs.json": "handoff.refs.json",
+                      "valid-none.json": "handoff.local-none.json"},
     "qargi-refusal": {"valid.json": "refusal.held"},
 }
 
@@ -693,7 +697,8 @@ def lint_main(root):
 # ---- regeneration: the scenario -> the valid files -----------------------------------------------------------------------------------------
 
 def normalise(value, ctx):
-    """The machine's own values replaced by fixed ones: the scratch directory, the host and the user, the digest of a work tree."""
+    """The machine's own values replaced by fixed ones: the scratch directory, the host and the user, the instance id the scenario ran as, the digest of a work tree, and the bind word of the instance file
+    (`none` where the host has no machine id to bind it to, `machine` where it has; null, no instance file, stays null)."""
     scratch = [ctx["scratch"], os.path.realpath(ctx["scratch"])]
 
     def walk(v, key=None):
@@ -706,6 +711,10 @@ def normalise(value, ctx):
                 return "host"
             if key == "user" and v == ctx["user"]:
                 return "user"
+            if key == "instance" and v == ctx.get("instance"):
+                return FIXED_INSTANCE
+            if key == "instance_bind" and v == "none":
+                return "machine"
             if key == "worktree" and re.fullmatch(r"[0-9a-f]{16}", v):
                 return FIXED_WORKTREE
             for s in scratch:
