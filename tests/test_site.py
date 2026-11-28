@@ -3,6 +3,7 @@
 Run: python3 tests/test_site.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -1788,6 +1789,326 @@ class Diff(unittest.TestCase):
         rc, out, err = run("diff", "0.2.0", "0.2.0", "--source-old", ROOT, "--source-new", ROOT, "--pages", PAGES)
         self.assertEqual(rc, 0, out)
         self.assertIn("  none", out)
+
+
+NEUTRAL = os.path.join(FIX, "neutral")
+GOLDEN = os.path.join(FIX, "golden")
+
+
+def generator_alone(dest):
+    """The generator and the files it ships (templates, stylesheet, script) and nothing else of lib/: what runs from another project's
+    machine must not need the rest of the tree it lives in."""
+    os.makedirs(dest)
+    for n in ("site.py", "site_md.py"):
+        shutil.copy(os.path.join(LIB, n), dest)
+    shutil.copytree(os.path.join(LIB, "site"), os.path.join(dest, "site"))
+    return os.path.join(dest, "site.py")
+
+
+def run_in(gen, cwd, *args):
+    r = subprocess.run([sys.executable, "-I", gen] + list(args), capture_output=True, text=True, cwd=cwd)
+    return r.returncode, r.stdout, r.stderr
+
+
+def tree_text(root):
+    out = {}
+    for d, _, fs in os.walk(root):
+        for f in fs:
+            full = os.path.join(d, f)
+            with open(full, "rb") as fh:
+                out[os.path.relpath(full, root)] = fh.read().decode("utf-8", "replace")
+    return out
+
+
+class NeutralSite(unittest.TestCase):
+    """A project that is not qargi builds its site with the generator: its name from site.json, no command reference, no lib/commands.py."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        # a copy outside any git repository, and the generator alone beside it: nothing of lib/ but its own files is there to be found
+        cls.n = os.path.join(cls.tmp, "n")
+        shutil.copytree(NEUTRAL, cls.n)
+        cls.gen = generator_alone(os.path.join(cls.tmp, "gen"))
+        cls.out = os.path.join(cls.tmp, "out")
+        cls.args = ["--release", "0.3.0", "--source", "source", "--pages", "pages", "--config", "site.json"]
+        cls.rc, cls.stdout, cls.stderr = run_in(cls.gen, cls.n, "build", *cls.args, "--out", cls.out)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, True)
+
+    def page(self, rel):
+        return slurp(os.path.join(self.out, rel))
+
+    def test_the_source_is_the_four_files_and_the_build_passes_its_own_check(self):
+        self.assertEqual(sorted(os.listdir(os.path.join(self.n, "source"))), ["CHANGELOG.md", "LICENSE", "README.md", "VERSION"])
+        self.assertEqual((self.rc, self.stderr), (0, ""), self.stdout)
+        self.assertIn("0 error(s)", self.stdout)
+        rc, out, err = run_in(self.gen, self.n, "check-output", self.out, "--pages", "pages")
+        self.assertEqual((rc, err), (0, ""), out)
+        self.assertIn("0 error(s), 0 warning(s)", out)
+
+    def test_no_file_of_the_site_names_qargi(self):
+        files = tree_text(self.out)
+        self.assertIn("index.html", files)
+        for rel, text in sorted(files.items()):
+            self.assertNotIn("qargi", text.lower(), rel)
+
+    def test_there_is_no_reference(self):
+        self.assertFalse(os.path.exists(os.path.join(self.out, "reference")))
+        for rel, text in sorted(tree_text(self.out).items()):
+            self.assertNotIn("/reference/", text, rel)
+            self.assertNotIn("command reference", text.lower(), rel)
+        self.assertEqual(sorted(k for k in tree_text(self.out) if k.endswith("index.html")),
+                         ["guide/index.html", "index.html", "releases/index.html"])
+        self.assertEqual(json.loads(self.page("assets/search-index.json"))["entries"][0]["p"], "")
+        self.assertIn("<summary>Releases</summary>", self.page("index.html"))
+        self.assertNotIn("<summary>Reference</summary>", self.page("index.html"))
+
+    def test_the_name_is_the_name_of_site_json(self):
+        home, nf = self.page("index.html"), self.page("404.html")
+        self.assertIn("<title>demo documentation</title>", home)
+        self.assertIn('<span class="stamp">demo 0.3.0</span>', home)
+        self.assertIn("<title>Read your first table · demo</title>", self.page("guide/index.html"))
+        self.assertIn("<title>Releases · demo</title>", self.page("releases/index.html"))
+        self.assertIn("Release notes for demo, from 0.3.0 back to 0.2.0", self.page("releases/index.html"))
+        self.assertIn("<p>Checked against demo 0.3.0.</p>", home)
+        self.assertIn('content="demo"', home)
+        self.assertIn("is not part of the demo documentation. Use the links below to reach the home page or the releases.", nf)
+        self.assertIn('"name":"demo"', home)
+        self.assertTrue(self.page("assets/site.css").startswith("/* demo documentation: "))
+
+    def test_the_releases_page_is_built_from_the_changelog_as_before(self):
+        t = self.page("releases/index.html")
+        self.assertIn('<h2 id="v0-3-0">0.3.0', t)
+        self.assertIn('<h2 id="v0-2-0">0.2.0', t)
+        self.assertNotIn("not released yet", t)
+        self.assertIn("Released 2026-03-01.", t)
+        self.assertIn('<a href="../guide/">the guide</a>', t)
+
+    def test_a_command_line_is_not_checked_without_a_reference(self):
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        n = os.path.join(t, "n")
+        shutil.copytree(NEUTRAL, n)
+        spit(os.path.join(n, "pages", "guide.md"), "---\ntitle: Odd\ndescription: d\n---\n## A\n\n```bash\nqargi frobnicate --nope\n```\n\nAnd `qargi nosuch verb`.\n")
+        rc, out, err = run_in(self.gen, n, "check", *self.args)
+        self.assertEqual((rc, err), (0, ""), out)
+        self.assertIn("0 error(s)", out)
+
+    def test_the_source_needs_no_commands_file_but_the_generator_does_not_read_one_either(self):
+        # a lib/commands.py in the source that would fail if it were run is never imported
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        n = os.path.join(t, "n")
+        shutil.copytree(NEUTRAL, n)
+        os.makedirs(os.path.join(n, "source", "lib"))
+        spit(os.path.join(n, "source", "lib", "commands.py"), "raise RuntimeError('imported')\nopen('marker', 'w').write('x')\n")
+        rc, out, err = run_in(self.gen, n, "build", *self.args, "--out", os.path.join(t, "o"))
+        self.assertEqual((rc, err), (0, ""), out)
+
+    def test_an_unreleased_source_is_named_with_the_site_name(self):
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        rc, out, err = run_in(self.gen, self.n, "build", "--release", "0.4.0", "--allow-unreleased", "--source", "source", "--pages", "pages",
+                              "--config", "site.json", "--out", os.path.join(t, "o"))
+        self.assertEqual((rc, err), (0, ""), out)
+        self.assertIn("<p>Checked against demo (unreleased).</p>", slurp(os.path.join(t, "o", "index.html")))
+
+    def test_without_a_home_page_the_generated_one_is_neutral_too(self):
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        n = os.path.join(t, "n")
+        shutil.copytree(NEUTRAL, n)
+        os.unlink(os.path.join(n, "pages", "index.md"))
+        rc, out, err = run_in(self.gen, n, "build", *self.args, "--out", os.path.join(t, "o"))
+        self.assertEqual((rc, err), (0, ""), out)
+        home = slurp(os.path.join(t, "o", "index.html"))
+        self.assertIn("<title>demo documentation</title>", home)
+        self.assertIn("<p>Documentation for demo.</p>", home)
+        self.assertIn("Documentation for demo: the guides and the release notes.", home)
+        for rel, text in sorted(tree_text(os.path.join(t, "o")).items()):
+            self.assertNotIn("qargi", text.lower(), rel)
+
+
+class SiteConfigKeys(unittest.TestCase):
+    """The keys name, reference and code_words of site.json."""
+
+    def cfg(self, **kw):
+        return S.Config(kw, "site.json")
+
+    def refused(self, frag, **kw):
+        with self.assertRaises(S.Refusal, msg=repr(kw)) as cm:
+            self.cfg(**kw)
+        self.assertIn(frag, str(cm.exception))
+        self.assertIn("site.json: ", str(cm.exception))
+
+    def test_the_defaults_are_qargis(self):
+        c = self.cfg()
+        self.assertEqual((c.name, c.reference, c.code_words), ("qargi", True, ["qargi"]))
+        self.assertEqual(self.cfg(name="qargi").code_words, ["qargi"])
+
+    def test_another_name_has_no_code_words_unless_it_lists_them(self):
+        self.assertEqual(self.cfg(name="demo").code_words, [])
+        self.assertEqual(self.cfg(name="demo", code_words=["demo", "demo-ctl"]).code_words, ["demo", "demo-ctl"])
+        self.assertEqual(self.cfg(code_words=[]).code_words, [])
+        self.assertEqual(self.cfg(name="demo", code_words=["qargi"]).code_words, ["qargi"])
+
+    def test_without_a_reference_there_are_no_code_words(self):
+        c = self.cfg(reference=False)
+        self.assertEqual((c.reference, c.code_words), (False, []))
+        self.assertEqual(self.cfg(reference=False, code_words=[]).code_words, [])
+
+    def test_a_wrong_type_is_refused_with_what_is_expected(self):
+        self.refused("reference must be true or false", reference="no")
+        self.refused("reference must be true or false", reference=0)
+        self.refused("reference must be true or false", reference=None)
+        self.refused("code_words must be a list of program names", code_words="demo")
+        self.refused("code_words must be a list of program names", code_words=[1])
+        self.refused("code_words must be a list of program names", code_words=["a b"])
+        self.refused("code_words must be a list of program names", code_words=[""])
+        self.refused("code_words must be a list of program names", code_words=["../x"])
+        self.refused("code_words names a word twice", code_words=["a", "a"])
+        self.refused('code_words needs "reference": true', reference=False, code_words=["demo"])
+        self.refused("name must be a string", name=3)
+        self.refused("name must be one line of text", name="")
+        self.refused("name must be one line of text", name="a\nb")
+        self.refused("name must be one line of text", name="x" * 101)
+
+    def test_a_wrong_key_value_stops_check_with_exit_2(self):
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        n = os.path.join(t, "n")
+        shutil.copytree(NEUTRAL, n)
+        data = json.loads(slurp(os.path.join(n, "site.json")))
+        data["reference"] = "false"
+        spit(os.path.join(n, "site.json"), json.dumps(data))
+        rc, out, err = run_in(SITE, n, "check", "--release", "0.3.0", "--source", "source", "--pages", "pages", "--config", "site.json")
+        self.assertEqual((rc, out), (2, ""))
+        self.assertIn("reference must be true or false", err)
+
+
+class ReferenceOfAnotherProgram(unittest.TestCase):
+    """reference true with another name: the commands are the program of code_words, and what is qargi's is not said of it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.g = os.path.join(cls.tmp, "g")
+        shutil.copytree(GOLDEN, cls.g)
+        os.unlink(os.path.join(cls.g, "built.json"))
+        data = json.loads(slurp(os.path.join(cls.g, "site.json")))
+        data.update({"name": "demo", "code_words": ["demo"]})
+        spit(os.path.join(cls.g, "site.json"), json.dumps(data))
+        for rel in ("guide.md", "index.md"):
+            p = os.path.join(cls.g, "pages", rel)
+            spit(p, slurp(p).replace("qargi ", "demo "))
+        cls.gen = generator_alone(os.path.join(cls.tmp, "gen"))
+        cls.out = os.path.join(cls.tmp, "o")
+        cls.args = ["--release", "0.2.0", "--source", "source", "--pages", "pages", "--config", "site.json"]
+        cls.rc, cls.stdout, cls.stderr = run_in(cls.gen, cls.g, "build", *cls.args, "--out", cls.out)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, True)
+
+    def page(self, rel):
+        return slurp(os.path.join(self.out, rel))
+
+    def test_it_builds_with_the_commands_checked_for_its_program(self):
+        self.assertEqual((self.rc, self.stderr), (0, ""), self.stdout)
+        self.assertIn("0 error(s)", self.stdout)
+
+    def test_the_reference_names_the_program_and_says_nothing_of_qargis_files(self):
+        t = self.page("reference/keep-things/index.html")
+        self.assertIn("demo thing add NAME [PROJECT] [OPTIONS]", t)
+        self.assertIn("group of demo commands", self.page("reference/index.html") + t + self.page("assets/search-index.json"))
+        self.assertIn("The demo help topics: the ideas behind the commands, as demo help prints them.", self.page("reference/topics/index.html"))
+        self.assertIn("The files demo reads and writes, and what each one holds.", self.page("reference/files/index.html"))
+        self.assertNotIn("Nothing is stored in a repository", self.page("reference/files/index.html"))
+        self.assertIn("The environment variables demo reads, with what each one changes.", self.page("reference/environment/index.html"))
+        self.assertIn("PROJECT can be left out inside the project's repository, or set DEMO_PROJECT.", t)
+
+    def test_a_command_line_of_the_program_is_checked_and_another_program_is_not(self):
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        g = os.path.join(t, "g")
+        shutil.copytree(self.g, g)
+        spit(os.path.join(g, "pages", "guide.md"), "---\ntitle: Odd\ndescription: d\n---\n## A\n\n```bash\ndemo thing add x\ndemo nosuch\nqargi nosuch\nsudo demo thing list --nope\n```\n\nAnd `demo thing frob`.\n")
+        rc, out, err = run_in(self.gen, g, "check", *self.args)
+        self.assertEqual((rc, err), (1, ""), out)
+        self.assertIn("error: guide.md:9: demo has no command 'nosuch'", out)
+        self.assertIn("error: guide.md:11: demo thing list has no option --nope", out)
+        self.assertIn("error: guide.md:14: `demo thing frob`: demo thing has no verb 'frob'; verbs: add, list", out)
+        self.assertEqual(out.count("error:"), 3, out)
+
+    def test_two_programs_may_be_listed(self):
+        self.assertEqual(S.Config({"name": "demo", "code_words": ["demo", "demo-ctl"]}, "x").code_words, ["demo", "demo-ctl"])
+        words = list(S.check_code(S.Cmds({"TAGLINE": "t", "INTRO": "i", "COMMANDS": {"a": {"summary": "s"}}, "GROUPS": [], "TOPICS": {},
+                                          "ENVIRONMENT": [], "FILES": [], "WORKFLOW": []}), "fence:bash", "demo-ctl b\ndemo b\nother b\n", 0, ("demo", "demo-ctl")))
+        self.assertEqual(words, [(1, "demo-ctl has no command 'b'"), (2, "demo has no command 'b'")])
+
+
+class QargisOwnSiteIsUnchanged(unittest.TestCase):
+    """The site of a source that describes qargi (the default name) comes out byte for byte as it did before the generator was made
+    project-neutral: tests/fixtures/site/golden/built.json holds the sha256 of every built file (the stylesheet and the script, which are
+    copied as they are, are compared with the files of lib/site/)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.g = os.path.join(cls.tmp, "g")
+        shutil.copytree(GOLDEN, cls.g)
+        cls.golden = json.loads(slurp(os.path.join(GOLDEN, "built.json")))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, True)
+
+    def built(self, name, pages):
+        out = os.path.join(self.tmp, name)
+        rc, so, se = run_in(SITE, self.g, "build", "--release", "0.2.0", "--source", "source", "--pages", pages, "--config", "site.json", "--out", out)
+        self.assertEqual((rc, se), (0, ""), so)
+        return out
+
+    def hashes(self, out):
+        t = {}
+        for d, _, fs in os.walk(out):
+            for f in fs:
+                rel = os.path.relpath(os.path.join(d, f), out)
+                with open(os.path.join(d, f), "rb") as fh:
+                    data = fh.read()
+                if rel in ("assets/site.css", "assets/search.js"):
+                    with open(os.path.join(LIB, "site", os.path.basename(rel)), "rb") as ref:
+                        self.assertEqual(data, ref.read(), rel)
+                    continue
+                t[rel] = hashlib.sha256(data).hexdigest()
+        return dict(sorted(t.items()))
+
+    def test_the_site_with_its_own_home_page_is_the_same(self):
+        self.assertEqual(self.hashes(self.built("a", "pages")), self.golden["with-home-page"])
+
+    def test_the_site_with_the_generated_home_page_is_the_same(self):
+        shutil.rmtree(os.path.join(self.tmp, "nohome"), True)
+        shutil.copytree(self.g, os.path.join(self.tmp, "nohome"))
+        os.unlink(os.path.join(self.tmp, "nohome", "pages", "index.md"))
+        out = os.path.join(self.tmp, "b")
+        rc, so, se = run_in(SITE, os.path.join(self.tmp, "nohome"), "build", "--release", "0.2.0", "--source", "source", "--pages", "pages",
+                            "--config", "site.json", "--out", out)
+        self.assertEqual((rc, se), (0, ""), so)
+        self.assertEqual(self.hashes(out), self.golden["default-home-page"])
+
+    def test_the_site_of_the_default_name_has_the_reference_and_the_checks(self):
+        out = self.built("c", "pages")
+        self.assertTrue(os.path.isfile(os.path.join(out, "reference", "keep-things", "index.html")))
+        self.assertIn("qargi thing add NAME [PROJECT] [OPTIONS]", slurp(os.path.join(out, "reference", "keep-things", "index.html")))
+        g = os.path.join(self.tmp, "mutated")
+        shutil.copytree(self.g, g)
+        spit(os.path.join(g, "pages", "guide.md"), "---\ntitle: Odd\ndescription: d\n---\n## A\n\n```bash\nqargi nosuch\n```\n")
+        rc, so, se = run_in(SITE, g, "check", "--release", "0.2.0", "--source", "source", "--pages", "pages", "--config", "site.json")
+        self.assertEqual(rc, 1, so)
+        self.assertIn("error: guide.md:8: qargi has no command 'nosuch'", so)
 
 
 class Helpers(unittest.TestCase):

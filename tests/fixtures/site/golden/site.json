@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "url": "https://docs.example.org/small/",
+  "repo": "https://github.com/example/small",
+  "pages": ["guide"],
+  "forbidden": ["hunter2"],
+  "author": {"name": "Example Author", "url": "https://example.org/"},
+  "copyright": "(c) 2026 Example Author. MIT licensed.",
+  "license_url": "https://example.org/license"
+}
