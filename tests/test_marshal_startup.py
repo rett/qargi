@@ -45,9 +45,9 @@ class Ceiling(unittest.TestCase):
                 for i in range(1, RECORDS + 1):
                     name = "feat-%02d" % i
                     rec = {"feature": name, "project": "alpha", "status": "active", "goal": "goal %d" % i, "purpose": "", "plan": "", "note": "",
-                           "started": when, "renewed_at": when, "updated_at": when, "finished_at": None, "updated_by": "alice", "rev": 1,
-                           "lead": {"id": "alice", "user": "u", "host": "h", "since": when}}
-                    git("update-ref", "refs/qargi/features/" + name, MR.write(h.repo, rec, None, "marshal: %s rev 1" % name, signer))
+                           "started": when, "renewed_at": when, "updated_at": when, "finished_at": None, "updated_by": "alice", "rev": 1, "record": 2,
+                           "lead": {"id": "alice", "instance": "0123456789abcdef0123456789abcdef", "since": when}}
+                    git("update-ref", "refs/qargi/r2/features/" + name, MR.write(h.repo, rec, None, "marshal: %s rev 1" % name, signer))
             finally:
                 os.environ.clear()
                 os.environ.update(old_env)

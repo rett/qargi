@@ -4,8 +4,8 @@
   {
    "kind": "qargi-handoff",
    "status": "pinned",
-   "schema": 1,
-   "sha256": "e5a8b2765e1fe0627889f41ed5688b3d518078dd93402d3e63f59bbfccaede9c"
+   "schema": 2,
+   "sha256": "8cc4c33fcd8b739d080b10f7b05f22ceeac9c16b503c497bcd68fda8ceede57b"
   },
   {
    "kind": "qargi-history",
@@ -28,14 +28,14 @@
   {
    "kind": "qargi-marshal-check",
    "status": "pinned",
-   "schema": 2,
-   "sha256": "7722426d0b0cec1a16c48d9c4763092d6a0b0e014461fb3d5fd1dd3e7f1fc8f6"
+   "schema": 3,
+   "sha256": "259f877f3efd6c6ee443477cc22f5d6894b26f801ca186552458ef16649c8ba5"
   },
   {
    "kind": "qargi-marshal-status",
    "status": "pinned",
-   "schema": 2,
-   "sha256": "07c3538c9437bb12206fa067075facaa52cdfb49bab626c8ba681bf06f3c386b"
+   "schema": 3,
+   "sha256": "6f1d3b9ac0d9c8c67ca23791fd4bd06edd13caf87603965b8aba2e1fe4fbfba6"
   },
   {
    "kind": "qargi-refusal",

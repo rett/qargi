@@ -5,7 +5,7 @@
 #
 #   marshal.sh claim|status|set|check|renew|release|take|takeover|finish [NAME] [--project P] [--as ID] ...
 #   marshal.sh claim NAME --as-successor-of ID   continue as the lead after a restart: the record's lead is ID, its lease is stale, and its
-#                                                host, OS user and work tree are this session's (refused otherwise; audited as marshal:succession).
+#                                                instance and work tree are this session's (refused otherwise; audited as marshal:succession).
 #                                                marshal_start (feature start) does the same on its own; status and check name the command
 #   marshal.sh claim|check NAME [--assume-unreachable-ok]   with the shared refs backend, a remote that cannot be reached is a refusal (exit 3, the message says what
 #                                                could not be reached and why; nothing is changed). The flag lets the verb go on (a claim stays provisional, a check
@@ -22,13 +22,15 @@
 #   marshal.sh resign NAME [--project P] [--plan TOKEN --approved WORDS]   sign an unsigned open record
 #   marshal.sh forget NAME [--project P] [--plan TOKEN --approved WORDS]   drop this machine's accepted mark of NAME (integrity on)
 # enable without options prints the plan and a plan token; applying is --plan TOKEN --approved WORDS (audit line
-# marshal:enable). The switch is the file $DA_STATE/marshal/PROJECT.enabled, written by marshal_refs.py, never a project
+# marshal:enable). enable --remote NAME keeps the shared records on that remote (default: the remote of the switch, else origin; the branches and the ref journal stay
+# on origin). An enable on another remote than the one the stamp $DA_STATE/marshal/PROJECT.remote names, or the first of 0.3.11, empties this machine's cache of the shared
+# records first (the plan says so); a switch written before 0.3.11 is refused by every verb but enable, disable and handoff. The switch is the file $DA_STATE/marshal/PROJECT.enabled, written by marshal_refs.py, never a project
 # answer (project set refuses marshal.* but marshal.lease_minutes). enable and disable, like every verb that changes a record, are
 # refused (exit 2) inside a member run. So are key, signers add|remove, enable --integrity and resign, which are owner verbs too:
 # key init, signers add|remove and enable print a plan and a plan token first and apply with --plan TOKEN --approved WORDS (audit
 # lines marshal:key-init, marshal:signers, marshal:enable); resign prints the head, the lead and the goal of the record it would sign and
 # a plan token that covers them, and applies with --plan TOKEN --approved WORDS (marshal:resign). forget is an owner verb of the same kind: it
-# drops the accepted high-water mark ($DA_STATE/features/.accepted-PROJECT.json) of one feature, so that a stale mark (left after the feature
+# drops the accepted high-water mark ($DA_STATE/features/.accepted-r2-PROJECT.json) of one feature, so that a stale mark (left after the feature
 # was deleted or re-created on the remote) stops reporting "rollback detected"; the plan prints the rev and the oid of the mark, the token
 # covers both, applying a changed mark is refused (marshal:forget); with integrity off, or with no mark for NAME, it exits 2. The signing key is the
 # file $DA_CONF/credentials/marshal_ed25519 (mode 600, made by key init, never overwritten, never in an argument list, the audit log
@@ -101,7 +103,7 @@ marshal_py() { # PROJ VERB [args...]
   pymod marshal_store "$verb" --state "$DA_STATE" --conf "$DA_CONF" --project "$proj" --repo "$(marshal_repo "$proj")" --ttl "$(marshal_ttl "$proj")" "$@"
 }
 
-marshal_start() { # PROJ NAME PURPOSE [EXTRA...]: a restarted session of the same lead (host, user, work tree; stale lease) continues without a takeover; that is audited
+marshal_start() { # PROJ NAME PURPOSE [EXTRA...]: a restarted session of the same lead (instance, work tree; stale lease) continues without a takeover; that is audited
   local af rc=0
   af=$(mktemp "$DA_STATE/.marshal-audit.XXXXXX") || af=/dev/null
   QARGI_MARSHAL_AUDIT_OUT=$af marshal_py "$1" start "$2" --purpose "${3:-}" "${@:4}" >/dev/null || rc=$?
@@ -364,7 +366,7 @@ marshal_main() {
   if [ "$verb" = forget ]; then
     # the mark is this machine's own file; the plan shows it (rev and oid) and the token covers both, so a mark that moved since the plan is
     # another plan. The drop re-checks the mark under the lock the marshal's own writes take.
-    local fmk=$DA_STATE/features/.accepted-$PROJ.json fint fshow frev foid ftok frc=0
+    local fmk=$DA_STATE/features/.accepted-r2-$PROJ.json fint fshow frev foid ftok frc=0
     fint=$(jq -r '.integrity // "off"' "$DA_STATE/marshal/$PROJ.enabled" 2>/dev/null) || fint=off
     case $fint in advisory|strict) ;; *) echo "qargi: marshal forget needs integrity advisory or strict on this machine: with integrity off no mark is kept or checked (integrity is $fint for $PROJ)" >&2; exit 2;; esac
     fshow=$(python3 -I "$MARSHAL_LIB/marshal_sign.py" hw show --file "$fmk" --name "$name") || exit $?

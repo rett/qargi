@@ -36,6 +36,7 @@ Exit status 2: the call itself is wrong (message on stderr)."""
 import argparse, fcntl, getpass, hashlib, json, os, re, shutil, signal, socket, stat, subprocess, sys, tempfile
 
 NS = 'qargi-marshal'
+PAYLOAD_NS = 'qargi-marshal-r2'   # the `ns` the payload names (the ssh signature namespace stays NS, so the signers files keep their lines): records of refs/qargi/r2/ are signed over it, and a signature of one is no signature of the same record on a ref of the namespace before
 PAYLOAD_V = 1
 KINDS = ('features', 'done')
 MAX_ARMOR = 2048          # the signature block
@@ -109,7 +110,7 @@ def signed_payload(project, feature, kind, rev, parent, lead, record):
         raise ValueError('lead is a string or null')
     if not isinstance(record, dict):
         raise ValueError('record is an object')
-    return canonical_json({'v': PAYLOAD_V, 'ns': NS, 'project': project, 'feature': feature, 'kind': kind, 'rev': rev,
+    return canonical_json({'v': PAYLOAD_V, 'ns': PAYLOAD_NS, 'project': project, 'feature': feature, 'kind': kind, 'rev': rev,
                            'parent': parent, 'lead': lead, 'record_sha256': hashlib.sha256(canonical_json(record)).hexdigest()})
 
 
@@ -444,7 +445,7 @@ def signers_remove(path, principal):
 
 
 # ---- the accepted high-water mark ----------------------------------------------------------------------------------
-# $DA_STATE/features/.accepted-<project>.json: {name: [rev, oid]}, the newest record this machine has accepted for each
+# $DA_STATE/features/.accepted-r2-<project>.json: {name: [rev, oid]}, the newest record this machine has accepted for each
 # feature. A record whose rev is lower, or whose rev is the same with another oid (that is not the same signed record, see
 # record_ident), or that does not descend from the accepted oid, is a rollback. A machine with no mark yet trusts what it first sees.
 

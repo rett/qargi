@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """The shared refs backend of the marshal: git plumbing for refs/qargi/ on the project's remote.
 
-One commit per update, on refs/qargi/features/<name>; its tree holds the single file record.json. A finished feature moves to
-refs/qargi/done/<name> in the same atomic push that deletes features/<name>. The repository's own refs/qargi/* is the cache of
-the remote's (fetched with +refs/qargi/*:refs/qargi/* --prune; a plain git fetch never brings it). Nothing here touches the
-working tree or the index: only objects and refs under refs/qargi/ are written.
+One commit per update, on refs/qargi/r2/features/<name>; its tree holds the single file record.json. A finished feature moves to
+refs/qargi/r2/done/<name> in the same atomic push that deletes features/<name>. The records of 0.3.11 live under refs/qargi/r2/ and
+nothing of the namespace before (refs/qargi/features/ and done/) is read, written or pushed: a machine on 0.3.10 lists only the old one, so it
+can neither read nor renew nor overwrite a record of this release (old_refs only names what is left there, to warn). The repository's own
+refs/qargi/* is the cache of the remote's (fetched with +refs/qargi/*:refs/qargi/* --prune; a plain git fetch never brings it). Nothing here
+touches the working tree or the index: only objects and refs under refs/qargi/ are written.
 
   refresh(repo, remote)        fetch the cache -> (ok, why)
   read(repo, check, verify)    the valid records of the cache -> (features, done, ignored); a ref or record that is not
@@ -15,7 +17,7 @@ working tree or the index: only objects and refs under refs/qargi/ are written.
                                is in the message) and may ignore it too
   write(repo, rec, parent, ..., sign) a commit holding rec as record.json -> its oid; with sign (a Signer) the record carries
                                sig_v and signer and the armored signature of lib/marshal_sign.py is the body of the commit message
-  marshal_push(repo, remote, updates, atomic) the ONLY pusher: refs under refs/qargi/features|done only, always with a
+  marshal_push(repo, remote, updates, atomic) the ONLY pusher: refs under refs/qargi/r2/features|done only, always with a
                                --force-with-lease=REF:EXPECT (40 zeros: the ref must not exist), GIT_TERMINAL_PROMPT=0 and a
                                timeout -> ("ok" | "rejected" | "unreachable", detail)
   finish(repo, remote, name, rec, features_oid, done_oid) the ONE atomic push that deletes features/<name> and creates
@@ -40,7 +42,10 @@ from it since the marshal was enabled (stamp_load, stamp_write, reset_cache)."""
 import argparse, fcntl, json, os, re, signal, subprocess, sys, time
 
 ZERO = "0" * 40
-PUSH_RE = re.compile(r"refs/qargi/(features|done)/[a-z0-9]+(-[a-z0-9]+)*")
+PUSH_RE = re.compile(r"refs/qargi/r2/(features|done)/[a-z0-9]+(-[a-z0-9]+)*")
+FEATURES = "refs/qargi/r2/features/"      # the records of the open features (this release's shape); done/ holds the finished ones
+DONE = "refs/qargi/r2/done/"
+OLD_FEATURES = "refs/qargi/features/"     # the namespace before 0.3.11: only named, to warn that a machine on 0.3.10 may lead there
 NAME_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 OID_RE = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
 REMOTE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -50,7 +55,7 @@ FETCH_SPEC = "+refs/qargi/*:refs/qargi/*"
 
 
 def ref_ok(ref):
-    """True for a ref marshal_push may push: refs/qargi/features/NAME or refs/qargi/done/NAME, nothing else."""
+    """True for a ref marshal_push may push: refs/qargi/r2/features/NAME or refs/qargi/r2/done/NAME, nothing else."""
     return isinstance(ref, str) and len(ref) < 200 and PUSH_RE.fullmatch(ref) is not None
 
 
@@ -330,7 +335,7 @@ def read(repo, check=None, verify=None, heads=None, prefetch=None):
     The refs are listed with one for-each-ref and the objects of all of them read with two cat-file processes (batch_records), so the time
     does not grow with the processes per ref; verify is still called for every record, on every read."""
     feats, done, ignored = {}, {}, []
-    rc, out, _, _ = run_git(repo, ["for-each-ref", "--format=%(objectname) %(objecttype) %(refname)", "refs/qargi/features", "refs/qargi/done"], 30)
+    rc, out, _, _ = run_git(repo, ["for-each-ref", "--format=%(objectname) %(objecttype) %(refname)", "refs/qargi/r2/features", "refs/qargi/r2/done"], 30)
     if rc != 0:
         return feats, done, ignored
     refs = []
@@ -339,7 +344,7 @@ def read(repo, check=None, verify=None, heads=None, prefetch=None):
         if len(parts) != 3:
             continue
         oid, typ, ref = parts
-        kind, _, name = ref[len("refs/qargi/"):].partition("/")
+        kind, _, name = ref[len("refs/qargi/r2/"):].partition("/")
         if kind in ("features", "done"):
             refs.append((oid, typ, ref, kind, name))
     got = batch_records(repo, [oid for oid, typ, _, _, name in refs if typ == "commit" and name_ok(name) and OID_RE.fullmatch(oid)])
@@ -492,13 +497,13 @@ def finish(repo, remote, name, rec, features_oid, done_oid, sign=None, parent=No
     if sign is not None:
         rec = dict(rec, features_oid=parent or features_oid or None)
     commit = write(repo, rec, None if sign is not None else (parent or features_oid), "marshal: finish %s" % name, sign, "done")
-    ups = [(commit, "refs/qargi/done/" + name, done_oid or ZERO)]
+    ups = [(commit, DONE + name, done_oid or ZERO)]
     if features_oid:
-        ups.append(("", "refs/qargi/features/" + name, features_oid))
+        ups.append(("", FEATURES + name, features_oid))
     st, why = marshal_push(repo, remote, ups, atomic=True)
     if st == "ok":
-        update_cache(repo, "refs/qargi/features/" + name, None)
-        update_cache(repo, "refs/qargi/done/" + name, commit)
+        update_cache(repo, FEATURES + name, None)
+        update_cache(repo, DONE + name, commit)
     return st, why, commit
 
 
@@ -655,6 +660,20 @@ def stamp_fetched(state, project, remote):
     return bool(st) and st["remote"] == remote and st.get("fetched_at") is not None
 
 
+def old_refs(repo):
+    """The names under refs/qargi/features/ in the cache (the records of the shape before 0.3.11, which 0.3.10 machines still lead), sorted; nothing of them is read: no
+    object, no oid, no record. [] when there are none or git failed."""
+    rc, out, _, _ = run_git(repo, ["for-each-ref", "--format=%(refname)", "refs/qargi/features"], 30)
+    names = [r[len(OLD_FEATURES):] for r in out.decode("utf-8", "replace").splitlines() if r.startswith(OLD_FEATURES)] if rc == 0 else []
+    return sorted(names)
+
+
+def marks_path(state, project):
+    """The acceptance marks of this release's records, {name: [rev, oid]}: a file of their own, since a chain of r2 records starts at rev 1 and a mark of the old chain at a higher rev
+    would read it as a rollback (0.3.11 never reads or writes .accepted-P.json)."""
+    return os.path.join(state, "features", ".accepted-r2-%s.json" % project)
+
+
 def cache_refs(repo):
     """Every ref of the repository's own refs/qargi/ (the cache of the shared records, and anything else a tool put there), [] when none or git failed."""
     rc, out, _, _ = run_git(repo, ["for-each-ref", "--format=%(refname)", "refs/qargi"], 30)
@@ -663,7 +682,7 @@ def cache_refs(repo):
 
 def cache_files(state, project):
     """The local files that belong to the cache of one remote's records and that a change of remote empties: the observation cache and the r2 acceptance marks (those that exist)."""
-    return [p for p in (observed_path(state, project), os.path.join(state, "features", ".accepted-r2-%s.json" % project)) if os.path.lexists(p)]
+    return [p for p in (observed_path(state, project), marks_path(state, project)) if os.path.lexists(p)]
 
 
 def reset_cache(repo, state, project, remote):

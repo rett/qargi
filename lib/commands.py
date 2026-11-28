@@ -455,6 +455,8 @@ COMMANDS = {
                  "never pushed; QARGI_INSTANCE replaces only the id it returns): it names no OS user and no host, and it is an identifier, not a credential (only a signed record says who wrote it). "
                  "A record is mine when both the instance id and the lead id are mine, so the same QARGI_LEAD on two machines is two leads. A state copied to another machine or OS user reads as moved: "
                  "reads go on and nothing is mine, a verb that writes a record refuses (marshal-instance-moved) until you remove the instance file yourself. "
+                 "The documents of status and check --json say this machine's instance (null unless instance_state is ok; none or moved otherwise), instance_bind (none: moved detection is off) and "
+                 "old_records, the count of records of the shape before 0.3.11 that were ignored. "
                  "By default the records are local to this machine; "
                  "marshal enable switches the project to the shared backend, where each record is a commit on refs/qargi/r2/features/NAME of the remote "
                  "named by --remote (default origin) so several machines and people see the same leads (takeover then waits for the record to stay unchanged for the ttl as seen by "

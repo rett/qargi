@@ -38,7 +38,7 @@ mk() { # NAME: a machine with its own home, conf, state and a clone of the origi
 # the machines run from their own directory, never from the checkout this test sits in (which may itself be a member's run directory)
 XE() { local m=$1; shift; cd "${XD:-$T/m/$m}" && env HOME="$T/m/$m/home" QARGI_CONF="$T/m/$m/c" QARGI_STATE="$T/m/$m/s" "$DA" "$@" >"$T/o" 2>"$T/e"; }
 S() { echo "$T/m/$1/s"; }
-MK() { echo "$(S "$1")/features/.accepted-app.json"; }
+MK() { echo "$(S "$1")/features/.accepted-r2-app.json"; }
 OWN() { local m=$1 tk; shift; XE "$m" marshal "$@"; tk=$(tokof); [ -n "$tk" ] || return 97; XE "$m" marshal "$@" --plan "$tk" --approved "$WORDS"; }
 OG() { git --git-dir="$ORIGIN" "$@"; }
 oref() { OG rev-parse -q --verify "$1" 2>/dev/null || echo none; }
@@ -53,14 +53,14 @@ OWN a key init --principal alice@ms >/dev/null 2>&1; LA=$(grep -m1 'namespaces="
 XE a marshal enable; tk=$(tokof); XE a marshal enable --plan "$tk" --approved "$WORDS"
 OWN a signers add --line "$LA" >/dev/null 2>&1
 OWN a enable --integrity advisory >/dev/null 2>&1
-XE a marshal claim f1 --as alice --goal one >/dev/null 2>&1; R1=$(oref refs/qargi/features/f1)
+XE a marshal claim f1 --as alice --goal one >/dev/null 2>&1; R1=$(oref refs/qargi/r2/features/f1)
 XE a marshal set f1 --as alice --goal two >/dev/null 2>&1
-XE a marshal set f1 --as alice --goal three >/dev/null 2>&1; R3=$(oref refs/qargi/features/f1)
-XE a marshal claim f2 --as alice --goal other >/dev/null 2>&1; R2=$(oref refs/qargi/features/f2)
+XE a marshal set f1 --as alice --goal three >/dev/null 2>&1; R3=$(oref refs/qargi/r2/features/f1)
+XE a marshal claim f2 --as alice --goal other >/dev/null 2>&1; R2=$(oref refs/qargi/r2/features/f2)
 [ "$(mark a f1)" = "[3,\"$R3\"]" ] && [ -n "$(mark a f2)" ] && ok "setup: the machine holds marks for f1 (rev 3) and f2" || no "setup: marks $(cat "$(MK a)" 2>&1)"
 
 # the remote has f1 rewound to its first record: the stale-mark situation
-OG update-ref refs/qargi/features/f1 "$R1"
+OG update-ref refs/qargi/r2/features/f1 "$R1"
 XE a marshal status f1
 grep -q 'rollback detected' <(out) && ok "before: a status of f1 reports rollback detected" || no "setup: expected a rollback: $(out)"
 
@@ -105,8 +105,8 @@ XE a marshal forget 'bad/name'; r2=$?
 { [ $r1 = 2 ] && [ $r2 = 2 ] && [ $r3 = 2 ]; } && grep -qi usage <<<"$u1" && grep -qi usage <<<"$u3" && [ -n "$(mark a f2)" ] && ok "refuse: a missing NAME, an invalid NAME and a second argument exit 2" || no "usage (rc $r1 $r2 $r3)"
 
 # integrity off: enabled without integrity (b) and not enabled at all (c); a hand-made mark file stays
+XE b marshal enable; tkb=$(tokof); XE b marshal enable --plan "$tkb" --approved "$WORDS"      # the first enable of 0.3.11 empties the marks, so the marks are made after it
 printf '{"f1": [2, "%s"]}\n' "$R3" > "$(MK b)"; cp "$(MK b)" "$(MK c)"
-XE b marshal enable; tkb=$(tokof); XE b marshal enable --plan "$tkb" --approved "$WORDS"
 XE b marshal forget f1; r1=$?; eb=$(cat "$T/e")
 XE b marshal forget f1 --plan 000000000000 --approved "$WORDS"; r2=$?
 XE c marshal forget f1; r3=$?; ec=$(cat "$T/e")
