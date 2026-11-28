@@ -148,7 +148,7 @@ Marshal: the feature marshal (`qargi marshal`) is changed only by the lead. The 
     records are a later feature);
   - the verbs of the signed records: qargi marshal key|signers|resign (the lead's signing key, the allowed signers, a record signed
     with the key), refused with their own reason; and a write to the allowed signers ($QARGI_STATE/marshal/<project>.signers, under
-    the marshal/ root above) or to the acceptance marks ($QARGI_STATE/features/.accepted-<project>.json, under features/), which the
+    the marshal/ root above) or to the acceptance marks ($QARGI_STATE/features/.accepted-r2-<project>.json, under features/), which the
     refusal names;
   - setting or unsetting QARGI_LEAD (the lead identity) or QARGI_INSTANCE (the id of this qargi instance, which a record names beside the lead id):
     an assignment, export, declare, printf -v, read or mapfile, unset or env -u in a command.
@@ -205,7 +205,7 @@ not pipe on, so a script written with `cat > run.sh <<'E'` and then made executa
 other command of the line looks at files, makes, moves or removes them (HARMLESS: chmod, mkdir, ls, mv ...), so a shell, make, source, a script, an alias or an export
 keeps the plain split (the file could be run there). The lines of such a body that
 start a lead-only verb (qargi or one of its scripts, also behind sudo, env, a shell, a keyword, a redirection or a continuation; the word project; QARGI_LEAD,
-QARGI_NESTED, QARGI_MEMBER_RUN; marshal_; $'..') stay, and with an unquoted delimiter so do the lines the outer shell expands (a substitution, ${..}, a backslash); a body that a shell reads
+QARGI_INSTANCE, QARGI_NESTED, QARGI_MEMBER_RUN; marshal_; $'..') stay, and with an unquoted delimiter so do the lines the outer shell expands (a substitution, ${..}, a backslash); a body that a shell reads
 (`bash <<E`) or a pipe carries on is read whole. As the plain split never sees such a name whole, a word that still holds a ; | & or newline after quote removal and resolves into a protected
 location (or names the signing key) is refused as a path (separator_path_refusal). A $( ), <( ), >( ) or backtick substitution, also
 inside double quotes, is a command of its own (the line is cut at it, and the text inside it is cut again on its own, so `cat <<<"$(qargi upgrade) x"` is read);
