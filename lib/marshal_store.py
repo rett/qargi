@@ -28,6 +28,7 @@ Environment (read here and nowhere else):
   QARGI_MARSHAL_NOW       epoch seconds to use as "now" (tests inject the clock with it)
   QARGI_MARSHAL_AUDIT_OUT a file to write the one-line audit detail of a takeover into (marshal.sh appends it to the audit log)
   QARGI_MARSHAL_OVERRIDE_OUT a file that gets a line when claim or check went on without the remote (marshal.sh sets it with --assume-unreachable-ok)
+  QARGI_MARSHAL_REFUSAL_OUT a file that gets the code of the refusal that ended a verb with exit 1 (lib/feature.sh reads it: the verbs that print no contract line have none to read)
 
 Backends. The records above are the LOCAL backend: this machine only, the default. With --backend refs --remote R (or, when
 --backend is not given, a switch file $STATE/marshal/<project>.enabled {backend, remote, ...} written by the marshal enable verb)
@@ -202,7 +203,7 @@ class Ctx:
 
     def warn_anon(self):
         if self.anon:
-            print("qargi: warning: anonymous identity %s (every session of this qargi instance is the same lead): set QARGI_LEAD or pass --as" % (self.id or "(none: this qargi state has no instance id yet)"), file=sys.stderr)
+            print("qargi: warning: anonymous identity %s (every session of this qargi instance is the same lead): set QARGI_LEAD or pass --as" % (self.id or ("(none: this qargi state moved, see the warning above)" if self.instance_state == "moved" else "(none: this qargi state has no instance id yet)")), file=sys.stderr)
 
 
 # ---- records -------------------------------------------------------------------------------------------------------
@@ -225,11 +226,21 @@ def is_r2(rec):
     return isinstance(rec, dict) and type(rec.get("record")) is int and rec["record"] == RECORD_V
 
 
+def local_r2(rec):
+    """Is this a local file of this release: "record": 2 and a lead that is null or names a valid instance and no user and no host? A 0.3.10 binary on the same state keeps
+    "record" when it rewrites the file but writes a lead of its own shape (user, host, no instance): that file is of the shape before 0.3.11, as `sane` takes it on the refs backend."""
+    if not is_r2(rec):
+        return False
+    ld = rec.get("lead")
+    return ld is None or (isinstance(ld, dict) and isinstance(ld.get("instance"), str) and ID_RE.fullmatch(ld["instance"]) is not None
+                          and "user" not in ld and "host" not in ld)
+
+
 def r2_rec(path):
     """The record of a local file; None when there is none or the file is of the shape before 0.3.11 (it is named in a warning, never read, replaced by a claim or a start).
     Its values are shown as it holds them: one the document does not allow is a defect when a document is made (exit 70), as before."""
     rec = read_rec(path)
-    return rec if is_r2(rec) else None
+    return rec if local_r2(rec) else None
 
 
 def same_lead(a, b):
@@ -421,7 +432,7 @@ class LocalBackend:
             for f in sorted(os.listdir(os.path.join(ctx.state, "features"))):
                 if f.startswith(prefix) and f.endswith(".json") and NAME_RE.match(f[len(prefix):-5]):
                     rec = soft_rec(os.path.join(ctx.state, "features", f))
-                    if rec is not None and not is_r2(rec):
+                    if rec is not None and not local_r2(rec):
                         out.append(f[len(prefix):-5])
         except OSError:
             pass
@@ -2051,8 +2062,20 @@ def report_refusal(e, a, verb):
         pass
 
 
+def note_refusal(a, e):
+    """The code of a refusal for a caller that has to tell it from another one (a verb that prints no contract line): QARGI_MARSHAL_REFUSAL_OUT, when the caller set it."""
+    out = os.environ.get("QARGI_MARSHAL_REFUSAL_OUT")
+    if out:
+        try:
+            with open(out, "w") as f:
+                f.write("%s\n" % refusal_code(e, a)[0])
+        except OSError:
+            pass
+
+
 def refused(a, e, rc):
     """The end of a verb the marshal refused: the block for the verbs that have one, else the plain line; the status RC is the exception's."""
+    note_refusal(a, e)
     if a.verb in BLOCK_VERBS:
         report_refusal(e, a, "marshal " + a.verb)
     else:
@@ -2143,7 +2166,7 @@ def enable_facts(a):
              "old_switch": old_switch, "refs": 0, "files": [], "provisional": old_provisional(a)}
     if reset:
         facts["refs"] = len(R.cache_refs(a.repo))
-        facts["files"] = [os.path.basename(f) for f in R.cache_files(a.state, a.project)]
+        facts["files"] = [os.path.basename(f) for f in R.cache_files(a.state, a.project, moved=facts["moved_from"] is not None)]
     return facts
 
 

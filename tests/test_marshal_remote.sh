@@ -117,6 +117,11 @@ XE b marshal claim f2 --as bob --goal gb >/dev/null 2>&1
 XE a marshal status >/dev/null 2>&1
 [ -n "$(lrefs a)" ] && [ -e "$(OBS a)" ] && ok "setup: a holds cached refs and an observation cache from up" || no "setup: refs '$(lrefs a)', observed $(ls "$(S a)/features" 2>&1)"
 echo '{}' > "$(MARKS a)"
+# the local copy of a record of up (what this machine's own claim wrote) and a provisional claim, which is this machine's own
+XE a marshal claim f6 --as alice --goal g6 >/dev/null 2>&1
+jq -nc '{record:2, state:"provisional", feature:"f3", project:"app", status:"active", rev:1, lead:{id:"zoe", instance:"i-1", since:"2026-01-01T00:00:00Z"}}' > "$(S a)/features/app-f3.json"
+mirrors_a() { local f n=0; for f in "$(S a)"/features/app-*.json; do if [ -e "$f" ] && [ "$(jq -r '.state // ""' "$f")" != provisional ]; then n=$((n+1)); fi; done; echo "$n"; }
+[ "$(mirrors_a)" -ge 1 ] && ok "setup: a holds a local copy of a record of up" || no "setup: no local copy of a record: $(ls -a "$(S a)/features" 2>&1)"
 XE a marshal enable --remote up2; p=$(cat "$T/o"); tk=$(tokof)
 { grep -q "move from up to up2" <<<"$p" || grep -q "records move from up to up2" <<<"$p"; } && grep -q "records on up are no longer read by this machine" <<<"$p" && grep -q "each open feature is claimed again on up2" <<<"$p" \
   && grep -q "a machine still enabled on up keeps its own records there" <<<"$p" && grep -q "will trust the first signed records it sees on up2" <<<"$p" && ok "enable --remote up2: the plan says the records move from up to up2 and that the cache is emptied" || no "SPEC change-of-remote plan: $p"
@@ -124,6 +129,11 @@ XE a marshal enable --remote up2 --plan "$tk" --approved "$WORDS"; rc=$?
 { [ $rc = 0 ] && [ -z "$(lrefs a)" ] && [ ! -e "$(OBS a)" ] && [ ! -e "$(MARKS a)" ] && jq -e '.remote == "up2" and .fetched_at == null' "$(STAMP a)" >/dev/null && [ "$(jq -r .remote "$(EN a)")" = up2 ]; } \
   && ok "the apply removed every local ref under refs/qargi/, the observation cache and the r2 marks, and reset the stamp to up2, not fetched" || no "SPEC reset (rc=$rc): refs '$(lrefs a)' $(ls -a "$(S a)/features" "$(S a)/marshal" 2>&1) stamp $(cat "$(STAMP a)"): $(out)"
 [ -n "$(OG "$UP" for-each-ref refs/qargi/r2/features/f1)" ] && ok "nothing on up was changed by the reset" || no "the reset touched up"
+{ [ "$(mirrors_a)" = 0 ] && [ "$(jq -r .state "$(S a)/features/app-f3.json")" = provisional ] && grep -q "app-f6.json" "$T/o"; } && ok "the apply also removed the local copies of up's records (not the provisional claim) and named them" || no "SPEC reset removes the local copies: $(ls -a "$(S a)/features" 2>&1): $(out)"
+jq '.models = {provider: {local: "claude-code", cloud: "claude-platform"}}' "$T/m/a/c/projects/app.json" > "$T/m/a/p.tmp" && mv "$T/m/a/p.tmp" "$T/m/a/c/projects/app.json"
+XE a marshal handoff --json; hrc=$?
+{ [ $hrc = 0 ] && ! jq -e '.. | objects | select(.id? == "alice")' "$T/o" >/dev/null 2>&1; } && ok "a handoff before the first fetch from up2 names no lead of up" || no "SPEC handoff after a change of remote (rc=$hrc): $(head -c 600 "$T/o") $(cat "$T/e")"
+rm -f "$(S a)/features/app-f3.json"
 rk a marshal status --no-write --json; code_is marshal-remote-unfetched 1 && ok "status --no-write right after the change: marshal-remote-unfetched (exit 1) and no document, so no feature of up is shown" || no "SPEC unfetched after a change (rc=$RC): $(out)"
 rk a marshal check f1 --no-fetch; code_is marshal-remote-unfetched 1 && ok "check --no-fetch right after the change: marshal-remote-unfetched" || no "SPEC unfetched check (rc=$RC): $(out)"
 rk a marshal status --json; { [ $RC = 0 ] && jq -e '.features | map(select(.lead != null)) | length == 0' "$T/o" >/dev/null; } && ok "one fetching status answers: no lead of up is on up2" || no "SPEC fetching status after a change (rc=$RC): $(out)"

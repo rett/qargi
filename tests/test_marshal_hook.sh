@@ -24,6 +24,8 @@ cat > "$T/root/bin/qargi" <<EOS
 printf '%s\n' "\$*" > "$T/marshal.args"
 case \$(cat "$T/mode" 2>/dev/null) in
   fail) exit 3;;
+  refuse) printf 'qargi-refusal/1 {"code":"marshal-remote-unfetched","exit":1}\nqargi: refused [marshal-remote-unfetched] this machine has not fetched the shared records of alpha from origin since the marshal was enabled\n  why: x\n' >&2; exit 1;;
+  hostile) printf 'qargi: bad \$(touch %s/pwned) "q" \\\\ back\001ctrl\n' "$T" >&2; exit 1;;
   unknown) echo "qargi: unknown command marshal"; exit 0;;
   slow) sleep 30;;
   nap) sleep 2;;
@@ -72,6 +74,17 @@ for mode in fail unknown; do
   out=$(run "$sid"); rc=$?
   [ "$rc" = 0 ] && ! printf '%s' "$out" | grep -q "Open features" && printf '%s' "$out" | jq -e . >/dev/null && ok "marshal mode '$mode': the block is omitted" || no "mode $mode: $out"
 done
+# a refusal (after the upgrade: the switch is old, or nothing was fetched yet): one line says the marshal could not be read and why, the reminder stays
+echo refuse > "$T/mode"
+out=$(run "$sid"); rc=$?
+ctx=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext | split("\n\nLead card")[0]' 2>/dev/null)
+[ "$rc" = 0 ] && [ "$(printf '%s\n' "$ctx" | head -1)" = "qargi marshal: the open features of alpha could not be read (refused [marshal-remote-unfetched] this machine has not fetched the shared records of alpha from origin since the marshal was enabled); run qargi marshal status --project alpha to see why" ] \
+  && [ "$(printf '%s\n' "$ctx" | tail -1)" = "Before starting work or changing a plan run: qargi marshal check <feature>" ] && ! printf '%s' "$ctx" | grep -q "Open features" && ok "marshal mode 'refuse': one line with the refusal's first line (not the contract line) and the check reminder" || no "refuse: rc $rc: $ctx"
+echo fail > "$T/mode"
+ctx=$(run "$sid" | jq -r '.hookSpecificOutput.additionalContext | split("\n\nLead card")[0]' 2>/dev/null)
+printf '%s' "$ctx" | grep -qF "could not be read (exit status 3)" && ok "a failure with no message says its exit status" || no "fail line: $ctx"
+echo hostile > "$T/mode"; out=$(run "$sid"); ctx=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext' 2>/dev/null)
+[ -n "$ctx" ] && printf '%s' "$ctx" | grep -qF 'bad $(touch' && [ ! -e "$T/pwned" ] && [ "$(printf '%s\n' "$ctx" | grep -c 'could not be read')" = 1 ] && ! printf '%s' "$ctx" | grep -q "$(printf '\001')" && ok "a hostile reason stays data on one line, without control characters" || no "hostile reason: $ctx"
 echo slow > "$T/mode"; s=$SECONDS
 out=$(run "$sid"); rc=$?
 [ "$rc" = 0 ] && ! printf '%s' "$out" | grep -q "Open features" && ok "a marshal that hangs is cut off after 5 s" || no "slow marshal: rc $rc, $((SECONDS - s)) s"

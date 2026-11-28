@@ -680,22 +680,47 @@ def cache_refs(repo):
     return [r for r in out.decode("utf-8", "replace").splitlines() if r.startswith("refs/qargi/")] if rc == 0 else []
 
 
-def cache_files(state, project):
-    """The local files that belong to the cache of one remote's records and that a change of remote empties: the observation cache and the r2 acceptance marks (those that exist)."""
-    return [p for p in (observed_path(state, project), marks_path(state, project)) if os.path.lexists(p)]
+def mirror_files(state, project):
+    """The local copies of the shared records of this project that a claim, a take or a settling wrote under features/ (P-NAME.json of this release's shape and not a provisional
+    claim, which is this machine's own and is claimed again). They show what the remote of the stamp held: another remote's are not read."""
+    out, prefix, d = [], project + "-", os.path.join(state, "features")
+    try:
+        entries = sorted(os.listdir(d))
+    except OSError:
+        return out
+    for f in entries:
+        if not (f.startswith(prefix) and f.endswith(".json") and NAME_RE.fullmatch(f[len(prefix):-5])):
+            continue
+        try:
+            with open(os.path.join(d, f)) as fh:
+                rec = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if isinstance(rec, dict) and type(rec.get("record")) is int and rec["record"] == 2 and rec.get("state") != "provisional":
+            out.append(os.path.join(d, f))
+    return out
+
+
+def cache_files(state, project, moved=False):
+    """The local files that belong to the cache of one remote's records and that a change of remote empties: the observation cache and the r2 acceptance marks (those that exist),
+    and, when the remote changes (`moved`: a stamp names another one), the local copies of its records."""
+    files = [p for p in (observed_path(state, project), marks_path(state, project)) if os.path.lexists(p)]
+    return files + (mirror_files(state, project) if moved else [])
 
 
 def reset_cache(repo, state, project, remote):
     """The reset of an enable that changes the remote of the shared records (or the first one of this release): every local ref under refs/qargi/ is deleted (local
-    only; nothing is pushed), then the observation cache and the r2 acceptance marks, then the stamp is written naming `remote` with no fetch yet, so this machine trusts
-    the first signed records it sees there. Held under the lock of the cache. -> (refs deleted, files deleted)."""
+    only; nothing is pushed), then the observation cache and the r2 acceptance marks, and, when the stamp named another remote, the local copies of that remote's records
+    (a handoff that cannot read the new remote shows the local files, and must not show those), then the stamp is written naming `remote` with no fetch yet, so this
+    machine trusts the first signed records it sees there. Held under the lock of the cache. -> (refs deleted, files deleted)."""
     os.makedirs(os.path.join(state, "features"), mode=0o700, exist_ok=True)
     with open(os.path.join(state, "features", ".refs-%s.lock" % project), "a") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
         refs = cache_refs(repo)
         for ref in refs:
             run_git(repo, ["update-ref", "-d", ref], 30)
-        files = cache_files(state, project)
+        st = stamp_load(state, project)
+        files = cache_files(state, project, moved=bool(st) and st["remote"] != remote)
         for path in files:
             try:
                 os.unlink(path)
