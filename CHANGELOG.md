@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- The documentation site generator (`lib/site.py`) builds the site of any project, not only qargi's. `name` in `site.json` is now the project name everywhere the pages showed `qargi` (titles, the header and footer stamp, the home and 404 pages, the default descriptions, the first comment of the stylesheet). `"reference": false` (default `true`) leaves out the `/reference/` pages, the import of `lib/commands.py` and the command checks, so the source needs only `CHANGELOG.md`, `VERSION`, `LICENSE` and `README.md`. `code_words` (a list of program names; default `["qargi"]` when the name is `qargi`, none for another name; it needs `"reference": true`) names the programs whose command lines in a hand page are checked against `lib/commands.py`, and the reference shows its commands with the first of them. A wrong type or value of the three is refused with the field and what it takes. The generator reads nothing from its own tree but its templates, stylesheet and script (`python3 -I QARGI/lib/site.py build --source OTHER_SRC --pages site/pages --config site/site.json ...`), and the release verb for the site, which runs the installed generator on the tag's tree, builds and commits the site of a project with no `lib/commands.py` when its `site.json` says `"reference": false`. The site of qargi itself is byte for byte what it was (`tests/test_site.py` compares a build with `tests/fixtures/site/golden/built.json`). See `docs/flow/git-flow.md`.
+
 ## [0.3.10] - 2026-11-27
 
 ### Added

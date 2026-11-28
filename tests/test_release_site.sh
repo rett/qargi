@@ -158,6 +158,42 @@ out=$($REL site 0.6.0 2>&1); rc=$?
 ans '{"enabled": true, "branch": "gh-pages", "config": "nowhere/site.json"}'
 out=$($REL site 0.6.0 2>&1) && no "a missing site.config was used" || { grep -q "gh-pages has no nowhere/site.json" <<<"$out" && ok "refuses a site.config the branch lacks" || no "config: $out"; }
 
+# --- a project of its own: no lib/ in its tree (so no generator and no lib/commands.py), site.json with "reference": false. The verb runs the
+# installed generator on the tag's tree, so the site builds and is committed all the same.
+N=$T/neutralpub; git init -q -b master "$N"
+cp "$ROOT"/tests/fixtures/site/neutral/source/* "$N/"
+[ ! -e "$N/lib" ] || no "the scratch project has a lib/"
+git -C "$N" add -A && git -C "$N" commit -q -m one && git -C "$N" tag -a 0.3.0 -m 0.3.0 && git -C "$N" branch develop
+git -C "$N" checkout -q --orphan gh-pages && git -C "$N" rm -rq --cached . && git -C "$N" clean -fdxq
+mkdir -p "$N/site"; cp -r "$ROOT/tests/fixtures/site/neutral/pages" "$ROOT/tests/fixtures/site/neutral/site.json" "$N/site/"
+echo "hand pages and site configuration" > "$N/README.md"
+git -C "$N" add -A && git -C "$N" commit -q -m "Site: the hand pages"
+git -C "$N" checkout -q -f -b scratch develop
+Q0=$(git -C "$N" rev-parse gh-pages)
+jq -n --arg p "$N" '{schema:1, project:"neutralpub", methodology:"gitflow", test_command:"true", site:{enabled:true},
+  repo:{url:"https://github.com/acme/neutralpub", path:$p, long_lived:["master","develop","gh-pages"], detached:["gh-pages"]}}' > "$T/c/projects/neutralpub.json"
+python3 -I "$ROOT/lib/release_site.py" problems "$T/c/projects/neutralpub.json" >/dev/null && ok "the site answers of a project with no generator in its tree are valid" || no "neutralpub site answers"
+out=$(QARGI_PROJECT=neutralpub $REL site 0.3.0 2>&1); rc=$?; t=$(tok <<<"$out")
+[ $rc = 0 ] && [ -n "$t" ] && grep -q "^build the documentation site of neutralpub 0.3.0: the tree of tag 0.3.0" <<<"$out" && grep -q "^  | build: 0 error(s)" <<<"$out" \
+  && ok "no lib/commands.py and reference false: the plan builds the site of the tag" || no "neutral plan: rc=$rc $out"
+[ "$(git -C "$N" rev-parse gh-pages)" = "$Q0" ] && ok "the plan changes nothing" || no "neutral plan moved gh-pages"
+out=$(QARGI_PROJECT=neutralpub $REL site 0.3.0 --plan "$t" --approved "yes, commit the site" 2>&1); rc=$?
+Q1=$(git -C "$N" rev-parse gh-pages)
+[ $rc = 0 ] && [ "$Q1" != "$Q0" ] && [ "$(git -C "$N" rev-parse "$Q1^")" = "$Q0" ] && [ "$(git -C "$N" log -1 --format=%s gh-pages)" = "Site: built from release 0.3.0" ] \
+  && ok "applied: one commit on gh-pages, Site: built from release 0.3.0" || no "neutral apply: rc=$rc $out"
+[ "$(git -C "$N" diff --name-only "$Q0" "$Q1")" = "site/site.json" ] && [ "$(git -C "$N" show gh-pages:site/site.json | jq -r '[.release, .name, .reference] | join(" ")')" = "0.3.0 demo false" ] \
+  && ok "the commit records release 0.3.0 in site.json and keeps its name and reference" || no "neutral commit: $(git -C "$N" diff --name-only "$Q0" "$Q1")"
+git -C "$N" ls-tree -r --name-only master | grep -q '^lib/' && no "the tree of the tag has a lib/" || ok "the tree of the tag has no lib/: the generator was the installed one"
+out=$(QARGI_PROJECT=neutralpub $REL site 0.3.0 2>&1)
+grep -q "already the build of 0.3.0: nothing to commit" <<<"$out" && ok "a second run finds nothing to commit" || no "neutral rerun: $out"
+# the same project with "reference" true has no lib/commands.py to read: the build refuses and nothing changes
+git -C "$N" show gh-pages:site/site.json | jq '.reference=true' > "$T/site-ref.json"
+git -C "$N" checkout -q gh-pages && cp "$T/site-ref.json" "$N/site/site.json" && git -C "$N" commit -q -am "Site: reference on" && git -C "$N" checkout -q scratch
+Q2=$(git -C "$N" rev-parse gh-pages)
+out=$(QARGI_PROJECT=neutralpub $REL site 0.3.0 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "did not build; nothing was changed" <<<"$out" && grep -q "has no lib/commands.py" <<<"$out" && [ "$(git -C "$N" rev-parse gh-pages)" = "$Q2" ] \
+  && ok "with reference true and no lib/commands.py the build refuses and changes nothing" || no "neutral reference true: rc=$rc $out"
+
 cd "$ROOT" || exit 1
 shellcheck -x -S warning tests/test_release_site.sh lib/release.sh >/dev/null 2>&1 && ok "shellcheck clean" || no "shellcheck"
 rm -rf "$T"; exit $fail
