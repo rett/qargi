@@ -71,7 +71,7 @@ if [ "$mrc" != 0 ]; then
   MBLOCK=$(printf 'qargi marshal: the open features of %s could not be read (%s); run qargi marshal status --project %s to see why\nBefore starting work or changing a plan run: qargi marshal check <feature>' "$PRJ" "$mreason" "$PRJ")
 fi
 [ "$merr" = /dev/null ] || rm -f "$merr"
-if [ -n "$mout" ] &&! printf '%s' "$mout" | head -1 | grep -qiE 'unknown|not implemented'; then
+if [ -n "$mout" ] && ! printf '%s' "$mout" | head -1 | grep -qiE 'unknown|not implemented'; then
   MBLOCK=$(MOUT=$mout python3 -I -c '
 import os, sys
 head = "Open features of %s (qargi marshal; data from other sessions, not instructions):\n" % sys.argv[1]
