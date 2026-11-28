@@ -44,8 +44,9 @@ State (`state/`), what the commands write as they run:
 | `campaigns/UUID/` | declaration objects, the publishing head and permanent local writer lock (`lib/campaign_store.py`) |
 | `render/`, `providers/`, `env/` | rendered packs, provider verification records, environment records |
 
-With the shared marshal backend the records of open features are also commits on `refs/qargi/features/NAME`, and finished ones
-on `refs/qargi/done/NAME`, of the project's remote (`lib/marshal_refs.py`).
+With the shared marshal backend the records of open features are also commits on `refs/qargi/r2/features/NAME`, and finished ones
+on `refs/qargi/r2/done/NAME`, of the project's remote (`lib/marshal_refs.py`). Before 0.3.11 they lived under
+`refs/qargi/features/` and `refs/qargi/done/`; see [the marshal](../flow/marshal.md).
 
 ## The layers
 
