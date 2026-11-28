@@ -2190,11 +2190,17 @@ def v_enable_apply(a):
     R.switch_write(a.state, a.project, facts["remote"], a.words, a.integrity or None)
 
 
+def v_switch_check(a):
+    """The switch check of the verbs that never reach a backend (marshal forget, marshal signers): the refusals of choose_backend (a switch written before
+    0.3.11 is marshal-switch-old) and nothing else; it prints nothing."""
+    choose_backend(a)
+
+
 def main(argv):
     # flags are single-quoted: tests/test_help.py treats a double-quoted option string as a user-facing option that commands.py must
     # describe; --state, --repo, --conf, --ttl, --purpose, --lenient, --renew, --backend, --remote, --show, --need-remote and --expect-head are only passed by lib/marshal.sh (or come from the switch file)
     p = argparse.ArgumentParser(prog="marshal_store.py")
-    p.add_argument("verb", choices=["claim", "start", "status", "set", "check", "renew", "release", "take", "takeover", "finish", "resign", "instance-ensure", "enable-check", "enable-apply"])
+    p.add_argument("verb", choices=["claim", "start", "status", "set", "check", "renew", "release", "take", "takeover", "finish", "resign", "instance-ensure", "enable-check", "enable-apply", "switch-check"])
     p.add_argument("name", nargs="?")
     p.add_argument('--state', required=True)
     p.add_argument('--project', default="")
@@ -2219,7 +2225,7 @@ def main(argv):
     p.add_argument('--no-write', dest="no_write", action="store_true")
     p.add_argument('--integrity'), p.add_argument('--words')
     a = p.parse_intermixed_args(argv)   # NAME comes after the options: Python before 3.13 would take an empty optional positional too early
-    plan_verbs = ("instance-ensure", "enable-check", "enable-apply")         # the verbs of the machine or of enable: no feature, no backend
+    plan_verbs = ("instance-ensure", "enable-check", "enable-apply", "switch-check")         # the verbs of the machine or of enable: no feature, no backend
     if a.verb != "instance-ensure" and not a.project:
         return usage_exit("%s needs --project" % a.verb)
     if a.verb not in ("status", "check") + plan_verbs and not a.name:
