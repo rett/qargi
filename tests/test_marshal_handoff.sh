@@ -229,6 +229,9 @@ H f1 --json; rc=$?
 jq -e . "$T/o" >/dev/null 2>&1 && ok "--json: one JSON object" || no "SPEC --json does not parse: $(out)"
 jq -e '.project == "app" and (.where | has("repo") and has("head") and has("develop") and has("host") and has("qargi_data_present")) and (.features | length == 1) and (.do_not_assume | length >= 5) and has("packs") and has("read_first")' "$T/o" >/dev/null && ok "--json: the same facts (where, features, packs, read first, do not assume)" || no "SPEC --json keys: $(jq -c 'keys' "$T/o")"
 jq -e '.features[0].record.data.goal == "ship the thing" and .features[0].record.data.from == "alice" and .features[0].tip == "'"$(tip feature/f1)"'"' "$T/o" >/dev/null && ok "--json: the record data and the tip" || no "SPEC --json record: $(jq -c '.features[0]' "$T/o")"
+jq -e '.schema == 2 and .instance_state == "ok" and (.instance | test("^[0-9a-f]{32}$")) and .where.instance == .instance and .features[0].record.lead.instance == .instance and (.features[0].record.lead | has("user") | not) and (.where.host | type == "string") and (.where.user | type == "string")' "$T/o" >/dev/null \
+  && ok "--json: schema 2, the instance id of this machine (top level and where), the lead is {id, instance, since}; where keeps the host and user as a local note" || no "SPEC --json instance: $(jq -c '[.schema, .instance, .instance_state, .where, .features[0].record.lead]' "$T/o")"
+H f1; grep -q "^  lead: alice (this instance), lease " "$T/o" && ! grep -q "alice (.*@" "$T/o" && ok "the text note says this instance, not a user and a host" || no "SPEC text lead: $(sed -n '/== marshal/,/== packs/p' "$T/o" | head -5)"
 if LC_ALL=C grep -q "$(printf '[\001-\010\013-\037\177]')" "$T/o"; then no "SPEC control characters in the JSON"; else ok "--json: no control character in the output"; fi
 H --json; jq -e '.features | length >= 3' "$T/o" >/dev/null && ok "--json without NAME: every open feature" || no "SPEC --json all: $(out | head -5)"
 git -C "$R" checkout -q --detach; H f1 --json; jq -e '.where.head.detached == true and .where.head.branch == ""' "$T/o" >/dev/null && ok "--json: a detached HEAD is flagged" || no "SPEC --json detached"
@@ -253,6 +256,13 @@ H; rc=$?
 echo "not json" > "$S/marshal/app.enabled"
 H f1; rc=$?
 [ $rc = 0 ] && grep -q "^note: the marshal switch cannot be used" "$T/o" && grep -q "alice" "$T/o" && ok "an unreadable switch degrades: a 'note:' line and the local record" || no "SPEC unreadable switch: rc=$rc $(out)"
+printf '{"backend": "refs", "remote": "origin", "enabled_at": "2026-01-01T00:00:00Z", "words": "w"}\n' > "$S/marshal/app.enabled"
+H f1; rc=$?
+[ $rc = 0 ] && grep -q "^note: the marshal switch cannot be used" "$T/o" && grep -q "written before 0.3.11" "$T/o" && ok "a switch written before 0.3.11 degrades the same way: a 'note:' line and the local record" || no "SPEC old switch: rc=$rc $(out)"
+H f1 --json; jq -e '.backend == "local" and .backend_fallback == true' "$T/o" >/dev/null && ok "--json: the fallback is said (backend local, backend_fallback true)" || no "SPEC old switch json: $(out)"
+printf '{"switch": 2, "backend": "refs", "remote": "origin", "enabled_at": "2026-01-01T00:00:00Z", "words": "w"}\n' > "$S/marshal/app.enabled"; rm -f "$S/marshal/app.remote"
+H f1; rc=$?
+[ $rc = 0 ] && grep -q "^note: the shared records cannot be read (this machine has not fetched the shared records of app from origin since the marshal was enabled" "$T/o" && ok "a remote this machine never fetched from degrades the same way (the handoff fetches nothing): a 'note:' line and the local record" || no "SPEC unfetched handoff: rc=$rc $(out)"
 "$DA" marshal disable --project app >/dev/null 2>&1; rm -f "$S/marshal/app.enabled"; git -C "$R" remote remove origin
 
 # --- packs and read first
@@ -545,7 +555,7 @@ def setup(head, entry, closing=("== do not assume", "- x")):
     m.head_lines = lambda F, bounded=True: head
     m.middle_lines = lambda F: []; m.rest_lines = lambda F: []; m.notes_lines = lambda F: []
     m.closing_lines = lambda F: list(closing)
-    m.record_lines = lambda f: []
+    m.record_lines = lambda f, instance=None: []
     m.index_cut = lambda F: 0
     m.entry_lines = entry
 def note(names):

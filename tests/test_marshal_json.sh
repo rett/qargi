@@ -91,15 +91,20 @@ call L marshal handoff --write "$R/note.json"
 refusal marshal-handoff-file 1 && [ ! -e "$R/note.json" ] && ok "handoff --write: a file inside a repository is marshal-handoff-file, and nothing is made" || no "handoff write in repo: $(out)"
 call L marshal check 'Not_A_Name'
 refusal marshal-refused 1 && ok "check: not a feature name is the generic code (marshal-refused)" || no "check bad name: $(refusal marshal-refused 1; out)"
-mkdir -p "$L0/s/marshal"; echo '{"backend": "nowhere"}' > "$L0/s/marshal/app.enabled"
+mkdir -p "$L0/s/marshal"; echo '{"switch": 2, "backend": "nowhere"}' > "$L0/s/marshal/app.enabled"
 call L marshal status --all --json
 refusal marshal-refused 1 && ok "status --json: an unknown backend in the switch file is the generic code" || no "status bad switch: $(refusal marshal-refused 1; out)"
 echo 'not json' > "$L0/s/marshal/app.enabled"
 call L marshal check f2
 refusal marshal-refused 1 && ok "check: an unreadable switch file is the generic code" || no "check bad switch: $(refusal marshal-refused 1; out)"
-echo '{"backend": "local", "integrity": "sometimes"}' > "$L0/s/marshal/app.enabled"
+echo '{"switch": 2, "backend": "local", "integrity": "sometimes"}' > "$L0/s/marshal/app.enabled"
 call L marshal check f2
 refusal marshal-refused 1 && ok "check: an unknown integrity in the switch file is the generic code" || no "check bad integrity: $(refusal marshal-refused 1; out)"
+echo '{"backend": "refs", "remote": "origin"}' > "$L0/s/marshal/app.enabled"
+call L marshal status --all --json
+refusal marshal-switch-old 1 && ok "status --json: a switch written before 0.3.11 is marshal-switch-old, exit 1, no document" || no "status old switch: $(refusal marshal-switch-old 1; out)"
+call L marshal check f2 --json
+refusal marshal-switch-old 1 && ok "check --json: a switch written before 0.3.11 is marshal-switch-old, exit 1, no document" || no "check old switch: $(refusal marshal-switch-old 1; out)"
 rm -f "$L0/s/marshal/app.enabled"
 printf 'not json' > "$(LREC f2)"
 call L marshal check f2
@@ -185,8 +190,8 @@ mv "$ORIGIN.gone" "$ORIGIN"
 NOW=$((1000000 + 20))
 call L marshal status --all --json
 [ "$RC" = 0 ] && valid qargi-marshal-status && ok "status --all --json (local): a valid document" || no "status --all --json: rc=$RC $(cat "$T/v"; head -c 400 "$T/e")"
-jq -e '.kind == "qargi-marshal-status" and .schema == 2 and .integrity == "off" and .backend == "local" and .remote == "none" and (.features | length) == 6 and (.agent_unattributed | type) == "array"' "$T/o" >/dev/null \
-  && ok "status --all --json (local): schema 2, integrity off, backend local, remote none, one row for each open feature" || no "status --all --json fields: $(head -c 600 "$T/o")"
+jq -e '.kind == "qargi-marshal-status" and .schema == 3 and .instance_state == "ok" and (.instance | test("^[0-9a-f]{32}$")) and .instance_bind == "machine" and .old_records == 0 and .integrity == "off" and .backend == "local" and .remote == "none" and (.features | length) == 6 and (.agent_unattributed | type) == "array"' "$T/o" >/dev/null \
+  && ok "status --all --json (local): schema 3, instance and its state, integrity off, backend local, remote none, one row for each open feature" || no "status --all --json fields: $(head -c 600 "$T/o")"
 jq -e '[.features[] | select(.feature == "f1")] | .[0] | .lease == "live" and .lease_clock == "wall" and .minutes_since_renewal == 0 and .lead.id == "alice" and (.tasks | type) == "array" and (.overlap | type) == "object"' "$T/o" >/dev/null \
   && ok "status --all --json (local): a row has the lead, a live lease on the wall clock and the derived lists" || no "status row f1: $(jq -c '.features[] | select(.feature == "f1")' "$T/o")"
 call L marshal status f1 --json
@@ -256,7 +261,7 @@ env HOME="$L0/home" QARGI_CONF="$L0/c" QARGI_STATE="$L0/s" QARGI_MARSHAL_NOW="$N
 # ================================================================ (6) check --json: the answer, the lead and the warnings; one row each without NAME
 NOW=$((1000000 + 30))
 call L marshal check f1 --as alice --json
-[ "$RC" = 0 ] && valid qargi-marshal-check && jq -e '.kind == "qargi-marshal-check" and .schema == 2 and .integrity == "off" and .backend == "local" and .remote == "none" and .feature == "f1" and .answer == "yours" and .lead == null and .warnings == [] and (has("features") | not)' "$T/o" >/dev/null \
+[ "$RC" = 0 ] && valid qargi-marshal-check && jq -e '.kind == "qargi-marshal-check" and .schema == 3 and .instance_state == "ok" and .old_records == 0 and .integrity == "off" and .backend == "local" and .remote == "none" and .feature == "f1" and .answer == "yours" and .lead == null and .warnings == [] and (has("features") | not)' "$T/o" >/dev/null \
   && ok "check NAME --json: the caller leads the feature (answer yours, no lead, no warnings)" || no "check yours: rc=$RC $(cat "$T/v"; head -c 400 "$T/o")"
 call L marshal check f1 --as alice
 [ "$RC" = 0 ] && [ "$(cat "$T/o")" = yours ] && ok "check NAME (text): still the one word on stdout" || no "check text yours: rc=$RC $(out)"
@@ -265,7 +270,7 @@ call L marshal check f3 --as bob --json
   && ok "check NAME --json: a feature with no lead is free, the warning is in the document and on stderr" || no "check free: rc=$RC $(cat "$T/v"; head -c 400 "$T/o"; cat "$T/e")"
 NOW=$((1000000 + 30 + 900))
 call L marshal check f1 --as bob --json
-[ "$RC" = 0 ] && valid qargi-marshal-check && jq -e '.answer == "free-stale" and .lead.id == "alice" and .lead.user != null and (.warnings | length) >= 1' "$T/o" >/dev/null \
+[ "$RC" = 0 ] && valid qargi-marshal-check && jq -e '.answer == "free-stale" and .lead.id == "alice" and .lead.instance != null and (.lead | has("user") | not) and (.warnings | length) >= 1' "$T/o" >/dev/null \
   && ok "check NAME --json: a feature whose lead is stale is free-stale and the document holds that lead" || no "check free-stale: rc=$RC $(cat "$T/v"; head -c 500 "$T/o")"
 call L marshal check f1 --as bob
 [ "$RC" = 0 ] && [ "$(cat "$T/o")" = "free (the lead alice is stale)" ] && ok "check NAME (text): the stale lead is said as before" || no "check text stale: rc=$RC $(out)"
@@ -305,11 +310,11 @@ call XE a QARGI_MARSHAL_MONO=3500.4 marshal handoff r1 --json
 [ "$RC" = 0 ] && valid qargi-handoff && jq -e '.features[0].record.minutes_since_renewal | type == "number"' "$T/o" >/dev/null \
   && ! grep -Eq '"minutes_since_renewal": [0-9]+\.[0-9]' "$T/o" && ok "handoff --json (refs): minutes_since_renewal is an integer with the monotonic clock held" || no "handoff refs minutes: rc=$RC $(cat "$T/v"; jq -c '.features[0].record' "$T/o")"
 # the shared records cannot be read: the local records are shown and the field says so
-cp -a "$T/m/a/s" "$T/s2"; jq '.integrity = "advisory"' "$T/s2/marshal/app.enabled" > "$T/s2/sw.tmp" && mv "$T/s2/sw.tmp" "$T/s2/marshal/app.enabled"; echo garbage > "$T/s2/features/.accepted-app.json"
+cp -a "$T/m/a/s" "$T/s2"; jq '.integrity = "advisory"' "$T/s2/marshal/app.enabled" > "$T/s2/sw.tmp" && mv "$T/s2/sw.tmp" "$T/s2/marshal/app.enabled"; echo garbage > "$T/s2/features/.accepted-r2-app.json"
 call XE a QARGI_STATE="$T/s2" marshal handoff --json
 [ "$RC" = 0 ] && valid qargi-handoff && jq -e '.backend == "local" and .backend_fallback == true and .remote == "none" and ([.notes[] | select(test("shared records cannot be read"))] | length) == 1' "$T/o" >/dev/null \
   && ok "handoff --json: the shared records cannot be read: backend local, backend_fallback true, the sentence in notes" || no "handoff fallback: rc=$RC $(cat "$T/v"; jq -c '[.backend, .backend_fallback, .remote, .notes]' "$T/o")"
-echo '{"backend": "refs", "remote": "origin", "integrity": "sometimes"}' > "$T/s2/marshal/app.enabled"
+echo '{"switch": 2, "backend": "refs", "remote": "origin", "integrity": "sometimes"}' > "$T/s2/marshal/app.enabled"
 call XE a QARGI_STATE="$T/s2" marshal handoff --json
 [ "$RC" = 0 ] && valid qargi-handoff && jq -e '.backend == "local" and .backend_fallback == true and ([.notes[] | select(test("switch cannot be used"))] | length) == 1' "$T/o" >/dev/null \
   && ok "handoff --json: a switch file that cannot be used is a fallback too" || no "handoff bad switch: rc=$RC $(jq -c '[.backend, .backend_fallback, .notes]' "$T/o")"
@@ -468,8 +473,8 @@ jq '.integrity = "advisory"' "$T/m/k/s/marshal/app.enabled" > "$T/en.tmp" && mv 
 call XE k marshal claim v1 --as alice --goal one; call XE k marshal claim v2 --as alice --goal two
 call XE k marshal status --all --json
 jq -e '[.features[] | select(.integrity == "signed")] | length == 2' "$T/o" >/dev/null && ok "refs, integrity advisory: the two records of machine k are signed and read" || no "setup: signed records of k: $(head -c 400 "$T/o"; cat "$T/e")"
-git --git-dir="$ORIGIN" update-ref -d refs/qargi/features/v1
-VAN="refs/qargi/features/v1 vanished from the remote and there is no done/v1"
+git --git-dir="$ORIGIN" update-ref -d refs/qargi/r2/features/v1
+VAN="refs/qargi/r2/features/v1 vanished from the remote and there is no done/v1"
 call XE k marshal check v1 --as alice --json
 [ "$RC" = 0 ] && valid qargi-marshal-check && jq -e --arg t "$VAN" '([.warnings[] | select(.severity == "damaging")] | length == 1) and (.warnings | length == 2) and ([.warnings[] | select(.severity == "damaging")][0].text | startswith($t))' "$T/o" >/dev/null \
   && [ "$(grep -c "$VAN" "$T/e")" = 1 ] && ok "check NAME --json (refs): the vanished ref is one warning of severity damaging, and its line on standard error is said once" || no "check vanished: rc=$RC $(cat "$T/v"; head -c 600 "$T/o"; cat "$T/e")"

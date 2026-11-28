@@ -1,0 +1,21 @@
+{
+ "schema": 3,
+ "kind": "qargi-marshal-check",
+ "project": "app",
+ "integrity": "off",
+ "backend": "local",
+ "remote": "none",
+ "feature": "f1",
+ "answer": "yours",
+ "lead": null,
+ "warnings": [
+  {
+   "text": "feature f1 changes files that feature/f3 also changes: shared.txt",
+   "severity": "info"
+  }
+ ],
+ "instance": "0123456789abcdef0123456789abcdef",
+ "instance_state": "ok",
+ "instance_bind": "machine",
+ "old_records": 0
+}

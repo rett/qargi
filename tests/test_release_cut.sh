@@ -585,4 +585,25 @@ w=$($REL fix 0.2.0 | sed -n 's/^worktree: //p'); echo fix > "$w/fix.txt"; git -C
 before=$(dsnap); $REL fix 0.2.0 --push --dry-run --plan "$dct" >"$T/do" 2>"$T/de"; rc=$?
 [ "$rc" = 1 ] && head -1 "$T/de" | grep -q "^qargi-refusal/1 {\"code\":\"cut-fix-outside\",\"exit\":1,\"verb\":\"release push\".*\"detail\":\"dry=1 commits=$fx\"" && [ "$(lastline)" = "dry-run: 1 would refuse; nothing was changed" ] && [ "$before" = "$(dsnap)" ] && [ -z "$(git -C "$O" for-each-ref refs/heads/release)" ] \
   && ok "release fix --push --dry-run over a commit outside the cut's paths reports cut-fix-outside with the commit, and pushes nothing" || no "fix --push dry run: rc=$rc $(cat "$T/do" "$T/de")"
+
+# --- the identity of an anonymous cut is the instance id of this qargi state: the approval makes the instance file and records the id, which status --json says too;
+# a state that moved (a copy made for another machine) refuses the approval with marshal-instance-moved and records nothing
+mk anoncut with-origin
+out=$($REL plan 0.2.0 --date 2026-03-04 2>&1); at=$(tok <<<"$out")
+$REL plan 0.2.0 --date 2026-03-04 --plan "$at" --approved "ship it" >/dev/null 2>&1
+rec=$T/s/release/anoncut-0.2.0.cut.json
+inst=$($DA marshal status --json --no-write 2>/dev/null | jq -r '.instance // empty')
+[ -n "$inst" ] && [ "$(jq -r '.lead.id' "$rec" 2>/dev/null)" = "$inst" ] && [[ $inst =~ ^[0-9a-f]{32}$ ]] && ok "an anonymous approval records the instance id of this state as the lead (the instance of marshal status --json)" || no "SPEC anonymous cut lead: record $(jq -c .lead "$rec" 2>&1), status instance '$inst'"
+out=$($REL start 0.2.0 --plan "$at" 2>&1); rc=$?
+[ "$rc" = 0 ] && ok "the anonymous lead runs a step under its own cut" || no "SPEC anonymous step: rc=$rc $out"
+mk movedcut with-origin
+out=$($REL plan 0.2.0 --date 2026-03-04 2>&1); mt=$(tok <<<"$out")
+jq '.bind = "0123456789abcdef"' "$T/s/marshal/instance.json" > "$T/inst.tmp" && cp "$T/inst.tmp" "$T/s/marshal/instance.json"
+out=$($REL plan 0.2.0 --date 2026-03-04 --plan "$mt" --approved "ship it" 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -q '^qargi-refusal/1 {"code":"marshal-instance-moved","exit":1' <<<"$out" && grep -q "made on another machine" <<<"$out" && [ ! -e "$T/s/release/movedcut-0.2.0.cut.json" ]; } && ok "in a state that moved the approval refuses marshal-instance-moved and records no cut" || no "SPEC moved state at the approval: rc=$rc $out"
+out=$(QARGI_LEAD=lead-m $REL plan 0.2.0 --date 2026-03-04 --plan "$mt" --approved "ship it" 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q '"code":"marshal-instance-moved"' <<<"$out" && ok "a named lead is refused the same way: the state decides, not the label" || no "SPEC moved state, named lead: rc=$rc $out"
+rm -f "$T/s/marshal/instance.json"
+out=$(QARGI_LEAD=lead-n $REL plan 0.2.0 --date 2026-03-04 --plan "$mt" --approved "ship it" 2>&1); rc=$?
+[ "$rc" = 0 ] && ok "with the instance file removed the approval goes on" || no "SPEC approval after the owner removed the instance file: rc=$rc $out"
 exit $fail

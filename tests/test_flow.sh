@@ -142,6 +142,16 @@ $F start c1 --purpose "first theme" >/dev/null 2>&1; $F start c2 --purpose "seco
 for n in c1 c2; do w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "feature/$n"; echo "$n" > "$w/clash.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "$n"; git -C "$R" worktree remove --force "$w"; done
 out=$($F list 2>&1)
 grep -q "feature/c1: 1 ahead, 0 behind develop; first theme" <<<"$out" && grep -q "overlap feature/c1 / feature/c2: clash.txt" <<<"$out" && ok "list shows each open feature's purpose and the files two of them both change" || no "list: $out"
+# a local file that a 0.3.10 binary rewrote (a lead with a user and a host, or with no valid instance) is an old record for the marshal: its purpose is not shown either
+cp "$T/s/features/app-c2.json" "$T/c2.keep"
+for lead in '{"id":"bob","user":"u","host":"h","since":"2026-01-01T00:00:00Z","worktree":"/w"}' '{"id":"bob","instance":"i-1","user":"u","since":"2026-01-01T00:00:00Z"}' '{"id":"bob","instance":"not valid!","since":"2026-01-01T00:00:00Z"}'; do
+  jq --argjson l "$lead" '.lead = $l | .purpose = "second theme"' "$T/c2.keep" > "$T/s/features/app-c2.json"
+  out=$($F list 2>&1)
+  grep -q "feature/c2: .*no purpose recorded" <<<"$out" && ! grep -q "second theme" <<<"$out" && ok "list: a file of record 2 whose lead is of the shape before 0.3.11 shows no purpose" || no "list of an old lead $lead: $out"
+done
+jq '.lead = {id:"bob", instance:"i-1", since:"2026-01-01T00:00:00Z"} | .purpose = "second theme"' "$T/c2.keep" > "$T/s/features/app-c2.json"
+out=$($F list 2>&1); grep -q "feature/c2: .*second theme" <<<"$out" && ok "list: a lead of this release (an instance, no user, no host) keeps the purpose shown" || no "list of a lead of this release: $out"
+cp "$T/c2.keep" "$T/s/features/app-c2.json"
 $F verify c1 >/dev/null 2>&1; t=$($F finish c1 | tok); $F finish c1 --plan "$t" --approved go >/dev/null 2>&1
 $F status c2 | grep -q "1 commit(s) ahead of develop, [1-9][0-9]* behind" && ok "after c1 landed, c2 is behind develop" || no "behind: $($F status c2)"
 $F sync c2 >/dev/null 2>&1; rc=$?
@@ -336,6 +346,13 @@ out=$($F start v1 2>&1); rc=$?
 git -C "$R3" fetch -q origin; git -C "$R3" push -q "$U3" --delete feature/theirs
 out=$($F start theirs 2>&1); rc=$?
 [ $rc = 0 ] && git -C "$R3" rev-parse -q --verify refs/heads/feature/theirs >/dev/null && ok "a stale tracking ref of a branch that is gone from origin does not block the start" || no "start after delete rc=$rc: $out"
+# --- a marshal that refuses the start with a code the owner must act on (here the switch of 0.3.10) stops it before the branch is made
+mkdir -p "$T/s/marshal"; printf '{"backend": "refs", "remote": "origin", "enabled_at": "2026-01-01T00:00:00Z", "words": "w", "integrity": "advisory"}\n' > "$T/s/marshal/app3.enabled"
+out=$($F start oldsw 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "the marshal switch of app3 was written before 0.3.11" <<<"$out" && grep -q "feature start oldsw is refused: the marshal refused it" <<<"$out" && ! grep -q "was not written" <<<"$out" && ! git -C "$R3" rev-parse -q --verify refs/heads/feature/oldsw >/dev/null && ok "feature start with a switch of 0.3.10: the marshal's own refusal, exit 1, and no branch is made" || no "start with an old switch rc=$rc: $out"
+rm -f "$T/s/marshal/app3.enabled"
+out=$($F start oldsw 2>&1); rc=$?
+[ $rc = 0 ] && git -C "$R3" rev-parse -q --verify refs/heads/feature/oldsw >/dev/null && ok "and the same start goes through once the switch is gone" || no "start without the old switch rc=$rc: $out"
 # --- the parking branch: the main checkout rests on it, qargi moves develop under it and fast-forwards it
 R5=$T/app5; O5=$T/origin5.git; git init -q -b master "$R5"; git init -q --bare "$O5"
 echo 0.1.0 > "$R5/VERSION"; git -C "$R5" add -A && git -C "$R5" commit -q -m one && git -C "$R5" branch develop && git -C "$R5" remote add origin "$O5" && git -C "$R5" push -q origin master develop

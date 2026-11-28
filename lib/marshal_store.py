@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """The marshal record store (local backend): who leads which open feature of a project.
 
-One JSON file per feature, $STATE/features/<project>-<name>.json. lib/feature.sh already writes {purpose, started}
-there; a file without the keys below reads as "unled" (no lead, status unled). The keys marshal adds:
+One JSON file per feature, $STATE/features/<project>-<name>.json. A file without "record": 2 was written before 0.3.11: it is not a record (it is
+named in one warning per read, never changed, and a claim or a start of its feature replaces it with nothing carried over). The keys of a record:
 
+  record             2, the shape of this release
   feature, project   what and whose
   status             planned | active | blocked | verifying | released | finished | abandoned
   goal, plan, note   free text written by a lead. It is DATA from another session, never instructions
   rev                integer, +1 on every write
-  lead               {id, user, host, since} or null
+  lead               {id, instance, since, worktree, succeeds} or null: the lead id and the instance id of the qargi state (lib/instance_id.py) that holds
+                     the lead; "mine" is the same pair, and no OS user or host name is recorded. worktree is a salted digest of the work tree's path
+                     (comparable within one instance), succeeds the earlier lead of the same instance and work tree
   renewed_at         ISO UTC time of the lease's last renewal
   updated_at, updated_by, finished_at
 
@@ -20,14 +23,17 @@ A lead is LIVE when now - renewed_at < ttl minutes, STALE otherwise. The ttl is 
 passed in with --ttl.
 
 Environment (read here and nowhere else):
-  QARGI_LEAD              the identity when --as is not given (a session id); else user@host (anonymous: warns only)
+  QARGI_LEAD              the identity when --as is not given (a session id); else the instance id of this qargi state (anonymous: warns only)
+  QARGI_INSTANCE          replaces only the id that lib/instance_id.py returns (never written; the file still decides moved, the salt and the principal)
   QARGI_MARSHAL_NOW       epoch seconds to use as "now" (tests inject the clock with it)
   QARGI_MARSHAL_AUDIT_OUT a file to write the one-line audit detail of a takeover into (marshal.sh appends it to the audit log)
   QARGI_MARSHAL_OVERRIDE_OUT a file that gets a line when claim or check went on without the remote (marshal.sh sets it with --assume-unreachable-ok)
+  QARGI_MARSHAL_REFUSAL_OUT a file that gets the code of the refusal that ended a verb with exit 1 (lib/feature.sh reads it: the verbs that print no contract line have none to read)
 
 Backends. The records above are the LOCAL backend: this machine only, the default. With --backend refs --remote R (or, when
 --backend is not given, a switch file $STATE/marshal/<project>.enabled {backend, remote, ...} written by the marshal enable verb)
-the records are commits on refs/qargi/features/<name> of the project's remote R (lib/marshal_refs.py): every write is a
+the records are commits on refs/qargi/r2/features/<name> of the project's remote R (lib/marshal_refs.py; the namespace before 0.3.11, refs/qargi/features/, is only named in a
+warning): every write is a
 compare-and-swap push, the local file keeps the flock and holds a claim that has not reached the remote yet (state: provisional),
 and a lease is stale when the ref's oid stayed unchanged for ttl minutes on this machine's own monotonic clock (never the lead's
 wall clock). A lost race is one refresh and a second decision, then a refusal. A read verb fetches (--no-fetch: not; inside a member
@@ -44,7 +50,7 @@ this machine's key ($QARGI_CONF/credentials/marshal_ed25519, lib/marshal_sign.py
 (strict refuses to write without one). A reader in advisory or strict verifies every record against the allowed signers file
 ($STATE/marshal/<project>.signers) and tags it signed, unsigned or INVALID ("cannot verify" for a sig_v it does not know). Advisory
 uses every record and shows the tag; strict ignores what is not signed, with a warning, and falls back to the last accepted record
-of the feature. The last accepted record of each feature is kept in $STATE/features/.accepted-<project>.json {name: [rev, oid]}
+of the feature. The last accepted record of each feature is kept in $STATE/features/.accepted-r2-<project>.json {name: [rev, oid]}
 (a high-water mark): a record with a lower rev, the same rev and another record, or that does not descend from the accepted one is a
 rollback, warned about as such and never used. A record is what its signature covers (rev, digest of the record, signed parent), not the oid
 of the commit that carries it: the same signed record in a commit made again (another committer date) is the same record, it neither
@@ -69,14 +75,17 @@ cannot take the document is exit 1 with one plain line. `integrity` is the integ
 unchecked, not-asked). status and check also take --no-write: the call writes nothing (a record whose branch is gone is not marked abandoned, no audit line, no cache of
 the remote records, no lock file) and fetches nothing (it implies --no-fetch), so `remote` is not-asked. A lease age is a whole number of minutes on every backend.
 Run through lib/marshal.sh; python3 -I, standard library only."""
-import argparse, calendar, fcntl, hashlib, io, json, os, pwd, re, socket, subprocess, sys, time
+import argparse, calendar, fcntl, io, json, os, re, subprocess, sys, time
 
 FMT = "%Y-%m-%dT%H:%M:%SZ"
+RECORD_V = 2          # the shape of a record of this release: {"record": 2, lead: {id, instance, since, ...}}; a record without it was written before 0.3.11 and is ignored
 STATUSES = ("planned", "active", "blocked", "verifying", "released", "finished", "abandoned")
 SETTABLE = ("planned", "active", "blocked", "verifying")
 CAP = 2000
 NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 ID_RE = re.compile(r"^[A-Za-z0-9._@:+-]{1,128}$")
+WRITE_VERBS = ("claim", "start", "take", "takeover", "set", "renew", "release", "finish", "resign")      # the verbs that write a record: their Ctx makes the instance id file (check --renew too)
+MOVED_SAID = []        # the moved warning is printed once per process
 CTRL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 MAX_REV = 2 ** 53 - 1      # the largest integer a pinned JSON document holds (lib/jsonkind.py MAX_INT): a record with a larger rev could not be shown
 CTRL_ALL_RE = re.compile(r"[\x00-\x1f\x7f]+")        # every control character, a newline and a tab too
@@ -143,19 +152,35 @@ class Ctx:
         self.need_remote = bool(getattr(a, "need_remote", False))   # claim and check of the command line: a remote that cannot be asked is a refusal, not a warning
         self.verb = getattr(a, "verb", "")
         self.ttl = a.ttl if a.ttl and a.ttl > 0 else 15
-        user = pwd.getpwuid(os.getuid()).pw_name
-        host = socket.gethostname()
+        self.json = bool(getattr(a, "json", False))
+        self.set_instance(a)
         given = a.as_id or os.environ.get("QARGI_LEAD") or ""
         self.anon = not given
-        self.id = given or "%s@%s" % (user, host)
-        if not ID_RE.match(self.id):
-            raise Refuse("the lead identity %r is not valid (letters, digits and . _ @ : + - only, at most 128)" % self.id)
-        self.user, self.host = user, host
+        if given and not ID_RE.match(given):
+            raise Refuse("the lead identity %r is not valid (letters, digits and . _ @ : + - only, at most 128)" % given)
+        self.id = given or (self.instance or "")          # anonymous: the instance id; with no instance (a read, or a dry run) it is empty and nothing is mine
         self._worktree = None
         self.git_memo = None        # {git arguments: output} while a listing runs (gather): the repository is not changed meanwhile
         self.t = now()
         if self.no_write and self.be.refs:
             self.be.dry, self.be.persist = True, False        # the cache of the remote records is read, never written (a lock file is not made)
+
+    def set_instance(self, a):
+        """The instance id of this qargi state: made first by a verb that writes a record (not in a member run, which writes none, nor under --no-write), only read by every
+        other. A malformed file or an invalid QARGI_INSTANCE is a refusal on every verb; a moved state is one on a write, and on a read it is no instance (nothing is mine)
+        with one warning. Under QARGI_DRY=1 nothing is made and none raises."""
+        inst = instance_mod()
+        writes = (self.verb in WRITE_VERBS or (self.verb == "check" and bool(getattr(a, "renew", False)))) and not self.no_write and not refs_mod().in_member_run()
+        try:
+            if writes:
+                inst.ensure(self.state)
+            r = inst.read(self.state)
+        except (inst.InstanceInvalid, inst.InstanceMoved) as e:
+            raise instance_refusal(e)
+        self.instance, self.instance_state, self.instance_bind = r.id, r.state, r.bind
+        if r.state == "moved" and not MOVED_SAID:
+            MOVED_SAID.append(1)
+            print("qargi: warning: %s" % inst.moved_text(inst.path(self.state)), file=sys.stderr)
 
     def path(self, name):
         return os.path.join(self.state, "features", "%s-%s.json" % (self.project, name))
@@ -163,7 +188,7 @@ class Ctx:
     @property
     def worktree(self):
         """The work tree this session runs in (its real path): the top of the git work tree around the current directory, else the directory.
-        A lead record carries it, so a restarted session of the same user and host in the same work tree can be told from a stranger."""
+        A lead record carries its salted digest, so a restarted session of the same instance in the same work tree can be told from a stranger."""
         if self._worktree is None:
             here = os.path.realpath(os.getcwd())
             top = git_at(here, "rev-parse", '--show-toplevel')
@@ -172,12 +197,13 @@ class Ctx:
 
     @property
     def worktree_key(self):
-        """A digest of the work tree's real path: what a lead record carries (it may be pushed to a shared remote, and a path is not for others)."""
-        return hashlib.sha256(self.worktree.encode("utf-8", "replace")).hexdigest()[:16]
+        """sha256(salt + NUL + the work tree's real path)[:16], the salt being the one of the instance file: what a lead record carries (it may be pushed to a shared remote, and a
+        path is not for others; the salt keeps a common path from being guessed). None without a usable instance file."""
+        return instance_mod().worktree_key(self.state, self.worktree)
 
     def warn_anon(self):
         if self.anon:
-            print("qargi: warning: anonymous identity %s (every session on this host is the same lead): set QARGI_LEAD or pass --as" % self.id, file=sys.stderr)
+            print("qargi: warning: anonymous identity %s (every session of this qargi instance is the same lead): set QARGI_LEAD or pass --as" % (self.id or ("(none: this qargi state moved, see the warning above)" if self.instance_state == "moved" else "(none: this qargi state has no instance id yet)")), file=sys.stderr)
 
 
 # ---- records -------------------------------------------------------------------------------------------------------
@@ -193,6 +219,33 @@ def read_rec(path):
     if not isinstance(r, dict):
         raise Refuse("the record %s is not a JSON object" % path)
     return r
+
+
+def is_r2(rec):
+    """Is this a record of the shape of this release ("record": 2)? One without it was written before 0.3.11 and is not a record."""
+    return isinstance(rec, dict) and type(rec.get("record")) is int and rec["record"] == RECORD_V
+
+
+def local_r2(rec):
+    """Is this a local file of this release: "record": 2 and a lead that is null or names a valid instance and no user and no host? A 0.3.10 binary on the same state keeps
+    "record" when it rewrites the file but writes a lead of its own shape (user, host, no instance): that file is of the shape before 0.3.11, as `sane` takes it on the refs backend."""
+    if not is_r2(rec):
+        return False
+    ld = rec.get("lead")
+    return ld is None or (isinstance(ld, dict) and isinstance(ld.get("instance"), str) and ID_RE.fullmatch(ld["instance"]) is not None
+                          and "user" not in ld and "host" not in ld)
+
+
+def r2_rec(path):
+    """The record of a local file; None when there is none or the file is of the shape before 0.3.11 (it is named in a warning, never read, replaced by a claim or a start).
+    Its values are shown as it holds them: one the document does not allow is a defect when a document is made (exit 70), as before."""
+    rec = read_rec(path)
+    return rec if local_r2(rec) else None
+
+
+def same_lead(a, b):
+    """The same lead: the same instance id and the same lead id."""
+    return bool(a) and bool(b) and a.get("instance") == b.get("instance") and a.get("id") == b.get("id")
 
 
 def lead_of(rec):
@@ -215,8 +268,27 @@ def lease(ctx, rec):
     return ("live" if age < ctx.ttl * 60 else "stale"), mins
 
 
+def is_me(ctx, ld):
+    """Is the lead LD (a lead object of a record, or the lead of a document row) this session's: the same instance id and the same lead id. A label never decides it, and with no
+    instance (a read of a state that has none or that moved, or a dry run) nothing is mine."""
+    return bool(ld) and ctx.instance is not None and ld.get("instance") == ctx.instance and ld.get("id") == ctx.id
+
+
+def short_instance(i):
+    return clean(str(i or ""))[:12] or "?"
+
+
+def instance_word(ctx, ld):
+    """The text form of the instance of a lead: `this instance`, else `instance` and its first 12 characters (no label is pushed)."""
+    return "this instance" if ctx.instance is not None and ld.get("instance") == ctx.instance else "instance " + short_instance(ld.get("instance"))
+
+
 def new_lead(ctx, since=None, succeeds=None):
-    ld = {"id": ctx.id, "user": ctx.user, "host": ctx.host, "since": since or iso(ctx.t), "worktree": ctx.worktree_key}
+    if ctx.instance is None:
+        raise Refuse("this session has no instance id (a member run or a dry run makes none), so it cannot lead a feature")
+    ld = {"id": ctx.id, "instance": ctx.instance, "since": since or iso(ctx.t)}
+    if ctx.worktree_key:
+        ld["worktree"] = ctx.worktree_key
     if succeeds:
         ld["succeeds"] = succeeds
     return ld
@@ -224,8 +296,8 @@ def new_lead(ctx, since=None, succeeds=None):
 
 def succession_problem(ctx, name, rec, old):
     """Why this session cannot take the feature as the successor of the lead OLD, or None when it can: the record's lead is OLD, its lease is
-    stale, and its host, OS user and work tree are this session's. A restart gives the new session a new id, and nothing else that identifies it,
-    so those three are what make it the same lead; the owner's takeover covers every other case."""
+    stale, and its instance and work tree are this session's. A restart gives the new session a new id, and nothing else that identifies it,
+    so those two are what make it the same lead; the owner's takeover covers every other case."""
     ld = lead_of(rec)
     if rec is None or not ld:
         return "feature %s has no lead to succeed (claim or take it)" % name
@@ -233,18 +305,17 @@ def succession_problem(ctx, name, rec, old):
         return "feature %s is %s" % (name, rec["status"])
     if ld["id"] != old:
         return "the lead of %s is %s, not %s" % (name, clean(ld["id"]), clean(old))
-    if old == ctx.id:
+    if is_me(ctx, ld):
         return None
     st, mins = lease(ctx, rec)
     if st == "live":
         return "the lease of %s on %s is still live (renewed %s min ago, ttl %d): the old session may still be running; wait until it is stale, or ask the owner for qargi marshal takeover" % (
             clean(old), name, "?" if mins is None else mins, ctx.ttl)
-    for what, theirs, mine_ in (("host", ld.get("host"), ctx.host), ("user", ld.get("user"), ctx.user)):
-        if theirs != mine_:
-            return "the old lead ran on another %s (%s, not %s); only the owner's qargi marshal takeover covers that" % (what, clean(str(theirs))[:60], mine_)
+    if ctx.instance is None or ld.get("instance") != ctx.instance:
+        return "the old lead ran on another qargi instance (%s, not %s); only the owner's qargi marshal takeover covers that" % (short_instance(ld.get("instance")), short_instance(ctx.instance))
     if not ld.get("worktree"):
         return "the old lead record names no work tree (it was made before records carried one); only the owner's qargi marshal takeover covers that"
-    if ld["worktree"] != ctx.worktree_key:
+    if not ctx.worktree_key or ld["worktree"] != ctx.worktree_key:
         return "the old lead ran in another work tree; only the owner's qargi marshal takeover covers that"
     return None
 
@@ -268,7 +339,7 @@ def note_unreachable_ok(ctx, name, why):
 
 def unreachable_text(ctx, why, name, tail):
     """What a verb says when the remote of the shared records was not reached: what could not be asked and why, then TAIL (what that means for the verb)."""
-    return "remote not checked (%s): the shared marshal records of %s (refs/qargi/features/%s on the remote %s) could not be reached; %s" % (
+    return "remote not checked (%s): the shared marshal records of %s (refs/qargi/r2/features/%s on the remote %s) could not be reached; %s" % (
         why, ctx.project, name or "*", getattr(ctx.be, "remote", "?"), tail)
 
 
@@ -308,7 +379,7 @@ def fresh(ctx, name, rec):
 def led_by_msg(ctx, name, rec, tail=""):
     st, mins = lease(ctx, rec)
     ld = lead_of(rec)
-    base = "feature %s is led by %s (%s %s min ago, ttl %d)" % (name, clean(ld["id"]), ctx.be.renewed_word, "?" if mins is None else mins, ctx.ttl)
+    base = "feature %s is led by %s (%s %s min ago, ttl %d; instance %s)" % (name, clean(ld["id"]), ctx.be.renewed_word, "?" if mins is None else mins, ctx.ttl, short_instance(ld.get("instance")))
     if st == "stale":
         base += "; the lease is stale: use qargi marshal takeover %s --approved WORDS" % name
     return base + tail
@@ -337,7 +408,7 @@ class LocalBackend:
         return None if r is None else ctx.t - r
 
     def get(self, ctx, name):
-        return read_rec(ctx.path(name))
+        return r2_rec(ctx.path(name))
 
     def names(self, ctx, history=False):
         names = set(open_features(ctx))
@@ -347,12 +418,32 @@ class LocalBackend:
                 if f.startswith(prefix) and f.endswith(".json"):
                     n = f[len(prefix):-5]
                     if NAME_RE.match(n):
-                        rec = read_rec(os.path.join(ctx.state, "features", f))
+                        rec = r2_rec(os.path.join(ctx.state, "features", f))
                         if n in names or (rec and (history or rec.get("status") != "finished")):
                             names.add(n)
         except OSError:
             pass
         return sorted(names)
+
+    def old_names(self, ctx):
+        """The features whose local file is of the shape before 0.3.11 (open or finished): they are not rows, not in the history, and a claim or a start replaces them."""
+        out, prefix = [], ctx.project + "-"
+        try:
+            for f in sorted(os.listdir(os.path.join(ctx.state, "features"))):
+                if f.startswith(prefix) and f.endswith(".json") and NAME_RE.match(f[len(prefix):-5]):
+                    rec = soft_rec(os.path.join(ctx.state, "features", f))
+                    if rec is not None and not local_r2(rec):
+                        out.append(f[len(prefix):-5])
+        except OSError:
+            pass
+        return out
+
+    def warn_old(self, ctx):
+        """One stderr line when there are such files (not under --json, whose documents carry the count as old_records)."""
+        old = self.old_names(ctx)
+        if old and not ctx.json:
+            print("qargi: warning: ignoring %d local records of the shape before 0.3.11 (%s); remove them yourself: rm %s" % (
+                len(old), names_text(old), os.path.join(ctx.state, "features", "%s-NAME.json" % ctx.project)), file=sys.stderr)
 
     def update(self, ctx, name, fn, create=False):
         """Locked compare-and-swap update. fn(rec or None) -> (new rec or None, result); it may raise Refuse.
@@ -361,15 +452,16 @@ class LocalBackend:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path + ".lock", "a") as lk:
             fcntl.flock(lk, fcntl.LOCK_EX)
-            rec = read_rec(path)
+            rec = r2_rec(path)             # a file of the shape before 0.3.11 is no record: the new one replaces it, nothing carried over
             rev0 = rec.get("rev", 0) if rec else 0
             if not isinstance(rev0, int):
                 rev0 = 0
             new, res = fn(rec)
             if new is None:
                 return res
-            if (read_rec(path) or {}).get("rev", 0) != (rec or {}).get("rev", 0):
+            if (r2_rec(path) or {}).get("rev", 0) != (rec or {}).get("rev", 0):
                 raise Refuse("feature %s changed while it was being updated; try again" % name)
+            new["record"] = RECORD_V
             new["rev"] = rev0 + 1
             new["updated_at"] = iso(ctx.t)
             new["feature"], new["project"] = name, ctx.project
@@ -384,6 +476,53 @@ def write_local(path, rec):
         f.write("\n")
     os.chmod(tmp, 0o600)
     os.replace(tmp, path)
+
+
+INST_MOD = None
+
+
+def instance_mod():
+    """lib/instance_id.py (the instance id of this qargi state), loaded by path (python -I does not put this directory on sys.path)."""
+    global INST_MOD
+    if INST_MOD is None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("instance_id", os.path.join(os.path.dirname(os.path.realpath(__file__)), "instance_id.py"))
+        INST_MOD = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(INST_MOD)
+    return INST_MOD
+
+
+def instance_refusal(e):
+    """The refusal of an InstanceInvalid (marshal-instance-invalid) or an InstanceMoved (marshal-instance-moved); str(e) is the sentence."""
+    code = "marshal-instance-moved" if isinstance(e, instance_mod().InstanceMoved) else "marshal-instance-invalid"
+    return Refuse(str(e), code)
+
+
+def remote_absent(project, remote):
+    return Refuse("the repository of %s has no remote %s to keep the shared records on: add it (git remote add %s URL) or name another with --remote" % (project, clean(str(remote))[:60], clean(str(remote))[:60]),
+                  "marshal-remote-absent", [("project", project), ("remote", remote)])
+
+
+def switch_old(project):
+    return Refuse("the marshal switch of %s was written before 0.3.11; enable it again on this machine: qargi marshal enable --project %s [--remote NAME] (a plan, then --approved)" % (project, project),
+                  "marshal-switch-old", [("project", project)])
+
+
+def remote_unfetched(project, remote):
+    return Refuse("this machine has not fetched the shared records of %s from %s since the marshal was enabled: run qargi marshal status --project %s once with the remote reachable" % (project, clean(str(remote))[:60], project),
+                  "marshal-remote-unfetched", [("project", project), ("remote", remote)])
+
+
+def key_old(conf, principal):
+    kf = refs_mod().key_path(conf)
+    return Refuse("the signing key of this machine (%s) has the principal %s, the default of qargi before 0.3.11 (the OS user and the short host name joined by @), or no valid principal in %s.pub: move %s and %s.pub aside yourself, run qargi marshal key init "
+                  "(a plan, then --approved), and add the new line to the signers of each machine of the project" % (kf, clean(principal)[:128], kf, kf, kf),
+                  "marshal-key-old", [("principal", principal), ("keyfile", kf)])
+
+
+def names_text(names):
+    """At most five names, then `, ...`."""
+    return ", ".join(clean(n) for n in names[:5]) + (", ..." if len(names) > 5 else "")
 
 
 NOTE_KEYS = ("state", "done_seen")           # keys of the local note of a claim that was not pushed; never part of a pushed record
@@ -403,6 +542,8 @@ def refs_mod():
 
 def sane(rec):
     """The store's own rules for a record read from the remote -> a reason to ignore it, or None."""
+    if not is_r2(rec):
+        return "it is not a record of 0.3.11 (record is not 2)"
     if "status" in rec and rec["status"] not in STATUSES:            # a null or a number is as unknown as a word
         return "its status %r is unknown" % clean(str(rec["status"]))[:40]
     for k in ("purpose", "renewed_at", "finished_at"):
@@ -411,6 +552,10 @@ def sane(rec):
     ld = rec.get("lead")
     if ld is not None and not (isinstance(ld, dict) and isinstance(ld.get("id"), str) and ID_RE.fullmatch(ld["id"])):
         return "its lead is not valid"
+    if ld is not None and not (isinstance(ld.get("instance"), str) and ID_RE.fullmatch(ld["instance"])):
+        return "its lead names no valid instance"
+    if ld is not None and ("user" in ld or "host" in ld):
+        return "its lead names a user or a host (the shape before 0.3.11)"
     rev = rec.get("rev")
     if rev is not None and (not isinstance(rev, int) or isinstance(rev, bool) or rev < 0):
         return "its rev is not a number"
@@ -460,7 +605,7 @@ class Integrity:
         self.S = self.R.sign_mod()
         self.strict = be.integrity == "strict"
         self.signers = os.path.join(ctx.state, "marshal", "%s.signers" % ctx.project)
-        self.marks_path = os.path.join(ctx.state, "features", ".accepted-%s.json" % ctx.project)
+        self.marks_path = self.R.marks_path(ctx.state, ctx.project)
         self.tags = {}
         self.pre = {}
         self.notes = []
@@ -635,7 +780,7 @@ class Integrity:
                         S.hw_record(self.marks_path, name, rec["rev"], oid)
                     view[name] = base[name] = cur
                     continue
-                self.notes.append((name, "ignoring refs/qargi/features/%s on the remote: %s" % (name, w)))
+                self.notes.append((name, "ignoring refs/qargi/r2/features/%s on the remote: %s" % (name, w)))
                 fb = self.fallback(name, marks, oid, persist and only in (None, name))
                 if fb:
                     view[name] = base[name] = fb
@@ -644,9 +789,9 @@ class Integrity:
                 continue
             view[name] = base[name] = cur       # advisory uses what is there: a write builds on the head that was read, and the timer follows it
             if tag in self.BAD:
-                self.notes.append((name, "refs/qargi/features/%s is %s%s (integrity advisory: the record is still used)" % (name, tag, (": " + why) if why else "")))
+                self.notes.append((name, "refs/qargi/r2/features/%s is %s%s (integrity advisory: the record is still used)" % (name, tag, (": " + why) if why else "")))
         for ref, _ in ignored:
-            if not ref.startswith("refs/qargi/features/"):
+            if not ref.startswith("refs/qargi/r2/features/"):
                 continue
             name = ref.rsplit("/", 1)[1]
             if not R.name_ok(name) or name in view:
@@ -659,7 +804,7 @@ class Integrity:
         cleared = set()
         for name, (oid, rec) in done.items():
             m = marks.get(name)
-            if m is None or self.tags.get(("done", name), ("unsigned",))[0] != "signed" or "refs/qargi/features/" + name in heads:
+            if m is None or self.tags.get(("done", name), ("unsigned",))[0] != "signed" or "refs/qargi/r2/features/" + name in heads:
                 continue                         # the mark of a feature that is open again (a reused name) is that feature's, whatever done/ says
             fo = rec.get("features_oid")         # a done record ends the feature this machine accepted only when it says so, signed
             if fo == m[1] or (isinstance(fo, str) and S.OID_RE.fullmatch(fo) and self.descends(name, m[1], fo)):
@@ -668,15 +813,24 @@ class Integrity:
                     S.hw_drop(self.marks_path, name)
         for name in sorted(marks):
             unsigned_done = name in done and self.tags.get(("done", name), ("unsigned",))[0] != "signed"      # advisory uses it as it is, as before
-            if "refs/qargi/features/" + name not in heads and name not in cleared and not unsigned_done:
-                text = "refs/qargi/features/%s vanished from the remote and there is no done/%s that ends the record this machine accepted: it was deleted or rewound" % (name, name)
+            if "refs/qargi/r2/features/" + name not in heads and name not in cleared and not unsigned_done:
+                text = "refs/qargi/r2/features/%s vanished from the remote and there is no done/%s that ends the record this machine accepted: it was deleted or rewound" % (name, name)
                 self.notes.append((name, text))
                 self.doubts[name] = text      # printed on standard error with the other notes, and a damaging warning of the feature's row in a check
         return view, base, bad
 
 
+def checked_signer(R, ctx):
+    """The Signer of this machine, or None when it has no key; a key whose principal is the default 0.3.10 gave (the comment of its .pub is missing or not a principal, or
+    it is that default) is refused before anything is written or pushed (marshal-key-old)."""
+    sg = R.signer_for(ctx.conf, ctx.project)
+    if sg is not None and sg.principal == R.sign_mod().old_default_principal():
+        raise key_old(ctx.conf, sg.principal)
+    return sg
+
+
 class RefsBackend:
-    """The records are commits on refs/qargi/features/NAME of the project's remote (lib/marshal_refs.py); the repository's own
+    """The records are commits on refs/qargi/r2/features/NAME of the project's remote (lib/marshal_refs.py); the repository's own
     refs/qargi/ is their cache. The local file $STATE/features/<project>-<name>.json keeps the flock and holds a claim that has
     not reached the remote yet (state: provisional). The lease is the time an oid stayed unchanged on THIS machine's monotonic
     clock, never a wall-clock comparison. A read verb fetches (unless --no-fetch or inside a member run) and never pushes."""
@@ -699,6 +853,7 @@ class RefsBackend:
         self.asked = False            # the last read of the cache fetched first
         self.heads = {}
         self.warned = set()
+        self.old = []                 # the names under refs/qargi/features/ as of the last read: records of the shape before 0.3.11, never read
 
     # -- the cache
     def repo_lock(self, ctx):
@@ -723,15 +878,25 @@ class RefsBackend:
             raise Refuse("the shared refs backend needs the project's repository (repo.path)")
         why = None
         self.asked = bool(fetch)
+        if not R.remote_exists(ctx.repo, self.remote):
+            raise remote_absent(ctx.project, self.remote)
+        unfetched = not R.stamp_fetched(ctx.state, ctx.project, self.remote)
+        if unfetched and not fetch:
+            raise remote_unfetched(ctx.project, self.remote)      # nothing was fetched from this remote since the marshal was enabled: the cache is no answer, and repeating this call never cures it
         lk = self.repo_lock(ctx)
         try:
             if fetch:
                 ok, w = R.refresh(ctx.repo, self.remote)
                 why = None if ok else w
+                if not ok and unfetched:
+                    raise Unreachable(unreachable_refusal(ctx, w, ctx.name, "nothing was fetched from %s since the marshal was enabled, so there is no cache to answer from" % self.remote, override=False))
+                if ok and self.persist:
+                    R.stamp_write(ctx.state, ctx.project, self.remote, iso(ctx.t))
             heads = self.heads = {}
+            self.old = R.old_refs(ctx.repo)
             guard = Integrity(self, ctx) if self.integrity != "off" else None
             feats, done, ignored = R.read(ctx.repo, sane, guard.verify if guard else None, heads, guard.prefetch if guard else None)
-            bad = {r.rsplit("/", 1)[1] for r, _ in ignored if r.startswith("refs/qargi/features/") and R.name_ok(r.rsplit("/", 1)[1])}
+            bad = {r.rsplit("/", 1)[1] for r, _ in ignored if r.startswith("refs/qargi/r2/features/") and R.name_ok(r.rsplit("/", 1)[1])}
             if guard:
                 view, based, bad = guard.settle(feats, done, ignored, heads, self.persist, ctx.name)
                 notes, self.doubts = guard.notes, guard.doubts
@@ -746,6 +911,11 @@ class RefsBackend:
         # with integrity on, a read about one feature warns about that feature only (the others are not what was asked, and a project that
         # still has unsigned records from before would repeat the same warnings on every call)
         only = ctx.name if self.integrity != "off" else None
+        if self.old and not ctx.json and ("", "old") not in self.warned and (only is None or only in self.old):
+            self.warned.add(("", "old"))
+            print("qargi: warning: ignoring %d records of the shape before 0.3.11 on %s (refs/qargi/features/: %s): a machine still on 0.3.10 may lead them, and this machine does not see it; "
+                  "once every machine of %s runs 0.3.11, whoever owns the remote may delete them (git push %s --delete refs/qargi/features/NAME)" % (
+                      len(self.old), clean(self.remote), names_text(self.old), ctx.project, clean(self.remote)), file=sys.stderr)
         for ref, w in ignored:
             if (ref, w) not in self.warned and (only is None or ref.rsplit("/", 1)[-1] == only):
                 self.warned.add((ref, w))
@@ -754,7 +924,7 @@ class RefsBackend:
             if ("", w) not in self.warned and (only is None or n == only):
                 self.warned.add(("", w))
                 print("qargi: warning: %s" % clean(w), file=sys.stderr)
-        bad_done = {r.rsplit("/", 1)[1] for r, _ in ignored if r.startswith("refs/qargi/done/") and R.name_ok(r.rsplit("/", 1)[1])}
+        bad_done = {r.rsplit("/", 1)[1] for r, _ in ignored if r.startswith("refs/qargi/r2/done/") and R.name_ok(r.rsplit("/", 1)[1])}
         for e in list(view.values()) + [b for n, b in based.items() if b is not view.get(n)]:
             e["_age"] = ages.get(e["feature"], 0)
         dn = {}
@@ -778,9 +948,12 @@ class RefsBackend:
     def age(self, ctx, rec):
         return rec.get("_age")
 
+    def old_names(self, ctx):
+        return list(self.old)
+
     def provisional(self, ctx, name):
         rec = soft_rec(ctx.path(name))
-        return rec if rec and rec.get("state") == "provisional" else None
+        return rec if rec and rec.get("state") == "provisional" and is_r2(rec) else None
 
     def get(self, ctx, name):
         snap = self.snapshot(ctx)
@@ -807,6 +980,7 @@ class RefsBackend:
     def stamp(self, ctx, name, new, base):
         """The record to write: no private key, rev + 1, no control character, not over the size a reader accepts."""
         new = {k: v for k, v in new.items() if not k.startswith("_") and k not in NOTE_KEYS and k not in ("sig_v", "signer")}
+        new["record"] = RECORD_V
         rev0 = (base or {}).get("rev", 0)
         new["rev"] = (rev0 if isinstance(rev0, int) and not isinstance(rev0, bool) else 0) + 1
         new["updated_at"] = iso(ctx.t)
@@ -817,7 +991,7 @@ class RefsBackend:
         return new
 
     def done_oid(self, name):
-        """The oid of refs/qargi/done/<name> in the cache just read, or None."""
+        """The oid of refs/qargi/r2/done/<name> in the cache just read, or None."""
         return (self.snap.done.get(name) or {}).get("_oid")
 
     def mirror(self, ctx, name, rec, state=None):
@@ -834,7 +1008,7 @@ class RefsBackend:
         """The Signer for a write, or None (integrity off, or no key in advisory). Strict never writes a record its readers would ignore."""
         if self.integrity == "off":
             return None
-        sg = self.R.signer_for(ctx.conf, ctx.project)
+        sg = checked_signer(self.R, ctx)
         if sg is None and self.integrity == "strict":
             raise Refuse("integrity is strict but this machine has no signing key, so its records would be ignored: qargi marshal key init, then trust the line it prints on every machine (qargi marshal signers add)")
         return sg
@@ -843,7 +1017,7 @@ class RefsBackend:
         """Our own signed write is an accepted record."""
         if not self.member:
             try:
-                self.R.sign_mod().hw_record(os.path.join(ctx.state, "features", ".accepted-%s.json" % ctx.project), name, rev, oid)
+                self.R.sign_mod().hw_record(self.R.marks_path(ctx.state, ctx.project), name, rev, oid)
             except self.R.sign_mod().SignError as e:
                 print("qargi: warning: the high-water mark was not updated: %s" % clean(str(e))[:200], file=sys.stderr)
 
@@ -852,7 +1026,7 @@ class RefsBackend:
         there is none) -> (status, why). The parent differs from the lease when the head is junk and the commit builds on the last accepted
         record: the push then replaces the junk."""
         R = self.R
-        ref = "refs/qargi/features/" + name
+        ref = "refs/qargi/r2/features/" + name
         try:
             commit = R.write(ctx.repo, new, parent or remote_oid, "marshal: %s rev %s" % (name, new.get("rev")), sign)
         except OSError as e:
@@ -882,11 +1056,16 @@ class RefsBackend:
         R = self.R
         retried, last = False, ""
         signer = self.signer(ctx)
+        old_prov = soft_rec(path)
+        if old_prov and old_prov.get("state") == "provisional" and not is_r2(old_prov):
+            # a claim that was never pushed, made before 0.3.11: it is never pushed or adopted (its lead has no instance), only dropped
+            os.unlink(path)
+            print("qargi: the provisional claim of %s was made before 0.3.11 and was dropped, not pushed: claim it again" % name, file=sys.stderr)
         for _ in range(5):
             why = self.load(ctx, True)
             snap = self.snap
             if name in snap.bad:
-                raise Refuse("refs/qargi/features/%s exists on the remote but holds no valid record (see the warning above): ask whoever owns the remote to remove it%s" % (
+                raise Refuse("refs/qargi/r2/features/%s exists on the remote but holds no valid record (see the warning above): ask whoever owns the remote to remove it%s" % (
                     name, "; an unsigned record from before integrity was switched on is signed by the owner with: qargi marshal resign %s --approved WORDS" % name if self.integrity == "strict" else ""))
             remote = snap.base.get(name)
             prov = self.provisional(ctx, name)
@@ -896,7 +1075,7 @@ class RefsBackend:
                 # feature meanwhile (pushing it would bring a finished feature back to life next to its done/ ref)
                 if remote is None and self.done_oid(name) not in (None, prov.get("done_seen")):
                     os.unlink(path)
-                    print("qargi: the provisional claim of %s was dropped, not pushed: the feature was finished on the remote meanwhile (refs/qargi/done/%s exists)" % (name, name), file=sys.stderr)
+                    print("qargi: the provisional claim of %s was dropped, not pushed: the feature was finished on the remote meanwhile (refs/qargi/r2/done/%s exists)" % (name, name), file=sys.stderr)
                     prov = None
                 elif remote is None:
                     st, last = self.push_one(ctx, name, {k: v for k, v in prov.items() if k not in NOTE_KEYS and k not in ("sig_v", "signer")}, None, None, signer)
@@ -907,7 +1086,7 @@ class RefsBackend:
                     why = last
                 else:
                     ld = lead_of(remote)
-                    if ld and lead_of(prov) and ld["id"] == lead_of(prov)["id"]:
+                    if same_lead(ld, lead_of(prov)):
                         self.mirror(ctx, name, remote)
                     else:
                         os.unlink(path)
@@ -934,7 +1113,7 @@ class RefsBackend:
             finishing = new.get("status") == "finished"
             wrote_prov = False
             if finishing and name in snap.bad_done:
-                raise Refuse("refs/qargi/done/%s exists on the remote but holds no valid record (see the warning above): ask whoever owns the remote to remove it, then finish again" % name)
+                raise Refuse("refs/qargi/r2/done/%s exists on the remote but holds no valid record (see the warning above): ask whoever owns the remote to remove it, then finish again" % name)
             if finishing:
                 try:
                     st, last, _ = R.finish(ctx.repo, self.remote, name, new, remote_oid, (snap.done.get(name) or {}).get("_oid"), signer, parent_oid)
@@ -946,7 +1125,7 @@ class RefsBackend:
                         R.observe_own(ctx.state, ctx.project, name, None)
                         if self.integrity != "off" and not self.member:
                             sg = R.sign_mod()
-                            sg.hw_drop(os.path.join(ctx.state, "features", ".accepted-%s.json" % ctx.project), name)
+                            sg.hw_drop(R.marks_path(ctx.state, ctx.project), name)
                     finally:
                         lk.close()
             else:
@@ -981,7 +1160,7 @@ class RefsBackend:
 
 
 def resign_target(be, ctx, name):
-    """The head of refs/qargi/features/NAME as resign sees it -> (head oid, record), or (head oid, None) when it is signed already.
+    """The head of refs/qargi/r2/features/NAME as resign sees it -> (head oid, record), or (head oid, None) when it is signed already.
     Refuses a head that is not an unsigned valid record, and, when this machine has accepted a record of NAME, an unsigned head
     that is not that record's lead's (or is older than it): resign turns what is there into a trusted record, so it never does that
     for a record a stranger put on top of one the owner saw."""
@@ -989,39 +1168,39 @@ def resign_target(be, ctx, name):
     why = be.load(ctx, True)
     if why is not None:
         raise Unreachable(unreachable_refusal(ctx, why, name, "feature %s was not changed" % name, override=False))
-    head = be.heads.get("refs/qargi/features/" + name)
+    head = be.heads.get("refs/qargi/r2/features/" + name)
     if head is None:
-        raise Refuse("no open feature %s on the remote (no refs/qargi/features/%s)" % (name, name))
+        raise Refuse("no open feature %s on the remote (no refs/qargi/r2/features/%s)" % (name, name))
     rec, w = R.read_one(ctx.repo, head, name)
     if rec is None or sane(rec):
-        raise Refuse("refs/qargi/features/%s holds no valid record (%s): nothing to sign" % (name, w or sane(rec)))
+        raise Refuse("refs/qargi/r2/features/%s holds no valid record (%s): nothing to sign" % (name, w or sane(rec)))
     info = R.commit_info(ctx.repo, head)
     guard = Integrity(be, ctx)
     tag, w = guard.classify("features", name, rec, info[0], info[1]) if info else ("INVALID", "its commit cannot be read")
     if tag == "signed":
         return head, None
     if tag != "unsigned":
-        raise Refuse("refs/qargi/features/%s is %s (%s): resign only signs an unsigned record" % (name, tag, clean(w)[:200]))
+        raise Refuse("refs/qargi/r2/features/%s is %s (%s): resign only signs an unsigned record" % (name, tag, clean(w)[:200]))
     m = guard.marks().get(name)
     if m:
         acc, _ = R.read_one(ctx.repo, m[1], name)
         if acc is None or sane(acc):
             raise Refuse("this machine accepted a record of %s but cannot read it any more, so it cannot tell whether the unsigned head is that record's successor: resign refused" % name)
         al, hl = lead_of(acc), lead_of(rec)
-        if (al or {}).get("id") != (hl or {}).get("id"):
-            raise Refuse("refs/qargi/features/%s is unsigned and its lead (%s) is not the lead of the record this machine accepted (%s): resign signs only the accepted lead's own unsigned writes; a record someone else put there is not signed" % (
+        if ((al or {}).get("instance"), (al or {}).get("id")) != ((hl or {}).get("instance"), (hl or {}).get("id")):
+            raise Refuse("refs/qargi/r2/features/%s is unsigned and its lead (%s) is not the lead of the record this machine accepted (%s): resign signs only the accepted lead's own unsigned writes; a record someone else put there is not signed" % (
                 name, clean((hl or {}).get("id") or "none")[:80], clean((al or {}).get("id") or "none")[:80]))
         if isinstance(acc.get("rev"), int) and isinstance(rec.get("rev"), int) and rec["rev"] < acc["rev"]:
-            raise Refuse("refs/qargi/features/%s is unsigned and at rev %d, below the rev %d this machine accepted: resign refused" % (name, rec["rev"], acc["rev"]))
+            raise Refuse("refs/qargi/r2/features/%s is unsigned and at rev %d, below the rev %d this machine accepted: resign refused" % (name, rec["rev"], acc["rev"]))
     return head, rec
 
 
 def refs_resign(be, ctx, name, expect=None, show=False):
-    """Sign the unsigned head of refs/qargi/features/NAME: a signed commit on top of it, rev + 1, the record otherwise as it is
+    """Sign the unsigned head of refs/qargi/r2/features/NAME: a signed commit on top of it, rev + 1, the record otherwise as it is
     -> the new rev, or None when the head is signed already. show: nothing is changed, the answer is what would be signed
     ({head, rev, lead, goal}, or None when signed already). expect: the head the plan showed; another head is refused."""
     R = be.R
-    sg = R.signer_for(ctx.conf, ctx.project)
+    sg = checked_signer(R, ctx)
     if sg is None:
         raise Refuse("this machine has no signing key: qargi marshal key init")
     path = ctx.path(name)
@@ -1036,7 +1215,7 @@ def refs_resign(be, ctx, name, expect=None, show=False):
                 return {"head": head, "rev": rec.get("rev") if isinstance(rec.get("rev"), int) else 0,
                         "lead": (lead_of(rec) or {}).get("id") or "none", "goal": " ".join(clean(str(rec.get("goal") or "")).split())[:200]}
             if expect is not None and head != expect:
-                raise Refuse("refs/qargi/features/%s changed since the plan was shown: run the plan again, show it to the user, then apply it" % name)
+                raise Refuse("refs/qargi/r2/features/%s changed since the plan was shown: run the plan again, show it to the user, then apply it" % name)
             new = be.stamp(ctx, name, rec, rec)
             st, last = be.push_one(ctx, name, new, head, head, sg)
             if st == "ok":
@@ -1252,7 +1431,7 @@ def describe(ctx, name, rec, files_cache, derived=True):
     ld = lead_of(rec)
     ghost = rec["status"] == "abandoned" and not branch_exists(ctx, name)
     d = {"feature": name, "project": ctx.project, "status": rec["status"],
-         "lead": (dict({"id": clean(ld["id"]), "user": clean(ld.get("user", "")), "host": clean(ld.get("host", "")), "since": clean(ld.get("since", ""))},
+         "lead": (dict({"id": clean(ld["id"]), "instance": clean(str(ld.get("instance") or "")), "since": clean(ld.get("since", ""))},
                   **{k: clean(str(ld[k]))[:128] for k in ("worktree", "succeeds") if ld.get(k)}) if ld else None),
          "lease": st, "lease_clock": ctx.be.clock, "minutes_since_renewal": mins, "ttl_minutes": ctx.ttl, "renewed_at": rec["renewed_at"],
          "rev": rec.get("rev", 0), "branch": branch_exists(ctx, name), "ghost": ghost, "updated_by": clean(rec.get("updated_by") or ""),
@@ -1283,6 +1462,14 @@ def remote_of(ctx):
     if be.snap is None or not be.asked:
         return "not-asked"
     return "checked" if be.snap.why is None else "unchecked"
+
+
+def instance_fields(ctx):
+    """The fields every status and check document carries about this machine's instance id (3(f) of the design): instance (null unless instance_state is ok),
+    instance_state (ok, none, moved), instance_bind (machine, none, or null when there is no instance file) and old_records, the count of records of the shape before
+    0.3.11 that the read ignored."""
+    return {"instance": ctx.instance if ctx.instance_state == "ok" else None, "instance_state": ctx.instance_state, "instance_bind": ctx.instance_bind,
+            "old_records": len(ctx.be.old_names(ctx))}
 
 
 JK = None
@@ -1356,13 +1543,13 @@ def indent(s, n):
     return "\n".join(" " * n + ln for ln in s.splitlines()) if s else ""
 
 
-def print_full(d, raw_lens):
+def print_full(ctx, d, raw_lens):
     print("feature %s of %s%s" % (d["feature"], d["project"], "  [%s]" % d["integrity"] if d.get("integrity") else ""))
     if d.get("integrity"):
         print("  integrity: %s%s" % (d["integrity"], (" by " + d["signer"]) if d["signer"] else ((": " + d["integrity_note"]) if d["integrity_note"] else "")))
     if d["lead"]:
         age = "?" if d["minutes_since_renewal"] is None else d["minutes_since_renewal"]
-        print("  lead: %s (%s@%s) %s, renewed %s min ago (ttl %d min), since %s%s" % (d["lead"]["id"], d["lead"]["user"], d["lead"]["host"], d["lease"].upper(), age, d["ttl_minutes"], d["lead"]["since"],
+        print("  lead: %s (%s) %s, renewed %s min ago (ttl %d min), since %s%s" % (d["lead"]["id"], instance_word(ctx, d["lead"]), d["lease"].upper(), age, d["ttl_minutes"], d["lead"]["since"],
                                                                                     (", succeeded " + d["lead"]["succeeds"]) if d["lead"].get("succeeds") else ""))
     else:
         print("  lead: none")
@@ -1436,8 +1623,8 @@ def v_status(ctx, a):
     # the agent branches of no open feature are said once, after the features, never under each of them
     ua = [] if a.brief else [{"branch": b, "base": base} for b, base in unattributed_agents(ctx)]
     if a.json:
-        write_stdout(json_document("qargi-marshal-status", {"schema": 2, "kind": "qargi-marshal-status", "project": ctx.project, "integrity": ctx.be.integrity, "backend": backend_of(ctx),
-                                                           "remote": remote_of(ctx), "features": [d for _, d, _ in items], "agent_unattributed": ua}))
+        write_stdout(json_document("qargi-marshal-status", {"schema": 3, "kind": "qargi-marshal-status", "project": ctx.project, "integrity": ctx.be.integrity, "backend": backend_of(ctx),
+                                                           "remote": remote_of(ctx), "features": [d for _, d, _ in items], "agent_unattributed": ua, **instance_fields(ctx)}))
         return
     if not items:
         print("no open features (qargi feature start NAME)")
@@ -1449,7 +1636,7 @@ def v_status(ctx, a):
         if i:
             print()
         r = fresh(ctx, n, rec)
-        print_full(d, {k: len(clean(r[k])) for k in ("goal", "plan", "note")})
+        print_full(ctx, d, {k: len(clean(r[k])) for k in ("goal", "plan", "note")})
     if ua:
         print()
         print(unattributed_line([(u["branch"], u["base"]) for u in ua]))
@@ -1478,12 +1665,12 @@ def v_claim(ctx, a):
             why = succession_problem(ctx, a.name, rec, a.successor_of)
             if why:
                 raise Refuse("cannot continue as the lead of %s after %s: %s" % (a.name, clean(a.successor_of), why))
-            if ld["id"] != ctx.id:
+            if not is_me(ctx, ld):
                 r = succeed(ctx, a.name, rec, ld["id"])
                 if a.goal is not None:
                     r["goal"] = a.goal
                 return r, ("succeeded", ld["id"])
-        if ld and ld["id"] != ctx.id:
+        if ld and not is_me(ctx, ld):
             raise Refuse(led_by_msg(ctx, a.name, rec))
         r = fresh(ctx, a.name, rec)
         again = bool(ld)
@@ -1501,7 +1688,7 @@ def v_claim(ctx, a):
     again = update(ctx, a.name, fn, create=True)
     if isinstance(again, tuple):
         note_audit("%s %s old=%s new=%s" % (ctx.project, a.name, again[1], ctx.id))
-        print("%s continues as the lead of %s after %s (same host, user and work tree; the old lease was stale; ttl %d min)" % (ctx.id, a.name, clean(again[1]), ctx.ttl))
+        print("%s continues as the lead of %s after %s (same instance and work tree; the old lease was stale; ttl %d min)" % (ctx.id, a.name, clean(again[1]), ctx.ttl))
         return
     print("%s %s (lead %s, ttl %d min)" % ("renewed" if again else "claimed", a.name, ctx.id, ctx.ttl))
 
@@ -1514,7 +1701,7 @@ def v_start(ctx, a):
     def fn(rec):
         ld = lead_of(rec)
         st, _ = lease(ctx, rec)
-        if ld and ld["id"] != ctx.id and rec.get("status") not in ("finished", "abandoned", "released"):
+        if ld and not is_me(ctx, ld) and rec.get("status") not in ("finished", "abandoned", "released"):
             if succession_problem(ctx, a.name, rec, ld["id"]) is None:       # a restarted session of the same lead: no takeover needed
                 return succeed(ctx, a.name, rec, ld["id"]), ("succeeded", ld["id"])
             raise Refuse(led_by_msg(ctx, a.name, rec))
@@ -1526,7 +1713,7 @@ def v_start(ctx, a):
             r["purpose"] = a.purpose or r["purpose"]
         if not r["goal"]:
             r["goal"] = r["purpose"]
-        if not (ld and ld["id"] == ctx.id):
+        if not is_me(ctx, ld):
             r["lead"] = new_lead(ctx)
         r["status"], r["finished_at"] = "active", None
         r["renewed_at"], r["updated_by"] = iso(ctx.t), ctx.id
@@ -1534,7 +1721,7 @@ def v_start(ctx, a):
     res = update(ctx, a.name, fn, create=True)
     if isinstance(res, tuple):
         note_audit("%s %s old=%s new=%s" % (ctx.project, a.name, res[1], ctx.id))
-        print("marshal: %s leads %s, continuing after %s (same host, user and work tree)" % (ctx.id, a.name, clean(res[1])))
+        print("marshal: %s leads %s, continuing after %s (same instance and work tree)" % (ctx.id, a.name, clean(res[1])))
         return
     print("marshal: %s leads %s" % (ctx.id, a.name))
 
@@ -1543,8 +1730,8 @@ def mine(ctx, name, rec, what):
     ld = lead_of(rec)
     if rec is None:
         raise Refuse("no record for feature %s (claim it: qargi marshal claim %s)" % (name, name))
-    if not ld or ld["id"] != ctx.id:
-        who = "led by %s" % clean(ld["id"]) if ld else "without a lead"
+    if not is_me(ctx, ld):
+        who = "led by %s (instance %s)" % (clean(ld["id"]), short_instance(ld.get("instance"))) if ld else "without a lead"
         raise Refuse("you (%s) are not the lead of %s, which is %s; %s" % (ctx.id, name, who, what))
 
 
@@ -1613,7 +1800,7 @@ def v_take(ctx, a):
         if rec is None:
             raise Refuse("no record for feature %s (claim it: qargi marshal claim %s)" % (a.name, a.name))
         ld = lead_of(rec)
-        if ld and ld["id"] == ctx.id:
+        if is_me(ctx, ld):
             r = fresh(ctx, a.name, rec)
             r["renewed_at"] = iso(ctx.t)
             return r, True
@@ -1670,7 +1857,7 @@ def v_finish(ctx, a):
                 return None, False
             raise Refuse("no record for feature %s" % a.name)
         ld = lead_of(rec)
-        if ld and ld["id"] != ctx.id:
+        if ld and not is_me(ctx, ld):
             raise Refuse(led_by_msg(ctx, a.name, rec, "; only its lead can finish it"))
         r = fresh(ctx, a.name, rec)
         r["lead"], r["status"], r["finished_at"] = None, "finished", iso(ctx.t)
@@ -1712,12 +1899,12 @@ def warnings_for(ctx, d, rec_exists):
         w.append({"text": text, "severity": severity})
     if d["ghost"]:
         warn("feature %s was abandoned: its branch feature/%s is gone" % (d["feature"], d["feature"]))
-    elif d["lead"] and d["lease"] == "stale" and d["lead"]["id"] != ctx.id:
+    elif d["lead"] and d["lease"] == "stale" and not is_me(ctx, d["lead"]):
         warn("the lead of %s (%s) is stale (renewed %s min ago, ttl %d): qargi marshal takeover %s --approved WORDS" % (
             d["feature"], d["lead"]["id"], "?" if d["minutes_since_renewal"] is None else d["minutes_since_renewal"], ctx.ttl, d["feature"]))
         ld = d["lead"]
-        if ld.get("host") == ctx.host and ld.get("user") == ctx.user and ld.get("worktree") == ctx.worktree_key:
-            warn("you look like the restarted session of that lead (same host, user and work tree): qargi marshal claim %s --as-successor-of %s continues as the lead without a takeover" % (d["feature"], ld["id"]))
+        if ctx.instance is not None and ld.get("instance") == ctx.instance and ctx.worktree_key and ld.get("worktree") == ctx.worktree_key:
+            warn("you look like the restarted session of that lead (same instance and work tree): qargi marshal claim %s --as-successor-of %s continues as the lead without a takeover" % (d["feature"], ld["id"]))
     elif not d["lead"] and (rec_exists or d["branch"]) and d["status"] not in ("finished", "abandoned"):
         warn("feature %s has no lead (%s): claim or take it" % (d["feature"], d["status"]))
     for o, fs in d.get("overlap", {}).items():
@@ -1747,7 +1934,7 @@ def renew_own(ctx, name, rec):
 
     def fn(r):
         ld = lead_of(r)
-        if not ld or ld["id"] != ctx.id or r.get("status") in ("finished", "abandoned"):
+        if not is_me(ctx, ld) or r.get("status") in ("finished", "abandoned"):
             return None, r
         r = fresh(ctx, name, r)
         r["renewed_at"] = iso(ctx.t)
@@ -1769,7 +1956,7 @@ def v_check(ctx, a):
         if rec is not None:
             rec = ghost_fix(ctx, a.name, rec)
         ld = lead_of(rec)
-        if ld and ld["id"] != ctx.id:
+        if ld and not is_me(ctx, ld):
             st, mins = lease(ctx, rec)
             if st == "live":
                 # the lead's id is the one value another machine or a hand edit chooses: report_refusal passes it as a field only when it is one clean line
@@ -1781,11 +1968,11 @@ def v_check(ctx, a):
         warns = warnings_for(ctx, d, rec is not None)
         for w in warns:
             say_warning(ctx, w)       # the document carries them too: a person watching standard error still sees them
-        answer = "yours" if ld and ld["id"] == ctx.id else ("free-stale" if ld else "free")
+        answer = "yours" if is_me(ctx, ld) else ("free-stale" if ld else "free")
         if a.json:
-            write_stdout(json_document("qargi-marshal-check", {"schema": 2, "kind": "qargi-marshal-check", "project": ctx.project, "integrity": ctx.be.integrity, "backend": backend_of(ctx),
+            write_stdout(json_document("qargi-marshal-check", {"schema": 3, "kind": "qargi-marshal-check", "project": ctx.project, "integrity": ctx.be.integrity, "backend": backend_of(ctx),
                                                               "remote": remote_of(ctx), "feature": a.name, "answer": answer,
-                                                              "lead": d["lead"] if answer == "free-stale" else None, "warnings": warns}))
+                                                              "lead": d["lead"] if answer == "free-stale" else None, "warnings": warns, **instance_fields(ctx)}))
             return
         print({"yours": "yours", "free-stale": "free (the lead %s is stale)" % clean((ld or {}).get("id")), "free": "free"}[answer])
         return
@@ -1799,8 +1986,8 @@ def v_check(ctx, a):
             say_warning(ctx, w)
         rows.append(dict({k: v for k, v in d.items() if k not in DERIVED}, warnings=warns))
     if a.json:
-        write_stdout(json_document("qargi-marshal-check", {"schema": 2, "kind": "qargi-marshal-check", "project": ctx.project, "integrity": ctx.be.integrity, "backend": backend_of(ctx),
-                                                          "remote": remote_of(ctx), "feature": None, "answer": None, "lead": None, "warnings": [], "features": rows}))
+        write_stdout(json_document("qargi-marshal-check", {"schema": 3, "kind": "qargi-marshal-check", "project": ctx.project, "integrity": ctx.be.integrity, "backend": backend_of(ctx),
+                                                          "remote": remote_of(ctx), "feature": None, "answer": None, "lead": None, "warnings": [], "features": rows, **instance_fields(ctx)}))
     elif not items:
         print("no open features")
 
@@ -1829,6 +2016,18 @@ def refusal_block(code, pairs, verb, project, out):
         return refusal.refuse("marshal-handoff-file", pairs, verb=verb, project=project, out=out)
     if code == "marshal-remote-unreachable":
         return refusal.refuse("marshal-remote-unreachable", pairs, verb=verb, project=project, out=out)
+    if code == "marshal-instance-invalid":
+        return refusal.refuse("marshal-instance-invalid", pairs, verb=verb, project=project, out=out)
+    if code == "marshal-instance-moved":
+        return refusal.refuse("marshal-instance-moved", pairs, verb=verb, project=project, out=out)
+    if code == "marshal-switch-old":
+        return refusal.refuse("marshal-switch-old", pairs, verb=verb, project=project, out=out)
+    if code == "marshal-remote-absent":
+        return refusal.refuse("marshal-remote-absent", pairs, verb=verb, project=project, out=out)
+    if code == "marshal-key-old":
+        return refusal.refuse("marshal-key-old", pairs, verb=verb, project=project, out=out)
+    if code == "marshal-remote-unfetched":
+        return refusal.refuse("marshal-remote-unfetched", pairs, verb=verb, project=project, out=out)
     return refusal.refuse("marshal-refused", [], verb=verb, project=project, out=out)
 
 
@@ -1863,8 +2062,20 @@ def report_refusal(e, a, verb):
         pass
 
 
+def note_refusal(a, e):
+    """The code of a refusal for a caller that has to tell it from another one (a verb that prints no contract line): QARGI_MARSHAL_REFUSAL_OUT, when the caller set it."""
+    out = os.environ.get("QARGI_MARSHAL_REFUSAL_OUT")
+    if out:
+        try:
+            with open(out, "w") as f:
+                f.write("%s\n" % refusal_code(e, a)[0])
+        except OSError:
+            pass
+
+
 def refused(a, e, rc):
     """The end of a verb the marshal refused: the block for the verbs that have one, else the plain line; the status RC is the exception's."""
+    note_refusal(a, e)
     if a.verb in BLOCK_VERBS:
         report_refusal(e, a, "marshal " + a.verb)
     else:
@@ -1892,27 +2103,130 @@ def choose_backend(a):
             raise Refuse("the marshal switch %s cannot be read (%s); fix it, or remove it with the marshal disable verb" % (p, e))
         if not isinstance(sw, dict):
             raise Refuse("the marshal switch %s is not a JSON object; fix it, or remove it with the marshal disable verb" % p)
+        if type(sw.get("switch")) is not int or sw["switch"] != refs_mod().SWITCH_V:
+            raise switch_old(a.project)
         be, remote, integrity = sw.get("backend"), sw.get("remote"), sw.get("integrity", "off")
         if integrity not in ("off", "advisory", "strict"):
             raise Refuse("the integrity %r in the marshal switch %s is unknown (off, advisory or strict); fix it with: qargi marshal enable --integrity MODE" % (clean(str(integrity))[:40], p))
     if be == "local":
         return LocalBackend()
     if be == "refs":
-        remote = remote or "origin"
         if not isinstance(remote, str) or not refs_mod().remote_ok(remote):
             raise Refuse("the marshal remote %r is not a remote name" % (remote,))
         return RefsBackend(remote, integrity)
     raise Refuse("the marshal backend %r is unknown (local or refs)" % (be,))
 
 
+# ---- the verbs that need no backend: the instance id, enable ---------------------------------------------------------------
+# Run through lib/marshal.sh before it prints a plan or applies one (a refusal needs the literal refusal sites of this file; marshal.sh has none of its own).
+
+def v_instance_ensure(a):
+    """key init: make the instance id file when it is missing (--show: only look) and print the signing principal it gives, qargi- and the first 16 characters of the
+    file's id (empty with --show when there is no file). A malformed file or a moved state is a refusal."""
+    inst = instance_mod()
+    try:
+        if a.show:
+            if inst.read(a.state).state == "moved":
+                raise inst.InstanceMoved(inst.moved_text(inst.path(a.state)))
+        else:
+            inst.ensure(a.state)
+        print(inst.principal(a.state) or "")
+    except (inst.InstanceInvalid, inst.InstanceMoved) as e:
+        raise instance_refusal(e)
+
+
+def shown_url(url):
+    """A remote's URL without the user name and password a URL may carry (the plan is printed and logged)."""
+    return re.sub(r"^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@", r"\1", url.strip())
+
+
+def enable_facts(a):
+    """The checks of enable before a plan or an apply, in the order of the design: the remote exists in the repository, the instance id file is usable and not moved,
+    and with integrity on the key of this machine has a principal of its own -> the facts of the plan as a dict. Changes nothing."""
+    R, inst = refs_mod(), instance_mod()
+    sw = R.switch_load(a.state, a.project)
+    old_switch = bool(sw) and sw.get("switch") != R.SWITCH_V
+    remote = a.remote or (sw["remote"] if not old_switch and R.remote_ok(sw.get("remote")) else "origin")
+    if not R.remote_exists(a.repo, remote):
+        raise remote_absent(a.project, remote)
+    try:
+        if inst.read(a.state).state == "moved":
+            raise inst.InstanceMoved(inst.moved_text(inst.path(a.state)))
+    except (inst.InstanceInvalid, inst.InstanceMoved) as e:
+        raise instance_refusal(e)
+    integrity = a.integrity or (sw.get("integrity") if sw.get("integrity") in R.MODES else "off")
+    if integrity != "off":
+        sg = R.signer_for(a.conf, a.project)
+        if sg is not None and sg.principal == R.sign_mod().old_default_principal():
+            raise key_old(a.conf, sg.principal)
+    stamp = R.stamp_load(a.state, a.project)
+    reset = not (stamp and stamp["remote"] == remote)
+    url = (git_at(a.repo, "remote", "get-url", remote) or "").strip()
+    facts = {"remote": remote, "url": shown_url(url), "integrity": integrity, "reset": reset, "moved_from": stamp["remote"] if stamp and stamp["remote"] != remote else None,
+             "old_switch": old_switch, "refs": 0, "files": [], "provisional": old_provisional(a)}
+    if reset:
+        facts["refs"] = len(R.cache_refs(a.repo))
+        facts["files"] = [os.path.basename(f) for f in R.cache_files(a.state, a.project, moved=facts["moved_from"] is not None)]
+    return facts
+
+
+def old_provisional(a):
+    """The names of this project's provisional claim files that were made before 0.3.11 (a claim that was never pushed; they are never pushed or adopted now)."""
+    out, prefix = [], a.project + "-"
+    try:
+        entries = sorted(os.listdir(os.path.join(a.state, "features")))
+    except OSError:
+        return out
+    for f in entries:
+        if f.startswith(prefix) and f.endswith(".json") and NAME_RE.match(f[len(prefix):-5]):
+            rec = soft_rec(os.path.join(a.state, "features", f))
+            if rec and rec.get("state") == "provisional" and rec.get("record") != RECORD_V:
+                out.append(f[len(prefix):-5])
+    return out
+
+
+def v_enable_check(a):
+    """The checks of enable and the facts of its plan, as one JSON object on standard output (lib/marshal.sh reads it with jq)."""
+    print(json.dumps(enable_facts(a)))
+
+
+def v_enable_apply(a):
+    """An applied enable, in this order: the instance id is made (a refusal leaves everything as it was), the reset of the cache when the remote changes or this is the first
+    enable of this release, the provisional claim files made before 0.3.11 removed, the switch written."""
+    R, inst = refs_mod(), instance_mod()
+    if not " ".join((a.words or "").split()):
+        raise Refuse("enable needs the owner's words")
+    facts = enable_facts(a)
+    try:
+        inst.ensure(a.state)
+    except (inst.InstanceInvalid, inst.InstanceMoved) as e:
+        raise instance_refusal(e)
+    if facts["reset"]:
+        refs, files = R.reset_cache(a.repo, a.state, a.project, facts["remote"])
+        print("reset the cache of the shared records: %d local ref(s) under refs/qargi/ and %d local file(s) (%s) removed; nothing on any remote was changed" % (refs, files, ", ".join(facts["files"]) or "none"))
+    for n in facts["provisional"]:
+        try:
+            os.unlink(os.path.join(a.state, "features", "%s-%s.json" % (a.project, n)))
+        except FileNotFoundError:
+            continue
+        print("dropped the provisional claim of %s made before 0.3.11 (it was never pushed): claim it again" % n)
+    R.switch_write(a.state, a.project, facts["remote"], a.words, a.integrity or None)
+
+
+def v_switch_check(a):
+    """The switch check of the verbs that never reach a backend (marshal forget, marshal signers): the refusals of choose_backend (a switch written before
+    0.3.11 is marshal-switch-old) and nothing else; it prints nothing."""
+    choose_backend(a)
+
+
 def main(argv):
     # flags are single-quoted: tests/test_help.py treats a double-quoted option string as a user-facing option that commands.py must
     # describe; --state, --repo, --conf, --ttl, --purpose, --lenient, --renew, --backend, --remote, --show, --need-remote and --expect-head are only passed by lib/marshal.sh (or come from the switch file)
     p = argparse.ArgumentParser(prog="marshal_store.py")
-    p.add_argument("verb", choices=["claim", "start", "status", "set", "check", "renew", "release", "take", "takeover", "finish", "resign"])
+    p.add_argument("verb", choices=["claim", "start", "status", "set", "check", "renew", "release", "take", "takeover", "finish", "resign", "instance-ensure", "enable-check", "enable-apply", "switch-check"])
     p.add_argument("name", nargs="?")
     p.add_argument('--state', required=True)
-    p.add_argument('--project', required=True)
+    p.add_argument('--project', default="")
     p.add_argument('--repo', default="")
     p.add_argument('--conf', default="")
     p.add_argument('--ttl', type=int, default=15)
@@ -1932,13 +2246,22 @@ def main(argv):
     p.add_argument('--expect-head', dest="expect_head")
     p.add_argument('--need-remote', dest="need_remote", action="store_true")
     p.add_argument('--no-write', dest="no_write", action="store_true")
+    p.add_argument('--integrity'), p.add_argument('--words')
     a = p.parse_intermixed_args(argv)   # NAME comes after the options: Python before 3.13 would take an empty optional positional too early
-    if a.verb not in ("status", "check") and not a.name:
+    plan_verbs = ("instance-ensure", "enable-check", "enable-apply", "switch-check")         # the verbs of the machine or of enable: no feature, no backend
+    if a.verb != "instance-ensure" and not a.project:
+        return usage_exit("%s needs --project" % a.verb)
+    if a.verb not in ("status", "check") + plan_verbs and not a.name:
         return usage_exit("%s needs a feature NAME" % a.verb)
     try:
+        if a.verb in plan_verbs:
+            globals()["v_" + a.verb.replace("-", "_")](a)
+            return 0
         ctx = Ctx(a, choose_backend(a))
         if ctx.be.refs and ctx.be.member and a.verb not in ("status", "check"):
             return usage_exit("marshal %s is not available in a member run: a member never changes the shared marshal or pushes; the lead does" % a.verb)
+        if not ctx.be.refs and a.verb in ("status", "check"):
+            ctx.be.warn_old(ctx)
         globals()["v_" + a.verb](ctx, a)
     except Unreachable as e:
         return refused(a, e, 3)

@@ -106,6 +106,7 @@ full | par | 300 | 44 | python3 tests/test_home.py | install.sh lib/install_reco
 full | par | 300 | 64 | bash tests/test_install.sh | install.sh bin/qargi lib/install_record.py lib/guard.py lib/provider.py
 full | par | 300 | 59 | bash tests/test_install_runtimes.sh | install.sh lib/install_record.py
 fast | par | 300 | 2 | python3 tests/test_install_record.py | lib/install_record.py
+fast | par | 300 | 2 | python3 tests/test_instance_id.py | lib/instance_id.py
 full | par | 408 | 188 | bash tests/test_project.sh | lib/project.sh lib/owned_refs.py
 full | par | 300 | 63 | bash tests/test_project_remove.sh | lib/project.sh lib/project_remove.py lib/project_link.py lib/suite_env.py lib/refusals.json lib/refusal.py lib/guard.py lib/commands.py lib/help.py tests/fixtures.sh tests/handseal.py
 fast | par | 300 | 4 | bash tests/test_project_profile.sh | lib/project_profile.py
@@ -156,6 +157,10 @@ fast | par | 300 | 14 | bash tests/test_marshal_hook.sh | lib/marshal*.sh lib/ma
 fast | par | 300 | 6 | python3 tests/test_marshal_batch.py | lib/marshal*.py
 full | par | 300 | 40 | bash tests/test_marshal_batch.sh | lib/marshal*.sh lib/marshal*.py
 full | par | 300 | 17 | python3 tests/test_marshal_startup.py | lib/marshal*.sh lib/marshal*.py tests/startup-budget.txt
+# The shape of a shared record and what is done with the shapes before it (old switches, refs, local files and provisional claims; a moved state; a 0.3.10 machine beside): 64s alone on this host (not the reference machine); budget ceil(64 * 1.10) = 71s.
+full | par | 300 | 71 | bash tests/test_marshal_shape.sh | lib/marshal*.sh lib/marshal*.py lib/instance_id.py lib/feature.sh lib/refusals.json
+# The remote of the shared records (enable --remote, the stamp, what a change of remote resets): 35s alone on this host (not the reference machine); budget ceil(35 * 1.10) = 39s.
+full | par | 300 | 39 | bash tests/test_marshal_remote.sh | lib/marshal*.sh lib/marshal*.py lib/instance_id.py lib/refusals.json
 # Isolate this long workflow test from the parallel pool.
 # Measured by a member on this host (not the reference machine): 286 s alone; beside other work 331 to 344 s (two more copies of the test running) and 381 to 409 s (a whole run, as the lead saw it), so the timeout is raised from 300 to 600 s. The budget stays at 108 s: the time limit of the CI jobs (.github/workflows/test.yml, checked by tests/test_ci.py) has no room for a larger one until the workflow follows.
 full | serial | 600 | 108 | bash tests/test_journal.sh | lib/merged.py lib/local.sh lib/ref.sh

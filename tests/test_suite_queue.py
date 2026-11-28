@@ -843,5 +843,33 @@ class Verbs(Base):
         self.assertEqual(os.listdir(self.dir), ["lock"], "a run left a file in the queue")
 
 
+class LaneLabel(unittest.TestCase):
+    """The label of the lead in a lane record: the coordinator label, else the lead identity, else `anonymous`. It names no OS user and no host and reads no instance file."""
+    def test_a_lane_recorded_with_neither_label_set_has_the_lead_anonymous(self):
+        import lane
+        with mock.patch.dict(os.environ):
+            os.environ.pop("QARGI_ACTOR", None)
+            os.environ.pop("QARGI_LEAD", None)
+            self.assertEqual(lane.lead_identity(), "anonymous")
+            d = tempfile.mkdtemp(prefix="lane.")
+            self.addCleanup(lambda: [os.unlink(os.path.join(d, n)) for n in os.listdir(d)] and None or os.rmdir(d))
+            rec = lane.write_record(d, "claude-code", "verify", "run1")
+            self.assertEqual(rec["lead"], "anonymous")
+            self.assertEqual(lane.read_record(d)["lead"], "anonymous")
+
+    def test_a_coordinator_label_wins_and_then_the_lead_identity(self):
+        import lane
+        with mock.patch.dict(os.environ, {"QARGI_ACTOR": "lead-a:coord:f1:1", "QARGI_LEAD": "lead-a"}):
+            self.assertEqual(lane.lead_identity(), "lead-a:coord:f1:1")
+            del os.environ["QARGI_ACTOR"]
+            self.assertEqual(lane.lead_identity(), "lead-a")
+
+    def test_the_lane_looks_up_no_user_and_no_host(self):
+        with open(os.path.join(LIB, "lane.py"), encoding="utf-8") as f:
+            src = f.read()
+        for word in ("getuser", "gethostname", "getpwuid", "pw_name"):
+            self.assertNotIn(word, src)
+
+
 if __name__ == "__main__":
     unittest.main()

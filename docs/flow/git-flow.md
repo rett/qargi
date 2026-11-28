@@ -222,7 +222,9 @@ refusal changes nothing.
      makes it), commit, then `release fix VERSION --record`: the fold is inside `fix_paths`. Without the answer nothing changes, and
      an empty unreleased section refuses with `release-notes-empty`, which names `--allow-empty-notes` and the answer.
    The approval is bound to the lead that recorded it: the record keeps that lead's identity, which is `QARGI_LEAD` when it is set
-   and otherwise `user@host` (the marshal verbs also honour `--as`; `release` takes no `--as`), and every step under the cut,
+   and otherwise the instance id of this qargi state (the marshal verbs also honour `--as`; `release` takes no `--as`; the approval
+   makes the instance id file when it is missing, for a named lead too, and refuses a moved or malformed one with
+   `marshal-instance-moved` or `marshal-instance-invalid` whatever the lead's label), and every step under the cut,
    including a cut-off `finish` that resumes, is refused before anything moves when run by another lead, when the identity cannot
    be determined, or when the record names no lead (a cut approved before this binding). The refusal names the remedy that fits the
    state. While the release has not begun, the cut is approved again (`release plan VERSION --again`, then `--plan` and
@@ -232,7 +234,7 @@ refusal changes nothing.
    step: nothing writes a lead into an existing record, so each later step under the cut token is refused again. When the refusal is
    for another lead, or for an identity that cannot be determined, the lead that approved the cut runs the step, or the other lead
    asks the owner to approve the step with its own plan. Leads without `QARGI_LEAD` are not told apart: every session of the same
-   user on the same host without it is one lead and passes the check, which includes a Codex lead unless its session was started
+   qargi instance without it is one lead and passes the check, which includes a Codex lead unless its session was started
    with `QARGI_LEAD` (see [Codex as the lead](../members-and-providers/codex.md#codex-as-the-lead)).
    This is defence in depth only:
    `QARGI_LEAD` is not authenticated, so it stops a confused or handed-over lead, not a hostile one; a project with no seat keeps
@@ -294,6 +296,18 @@ Two optional fields of `site.json` add a line to the footer of every page, the 4
 characters, no `<` or `>`, shown escaped), for example `"(c) 2026 Example Author. MIT licensed."`; the forbidden words of `site.json` apply to it.
 `license_url` is an `https://` address (no query or fragment) that the words "MIT licensed" in `copyright` link to; without those words it is not
 shown and `lib/site.py check` warns. With `copyright` unset the pages are unchanged. The fields of `site.json` are listed in the header of `lib/site.py`.
+
+The generator is not tied to qargi. Three more fields of `site.json` make it build the site of another project. `name` is the project name wherever
+the pages show one (every title, the header, the "Checked against" line, the home and 404 pages, the default descriptions; default `qargi`).
+`reference` is `true` (the default) or `false`: with `false` the build makes no `/reference/` pages, never imports `lib/commands.py` and checks no
+command line, so the source needs only `CHANGELOG.md` (the releases page is made from it, in the Keep a Changelog form with `## [X.Y.Z] - DATE`
+sections), `VERSION`, `LICENSE` and `README.md`. `code_words` is a list of program names (default `["qargi"]` when the name is `qargi`, none for any
+other name); a command line in a hand page that starts with one of them is checked against the `lib/commands.py` of the source, so it needs
+`"reference": true`. A wrong type is refused with the field and what it takes. The generator reads nothing from its own tree but its templates,
+stylesheet and script, so a checkout of qargi builds the site of another project:
+`python3 -I QARGI/lib/site.py build --release V --source OTHER_SRC --pages site/pages --config site/site.json --out DIR`. The release verb for the site
+does the same for a project whose tree has no generator: it runs the installed `lib/site.py` on the tag's tree, so with `site.enabled` true and
+`"reference": false` in `site.json` a project with no `lib/commands.py` builds and commits its site.
 
 ## Feature branches on origin
 

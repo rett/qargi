@@ -260,17 +260,17 @@ own enable >/dev/null && own key init --principal lead@dry > "$T/key.out" && own
 $F start fa >/dev/null 2>&1; task t1 feature/fa; $F merge fa agent/t1 >/dev/null 2>&1; $F verify fa >/dev/null 2>&1
 $F finish fa >/dev/null 2>&1   # a plain plan reads the marshal: its files are made
 SF=$T/s/features
-[ -e "$SF/.refs-mrk.lock" ] && [ -e "$SF/.observed-mrk.json" ] && [ -e "$SF/.accepted-mrk.json" ] && ok "(setup) the refs backend with signed records: a read of the marshal has made its lock file, its cache of observed oids and its high-water mark" || no "(setup) refs backend: $(ls -A "$SF" 2>&1)"
+[ -e "$SF/.refs-mrk.lock" ] && [ -e "$SF/.observed-mrk.json" ] && [ -e "$SF/.accepted-r2-mrk.json" ] && ok "(setup) the refs backend with signed records: a read of the marshal has made its lock file, its cache of observed oids and its high-water mark" || no "(setup) refs backend: $(ls -A "$SF" 2>&1)"
 dry $F finish fa --dry-run
 [ "$rc" = 0 ] && [ "$(lastline)" = "dry-run: 0 would refuse; nothing was changed" ] && [ "$s0" = "$s1" ] && ok "feature finish --dry-run on the refs backend: the state directory, the lock file included, is as it was" || no "refs backend dry run: rc=$rc $(cat "$T/do" "$T/de")"
 jq -c 'map_values(.[2] = "another-boot-id")' "$SF/.observed-mrk.json" > "$T/x.json" && mv "$T/x.json" "$SF/.observed-mrk.json"
 dry $F finish fa --dry-run
 [ "$rc" = 0 ] && [ "$s0" = "$s1" ] && jq -e 'to_entries | all(.value[2] == "another-boot-id")' "$SF/.observed-mrk.json" >/dev/null && ok "with another boot id in the cache (a reboot since) the dry run does not rewrite the cache of observed oids" || no "refs backend dry run, another boot id: rc=$rc $(cat "$T/do" "$T/de")"
-mv "$SF/.accepted-mrk.json" "$T/accepted.json"; rm -f "$SF/.refs-mrk.lock"
+mv "$SF/.accepted-r2-mrk.json" "$T/accepted.json"; rm -f "$SF/.refs-mrk.lock"
 dry $F finish fa --dry-run
-[ "$rc" = 0 ] && [ "$s0" = "$s1" ] && [ ! -e "$SF/.refs-mrk.lock" ] && [ ! -e "$SF/.accepted-mrk.json" ] && ok "with the lock file and the high-water mark file missing the dry run creates neither" || no "refs backend dry run, no lock and no mark: rc=$rc $(cat "$T/do" "$T/de"); $(ls -A "$SF")"
+[ "$rc" = 0 ] && [ "$s0" = "$s1" ] && [ ! -e "$SF/.refs-mrk.lock" ] && [ ! -e "$SF/.accepted-r2-mrk.json" ] && ok "with the lock file and the high-water mark file missing the dry run creates neither" || no "refs backend dry run, no lock and no mark: rc=$rc $(cat "$T/do" "$T/de"); $(ls -A "$SF")"
 s0=$(snap); $F finish fa >/dev/null 2>&1
-[ "$s0" != "$(snap)" ] && [ -e "$SF/.refs-mrk.lock" ] && [ -e "$SF/.accepted-mrk.json" ] && ok "(control) the same state, without --dry-run, writes: the lock file and the mark are made again" || no "(control) the plain finish plan left the state as it was: $(ls -A "$SF")"
+[ "$s0" != "$(snap)" ] && [ -e "$SF/.refs-mrk.lock" ] && [ -e "$SF/.accepted-r2-mrk.json" ] && ok "(control) the same state, without --dry-run, writes: the lock file and the mark are made again" || no "(control) the plain finish plan left the state as it was: $(ls -A "$SF")"
 
 # ---------------------------------------------------------------------------------------------------------------------------- feature-runs-open
 # feature finish refuses while a run of the feature is open: the code carries the count and the names of the runs (a digest of them in the contract line), the message names three
