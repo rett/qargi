@@ -29,12 +29,12 @@ directory only their user can write, but every field read from them is cut to pl
 
   suite_queue.py prepare --state DIR                    make the directory and the lock file; print the directory
   suite_queue.py acquire --state DIR --fd N --owner PID --project P --verb V --name N [--head H] [--bound SECONDS] [--result FILE] [--poll S]
-                                                        wait in line and take the flock on the descriptor N (an inherited descriptor of the lock file: the lock
-                                                        belongs to the open file description, so it stays held by the process that owns the descriptor after this
-                                                        one exits), then write the record of the holder. OWNER is the pid of that process: the waiter file and the record
-                                                        carry it, and this command stops when it is gone. While it waits it prints one line on standard error naming
-                                                        the holder and the position, again only when one of them changes (a holder with no record at all, as in a hand-over, only after
-                                                        GRACE seconds). Exit 0 (taken), 4 (the bound ran out;
+                                                        wait in line and take the flock on the descriptor N (an inherited descriptor of the lock file: the lock belongs to
+                                                        the open file description, so it stays held by the process that owns the descriptor after this one exits), then
+                                                        write the record of the holder. OWNER is the pid of that process: the waiter file and the record carry it, and
+                                                        this command stops when it is gone. While it waits it prints one line on standard error naming the holder and the
+                                                        position, again only when one of them changes (a holder with no record at all, as in a hand-over, only after GRACE
+                                                        seconds). Exit 0 (taken), 4 (the bound ran out;
                                                         nothing was taken or left behind), 3 (the owner is gone), 5 (the holder is a parent of the owner: the run was
                                                         started from inside the suite that holds the slot, and would wait for itself for ever; nothing was taken or left behind),
                                                         1 (an error), 2 (a wrong call). RESULT gets `status=ok|busy|reentry`, `waited=SECONDS` (whole seconds, rounded up, 0 when
