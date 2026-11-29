@@ -1,0 +1,22 @@
+{
+ "purpose": "qargi 0.3.12: 0.3.11 follow-ups (marshal review leftovers, skill pack upload lint and stale library copies, suite budgets)",
+ "started": "2026-11-29T00:49:03Z",
+ "goal": "qargi 0.3.12: 0.3.11 follow-ups (marshal review leftovers, skill pack upload lint and stale library copies, suite budgets)",
+ "plan": "",
+ "note": "",
+ "status": "active",
+ "lead": {
+  "id": "d58d54383df2ace617bc21e9ee9b73f8",
+  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
+  "since": "2026-11-29T00:49:03Z",
+  "worktree": "2cdb56d93550c225"
+ },
+ "renewed_at": "2026-11-29T00:49:03Z",
+ "finished_at": null,
+ "updated_by": "d58d54383df2ace617bc21e9ee9b73f8",
+ "record": 2,
+ "rev": 1,
+ "updated_at": "2026-11-29T00:49:03Z",
+ "feature": "release-0312",
+ "project": "qargi"
+}
