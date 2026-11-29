@@ -7,7 +7,7 @@ FILE is the local record of a feature ($STATE/features/PROJECT-NAME.json). Print
 file is missing, is not JSON or not an object, is not a record of this release for the marshal (lib/marshal_store.py local_r2: "record" the integer 2, not
 2.0 or "2", and a lead that is null or names a valid instance and no user and no host), or holds an empty purpose. The rule is the marshal's own, so the list
 agrees with `marshal status` on which file is a record, whatever the jq of the host is (jq 1.6 prints 2.0 as 2). A purpose that is not a string is printed as
-compact JSON. Exit 0 always: a list is never refused for a record it cannot show.
+`jq -r` prints it (pretty JSON, two-space indent, the keys in file order). Exit 0 always: a list is never refused for a record it cannot show.
 
 Run with `python3 -I`: lib/marshal_store.py is loaded by path, as lib/marshal_handoff.py does.
 """
@@ -40,7 +40,7 @@ def purpose_of(path):
     p = rec.get("purpose")
     if p is None or p == "":
         return NONE
-    return p if isinstance(p, str) else json.dumps(p, separators=(",", ":"), ensure_ascii=False)
+    return p if isinstance(p, str) else json.dumps(p, indent=2, ensure_ascii=False)
 
 
 def main(argv):
