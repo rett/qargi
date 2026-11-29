@@ -55,7 +55,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.on["push"]["branches"], ["develop"])
         self.assertIn("labeled", self.on["pull_request"]["types"])
         self.assertNotIn("schedule", self.on)
-        self.assertNotIn("schedule", text(WF).replace("There is no scheduled run", ""))
+        self.assertNotRegex(text(WF), r"(?m)^\s*(schedule:|- cron:)")    # no trigger by the clock, however the comments word it
 
     def test_concurrency(self):
         c = self.doc["concurrency"]
@@ -96,7 +96,11 @@ class Workflow(unittest.TestCase):
         self.assertEqual(job["permissions"], {"actions": "read", "contents": "read"})
         self.assertNotIn("needs", job)
         self.assertEqual(job["outputs"], {"carried": "${{ steps.carry.outputs.carried }}",
-                                          "carried_from": "${{ steps.carry.outputs.carried_from }}"})
+                                          "carried_from": "${{ steps.carry.outputs.carried_from }}",
+                                          "proof": "${{ steps.proof.outputs.proof }}",
+                                          "proof_tree": "${{ steps.proof.outputs.proof_tree }}",
+                                          "proof_reason": "${{ steps.proof.outputs.proof_reason }}",
+                                          "fast": "${{ steps.carry.outputs.carried == 'true' || steps.proof.outputs.proof == 'true' }}"})
 
     def test_the_carry_job_uses_no_action_but_the_pinned_checkout_and_runs_the_script_isolated(self):
         steps = self.doc["jobs"]["carry"]["steps"]
@@ -107,11 +111,25 @@ class Workflow(unittest.TestCase):
         self.assertEqual(uses, pinned)                                   # the same pinned checkout as every other job
         self.assertEqual(steps[0]["with"], {"persist-credentials": False, "fetch-depth": 0})      # no credentials, the whole history
         run = [s for s in steps if "run" in s]
-        self.assertEqual([s["run"] for s in run], ["python3 -I .github/carry.py"])
-        self.assertEqual(run[0]["id"], "carry")
-        self.assertEqual(sorted(run[0]["env"]), ["CARRY_MAX_AGE_DAYS", "GITHUB_TOKEN"])
-        self.assertEqual(run[0]["env"]["GITHUB_TOKEN"], "${{ github.token }}")
-        self.assertEqual(str(run[0]["env"]["CARRY_MAX_AGE_DAYS"]), "7")
+        self.assertEqual([s["run"] for s in run], ["python3 -I .github/proof.py", "python3 -I .github/carry.py"])
+        self.assertEqual([s["id"] for s in run], ["proof", "carry"])
+        self.assertEqual(sorted(run[1]["env"]), ["CARRY_MAX_AGE_DAYS", "GITHUB_TOKEN"])
+        self.assertEqual(run[1]["env"]["GITHUB_TOKEN"], "${{ github.token }}")
+        self.assertEqual(str(run[1]["env"]["CARRY_MAX_AGE_DAYS"]), "7")
+
+    def test_the_carry_job_reads_the_proof_line_before_the_carry_step_and_only_the_carry_step_has_the_token(self):
+        steps = self.doc["jobs"]["carry"]["steps"]
+        self.assertEqual([s.get("id") or s.get("uses", "").split("@")[0] for s in steps], ["actions/checkout", "proof", "carry"])
+        proof = steps[1]
+        self.assertEqual(proof["name"], "Read the proof line of feature finish")
+        self.assertEqual(proof["env"], {"PROOF_MAX_AGE_DAYS": "7"})
+        self.assertEqual(proof["run"], "python3 -I .github/proof.py")
+        for s in steps[:2]:                                  # the checkout and the reader never see the token
+            self.assertNotIn("GITHUB_TOKEN", s.get("env", {}))
+            self.assertNotIn("token", "".join(str(v) for v in s.get("with", {}).values()).lower())
+        self.assertEqual([i for i, s in enumerate(steps) if "GITHUB_TOKEN" in s.get("env", {})], [2])
+        self.assertNotIn("secrets.", text(WF))                # no secret anywhere in the workflow
+        self.assertEqual(text(WF).count("github.token"), 1)    # and the token is named once
 
     def test_no_job_but_carry_has_a_permission_and_the_workflow_reads_only_the_contents(self):
         self.assertEqual(self.doc["permissions"], {"contents": "read"})
@@ -122,39 +140,46 @@ class Workflow(unittest.TestCase):
                     self.assertNotIn("GITHUB_TOKEN", s.get("env", {}), name)
 
     @staticmethod
-    def evaluate(expr, event, base="", labels=(), carried=""):
+    def evaluate(expr, event, base="", labels=(), carry="", fast=""):
         """The `if` of a job for one event, by a small translation of the expression to Python (it knows what the workflow's
-        conditions use: && || ! == != contains() cancelled() and four names)."""
+        conditions use: && || ! == != contains() cancelled() and the names below). carry is the result of the carry job
+        (success, failure, skipped), fast its output of that name."""
         py = " ".join(expr.split())
         for gh, name in (("github.event.pull_request.labels.*.name", "labels"), ("github.event_name", "event"),
-                         ("github.base_ref", "base"), ("needs.carry.outputs.carried", "carried")):
+                         ("github.base_ref", "base"), ("needs.carry.outputs.fast", "fast"), ("needs.carry.result", "carry")):
             py = py.replace(gh, name)
         py = py.replace("!cancelled()", "True").replace("&&", " and ").replace("||", " or ")
         py = re.sub(r"!(?!=)", " not ", py)
-        return bool(eval(py, {"__builtins__": {}}, {"event": event, "base": base, "labels": list(labels), "carried": carried,
+        return bool(eval(py, {"__builtins__": {}}, {"event": event, "base": base, "labels": list(labels), "carry": carry, "fast": fast,
                                                     "contains": lambda items, x: x in items}))
 
-    def test_the_shards_are_skipped_only_when_a_verdict_is_carried(self):
+    def test_the_shards_are_skipped_only_when_the_carry_job_succeeded_and_said_fast(self):
         suite, smoke, pr = (self.doc["jobs"][n]["if"] for n in ("suite", "smoke", "pr"))
-        cases = [  # event, base_ref, labels, carried: does the suite run, does the smoke run, does the pr job run
-            ("push", "", (), "true", False, True, False),
-            ("push", "", (), "false", True, False, False),
-            ("push", "", (), "", True, False, False),            # `carry` failed or produced nothing: the whole suite
-            ("workflow_dispatch", "", (), "", True, False, False),   # a manual run never carries
-            ("pull_request", "master", (), "", True, False, False),
-            ("pull_request", "develop", (), "", False, False, True),
-            ("pull_request", "develop", ("full-suite",), "", True, False, False),
-            ("pull_request", "develop", ("other",), "", False, False, True),
+        cases = [  # event, base_ref, labels, result of carry, its output fast: does the suite run, does the smoke run, does the pr job run
+            ("push", "", (), "success", "true", False, True, False),         # a carried verdict, or an accepted proof line
+            ("push", "", (), "success", "false", True, False, False),
+            ("push", "", (), "success", "", True, False, False),
+            ("push", "", (), "failure", "true", True, False, False),         # carry failed after the proof step wrote its output: the shards
+            ("push", "", (), "failure", "", True, False, False),
+            ("push", "", (), "skipped", "", True, False, False),
+            ("workflow_dispatch", "", (), "skipped", "", True, False, False),     # a manual run never takes the fast tier alone
+            ("pull_request", "master", (), "skipped", "", True, False, False),
+            ("pull_request", "develop", (), "skipped", "", False, False, True),
+            ("pull_request", "develop", ("full-suite",), "skipped", "", True, False, False),
+            ("pull_request", "develop", ("other",), "skipped", "", False, False, True),
         ]
-        for event, base, labels, carried, want_suite, want_smoke, want_pr in cases:
-            with self.subTest(event=event, base=base, labels=labels, carried=carried):
-                kw = dict(event=event, base=base, labels=labels, carried=carried)
+        for event, base, labels, carry, fast, want_suite, want_smoke, want_pr in cases:
+            with self.subTest(event=event, base=base, labels=labels, carry=carry, fast=fast):
+                kw = dict(event=event, base=base, labels=labels, carry=carry, fast=fast)
                 self.assertEqual(self.evaluate(suite, **kw), want_suite)
                 self.assertEqual(self.evaluate(smoke, **kw), want_smoke)
                 self.assertEqual(self.evaluate(pr, **kw), want_pr)
-        self.assertIn("!cancelled()", suite)                     # a skipped carry (pull requests, manual runs) does not skip the shards
-        self.assertEqual(smoke, "needs.carry.outputs.carried == 'true'")
+        fast_if = "needs.carry.result == 'success' && needs.carry.outputs.fast == 'true'"
+        self.assertEqual(smoke, fast_if)
+        self.assertEqual(suite, "!cancelled() && !(" + fast_if + ") && (github.event_name != 'pull_request' || github.base_ref == 'master' || "
+                                "contains(github.event.pull_request.labels.*.name, 'full-suite'))")
         self.assertEqual(self.doc["jobs"]["smoke"]["needs"], "carry")
+        self.assertEqual(self.doc["jobs"]["smoke"]["name"], "fast tier, verdict carried or claimed")
 
     def test_every_run_with_a_whole_suite_names_the_tree_it_tested(self):
         tree, tested = self.doc["jobs"]["tree"], self.doc["jobs"]["tested"]
@@ -237,28 +262,71 @@ class Workflow(unittest.TestCase):
         self.assertEqual(smoke["runs-on"], suite["runs-on"])
         self.assertNotIn("permissions", smoke)
 
-    def test_the_result_job_passes_a_carried_verdict_only_with_the_smoke_and_names_the_source(self):
+    RESULT_ENV = {"PR": "skipped", "SUITE": "skipped", "SMOKE": "skipped", "FAST": "false", "CARRIED": "", "SOURCE": "", "PROOF": "", "PROOF_TREE": ""}
+
+    def run_result(self, **kw):
+        script = self.doc["jobs"]["result"]["steps"][0]["run"]
+        env = dict(self.RESULT_ENV, **kw)
+        p = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=dict(env, PATH=os.environ["PATH"]))
+        return p.returncode, p.stdout
+
+    def test_the_result_job_has_its_parts_and_names_what_a_fast_tier_verdict_stands_on(self):
         job = self.doc["jobs"]["result"]
         env = job["steps"][0]["env"]
-        self.assertEqual(env["CARRIED"], "${{ needs.carry.outputs.carried }}")
-        self.assertEqual(env["SOURCE"], "${{ needs.carry.outputs.carried_from }}")
-        self.assertEqual(env["SMOKE"], "${{ needs.smoke.result }}")
+        self.assertEqual(sorted(job["needs"]), ["carry", "pr", "smoke", "suite"])
+        self.assertEqual(env, {"PR": "${{ needs.pr.result }}", "SUITE": "${{ needs.suite.result }}", "SMOKE": "${{ needs.smoke.result }}",
+                               "FAST": "${{ needs.carry.result == 'success' && needs.carry.outputs.fast == 'true' }}",
+                               "CARRIED": "${{ needs.carry.outputs.carried }}", "SOURCE": "${{ needs.carry.outputs.carried_from }}",
+                               "PROOF": "${{ needs.carry.outputs.proof }}", "PROOF_TREE": "${{ needs.carry.outputs.proof_tree }}"})
         script = job["steps"][0]["run"]
         self.assertNotIn("${{", script)                                 # nothing is interpolated into the shell text
-        self.assertIn('"$CARRIED" = true', script)
-        self.assertIn('"$SMOKE" = success', script)
-        self.assertIn("carried from $SOURCE", script)
+        self.assertEqual(sorted(self.RESULT_ENV), sorted(env))
+
+    def test_the_result_job_by_each_set_of_parts(self):
+        tree, src = "ab" * 20, "https://example.invalid/runs/9"
+        claim = ("fast tier only: the merge message of qargi feature finish claims a passing run of the whole-suite command on tree %s on the "
+                 "lead's machine; not a CI run; the release pull request schedules the whole suite" % tree)
+        carried = "the whole suite is carried from %s (the same tree); the fast tier passed on this commit" % src
+        proof_env = dict(PROOF="true", PROOF_TREE=tree)
+        cases = [  # name, env, exit status, lines that must be in the output, lines that must not
+            ("proof only", dict(SMOKE="success", FAST="true", **proof_env), 0, [claim], ["carried from"]),
+            ("carry only", dict(SMOKE="success", FAST="true", CARRIED="true", SOURCE=src), 0, [carried], ["fast tier only"]),
+            ("both", dict(SMOKE="success", FAST="true", CARRIED="true", SOURCE=src, **proof_env), 0, [carried, claim], []),
+            ("neither: the shards green", dict(SUITE="success"), 0, [], ["carried from", "fast tier only"]),
+            ("carry failed, fast left at true: the shards ran and are green", dict(SUITE="success", FAST="false", PROOF="true", PROOF_TREE=tree), 0, [], ["fast tier only"]),
+            ("carry failed, fast left at true, no shard", dict(FAST="false", PROOF="true", PROOF_TREE=tree), 1, ["no part of the suite ran"], ["fast tier only"]),
+            ("a claim with the smoke skipped", dict(FAST="true", **proof_env), 1, ["no part of the suite ran"], ["fast tier only"]),
+            ("a claim with the smoke failed", dict(SMOKE="failure", FAST="true", **proof_env), 1, ["a part of the suite did not pass"], ["fast tier only"]),
+            ("a claim with the smoke cancelled", dict(SMOKE="cancelled", FAST="true", **proof_env), 1, ["a part of the suite did not pass"], ["fast tier only"]),
+            ("a claim with a shard red", dict(SMOKE="success", SUITE="failure", FAST="true", **proof_env), 1, ["a part of the suite did not pass"], []),
+            ("an ordinary pull request that passed", dict(PR="success"), 0, [], []),
+            ("an ordinary pull request that failed", dict(PR="failure"), 1, ["a part of the suite did not pass"], []),
+            ("a pull request into master, the shards green", dict(SUITE="success"), 0, [], []),
+            ("a manual run, the shards green", dict(SUITE="success"), 0, [], []),
+            ("every part skipped", {}, 1, ["no part of the suite ran"], []),
+        ]
+        for name, env, want_rc, has, lacks in cases:
+            with self.subTest(name):
+                rc, out = self.run_result(**env)
+                self.assertEqual(rc, want_rc, out)
+                for line in has:
+                    self.assertIn(line, out)
+                for line in lacks:
+                    self.assertNotIn(line, out)
+
+    def test_the_result_job_passes_a_fast_tier_verdict_only_with_the_smoke_green(self):
         for r in ("success", "failure", "cancelled", "skipped", ""):
-            for pr, suite, smoke, carried in [(a, b, c, d) for a in (r, "skipped") for b in (r, "skipped") for c in (r, "skipped")
-                                              for d in ("", "true")]:
-                p = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env={
-                    "PATH": os.environ["PATH"], "PR": pr, "SUITE": suite, "SMOKE": smoke, "CARRIED": carried,
-                    "SOURCE": "https://example.invalid/runs/9"})
-                bad = {"failure", "cancelled"} & {pr, suite, smoke}
-                ok = not bad and (pr == "success" or suite == "success" or (carried == "true" and smoke == "success"))
-                self.assertEqual(p.returncode == 0, ok, "%s %s %s carried=%r: %s" % (pr, suite, smoke, carried, p.stdout))
-                if ok and suite != "success" and pr != "success":
-                    self.assertIn("carried from https://example.invalid/runs/9", p.stdout)
+            for pr, suite, smoke in [(a, b, c) for a in (r, "skipped") for b in (r, "skipped") for c in (r, "skipped")]:
+                for fast in ("true", "false"):
+                    for carried, proof in (("", ""), ("true", ""), ("", "true"), ("true", "true")):
+                        rc, out = self.run_result(PR=pr, SUITE=suite, SMOKE=smoke, FAST=fast, CARRIED=carried, SOURCE="https://example.invalid/runs/9",
+                                                  PROOF=proof, PROOF_TREE="cd" * 20)
+                        bad = {"failure", "cancelled"} & {pr, suite, smoke}
+                        ok = not bad and (pr == "success" or suite == "success" or (fast == "true" and smoke == "success"))
+                        self.assertEqual(rc == 0, ok, "%s %s %s fast=%s carried=%r proof=%r: %s" % (pr, suite, smoke, fast, carried, proof, out))
+                        if ok and suite != "success" and pr != "success":
+                            self.assertEqual("carried from https://example.invalid/runs/9" in out, carried == "true")
+                            self.assertEqual("fast tier only" in out, proof == "true")
 
     def test_every_checkout_is_without_credentials_and_the_git_identity_is_set(self):
         for name, job in self.doc["jobs"].items():

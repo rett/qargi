@@ -16,6 +16,15 @@
 #     repository into master, whose `tested` job names exactly the pushed tree and a source that fits the run, with all five shards and
 #     `result` green, at most 7 days old. A pull request into another branch, a manual run and a run of an older workflow (no `tested`
 #     job) are no source, and a carry that doubts for any reason runs the whole suite.
+#   Run 1 (the push of a commit to develop) and run 2 (the release pull request into master). Run 1 runs only the fast tier, and no
+#     shard, when the merge message of `qargi feature finish` holds a proof line (.github/proof.py checks it; the list of commands it
+#     may name is .github/proof-commands.txt) or when a verdict is carried; a push with neither runs the five shards. The proof line is a
+#     claim, not a proof: it says that the verify record of the feature head names this tree and this command and a pass, and CI trusts
+#     whoever wrote the merge message (`qargi feature finish`, or anyone who can push develop); it does not check that a suite ran, or
+#     where. The list changes only by a push of its own, which is declined for proof, and write access to develop controls the workflow,
+#     the reader and the list. What bounds the claim is run 2: the release pull request always schedules the whole suite, and in the
+#     normal online `qargi release finish` those checks gate the release (with the documented exceptions of --ignore-checks and a
+#     repository with no origin). A false claim therefore costs a late finding at the release, never a release without the suite.
 # master is not a push trigger: after a release it holds develop's files, and the release is a pull request first.
 name: test
 
@@ -30,8 +39,9 @@ permissions:
   contents: read
 
 # A pull request replaces its own earlier, superseded run. A push to develop (or a manual run) has a key of its own, its commit,
-# and is never cancelled: every commit of develop gets its verdict (its own run, or the carried verdict of a run of the same tree,
-# named in the `result` of the run, with the fast tier on top).
+# and is never cancelled: every commit of develop gets its verdict (its own run, the carried verdict of a run of the same tree, named in
+# the `result` of the run, or the claim of the merge message of `qargi feature finish`, named there too; the last two with the fast tier
+# on top).
 concurrency:
   group: test-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -50,8 +60,10 @@ concurrency:
 # the git history, a few seconds each, and has 5 min.
 # tests/test_ci.py recomputes the limit from the manifest and fails when the limit here falls below it.
 jobs:
-  # push only: does an earlier run of this repository that passed the whole suite have the tree of this commit? Its only extra
-  # permission is to read the runs (actions: read); it holds no write scope, and the answer is two outputs, never a failure.
+  # push only. First the proof step: does the merge message of this commit hold the proof line of `qargi feature finish` that
+  # .github/proof.py accepts (no token, no network)? Then the carry step: does an earlier run of this repository that passed the
+  # whole suite have the tree of this commit? Its only extra permission is to read the runs (actions: read); it holds no write scope,
+  # and the answers are outputs, never a failure. `fast` says that only the fast tier runs: a carried verdict, or an accepted line.
   carry:
     if: github.event_name == 'push'
     name: carry
@@ -63,11 +75,20 @@ jobs:
     outputs:
       carried: ${{ steps.carry.outputs.carried }}
       carried_from: ${{ steps.carry.outputs.carried_from }}
+      proof: ${{ steps.proof.outputs.proof }}
+      proof_tree: ${{ steps.proof.outputs.proof_tree }}
+      proof_reason: ${{ steps.proof.outputs.proof_reason }}
+      fast: ${{ steps.carry.outputs.carried == 'true' || steps.proof.outputs.proof == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Read the proof line of feature finish
+        id: proof
+        env:
+          PROOF_MAX_AGE_DAYS: '7'
+        run: python3 -I .github/proof.py
       - name: Look for a run of the same tree
         id: carry
         env:
@@ -139,12 +160,12 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: bash tests/run.sh --tier fast --changed-from "origin/$BASE_REF"
 
-  # skipped only when `carry` found a verdict to carry; a skipped or failed `carry` (pull requests, manual runs, a doubt) leaves its
-  # output empty, and the shards run
+  # skipped only when the `carry` job succeeded and said `fast` (a carried verdict, or an accepted proof line); a skipped or failed
+  # `carry` (pull requests, manual runs, a doubt, a failure after the proof step wrote its output) runs the shards
   suite:
     needs: carry
     if: >-
-      !cancelled() && needs.carry.outputs.carried != 'true'
+      !cancelled() && !(needs.carry.result == 'success' && needs.carry.outputs.fast == 'true')
       && (github.event_name != 'pull_request' || github.base_ref == 'master'
       || contains(github.event.pull_request.labels.*.name, 'full-suite'))
     name: shard ${{ matrix.shard }} of 5
@@ -169,11 +190,12 @@ jobs:
       - name: Tests
         run: bash tests/run.sh --shard ${{ matrix.shard }}/5 --durations tests/durations.txt
 
-  # runs only when `carry` carried a verdict: the fast tier in one job, set up like a shard
+  # runs only when the `carry` job succeeded and said `fast`: the fast tier in one job, set up like a shard. The carry step of a later
+  # push reads only the shard jobs, `result` and `tested ...` of a run, so this name does not matter to it.
   smoke:
     needs: carry
-    if: needs.carry.outputs.carried == 'true'
-    name: fast tier, verdict carried
+    if: needs.carry.result == 'success' && needs.carry.outputs.fast == 'true'
+    name: fast tier, verdict carried or claimed
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -191,8 +213,8 @@ jobs:
       - name: Tests
         run: bash tests/run.sh --tier fast
 
-  # one verdict for the run: red when a part failed or was cancelled, and when nothing ran at all; a carried verdict passes only with
-  # the fast tier green, and the line names the run it came from
+  # one verdict for the run: red when a part failed or was cancelled, and when nothing ran at all; a carried verdict or an accepted proof
+  # line passes only with the fast tier green, and the lines name what the verdict stands on (the run it came from, or the claim)
   result:
     if: always()
     needs: [pr, carry, suite, smoke]
@@ -205,18 +227,26 @@ jobs:
           PR: ${{ needs.pr.result }}
           SUITE: ${{ needs.suite.result }}
           SMOKE: ${{ needs.smoke.result }}
+          FAST: ${{ needs.carry.result == 'success' && needs.carry.outputs.fast == 'true' }}
           CARRIED: ${{ needs.carry.outputs.carried }}
           SOURCE: ${{ needs.carry.outputs.carried_from }}
+          PROOF: ${{ needs.carry.outputs.proof }}
+          PROOF_TREE: ${{ needs.carry.outputs.proof_tree }}
         run: |
-          echo "fast tier and changed areas: $PR; whole suite (5 shards): $SUITE; fast tier of a carried verdict: $SMOKE"
+          echo "fast tier and changed areas: $PR; whole suite (5 shards): $SUITE; fast tier of a carried or claimed verdict: $SMOKE"
           for r in "$PR" "$SUITE" "$SMOKE"; do
             case $r in failure|cancelled) echo "a part of the suite did not pass"; exit 1;; esac
           done
           if [ "$PR" = success ] || [ "$SUITE" = success ]; then
             exit 0
           fi
-          if [ "$CARRIED" = true ] && [ "$SMOKE" = success ]; then
-            echo "the whole suite is carried from $SOURCE (the same tree); the fast tier passed on this commit"
+          if [ "$FAST" = true ] && [ "$SMOKE" = success ]; then
+            if [ "$CARRIED" = true ]; then
+              echo "the whole suite is carried from $SOURCE (the same tree); the fast tier passed on this commit"
+            fi
+            if [ "$PROOF" = true ]; then
+              echo "fast tier only: the merge message of qargi feature finish claims a passing run of the whole-suite command on tree $PROOF_TREE on the lead's machine; not a CI run; the release pull request schedules the whole suite"
+            fi
             exit 0
           fi
           echo "no part of the suite ran"
