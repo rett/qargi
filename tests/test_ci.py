@@ -48,7 +48,7 @@ class Workflow(unittest.TestCase):
         cls.on = cls.doc.get("on", cls.doc.get(True))   # YAML 1.1 reads the key `on` as true
 
     def test_parses_and_has_the_jobs(self):
-        self.assertEqual(sorted(self.doc["jobs"]), ["pr", "result", "suite"])
+        self.assertEqual(sorted(self.doc["jobs"]), ["carry", "pr", "result", "smoke", "suite"])
 
     def test_triggers_and_no_schedule(self):
         self.assertEqual(sorted(self.on), ["pull_request", "push", "workflow_dispatch"])
@@ -78,20 +78,128 @@ class Workflow(unittest.TestCase):
         self.assertIs(job["strategy"]["fail-fast"], False)
         for want in ("github.event_name != 'pull_request'", "github.base_ref == 'master'", "full-suite"):
             self.assertIn(want, job["if"])
+        self.assertEqual(job["needs"], "carry")
         run = [s["run"] for s in job["steps"] if "run" in s and "tests/run.sh" in s["run"]]
         self.assertEqual(run, ["bash tests/run.sh --shard ${{ matrix.shard }}/%d --durations tests/durations.txt" % SHARDS])
 
     def test_the_result_job_waits_for_every_part_and_always_runs(self):
         job = self.doc["jobs"]["result"]
-        self.assertEqual(sorted(job["needs"]), ["pr", "suite"])
+        self.assertEqual(sorted(job["needs"]), ["carry", "pr", "smoke", "suite"])
         self.assertEqual(job["if"], "always()")
+
+    # ---- the carried verdict: the `carry` job, the shards skipped only when it carried, the `smoke` job, the `result` line
+    def test_the_carry_job_runs_on_push_only_with_a_timeout_and_the_two_read_permissions(self):
+        job = self.doc["jobs"]["carry"]
+        self.assertEqual(job["if"], "github.event_name == 'push'")
+        self.assertIsInstance(job["timeout-minutes"], int)
+        self.assertLessEqual(job["timeout-minutes"], 10)
+        self.assertEqual(job["permissions"], {"actions": "read", "contents": "read"})
+        self.assertNotIn("needs", job)
+        self.assertEqual(job["outputs"], {"carried": "${{ steps.carry.outputs.carried }}",
+                                          "carried_from": "${{ steps.carry.outputs.carried_from }}"})
+
+    def test_the_carry_job_uses_no_action_but_the_pinned_checkout_and_runs_the_script_isolated(self):
+        steps = self.doc["jobs"]["carry"]["steps"]
+        uses = [s["uses"] for s in steps if "uses" in s]
+        self.assertEqual(len(uses), 1)
+        self.assertRegex(uses[0], r"^actions/checkout@[0-9a-f]{40}$")
+        pinned = [s["uses"] for s in self.doc["jobs"]["pr"]["steps"] if str(s.get("uses", "")).startswith("actions/checkout@")]
+        self.assertEqual(uses, pinned)                                   # the same pinned checkout as every other job
+        self.assertEqual(steps[0]["with"], {"persist-credentials": False, "fetch-depth": 0})      # no credentials, the whole history
+        run = [s for s in steps if "run" in s]
+        self.assertEqual([s["run"] for s in run], ["python3 -I .github/carry.py"])
+        self.assertEqual(run[0]["id"], "carry")
+        self.assertEqual(sorted(run[0]["env"]), ["CARRY_MAX_AGE_DAYS", "GITHUB_TOKEN"])
+        self.assertEqual(run[0]["env"]["GITHUB_TOKEN"], "${{ github.token }}")
+        self.assertEqual(str(run[0]["env"]["CARRY_MAX_AGE_DAYS"]), "7")
+
+    def test_no_job_but_carry_has_a_permission_and_the_workflow_reads_only_the_contents(self):
+        self.assertEqual(self.doc["permissions"], {"contents": "read"})
+        for name, job in self.doc["jobs"].items():
+            if name != "carry":
+                self.assertNotIn("permissions", job, name)
+                for s in job["steps"]:                                   # and no other job is handed the token by hand
+                    self.assertNotIn("GITHUB_TOKEN", s.get("env", {}), name)
+
+    @staticmethod
+    def evaluate(expr, event, base="", labels=(), carried=""):
+        """The `if` of a job for one event, by a small translation of the expression to Python (it knows what the workflow's
+        conditions use: && || ! == != contains() cancelled() and four names)."""
+        py = " ".join(expr.split())
+        for gh, name in (("github.event.pull_request.labels.*.name", "labels"), ("github.event_name", "event"),
+                         ("github.base_ref", "base"), ("needs.carry.outputs.carried", "carried")):
+            py = py.replace(gh, name)
+        py = py.replace("!cancelled()", "True").replace("&&", " and ").replace("||", " or ")
+        py = re.sub(r"!(?!=)", " not ", py)
+        return bool(eval(py, {"__builtins__": {}}, {"event": event, "base": base, "labels": list(labels), "carried": carried,
+                                                    "contains": lambda items, x: x in items}))
+
+    def test_the_shards_are_skipped_only_when_a_verdict_is_carried(self):
+        suite, smoke, pr = (self.doc["jobs"][n]["if"] for n in ("suite", "smoke", "pr"))
+        cases = [  # event, base_ref, labels, carried: does the suite run, does the smoke run, does the pr job run
+            ("push", "", (), "true", False, True, False),
+            ("push", "", (), "false", True, False, False),
+            ("push", "", (), "", True, False, False),            # `carry` failed or produced nothing: the whole suite
+            ("workflow_dispatch", "", (), "", True, False, False),   # a manual run never carries
+            ("pull_request", "master", (), "", True, False, False),
+            ("pull_request", "develop", (), "", False, False, True),
+            ("pull_request", "develop", ("full-suite",), "", True, False, False),
+            ("pull_request", "develop", ("other",), "", False, False, True),
+        ]
+        for event, base, labels, carried, want_suite, want_smoke, want_pr in cases:
+            with self.subTest(event=event, base=base, labels=labels, carried=carried):
+                kw = dict(event=event, base=base, labels=labels, carried=carried)
+                self.assertEqual(self.evaluate(suite, **kw), want_suite)
+                self.assertEqual(self.evaluate(smoke, **kw), want_smoke)
+                self.assertEqual(self.evaluate(pr, **kw), want_pr)
+        self.assertIn("!cancelled()", suite)                     # a skipped carry (pull requests, manual runs) does not skip the shards
+        self.assertEqual(smoke, "needs.carry.outputs.carried == 'true'")
+        self.assertEqual(self.doc["jobs"]["smoke"]["needs"], "carry")
+
+    def test_a_pull_request_run_and_a_manual_run_have_no_carry_output_to_follow(self):
+        # the carry job exists only for a push, so a pull request or a manual run has no output and runs its own parts
+        self.assertEqual(self.doc["jobs"]["carry"]["if"], "github.event_name == 'push'")
+        self.assertNotIn("carry", self.doc["jobs"]["pr"].get("needs", []))
+
+    def test_the_smoke_job_runs_the_fast_tier_once_set_up_like_a_shard(self):
+        smoke, suite = self.doc["jobs"]["smoke"], self.doc["jobs"]["suite"]
+        run = [s["run"] for s in smoke["steps"] if "run" in s and "tests/run.sh" in s["run"]]
+        self.assertEqual(run, ["bash tests/run.sh --tier fast"])
+        self.assertNotIn("strategy", smoke)
+        setup = lambda job: [{k: v for k, v in s.items() if k != "run" or "tests/run.sh" not in v} for s in job["steps"][:-1]]
+        self.assertEqual(setup(smoke), setup(suite))                  # the same checkout, packages and git identity
+        self.assertEqual(smoke["runs-on"], suite["runs-on"])
+        self.assertNotIn("permissions", smoke)
+
+    def test_the_result_job_passes_a_carried_verdict_only_with_the_smoke_and_names_the_source(self):
+        job = self.doc["jobs"]["result"]
+        env = job["steps"][0]["env"]
+        self.assertEqual(env["CARRIED"], "${{ needs.carry.outputs.carried }}")
+        self.assertEqual(env["SOURCE"], "${{ needs.carry.outputs.carried_from }}")
+        self.assertEqual(env["SMOKE"], "${{ needs.smoke.result }}")
+        script = job["steps"][0]["run"]
+        self.assertNotIn("${{", script)                                 # nothing is interpolated into the shell text
+        self.assertIn('"$CARRIED" = true', script)
+        self.assertIn('"$SMOKE" = success', script)
+        self.assertIn("carried from $SOURCE", script)
+        for r in ("success", "failure", "cancelled", "skipped", ""):
+            for pr, suite, smoke, carried in [(a, b, c, d) for a in (r, "skipped") for b in (r, "skipped") for c in (r, "skipped")
+                                              for d in ("", "true")]:
+                p = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env={
+                    "PATH": os.environ["PATH"], "PR": pr, "SUITE": suite, "SMOKE": smoke, "CARRIED": carried,
+                    "SOURCE": "https://example.invalid/runs/9"})
+                bad = {"failure", "cancelled"} & {pr, suite, smoke}
+                ok = not bad and (pr == "success" or suite == "success" or (carried == "true" and smoke == "success"))
+                self.assertEqual(p.returncode == 0, ok, "%s %s %s carried=%r: %s" % (pr, suite, smoke, carried, p.stdout))
+                if ok and suite != "success" and pr != "success":
+                    self.assertIn("carried from https://example.invalid/runs/9", p.stdout)
 
     def test_every_checkout_is_without_credentials_and_the_git_identity_is_set(self):
         for name, job in self.doc["jobs"].items():
             for s in job["steps"]:
                 if str(s.get("uses", "")).startswith("actions/checkout@"):
                     self.assertIs(s["with"]["persist-credentials"], False, name)
-        for name in ("pr", "suite"):
+        for name in ("pr", "suite", "smoke"):
             self.assertTrue(any("git config --global user.email" in s.get("run", "") for s in self.doc["jobs"][name]["steps"]), name)
 
     def test_every_job_has_a_timeout_not_below_the_budgets(self):
@@ -107,6 +215,13 @@ class Workflow(unittest.TestCase):
         self.assertLessEqual(abs(said_all - total), total * 0.05, "the comment says %d s in all, the manifest plans %d s" % (said_all, total))
         for name, job in self.doc["jobs"].items():
             self.assertIsInstance(job.get("timeout-minutes"), int, name)
+        # the smoke job runs the fast tier alone: its budgets one after the other at the slow limit, plus the setup
+        _, steps = plan("--tier", "fast")
+        fast = sum(w for w, _ in steps)
+        need_smoke = math.ceil((SLOW * fast + SETUP) / 60)
+        self.assertGreaterEqual(self.doc["jobs"]["smoke"]["timeout-minutes"], need_smoke, "the fast tier asks for %d min" % need_smoke)
+        said_fast = int(re.search(r"fast tier's budgets add up to\n# (\d+) s,", text(WF)).group(1))
+        self.assertLessEqual(abs(said_fast - fast), fast * 0.05, "the comment says %d s, the fast tier plans %d s" % (said_fast, fast))
 
 
 class Pins(unittest.TestCase):

@@ -5,6 +5,11 @@
 #   push to develop, pull request into master (the release pull request), workflow_dispatch: the whole suite in five shards, each
 #     a job of its own (tests/run.sh --shard i/5, balanced by the recorded durations in tests/durations.txt), and a last job,
 #     `result`, that fails when any part failed. There is no scheduled run.
+#   A push to develop whose tree equals the tree of an earlier run that passed the whole suite (the release finish pushes the tree the
+#     release pull request into master tested) runs no shards: the job `carry` (.github/carry.py) finds that run, and the job `smoke`
+#     runs the fast tier once (tests/run.sh --tier fast) in its place, so the commit still gets a run of the tests on today's runner.
+#     The source is a push run of this repository, or a pull request run of this repository into master, with all five shards and
+#     `result` green, at most 7 days old. A manual run never carries, and a carry that doubts for any reason runs the whole suite.
 # master is not a push trigger: after a release it holds develop's files, and the release is a pull request first.
 name: test
 
@@ -19,7 +24,8 @@ permissions:
   contents: read
 
 # A pull request replaces its own earlier, superseded run. A push to develop (or a manual run) has a key of its own, its commit,
-# and is never cancelled: every commit of develop gets its verdict.
+# and is never cancelled: every commit of develop gets its verdict (its own run, or the carried verdict of a run of the same tree,
+# named in the `result` of the run, with the fast tier on top).
 concurrency:
   group: test-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -33,8 +39,36 @@ concurrency:
 # The pull request job runs at most as much as one shard of the whole suite (the fast tier plus the steps its changed files cover,
 # on a runner with several CPUs), so it has the same 80 min. The first version of this workflow gave the whole suite in one job
 # 30 min, which is less than the budgets add up to (now 11128 s x 1.5 = 278 min one after the other), and the job was cancelled.
+# The smoke job runs the fast tier alone, one step after the other at the slow limit as a ceiling: the fast tier's budgets add up to
+# 1212 s, 1.5 x 1212 s + 600 s of setup = 2418 s = 40.3 min, and the job has 60 min. The carry job reads the list of runs and reads
+# the git history, a few seconds each, and has 5 min.
 # tests/test_ci.py recomputes the limit from the manifest and fails when the limit here falls below it.
 jobs:
+  # push only: does an earlier run of this repository that passed the whole suite have the tree of this commit? Its only extra
+  # permission is to read the runs (actions: read); it holds no write scope, and the answer is two outputs, never a failure.
+  carry:
+    if: github.event_name == 'push'
+    name: carry
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      carried: ${{ steps.carry.outputs.carried }}
+      carried_from: ${{ steps.carry.outputs.carried_from }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Look for a run of the same tree
+        id: carry
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CARRY_MAX_AGE_DAYS: '7'
+        run: python3 -I .github/carry.py
+
   pr:
     if: >-
       github.event_name == 'pull_request' && github.base_ref != 'master'
@@ -59,10 +93,14 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: bash tests/run.sh --tier fast --changed-from "origin/$BASE_REF"
 
+  # skipped only when `carry` found a verdict to carry; a skipped or failed `carry` (pull requests, manual runs, a doubt) leaves its
+  # output empty, and the shards run
   suite:
+    needs: carry
     if: >-
-      github.event_name != 'pull_request' || github.base_ref == 'master'
-      || contains(github.event.pull_request.labels.*.name, 'full-suite')
+      !cancelled() && needs.carry.outputs.carried != 'true'
+      && (github.event_name != 'pull_request' || github.base_ref == 'master'
+      || contains(github.event.pull_request.labels.*.name, 'full-suite'))
     name: shard ${{ matrix.shard }} of 5
     runs-on: ubuntu-24.04
     timeout-minutes: 80
@@ -85,10 +123,33 @@ jobs:
       - name: Tests
         run: bash tests/run.sh --shard ${{ matrix.shard }}/5 --durations tests/durations.txt
 
-  # one verdict for the run: red when a part failed or was cancelled, and when nothing ran at all
+  # runs only when `carry` carried a verdict: the fast tier in one job, set up like a shard
+  smoke:
+    needs: carry
+    if: needs.carry.outputs.carried == 'true'
+    name: fast tier, verdict carried
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: ./.github/actions/tools
+      - name: Git identity for the tests that commit
+        run: |
+          git config --global user.name ci
+          git config --global user.email ci@example.invalid
+          git config --global init.defaultBranch main
+      - name: Tests
+        run: bash tests/run.sh --tier fast
+
+  # one verdict for the run: red when a part failed or was cancelled, and when nothing ran at all; a carried verdict passes only with
+  # the fast tier green, and the line names the run it came from
   result:
     if: always()
-    needs: [pr, suite]
+    needs: [pr, carry, suite, smoke]
     name: result
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -97,9 +158,20 @@ jobs:
         env:
           PR: ${{ needs.pr.result }}
           SUITE: ${{ needs.suite.result }}
+          SMOKE: ${{ needs.smoke.result }}
+          CARRIED: ${{ needs.carry.outputs.carried }}
+          SOURCE: ${{ needs.carry.outputs.carried_from }}
         run: |
-          echo "fast tier and changed areas: $PR; whole suite (5 shards): $SUITE"
-          for r in "$PR" "$SUITE"; do
+          echo "fast tier and changed areas: $PR; whole suite (5 shards): $SUITE; fast tier of a carried verdict: $SMOKE"
+          for r in "$PR" "$SUITE" "$SMOKE"; do
             case $r in failure|cancelled) echo "a part of the suite did not pass"; exit 1;; esac
           done
-          [ "$PR" = success ] || [ "$SUITE" = success ] || { echo "no part of the suite ran"; exit 1; }
+          if [ "$PR" = success ] || [ "$SUITE" = success ]; then
+            exit 0
+          fi
+          if [ "$CARRIED" = true ] && [ "$SMOKE" = success ]; then
+            echo "the whole suite is carried from $SOURCE (the same tree); the fast tier passed on this commit"
+            exit 0
+          fi
+          echo "no part of the suite ran"
+          exit 1

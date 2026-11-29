@@ -128,7 +128,13 @@ refusal changes nothing.
    (`--no-ff`, message `Merge tag 'VERSION' into develop`) and pushes. Master therefore holds no merge commit that develop lacks:
    the release's commits and every earlier master merge reach develop through that one merge, GitHub shows develop not behind
    master, and `git describe` on develop reaches the release tag. History already on master is not rewritten; the first finish
-   of this shape brings the earlier master-only merge commits into develop. Both finishing verbs (`feature finish`, `release
+   of this shape brings the earlier master-only merge commits into develop. CI does not run the whole suite again on that push to
+   develop when its tree equals the tree of the release pull request that passed it: the `carry` job of `.github/workflows/test.yml`
+   (`.github/carry.py`) finds a run of this repository, a push run or a pull request run into master, at most 7 days old, with all
+   five shards and `result` green, whose commit is one of the ten behind the pushed one and has its tree; the shards are then skipped,
+   one job runs the fast tier on the pushed commit, and `result` is green with that run named in its line. When develop moved
+   between `release start` and `release finish` the trees differ, and when `carry` finds no such run, cannot reach the API or doubts
+   anything else, the whole suite runs as before; a manual run always runs it. Both finishing verbs (`feature finish`, `release
    finish`) write an intent record under the state (`finish-intent/`) before they push, and remove it when the last
    step is done. If the process dies after the push, run the same command again: it asks origin, and when origin
    holds exactly what the record intended it shows the local steps left (move the branches, delete the branch, the
