@@ -188,6 +188,52 @@ out=$(cd / && timeout 120 python3 -I "$T/lk.py" "$SRC/tests" 2>&1)
 [ "$out" = "held=0 two=True count=2 ended=False deadline=False after=0 missing=OSError" ] \
   && ok "lock helpers (python): lock_waiters and wait_lock_waiters count the blocked writers, stop at once for a writer that ended and at the deadline, and a missing lock file is an error" || no "lock helpers (python): $out"
 
+# 7a2. which lines of the lock table are a file's: the device decides when a line has it exactly, the inode alone only when no line does. The table
+#      is a file in the format of /proc/locks, with one inode number per case so that one table serves all (a holder's line has FLOCK in the second
+#      field, a waiter's has "->"). tmpfs, btrfs and overlay report an anonymous device (major 0), and a lock of another filesystem can have the inode
+#      number of ours. Shell and python read the same table and must give the same numbers.
+cat > "$T/locks.table" <<'EOF'
+1: FLOCK  ADVISORY  WRITE 100 00:2b:500 0 EOF
+1: -> FLOCK  ADVISORY  WRITE 101 00:2b:500 0 EOF
+2: -> FLOCK  ADVISORY  WRITE 102 00:2c:500 0 EOF
+3: -> FLOCK  ADVISORY  WRITE 103 08:01:500 0 EOF
+4: FLOCK  ADVISORY  WRITE 200 00:2c:600 0 EOF
+4: -> FLOCK  ADVISORY  WRITE 201 00:2c:600 0 EOF
+4: -> FLOCK  ADVISORY  WRITE 202 00:2c:600 0 EOF
+5: FLOCK  ADVISORY  WRITE 300 08:01:700 0 EOF
+5: -> FLOCK  ADVISORY  WRITE 301 08:01:700 0 EOF
+6: -> FLOCK  ADVISORY  WRITE 302 00:2b:700 0 EOF
+7: -> FLOCK  ADVISORY  WRITE 400 08:02:800 0 EOF
+8: FLOCK  ADVISORY  WRITE 500 00:2b:900 0 EOF
+9: -> FLOCK  ADVISORY  WRITE 600 00:2c:901 0 EOF
+EOF
+# DEV:INO=WANT. 00:2b:500 has one waiter: the lines of 00:2c and of 08:01 with the same inode number are other files (the old rule counted all three).
+# 00:2c:500 is the one line of that device. 00:2b:600: stat says 00:2b and the table 00:2c (what btrfs does): no line has the device exactly, so the inode
+# alone decides, two waiters. 08:01:700: the anonymous line of the same inode number is not this file's. 08:01:800: another real device, not a match.
+# 00:2b:900: a holder and no waiter. 00:2b:901: no line has the device, the inode alone, one waiter. 00:2b:999: no line at all.
+cases="00:2b:500=1 00:2c:500=1 00:2b:600=2 08:01:700=1 08:01:800=0 00:2b:900=0 00:2b:901=1 00:2b:999=0"
+sh_got=''
+for c in $cases; do
+  spec=${c%%=*}
+  sh_got="$sh_got${sh_got:+ }$spec=$(lock_table_waiters "${spec%:*}" "${spec##*:}" < "$T/locks.table")"
+done
+[ "$sh_got" = "$cases" ] \
+  && ok "lock table (shell): the device decides when a line has it exactly (a file of another device with the same inode number is not counted), the inode alone only when no line has it" || no "lock table (shell): got '$sh_got', want '$cases'"
+cat > "$T/lt.py" <<'EOF'
+import sys, os
+sys.path.insert(0, sys.argv[1]); import hermetic
+lines = open(sys.argv[2]).read().splitlines()
+out = []
+for c in sys.argv[3:]:
+    spec = c.split("=")[0]
+    major, minor, ino = spec.split(":")
+    out.append("%s=%d" % (spec, hermetic.lock_table_waiters(lines, os.makedev(int(major, 16), int(minor, 16)), int(ino))))
+print(" ".join(out))
+EOF
+# shellcheck disable=SC2086
+py_got=$(cd / && python3 -I "$T/lt.py" "$SRC/tests" "$T/locks.table" $cases 2>&1)
+[ "$py_got" = "$cases" ] && ok "lock table (python): the same table gives the same numbers as the shell helper" || no "lock table (python): got '$py_got', want '$cases'"
+
 # 7b. python writes no bytecode into the source tree: python3 -I ignores PYTHONDONTWRITEBYTECODE, so the python3 first on PATH is a wrapper
 #     that adds -B. A copy of bin/ and lib/ is run through qargi verbs that import lib modules (the help preamble); nothing may appear in it.
 #     The control runs the same verb with the real python3 (the caller's PATH, the variable set as the suite sets it): it does write, so the
@@ -222,6 +268,57 @@ done
 [ "$(grep -c '^test_tmp.sh:' <<<"$lint")" = 3 ] && [ "$(grep -c '^test_pgrep.sh:' <<<"$lint")" = 3 ] && [ "$(grep -c '^test_rm.sh:' <<<"$lint")" = 3 ] \
   && ok "lint: each line of a sample is found (three shared places, three ways to kill by pattern, three directories not made by the test)" || no "lint: lines found: $lint"
 [ "$(grep -c '^test_absent.sh:' <<<"$lint")" = 7 ] && ok "lint: each of the seven short absent tokens of a sample is found (! grep, && no, a count of 0, an empty capture, one alternative of a pattern)" || no "lint: absent lines found: $lint"
+# a fixed wait after a poll loop that is already closed (the loop before it does not enclose it: the old lint looked three lines back for a loop word and let each of the
+# first three pass), and after a line whose trailing comment or message holds the word do (it opens no loop: the last two), and waits inside loops that are still open, in every shape a poll takes (none is a finding, also after a closed loop). The samples are written here, with SLEEP
+# for the word, so that this file holds no wait of its own for the lint to read
+mkdir -p "$T/lintsleep"
+sed 's/SLEEP/sleep/g' > "$T/lintsleep/test_closed.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: a fixed wait that comes after a poll loop that is already closed. Not run.
+. tests/hermetic.sh
+for _ in $(seq 1 50); do [ -e "$T/ready" ] && break; SLEEP 0.1; done
+start_it & p=$!; SLEEP 1.5
+for _ in $(seq 1 50); do [ -e "$T/ready" ] && break; SLEEP 0.1; done; SLEEP 1.5
+while [ ! -e "$T/ready" ]; do
+  step_it
+done
+SLEEP 2
+start_it    # it starts the job; do not wait here
+SLEEP 1
+no "the step failed (do it again)"
+SLEEP 1
+check_it
+EOF
+sed 's/SLEEP/sleep/g' > "$T/lintsleep/test_open.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: a wait inside a loop that is still open where the wait is, after a loop that is closed. Not run.
+. tests/hermetic.sh
+for _ in $(seq 1 3); do step_it; done
+for _ in $(seq 1 50); do [ -e "$T/ready" ] && break; SLEEP 0.1; done
+while [ ! -e "$T/ready" ]; do
+  step_it
+  SLEEP 0.1
+done
+for _ in $(seq 1 50)
+do
+  [ -e "$T/ready" ] && break
+  if step_it; then
+    SLEEP 0.2
+  fi
+done
+until [ -e "$T/ready" ] || SLEEP 0.1; do :; done
+for _ in $(seq 1 50); do [ -e "$T/ready" ] && break; for _ in 1 2; do SLEEP 0.1; done; done
+echo 'for _ in $(seq 100); do [ -e "$1" ] && break; SLEEP 0.02; done' > "$T/fake.sh"
+for _ in $(seq 1 5); do    # polls until it is ready; done when it is
+  echo "step; done"        # a done in a message or a comment closes nothing
+  SLEEP 0.1
+done
+EOF
+lint=$(python3 -I tests/hermetic_lint.py "$T/lintsleep" 2>&1)
+[ "$(grep -c '^test_closed.sh:[0-9]*: sleep:' <<<"$lint")" = 5 ] && [ "$(grep -c : <<<"$lint")" = 5 ] \
+  && ok "lint: a fixed wait after a poll loop that is already closed (on the same line, on the line above, with a loop of several lines before it) or after a line whose comment or message says do (\"; do not\", \"(do it again)\") is found, five of five" || no "lint: closed-loop waits found: $lint"
+grep -q '^test_open.sh' <<<"$lint" && no "lint flags a wait inside a loop that is still open: $(grep '^test_open' <<<"$lint")" \
+  || ok "lint: a wait inside a loop that is still open (one line, many lines, the do on a line of its own, an until whose condition waits, a loop in a loop, the text of a fake, a done in a comment or a message) is not a finding, after a closed loop too"
 grep -q '^test_clean.sh\|^test_pyclean.py' <<<"$lint" && no "lint flags a clean sample: $(grep '^test_clean\|^test_pyclean' <<<"$lint")" \
   || ok "lint: a poll loop, an allowed line, a comment, a quoted command and a short token that is present, whole-word, anchored, hyphenated or long are not findings"
 

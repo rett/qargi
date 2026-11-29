@@ -9,9 +9,10 @@ The rules (each test file: tests/test_*.sh, tests/test_*.py, tests/conformance.s
           mktemp (it follows TMPDIR) and work under it.
   pgrep   pkill, killall, or pgrep with -f (a pattern over every process's command line): it finds, and kills, the processes of other
           runs. Keep the pid of what the test started (spawn_bg and kill_bg of tests/hermetic.sh), or kill the child's process group.
-  sleep   a `sleep N` (N under 10) that is a command of its own and not inside a for/while/until loop: a fixed wait, too short on a
-          slow host and too long on a fast one. Poll for the condition with a deadline. A sleep inside a quoted command (the work of a
-          fake) or `exec sleep` is not a wait of the test, and a sleep of 10 seconds or more is a simulated hang that a deadline kills.
+  sleep   a `sleep N` (N under 10) that is a command of its own and not inside a for/while/until loop that is still open there (a loop
+          that an earlier `done` closed, on the same line or above, does not count): a fixed wait, too short on a slow host and too
+          long on a fast one. Poll for the condition with a deadline. A sleep inside a quoted command (the work of a fake) or
+          `exec sleep` is not a wait of the test, and a sleep of 10 seconds or more is a simulated hang that a deadline kills.
   rm      rm -r of a directory the test did not make: "$TMPDIR", "$HOME" (alone), "~", a literal absolute path.
   port    a fixed TCP port (a host:NNNN address, --port NNNN, a bind to a number): two runs at once collide. Bind port 0 and read the
           port back.
@@ -62,6 +63,65 @@ def in_loop_py(lines, i):
             if want == 0:
                 return False
     return False
+
+
+# the words that open and close a loop, as shell reads them: at the head of a command (line start, or after ; & | ( { ) }), in a script or in the text of
+# a fake that a test writes (a sleep in that text is a wait of the fake, not of the test, when a loop encloses it there)
+LOOP_WORD = re.compile(r"(?:^|[;&|({)}])\s*(for|while|until|done|do)\b(?![-\w./])")
+
+
+def code_text(text):
+    """The part of a shell line that is code: a trailing unquoted `# ...` comment is cut off and the text of each quoted string that closes is blanked,
+    so a `do`, `done` or `for` in a comment (`start_it   # it starts the job; do not wait here`) or in a message (`no "the step failed (do it again)"`)
+    opens and closes nothing. A quote still open at the end of the text is kept as it is: it is the text of a fake that a test writes, where a loop
+    encloses a wait, or the start of a string of several lines, which is not followed from line to line."""
+    out, buf, q, k = [], [], None, 0
+    while k < len(text):
+        c = text[k]
+        if q:
+            if c == "\\" and q == '"' and k + 1 < len(text):
+                buf.append(text[k:k + 2])
+                k += 2
+                continue
+            if c == q:
+                out.append(" ")
+                q = None
+            else:
+                buf.append(c)
+        elif c in "'\"":
+            q, buf = c, []
+        elif c == "\\" and k + 1 < len(text):
+            out.append(text[k:k + 2])
+            k += 2
+            continue
+        elif c == "#" and (k == 0 or text[k - 1] in " \t;&|("):
+            break
+        else:
+            out.append(c)
+        k += 1
+    if q:
+        out.append(" " + "".join(buf))
+    return "".join(out)
+
+
+def in_loop_sh(lines, i, upto):
+    """True when a loop is still open where the command at column upto of line i begins: a `do` with no `done` for it before that point, from the
+    top of the file, or a for/while/until on this line whose `do` has not come yet (a wait in the condition: `until [ -e f ] || sleep 1; do :; done`).
+    A loop already closed (`... ; done` on this line or on an earlier one) does not enclose the command, however close it is. A for/while/until
+    is read on this line only: on an earlier line the `do` of its own decides, so a word of a message that begins like a loop opens nothing. Comments
+    and the text of closed quoted strings are not read (code_text), so a trailing `# ...; do not` cannot open a loop that never closes."""
+    depth, header = 0, False
+    for j in range(i + 1):
+        text = code_text(lines[j] if j < i else lines[i][:upto])
+        for m in LOOP_WORD.finditer(text):
+            word = m.group(1)
+            if word == "do":
+                depth, header = depth + 1, False
+            elif word == "done":
+                depth = max(0, depth - 1)
+            elif j == i:
+                header = True
+    return depth > 0 or header
 
 
 TMP = re.compile(r"(?<![\w}\]$.-])(/tmp|/dev/shm|/run)(?![\w.-])")
@@ -212,13 +272,10 @@ def lint(path):
             if m and float(m.group(1)) < 10 and not in_loop_py(lines, i):
                 add(i, "sleep", "a fixed wait outside a poll loop: " + line.strip()[:100])
         else:
-            m = SLEEP_SH.search(line)
-            if m and float(m.group(1).rstrip(".") or 0) < 10:
-                before = line[:m.start()]
-                loop = re.search(r"\b(for|while|until)\b", before) or any(
-                    re.search(r"\b(for|while|until)\b.*\bdo\s*$|^\s*(for|while|until)\b", lines[j]) for j in range(max(0, i - 3), i))
-                if not loop:
+            for m in SLEEP_SH.finditer(line):
+                if float(m.group(1).rstrip(".") or 0) < 10 and not in_loop_sh(lines, i, m.start(1)):
                     add(i, "sleep", "a fixed wait outside a poll loop: " + line.strip()[:100])
+                    break
     return out
 
 
