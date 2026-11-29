@@ -119,6 +119,19 @@ refusal changes nothing.
    controller on, and an environment built from an allowlist. This is stricter than CI and than your shell, a part that cannot be
    applied refuses the run with a code, and a refusal can be waived for one run on the owner's words. Absent, nothing changes. See
    [verify.environment](../reference/verify-environment.md).
+   The record of the last run (`$STATE/releases/PROJECT-BRANCH.json`) also holds `tree`, the tree of the checkout the suite ran in (read in
+   the run's own worktree), and `run`: `command` when the project's `test_command` ran and `gates` when declared gates did. `feature
+   finish` reads them, and in every project writes a **proof line** into the body of its merge into develop when the record is a pass at
+   the head, names the tree of the head, matches the project's current test command (or gates) and `verify.environment`, and has a
+   well-formed time. The plan and `--dry-run` print it, `proof line: [qargi-proof] v1 tree TREE head HEAD result pass at
+   20261129T101500Z seconds 512 qargi 0.3.13 run command suite SUITE env ENV`, or `proof line: none (the reason)`: no record, not a pass
+   at the head, `the verify record has no tree (verify again with this qargi)` for a record of an older qargi, another tree than the head's,
+   another command, gates or `verify.environment`, a malformed time. `SUITE` is the sha256 of the command that ran (for `run gates`, of
+   the gate names, tiers and results in run order), `ENV` the first 16 hex of the sha256 of the `verify.environment` id or `none`. The
+   merge message is exactly five lines (the subject, the line, and a closing sentence that says the line proves nothing by itself), written
+   from a file with `git merge --no-log --cleanup=verbatim -F`, so `merge.log` and the cleanup mode cannot change it, and it is never a
+   trailer; finish compares the stored message with the planned one and says so when a hook changed it. The plan token covers the line (the
+   label `proof`): a verify run again changes the time and so the plan. `release finish`, a hotfix finish and `feature merge` write no line.
 4. `qargi release start VERSION` cuts `release/VERSION` from develop (only from a head that passed the
    suite) and bumps `VERSION` and the changelog date. Like the pushes and merges it prints a plan (the branch, the base, the files
    the bump commit changes) and a token first, and applies with `--plan TOKEN --approved "<your words>"`, which also writes the
@@ -144,7 +157,32 @@ refusal changes nothing.
    commit, and `result` is green with the source run named in its line. When develop moved between `release start` and `release
    finish` the trees differ; a run of an older workflow names no tree; and when `carry` finds no such run, cannot reach the API or
    doubts anything else, the whole suite runs as before; a manual run always runs it. The people who can push to the repository are
-   trusted: a branch with a changed workflow could name any tree. Both finishing verbs (`feature finish`, `release
+   trusted: a branch with a changed workflow could name any tree.
+   The proof line of `feature finish` gives a push to develop the fast tier alone. In the same job, before `carry`, the step `python3 -I
+   .github/proof.py` (no token, no network) reads the merge commit that was pushed and checks that: the event is a push of develop that
+   created nothing and forced nothing, and its `after` is the checked-out commit; the commit has two parents and its `before` is the
+   first; the message is the five lines of `feature finish` with a subject `Merge branch 'feature/NAME' into develop`; the line has the
+   layout, version 1, the tree and head of this very merge (the first parent is an ancestor of the second, whose tree the merge has),
+   `result pass` and `run command`; the digest of its command is one of those in `.github/proof-commands.txt`, a file that is the same
+   in the develop before the push and in the pushed commit, so a push that changes it (the one that adds it too) is declined and every
+   accepted command is listed on both sides; and the line is at most 7 days old and at most 10 minutes ahead of the clock. A line that
+   says `run gates` is shown and never accepted. The step writes `proof`, `proof_tree` and `proof_reason` (a fixed code such as
+   `suite-unknown` or `policy-changed`) and prints only fixed text and validated fields, never a byte of the commit message. When it is
+   accepted, or a verdict is carried, the shards are skipped, one job runs the fast tier, and `result` is green with the line `fast tier
+   only: the merge message of qargi feature finish claims a passing run ... not a CI run` (and the source run when a verdict is
+   carried too). A push with no line, or a line CI declines, falls back to the decision of `carry`: a carried verdict with the fast tier,
+   or the five shards.
+   What this trusts: the line is a claim, not a proof. It says that the verify record of the feature head names this tree, this command
+   and a pass, and CI trusts whoever wrote the merge message, which is `qargi feature finish` in the normal case and anyone who can push
+   develop otherwise. CI does not check that a suite ran, where it ran or with which tools, and a local run is not hermetic: local tools,
+   `/dev/shm`, the home directory or the network can make a test pass there and fail on a clean runner. CI also trusts what develop holds:
+   the workflow, `.github/proof.py` and `.github/proof-commands.txt` come from the pushed checkout, so write access to develop is the
+   authority over all three and over what a listed command runs; review of a change to them is the guard, not this check. What bounds
+   the claim is the release pull request into master, which always runs the whole suite. In the normal online `release finish` those
+   checks gate the release; the two documented exceptions are `--ignore-checks "<the owner's words>"` and a repository with no origin,
+   where `release verify` stands in. A false claim therefore costs a late finding, a test that fails only in CI shows up at the release
+   pull request, possibly mixed with other features; the develop commits in between carry a fast-tier verdict only.
+   Both finishing verbs (`feature finish`, `release
    finish`) write an intent record under the state (`finish-intent/`) before they push, and remove it when the last
    step is done. If the process dies after the push, run the same command again: it asks origin, and when origin
    holds exactly what the record intended it shows the local steps left (move the branches, delete the branch, the
