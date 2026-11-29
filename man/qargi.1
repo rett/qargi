@@ -1421,7 +1421,7 @@ your go\-ahead for exactly that plan, in your words.
 .B qargi skill
 Create or import skills and attach them by scope.
 .PP
-Skills and tools share one library with globally unique names; a link attaches one at a scope: user (every project and role), user\-role, project, or project\-role. Imported content is shown, hashed and approved before it is stored, and any later change is drift until you seal it again. Only you, with the person present, change a skill: a local member's guard refuses the verbs new, import, seal, remove, link, unlink, accept, unaccept, enable and disable, and writes in the pack library, and QARGI_NESTED does not stand in for the plan token of import and seal.
+Skills and tools share one library with globally unique names; a link attaches one at a scope: user (every project and role), user\-role, project, or project\-role. Imported content is shown, hashed and approved before it is stored, and any later change is drift until you seal it again. Only you, with the person present, change a skill: a local member's guard refuses the verbs new, import, seal, remove, link, unlink, accept, unaccept, enable and disable, and writes in the pack library, and QARGI_NESTED does not stand in for the plan token of import and seal. The review of a skill fails it when its name or description (the SKILL.md front matter) holds an XML\-like tag, a < followed by a letter or /, or when its name holds a word the cloud skills API reserves (the rules are the data of packs/skill\-rules.json): the API refuses such a skill with a 400 at the upload.
 .RS
 .TP
 .BI "new " "NAME"
@@ -1558,6 +1558,8 @@ List what a role gets.
 .TP
 .BI "check " "[PROJECT] ROLE"
 Review, drift and missing packs of a role.
+.br
+After its own lines it prints one line per skill that qargi ships (packs/baseline.json) whose copy in your library has another content hash than the shipped pack: stale skill NAME, the two hashes, and the command that takes the shipped text (qargi packs seed for an untouched older shipped copy; for an edited copy or one of your own with that name, unlink it, qargi skill remove NAME, then qargi packs seed). The lines only report: they change nothing and do not change the exit status.
 .RE
 .RS
 .TP
@@ -4698,7 +4700,7 @@ print the plan and stop; changes nothing.
 .B qargi upgrade
 Move the installed tool to a newer branch or tag of its origin.
 .PP
-Works on the root\-owned checkout install.sh recorded (for example /opt/qargi). Without \-\-approved it fetches the target, shows the commits and files that would change and prints a plan token. With \-\-plan TOKEN \-\-approved "..." it applies exactly that: a branch on the current branch moves forward only (fast\-forward), another branch is checked out at its tip, a tag is checked out detached; install.sh \-\-user then runs as you (it refreshes every runtime installed, the default runtime when none is) and the members to refresh are listed. The git commands that write into the checkout run through sudo (QARGI_SUDO names another command). When the members file (~/.qargi/config/agents.json) is not in the current shape, which every agent verb refuses, the plan and the end of the upgrade say so and how to redo it; nothing is changed for that. A member or agent cannot use it.
+Works on the root\-owned checkout install.sh recorded (for example /opt/qargi). Without \-\-approved it fetches the target, shows the commits and files that would change and prints a plan token. With \-\-plan TOKEN \-\-approved "..." it applies exactly that: a branch on the current branch moves forward only (fast\-forward), another branch is checked out at its tip, a tag is checked out detached; install.sh \-\-user then runs as you (it refreshes every runtime installed, the default runtime when none is) and the members to refresh are listed. The git commands that write into the checkout run through sudo (QARGI_SUDO names another command). When the members file (~/.qargi/config/agents.json) is not in the current shape, which every agent verb refuses, the plan and the end of the upgrade say so and how to redo it; nothing is changed for that. After the members to refresh, the end of the upgrade lists, one line each, the skills of your library that qargi ships and whose copy differs from the shipped one, with the command that takes the shipped text (it only reports; see qargi help skill check). A member or agent cannot use it.
 .RS
 .TP
 .BI "\-\-branch " "BRANCH"
