@@ -601,6 +601,28 @@ class RegistryFormat(Tmp):
         self.assertEqual(run("manifest")[:2], (0, text))
         self.assertEqual(run("manifest", "--check"), (0, "", ""))
 
+    def test_a_tree_without_its_frozen_copies_makes_no_manifest_and_says_why(self):
+        # a pinned kind whose frozen copy of its integer is not there (an install made with --copy leaves tests/ out): findings, never `frozen: {}` in silence
+        self.put("qargi-marshal-check.json", self.reg())
+        fs = J.frozen_missing(self.dir)
+        self.assertEqual([(f.where, f.rule) for f in fs], [("qargi-marshal-check.json", "directory-unreadable")])
+        self.assertIn("v1/registry.json", fs[0].message)
+        r = self.reg()
+        r["kind"], r["status"] = "qargi-second", "draft"
+        r["document"]["properties"]["kind"] = {"const": "qargi-second"}
+        self.put("qargi-second.json", r)
+        self.assertEqual(len(J.frozen_missing(self.dir)), 1)      # a draft has none and needs none
+        self.assertEqual(J.frozen_missing(), [])                  # this checkout has them all
+        # the command line of a copy of lib/ with no tests/ next to it
+        top = os.path.join(self.dir, "copy")
+        shutil.copytree(LIB, os.path.join(top, "lib"), ignore=shutil.ignore_patterns("__pycache__"))
+        for args in (("manifest",), ("manifest", "--check")):
+            p = subprocess.run([sys.executable, "-B", "-I", os.path.join(top, "lib", "jsonkind.py")] + list(args), capture_output=True, text=True)
+            self.assertEqual(p.returncode, 1, args)
+            self.assertEqual(p.stdout, "")
+            self.assertIn("the frozen copy of qargi-handoff schema", p.stderr)
+            self.assertIn("without tests/", p.stderr)
+
     def test_every_rule_has_a_sentence(self):
         for r in RULE_NAMES:
             self.assertTrue(J.RULES[r].strip(), r)

@@ -725,6 +725,23 @@ def frozen_hashes(kind, d=KINDS_DIR):
     return out
 
 
+def frozen_missing(d=KINDS_DIR):
+    """The findings for each pinned kind of d whose frozen copy of its live integer is not where the fixtures belong (tests/fixtures/json/KIND/vN/registry.json next to
+    lib/kinds): the manifest of such a tree would say `frozen: {}` for a pinned kind and `manifest --check` would call the committed file different with no reason, as
+    in an install made with `install.sh --copy`, which leaves tests/ out. [] when every pinned kind has it."""
+    out = []
+    for kind in kind_names(d):
+        try:
+            with open(registry_path(kind, d), "rb") as f:
+                reg, fs = check_text(f.read())
+        except OSError:
+            continue
+        if reg is not None and reg["status"] == "pinned" and str(reg["schema"]) not in frozen_hashes(kind, d):
+            out.append(Finding("directory-unreadable", "$", "the frozen copy of %s schema %d is not at %s (a tree without tests/, such as an install made with --copy, cannot make or check the manifest)" % (
+                kind, reg["schema"], os.path.join(fixtures_dir(d), kind, "v%d" % reg["schema"], "registry.json")), kind + ".json"))
+    return out
+
+
 def manifest(d=KINDS_DIR):
     """-> (text, findings): the manifest of the registry files of d as the file lib/kinds/MANIFEST.json holds it (text is None when a registry file is
     not well formed or d holds none: the findings say which). One entry for each kind, sorted by kind: {kind, status, schema, sha256 of the file's bytes,
@@ -897,6 +914,10 @@ def main(argv):
         if argv in (["manifest"], ["manifest", "--check"]):
             text, fs = manifest()
             if text is None:
+                report(fs, "lib/kinds")
+                return 1
+            fs = frozen_missing()
+            if fs:
                 report(fs, "lib/kinds")
                 return 1
             if argv == ["manifest"]:
