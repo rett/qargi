@@ -157,8 +157,8 @@ fast | par | 300 | 14 | bash tests/test_marshal_hook.sh | lib/marshal*.sh lib/ma
 fast | par | 300 | 6 | python3 tests/test_marshal_batch.py | lib/marshal*.py
 full | par | 300 | 40 | bash tests/test_marshal_batch.sh | lib/marshal*.sh lib/marshal*.py
 full | par | 300 | 17 | python3 tests/test_marshal_startup.py | lib/marshal*.sh lib/marshal*.py tests/startup-budget.txt
-# The shape of a shared record and what is done with the shapes before it (old switches, refs, local files and provisional claims; a moved state; a 0.3.10 machine beside): 64s alone on this host (not the reference machine); budget ceil(64 * 1.10) = 71s.
-full | par | 300 | 71 | bash tests/test_marshal_shape.sh | lib/marshal*.sh lib/marshal*.py lib/instance_id.py lib/feature.sh lib/refusals.json
+# The shape of a shared record and what is done with the shapes before it (old switches, refs, local files and provisional claims; a moved state; a 0.3.10 machine beside): 79.4s alone on this host (not the reference machine) after the cases of 0.3.12 were added; budget 80s.
+full | par | 300 | 80 | bash tests/test_marshal_shape.sh | lib/marshal*.sh lib/marshal*.py lib/instance_id.py lib/feature.sh lib/refusals.json
 # The remote of the shared records (enable --remote, the stamp, what a change of remote resets): 35s alone on this host (not the reference machine); budget ceil(35 * 1.10) = 39s.
 full | par | 300 | 39 | bash tests/test_marshal_remote.sh | lib/marshal*.sh lib/marshal*.py lib/instance_id.py lib/refusals.json
 # Isolate this long workflow test from the parallel pool.

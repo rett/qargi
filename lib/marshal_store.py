@@ -461,6 +461,7 @@ class LocalBackend:
                 return res
             if (r2_rec(path) or {}).get("rev", 0) != (rec or {}).get("rev", 0):
                 raise Refuse("feature %s changed while it was being updated; try again" % name)
+            new.pop(MIRROR_KEY, None)      # what the local backend writes is a record of its own, not a copy of a shared one
             new["record"] = RECORD_V
             new["rev"] = rev0 + 1
             new["updated_at"] = iso(ctx.t)
@@ -525,7 +526,8 @@ def names_text(names):
     return ", ".join(clean(n) for n in names[:5]) + (", ..." if len(names) > 5 else "")
 
 
-NOTE_KEYS = ("state", "done_seen")           # keys of the local note of a claim that was not pushed; never part of a pushed record
+MIRROR_KEY = "mirrored"                       # true in a local file that the refs backend wrote as a copy of a shared record (lib/marshal_refs.py reads it, as mirror_files); the local backend drops it when it rewrites the file
+NOTE_KEYS = ("state", "done_seen", MIRROR_KEY)   # keys of the local note of a claim that was not pushed, and the mark of a copy; never part of a pushed record
 REFS_MOD = None
 
 
@@ -953,7 +955,7 @@ class RefsBackend:
 
     def provisional(self, ctx, name):
         rec = soft_rec(ctx.path(name))
-        return rec if rec and rec.get("state") == "provisional" and is_r2(rec) else None
+        return rec if rec and rec.get("state") == "provisional" and local_r2(rec) else None
 
     def get(self, ctx, name):
         snap = self.snapshot(ctx)
@@ -996,12 +998,15 @@ class RefsBackend:
 
     def mirror(self, ctx, name, rec, state=None):
         """Write the local file. A provisional note also keeps the done/<name> oid the cache showed when the claim was made: a
-        claim is dropped on settling only when another machine finished the feature since."""
+        claim is dropped on settling only when another machine finished the feature since. A copy of a shared record carries "mirrored": true, which tells it from a record
+        the local backend wrote (a change of remote removes the copies and keeps those)."""
         rec = {k: v for k, v in rec.items() if not k.startswith("_") and k not in NOTE_KEYS}
         if state:
             rec["state"] = state
             if state == "provisional":
                 rec["done_seen"] = self.done_oid(name)
+        else:
+            rec[MIRROR_KEY] = True
         write_local(ctx.path(name), rec)
 
     def signer(self, ctx):
@@ -1057,8 +1062,9 @@ class RefsBackend:
         retried, last = False, ""
         signer = self.signer(ctx)
         old_prov = soft_rec(path)
-        if old_prov and old_prov.get("state") == "provisional" and not is_r2(old_prov):
-            # a claim that was never pushed, made before 0.3.11: it is never pushed or adopted (its lead has no instance), only dropped
+        if old_prov and old_prov.get("state") == "provisional" and not local_r2(old_prov):
+            # a claim that was never pushed, of the shape before 0.3.11 (no "record": 2, or a lead with a user or a host, or one with no valid instance): it is never pushed or
+            # adopted (a shared record names no user and no host), only dropped
             os.unlink(path)
             print("qargi: the provisional claim of %s was made before 0.3.11 and was dropped, not pushed: claim it again" % name, file=sys.stderr)
         for _ in range(5):
@@ -2180,7 +2186,7 @@ def old_provisional(a):
     for f in entries:
         if f.startswith(prefix) and f.endswith(".json") and NAME_RE.match(f[len(prefix):-5]):
             rec = soft_rec(os.path.join(a.state, "features", f))
-            if rec and rec.get("state") == "provisional" and rec.get("record") != RECORD_V:
+            if rec and rec.get("state") == "provisional" and not local_r2(rec):
                 out.append(f[len(prefix):-5])
     return out
 
