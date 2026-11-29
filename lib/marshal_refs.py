@@ -680,9 +680,13 @@ def cache_refs(repo):
     return [r for r in out.decode("utf-8", "replace").splitlines() if r.startswith("refs/qargi/")] if rc == 0 else []
 
 
+MIRROR_KEY = "mirrored"      # the mark the refs backend writes into a local copy of a shared record (marshal_store.RefsBackend.mirror); the local backend drops it on a rewrite
+
+
 def mirror_files(state, project):
-    """The local copies of the shared records of this project that a claim, a take or a settling wrote under features/ (P-NAME.json of this release's shape and not a provisional
-    claim, which is this machine's own and is claimed again). They show what the remote of the stamp held: another remote's are not read."""
+    """The local copies of the shared records of this project that a claim, a take or a settling of the refs backend wrote under features/ (P-NAME.json of this release's shape
+    with "mirrored": true, and not a provisional claim, which is this machine's own and is claimed again). They show what the remote of the stamp held: another remote's are
+    not read. A file the local backend wrote (while the marshal was disabled) has no mark and stays, and so does a copy written before 0.3.12, which had none."""
     out, prefix, d = [], project + "-", os.path.join(state, "features")
     try:
         entries = sorted(os.listdir(d))
@@ -696,14 +700,14 @@ def mirror_files(state, project):
                 rec = json.load(fh)
         except (OSError, ValueError):
             continue
-        if isinstance(rec, dict) and type(rec.get("record")) is int and rec["record"] == 2 and rec.get("state") != "provisional":
+        if isinstance(rec, dict) and type(rec.get("record")) is int and rec["record"] == 2 and rec.get("state") != "provisional" and rec.get(MIRROR_KEY) is True:
             out.append(os.path.join(d, f))
     return out
 
 
 def cache_files(state, project, moved=False):
     """The local files that belong to the cache of one remote's records and that a change of remote empties: the observation cache and the r2 acceptance marks (those that exist),
-    and, when the remote changes (`moved`: a stamp names another one), the local copies of its records."""
+    and, when the remote changes (`moved`: a stamp names another one), the local copies of its records (those the refs backend marked)."""
     files = [p for p in (observed_path(state, project), marks_path(state, project)) if os.path.lexists(p)]
     return files + (mirror_files(state, project) if moved else [])
 
@@ -711,7 +715,7 @@ def cache_files(state, project, moved=False):
 def reset_cache(repo, state, project, remote):
     """The reset of an enable that changes the remote of the shared records (or the first one of this release): every local ref under refs/qargi/ is deleted (local
     only; nothing is pushed), then the observation cache and the r2 acceptance marks, and, when the stamp named another remote, the local copies of that remote's records
-    (a handoff that cannot read the new remote shows the local files, and must not show those), then the stamp is written naming `remote` with no fetch yet, so this
+    (the files marked "mirrored"; a handoff that cannot read the new remote shows the local files, and must not show those), then the stamp is written naming `remote` with no fetch yet, so this
     machine trusts the first signed records it sees there. Held under the lock of the cache. -> (refs deleted, files deleted)."""
     os.makedirs(os.path.join(state, "features"), mode=0o700, exist_ok=True)
     with open(os.path.join(state, "features", ".refs-%s.lock" % project), "a") as lk:

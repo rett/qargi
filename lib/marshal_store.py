@@ -461,6 +461,7 @@ class LocalBackend:
                 return res
             if (r2_rec(path) or {}).get("rev", 0) != (rec or {}).get("rev", 0):
                 raise Refuse("feature %s changed while it was being updated; try again" % name)
+            new.pop(MIRROR_KEY, None)      # what the local backend writes is a record of its own, not a copy of a shared one
             new["record"] = RECORD_V
             new["rev"] = rev0 + 1
             new["updated_at"] = iso(ctx.t)
@@ -525,7 +526,8 @@ def names_text(names):
     return ", ".join(clean(n) for n in names[:5]) + (", ..." if len(names) > 5 else "")
 
 
-NOTE_KEYS = ("state", "done_seen")           # keys of the local note of a claim that was not pushed; never part of a pushed record
+MIRROR_KEY = "mirrored"                       # true in a local file that the refs backend wrote as a copy of a shared record (lib/marshal_refs.py reads it, as mirror_files); the local backend drops it when it rewrites the file
+NOTE_KEYS = ("state", "done_seen", MIRROR_KEY)   # keys of the local note of a claim that was not pushed, and the mark of a copy; never part of a pushed record
 REFS_MOD = None
 
 
@@ -996,12 +998,15 @@ class RefsBackend:
 
     def mirror(self, ctx, name, rec, state=None):
         """Write the local file. A provisional note also keeps the done/<name> oid the cache showed when the claim was made: a
-        claim is dropped on settling only when another machine finished the feature since."""
+        claim is dropped on settling only when another machine finished the feature since. A copy of a shared record carries "mirrored": true, which tells it from a record
+        the local backend wrote (a change of remote removes the copies and keeps those)."""
         rec = {k: v for k, v in rec.items() if not k.startswith("_") and k not in NOTE_KEYS}
         if state:
             rec["state"] = state
             if state == "provisional":
                 rec["done_seen"] = self.done_oid(name)
+        else:
+            rec[MIRROR_KEY] = True
         write_local(ctx.path(name), rec)
 
     def signer(self, ctx):

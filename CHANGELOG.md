@@ -7,6 +7,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Fixed
+- An applied `marshal enable` on another remote, after a `marshal disable`, no longer removes the records that the local backend wrote while the marshal was disabled. It removes only the local copies that the refs backend wrote of the old remote's records: those files now carry `"mirrored": true` (a local key, never pushed, which the local backend drops when it rewrites a file), and the plan says so. A copy written before 0.3.12 has no mark and is kept; remove it yourself.
 - On the refs backend, a local provisional claim file that says `"record": 2` but whose lead names a user or a host, or no valid instance id, is of the shape before 0.3.11, like a local file of the local backend: it is dropped with the usual warning and never pushed to `refs/qargi/r2/` (it would have put the OS user and host name on the shared remote, where every reader rejects the record). The plan of `marshal enable` lists such a file with the old provisional claims.
 
 ## [0.3.11] - 2026-11-28
