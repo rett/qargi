@@ -376,7 +376,7 @@ case $verb in
     for b in $branches; do
       n=${b#feature/}; pj=$DA_STATE/features/$PROJ-$n.json
       ld=$(printf '%s\n' "$leads" | awk -v n="$n" '$1 == n && $2 ~ /^lead=/ {print substr($2, 6); exit}')
-      echo "$b: $(g rev-list --count "develop..$b") ahead, $(g rev-list --count "$b..develop") behind develop; $([ -f "$pj" ] && jq -r 'if .record == 2 and (.lead == null or (.lead | type == "object" and (.instance | type == "string" and test("^[A-Za-z0-9._@:+-]{1,128}$")) and has("user") == false and has("host") == false)) then (.purpose | if . == "" or . == null then "no purpose recorded" else . end) else "no purpose recorded" end' "$pj" 2>/dev/null || echo "no purpose recorded")${ld:+ [lead $ld]}"
+      echo "$b: $(g rev-list --count "develop..$b") ahead, $(g rev-list --count "$b..develop") behind develop; $([ -f "$pj" ] && jq -r 'if (.record | tojson) == "2" and (.lead == null or (.lead | type == "object" and (.instance | type == "string" and test("\\A[A-Za-z0-9._@:+-]{1,128}\\z")) and has("user") == false and has("host") == false)) then (.purpose | if . == "" or . == null then "no purpose recorded" else . end) else "no purpose recorded" end' "$pj" 2>/dev/null || echo "no purpose recorded")${ld:+ [lead $ld]}"
       g diff --name-only "develop...$b" > "$DA_STATE/.files.$$.$n" 2>/dev/null || true
     done
     any=''

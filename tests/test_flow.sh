@@ -151,6 +151,12 @@ for lead in '{"id":"bob","user":"u","host":"h","since":"2026-01-01T00:00:00Z","w
 done
 jq '.lead = {id:"bob", instance:"i-1", since:"2026-01-01T00:00:00Z"} | .purpose = "second theme"' "$T/c2.keep" > "$T/s/features/app-c2.json"
 out=$($F list 2>&1); grep -q "feature/c2: .*second theme" <<<"$out" && ok "list: a lead of this release (an instance, no user, no host) keeps the purpose shown" || no "list of a lead of this release: $out"
+# the marshal reads the file with Python's rules: an instance id with a trailing newline, or "record": 2.0, is not a record of this release, and the list agrees
+jq '.lead = {id:"bob", instance:"i-1\n", since:"2026-01-01T00:00:00Z"} | .purpose = "second theme"' "$T/c2.keep" > "$T/s/features/app-c2.json"
+out=$($F list 2>&1); { grep -q "feature/c2: .*no purpose recorded" <<<"$out" && ! grep -q "second theme" <<<"$out"; } && ok "list: an instance id with a trailing newline is not a lead of this release (no purpose shown)" || no "list of an instance with a newline: $out"
+jq '.lead = {id:"bob", instance:"i-1", since:"2026-01-01T00:00:00Z"} | .purpose = "second theme"' "$T/c2.keep" | sed 's/"record": 2,/"record": 2.0,/' > "$T/s/features/app-c2.json"
+grep -q '"record": 2.0,' "$T/s/features/app-c2.json" || no "setup: the record key was not rewritten as 2.0: $(cat "$T/s/features/app-c2.json")"
+out=$($F list 2>&1); { grep -q "feature/c2: .*no purpose recorded" <<<"$out" && ! grep -q "second theme" <<<"$out"; } && ok "list: \"record\": 2.0 is not a record of this release (no purpose shown)" || no "list of record 2.0: $out"
 cp "$T/c2.keep" "$T/s/features/app-c2.json"
 $F verify c1 >/dev/null 2>&1; t=$($F finish c1 | tok); $F finish c1 --plan "$t" --approved go >/dev/null 2>&1
 $F status c2 | grep -q "1 commit(s) ahead of develop, [1-9][0-9]* behind" && ok "after c1 landed, c2 is behind develop" || no "behind: $($F status c2)"
