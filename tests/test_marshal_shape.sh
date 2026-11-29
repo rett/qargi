@@ -168,6 +168,12 @@ printf '%s\n' "$(old_rec pr2 alice | jq -c '. + {state: "provisional", done_seen
 P0=$(npush); XE a marshal set pr2 --as alice --goal x >/dev/null 2>&1
 { [ ! -e "$(S a)/features/app-pr2.json" ] && [ "$(oref refs/qargi/r2/features/pr2)" = none ] && [ "$(npush)" = "$P0" ] && grep -q "provisional claim of pr2 was made before 0.3.11 and was dropped, not pushed" "$T/e"; } && ok "one put back by hand is dropped by the next verb on it: nothing is pushed or adopted" || no "SPEC old provisional dropped (pushes $P0 -> $(npush)): $(ls "$(S a)/features") $(out)"
 
+# a provisional file of record 2 whose lead has a user and a host (a hand edit; a 0.3.10 binary cannot make one) is of the shape before as well: never pushed, dropped
+printf '%s\n' "$(new_rec pr1 alice | jq -c '.lead += {user: "u", host: "h"} | . + {state: "provisional", done_seen: null}')" > "$(S a)/features/app-pr1.json"
+XE a marshal enable; grep -q "provisional claim file(s) made before 0.3.11 (never pushed): pr1" "$T/o" && ok "the plan of enable lists a provisional file of record 2 with a user and a host in its lead" || no "SPEC plan lists provisional with user/host: $(out)"
+P0=$(npush); XE a marshal set pr1 --as alice --goal x >/dev/null 2>&1
+{ [ ! -e "$(S a)/features/app-pr1.json" ] && [ "$(oref refs/qargi/r2/features/pr1)" = none ] && [ "$(npush)" = "$P0" ] && grep -q "provisional claim of pr1 was made before 0.3.11 and was dropped, not pushed" "$T/e"; } && ok "that file is dropped by the next verb on it like an old one: nothing is pushed" || no "SPEC provisional with user/host (pushes $P0 -> $(npush)): $(ls "$(S a)/features") origin $(oref refs/qargi/r2/features/pr1) $(out)"
+
 # ============================================================ (6) the local backend: old files are not rows, a claim replaces one
 mkdir -p "$(S l)/features"
 OWN l disable >/dev/null 2>&1

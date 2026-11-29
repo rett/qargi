@@ -953,7 +953,7 @@ class RefsBackend:
 
     def provisional(self, ctx, name):
         rec = soft_rec(ctx.path(name))
-        return rec if rec and rec.get("state") == "provisional" and is_r2(rec) else None
+        return rec if rec and rec.get("state") == "provisional" and local_r2(rec) else None
 
     def get(self, ctx, name):
         snap = self.snapshot(ctx)
@@ -1057,8 +1057,9 @@ class RefsBackend:
         retried, last = False, ""
         signer = self.signer(ctx)
         old_prov = soft_rec(path)
-        if old_prov and old_prov.get("state") == "provisional" and not is_r2(old_prov):
-            # a claim that was never pushed, made before 0.3.11: it is never pushed or adopted (its lead has no instance), only dropped
+        if old_prov and old_prov.get("state") == "provisional" and not local_r2(old_prov):
+            # a claim that was never pushed, of the shape before 0.3.11 (no "record": 2, or a lead with a user or a host, or one with no valid instance): it is never pushed or
+            # adopted (a shared record names no user and no host), only dropped
             os.unlink(path)
             print("qargi: the provisional claim of %s was made before 0.3.11 and was dropped, not pushed: claim it again" % name, file=sys.stderr)
         for _ in range(5):
@@ -2180,7 +2181,7 @@ def old_provisional(a):
     for f in entries:
         if f.startswith(prefix) and f.endswith(".json") and NAME_RE.match(f[len(prefix):-5]):
             rec = soft_rec(os.path.join(a.state, "features", f))
-            if rec and rec.get("state") == "provisional" and rec.get("record") != RECORD_V:
+            if rec and rec.get("state") == "provisional" and not local_r2(rec):
                 out.append(f[len(prefix):-5])
     return out
 
