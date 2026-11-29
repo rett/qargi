@@ -68,13 +68,27 @@ kill_bg() {
 # Waiting for a writer that is blocked on a lock. A fixed `sleep` guesses how long the writer takes to reach the lock: too short on a slow host
 # (the test then looks at a writer that has not blocked yet), too long on a fast one. The kernel knows: a process blocked on a lock is a line
 # of /proc/locks that begins "N: ->" and carries the device and inode of the lock file (Linux only, as flock and the rest of the suite).
-# lock_waiters FILE: prints the number of processes blocked on a lock of FILE; fails (and prints 0) when FILE does not exist. A line names the
-# file by device and inode: the inode must be equal, and the device too, except where one side is an anonymous device (major number 0, which
-# btrfs and an overlay report to stat and not to /proc/locks): the inode alone decides then.
+# lock_table_waiters DEV INO: reads a lock table (the format of /proc/locks) on its standard input and prints the number of processes blocked on a
+# lock of the file DEV:INO (DEV as stat gives it, "MM:mm" in hex). A line names the file by device and inode. The device decides, and the inode
+# with it: the lines of the table with this device and inode (a holder's or a waiter's) are the file's. Only when no line of the table has this
+# device exactly is the inode alone taken, and only for a line with an anonymous device (major number 0), or when stat reports one: btrfs and an
+# overlay report one device to stat and another to /proc/locks. With an exact match, the file of another filesystem that has the same inode
+# number (a tmpfs, a btrfs subvolume) is not counted.
+lock_table_waiters() {
+  awk -v dev="$1" -v ino="$2" '
+    { for (i = 3; i <= NF; i++) {
+        if (split($i, q, ":") != 3 || q[3] != ino) continue
+        if (q[1] ":" q[2] == dev) { exact = 1; if ($2 == "->") ne++ }
+        else if ($2 == "->" && (q[1] ~ /^0+$/ || dev ~ /^00:/)) nl++
+        break } }
+    END { print (exact ? ne : nl) + 0 }'
+}
+# lock_waiters FILE: prints the number of processes blocked on a lock of FILE (lock_table_waiters over /proc/locks); fails (and prints 0) when
+# FILE does not exist.
 lock_waiters() {
   local dev ino
   dev=$(printf '%02x:%02x' "$(stat -c %Hd "$1")" "$(stat -c %Ld "$1")") && ino=$(stat -c %i "$1") || { echo 0; return 1; }
-  awk -v dev="$dev" -v ino="$ino" '$2 == "->" { for (i = 3; i <= NF; i++) { split($i, q, ":"); if (q[3] == ino && (q[1] ":" q[2] == dev || q[1] ~ /^0+$/ || dev ~ /^00:/)) { n++; break } } } END { print n + 0 }' /proc/locks
+  lock_table_waiters "$dev" "$ino" < /proc/locks
 }
 # wait_lock_waiters FILE N [PID...]: polls (50 ms) until at least N processes are blocked on a lock of FILE (status 0). Stops at once with
 # status 1 when one of the PIDs (the writers the test started) has ended before that, since a writer that ended did not block, and with
