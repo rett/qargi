@@ -321,7 +321,7 @@ make_repo "$T/rdelta"; lproj delta "$T/rdelta"
 $DA agent add rune --roles build --project delta >/dev/null 2>&1 && $DA agent add dusk --roles write --project delta >/dev/null 2>&1 && ok "setup: delta has two members" || no "setup delta: agent add"
 python3 -I "$SE" approved set delta '{"fds":"ci-like"}' --by test --state "$T/s" >/dev/null
 DM=$T/s/render/delta/fakelink.agents
-delta_fp() { ( cd "$T" && { find c s -type f \( -path '*delta*' \) ! -name audit.log ! -path 's/plans/*' -print0 | sort -z | xargs -0 sha256sum; sha256sum c/agents.json s/verify-env.json; } ) | sha256sum; }
+delta_fp() { ( cd "$T" && { find c s -type f \( -path '*delta*' \) ! -name audit.log ! -name '*.lock' ! -path 's/plans/*' -print0 | sort -z | xargs -0 sha256sum; sha256sum c/agents.json s/verify-env.json; } ) | sha256sum; }
 delta_audit() { jq -c --arg k "$1" 'select(.verb == "project:remove" and (.detail | startswith("delta")) and (.detail | test($k)))' "$T/s/audit.log" 2>/dev/null | wc -l; }
 held_apply() { # HOLDPATH TOKEN WORDS : start the apply with the hold, return when it reached the point; the caller changes things, creates HOLDPATH.go and calls wait_apply
   rm -f "$1.reached" "$1.go"
@@ -378,6 +378,28 @@ if [ "$(id -u)" != 0 ]; then
   { [ $rc = 0 ] && [ ! -e "$T/c/projects/theta.json" ] && jq -e '.projects | has("theta") | not' "$T/s/verify-env.json" >/dev/null; } && ok "with the directory writable again a new plan finishes it and the entry is gone" || no "forget again: rc=$rc $(out)"
   before=$(alpha_all)
 else ok "(running as root: the read-only state directory case is skipped)"; fi
+
+# --- the lock of the answers (projects/.NAME.lock): the removal takes it before the verify.environment lock and holds it to the end, so it waits for a change that holds it, and a
+# project id that comes meanwhile waits for the removal and then finds nothing to write back (the removed project is not brought back by it)
+make_repo "$T/riota"; lproj iota "$T/riota"
+run "$DA" project remove iota; toki=$(tokof); LKI=$T/c/projects/.iota.lock
+flock -x "$LKI" sleep 4 & hp=$!; sleep 0.5
+"$DA" project remove iota --plan "$toki" --approved "retire iota" >"$T/o" 2>"$T/e" & rp=$!; sleep 1.5
+if kill -0 $rp 2>/dev/null && [ -f "$T/c/projects/iota.json" ]; then waited=waited; else waited=ran; fi
+wait $hp; wait $rp; rc=$?
+{ [ "$waited" = waited ] && [ $rc = 0 ] && [ ! -e "$T/c/projects/iota.json" ] && grep -q "^removed project iota" "$T/o"; } \
+  && ok "the removal waits for the lock another change holds (the answers stay while it waits) and then goes through" || no "remove under a held lock ($waited, rc=$rc): $(out)"
+[ -e "$LKI" ] && [ ! -s "$LKI" ] && ok "the lock file stays, empty, after the removal (a waiter on a deleted lock file would not exclude the one that makes it anew)" || no "lock file after the removal: $(ls -la "$LKI" 2>&1)"
+
+make_repo "$T/rkappa"; lproj kappa "$T/rkappa"
+run "$DA" project remove kappa; tokk=$(tokof); rm -f "$T/holdk.reached" "$T/holdk.go"
+QARGI_TEST_REMOVE_HOLD=$T/holdk "$DA" project remove kappa --plan "$tokk" --approved "retire kappa" >"$T/o" 2>"$T/e" & rp=$!
+for _ in $(seq 100); do [ -e "$T/holdk.reached" ] && break; sleep 0.1; done
+"$DA" project id kappa >"$T/oi" 2>"$T/ei" & ip=$!; sleep 1.5       # the removal is at its hold (it has the lock); the id begins now
+if kill -0 $ip 2>/dev/null && ! jq -e 'has("id")' "$T/c/projects/kappa.json" >/dev/null; then waited=waited; else waited=ran; fi
+: > "$T/holdk.go"; wait $rp; rc=$?; wait $ip; irc=$?
+{ [ "$waited" = waited ] && [ $rc = 0 ] && [ $irc != 0 ] && [ ! -e "$T/c/projects/kappa.json" ] && [ -z "$(cat "$T/oi")" ] && [ -z "$(find "$T/c/projects" -name '.set.*')" ]; } \
+  && ok "a project id started during the removal waits for it, then fails: the removed project does not come back, no id is printed, no temporary file stays" || no "id during a removal ($waited, rc=$rc, id rc=$irc): $(cat "$T/oi" "$T/ei"; ls -a "$T/c/projects")"
 
 # --- a runtime that keeps its member files in the checkout (link none, like .claude/agents/NAME.md of Claude Code): the apply deletes those files and says so
 LIB2=$T/c/packs/providers/fakein; mkdir -p "$LIB2"

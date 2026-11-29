@@ -17,7 +17,7 @@ fast | par | 300 | 5 | bash tests/test_canon_reach.sh | lib/canon.sh lib/canon.p
 full | par | 300 | 21 | python3 tests/test_tiers.py | lib/tiers.py
 full | par | 300 | 33 | bash tests/test_models.sh
 full | par | 366 | 158 | bash tests/test_no_default_provider.sh
-full | par | 654 | 244 | python3 tests/test_provider.py | lib/provider.sh lib/provider.py tests/dummy_signin.py
+full | par | 654 | 244 | python3 tests/test_provider.py | lib/provider.sh lib/provider.py tests/dummy_signin.py lib/gated_answers.py lib/answers_lock.py
 # Member snapshots: 48 snapshot/ownership cases measured 198.246s by the native lead; ceil = 199s, budget ceil(199 * 1.10) = 219s, timeout 480s.
 full | par | 480 | 219 | python3 tests/test_member_skills.py | lib/member_skills.py lib/attempts.py lib/local_run.py lib/local.sh lib/gated_answers.py lib/packs.sh lib/project.sh lib/provider.py lib/providers/* lib/packs_check.py lib/packs_compat.py lib/packs_mcp.py lib/packs_render.py lib/conformance/review.py lib/prepared_request.py lib/paths.py lib/linker.py lib/role.py lib/agent.sh lib/lib.sh lib/model-defaults.json lib/project_profile.py lib/render.py lib/procenv.py roles/*/* agents/member* contract/*.md tests/prepared_request_cases.py tests/member_skills_fixture.py tests/attempt_fixture.py tests/hermetic.py tests/hermetic.sh tests/dummy_signin.py
 fast | par | 300 | 8 | python3 tests/test_render.py | lib/render.py
@@ -61,7 +61,7 @@ fast | par | 300 | 2 | python3 tests/test_procenv.py | lib/procenv.py lib/env_ch
 fast | par | 300 | 22 | python3 tests/test_suite_env.py | lib/suite_env.py lib/procenv.py lib/paths.py lib/lib.sh
 # verify.environment in the flow verbs: the seam, the cpu codes, the waiver, the record and its staleness, a hand-edited answers file, the off case against what the tree before the feature printed, and the real scope where systemd makes one; about 30 verifies of a scratch project. Measured 100 and 108s on two runs beside another suite on the reference machine (78s before the rework alone): budget 110s, the timeout 3 times that.
 full | par | 330 | 110 | bash tests/test_suite_env_flow.sh | lib/gitflow.sh lib/feature.sh lib/release.sh lib/history.py lib/suite_env.py tests/fixtures/fake-systemd-run tests/fixtures/suite-env-off.golden
-fast | par | 300 | 6 | python3 tests/test_cloud.py | lib/cloud.py
+fast | par | 300 | 6 | python3 tests/test_cloud.py | lib/cloud.py lib/answers_lock.py
 fast | par | 300 | 6 | python3 tests/test_upgrade.py | lib/upgrade.sh lib/install_record.py
 full | par | 300 | 36 | python3 tests/test_supervise.py | lib/supervise.sh lib/supervise.py lib/procenv.py
 full | par | 300 | 17 | bash tests/test_prompt.sh

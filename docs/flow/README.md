@@ -181,9 +181,13 @@ No route changes it once stored:
 - `project init --force` and `project attach --force` onto stored answers without an id leave the id unset; only `qargi project id NAME` makes it.
 - `project remove` removes the answers, so a project stored again under the name is a new project with a new id.
 
-Every change of an answers file (`project id`, `set`, `unset`, `init` and `attach --force`, `new`, `import`) holds an exclusive lock on
-`~/.qargi/config/projects/.NAME.lock` from the read of the stored answers to the write, so a `set` cannot write back a copy that lacks an id made at
-the same moment.
+Every route that reads the stored answers of a project and writes them back holds an exclusive lock on `~/.qargi/config/projects/.NAME.lock` from
+the read to the write, so none can write back a copy that lacks an id made at the same moment. The routes: `project id`, `set`, `unset`,
+`init` and `attach --force`, `new`, `import`, `project remove` (so a `project id` that runs beside it cannot write the answers back and bring the
+project back), `cloud set` and `cloud unset`, and the stores behind `provider enable`, `provider disable`, `provider accept` and `packs member-skills`.
+Each reads the answers again once it has the lock, and takes it before any other lock of the verb (the lock of `verify.environment`). The lock file
+is never removed, not by `project remove` either: it stays, empty, because a waiter on a deleted lock file and a process that makes it anew would both
+hold "the lock".
 
 Because no route changes an id, two machines that each made an id for the same project can never import each other's answers: the
 import is refused with `project-id-change`. The way out is `qargi project remove NAME` on one of them and an import of the other's

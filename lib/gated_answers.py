@@ -27,6 +27,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import paths  # noqa: E402
+import answers_lock  # noqa: E402
 
 SURFACES = ("local", "cloud")
 
@@ -59,6 +60,18 @@ def store(project, path, value, conf=None):
         raise Refused("no project named %r" % project)
     pdir = os.path.join(conf, "projects")
     target = os.path.join(pdir, project + ".json")
+    if not os.path.isfile(target):
+        raise Refused("no readable stored answers for project %s" % project)      # before the lock: no lock file is made for a name that has no answers
+    try:
+        # the lock of the answers (lib/answers_lock.py), from the read to the write: the whole file is written back, so an id made meanwhile must not be lost
+        with answers_lock.held(conf, project):
+            _store(project, path, value, conf, pdir, target)
+    except answers_lock.LockError as e:
+        raise Refused(str(e))
+
+
+def _store(project, path, value, conf, pdir, target):
+    """The read, the change, the validation and the write of store(), under the lock."""
     try:
         with open(target) as f:
             doc = json.load(f)

@@ -81,9 +81,13 @@
 PROJ_DIR=$DA_CONF/projects
 verb=${1:-}; shift || true
 
-# answers_lock NAME: an exclusive lock on the answers file of NAME ($PROJ_DIR/.NAME.lock, mode 600), held until the verb ends. Every read-modify-write of the
-# stored answers takes it before the read and keeps it past the mv (project id, set, unset, init and attach --force, new, and transfer.py import), so two
-# of them never write back a copy that lacks what the other stored. Taken before any other lock of a verb (verify_env_lock), never inside it
+# answers_lock NAME: an exclusive lock on the answers file of NAME ($PROJ_DIR/.NAME.lock, mode 600), held until the verb ends. Every change of the stored
+# answers that reads the file and writes it back takes it before the read and keeps it past the write, so two of them never write back a copy that lacks what
+# the other stored (the project id above all). Every route: here, project id, set, unset, init and attach --force, new, and remove (the removal must not be
+# followed by a write of an id that was being made); and outside this file lib/transfer.py (import), lib/cloud.py (cloud set and unset) and lib/gated_answers.py
+# (provider enable, disable and accept, packs member-skills), the last two through lib/answers_lock.py, the same file. Taken before any other lock of a
+# verb (verify_env_lock), never inside it. The lock file is never removed, not even by project remove: a locker that waits on a deleted file and one that makes
+# it anew would both hold "the lock", and the lockers do not check for that
 answers_lock() {
   command -v flock >/dev/null 2>&1 || fail "could not take the lock of the answers of $1: the flock command (util-linux) is not installed, so two changes could not be kept apart; nothing was changed"
   local f=$PROJ_DIR/.$1.lock
@@ -1439,6 +1443,8 @@ PY
       exit 0
     fi
     need_plan "$tok"
+    answers_lock "$n"   # a project id (or any other change of the answers) that is going on finishes before the answers are removed, and none begins before the removal ends: it cannot write them back
+    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown name="$n"      # removed meanwhile by another remove
     verify_env_lock   # a change of verify.environment that is going on meanwhile finishes before the declaration is forgotten, and the removal before the next begins
     # tests only: QARGI_TEST_REMOVE_HOLD=PATH says PATH.reached and waits (30 s at most) for PATH.go, so a test can change what the scan reads between the plan and the removal
     if [ -n "${QARGI_TEST_REMOVE_HOLD:-}" ]; then
