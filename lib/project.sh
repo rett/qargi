@@ -1228,6 +1228,7 @@ PY
       *) echo "qargi: project id could not tell whether this is a member run (the check failed with status $mrc); refused: it stores the id in the answers of the project the lead runs on" >&2; exit 2;;
     esac
     answers_lock "$n"
+    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown name="$n"      # removed meanwhile by a project remove that held the lock: its refusal, not a read error
     cur=$(jq -r 'if type == "object" and .id != null then .id else "" end' "$PROJ_DIR/$n.json") || fail "cannot read the stored answers of $n"
     if [ -z "$cur" ]; then
       cur=$(new_id) && [[ $cur =~ ^[0-9a-f]{32}$ ]] || fail "could not make an id (python3 secrets); nothing changed"
@@ -1254,6 +1255,7 @@ PY
     # the id of the project is made once by qargi and no verb changes it
     case $path in id|id.*) refuse project-id-change name="$n" why=set-or-unset;; esac
     answers_lock "$n"      # the stored answers are read and written back under one lock (a project id made meanwhile is never lost)
+    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown name="$n"      # removed meanwhile by a project remove that held the lock: its refusal, not "invalid"
     # the shared marshal backend is a machine switch with a plan and an audit line, never an answer of the project file
     case $path in marshal.lease_minutes) ;; marshal|marshal.*) die "$path is not a project answer: only marshal.lease_minutes is; to switch the shared backend use 'qargi marshal enable' or 'qargi marshal disable'";; esac
     jq empty >/dev/null 2>&1 <<<"$val" || val=$(jq -Rn --arg v "$val" '$v')
@@ -1344,6 +1346,7 @@ PY
     case $path in id|id.*) refuse project-id-change name="$n" why=set-or-unset;; esac     # the id of the project is made once by qargi and no verb changes it
     case $path in marshal.lease_minutes) ;; marshal|marshal.*) die "$path is not a project answer: only marshal.lease_minutes is; to switch the shared backend use 'qargi marshal enable' or 'qargi marshal disable'";; esac
     answers_lock "$n"      # the stored answers are read and written back under one lock (a project id made meanwhile is never lost)
+    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown name="$n"      # removed meanwhile by a project remove that held the lock: its refusal, not "invalid"
     case $path in verify|verify.*) verify_env_lock;; esac     # before the answers are read: the lock spans the read, the comparison and both writes
     was=$(answer_was "$PROJ_DIR/$n.json" "$path")
     gated=$(gated_path "$path" "$was") || gated=''
