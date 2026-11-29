@@ -109,6 +109,10 @@ class Defect(Exception):
     """The document a verb was about to print breaks its registry file (lib/kinds), or cannot be written as JSON: exit 70, one line, no traceback and no document."""
 
 
+class CacheDefect(Defect):
+    """The cache of the shared records cannot be listed (git for-each-ref failed): exit 70 for status and check; the handoff falls back to the local records."""
+
+
 class Unwritable(Exception):
     """Standard output cannot be written (closed, a closed pipe, a full disk): exit 1, one plain line, no traceback."""
 
@@ -934,7 +938,7 @@ class RefsBackend:
                 lines = {"signers " + file_digest(guard.signers)} if guard else set()
                 feats, done, ignored = R.read(ctx.repo, sane, guard.verify if guard else None, heads, guard.prefetch if guard else None)
             except R.CacheUnreadable as e:
-                raise Defect("the cache of the shared records cannot be read: %s" % e)
+                raise CacheDefect("the cache of the shared records cannot be read: %s" % e)
             bad = {r.rsplit("/", 1)[1] for r, _ in ignored if r.startswith("refs/qargi/r2/features/") and R.name_ok(r.rsplit("/", 1)[1])}
             if guard:
                 view, based, bad = guard.settle(feats, done, ignored, heads, self.persist, ctx.name)
@@ -1119,6 +1123,7 @@ class RefsBackend:
                 raise Refuse("refs/qargi/r2/features/%s exists on the remote but holds no valid record (see the warning above): ask whoever owns the remote to remove it%s" % (
                     name, "; an unsigned record from before integrity was switched on is signed by the owner with: qargi marshal resign %s --approved WORDS" % name if self.integrity == "strict" else ""))
             remote = snap.base.get(name)
+            ctx.read_bytes.pop(path, None)                        # under the lock, and after this call's own writes (the note of a lost create race): read the file again
             prov = self.provisional(ctx, name)
             if prov is not None and why is None:
                 # settle a claim that was not pushed: complete it when the remote still has no such feature, adopt the remote's record when

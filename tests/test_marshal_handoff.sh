@@ -262,6 +262,21 @@ for a in "shared" "shared --json" "--json"; do
   [ $rc = 0 ] && [ "$(snapshot)" = "$before" ] && [ ! -e "$S/features/.refs-app.lock" ] && [ ! -e "$S/features/.observed-app.json" ] && [ ! -e "$S/features/.accepted-r2-app.json" ] \
     && ok "shared marshal: handoff $a on an untouched cache makes no lock file, no observation cache and no acceptance marks" || no "SPEC handoff $a wrote on the refs backend: rc=$rc $(diff <(echo "$before") <(snapshot))"
 done
+# a git that cannot list the refs of the shared records: status and check are exit 70 (tests/test_marshal_json.sh), the handoff falls back to the local records and says so
+mkdir -p "$T/gshim"
+{ echo '#!/bin/sh'; echo 'for a in "$@"; do if [ "$a" = for-each-ref ]; then case " $* " in *" $T_FAIL_REF "*) echo "fatal: refused by the test" >&2; exit 128;; esac; fi; done'; echo "exec $(type -P git) \"\$@\""; } > "$T/gshim/git"; chmod 755 "$T/gshim/git"
+for ref in refs/qargi/r2/features refs/qargi/features; do
+  for a in "f1" "f1 --json" "--json"; do
+    # shellcheck disable=SC2086  # the words of the call
+    run env PATH="$T/gshim:$PATH" T_FAIL_REF="$ref" "$DA" marshal handoff $a; rc=$?
+    case "$a" in
+      *--json*) [ $rc = 0 ] && jq -e '.backend == "local" and .backend_fallback == true and ([.notes[] | select(startswith("the shared records cannot be read") and contains("git for-each-ref failed"))] | length) == 1' "$T/o" >/dev/null \
+        && ok "shared marshal, git cannot list $ref: handoff $a falls back to the local records (backend local, backend_fallback true, a note names the failure)" || no "SPEC handoff $a, for-each-ref $ref fails: rc=$rc $(out)";;
+      *) [ $rc = 0 ] && grep -q "^note: the shared records cannot be read (the cache of the shared records cannot be read: git for-each-ref failed" "$T/o" && grep -q "the local records of this host are shown" "$T/o" \
+        && ok "shared marshal, git cannot list $ref: handoff $a falls back to the local records, with a 'note:' line that says why" || no "SPEC handoff $a, for-each-ref $ref fails: rc=$rc $(out)";;
+    esac
+  done
+done
 echo "not json" > "$S/marshal/app.enabled"
 H f1; rc=$?
 [ $rc = 0 ] && grep -q "^note: the marshal switch cannot be used" "$T/o" && grep -q "alice" "$T/o" && ok "an unreadable switch degrades: a 'note:' line and the local record" || no "SPEC unreadable switch: rc=$rc $(out)"

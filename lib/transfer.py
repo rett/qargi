@@ -9,9 +9,10 @@ component. With a password the whole archive is encrypted by gpg (symmetric AES-
 never into an argument). Import reads the archive as untrusted data: names are checked, everything is extracted into
 memory, hashes must match, and nothing is written before the plan has been shown and you have said yes.
 """
-import datetime, fcntl, getpass, hashlib, io, json, os, re, shutil, subprocess, sys, tarfile, termios, time
+import contextlib, datetime, getpass, hashlib, io, json, os, re, shutil, subprocess, sys, tarfile, termios, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import answers_lock  # noqa: E402  the lock of the stored answers of a project (the one helper of the Python writers)
 import paths as P  # noqa: E402  where the data lives
 import procenv as PE  # noqa: E402  the locked append to the audit log
 import refusal  # noqa: E402  the catalogue of refusals (lib/refusals.json): project-id-change and project-id-taken
@@ -740,22 +741,15 @@ def refuse_id(refused):
     return refusal.refuse("project-id-change", pairs, verb="import", project=project)
 
 
-def lock_answers(names):
-    """An exclusive flock on the answers file of each project (CONF/projects/.NAME.lock, the lock of lib/project.sh answers_lock), taken in name order;
-    returns the open descriptors, which the caller closes (the locks go with them)."""
-    d = os.path.join(CONF, "projects")
-    os.makedirs(d, mode=0o700, exist_ok=True)
-    fds = []
+def lock_answers(stack, names):
+    """Takes the lock of the answers of each project (lib/answers_lock.py, the lock of lib/project.sh answers_lock) in name order, on the ExitStack stack: the
+    locks are held until the stack is closed. A lock that cannot be taken stops the import, and the ones taken are let go."""
     try:
         for n in sorted(names):
-            fd = os.open(os.path.join(d, ".%s.lock" % n), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-            fds.append(fd)
-            fcntl.flock(fd, fcntl.LOCK_EX)
-    except OSError as e:
-        for fd in fds:
-            os.close(fd)
-        die("could not lock the answers of %s (%s); nothing was changed" % (n, e))
-    return fds
+            stack.enter_context(answers_lock.held(CONF, n))
+    except answers_lock.LockError as e:
+        stack.close()
+        die(str(e))
 
 
 def memory_target(project, kind):
@@ -943,16 +937,13 @@ def cmd_import(args):
     approval = "interactive: confirmed at the terminal by %s at %s" % (getpass.getuser(), now())
     # the answers are written under the lock of project.sh (a project id made, or a set done, since the plan was shown is not lost), and the ids are checked again under it
     names = {re.fullmatch(r"config/projects/([^/]+)\.json", p).group(1) for p, a, c in plan if c == "config" and re.fullmatch(r"config/projects/([^/]+)\.json", p) and a in ("add", "change", "delete")}
-    fds = lock_answers(names)
-    try:
+    with contextlib.ExitStack() as locks:
+        lock_answers(locks, names)
         ids, refused = check_ids(archive, comps, projects)
         if refused:
             return refuse_id(refused)
         archive.update(ids)
         done, bdir = apply_plan(plan, archive, projects)
-    finally:
-        for fd in fds:
-            os.close(fd)
     audit("import", "%s from %s: %d added, %d changed, %d removed, %d appended" % (",".join(comps), os.path.basename(file), done["add"], done["change"], done["delete"], done["append"]), approval)
     print("\nDone: %d added, %d changed, %d removed. Backup of what was replaced: %s" % (done["add"], done["change"], done["delete"], bdir))
     if "memories" in comps:
