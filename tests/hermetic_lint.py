@@ -70,16 +70,49 @@ def in_loop_py(lines, i):
 LOOP_WORD = re.compile(r"(?:^|[;&|({)}])\s*(for|while|until|done|do)\b(?![-\w./])")
 
 
+def code_text(text):
+    """The part of a shell line that is code: a trailing unquoted `# ...` comment is cut off and the text of each quoted string that closes is blanked,
+    so a `do`, `done` or `for` in a comment (`start_it   # it starts the job; do not wait here`) or in a message (`no "the step failed (do it again)"`)
+    opens and closes nothing. A quote still open at the end of the text is kept as it is: it is the text of a fake that a test writes, where a loop
+    encloses a wait, or the start of a string of several lines, which is not followed from line to line."""
+    out, buf, q, k = [], [], None, 0
+    while k < len(text):
+        c = text[k]
+        if q:
+            if c == "\\" and q == '"' and k + 1 < len(text):
+                buf.append(text[k:k + 2])
+                k += 2
+                continue
+            if c == q:
+                out.append(" ")
+                q = None
+            else:
+                buf.append(c)
+        elif c in "'\"":
+            q, buf = c, []
+        elif c == "\\" and k + 1 < len(text):
+            out.append(text[k:k + 2])
+            k += 2
+            continue
+        elif c == "#" and (k == 0 or text[k - 1] in " \t;&|("):
+            break
+        else:
+            out.append(c)
+        k += 1
+    if q:
+        out.append(" " + "".join(buf))
+    return "".join(out)
+
+
 def in_loop_sh(lines, i, upto):
     """True when a loop is still open where the command at column upto of line i begins: a `do` with no `done` for it before that point, from the
     top of the file, or a for/while/until on this line whose `do` has not come yet (a wait in the condition: `until [ -e f ] || sleep 1; do :; done`).
     A loop already closed (`... ; done` on this line or on an earlier one) does not enclose the command, however close it is. A for/while/until
-    is read on this line only: on an earlier line the `do` of its own decides, so a word of a message that begins like a loop opens nothing."""
+    is read on this line only: on an earlier line the `do` of its own decides, so a word of a message that begins like a loop opens nothing. Comments
+    and the text of closed quoted strings are not read (code_text), so a trailing `# ...; do not` cannot open a loop that never closes."""
     depth, header = 0, False
     for j in range(i + 1):
-        text = lines[j] if j < i else lines[i][:upto]
-        if comment(text):
-            continue
+        text = code_text(lines[j] if j < i else lines[i][:upto])
         for m in LOOP_WORD.finditer(text):
             word = m.group(1)
             if word == "do":

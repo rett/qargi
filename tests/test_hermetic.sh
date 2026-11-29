@@ -269,7 +269,7 @@ done
   && ok "lint: each line of a sample is found (three shared places, three ways to kill by pattern, three directories not made by the test)" || no "lint: lines found: $lint"
 [ "$(grep -c '^test_absent.sh:' <<<"$lint")" = 7 ] && ok "lint: each of the seven short absent tokens of a sample is found (! grep, && no, a count of 0, an empty capture, one alternative of a pattern)" || no "lint: absent lines found: $lint"
 # a fixed wait after a poll loop that is already closed (the loop before it does not enclose it: the old lint looked three lines back for a loop word and let each of the
-# three pass), and waits inside loops that are still open, in every shape a poll takes (none is a finding, also after a closed loop). The samples are written here, with SLEEP
+# first three pass), and after a line whose trailing comment or message holds the word do (it opens no loop: the last two), and waits inside loops that are still open, in every shape a poll takes (none is a finding, also after a closed loop). The samples are written here, with SLEEP
 # for the word, so that this file holds no wait of its own for the lint to read
 mkdir -p "$T/lintsleep"
 sed 's/SLEEP/sleep/g' > "$T/lintsleep/test_closed.sh" <<'EOF'
@@ -283,6 +283,10 @@ while [ ! -e "$T/ready" ]; do
   step_it
 done
 SLEEP 2
+start_it    # it starts the job; do not wait here
+SLEEP 1
+no "the step failed (do it again)"
+SLEEP 1
 check_it
 EOF
 sed 's/SLEEP/sleep/g' > "$T/lintsleep/test_open.sh" <<'EOF'
@@ -305,12 +309,16 @@ done
 until [ -e "$T/ready" ] || SLEEP 0.1; do :; done
 for _ in $(seq 1 50); do [ -e "$T/ready" ] && break; for _ in 1 2; do SLEEP 0.1; done; done
 echo 'for _ in $(seq 100); do [ -e "$1" ] && break; SLEEP 0.02; done' > "$T/fake.sh"
+for _ in $(seq 1 5); do    # polls until it is ready; done when it is
+  echo "step; done"        # a done in a message or a comment closes nothing
+  SLEEP 0.1
+done
 EOF
 lint=$(python3 -I tests/hermetic_lint.py "$T/lintsleep" 2>&1)
-[ "$(grep -c '^test_closed.sh:[0-9]*: sleep:' <<<"$lint")" = 3 ] && [ "$(grep -c : <<<"$lint")" = 3 ] \
-  && ok "lint: a fixed wait after a poll loop that is already closed (on the same line, on the line above, with a loop of several lines before it) is found, three of three" || no "lint: closed-loop waits found: $lint"
+[ "$(grep -c '^test_closed.sh:[0-9]*: sleep:' <<<"$lint")" = 5 ] && [ "$(grep -c : <<<"$lint")" = 5 ] \
+  && ok "lint: a fixed wait after a poll loop that is already closed (on the same line, on the line above, with a loop of several lines before it) or after a line whose comment or message says do (\"; do not\", \"(do it again)\") is found, five of five" || no "lint: closed-loop waits found: $lint"
 grep -q '^test_open.sh' <<<"$lint" && no "lint flags a wait inside a loop that is still open: $(grep '^test_open' <<<"$lint")" \
-  || ok "lint: a wait inside a loop that is still open (one line, many lines, the do on a line of its own, an until whose condition waits, a loop in a loop, the text of a fake) is not a finding, after a closed loop too"
+  || ok "lint: a wait inside a loop that is still open (one line, many lines, the do on a line of its own, an until whose condition waits, a loop in a loop, the text of a fake, a done in a comment or a message) is not a finding, after a closed loop too"
 grep -q '^test_clean.sh\|^test_pyclean.py' <<<"$lint" && no "lint flags a clean sample: $(grep '^test_clean\|^test_pyclean' <<<"$lint")" \
   || ok "lint: a poll loop, an allowed line, a comment, a quoted command and a short token that is present, whole-word, anchored, hyphenated or long are not findings"
 
