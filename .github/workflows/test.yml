@@ -8,8 +8,12 @@
 #   A push to develop whose tree equals the tree of an earlier run that passed the whole suite (the release finish pushes the tree the
 #     release pull request into master tested) runs no shards: the job `carry` (.github/carry.py) finds that run, and the job `smoke`
 #     runs the fast tier once (tests/run.sh --tier fast) in its place, so the commit still gets a run of the tests on today's runner.
-#     The source is a push run of this repository, or a pull request run of this repository into master, with all five shards and
-#     `result` green, at most 7 days old. A manual run never carries, and a carry that doubts for any reason runs the whole suite.
+#     How the tree a run tested is recorded: each run that has the whole suite also has the job `tree` (the tree hash of its checkout,
+#     the merge ref on a pull request) and the job `tested`, whose name is `tested tree <hash>`; carry reads that name from the jobs of
+#     a candidate run (the run object does not say, and the pull request of a run that is merged has left its `pull_requests`). The
+#     source is a push run or a pull request run of this repository whose `tested` job names exactly the pushed tree, with all five
+#     shards and `result` green, at most 7 days old. A manual run never carries, a run of an older workflow (no `tested` job) is no
+#     source, and a carry that doubts for any reason runs the whole suite.
 # master is not a push trigger: after a release it holds develop's files, and the release is a pull request first.
 name: test
 
@@ -68,6 +72,43 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           CARRY_MAX_AGE_DAYS: '7'
         run: python3 -I .github/carry.py
+
+  # Every run that has a whole suite says which tree it tested, so that a later push of the same tree can carry its verdict: `tree`
+  # reads the tree of the checkout the shards get (the merge ref on a pull request, the pushed commit on a push) and `tested` has it
+  # in its name (a job's own output cannot be in its own name). Nothing needs `tree` or `tested`: they hold no permission, gate no
+  # shard and are not in `result`, so a failure of either only means a later carry finds no tree and runs the whole suite.
+  tree:
+    if: >-
+      github.event_name != 'pull_request' || github.base_ref == 'master'
+      || contains(github.event.pull_request.labels.*.name, 'full-suite')
+    name: tree
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tree: ${{ steps.tree.outputs.tree }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: The tree of the checkout
+        id: tree
+        run: |
+          tree=$(git rev-parse 'HEAD^{tree}')
+          case $tree in *[!0-9a-f]*) echo "not a tree hash: $tree"; exit 1;; esac
+          [ "${#tree}" = 40 ] || { echo "not a tree hash: $tree"; exit 1; }
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+
+  tested:
+    needs: tree
+    name: tested tree ${{ needs.tree.outputs.tree }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: The tree this run tests
+        env:
+          TREE: ${{ needs.tree.outputs.tree }}
+        run: echo "this run tests the tree $TREE"
 
   pr:
     if: >-

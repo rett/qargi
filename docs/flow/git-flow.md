@@ -129,12 +129,18 @@ refusal changes nothing.
    the release's commits and every earlier master merge reach develop through that one merge, GitHub shows develop not behind
    master, and `git describe` on develop reaches the release tag. History already on master is not rewritten; the first finish
    of this shape brings the earlier master-only merge commits into develop. CI does not run the whole suite again on that push to
-   develop when its tree equals the tree of the release pull request that passed it: the `carry` job of `.github/workflows/test.yml`
-   (`.github/carry.py`) finds a run of this repository, a push run or a pull request run into master, at most 7 days old, with all
-   five shards and `result` green, whose commit is one of the ten behind the pushed one and has its tree; the shards are then skipped,
-   one job runs the fast tier on the pushed commit, and `result` is green with that run named in its line. When develop moved
-   between `release start` and `release finish` the trees differ, and when `carry` finds no such run, cannot reach the API or doubts
-   anything else, the whole suite runs as before; a manual run always runs it. Both finishing verbs (`feature finish`, `release
+   develop when its tree equals the tree that the release pull request into master tested and passed. Every run that has the whole
+   suite records the tree it tested: the job `tree` reads the tree hash of its checkout (the merge ref on a pull request, the commit
+   on a push) and the job `tested` has it in its name, `tested tree <40 hex>`; they hold no permission and nothing waits for them.
+   The workflow run object is not used for this: its `pull_requests` lists only pull requests that are open when it is read, so it
+   is empty for the release pull request by the time `release finish` has merged it. On a push to develop the `carry` job of
+   `.github/workflows/test.yml` (`.github/carry.py`; push only, with `actions: read` and `contents: read`) takes the ten commits
+   behind the pushed one, asks for their successful runs of `test.yml` and accepts the first that is a push or pull request run of
+   this repository (no fork, no manual run, no run that was itself carried), at most 7 days old, with a `tested` job that names
+   exactly the pushed tree, and with all five shards and `result` green. The shards are then skipped, one job runs the fast tier on
+   the pushed commit, and `result` is green with the source run named in its line. When develop moved between `release start` and
+   `release finish` the trees differ; a run of an older workflow names no tree; and when `carry` finds no such run, cannot reach
+   the API or doubts anything else, the whole suite runs as before; a manual run always runs it. Both finishing verbs (`feature finish`, `release
    finish`) write an intent record under the state (`finish-intent/`) before they push, and remove it when the last
    step is done. If the process dies after the push, run the same command again: it asks origin, and when origin
    holds exactly what the record intended it shows the local steps left (move the branches, delete the branch, the

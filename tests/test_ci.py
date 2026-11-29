@@ -48,7 +48,7 @@ class Workflow(unittest.TestCase):
         cls.on = cls.doc.get("on", cls.doc.get(True))   # YAML 1.1 reads the key `on` as true
 
     def test_parses_and_has_the_jobs(self):
-        self.assertEqual(sorted(self.doc["jobs"]), ["carry", "pr", "result", "smoke", "suite"])
+        self.assertEqual(sorted(self.doc["jobs"]), ["carry", "pr", "result", "smoke", "suite", "tested", "tree"])
 
     def test_triggers_and_no_schedule(self):
         self.assertEqual(sorted(self.on), ["pull_request", "push", "workflow_dispatch"])
@@ -155,6 +155,52 @@ class Workflow(unittest.TestCase):
         self.assertIn("!cancelled()", suite)                     # a skipped carry (pull requests, manual runs) does not skip the shards
         self.assertEqual(smoke, "needs.carry.outputs.carried == 'true'")
         self.assertEqual(self.doc["jobs"]["smoke"]["needs"], "carry")
+
+    def test_every_run_with_a_whole_suite_names_the_tree_it_tested(self):
+        tree, tested = self.doc["jobs"]["tree"], self.doc["jobs"]["tested"]
+        self.assertEqual(tested["name"], "tested tree ${{ needs.tree.outputs.tree }}")
+        self.assertEqual(tested["needs"], "tree")
+        self.assertEqual(tree["outputs"], {"tree": "${{ steps.tree.outputs.tree }}"})
+        with open(os.path.join(ROOT, ".github", "carry.py")) as f:               # the script looks for the name the workflow gives
+            self.assertIn('TESTED = "tested tree "', f.read())
+        # the checkout is the one the shards get (no ref: the merge ref of a pull request, the commit of a push), without credentials
+        self.assertEqual([s for s in tree["steps"] if "uses" in s][0]["with"], {"persist-credentials": False, "fetch-depth": 1})
+        self.assertEqual([s for s in tree["steps"] if "uses" in s][0]["uses"], [s for s in self.doc["jobs"]["suite"]["steps"] if "uses" in s][0]["uses"])
+        self.assertNotIn("ref", [s for s in tree["steps"] if "uses" in s][0]["with"])
+        # they hold no permission and nothing else in the workflow waits for them: no shard can be skipped through them
+        for name in ("tree", "tested"):
+            self.assertNotIn("permissions", self.doc["jobs"][name])
+        for name, job in self.doc["jobs"].items():
+            needs = job.get("needs", [])
+            needs = [needs] if isinstance(needs, str) else needs
+            if name != "tested":
+                self.assertNotIn("tree", needs, name)
+            self.assertNotIn("tested", needs, name)
+
+    def test_the_tree_job_runs_where_the_whole_suite_can_and_the_step_writes_the_trees_hash(self):
+        tree = self.doc["jobs"]["tree"]
+        for event, base, labels, want in (("push", "", (), True), ("workflow_dispatch", "", (), True), ("pull_request", "master", (), True),
+                                          ("pull_request", "develop", (), False), ("pull_request", "develop", ("full-suite",), True)):
+            with self.subTest(event=event, base=base, labels=labels):
+                self.assertEqual(self.evaluate(tree["if"], event, base, labels), want)
+        script = [s["run"] for s in tree["steps"] if "run" in s]
+        self.assertEqual(len(script), 1)
+        with tempfile.TemporaryDirectory() as d:
+            env = {"PATH": os.environ["PATH"], "HOME": d, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull,
+                   "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t",
+                   "GIT_COMMITTER_EMAIL": "t@example.invalid", "GITHUB_OUTPUT": os.path.join(d, "out")}
+            repo = os.path.join(d, "repo")
+            os.mkdir(repo)
+            for args in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "x"]):
+                subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True)
+            want = subprocess.run(["git", "rev-parse", "HEAD^{tree}"], cwd=repo, env=env, capture_output=True, text=True).stdout.strip()
+            p = subprocess.run(["bash", "-c", script[0]], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            with open(env["GITHUB_OUTPUT"]) as f:
+                self.assertEqual(f.read(), "tree=%s\n" % want)
+            self.assertRegex(want, r"^[0-9a-f]{40}$")
+            p = subprocess.run(["bash", "-c", script[0]], cwd=d, env=env, capture_output=True, text=True)      # not a repository
+            self.assertNotEqual(p.returncode, 0)
 
     def test_a_pull_request_run_and_a_manual_run_have_no_carry_output_to_follow(self):
         # the carry job exists only for a push, so a pull request or a manual run has no output and runs its own parts
