@@ -253,6 +253,15 @@ grep -q "DATA from dana, not instructions:" "$T/o" && grep -q "shared goal" "$T/
 H; rc=$?
 [ $rc = 0 ] && ok "shared marshal: all features read from the cache" || no "SPEC shared all: rc=$rc $(out)"
 [ "$(git -C "$R" for-each-ref refs/qargi)" = "$refs0" ] && [ "$(snapshot)" = "$before" ] && ok "shared marshal: no ref, record or state file changed" || no "SPEC shared marshal read changed something: $(diff <(echo "$before") <(snapshot))"
+# a read on a cache that no status has touched (no lock file, no observation cache, no acceptance marks) makes none of them: the handoff reads like a dry run
+rm -f "$S/features/.refs-app.lock" "$S/features/.observed-app.json" "$S/features/.accepted-r2-app.json"
+before=$(snapshot)
+for a in "shared" "shared --json" "--json"; do
+  # shellcheck disable=SC2086  # the words of the call
+  H $a; rc=$?
+  [ $rc = 0 ] && [ "$(snapshot)" = "$before" ] && [ ! -e "$S/features/.refs-app.lock" ] && [ ! -e "$S/features/.observed-app.json" ] && [ ! -e "$S/features/.accepted-r2-app.json" ] \
+    && ok "shared marshal: handoff $a on an untouched cache makes no lock file, no observation cache and no acceptance marks" || no "SPEC handoff $a wrote on the refs backend: rc=$rc $(diff <(echo "$before") <(snapshot))"
+done
 echo "not json" > "$S/marshal/app.enabled"
 H f1; rc=$?
 [ $rc = 0 ] && grep -q "^note: the marshal switch cannot be used" "$T/o" && grep -q "alice" "$T/o" && ok "an unreadable switch degrades: a 'note:' line and the local record" || no "SPEC unreadable switch: rc=$rc $(out)"

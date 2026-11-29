@@ -30,10 +30,11 @@ jq -n --arg t "$T" --arg h "$(hostname)" --arg u "$(id -un)" --arg i "$INSTANCE"
 keep() { local n=$1; shift; "$@" >"$OUT/$n" 2>"$T/err" || die "$n: exit $? ($(head -c 300 "$T/err"))"; }
 # refusal NAME CMD...: CMD must exit non-zero with nothing on stdout; the contract line of its stderr is kept in OUT/NAME
 refusal() { local n=$1; shift; "$@" >"$T/out" 2>"$T/err" && die "$n: exit 0"; grep -m1 '^qargi-refusal/1 ' "$T/err" >"$OUT/$n" || die "$n: no contract line"; }
-# project_answers HOME CONF STATE REPO: the answers of a project "app" for the repository, as `project template` makes them, with a test command and gates
+# project_answers HOME CONF STATE REPO ID: the answers of a project "app" for the repository, as `project template` makes them, with a test command, gates and the id that
+# qargi project id makes (a fixed one here: project_id of a document is that id)
 project_answers() {
   env HOME="$1" QARGI_CONF="$2" QARGI_STATE="$3" "$DA" project template app \
-    | jq --arg p "$4" '.repo.url = "https://github.com/acme/app" | .repo.path = $p | .methodology = "gitflow" | .test_command = "make test"
+    | jq --arg p "$4" --arg id "$5" '.repo.url = "https://github.com/acme/app" | .repo.path = $p | .methodology = "gitflow" | .test_command = "make test" | .id = $id
       | .models = {provider: {local: "claude-code", cloud: "claude-platform"}}
       | .gates = [{name: "unit", command: "make test", tier: "feature"}, {name: "docs", command: "make docs", tier: "release"}]' || die "project template"
 }
@@ -59,7 +60,7 @@ git -C "$R" worktree add -q "$L0/wt-f2" feature/f2
 echo f2 > "$L0/wt-f2/f2.txt" && git -C "$L0/wt-f2" add -A && git -C "$L0/wt-f2" commit -q -m "f2: a change" && git -C "$R" worktree remove --force "$L0/wt-f2"
 git -C "$R" checkout -q -b parked
 mkdir -p "$L0/mem/project/shared" && echo "# index" > "$L0/mem/project/shared/INDEX.md" && echo "# rules" > "$R/AGENTS.md"
-project_answers "$L0/home" "$L0/c" "$L0/s" "$R" \
+project_answers "$L0/home" "$L0/c" "$L0/s" "$R" 00112233445566778899aabbccddeeff \
   | jq --arg m "$L0/mem/project" '.methodology_accepted = [{gap: "file: CONTRIBUTING.md", reason: "the contributing rules live in the wiki", date: "2026-01-01"}]
     | .memory = {memory_store: "memstore_0000000000000000000000", tiers: {project: {path: $m}}}' > "$L0/c/projects/app.json"
 # L ARGS...: qargi on the local project, run from the work tree of f1 (the `cwd` of a handoff), at the clock $NOW
@@ -117,6 +118,12 @@ keep status.local-none.json LN "$T/n/s" marshal status --all --json
 keep check.local-none.json LN "$T/n/s" marshal check f1 --as bob --json
 keep handoff.local-none.json LN "$T/n/s" marshal handoff --json
 [ ! -e "$T/n/s/marshal/instance.json" ] || die "a read made the instance file"
+# the same project with answers that hold no id yet (a project stored before 0.3.12, until qargi project id has run): project_id is null
+mkdir -p "$T/n/c/projects"
+jq 'del(.id)' "$L0/c/projects/app.json" > "$T/n/c/projects/app.json" || die "the answers without an id"
+LI() { (cd "$L0/wt-f1" && env HOME="$L0/home" QARGI_CONF="$T/n/c" QARGI_STATE="$L0/s" QARGI_MARSHAL_NOW="$NOW" QARGI_LEAD=op "$DA" "$@"); }
+keep status.local-no-id.json LI marshal status --all --json
+keep check.local-no-id.json LI marshal check f1 --as bob --json
 keep status.local-moved.json LS "$T/mv.s" marshal status --all --json
 keep check.local-moved.json LS "$T/mv.s" marshal check f1 --as bob --json
 keep status.local-old-records.json LS "$T/old.s" marshal status --all --json
@@ -126,7 +133,7 @@ B0=$T/b
 mkdir -p "$B0/home" "$B0/c/projects" "$B0/s/features"
 BR=$B0/app; make_repo "$BR"
 for i in $(seq 1 120); do git -C "$BR" branch "feature/a-long-feature-name-for-the-size-limit-$(printf %03d "$i")" develop; done
-project_answers "$B0/home" "$B0/c" "$B0/s" "$BR" \
+project_answers "$B0/home" "$B0/c" "$B0/s" "$BR" 00112233445566778899aabbccddee01 \
   | jq '.methodology_accepted = [range(60) | {gap: ("file: DOC-" + tostring + ".md"), reason: ("x" * 480), date: "2026-01-01"}]' > "$B0/c/projects/app.json"
 # B and XE run from the scratch directory, which is no git tree: the `cwd` of a handoff is then null whether or not the checkout under test is one
 B() { (cd "$T" && env HOME="$B0/home" QARGI_CONF="$B0/c" QARGI_STATE="$B0/s" QARGI_MARSHAL_NOW="$NOW" QARGI_LEAD=op "$DA" "$@"); }
@@ -150,13 +157,15 @@ tk=$(XO "$DA" marshal enable | sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p')
 XO "$DA" marshal enable --plan "$tk" --approved "$WORDS" >/dev/null || die "enable the shared refs on o"
 XO "$DA" marshal claim r2 --as bob --goal "another instance" >/dev/null || die "claim r2 on o"
 jq '.integrity = "advisory"' "$T/m/a/s/marshal/app.enabled" > "$T/en.tmp" && cp "$T/en.tmp" "$T/m/a/s/marshal/app.enabled"
-jq '.models = {provider: {local: "claude-code", cloud: "claude-platform"}}' "$T/m/a/c/projects/app.json" > "$T/p.tmp" && cp "$T/p.tmp" "$T/m/a/c/projects/app.json"
+jq '.models = {provider: {local: "claude-code", cloud: "claude-platform"}} | .id = "00112233445566778899aabbccddee02"' "$T/m/a/c/projects/app.json" > "$T/p.tmp" && cp "$T/p.tmp" "$T/m/a/c/projects/app.json"
 XE "$DA" marshal status --all --json >/dev/null || die "the first read on the machine"
 MONO=1600
 export MONO
 keep status.refs.json XE "$DA" marshal status --all --json
 keep check.refs-name.json XE "$DA" marshal check r1 --as alice --json
 keep check.refs.json XE "$DA" marshal check --json
+# a read that fetches nothing, ten minutes later: fetched_at is still the time of the fetch of the reads above, observed_at is the clock of this call
+( NOW=$((NOW + 600)); keep status.refs-nofetch.json XE "$DA" marshal status --all --json --no-fetch ) || die "status.refs-nofetch"
 keep handoff.refs.json XE "$DA" marshal handoff --json
 # the lease of r2 lapses (50 minutes on the observed clock): the lead of another instance is free to take over
 MONO=4000
@@ -175,7 +184,7 @@ line=$(own key init --principal k@scenario | grep -m1 'namespaces="qargi-marshal
 [ -n "$line" ] || die "key init on k"
 own signers add --line "$line" >/dev/null || die "signers add on k"
 jq '.integrity = "advisory"' "$T/m/k/s/marshal/app.enabled" > "$T/en.tmp" && cp "$T/en.tmp" "$T/m/k/s/marshal/app.enabled"
-jq '.models = {provider: {local: "claude-code", cloud: "claude-platform"}}' "$T/m/k/c/projects/app.json" > "$T/p.tmp" && cp "$T/p.tmp" "$T/m/k/c/projects/app.json"
+jq '.models = {provider: {local: "claude-code", cloud: "claude-platform"}} | .id = "00112233445566778899aabbccddee03"' "$T/m/k/c/projects/app.json" > "$T/p.tmp" && cp "$T/p.tmp" "$T/m/k/c/projects/app.json"
 XK "$DA" marshal claim v1 --as alice --goal "signed" >/dev/null || die "claim v1"
 XK "$DA" marshal status v1 --json >/dev/null || die "the read that accepts the signed record of v1"
 git --git-dir="$ORIGIN" update-ref -d refs/qargi/r2/features/v1 || die "delete the ref of v1 on the remote"

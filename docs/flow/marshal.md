@@ -15,7 +15,7 @@ qargi marshal claim NAME --goal "..."
 qargi marshal release NAME --note "..."
 ```
 
-A program reads `marshal status`, `check` and `handoff` with `--json`: each prints one document of a pinned kind, and `--no-write` makes status and check write and fetch nothing. The rule, the kinds and what each verb writes are on [JSON output](../reference/json-output.md).
+A program reads `marshal status`, `check` and `handoff` with `--json`: each prints one document of a pinned kind, and `--no-write` makes status and check write and fetch nothing. The rule, the kinds and what each form of each verb writes (a list that is an upper bound, and `[]` for the forms that write nothing, such as `--no-write`) are on [JSON output](../reference/json-output.md). The handoff reads the shared records like a dry run, so it writes nothing but what the setup of qargi makes; `--write FILE` adds the file and the stamp of the note.
 
 A lead holds a lease of `marshal.lease_minutes` minutes (a whole number from 1 to 1440, default 15; `qargi project set
 PROJECT marshal.lease_minutes 90`) that its actions renew. Raise it when the lead waits on a run for longer than 15 minutes

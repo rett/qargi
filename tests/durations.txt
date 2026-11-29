@@ -169,8 +169,9 @@
 0 python3 tests/test_json_registry.py
 5 python3 tests/test_json_registry.py --self-test
 3 python3 tests/test_help_json.py
-72 bash tests/test_marshal_json.sh
-53 bash tests/test_json_live.sh
+107 bash tests/test_marshal_json.sh
+74 bash tests/test_json_live.sh
+98 bash tests/test_kinds_writes.sh
 345 bash tests/test_signin_copy.sh
 6 python3 tests/test_run_plan.py
 5 python3 tests/test_history.py

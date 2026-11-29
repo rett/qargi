@@ -11,7 +11,8 @@
 #                                                could not be reached and why; nothing is changed). The flag lets the verb go on (a claim stays provisional, a check
 #                                                answers from the cache) and records marshal:unreachable-ok in the audit log. The shell API below never refuses for this.
 #   marshal.sh status [NAME|--all] --json, check [NAME] --json   one document each (lib/kinds/qargi-marshal-status.json and qargi-marshal-check.json; qargi help json KIND
-#                                                lists the fields): on standard output alone, exit 0 only after a complete valid document, remote says whether the answer was checked
+#                                                lists the fields): on standard output alone, exit 0 only after a complete valid document, remote says whether the answer was checked,
+#                                                observed_at, snapshot and fetched_at say when and from what, and project_id is the id of the answers (--project-id: marshal_project_id)
 #   marshal.sh handoff [NAME] [--project P] [--as ID] [--write FILE] [--json]   the note a fresh session starts from (read only, lib/marshal_handoff.py). With --json
 #                                                and --write the document goes to standard output first, then the file is made, then the sentence goes to standard error
 #   marshal.sh enable [--project P] [--plan TOKEN --approved WORDS]   switch this machine to the shared refs backend
@@ -98,9 +99,14 @@ marshal_repo() { # PROJ -> the repository path of the answers (REPO when the cal
   [ -n "$r" ] || { r=$(jq -r '.repo.path // ""' "$DA_CONF/projects/$1.json" 2>/dev/null) || r=''; r=${r/#\~/$HOME}; }
   echo "$r"
 }
+marshal_project_id() { # PROJ -> the id in the answers (32 hex, made once by qargi project id), empty when the answers have none: a status or a check then says project_id null
+  local i
+  i=$(jq -r '.id // ""' "$DA_CONF/projects/$1.json" 2>/dev/null) || i=''
+  echo "$i"
+}
 marshal_py() { # PROJ VERB [args...]
   local proj=$1 verb=$2; shift 2
-  pymod marshal_store "$verb" --state "$DA_STATE" --conf "$DA_CONF" --project "$proj" --repo "$(marshal_repo "$proj")" --ttl "$(marshal_ttl "$proj")" "$@"
+  pymod marshal_store "$verb" --state "$DA_STATE" --conf "$DA_CONF" --project "$proj" --repo "$(marshal_repo "$proj")" --ttl "$(marshal_ttl "$proj")" --project-id="$(marshal_project_id "$proj")" "$@"
 }
 
 marshal_start() { # PROJ NAME PURPOSE [EXTRA...]: a restarted session of the same lead (instance, work tree; stale lease) continues without a takeover; that is audited
@@ -419,7 +425,10 @@ marshal_main() {
   local ovf=''
   case $verb in claim|check)
     if [ -n "$nowrite" ] && [ "$verb" = check ]; then :   # --no-write: nothing is asked, so no remote is unreachable and no override is audited (no temporary file either)
-    elif [ -n "$assume" ]; then ovf=$(mktemp "$DA_STATE/.marshal-override.XXXXXX"); else opt+=(--need-remote); fi;;
+    elif [ -n "$assume" ]; then
+      # --no-fetch asks nothing either: no remote is unreachable, so there is nothing to override and the temporary file is not made
+      if [ -z "$nofetch" ] || [ "$verb" != check ]; then ovf=$(mktemp "$DA_STATE/.marshal-override.XXXXXX"); fi
+    else opt+=(--need-remote); fi;;
   esac
   if [ "$verb" = claim ]; then
     local crc=0 caf
