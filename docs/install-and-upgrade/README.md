@@ -101,6 +101,8 @@ Everything qargi keeps about you is under `~/.qargi`: `config/` (projects, insta
 
 `qargi upgrade --branch develop` fetches that branch of the installed checkout's origin (for example `/opt/qargi`), shows the commits and files that would change and prints a plan token; `qargi upgrade --branch develop --plan TOKEN --approved "..."` applies exactly that (fast-forward only on the current branch, `--tag T` for a tag), re-runs `install.sh --user`, which refreshes every runtime installed (the plan prints which), and lists the members to refresh. When `~/.qargi/config/agents.json` is in an earlier shape, which every `qargi agent` verb refuses, the plan and the end of the upgrade warn about it and say to move it aside and add the members again with `qargi agent add NAME --project P`; the upgrade itself does not touch it. The git commands that write into the root-owned checkout run through `sudo`.
 
+From 0.3.12 the end of the upgrade also reports each shipped skill whose copy in your library is stale (a line `stale skill NAME: ...`, with the command that takes the shipped text); `qargi skill check` prints the same report at any time. The upgrade from 0.3.11 to 0.3.12 itself runs the `lib/upgrade.sh` of 0.3.11, which has no such report: run `qargi skill check` once after it.
+
 ## Cloud (ant) profiles per project
 
 `qargi cloud set PROJECT --profile NAME --workspace-id wrkspc_...` binds a project to an `ant` profile and the workspace it must
