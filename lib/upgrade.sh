@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # qargi upgrade: move the installed tool (the root-owned checkout install.sh recorded, for example /opt/qargi) to a newer
-# branch or tag of its origin, relink it, and say which members need `qargi agent refresh`.
+# branch or tag of its origin, relink it, and say which members need `qargi agent refresh` and which skills of your library differ from the shipped ones.
 #
 #   upgrade.sh [--branch B | --tag T]                         plan: fetch, show what would change and print a plan token
 #   upgrade.sh [--branch B | --tag T] --plan TOKEN --approved "<your go-ahead>"    apply exactly that plan
@@ -103,3 +103,7 @@ if [ -n "$SUDO" ]; then $SUDO python3 -I -m compileall -q "$root/lib" >/dev/null
 echo "upgraded $root to $label $(g rev-parse --short HEAD) (approved: $APPROVED)"
 n=$(jq -r '(.projects // {}) | to_entries[] | .key as $p | .value | keys[] | "qargi agent refresh " + . + " --project " + $p' "$MEMBERS_FILE" 2>/dev/null || true)
 [ -z "$n" ] || printf 'members to refresh if the member definition changed:\n%s\n' "$(sed 's/^/  /' <<<"$n")"
+# the skills of your library that the checkout now in place ships (packs/) and whose copy differs from the shipped one: one line each, with the command
+# that takes the shipped text. Read only: the library is changed by the seed verb, with a plan and your approval (lib/packs_check.py, stale)
+st=$(python3 -I "$lib/packs_check.py" stale "$root/packs" "$DA_CONF/packs" 2>/dev/null || true)
+[ -z "$st" ] || printf 'skills in your library that differ from the shipped ones (nothing was changed):\n%s\n' "$(sed 's/^/  /' <<<"$st")"

@@ -28,6 +28,9 @@ pack (the approval hash of the library is stored with every pack, so it may not 
   packs_check.py skillmsgs PATH               the findings of the review about the front matter of a SKILL.md: a name or description the cloud skills API
                                               would refuse (an XML-like tag; the reserved words in the name), one FAIL line each. The review of
                                               lib/packs.sh prints them: the rules are the data of packs/skill-rules.json
+  packs_check.py stale SHIPPED PACKS          one line per skill of the baseline in SHIPPED (a packs/ directory: baseline.json, skills/NAME) whose copy in
+                                              the library PACKS differs from the shipped pack, naming it and the command that takes the shipped text
+                                              (`skill check` and `upgrade` print them). Reads only; exit 0
   packs_check.py toollist LISTING PATH        the tool_list for the tool pack file PATH from the server's own tool listing in the file LISTING (an MCP
                                               tools/list result), as compact sorted JSON: what the record keeps and the content hash covers. Exit 1
                                               and the reason on stderr when LISTING is no such listing. No server is contacted
@@ -360,8 +363,9 @@ def sha256sum_name(name):
     return False, name
 
 
-def content_hash(p, quiet=True):
-    """content_hash of the shell for the pack at P with its record's declaration."""
+def content_hash(p, quiet=True, compat=None):
+    """content_hash of the shell for the pack at P with its record's declaration, or with COMPAT (the text of compat_of) when it is given: the hash a
+    shipped pack, which has no record, would be stored with."""
     pb = to_b(p)
     if os.path.isdir(p):
         recs = walk(pb)
@@ -397,7 +401,7 @@ def content_hash(p, quiet=True):
                 h = hashlib.sha256(f.read()).hexdigest()[:16]
         except OSError:
             h = ""
-    c = compat_of(p)
+    c = compat_of(p) if compat is None else compat
     if c:
         h = hashlib.sha256(("%s\ncompatible_providers=%s\n" % (h, c)).encode("utf-8", "surrogateescape")).hexdigest()[:16]
     t = tool_list_text(p)                            # a pack with no tool_list hashes as it always did
@@ -470,6 +474,44 @@ def skill_field_msgs(text):
     fields = front_fields(text)
     return ["FAIL: SKILL.md %s holds %s, which the cloud skills API refuses (the upload would fail with a 400)" % (f, what)
             for f, pat, what in rules if f in fields and pat.search(fields[f])]
+
+
+# --- the copies in the library of the packs qargi ships
+# `packs seed` stores the shipped packs (packs/baseline.json, packs/skills/NAME) in the library, and replaces only a copy nobody edited, so a library
+# can hold an older shipped text for good (`seed --install` adds and never updates) or a copy the person edited. `skill check` and `upgrade` report
+# every skill of the baseline whose library copy has another content hash than the shipped pack stored with its declaration would have. They only read:
+# the library is changed by `packs seed` and `skill remove`, with a plan and the person's approval.
+def stale(shipped, packs):
+    """One line per skill of SHIPPED/baseline.json whose copy under PACKS/skills differs from the shipped one, in the order of the manifest, naming
+    the pack and the command that takes the shipped text. Nothing when there is no baseline, no copy, or the copy is the shipped one."""
+    try:
+        with open(os.path.join(shipped, "baseline.json"), encoding="utf-8") as f:
+            entries = json.load(f)["packs"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    lines = []
+    for e in entries if isinstance(entries, list) else []:
+        if not isinstance(e, dict) or e.get("kind") != "skill" or not isinstance(e.get("name"), str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", e["name"]):
+            continue
+        n, c = e["name"], e.get("compatible_providers")
+        mine, theirs = item_path(packs, "skill", n), os.path.join(shipped, "skills", n)
+        if not isinstance(c, list) or not all(isinstance(x, str) and re.fullmatch(SIMPLE, x) for x in c):
+            continue
+        if not os.path.isdir(mine) or os.path.islink(mine) or not os.path.isfile(os.path.join(theirs, "SKILL.md")) or os.path.exists(item_path(packs, "tool", n)):
+            continue
+        want = content_hash(theirs, compat=json.dumps(sorted(set(c)), separators=(",", ":")))
+        have = content_hash(mine)
+        if have == want:
+            continue
+        rec = _record(mine)
+        untouched = isinstance(rec, dict) and str(rec.get("source", "")).startswith("qargi-baseline") and rec.get("sha256") == have and rec.get("shipped") == have
+        if untouched:
+            how = "it is an older shipped copy; to replace it with the shipped text: qargi packs seed (a plan, then --approved)"
+        else:
+            how = ("it was edited, or the name is your own pack; to take the shipped text instead: qargi skill unlink %s (at each scope it is linked), "
+                   "qargi skill remove %s, then qargi packs seed" % (n, n))
+        lines.append("stale skill %s: the library copy (content %s) differs from the shipped one (content %s); %s" % (n, have, want, how))
+    return lines
 
 
 # --- the review
@@ -929,6 +971,9 @@ def main(argv):
             tl = tool_list_of(argv[1]) if len(argv) == 2 else parse_tool_list(argv[2])
             out("".join(m + "\n" for m in tool_msgs(read_tool(argv[1]), tl)))
             return 0
+        if verb == "stale" and len(argv) == 3:
+            out("".join(ln + "\n" for ln in stale(argv[1], argv[2])))
+            return 0
         if verb == "skillmsgs" and len(argv) == 2:
             try:
                 with open(to_b(argv[1]), "rb") as f:
@@ -950,7 +995,7 @@ def main(argv):
     except IndexError:
         pass
     print("usage: packs_check.py check KIND PACKS NAME... | list KIND PACKS [--attached TEXT --label P/R] | filter PROJECT SURFACES PACKS CONF | "
-          "rows PACKS OUTFILE | audit PACKS CCINPUTS SCAN OUTFILE | hash PATH | toolmsgs PATH [TOOL_LIST] | skillmsgs PATH | toollist LISTING PATH", file=sys.stderr)
+          "rows PACKS OUTFILE | audit PACKS CCINPUTS SCAN OUTFILE | hash PATH | toolmsgs PATH [TOOL_LIST] | skillmsgs PATH | stale SHIPPED PACKS | toollist LISTING PATH", file=sys.stderr)
     return 2
 
 

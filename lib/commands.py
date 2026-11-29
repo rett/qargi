@@ -1381,7 +1381,9 @@ COMMANDS = {
                  "checked out detached; install.sh --user then runs as you (it refreshes every runtime installed, the default runtime when none is) and the members to refresh are listed. The git commands that write "
                  "into the checkout run through sudo (QARGI_SUDO names another command). When the members file (~/.qargi/config/agents.json) is not in "
                  "the current shape, which every agent verb refuses, the plan and the end of the upgrade say so and how to redo it; nothing is "
-                 "changed for that. A member or agent cannot use it."),
+                 "changed for that. After the members to refresh, the end of the upgrade lists, one line each, the skills of your library that "
+                 "qargi ships and whose copy differs from the shipped one, with the command that takes the shipped text (it only reports; "
+                 "see qargi help skill check). A member or agent cannot use it."),
         "scripts": ["upgrade.sh"],
         "opts": [opt("--branch", "the branch to move to (default: the installed checkout's current branch)", "BRANCH"),
                  opt("--tag", "a tag to check out instead", "TAG"), PLAN, APPROVED],
@@ -2147,6 +2149,11 @@ SKILL_VERBS["unaccept"] = verb("Remove the acceptance of a skill", [("PROJECT", 
     desc=("Gated like accept. Removes only the record: the skill itself is not touched and shows as unmanaged again. Refused when there is no such "
           "acceptance in that scope. The token binds the exact provider-owned record and scope, so replacement needs a fresh plan. Revocation remains available "
           "after skills capability, verification or project layout is lost, when runtime/target identity is valid and unambiguous. Removed or ambiguous definitions refuse."))
+SKILL_VERBS["check"] = dict(PACK_VERBS["check"], desc=(
+    "After its own lines it prints one line per skill that qargi ships (packs/baseline.json) whose copy in your library has another content hash than "
+    "the shipped pack: stale skill NAME, the two hashes, and the command that takes the shipped text (qargi packs seed for an untouched older shipped "
+    "copy; for an edited copy or one of your own with that name, unlink it, qargi skill remove NAME, then qargi packs seed). The lines only report: they "
+    "change nothing and do not change the exit status."))
 COMMANDS["skill"]["verbs"] = SKILL_VERBS
 TOOL_LIST = opt("--tool-list", "the server's own tool listing, saved to a file (the JSON result of MCP tools/list): the review also judges the pack's tools by it", "FILE", "file")
 TOOL_VERBS = dict(PACK_VERBS)

@@ -838,5 +838,120 @@ class SkillFields(unittest.TestCase):
             C._rules.extend(saved[1])
 
 
+class StaleCopies(unittest.TestCase):
+    """`skill check` reports, after its own lines, each skill of the library that qargi ships (packs/baseline.json) and whose copy differs from the shipped
+    one, naming the pack and the command that takes the shipped text. It only reads: the library is as it was, and the exit status is the check's."""
+    SHIPPED = os.path.join(ROOT, "packs")
+
+    def seal(self, lib, name, source, shipped=True):
+        p = os.path.join(lib, "skills", name)
+        rec = jload(os.path.join(p, ".pack.json"))
+        rec["source"] = source
+        rec["sha256"] = C.content_hash(p)
+        if shipped:
+            rec["shipped"] = rec["sha256"]
+        put(os.path.join(p, ".pack.json"), json.dumps(rec))
+
+    def lines(self, out):
+        return [ln for ln in out.split("\n") if ln.startswith("stale ")]
+
+    def snapshot(self, lib):
+        got = {}
+        for dp, _, fns in os.walk(lib):
+            for f in fns:
+                with open(os.path.join(dp, f), "rb") as fh:
+                    got[os.path.join(dp, f)] = fh.read()
+        return got
+
+    def test_an_older_shipped_copy_names_the_seed_verb(self):
+        def packs(lib):
+            skill(lib, "gitflow-member", md="---\nname: gitflow-member\ndescription: An older text.\n---\nold\n")
+            self.seal(lib, "gitflow-member", "qargi-baseline 0.0.1")
+        fx = Fixture(extra=packs)
+        try:
+            before = self.snapshot(fx.lib)
+            out, rc = qargi(fx.env, "skill", "check", "alpha", "build")
+            self.assertEqual(rc, 0, out)
+            self.assertTrue(out.startswith("ok   skill:gitflow-member\n"), out)
+            want = C.content_hash(os.path.join(self.SHIPPED, "skills", "gitflow-member"), compat='["any"]')
+            have = C.content_hash(os.path.join(fx.lib, "skills", "gitflow-member"))
+            self.assertEqual(self.lines(out), ["stale skill gitflow-member: the library copy (content %s) differs from the shipped one (content %s); it is an older "
+                                               "shipped copy; to replace it with the shipped text: qargi packs seed (a plan, then --approved)" % (have, want)])
+            self.assertEqual(self.snapshot(fx.lib), before)
+        finally:
+            fx.close()
+
+    def test_an_edited_or_own_copy_names_the_way_to_the_shipped_text(self):
+        def packs(lib):
+            skill(lib, "gitflow-member", md="---\nname: gitflow-member\ndescription: My own text.\n---\nmine\n")
+            self.seal(lib, "gitflow-member", "created", shipped=False)
+            skill(lib, "shellcheck-gate", md="---\nname: shellcheck-gate\ndescription: Edited after the seed.\n---\n")
+            self.seal(lib, "shellcheck-gate", "qargi-baseline 0.0.1")
+            put(os.path.join(lib, "skills", "shellcheck-gate", "SKILL.md"), "---\nname: shellcheck-gate\ndescription: Edited after the seed, again.\n---\n")
+        fx = Fixture(extra=packs)
+        try:
+            out, rc = qargi(fx.env, "skill", "check", "alpha", "build")
+            got = self.lines(out)
+            self.assertEqual(sorted(ln.split(":")[0] for ln in got), ["stale skill gitflow-member", "stale skill shellcheck-gate"], out)   # in the order of the manifest, which is not sorted
+            for n in ("gitflow-member", "shellcheck-gate"):
+                ln = [x for x in got if x.startswith("stale skill %s:" % n)][0]
+                self.assertTrue(ln.endswith("it was edited, or the name is your own pack; to take the shipped text instead: qargi skill unlink %s (at each scope it is linked), "
+                                            "qargi skill remove %s, then qargi packs seed" % (n, n)), ln)
+        finally:
+            fx.close()
+
+    def test_a_copy_that_is_the_shipped_one_a_pack_of_another_name_and_a_tool_check_report_nothing(self):
+        def packs(lib):
+            shutil.copytree(os.path.join(self.SHIPPED, "skills", "gitflow-member"), os.path.join(lib, "skills", "gitflow-member"))
+            put(os.path.join(lib, "skills", "gitflow-member", ".pack.json"), json.dumps({"kind": "skill", "source": "qargi-baseline 0.0.1", "sha256": "0", "compatible_providers": ["any"]}))
+            self.seal(lib, "gitflow-member", "qargi-baseline 0.0.1")
+            skill(lib, "my-own-pack")
+            self.seal(lib, "my-own-pack", "created", shipped=False)
+            tool(lib, "t-ok", TOOL)
+        fx = Fixture(extra=packs)
+        try:
+            out, rc = qargi(fx.env, "skill", "check", "alpha", "build")
+            self.assertEqual((out, rc), ("ok   skill:gitflow-member\nok   skill:my-own-pack\n", 0))
+            out, rc = qargi(fx.env, "tool", "check", "alpha", "build")
+            self.assertEqual(self.lines(out), [])
+        finally:
+            fx.close()
+
+    def test_the_report_comes_with_a_failing_check_and_does_not_change_its_status(self):
+        def packs(lib):
+            skill(lib, "gitflow-member", md="---\nname: gitflow-member\ndescription: Old <b>.\n---\n")
+            self.seal(lib, "gitflow-member", "qargi-baseline 0.0.1")
+        fx = Fixture(extra=packs)
+        try:
+            out, rc = qargi(fx.env, "skill", "check", "alpha", "build")
+            self.assertEqual(rc, 1, out)
+            self.assertIn("skill:gitflow-member: FAIL: SKILL.md description holds an XML-like tag", out)
+            self.assertEqual(len(self.lines(out)), 1, out)
+        finally:
+            fx.close()
+
+    def test_the_verb_reads_only_and_ignores_what_is_not_a_baseline(self):
+        d = tempfile.mkdtemp(prefix="pc.")
+        try:
+            lib, ship = os.path.join(d, "lib"), os.path.join(d, "ship")
+            skill(lib, "a-pack", md="---\nname: a-pack\ndescription: Library text.\n---\n")
+            self.seal(lib, "a-pack", "qargi-baseline 0.0.1")
+            self.assertEqual(C.stale(ship, lib), [])                                       # no baseline
+            put(os.path.join(ship, "baseline.json"), "not json")
+            self.assertEqual(C.stale(ship, lib), [])
+            put(os.path.join(ship, "baseline.json"), json.dumps({"schema": 1, "packs": [
+                "x", {"kind": "tool", "name": "a-pack"}, {"kind": "skill", "name": "../a-pack", "compatible_providers": ["any"]},
+                {"kind": "skill", "name": "a-pack", "compatible_providers": "any"}, {"kind": "skill", "name": "no-copy", "compatible_providers": ["any"]},
+                {"kind": "skill", "name": "a-pack", "compatible_providers": ["any"]}]}))
+            put(os.path.join(ship, "skills", "no-copy", "SKILL.md"), GOOD)
+            self.assertEqual(C.stale(ship, lib), [])                                       # a-pack has no shipped directory
+            put(os.path.join(ship, "skills", "a-pack", "SKILL.md"), "---\nname: a-pack\ndescription: Shipped text.\n---\n")
+            self.assertEqual(len(C.stale(ship, lib)), 1)
+            put(os.path.join(lib, "tools", "a-pack.json"), "{}")                           # the name belongs to a tool pack
+            self.assertEqual(C.stale(ship, lib), [])
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()

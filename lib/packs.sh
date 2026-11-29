@@ -821,6 +821,8 @@ case "$VERB" in
     if [ -n "$any" ]; then :
     elif none_linked "$PRJ"; then echo "no pack is linked to any role of $PRJ"
     else echo "no $KIND packs reach $PRJ/$ROL"; fi
+    # the skills qargi ships (packs/) whose copy in the library differs from the shipped one: reported only, the library is changed with a plan (stale, packs_check.py)
+    [ "$KIND" != skill ] || python3 -I "$CHECKPY" stale "$(dirname "$(dirname "$(readlink -f "$0")")")/packs" "$PACKS" || true
     exit $rc;;
   remove)
     NAME=${NAME:-${ARGS[0]:-}}; P=$(item_path "$KIND" "$NAME"); [ -e "$P" ] || die "no such $KIND in the library"
