@@ -151,6 +151,9 @@ for _ in $(seq 12); do bash "$T/racer.sh" "$T/race" "$T/lockfns.sh" "$T/race.gat
 # all twelve racers are up and spinning on the gate before it opens (a deadline of 60 s)
 end=$((SECONDS + 60))
 until [ "$(find "$T" -maxdepth 1 -name 'race.gate.up.*' | wc -l)" -ge 12 ] || [ "$SECONDS" -ge "$end" ]; do sleep 0.05; done
+nup=$(find "$T" -maxdepth 1 -name 'race.gate.up.*' | wc -l)
+# the gate opens in any case (the racers that are up spin on it until it does), but a case that did not have all twelve up fails
+[ "$nup" -ge 12 ] || no "not all twelve racers came up ($nup of 12)"
 : > "$T/race.gate"; wait
 nin=$(grep -c '^in ' "$T/race.log" 2>/dev/null); nin=${nin:-0}
 [ "$nin" = 1 ] && [ "$(grep -c '^out' "$T/race.log")" = 1 ] && ok "of twelve verbs that find the same stale lock exactly one takes it" || no "stale lock race: $(tr '\n' ' ' < "$T/race.log")"
