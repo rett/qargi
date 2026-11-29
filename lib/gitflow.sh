@@ -842,6 +842,8 @@ run_suite() { # the project's test command in the worktree WT, or the declared g
 # written its audit line, and its message says so.
 run_suite_logged() {
   local rc
+  # the tree the suite runs on, read in the worktree it runs in (record_suite writes it; it is never recomputed from a branch name later)
+  SUITE_TREE=$(git -C "$WT" rev-parse 'HEAD^{tree}' 2>/dev/null) || SUITE_TREE=''
   SUITE_LOG=$DA_STATE/suite-logs/$PROJ.${1//\//_}.log
   GATES_FILE=$DA_STATE/suite-logs/$PROJ.${1//\//_}.gates.jsonl   # of this run, as the log is: two verifies at once keep their gate lists apart. Set here, not in run_gates: that runs in the pipeline's subshell
   ENV_DIR=''
@@ -861,7 +863,7 @@ run_suite_logged() {
   return "$rc"
 }
 # suite_piped -> run_suite with both streams through tee into the log; SUITE_RC is the suite's status (not tee's)
-SUITE_RC=0
+SUITE_RC=0 SUITE_TREE=''
 suite_piped() { run_suite 2>&1 | tee "$SUITE_LOG"; SUITE_RC=${PIPESTATUS[0]}; }
 # The history of the whole-suite runs (lib/history.py; docs/reference/history.md): one line for each run of feature verify and release verify, appended when the run
 # ends, and with the result interrupted when the verb ends before it had a verdict (the exit trap, on_exit). It is evidence and no gate: nothing here changes what a
@@ -981,15 +983,17 @@ suite_mode() {
   printf '%s' "$mode"
 }
 # record_suite BRANCH SHA RESULT SECONDS: the record of the last whole-suite run of BRANCH (the head, the verdict, when, the command, how
-# long it took and the mode the command names), which `release status` shows
+# long it took and the mode the command names), which `release status` shows. It also holds `tree`, the tree of the checkout the suite ran in
+# (run_suite_logged read it there), and `run`: "command" when the project's test command ran, "gates" when declared gates ran (as run_suite
+# chooses). `feature finish` reads both to write its proof line (proof_line).
 record_suite() {
-  local gj=null ej
+  local gj=null ej run=command
   # with declared gates the record also lists each gate's name, tier and result, in the order they ran
-  if [ -n "${GATES:-}" ]; then gj=$(jq -sc '.' "${GATES_FILE:-/dev/null}" 2>/dev/null) || gj='[]'; [ -n "$gj" ] || gj='[]'; fi
+  if [ -n "${GATES:-}" ]; then run=gates; gj=$(jq -sc '.' "${GATES_FILE:-/dev/null}" 2>/dev/null) || gj='[]'; [ -n "$gj" ] || gj='[]'; fi
   # with verify.environment the record also holds what the launcher applied (suite_env_record); off: no such member, the record is as it always was
   ej=$(suite_env_record) || die "the environment of the run cannot be recorded (see above); nothing is recorded"; [ -n "$ej" ] || ej=null
-  jq -nc --arg s "$2" --arg r "$3" --arg t "$(now)" --arg c "$TESTCMD" --argjson d "$4" --arg m "$(suite_mode "$TESTCMD")" --argjson g "$gj" --argjson e "$ej" \
-    '{sha:$s, result:$r, at:$t, command:$c, seconds:$d, mode:$m} + (if $g == null then {} else {gates:$g} end) + (if $e == null then {} else {environment:$e} end)' > "$(rec "$1")"
+  jq -nc --arg s "$2" --arg r "$3" --arg t "$(now)" --arg c "$TESTCMD" --argjson d "$4" --arg m "$(suite_mode "$TESTCMD")" --argjson g "$gj" --argjson e "$ej" --arg tr "${SUITE_TREE:-}" --arg run "$run" \
+    '{sha:$s, result:$r, at:$t, command:$c, seconds:$d, mode:$m} + (if $tr == "" then {} else {tree:$tr} end) + {run:$run} + (if $g == null then {} else {gates:$g} end) + (if $e == null then {} else {environment:$e} end)' > "$(rec "$1")"
 }
 # gates_line BRANCH -> "  gates: NAME pass, NAME fail, NAME not run" from the last record of BRANCH; nothing when the record lists no gate
 gates_line() {
