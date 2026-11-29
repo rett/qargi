@@ -1,0 +1,6 @@
+# The commands whose passing run on the lead's machine a proof line may claim (.github/proof.py reads this file; one exact command per line;
+# blank lines and lines starting with # are skipped). A line is accepted only when the digest of its command is listed here, in the develop
+# before the push and in the pushed commit, and this file is the same in both: it changes only by a push of its own, which is declined for
+# proof. Whoever can push develop controls this file, the reader and the workflow; see docs/flow/git-flow.md.
+bash tests/run.sh -j 3
+bash tests/run.sh
