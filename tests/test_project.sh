@@ -815,6 +815,7 @@ msg=$(cd "$T" && env "QARGI_MEMBER_""RUN=1" "$ROOT/bin/qargi" project id idr 2>&
 # the lock: while another process holds .NAME.lock, every change of the answers waits, and a set racing project id keeps the id
 LK=$T/c/projects/.idr.lock
 held() { # what to run (in the background) while the lock is held: waits for it, then checks both ended well and the file did not change meanwhile
+  HELD=nolock HELDRC=x      # a verdict of an earlier call must not stand for this one when the lock cannot be held: no assertion reads these two as a pass
   hold_lock "$LK" || return 1
   "$@" & local wp=$!
   if wait_lock_waiters "$LK" 1 $wp && cmp -s $T/before.json $T/c/projects/idr.json; then HELD=waited; else HELD=ran; fi
