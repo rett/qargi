@@ -65,6 +65,50 @@ kill_bg() {
   : > "$HERMETIC/pids"
 }
 
+# Waiting for a writer that is blocked on a lock. A fixed `sleep` guesses how long the writer takes to reach the lock: too short on a slow host
+# (the test then looks at a writer that has not blocked yet), too long on a fast one. The kernel knows: a process blocked on a lock is a line
+# of /proc/locks that begins "N: ->" and carries the device and inode of the lock file (Linux only, as flock and the rest of the suite).
+# lock_waiters FILE: prints the number of processes blocked on a lock of FILE; fails (and prints 0) when FILE does not exist. A line names the
+# file by device and inode: the inode must be equal, and the device too, except where one side is an anonymous device (major number 0, which
+# btrfs and an overlay report to stat and not to /proc/locks): the inode alone decides then.
+lock_waiters() {
+  local dev ino
+  dev=$(printf '%02x:%02x' "$(stat -c %Hd "$1")" "$(stat -c %Ld "$1")") && ino=$(stat -c %i "$1") || { echo 0; return 1; }
+  awk -v dev="$dev" -v ino="$ino" '$2 == "->" { for (i = 3; i <= NF; i++) { split($i, q, ":"); if (q[3] == ino && (q[1] ":" q[2] == dev || q[1] ~ /^0+$/ || dev ~ /^00:/)) { n++; break } } } END { print n + 0 }' /proc/locks
+}
+# wait_lock_waiters FILE N [PID...]: polls (50 ms) until at least N processes are blocked on a lock of FILE (status 0). Stops at once with
+# status 1 when one of the PIDs (the writers the test started) has ended before that, since a writer that ended did not block, and with
+# status 1 after LOCK_WAIT_SECS seconds (60). The test asserts the status: a writer that never blocks fails it.
+wait_lock_waiters() {
+  local f=$1 n=$2 p end
+  shift 2
+  end=$((SECONDS + ${LOCK_WAIT_SECS:-60}))
+  while :; do
+    [ "$(lock_waiters "$f")" -ge "$n" ] && return 0
+    for p in "$@"; do kill -0 "$p" 2>/dev/null || return 1; done
+    [ "$SECONDS" -lt "$end" ] || return 1
+    sleep 0.05
+  done
+}
+# hold_lock FILE: takes an exclusive flock on FILE (made if missing) in a background process and returns once it holds it; the process
+# is in HOLD_PID. release_lock lets go and waits for it; the process lets go on its own after 60 seconds, and kill_bg ends it with the
+# test. One lock at a time.
+hold_lock() {
+  HOLD_DIR=$(mktemp -d "$HERMETIC/tmp/hold.XXXXXX")
+  spawn_bg flock -x -F "$1" timeout 60 sh -c ': > "$1/held"; until [ -e "$1/release" ]; do sleep 0.05; done' sh "$HOLD_DIR"
+  HOLD_PID=$SPAWNED_PID
+  local end=$((SECONDS + 30))
+  until [ -e "$HOLD_DIR/held" ]; do
+    kill -0 "$HOLD_PID" 2>/dev/null && [ "$SECONDS" -lt "$end" ] || { echo "hermetic test: could not take the lock $1" >&2; return 1; }
+    sleep 0.05
+  done
+}
+release_lock() {
+  : > "$HOLD_DIR/release"
+  wait "$HOLD_PID" 2>/dev/null
+  rm -rf "$HOLD_DIR"
+}
+
 # What a test copies to run a modified copy of the tool: the top-level directories and files below, whichever exist in the source. A new
 # top-level directory of the repository is added here once (tests/test_tool_copy.sh fails until it is, or is named there as not needed);
 # tests/hermetic.py reads this line.

@@ -5,7 +5,7 @@ lib/providers/schema-2.json. The shipped claude-code, claude-platform and the cl
 definition is a copy in a temporary directory, never the user's data.
 Run: python3 tests/test_provider.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import copy, fcntl, hashlib, json, os, shutil, stat, subprocess, sys, tempfile, time, unittest
+import copy, fcntl, hashlib, json, os, shutil, stat, subprocess, sys, tempfile, unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -2362,6 +2362,10 @@ class GatedStoreLock(unittest.TestCase):
         fcntl.flock(fd, fcntl.LOCK_EX)
         return fd
 
+    def blocked(self, n, *procs):
+        """True once n writers are blocked on the lock of the answers (the kernel's lock table); False when one of procs ended first."""
+        return hermetic.wait_lock_waiters(os.path.join(self.conf, "projects", ".alpha.lock"), n, procs)
+
     def store(self, surface="local", project="alpha"):
         """The store of the record at models.accept_no_barrier.SURFACE, started and not waited for."""
         return subprocess.Popen([sys.executable, "-I", os.path.join(LIB, "gated_answers.py"), "store", project, "models.accept_no_barrier." + surface,
@@ -2376,8 +2380,7 @@ class GatedStoreLock(unittest.TestCase):
         before = self.answers()
         fd = self.hold()
         p = self.store()
-        time.sleep(1.0)
-        waiting, same = p.poll() is None, self.answers() == before
+        waiting, same = self.blocked(1, p), self.answers() == before
         os.close(fd)
         out, err = p.communicate(timeout=60)
         self.assertTrue(waiting, "store did not wait for the lock: %s %s" % (out, err))
@@ -2389,7 +2392,7 @@ class GatedStoreLock(unittest.TestCase):
         ident = "0123456789abcdef0123456789abcdef"
         fd = self.hold()
         p = self.store()
-        time.sleep(1.0)
+        self.assertTrue(self.blocked(1, p), "store did not wait for the lock")
         doc = self.answers()
         doc["id"] = ident                                                           # what project id does under the lock, while the writer waits
         with open(self.proj, "w") as f:
@@ -2406,8 +2409,7 @@ class GatedStoreLock(unittest.TestCase):
         a = self.store("cloud")
         b = subprocess.Popen([os.path.join(ROOT, "bin", "qargi"), "project", "id", "alpha"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                              env=self.env, cwd=self.tmp, stdin=subprocess.DEVNULL)
-        time.sleep(1.0)
-        self.assertTrue(a.poll() is None and b.poll() is None, "a writer did not wait for the lock")
+        self.assertTrue(self.blocked(2, a, b), "a writer did not wait for the lock")
         os.close(fd)
         out_a, err_a = a.communicate(timeout=60)
         out_b, err_b = b.communicate(timeout=60)

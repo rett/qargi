@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
 T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi; HANDSEAL=$PWD/tests/handseal.py; SE=$PWD/lib/suite_env.py
-trap 'rm -rf "$T" "$HERMETIC"' EXIT
+trap 'kill_bg; rm -rf "$T" "$HERMETIC"' EXIT
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
 export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
@@ -383,10 +383,10 @@ else ok "(running as root: the read-only state directory case is skipped)"; fi
 # project id that comes meanwhile waits for the removal and then finds nothing to write back (the removed project is not brought back by it)
 make_repo "$T/riota"; lproj iota "$T/riota"
 run "$DA" project remove iota; toki=$(tokof); LKI=$T/c/projects/.iota.lock
-flock -x "$LKI" sleep 4 & hp=$!; sleep 0.5
-"$DA" project remove iota --plan "$toki" --approved "retire iota" >"$T/o" 2>"$T/e" & rp=$!; sleep 1.5
-if kill -0 $rp 2>/dev/null && [ -f "$T/c/projects/iota.json" ]; then waited=waited; else waited=ran; fi
-wait $hp; wait $rp; rc=$?
+hold_lock "$LKI"
+"$DA" project remove iota --plan "$toki" --approved "retire iota" >"$T/o" 2>"$T/e" & rp=$!
+if wait_lock_waiters "$LKI" 1 $rp && [ -f "$T/c/projects/iota.json" ]; then waited=waited; else waited=ran; fi
+release_lock; wait $rp; rc=$?
 { [ "$waited" = waited ] && [ $rc = 0 ] && [ ! -e "$T/c/projects/iota.json" ] && grep -q "^removed project iota" "$T/o"; } \
   && ok "the removal waits for the lock another change holds (the answers stay while it waits) and then goes through" || no "remove under a held lock ($waited, rc=$rc): $(out)"
 [ -e "$LKI" ] && [ ! -s "$LKI" ] && ok "the lock file stays, empty, after the removal (a waiter on a deleted lock file would not exclude the one that makes it anew)" || no "lock file after the removal: $(ls -la "$LKI" 2>&1)"
