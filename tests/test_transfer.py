@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """qargi export / import: offline, with a fake ant, real gpg in a throwaway home and scripted terminal answers."""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import hashlib, io, json, os, shutil, stat, subprocess, sys, tarfile, tempfile, time, unittest
+import fcntl, hashlib, io, json, os, shutil, stat, subprocess, sys, tarfile, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "bin", "qargi")
@@ -653,18 +653,19 @@ class ProjectId(Env):
         a = self.export()
         t, conf = self.machine(stored=None)
         lock = os.path.join(conf, "projects", ".alpha.lock")
-        holder = subprocess.Popen(["flock", "-x", lock, "sh", "-c", "sleep 2"], env=dict(self.env, **t))
-        time.sleep(0.5)
-        proc = subprocess.Popen([BIN, "import", a, "--only", "config", "--project", "alpha", "--mode", "overwrite"],
-                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=self.t,
-                                env=dict(self.env, **t, QARGI_TTY_IN=os.path.join(self.t, "in"), QARGI_TTY_OUT=os.path.join(self.t, "out")))
-        self.write(os.path.join(self.t, "in"), "y\n")
-        open(os.path.join(self.t, "out"), "w").close()
-        time.sleep(0.8)
-        self.assertIsNone(proc.poll(), "the import waits for the lock of the answers")
-        self.set_id(conf, "alpha", ID_B)       # made while the import waits (written as project id would, under the lock the test holds for it)
+        held = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)       # the test holds the lock of the answers itself, as project id does
+        fcntl.flock(held, fcntl.LOCK_EX)
+        try:
+            proc = subprocess.Popen([BIN, "import", a, "--only", "config", "--project", "alpha", "--mode", "overwrite"],
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=self.t,
+                                    env=dict(self.env, **t, QARGI_TTY_IN=os.path.join(self.t, "in"), QARGI_TTY_OUT=os.path.join(self.t, "out")))
+            self.write(os.path.join(self.t, "in"), "y\n")
+            open(os.path.join(self.t, "out"), "w").close()
+            self.assertTrue(hermetic.wait_lock_waiters(lock, 1, [proc]), "the import waits for the lock of the answers")
+            self.set_id(conf, "alpha", ID_B)       # made while the import waits, under the lock the test holds
+        finally:
+            os.close(held)
         out, err = proc.communicate(timeout=30)
-        holder.wait()
         self.assertEqual(proc.returncode, 1, out + err)
         self.assertIn("[project-id-change]", err)
         self.assertEqual(jd(os.path.join(conf, "projects", "alpha.json"))["id"], ID_B)

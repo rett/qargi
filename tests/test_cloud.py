@@ -2,7 +2,7 @@
 """qargi cloud: the per-project ant profile binding, with a stub ant. Offline; temporary state.
 Run: python3 tests/test_cloud.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import fcntl, json, os, stat, subprocess, sys, tempfile, time, unittest
+import fcntl, json, os, stat, subprocess, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "bin", "qargi")
@@ -170,6 +170,10 @@ class T(unittest.TestCase):
         fcntl.flock(fd, fcntl.LOCK_EX)
         return fd
 
+    def blocked(self, n, *procs):
+        """True once n writers are blocked on the lock of the answers (the kernel's lock table); False when one of procs ended first."""
+        return hermetic.wait_lock_waiters(os.path.join(self.conf, "projects", ".alpha.lock"), n, procs)
+
     def spawn(self, *a):
         return subprocess.Popen([BIN, *a], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.env, cwd=self.t, stdin=subprocess.DEVNULL)
 
@@ -183,8 +187,7 @@ class T(unittest.TestCase):
             before = self.answers()
             fd = self.hold()
             p = self.spawn(*args)
-            time.sleep(1.0)
-            waiting = p.poll() is None
+            waiting = self.blocked(1, p)
             same = self.answers() == before
             os.close(fd)                                                                # the lock is free
             out, err = p.communicate(timeout=60)
@@ -198,7 +201,7 @@ class T(unittest.TestCase):
         for args in (("cloud", "set", "alpha", "--profile", "qargi", "--workspace-id", WS), ("cloud", "unset", "alpha")):
             fd = self.hold()
             p = self.spawn(*args)
-            time.sleep(1.0)
+            self.assertTrue(self.blocked(1, p), "%s did not wait for the lock" % (args,))
             doc = self.answers()
             doc["id"] = ident                                                           # what a project id does under the lock, while the writer waits
             with open(self.proj, "w") as f:
@@ -214,8 +217,7 @@ class T(unittest.TestCase):
         fd = self.hold()
         a = self.spawn("cloud", "set", "alpha", "--profile", "qargi", "--workspace-id", WS)
         b = self.spawn("project", "id", "alpha")
-        time.sleep(1.0)
-        self.assertTrue(a.poll() is None and b.poll() is None, "a writer did not wait for the lock")
+        self.assertTrue(self.blocked(2, a, b), "a writer did not wait for the lock")
         os.close(fd)
         out_a, err_a = a.communicate(timeout=60)
         out_b, err_b = b.communicate(timeout=60)

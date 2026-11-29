@@ -815,10 +815,10 @@ msg=$(cd "$T" && env "QARGI_MEMBER_""RUN=1" "$ROOT/bin/qargi" project id idr 2>&
 # the lock: while another process holds .NAME.lock, every change of the answers waits, and a set racing project id keeps the id
 LK=$T/c/projects/.idr.lock
 held() { # what to run (in the background) while the lock is held: waits for it, then checks both ended well and the file did not change meanwhile
-  flock -x "$LK" sleep 3 & local hp=$!; sleep 0.5
-  "$@" & local wp=$!; sleep 1
-  if kill -0 $wp 2>/dev/null && cmp -s $T/before.json $T/c/projects/idr.json; then HELD=waited; else HELD=ran; fi
-  wait $hp; wait $wp; HELDRC=$?
+  hold_lock "$LK" || return 1
+  "$@" & local wp=$!
+  if wait_lock_waiters "$LK" 1 $wp && cmp -s $T/before.json $T/c/projects/idr.json; then HELD=waited; else HELD=ran; fi
+  release_lock; wait $wp; HELDRC=$?
 }
 held pq set idr budget_cents 777; { [ "$HELD" = waited ] && [ $HELDRC = 0 ] && [ "$(jq .budget_cents $T/c/projects/idr.json)" = 777 ]; } && vok "id: project set waits for the lock of the answers" || vno "set under a held lock ($HELD, rc=$HELDRC)"
 pq set idr backlog.file /srv/b.md >/dev/null 2>&1; cp $T/c/projects/idr.json $T/before.json
@@ -829,9 +829,10 @@ jq 'del(.id)' $T/c/projects/idr.json > $T/idr.tmp && cp $T/idr.tmp $T/c/projects
 held pq init idr --answers $T/idr.json --force; { [ "$HELD" = waited ] && [ $HELDRC = 0 ]; } && vok "id: init --force waits for the lock of the answers" || vno "init --force under a held lock ($HELD, rc=$HELDRC)"
 # a set and a project id started together, both behind the lock: whichever goes first, the id and the answer both stand
 jq 'del(.id)' $T/c/projects/idr.json > $T/idr.tmp && cp $T/idr.tmp $T/c/projects/idr.json
-flock -x "$LK" sleep 2 & hp=$!; sleep 0.5
+hold_lock "$LK"
 pq set idr budget_cents 778 >/dev/null 2>&1 & p1=$!; pq id idr > $T/o1 2>&1 & p2=$!
-wait $hp; wait $p1; r1=$?; wait $p2; r2=$?
+wait_lock_waiters "$LK" 2 $p1 $p2 || vno "a set and a project id started together did not both wait for the lock"
+release_lock; wait $p1; r1=$?; wait $p2; r2=$?
 { [ $r1 = 0 ] && [ $r2 = 0 ] && [ "$(jq -r .id $T/c/projects/idr.json)" = "$(cat $T/o1)" ] && grep -Eq "$HEX" $T/o1 && [ "$(jq .budget_cents $T/c/projects/idr.json)" = 778 ]; } \
   && vok "id: a set racing project id keeps both" || vno "set racing id ($r1 $r2)" "$(cat $T/o1)"
 # new and attach make it; attach --force keeps it, and leaves an id-less project without
