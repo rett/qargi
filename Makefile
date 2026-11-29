@@ -7,6 +7,8 @@
 # ssh-keygen (OpenSSH) signs and verifies the marshal's records; the test suite runs it. It has no version option, so the doctor reads ssh -V.
 # flock (util-linux) keeps two runs of a finishing verb apart and timeout (coreutils) bounds a question put to a remote; `qargi doctor` warns when either is missing.
 TOOLS := bash git jq shellcheck python3 ssh-keygen flock timeout
+# PyYAML (the python3 yaml module) is the one python package: the CI workflow tests (tests/test_ci.py) parse the workflow with it, and without it they skip their routing checks.
+# It comes from the system packages, not from pip: python-yaml (Arch), python3-yaml (Debian, Ubuntu), python3-pyyaml (Fedora). The doctor imports it.
 PYTHON_MIN := 3.11
 # systemd-run is optional: only the cpu part of the project answer verify.environment needs it (a transient scope, systemd 254 or newer), and the bootstrap does not install it.
 # The doctor reports its version, and an absent or older one as `expected:` (a known failure that is accepted, not a problem).
@@ -15,18 +17,18 @@ SYSTEMD_MIN := 254
 # The distribution, read from /etc/os-release (its ID and ID_LIKE words); the line that installs is the one that starts with sudo.
 OS_IDS := $(shell . /etc/os-release 2>/dev/null && echo "$$ID $$ID_LIKE")
 ifneq (,$(filter arch,$(OS_IDS)))
-INSTALL := sudo pacman -S --needed --noconfirm bash git jq shellcheck python openssh util-linux coreutils
+INSTALL := sudo pacman -S --needed --noconfirm bash git jq shellcheck python python-yaml openssh util-linux coreutils
 else ifneq (,$(filter debian ubuntu,$(OS_IDS)))
-INSTALL := sudo apt-get install -y bash git jq shellcheck python3 openssh-client util-linux coreutils
+INSTALL := sudo apt-get install -y bash git jq shellcheck python3 python3-yaml openssh-client util-linux coreutils
 else ifneq (,$(filter fedora rhel,$(OS_IDS)))
-INSTALL := sudo dnf install -y bash git jq ShellCheck python3 openssh-clients util-linux coreutils
+INSTALL := sudo dnf install -y bash git jq ShellCheck python3 python3-pyyaml openssh-clients util-linux coreutils
 endif
 
 bootstrap:
 ifdef INSTALL
 	$(INSTALL)
 else
-	@echo "bootstrap: this distribution is not known here. Install $(TOOLS) (python3 >= $(PYTHON_MIN)) with its package manager."; exit 1
+	@echo "bootstrap: this distribution is not known here. Install $(TOOLS) (python3 >= $(PYTHON_MIN)) and PyYAML (the python3 yaml module) with its package manager."; exit 1
 endif
 
 doctor:
@@ -49,4 +51,6 @@ doctor:
 	if command -v python3 >/dev/null 2>&1 && ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= tuple(map(int, "$(PYTHON_MIN)".split("."))) else 1)'; then \
 	  echo "missing: python3 older than $(PYTHON_MIN)"; rc=1; \
 	fi; \
+	if v=$$(python3 -c 'import yaml; print(yaml.__version__)' 2>/dev/null); then echo "ok: PyYAML $$v"; \
+	else echo "missing: PyYAML (python3 yaml module)"; rc=1; fi; \
 	exit $$rc
