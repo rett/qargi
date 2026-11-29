@@ -85,8 +85,10 @@ spawn_bg bash -c 'flock 9; : > "$1/held"; for _ in $(seq 300); do [ -e "$1/relea
 holder=$SPAWNED_PID
 for _ in $(seq 100); do [ -e "$T/held" ] && break; sleep 0.1; done
 [ -e "$T/held" ] || no "the lock holder did not take the lock"
-for k in "${kinds[@]}"; do write_line "$k" "held-$k" d & done
-sleep 1.2
+wps=()
+for k in "${kinds[@]}"; do write_line "$k" "held-$k" d & wps+=($!); done
+# every writer is blocked on the held lock (one waiter each in /proc/locks) before the log is read; a writer that ended did not block
+wait_lock_waiters "$T/s/audit.log.lock" ${#kinds[@]} "${wps[@]}" || no "the writers were not all blocked on the held lock"
 before=$([ -e "$LOG" ] && wc -l < "$LOG" || echo 0)
 : > "$T/release"
 wait "$holder"; wait
