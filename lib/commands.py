@@ -169,6 +169,10 @@ COMMANDS = {
                              examples=["qargi project template notes --methodology plain > notes.json"]),
             "init": verb("Validate and store an answers file", [("NAME", "none")],
                          [opt("--answers", "the answers file to store", "FILE", "file"), opt("--force", "replace stored answers")],
+                         desc=("A project stored for the first time gets an id, 32 lower-case hex characters that qargi makes and keeps in the answers as id (qargi project id NAME prints it). "
+                               "A file that carries an id is refused (project-id-change, exit 1, nothing stored) when no id is stored for the project: only qargi makes one, so answers printed by project show cannot start a second project with the id of the first. "
+                               "With --force the stored id stays: a file without id takes it, a file with another is refused (project-id-change); answers stored without an id stay without until qargi project id NAME makes it. "
+                               "The stored answers are read and written back under a lock (a file .NAME.lock beside them)."),
                          examples=["qargi project template acme > acme.json", "qargi project init acme --answers acme.json"]),
             "new": verb("Start a new project: its directory, a git repository on the methodology's branches and generic files", [("NAME", "none")],
                         [opt("--methodology", "the methodology (default gitflow; plain for a project whose output is documents)", "NAME", "methodology"), opt("--dir", "where to create it (default ./NAME; must be absent or empty)", "DIR", "dir"),
@@ -220,6 +224,14 @@ COMMANDS = {
                                 "An accepted deviation (methodology_accepted: a gap named file: X or branch: X) is left out of the files and branches it would write, and printed apart from what is left for you; one whose gap is gone says 'accepted, no longer applies'. "
                                 "Refused (exit 2) with a dirty working tree, a detached HEAD, no commits, a project that is not attached, and in a member run."),
                           examples=["qargi project adopt acme", 'qargi project adopt acme --plan TOKEN --approved "go ahead"']),
+            "id": verb("Print the project's id, making it once for a project stored without one", [("NAME", "project")],
+                       desc=("The id is 32 lower-case hex characters that qargi makes once, when it first stores the project (init, new, attach), and keeps in the answers as id; it never changes while the project is stored, "
+                             "and it is not a credential. A project stored before the id existed has none: this verb makes one, stores it (an audit line, project:id) and prints it, and every later call prints the same one, "
+                             "also two at once (the answers are read again under a lock). It is the only verb that makes an id for stored answers: project set and unset refuse the path id, and a file given to init with another id "
+                             "than the stored one is refused (project-id-change, exit 1, nothing stored). "
+                             "The id is not shared through the marshal remote: two machines that set a project up separately have two ids. "
+                             "Refused in a member run (exit 2): the answers are the lead's."),
+                       examples=["qargi project id acme"]),
             "set": verb("Change one answer", [("NAME", "project"), ("PATH", "key"), ("VALUE", "value")], [PLAN, APPROVED],
                         desc=("PATH is dotted (budget_cents, roles.write.effort, lead.push), with no empty segment (a..b and a. are refused, naming the path); VALUE is JSON or a plain string. packs.member_skills uses qargi packs member-skills PROJECT --enable|--disable and refuses direct set/unset or whole packs-object replacement. models.extensions, models.extra_runtimes, models.run_options and models.accept_no_barrier are refused here: they change only through qargi provider enable|disable (an extension, a runtime with --runtime, or an option of a runtime with --runtime NAME --option OPT) and qargi provider accept. "
                               "profiles.NAME.options (a list of the options of the profile's runtime that the project enabled with qargi provider enable PROJECT --runtime NAME --option OPT) is a plain set that only selects among them; project validate refuses one that is not enabled and one on a profile of the reviewer base. "
@@ -240,6 +252,8 @@ COMMANDS = {
                               "the guard refuses it to a member too. "
                               "It prints the new value and then 'was: OLD' (the JSON the answer held, or '(not set)' when the key was absent) and writes an audit line (project:set, with the old value). "
                               "A null stored for an optional answer (git.author, gates, review.*, backlog.*) is the same as not set, and project validate accepts it; qargi project unset removes the key itself. "
+                              "The path id is refused (project-id-change, exit 1, nothing changed): the project's id is made once by qargi (qargi project id NAME) and no verb changes it. "
+                              "The stored answers are read and written back under a lock (a file .NAME.lock beside them), so a set and a project id made at the same moment both stand. "
                               + VERIFY_ENV_ANSWER + " --plan and --approved apply to this answer only (verify, verify.environment or a key below it); any other path refuses them (exit 2)."),
                         examples=["qargi project set acme roles.write.effort high", "qargi project set acme packs.none true", "qargi project set acme git.author 'Example Author <author@example.com>'",
                                   "qargi project set acme roles.test.tools '[{\"kind\":\"go\",\"name\":\"acme.test/ci\",\"version\":\"v1.2.0\"}]'"]),
@@ -249,6 +263,7 @@ COMMANDS = {
                                 "qargi provider enable|disable and qargi provider accept take a plan token and an approval). PATH may name a profile with a hyphen (profiles.codex-build.runtime). A key that is not set is an error and changes nothing, and so is the removal of an answer the "
                                 "project needs (repo.url, a role's base): validate refuses it and the file is not touched. A member never runs it: it is refused in a member's run directory "
                                 "or with the member mark in the environment (exit 2); propose the removal in the report. "
+                                "The path id is refused (project-id-change, exit 1): the project's id is made once by qargi and no verb changes it. "
                                 + VERIFY_ENV_UNSET),
                           examples=["qargi project unset acme backlog.file", "qargi project unset acme review.scrub"]),
             "show": verb("Print the stored answers and what they mean", [("NAME", "project")],
