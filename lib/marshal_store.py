@@ -1123,6 +1123,7 @@ class RefsBackend:
                 raise Refuse("refs/qargi/r2/features/%s exists on the remote but holds no valid record (see the warning above): ask whoever owns the remote to remove it%s" % (
                     name, "; an unsigned record from before integrity was switched on is signed by the owner with: qargi marshal resign %s --approved WORDS" % name if self.integrity == "strict" else ""))
             remote = snap.base.get(name)
+            ctx.read_bytes.pop(path, None)                        # under the lock, and after this call's own writes (the note of a lost create race): read the file again
             prov = self.provisional(ctx, name)
             if prov is not None and why is None:
                 # settle a claim that was not pushed: complete it when the remote still has no such feature, adopt the remote's record when
