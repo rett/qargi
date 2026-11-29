@@ -91,7 +91,7 @@ run "$DA" project remove Bad_Name; rc=$?; [ $rc = 2 ] && ok "a name that is not 
 for args in "" "--plan $tok0 --approved go"; do
   # shellcheck disable=SC2086  # the words of args are separate arguments
   run "$DA" project remove nosuch $args; rc=$?
-  refused $rc "project-remove-unknown" "no project named nosuch has stored answers" "qargi project list" && ! grep -q "^plan token" "$T/o" && [ "$before" = "$(alpha_all)" ] \
+  refused $rc "project-remove-unknown" "project remove is refused: no project named nosuch has stored answers" "qargi project list" && ! grep -q "^plan token" "$T/o" && [ "$before" = "$(alpha_all)" ] \
     && ok "an unknown project is refused (project-remove-unknown, exit 2), with no token${args:+ (the apply too)}" || no "unknown ${args:-plan}: rc=$rc $(out)"
 done
 
@@ -400,7 +400,7 @@ if kill -0 $ip 2>/dev/null && ! jq -e 'has("id")' "$T/c/projects/kappa.json" >/d
 : > "$T/holdk.go"; wait $rp; rc=$?; wait $ip; irc=$?
 { [ "$waited" = waited ] && [ $rc = 0 ] && [ $irc != 0 ] && [ ! -e "$T/c/projects/kappa.json" ] && [ -z "$(cat "$T/oi")" ] && [ -z "$(find "$T/c/projects" -name '.set.*')" ]; } \
   && ok "a project id started during the removal waits for it, then fails: the removed project does not come back, no id is printed, no temporary file stays" || no "id during a removal ($waited, rc=$rc, id rc=$irc): $(cat "$T/oi" "$T/ei"; ls -a "$T/c/projects")"
-[ "$irc" = 2 ] && grep -qF "project-remove-unknown" "$T/ei" && grep -qF "no project named kappa has stored answers" "$T/ei" \
+[ "$irc" = 2 ] && grep -qF "project-remove-unknown" "$T/ei" && grep -qF "project id is refused: no project named kappa has stored answers" "$T/ei" \
   && ok "that project id is refused with the removal's own refusal (project-remove-unknown, exit 2), not a read error" || no "id after a removal: rc=$irc $(cat "$T/ei")"
 
 # a project set, unset and id that began before the removal ended and waited on its lock are refused with the removal's own refusal (project-remove-unknown), not "that would make the
@@ -418,8 +418,9 @@ if kill -0 $sp 2>/dev/null && kill -0 $up 2>/dev/null && kill -0 $ip 2>/dev/null
   && ok "a set, an unset and an id started during the removal wait for it, and the removed project does not come back" || no "set, unset and id during a removal ($waited, rc=$rc, set $src, unset $urc, id $irc): $(cat "$T/es" "$T/eu" "$T/ei"; ls -a "$T/c/projects")"
 for w in "set:$src:$T/es" "unset:$urc:$T/eu" "id:$irc:$T/ei"; do
   v=${w%%:*}; r=${w#*:}; f=${r#*:}; r=${r%%:*}
-  [ "$r" = 2 ] && grep -qF "project-remove-unknown" "$f" && grep -qF "no project named lambda has stored answers" "$f" && ! grep -qF "invalid" "$f" \
-    && ok "project $v that waited on the removal is refused with project-remove-unknown (exit 2)" || no "project $v after a removal: rc=$r $(cat "$f")"
+  [ "$r" = 2 ] && grep -qF "project-remove-unknown" "$f" && grep -qF "no project named lambda has stored answers" "$f" && grep -qF "project $v is refused: no project named lambda" "$f" \
+    && ! grep -qF "project remove is refused" "$f" && ! grep -qF "invalid" "$f" \
+    && ok "project $v that waited on the removal is refused with project-remove-unknown (exit 2), in words that name its own verb" || no "project $v after a removal: rc=$r $(cat "$f")"
 done
 
 # --- a runtime that keeps its member files in the checkout (link none, like .claude/agents/NAME.md of Claude Code): the apply deletes those files and says so

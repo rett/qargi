@@ -1228,7 +1228,7 @@ PY
       *) echo "qargi: project id could not tell whether this is a member run (the check failed with status $mrc); refused: it stores the id in the answers of the project the lead runs on" >&2; exit 2;;
     esac
     answers_lock "$n"
-    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown name="$n"      # removed meanwhile by a project remove that held the lock: its refusal, not a read error
+    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project id" name="$n"      # removed meanwhile by a project remove that held the lock: its refusal, not a read error
     cur=$(jq -r 'if type == "object" and .id != null then .id else "" end' "$PROJ_DIR/$n.json") || fail "cannot read the stored answers of $n"
     if [ -z "$cur" ]; then
       cur=$(new_id) && [[ $cur =~ ^[0-9a-f]{32}$ ]] || fail "could not make an id (python3 secrets); nothing changed"
@@ -1255,7 +1255,7 @@ PY
     # the id of the project is made once by qargi and no verb changes it
     case $path in id|id.*) refuse project-id-change name="$n" why=set-or-unset;; esac
     answers_lock "$n"      # the stored answers are read and written back under one lock (a project id made meanwhile is never lost)
-    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown name="$n"      # removed meanwhile by a project remove that held the lock: its refusal, not "invalid"
+    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project set" name="$n"      # removed meanwhile by a project remove that held the lock: its refusal, not "invalid"
     # the shared marshal backend is a machine switch with a plan and an audit line, never an answer of the project file
     case $path in marshal.lease_minutes) ;; marshal|marshal.*) die "$path is not a project answer: only marshal.lease_minutes is; to switch the shared backend use 'qargi marshal enable' or 'qargi marshal disable'";; esac
     jq empty >/dev/null 2>&1 <<<"$val" || val=$(jq -Rn --arg v "$val" '$v')
@@ -1346,7 +1346,7 @@ PY
     case $path in id|id.*) refuse project-id-change name="$n" why=set-or-unset;; esac     # the id of the project is made once by qargi and no verb changes it
     case $path in marshal.lease_minutes) ;; marshal|marshal.*) die "$path is not a project answer: only marshal.lease_minutes is; to switch the shared backend use 'qargi marshal enable' or 'qargi marshal disable'";; esac
     answers_lock "$n"      # the stored answers are read and written back under one lock (a project id made meanwhile is never lost)
-    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown name="$n"      # removed meanwhile by a project remove that held the lock: its refusal, not "invalid"
+    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project unset" name="$n"      # removed meanwhile by a project remove that held the lock: its refusal, not "invalid"
     case $path in verify|verify.*) verify_env_lock;; esac     # before the answers are read: the lock spans the read, the comparison and both writes
     was=$(answer_was "$PROJ_DIR/$n.json" "$path")
     gated=$(gated_path "$path" "$was") || gated=''
@@ -1402,7 +1402,7 @@ PY
       0) refuse member-lead-verb;;
       *) echo "qargi: project remove could not tell whether this is a member run (the check failed with status $mrc); refused: it removes the answers of a project the lead runs on" >&2; exit 2;;
     esac
-    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown name="$n"
+    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project remove" name="$n"
     members_shape_ok || fail "$MEMBERS_FILE is not in the current shape (qargi upgrade); nothing was planned or removed"
     scan=$(python3 -I "$(dirname "$(readlink -f "$0")")/project_remove.py" scan "$n") || exit 1
     remove_refuse_held() { # SCAN: refuse with the first hold the scan names (nothing when it names none); the others are named beside it, so one run says what to clear
@@ -1447,7 +1447,7 @@ PY
     fi
     need_plan "$tok"
     answers_lock "$n"   # a project id (or any other change of the answers) that is going on finishes before the answers are removed, and none begins before the removal ends: it cannot write them back
-    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown name="$n"      # removed meanwhile by another remove
+    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project remove" name="$n"      # removed meanwhile by another remove
     verify_env_lock   # a change of verify.environment that is going on meanwhile finishes before the declaration is forgotten, and the removal before the next begins
     # tests only: QARGI_TEST_REMOVE_HOLD=PATH says PATH.reached and waits (30 s at most) for PATH.go, so a test can change what the scan reads between the plan and the removal
     if [ -n "${QARGI_TEST_REMOVE_HOLD:-}" ]; then
