@@ -157,6 +157,21 @@ out=$($F list 2>&1); { grep -q "feature/c2: .*no purpose recorded" <<<"$out" && 
 jq '.lead = {id:"bob", instance:"i-1", since:"2026-01-01T00:00:00Z"} | .purpose = "second theme"' "$T/c2.keep" | sed 's/"record": 2,/"record": 2.0,/' > "$T/s/features/app-c2.json"
 grep -q '"record": 2.0,' "$T/s/features/app-c2.json" || no "setup: the record key was not rewritten as 2.0: $(cat "$T/s/features/app-c2.json")"
 out=$($F list 2>&1); { grep -q "feature/c2: .*no purpose recorded" <<<"$out" && ! grep -q "second theme" <<<"$out"; } && ok "list: \"record\": 2.0 is not a record of this release (no purpose shown)" || no "list of record 2.0: $out"
+# the list asks the marshal's own reader (lib/feature_purpose.py, marshal_store local_r2), not jq: jq 1.6 (Debian 12's) prints 2.0 as 2, so a test of the number through jq holds only on jq 1.7 or newer.
+# A jq that is logged: no call of it may read a record file, and the result is the same
+mkdir -p "$T/jqlog"; printf '#!/bin/sh\necho "$*" >> "%s/calls"\nexec %s "$@"\n' "$T/jqlog" "$(type -P jq)" > "$T/jqlog/jq"; chmod 755 "$T/jqlog/jq"
+: > "$T/jqlog/calls"
+out=$(PATH="$T/jqlog:$PATH" $F list 2>&1); { grep -q "feature/c2: .*no purpose recorded" <<<"$out" && ! grep -q "second theme" <<<"$out" && ! grep -q "app-c[12].json" "$T/jqlog/calls"; } && ok "list: record 2.0 shows no purpose without a jq reading the record files (the answer does not depend on the jq version)" || no "list of record 2.0 with a logged jq: $out / $(cat "$T/jqlog/calls")"
+# the other shapes of a file that is no record of this release, and the two that are
+cp "$T/c2.keep" "$T/s/features/app-c2.json"
+for edit in 's/"record": 2,/"record": "2",/' 's/"record": 2,/"record": true,/' 's/"record": 2,/"record": 3,/' 's/"record": 2,/"record": 2.5,/' 's/"record": 2,//' 's/^{/not json {/'; do
+  jq '.lead = {id:"bob", instance:"i-1", since:"2026-01-01T00:00:00Z"} | .purpose = "second theme"' "$T/c2.keep" | sed "$edit" > "$T/s/features/app-c2.json"
+  out=$($F list 2>&1); { grep -q "feature/c2: .*no purpose recorded" <<<"$out" && ! grep -q "second theme" <<<"$out"; } && ok "list: a file edited with $edit is no record of this release (no purpose shown)" || no "list of a file edited with $edit: $out"
+done
+jq '.lead = null | .purpose = "second theme"' "$T/c2.keep" > "$T/s/features/app-c2.json"
+out=$($F list 2>&1); grep -q "feature/c2: .*second theme" <<<"$out" && ok "list: a record of this release with no lead shows its purpose" || no "list of a record with no lead: $out"
+jq '.lead = null | .purpose = ""' "$T/c2.keep" > "$T/s/features/app-c2.json"
+out=$($F list 2>&1); grep -q "feature/c2: .*; no purpose recorded" <<<"$out" && ok "list: a record of this release with an empty purpose says no purpose recorded" || no "list of a record with an empty purpose: $out"
 cp "$T/c2.keep" "$T/s/features/app-c2.json"
 $F verify c1 >/dev/null 2>&1; t=$($F finish c1 | tok); $F finish c1 --plan "$t" --approved go >/dev/null 2>&1
 $F status c2 | grep -q "1 commit(s) ahead of develop, [1-9][0-9]* behind" && ok "after c1 landed, c2 is behind develop" || no "behind: $($F status c2)"

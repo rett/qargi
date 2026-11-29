@@ -8,6 +8,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - `qargi marshal handoff` says only what it read when it falls back to the local records (`backend` `local`, `backend_fallback` true), in the text and in `--json`: the note that the shared marshal is on and the records are read from the cache this host holds, and the note that there is no open feature in the local cache of the shared records, are no longer printed beside the note that says why the local records are shown. When the cache cannot be listed (`git for-each-ref` fails) that note no longer says the same thing twice (it was `the shared records cannot be read (the cache of the shared records cannot be read: ...)`, it is `the shared records cannot be read (git for-each-ref failed ...)`). A handoff whose marshal switch cannot be used no longer says that the shared marshal is off. The kind `qargi-handoff` is unchanged.
+- `qargi feature list` no longer needs jq 1.7 or newer to tell `"record": 2` from `"record": 2.0` in a local record. It took the number through `tojson`, which jq 1.6 (Debian 12's) prints as `2` for both, so on that jq a file with `"record": 2.0` still showed its purpose. The purpose now comes from the marshal's own reader of the local file (`lib/feature_purpose.py`, the rule of `marshal status`), whatever the jq of the host is. The output is the same.
 
 ## [0.3.12] - 2026-11-29
 
