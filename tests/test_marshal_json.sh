@@ -562,6 +562,13 @@ call XE a marshal claim r3 --as alice --goal "three"
 call XE a marshal status --all --json; R3=$(snap)
 call XE a marshal status --all --json; R4=$(snap)
 [ "$R3" != "$R2" ] && [ "$R3" = "$R4" ] && ok "snapshot (refs): a claim changes it, and the call after has the same one again" || no "snapshot refs after a claim: $R2 $R3 $R4"
+# with integrity on and no acceptance-marks file yet, the first call makes it: the digest of the marks is of the file as settle leaves it, so the first two calls agree too
+rm -f "$T/m/k/s/features/.accepted-r2-app.json" "$T/m/k/s/features/.observed-app.json"
+call XE k marshal status --all --json --no-fetch; K1=$(snap); KI=$(jq -r '.integrity' "$T/o")
+call XE k marshal status --all --json --no-fetch; K2=$(snap)
+call XE k marshal status --all --json --no-fetch; K3=$(snap)
+[ -n "$K1" ] && [ "$KI" = advisory ] && [ "$K1" = "$K2" ] && [ "$K2" = "$K3" ] \
+  && ok "snapshot (refs, integrity advisory): from no marks file and no observation cache the first three calls are equal" || no "snapshot refs integrity one to three: $K1 $K2 $K3 ($KI)"
 # a git that cannot list the refs is exit 70 and no document, never an empty store (the refs of the records, then the refs of the shape before 0.3.11)
 mkdir -p "$T/gshim"
 { echo '#!/bin/sh'; echo 'for a in "$@"; do if [ "$a" = for-each-ref ]; then case " $* " in *" $T_FAIL_REF "*) echo "fatal: refused by the test" >&2; exit 128;; esac; fi; done'; echo "exec $(type -P git) \"\$@\""; } > "$T/gshim/git"; chmod 755 "$T/gshim/git"

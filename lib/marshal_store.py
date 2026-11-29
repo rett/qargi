@@ -930,8 +930,8 @@ class RefsBackend:
             try:
                 self.old = R.old_refs(ctx.repo)
                 guard = Integrity(self, ctx) if self.integrity != "off" else None
-                # what the integrity reading starts from, as it is before this call moves it: the signers (which verify reads) and the marks (which settle reads)
-                lines = {"marks " + file_digest(guard.marks_path), "signers " + file_digest(guard.signers)} if guard else set()
+                # what the integrity reading is made from: the signers (which verify reads), now; the marks (which settle reads and moves) after settle, see below
+                lines = {"signers " + file_digest(guard.signers)} if guard else set()
                 feats, done, ignored = R.read(ctx.repo, sane, guard.verify if guard else None, heads, guard.prefetch if guard else None)
             except R.CacheUnreadable as e:
                 raise Defect("the cache of the shared records cannot be read: %s" % e)
@@ -939,6 +939,10 @@ class RefsBackend:
             if guard:
                 view, based, bad = guard.settle(feats, done, ignored, heads, self.persist, ctx.name)
                 notes, self.doubts = guard.notes, guard.doubts
+                # the marks as settle leaves them, not as it found them: a machine with no marks file gets one from its first call, and a digest of the file
+                # before that call would make the first two calls with no change differ; settle only raises a mark for a record it accepts, and the call after
+                # reads the same records against the marks this call left, so the two agree (with persist off settle writes nothing, and this is the file as read)
+                lines.add("marks " + file_digest(guard.marks_path))
             else:
                 view = based = {n: dict(rec, _oid=o, _acc=o) for n, (o, rec) in feats.items()}
                 notes, self.doubts = [], {}
