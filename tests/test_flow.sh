@@ -179,7 +179,7 @@ for pv in '{"b":{"c":[1,2],"e":{}},"a":"café"}' '["x",{"y":null},[]]' '7'; do
   [[ $out == *"behind develop; $want"* ]] && ok "list: a purpose of JSON type $(jq -r '.purpose | type' "$T/s/features/app-c2.json") is printed as jq -r prints it" || no "list of a purpose $pv: want '$want', got: $out"
 done
 cp "$T/c2.keep" "$T/s/features/app-c2.json"
-$F verify c1>/dev/null 2>&1; t=$($F finish c1 | tok); $F finish c1 --plan "$t" --approved go >/dev/null 2>&1
+$F verify c1 >/dev/null 2>&1; t=$($F finish c1 | tok); $F finish c1 --plan "$t" --approved go >/dev/null 2>&1
 $F status c2 | grep -q "1 commit(s) ahead of develop, [1-9][0-9]* behind" && ok "after c1 landed, c2 is behind develop" || no "behind: $($F status c2)"
 $F sync c2 >/dev/null 2>&1; rc=$?
 [ $rc = 3 ] && ok "syncing develop into the feature reports the conflict (exit 3)" || no "sync rc=$rc"
