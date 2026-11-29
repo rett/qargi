@@ -172,6 +172,25 @@ $F sync c2 --resolved >/dev/null 2>&1 && git -C "$R" merge-base --is-ancestor de
 [ ! -d "$cd2" ] && ok "and the resolution worktree is gone" || no "worktree remains"
 $F verify c2 >/dev/null 2>&1; t=$($F finish c2 | tok); $F finish c2 --plan "$t" --approved go >/dev/null 2>&1 && [ "$(git -C "$R" show develop:clash.txt)" = "c1 and c2" ] && ok "the resolved feature then lands in develop" || no "finish c2"
 git -C "$R" worktree prune; [ -z "$(git -C "$R" worktree list | sed -n '2,$p')" ] && ok "no worktree is left behind" || no "left: $(git -C "$R" worktree list)"
+# rerere in the repository: a conflict git would resolve from its cache is still a conflict the lead resolves, in the kept worktree (qargi merges with rerere off)
+git -C "$R" config rerere.enabled true; git -C "$R" config rerere.autoupdate true   # autoupdate: git stages a file it resolved from the cache, so no path is left unmerged
+$F start r1 >/dev/null 2>&1; $F start r2 >/dev/null 2>&1
+for n in r1 r2; do w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "feature/$n"; echo "$n" > "$w/rr.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "$n"; git -C "$R" worktree remove --force "$w"; done
+$F verify r1 >/dev/null 2>&1; t=$($F finish r1 | tok); $F finish r1 --plan "$t" --approved go >/dev/null 2>&1
+w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q --detach "$w" feature/r2
+# the merge is named as qargi names it (refs/heads/develop): git reuses a recorded resolution only for the same conflict markers
+git -C "$w" merge -q refs/heads/develop >/dev/null 2>&1; echo "r1 and r2" > "$w/rr.txt"; git -C "$w" add rr.txt; git -C "$w" commit -q --no-edit; git -C "$R" worktree remove --force "$w"
+[ -n "$(ls -A "$R/.git/rr-cache" 2>/dev/null)" ] && ok "setup: git recorded a resolution of the conflict in its rerere cache" || no "setup: no resolution in the rerere cache"
+r2=$(git -C "$R" rev-parse feature/r2)
+out=$($F sync r2 2>&1); rc=$?
+[ $rc = 3 ] && ok "rerere on and a recorded resolution: the sync still reports the conflict (exit 3)" || no "rerere sync rc=$rc: $out"
+grep -q "failed without a conflict" <<<"$out" && no "rerere: the merge was reported as failed without a conflict: $out" || ok "and it is not reported as failed without a conflict"
+cdr=$(ls -d "$T"/s/conflicts/app-feature-r2-sync 2>/dev/null)
+[ -n "$cdr" ] && git -C "$cdr" diff --name-only --diff-filter=U | grep -qx rr.txt && ok "and the worktree with the conflict in progress is kept (git did not resolve it from its cache)" || no "rerere: no conflict worktree: $out"
+[ "$(git -C "$R" rev-parse feature/r2)" = "$r2" ] && ok "and the feature did not move" || no "rerere: the feature moved"
+[ -z "$cdr" ] || git -C "$R" worktree remove --force "$cdr" >/dev/null 2>&1
+git -C "$R" branch -D feature/r2 >/dev/null 2>&1; git -C "$R" config --unset rerere.enabled; git -C "$R" config --unset rerere.autoupdate; rm -rf "$R/.git/rr-cache"
+git -C "$R" worktree prune
 # develop moving on is caught before the finish, not as a surprise conflict: the run must have seen what develop holds
 $F start d1 >/dev/null 2>&1; $F start d2 >/dev/null 2>&1
 for n in d1 d2; do w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "feature/$n"; echo "$n" > "$w/other-$n.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "$n"; git -C "$R" worktree remove --force "$w"; done
