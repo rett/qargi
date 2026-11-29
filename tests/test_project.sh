@@ -814,11 +814,13 @@ msg=$(cd "$T" && env "QARGI_MEMBER_""RUN=1" "$ROOT/bin/qargi" project id idr 2>&
 { [ $rc = 2 ] && grep -q 'not available in a member run' <<<"$msg" && cmp -s $T/before.json $T/c/projects/idr.json; } && vok "id: refused with the member mark in the environment" || vno "project id with the mark (rc=$rc)" "$msg"
 # the lock: while another process holds .NAME.lock, every change of the answers waits, and a set racing project id keeps the id
 LK=$T/c/projects/.idr.lock
-held() { # what to run (in the background) while the lock is held: waits for it, then checks both ended well and the file did not change meanwhile
+held() { # what to run (in the background) while the lock is held: waits for it, then checks both ended well and the file did not change meanwhile; with HELD_ID set, a project id
+  # made by someone else is stored meanwhile (the file is changed under the lock the test holds, as project id would), so that what waited must read the answers again to keep it
   HELD=nolock HELDRC=x      # a verdict of an earlier call must not stand for this one when the lock cannot be held: no assertion reads these two as a pass
   hold_lock "$LK" || return 1
-  "$@" & local wp=$!
+  "$@" >$T/held.out 2>&1 & local wp=$!
   if wait_lock_waiters "$LK" 1 $wp && cmp -s $T/before.json $T/c/projects/idr.json; then HELD=waited; else HELD=ran; fi
+  if [ "$HELD" = waited ] && [ -n "${HELD_ID:-}" ]; then jq --arg i "$HELD_ID" '.id = $i' $T/c/projects/idr.json > $T/idr.tmp && cp $T/idr.tmp $T/c/projects/idr.json; fi
   release_lock; wait $wp; HELDRC=$?
 }
 held pq set idr budget_cents 777; { [ "$HELD" = waited ] && [ $HELDRC = 0 ] && [ "$(jq .budget_cents $T/c/projects/idr.json)" = 777 ]; } && vok "id: project set waits for the lock of the answers" || vno "set under a held lock ($HELD, rc=$HELDRC)"
@@ -828,6 +830,22 @@ cp $T/c/projects/idr.json $T/before.json
 held pq id idr; { [ "$HELD" = waited ] && [ $HELDRC = 0 ] && [ "$(jq -r .id $T/c/projects/idr.json)" != null ]; } && vok "id: project id waits for the lock of the answers" || vno "id under a held lock ($HELD, rc=$HELDRC)"
 jq 'del(.id)' $T/c/projects/idr.json > $T/idr.tmp && cp $T/idr.tmp $T/c/projects/idr.json; cp $T/c/projects/idr.json $T/before.json
 held pq init idr --answers $T/idr.json --force; { [ "$HELD" = waited ] && [ $HELDRC = 0 ]; } && vok "id: init --force waits for the lock of the answers" || vno "init --force under a held lock ($HELD, rc=$HELDRC)"
+# an id stored while a change waits (what a project id does under the lock) is kept: each of them reads the answers after it has the lock, not before, and writes back
+# what it read. Without the lock none of them waits, so each of these fails with it taken out
+ID2=fedcba9876543210fedcba9876543210
+noid() { jq 'del(.id)' $T/c/projects/idr.json > $T/idr.tmp && cp $T/idr.tmp $T/c/projects/idr.json; cp $T/c/projects/idr.json $T/before.json; }
+noid; HELD_ID=$ID2 held pq set idr budget_cents 780
+{ [ "$HELD" = waited ] && [ $HELDRC = 0 ] && [ "$(jq -r .id $T/c/projects/idr.json)" = $ID2 ] && [ "$(jq .budget_cents $T/c/projects/idr.json)" = 780 ]; } \
+  && vok "id: a project set that waited for the lock keeps an id stored meanwhile and applies its change" || vno "set that waited, an id stored meanwhile ($HELD, rc=$HELDRC, id $(jq -r .id $T/c/projects/idr.json))" "$(cat $T/held.out)"
+pq set idr backlog.file /srv/b.md >/dev/null 2>&1; noid; HELD_ID=$ID2 held pq unset idr backlog.file
+{ [ "$HELD" = waited ] && [ $HELDRC = 0 ] && [ "$(jq -r .id $T/c/projects/idr.json)" = $ID2 ] && [ "$(jq '(.backlog // {}) | has("file")' $T/c/projects/idr.json)" = false ]; } \
+  && vok "id: a project unset that waited for the lock keeps an id stored meanwhile and applies its change" || vno "unset that waited, an id stored meanwhile ($HELD, rc=$HELDRC, id $(jq -r .id $T/c/projects/idr.json))" "$(cat $T/held.out)"
+noid; HELD_ID=$ID2 held pq id idr
+{ [ "$HELD" = waited ] && [ $HELDRC = 0 ] && [ "$(jq -r .id $T/c/projects/idr.json)" = $ID2 ] && [ "$(cat $T/held.out)" = $ID2 ]; } \
+  && vok "id: a project id that waited for the lock prints the id stored meanwhile and makes no other" || vno "id that waited, an id stored meanwhile ($HELD, rc=$HELDRC, id $(jq -r .id $T/c/projects/idr.json))" "$(cat $T/held.out)"
+noid; HELD_ID=$ID2 held pq init idr --answers $T/idr.json --force
+{ [ "$HELD" = waited ] && [ $HELDRC = 0 ] && [ "$(jq -r .id $T/c/projects/idr.json)" = $ID2 ]; } \
+  && vok "id: init --force that waited for the lock keeps an id stored meanwhile" || vno "init --force that waited, an id stored meanwhile ($HELD, rc=$HELDRC, id $(jq -r .id $T/c/projects/idr.json))" "$(cat $T/held.out)"
 # a set and a project id started together, both behind the lock: whichever goes first, the id and the answer both stand
 jq 'del(.id)' $T/c/projects/idr.json > $T/idr.tmp && cp $T/idr.tmp $T/c/projects/idr.json
 hold_lock "$LK" || vno "setup: the test could not hold the lock of idr"
