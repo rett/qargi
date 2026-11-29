@@ -85,7 +85,7 @@ verb=${1:-}; shift || true
 # answers that reads the file and writes it back takes it before the read and keeps it past the write, so two of them never write back a copy that lacks what
 # the other stored (the project id above all). Every route: here, project id, set, unset, init and attach --force, new, and remove (the removal must not be
 # followed by a write of an id that was being made); and outside this file lib/transfer.py (import), lib/cloud.py (cloud set and unset) and lib/gated_answers.py
-# (provider enable, disable and accept, packs member-skills), the last two through lib/answers_lock.py, the same file. Taken before any other lock of a
+# (provider enable, disable and accept, packs member-skills), all three through lib/answers_lock.py, the same file. Taken before any other lock of a
 # verb (verify_env_lock), never inside it. The lock file is never removed, not even by project remove: a locker that waits on a deleted file and one that makes
 # it anew would both hold "the lock", and the lockers do not check for that
 answers_lock() {

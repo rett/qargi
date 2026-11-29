@@ -3,8 +3,8 @@
 
 Every change of the answers file of a project reads it, changes it and writes the whole file back. Two of them at once would each write back a copy that
 lacks what the other stored, and the project id (made once, never changed) could be lost. So each takes an exclusive flock on
-CONF/projects/.NAME.lock (mode 600) before it reads, and keeps it past the write: this is the lock of lib/project.sh answers_lock and of lib/transfer.py
-lock_answers, the same file. When a verb takes more than one lock this one comes first (then the lock of verify.environment, lib/project.sh verify_env_lock).
+CONF/projects/.NAME.lock (mode 600) before it reads, and keeps it past the write: this is the lock of lib/project.sh answers_lock (the same file); lib/transfer.py
+lock_answers takes it through this module too. When a verb takes more than one lock this one comes first (then the lock of verify.environment, lib/project.sh verify_env_lock).
 
     import answers_lock
     with answers_lock.held(conf, "alpha"):
