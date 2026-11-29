@@ -116,7 +116,7 @@
 34 python3 tests/test_ci.py
 6 python3 tests/test_ci_carry.py
 10 python3 tests/test_ci_proof.py
-9 bash tests/test_finish_proof.sh
+66 bash tests/test_finish_proof.sh
 0 python3 tests/test_gates.py
 58 bash tests/test_gates.sh
 0 python3 tests/test_backlog.py

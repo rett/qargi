@@ -1001,6 +1001,55 @@ gates_line() {
   l=$(jq -r '(.gates // []) | if length == 0 then empty else map("\(.name) \(.result)") | join(", ") end' "$f" 2>/dev/null) || return 0
   [ -z "$l" ] || echo "  gates: $l"
 }
+# proof_line BRANCH HEAD -> PROOF_LINE and PROOF_WHY (called directly, never in $( ): a subshell would lose them). The proof line of `feature finish` (docs/flow/git-flow.md,
+# .github/proof.py reads it in CI): one line of ASCII, at most 400 bytes, what the verify record of BRANCH says of its head, as a claim and no proof:
+#   [qargi-proof] v1 tree TREE head HEAD result pass at YYYYMMDDTHHMMSSZ seconds N qargi VERSION run command|gates suite SHA256 env 16HEX|none
+# suite is the sha256 of the record's command (run command) or of its gate identity, jq -cjS '[.gates[] | {name, tier, result}]' (run gates); env is the first 16 hex of the
+# sha256 of the record's verify.environment id. PROOF_LINE is empty, and PROOF_WHY is the first condition that failed, unless the record is one qargi would stand behind:
+# it names the tree of HEAD now, the project's current command (or declared gates), the current verify.environment, and its time and seconds are well formed.
+# The record file is read once, into one snapshot.
+PROOF_LINE='' PROOF_WHY=''
+PROOF_CLAIM='[claim] The line above is what qargi feature finish read from its verify record and it proves nothing by itself.'
+proof_line() {
+  local f snap fields cmd sha result tree run at secs envid gstate hastree want ver suite envd mark=$'\x1f'
+  local -a vl=()
+  PROOF_LINE='' PROOF_WHY=''
+  f=$(rec "$1")
+  [ -f "$f" ] || { PROOF_WHY='no verify record'; return 0; }
+  snap=$(jq -c 'select(type == "object")' "$f" 2>/dev/null) || snap=''
+  [ -n "$snap" ] && [ "$(wc -l <<<"$snap")" = 1 ] || { PROOF_WHY='the verify record is malformed'; return 0; }
+  # every field starts with a mark, so that an empty one is not lost when the line is split
+  fields=$(jq -r --arg m "$mark" 'def s: if type == "string" then . else "" end;
+    [ ($m + (.sha | s)), ($m + (.result | s)), ($m + (.tree | s)), ($m + (.run | s)), ($m + (.at | s)),
+      ($m + (.seconds | if type == "number" and . >= 0 and . == floor and . < 1e12 then tostring else "" end)),
+      ($m + ((.environment // {}) | (.id? // "") | s)),
+      ($m + (if (.gates | type) == "array" and (.gates | length) > 0 then (if all(.gates[]; .result == "pass") then "pass" else "other" end) else "none" end)),
+      ($m + (if has("tree") then "yes" else "" end)) ] | join("")' <<<"$snap" 2>/dev/null) || { PROOF_WHY='the verify record is malformed'; return 0; }
+  fields=${fields#"$mark"}
+  IFS=$mark read -r sha result tree run at secs envid gstate hastree <<<"$fields"
+  cmd=$(jq -j '(.command | if type == "string" then . else "" end) + "x"' <<<"$snap" 2>/dev/null) || cmd='x'; cmd=${cmd%x}
+  [ "$sha" = "$2" ] && [ "$result" = pass ] || { PROOF_WHY='the verify record is not a pass at the head'; return 0; }
+  [ -n "$hastree" ] || { PROOF_WHY='the verify record has no tree (verify again with this qargi)'; return 0; }
+  want=$(g rev-parse "$2^{tree}" 2>/dev/null) || want=''
+  [[ $tree =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] && [ "$tree" = "$want" ] || { PROOF_WHY='the recorded tree is not the tree of the head'; return 0; }
+  case $run in
+    command) [ "$cmd" = "$TESTCMD" ] && [ -z "${GATES:-}" ] || run='';;
+    gates) [ "$gstate" = pass ] && [ -n "${GATES:-}" ] || run='';;
+    *) run='';;
+  esac
+  [ -n "$run" ] || { PROOF_WHY="the verify record does not match the project's test command or gates"; return 0; }
+  [ "$envid" = "${SUITE_ENV_ID:-}" ] || { PROOF_WHY='the verify record has another verify.environment'; return 0; }
+  if ! [[ $at =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || ! date -u -d "$at" +%s >/dev/null 2>&1 || ! [[ $secs =~ ^[0-9]+$ ]]; then
+    PROOF_WHY='the verify record is malformed'; return 0
+  fi
+  mapfile -t vl < "$QARGI_TOOL/VERSION" 2>/dev/null || vl=()
+  ver=${vl[0]:-}
+  if [ "${#vl[@]}" != 1 ] || [ "${#ver}" -gt 80 ] || ! [[ $ver =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then PROOF_WHY='the qargi version is unreadable'; return 0; fi
+  if [ "$run" = command ]; then suite=$(printf '%s' "$cmd" | sha256sum | cut -d' ' -f1)
+  else suite=$(jq -cjS '[.gates[] | {name, tier, result}]' <<<"$snap" | sha256sum | cut -d' ' -f1); fi
+  envd=none; [ -z "$envid" ] || envd=$(printf '%s' "$envid" | sha256sum | cut -c1-16)
+  PROOF_LINE="[qargi-proof] v1 tree $tree head $sha result pass at ${at//[-:]/} seconds $secs qargi $ver run $run suite $suite env $envd"
+}
 wcommit() { dry_stop wcommit; git -C "$WT" commit -q "$@" || die "the commit failed (is a git user.name and user.email set?)"; }
 
 
@@ -1010,8 +1059,10 @@ wcommit() { dry_stop wcommit; git -C "$WT" commit -q "$@" || die "the commit fai
 # --resolved: the commit is used if it is a merge of exactly INTO_SHA and FROM, with nothing left unmerged. Running the command
 # again without --resolved while a resolution is waiting is refused, not overwritten. LABEL (default FROM) is what the messages call FROM: a commit
 # that is only a sha, like the tagged master merge commit, is named by its tag.
+# MERGE_MSG_FILE (empty unless a caller sets it; only feature finish does) names the file that holds the whole message instead of MESSAGE.
 # The merge runs with rerere off: with rerere.enabled in the repository git resolves a conflict from its cache, stages the file, leaves no
 # unmerged path and still exits non-zero, which would read as a failure without a conflict. A conflict is always one the lead resolves here.
+MERGE_MSG_FILE=''
 merge_step() {
   local into=$1 from=$2 key=$3 msg=$4 label=${5:-$2} dir from_sha files out donef di df dm
   dir=$DA_STATE/conflicts/$PROJ-$key; donef=$dir.done
@@ -1036,7 +1087,10 @@ merge_step() {
   fi
   rm -f "$donef"
   worktree "$into"
-  if out=$(git -C "$WT" -c rerere.enabled=false merge -q --no-ff "$from" -m "$msg" 2>&1); then MERGED=$(git -C "$WT" rev-parse HEAD); cleanup; return 0; fi
+  # with MERGE_MSG_FILE (feature finish, with a proof line) the message is that file, byte for byte: no shortlog (merge.log), no cleanup of the lines
+  local -a margs=(-m "$msg")
+  [ -z "${MERGE_MSG_FILE:-}" ] || margs=(--no-log --cleanup=verbatim -F "$MERGE_MSG_FILE")
+  if out=$(git -C "$WT" -c rerere.enabled=false merge -q --no-ff "${margs[@]}" "$from" 2>&1); then MERGED=$(git -C "$WT" rev-parse HEAD); cleanup; return 0; fi
   files=$(git -C "$WT" diff --name-only --diff-filter=U)
   if [ -z "$files" ]; then cleanup; die "merging $from failed without a conflict: $out"; fi
   mkdir -p "$DA_STATE/conflicts"
