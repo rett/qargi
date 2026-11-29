@@ -419,7 +419,10 @@ marshal_main() {
   local ovf=''
   case $verb in claim|check)
     if [ -n "$nowrite" ] && [ "$verb" = check ]; then :   # --no-write: nothing is asked, so no remote is unreachable and no override is audited (no temporary file either)
-    elif [ -n "$assume" ]; then ovf=$(mktemp "$DA_STATE/.marshal-override.XXXXXX"); else opt+=(--need-remote); fi;;
+    elif [ -n "$assume" ]; then
+      # --no-fetch asks nothing either: no remote is unreachable, so there is nothing to override and the temporary file is not made
+      if [ -z "$nofetch" ] || [ "$verb" != check ]; then ovf=$(mktemp "$DA_STATE/.marshal-override.XXXXXX"); fi
+    else opt+=(--need-remote); fi;;
   esac
   if [ "$verb" = claim ]; then
     local crc=0 caf
