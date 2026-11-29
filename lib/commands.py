@@ -232,7 +232,7 @@ COMMANDS = {
                              "The id is not shared through the marshal remote: two machines that set a project up separately have two ids and can never import each other's answers; "
                              "only export and import carry one. At an upgrade, make the id on one machine and import the answers on the others before they run this verb; "
                              "if two machines made ids separately, remove the project on one (qargi project remove) and import from the other. "
-                             "Refused in a member run (exit 2): the answers are the lead's."),
+                             "Refused in a member run (exit 2): the answers are the lead's. A name with no stored answers is refused (project-remove-unknown, exit 2, nothing changed), the same refusal as project set, unset and remove give."),
                        examples=["qargi project id acme"]),
             "set": verb("Change one answer", [("NAME", "project"), ("PATH", "key"), ("VALUE", "value")], [PLAN, APPROVED],
                         desc=("PATH is dotted (budget_cents, roles.write.effort, lead.push), with no empty segment (a..b and a. are refused, naming the path); VALUE is JSON or a plain string. packs.member_skills uses qargi packs member-skills PROJECT --enable|--disable and refuses direct set/unset or whole packs-object replacement. models.extensions, models.extra_runtimes, models.run_options and models.accept_no_barrier are refused here: they change only through qargi provider enable|disable (an extension, a runtime with --runtime, or an option of a runtime with --runtime NAME --option OPT) and qargi provider accept. "
@@ -256,6 +256,7 @@ COMMANDS = {
                               "A null stored for an optional answer (git.author, gates, review.*, backlog.*) is the same as not set, and project validate accepts it; qargi project unset removes the key itself. "
                               "The path id is refused (project-id-change, exit 1, nothing changed): the project's id is made once by qargi (qargi project id NAME) and no verb changes it. "
                               "The stored answers are read and written back under a lock (a file .NAME.lock beside them), so a set and a project id made at the same moment both stand. "
+                              "A name with no stored answers is refused (project-remove-unknown, exit 2, nothing changed), also when the answers are removed while the set waits for the lock. "
                               + VERIFY_ENV_ANSWER + " --plan and --approved apply to this answer only (verify, verify.environment or a key below it); any other path refuses them (exit 2)."),
                         examples=["qargi project set acme roles.write.effort high", "qargi project set acme packs.none true", "qargi project set acme git.author 'Example Author <author@example.com>'",
                                   "qargi project set acme roles.test.tools '[{\"kind\":\"go\",\"name\":\"acme.test/ci\",\"version\":\"v1.2.0\"}]'"]),
@@ -266,6 +267,7 @@ COMMANDS = {
                                 "project needs (repo.url, a role's base): validate refuses it and the file is not touched. A member never runs it: it is refused in a member's run directory "
                                 "or with the member mark in the environment (exit 2); propose the removal in the report. "
                                 "The path id is refused (project-id-change, exit 1): the project's id is made once by qargi and no verb changes it. "
+                                "A name with no stored answers is refused (project-remove-unknown, exit 2, nothing changed), also when the answers are removed while the unset waits for the lock. "
                                 + VERIFY_ENV_UNSET),
                           examples=["qargi project unset acme backlog.file", "qargi project unset acme review.scrub"]),
             "show": verb("Print the stored answers and what they mean", [("NAME", "project")],

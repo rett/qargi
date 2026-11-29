@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- `qargi project id NAME`, `project set NAME ...` and `project unset NAME ...` of a name that has no stored answers now exit 2 with the catalogue's refusal `project-remove-unknown` (`project set is refused: no project named NAME has stored answers`, with `next:` pointing at `qargi project list`), where they exited 1 with `no project named 'NAME' (see: project list)`. The same fact was already refused with that code when the verb saw it after waiting on the lock of the answers while `project remove` removed them; one state now gives one answer, whatever the timing. A script that branched on exit 1 for an unknown project reads exit 2 (the other verbs that name a project are unchanged). The help and the manual page of the three verbs say so.
+
 ## [0.3.12] - 2026-11-29
 
 ### Added

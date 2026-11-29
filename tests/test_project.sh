@@ -391,7 +391,9 @@ $DA project validate demo >/dev/null 2>&1 && echo "ok   the project is valid aft
 cp $T/c/projects/demo.json $T/before.json
 msg=$(project_unset demo backlog.file 2>&1); rc=$?
 { [ $rc != 0 ] && grep -q 'backlog.file is not set; nothing to remove' <<<"$msg" && cmp -s $T/before.json $T/c/projects/demo.json; } && echo "ok   unset of an absent key says so and changes nothing" || { echo "FAIL unset absent (rc=$rc): $msg"; fail=1; }
-msg=$(project_unset nosuch backlog.file 2>&1); rc=$?; { [ $rc != 0 ] && grep -q "no project named 'nosuch'" <<<"$msg"; } && echo "ok   unset of an unknown project is refused" || { echo "FAIL unset unknown project: $msg"; fail=1; }
+msg=$(project_unset nosuch backlog.file 2>&1); rc=$?
+{ [ $rc = 2 ] && grep -qF "[project-remove-unknown]" <<<"$msg" && grep -qF "project unset is refused: no project named nosuch has stored answers" <<<"$msg"; } \
+  && echo "ok   unset of an unknown project is refused with project-remove-unknown (exit 2), as it is after waiting on the lock" || { echo "FAIL unset unknown project (rc=$rc): $msg"; fail=1; }
 msg=$(project_unset demo 2>&1); rc=$?; { [ $rc = 2 ] && grep -q 'unset needs NAME PATH' <<<"$msg"; } && echo "ok   unset without a path is a usage error" || { echo "FAIL unset usage (rc=$rc): $msg"; fail=1; }
 msg=$(project_unset demo 'Bad Path' 2>&1); rc=$?; { [ $rc != 0 ] && grep -q 'PATH: dotted keys' <<<"$msg"; } && echo "ok   unset takes a dotted path only" || { echo "FAIL unset path (rc=$rc): $msg"; fail=1; }
 cp $T/c/projects/demo.json $T/before.json
@@ -798,7 +800,15 @@ o1=$(pq id idr 2>&1); rc=$?
 o2=$(pq id idr 2>&1); rc=$?
 { [ $rc = 0 ] && [ "$o2" = "$o1" ] && [ "$(idn)" = 1 ]; } && vok "id: the next call prints the same id and writes no line" || vno "project id twice (rc=$rc)" "$o2"
 o3=$(pq id idp 2>&1); { [ "$o3" = "$id1" ] && [ "$(idn)" = 1 ]; } && vok "id: a project that has one prints it and writes no line" || vno "project id of idp" "$o3"
-msg=$(pq id nosuch 2>&1); rc=$?; { [ $rc = 1 ] && grep -q "no project named 'nosuch'" <<<"$msg"; } && vok "id: an unknown project is refused" || vno "project id nosuch (rc=$rc)" "$msg"
+msg=$(pq id nosuch 2>&1); rc=$?
+{ [ $rc = 2 ] && grep -qF "[project-remove-unknown]" <<<"$msg" && grep -qF "project id is refused: no project named nosuch has stored answers" <<<"$msg"; } \
+  && vok "id: an unknown project is refused with project-remove-unknown (exit 2)" || vno "project id nosuch (rc=$rc)" "$msg"
+msg=$(pq set nosuch budget_cents 5 2>&1); rc=$?
+{ [ $rc = 2 ] && grep -qF "[project-remove-unknown]" <<<"$msg" && grep -qF "project set is refused: no project named nosuch has stored answers" <<<"$msg" && [ ! -e $T/c/projects/nosuch.json ]; } \
+  && vok "id: set of an unknown project is refused with project-remove-unknown (exit 2), and makes no file" || vno "project set nosuch (rc=$rc)" "$msg"
+msg=$(pq unset nosuch budget_cents 2>&1); rc=$?
+{ [ $rc = 2 ] && grep -qF "[project-remove-unknown]" <<<"$msg" && grep -qF "project unset is refused: no project named nosuch has stored answers" <<<"$msg"; } \
+  && vok "id: unset of an unknown project is refused with project-remove-unknown (exit 2)" || vno "project unset nosuch (rc=$rc)" "$msg"
 msg=$(pq id 2>&1); rc=$?; { [ $rc = 2 ] && grep -q 'which project' <<<"$msg"; } && vok "id: without a name, outside a project's repository, asks which project" || vno "project id without a name (rc=$rc)" "$msg"
 msg=$(pq id idp idr 2>&1); rc=$?; { [ $rc != 0 ]; } && vok "id: more than one name is refused" || vno "project id with two names (rc=$rc)" "$msg"
 # two at once print one value: the file is read again under the lock
