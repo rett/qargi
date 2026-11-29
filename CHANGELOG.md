@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- The review of a skill fails it when the `name` or the `description` in its `SKILL.md` front matter holds an XML-like tag (a `<` followed by a letter or `/`, for example a branch written `agent/<slug>`; a lone `<` is text) or when the name holds the reserved words `claude` or `anthropic` in any case, as the cloud skills API does: it refuses such a skill with a 400 at the upload. The finding comes from `skill import`, `skill seal`, `skill show`, `skill check` and the render that provisioning and `packs apply INSTANCE` start with, so the refusal comes before any call to the API. The rules are the data of `packs/skill-rules.json`, read by `lib/packs_check.py`; every pack shipped in `packs/` passes it. See `docs/skills-tools-and-memory/local-session.md`.
+
 ## [0.3.11] - 2026-11-28
 
 ### Added

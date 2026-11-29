@@ -25,6 +25,9 @@ pack (the approval hash of the library is stored with every pack, so it may not 
                                               server's tool listing says of its tools (FAIL and NOTE lines). The review of lib/packs.sh prints them: the
                                               rule that says which tool names write is in this file alone. TOOL_LIST is the tool_list to judge by, as
                                               JSON (empty: none); without it the one of the pack's record
+  packs_check.py skillmsgs PATH               the findings of the review about the front matter of a SKILL.md: a name or description the cloud skills API
+                                              would refuse (an XML-like tag; the reserved words in the name), one FAIL line each. The review of
+                                              lib/packs.sh prints them: the rules are the data of packs/skill-rules.json
   packs_check.py toollist LISTING PATH        the tool_list for the tool pack file PATH from the server's own tool listing in the file LISTING (an MCP
                                               tools/list result), as compact sorted JSON: what the record keeps and the content hash covers. Exit 1
                                               and the reason on stderr when LISTING is no such listing. No server is contacted
@@ -403,6 +406,72 @@ def content_hash(p, quiet=True):
     return h
 
 
+# --- the name and the description of a skill, as the cloud skills API takes them
+# The API refuses a skill with a 400 when its name or its description holds an XML-like tag, or when its name holds a word it reserves (a pack that
+# fails there fails at the upload, after the plan was approved). The rules are data, not code: packs/skill-rules.json lists, per rule, the field of the
+# front matter, the pattern of what the API refuses in it (case is ignored) and what the finding calls it, so the vendor's words are written there and
+# in no program. A tag is a `<` followed by a letter or a `/`: a lone `<` or `a < b` is text. The shell review (lib/packs.sh) asks the same rules
+# through the `skillmsgs` verb, so there is one definition of them.
+RULES_FILE = os.path.join(os.path.dirname(HERE), "packs", "skill-rules.json")
+_rules = []
+
+
+def field_rules():
+    """The rules of packs/skill-rules.json as (field, compiled pattern, what) rows; ValueError when the file is not what this reads."""
+    if not _rules:
+        try:
+            with open(RULES_FILE, encoding="utf-8") as f:
+                doc = json.load(f)
+            rows = [(r["field"], re.compile(r["pattern"], re.I), r["what"]) for r in doc["rules"]]
+            if doc["schema"] != 1 or not rows or any(f not in FRONT_FIELDS or not isinstance(w, str) for f, _, w in rows):
+                raise ValueError("not schema 1 with rules on name or description")
+        except (OSError, ValueError, KeyError, TypeError, re.error) as e:
+            raise ValueError("%s: %s" % (RULES_FILE, e))
+        _rules.extend(rows)
+    return _rules
+
+
+FRONT_FIELDS = ("name", "description")
+
+
+def front_fields(text):
+    """The values of the top-level `name` and `description` keys of the front matter of a SKILL.md, as the file writes them (the first key of each name
+    wins; a value goes on over the indented lines after it; a quote around it, and the > or | of a block value, are dropped). {} when the file does not
+    start with a front matter. The front matter ends at the second ---, or at the end of the file when it never closes (the review says so)."""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if not lines or lines[0].strip() != "---":
+        return {}
+    found, key = {}, None
+    for ln in lines[1:]:
+        if ln.strip() == "---":
+            break
+        m = re.match(r"^([A-Za-z_-]+)[ \t]*:[ \t]*(.*)$", ln)
+        if m:
+            key = m.group(1) if m.group(1) in FRONT_FIELDS and m.group(1) not in found else None
+            if key:
+                found[key] = m.group(2).strip()
+        elif key and ln[:1] in (" ", "\t"):
+            found[key] += " " + ln.strip()
+        else:
+            key = None
+    out_ = {}
+    for k, v in found.items():
+        v = re.sub(r"^[>|][+-]?[ \t]*", "", v) if v[:1] in (">", "|") else v
+        out_[k] = v.strip().strip("'\"")
+    return out_
+
+
+def skill_field_msgs(text):
+    """The FAIL lines for the name and the description in the front matter of a SKILL.md (its text): one per rule a field breaks."""
+    try:
+        rules = field_rules()
+    except ValueError as e:                  # a review that cannot read its rules fails: a skill the API refuses must not pass for want of them
+        return ["FAIL: the rules for the front matter of a skill could not be read (%s)" % R.vis(str(e)).rstrip("\n")]
+    fields = front_fields(text)
+    return ["FAIL: SKILL.md %s holds %s, which the cloud skills API refuses (the upload would fail with a 400)" % (f, what)
+            for f, pat, what in rules if f in fields and pat.search(fields[f])]
+
+
 # --- the review
 def cmdsub(text):
     return text.rstrip("\n")
@@ -503,6 +572,9 @@ def skill_review(p, c):
         rc = 1
     if not re.search(r"^description: *[^< \n\ud800-\udfff]", text, re.M):
         o.append("FAIL: SKILL.md front matter has no real description\n")
+        rc = 1
+    for m in skill_field_msgs(text):
+        o.append(m + "\n")
         rc = 1
     prc, pol = policy_text(p)
     if prc:
@@ -857,6 +929,14 @@ def main(argv):
             tl = tool_list_of(argv[1]) if len(argv) == 2 else parse_tool_list(argv[2])
             out("".join(m + "\n" for m in tool_msgs(read_tool(argv[1]), tl)))
             return 0
+        if verb == "skillmsgs" and len(argv) == 2:
+            try:
+                with open(to_b(argv[1]), "rb") as f:
+                    text = f.read().decode("utf-8", "surrogateescape")
+            except OSError:
+                return 0                     # no SKILL.md to read: the review says so itself
+            out("".join(m + "\n" for m in skill_field_msgs(text)))
+            return 0
         if verb == "toollist" and len(argv) == 3:
             try:
                 tl, notes = read_listing(argv[1], argv[2])
@@ -870,7 +950,7 @@ def main(argv):
     except IndexError:
         pass
     print("usage: packs_check.py check KIND PACKS NAME... | list KIND PACKS [--attached TEXT --label P/R] | filter PROJECT SURFACES PACKS CONF | "
-          "rows PACKS OUTFILE | audit PACKS CCINPUTS SCAN OUTFILE | hash PATH | toolmsgs PATH [TOOL_LIST] | toollist LISTING PATH", file=sys.stderr)
+          "rows PACKS OUTFILE | audit PACKS CCINPUTS SCAN OUTFILE | hash PATH | toolmsgs PATH [TOOL_LIST] | skillmsgs PATH | toollist LISTING PATH", file=sys.stderr)
     return 2
 
 

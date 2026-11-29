@@ -21,6 +21,10 @@ The plan refuses, writing nothing, a skill whose `SKILL.md` name differs from it
 - The guard refuses a member's ordinary writes under `state/render/`; only you apply the render, and `local verify` is the backstop.
 - A tool whose pack lists vault credentials (`vault_ids`) cannot authenticate locally; the plan names it and you configure its credentials yourself.
 
+## What a skill's name and description may hold
+
+The review of a skill (`skill import`, `skill seal`, `skill show`, `skill check` and the render) reads the `name` and the `description` of its `SKILL.md` front matter as the cloud skills API takes them, and fails the pack when either holds an XML-like tag (a `<` followed by a letter or `/`, as in a branch written `agent/<slug>`: write `agent/SLUG`) or when the name holds the reserved words `claude` or `anthropic`, in any case. A lone `<` as in `a < b` is text, and the words are free in a description. The API refuses such a skill with a 400 at the upload, after the plan was approved; with the finding in the review, the refusal comes from `skill import`, `skill seal`, `skill link` and the render that provisioning and the apply to a cloud agent start with, before any call to the API. The rules are the data of `packs/skill-rules.json`, read by `lib/packs_check.py`.
+
 ## Explicit project targets
 
 Command members have a separate default-off managed delivery gate: `qargi packs member-skills PROJECT --enable|--disable` (plan, token, approval), or neither choice for read-only status. [Managed member snapshots](../../skills/qargi-packs/member-skills.md) documents canonical four-scope role selection, bounds, private lifecycle authority, prelaunch drift and identity-matched cleanup. The local session render remains a role union; it never selects a member snapshot. Saved evidence validates frozen identity, bytes, modes and generation independently of current configuration/review; it grants no new launch permission. Runtime discovery of committed checkout skills and readable files remains possible. MCP authority is unchanged; actual loading requires separate qualification.

@@ -1194,7 +1194,9 @@ COMMANDS = {
                  "and role), user-role, project, or project-role. Imported content is shown, hashed and approved before it is stored, and "
                  "any later change is drift until you seal it again. Only you, with the person present, change a skill: a local member's "
                  "guard refuses the verbs new, import, seal, remove, link, unlink, accept, unaccept, enable and disable, and writes in the pack library, "
-                 "and QARGI_NESTED does not stand in for the plan token of import and seal."),
+                 "and QARGI_NESTED does not stand in for the plan token of import and seal. The review of a skill fails it when its name or "
+                 "description (the SKILL.md front matter) holds an XML-like tag, a < followed by a letter or /, or when its name holds a word "
+                 "the cloud skills API reserves (the rules are the data of packs/skill-rules.json): the API refuses such a skill with a 400 at the upload."),
         "scripts": ["packs.sh"],
         "verbs": "PACK",
     },
