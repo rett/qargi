@@ -88,6 +88,7 @@ compares them with that page.
 | [`project-remove-instances`](#project-remove-instances) | project-remove | 2 | live | A project with registered instances is not removed |
 | [`project-remove-unreadable`](#project-remove-unreadable) | project-remove | 2 | live | A project is not removed while something that could hold it back cannot be read |
 | [`project-id-change`](#project-id-change) | project-rule | 1 | live | The id of a project is made once by qargi and no verb changes it |
+| [`project-id-taken`](#project-id-taken) | project-rule | 1 | live | No two projects of one machine hold the same id |
 | [`runtime-unusable`](#runtime-unusable) | project-rule | 1 | live | An extra runtime is sealed, local, started by a command, and not the project's own |
 | [`runtime-reads-unacknowledged`](#runtime-reads-unacknowledged) | project-rule | 1 | live | The owner's approval of a runtime that does not confine reads says so |
 | [`runtime-option-unacknowledged`](#runtime-option-unacknowledged) | project-rule | 1 | live | The owner's approval of a run option says what it opens |
@@ -544,9 +545,18 @@ compares them with that page.
 - Rule: The id of a project is made once by qargi and no verb changes it.
 - Why: the id tells one stored project from another and from a later project of the same name: an id that could be set, replaced or copied from another project's answers would make two projects one, or one project two.
 - Exit 1, live.
-- Fields: `name` (label), `why` (enum:differs-from-stored,none-stored,set-or-unset).
+- Fields: `name` (label), `why` (enum:differs-from-stored,none-stored,set-or-unset,not-an-id).
 - Message: `the id of project {name} is not changed or supplied from outside: nothing is stored ({why})`
 - Next, for a lead: take id out of the file or the path: qargi project id {name} prints the stored id, and makes it when the project has none; to start the project over with another id, qargi project remove {name} and store it again
+
+### project-id-taken
+
+- Rule: No two projects of one machine hold the same id.
+- Why: an id names one project: an import that gave a second project the id of another would make the two the same project to everything that keys on it.
+- Exit 1, live.
+- Fields: `name` (label), `holder` (label).
+- Message: `the answers of project {name} in the archive carry an id that the project {holder} already holds: nothing is imported`
+- Next, for a lead: leave {name} out of the import (--project NAMES); when the archive holds the project stored here as {holder}, import it on a machine that has neither, or qargi project remove {holder} first and import again
 
 ### runtime-unusable
 

@@ -227,9 +227,11 @@ COMMANDS = {
             "id": verb("Print the project's id, making it once for a project stored without one", [("NAME", "project")],
                        desc=("The id is 32 lower-case hex characters that qargi makes once, when it first stores the project (init, new, attach), and keeps in the answers as id; it never changes while the project is stored, "
                              "and it is not a credential. A project stored before the id existed has none: this verb makes one, stores it (an audit line, project:id) and prints it, and every later call prints the same one, "
-                             "also two at once (the answers are read again under a lock). It is the only verb that makes an id for stored answers: project set and unset refuse the path id, and a file given to init with another id "
-                             "than the stored one is refused (project-id-change, exit 1, nothing stored). "
-                             "The id is not shared through the marshal remote: two machines that set a project up separately have two ids. "
+                             "also two at once (the answers are read again under a lock). It is the only verb that makes an id for stored answers: project set and unset refuse the path id, a file given to init or an archive imported with another id is refused (project-id-change, exit 1, nothing stored), "
+                             "and an imported id that another stored project holds is refused (project-id-taken, exit 1). "
+                             "The id is not shared through the marshal remote: two machines that set a project up separately have two ids and can never import each other's answers; "
+                             "only export and import carry one. At an upgrade, make the id on one machine and import the answers on the others before they run this verb; "
+                             "if two machines made ids separately, remove the project on one (qargi project remove) and import from the other. "
                              "Refused in a member run (exit 2): the answers are the lead's."),
                        examples=["qargi project id acme"]),
             "set": verb("Change one answer", [("NAME", "project"), ("PATH", "key"), ("VALUE", "value")], [PLAN, APPROVED],
@@ -2010,7 +2012,9 @@ COMMANDS = {
                  "models.extra_runtimes, models.run_options or models.accept_no_barrier (they take a plan token and an approval: qargi provider enable, disable, accept), nor the lead's answers ci.not_gates, "
                  "methodology_accepted, review.reject_trailers, backlog.archive and backlog.section (a member's project set is refused them too); an archive may keep or drop "
                  "entries of such a list but not add or change one: the stored value stays, "
-                 "or the key is left out, and a note says so. It asks at a terminal; --dry-run shows the plan without one."),
+                 "or the key is left out, and a note says so. The project's id (the answer id, made by qargi project id NAME) is kept: an archive's answers with another id than the stored one are refused in every mode "
+                 "(project-id-change, exit 1, nothing imported), a file without one takes the stored id, and where no id is stored the archive's id is kept unless another stored project holds it (project-id-taken, exit 1). "
+                 "It asks at a terminal; --dry-run shows the plan without one."),
         "scripts": ["transfer.py"],
         "usage": [("FILE", "file")],
         "opts": [opt("--only", "the parts to import (default: ask)", "PARTS", ("config", "definitions", "memories", "state", "credentials")),

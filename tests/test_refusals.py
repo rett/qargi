@@ -75,10 +75,15 @@ class TheCatalogue(unittest.TestCase):
 
     def test_it_holds_the_project_id_codes_as_live_codes_that_say_what_the_id_is_for(self):
         codes = real()["codes"]
-        for c in ("project-id-change",):
+        for c in ("project-id-change", "project-id-taken"):
             with self.subTest(code=c):
                 self.assertEqual((codes[c]["class"], codes[c]["exit"], codes[c]["status"]), ("project-rule", 1, "live"))
-        self.assertEqual(codes["project-id-change"]["fields"], {"name": "label", "why": "enum:differs-from-stored,none-stored,set-or-unset"})
+        self.assertEqual(codes["project-id-change"]["fields"], {"name": "label", "why": "enum:differs-from-stored,none-stored,set-or-unset,not-an-id"})
+        self.assertEqual(codes["project-id-taken"]["fields"], {"name": "label", "holder": "label"})
+        text, rc = R.render(real(), "project-id-taken", [("name", "alpha"), ("holder", "gamma")])
+        self.assertEqual(rc, 1)
+        self.assertIn("project alpha", text)
+        self.assertIn("project gamma already holds", text)
         text, rc = R.render(real(), "project-id-change", [("name", "acme"), ("why", "none-stored")])
         self.assertEqual(rc, 1)
         self.assertIn("project acme", text)

@@ -12,8 +12,9 @@
 #   project.sh id NAME                    print the project's id: 32 lower-case hex characters that qargi makes once, when the project is stored
 #                                         (init, new, attach), and keeps in the answers as `id`. A project stored without one gets it from this
 #                                         verb, which makes and stores it (an audit line project:id) the first time and prints the same one after;
-#                                         refused in a member run. No verb changes it: a file with another id, and set or unset of `id`, are
-#                                         refused (project-id-change)
+#                                         refused in a member run. No verb changes it: a file or an import with another id, and set or unset of
+#                                         `id`, are refused (project-id-change); an imported id that another stored project holds is refused
+#                                         (project-id-taken, lib/transfer.py)
 #   project.sh set NAME PATH VALUE        change one answer, e.g. budget_cents 2500 or
 #                                         roles.write.effort high (VALUE is JSON, or a plain string). The provider has one runtime
 #                                         per surface: models.provider.local NAME / models.provider.cloud NAME set one (a single
