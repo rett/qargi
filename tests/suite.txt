@@ -61,7 +61,7 @@ fast | par | 300 | 2 | python3 tests/test_procenv.py | lib/procenv.py lib/env_ch
 fast | par | 300 | 22 | python3 tests/test_suite_env.py | lib/suite_env.py lib/procenv.py lib/paths.py lib/lib.sh
 # verify.environment in the flow verbs: the seam, the cpu codes, the waiver, the record and its staleness, a hand-edited answers file, the off case against what the tree before the feature printed, and the real scope where systemd makes one; about 30 verifies of a scratch project. Measured 100 and 108s on two runs beside another suite on the reference machine (78s before the rework alone): budget 110s, the timeout 3 times that.
 full | par | 330 | 110 | bash tests/test_suite_env_flow.sh | lib/gitflow.sh lib/feature.sh lib/release.sh lib/history.py lib/suite_env.py tests/fixtures/fake-systemd-run tests/fixtures/suite-env-off.golden
-fast | par | 300 | 6 | python3 tests/test_cloud.py | lib/cloud.py
+fast | par | 300 | 6 | python3 tests/test_cloud.py | lib/cloud.py lib/answers_lock.py
 fast | par | 300 | 6 | python3 tests/test_upgrade.py | lib/upgrade.sh lib/install_record.py
 full | par | 300 | 36 | python3 tests/test_supervise.py | lib/supervise.sh lib/supervise.py lib/procenv.py
 full | par | 300 | 17 | bash tests/test_prompt.sh

@@ -2,7 +2,7 @@
 """qargi cloud: the per-project ant profile binding, with a stub ant. Offline; temporary state.
 Run: python3 tests/test_cloud.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import json, os, stat, subprocess, sys, tempfile, unittest
+import fcntl, json, os, stat, subprocess, sys, tempfile, time, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "bin", "qargi")
@@ -163,6 +163,66 @@ class T(unittest.TestCase):
         r = subprocess.run([BIN, "__guard"], input=json.dumps({"tool_name": "Bash", "tool_input": {"command": "qargi cloud check alpha"}, "cwd": self.t}),
                            capture_output=True, text=True, env=self.env)
         self.assertEqual(r.returncode, 0, r.stderr)
+
+    # --- the lock of the answers (CONF/projects/.NAME.lock): set and unset read the answers again under it, so a project id made meanwhile is kept
+    def hold(self):
+        fd = os.open(os.path.join(self.conf, "projects", ".alpha.lock"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        return fd
+
+    def spawn(self, *a):
+        return subprocess.Popen([BIN, *a], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.env, cwd=self.t, stdin=subprocess.DEVNULL)
+
+    def answers(self):
+        with open(self.proj) as f:
+            return json.load(f)
+
+    def test_set_and_unset_wait_for_the_lock_of_the_answers(self):
+        self.assertEqual(self.q("cloud", "set", "alpha", "--profile", "qargi", "--workspace-id", WS).returncode, 0)
+        for args in (("cloud", "unset", "alpha"), ("cloud", "set", "alpha", "--profile", "other", "--workspace-id", OTHER)):
+            before = self.answers()
+            fd = self.hold()
+            p = self.spawn(*args)
+            time.sleep(1.0)
+            waiting = p.poll() is None
+            same = self.answers() == before
+            os.close(fd)                                                                # the lock is free
+            out, err = p.communicate(timeout=60)
+            self.assertTrue(waiting, "%s did not wait for the lock: %s %s" % (args, out, err))
+            self.assertTrue(same, "%s changed the answers while the lock was held" % (args,))
+            self.assertEqual(p.returncode, 0, err)
+        self.assertEqual(self.answers()["cloud"]["profile"], "other")
+
+    def test_set_and_unset_keep_an_id_stored_while_they_waited(self):
+        ident = "0123456789abcdef0123456789abcdef"
+        for args in (("cloud", "set", "alpha", "--profile", "qargi", "--workspace-id", WS), ("cloud", "unset", "alpha")):
+            fd = self.hold()
+            p = self.spawn(*args)
+            time.sleep(1.0)
+            doc = self.answers()
+            doc["id"] = ident                                                           # what a project id does under the lock, while the writer waits
+            with open(self.proj, "w") as f:
+                json.dump(doc, f)
+            os.close(fd)
+            out, err = p.communicate(timeout=60)
+            self.assertEqual(p.returncode, 0, err)
+            self.assertEqual(self.answers().get("id"), ident, "%s wrote back a copy without the id" % (args,))
+            with open(self.proj, "w") as f:
+                json.dump({k: v for k, v in doc.items() if k != "id"}, f)
+
+    def test_set_racing_project_id_keeps_both(self):
+        fd = self.hold()
+        a = self.spawn("cloud", "set", "alpha", "--profile", "qargi", "--workspace-id", WS)
+        b = self.spawn("project", "id", "alpha")
+        time.sleep(1.0)
+        self.assertTrue(a.poll() is None and b.poll() is None, "a writer did not wait for the lock")
+        os.close(fd)
+        out_a, err_a = a.communicate(timeout=60)
+        out_b, err_b = b.communicate(timeout=60)
+        self.assertEqual((a.returncode, b.returncode), (0, 0), (err_a, err_b))
+        doc = self.answers()
+        self.assertEqual(doc.get("id"), out_b.strip(), "the id is lost")
+        self.assertEqual(doc["cloud"]["workspace_id"], WS)
 
 
 if __name__ == "__main__":

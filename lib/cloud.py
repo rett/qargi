@@ -17,10 +17,11 @@ Usage: cloud.py list
        cloud.py workspace PROFILE        the workspace the profile's login reaches (the dispatcher's check uses it)
        cloud.py for-args WORDS...        prints project, profile, workspace id, one per line (what the dispatcher's preamble,
                                          lib/help.py, exports before a command)"""
-import json, os, re, sys
+import contextlib, json, os, re, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import paths as P  # noqa: E402
+import answers_lock  # noqa: E402
 
 PROFILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$")
 ANT_NO_BROWSER = "-" * 2 + "no" + "-browser"        # ant's flag, not qargi's (the help check reads quoted flags as qargi's)
@@ -148,6 +149,17 @@ def check(project, quiet=False):
     return 1
 
 
+@contextlib.contextmanager
+def locked(project):
+    """The lock of the stored answers of project (lib/answers_lock.py), which a change of them holds from its read to its write: a project id made
+    meanwhile is never written over. A refusal to lock ends the verb with nothing changed."""
+    try:
+        with answers_lock.held(P.conf(), project):
+            yield
+    except answers_lock.LockError as e:
+        die(str(e))
+
+
 def write(project, doc):
     path = pfile(project)
     tmp = "%s.tmp.%d" % (path, os.getpid())
@@ -202,9 +214,11 @@ def main(argv):
         if verb == "check":
             return check(proj)
         if verb == "unset":
-            if "cloud" in doc:
-                del doc["cloud"]
-                write(proj, doc)
+            with locked(proj):                       # the answers are read again under the lock: the whole file is written back
+                doc = load(proj)
+                if "cloud" in doc:
+                    del doc["cloud"]
+                    write(proj, doc)
             print("%s: no cloud binding" % proj)
             return 0
         if verb == "set":
@@ -215,8 +229,10 @@ def main(argv):
                 die("--profile: letters, digits, - and _ (at most 40)", 2)
             if not WORKSPACE.match(ws):
                 die("--workspace-id: a workspace id such as wrkspc_01AbC... (Console, Settings, Workspaces)", 2)
-            doc["cloud"] = {"profile": prof, "workspace_id": ws}
-            write(proj, doc)
+            with locked(proj):
+                doc = load(proj)
+                doc["cloud"] = {"profile": prof, "workspace_id": ws}
+                write(proj, doc)
             print("%s: profile %s, workspace %s (qargi cloud check %s; qargi cloud login %s if the profile is new)" % (proj, prof, ws, proj, proj))
             return 0
         if verb == "login":
