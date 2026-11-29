@@ -1,0 +1,22 @@
+{
+ "purpose": "qargi 0.3.13: the 0.3.12 advisor and review minors (lock-wait test hygiene, missing-project exit code, import id lock, handoff fallback note, jq-version-free feature list)",
+ "started": "2026-11-29T20:15:20Z",
+ "goal": "qargi 0.3.13: the 0.3.12 advisor and review minors (lock-wait test hygiene, missing-project exit code, import id lock, handoff fallback note, jq-version-free feature list)",
+ "plan": "",
+ "note": "",
+ "status": "active",
+ "lead": {
+  "id": "d58d54383df2ace617bc21e9ee9b73f8",
+  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
+  "since": "2026-11-29T20:15:20Z",
+  "worktree": "2cdb56d93550c225"
+ },
+ "renewed_at": "2026-11-29T20:15:20Z",
+ "finished_at": null,
+ "updated_by": "d58d54383df2ace617bc21e9ee9b73f8",
+ "record": 2,
+ "rev": 1,
+ "updated_at": "2026-11-29T20:15:20Z",
+ "feature": "release-0313",
+ "project": "qargi"
+}
