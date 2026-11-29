@@ -5,22 +5,26 @@ Run by the `carry` job of .github/workflows/test.yml (push to develop only) as `
 pushed commit (full history). Standard library only. It ALWAYS exits 0: on any doubt (an API error, a rate limit, a missing object,
 no matching run, anything unexpected) it answers carried=false and the workflow runs the whole suite. It never fails open to skipping.
 
-What it does: T is the tree of the pushed commit. The candidates are the first ten commits behind it through its parents
-(`git log --max-count=10 SHA^@`; for the push of `release finish` they include the tagged master merge and the release head the pull
-request ran on). For each candidate it asks for the successful runs of the workflow test.yml at that commit and takes the first that
-passes every rule:
+What it does: T is the tree of the pushed commit. The candidates are the commits among the first ten behind it through its parents
+(`git log --max-count=10 SHA^@`) whose own tree is T (for the push of `release finish`: the release head the pull request into
+master ran on, and the tagged master merge). For each candidate it asks for the successful runs of the workflow test.yml at that
+commit and takes the first that passes every rule:
   - the run is a `push` or a `pull_request` run (a `workflow_dispatch` run is never a source); its workflow is
     .github/workflows/test.yml; it is completed with the conclusion success; its head commit is the candidate; its head repository is
     this repository (no fork run);
   - it is no older than CARRY_MAX_AGE_DAYS (default 7);
-  - its jobs (latest attempt) include exactly one job named `tested tree <40 hex>`, with the conclusion success and the hash T: every
-    run of the workflow says in that job's name which tree its checkout had (for a pull request the merge ref it tested), so a pull
-    request run of a head whose pull request is merged since still names its tree (the `pull_requests` of the run object is not
-    read: it lists pull requests open at the time of reading, not the one that triggered the run);
+  - its jobs (latest attempt) include exactly one job named `tested tree <40 hex> <source>` with the conclusion success, the hash T
+    and a source that fits the run: `push` for a push run, `pull_request into master` for a pull request run (a pull request into
+    another branch, with the label that gives it the whole suite, is no source). Every run of the workflow says in that job's name
+    which tree its checkout had (for a pull request the merge ref it tested) and what started it, so a pull request run of a head
+    whose pull request is merged since still names its tree (the `pull_requests` of the run object is not read: it lists pull requests
+    open at the time of reading, not the one that triggered the run);
   - its jobs include `shard 1 of 5` to `shard 5 of 5` and `result`, all with the conclusion success (a fast-tier pull request run, or
     a run that was itself carried, has no such shards and is refused). A run of an older workflow has no `tested tree` job: refused.
-It trusts GitHub's record of the run and of its jobs, and the workflow of this repository that names the tree (a same-repository
-branch needs write access to forge it, which can push develop anyway), and git's tree hash.
+A candidate must have the pushed tree itself, and its run must name it too: both hold, so a run at a commit that has another tree is
+never read, whatever its jobs say. It trusts GitHub's record of the run and of its jobs, git's tree hash, and the workflow of this
+repository that names the tree; people with write access to the repository are trusted (a branch with a changed workflow could name
+any tree on a commit that has the pushed tree).
 
 Environment: GITHUB_REPOSITORY (owner/name), GITHUB_SHA (default HEAD), GITHUB_TOKEN, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY,
 GITHUB_SERVER_URL, GITHUB_API_URL, CARRY_MAX_AGE_DAYS. CARRY_API replaces the API base. CARRY_FIXTURES, a directory, replaces HTTP
@@ -46,7 +50,10 @@ WORKFLOW_PATH = ".github/workflows/test.yml"
 SHARDS = 5
 CANDIDATES = 10        # how many commits behind the pushed one are looked at
 PER_PAGE = 50          # runs asked for at one commit
-TESTED = "tested tree "   # the job of every run that names the tree the run tested: `tested tree <40 hex>`
+TESTED = "tested tree "   # the job of every run that names the tree the run tested and what started it: `tested tree <40 hex> push`
+# what a source run says started it, by the event of the run: a push run, or a pull request run into master only
+SOURCES = {"push": "push", "pull_request": "pull_request into master"}
+NAMED = re.compile(re.escape(TESTED) + r"([0-9a-f]{40}) (push|workflow_dispatch|pull_request into [^\s]+)")
 DEADLINE = 120         # seconds for all the requests together
 TIMEOUT = 20           # seconds for one request
 MAX_BODY = 4_000_000
@@ -150,9 +157,9 @@ def refuse_run(run, commit, repo, now, age):
     return None
 
 
-def jobs_ok(run_id, repo, tree):
-    """None when the latest attempt tested exactly `tree` (one job named `tested tree <40 hex>`, success) and has all five shards and
-    the result job with the conclusion success, else the reason."""
+def jobs_ok(run_id, repo, tree, event):
+    """None when the latest attempt tested exactly `tree` (one job named `tested tree <40 hex> <source>`, success, the source that fits
+    the event of the run) and has all five shards and the result job with the conclusion success, else the reason."""
     doc = api("/repos/%s/actions/runs/%d/jobs" % (repo, run_id), {"filter": "latest", "per_page": "100"})
     jobs = doc.get("jobs")
     if not isinstance(jobs, list) or not all(isinstance(j, dict) for j in jobs):
@@ -161,16 +168,20 @@ def jobs_ok(run_id, repo, tree):
         return "more jobs than one page"
     named = [j for j in jobs if isinstance(j.get("name"), str) and j["name"].startswith(TESTED)]
     if not named:
-        return "no job '%s<tree>': the run does not say which tree it tested (a run of an older workflow)" % TESTED
+        return "no job '%s<tree> <source>': the run does not say which tree it tested (a run of an older workflow)" % TESTED
     if len(named) != 1:
         return "more than one job that names a tested tree"
-    said = named[0]["name"][len(TESTED):]
-    if not SHA.fullmatch(said):
-        return "the tree the run names is not 40 lower-case hex characters"
+    m = NAMED.fullmatch(named[0]["name"])
+    if not m:
+        return "the tested-tree job is not named '%s<40 lower-case hex> push|pull_request into BRANCH'" % TESTED
+    said, source = m.group(1), m.group(2)
     if named[0].get("conclusion") != "success":
         return "the job that names the tested tree did not succeed"
     if said != tree:
         return "the run tested tree %s, not %s" % (said[:12], tree[:12])
+    if source != SOURCES.get(event):
+        return "the run was a %s run, but its tested-tree job says '%s' (only '%s' fits a %s run)" % (
+            str(event)[:30], source[:60], SOURCES.get(event), str(event)[:30])
     for name in ["shard %d of %d" % (i, SHARDS) for i in range(1, SHARDS + 1)] + ["result"]:
         found = [j for j in jobs if j.get("name") == name]
         if not found:
@@ -188,12 +199,15 @@ def decide(repo, sha):
     rc, tree = git("rev-parse", "--verify", sha + "^{tree}")
     if rc != 0 or not SHA.fullmatch(tree):
         raise Refuse("the tree of %s cannot be read" % sha[:12])
-    rc, out = git("log", "--max-count=%d" % CANDIDATES, "--format=%H", sha + "^@")
+    rc, out = git("log", "--max-count=%d" % CANDIDATES, "--format=%H %T", sha + "^@")
     if rc != 0:
         raise Refuse("the parents of %s cannot be listed" % sha[:12])
-    candidates = [l for l in out.split() if SHA.fullmatch(l)]
-    if not candidates:
+    behind = [l.split() for l in out.splitlines() if len(l.split()) == 2]
+    if not behind:
         raise Refuse("%s has no parent: nothing to carry" % sha[:12])
+    candidates = [c for c, t in behind if SHA.fullmatch(c) and t == tree]     # the commit itself must have the tree, not only its run
+    if not candidates:
+        raise Refuse("no commit among the %d behind %s has its tree: nothing to carry" % (len(behind), sha[:12]))
     server = (os.environ.get("GITHUB_SERVER_URL") or "https://github.com").rstrip("/")
     why = []
     for commit in candidates:
@@ -207,12 +221,12 @@ def decide(repo, sha):
         for run in runs:
             if not isinstance(run, dict):
                 continue
-            reason = refuse_run(run, commit, repo, now, age) or jobs_ok(run["id"], repo, tree)
+            reason = refuse_run(run, commit, repo, now, age) or jobs_ok(run["id"], repo, tree, run["event"])
             if reason is None:
                 return "%s/%s/actions/runs/%d" % (server, repo, run["id"]), tree
             why.append("%s: run %s: %s" % (commit[:12], run.get("id"), reason))
     if not why:
-        raise Refuse("no successful run at the %d commits behind %s" % (len(candidates), sha[:12]))
+        raise Refuse("no successful run at the %d commit(s) with the tree of %s" % (len(candidates), sha[:12]))
     raise Refuse("no run tested tree %s (%s)" % (tree[:12], "; ".join(why[:4])))
 
 

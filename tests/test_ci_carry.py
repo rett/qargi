@@ -32,12 +32,12 @@ def key(path, head_sha=None):
     return path.strip("/").replace("/", "__") + ("@" + head_sha if head_sha else "")
 
 
-def suite_jobs(tree, **conclusions):
-    """The jobs of a run of the whole suite: the tree it tested, five shards and `result`, success unless a conclusion says otherwise
-    (name with _ for a space; `tested` for the job that names the tree)."""
+def suite_jobs(tree, how="pull_request into master", **conclusions):
+    """The jobs of a run of the whole suite: the tree it tested and what started it (`push`, `pull_request into master`, ...), five
+    shards and `result`, success unless a conclusion says otherwise (name with _ for a space; `tested` for the job that names the tree)."""
     names = ["shard %d of 5" % i for i in range(1, 6)] + ["result"]
     jobs = [{"name": n, "conclusion": conclusions.get(n.replace(" ", "_"), "success")} for n in names]
-    return jobs + [{"name": "tested tree " + tree, "conclusion": conclusions.get("tested", "success")}]
+    return jobs + [{"name": "tested tree %s %s" % (tree, how), "conclusion": conclusions.get("tested", "success")}]
 
 
 class World:
@@ -115,9 +115,20 @@ class World:
     def runs(self, sha, *runs):
         self.put(self.runs_key(sha), {"total_count": len(runs), "workflow_runs": list(runs)})
 
-    def jobs(self, run_id, jobs=None, tree=None):
-        jobs = jobs if jobs is not None else suite_jobs(tree or self.tree)
+    def jobs(self, run_id, jobs=None, tree=None, how="pull_request into master"):
+        jobs = jobs if jobs is not None else suite_jobs(tree or self.tree, how)
         self.put(self.jobs_key(run_id), {"total_count": len(jobs), "jobs": jobs})
+
+    def chain(self, n, tag):
+        """n empty commits on a new branch from base (they have base's tree); a fixture of no runs for each. The commits, oldest first."""
+        git(self.repo, "checkout", "-q", "-b", "chain-" + tag, self.base)
+        commits = []
+        for i in range(n):
+            git(self.repo, "commit", "-q", "--allow-empty", "-m", "empty %d" % i)
+            commits.append(git(self.repo, "rev-parse", "HEAD"))
+            self.runs(commits[-1])
+        git(self.repo, "checkout", "-q", "develop")
+        return commits
 
     # ---- the script
     def carry(self, env=None, cwd=None, fixtures=True):
@@ -193,9 +204,37 @@ class Carry(unittest.TestCase):
 
     def test_a_push_run_that_tested_the_tree_is_carried(self):
         w = self.w
-        w.runs(w.base, w.run(204, w.base))                           # a push to develop at an earlier commit, same tree named
-        w.jobs(204)
-        self.assertCarried(*w.carry(), 204)
+        chain = w.chain(6, "push")                                   # develop pushes that left the tree as it was
+        tree = git(w.repo, "rev-parse", w.base + "^{tree}")
+        w.runs(chain[2], w.run(204, chain[2]))
+        w.jobs(204, tree=tree, how="push")
+        p, out = w.carry({"GITHUB_SHA": chain[5]})
+        self.assertEqual(out.get("carried"), "true", p.stdout)
+        self.assertEqual((out["carried_from"], out["tree"]), ("https://github.com/%s/actions/runs/204" % REPO, tree))
+
+    # ---- what started the source run: a push, or a pull request into master
+    def test_a_pull_request_into_master_is_a_source_and_one_into_another_branch_is_not(self):
+        w = self.w
+        w.runs(w.h, w.release_run(206))
+        w.jobs(206, how="pull_request into develop")                # a pull request into develop with the whole suite (full-suite)
+        self.assertRefused(*w.carry(), "'pull_request into develop' (only 'pull_request into master' fits a pull_request run)")
+        w.jobs(206, how="pull_request into master")
+        self.assertCarried(*w.carry(), 206)
+        w.jobs(206, how="pull_request into master2")
+        self.assertRefused(*w.carry(), "only 'pull_request into master' fits")
+
+    def test_the_source_the_run_names_must_fit_its_event(self):
+        w = self.w
+        w.runs(w.h, w.release_run(207))
+        for how in ("push", "workflow_dispatch"):                    # a pull request run that says it was something else
+            w.jobs(207, how=how)
+            with self.subTest(pull_request_run_says=how):
+                self.assertRefused(*w.carry(), "only 'pull_request into master' fits a pull_request run")
+        w.runs(w.h, w.run(207, w.h, event="push"))
+        w.jobs(207, how="pull_request into master")                  # a push run that says it was a pull request into master
+        self.assertRefused(*w.carry(), "only 'push' fits a push run")
+        w.jobs(207, how="push")
+        self.assertCarried(*w.carry(), 207)
 
     def test_the_first_qualifying_run_of_several_is_taken(self):
         w = self.w
@@ -246,7 +285,29 @@ class Carry(unittest.TestCase):
         w.jobs(12, tree=w.h_tree)                                    # the pull request run did name the release head's tree
         p, out = w.carry()
         self.assertEqual(out.get("carried"), "false", p.stdout)
-        self.assertIn("the run tested tree %s, not %s" % (w.h_tree[:12], w.tree[:12]), p.stdout)
+        self.assertIn("nothing to carry", p.stdout)                  # no commit behind the push has its tree
+
+    def test_a_run_at_a_commit_with_another_tree_is_never_read_whatever_its_jobs_say(self):
+        # X changes test.yml so that its pull request (or push) run is green and names the tree T of a later commit, with shards that do
+        # nothing; Y reverts it. The run at X must not be carried to the push of Y, or of any commit of tree T.
+        w = self.w
+        x = w.base                                                   # a commit whose own tree is not T
+        self.assertNotEqual(git(w.repo, "rev-parse", x + "^{tree}"), w.tree)
+        for event, how in (("pull_request", "pull_request into master"), ("push", "push")):
+            w.runs(x, w.run(301, x, event=event))
+            w.jobs(301, how=how)                                     # all green, and it names exactly the pushed tree
+            with self.subTest(event=event):
+                p, out = w.carry({"GITHUB_SHA": w.head})
+                self.assertEqual(out.get("carried"), "false", p.stdout)
+                self.assertNotIn("301", p.stdout)                    # not even looked at
+        w.runs(x, w.run(301, x, event="push"))
+        self.assertEqual(w.carry({"GITHUB_SHA": w.head})[1].get("carried"), "false")
+        # the same run is a source when its commit really has the tree: the check is the commit's tree, then the name
+        chain = w.chain(3, "forged")
+        tree = git(w.repo, "rev-parse", x + "^{tree}")
+        w.runs(chain[0], w.run(302, chain[0]))
+        w.jobs(302, tree=tree, how="push")
+        self.assertEqual(w.carry({"GITHUB_SHA": chain[2]})[1].get("carried"), "true")
 
     def test_a_run_with_no_tree_in_its_jobs_is_refused(self):
         w = self.w
@@ -258,7 +319,7 @@ class Carry(unittest.TestCase):
         w = self.w
         w.runs(w.h, w.release_run(14))
         w.jobs(14, [{"name": "fast tier and changed areas", "conclusion": "success"}, {"name": "result", "conclusion": "success"},
-                    {"name": "tested tree " + w.tree, "conclusion": "success"}])
+                    {"name": "tested tree " + w.tree + " pull_request into master", "conclusion": "success"}])
         self.assertRefused(*w.carry(), "no job 'shard 1 of 5'")
 
     def test_a_tree_job_that_did_not_succeed_or_was_skipped_is_refused(self):
@@ -268,15 +329,19 @@ class Carry(unittest.TestCase):
             w.jobs(15, suite_jobs(w.tree, tested=c))
             self.assertRefused(*w.carry(), "did not succeed")
 
-    def test_two_tree_jobs_or_a_malformed_tree_are_refused(self):
+    def test_two_tree_jobs_or_a_malformed_name_are_refused(self):
         w = self.w
         w.runs(w.h, w.release_run(16))
-        w.jobs(16, suite_jobs(w.tree) + [{"name": "tested tree " + w.tree, "conclusion": "success"}])
+        w.jobs(16, suite_jobs(w.tree) + [{"name": "tested tree %s pull_request into master" % w.tree, "conclusion": "success"}])
         self.assertRefused(*w.carry(), "more than one job that names a tested tree")
-        for bad in (w.tree[:39], w.tree.upper(), w.tree + "0", "", "not a tree", w.tree + " "):
-            w.jobs(16, suite_jobs(bad))
+        for bad in ("tested tree " + w.tree[:39] + " push", "tested tree " + w.tree.upper() + " push", "tested tree " + w.tree + "0 push",
+                    "tested tree  push", "tested tree not a tree", "tested tree " + w.tree, "tested tree " + w.tree + " ",
+                    "tested tree " + w.tree + " pull_request into master extra", "tested tree " + w.tree + " pull_request into ",
+                    "tested tree " + w.tree + "  push", "tested tree " + w.tree + " from nowhere"):
+            jobs = [j for j in suite_jobs(w.tree) if not j["name"].startswith("tested")] + [{"name": bad, "conclusion": "success"}]
+            w.jobs(16, jobs)
             with self.subTest(name=bad):
-                self.assertRefused(*w.carry(), "not 40 lower-case hex characters")
+                self.assertRefused(*w.carry(), "is not named 'tested tree <40 lower-case hex>")
 
     # ---- refused: the source run
     def test_a_fork_run_is_refused(self):
@@ -368,7 +433,7 @@ class Carry(unittest.TestCase):
             chain.append(g("rev-parse", "HEAD"))
         base_tree = g("rev-parse", "%s^{tree}" % w.base)
         w.runs(w.base, w.run(91, w.base))
-        w.jobs(91, tree=base_tree)
+        w.jobs(91, tree=base_tree, how="push")
         for c in chain:
             w.runs(c)
         # the push is chain[11]: the ten commits behind it are chain[10] .. chain[1]; base is further, out of reach

@@ -130,17 +130,21 @@ refusal changes nothing.
    master, and `git describe` on develop reaches the release tag. History already on master is not rewritten; the first finish
    of this shape brings the earlier master-only merge commits into develop. CI does not run the whole suite again on that push to
    develop when its tree equals the tree that the release pull request into master tested and passed. Every run that has the whole
-   suite records the tree it tested: the job `tree` reads the tree hash of its checkout (the merge ref on a pull request, the commit
-   on a push) and the job `tested` has it in its name, `tested tree <40 hex>`; they hold no permission and nothing waits for them.
-   The workflow run object is not used for this: its `pull_requests` lists only pull requests that are open when it is read, so it
-   is empty for the release pull request by the time `release finish` has merged it. On a push to develop the `carry` job of
-   `.github/workflows/test.yml` (`.github/carry.py`; push only, with `actions: read` and `contents: read`) takes the ten commits
-   behind the pushed one, asks for their successful runs of `test.yml` and accepts the first that is a push or pull request run of
-   this repository (no fork, no manual run, no run that was itself carried), at most 7 days old, with a `tested` job that names
-   exactly the pushed tree, and with all five shards and `result` green. The shards are then skipped, one job runs the fast tier on
-   the pushed commit, and `result` is green with the source run named in its line. When develop moved between `release start` and
-   `release finish` the trees differ; a run of an older workflow names no tree; and when `carry` finds no such run, cannot reach
-   the API or doubts anything else, the whole suite runs as before; a manual run always runs it. Both finishing verbs (`feature finish`, `release
+   suite records the tree it tested and what started it: the job `tree` reads the tree hash of its checkout (the merge ref on a pull
+   request, the commit on a push) and the job `tested` has it in its name, `tested tree <40 hex> push`, `tested tree <40 hex>
+   pull_request into <branch>` or `tested tree <40 hex> workflow_dispatch`; they hold no permission and nothing waits for them. The
+   workflow run object is not used for this: its `pull_requests` lists only pull requests that are open when it is read, so it is
+   empty for the release pull request by the time `release finish` has merged it. On a push to develop the `carry` job of
+   `.github/workflows/test.yml` (`.github/carry.py`; push only, with `actions: read` and `contents: read`) looks at the commits among
+   the ten behind the pushed one that have the pushed tree themselves, asks for their successful runs of `test.yml` and accepts the
+   first that is a push run of this repository or a pull request run into master of this repository (no fork, no manual run, no pull
+   request into another branch even with the whole suite, no run that was itself carried), at most 7 days old, whose `tested` job
+   names exactly the pushed tree and a source that fits the run, and with all five shards and `result` green. A run at a commit that
+   has another tree is never read, whatever its jobs say. The shards are then skipped, one job runs the fast tier on the pushed
+   commit, and `result` is green with the source run named in its line. When develop moved between `release start` and `release
+   finish` the trees differ; a run of an older workflow names no tree; and when `carry` finds no such run, cannot reach the API or
+   doubts anything else, the whole suite runs as before; a manual run always runs it. The people who can push to the repository are
+   trusted: a branch with a changed workflow could name any tree. Both finishing verbs (`feature finish`, `release
    finish`) write an intent record under the state (`finish-intent/`) before they push, and remove it when the last
    step is done. If the process dies after the push, run the same command again: it asks origin, and when origin
    holds exactly what the record intended it shows the local steps left (move the branches, delete the branch, the

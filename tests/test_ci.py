@@ -158,7 +158,27 @@ class Workflow(unittest.TestCase):
 
     def test_every_run_with_a_whole_suite_names_the_tree_it_tested(self):
         tree, tested = self.doc["jobs"]["tree"], self.doc["jobs"]["tested"]
-        self.assertEqual(tested["name"], "tested tree ${{ needs.tree.outputs.tree }}")
+        # the name, evaluated for each event, is what .github/carry.py parses: the tree, and what started the run
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("carry", os.path.join(ROOT, ".github", "carry.py"))
+        carry = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(carry)
+        self.assertTrue(tested["name"].startswith("tested tree ${{ needs.tree.outputs.tree }} ${{ "), tested["name"])
+        fake = "a1" * 20
+        for event, base, want in (("push", "", "push"), ("workflow_dispatch", "", "workflow_dispatch"),
+                                  ("pull_request", "master", "pull_request into master"),
+                                  ("pull_request", "develop", "pull_request into develop")):
+            with self.subTest(event=event, base=base):
+                name = tested["name"].replace("${{ needs.tree.outputs.tree }}", fake)
+                def expr(m, event=event, base=base):
+                    py = m.group(1).replace("github.event_name", "event").replace("github.base_ref", "base")
+                    py = py.replace("&&", " and ").replace("||", " or ").replace("format(", "fmt(")
+                    return str(eval(py, {"__builtins__": {}}, {"event": event, "base": base, "fmt": lambda f, *a: f.format(*a)}))
+                name = re.sub(r"\$\{\{ (.*?) \}\}", expr, name)
+                self.assertEqual(name, "tested tree %s %s" % (fake, want))
+                m = carry.NAMED.fullmatch(name)
+                self.assertEqual((m.group(1), m.group(2)), (fake, want))
+        self.assertEqual(carry.SOURCES, {"push": "push", "pull_request": "pull_request into master"})   # only these two are sources
         self.assertEqual(tested["needs"], "tree")
         self.assertEqual(tree["outputs"], {"tree": "${{ steps.tree.outputs.tree }}"})
         with open(os.path.join(ROOT, ".github", "carry.py")) as f:               # the script looks for the name the workflow gives

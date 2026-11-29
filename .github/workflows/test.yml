@@ -9,11 +9,13 @@
 #     release pull request into master tested) runs no shards: the job `carry` (.github/carry.py) finds that run, and the job `smoke`
 #     runs the fast tier once (tests/run.sh --tier fast) in its place, so the commit still gets a run of the tests on today's runner.
 #     How the tree a run tested is recorded: each run that has the whole suite also has the job `tree` (the tree hash of its checkout,
-#     the merge ref on a pull request) and the job `tested`, whose name is `tested tree <hash>`; carry reads that name from the jobs of
-#     a candidate run (the run object does not say, and the pull request of a run that is merged has left its `pull_requests`). The
-#     source is a push run or a pull request run of this repository whose `tested` job names exactly the pushed tree, with all five
-#     shards and `result` green, at most 7 days old. A manual run never carries, a run of an older workflow (no `tested` job) is no
-#     source, and a carry that doubts for any reason runs the whole suite.
+#     the merge ref on a pull request) and the job `tested`, whose name is `tested tree <hash> push` or `tested tree <hash>
+#     pull_request into <base branch>` (or `workflow_dispatch`); carry reads that name from the jobs of a candidate run (the run
+#     object does not say, and the pull request of a run that is merged has left its `pull_requests`). The source is a commit among
+#     the ten behind the push that has the pushed tree itself, with a push run of this repository, or a pull request run of this
+#     repository into master, whose `tested` job names exactly the pushed tree and a source that fits the run, with all five shards and
+#     `result` green, at most 7 days old. A pull request into another branch, a manual run and a run of an older workflow (no `tested`
+#     job) are no source, and a carry that doubts for any reason runs the whole suite.
 # master is not a push trigger: after a release it holds develop's files, and the release is a pull request first.
 name: test
 
@@ -75,7 +77,8 @@ jobs:
 
   # Every run that has a whole suite says which tree it tested, so that a later push of the same tree can carry its verdict: `tree`
   # reads the tree of the checkout the shards get (the merge ref on a pull request, the pushed commit on a push) and `tested` has it
-  # in its name (a job's own output cannot be in its own name). Nothing needs `tree` or `tested`: they hold no permission, gate no
+  # in its name (a job's own output cannot be in its own name), with what started the run (`push`, `workflow_dispatch`, or `pull_request
+  # into BRANCH`: carry takes a pull request run into master only). Nothing needs `tree` or `tested`: they hold no permission, gate no
   # shard and are not in `result`, so a failure of either only means a later carry finds no tree and runs the whole suite.
   tree:
     if: >-
@@ -101,7 +104,9 @@ jobs:
 
   tested:
     needs: tree
-    name: tested tree ${{ needs.tree.outputs.tree }}
+    name: >-
+      tested tree ${{ needs.tree.outputs.tree }}
+      ${{ github.event_name == 'pull_request' && format('pull_request into {0}', github.base_ref) || github.event_name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
