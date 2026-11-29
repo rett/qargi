@@ -1,13 +1,21 @@
 {
-  "registry": 1,
+  "registry": 2,
   "kind": "qargi-local-list",
   "schema": 1,
   "status": "draft",
   "since": "0.3.10",
   "stream": "stdout",
   "verbs": ["local list --json", "local list --lanes --json"],
-  "about": "The local runs as `local list` shows them, or (with --lanes) the lanes of the sign-ins that member runs share. `mode` says which: `runs` (the key `runs` holds one row for each run, in the order the text lists them: the runs that exist, then the runs whose directory is gone) or `lanes` (the key `lanes` holds one row for each lock file). `state` of a run is display only, derived from the run's dispatch.json and a check of its runner process (the pid and its start token; nothing is signalled): prepared (no dispatch.json: an in-session run, or one `local run` has not started), waiting (the runner is alive and waits for a lock), running (the runner is alive), ended (the run finished, or its runner is gone) or unknown (the record cannot be read, the runner cannot be compared with a process, or the run directory is gone); it decides nothing that verify, clean or apply do. `lock_wait_s` is the whole seconds the runner waited for a sign-in lock, rounded up (0 when it did not wait or no record says). `repo_path_lead_stated` is the repository path as the lead's registry recorded it when the run was prepared, never read from the run directory and not checked now; null for a run of a repository URL. The verb exits 0 with a document and prints nothing else on standard output; a document that fails the check of this registry file is exit 70 with one line on standard error and no document, and a wrong call is exit 2.",
-  "writes": "Nothing: no state, no lock, no token, no network and no file; the registry, the run directories, the lane records and /proc are only read, and no process is signalled.",
+  "about": "The local runs as `local list` shows them, or (with --lanes) the lanes of the sign-ins that member runs share. `mode` says which: `runs` (the key `runs` holds one row for each run, in the order the text lists them: the runs that exist, then the runs whose directory is gone) or `lanes` (the key `lanes` holds one row for each lock file). `state` of a run is display only, derived from the run's dispatch.json and a check of its runner process (the pid and its start token; nothing is signalled): prepared (no dispatch.json: an in-session run, or one `local run` has not started), waiting (the runner is alive and waits for a lock), running (the runner is alive), ended (the run finished, or its runner is gone) or unknown (the record cannot be read, the runner cannot be compared with a process, or the run directory is gone); it decides nothing that verify, clean or apply do. `lock_wait_s` is the whole seconds the runner waited for a sign-in lock, rounded up (0 when it did not wait or no record says). `repo_path_lead_stated` is the repository path as the lead's registry recorded it when the run was prepared, never read from the run directory and not checked now; null for a run of a repository URL. The verb exits 0 with a document and prints nothing else on standard output; a document that fails the check of this registry file is exit 70 with one line on standard error and no document, and a wrong call is exit 2. Nothing else is written: no lock, no token, no network and no file of the lists; the registry, the run directories, the lane records and /proc are only read, and no process is signalled.",
+  "writes": {
+    "local list --json": [
+      {"target": "qargi-setup", "when": "the first load of qargi makes the directories and files of its setup that are missing, and the project load of the flow makes the releases directory"}
+    ],
+    "local list --lanes --json": [
+      {"target": "qargi-setup", "when": "the first load of qargi makes the directories and files of its setup that are missing, and the project load of the flow makes the releases directory"}
+    ]
+  },
+  "forms": {"ignore": [], "precedence": ["--lanes"]},
   "document": {
     "type": "object",
     "required": ["schema", "kind", "mode"],

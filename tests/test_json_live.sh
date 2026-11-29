@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The live lint of the JSON kinds (lib/kinds): the real output of every pinned verb, on both backends of the marshal, is what its registry file
 # and the fixtures of tests/fixtures/json say. The static lint (tests/test_json_registry.py) compares files with files; this one runs the verbs.
-#   1. the page docs/reference/json-output.md says what each verb writes, in the words of the registry files;
+#   1. the page docs/reference/json-output.md says what each form of each verb writes, in the words of the registry files (a row for each form with
+#      its targets, and a row for each target of the vocabulary);
 #   2. the fixed scenario of tests/fixtures/json/scenario.sh (a local project, one with many features and a shared refs one, the clocks held) is run
 #      for real, and its output is what the golden files hold, byte for byte once the values of the machine are replaced (a new field in the code
 #      fails here until the registry and the golden files follow in the same change), and each output file validates against its registry file
@@ -82,12 +83,18 @@ lint() {
   [ -z "$d" ] || { echo "$3: fields the registry does not name: $(echo "$d" | tr '\n' ' ')"; return 1; }
 }
 
-# ================================================================ (1) the page says what each verb writes, in the words of the registry
+# ================================================================ (1) the page says what each form writes, in the words of the registry
+PAGE=docs/reference/json-output.md
 for k in $KINDS; do
-  w=$(jq -r .writes "lib/kinds/$k.json" | tr -d '`')      # the page is compared without its backticks, so the sentence is too
-  tr -d '`' < docs/reference/json-output.md | grep -qF -e "$w" && ok "docs/reference/json-output.md holds the writes sentence of $k" || no "docs/reference/json-output.md does not hold the writes sentence of $k: $w"
-  grep -qF -e "\`$k\`" docs/reference/json-output.md && ok "the page names $k" || no "the page does not name $k"
+  grep -qF -e "\`$k\`" "$PAGE" && ok "the page names $k" || no "the page does not name $k"
+  # a row | `KIND` | `FORM` | targets | for every form of the kind, and the registry's `forms` on the page for the kinds that have options
+  while IFS=$'\t' read -r form cell; do
+    grep -qxF -e "| \`$k\` | \`$form\` | $cell |" "$PAGE" && ok "the page has the row of $k: $form" || no "the page has no row '| \`$k\` | \`$form\` | $cell |'"
+  done < <(jq -r '.writes | to_entries[] | [.key, (if .value == "emitter" then "the document is printed by other verbs; what was written is theirs" elif (.value | length) == 0 then "nothing" else (.value | map("`" + .target + "`") | join(", ")) end)] | @tsv' "lib/kinds/$k.json")
 done
+while IFS=$'\t' read -r target what; do
+  grep -qxF -e "| \`$target\` | $what |" "$PAGE" && ok "the page has the row of the target $target" || no "the page has no row '| \`$target\` | $what |'"
+done < <(python3 -I -c 'import sys; sys.path.insert(0, "lib"); import jsonkind; print("\n".join("%s\t%s" % kv for kv in jsonkind.WRITE_TARGETS.items()))')
 
 # ================================================================ (2) the scenario: real output, byte for byte the golden files, and valid
 # the scratch directory of the scenario is padded to a fixed length by the test it runs in, so TMPDIR must be short enough for that

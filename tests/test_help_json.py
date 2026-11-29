@@ -131,11 +131,35 @@ class Kind(unittest.TestCase):
         self.assertEqual(got["warnings"], ("array of object", "required"))
         self.assertEqual(got["features"], ("array of object", "optional"))
 
-    def test_the_header_names_the_verbs_and_what_the_verb_writes(self):
+    def test_the_header_names_the_verbs_and_what_each_form_writes(self):
         reg = registry(os.path.join(KINDS, "qargi-handoff.json"))
         text = re.sub(r"\s+", " ", run(HELP, "qargi-handoff")[1].decode())
         self.assertIn("qargi marshal handoff --json", text)
-        self.assertIn(re.sub(r"\s+", " ", reg["writes"]), text)
+        self.assertIn("Writes (for each form", text)
+        for form, entries in reg["writes"].items():
+            self.assertIn(re.sub(r"\s+", " ", "%s: %s" % (form, "; ".join("%s (%s)" % (e["target"], e["when"]) for e in entries))), text, form)
+
+    def test_a_form_that_writes_nothing_says_so_and_the_refusal_says_emitter(self):
+        reg = registry(os.path.join(KINDS, "qargi-marshal-status.json"))
+        text = re.sub(r"\s+", " ", run(HELP, "qargi-marshal-status")[1].decode())
+        self.assertEqual(reg["writes"]["marshal status --json --no-write"], [])
+        self.assertIn("marshal status --json --no-write: nothing", text)
+        self.assertIn("marshal status NAME --json --no-write: nothing", text)
+        text = re.sub(r"\s+", " ", run(HELP, "qargi-refusal")[1].decode())
+        self.assertIn("every verb that stops on a rule of the refusal catalogue (lib/refusals.json): emitter (", text)
+
+    def test_the_block_says_how_a_call_finds_its_form(self):
+        text = re.sub(r"\s+", " ", run(HELP, "qargi-marshal-check")[1].decode())
+        self.assertIn("dropping --project, --as with the value of each", text)
+        self.assertIn("of --no-write, --no-fetch, --assume-unreachable-ok it keeps the first that the call carries", text)
+        self.assertNotIn("A call finds its form", re.sub(r"\s+", " ", run(HELP, "qargi-history")[1].decode()))
+
+    def test_every_form_of_every_kind_has_a_line_in_the_block(self):
+        for path in kind_files():
+            reg = registry(path)
+            text = re.sub(r"\s+", " ", run(HELP, reg["kind"])[1].decode())
+            for form in reg["writes"]:
+                self.assertIn(form + ": ", text, "%s: %s" % (reg["kind"], form))
 
 
 class Bytes(unittest.TestCase):

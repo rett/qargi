@@ -1,13 +1,43 @@
 {
-  "registry": 1,
+  "registry": 2,
   "kind": "qargi-marshal-status",
   "schema": 3,
   "status": "pinned",
   "since": "0.3.9",
   "stream": "stdout",
-  "verbs": ["marshal status --json", "marshal status NAME --json"],
+  "verbs": ["marshal status --json", "marshal status NAME --json", "marshal status --json --no-fetch", "marshal status NAME --json --no-fetch", "marshal status --json --no-write", "marshal status NAME --json --no-write"],
   "about": "The features of a project as the marshal records them: one row each, or one row for the feature named. `lease` and `minutes_since_renewal` mean what `lease_clock` says. wall (local records): the wall clock, whole minutes since `renewed_at`; a record without a readable `renewed_at` reads as stale. observed-here (shared refs records): how long this machine saw the record's commit unchanged on its own monotonic clock; a first read on a machine reports 0 minutes, a missing age reads as live, and two hosts can give different answers for one record. `remote` says whether the answer was checked against the remote of the shared records: none (the local backend has no remote), checked (the fetch ran and worked), unchecked (the fetch was tried and failed, the answer is from the cache this machine fetched last), not-asked (nothing was fetched: --no-fetch, --no-write or a member run; on the local backend `remote` is none whatever the options). A reader that builds on the answer must read `remote`. `rev` is the revision of the record, not a lease revision. The values of a local record are shown as the record holds them: a record that holds a value the shape does not allow makes the verb exit 70 and print no document. `integrity` is the integrity setting of the project, off, advisory or strict: with off the records are unsigned by design and no row has the fields `integrity`, `integrity_note` and `signer`; with advisory or strict every row has them.",
-  "writes": "Unless --no-write is given: on the local backend a record whose branch is gone is marked abandoned; on the shared refs backend the call fetches the shared records into this machine's cache and updates this machine's own observation cache, with --no-fetch too (a lock file with it) and, with integrity on, its acceptance marks. With --no-write nothing is written and nothing is fetched. The shared records are never changed.",
+  "writes": {
+    "marshal status --json": [
+      {"target": "marshal-record", "when": "local backend: a record whose branch is gone and that never finished is marked abandoned"},
+      {"target": "refs-cache", "when": "refs backend: the fetch updates the refs under refs/qargi/ of the repository and, when it worked, the stamp of the remote"},
+      {"target": "observation-cache", "when": "refs backend: a record seen for the first time, or whose commit changed, starts a timer in the observation cache, and the lock file beside it is made"},
+      {"target": "acceptance-marks", "when": "refs backend with integrity advisory or strict: the mark of a record this machine accepts is moved"},
+      {"target": "qargi-setup", "when": "the first load of qargi makes the directories and files of its setup that are missing, and the project load of the flow makes the releases directory"}
+    ],
+    "marshal status NAME --json": [
+      {"target": "marshal-record", "when": "local backend: a record whose branch is gone and that never finished is marked abandoned"},
+      {"target": "refs-cache", "when": "refs backend: the fetch updates the refs under refs/qargi/ of the repository and, when it worked, the stamp of the remote"},
+      {"target": "observation-cache", "when": "refs backend: a record seen for the first time, or whose commit changed, starts a timer in the observation cache, and the lock file beside it is made"},
+      {"target": "acceptance-marks", "when": "refs backend with integrity advisory or strict: the mark of a record this machine accepts is moved"},
+      {"target": "qargi-setup", "when": "the first load of qargi makes the directories and files of its setup that are missing, and the project load of the flow makes the releases directory"}
+    ],
+    "marshal status --json --no-fetch": [
+      {"target": "marshal-record", "when": "local backend: a record whose branch is gone and that never finished is marked abandoned"},
+      {"target": "observation-cache", "when": "refs backend: a record seen for the first time, or whose commit changed, starts a timer in the observation cache, and the lock file beside it is made"},
+      {"target": "acceptance-marks", "when": "refs backend with integrity advisory or strict: the mark of a record this machine accepts is moved"},
+      {"target": "qargi-setup", "when": "the first load of qargi makes the directories and files of its setup that are missing, and the project load of the flow makes the releases directory"}
+    ],
+    "marshal status NAME --json --no-fetch": [
+      {"target": "marshal-record", "when": "local backend: a record whose branch is gone and that never finished is marked abandoned"},
+      {"target": "observation-cache", "when": "refs backend: a record seen for the first time, or whose commit changed, starts a timer in the observation cache, and the lock file beside it is made"},
+      {"target": "acceptance-marks", "when": "refs backend with integrity advisory or strict: the mark of a record this machine accepts is moved"},
+      {"target": "qargi-setup", "when": "the first load of qargi makes the directories and files of its setup that are missing, and the project load of the flow makes the releases directory"}
+    ],
+    "marshal status --json --no-write": [],
+    "marshal status NAME --json --no-write": []
+  },
+  "forms": {"ignore": ["--all", "--history", "--brief", "--project", "--as"], "precedence": ["--no-write", "--no-fetch"]},
   "document": {
     "type": "object",
     "required": ["schema", "kind", "project", "integrity", "backend", "remote", "features", "agent_unattributed", "instance", "instance_state", "instance_bind", "old_records"],

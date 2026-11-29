@@ -1,15 +1,16 @@
 {
-  "registry": 1,
+  "registry": 2,
   "kind": "qargi-history-entry",
   "schema": 1,
   "status": "draft",
   "since": "0.3.10",
   "stream": "stdout",
-  "verbs": [
-    "history show ID --json"
-  ],
-  "about": "One line of the history file of a project: the record of a run of the whole suite by feature verify or release verify (`entry_kind` suite), or of the report that qargi review check read from a run that returns a report (`review`). The file is history/PROJECT.jsonl in the state. It is evidence, never a gate: no verb decides from it. A line is written once and never changed. `qargi history show ID --json` prints one entry, in the form it was stored. The fields marked with x-when belong to one entry_kind; a reader ignores a field it does not know. A number is a JSON integer, so a load average is the text of /proc/loadavg.",
-  "writes": "Nothing: history show only reads the file. (The entries are written by feature verify, release verify and review check; see the reference page of the history.)",
+  "verbs": ["history show ID --json"],
+  "about": "One line of the history file of a project: the record of a run of the whole suite by feature verify or release verify (`entry_kind` suite), or of the report that qargi review check read from a run that returns a report (`review`). The file is history/PROJECT.jsonl in the state. It is evidence, never a gate: no verb decides from it. A line is written once and never changed. `qargi history show ID --json` prints one entry, in the form it was stored. The fields marked with x-when belong to one entry_kind; a reader ignores a field it does not know. A number is a JSON integer, so a load average is the text of /proc/loadavg. The entries are written by feature verify, release verify and review check; see the reference page of the history.",
+  "writes": {
+    "history show ID --json": []
+  },
+  "forms": {"ignore": [], "precedence": []},
   "document": {
     "type": "object",
     "required": [

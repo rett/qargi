@@ -7,18 +7,20 @@
   3. a kind has no v<schema> directory, a rule that applies to the kind has no broken file, or a file of the directory is in no cases.json;
      points 2, 3 and 5 hold for each older v directory too, against the registry.json frozen in it (a reader of an old integer keeps qualifying); point 4 reports an older directory with no frozen registry;
   4. lib/kinds/KIND.json differs from the frozen KIND/vN/registry.json by more than R-J3 allows (a field removed or renamed, a type changed, an enum
-     word lost, added to a closed enum, or a null added to any enum, a new entry in `required`, a changed pattern or constant: the fix is a new integer and a new vN directory);
+     word lost, added to a closed enum, or a null added to any enum, a new entry in `required`, a changed pattern or constant: the fix is a new integer and a new vN directory),
+     or its `document` is not the frozen one (parsed equality, apart from fields added with an x-since): only the envelope may differ between the two, because a
+     frozen file keeps the registry format of the day it was frozen and no code reads its envelope (it is judged by `check_shape`, never by `load_registry`);
   5. a field of the live registry appears in no valid fixture;
   6. a frozen registry.json differs from the same file at the last release tag (skipped, with one line, where there is no repository history or no tag);
-  7. lib/kinds/MANIFEST.json (each kind with its status, schema and the sha256 of its registry file: `python3 lib/jsonkind.py manifest`) is missing or is not
-     what the registry files make now, or a file of lib/kinds/ is marked export-ignore, so the release archive would not hold it.
+  7. lib/kinds/MANIFEST.json (each kind with its status, schema, the sha256 of its registry file and the sha256 of each frozen copy: `python3 lib/jsonkind.py manifest`)
+     is missing or is not what the registry files and the frozen copies make now, or a file of lib/kinds/ is marked export-ignore, so the release archive would not hold it.
 
 A kind whose `status` is draft is held to point 1 only (and to the rules text of point 2): it has no fixtures, no frozen copy and no case file until it is pinned.
 
 The fixtures are plain files: valid.json is the real output of the scenario of tests/fixtures/json/scenario.sh (the machine's own values replaced by
 fixed ones); the other files are made from the valid ones by this file. `--regen` runs the scenario and writes them, `--regen --check` runs it and says
-whether the files in the tree are what it makes now (it needs a checkout outside any run directory), `--freeze` copies the live registry files over the
-frozen ones (once, at the pin). `--self-test` copies the tree to a scratch directory, breaks it in turn and expects the lint to fail by the right point.
+whether the files in the tree are what it makes now (it needs a checkout outside any run directory), `--freeze` copies the live registry files, byte for byte, to
+the frozen file of their integer where there is none yet (at the pin), and never rewrites a frozen file. `--self-test` copies the tree to a scratch directory, breaks it in turn and expects the lint to fail by the right point.
 Offline; a scratch home; no fixed sleep.
 Run: python3 tests/test_json_registry.py [--root DIR] | --self-test | --regen [--tool DIR] [--check] [--keep-raw DIR] | --freeze"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
@@ -423,7 +425,7 @@ def findings_of(J, reg, text, stderr):
 def compare(frozen, live):
     """The reasons the live registry file is not the frozen one plus additions that R-J3 allows: a list of sentences, empty when it is."""
     out = []
-    for k in ("registry", "kind", "schema", "status", "since", "stream", "history"):
+    for k in ("kind", "schema", "status", "since", "stream", "history"):      # not `registry`, `writes` or `forms`: a frozen file keeps the envelope of the day it was frozen
         if frozen.get(k) != live.get(k):
             out.append("%s changed: %r is now %r" % (k, frozen.get(k), live.get(k)))
     lost = [v for v in frozen.get("verbs", []) if v not in live.get("verbs", [])]
@@ -477,7 +479,22 @@ def compare(frozen, live):
             elif isinstance(a.get(step), dict):
                 node(a[step], b[step], path + (("[]",) if step == "items" else ("{}",)))
     node(frozen["document"], live["document"], ())
+    if not out and without_additions(frozen["document"], live["document"]) != frozen["document"]:
+        out.append("the document is not the frozen one: only the envelope may differ between a frozen file and the live file of one integer, apart from fields added with an x-since and words added to an x-open enum")
     return out
+
+
+def without_additions(frozen, live, in_map=False):
+    """The live document without what point 4 lets it add to the frozen one: a property or a definition that the frozen node does not have, and a word of an
+    enum that the frozen node declares x-open. What is left is compared with the frozen document as it is, so that a changed sentence or annotation is seen too."""
+    if isinstance(frozen, dict) and isinstance(live, dict):
+        out = {k: (without_additions(frozen[k], v, k in ("properties", "$defs")) if k in frozen else v) for k, v in live.items() if k in frozen or not in_map}
+        if frozen.get("x-open") and isinstance(frozen.get("enum"), list) and isinstance(live.get("enum"), list):
+            out["enum"] = [e for e in live["enum"] if e in frozen["enum"]]
+        return out
+    if isinstance(frozen, list) and isinstance(live, list):
+        return [without_additions(a, b) for a, b in zip(frozen, live)] + live[len(frozen):]
+    return live
 
 
 # ---- git: the last release tag ---------------------------------------------------------------------------------------------------------
@@ -569,7 +586,7 @@ class Lint:
             if not m or int(m.group(1)) == reg["schema"] or not os.path.isdir(os.path.join(kdir, n)):
                 continue
             fp = os.path.join(kdir, n, "registry.json")
-            old, fs = self.J.load_registry(fp) if os.path.isfile(fp) else (None, [])
+            old, fs = self.J.load_shape(fp) if os.path.isfile(fp) else (None, [])      # a frozen file is judged by its document alone: its envelope is the format of its day
             if old is None:
                 self.fail(4, "%s/%s/%s has no well-formed registry.json to hold its fixtures to%s" % (FIX, kind, n, ": " + fs[0].line() if fs else ""))
             elif old["schema"] != int(m.group(1)) or old["kind"] != kind:
@@ -644,9 +661,9 @@ class Lint:
         elif not os.path.isfile(fp):
             self.fail(4, "%s/registry.json is missing (python3 tests/test_json_registry.py --freeze at the pin)" % rel)
         else:
-            frozen, fs = J.load_registry(fp)
+            frozen, fs = J.load_shape(fp)
             if frozen is None:
-                self.fail(4, "%s/registry.json is not a well-formed registry file: %s" % (rel, "; ".join(f.line() for f in fs[:2])))
+                self.fail(4, "%s/registry.json is not a well-formed frozen registry file: %s" % (rel, "; ".join(f.line() for f in fs[:2])))
             else:
                 for why in compare(frozen, reg):
                     self.fail(4, "%s: the live registry differs from %s/registry.json: %s (a new integer and a new v directory, not an edit)" % (kind, rel, why))
@@ -793,13 +810,21 @@ def regen(root, tool, check, keep=None):
 
 
 def freeze(root):
+    """Copy the live registry file of each pinned kind, byte for byte, to KIND/v<schema>/registry.json when there is no such file yet. A frozen file is never rewritten."""
     J = load_module(root, "jsonkind")
+    froze, kept = [], []
     for n in J.kind_names(os.path.join(root, "lib", "kinds")):
         reg, _ = J.load_registry(os.path.join(root, "lib", "kinds", n + ".json"))
         if reg["status"] == "draft":
             continue
-        shutil.copyfile(os.path.join(root, "lib", "kinds", n + ".json"), os.path.join(root, FIX, n, "v%d" % reg["schema"], "registry.json"))
-    print("froze the registry files")
+        dst = os.path.join(root, FIX, n, "v%d" % reg["schema"], "registry.json")
+        if os.path.exists(dst):
+            kept.append("%s/v%d" % (n, reg["schema"]))
+            continue
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copyfile(os.path.join(root, "lib", "kinds", n + ".json"), dst)
+        froze.append("%s/v%d" % (n, reg["schema"]))
+    print("froze %s; kept as they were: %s" % (", ".join(froze) or "nothing", ", ".join(kept) or "nothing"))
     return 0
 
 
@@ -903,7 +928,23 @@ def self_test():
         r = copy_tree()
         edit(r, "qargi-marshal-status", lambda g: g["document"]["properties"].update(extra_field={"type": "string", "x-since": "0.3.10"}))
         expect("a new optional field with x-since passes point 4 and fails point 5 until a fixture holds it", r, [5], "extra_field", exact=True)
+        r = copy_tree()
+        edit(r, "qargi-marshal-status", lambda g: g["document"]["properties"]["project"].update(description="another sentence"))
+        expect("a changed sentence of the live document fails point 4: only the envelope may differ from the frozen file", r, [4], "the document is not the frozen one")
+        # the envelope of the live file may differ from the frozen copy of its integer (the registry format, `writes`, `forms`): no finding
+        r = copy_tree()
+        edit(r, "qargi-marshal-status", lambda g: g.update(about=g["about"] + " More words.", writes=dict(g["writes"], **{"marshal status --json --no-write": []})))
+        expect("a live envelope that differs from the frozen one passes point 4", r, [], None)
         # points 1 to 3 and 5
+        r = copy_tree()
+        edit(r, "qargi-marshal-check", lambda g: g["writes"].pop("marshal check --json --no-write"))
+        expect("a form missing from `writes` fails point 1", r, [1], "writes-forms")
+        r = copy_tree()
+        edit(r, "qargi-marshal-status", lambda g: g["writes"]["marshal status --json"][0].update(target="the-moon"))
+        expect("a target outside the vocabulary fails point 1", r, [1], "writes-target")
+        r = copy_tree()
+        edit(r, "qargi-marshal-status", lambda g: g["writes"]["marshal status --json"].reverse())
+        expect("targets out of the order of the vocabulary fail point 1", r, [1], "writes-order")
         r = copy_tree()
         shutil.copy(os.path.join(r, "lib", "kinds", "qargi-refusal.json"), os.path.join(r, "lib", "kinds", "qargi-refusal-copy.json"))
         expect("two registry files of one kind fail point 1", r, [1], "kind-duplicate")
@@ -962,7 +1003,24 @@ def self_test():
         write(fp, json.dumps(frozen, indent=2) + "\n")
         expect("a frozen copy edited together with the live one is seen by the tag (point 6), not by point 4", r, [6], "differs from the file at the release 0.0.1", absent=(4,))
         expect("a tree with no repository passes, with point 6 skipped", copy_tree(), [], "point 6 skipped")
+        # --freeze writes the live bytes where there is no frozen file yet, and never rewrites one
+        r = copy_tree()
+        frozen = os.path.join(vdir(r, "qargi-handoff"), "registry.json")
+        before = read(frozen)
+        os.remove(frozen)
+        subprocess.run([sys.executable, "-B", SELF, "--root", r, "--freeze"], check=True, capture_output=True, env=env)
+        live = read(os.path.join(r, "lib", "kinds", "qargi-handoff.json"))
+        fails += 0 if read(frozen) == live else 1
+        print("%s self-test: --freeze writes exactly the live bytes where the frozen file is missing" % ("ok  " if read(frozen) == live else "FAIL"))
+        edit(r, "qargi-handoff", lambda g: g.update(about=g["about"] + " More words."))
+        subprocess.run([sys.executable, "-B", SELF, "--root", r, "--freeze"], check=True, capture_output=True, env=env)
+        fails += 0 if read(frozen) == live and read(frozen) != before else 1
+        print("%s self-test: --freeze never rewrites a frozen file" % ("ok  " if read(frozen) == live and read(frozen) != before else "FAIL"))
         # point 7: the manifest of the registry files
+        r = copy_tree()
+        p = os.path.join(r, FIX, "qargi-marshal-status", "v1", "registry.json")
+        write(p, read(p) + "\n")
+        expect("a frozen file changed and the manifest not made again fails point 7", r, [7], "is not what the registry files make now", exact=True)
         r = copy_tree()
         edit(r, "qargi-refusal", lambda g: g.update(about=g["about"] + " More."), remake=False)
         expect("a registry file changed and the manifest not made again fails point 7", r, [7], "is not what the registry files make now", exact=True)

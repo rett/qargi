@@ -4,7 +4,7 @@ One directory for each kind that qargi prints for a program to read (`lib/kinds/
 
 ```
 rules.json                       the rule ids of the broken files, with a sentence, who must reject the file and what a kind needs for it
-KIND/v1/registry.json            the registry file of the kind as it was at the pin; never changed after it
+KIND/v1/registry.json            the registry file of the kind as it was at the pin; never changed after it, and in the registry format of its day (judged by its document alone)
 KIND/v1/valid.json               a complete document: the real output of the scenario of scenario.sh
 KIND/v1/valid-NAME.json          more real output: another backend, another call of the verb
 KIND/v1/valid-minimal.json       the required fields only; a nullable required field is null
@@ -29,6 +29,6 @@ scenario.sh                      how valid.json was made (qargi's own; a consume
 
 - `python3 tests/test_json_registry.py` is the static lint (seven points: the registry files are well formed, every fixture is what `cases.json` says, every kind has its directory and its broken file for each rule that applies, the live registry is the frozen one plus additions that keep the integer, every field is in some valid fixture, the frozen files equal the ones at the last release tag, `lib/kinds/MANIFEST.json` is what the registry files make now).
 - `python3 tests/test_json_registry.py --self-test` breaks a scratch copy of the tree in turn and expects the lint to fail by the right point.
-- `python3 tests/test_json_registry.py --regen --tool CHECKOUT` runs the scenario in a checkout outside any run directory (in a scratch directory whose path has a fixed length, because the size cut of the handoff counts bytes) and writes the files; with `--check` it writes nothing and says whether the files are what the scenario makes now. `--freeze` copies the live registry files over the frozen ones, once, at the pin.
+- `python3 tests/test_json_registry.py --regen --tool CHECKOUT` runs the scenario in a checkout outside any run directory (in a scratch directory whose path has a fixed length, because the size cut of the handoff counts bytes) and writes the files; with `--check` it writes nothing and says whether the files are what the scenario makes now. `--freeze` copies the live registry file of each pinned kind, byte for byte, to the frozen file of its integer where there is none, and never rewrites a frozen file. The live file of an integer may differ from its frozen copy in its envelope only (a registry format that adds a key, such as `writes` per form and `forms`): the `document` is the same, apart from fields added with an `x-since`, and `lib/kinds/MANIFEST.json` lists the sha256 of the live file and of each frozen copy.
 
 When a kind changes in a way that raises its integer, the old `vN` directory stays (a consumer keeps qualifying its old reader against it) and a new `vN+1` directory is made.

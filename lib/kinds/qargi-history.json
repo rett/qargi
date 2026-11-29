@@ -1,15 +1,16 @@
 {
-  "registry": 1,
+  "registry": 2,
   "kind": "qargi-history",
   "schema": 1,
   "status": "draft",
   "since": "0.3.10",
   "stream": "stdout",
-  "verbs": [
-    "history --json"
-  ],
+  "verbs": ["history --json"],
   "about": "The entries of the history of one project that `qargi history --json` lists, newest first (kind qargi-history-entry for each). The list is cut at `--limit` (default 20); `matched` says how many entries matched. The verb exits 0 after it printed a complete document, also when no entry matched, and 70 when the document fails the check of this registry file (nothing is printed). A history file that cannot be read exits 1 with one line on standard error.",
-  "writes": "Nothing: the file of the history is only read.",
+  "writes": {
+    "history --json": []
+  },
+  "forms": {"ignore": [], "precedence": []},
   "document": {
     "type": "object",
     "required": [
