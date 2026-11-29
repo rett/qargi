@@ -1,0 +1,127 @@
+{
+ "schema": 4,
+ "kind": "qargi-marshal-status",
+ "project": "app",
+ "integrity": "off",
+ "backend": "local",
+ "remote": "none",
+ "features": [
+  {
+   "feature": "f1",
+   "project": "app",
+   "status": "unled",
+   "lead": null,
+   "lease": "none",
+   "lease_clock": "wall",
+   "minutes_since_renewal": null,
+   "ttl_minutes": 15,
+   "renewed_at": null,
+   "rev": 0,
+   "branch": true,
+   "ghost": false,
+   "updated_by": "",
+   "purpose": "",
+   "goal": "",
+   "plan": "",
+   "note": "",
+   "finished_at": null,
+   "tasks": [],
+   "agent_branches": [],
+   "worktrees": [
+    {
+     "path": "/work/l/wt-f1",
+     "branch": "feature/f1"
+    },
+    {
+     "path": "/work/l/wt-u1",
+     "branch": "agent/u1"
+    }
+   ],
+   "overlap": {
+    "f3": [
+     "shared.txt"
+    ]
+   }
+  },
+  {
+   "feature": "f2",
+   "project": "app",
+   "status": "unled",
+   "lead": null,
+   "lease": "none",
+   "lease_clock": "wall",
+   "minutes_since_renewal": null,
+   "ttl_minutes": 15,
+   "renewed_at": null,
+   "rev": 0,
+   "branch": true,
+   "ghost": false,
+   "updated_by": "",
+   "purpose": "",
+   "goal": "",
+   "plan": "",
+   "note": "",
+   "finished_at": null,
+   "tasks": [],
+   "agent_branches": [],
+   "worktrees": [
+    {
+     "path": "/work/l/wt-u1",
+     "branch": "agent/u1"
+    }
+   ],
+   "overlap": {}
+  },
+  {
+   "feature": "f3",
+   "project": "app",
+   "status": "unled",
+   "lead": null,
+   "lease": "none",
+   "lease_clock": "wall",
+   "minutes_since_renewal": null,
+   "ttl_minutes": 15,
+   "renewed_at": null,
+   "rev": 0,
+   "branch": true,
+   "ghost": false,
+   "updated_by": "",
+   "purpose": "",
+   "goal": "",
+   "plan": "",
+   "note": "",
+   "finished_at": null,
+   "tasks": [],
+   "agent_branches": [],
+   "worktrees": [
+    {
+     "path": "/work/l/wt-u1",
+     "branch": "agent/u1"
+    }
+   ],
+   "overlap": {
+    "f1": [
+     "shared.txt"
+    ]
+   }
+  }
+ ],
+ "agent_unattributed": [
+  {
+   "branch": "agent/u1",
+   "base": ""
+  },
+  {
+   "branch": "agent/x1",
+   "base": ""
+  }
+ ],
+ "instance": null,
+ "instance_state": "none",
+ "instance_bind": null,
+ "old_records": 0,
+ "observed_at": "1970-01-12T15:33:40Z",
+ "snapshot": "5555555555555555555555555555555555555555555555555555555555555555",
+ "fetched_at": null,
+ "project_id": "00112233445566778899aabbccddeeff"
+}

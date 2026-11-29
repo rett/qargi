@@ -4,7 +4,7 @@
 # T=$(mktemp -d) or w=$(mktemp -d "$T/w.XXXXXX") and run git in the checkout it was started from. tests/hermetic.sh stops a shell
 # test whose mktemp fails and refuses a TMPDIR that is not a writable directory; tests/hermetic.py refuses that TMPDIR too. A test
 # that runs normally leaves its TMPDIR and what lies beside it alone.
-# The same file holds the other checks of a hermetic suite: the environment hermetic.sh and hermetic.py build, spawn_bg and kill_bg, and the
+# The same file holds the other checks of a hermetic suite: the environment hermetic.sh and hermetic.py build, spawn_bg and kill_bg, the helpers that wait for a writer blocked on a lock (lock_waiters, wait_lock_waiters, hold_lock, release_lock), and the
 # lint (tests/hermetic_lint.py) that fails when a test file does not source tests/hermetic.sh (or import hermetic), names a literal /tmp,
 # /dev/shm or /run path, kills by pattern (pkill, killall, pgrep -f), waits with a bare sleep outside a poll loop, removes a directory it
 # did not make, binds a fixed TCP port, keeps a lock or socket outside its directory, compares a wall-clock difference with a constant, or
@@ -109,6 +109,84 @@ bash "$T/bg.sh"; rc=$?
 pid=$(cat "$T/bg.pid" 2>/dev/null)
 for _ in $(seq 1 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
 [ "$rc" = 0 ] && [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null && ok "spawn_bg: the process it started is killed by pid when the test ends" || { no "spawn_bg: rc=$rc pid=$pid"; kill "$pid" 2>/dev/null; }
+
+# 7a. waiting for a writer that is blocked on a lock, without a fixed sleep: the helpers read the kernel's lock table (/proc/locks, a "->" line).
+#     lock_waiters counts the blocked writers of a lock file, wait_lock_waiters polls for a number of them with a deadline and stops at once
+#     when a watched writer ended (it never blocked), hold_lock and release_lock hold a lock for a test and let go. Shell first, then python.
+cat > "$T/lk.sh" <<'EOF'
+#!/usr/bin/env bash
+set -u
+. "$1/tests/hermetic.sh"
+L=$HERMETIC/lockfile
+hold_lock "$L" || exit 10
+echo "held=$(lock_waiters "$L")"
+flock -n "$L" true && echo "free-while-held" || echo "busy-while-held"
+tr '\0' ' ' < "/proc/$HOLD_PID/cmdline" | grep -q '^timeout 60 ' && echo "bounded"
+flock -x "$L" true & w1=$!
+wait_lock_waiters "$L" 1 $w1 && echo "one-waiter=$(lock_waiters "$L")" || echo "one-waiter-failed"
+flock -x "$L" true & w2=$!
+wait_lock_waiters "$L" 2 $w1 $w2 && echo "two-waiters=$(lock_waiters "$L")" || echo "two-waiters-failed"
+release_lock
+wait $w1 $w2
+echo "after=$(lock_waiters "$L")"
+flock -n "$L" true && echo "free-after-release" || echo "busy-after-release"
+kill -0 "$HOLD_PID" 2>/dev/null && echo "holder-alive" || echo "holder-gone"
+# a writer that ends before it blocks: the wait stops at once (with the deadline 600 s away, the caller's timeout would end the run first)
+hold_lock "$L" || exit 11
+true & w3=$!
+wait $w3
+LOCK_WAIT_SECS=600 wait_lock_waiters "$L" 1 $w3; echo "ended-writer-rc=$?"
+# a live writer that never blocks (it does not use the lock): the deadline ends the wait
+spawn_bg sleep 300; w4=$SPAWNED_PID
+LOCK_WAIT_SECS=1 wait_lock_waiters "$L" 1 $w4; echo "deadline-rc=$?"
+release_lock
+lock_waiters "$HERMETIC/nosuchfile" 2>/dev/null; echo "missing-rc=$?"
+EOF
+out=$(timeout 120 bash "$T/lk.sh" "$SRC" 2>&1); rc=$?
+want='held=0
+busy-while-held
+bounded
+one-waiter=1
+two-waiters=2
+after=0
+free-after-release
+holder-gone
+ended-writer-rc=1
+deadline-rc=1
+0
+missing-rc=1'
+[ "$rc" = 0 ] && [ "$out" = "$want" ] \
+  && ok "lock helpers (shell): lock_waiters counts the writers blocked on a held lock, wait_lock_waiters returns when they are there, at once when a watched writer ended and at its deadline, hold_lock holds (bounded to 60 s) and release_lock lets go" \
+  || no "lock helpers (shell): rc=$rc $out"
+cat > "$T/lk.py" <<'EOF'
+import sys, os, fcntl, subprocess
+sys.path.insert(0, sys.argv[1]); import hermetic
+L = os.path.join(hermetic.ROOT, "lockfile")
+fd = os.open(L, os.O_WRONLY | os.O_CREAT, 0o600)
+fcntl.flock(fd, fcntl.LOCK_EX)
+out = ["held=%d" % hermetic.lock_waiters(L)]
+w = [subprocess.Popen(["flock", "-x", L, "true"]) for _ in range(2)]
+out.append("two=%s" % hermetic.wait_lock_waiters(L, 2, w))
+out.append("count=%d" % hermetic.lock_waiters(L))
+quick = subprocess.Popen(["true"]); quick.wait()
+out.append("ended=%s" % hermetic.wait_lock_waiters(L, 3, [quick], timeout=600))
+idle = subprocess.Popen(["sleep", "300"])
+out.append("deadline=%s" % hermetic.wait_lock_waiters(L, 3, [idle], timeout=1))
+idle.kill(); idle.wait()
+os.close(fd)
+for p in w:
+    p.wait()
+out.append("after=%d" % hermetic.lock_waiters(L))
+try:
+    hermetic.lock_waiters(os.path.join(hermetic.ROOT, "nosuchfile"))
+    out.append("missing=no error")
+except OSError:
+    out.append("missing=OSError")
+print(" ".join(out))
+EOF
+out=$(cd / && timeout 120 python3 -I "$T/lk.py" "$SRC/tests" 2>&1)
+[ "$out" = "held=0 two=True count=2 ended=False deadline=False after=0 missing=OSError" ] \
+  && ok "lock helpers (python): lock_waiters and wait_lock_waiters count the blocked writers, stop at once for a writer that ended and at the deadline, and a missing lock file is an error" || no "lock helpers (python): $out"
 
 # 7b. python writes no bytecode into the source tree: python3 -I ignores PYTHONDONTWRITEBYTECODE, so the python3 first on PATH is a wrapper
 #     that adds -B. A copy of bin/ and lib/ is run through qargi verbs that import lib modules (the help preamble); nothing may appear in it.

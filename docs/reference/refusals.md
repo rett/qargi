@@ -78,7 +78,7 @@ compares them with that page.
 | [`plan-unknown`](#plan-unknown) | plan | 1 | live | qargi plan show answers for a plan that this build kept a record of |
 | [`plan-expired`](#plan-expired) | plan | 1 | live | A stored plan is shown for the seven days it is kept |
 | [`plan-record-invalid`](#plan-record-invalid) | plan | 1 | live | A stored plan is shown only when its file is whole |
-| [`project-remove-unknown`](#project-remove-unknown) | project-remove | 2 | live | qargi project remove names a project with stored answers |
+| [`project-remove-unknown`](#project-remove-unknown) | project-remove | 2 | live | qargi project remove, set, unset and id name a project with stored answers |
 | [`project-remove-feature`](#project-remove-feature) | project-remove | 2 | live | A project with an open feature is not removed |
 | [`project-remove-run`](#project-remove-run) | project-remove | 2 | live | A project with an open run is not removed |
 | [`project-remove-lease`](#project-remove-lease) | project-remove | 2 | live | A project with a live marshal lease is not removed |
@@ -87,6 +87,8 @@ compares them with that page.
 | [`project-remove-cloud`](#project-remove-cloud) | project-remove | 2 | live | A project bound to a cloud workspace is not removed |
 | [`project-remove-instances`](#project-remove-instances) | project-remove | 2 | live | A project with registered instances is not removed |
 | [`project-remove-unreadable`](#project-remove-unreadable) | project-remove | 2 | live | A project is not removed while something that could hold it back cannot be read |
+| [`project-id-change`](#project-id-change) | project-rule | 1 | live | The id of a project is made once by qargi and no verb changes it |
+| [`project-id-taken`](#project-id-taken) | project-rule | 1 | live | No two projects of one machine hold the same id |
 | [`runtime-unusable`](#runtime-unusable) | project-rule | 1 | live | An extra runtime is sealed, local, started by a command, and not the project's own |
 | [`runtime-reads-unacknowledged`](#runtime-reads-unacknowledged) | project-rule | 1 | live | The owner's approval of a runtime that does not confine reads says so |
 | [`runtime-option-unacknowledged`](#runtime-option-unacknowledged) | project-rule | 1 | live | The owner's approval of a run option says what it opens |
@@ -457,11 +459,11 @@ compares them with that page.
 
 ### project-remove-unknown
 
-- Rule: qargi project remove names a project with stored answers.
-- Why: there is nothing to remove for a name that has no answers, and a misspelt name must not look like a removal.
+- Rule: qargi project remove, set, unset and id name a project with stored answers.
+- Why: a name that has no answers has nothing to remove, change or read, and a misspelt name must not look like a removal; a project that a removal took away while the verb waited on the lock of the answers does not come back.
 - Exit 2, live.
-- Fields: `name` (name).
-- Message: `project remove is refused: no project named {name} has stored answers`
+- Fields: `verb` (verb), `name` (name).
+- Message: `{verb} is refused: no project named {name} has stored answers`
 - Next, for a lead: see the stored projects with qargi project list
 
 ### project-remove-feature
@@ -537,6 +539,24 @@ compares them with that page.
 - Next, for a lead: fix it, one item at a time: {fix}; then run project remove again
 
 ## Class project-rule
+
+### project-id-change
+
+- Rule: The id of a project is made once by qargi and no verb changes it.
+- Why: the id tells one stored project from another and from a later project of the same name: an id that could be set, replaced or copied from another project's answers would make two projects one, or one project two.
+- Exit 1, live.
+- Fields: `name` (label), `why` (enum:differs-from-stored,none-stored,set-or-unset,not-an-id).
+- Message: `the id of project {name} is not changed or supplied from outside: nothing is stored ({why})`
+- Next, for a lead: take id out of the file or the path: qargi project id {name} prints the stored id, and makes it when the project has none; to start the project over with another id, qargi project remove {name} and store it again
+
+### project-id-taken
+
+- Rule: No two projects of one machine hold the same id.
+- Why: an id names one project: an import that gave a second project the id of another would make the two the same project to everything that keys on it.
+- Exit 1, live.
+- Fields: `name` (label), `holder` (label).
+- Message: `the answers of project {name} in the archive carry an id that the project {holder} already holds: nothing is imported`
+- Next, for a lead: leave {name} out of the import (--project NAMES); when the archive holds the project stored here as {holder}, import it on a machine that has neither, or qargi project remove {holder} first and import again
 
 ### runtime-unusable
 

@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "comment": "What the cloud skills API refuses in the front matter of a skill (a 400 at the upload). Each rule: the field, a regular expression for what is refused in it (case is ignored) and what the finding calls it. A tag is a < followed by a letter or a /: a lone < is text. lib/packs_check.py reads this file in the review of every skill.",
+  "rules": [
+    {"field": "name", "pattern": "<[a-z/]", "what": "an XML-like tag"},
+    {"field": "description", "pattern": "<[a-z/]", "what": "an XML-like tag"},
+    {"field": "name", "pattern": "claude|anthropic", "what": "a reserved word (claude or anthropic)"}
+  ]
+}

@@ -19,8 +19,8 @@ REALGIT=$(command -v git)
 git() { "$REALGIT" "$@"; }
 ORIGIN=$T/origin.git; LOG=$T/shim.log; : > "$LOG"
 WORDS="the shared records are fine for this project"
-mkdir -p "$T/m" "$T/shimbin"
-git_shim "$T/shimbin" "$LOG" "$REALGIT"
+mkdir -p "$T/m" "$T/shimbin" "$T/slow" "$T/hooks"
+git_shim "$T/shimbin" "$LOG" "$REALGIT" "$T"     # the shim runs $T/hooks/KEY once right after that machine's next fetch (KEY: its HOME with / as _)
 export PATH=$T/shimbin:$PATH
 make_origin "$ORIGIN"
 
@@ -37,6 +37,10 @@ iid() { jq -r .id "$(INST "$1")" 2>/dev/null; }                 # the instance i
 OG() { git --git-dir="$ORIGIN" "$@"; }
 oref() { OG rev-parse -q --verify "$1" 2>/dev/null || echo none; }
 orec() { OG cat-file -p "$1:record.json" 2>/dev/null; }
+hook_after_fetch() { # TARGET SRC ARGS...: right after TARGET's next fetch, run qargi as SRC with ARGS
+  local t=$1 s=$2; shift 2
+  { printf 'env HOME=%q QARGI_CONF=%q QARGI_STATE=%q QARGI_PROJECT=app %q' "$T/m/$s/home" "$T/m/$s/c" "$T/m/$s/s" "$DA"; printf ' %q' "$@"; echo; } > "$T/hooks/$(printf '%s' "$T/m/$t/home" | tr / _)"
+}
 npush() { local n; n=$(grep -c "^push	" "$LOG" 2>/dev/null); echo "${n:-0}"; }
 OWN() { # MACHINE ARGS...: an owner verb of the marshal, the plan and then the apply with the token and the words
   local m=$1 tk; shift
@@ -46,7 +50,7 @@ OWN() { # MACHINE ARGS...: an owner verb of the marshal, the plan and then the a
 }
 mach() { # NAME: a machine with branches feature/a .. f, z and the ones the cases use
   local n; make_machine "$1"
-  for n in a b c d e f z aa g1 g2 g3 g4 g5 g6 ts s1 s2 w1 w2 u1 pr1 pr2 x1 x2 x3 x4 fin1 lb1 lb2 lb3 mv1 mv2 hb1 hb2; do git -C "$T/m/$1/app" branch "feature/$n" develop; done
+  for n in a b c d e f z aa g1 g2 g3 g4 g5 g6 ts s1 s2 w1 w2 u1 pr1 pr2 x1 x2 x3 x4 fin1 lb1 lb2 lb3 mv1 mv2 hb1 hb2 lr1; do git -C "$T/m/$1/app" branch "feature/$n" develop; done
 }
 code_is() { # CODE EXIT: the last call exited EXIT and its contract line names CODE
   local line; [ "${RC:-x}" = "$2" ] || return 1
@@ -120,6 +124,14 @@ if ! grep -E "^push" "$LOG" | grep -E "(^|[ :])refs/qargi/(features|done)/" >/de
 else no "SPEC pushes: $(grep -E '^push' "$LOG" | grep -E 'refs/qargi/(features|done)/' | head -3)"; fi
 [ "$(oref refs/qargi/features/a)" = "$OLDA" ] && [ "$(OG for-each-ref refs/qargi/done | wc -l)" = 0 ] && ok "the old ref and the old done namespace are as they were" || no "the old namespace changed: $(OG for-each-ref refs/qargi)"
 
+# a lost create race: B reads the remote (no record), writes its provisional note and pushes create-only; A's claim lands between B's read and B's push (the hook runs right
+# after B's fetch), so the push is rejected and B reads the remote again. The note is read again under the lock then: it is settled (dropped, the lead differs), not left on disk
+hook_after_fetch b a marshal claim lr1 --as alice --goal first
+rk b marshal claim lr1 --as bob --goal second
+{ [ $RC = 1 ] && grep -q "led by" <(out) && grep -q alice <(out) && [ "$(orec refs/qargi/r2/features/lr1 | jq -r .goal)" = first ] && [ -e "$T/hooks/$(printf '%s' "$T/m/b/home" | tr / _).run" ]; } \
+  && ok "a lost create race: the claim is refused (exit 1, led by alice) and the origin keeps the winner's record" || no "SPEC lost create race (rc=$RC): $(out) origin $(orec refs/qargi/r2/features/lr1 | head -c 200)"
+[ ! -e "$(S b)/features/app-lr1.json" ] && ok "a lost create race: the loser's provisional note is not left on disk (it is read again under the lock and dropped)" || no "SPEC provisional note after a lost race: $(cat "$(S b)/features/app-lr1.json")"
+
 # ============================================================ (3) what a pushed record holds: no user, no host, in no field and no signer
 UN=$(id -un); HN=$(hostname -s 2>/dev/null || hostname)
 leaks() { # FILE: lines of the record that hold the OS user or the short host name as a string or inside one, or a key user or host
@@ -167,6 +179,12 @@ XE a marshal enable --plan "$tk" --approved "$WORDS"
 printf '%s\n' "$(old_rec pr2 alice | jq -c '. + {state: "provisional", done_seen: null}')" > "$(S a)/features/app-pr2.json"
 P0=$(npush); XE a marshal set pr2 --as alice --goal x >/dev/null 2>&1
 { [ ! -e "$(S a)/features/app-pr2.json" ] && [ "$(oref refs/qargi/r2/features/pr2)" = none ] && [ "$(npush)" = "$P0" ] && grep -q "provisional claim of pr2 was made before 0.3.11 and was dropped, not pushed" "$T/e"; } && ok "one put back by hand is dropped by the next verb on it: nothing is pushed or adopted" || no "SPEC old provisional dropped (pushes $P0 -> $(npush)): $(ls "$(S a)/features") $(out)"
+
+# a provisional file of record 2 whose lead has a user and a host (a hand edit; a 0.3.10 binary cannot make one) is of the shape before as well: never pushed, dropped
+printf '%s\n' "$(new_rec pr1 alice | jq -c '.lead += {user: "u", host: "h"} | . + {state: "provisional", done_seen: null}')" > "$(S a)/features/app-pr1.json"
+XE a marshal enable; grep -q "provisional claim file(s) made before 0.3.11 (never pushed): pr1" "$T/o" && ok "the plan of enable lists a provisional file of record 2 with a user and a host in its lead" || no "SPEC plan lists provisional with user/host: $(out)"
+P0=$(npush); XE a marshal set pr1 --as alice --goal x >/dev/null 2>&1
+{ [ ! -e "$(S a)/features/app-pr1.json" ] && [ "$(oref refs/qargi/r2/features/pr1)" = none ] && [ "$(npush)" = "$P0" ] && grep -q "provisional claim of pr1 was made before 0.3.11 and was dropped, not pushed" "$T/e"; } && ok "that file is dropped by the next verb on it like an old one: nothing is pushed" || no "SPEC provisional with user/host (pushes $P0 -> $(npush)): $(ls "$(S a)/features") origin $(oref refs/qargi/r2/features/pr1) $(out)"
 
 # ============================================================ (6) the local backend: old files are not rows, a claim replaces one
 mkdir -p "$(S l)/features"

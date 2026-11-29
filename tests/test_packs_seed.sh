@@ -16,6 +16,7 @@ trap 'rm -rf "$T" "$HERMETIC"' EXIT
 # The tool under test: a copy of bin, lib and VERSION, with fixture packs and their manifest.
 mkdir -p "$T/tool/packs/skills"
 cp -r bin lib VERSION "$T/tool/"
+cp packs/skill-rules.json "$T/tool/packs/"   # the review of a skill reads the cloud skills API rules from here
 VER=$(cat "$T/tool/VERSION")
 DA=$T/tool/bin/qargi
 SK=$T/tool/packs/skills

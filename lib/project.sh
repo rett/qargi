@@ -9,6 +9,12 @@
 #                                         marshal handoff can serve the project; `project validate` reports it while it is empty; a role's model
 #                                         is null: it takes its provider's tier once one is set)
 #   project.sh init NAME --answers FILE [--force]   validate and store
+#   project.sh id NAME                    print the project's id: 32 lower-case hex characters that qargi makes once, when the project is stored
+#                                         (init, new, attach), and keeps in the answers as `id`. A project stored without one gets it from this
+#                                         verb, which makes and stores it (an audit line project:id) the first time and prints the same one after;
+#                                         refused in a member run. No verb changes it: a file or an import with another id, and set or unset of
+#                                         `id`, are refused (project-id-change); an imported id that another stored project holds is refused
+#                                         (project-id-taken, lib/transfer.py)
 #   project.sh set NAME PATH VALUE        change one answer, e.g. budget_cents 2500 or
 #                                         roles.write.effort high (VALUE is JSON, or a plain string). The provider has one runtime
 #                                         per surface: models.provider.local NAME / models.provider.cloud NAME set one (a single
@@ -74,6 +80,43 @@
 
 PROJ_DIR=$DA_CONF/projects
 verb=${1:-}; shift || true
+
+# answers_lock NAME: an exclusive lock on the answers file of NAME ($PROJ_DIR/.NAME.lock, mode 600), held until the verb ends. Every change of the stored
+# answers that reads the file and writes it back takes it before the read and keeps it past the write, so two of them never write back a copy that lacks what
+# the other stored (the project id above all). Every route: here, project id, set, unset, init and attach --force, new, and remove (the removal must not be
+# followed by a write of an id that was being made); and outside this file lib/transfer.py (import), lib/cloud.py (cloud set and unset) and lib/gated_answers.py
+# (provider enable, disable and accept, packs member-skills), all three through lib/answers_lock.py, the same file. Taken before any other lock of a
+# verb (verify_env_lock), never inside it. The lock file is never removed, not even by project remove: a locker that waits on a deleted file and one that makes
+# it anew would both hold "the lock", and the lockers do not check for that
+answers_lock() {
+  command -v flock >/dev/null 2>&1 || fail "could not take the lock of the answers of $1: the flock command (util-linux) is not installed, so two changes could not be kept apart; nothing was changed"
+  local f=$PROJ_DIR/.$1.lock
+  { mkdir -p "$PROJ_DIR" && chmod 700 "$PROJ_DIR" && ( umask 077; : >> "$f" ) && exec {ANS_LK}>>"$f" && flock "$ANS_LK"; } \
+    || fail "could not take the lock of the answers of $1: flock on $f failed; nothing was changed"
+}
+# answers_id FILE: the id the answers hold as JSON text (a quoted string), nothing when they hold none (no key, or null)
+answers_id() { jq -r 'if type == "object" and .id != null then (.id | tojson) else empty end' "$1"; }
+new_id() { python3 -I -c 'import secrets; print(secrets.token_hex(16))'; }
+# id_decide NAME FILE STORED: the id the answers FILE must be stored with, over the stored file STORED (which may not exist), in ID_OUT as JSON text (empty: none).
+# The stored id is kept: a file without one takes it, a file with another is refused (project-id-change). With no id stored a file that carries one is refused (only
+# qargi makes an id); stored answers without one stay without (qargi project id NAME makes it); no stored project: a new id. Refuses and stores nothing.
+# Not run in a subshell: refuse exits the verb
+id_decide() {
+  local n=$1 f=$2 sf=$3 fid sid=''
+  fid=$(answers_id "$f") || fail "cannot read $f; nothing stored"
+  [ ! -f "$sf" ] || sid=$(answers_id "$sf") || fail "cannot read the stored answers of $n; nothing stored"
+  ID_OUT=''
+  if [ -n "$sid" ]; then
+    [ -z "$fid" ] || [ "$fid" = "$sid" ] || refuse project-id-change name="$n" why=differs-from-stored
+    ID_OUT=$sid
+  elif [ -n "$fid" ]; then
+    refuse project-id-change name="$n" why=none-stored
+  elif [ ! -f "$sf" ]; then
+    ID_OUT=$(jq -Rn --arg i "$(new_id)" '$i')
+  fi
+}
+# with_id FILE: FILE printed as JSON with the id of ID_OUT in it (as it is when ID_OUT is empty)
+with_id() { jq --argjson id "${ID_OUT:-null}" 'if $id == null then . else .id = $id end' "$1"; }
 
 # accepted_lines JSON INDENT LEAD: the lead's accepted deviations (JSON .accepted), apart from the open gaps
 accepted_lines() {
@@ -156,6 +199,9 @@ _m = c.get("models") if isinstance(c, dict) else None
 pname = _m.get("provider") if isinstance(_m, dict) else None
 bad = []
 Ds = []
+# id: the project's id, made once by qargi (qargi project id NAME) and never changed; null is none yet
+if isinstance(c, dict) and c.get("id") is not None and not (isinstance(c["id"], str) and re.fullmatch(r"[0-9a-f]{32}", c["id"])):
+    bad.append("id: 32 lower-case hex characters that qargi makes (qargi project id NAME prints it); no verb changes it")
 def _runtime(name, surface):
     try:
         return provider.summary(provider.resolve_runtime(name, surface), surface)
@@ -897,10 +943,12 @@ PY
     out=$(validate "$ans") || { echo "$out" >&2; die "the answers are not valid; nothing stored"; }
     [ "$(jq -r .project "$ans")" = "$n" ] || die "the answers are for project '$(jq -r .project "$ans")', not '$n'"
     mkdir -p "$PROJ_DIR"; chmod 700 "$PROJ_DIR"
+    answers_lock "$n"      # from the read of the stored answers to the mv
     [ ! -e "$PROJ_DIR/$n.json" ] || [ -n "$force" ] || die "project $n is already initialised (--force to replace)"
     gated_refuse "$ans" "$PROJ_DIR/$n.json" || exit 1
+    id_decide "$n" "$ans" "$PROJ_DIR/$n.json"
     verify_env_refuse "$ans" "$n" || exit 1
-    jq . "$ans" > "$PROJ_DIR/$n.json.tmp" && chmod 600 "$PROJ_DIR/$n.json.tmp" && mv "$PROJ_DIR/$n.json.tmp" "$PROJ_DIR/$n.json"
+    with_id "$ans" > "$PROJ_DIR/$n.json.tmp" && chmod 600 "$PROJ_DIR/$n.json.tmp" && mv "$PROJ_DIR/$n.json.tmp" "$PROJ_DIR/$n.json"
     verify_env_commit "$n" init
     echo "project $n stored in $PROJ_DIR/$n.json"
     no_provider "$PROJ_DIR/$n.json" || true
@@ -974,7 +1022,11 @@ PY
       f=$(mktemp); jq --arg u "$url" --arg d "$dep" --arg g "$gv" '.answers | .repo.url = $u | if $d == "" then . else .deployment = $d end | (($g | fromjson?) // []) as $gs | if ($gs | length) > 0 then .gates = $gs else . end' <<<"$det" > "$f"
       out=$(validate "$f") || { echo "$out" >&2; rm -f "$f"; die "the project was created but its answers are not valid; nothing stored (qargi project attach $dir --url URL)"; }
       gated_refuse "$f" || { rm -f "$f"; exit 1; }
+      answers_lock "$n"     # nothing is stored under the name: a project made meanwhile under it is looked for again, and the id is made under the lock
+      [ ! -e "$PROJ_DIR/$n.json" ] || { rm -f "$f"; fail "project $n is already initialised (qargi project show $n); nothing stored"; }
+      id_decide "$n" "$f" "$PROJ_DIR/$n.json" || { rm -f "$f"; exit 1; }
       verify_env_refuse "$f" "$n" || { rm -f "$f"; exit 1; }
+      with_id "$f" > "$f.id" && mv "$f.id" "$f" || { rm -f "$f" "$f.id"; fail "could not add the id to the answers of $n; nothing stored"; }
       mkdir -p "$PROJ_DIR"; chmod 700 "$PROJ_DIR"; mv "$f" "$PROJ_DIR/$n.json"; chmod 600 "$PROJ_DIR/$n.json"
       verify_env_commit "$n" new
       echo "project $n stored in $PROJ_DIR/$n.json"
@@ -997,6 +1049,7 @@ PY
     n=$(jq -r .answers.project <<<"$det")
     valid_project "$n" || die "the project name '$n' is not valid: --name (lower-case letters and digits)"
     sf=$PROJ_DIR/$n.json; stored=''
+    [ -z "$APPROVED" ] || answers_lock "$n"      # an apply reads the stored answers (--force keeps what it cannot detect) and writes them back: one lock for both
     [ ! -f "$sf" ] || stored=1
     # a stored project is read with its answers: the commands it declares (env.*) and its changelog headings are what the gaps are measured against
     [ -z "$stored" ] || det=$(python3 -I "$(dirname "$0")/attach.py" detect "$dir" --name "$n" --methodology "$meth" "${PROVARGS[@]}" --answers "$sf") || exit 1
@@ -1088,7 +1141,9 @@ PY
     f=$(mktemp); jq . <<<"$ans" > "$f"
     out=$(validate "$f") || { echo "$out" >&2; rm -f "$f"; die "the answers are not valid; nothing stored"; }
     gated_refuse "$f" "$sf" || { rm -f "$f"; exit 1; }
+    id_decide "$n" "$f" "$sf" || { rm -f "$f"; exit 1; }
     verify_env_refuse "$f" "$n" || { rm -f "$f"; exit 1; }
+    with_id "$f" > "$f.id" && mv "$f.id" "$f" || { rm -f "$f" "$f.id"; fail "could not add the id to the answers of $n; nothing stored"; }
     mkdir -p "$PROJ_DIR"; chmod 700 "$PROJ_DIR"
     mv "$f" "$sf"; chmod 600 "$sf"
     verify_env_commit "$n" attach
@@ -1160,6 +1215,31 @@ PY
     [ -z "$c" ] || jq -r --arg c "$c" '"created branch \(.adopt_branch) at \($c[0:7]): " + (.files | map(.dest) | join(", "))' <<<"$plan"
     left
     echo "approved: $APPROVED; nothing was pushed. Review the branch, merge it into $(jq -r .integration.name <<<"$plan") when it suits you.";;
+  id)
+    # the project's id: 32 lower-case hex characters, made once and kept in the answers; a project stored before it existed gets it here. The file is read again
+    # under the lock, so two calls print one id
+    n=${1:-}; valid_project "$n" && [ $# = 1 ] || usage_die "id needs a project name (usage: qargi project id NAME)"
+    [ -f "$PROJ_DIR/$n.json" ] || fail "no project named '$n' (see: project list)"
+    # as unset: the check answers 0 (a member run) or 3 (not one); any other status is a failure to tell, and an unknown caller is refused (fail closed)
+    mrc=0; python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 3)' "$(dirname "$(readlink -f "$0")")" || mrc=$?
+    case $mrc in
+      3) ;;
+      0) echo "qargi: project id is not available in a member run: it stores the id in the answers of the project the lead runs on; ask for it in your report (qargi project show $n prints it once it is made)" >&2; exit 2;;
+      *) echo "qargi: project id could not tell whether this is a member run (the check failed with status $mrc); refused: it stores the id in the answers of the project the lead runs on" >&2; exit 2;;
+    esac
+    answers_lock "$n"
+    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project id" name="$n"      # removed meanwhile by a project remove that held the lock: its refusal, not a read error
+    cur=$(jq -r 'if type == "object" and .id != null then .id else "" end' "$PROJ_DIR/$n.json") || fail "cannot read the stored answers of $n"
+    if [ -z "$cur" ]; then
+      cur=$(new_id) && [[ $cur =~ ^[0-9a-f]{32}$ ]] || fail "could not make an id (python3 secrets); nothing changed"
+      tmp=$(mktemp "$PROJ_DIR/.set.XXXXXX")
+      jq --arg id "$cur" '.id = $id' "$PROJ_DIR/$n.json" > "$tmp" || { rm -f "$tmp"; fail "cannot read the stored answers of $n; nothing changed"; }
+      chmod 600 "$tmp"; mv "$tmp" "$PROJ_DIR/$n.json"
+      audit_log "project:id" "$n"
+    elif ! [[ $cur =~ ^[0-9a-f]{32}$ ]]; then
+      fail "the stored answers of $n hold an id that is not 32 lower-case hex characters (qargi project validate $n); no verb changes an id: edit the file $PROJ_DIR/$n.json"
+    fi
+    echo "$cur";;
   set)
     n=${1:-}; path=${2:-}; val=${3:-}; PLAN_ARG='' APPROVED=''
     [ -f "$PROJ_DIR/$n.json" ] || die "no project named '$n' (see: project list)"
@@ -1172,6 +1252,10 @@ PY
     case $path in verify|verify.*) ;; *) [ -z "$PLAN_ARG$APPROVED" ] || usage_die "--plan and --approved apply only to verify.environment (a loosening of it takes a plan token and the owner's words); $path takes neither";; esac
     printf '%s' "$path" | grep -Eq '^[a-z_][a-z0-9_.-]*$' || die "PATH: dotted keys such as roles.write.effort"
     case $path in *..*|*.) usage_die "PATH $path has an empty segment (two dots in a row, or a dot at the end): dotted keys such as roles.write.effort; nothing changed";; esac
+    # the id of the project is made once by qargi and no verb changes it
+    case $path in id|id.*) refuse project-id-change name="$n" why=set-or-unset;; esac
+    answers_lock "$n"      # the stored answers are read and written back under one lock (a project id made meanwhile is never lost)
+    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project set" name="$n"      # removed meanwhile by a project remove that held the lock: its refusal, not "invalid"
     # the shared marshal backend is a machine switch with a plan and an audit line, never an answer of the project file
     case $path in marshal.lease_minutes) ;; marshal|marshal.*) die "$path is not a project answer: only marshal.lease_minutes is; to switch the shared backend use 'qargi marshal enable' or 'qargi marshal disable'";; esac
     jq empty >/dev/null 2>&1 <<<"$val" || val=$(jq -Rn --arg v "$val" '$v')
@@ -1259,7 +1343,10 @@ PY
     esac
     printf '%s' "$path" | grep -Eq '^[a-z_][a-z0-9_.-]*$' || die "PATH: dotted keys such as roles.write.effort"
     case $path in *..*|*.) usage_die "PATH $path has an empty segment (two dots in a row, or a dot at the end): dotted keys such as roles.write.effort; nothing changed";; esac
+    case $path in id|id.*) refuse project-id-change name="$n" why=set-or-unset;; esac     # the id of the project is made once by qargi and no verb changes it
     case $path in marshal.lease_minutes) ;; marshal|marshal.*) die "$path is not a project answer: only marshal.lease_minutes is; to switch the shared backend use 'qargi marshal enable' or 'qargi marshal disable'";; esac
+    answers_lock "$n"      # the stored answers are read and written back under one lock (a project id made meanwhile is never lost)
+    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project unset" name="$n"      # removed meanwhile by a project remove that held the lock: its refusal, not "invalid"
     case $path in verify|verify.*) verify_env_lock;; esac     # before the answers are read: the lock spans the read, the comparison and both writes
     was=$(answer_was "$PROJ_DIR/$n.json" "$path")
     gated=$(gated_path "$path" "$was") || gated=''
@@ -1315,7 +1402,7 @@ PY
       0) refuse member-lead-verb;;
       *) echo "qargi: project remove could not tell whether this is a member run (the check failed with status $mrc); refused: it removes the answers of a project the lead runs on" >&2; exit 2;;
     esac
-    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown name="$n"
+    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project remove" name="$n"
     members_shape_ok || fail "$MEMBERS_FILE is not in the current shape (qargi upgrade); nothing was planned or removed"
     scan=$(python3 -I "$(dirname "$(readlink -f "$0")")/project_remove.py" scan "$n") || exit 1
     remove_refuse_held() { # SCAN: refuse with the first hold the scan names (nothing when it names none); the others are named beside it, so one run says what to clear
@@ -1359,6 +1446,8 @@ PY
       exit 0
     fi
     need_plan "$tok"
+    answers_lock "$n"   # a project id (or any other change of the answers) that is going on finishes before the answers are removed, and none begins before the removal ends: it cannot write them back
+    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project remove" name="$n"      # removed meanwhile by another remove
     verify_env_lock   # a change of verify.environment that is going on meanwhile finishes before the declaration is forgotten, and the removal before the next begins
     # tests only: QARGI_TEST_REMOVE_HOLD=PATH says PATH.reached and waits (30 s at most) for PATH.go, so a test can change what the scan reads between the plan and the removal
     if [ -n "${QARGI_TEST_REMOVE_HOLD:-}" ]; then
@@ -1419,5 +1508,5 @@ PY
     af=''
     if [ -n "$n" ]; then af=$PROJ_DIR/$n.json; [ -f "$af" ] || die "no project named '$n' (see: project list)"; fi
     exec python3 -I "$(dirname "$(readlink -f "$0")")/project_profile.py" check "$DA_CONF" "$af" "${pf/#\~/$HOME}";;
-  *) usage_die "usage: project.sh template|init|new|attach|adopt|set|unset|link|unlink|remove|show|list|validate|profile ...";;
+  *) usage_die "usage: project.sh template|init|new|attach|adopt|id|set|unset|link|unlink|remove|show|list|validate|profile ...";;
 esac

@@ -1,0 +1,25 @@
+{
+ "schema": 4,
+ "kind": "qargi-marshal-check",
+ "project": "app",
+ "integrity": "off",
+ "backend": "local",
+ "remote": "none",
+ "feature": "f1",
+ "answer": "yours",
+ "lead": null,
+ "warnings": [
+  {
+   "text": "feature f1 changes files that feature/f3 also changes: shared.txt",
+   "severity": "info"
+  }
+ ],
+ "instance": "0123456789abcdef0123456789abcdef",
+ "instance_state": "ok",
+ "instance_bind": "machine",
+ "old_records": 0,
+ "observed_at": "1970-01-12T13:47:00Z",
+ "snapshot": "5555555555555555555555555555555555555555555555555555555555555555",
+ "fetched_at": null,
+ "project_id": "00112233445566778899aabbccddeeff"
+}

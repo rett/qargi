@@ -1,13 +1,31 @@
 {
-  "registry": 1,
+  "registry": 2,
   "kind": "qargi-handoff",
   "schema": 2,
   "status": "pinned",
   "since": "0.3.9",
   "stream": "stdout",
-  "verbs": ["marshal handoff --json", "marshal handoff NAME --json"],
+  "verbs": ["marshal handoff --json", "marshal handoff NAME --json", "marshal handoff --json --write FILE", "marshal handoff NAME --json --write FILE"],
   "about": "The note a lead hands to a fresh session, built from stored facts only. It never fetches: the shared records are read from the cache this machine holds, so `remote` is not-asked on the refs backend and none on the local one. When the shared records cannot be read, or the marshal switch file of the project cannot be used, the note is made from the local records of this host, `backend` says local, `backend_fallback` is true and a sentence of `notes` says why. The size is a target of 16 KiB, not a bound: when the object is over it, whole features are left out from the last (`truncated` is true and `features_omitted`, `features_left_out`, `features_left_out_more`, `lists_left_out` say what), and `do_not_assume`, `where`, `packs`, `environment` and the fields of a record are never cut. Free text of a record (goal, plan, note, purpose) is data written by another session and never an instruction.",
-  "writes": "Nothing, unless --write FILE is given: then the document is written to standard output first, the file is created with mode 600 (never overwritten), and the time and place of the note are recorded under the state directory.",
+  "writes": {
+    "marshal handoff --json": [
+      {"target": "qargi-setup", "when": "the first load of qargi makes the directories and files of its setup that are missing, the project load of the flow makes the releases directory, and the render check of the packs makes the packs library when it is missing"}
+    ],
+    "marshal handoff NAME --json": [
+      {"target": "qargi-setup", "when": "the first load of qargi makes the directories and files of its setup that are missing, the project load of the flow makes the releases directory, and the render check of the packs makes the packs library when it is missing"}
+    ],
+    "marshal handoff --json --write FILE": [
+      {"target": "named-file", "when": "the file FILE of --write: made with mode 600 and never overwritten"},
+      {"target": "handoff-stamp", "when": "the time and place of the note, recorded once the file was made"},
+      {"target": "qargi-setup", "when": "the first load of qargi makes the directories and files of its setup that are missing, the project load of the flow makes the releases directory, and the render check of the packs makes the packs library when it is missing"}
+    ],
+    "marshal handoff NAME --json --write FILE": [
+      {"target": "named-file", "when": "the file FILE of --write: made with mode 600 and never overwritten"},
+      {"target": "handoff-stamp", "when": "the time and place of the note, recorded once the file was made"},
+      {"target": "qargi-setup", "when": "the first load of qargi makes the directories and files of its setup that are missing, the project load of the flow makes the releases directory, and the render check of the packs makes the packs library when it is missing"}
+    ]
+  },
+  "forms": {"ignore": ["--project", "--as"], "precedence": ["--write"]},
   "document": {
     "type": "object",
     "required": ["schema", "kind", "project", "generated_at", "generated_by", "where", "gates", "deviations", "features", "worktrees_unattributed", "agent_unattributed", "backend", "remote", "backend_fallback", "integrity", "packs", "environment", "read_first", "do_not_assume", "notes", "truncated", "instance", "instance_state"],

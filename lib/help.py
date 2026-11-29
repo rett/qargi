@@ -350,13 +350,30 @@ def show_json_list():
     return "\n".join(out), 0
 
 
+def json_writes_lines(reg):
+    """The Writes block of `help json KIND`: one entry for each form of the verbs, `FORM: nothing`, or `FORM: target (when); target (when)` (an upper bound of what the form
+    may write), then how a call is mapped to its form."""
+    import textwrap
+    out = [b("Writes") + "  (for each form of the call: nothing, or the most it may write, and when)"]
+    for form, v in reg["writes"].items():
+        text = "emitter (the verb that prints the line says what it wrote, in its own kind)" if v == "emitter" else \
+            ("nothing" if not v else "; ".join("%s (%s)" % (e["target"], e["when"]) for e in v))
+        out.append(textwrap.fill("%s: %s" % (form, text), width(), initial_indent="  ", subsequent_indent="      ", break_on_hyphens=False))
+    f = reg["forms"]
+    if f["ignore"] or f["precedence"]:
+        out.append(wrap("A call finds its form by dropping %s with the value of each%s." % (
+            ", ".join(f["ignore"]) or "no option", ("; of %s it keeps the first that the call carries (in that order) and drops the rest" % ", ".join(f["precedence"])) if f["precedence"] else ""), 2))
+    return out
+
+
 def show_json_kind(kind):
     reg = json_load(kind)
     out = [b(kind) + "  (schema %d, %s, since %s)" % (reg["schema"], reg["status"], reg["since"]), "",
            wrap("About: " + reg["about"], 2),
            wrap(("Read by: " + ", ".join("qargi " + v for v in reg["verbs"]) + " (qargi never prints it).") if reg["stream"] == "none"
                 else "Printed by: " + ", ".join("qargi " + v for v in reg["verbs"]) + " on " + reg["stream"] + ".", 2),
-           wrap("Writes: " + reg["writes"], 2), "",
+           ""] + json_writes_lines(reg) + [
+           "",
            b("Fields") + "  (path, type, required or optional within its parent; [] is an array item, .* a map value)"]
     doc = reg["document"]
     for path, typ, req, sentence in json_fields(doc, doc.get("$defs") or {}):

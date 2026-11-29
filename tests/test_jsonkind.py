@@ -44,6 +44,7 @@ def rules(findings):
 INSTANCE = "0123456789abcdef0123456789abcdef"
 LEAD = {"id": "lead-a", "instance": INSTANCE, "since": "2026-01-02T03:04:05Z"}
 WHO = {"instance": INSTANCE, "instance_state": "ok"}       # the fields of every status, check and handoff document about this machine's instance
+SOURCE = {"observed_at": "2026-01-02T03:04:05Z", "snapshot": "5" * 64, "fetched_at": "2026-01-02T03:00:00Z", "project_id": "00112233445566778899aabbccddeeff"}      # where a status or a check comes from (schema 4)
 
 
 def feature_row(**over):
@@ -63,15 +64,15 @@ def task(**over):
 
 def status_doc(**over):
     row = dict(feature_row(), tasks=[task()], agent_branches=["agent/s"], worktrees=[{"path": "/w", "branch": "agent/s"}], overlap={"other": ["a.txt"]})
-    d = {"schema": 3, "kind": "qargi-marshal-status", "project": "proj", "integrity": "off", "backend": "refs", "remote": "checked", "features": [row],
-         "agent_unattributed": [{"branch": "agent/x", "base": ""}], "instance_bind": "machine", "old_records": 0, **WHO}
+    d = {"schema": 4, "kind": "qargi-marshal-status", "project": "proj", "integrity": "off", "backend": "refs", "remote": "checked", "features": [row],
+         "agent_unattributed": [{"branch": "agent/x", "base": ""}], "instance_bind": "machine", "old_records": 0, **WHO, **SOURCE}
     d.update(over)
     return d
 
 
 def check_doc(**over):
-    d = {"schema": 3, "kind": "qargi-marshal-check", "project": "proj", "integrity": "off", "backend": "local", "remote": "none", "feature": "demo", "answer": "free-stale",
-         "lead": dict(LEAD), "warnings": [{"text": "the lead is stale", "severity": "info"}], "instance_bind": "machine", "old_records": 0, **WHO}
+    d = {"schema": 4, "kind": "qargi-marshal-check", "project": "proj", "integrity": "off", "backend": "local", "remote": "none", "feature": "demo", "answer": "free-stale",
+         "lead": dict(LEAD), "warnings": [{"text": "the lead is stale", "severity": "info"}], "instance_bind": "machine", "old_records": 0, **WHO, **SOURCE}
     d.update(over)
     return d
 
@@ -186,7 +187,7 @@ class ParserHooks(unittest.TestCase):
 
 
 class Documents(unittest.TestCase):
-    """The rules of a document, each broken once, on the status kind (schema 3)."""
+    """The rules of a document, each broken once, on the status kind (schema 4)."""
     def check(self, text, kind="qargi-marshal-status"):
         return J.validate(os.path.join(KINDS, kind + ".json"), text)
 
@@ -226,6 +227,22 @@ class Documents(unittest.TestCase):
                 self.assertEqual(rules(self.check(dump(doc(old_records="0")), kind)), {"integer-string"})
                 self.assertEqual(rules(self.check(dump({k: v for k, v in doc().items() if k != "old_records"}), kind)), {"required-missing"})
 
+    def test_where_the_answer_comes_from_is_four_required_fields(self):
+        """observed_at, snapshot, fetched_at and project_id (schema 4): the two times and the id may be null where the registry says so, the snapshot is 64 hex."""
+        for kind, doc in (("qargi-marshal-status", status_doc), ("qargi-marshal-check", check_doc)):
+            with self.subTest(kind=kind):
+                for field in SOURCE:
+                    self.assertEqual([f.rule for f in self.check(dump({k: v for k, v in doc().items() if k != field}), kind)], ["required-missing"], field)
+                self.assertEqual(self.check(dump(doc(fetched_at=None, project_id=None)), kind), [])
+                self.assertEqual(rules(self.check(dump(doc(observed_at=None)), kind)), {"null-not-allowed"})
+                self.assertEqual(rules(self.check(dump(doc(snapshot=None)), kind)), {"null-not-allowed"})
+                for field, bad in (("observed_at", "2026-01-02 03:04:05"), ("observed_at", "2026-01-02T03:04:05+00:00"), ("snapshot", "5" * 63), ("snapshot", "G" * 64),
+                                   ("fetched_at", "yesterday"), ("project_id", "x"), ("project_id", "00112233445566778899AABBCCDDEEFF"), ("project_id", "0" * 31)):
+                    self.assertEqual(rules(self.check(dump(doc(**{field: bad})), kind)), {"pattern-mismatch"}, "%s %r" % (field, bad))
+                self.assertEqual(rules(self.check(dump(doc(project_id=5)), kind)), {"type-wrong"})
+        self.assertEqual([h["schema"] for h in registry("qargi-marshal-status")["history"]][-1], 4)
+        self.assertEqual(registry("qargi-marshal-check")["history"][-1]["since"], "0.3.12")
+
     def test_every_rule_of_a_document_has_a_broken_case(self):
         good = dump(status_doc())
         broken = {
@@ -235,8 +252,8 @@ class Documents(unittest.TestCase):
             "not-an-object": "[1, 2]",
             "schema-missing": dump({k: v for k, v in status_doc().items() if k != "schema"}),
             "schema-string": dump(status_doc(schema="1")),
-            "schema-float": good.replace('"schema": 3,', '"schema": 3.0,', 1),
-            "schema-unknown": dump(status_doc(schema=4)),
+            "schema-float": good.replace('"schema": 4,', '"schema": 4.0,', 1),
+            "schema-unknown": dump(status_doc(schema=5)),
             "kind-missing": dump({k: v for k, v in status_doc().items() if k != "kind"}),
             "kind-wrong": dump(status_doc(kind="qargi-marshal-check")),
             "required-missing": dump({k: v for k, v in status_doc().items() if k != "project"}),
@@ -363,7 +380,12 @@ class RegistryFormat(Tmp):
             cur["items"] = {"type": "array", "items": {}}
             cur = cur["items"]
         cases = {
-            "registry-version": top(lambda r: r.update(registry=2)),
+            "registry-version": top(lambda r: r.update(registry=1)),
+            "writes-forms": top(lambda r: r["writes"].pop("marshal check --json --no-write")),
+            "writes-entry": top(lambda r: r["writes"]["marshal check --json"][0].update(extra="x")),
+            "writes-target": top(lambda r: r["writes"]["marshal check --json"][0].update(target="the-moon")),
+            "writes-order": top(lambda r: r["writes"]["marshal check --json"].reverse()),
+            "writes-emitter": top(lambda r: r["writes"].update({"marshal check --json": "emitter"})),
             "envelope-missing": top(lambda r: r.pop("about")),
             "envelope-unknown": top(lambda r: r.update(extra="x")),
             "envelope-type": top(lambda r: r.update(verbs=[])),
@@ -408,6 +430,88 @@ class RegistryFormat(Tmp):
         for rule, reg in cases.items():
             self.assertIn(rule, rules(J.check_registry(reg)), rule)
 
+    def test_writes_is_an_entry_for_each_form_and_forms_maps_a_call_to_it(self):
+        """The rules of `writes` and `forms`, one change at a time on a copy of a real file, and what each finding names."""
+        def broken(fn):
+            r = self.reg()
+            fn(r)
+            return [(f.rule, f.path) for f in J.check_registry(r)]
+        key = "marshal check --json"
+        self.assertEqual(broken(lambda r: None), [])
+        # a form without an entry, an entry that is no form
+        self.assertEqual(broken(lambda r: r["writes"].pop("marshal check --json --no-fetch"))[0][0], "writes-forms")
+        self.assertEqual(broken(lambda r: r["writes"].update({"marshal check --json --nothing": []}))[0], ("writes-forms", "$.writes"))      # and the key itself carries an option that `precedence` does not have
+        # an entry: both keys and nothing else, `when` one line, the value an array or emitter
+        self.assertEqual(broken(lambda r: r["writes"][key][0].pop("when")), [("writes-entry", '$.writes["%s"][0]' % key)])
+        self.assertEqual(broken(lambda r: r["writes"][key][0].update(when="two\nlines")), [("writes-entry", '$.writes["%s"][0]' % key)])
+        self.assertEqual(broken(lambda r: r["writes"][key][0].update(when=" padded")), [("writes-entry", '$.writes["%s"][0]' % key)])
+        self.assertEqual(broken(lambda r: r["writes"].update({key: "nothing"})), [("writes-entry", '$.writes["%s"]' % key)])
+        self.assertEqual(broken(lambda r: r["writes"].update({key: [{"target": "marshal-record"}]})), [("writes-entry", '$.writes["%s"][0]' % key)])
+        # a target outside the vocabulary, a repeated one, one out of order
+        self.assertEqual(broken(lambda r: r["writes"][key][1].update(target="elsewhere")), [("writes-target", '$.writes["%s"][1].target' % key)])
+        self.assertEqual(broken(lambda r: r["writes"][key].append(dict(r["writes"][key][0]))), [("writes-order", '$.writes["%s"]' % key)])
+        self.assertEqual(broken(lambda r: r["writes"][key].reverse()), [("writes-order", '$.writes["%s"]' % key)])
+        # writes is an object, forms is {ignore, precedence}, and emitter is for a verb that is no command line
+        self.assertEqual(broken(lambda r: r.update(writes="Nothing.")), [("envelope-type", "$.writes")])
+        self.assertEqual(broken(lambda r: r.pop("forms")), [("envelope-missing", "$.forms")])
+        self.assertEqual(broken(lambda r: r.update(forms={"ignore": []})), [("envelope-type", "$.forms")])
+        self.assertEqual(broken(lambda r: r.update(forms={"ignore": ["project"], "precedence": []}))[0], ("envelope-type", "$.forms"))
+        # the options: in both lists, a key with an option that is not in `precedence`, with an option of `ignore`, with two of `precedence`
+        self.assertEqual(broken(lambda r: r["forms"].update(ignore=["--project", "--as", "--no-write"]))[0], ("writes-forms", "$.forms"))
+        self.assertEqual(broken(lambda r: r["forms"].update(precedence=["--no-write", "--assume-unreachable-ok"]))[0][0], "writes-forms")
+        self.assertEqual(broken(lambda r: r["forms"].update(ignore=["--project", "--as", "--no-fetch"], precedence=["--no-write", "--assume-unreachable-ok"]))[0][0], "writes-forms")
+        both = "marshal check --json --no-fetch --no-write"
+        self.assertEqual(broken(lambda r: (r["verbs"].append(both), r["writes"].update({both: []}))), [("writes-forms", '$.writes["%s"]' % both)])
+        r = self.reg()
+        r["verbs"].append("marshal check --json --as ID")
+        r["writes"]["marshal check --json --as ID"] = []
+        self.assertEqual([f.rule for f in J.check_registry(r)], ["writes-forms"])
+        # a verb string that is no command line may be emitter, a command line may not
+        r = copy.deepcopy(registry("qargi-refusal"))
+        self.assertEqual(J.check_registry(r), [])
+        self.assertEqual(list(r["writes"].values()), ["emitter"])
+        self.assertEqual(J.WRITE_TARGETS and list(J.WRITE_TARGETS), ["marshal-record", "refs-cache", "observation-cache", "acceptance-marks", "audit-log", "named-file",
+                                                                       "handoff-stamp", "qargi-setup", "temp-file"])
+
+    def test_every_form_of_every_file_has_an_entry_and_nothing_else_has(self):
+        for kind in J.kind_names():
+            r = registry(kind)
+            self.assertEqual(sorted(r["writes"]), sorted(r["verbs"]), kind)
+            self.assertEqual(r["registry"], J.REGISTRY_FORMAT, kind)
+            self.assertEqual(sorted(r["forms"]), ["ignore", "precedence"], kind)
+
+    def test_a_registry_file_of_format_1_is_refused_and_a_frozen_one_is_judged_by_its_document(self):
+        frozen = os.path.join(ROOT, "tests", "fixtures", "json", "qargi-handoff", "v1", "registry.json")
+        with open(frozen, "rb") as f:
+            raw = f.read()
+        old = json.loads(raw)
+        self.assertEqual(old["registry"], 1)
+        self.assertIsInstance(old["writes"], str)
+        # check, and the directory check, take format 2 only
+        rc, out, err = run("check", frozen)
+        self.assertEqual(rc, 1)
+        self.assertIn("registry-version", err)
+        self.assertIn("writes", err)
+        reg, fs = J.load_registry(frozen)
+        self.assertIsNone(reg)
+        self.assertIn("registry-version", rules(fs))
+        # check_shape looks at kind, schema, since and the document, and at nothing of the envelope
+        self.assertEqual(J.check_shape(old), [])
+        reg, fs = J.load_shape(frozen)
+        self.assertEqual((fs, reg["kind"]), ([], "qargi-handoff"))
+        self.assertEqual(J.check_shape(registry("qargi-handoff")), [])
+        for change, rule in ((lambda r: r["document"]["properties"].update(project={"type": "number"}), "type-number"),
+                             (lambda r: r.update(kind="Handoff"), "kind-name"), (lambda r: r.update(schema=0), "schema-number"), (lambda r: r.update(since="0.3"), "since-form"),
+                             (lambda r: r["document"]["required"].remove("kind"), "document-markers"), (lambda r: r.pop("document"), "envelope-missing")):
+            r = copy.deepcopy(old)
+            change(r)
+            self.assertIn(rule, rules(J.check_shape(r)), rule)
+        self.assertEqual([f.rule for f in J.check_shape([])], ["registry-not-object"])
+        # what is not in the list is not looked at: a broken `writes`, a missing `forms`, an unknown key
+        r = copy.deepcopy(old)
+        r.update(registry=7, writes=[], verbs=[], extra="x")
+        self.assertEqual(J.check_shape(r), [])
+
     def test_a_break_names_the_rule_and_the_path(self):
         r = self.reg()
         r["document"]["properties"]["project"] = {"type": "number"}
@@ -421,10 +525,10 @@ class RegistryFormat(Tmp):
 
     def test_the_parser_hooks_apply_to_a_registry_file_too(self):
         text = dump(self.reg())
-        for rule, bad in (("duplicate-key", text.replace('"registry": 1,', '"registry": 1, "registry": 1,', 1)),
-                          ("integer-float", text.replace('"registry": 1,', '"registry": 1.0,', 1)),
+        for rule, bad in (("duplicate-key", text.replace('"registry": 2,', '"registry": 2, "registry": 2,', 1)),
+                          ("integer-float", text.replace('"registry": 2,', '"registry": 2.0,', 1)),
                           ("schema-float", text.replace('"schema": 1,', '"schema": 1.0,', 1)),
-                          ("non-finite", text.replace('"registry": 1', '"registry": NaN', 1)),
+                          ("non-finite", text.replace('"registry": 2', '"registry": NaN', 1)),
                           ("truncated", text[:50])):
             reg, fs = J.check_text(bad)
             self.assertIsNone(reg, rule)
@@ -470,7 +574,7 @@ class RegistryFormat(Tmp):
         def digest(k):
             with open(os.path.join(self.dir, k + ".json"), "rb") as f:
                 return hashlib.sha256(f.read()).hexdigest()
-        want = [{"kind": k, "status": st, "schema": 1, "sha256": digest(k)} for k, st in (("qargi-marshal-check", "pinned"), ("qargi-second", "draft"))]
+        want = [{"kind": k, "status": st, "schema": 1, "sha256": digest(k), "frozen": {}} for k, st in (("qargi-marshal-check", "pinned"), ("qargi-second", "draft"))]
         self.assertEqual(json.loads(text), {"manifest": 1, "kinds": want})
         self.assertTrue(text.endswith("}\n"))
         # the manifest is no registry file: the directory check leaves it alone, and it does not change the manifest
@@ -497,6 +601,28 @@ class RegistryFormat(Tmp):
         self.assertEqual(run("manifest")[:2], (0, text))
         self.assertEqual(run("manifest", "--check"), (0, "", ""))
 
+    def test_a_tree_without_its_frozen_copies_makes_no_manifest_and_says_why(self):
+        # a pinned kind whose frozen copy of its integer is not there (an install made with --copy leaves tests/ out): findings, never `frozen: {}` in silence
+        self.put("qargi-marshal-check.json", self.reg())
+        fs = J.frozen_missing(self.dir)
+        self.assertEqual([(f.where, f.rule) for f in fs], [("qargi-marshal-check.json", "directory-unreadable")])
+        self.assertIn("v1/registry.json", fs[0].message)
+        r = self.reg()
+        r["kind"], r["status"] = "qargi-second", "draft"
+        r["document"]["properties"]["kind"] = {"const": "qargi-second"}
+        self.put("qargi-second.json", r)
+        self.assertEqual(len(J.frozen_missing(self.dir)), 1)      # a draft has none and needs none
+        self.assertEqual(J.frozen_missing(), [])                  # this checkout has them all
+        # the command line of a copy of lib/ with no tests/ next to it
+        top = os.path.join(self.dir, "copy")
+        shutil.copytree(LIB, os.path.join(top, "lib"), ignore=shutil.ignore_patterns("__pycache__"))
+        for args in (("manifest",), ("manifest", "--check")):
+            p = subprocess.run([sys.executable, "-B", "-I", os.path.join(top, "lib", "jsonkind.py")] + list(args), capture_output=True, text=True)
+            self.assertEqual(p.returncode, 1, args)
+            self.assertEqual(p.stdout, "")
+            self.assertIn("the frozen copy of qargi-handoff schema", p.stderr)
+            self.assertIn("without tests/", p.stderr)
+
     def test_every_rule_has_a_sentence(self):
         for r in RULE_NAMES:
             self.assertTrue(J.RULES[r].strip(), r)
@@ -505,13 +631,13 @@ class RegistryFormat(Tmp):
         self.assertEqual(J.kind_names(), sorted(FIRST_KINDS + DRAFT_KINDS))
         for kind in FIRST_KINDS:
             r = registry(kind)
-            schema = {"qargi-marshal-status": 3, "qargi-marshal-check": 3, "qargi-handoff": 2}.get(kind, 1)      # 0.3.10: the required `integrity`; 0.3.11: the lead is {id, instance, since}
-            self.assertEqual((r["registry"], r["schema"], r["status"], r["since"]), (1, schema, "pinned", "0.3.9"), kind)
+            schema = {"qargi-marshal-status": 4, "qargi-marshal-check": 4, "qargi-handoff": 2}.get(kind, 1)      # 0.3.10: the required `integrity`; 0.3.11: the lead is {id, instance, since}; 0.3.12: observed_at, snapshot, fetched_at, project_id
+            self.assertEqual((r["registry"], r["schema"], r["status"], r["since"]), (2, schema, "pinned", "0.3.9"), kind)
 
     def test_the_run_plan_kinds_are_drafts_of_the_release_that_adds_them(self):
         for kind in DRAFT_KINDS:
             r = registry(kind)
-            self.assertEqual((r["registry"], r["schema"], r["status"], r["since"]), (1, 1, "draft", "0.3.10"), kind)
+            self.assertEqual((r["registry"], r["schema"], r["status"], r["since"]), (2, 1, "draft", "0.3.10"), kind)
 
 
 

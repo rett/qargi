@@ -1,13 +1,16 @@
 {
-  "registry": 1,
+  "registry": 2,
   "kind": "qargi-run-plan-check",
   "schema": 1,
   "status": "draft",
   "since": "0.3.10",
   "stream": "stdout",
   "verbs": ["flow plan check FILE --json"],
-  "about": "Whether a run plan file is valid and in which order its nodes can run. `valid` is true when no finding has the severity error (notes are allowed). `waves` lists the nodes in waves, a wave being the nodes whose `after` are all in earlier waves, each wave sorted by id; it is empty when the nodes cannot be ordered (a node without a usable id, an `after` that names no node, a cycle). `findings` are sorted: errors first, then by code, nodes and path. `digest` is sha256: and the 64 hex digits of the bytes read. `project` and `target_feature` are null when the plan gives no usable one; `nodes` is the number of entries of the plan's `nodes` list (0 when it is not a list). The verb exits 0 when the plan is valid and 1 when it is not, and prints the document in both cases; a file that cannot be read exits 2 with one line on standard error and no document, and a document that fails the check of this registry file exits 70 with one line on standard error and no document.",
-  "writes": "Nothing: no state, no token, no network, no file; the plan, the roles qargi knows and the files a done command names are only read.",
+  "about": "Whether a run plan file is valid and in which order its nodes can run. `valid` is true when no finding has the severity error (notes are allowed). `waves` lists the nodes in waves, a wave being the nodes whose `after` are all in earlier waves, each wave sorted by id; it is empty when the nodes cannot be ordered (a node without a usable id, an `after` that names no node, a cycle). `findings` are sorted: errors first, then by code, nodes and path. `digest` is sha256: and the 64 hex digits of the bytes read. `project` and `target_feature` are null when the plan gives no usable one; `nodes` is the number of entries of the plan's `nodes` list (0 when it is not a list). The verb exits 0 when the plan is valid and 1 when it is not, and prints the document in both cases; a file that cannot be read exits 2 with one line on standard error and no document, and a document that fails the check of this registry file exits 70 with one line on standard error and no document. The plan, the roles qargi knows and the files a done command names are only read.",
+  "writes": {
+    "flow plan check FILE --json": []
+  },
+  "forms": {"ignore": [], "precedence": []},
   "document": {
     "type": "object",
     "required": ["schema", "kind", "valid", "digest", "project", "target_feature", "nodes", "waves", "findings"],

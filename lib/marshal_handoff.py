@@ -16,8 +16,8 @@ the render target of the check and the launch line come from its layout (lib/pro
 provider that lacks one of them is said so in the section ("provider NAME has no FACILITY: ..."); the rest of the note stands.
 
 READ ONLY. It changes no record, no ref and no audit line, and it fetches nothing: the shared records are read from the cache
-this machine already holds (the same backend code as `marshal status`, switched to its member-run mode, which neither fetches nor
-writes the clock cache nor the acceptance marks), and a record whose branch is gone is shown, never recorded as abandoned. The
+this machine already holds (the same backend code as `marshal status`, switched to its member-run and dry-run mode, which neither fetches nor
+makes the lock file nor writes the clock cache nor the acceptance marks), and a record whose branch is gone is shown, never recorded as abandoned. The
 one thing it may write is the file named by --write: it must not exist, it is made with mode 600, and it may not lie inside a
 git work tree or inside the qargi configuration or state directory. With --write the note goes to the file and one line to stdout, and
 $STATE/handoff/PROJECT.json remembers when and where it was written (the age `qargi lead compact-check` compares with the last merge).
@@ -190,10 +190,12 @@ def os_user():
 
 
 def read_only_backend(M, a):
-    """The backend of the project with the member-run mode on: no fetch, no write of the clock cache or of the acceptance marks."""
+    """The backend of the project read like a member run reads it, and like a dry run: no fetch, no lock file made, no write of the clock cache or of the acceptance marks.
+    RefsBackend.__init__ has worked out `persist` from the environment by now, so the three are set together here: member (no fetch), dry (repo_lock opens an existing
+    lock file shared and makes none) and persist off (settle and observed write nothing)."""
     be = M.choose_backend(a)
     if be.refs:
-        be.member = True
+        be.member, be.dry, be.persist = True, True, False
     return be
 
 
@@ -524,8 +526,8 @@ def collect(a, argv_name):
                 if M.is_open(M.describe(ctx, n, M.unled(ctx, n, ctx.be.get(ctx, n)), {}, derived=False))]
     try:
         names = get_features(ctx)
-    except M.Refuse as e:
-        if argv_name and e.code == "marshal-feature-unknown":
+    except (M.Refuse, M.CacheDefect) as e:
+        if argv_name and getattr(e, "code", None) == "marshal-feature-unknown":
             raise
         notes.append("the shared records cannot be read (%s): the local records of this host are shown" % line(str(e), 200))
         fallback = True

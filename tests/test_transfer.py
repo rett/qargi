@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """qargi export / import: offline, with a fake ant, real gpg in a throwaway home and scripted terminal answers."""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import hashlib, io, json, os, shutil, stat, subprocess, sys, tarfile, tempfile, unittest
+import fcntl, hashlib, io, json, os, shutil, stat, subprocess, sys, tarfile, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "bin", "qargi")
@@ -530,6 +530,145 @@ class Import(Env):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("beta", r.stdout)
         self.assertNotIn("alpha-build", r.stdout)
+
+
+ID_A, ID_B, ID_C = "00112233445566778899aabbccddeeff", "ffeeddccbbaa99887766554433221100", "0123456789abcdef0123456789abcdef"
+
+
+class ProjectId(Env):
+    """The project id (qargi project id NAME) is made once and no route changes it: an import keeps the stored id in every mode, keeps the archive's id
+    where none is stored, and refuses an id that another stored project holds."""
+
+    def setUp(self):
+        super().setUp()
+        self.set_id(self.conf, "alpha", ID_A)
+
+    def set_id(self, conf, name, value):
+        path = os.path.join(conf, "projects", name + ".json")
+        doc = jd(path) if os.path.exists(path) else {"project": name, "memory": {}}
+        if value is None:
+            doc.pop("id", None)
+        else:
+            doc["id"] = value
+        self.write(path, json.dumps(doc))
+
+    def machine(self, stored=None, others=()):
+        """A fresh machine whose alpha is stored with the id `stored` (none: stored without one); `others` are (name, id) of other stored projects."""
+        for d in ("c2", "s2", "fake2"):      # a test asks for several machines one after the other
+            shutil.rmtree(os.path.join(self.t, d), ignore_errors=True)
+        t, conf, state, fake = self.fresh_target()
+        self.put_store(fake, "memstore_A", {})
+        self.put_store(fake, "memstore_B", {})
+        self.set_id(conf, "alpha", stored)
+        for n, i in others:
+            self.set_id(conf, n, i)
+        return t, conf
+
+    def run_import(self, archive, env, mode="overwrite", extra=()):
+        # config only, project alpha: the refusals come before the plan, so the mode is only asked of an import that goes on
+        return self.qargi(["import", archive, "--only", "config", "--project", "alpha", "--mode", mode] + list(extra), answers=["y"], env=env)
+
+    def test_an_archive_with_another_id_is_refused_in_every_mode_and_nothing_changes(self):
+        a = self.export()
+        for mode in ("merge", "overwrite", "replace"):
+            with self.subTest(mode=mode):
+                t, conf = self.machine(stored=ID_B)
+                before = rd(os.path.join(conf, "projects", "alpha.json"))
+                r = self.run_import(a, t, mode)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("[project-id-change]", r.stderr)
+                self.assertIn("differs-from-stored", r.stderr)
+                self.assertEqual(rd(os.path.join(conf, "projects", "alpha.json")), before)
+                self.assertFalse(os.path.isdir(os.path.join(t["QARGI_STATE"], "backups")), "nothing was backed up, so nothing was begun")
+        t, conf = self.machine(stored=ID_B)
+        r = self.qargi(["import", a, "--dry-run"], env=t)
+        self.assertEqual(r.returncode, 1, "a dry run says so too")
+        self.assertIn("[project-id-change]", r.stderr)
+
+    def test_a_file_without_an_id_takes_the_stored_one(self):
+        self.set_id(self.conf, "alpha", None)
+        a = self.export()
+        for mode in ("overwrite", "replace"):
+            with self.subTest(mode=mode):
+                t, conf = self.machine(stored=ID_B)
+                r = self.run_import(a, t, mode)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                got = jd(os.path.join(conf, "projects", "alpha.json"))
+                self.assertEqual(got["id"], ID_B)
+                self.assertEqual(got["repo"], {"path": "/x/alpha"}, "the rest of the archive's answers came in")
+
+    def test_where_no_id_is_stored_the_archives_id_is_kept(self):
+        a = self.export()
+        for label, stored in (("stored answers without an id", "none"), ("no stored project", "absent")):
+            for mode in ("merge", "overwrite", "replace"):
+                with self.subTest(case=label, mode=mode):
+                    t, conf = self.machine(stored=None)
+                    if stored == "absent":
+                        os.remove(os.path.join(conf, "projects", "alpha.json"))
+                    r = self.run_import(a, t, mode)
+                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                    if stored == "none" and mode == "merge":
+                        self.assertNotIn("id", jd(os.path.join(conf, "projects", "alpha.json")), "merge keeps what is stored, an id-less file among it")
+                    else:
+                        self.assertEqual(jd(os.path.join(conf, "projects", "alpha.json"))["id"], ID_A)
+
+    def test_an_id_that_another_stored_project_holds_is_refused(self):
+        a = self.export()
+        for label, kw in (("alpha stored without an id", dict(stored=None)), ("no alpha", dict(stored=None))):
+            with self.subTest(case=label):
+                t, conf = self.machine(others=[("gamma", ID_A)], **kw)
+                if label == "no alpha":
+                    os.remove(os.path.join(conf, "projects", "alpha.json"))
+                snap = {n: rd(os.path.join(conf, "projects", n)) for n in os.listdir(os.path.join(conf, "projects")) if n.endswith(".json")}
+                r = self.run_import(a, t)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("[project-id-taken]", r.stderr)
+                self.assertIn("gamma", r.stderr)
+                self.assertEqual({n: rd(os.path.join(conf, "projects", n)) for n in os.listdir(os.path.join(conf, "projects")) if n.endswith(".json")}, snap)
+
+    def test_two_projects_of_one_archive_with_one_id_are_refused(self):
+        self.set_id(self.conf, "beta", ID_A)
+        a = self.export()
+        t, conf = self.machine(stored=None)
+        os.remove(os.path.join(conf, "projects", "alpha.json"))
+        r = self.qargi(["import", a, "--only", "config", "--project", "alpha,beta", "--mode", "overwrite"], answers=["y"], env=t)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("[project-id-taken]", r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(conf, "projects", "beta.json")))
+
+    def test_an_id_that_is_not_32_lower_case_hex_is_refused(self):
+        for bad in ("x", ID_A.upper(), 5):
+            with self.subTest(bad=bad):
+                self.set_id(self.conf, "alpha", bad)
+                a = self.export("bad-%s.tar.gz" % type(bad).__name__ + str(len(str(bad))))
+                t, conf = self.machine(stored=None)
+                r = self.run_import(a, t)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("[project-id-change]", r.stderr)
+                self.assertIn("not-an-id", r.stderr)
+                self.assertNotIn("id", jd(os.path.join(conf, "projects", "alpha.json")))
+
+    def test_the_apply_looks_again_under_the_lock_and_waits_for_it(self):
+        # a project id made on the machine after the archive was read, while the apply waits for the lock of the answers, is the stored one
+        a = self.export()
+        t, conf = self.machine(stored=None)
+        lock = os.path.join(conf, "projects", ".alpha.lock")
+        held = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)       # the test holds the lock of the answers itself, as project id does
+        fcntl.flock(held, fcntl.LOCK_EX)
+        try:
+            proc = subprocess.Popen([BIN, "import", a, "--only", "config", "--project", "alpha", "--mode", "overwrite"],
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=self.t,
+                                    env=dict(self.env, **t, QARGI_TTY_IN=os.path.join(self.t, "in"), QARGI_TTY_OUT=os.path.join(self.t, "out")))
+            self.write(os.path.join(self.t, "in"), "y\n")
+            open(os.path.join(self.t, "out"), "w").close()
+            self.assertTrue(hermetic.wait_lock_waiters(lock, 1, [proc]), "the import waits for the lock of the answers")
+            self.set_id(conf, "alpha", ID_B)       # made while the import waits, under the lock the test holds
+        finally:
+            os.close(held)
+        out, err = proc.communicate(timeout=30)
+        self.assertEqual(proc.returncode, 1, out + err)
+        self.assertIn("[project-id-change]", err)
+        self.assertEqual(jd(os.path.join(conf, "projects", "alpha.json"))["id"], ID_B)
 
 
 class RoundTrip(Env):

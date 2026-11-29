@@ -169,6 +169,10 @@ COMMANDS = {
                              examples=["qargi project template notes --methodology plain > notes.json"]),
             "init": verb("Validate and store an answers file", [("NAME", "none")],
                          [opt("--answers", "the answers file to store", "FILE", "file"), opt("--force", "replace stored answers")],
+                         desc=("A project stored for the first time gets an id, 32 lower-case hex characters that qargi makes and keeps in the answers as id (qargi project id NAME prints it). "
+                               "A file that carries an id is refused (project-id-change, exit 1, nothing stored) when no id is stored for the project: only qargi makes one, so answers printed by project show cannot start a second project with the id of the first. "
+                               "With --force the stored id stays: a file without id takes it, a file with another is refused (project-id-change); answers stored without an id stay without until qargi project id NAME makes it. "
+                               "The stored answers are read and written back under a lock (a file .NAME.lock beside them)."),
                          examples=["qargi project template acme > acme.json", "qargi project init acme --answers acme.json"]),
             "new": verb("Start a new project: its directory, a git repository on the methodology's branches and generic files", [("NAME", "none")],
                         [opt("--methodology", "the methodology (default gitflow; plain for a project whose output is documents)", "NAME", "methodology"), opt("--dir", "where to create it (default ./NAME; must be absent or empty)", "DIR", "dir"),
@@ -220,6 +224,16 @@ COMMANDS = {
                                 "An accepted deviation (methodology_accepted: a gap named file: X or branch: X) is left out of the files and branches it would write, and printed apart from what is left for you; one whose gap is gone says 'accepted, no longer applies'. "
                                 "Refused (exit 2) with a dirty working tree, a detached HEAD, no commits, a project that is not attached, and in a member run."),
                           examples=["qargi project adopt acme", 'qargi project adopt acme --plan TOKEN --approved "go ahead"']),
+            "id": verb("Print the project's id, making it once for a project stored without one", [("NAME", "project")],
+                       desc=("The id is 32 lower-case hex characters that qargi makes once, when it first stores the project (init, new, attach), and keeps in the answers as id; it never changes while the project is stored, "
+                             "and it is not a credential. A project stored before the id existed has none: this verb makes one, stores it (an audit line, project:id) and prints it, and every later call prints the same one, "
+                             "also two at once (the answers are read again under a lock). It is the only verb that makes an id for stored answers: project set and unset refuse the path id, a file given to init or an archive imported with another id is refused (project-id-change, exit 1, nothing stored), "
+                             "and an imported id that another stored project holds is refused (project-id-taken, exit 1). "
+                             "The id is not shared through the marshal remote: two machines that set a project up separately have two ids and can never import each other's answers; "
+                             "only export and import carry one. At an upgrade, make the id on one machine and import the answers on the others before they run this verb; "
+                             "if two machines made ids separately, remove the project on one (qargi project remove) and import from the other. "
+                             "Refused in a member run (exit 2): the answers are the lead's."),
+                       examples=["qargi project id acme"]),
             "set": verb("Change one answer", [("NAME", "project"), ("PATH", "key"), ("VALUE", "value")], [PLAN, APPROVED],
                         desc=("PATH is dotted (budget_cents, roles.write.effort, lead.push), with no empty segment (a..b and a. are refused, naming the path); VALUE is JSON or a plain string. packs.member_skills uses qargi packs member-skills PROJECT --enable|--disable and refuses direct set/unset or whole packs-object replacement. models.extensions, models.extra_runtimes, models.run_options and models.accept_no_barrier are refused here: they change only through qargi provider enable|disable (an extension, a runtime with --runtime, or an option of a runtime with --runtime NAME --option OPT) and qargi provider accept. "
                               "profiles.NAME.options (a list of the options of the profile's runtime that the project enabled with qargi provider enable PROJECT --runtime NAME --option OPT) is a plain set that only selects among them; project validate refuses one that is not enabled and one on a profile of the reviewer base. "
@@ -240,6 +254,8 @@ COMMANDS = {
                               "the guard refuses it to a member too. "
                               "It prints the new value and then 'was: OLD' (the JSON the answer held, or '(not set)' when the key was absent) and writes an audit line (project:set, with the old value). "
                               "A null stored for an optional answer (git.author, gates, review.*, backlog.*) is the same as not set, and project validate accepts it; qargi project unset removes the key itself. "
+                              "The path id is refused (project-id-change, exit 1, nothing changed): the project's id is made once by qargi (qargi project id NAME) and no verb changes it. "
+                              "The stored answers are read and written back under a lock (a file .NAME.lock beside them), so a set and a project id made at the same moment both stand. "
                               + VERIFY_ENV_ANSWER + " --plan and --approved apply to this answer only (verify, verify.environment or a key below it); any other path refuses them (exit 2)."),
                         examples=["qargi project set acme roles.write.effort high", "qargi project set acme packs.none true", "qargi project set acme git.author 'Example Author <author@example.com>'",
                                   "qargi project set acme roles.test.tools '[{\"kind\":\"go\",\"name\":\"acme.test/ci\",\"version\":\"v1.2.0\"}]'"]),
@@ -249,6 +265,7 @@ COMMANDS = {
                                 "qargi provider enable|disable and qargi provider accept take a plan token and an approval). PATH may name a profile with a hyphen (profiles.codex-build.runtime). A key that is not set is an error and changes nothing, and so is the removal of an answer the "
                                 "project needs (repo.url, a role's base): validate refuses it and the file is not touched. A member never runs it: it is refused in a member's run directory "
                                 "or with the member mark in the environment (exit 2); propose the removal in the report. "
+                                "The path id is refused (project-id-change, exit 1): the project's id is made once by qargi and no verb changes it. "
                                 + VERIFY_ENV_UNSET),
                           examples=["qargi project unset acme backlog.file", "qargi project unset acme review.scrub"]),
             "show": verb("Print the stored answers and what they mean", [("NAME", "project")],
@@ -484,9 +501,10 @@ COMMANDS = {
                           examples=["qargi marshal claim lead-context --as-successor-of 3f2a9c1e"]),
             "status": verb("Show one feature, or every open one with --all: lead, status, goal, plan, note, tasks, branches, worktrees, overlap", [("[NAME]", "none")],
                            [PROJECT_OPT, AS_OPT, opt("--all", "every open feature of the project"), opt("--history", "with --all, also the finished and abandoned ones, after the open ones"), opt("--brief", "one line per feature"), opt("--json", "one document of the kind qargi-marshal-status (qargi help json qargi-marshal-status)"), opt("--no-fetch", "read the cache of the shared refs only, do not fetch (the session hook uses it)"), NOWRITE_OPT],
-                           desc=("--json prints one document, always the same shape: schema, kind, project, integrity (the integrity setting of the project: off, advisory or strict; with off the records are unsigned by design and a row has no integrity or signer fields), backend (local or refs), remote (none, checked, unchecked or not-asked: whether the answer was checked against the remote of the shared records), features (one row, or one for each feature with NAME or --all) and agent_unattributed. "
+                           desc=("--json prints one document, always the same shape: schema, kind, project, integrity (the integrity setting of the project: off, advisory or strict; with off the records are unsigned by design and a row has no integrity or signer fields), backend (local or refs), remote (none, checked, unchecked or not-asked: whether the answer was checked against the remote of the shared records), features (one row, or one for each feature with NAME or --all), agent_unattributed and four fields that say where the answer comes from: observed_at (this machine's clock when the call read), snapshot (the sha256 of the records the answer was computed from: every ref of the cache on the shared backend, each record file read on the local one), fetched_at (the last successful fetch of the shared records, null on the local backend) and project_id (the id in the answers, null until qargi project id NAME made one). "
                                  "A row has lease and minutes_since_renewal (a whole number) as lease_clock says: wall (local records, the wall clock) or observed-here (shared records, how long this machine saw the record unchanged). "
-                                 "Without --no-write the verb writes: on the local backend it marks a record whose branch is gone abandoned, and on the shared backend it fetches and keeps this machine's own cache; the shared records are never changed. With --no-write it shows such a record abandoned (ghost true) without storing it. "
+                                 "Without --no-write the verb writes: on the local backend it marks a record whose branch is gone abandoned, and on the shared backend it fetches (not with --no-fetch) into this machine's cache and keeps its own observation cache (a lock file with it) and, with integrity on, its acceptance marks; the first load of qargi also makes what its setup lacks. The shared records are never changed. With --no-write it writes nothing at all and shows such a record abandoned (ghost true) without storing it. "
+                                 "What each form writes, an upper bound for each (--no-fetch, --no-write), is the `writes` of the registry file (qargi help json qargi-marshal-status). "
                                  "The tasks of a feature are the local runs prepared against it (local prepare --base feature/NAME, as the registry of local runs records), and an unmerged "
                                  "agent branch is listed under that feature only. The agent branches of no open feature (no run recorded, or a base that is no feature branch) that are "
                                  "merged into neither develop nor a feature are said once, after the features, on an `unattributed agent branches` line (not in --brief).")),
@@ -495,7 +513,7 @@ COMMANDS = {
                          opt("--status", "planned, active, blocked or verifying", "STATE", ("planned", "active", "blocked", "verifying"))]),
             "check": verb("Before starting work or changing a plan: is the feature free for you, is anything else in its way (exit 1: refuse; warnings go to stderr)", [("[NAME]", "none")],
                           [PROJECT_OPT, AS_OPT, opt("--json", "one document of the kind qargi-marshal-check (qargi help json qargi-marshal-check)"), opt("--no-fetch", "read the cache of the shared refs only, do not fetch (the session hook uses it)"), NOWRITE_OPT, UNREACHABLE_OPT],
-                          desc="With the shared refs backend it asks the remote and refuses (exit 3, code marshal-remote-unreachable, a refusal a retry may cure) when it cannot be reached, unless --assume-unreachable-ok. It renews no lease, but it is not a pure read: unless --no-write is given it marks a record whose branch is gone abandoned (local backend), fetches into this machine's cache (shared backend), and with --assume-unreachable-ok appends one audit line; with --no-write it writes nothing and fetches nothing and answers as the writing call does (a record whose branch is gone counts as abandoned, with no lead, in the answer, and is not stored). --json prints one document: schema, kind, project, integrity (off, advisory or strict, as in status), backend, remote, feature, answer (yours, free, free-stale; null without NAME), lead, warnings (the warnings the text form prints on standard error, each an object {text, severity} with severity info or damaging) and, without NAME, features (one row for each open feature). A feature held by another live lead is a refusal, exit 1, code marshal-feature-held, with a refusal line on standard error and no document, with or without --json. The commands of the flow that ask the marshal first (feature merge, sync, status, verify and finish; local prepare, verify and clean; review check and apply) renew the lease of their own lead as they ask."),
+                          desc="With the shared refs backend it asks the remote and refuses (exit 3, code marshal-remote-unreachable, a refusal a retry may cure) when it cannot be reached, unless --assume-unreachable-ok. It renews no lease, but it is not a pure read: unless --no-write is given it marks a record whose branch is gone abandoned (local backend), fetches (not with --no-fetch) into this machine's cache and keeps its observation cache and, with integrity on, its acceptance marks (shared backend), and with --assume-unreachable-ok and a fetch that failed appends one audit line (--no-fetch asks nothing, so it needs no override and makes no temporary file for one); with --no-write it writes nothing and fetches nothing and answers as the writing call does (a record whose branch is gone counts as abandoned, with no lead, in the answer, and is not stored). What each form writes, an upper bound for each, is the `writes` of the registry file (qargi help json qargi-marshal-check). --json prints one document: schema, kind, project, integrity (off, advisory or strict, as in status), backend, remote, feature, answer (yours, free, free-stale; null without NAME), lead, warnings (the warnings the text form prints on standard error, each an object {text, severity} with severity info or damaging), observed_at, snapshot, fetched_at and project_id (as in status) and, without NAME, features (one row for each open feature). A feature held by another live lead is a refusal, exit 1, code marshal-feature-held, with a refusal line on standard error and no document, with or without --json. The commands of the flow that ask the marshal first (feature merge, sync, status, verify and finish; local prepare, verify and clean; review check and apply) renew the lease of their own lead as they ask."),
             "renew": verb("Renew your lease on a feature (long verbs and the lead's other commands on the feature do this themselves)", [("NAME", "none")], [PROJECT_OPT, AS_OPT]),
             "release": verb("Give the feature up, leaving a handoff note; it has no lead until someone takes it", [("NAME", "none")],
                             [PROJECT_OPT, AS_OPT, opt("--note", "what the next lead must know", "TEXT")],
@@ -512,7 +530,8 @@ COMMANDS = {
                             opt("--integrity", "off, advisory or strict: how records are signed and checked", "MODE", ("off", "advisory", "strict"))],
                            desc=("Without options it prints the plan and a plan token; apply with --plan TOKEN --approved WORDS (audited as marshal:enable). The repository must have the remote (the plan names it and its URL); "
                                  "the branches and the ref journal stay on origin. An enable that changes the remote, or the first one of 0.3.11, empties this machine's cache of the shared records first "
-                                 "(the local refs under refs/qargi/, the observed times and the accepted marks) and says so in the plan: this machine then trusts the first signed records it sees on the remote, and "
+                                 "(the local refs under refs/qargi/, the observed times and the accepted marks; a change of remote also removes this machine's copies of the old remote's records, the local files the refs backend marked "
+                                 "\"mirrored\", and keeps the records the local backend wrote) and says so in the plan: this machine then trusts the first signed records it sees on the remote, and "
                                  "reads that fetch nothing refuse (marshal-remote-unfetched) until one status has fetched from it. Enabling again on the same remote, or only to change --integrity, resets nothing. "
                                  "With integrity on it refuses a signing key whose principal is the default of qargi before 0.3.11 (marshal-key-old). "
                                  "--integrity sets the mode: off signs and checks nothing; advisory signs when a key exists and tags records signed, unsigned or INVALID without ignoring any; "
@@ -533,7 +552,7 @@ COMMANDS = {
                                  "A switch written before 0.3.11 is refused (marshal-switch-old). Audited as marshal:forget. Not available in a member run.")),
             "handoff": verb("Print the note a fresh session starts from, built only from stored facts", [("[NAME]", "none")],
                             [PROJECT_OPT, AS_OPT, opt("--write", "write the note to this new file (mode 600) instead of printing it (with --json: print the document first, then create the file)", "FILE", "file"), opt("--json", "print the same facts as one JSON object of the kind qargi-handoff (qargi help json qargi-handoff)")],
-                            desc=("It needs no lease and changes no record, ref or audit line; only --write FILE makes a file and records when and where the note was written. Nothing is fetched: shared records are read from the cache this host holds, with a note, and a shared marshal that is off, whose switch was written before 0.3.11, whose remote this machine has not fetched since the enable, or whose records cannot be read falls back to the local records, with a note (it never refuses for these). "
+                            desc=("It needs no lease and changes no record, ref or audit line; only --write FILE makes a file and records when and where the note was written (what each form writes is the `writes` of the registry file, qargi help json qargi-handoff). It reads the shared records as a dry run does: no lock file, no observation cache and no acceptance marks are made or changed, besides what the setup of qargi makes where it is missing. Nothing is fetched: shared records are read from the cache this host holds, with a note, and a shared marshal that is off, whose switch was written before 0.3.11, whose remote this machine has not fetched since the enable, or whose records cannot be read falls back to the local records, with a note (it never refuses for these). "
                                   "The note has the repository path, HEAD there (a detached HEAD is said plainly), develop's sha, the host and whether the qargi data is present on it. "
                                   "Per feature it has the tip, whether the whole-suite run applies to it (the run's command is the project's test_command now, or with declared gates the feature-tier gates in order, `gates: NAME=COMMAND; ...`, as feature verify records them), the agent branches merged into it since it was cut from develop, the unmerged ones prepared against it (as the registry of local runs records) "
                                   "and the commits ahead of develop; with NAME only that feature, otherwise every open one; the agent branches of no open feature are said once, after the features. "
@@ -821,6 +840,9 @@ COMMANDS = {
                                "(7 to 40 hex digits) notes REF only while it is at SHA, so the lead notes what it looked at. Nothing is created, moved or pushed. A run prepared before it then verifies with the branch named as one you noted. "
                                "Only a ref that did not exist when the run was prepared (or that you noted before) is accepted this way: a ref that existed then and has moved, "
                                "a deletion that no verb made and you did not record (ref record --deleted), and any ref you did not note stay offending, so a branch the run's agent made or moved is still found. Note only what you made. "
+                               "Note a hand move of a branch (a detached one such as gh-pages too) before the next local prepare: a move made after an earlier note and before a prepare can never be journaled afterwards, "
+                               "because verify accepts a moved ref only through a chain of lines from the value seen at prepare, and a note starts where the earlier note left the ref. "
+                               "When that was missed, re-prepare the runs prepared since (qargi local clean RUN --discard, then prepare again). "
                                "Not available in a member run. The harness's own worktree branches (worktree-bridge-NAME, held by the locked worktree bridge-NAME of the harness) need no note: verify leaves them out."),
                          examples=["qargi ref note feature/search origin/feature/search", "qargi ref note feature/search@1a2b3c4d"]),
         },
@@ -1194,7 +1216,9 @@ COMMANDS = {
                  "and role), user-role, project, or project-role. Imported content is shown, hashed and approved before it is stored, and "
                  "any later change is drift until you seal it again. Only you, with the person present, change a skill: a local member's "
                  "guard refuses the verbs new, import, seal, remove, link, unlink, accept, unaccept, enable and disable, and writes in the pack library, "
-                 "and QARGI_NESTED does not stand in for the plan token of import and seal."),
+                 "and QARGI_NESTED does not stand in for the plan token of import and seal. The review of a skill fails it when its name or "
+                 "description (the SKILL.md front matter) holds an XML-like tag, a < followed by a letter or /, or when its name holds a word "
+                 "the cloud skills API reserves (the rules are the data of packs/skill-rules.json): the API refuses such a skill with a 400 at the upload."),
         "scripts": ["packs.sh"],
         "verbs": "PACK",
     },
@@ -1379,7 +1403,9 @@ COMMANDS = {
                  "checked out detached; install.sh --user then runs as you (it refreshes every runtime installed, the default runtime when none is) and the members to refresh are listed. The git commands that write "
                  "into the checkout run through sudo (QARGI_SUDO names another command). When the members file (~/.qargi/config/agents.json) is not in "
                  "the current shape, which every agent verb refuses, the plan and the end of the upgrade say so and how to redo it; nothing is "
-                 "changed for that. A member or agent cannot use it."),
+                 "changed for that. After the members to refresh, the end of the upgrade lists, one line each, the skills of your library that "
+                 "qargi ships and whose copy differs from the shipped one, with the command that takes the shipped text (it only reports; "
+                 "see qargi help skill check). A member or agent cannot use it."),
         "scripts": ["upgrade.sh"],
         "opts": [opt("--branch", "the branch to move to (default: the installed checkout's current branch)", "BRANCH"),
                  opt("--tag", "a tag to check out instead", "TAG"), PLAN, APPROVED],
@@ -1987,7 +2013,9 @@ COMMANDS = {
                  "models.extra_runtimes, models.run_options or models.accept_no_barrier (they take a plan token and an approval: qargi provider enable, disable, accept), nor the lead's answers ci.not_gates, "
                  "methodology_accepted, review.reject_trailers, backlog.archive and backlog.section (a member's project set is refused them too); an archive may keep or drop "
                  "entries of such a list but not add or change one: the stored value stays, "
-                 "or the key is left out, and a note says so. It asks at a terminal; --dry-run shows the plan without one."),
+                 "or the key is left out, and a note says so. The project's id (the answer id, made by qargi project id NAME) is kept: an archive's answers with another id than the stored one are refused in every mode "
+                 "(project-id-change, exit 1, nothing imported), a file without one takes the stored id, and where no id is stored the archive's id is kept unless another stored project holds it (project-id-taken, exit 1). "
+                 "It asks at a terminal; --dry-run shows the plan without one."),
         "scripts": ["transfer.py"],
         "usage": [("FILE", "file")],
         "opts": [opt("--only", "the parts to import (default: ask)", "PARTS", ("config", "definitions", "memories", "state", "credentials")),
@@ -2145,6 +2173,11 @@ SKILL_VERBS["unaccept"] = verb("Remove the acceptance of a skill", [("PROJECT", 
     desc=("Gated like accept. Removes only the record: the skill itself is not touched and shows as unmanaged again. Refused when there is no such "
           "acceptance in that scope. The token binds the exact provider-owned record and scope, so replacement needs a fresh plan. Revocation remains available "
           "after skills capability, verification or project layout is lost, when runtime/target identity is valid and unambiguous. Removed or ambiguous definitions refuse."))
+SKILL_VERBS["check"] = dict(PACK_VERBS["check"], desc=(
+    "After its own lines it prints one line per skill that qargi ships (packs/baseline.json) whose copy in your library has another content hash than "
+    "the shipped pack: stale skill NAME, the two hashes, and the command that takes the shipped text (qargi packs seed for an untouched older shipped "
+    "copy; for an edited copy or one of your own with that name, unlink it, qargi skill remove NAME, then qargi packs seed). The lines only report: they "
+    "change nothing and do not change the exit status."))
 COMMANDS["skill"]["verbs"] = SKILL_VERBS
 TOOL_LIST = opt("--tool-list", "the server's own tool listing, saved to a file (the JSON result of MCP tools/list): the review also judges the pack's tools by it", "FILE", "file")
 TOOL_VERBS = dict(PACK_VERBS)

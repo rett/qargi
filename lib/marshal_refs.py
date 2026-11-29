@@ -324,6 +324,10 @@ def batch_records(repo, oids):
     return res
 
 
+class CacheUnreadable(Exception):
+    """git could not list the refs of the cache: read() and old_refs() raise it, so that a failure is never read as an empty store."""
+
+
 def read(repo, check=None, verify=None, heads=None, prefetch=None):
     """The valid records of the cache -> (features {name: (oid, rec)}, done {name: (oid, rec)}, ignored [(ref, why)]).
     check(rec) -> a reason or None adds the caller's own rules (status values, the shape of the lead).
@@ -333,11 +337,12 @@ def read(repo, check=None, verify=None, heads=None, prefetch=None):
     verify is going to be called with (the ones that passed check), so that the work verify does can be done for all of them at once;
     verify is still called for each, and decides.
     The refs are listed with one for-each-ref and the objects of all of them read with two cat-file processes (batch_records), so the time
-    does not grow with the processes per ref; verify is still called for every record, on every read."""
+    does not grow with the processes per ref; verify is still called for every record, on every read.
+    A git that fails to list the refs raises CacheUnreadable: an empty store is only a store with no refs."""
     feats, done, ignored = {}, {}, []
-    rc, out, _, _ = run_git(repo, ["for-each-ref", "--format=%(objectname) %(objecttype) %(refname)", "refs/qargi/r2/features", "refs/qargi/r2/done"], 30)
+    rc, out, err, _ = run_git(repo, ["for-each-ref", "--format=%(objectname) %(objecttype) %(refname)", "refs/qargi/r2/features", "refs/qargi/r2/done"], 30)
     if rc != 0:
-        return feats, done, ignored
+        raise CacheUnreadable("git for-each-ref failed (exit %s): %s" % (rc, clean(err).strip()[:200]))
     refs = []
     for ln in out.decode("utf-8", "replace").splitlines():
         parts = ln.split(" ", 2)
@@ -551,12 +556,12 @@ def save_observed(state, project, cache):
     os.replace(tmp, p)
 
 
-def observed(state, project, current, persist=True):
+def observed(state, project, current, persist=True, used=None):
     """current {name: oid} of every valid record in the cache -> {name: seconds this oid has been unchanged on this machine's
     monotonic clock}. The cache {name: [oid, first_seen_mono, boot_id]} in $STATE/features/.observed-<project>.json starts a
     timer when an oid is first seen and restarts it when the oid changes, when the boot id changed (the clock restarted) or when
     the clock went backwards: a timer is never made longer than the time really observed. persist=False (a member's read)
-    computes without writing."""
+    computes without writing. used, when given, is filled with the cache as it was used (the `new` dict below), which the snapshot of a status or a check digests."""
     now, boot = mono(), boot_id()
     cache = load_observed(state, project)
     new, ages = {}, {}
@@ -568,6 +573,8 @@ def observed(state, project, current, persist=True):
             first = e[1]
         new[name] = [oid, first, boot]
         ages[name] = now - first
+    if used is not None:
+        used.update(new)
     if persist and new != cache:
         save_observed(state, project, new)
     return ages
@@ -662,9 +669,11 @@ def stamp_fetched(state, project, remote):
 
 def old_refs(repo):
     """The names under refs/qargi/features/ in the cache (the records of the shape before 0.3.11, which 0.3.10 machines still lead), sorted; nothing of them is read: no
-    object, no oid, no record. [] when there are none or git failed."""
-    rc, out, _, _ = run_git(repo, ["for-each-ref", "--format=%(refname)", "refs/qargi/features"], 30)
-    names = [r[len(OLD_FEATURES):] for r in out.decode("utf-8", "replace").splitlines() if r.startswith(OLD_FEATURES)] if rc == 0 else []
+    object, no oid, no record. [] when there are none; a git that fails raises CacheUnreadable (an empty list is never read from a failure)."""
+    rc, out, err, _ = run_git(repo, ["for-each-ref", "--format=%(refname)", "refs/qargi/features"], 30)
+    if rc != 0:
+        raise CacheUnreadable("git for-each-ref failed (exit %s): %s" % (rc, clean(err).strip()[:200]))
+    names = [r[len(OLD_FEATURES):] for r in out.decode("utf-8", "replace").splitlines() if r.startswith(OLD_FEATURES)]
     return sorted(names)
 
 
@@ -680,9 +689,13 @@ def cache_refs(repo):
     return [r for r in out.decode("utf-8", "replace").splitlines() if r.startswith("refs/qargi/")] if rc == 0 else []
 
 
+MIRROR_KEY = "mirrored"      # the mark the refs backend writes into a local copy of a shared record (marshal_store.RefsBackend.mirror); the local backend drops it on a rewrite
+
+
 def mirror_files(state, project):
-    """The local copies of the shared records of this project that a claim, a take or a settling wrote under features/ (P-NAME.json of this release's shape and not a provisional
-    claim, which is this machine's own and is claimed again). They show what the remote of the stamp held: another remote's are not read."""
+    """The local copies of the shared records of this project that a claim, a take or a settling of the refs backend wrote under features/ (P-NAME.json of this release's shape
+    with "mirrored": true, and not a provisional claim, which is this machine's own and is claimed again). They show what the remote of the stamp held: another remote's are
+    not read. A file the local backend wrote (while the marshal was disabled) has no mark and stays, and so does a copy written before 0.3.12, which had none."""
     out, prefix, d = [], project + "-", os.path.join(state, "features")
     try:
         entries = sorted(os.listdir(d))
@@ -696,14 +709,14 @@ def mirror_files(state, project):
                 rec = json.load(fh)
         except (OSError, ValueError):
             continue
-        if isinstance(rec, dict) and type(rec.get("record")) is int and rec["record"] == 2 and rec.get("state") != "provisional":
+        if isinstance(rec, dict) and type(rec.get("record")) is int and rec["record"] == 2 and rec.get("state") != "provisional" and rec.get(MIRROR_KEY) is True:
             out.append(os.path.join(d, f))
     return out
 
 
 def cache_files(state, project, moved=False):
     """The local files that belong to the cache of one remote's records and that a change of remote empties: the observation cache and the r2 acceptance marks (those that exist),
-    and, when the remote changes (`moved`: a stamp names another one), the local copies of its records."""
+    and, when the remote changes (`moved`: a stamp names another one), the local copies of its records (those the refs backend marked)."""
     files = [p for p in (observed_path(state, project), marks_path(state, project)) if os.path.lexists(p)]
     return files + (mirror_files(state, project) if moved else [])
 
@@ -711,7 +724,7 @@ def cache_files(state, project, moved=False):
 def reset_cache(repo, state, project, remote):
     """The reset of an enable that changes the remote of the shared records (or the first one of this release): every local ref under refs/qargi/ is deleted (local
     only; nothing is pushed), then the observation cache and the r2 acceptance marks, and, when the stamp named another remote, the local copies of that remote's records
-    (a handoff that cannot read the new remote shows the local files, and must not show those), then the stamp is written naming `remote` with no fetch yet, so this
+    (the files marked "mirrored"; a handoff that cannot read the new remote shows the local files, and must not show those), then the stamp is written naming `remote` with no fetch yet, so this
     machine trusts the first signed records it sees there. Held under the lock of the cache. -> (refs deleted, files deleted)."""
     os.makedirs(os.path.join(state, "features"), mode=0o700, exist_ok=True)
     with open(os.path.join(state, "features", ".refs-%s.lock" % project), "a") as lk:

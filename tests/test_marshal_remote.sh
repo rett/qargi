@@ -121,10 +121,11 @@ echo '{}' > "$(MARKS a)"
 XE a marshal claim f6 --as alice --goal g6 >/dev/null 2>&1
 jq -nc '{record:2, state:"provisional", feature:"f3", project:"app", status:"active", rev:1, lead:{id:"zoe", instance:"i-1", since:"2026-01-01T00:00:00Z"}}' > "$(S a)/features/app-f3.json"
 mirrors_a() { local f n=0; for f in "$(S a)"/features/app-*.json; do if [ -e "$f" ] && [ "$(jq -r '.state // ""' "$f")" != provisional ]; then n=$((n+1)); fi; done; echo "$n"; }
-[ "$(mirrors_a)" -ge 1 ] && ok "setup: a holds a local copy of a record of up" || no "setup: no local copy of a record: $(ls -a "$(S a)/features" 2>&1)"
+[ "$(mirrors_a)" -ge 1 ] && jq -e '.mirrored == true' "$(S a)/features/app-f6.json" >/dev/null && ok "setup: a holds a local copy of a record of up, marked mirrored" || no "setup: no local copy of a record: $(ls -a "$(S a)/features" 2>&1)"
 XE a marshal enable --remote up2; p=$(cat "$T/o"); tk=$(tokof)
 { grep -q "move from up to up2" <<<"$p" || grep -q "records move from up to up2" <<<"$p"; } && grep -q "records on up are no longer read by this machine" <<<"$p" && grep -q "each open feature is claimed again on up2" <<<"$p" \
-  && grep -q "a machine still enabled on up keeps its own records there" <<<"$p" && grep -q "will trust the first signed records it sees on up2" <<<"$p" && ok "enable --remote up2: the plan says the records move from up to up2 and that the cache is emptied" || no "SPEC change-of-remote plan: $p"
+  && grep -q "a machine still enabled on up keeps its own records there" <<<"$p" && grep -q "will trust the first signed records it sees on up2" <<<"$p" \
+  && grep -q "the accepted marks, and the local copies on this machine of the records of up (" <<<"$p" && ok "enable --remote up2: the plan says the records move from up to up2, that the cache is emptied and that the copies of the records of up go too" || no "SPEC change-of-remote plan: $p"
 XE a marshal enable --remote up2 --plan "$tk" --approved "$WORDS"; rc=$?
 { [ $rc = 0 ] && [ -z "$(lrefs a)" ] && [ ! -e "$(OBS a)" ] && [ ! -e "$(MARKS a)" ] && jq -e '.remote == "up2" and .fetched_at == null' "$(STAMP a)" >/dev/null && [ "$(jq -r .remote "$(EN a)")" = up2 ]; } \
   && ok "the apply removed every local ref under refs/qargi/, the observation cache and the r2 marks, and reset the stamp to up2, not fetched" || no "SPEC reset (rc=$rc): refs '$(lrefs a)' $(ls -a "$(S a)/features" "$(S a)/marshal" 2>&1) stamp $(cat "$(STAMP a)"): $(out)"
@@ -140,15 +141,22 @@ rk a marshal status --json; { [ $RC = 0 ] && jq -e '.features | map(select(.lead
 rk a marshal status --no-write --json; { [ $RC = 0 ] && jq -e '.remote == "not-asked"' "$T/o" >/dev/null; } && ok "the same read that fetches nothing answers after that one fetch" || no "SPEC no-write after a fetch (rc=$RC): $(out)"
 
 # disable keeps the stamp; a later enable on another remote resets too, one on the same remote does not
-XE e marshal enable >/dev/null 2>&1; OWN e enable --remote up >/dev/null 2>&1; XE e marshal claim f4 --as eve --goal ge >/dev/null 2>&1
+XE e marshal enable >/dev/null 2>&1; OWN e enable --remote up >/dev/null 2>&1; XE e marshal claim f4 --as eve --goal ge >/dev/null 2>&1; XE e marshal claim f3 --as eve --goal g3 >/dev/null 2>&1
 cp "$(STAMP e)" "$T/stamp.e"; cp "$(OBS e)" "$T/obs.e"
 OWN e disable >/dev/null 2>&1
 { [ ! -e "$(EN e)" ] && cmp -s "$(STAMP e)" "$T/stamp.e"; } && ok "disable keeps the stamp" || no "SPEC disable and the stamp: $(ls "$(S e)/marshal" 2>&1)"
 OWN e enable --remote up >/dev/null 2>&1
 { cmp -s "$(STAMP e)" "$T/stamp.e" && cmp -s "$(OBS e)" "$T/obs.e"; } && ok "disable, then enable on the same remote: the stamp and the observation cache are kept" || no "SPEC disable, enable on the same remote: $(cat "$(STAMP e)")"
 OWN e disable >/dev/null 2>&1
+# while the marshal is disabled the local backend writes its own records: a new one (f6) and a rewrite of a copy of up's record (f4, which then is a local record); f3 stays a copy
+XE e marshal claim f6 --as eve --goal local-work >/dev/null 2>&1; XE e marshal set f4 --as eve --goal rewritten-locally >/dev/null 2>&1
+{ jq -e '.mirrored == true' "$(S e)/features/app-f3.json" >/dev/null && jq -e '.goal == "local-work" and (has("mirrored") | not)' "$(S e)/features/app-f6.json" >/dev/null && jq -e '.goal == "rewritten-locally" and (has("mirrored") | not)' "$(S e)/features/app-f4.json" >/dev/null; } \
+  && ok "setup: a copy of up's record is marked mirrored; a record the local backend wrote or rewrote while disabled is not" || no "SPEC mirror mark: $(cat "$(S e)"/features/app-f[346].json 2>&1)"
 XE e marshal enable --remote up2; grep -q "records move from up to up2" "$T/o" && ok "disable, then enable --remote up2: the plan says the records move" || no "SPEC disable then another remote (plan): $(out)"
+grep -q 'the local copies on this machine of the records of up (the files the refs backend marked "mirrored"; a record the local backend wrote while the marshal was disabled stays' "$T/o" && ok "the plan says which local files it removes: the copies the refs backend marked, not what the local backend wrote" || no "SPEC plan clause on the mirror copies: $(cat "$T/o")"
 OWN e enable --remote up2 >/dev/null 2>&1
+{ [ ! -e "$(S e)/features/app-f3.json" ] && [ -e "$(S e)/features/app-f4.json" ] && [ -e "$(S e)/features/app-f6.json" ] && grep -q "app-f3.json" "$T/o" && ! grep -q "app-f4.json\|app-f6.json" "$T/o"; } \
+  && ok "the apply removed the copy (f3) and kept the records the local backend wrote while the marshal was disabled (f4 rewritten, f6), and named only the copy" || no "SPEC local records survive the move: $(ls -a "$(S e)/features" 2>&1): $(out)"
 { [ -z "$(lrefs e)" ] && [ ! -e "$(OBS e)" ] && jq -e '.remote == "up2" and .fetched_at == null' "$(STAMP e)" >/dev/null; } && ok "disable, then enable --remote up2: the cache, the observation cache and the marks are emptied and the stamp reset" || no "SPEC disable then another remote: refs '$(lrefs e)' $(ls -a "$(S e)/features" 2>&1)"
 
 # ============================================================ (7) strict: the marks survive a same-remote re-enable and a disable and enable on the same remote

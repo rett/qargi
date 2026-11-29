@@ -7,12 +7,21 @@
   jsonkind.py manifest                 the manifest of the registry files (what lib/kinds/MANIFEST.json holds) on standard output
   jsonkind.py manifest --check         exit 0 when lib/kinds/MANIFEST.json is what `manifest` prints now, 1 when it is not
 
-The manifest (lib/kinds/MANIFEST.json, format 1) lists each kind with its status, its schema integer and the sha256 of its registry file, sorted by
-kind, so that a program that pins the sha256 of the manifest pins every registry file and every integer at once. It is not a registry file: the
-directory check leaves it alone, and tests/test_json_registry.py fails when the committed file is not what `manifest` prints now.
+The manifest (lib/kinds/MANIFEST.json, format 1) lists each kind with its status, its schema integer, the sha256 of its registry file and, as `frozen`,
+the sha256 of each frozen copy of it (tests/fixtures/json/KIND/vN/registry.json, keyed by N), sorted by kind, so that a program that pins the sha256 of the
+manifest pins every registry file, every frozen copy and every integer at once. The live file of a kind may differ from the frozen copy of its integer in its
+envelope (a registry format that adds a key, `writes` and `forms` of format 2), and the two hashes say so. It is not a registry file: the directory check
+leaves it alone, and tests/test_json_registry.py fails when the committed file is not what `manifest` prints now.
 
-A registry file (format 1) has an envelope of qargi's own keys (registry, kind, schema, status, since, stream (stdout, stderr, or none for a
-draft that a verb reads and never prints), verbs, about, writes, history) and `document`, the shape of the document in the keyword subset that lib/provider.py reads for provider definitions: type, enum,
+`writes` says what each form of a verb writes: an object with one entry for each string of `verbs`, either an array of {target, when} (target one of
+WRITE_TARGETS, in the order of that table, each at most once; `when` one line saying under what condition the target may be written; the list is an upper
+bound, and [] means the form writes nothing) or the string "emitter" (the string is not a form of its own: the document is printed by other verbs, and what was
+written is theirs; only for a `verbs` entry that is no command line). `forms` says how a call is mapped to its entry: {ignore: [options], precedence:
+[options]}; a consumer drops every option of `ignore` with its value, keeps of the options of `precedence` that the call carries the first one in `precedence`
+and drops the rest, and what is left is the key. A frozen copy is judged by its `document` alone (check_shape): its envelope is the format of its day.
+
+A registry file (format 2) has an envelope of qargi's own keys (registry, kind, schema, status, since, stream (stdout, stderr, or none for a
+draft that a verb reads and never prints), verbs, about, writes, forms, history) and `document`, the shape of the document in the keyword subset that lib/provider.py reads for provider definitions: type, enum,
 const, pattern, required, properties, items, additionalProperties (a shape for a map, never false) and a local $ref to $defs of the
 document. The format check adds what the subset cannot say: the type `number` does not exist (every number is an integer), a document
 names its two markers `schema` and `kind`, a field added after the pin is never required, and a reserved field may be null. The
@@ -37,7 +46,7 @@ import sys
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 KINDS_DIR = os.path.join(HERE, "kinds")
-REGISTRY_FORMAT = 1
+REGISTRY_FORMAT = 2
 MANIFEST_NAME = "MANIFEST.json"
 MANIFEST_FORMAT = 1
 MAX_INT = 2 ** 53 - 1                 # R-J5: a reader that holds numbers as 64-bit floats loses nothing
@@ -49,12 +58,31 @@ VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 REF_RE = re.compile(r"^#/\$defs/([A-Za-z0-9_-]+)$")
 KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
 
-ENVELOPE = ("registry", "kind", "schema", "status", "since", "stream", "verbs", "about", "writes", "history", "document")
+ENVELOPE = ("registry", "kind", "schema", "status", "since", "stream", "verbs", "about", "writes", "forms", "history", "document")
 STATUSES = ("pinned", "draft")
 STREAMS = ("stdout", "stderr", "none")        # none: a draft kind that a verb reads and no verb prints
 TYPES = ("object", "array", "string", "integer", "boolean", "null")      # no `number`: R-J5
 SHAPE_KEYS = ("type", "enum", "const", "pattern", "required", "properties", "items", "additionalProperties", "$ref")
 ANNOTATIONS = ("description", "x-text", "x-since", "x-when", "x-reserved", "x-open", "x-ordered", "x-bound")
+EMITTER = "emitter"
+COMMAND_LINE_RE = re.compile(r"^[a-z][a-z0-9-]*( ([a-z][a-z0-9-]*|[A-Z][A-Z0-9_]*|--[a-z][a-z0-9-]*))*$")      # a verb string that is a command line (NAME, FILE: a place for an argument)
+OPTION_RE = re.compile(r"^--[a-z][a-z0-9-]*$")
+
+# What a form of a verb may write: the closed vocabulary of the targets of `writes`, in the order a list holds them (also the table of
+# docs/reference/json-output.md). Each word says what is written; the `when` of an entry says under which condition.
+WRITE_TARGETS = {
+    "marshal-record": "$QARGI_STATE/features/PROJECT-NAME.json and its .lock (local backend)",
+    "refs-cache": "the repository's local refs under refs/qargi/ that a fetch updates, and the stamp $QARGI_STATE/marshal/PROJECT.remote after a fetch that worked",
+    "observation-cache": "$QARGI_STATE/features/.observed-PROJECT.json and the lock file $QARGI_STATE/features/.refs-PROJECT.lock",
+    "acceptance-marks": "$QARGI_STATE/features/.accepted-r2-PROJECT.json (integrity advisory or strict)",
+    "audit-log": "one line of qargi's audit log",
+    "named-file": "the file the form names (FILE): mode 600, never overwritten",
+    "handoff-stamp": "$QARGI_STATE/handoff/PROJECT.json",
+    "qargi-setup": "what qargi's setup makes when it is missing: the first load of lib/lib.sh makes the directories $QARGI_CONF and $QARGI_STATE (and the qargi root when "
+                   "neither is set), mode 700, and the files $QARGI_CONF/instances.json, $QARGI_STATE/sessions.json and $QARGI_CONF/agents.json, mode 600; project_load makes the directory "
+                   "$QARGI_STATE/releases (not under QARGI_DRY=1); the first run of a packs verb makes the packs library $QARGI_CONF/packs (skills/, tools/ and links.json), which the render check of a handoff runs",
+    "temp-file": "a temporary file under $QARGI_STATE that the verb removes before it exits (for example .marshal-override.XXXXXX of --assume-unreachable-ok)",
+}
 
 # Every rule a finding can name, with its sentence. The first group is the rules of a document (R-J1 to R-J6 and section 5.2 of the design),
 # the second the rules of the registry format.
@@ -82,7 +110,7 @@ RULES = {
     "duplicate-key": "a key written twice in one object",
     "too-deep": "the document is nested too deeply to be read",
     "registry-not-object": "a registry file is one JSON object",
-    "registry-version": "`registry` is not the format number 1",
+    "registry-version": "`registry` is not the format number 2",
     "envelope-missing": "a key of the envelope is absent",
     "envelope-unknown": "a key the envelope does not have",
     "envelope-type": "an envelope key of the wrong type or form",
@@ -92,6 +120,12 @@ RULES = {
     "since-form": "`since` is not a version of the form N.N.N",
     "stream-value": "`stream` is not stdout, stderr or none",
     "stream-none-pinned": "a pinned kind has `stream` stdout or stderr: none is for a draft that a verb reads and never prints",
+    "writes-forms": "the keys of `writes` are not exactly `verbs`, or `forms` does not map a call to them (an option in a key that is not in `precedence`, an option of `ignore` in a key, "
+                    "an option in both lists, a key with two options of `precedence`)",
+    "writes-entry": "an entry of `writes` is not an array of {target, when} with `when` one line of text (or the string emitter)",
+    "writes-target": "a target outside the vocabulary of WRITE_TARGETS",
+    "writes-order": "a target is repeated within one form, or the targets are not in the order of the vocabulary",
+    "writes-emitter": "the string emitter on a form that is a command line: it is for a kind whose document other verbs print",
     "history-entry": "an entry of `history` is not {schema, since, change}",
     "history-order": "`history` is not one entry per integer, ascending, ending at `schema`",
     "history-since": "`since` is not the version of the first entry of `history`",
@@ -278,6 +312,11 @@ def same(a, b):
     return type(a) is type(b) and a == b
 
 
+def line_text(v):
+    """One non-empty line of text, with nothing around it."""
+    return isinstance(v, str) and bool(v.strip()) and v == v.strip() and "\n" not in v
+
+
 class Format:
     """The format check of one registry file."""
     def __init__(self, reg):
@@ -319,13 +358,78 @@ class Format:
         if "verbs" in reg and not (isinstance(verbs, list) and verbs and all(isinstance(x, str) and x.strip() and x == x.strip() for x in verbs)
                                    and len(set(verbs)) == len(verbs)):
             self.add("envelope-type", "$.verbs", "`verbs` is a non-empty list of distinct, non-empty strings")
-        for k in ("about", "writes"):
-            if k in reg and not (isinstance(reg[k], str) and reg[k].strip() and reg[k] == reg[k].strip() and "\n" not in reg[k]):
-                self.add("envelope-type", "$." + k, "`%s` is one non-empty line of text" % k)
+        if "about" in reg and not line_text(reg["about"]):
+            self.add("envelope-type", "$.about", "`about` is one non-empty line of text")
+        self.writes(reg)
         self.history(reg)
         if "document" in reg:
             self.document(reg)
         return self.out
+
+    def writes(self, reg):
+        """`writes` (one entry for each string of `verbs`) and `forms` (how a call maps to its key)."""
+        verbs = reg.get("verbs") if isinstance(reg.get("verbs"), list) and all(isinstance(x, str) for x in reg.get("verbs")) else None
+        forms = self.forms(reg)
+        if "writes" not in reg:
+            return
+        w = reg["writes"]
+        if not isinstance(w, dict):
+            self.add("envelope-type", "$.writes", "`writes` is an object with one entry for each string of `verbs`")
+            return
+        if verbs is not None and set(w) != set(verbs):
+            missing, extra = [v for v in verbs if v not in w], [k for k in w if k not in verbs]
+            self.add("writes-forms", "$.writes", "the keys of `writes` are exactly the strings of `verbs`%s%s" % (
+                "; missing: %s" % ", ".join(q(m, 50) for m in missing[:3]) if missing else "", "; not a verb: %s" % ", ".join(q(m, 50) for m in extra[:3]) if extra else ""))
+        for key, val in w.items():
+            here = p_key("$.writes", key)
+            if val == EMITTER:
+                if COMMAND_LINE_RE.match(key):
+                    self.add("writes-emitter", here, "%s is a command line, whose own writes are listed: emitter is for a verb string that is no command line" % q(key, 50))
+                continue
+            if not isinstance(val, list):
+                self.add("writes-entry", here, "an array of {target, when}, or the string emitter")
+                continue
+            seen, ok = [], True
+            for i, e in enumerate(val):
+                at = "%s[%d]" % (here, i)
+                if not (isinstance(e, dict) and set(e) == {"target", "when"} and isinstance(e["target"], str) and line_text(e["when"])):
+                    self.add("writes-entry", at, "an entry is {target, when} with `when` one line of text")
+                    ok = False
+                elif e["target"] not in WRITE_TARGETS:
+                    self.add("writes-target", at + ".target", "%s is not a target of the vocabulary (%s)" % (q(e["target"]), ", ".join(WRITE_TARGETS)))
+                    ok = False
+                else:
+                    seen.append(e["target"])
+            order = [t for t in WRITE_TARGETS if t in seen]
+            if ok and (len(set(seen)) != len(seen) or seen != order):
+                self.add("writes-order", here, "the targets are distinct and in the order of the vocabulary (%s)" % ", ".join(WRITE_TARGETS))
+            if forms is not None and COMMAND_LINE_RE.match(key):
+                self.key_form(key, here, forms)
+
+    def forms(self, reg):
+        """The shape of `forms`: -> (ignore, precedence) when it is {ignore: [options], precedence: [options]}, else None (a finding says why)."""
+        if "forms" not in reg:
+            return None
+        f = reg["forms"]
+        if not (isinstance(f, dict) and set(f) == {"ignore", "precedence"} and all(isinstance(f[k], list) and all(isinstance(o, str) and OPTION_RE.match(o) for o in f[k]) and len(set(f[k])) == len(f[k]) for k in f)):
+            self.add("envelope-type", "$.forms", "`forms` is {ignore: [options], precedence: [options]}: each a list of distinct options written --like-this")
+            return None
+        if set(f["ignore"]) & set(f["precedence"]):
+            self.add("writes-forms", "$.forms", "an option is in both `ignore` and `precedence`: %s" % ", ".join(sorted(set(f["ignore"]) & set(f["precedence"]))))
+        return f["ignore"], f["precedence"]
+
+    def key_form(self, key, here, forms):
+        """A key of `writes` that is a command line is its own normal form: it carries no option of `ignore`, at most one of `precedence`, and no other option
+        than --json, which every call of a form of a document carries."""
+        ignore, precedence = forms
+        opts = [t for t in key.split() if t.startswith("--") and t != "--json"]
+        bad = [o for o in opts if o in ignore]
+        if bad:
+            self.add("writes-forms", here, "the key carries %s, which `ignore` drops: it is not its own normal form" % bad[0])
+        elif [o for o in opts if o not in precedence]:
+            self.add("writes-forms", here, "the key carries %s, which is not in `precedence`" % [o for o in opts if o not in precedence][0])
+        elif len(opts) > 1:
+            self.add("writes-forms", here, "the key carries %s and %s, and `precedence` keeps one: it is not its own normal form" % (opts[0], opts[1]))
 
     def history(self, reg):
         h = reg.get("history")
@@ -506,6 +610,44 @@ def check_registry(reg):
     return Format(reg).run()
 
 
+def check_shape(reg):
+    """The findings for `kind`, `schema`, `since` and `document` of a parsed registry file, and for nothing else: the check of a frozen copy
+    (tests/fixtures/json/KIND/vN/registry.json), which is judged by its document alone because its envelope is the registry format of the day it was
+    frozen. validate_doc and the rest of the document check read only these keys."""
+    f = Format(reg)
+    if not isinstance(reg, dict):
+        f.add("registry-not-object", "$", "a registry file is one JSON object")
+        return f.out
+    for k in ("kind", "schema", "since", "document"):
+        if k not in reg:
+            f.add("envelope-missing", p_key("$", k), "the envelope needs %s" % q(k))
+    if "kind" in reg and not (isinstance(reg["kind"], str) and KIND_RE.match(reg["kind"])):
+        f.add("kind-name", "$.kind", "%s is not qargi- and a lower-case name of digits and single hyphens" % q(reg["kind"]))
+    if "schema" in reg and not (is_int(reg["schema"]) and 1 <= reg["schema"] <= MAX_INT):
+        f.add("schema-number", "$.schema", "%s is not an integer of 1 or more" % q(reg["schema"]))
+    if "since" in reg:
+        f.since = version_of(reg["since"])
+        if f.since is None:
+            f.add("since-form", "$.since", "%s is not a version of the form N.N.N" % q(reg["since"]))
+    if "document" in reg:
+        f.document(reg)
+    return f.out
+
+
+def load_shape(path):
+    """-> (registry, findings): a frozen copy read, parsed with the hooks of the parser and checked by its document alone (check_shape)."""
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except OSError as e:
+        return None, [Finding("invalid-json", "$", "cannot read: %s" % (e.strerror or "error"))]
+    reg, fs = checked_parse(raw)
+    if fs:
+        return None, fs
+    fs = check_shape(reg)
+    return (None if fs else reg), fs
+
+
 def load_registry(path):
     """-> (registry, findings): the file read, parsed with the hooks of the parser and format-checked."""
     try:
@@ -561,9 +703,49 @@ def check_dir(d=KINDS_DIR):
     return out
 
 
+def fixtures_dir(d=KINDS_DIR):
+    """tests/fixtures/json of the checkout that holds the registry directory d (lib/kinds): where the frozen copies of the registry files are."""
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(d))), "tests", "fixtures", "json")
+
+
+def frozen_hashes(kind, d=KINDS_DIR):
+    """{"N": sha256 of the bytes of KIND/vN/registry.json} of the frozen copies of a kind, N ascending as a number; {} for a kind with none (a draft)."""
+    base = os.path.join(fixtures_dir(d), kind)
+    try:
+        versions = sorted((int(m.group(1)), n) for n in os.listdir(base) for m in [re.match(r"^v([0-9]+)$", n)] if m)
+    except OSError:
+        return {}
+    out = {}
+    for number, n in versions:
+        try:
+            with open(os.path.join(base, n, "registry.json"), "rb") as f:
+                out[str(number)] = hashlib.sha256(f.read()).hexdigest()
+        except OSError:
+            continue
+    return out
+
+
+def frozen_missing(d=KINDS_DIR):
+    """The findings for each pinned kind of d whose frozen copy of its live integer is not where the fixtures belong (tests/fixtures/json/KIND/vN/registry.json next to
+    lib/kinds): the manifest of such a tree would say `frozen: {}` for a pinned kind and `manifest --check` would call the committed file different with no reason, as
+    in an install made with `install.sh --copy`, which leaves tests/ out. [] when every pinned kind has it."""
+    out = []
+    for kind in kind_names(d):
+        try:
+            with open(registry_path(kind, d), "rb") as f:
+                reg, fs = check_text(f.read())
+        except OSError:
+            continue
+        if reg is not None and reg["status"] == "pinned" and str(reg["schema"]) not in frozen_hashes(kind, d):
+            out.append(Finding("directory-unreadable", "$", "the frozen copy of %s schema %d is not at %s (a tree without tests/, such as an install made with --copy, cannot make or check the manifest)" % (
+                kind, reg["schema"], os.path.join(fixtures_dir(d), kind, "v%d" % reg["schema"], "registry.json")), kind + ".json"))
+    return out
+
+
 def manifest(d=KINDS_DIR):
     """-> (text, findings): the manifest of the registry files of d as the file lib/kinds/MANIFEST.json holds it (text is None when a registry file is
-    not well formed or d holds none: the findings say which). One entry for each kind, sorted by kind: {kind, status, schema, sha256 of the file's bytes}."""
+    not well formed or d holds none: the findings say which). One entry for each kind, sorted by kind: {kind, status, schema, sha256 of the file's bytes,
+    frozen: {N: sha256 of the frozen copy of integer N}}."""
     fs = check_dir(d)
     if fs:
         return None, fs
@@ -572,7 +754,7 @@ def manifest(d=KINDS_DIR):
         with open(registry_path(kind, d), "rb") as f:
             raw = f.read()
         reg, _ = check_text(raw)
-        entries.append({"kind": kind, "status": reg["status"], "schema": reg["schema"], "sha256": hashlib.sha256(raw).hexdigest()})
+        entries.append({"kind": kind, "status": reg["status"], "schema": reg["schema"], "sha256": hashlib.sha256(raw).hexdigest(), "frozen": frozen_hashes(kind, d)})
     return json.dumps({"manifest": MANIFEST_FORMAT, "kinds": entries}, indent=1) + "\n", []
 
 
@@ -732,6 +914,10 @@ def main(argv):
         if argv in (["manifest"], ["manifest", "--check"]):
             text, fs = manifest()
             if text is None:
+                report(fs, "lib/kinds")
+                return 1
+            fs = frozen_missing()
+            if fs:
                 report(fs, "lib/kinds")
                 return 1
             if argv == ["manifest"]:

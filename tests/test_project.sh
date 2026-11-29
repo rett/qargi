@@ -707,10 +707,14 @@ jq '.verify.environment = {cpu_quota:"200%", fds:"ci-like", ci_fds:[142,145], en
 $DA project init vdemo --answers $T/g2.json --force >/dev/null 2>&1 && vok "init --force: the same declaration with its defaults written out is accepted" || vno "init --force with defaults written out"
 # a state entry that outlives the answers file: init with no project stored is compared too (no file, an entry)
 rm -f "$T/c/projects/vdemo.json"
-jq 'del(.verify)' $T/g.json > $T/g2.json
+# (g.json is the stored answers, which carry the project's id; with no project stored a file that carries an id is refused, so the id is taken out)
+jq 'del(.id)' $T/g.json > $T/g1.json
+jq 'del(.verify)' $T/g1.json > $T/g2.json
 msg=$($DA project init vdemo --answers $T/g2.json 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q 'verify-env-change-unapproved' <<<"$msg" && [ ! -e "$T/c/projects/vdemo.json" ]; } && vok "init with no project stored, and an entry in the state: a file without the declaration is refused" || vno "init after the file was deleted (rc=$rc)" "$msg"
-$DA project init vdemo --answers $T/g.json >/dev/null 2>&1 && [ "$(vans vdemo)" = '{"cpu_quota":"200%","fds":"ci-like"}' ] && vok "and the file that carries it is stored" || vno "init with the approved declaration"
+$DA project init vdemo --answers $T/g1.json >/dev/null 2>&1 && [ "$(vans vdemo)" = '{"cpu_quota":"200%","fds":"ci-like"}' ] && vok "and the file that carries it is stored" || vno "init with the approved declaration"
+# the project is a new one with a new id: the later cases give init the stored answers, which carry it
+jq --arg i "$(jq -r .id "$T/c/projects/vdemo.json")" '.id = $i' $T/g.json > $T/g.new && mv $T/g.new $T/g.json
 # a first declaration through init: a project with no entry stores a file that declares one, and the entry follows
 echo "$base" | jq '.project = "vfresh" | .verify = {environment: {fds: "ci-like"}}' > $T/vf.json
 $DA project init vfresh --answers $T/vf.json >/dev/null 2>&1; rc=$?
@@ -742,6 +746,112 @@ jq 'del(.verify)' "$T/c/projects/vatt.json" > $T/hand.json && cp $T/hand.json "$
 out=$($DA project attach "$VR" --name vatt --url https://github.com/example/vatt --force 2>&1); tok=$(vtok <<<"$out")
 msg=$($DA project attach "$VR" --name vatt --url https://github.com/example/vatt --force --plan "$tok" --approved go 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q 'verify-env-change-unapproved' <<<"$msg" && cmp -s $T/before.json "$T/c/projects/vatt.json"; } && vok "attach --force over answers edited by hand away from the approved declaration is refused, stores nothing" || vno "attach --force after a hand edit (rc=$rc)" "$msg"
+
+# --- the project id (lib/project.sh id): made once by init, new and attach; kept by init --force and attach --force; never changed by set, unset or a file;
+# every change of an answers file holds .NAME.lock. The callers run from $T, outside any member run directory, as vset does
+HEX='^[0-9a-f]{32}$'; OTHERID=0123456789abcdef0123456789abcdef
+pq() { (cd "$T" && "$PROJECT_TOOL" project "$@"); }
+idn() { grep -c '"verb":"project:id"' "$VAL" 2>/dev/null || true; }       # the lines project id wrote
+echo "$base" | jq '.project = "idp"' > $T/id1.json
+msg=$(pq init idp --answers $T/id1.json 2>&1); rc=$?; id1=$(jq -r '.id // ""' $T/c/projects/idp.json)
+{ [ $rc = 0 ] && grep -Eq "$HEX" <<<"$id1" && [ "$(stat -c %a $T/c/projects/idp.json)" = 600 ]; } && vok "id: init makes a 32-hex id" || vno "init makes an id (rc=$rc, id '$id1')" "$msg"
+[ "$(pq show idp 2>/dev/null | jq -r .id)" = "$id1" ] && vok "id: show prints it" || vno "show prints the id"
+[ "$(pq template idp | jq 'has("id")')" = false ] && vok "id: the template has none" || vno "the template holds an id"
+pq init idp --answers $T/id1.json --force >/dev/null 2>&1; rc=$?
+{ [ $rc = 0 ] && [ "$(jq -r .id $T/c/projects/idp.json)" = "$id1" ]; } && vok "id: init --force of a file without id keeps the stored one" || vno "init --force keeps the id (rc=$rc)"
+jq --arg i "$id1" '.id = $i | .budget_cents = 601' $T/id1.json > $T/id2.json
+pq init idp --answers $T/id2.json --force >/dev/null 2>&1; rc=$?
+{ [ $rc = 0 ] && [ "$(jq -r .id $T/c/projects/idp.json)" = "$id1" ] && [ "$(jq .budget_cents $T/c/projects/idp.json)" = 601 ]; } && vok "id: init --force of a file with the stored id stores it" || vno "init --force with the same id (rc=$rc)"
+# a file with another id: refused, exit 1, the file as it was
+jq --arg i "$OTHERID" '.id = $i' $T/id1.json > $T/id3.json; cp $T/c/projects/idp.json $T/before.json
+msg=$(pq init idp --answers $T/id3.json --force 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q '\[project-id-change\]' <<<"$msg" && grep -q 'differs-from-stored' <<<"$msg" && cmp -s $T/before.json $T/c/projects/idp.json; } && vok "id: init --force of a file with another id is refused (project-id-change), nothing stored" || vno "init --force with another id (rc=$rc)" "$msg"
+# no id stored: a file that carries one is refused, so answers printed by show cannot start a second project with the id of the first
+pq show idp 2>/dev/null | jq '.project = "idq"' > $T/id4.json
+msg=$(pq init idq --answers $T/id4.json 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q '\[project-id-change\]' <<<"$msg" && grep -q 'none-stored' <<<"$msg" && [ ! -e $T/c/projects/idq.json ]; } && vok "id: a new init from a file that carries an id is refused (project-id-change), nothing stored" || vno "init from a file with an id (rc=$rc)" "$msg"
+# set and unset never touch it
+cp $T/c/projects/idp.json $T/before.json
+for args in "set idp id $OTHERID" "set idp id.x 1" "unset idp id" "unset idp id.x"; do
+  # shellcheck disable=SC2086
+  msg=$(pq $args 2>&1); rc=$?
+  { [ $rc = 1 ] && grep -q '\[project-id-change\]' <<<"$msg" && grep -q 'set-or-unset' <<<"$msg" && cmp -s $T/before.json $T/c/projects/idp.json; } && vok "id: $args is refused (project-id-change), nothing changed" || vno "$args (rc=$rc)" "$msg"
+done
+# validate
+for v in '"x"' '"0123456789ABCDEF0123456789abcdef"' '"0123456789abcdef0123456789abcde"' '5' '""'; do
+  jq --argjson v "$v" '.id = $v' $T/id1.json > $T/idv.json; $DA project validate $T/idv.json >/dev/null 2>&1 && vno "validate accepted the id $v" || vok "id: validate refuses the id $v"
+done
+jq --arg i "$OTHERID" '.id = $i' $T/id1.json > $T/idv.json; $DA project validate $T/idv.json >/dev/null 2>&1 && vok "id: validate accepts 32 lower-case hex" || vno "validate refused a good id"
+jq '.id = null' $T/id1.json > $T/idv.json; $DA project validate $T/idv.json >/dev/null 2>&1 && vok "id: validate accepts null (none yet)" || vno "validate refused a null id"
+# stored without an id (a project stored before it existed): init --force leaves it so, project id makes it, once
+echo "$base" | jq '.project = "idr"' > $T/idr.json
+pq init idr --answers $T/idr.json >/dev/null 2>&1; jq 'del(.id)' $T/c/projects/idr.json > $T/idr.tmp && cp $T/idr.tmp $T/c/projects/idr.json
+pq init idr --answers $T/idr.json --force >/dev/null 2>&1; rc=$?
+{ [ $rc = 0 ] && [ "$(jq 'has("id")' $T/c/projects/idr.json)" = false ]; } && vok "id: init --force onto stored answers without an id leaves it unset" || vno "init --force onto an id-less project (rc=$rc)"
+jq --arg i "$OTHERID" '.id = $i' $T/idr.json > $T/idr2.json; cp $T/c/projects/idr.json $T/before.json
+msg=$(pq init idr --answers $T/idr2.json --force 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q 'none-stored' <<<"$msg" && cmp -s $T/before.json $T/c/projects/idr.json; } && vok "id: init --force of a file with an id onto stored answers without one is refused" || vno "init --force with an id onto an id-less project (rc=$rc)" "$msg"
+rm -f "$VAL"
+o1=$(pq id idr 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -Eq "$HEX" <<<"$o1" && [ "$(jq -r .id $T/c/projects/idr.json)" = "$o1" ] && [ "$(idn)" = 1 ] && [ "$(jq -r 'select(.verb == "project:id") | .detail' "$VAL")" = idr ] && [ "$(stat -c %a $T/c/projects/idr.json)" = 600 ]; } \
+  && vok "id: project id makes the id of a project stored without one, stores it (mode 600) and writes one audit line" || vno "project id on an id-less project (rc=$rc)" "$o1"
+o2=$(pq id idr 2>&1); rc=$?
+{ [ $rc = 0 ] && [ "$o2" = "$o1" ] && [ "$(idn)" = 1 ]; } && vok "id: the next call prints the same id and writes no line" || vno "project id twice (rc=$rc)" "$o2"
+o3=$(pq id idp 2>&1); { [ "$o3" = "$id1" ] && [ "$(idn)" = 1 ]; } && vok "id: a project that has one prints it and writes no line" || vno "project id of idp" "$o3"
+msg=$(pq id nosuch 2>&1); rc=$?; { [ $rc = 1 ] && grep -q "no project named 'nosuch'" <<<"$msg"; } && vok "id: an unknown project is refused" || vno "project id nosuch (rc=$rc)" "$msg"
+msg=$(pq id 2>&1); rc=$?; { [ $rc = 2 ] && grep -q 'which project' <<<"$msg"; } && vok "id: without a name, outside a project's repository, asks which project" || vno "project id without a name (rc=$rc)" "$msg"
+msg=$(pq id idp idr 2>&1); rc=$?; { [ $rc != 0 ]; } && vok "id: more than one name is refused" || vno "project id with two names (rc=$rc)" "$msg"
+# two at once print one value: the file is read again under the lock
+jq 'del(.id)' $T/c/projects/idr.json > $T/idr.tmp && cp $T/idr.tmp $T/c/projects/idr.json; rm -f "$VAL"
+pq id idr > $T/o1 2>&1 & p1=$!; pq id idr > $T/o2 2>&1 & p2=$!; wait $p1; r1=$?; wait $p2; r2=$?
+{ [ $r1 = 0 ] && [ $r2 = 0 ] && [ "$(cat $T/o1)" = "$(cat $T/o2)" ] && grep -Eq "$HEX" $T/o1 && [ "$(jq -r .id $T/c/projects/idr.json)" = "$(cat $T/o1)" ] && [ "$(idn)" = 1 ]; } \
+  && vok "id: two calls at once print one value and write one line" || vno "two project id at once ($r1 $r2): $(cat $T/o1 $T/o2)"
+# a member run never makes it (an id-less project, so a refusal changes something observable)
+jq 'del(.id)' $T/c/projects/idr.json > $T/idr.tmp && cp $T/idr.tmp $T/c/projects/idr.json; cp $T/c/projects/idr.json $T/before.json
+msg=$(cd "$T/mrun/clone" && "$ROOT/bin/qargi" project id idr 2>&1); rc=$?
+{ [ $rc = 2 ] && grep -q 'not available in a member run' <<<"$msg" && cmp -s $T/before.json $T/c/projects/idr.json; } && vok "id: refused in a member's run directory" || vno "project id in a run dir (rc=$rc)" "$msg"
+msg=$(cd "$T" && env "QARGI_MEMBER_""RUN=1" "$ROOT/bin/qargi" project id idr 2>&1); rc=$?
+{ [ $rc = 2 ] && grep -q 'not available in a member run' <<<"$msg" && cmp -s $T/before.json $T/c/projects/idr.json; } && vok "id: refused with the member mark in the environment" || vno "project id with the mark (rc=$rc)" "$msg"
+# the lock: while another process holds .NAME.lock, every change of the answers waits, and a set racing project id keeps the id
+LK=$T/c/projects/.idr.lock
+held() { # what to run (in the background) while the lock is held: waits for it, then checks both ended well and the file did not change meanwhile
+  hold_lock "$LK" || return 1
+  "$@" & local wp=$!
+  if wait_lock_waiters "$LK" 1 $wp && cmp -s $T/before.json $T/c/projects/idr.json; then HELD=waited; else HELD=ran; fi
+  release_lock; wait $wp; HELDRC=$?
+}
+held pq set idr budget_cents 777; { [ "$HELD" = waited ] && [ $HELDRC = 0 ] && [ "$(jq .budget_cents $T/c/projects/idr.json)" = 777 ]; } && vok "id: project set waits for the lock of the answers" || vno "set under a held lock ($HELD, rc=$HELDRC)"
+pq set idr backlog.file /srv/b.md >/dev/null 2>&1; cp $T/c/projects/idr.json $T/before.json
+held pq unset idr backlog.file; { [ "$HELD" = waited ] && [ $HELDRC = 0 ] && [ "$(jq '(.backlog // {}) | has("file")' $T/c/projects/idr.json)" = false ]; } && vok "id: project unset waits for the lock of the answers" || vno "unset under a held lock ($HELD, rc=$HELDRC)"
+cp $T/c/projects/idr.json $T/before.json
+held pq id idr; { [ "$HELD" = waited ] && [ $HELDRC = 0 ] && [ "$(jq -r .id $T/c/projects/idr.json)" != null ]; } && vok "id: project id waits for the lock of the answers" || vno "id under a held lock ($HELD, rc=$HELDRC)"
+jq 'del(.id)' $T/c/projects/idr.json > $T/idr.tmp && cp $T/idr.tmp $T/c/projects/idr.json; cp $T/c/projects/idr.json $T/before.json
+held pq init idr --answers $T/idr.json --force; { [ "$HELD" = waited ] && [ $HELDRC = 0 ]; } && vok "id: init --force waits for the lock of the answers" || vno "init --force under a held lock ($HELD, rc=$HELDRC)"
+# a set and a project id started together, both behind the lock: whichever goes first, the id and the answer both stand
+jq 'del(.id)' $T/c/projects/idr.json > $T/idr.tmp && cp $T/idr.tmp $T/c/projects/idr.json
+hold_lock "$LK"
+pq set idr budget_cents 778 >/dev/null 2>&1 & p1=$!; pq id idr > $T/o1 2>&1 & p2=$!
+wait_lock_waiters "$LK" 2 $p1 $p2 || vno "a set and a project id started together did not both wait for the lock"
+release_lock; wait $p1; r1=$?; wait $p2; r2=$?
+{ [ $r1 = 0 ] && [ $r2 = 0 ] && [ "$(jq -r .id $T/c/projects/idr.json)" = "$(cat $T/o1)" ] && grep -Eq "$HEX" $T/o1 && [ "$(jq .budget_cents $T/c/projects/idr.json)" = 778 ]; } \
+  && vok "id: a set racing project id keeps both" || vno "set racing id ($r1 $r2)" "$(cat $T/o1)"
+# new and attach make it; attach --force keeps it, and leaves an id-less project without
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
+out=$($DA project new idnew --dir "$T/idnew" --url https://github.com/example/idnew 2>&1); tok=$(vtok <<<"$out")
+$DA project new idnew --dir "$T/idnew" --url https://github.com/example/idnew --plan "$tok" --approved go >/dev/null 2>&1; rc=$?
+unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
+{ [ $rc = 0 ] && jq -r .id $T/c/projects/idnew.json | grep -Eq "$HEX" && [ "$(stat -c %a $T/c/projects/idnew.json)" = 600 ]; } && vok "id: new (with --url) stores the answers with an id" || vno "new makes an id (rc=$rc)"
+out=$($DA project attach "$VR" --name idatt --url https://github.com/example/idatt 2>&1); tok=$(vtok <<<"$out")
+$DA project attach "$VR" --name idatt --url https://github.com/example/idatt --plan "$tok" --approved go >/dev/null 2>&1; rc=$?
+ida=$(jq -r '.id // ""' $T/c/projects/idatt.json)
+{ [ $rc = 0 ] && grep -Eq "$HEX" <<<"$ida"; } && vok "id: attach stores the answers with an id" || vno "attach makes an id (rc=$rc, id '$ida')"
+out=$($DA project attach "$VR" --name idatt --url https://github.com/example/idatt --force 2>&1); tok=$(vtok <<<"$out")
+$DA project attach "$VR" --name idatt --url https://github.com/example/idatt --force --plan "$tok" --approved go >/dev/null 2>&1; rc=$?
+{ [ $rc = 0 ] && [ "$(jq -r .id $T/c/projects/idatt.json)" = "$ida" ]; } && vok "id: attach --force keeps the stored id" || vno "attach --force keeps the id (rc=$rc)"
+jq 'del(.id)' $T/c/projects/idatt.json > $T/idr.tmp && cp $T/idr.tmp $T/c/projects/idatt.json
+out=$($DA project attach "$VR" --name idatt --url https://github.com/example/idatt --force 2>&1); tok=$(vtok <<<"$out")
+$DA project attach "$VR" --name idatt --url https://github.com/example/idatt --force --plan "$tok" --approved go >/dev/null 2>&1; rc=$?
+{ [ $rc = 0 ] && [ "$(jq 'has("id")' $T/c/projects/idatt.json)" = false ]; } && vok "id: attach --force onto stored answers without an id leaves it unset" || vno "attach --force onto an id-less project (rc=$rc)"
 
 # a launcher upgrade is no change: the entry holds the hash of the declaration alone, so a raised LAUNCHER_VERSION refuses nothing. The hash stored (written
 # under version 1) must equal the hash the raised launcher computes for that declaration, while the id, which does carry the version, differs: so the case

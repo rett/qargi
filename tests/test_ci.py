@@ -2,7 +2,7 @@
 """The CI workflow (.github/workflows/test.yml) and the durations file it shards by: the workflow parses, its triggers have no
 schedule, every action is pinned to a full commit SHA with a version comment and checks out without credentials, the concurrency
 keys are as intended, each job's timeout is not below what the manifest's budgets ask for (the arithmetic in the workflow's comment,
-recomputed here), and tests/durations.txt balances four shards (the slowest shard plans at most 1.3 times the fastest).
+recomputed here), and tests/durations.txt balances five shards (the slowest shard plans at most 1.3 times the fastest).
 Run: python3 tests/test_ci.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import math, os, re, shutil, subprocess, tempfile, unittest
@@ -17,7 +17,7 @@ WF = os.path.join(ROOT, ".github", "workflows", "test.yml")
 ACTIONS = [WF, os.path.join(ROOT, ".github", "actions", "tools", "action.yml")]
 SLOW = 1.5      # the runner reports a step over 1.5 x its budget
 SETUP = 600     # seconds for checkout, packages and the git identity
-SHARDS = 4
+SHARDS = 5
 
 
 def plan(*args, root=ROOT):
@@ -30,7 +30,7 @@ def plan(*args, root=ROOT):
 
 
 def shard_totals(*extra):
-    """The planned seconds of each of the four shards, as the runner prints its plan."""
+    """The planned seconds of each of the five shards, as the runner prints its plan."""
     head, _ = plan("--shard", "1/%d" % SHARDS, *extra)
     return [int(x) for x in re.findall(r"=(\d+)s\(", head)]
 
@@ -72,7 +72,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(len(run), 1)
         self.assertRegex(run[0], r"tests/run\.sh --tier fast --changed-from ")
 
-    def test_the_suite_job_runs_four_shards_with_the_durations(self):
+    def test_the_suite_job_runs_five_shards_with_the_durations(self):
         job = self.doc["jobs"]["suite"]
         self.assertEqual(job["strategy"]["matrix"]["shard"], list(range(1, SHARDS + 1)))
         self.assertIs(job["strategy"]["fail-fast"], False)
@@ -262,12 +262,12 @@ class Durations(unittest.TestCase):
         self.assertEqual(sorted(steps - rows), [], "steps of tests/suite.txt with no row in tests/durations.txt")
         self.assertEqual(sorted(rows - steps), [], "rows of tests/durations.txt with no step in tests/suite.txt")
 
-    def test_four_shards_by_the_durations_are_balanced_within_1_3(self):
+    def test_five_shards_by_the_durations_are_balanced_within_1_3(self):
         t = shard_totals("--durations", "tests/durations.txt")
         self.assertTrue(all(t), t)
         self.assertLessEqual(max(t) / min(t), 1.3, "planned seconds per shard: %s" % t)
 
-    def test_four_shards_by_the_budgets_are_balanced_within_1_3(self):
+    def test_five_shards_by_the_budgets_are_balanced_within_1_3(self):
         t = shard_totals()
         self.assertLessEqual(max(t) / min(t), 1.3, "planned seconds per shard: %s" % t)
 
