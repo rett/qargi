@@ -38,7 +38,11 @@ refusal changes nothing.
      qargi's own moves (`develop moved by qargi feature finish`, a fetch, the parking branch fast-forwarded to develop), so a run
      whose work is merged need not be cleaned before the next `feature finish`.
    - A branch you make or push yourself while a run is out is accepted once you journal it with
-     `qargi ref note BRANCH origin/BRANCH` (a ref that existed before the run still has to be explained). A branch you delete with
+     `qargi ref note BRANCH origin/BRANCH` (a ref that existed before the run still has to be explained). Note a hand move of a branch
+     (a detached one such as `gh-pages` too) before the next `local prepare`: a move made after an earlier note and before a prepare can never be
+     journaled afterwards, because verify accepts a moved ref only through a chain of journal lines from the value seen at prepare, and a note starts
+     where the earlier note left the ref. When that was missed, re-prepare the runs prepared since (`qargi local clean RUN --discard`, then prepare
+     again). A branch you delete with
      git (`git branch -D`, `git push --delete`) is journaled with `qargi ref record --deleted BRANCH OLD --why "<reason>"` (OLD is the
      commit it was at; `origin/BRANCH` names a branch of origin, asked live; a long-lived branch is refused); a run prepared before then
      verifies and cleans with the deletion named as `qargi ref deleted`. A branch deleted and made again with the same name is
