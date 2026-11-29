@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- `qargi marshal handoff` says only what it read when it falls back to the local records (`backend` `local`, `backend_fallback` true), in the text and in `--json`: the note that the shared marshal is on and the records are read from the cache this host holds, and the note that there is no open feature in the local cache of the shared records, are no longer printed beside the note that says why the local records are shown. When the cache cannot be listed (`git for-each-ref` fails) that note no longer says the same thing twice (it was `the shared records cannot be read (the cache of the shared records cannot be read: ...)`, it is `the shared records cannot be read (git for-each-ref failed ...)`). A handoff whose marshal switch cannot be used no longer says that the shared marshal is off. The kind `qargi-handoff` is unchanged.
+
 ## [0.3.12] - 2026-11-29
 
 ### Added
