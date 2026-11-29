@@ -2,8 +2,8 @@
 #   pull request into a branch other than master: the fast tier plus the steps whose `covers` globs match the files the pull
 #     request changed (tests/run.sh --tier fast --changed-from). The label `full-suite` on the pull request runs the whole suite
 #     instead.
-#   push to develop, pull request into master (the release pull request), workflow_dispatch: the whole suite in four shards, each
-#     a job of its own (tests/run.sh --shard i/4, balanced by the recorded durations in tests/durations.txt), and a last job,
+#   push to develop, pull request into master (the release pull request), workflow_dispatch: the whole suite in five shards, each
+#     a job of its own (tests/run.sh --shard i/5, balanced by the recorded durations in tests/durations.txt), and a last job,
 #     `result`, that fails when any part failed. There is no scheduled run.
 # master is not a push trigger: after a release it holds develop's files, and the release is a pull request first.
 name: test
@@ -25,14 +25,14 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # The time limit of a job (timeout-minutes), from the time budgets of tests/suite.txt:
-#   a shard plans 2740 s of budgets (the sum of the budgets of its steps; the four shards are within a few seconds of each other);
+#   a shard plans 2226 s of budgets (the sum of the budgets of its steps; the five shards are within a few seconds of each other);
 #   a step over 1.5 times its budget is reported as slow, so a shard that runs its steps one after the other and every one of them
-#     at the slow limit takes 1.5 x 2740 s = 4110 s (68.5 min); a shard runs its steps in parallel, so this is a ceiling;
+#     at the slow limit takes 1.5 x 2226 s = 3339 s (55.65 min); a shard runs its steps in parallel, so this is a ceiling;
 #   checkout, packages and the git identity take well under 10 min, taken as 10 min;
-#   4110 s + 600 s = 4710 s = 78.5 min, which is over 65 min; the owner set the limit to 80 min (2026-11-19).
+#   3339 s + 600 s = 3939 s = 65.65 min, which is over 65 min; the owner set the limit to 80 min (2026-11-19).
 # The pull request job runs at most as much as one shard of the whole suite (the fast tier plus the steps its changed files cover,
 # on a runner with several CPUs), so it has the same 80 min. The first version of this workflow gave the whole suite in one job
-# 30 min, which is less than the budgets add up to (now 10959 s x 1.5 = 274 min one after the other), and the job was cancelled.
+# 30 min, which is less than the budgets add up to (now 11128 s x 1.5 = 278 min one after the other), and the job was cancelled.
 # tests/test_ci.py recomputes the limit from the manifest and fails when the limit here falls below it.
 jobs:
   pr:
@@ -63,13 +63,13 @@ jobs:
     if: >-
       github.event_name != 'pull_request' || github.base_ref == 'master'
       || contains(github.event.pull_request.labels.*.name, 'full-suite')
-    name: shard ${{ matrix.shard }} of 4
+    name: shard ${{ matrix.shard }} of 5
     runs-on: ubuntu-24.04
     timeout-minutes: 80
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -83,7 +83,7 @@ jobs:
           git config --global user.email ci@example.invalid
           git config --global init.defaultBranch main
       - name: Tests
-        run: bash tests/run.sh --shard ${{ matrix.shard }}/4 --durations tests/durations.txt
+        run: bash tests/run.sh --shard ${{ matrix.shard }}/5 --durations tests/durations.txt
 
   # one verdict for the run: red when a part failed or was cancelled, and when nothing ran at all
   result:
@@ -98,7 +98,7 @@ jobs:
           PR: ${{ needs.pr.result }}
           SUITE: ${{ needs.suite.result }}
         run: |
-          echo "fast tier and changed areas: $PR; whole suite (4 shards): $SUITE"
+          echo "fast tier and changed areas: $PR; whole suite (5 shards): $SUITE"
           for r in "$PR" "$SUITE"; do
             case $r in failure|cancelled) echo "a part of the suite did not pass"; exit 1;; esac
           done

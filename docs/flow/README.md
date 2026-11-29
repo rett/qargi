@@ -163,7 +163,7 @@ stores the project (`project init`, `project new` with `--url`, `project attach`
 before 0.3.12 has none, and the same verb makes it and stores it (an audit line `project:id`); every later call prints the same value,
 also two calls at once, because the answers are read again under the lock. A member run refuses the verb (exit 2). `project validate`
 refuses an `id` that is not 32 lower-case hex characters, `project template` has none, and `project show` prints it. The documents of
-`marshal status` and `check` will carry it as `project_id` (null until the project has one).
+`marshal status` and `check` (the kinds `qargi-marshal-status` and `qargi-marshal-check`, schema 4) carry it as `project_id` (null until the project has one).
 
 What it is: the name of one stored project, so that a later project of the same name (after `project remove`) is another project. What it is
 not: a credential, and a fact of the repository (a root commit can change, repeat or be shared by two projects). It is not published on the

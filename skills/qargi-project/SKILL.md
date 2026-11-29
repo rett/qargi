@@ -40,6 +40,8 @@ qargi project init NAME --answers answers.json
 
 `validate` explains every problem (a push pattern that matches a long-lived branch, a push by the agent without a credential, an unknown role or skill). `qargi project show NAME` prints what was stored. Change one answer with `qargi project set NAME PATH VALUE` (for example `budget_cents 2500` or `roles.write.effort high`); it is validated first and applies to the next provision. A live deployment's ceiling changes with `qargi instances budget NAME CENTS --asked "..."` (add `--session SID` for a running session that already has a budget). `qargi-provision` reads these answers; flags override them.
 
+Project id: `qargi project id NAME` makes or prints the immutable project id. On several machines make it on one and carry it with `qargi export` and `qargi import` before the others run `project id`.
+
 Teams (optional): `lead` (model, effort; it cannot be a role) and `teams.<name>` define the teams `qargi-team` runs (its definition section lists the fields). Set them with `qargi project set`.
 
 Lead context window (`lead.context_window`, default `null`: from the session's model): `project set` it (path `lead.context_window`, tokens) only when known.
