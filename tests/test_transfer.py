@@ -696,16 +696,26 @@ class ProjectId(Env):
         held = self.hold(lock)
         procs = []
         try:
-            procs = [self.start_import(a1, t, "alpha", "one"), self.start_import(a2, t, "beta", "two")]
-            self.assertTrue(hermetic.wait_lock_waiters(lock, 2, procs), "both imports wait for the one lock of the machine's imports")
+            try:
+                procs.append(self.start_import(a1, t, "alpha", "one"))
+                procs.append(self.start_import(a2, t, "beta", "two"))
+                self.assertTrue(hermetic.wait_lock_waiters(lock, 2, procs), "both imports wait for the one lock of the machine's imports")
+            finally:
+                os.close(held)
+            results = [p.communicate(timeout=60) + (p.returncode,) for p in procs]
+            self.assertEqual(sorted(r[2] for r in results), [0, 1], str(results))
+            refused = next(r for r in results if r[2] == 1)
+            self.assertIn("[project-id-taken]", refused[1])
+            stored = {n: jd(os.path.join(conf, "projects", n + ".json")).get("id") for n in ("alpha", "beta") if os.path.exists(os.path.join(conf, "projects", n + ".json"))}
+            self.assertEqual(list(stored.values()), [ID_A], "one stored project holds the id, the other was not stored: %r" % stored)
         finally:
-            os.close(held)
-        results = [p.communicate(timeout=60) + (p.returncode,) for p in procs]
-        self.assertEqual(sorted(r[2] for r in results), [0, 1], str(results))
-        refused = next(r for r in results if r[2] == 1)
-        self.assertIn("[project-id-taken]", refused[1])
-        stored = {n: jd(os.path.join(conf, "projects", n + ".json")).get("id") for n in ("alpha", "beta") if os.path.exists(os.path.join(conf, "projects", n + ".json"))}
-        self.assertEqual(list(stored.values()), [ID_A], "one stored project holds the id, the other was not stored: %r" % stored)
+            for p in procs:         # a failed assertion or a timeout leaves the imports running or unreaped: end them, reap them, close their pipes
+                if p.poll() is None:
+                    p.kill()
+                p.wait()
+                for f in (p.stdout, p.stderr):
+                    if f:
+                        f.close()
 
     def test_an_import_planned_before_a_removal_does_not_bring_the_old_id_back(self):
         # the plan was made while alpha was stored with an id (the archive's file has none, so the check wrote the stored one into its copy); alpha is removed while
