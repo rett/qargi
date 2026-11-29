@@ -526,8 +526,8 @@ def collect(a, argv_name):
                 if M.is_open(M.describe(ctx, n, M.unled(ctx, n, ctx.be.get(ctx, n)), {}, derived=False))]
     try:
         names = get_features(ctx)
-    except M.Refuse as e:
-        if argv_name and e.code == "marshal-feature-unknown":
+    except (M.Refuse, M.CacheDefect) as e:
+        if argv_name and getattr(e, "code", None) == "marshal-feature-unknown":
             raise
         notes.append("the shared records cannot be read (%s): the local records of this host are shown" % line(str(e), 200))
         fallback = True
