@@ -822,6 +822,9 @@ COMMANDS = {
                                "(7 to 40 hex digits) notes REF only while it is at SHA, so the lead notes what it looked at. Nothing is created, moved or pushed. A run prepared before it then verifies with the branch named as one you noted. "
                                "Only a ref that did not exist when the run was prepared (or that you noted before) is accepted this way: a ref that existed then and has moved, "
                                "a deletion that no verb made and you did not record (ref record --deleted), and any ref you did not note stay offending, so a branch the run's agent made or moved is still found. Note only what you made. "
+                               "Note a hand move of a branch (a detached one such as gh-pages too) before the next local prepare: a move made after an earlier note and before a prepare can never be journaled afterwards, "
+                               "because verify accepts a moved ref only through a chain of lines from the value seen at prepare, and a note starts where the earlier note left the ref. "
+                               "When that was missed, re-prepare the runs prepared since (qargi local clean RUN --discard, then prepare again). "
                                "Not available in a member run. The harness's own worktree branches (worktree-bridge-NAME, held by the locked worktree bridge-NAME of the harness) need no note: verify leaves them out."),
                          examples=["qargi ref note feature/search origin/feature/search", "qargi ref note feature/search@1a2b3c4d"]),
         },
