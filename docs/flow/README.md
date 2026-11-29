@@ -5,6 +5,7 @@ How the work is named, who does it, how a project is developed and released, and
 - [Naming convention](#naming-convention)
 - [Roles and members](#roles-and-members)
 - [Methodologies](#methodologies)
+- [The project id](#the-project-id)
 - [The plain methodology](plain.md): a project whose output is documents, with one branch and no releases
 - [Git-flow](git-flow.md): features, tasks, releases, hotfixes, detached branches, feature branches on origin, pruning, following an upstream repository, the worktree root, the parking branch
 - [Feature marshal](marshal.md): who leads which open feature, the lead's context, sharing the records, signing
@@ -154,3 +155,37 @@ words>"` (`qargi help approvals`). With `--json` on any of these (or any other g
 holds the call without `--json` plus `--plan TOKEN --approved "<the user's go-ahead>"`, and the words are the person's to fill in. A call with
 no plan token (it ran, or refused) gives `plan` and `token` as `null` and the text in `output`; the exit status is the verb's. `--json` never
 supplies `--plan` or `--approved`.
+
+## The project id
+
+The answers of a project hold one answer that no one writes, `id`: 32 lower-case hex characters that qargi makes once, when it first
+stores the project (`project init`, `project new` with `--url`, `project attach`). `qargi project id NAME` prints it. A project stored
+before 0.3.12 has none, and the same verb makes it and stores it (an audit line `project:id`); every later call prints the same value,
+also two calls at once, because the answers are read again under the lock. A member run refuses the verb (exit 2). `project validate`
+refuses an `id` that is not 32 lower-case hex characters, `project template` has none, and `project show` prints it. The documents of
+`marshal status` and `check` will carry it as `project_id` (null until the project has one).
+
+What it is: the name of one stored project, so that a later project of the same name (after `project remove`) is another project. What it is
+not: a credential, and a fact of the repository (a root commit can change, repeat or be shared by two projects). It is not published on the
+marshal remote: two machines that set a project up separately have two ids, and only export and import carry one.
+
+No route changes it once stored:
+
+- `project set NAME id` and `project unset NAME id` are refused with `project-id-change` (exit 1, nothing changed).
+- A whole answers file stored over the answers keeps the stored id: `project init --force` and `project attach --force` give a file without `id` the
+  stored one and refuse a file with another (`project-id-change`); `qargi import` does the same in every mode (merge, overwrite and replace), and
+  refuses the whole import when one of its answers files carries another id.
+- Where no id is stored (no stored project, or stored answers without `id`), `project init` refuses a file that carries an `id`
+  (`project-id-change`: only qargi makes one), so `project show a | jq '.project="b"'` cannot start a second project with the id of `a`; only
+  `qargi import` keeps an archive's id there, and refuses it (`project-id-taken`, exit 1) when another stored project holds the same id.
+- `project init --force` and `project attach --force` onto stored answers without an id leave the id unset; only `qargi project id NAME` makes it.
+- `project remove` removes the answers, so a project stored again under the name is a new project with a new id.
+
+Every change of an answers file (`project id`, `set`, `unset`, `init` and `attach --force`, `new`, `import`) holds an exclusive lock on
+`~/.qargi/config/projects/.NAME.lock` from the read of the stored answers to the write, so a `set` cannot write back a copy that lacks an id made at
+the same moment.
+
+Because no route changes an id, two machines that each made an id for the same project can never import each other's answers: the
+import is refused with `project-id-change`. The way out is `qargi project remove NAME` on one of them and an import of the other's
+export. At the upgrade to 0.3.12 make the id on one machine (`qargi project id NAME`), export, and import on the others before they run
+`project id` themselves.
