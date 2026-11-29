@@ -324,6 +324,10 @@ def batch_records(repo, oids):
     return res
 
 
+class CacheUnreadable(Exception):
+    """git could not list the refs of the cache: read() and old_refs() raise it, so that a failure is never read as an empty store."""
+
+
 def read(repo, check=None, verify=None, heads=None, prefetch=None):
     """The valid records of the cache -> (features {name: (oid, rec)}, done {name: (oid, rec)}, ignored [(ref, why)]).
     check(rec) -> a reason or None adds the caller's own rules (status values, the shape of the lead).
@@ -333,11 +337,12 @@ def read(repo, check=None, verify=None, heads=None, prefetch=None):
     verify is going to be called with (the ones that passed check), so that the work verify does can be done for all of them at once;
     verify is still called for each, and decides.
     The refs are listed with one for-each-ref and the objects of all of them read with two cat-file processes (batch_records), so the time
-    does not grow with the processes per ref; verify is still called for every record, on every read."""
+    does not grow with the processes per ref; verify is still called for every record, on every read.
+    A git that fails to list the refs raises CacheUnreadable: an empty store is only a store with no refs."""
     feats, done, ignored = {}, {}, []
-    rc, out, _, _ = run_git(repo, ["for-each-ref", "--format=%(objectname) %(objecttype) %(refname)", "refs/qargi/r2/features", "refs/qargi/r2/done"], 30)
+    rc, out, err, _ = run_git(repo, ["for-each-ref", "--format=%(objectname) %(objecttype) %(refname)", "refs/qargi/r2/features", "refs/qargi/r2/done"], 30)
     if rc != 0:
-        return feats, done, ignored
+        raise CacheUnreadable("git for-each-ref failed (exit %s): %s" % (rc, clean(err).strip()[:200]))
     refs = []
     for ln in out.decode("utf-8", "replace").splitlines():
         parts = ln.split(" ", 2)
@@ -551,12 +556,12 @@ def save_observed(state, project, cache):
     os.replace(tmp, p)
 
 
-def observed(state, project, current, persist=True):
+def observed(state, project, current, persist=True, used=None):
     """current {name: oid} of every valid record in the cache -> {name: seconds this oid has been unchanged on this machine's
     monotonic clock}. The cache {name: [oid, first_seen_mono, boot_id]} in $STATE/features/.observed-<project>.json starts a
     timer when an oid is first seen and restarts it when the oid changes, when the boot id changed (the clock restarted) or when
     the clock went backwards: a timer is never made longer than the time really observed. persist=False (a member's read)
-    computes without writing."""
+    computes without writing. used, when given, is filled with the cache as it was used (the `new` dict below), which the snapshot of a status or a check digests."""
     now, boot = mono(), boot_id()
     cache = load_observed(state, project)
     new, ages = {}, {}
@@ -568,6 +573,8 @@ def observed(state, project, current, persist=True):
             first = e[1]
         new[name] = [oid, first, boot]
         ages[name] = now - first
+    if used is not None:
+        used.update(new)
     if persist and new != cache:
         save_observed(state, project, new)
     return ages
@@ -662,9 +669,11 @@ def stamp_fetched(state, project, remote):
 
 def old_refs(repo):
     """The names under refs/qargi/features/ in the cache (the records of the shape before 0.3.11, which 0.3.10 machines still lead), sorted; nothing of them is read: no
-    object, no oid, no record. [] when there are none or git failed."""
-    rc, out, _, _ = run_git(repo, ["for-each-ref", "--format=%(refname)", "refs/qargi/features"], 30)
-    names = [r[len(OLD_FEATURES):] for r in out.decode("utf-8", "replace").splitlines() if r.startswith(OLD_FEATURES)] if rc == 0 else []
+    object, no oid, no record. [] when there are none; a git that fails raises CacheUnreadable (an empty list is never read from a failure)."""
+    rc, out, err, _ = run_git(repo, ["for-each-ref", "--format=%(refname)", "refs/qargi/features"], 30)
+    if rc != 0:
+        raise CacheUnreadable("git for-each-ref failed (exit %s): %s" % (rc, clean(err).strip()[:200]))
+    names = [r[len(OLD_FEATURES):] for r in out.decode("utf-8", "replace").splitlines() if r.startswith(OLD_FEATURES)]
     return sorted(names)
 
 

@@ -1,0 +1,141 @@
+{
+  "registry": 2,
+  "kind": "qargi-marshal-status",
+  "schema": 4,
+  "status": "pinned",
+  "since": "0.3.9",
+  "stream": "stdout",
+  "verbs": ["marshal status --json", "marshal status NAME --json", "marshal status --json --no-fetch", "marshal status NAME --json --no-fetch", "marshal status --json --no-write", "marshal status NAME --json --no-write"],
+  "about": "The features of a project as the marshal records them: one row each, or one row for the feature named. `lease` and `minutes_since_renewal` mean what `lease_clock` says. wall (local records): the wall clock, whole minutes since `renewed_at`; a record without a readable `renewed_at` reads as stale. observed-here (shared refs records): how long this machine saw the record's commit unchanged on its own monotonic clock; a first read on a machine reports 0 minutes, a missing age reads as live, and two hosts can give different answers for one record. `remote` says whether the answer was checked against the remote of the shared records: none (the local backend has no remote), checked (the fetch ran and worked), unchecked (the fetch was tried and failed, the answer is from the cache this machine fetched last), not-asked (nothing was fetched: --no-fetch, --no-write or a member run; on the local backend `remote` is none whatever the options). A reader that builds on the answer must read `remote`. `rev` is the revision of the record, not a lease revision. The values of a local record are shown as the record holds them: a record that holds a value the shape does not allow makes the verb exit 70 and print no document. `integrity` is the integrity setting of the project, off, advisory or strict: with off the records are unsigned by design and no row has the fields `integrity`, `integrity_note` and `signer`; with advisory or strict every row has them. `observed_at`, `snapshot`, `fetched_at` and `project_id` say when the answer was made and from what; read each field's sentence before you compare two answers.",
+  "writes": {
+    "marshal status --json": [
+      {"target": "marshal-record", "when": "local backend: a record whose branch is gone and that never finished is marked abandoned"},
+      {"target": "refs-cache", "when": "refs backend: the fetch updates the refs under refs/qargi/ of the repository and, when it worked, the stamp of the remote"},
+      {"target": "observation-cache", "when": "refs backend: a record seen for the first time, or whose commit changed, starts a timer in the observation cache, and the lock file beside it is made"},
+      {"target": "acceptance-marks", "when": "refs backend with integrity advisory or strict: the mark of a record this machine accepts is moved"},
+      {"target": "qargi-setup", "when": "the first load of qargi makes the directories and files of its setup that are missing, and the project load of the flow makes the releases directory"}
+    ],
+    "marshal status NAME --json": [
+      {"target": "marshal-record", "when": "local backend: a record whose branch is gone and that never finished is marked abandoned"},
+      {"target": "refs-cache", "when": "refs backend: the fetch updates the refs under refs/qargi/ of the repository and, when it worked, the stamp of the remote"},
+      {"target": "observation-cache", "when": "refs backend: a record seen for the first time, or whose commit changed, starts a timer in the observation cache, and the lock file beside it is made"},
+      {"target": "acceptance-marks", "when": "refs backend with integrity advisory or strict: the mark of a record this machine accepts is moved"},
+      {"target": "qargi-setup", "when": "the first load of qargi makes the directories and files of its setup that are missing, and the project load of the flow makes the releases directory"}
+    ],
+    "marshal status --json --no-fetch": [
+      {"target": "marshal-record", "when": "local backend: a record whose branch is gone and that never finished is marked abandoned"},
+      {"target": "observation-cache", "when": "refs backend: a record seen for the first time, or whose commit changed, starts a timer in the observation cache, and the lock file beside it is made"},
+      {"target": "acceptance-marks", "when": "refs backend with integrity advisory or strict: the mark of a record this machine accepts is moved"},
+      {"target": "qargi-setup", "when": "the first load of qargi makes the directories and files of its setup that are missing, and the project load of the flow makes the releases directory"}
+    ],
+    "marshal status NAME --json --no-fetch": [
+      {"target": "marshal-record", "when": "local backend: a record whose branch is gone and that never finished is marked abandoned"},
+      {"target": "observation-cache", "when": "refs backend: a record seen for the first time, or whose commit changed, starts a timer in the observation cache, and the lock file beside it is made"},
+      {"target": "acceptance-marks", "when": "refs backend with integrity advisory or strict: the mark of a record this machine accepts is moved"},
+      {"target": "qargi-setup", "when": "the first load of qargi makes the directories and files of its setup that are missing, and the project load of the flow makes the releases directory"}
+    ],
+    "marshal status --json --no-write": [],
+    "marshal status NAME --json --no-write": []
+  },
+  "forms": {"ignore": ["--all", "--history", "--brief", "--project", "--as"], "precedence": ["--no-write", "--no-fetch"]},
+  "document": {
+    "type": "object",
+    "required": ["schema", "kind", "project", "integrity", "backend", "remote", "features", "agent_unattributed", "instance", "instance_state", "instance_bind", "old_records", "observed_at", "snapshot", "fetched_at", "project_id"],
+    "properties": {
+      "schema": {"const": 4},
+      "kind": {"const": "qargi-marshal-status"},
+      "project": {"type": "string"},
+      "integrity": {"enum": ["off", "advisory", "strict"], "description": "The integrity setting of the project (qargi marshal enable --integrity): off, so the records are unsigned by design and a row has no `integrity`, `integrity_note` or `signer`; advisory or strict, so a row says whether its record is signed and by whom (a row of an unsigned record says so). Read it before you read a signature field that is missing."},
+      "backend": {"enum": ["local", "refs"], "x-since": "0.3.9", "description": "Where the records live: this host's files or the shared refs of the project's remote."},
+      "remote": {"enum": ["checked", "unchecked", "not-asked", "none"], "x-since": "0.3.9", "description": "Whether the answer was checked against the remote of the shared records: none, checked, unchecked (the fetch failed) or not-asked (--no-fetch, --no-write or a member run)."},
+      "instance": {"type": ["string", "null"], "pattern": "^[A-Za-z0-9._@:+-]{1,128}$", "description": "This machine's instance id (QARGI_INSTANCE when set), or null when instance_state is not ok. A lead whose instance and id equal this instance and the caller's lead id is the caller's; with null, no lead is."},
+      "instance_state": {"enum": ["ok", "none", "moved"], "description": "ok: instance holds this machine's id. none: this machine has no instance id yet. moved: this qargi state was copied from another machine or OS user; no lead is this machine's until the owner removes the instance file."},
+      "instance_bind": {"type": ["string", "null"], "enum": ["machine", "none", null], "description": "machine: the instance file is bound to this machine and OS user, so a copied state reads moved. none: no machine fingerprint was found when it was made; moved detection is off and ok does not mean checked. null: there is no instance file."},
+      "old_records": {"type": "integer", "description": "How many records of the shape before 0.3.11 the project holds and this read ignored, for every feature (they are not rows); a machine still on 0.3.10 may lead them. Under --json no warning line is printed for them."},
+      "observed_at": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$", "description": "This machine's wall clock when the call began reading, UTC (QARGI_MARSHAL_NOW holds it). The lease values of the answer were worked out at this time. It is the time of this call, not the age of any record."},
+      "snapshot": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The sha256 of what the answer was computed from: the sorted, distinct lines that name every ref of the cache with its oid, the old refs, each local record file read, the observation cache as used and, with integrity on, the acceptance marks and the allowed signers (refs), or each record file read (local, `-` for a file that was not there). Equal values mean the answer was computed from the same inputs, and only that: it is not an order, not comparable across backends, on the local backend not between a status of one feature and a status of all, it does not cover the fields derived from git and the local runs, nor the clock (equal snapshots at another observed_at can give other lease values), and unequal values do not prove that a record changed (with --no-write, a member run or a handoff a record the observation cache does not hold yet gets a new timer start in every call)."},
+      "fetched_at": {"type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$", "description": "Refs backend: when this machine last fetched the shared records successfully, UTC; equal to observed_at when this call checked the remote (also under QARGI_DRY=1, where the stamp is not written), the time of the stamp otherwise (--no-fetch, --no-write, a member run, a fetch that failed). Never null on the refs backend: a machine with no fetch yet is refused before any document. Local backend: null. It is when the remote was last confirmed, not how new the cached refs are (a dry fetch and this machine's own pushes move the cache without moving it), not the age of a record and not a lease time."},
+      "project_id": {"type": ["string", "null"], "pattern": "^[0-9a-f]{32}$", "description": "The id that qargi made once for this stored project and keeps in its answers (qargi project id NAME), 32 lower-case hex characters; null while the answers hold none (a project stored before 0.3.12, until that verb has run once). It never changes for a stored project and no two stored projects of one machine share it; it is not shared through the marshal remote (two machines that set a project up separately have two ids, and only export and import carries one) and it is not a credential."},
+      "features": {"type": "array", "items": {"$ref": "#/$defs/feature"}, "description": "One row for each open feature, a feature with a branch or a record that is neither finished nor abandoned (with --history the finished and abandoned ones follow; with NAME the one named)."},
+      "agent_unattributed": {"type": "array", "items": {"$ref": "#/$defs/agent"}, "description": "The agent branches of no open feature that are merged neither into develop nor into a feature branch; said once, not under each feature. Always empty with --brief."}
+    },
+    "$defs": {
+      "lead": {
+        "type": ["object", "null"],
+        "required": ["id", "instance", "since"],
+        "properties": {
+          "id": {"type": "string"},
+          "instance": {"type": "string", "pattern": "^[A-Za-z0-9._@:+-]{1,128}$", "description": "The opaque id of the qargi instance that holds the lead; a lead is the pair (instance, id). An identifier, not a credential."},
+          "since": {"type": "string"},
+          "worktree": {"type": "string", "x-when": "The lead record names its work tree (a salted digest of its path).", "description": "A salted digest of the work tree's path, comparable only within one instance; every qargi writer emits it, a record from another tool may lack it. It is not part of the identity of a lead."},
+          "succeeds": {"type": "string", "x-when": "The lead took over as the successor of an earlier lead of the same instance and work tree.", "description": "An earlier lead of the same instance and work tree."}
+        }
+      },
+      "agent": {
+        "type": "object",
+        "required": ["branch", "base"],
+        "properties": {
+          "branch": {"type": "string"},
+          "base": {"type": "string", "description": "The branch the run was prepared against; empty when none is recorded."}
+        }
+      },
+      "task": {
+        "type": "object",
+        "required": ["run", "slug", "role", "started", "verified", "applied", "cleaned", "closed", "directory_gone", "state"],
+        "properties": {
+          "run": {"type": "string"},
+          "slug": {"type": "string"},
+          "role": {"type": "string"},
+          "started": {"type": "string"},
+          "verified": {"type": "boolean"},
+          "applied": {"type": "boolean"},
+          "cleaned": {"type": "boolean"},
+          "closed": {"type": "boolean"},
+          "directory_gone": {"type": "boolean", "x-since": "0.3.9", "description": "The run directory no longer exists."},
+          "state": {"type": "string", "x-text": true, "description": "A sentence made of the booleans above, such as: verified, applied, directory gone."}
+        }
+      },
+      "worktree": {
+        "type": "object",
+        "required": ["path", "branch"],
+        "properties": {
+          "path": {"type": "string"},
+          "branch": {"type": "string"}
+        }
+      },
+      "feature": {
+        "type": "object",
+        "required": ["feature", "project", "status", "lead", "lease", "lease_clock", "minutes_since_renewal", "ttl_minutes", "renewed_at", "rev", "branch", "ghost", "updated_by", "purpose", "goal", "plan", "note", "finished_at"],
+        "properties": {
+          "feature": {"type": "string"},
+          "project": {"type": "string"},
+          "status": {"enum": ["planned", "active", "blocked", "verifying", "released", "finished", "abandoned", "unled"], "description": "unled: the feature has a branch and no record."},
+          "lead": {"$ref": "#/$defs/lead"},
+          "lease": {"enum": ["live", "stale", "none"], "description": "none: the feature has no lead."},
+          "lease_clock": {"enum": ["wall", "observed-here"], "x-since": "0.3.9", "description": "What `lease` and `minutes_since_renewal` are measured on."},
+          "minutes_since_renewal": {"type": ["integer", "null"], "description": "Whole minutes; null when the feature has no lead or the age is unknown."},
+          "ttl_minutes": {"type": "integer"},
+          "renewed_at": {"type": ["string", "null"], "description": "The time of the last renewal as the record holds it; null when it was never renewed."},
+          "rev": {"type": "integer", "description": "The revision of the record."},
+          "branch": {"type": "boolean", "description": "The branch feature/NAME exists in this repository."},
+          "ghost": {"type": "boolean", "description": "The record is abandoned and its branch is gone."},
+          "updated_by": {"type": "string"},
+          "purpose": {"type": "string", "x-text": true},
+          "goal": {"type": "string", "x-text": true},
+          "plan": {"type": "string", "x-text": true},
+          "note": {"type": "string", "x-text": true},
+          "finished_at": {"type": ["string", "null"]},
+          "provisional": {"type": "boolean", "x-when": "Shared refs backend: true while a claim has not reached the remote."},
+          "integrity": {"enum": ["signed", "unsigned", "INVALID", "cannot verify"], "x-open": true, "x-when": "The project's integrity setting is not off."},
+          "integrity_note": {"type": "string", "x-text": true, "x-when": "The project's integrity setting is not off."},
+          "signer": {"type": "string", "x-when": "The project's integrity setting is not off; empty when the record is not signed."},
+          "tasks": {"type": "array", "items": {"$ref": "#/$defs/task"}, "x-when": "Present for every row of marshal status."},
+          "agent_branches": {"type": "array", "items": {"type": "string"}, "x-when": "Present for every row of marshal status: the agent branches prepared against the feature and not merged into it."},
+          "worktrees": {"type": "array", "items": {"$ref": "#/$defs/worktree"}, "x-when": "Present for every row of marshal status."},
+          "overlap": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}, "x-when": "Present for every row of marshal status: the other open features that change the same files, with the files."}
+        }
+      }
+    }
+  },
+  "history": [{"schema": 1, "since": "0.3.9", "change": "first pin"}, {"schema": 2, "since": "0.3.10", "change": "the top-level `integrity` (off, advisory or strict) is required: it says whether an unsigned record is unsigned by design"}, {"schema": 3, "since": "0.3.11", "change": "a lead is {id, instance, since, worktree?, succeeds?}: user and host are removed and instance (ID_RE pattern) is required; the top-level instance (ID_RE or null), instance_state, instance_bind and old_records are required"}, {"schema": 4, "since": "0.3.12", "change": "`observed_at`, `snapshot`, `fetched_at` and `project_id` are required"}]
+}

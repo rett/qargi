@@ -44,6 +44,7 @@ def rules(findings):
 INSTANCE = "0123456789abcdef0123456789abcdef"
 LEAD = {"id": "lead-a", "instance": INSTANCE, "since": "2026-01-02T03:04:05Z"}
 WHO = {"instance": INSTANCE, "instance_state": "ok"}       # the fields of every status, check and handoff document about this machine's instance
+SOURCE = {"observed_at": "2026-01-02T03:04:05Z", "snapshot": "5" * 64, "fetched_at": "2026-01-02T03:00:00Z", "project_id": "00112233445566778899aabbccddeeff"}      # where a status or a check comes from (schema 4)
 
 
 def feature_row(**over):
@@ -63,15 +64,15 @@ def task(**over):
 
 def status_doc(**over):
     row = dict(feature_row(), tasks=[task()], agent_branches=["agent/s"], worktrees=[{"path": "/w", "branch": "agent/s"}], overlap={"other": ["a.txt"]})
-    d = {"schema": 3, "kind": "qargi-marshal-status", "project": "proj", "integrity": "off", "backend": "refs", "remote": "checked", "features": [row],
-         "agent_unattributed": [{"branch": "agent/x", "base": ""}], "instance_bind": "machine", "old_records": 0, **WHO}
+    d = {"schema": 4, "kind": "qargi-marshal-status", "project": "proj", "integrity": "off", "backend": "refs", "remote": "checked", "features": [row],
+         "agent_unattributed": [{"branch": "agent/x", "base": ""}], "instance_bind": "machine", "old_records": 0, **WHO, **SOURCE}
     d.update(over)
     return d
 
 
 def check_doc(**over):
-    d = {"schema": 3, "kind": "qargi-marshal-check", "project": "proj", "integrity": "off", "backend": "local", "remote": "none", "feature": "demo", "answer": "free-stale",
-         "lead": dict(LEAD), "warnings": [{"text": "the lead is stale", "severity": "info"}], "instance_bind": "machine", "old_records": 0, **WHO}
+    d = {"schema": 4, "kind": "qargi-marshal-check", "project": "proj", "integrity": "off", "backend": "local", "remote": "none", "feature": "demo", "answer": "free-stale",
+         "lead": dict(LEAD), "warnings": [{"text": "the lead is stale", "severity": "info"}], "instance_bind": "machine", "old_records": 0, **WHO, **SOURCE}
     d.update(over)
     return d
 
@@ -186,7 +187,7 @@ class ParserHooks(unittest.TestCase):
 
 
 class Documents(unittest.TestCase):
-    """The rules of a document, each broken once, on the status kind (schema 3)."""
+    """The rules of a document, each broken once, on the status kind (schema 4)."""
     def check(self, text, kind="qargi-marshal-status"):
         return J.validate(os.path.join(KINDS, kind + ".json"), text)
 
@@ -226,6 +227,22 @@ class Documents(unittest.TestCase):
                 self.assertEqual(rules(self.check(dump(doc(old_records="0")), kind)), {"integer-string"})
                 self.assertEqual(rules(self.check(dump({k: v for k, v in doc().items() if k != "old_records"}), kind)), {"required-missing"})
 
+    def test_where_the_answer_comes_from_is_four_required_fields(self):
+        """observed_at, snapshot, fetched_at and project_id (schema 4): the two times and the id may be null where the registry says so, the snapshot is 64 hex."""
+        for kind, doc in (("qargi-marshal-status", status_doc), ("qargi-marshal-check", check_doc)):
+            with self.subTest(kind=kind):
+                for field in SOURCE:
+                    self.assertEqual([f.rule for f in self.check(dump({k: v for k, v in doc().items() if k != field}), kind)], ["required-missing"], field)
+                self.assertEqual(self.check(dump(doc(fetched_at=None, project_id=None)), kind), [])
+                self.assertEqual(rules(self.check(dump(doc(observed_at=None)), kind)), {"null-not-allowed"})
+                self.assertEqual(rules(self.check(dump(doc(snapshot=None)), kind)), {"null-not-allowed"})
+                for field, bad in (("observed_at", "2026-01-02 03:04:05"), ("observed_at", "2026-01-02T03:04:05+00:00"), ("snapshot", "5" * 63), ("snapshot", "G" * 64),
+                                   ("fetched_at", "yesterday"), ("project_id", "x"), ("project_id", "00112233445566778899AABBCCDDEEFF"), ("project_id", "0" * 31)):
+                    self.assertEqual(rules(self.check(dump(doc(**{field: bad})), kind)), {"pattern-mismatch"}, "%s %r" % (field, bad))
+                self.assertEqual(rules(self.check(dump(doc(project_id=5)), kind)), {"type-wrong"})
+        self.assertEqual([h["schema"] for h in registry("qargi-marshal-status")["history"]][-1], 4)
+        self.assertEqual(registry("qargi-marshal-check")["history"][-1]["since"], "0.3.12")
+
     def test_every_rule_of_a_document_has_a_broken_case(self):
         good = dump(status_doc())
         broken = {
@@ -235,8 +252,8 @@ class Documents(unittest.TestCase):
             "not-an-object": "[1, 2]",
             "schema-missing": dump({k: v for k, v in status_doc().items() if k != "schema"}),
             "schema-string": dump(status_doc(schema="1")),
-            "schema-float": good.replace('"schema": 3,', '"schema": 3.0,', 1),
-            "schema-unknown": dump(status_doc(schema=4)),
+            "schema-float": good.replace('"schema": 4,', '"schema": 4.0,', 1),
+            "schema-unknown": dump(status_doc(schema=5)),
             "kind-missing": dump({k: v for k, v in status_doc().items() if k != "kind"}),
             "kind-wrong": dump(status_doc(kind="qargi-marshal-check")),
             "required-missing": dump({k: v for k, v in status_doc().items() if k != "project"}),
@@ -592,7 +609,7 @@ class RegistryFormat(Tmp):
         self.assertEqual(J.kind_names(), sorted(FIRST_KINDS + DRAFT_KINDS))
         for kind in FIRST_KINDS:
             r = registry(kind)
-            schema = {"qargi-marshal-status": 3, "qargi-marshal-check": 3, "qargi-handoff": 2}.get(kind, 1)      # 0.3.10: the required `integrity`; 0.3.11: the lead is {id, instance, since}
+            schema = {"qargi-marshal-status": 4, "qargi-marshal-check": 4, "qargi-handoff": 2}.get(kind, 1)      # 0.3.10: the required `integrity`; 0.3.11: the lead is {id, instance, since}; 0.3.12: observed_at, snapshot, fetched_at, project_id
             self.assertEqual((r["registry"], r["schema"], r["status"], r["since"]), (2, schema, "pinned", "0.3.9"), kind)
 
     def test_the_run_plan_kinds_are_drafts_of_the_release_that_adds_them(self):

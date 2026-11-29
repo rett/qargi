@@ -35,23 +35,25 @@
   {
    "kind": "qargi-marshal-check",
    "status": "pinned",
-   "schema": 3,
-   "sha256": "50d5c2fccc7293397b46f8fd8ef80b3facfacbb777e2589b6cda4d3269bc38d6",
+   "schema": 4,
+   "sha256": "25174afcc9a999416a5f72d30290137db63e9e14bcb4e843abc1a9c43c8c5b35",
    "frozen": {
     "1": "95e544227c86b95de7b224f0552f27bb98eecbe9a5ccacd458aa9b519bc59dd6",
     "2": "7722426d0b0cec1a16c48d9c4763092d6a0b0e014461fb3d5fd1dd3e7f1fc8f6",
-    "3": "259f877f3efd6c6ee443477cc22f5d6894b26f801ca186552458ef16649c8ba5"
+    "3": "259f877f3efd6c6ee443477cc22f5d6894b26f801ca186552458ef16649c8ba5",
+    "4": "25174afcc9a999416a5f72d30290137db63e9e14bcb4e843abc1a9c43c8c5b35"
    }
   },
   {
    "kind": "qargi-marshal-status",
    "status": "pinned",
-   "schema": 3,
-   "sha256": "1bc120eef23829eb0c6fbdfd94d09c8fcfc475ea451a3ddcef1ed3535bb399ba",
+   "schema": 4,
+   "sha256": "09847594b7b5c183ea80a6b9c855fa294b54ee49be14f13a502b683ed921a6b8",
    "frozen": {
     "1": "b3c1da6787503d58ecda5588bde72d0601fc63d549f8b1fb18d6f09ed5b58a76",
     "2": "07c3538c9437bb12206fa067075facaa52cdfb49bab626c8ba681bf06f3c386b",
-    "3": "6f1d3b9ac0d9c8c67ca23791fd4bd06edd13caf87603965b8aba2e1fe4fbfba6"
+    "3": "6f1d3b9ac0d9c8c67ca23791fd4bd06edd13caf87603965b8aba2e1fe4fbfba6",
+    "4": "09847594b7b5c183ea80a6b9c855fa294b54ee49be14f13a502b683ed921a6b8"
    }
   },
   {

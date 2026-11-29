@@ -108,7 +108,7 @@ for f in "$T"/raw/*; do
   k=$(kind_of "$f"); n=$((n + 1))
   msg=$(lint "$k" "$f" "$(basename "$f")") && ok "scenario $(basename "$f"): one valid $k document, no field the registry does not name" || no "scenario: $msg"
 done
-[ "$n" = 21 ] && ok "the scenario printed the 21 documents of the four kinds" || no "the scenario printed $n files, not 21"
+[ "$n" = 24 ] && ok "the scenario printed the 24 documents of the four kinds" || no "the scenario printed $n files, not 24"
 
 # ================================================================ (3) the local backend
 NOW=1000000
@@ -140,13 +140,13 @@ doc() { [ "$RC" = 0 ] || { echo "$2: exit $RC: $(head -c 300 "$T/e")"; return 1;
 L marshal claim f1 --as alice --goal "the goal" && [ "$RC" = 0 ] || no "setup: claim f1 ($RC): $(cat "$T/e")"
 NOW=$((NOW + 600))
 L marshal status --all --json
-msg=$(doc qargi-marshal-status "status --all --json") && jq -e '.kind == "qargi-marshal-status" and .schema == 3 and .integrity == "off" and .backend == "local" and .remote == "none" and (.features | length) == 3 and .instance_state == "ok" and (.instance | test("^[0-9a-f]{32}$")) and (.instance_bind | IN("machine", "none")) and .old_records == 0 and (.instance as $i | [.features[] | select(.lead != null) | .lead.instance] | all(. == $i))' "$T/o" >/dev/null \
+msg=$(doc qargi-marshal-status "status --all --json") && jq -e '.kind == "qargi-marshal-status" and .schema == 4 and .project_id == null and .fetched_at == null and (.observed_at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$")) and (.snapshot | test("^[0-9a-f]{64}$")) and .integrity == "off" and .backend == "local" and .remote == "none" and (.features | length) == 3 and .instance_state == "ok" and (.instance | test("^[0-9a-f]{32}$")) and (.instance_bind | IN("machine", "none")) and .old_records == 0 and (.instance as $i | [.features[] | select(.lead != null) | .lead.instance] | all(. == $i))' "$T/o" >/dev/null \
   && ok "local: status --all --json is one valid document, three rows, integrity off, backend local, remote none, the instance id of this state, old_records 0" || no "local status --all: ${msg:-$(head -c 300 "$T/o")}"
 L marshal status f1 --json
 msg=$(doc qargi-marshal-status "status f1 --json") && jq -e '(.features | length) == 1 and .features[0].lease_clock == "wall" and (.features[0].minutes_since_renewal | . == 10)' "$T/o" >/dev/null \
   && ok "local: status NAME --json is the same shape with one row; minutes_since_renewal is the integer 10 on the wall clock" || no "local status f1: ${msg:-$(head -c 300 "$T/o")}"
 L marshal check f1 --as alice --json
-msg=$(doc qargi-marshal-check "check f1 --json") && jq -e '.kind == "qargi-marshal-check" and .schema == 3 and .integrity == "off" and .answer == "yours" and (has("verb") | not) and .instance_state == "ok" and .old_records == 0' "$T/o" >/dev/null \
+msg=$(doc qargi-marshal-check "check f1 --json") && jq -e '.kind == "qargi-marshal-check" and .schema == 4 and .integrity == "off" and .answer == "yours" and (has("verb") | not) and .instance_state == "ok" and .old_records == 0' "$T/o" >/dev/null \
   && ok "local: check NAME --json is a qargi-marshal-check document (the command table leaves --json alone), answer yours" || no "local check f1: ${msg:-$(head -c 300 "$T/o")}"
 L marshal check --json
 msg=$(doc qargi-marshal-check "check --json") && jq -e '.answer == null and (.features | length) == 3' "$T/o" >/dev/null && ok "local: check --json (no NAME) has one row for each open feature" || no "local check all: ${msg:-$(head -c 300 "$T/o")}"
@@ -200,7 +200,7 @@ msg=$(doc qargi-marshal-status "status --all --json (the first read)") && jq -e 
   && ok "refs: the first read on a machine reports 0 minutes" || no "refs first read: ${msg:-$(jq -c '.features[0]' "$T/o")}"
 MONO=1600
 XE marshal status --all --json
-msg=$(doc qargi-marshal-status "status --all --json") && jq -e '.backend == "refs" and .remote == "checked" and (.features[] | select(.feature == "r1") | .lease_clock == "observed-here")' "$T/o" >/dev/null \
+msg=$(doc qargi-marshal-status "status --all --json") && jq -e '.backend == "refs" and .remote == "checked" and .fetched_at == .observed_at and (.features[] | select(.feature == "r1") | .lease_clock == "observed-here")' "$T/o" >/dev/null \
   && ok "refs: status --all --json is valid: backend refs, remote checked, lease_clock observed-here" || no "refs status: ${msg:-$(head -c 300 "$T/o")}"
 jq -e '.features[] | select(.feature == "r1") | .minutes_since_renewal | . == 10' "$T/o" >/dev/null && ! grep -Eq '"minutes_since_renewal": *-?[0-9]+[.eE]' "$T/o" \
   && ok "refs: with the monotonic clock held, minutes_since_renewal is the integer 10, not a float" || no "refs minutes_since_renewal: $(jq -c '.features[] | select(.feature == "r1")' "$T/o" | head -c 400)"

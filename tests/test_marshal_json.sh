@@ -190,8 +190,8 @@ mv "$ORIGIN.gone" "$ORIGIN"
 NOW=$((1000000 + 20))
 call L marshal status --all --json
 [ "$RC" = 0 ] && valid qargi-marshal-status && ok "status --all --json (local): a valid document" || no "status --all --json: rc=$RC $(cat "$T/v"; head -c 400 "$T/e")"
-jq -e '.kind == "qargi-marshal-status" and .schema == 3 and .instance_state == "ok" and (.instance | test("^[0-9a-f]{32}$")) and .instance_bind == "machine" and .old_records == 0 and .integrity == "off" and .backend == "local" and .remote == "none" and (.features | length) == 6 and (.agent_unattributed | type) == "array"' "$T/o" >/dev/null \
-  && ok "status --all --json (local): schema 3, instance and its state, integrity off, backend local, remote none, one row for each open feature" || no "status --all --json fields: $(head -c 600 "$T/o")"
+jq -e '.kind == "qargi-marshal-status" and .schema == 4 and .instance_state == "ok" and (.instance | test("^[0-9a-f]{32}$")) and .instance_bind == "machine" and .old_records == 0 and .integrity == "off" and .backend == "local" and .remote == "none" and (.features | length) == 6 and (.agent_unattributed | type) == "array"' "$T/o" >/dev/null \
+  && ok "status --all --json (local): schema 4, instance and its state, integrity off, backend local, remote none, one row for each open feature" || no "status --all --json fields: $(head -c 600 "$T/o")"
 jq -e '[.features[] | select(.feature == "f1")] | .[0] | .lease == "live" and .lease_clock == "wall" and .minutes_since_renewal == 0 and .lead.id == "alice" and (.tasks | type) == "array" and (.overlap | type) == "object"' "$T/o" >/dev/null \
   && ok "status --all --json (local): a row has the lead, a live lease on the wall clock and the derived lists" || no "status row f1: $(jq -c '.features[] | select(.feature == "f1")' "$T/o")"
 call L marshal status f1 --json
@@ -261,7 +261,7 @@ env HOME="$L0/home" QARGI_CONF="$L0/c" QARGI_STATE="$L0/s" QARGI_MARSHAL_NOW="$N
 # ================================================================ (6) check --json: the answer, the lead and the warnings; one row each without NAME
 NOW=$((1000000 + 30))
 call L marshal check f1 --as alice --json
-[ "$RC" = 0 ] && valid qargi-marshal-check && jq -e '.kind == "qargi-marshal-check" and .schema == 3 and .instance_state == "ok" and .old_records == 0 and .integrity == "off" and .backend == "local" and .remote == "none" and .feature == "f1" and .answer == "yours" and .lead == null and .warnings == [] and (has("features") | not)' "$T/o" >/dev/null \
+[ "$RC" = 0 ] && valid qargi-marshal-check && jq -e '.kind == "qargi-marshal-check" and .schema == 4 and .instance_state == "ok" and .old_records == 0 and .integrity == "off" and .backend == "local" and .remote == "none" and .feature == "f1" and .answer == "yours" and .lead == null and .warnings == [] and (has("features") | not)' "$T/o" >/dev/null \
   && ok "check NAME --json: the caller leads the feature (answer yours, no lead, no warnings)" || no "check yours: rc=$RC $(cat "$T/v"; head -c 400 "$T/o")"
 call L marshal check f1 --as alice
 [ "$RC" = 0 ] && [ "$(cat "$T/o")" = yours ] && ok "check NAME (text): still the one word on stdout" || no "check text yours: rc=$RC $(out)"
@@ -406,9 +406,9 @@ call L marshal status f7 --no-write --json
 [ "$RC" = 0 ] && jq -e '.features[0].status == "abandoned" and .features[0].ghost == true and .features[0].lead == null' "$T/o" >/dev/null && cmp -s "$(LREC f7)" "$T/f7.before" \
   && ok "status NAME --no-write: the same record leads with ghost true and no lead" || no "status f7 --no-write: rc=$RC $(head -c 300 "$T/o")"
 call L marshal check f7 --as bob --json
-[ "$RC" = 0 ] && ! cmp -s "$(LREC f7)" "$T/f7.before" && diff <(jq -S 'del(.generated_at)' "$T/f7.nw.json") <(jq -S 'del(.generated_at)' "$T/o") >/dev/null \
+[ "$RC" = 0 ] && ! cmp -s "$(LREC f7)" "$T/f7.before" && diff <(jq -S 'del(.generated_at, .snapshot)' "$T/f7.nw.json") <(jq -S 'del(.generated_at, .snapshot)' "$T/o") >/dev/null \
   && diff <(sed 's/[0-9]\+ min/N min/' "$T/f7.nw.err") <(sed 's/[0-9]\+ min/N min/' "$T/e") >/dev/null \
-  && ok "check NAME (writing): the same answer and warnings as with --no-write, and only now the record is marked abandoned" || no "check f7 writing: rc=$RC $(diff "$T/f7.nw.json" "$T/o"; diff "$T/f7.nw.err" "$T/e")"
+  && ok "check NAME (writing): the same answer and warnings as with --no-write (but the snapshot: the digest of the file as read, and now the file is the abandoned one), and only now the record is marked abandoned" || no "check f7 writing: rc=$RC $(diff "$T/f7.nw.json" "$T/o"; diff "$T/f7.nw.err" "$T/e")"
 
 # nothing is made at all: not the releases directory that the project load makes, and not the state or config directories that the first load of lib.sh makes
 rm -rf "$L0/s/releases"
@@ -487,6 +487,90 @@ call XE k marshal status --all --json
 [ "$RC" = 0 ] && valid qargi-marshal-status && jq -e '[.features[] | has("warnings")] | any | not' "$T/o" >/dev/null && ok "status --all --json (refs): a row carries no warnings, so the vanished ref is said on standard error only" || no "status vanished: rc=$RC $(cat "$T/v"; head -c 400 "$T/o")"
 call XE k marshal check v2 --as alice --json
 [ "$RC" = 0 ] && valid qargi-marshal-check && jq -e '.warnings == []' "$T/o" >/dev/null && ok "check NAME --json (refs): a feature whose ref is still there has no damaging warning" || no "check v2: rc=$RC $(head -c 400 "$T/o"; cat "$T/e")"
+
+# ================================================================ (11) where the answer comes from: observed_at, snapshot, fetched_at and project_id (schema 4)
+iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
+snap() { jq -r .snapshot "$T/o"; }
+ANSWERS=$L0/c/projects/app.json
+# observed_at is the clock of the call, and the local backend has fetched nothing
+NOW=1000100
+call L marshal status --all --json
+[ "$RC" = 0 ] && valid qargi-marshal-status && jq -e --arg t "$(iso "$NOW")" '.schema == 4 and .observed_at == $t and .fetched_at == null and (.snapshot | test("^[0-9a-f]{64}$"))' "$T/o" >/dev/null \
+  && ok "status --json (local): observed_at is the clock of the call, fetched_at is null, snapshot is 64 hex" || no "local observed_at: rc=$RC $(jq -c '[.observed_at, .fetched_at, .snapshot]' "$T/o")"
+call L marshal check --json
+[ "$RC" = 0 ] && valid qargi-marshal-check && jq -e --arg t "$(iso "$NOW")" '.schema == 4 and .observed_at == $t and .fetched_at == null and (.snapshot | test("^[0-9a-f]{64}$"))' "$T/o" >/dev/null \
+  && ok "check --json (local): the same three fields" || no "local check observed_at: rc=$RC $(jq -c '[.observed_at, .fetched_at, .snapshot]' "$T/o")"
+# project_id: null while the answers hold no id, the id of the answers after, and a value that is no id is exit 70 with no document
+jq -e '.project_id == null' "$T/o" >/dev/null && ok "check --json (local): project_id is null while the answers have no id" || no "project_id without an id: $(jq -c .project_id "$T/o")"
+PID=00112233445566778899aabbccddeeff
+jq --arg i "$PID" '.id = $i' "$ANSWERS" > "$T/ans.tmp" && cp "$T/ans.tmp" "$ANSWERS"
+call L marshal status --all --json
+[ "$RC" = 0 ] && valid qargi-marshal-status && jq -e --arg i "$PID" '.project_id == $i' "$T/o" >/dev/null && ok "status --json: project_id is the id of the answers" || no "project_id with an id: rc=$RC $(jq -c .project_id "$T/o")"
+call L marshal check f1 --as alice --json
+[ "$RC" = 0 ] && jq -e --arg i "$PID" '.project_id == $i' "$T/o" >/dev/null && ok "check --json: project_id is the id of the answers" || no "check project_id: rc=$RC"
+jq '.id = "x"' "$ANSWERS" > "$T/ans.tmp" && cp "$T/ans.tmp" "$ANSWERS"
+call L marshal status --all --json
+[ "$RC" = 70 ] && [ ! -s "$T/o" ] && grep -q '^qargi: defect: ' "$T/e" && ok "status --json: an id that is no 32 hex characters is exit 70 and no document" || no "project_id x: rc=$RC $(cat "$T/o" "$T/e")"
+jq 'del(.id)' "$ANSWERS" > "$T/ans.tmp" && cp "$T/ans.tmp" "$ANSWERS"
+# the snapshot of the local backend: the record files the call read; the same twice, another after a write, the same again after that
+call L marshal status --all --json; S1=$(snap)
+call L marshal status --all --json; S2=$(snap)
+[ -n "$S1" ] && [ "$S1" = "$S2" ] && ok "snapshot (local): two calls with nothing changed in between are equal" || no "snapshot local twice: $S1 $S2"
+call L marshal claim f3 --as alice --goal "three"
+call L marshal status --all --json; S3=$(snap)
+call L marshal status --all --json; S4=$(snap)
+[ "$S3" != "$S2" ] && [ "$S3" = "$S4" ] && ok "snapshot (local): a claim changes it, and the call after has the same one again" || no "snapshot local after a claim: $S2 $S3 $S4"
+# a record whose branch is gone: --no-write applies the abandoned transition in memory only, so the digest is of the file as read and the file stays; the writing call changes both
+call L marshal claim f6 --as alice --goal "six"
+git -C "$R" branch -D feature/f6 >/dev/null 2>&1
+cp "$(LREC f6)" "$T/f6.before"
+call L marshal status f6 --json --no-write; G1=$(snap)
+call L marshal status f6 --json --no-write; G2=$(snap)
+[ "$RC" = 0 ] && [ -n "$G1" ] && [ "$G1" = "$G2" ] && cmp -s "$T/f6.before" "$(LREC f6)" && jq -e '.features[0].ghost == true' "$T/o" >/dev/null \
+  && ok "snapshot (local, --no-write, a ghost): equal twice, the record file unchanged, the row says ghost" || no "snapshot ghost --no-write: rc=$RC $G1 $G2 $(diff "$T/f6.before" "$(LREC f6)")"
+call L marshal status f6 --json; G3=$(snap)
+call L marshal status f6 --json; G4=$(snap)
+! cmp -s "$T/f6.before" "$(LREC f6)" && [ "$G3" != "$G1" ] && [ "$G3" = "$G4" ] && ok "snapshot (local, a ghost): the writing call stores the transition and its digest is of the file it wrote, the next call agrees" || no "snapshot ghost write: $G1 $G3 $G4"
+
+# the refs backend: fetched_at is when this machine last fetched, observed_at is the clock of the call
+NOW=1000200; call XE a marshal status --all --json
+[ "$RC" = 0 ] && valid qargi-marshal-status && jq -e --arg t "$(iso "$NOW")" '.remote == "checked" and .observed_at == $t and .fetched_at == $t and .project_id == null' "$T/o" >/dev/null \
+  && ok "status --json (refs, checked): fetched_at equals observed_at" || no "refs fetched_at checked: rc=$RC $(jq -c '[.remote, .observed_at, .fetched_at]' "$T/o")"
+FETCHED=$(iso "$NOW")
+NOW=1000800; call XE a marshal status --all --json --no-fetch
+[ "$RC" = 0 ] && jq -e --arg t "$(iso "$NOW")" --arg f "$FETCHED" '.remote == "not-asked" and .observed_at == $t and .fetched_at == $f' "$T/o" >/dev/null \
+  && ok "status --json --no-fetch (refs) at a later clock: fetched_at is the time of the earlier fetch" || no "refs fetched_at no-fetch: rc=$RC $(jq -c '[.remote, .observed_at, .fetched_at]' "$T/o")"
+call XE a marshal check r1 --as alice --json --no-write
+[ "$RC" = 0 ] && jq -e --arg f "$FETCHED" '.remote == "not-asked" and .fetched_at == $f' "$T/o" >/dev/null && ok "check --json --no-write (refs): fetched_at is the stamp, nothing was fetched" || no "refs fetched_at no-write: rc=$RC $(jq -c '[.remote, .fetched_at]' "$T/o")"
+mv "$ORIGIN" "$ORIGIN.gone"
+NOW=1000900; call XE a QARGI_REMOTE_TIMEOUT=2 marshal check r1 --as alice --json --assume-unreachable-ok
+[ "$RC" = 0 ] && valid qargi-marshal-check && jq -e --arg t "$(iso "$NOW")" --arg f "$FETCHED" '.remote == "unchecked" and .observed_at == $t and .fetched_at == $f' "$T/o" >/dev/null \
+  && ok "check --json --assume-unreachable-ok (refs, remote unreachable): unchecked, fetched_at is the stamp of the last fetch that worked" || no "refs fetched_at unchecked: rc=$RC $(jq -c '[.remote, .observed_at, .fetched_at]' "$T/o")"
+mv "$ORIGIN.gone" "$ORIGIN"
+jq --arg i "$PID" '.id = $i' "$T/m/a/c/projects/app.json" > "$T/ans.tmp" && cp "$T/ans.tmp" "$T/m/a/c/projects/app.json"
+call XE a marshal check r1 --as alice --json --no-fetch
+[ "$RC" = 0 ] && jq -e --arg i "$PID" '.project_id == $i' "$T/o" >/dev/null && ok "check --json (refs): project_id is the id of the answers" || no "refs project_id: rc=$RC"
+# the snapshot of the refs backend: from a fresh observation cache the first two calls agree; a claim changes it; the call after agrees with that
+NOW=1001000
+rm -f "$T/m/a/s/features/.observed-app.json"
+call XE a marshal status --all --json; R1=$(snap)
+call XE a marshal status --all --json; R2=$(snap)
+[ -n "$R1" ] && [ "$R1" = "$R2" ] && ok "snapshot (refs): the first two calls from a fresh observation cache are equal" || no "snapshot refs one and two: $R1 $R2"
+call XE a marshal check --json; [ "$(snap)" = "$R2" ] && ok "snapshot (refs): the check of the same records has the same one" || no "snapshot refs check: $(snap) $R2"
+git -C "$T/m/a/app" branch feature/r3 develop
+call XE a marshal claim r3 --as alice --goal "three"
+call XE a marshal status --all --json; R3=$(snap)
+call XE a marshal status --all --json; R4=$(snap)
+[ "$R3" != "$R2" ] && [ "$R3" = "$R4" ] && ok "snapshot (refs): a claim changes it, and the call after has the same one again" || no "snapshot refs after a claim: $R2 $R3 $R4"
+# a git that cannot list the refs is exit 70 and no document, never an empty store (the refs of the records, then the refs of the shape before 0.3.11)
+mkdir -p "$T/gshim"
+{ echo '#!/bin/sh'; echo 'for a in "$@"; do if [ "$a" = for-each-ref ]; then case " $* " in *" $T_FAIL_REF "*) echo "fatal: refused by the test" >&2; exit 128;; esac; fi; done'; echo "exec $(type -P git) \"\$@\""; } > "$T/gshim/git"; chmod 755 "$T/gshim/git"
+for ref in refs/qargi/r2/features refs/qargi/features; do
+  call XE a PATH="$T/gshim:$PATH" T_FAIL_REF="$ref" marshal status --all --json --no-fetch
+  [ "$RC" = 70 ] && [ ! -s "$T/o" ] && grep -q '^qargi: defect: ' "$T/e" && ! grep -q Traceback "$T/e" && ok "status --json (refs): a failing for-each-ref of $ref is exit 70 and no document" || no "for-each-ref $ref: rc=$RC $(head -c 300 "$T/o" "$T/e")"
+  call XE a PATH="$T/gshim:$PATH" T_FAIL_REF="$ref" marshal check --json --no-fetch
+  [ "$RC" = 70 ] && [ ! -s "$T/o" ] && ok "check --json (refs): the same for $ref" || no "for-each-ref check $ref: rc=$RC"
+done
 
 [ "$fail" = 0 ] && echo "all ok" || echo "FAILURES"
 exit "$fail"
