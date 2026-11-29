@@ -1028,13 +1028,13 @@
       "next": {"lead": "report it to the owner; do not work round it", "host": "report it to the owner; do not work round it"}
     },
     "project-remove-unknown": {
-      "rule": "qargi project remove names a project with stored answers",
-      "why": "there is nothing to remove for a name that has no answers, and a misspelt name must not look like a removal",
+      "rule": "qargi project remove, set, unset and id name a project with stored answers",
+      "why": "a name that has no answers has nothing to remove, change or read, and a misspelt name must not look like a removal; a project that a removal took away while the verb waited on the lock of the answers does not come back",
       "class": "project-remove",
       "exit": 2,
       "status": "live",
-      "fields": {"name": "name"},
-      "message": "project remove is refused: no project named {name} has stored answers",
+      "fields": {"verb": "verb", "name": "name"},
+      "message": "{verb} is refused: no project named {name} has stored answers",
       "next": {"lead": "see the stored projects with qargi project list", "host": "see the stored projects with qargi project list"}
     },
     "project-remove-feature": {

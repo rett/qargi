@@ -78,7 +78,7 @@ compares them with that page.
 | [`plan-unknown`](#plan-unknown) | plan | 1 | live | qargi plan show answers for a plan that this build kept a record of |
 | [`plan-expired`](#plan-expired) | plan | 1 | live | A stored plan is shown for the seven days it is kept |
 | [`plan-record-invalid`](#plan-record-invalid) | plan | 1 | live | A stored plan is shown only when its file is whole |
-| [`project-remove-unknown`](#project-remove-unknown) | project-remove | 2 | live | qargi project remove names a project with stored answers |
+| [`project-remove-unknown`](#project-remove-unknown) | project-remove | 2 | live | qargi project remove, set, unset and id name a project with stored answers |
 | [`project-remove-feature`](#project-remove-feature) | project-remove | 2 | live | A project with an open feature is not removed |
 | [`project-remove-run`](#project-remove-run) | project-remove | 2 | live | A project with an open run is not removed |
 | [`project-remove-lease`](#project-remove-lease) | project-remove | 2 | live | A project with a live marshal lease is not removed |
@@ -459,11 +459,11 @@ compares them with that page.
 
 ### project-remove-unknown
 
-- Rule: qargi project remove names a project with stored answers.
-- Why: there is nothing to remove for a name that has no answers, and a misspelt name must not look like a removal.
+- Rule: qargi project remove, set, unset and id name a project with stored answers.
+- Why: a name that has no answers has nothing to remove, change or read, and a misspelt name must not look like a removal; a project that a removal took away while the verb waited on the lock of the answers does not come back.
 - Exit 2, live.
-- Fields: `name` (name).
-- Message: `project remove is refused: no project named {name} has stored answers`
+- Fields: `verb` (verb), `name` (name).
+- Message: `{verb} is refused: no project named {name} has stored answers`
 - Next, for a lead: see the stored projects with qargi project list
 
 ### project-remove-feature
