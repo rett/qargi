@@ -634,11 +634,14 @@ class Status(Base):
         rec = Q.read_holder(d)
         self.assertEqual((rec["verb"], rec["name"], rec["head"]), ("feature31m verify", "abcx", ""))
 
-    def test_the_kind_is_registered_and_its_writes_sentence_says_nothing_is_written(self):
+    def test_the_kind_is_registered_and_its_writes_has_the_keys_of_its_verbs_and_one_target_of_the_setup(self):
         reg, problems = K.load_registry(K.registry_path("qargi-suite-queue"))
         self.assertEqual(problems, [])
-        self.assertTrue(reg["writes"].startswith("Nothing:"))
         self.assertEqual(reg["verbs"], ["suite status --json"])
+        self.assertEqual(set(reg["writes"]), set(reg["verbs"]))
+        form = reg["writes"]["suite status --json"]
+        self.assertEqual([w["target"] for w in form], ["qargi-setup"])
+        self.assertTrue(form[0]["when"].strip())
 
 
 class Probe(Base):
