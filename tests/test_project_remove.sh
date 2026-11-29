@@ -383,7 +383,7 @@ else ok "(running as root: the read-only state directory case is skipped)"; fi
 # project id that comes meanwhile waits for the removal and then finds nothing to write back (the removed project is not brought back by it)
 make_repo "$T/riota"; lproj iota "$T/riota"
 run "$DA" project remove iota; toki=$(tokof); LKI=$T/c/projects/.iota.lock
-hold_lock "$LKI"
+hold_lock "$LKI" || no "setup: the test could not hold the lock of iota"
 "$DA" project remove iota --plan "$toki" --approved "retire iota" >"$T/o" 2>"$T/e" & rp=$!
 if wait_lock_waiters "$LKI" 1 $rp && [ -f "$T/c/projects/iota.json" ]; then waited=waited; else waited=ran; fi
 release_lock; wait $rp; rc=$?
@@ -395,8 +395,8 @@ make_repo "$T/rkappa"; lproj kappa "$T/rkappa"
 run "$DA" project remove kappa; tokk=$(tokof); rm -f "$T/holdk.reached" "$T/holdk.go"
 QARGI_TEST_REMOVE_HOLD=$T/holdk "$DA" project remove kappa --plan "$tokk" --approved "retire kappa" >"$T/o" 2>"$T/e" & rp=$!
 for _ in $(seq 100); do [ -e "$T/holdk.reached" ] && break; sleep 0.1; done
-"$DA" project id kappa >"$T/oi" 2>"$T/ei" & ip=$!; sleep 1.5       # the removal is at its hold (it has the lock); the id begins now
-if kill -0 $ip 2>/dev/null && ! jq -e 'has("id")' "$T/c/projects/kappa.json" >/dev/null; then waited=waited; else waited=ran; fi
+"$DA" project id kappa >"$T/oi" 2>"$T/ei" & ip=$!       # the removal is at its hold (it has the lock); the id begins now and is blocked on the lock
+if wait_lock_waiters "$T/c/projects/.kappa.lock" 1 $ip && ! jq -e 'has("id")' "$T/c/projects/kappa.json" >/dev/null; then waited=waited; else waited=ran; fi
 : > "$T/holdk.go"; wait $rp; rc=$?; wait $ip; irc=$?
 { [ "$waited" = waited ] && [ $rc = 0 ] && [ $irc != 0 ] && [ ! -e "$T/c/projects/kappa.json" ] && [ -z "$(cat "$T/oi")" ] && [ -z "$(find "$T/c/projects" -name '.set.*')" ]; } \
   && ok "a project id started during the removal waits for it, then fails: the removed project does not come back, no id is printed, no temporary file stays" || no "id during a removal ($waited, rc=$rc, id rc=$irc): $(cat "$T/oi" "$T/ei"; ls -a "$T/c/projects")"
@@ -411,8 +411,8 @@ QARGI_TEST_REMOVE_HOLD=$T/holdl "$DA" project remove lambda --plan "$tokl" --app
 for _ in $(seq 100); do [ -e "$T/holdl.reached" ] && break; sleep 0.1; done
 "$DA" project set lambda budget_cents 5 >"$T/os" 2>"$T/es" & sp=$!
 "$DA" project unset lambda budget_cents >"$T/ou" 2>"$T/eu" & up=$!
-"$DA" project id lambda >"$T/oi" 2>"$T/ei" & ip=$!; sleep 1.5
-if kill -0 $sp 2>/dev/null && kill -0 $up 2>/dev/null && kill -0 $ip 2>/dev/null && [ "$(jq .budget_cents "$T/c/projects/lambda.json")" = 500 ]; then waited=waited; else waited=ran; fi
+"$DA" project id lambda >"$T/oi" 2>"$T/ei" & ip=$!
+if wait_lock_waiters "$T/c/projects/.lambda.lock" 3 $sp $up $ip && [ "$(jq .budget_cents "$T/c/projects/lambda.json")" = 500 ]; then waited=waited; else waited=ran; fi
 : > "$T/holdl.go"; wait $rp; rc=$?; wait $sp; src=$?; wait $up; urc=$?; wait $ip; irc=$?
 { [ "$waited" = waited ] && [ $rc = 0 ] && [ ! -e "$T/c/projects/lambda.json" ] && [ -z "$(find "$T/c/projects" -name '.set.*')" ]; } \
   && ok "a set, an unset and an id started during the removal wait for it, and the removed project does not come back" || no "set, unset and id during a removal ($waited, rc=$rc, set $src, unset $urc, id $irc): $(cat "$T/es" "$T/eu" "$T/ei"; ls -a "$T/c/projects")"

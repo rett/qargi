@@ -829,9 +829,10 @@ jq 'del(.id)' $T/c/projects/idr.json > $T/idr.tmp && cp $T/idr.tmp $T/c/projects
 held pq init idr --answers $T/idr.json --force; { [ "$HELD" = waited ] && [ $HELDRC = 0 ]; } && vok "id: init --force waits for the lock of the answers" || vno "init --force under a held lock ($HELD, rc=$HELDRC)"
 # a set and a project id started together, both behind the lock: whichever goes first, the id and the answer both stand
 jq 'del(.id)' $T/c/projects/idr.json > $T/idr.tmp && cp $T/idr.tmp $T/c/projects/idr.json
-hold_lock "$LK"
+hold_lock "$LK" || vno "setup: the test could not hold the lock of idr"
 pq set idr budget_cents 778 >/dev/null 2>&1 & p1=$!; pq id idr > $T/o1 2>&1 & p2=$!
-wait_lock_waiters "$LK" 2 $p1 $p2 || vno "a set and a project id started together did not both wait for the lock"
+wait_lock_waiters "$LK" 2 $p1 $p2; waiters=$?
+[ $waiters = 0 ] || vno "a set and a project id started together did not both wait for the lock (wait_lock_waiters: $waiters)"
 release_lock; wait $p1; r1=$?; wait $p2; r2=$?
 { [ $r1 = 0 ] && [ $r2 = 0 ] && [ "$(jq -r .id $T/c/projects/idr.json)" = "$(cat $T/o1)" ] && grep -Eq "$HEX" $T/o1 && [ "$(jq .budget_cents $T/c/projects/idr.json)" = 778 ]; } \
   && vok "id: a set racing project id keeps both" || vno "set racing id ($r1 $r2)" "$(cat $T/o1)"
