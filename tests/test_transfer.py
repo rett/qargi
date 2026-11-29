@@ -670,6 +670,70 @@ class ProjectId(Env):
         self.assertIn("[project-id-change]", err)
         self.assertEqual(jd(os.path.join(conf, "projects", "alpha.json"))["id"], ID_B)
 
+    def hold(self, path):
+        """The test holds the lock file at path itself (made if need be), as the lock of another writer; the descriptor, which closes the hold."""
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        return fd
+
+    def start_import(self, archive, t, project, tag):
+        """An import of config of one project, confirmed in advance, running in the background with its own scripted terminal."""
+        tin, tout = os.path.join(self.t, "in-" + tag), os.path.join(self.t, "out-" + tag)
+        self.write(tin, "y\n")
+        open(tout, "w").close()
+        return subprocess.Popen([BIN, "import", archive, "--only", "config", "--project", project, "--mode", "overwrite"],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=self.t,
+                                env=dict(self.env, **t, QARGI_TTY_IN=tin, QARGI_TTY_OUT=tout))
+
+    def test_two_imports_of_one_id_under_two_names_never_both_store_it(self):
+        # neither name is stored, so each import's check finds no holder: only a lock that covers both names keeps the second from storing the id too
+        a1 = self.export("one.tar.gz", extra=["--project", "alpha"])
+        self.set_id(self.conf, "beta", ID_A)
+        a2 = self.export("two.tar.gz", extra=["--project", "beta"])
+        t, conf = self.machine(stored=None)
+        os.remove(os.path.join(conf, "projects", "alpha.json"))
+        lock = os.path.join(conf, "projects", ".import-ids.lock")
+        held = self.hold(lock)
+        procs = []
+        try:
+            procs = [self.start_import(a1, t, "alpha", "one"), self.start_import(a2, t, "beta", "two")]
+            self.assertTrue(hermetic.wait_lock_waiters(lock, 2, procs), "both imports wait for the one lock of the machine's imports")
+        finally:
+            os.close(held)
+        results = [p.communicate(timeout=60) + (p.returncode,) for p in procs]
+        self.assertEqual(sorted(r[2] for r in results), [0, 1], str(results))
+        refused = next(r for r in results if r[2] == 1)
+        self.assertIn("[project-id-taken]", refused[1])
+        stored = {n: jd(os.path.join(conf, "projects", n + ".json")).get("id") for n in ("alpha", "beta") if os.path.exists(os.path.join(conf, "projects", n + ".json"))}
+        self.assertEqual(list(stored.values()), [ID_A], "one stored project holds the id, the other was not stored: %r" % stored)
+
+    def test_an_import_planned_before_a_removal_does_not_bring_the_old_id_back(self):
+        # the plan was made while alpha was stored with an id (the archive's file has none, so the check wrote the stored one into its copy); alpha is removed while
+        # the apply waits for the lock of its answers: the archive's own bytes are checked again, so alpha comes back as the archive has it, without an id
+        self.set_id(self.conf, "alpha", None)
+        a = self.export()
+        t, conf = self.machine(stored=ID_B)
+        path = os.path.join(conf, "projects", "alpha.json")
+        lock = os.path.join(conf, "projects", ".alpha.lock")
+        held = self.hold(lock)
+        procs = []
+        try:
+            procs = [self.start_import(a, t, "alpha", "one")]
+            self.assertTrue(hermetic.wait_lock_waiters(lock, 1, procs), "the import waits for the lock of the answers")
+            os.remove(path)        # project remove, under the lock the test holds
+        finally:
+            os.close(held)
+        out, err = procs[0].communicate(timeout=60)
+        self.assertEqual(procs[0].returncode, 0, out + err)
+        got = jd(path)
+        self.assertNotIn("id", got, "the id the project had before it was removed is not written back")
+        self.assertEqual(got["repo"], {"path": "/x/alpha"}, "the archive's answers came in")
+
+    def test_the_lock_of_the_imports_never_travels_in_an_export(self):
+        for n in (".import-ids.lock", ".alpha.lock", ".beta.lock"):
+            self.write(os.path.join(self.conf, "projects", n), "")
+        self.assertEqual([n for n in self.members(self.export()) if "lock" in n], [])
+
 
 class RoundTrip(Env):
     """What export writes, import must accept: a library with a skill pack and a tool pack moves to a fresh home as it is."""
@@ -849,6 +913,9 @@ class Hostile(Env):
         self.assertIn("not valid for its folder", r.stderr)
         r = self.dry(self.archive([("credentials/a/b", b"x")]))
         self.assertIn("not valid for its folder", r.stderr)
+        for lock in (".import-ids.lock", ".alpha.lock"):
+            r = self.dry(self.archive([("config/projects/" + lock, b"")]))
+            self.assertIn("not valid for its folder", r.stderr, "a lock file is not an item of an archive")
 
     def test_a_newer_format_and_a_non_archive_are_refused(self):
         self.assertIn("format 2", self.dry(self.archive([("config/profiles/a.md", b"x")], fmt=2)).stderr)
