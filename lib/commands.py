@@ -512,7 +512,8 @@ COMMANDS = {
                             opt("--integrity", "off, advisory or strict: how records are signed and checked", "MODE", ("off", "advisory", "strict"))],
                            desc=("Without options it prints the plan and a plan token; apply with --plan TOKEN --approved WORDS (audited as marshal:enable). The repository must have the remote (the plan names it and its URL); "
                                  "the branches and the ref journal stay on origin. An enable that changes the remote, or the first one of 0.3.11, empties this machine's cache of the shared records first "
-                                 "(the local refs under refs/qargi/, the observed times and the accepted marks) and says so in the plan: this machine then trusts the first signed records it sees on the remote, and "
+                                 "(the local refs under refs/qargi/, the observed times and the accepted marks; a change of remote also removes this machine's copies of the old remote's records, the local files the refs backend marked "
+                                 "\"mirrored\", and keeps the records the local backend wrote) and says so in the plan: this machine then trusts the first signed records it sees on the remote, and "
                                  "reads that fetch nothing refuse (marshal-remote-unfetched) until one status has fetched from it. Enabling again on the same remote, or only to change --integrity, resets nothing. "
                                  "With integrity on it refuses a signing key whose principal is the default of qargi before 0.3.11 (marshal-key-old). "
                                  "--integrity sets the mode: off signs and checks nothing; advisory signs when a key exists and tags records signed, unsigned or INVALID without ignoring any; "

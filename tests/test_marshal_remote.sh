@@ -124,7 +124,8 @@ mirrors_a() { local f n=0; for f in "$(S a)"/features/app-*.json; do if [ -e "$f
 [ "$(mirrors_a)" -ge 1 ] && jq -e '.mirrored == true' "$(S a)/features/app-f6.json" >/dev/null && ok "setup: a holds a local copy of a record of up, marked mirrored" || no "setup: no local copy of a record: $(ls -a "$(S a)/features" 2>&1)"
 XE a marshal enable --remote up2; p=$(cat "$T/o"); tk=$(tokof)
 { grep -q "move from up to up2" <<<"$p" || grep -q "records move from up to up2" <<<"$p"; } && grep -q "records on up are no longer read by this machine" <<<"$p" && grep -q "each open feature is claimed again on up2" <<<"$p" \
-  && grep -q "a machine still enabled on up keeps its own records there" <<<"$p" && grep -q "will trust the first signed records it sees on up2" <<<"$p" && ok "enable --remote up2: the plan says the records move from up to up2 and that the cache is emptied" || no "SPEC change-of-remote plan: $p"
+  && grep -q "a machine still enabled on up keeps its own records there" <<<"$p" && grep -q "will trust the first signed records it sees on up2" <<<"$p" \
+  && grep -q "the accepted marks, and the local copies on this machine of the records of up (" <<<"$p" && ok "enable --remote up2: the plan says the records move from up to up2, that the cache is emptied and that the copies of the records of up go too" || no "SPEC change-of-remote plan: $p"
 XE a marshal enable --remote up2 --plan "$tk" --approved "$WORDS"; rc=$?
 { [ $rc = 0 ] && [ -z "$(lrefs a)" ] && [ ! -e "$(OBS a)" ] && [ ! -e "$(MARKS a)" ] && jq -e '.remote == "up2" and .fetched_at == null' "$(STAMP a)" >/dev/null && [ "$(jq -r .remote "$(EN a)")" = up2 ]; } \
   && ok "the apply removed every local ref under refs/qargi/, the observation cache and the r2 marks, and reset the stamp to up2, not fetched" || no "SPEC reset (rc=$rc): refs '$(lrefs a)' $(ls -a "$(S a)/features" "$(S a)/marshal" 2>&1) stamp $(cat "$(STAMP a)"): $(out)"
