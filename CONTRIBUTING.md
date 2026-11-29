@@ -47,9 +47,9 @@ that takes more than 1.5 times its budget is reported; a budget is re-recorded f
 - `bash tests/run.sh`: every step, as many at a time as there are CPUs (`-j N`; `-j 1` is the serial run).
 - `bash tests/run.sh --tier fast`: the fast tier, every area, about a minute.
 - `bash tests/run.sh --only PATTERN`: steps whose command matches the extended regular expression.
-- `bash tests/run.sh --shard 2/4 --durations tests/durations.txt`: the second of four parts, balanced by recorded durations (CI).
+- `bash tests/run.sh --shard 2/5 --durations tests/durations.txt`: the second of five parts, balanced by recorded durations (CI).
 - `bash tests/run.sh --tier fast --changed-from origin/develop`: the fast tier plus steps covering files changed since develop.
-- `bash tests/run.sh --shard 2/4 --plan`: print the plan of the four parts and the steps of the second, run nothing.
+- `bash tests/run.sh --shard 2/5 --plan`: print the plan of the five parts and the steps of the second, run nothing.
 - `bash tests/run.sh --shuffle SEED --repeat 3`: random order and repeats, to find a test that fails now and then.
 
 Tiers: `fast` is a quick run that has every area in it (about a minute); `full` steps run only in the whole run. `-j N` sets how many
@@ -65,13 +65,13 @@ steps whose `covers` match the files it changed (or whose command names a change
 checked only in the whole run.
 
 CI (`.github/workflows/test.yml`) runs the fast tier and the covered steps on a pull request into a branch other than master (the
-label `full-suite` on the pull request runs the whole suite), and the whole suite in four shards on a push to develop, on a pull
+label `full-suite` on the pull request runs the whole suite), and the whole suite in five shards on a push to develop, on a pull
 request into master and on a manual run; there is no scheduled run. The time limit of a job is computed from the budgets, as the
 comment in the workflow shows, and `tests/test_ci.py` fails when the limit falls below that, so budgets that grow past it show in
 the same pull request.
 
 `tests/durations.txt` has one line per step, `seconds command`, from a whole run; the CI shards are balanced by it, and
-`tests/test_ci.py` fails when the four parts plan more than 1.3 times apart. Regenerate it when steps were added or their time
+`tests/test_ci.py` fails when the five parts plan more than 1.3 times apart. Regenerate it when steps were added or their time
 changed much, from a whole run on a machine with eight CPUs, and commit it:
 
 ```sh
