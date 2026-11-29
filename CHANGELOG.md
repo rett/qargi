@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- `qargi import` no longer lets two stored projects share a project id. The last check of the ids and the writes after it run under one lock of the machine's imports (`~/.qargi/config/projects/.import-ids.lock`, taken before the answers locks of the projects it writes), so two imports at once of archives that carry one id under two names, neither stored, no longer both store it: the second is refused with `project-id-taken`. The check under the lock also runs on the archive's own answers: a project that was stored when the plan was made and was removed before the plan was applied comes back as the archive has it, no longer with the id it had before. The lock file never travels in an export.
+
 ## [0.3.12] - 2026-11-29
 
 ### Added
