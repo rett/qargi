@@ -4,19 +4,14 @@
  "goal": "0.3.12 follow-ups",
  "plan": "",
  "note": "",
- "status": "active",
- "lead": {
-  "id": "d58d54383df2ace617bc21e9ee9b73f8",
-  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
-  "since": "2026-11-29T00:49:03Z",
-  "worktree": "2cdb56d93550c225"
- },
+ "status": "finished",
+ "lead": null,
  "renewed_at": "2026-11-29T12:56:53Z",
- "finished_at": null,
+ "finished_at": "2026-11-29T12:57:10Z",
  "updated_by": "d58d54383df2ace617bc21e9ee9b73f8",
  "record": 2,
- "rev": 20,
- "updated_at": "2026-11-29T12:56:53Z",
+ "rev": 21,
+ "updated_at": "2026-11-29T12:57:10Z",
  "feature": "release-0312",
  "project": "qargi"
 }
