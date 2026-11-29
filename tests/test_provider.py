@@ -5,7 +5,7 @@ lib/providers/schema-2.json. The shipped claude-code, claude-platform and the cl
 definition is a copy in a temporary directory, never the user's data.
 Run: python3 tests/test_provider.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import copy, hashlib, json, os, shutil, stat, subprocess, sys, tempfile, unittest
+import copy, fcntl, hashlib, json, os, shutil, stat, subprocess, sys, tempfile, unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -2336,6 +2336,94 @@ def fake_runtime(name="fakecli", **over):
     d = runtime(name, capabilities={"skills": {"value": "yes", "note": "n"}, "mcp": {"value": "yes"}}, resources=SKILLS_RES)
     d.update(over)
     return d
+
+
+class GatedStoreLock(unittest.TestCase):
+    """The store of lib/gated_answers.py (behind provider enable|disable|accept and packs member-skills) reads, changes and writes the whole answers file, so
+    it holds the lock of the answers (CONF/projects/.NAME.lock) from the read to the write: a project id made meanwhile is never lost."""
+
+    REC = {"by": "me", "at": "2026-10-31T12:00:00Z", "reason": "because I said so"}
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="gatedlock."))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.conf, self.state, self.home = (os.path.join(self.tmp, d) for d in ("conf", "state", "home"))
+        for d in (self.home, self.state, os.path.join(self.conf, "projects")):
+            os.makedirs(d)
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("QARGI_", "ANTHROPIC_"))}
+        self.env.update(HOME=self.home, QARGI_CONF=self.conf, QARGI_STATE=self.state)
+        self.proj = os.path.join(self.conf, "projects", "alpha.json")
+        with open(self.proj, "w") as f:
+            json.dump({"schema": 1, "project": "alpha", "repo": {"url": "https://github.com/example/alpha", "long_lived": ["main"]},
+                       "roles": {"build": {"base": "main", "push": {"mode": "none"}, "model": "m", "effort": "high"}}, "memory": {}, "budget_cents": 500}, f)
+
+    def hold(self):
+        fd = os.open(os.path.join(self.conf, "projects", ".alpha.lock"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        return fd
+
+    def blocked(self, n, *procs):
+        """True once n writers are blocked on the lock of the answers (the kernel's lock table); False when one of procs ended first."""
+        return hermetic.wait_lock_waiters(os.path.join(self.conf, "projects", ".alpha.lock"), n, procs)
+
+    def store(self, surface="local", project="alpha"):
+        """The store of the record at models.accept_no_barrier.SURFACE, started and not waited for."""
+        return subprocess.Popen([sys.executable, "-I", os.path.join(LIB, "gated_answers.py"), "store", project, "models.accept_no_barrier." + surface,
+                                 json.dumps(self.REC), "--conf", self.conf], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.env,
+                                cwd=self.tmp, stdin=subprocess.DEVNULL)
+
+    def answers(self):
+        with open(self.proj) as f:
+            return json.load(f)
+
+    def test_store_waits_for_the_lock_and_changes_nothing_until_it_is_free(self):
+        before = self.answers()
+        fd = self.hold()
+        p = self.store()
+        waiting, same = self.blocked(1, p), self.answers() == before
+        os.close(fd)
+        out, err = p.communicate(timeout=60)
+        self.assertTrue(waiting, "store did not wait for the lock: %s %s" % (out, err))
+        self.assertTrue(same, "store changed the answers while the lock was held")
+        self.assertEqual(p.returncode, 0, err)
+        self.assertEqual(self.answers()["models"]["accept_no_barrier"]["local"], self.REC)
+
+    def test_store_keeps_an_id_stored_while_it_waited(self):
+        ident = "0123456789abcdef0123456789abcdef"
+        fd = self.hold()
+        p = self.store()
+        self.assertTrue(self.blocked(1, p), "store did not wait for the lock")
+        doc = self.answers()
+        doc["id"] = ident                                                           # what project id does under the lock, while the writer waits
+        with open(self.proj, "w") as f:
+            json.dump(doc, f)
+        os.close(fd)
+        out, err = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 0, err)
+        doc = self.answers()
+        self.assertEqual(doc.get("id"), ident, "store wrote back a copy without the id")
+        self.assertEqual(doc["models"]["accept_no_barrier"]["local"], self.REC)
+
+    def test_store_racing_project_id_keeps_both(self):
+        fd = self.hold()
+        a = self.store("cloud")
+        b = subprocess.Popen([os.path.join(ROOT, "bin", "qargi"), "project", "id", "alpha"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             env=self.env, cwd=self.tmp, stdin=subprocess.DEVNULL)
+        self.assertTrue(self.blocked(2, a, b), "a writer did not wait for the lock")
+        os.close(fd)
+        out_a, err_a = a.communicate(timeout=60)
+        out_b, err_b = b.communicate(timeout=60)
+        self.assertEqual((a.returncode, b.returncode), (0, 0), (err_a, err_b))
+        doc = self.answers()
+        self.assertEqual(doc.get("id"), out_b.strip(), "the id is lost")
+        self.assertEqual(doc["models"]["accept_no_barrier"]["cloud"], self.REC)
+
+    def test_a_project_without_answers_is_refused_and_leaves_no_lock_file(self):
+        p = self.store(project="nosuch")
+        out, err = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("no readable stored answers for project nosuch", err)
+        self.assertFalse(os.path.exists(os.path.join(self.conf, "projects", ".nosuch.lock")))
 
 
 class LibraryBase(unittest.TestCase):

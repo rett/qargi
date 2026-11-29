@@ -73,6 +73,25 @@ class TheCatalogue(unittest.TestCase):
         self.assertEqual(codes["marshal-remote-unreachable"]["exit"], 3, "the remote that cannot be asked keeps exit 3")
         self.assertEqual(len([c for c in codes if c.startswith("marshal-")]), 11, "the four marshal codes, the six new ones and marshal-remote-unreachable")
 
+    def test_it_holds_the_project_id_codes_as_live_codes_that_say_what_the_id_is_for(self):
+        codes = real()["codes"]
+        for c in ("project-id-change", "project-id-taken"):
+            with self.subTest(code=c):
+                self.assertEqual((codes[c]["class"], codes[c]["exit"], codes[c]["status"]), ("project-rule", 1, "live"))
+        self.assertEqual(codes["project-id-change"]["fields"], {"name": "label", "why": "enum:differs-from-stored,none-stored,set-or-unset,not-an-id"})
+        self.assertEqual(codes["project-id-taken"]["fields"], {"name": "label", "holder": "label"})
+        text, rc = R.render(real(), "project-id-taken", [("name", "alpha"), ("holder", "gamma")])
+        self.assertEqual(rc, 1)
+        self.assertIn("project alpha", text)
+        self.assertIn("project gamma already holds", text)
+        text, rc = R.render(real(), "project-id-change", [("name", "acme"), ("why", "none-stored")])
+        self.assertEqual(rc, 1)
+        self.assertIn("project acme", text)
+        self.assertIn("none-stored", text)
+        self.assertIn("qargi project id acme prints the stored id", text)
+        with self.assertRaises(R.Defect, msg="a reason that is not in the enum is a defect of the caller"):
+            R.render(real(), "project-id-change", [("name", "acme"), ("why", "somewhere-else")])
+
     def test_the_key_refusal_names_the_principal_and_the_key_file(self):
         e = real()["codes"]["marshal-key-old"]
         self.assertEqual(e["fields"], {"principal": "name", "keyfile": "path"})

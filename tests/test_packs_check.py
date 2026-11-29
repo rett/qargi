@@ -182,6 +182,7 @@ GOLD_SKILL_CHECK = ((
     'ok   skill:nested\n'
     'skill:nocompat: FAIL: compatible_providers: not declared; every pack declares the providers that can use it (a list of runtime or family names, or ["any"])\n'
     'skill:nodesc: FAIL: SKILL.md front matter has no real description\n'
+    'skill:nodesc: FAIL: SKILL.md description holds an XML-like tag, which the cloud skills API refuses (the upload would fail with a 400)\n'
     'skill:nomd: FAIL: no SKILL.md\n'
     'skill:norecord: FAIL: compatible_providers: not declared; every pack declares the providers that can use it (a list of runtime or family names, or ["any"])\n'
     'skill:oddnames: FAIL: new\n'
@@ -699,6 +700,257 @@ class Processes(unittest.TestCase):
     def test_the_processes_do_not_grow_with_the_packs(self):
         few, many = self.count(3), self.count(12)
         self.assertEqual(few, many, "processes started by `skill check` for 3 packs and for 12")
+
+
+class SkillFields(unittest.TestCase):
+    """The name and the description of a skill as the cloud skills API takes them: an XML-like tag in either, and the reserved words in the name, are
+    findings that fail the review (the API refuses them with a 400, after the plan was approved). packs/skill-rules.json holds them."""
+    TAG = "FAIL: SKILL.md %s holds an XML-like tag, which the cloud skills API refuses (the upload would fail with a 400)"
+    WORD = 'FAIL: SKILL.md name holds a reserved word (claude or anthropic), which the cloud skills API refuses (the upload would fail with a 400)'
+
+    def msgs(self, name="x", desc="Use for x.", extra=""):
+        return C.skill_field_msgs("---\nname: %s\ndescription: %s\n%s---\nbody <b>text</b>\n" % (name, desc, extra))
+
+    def test_a_tag_in_the_description(self):
+        self.assertEqual(self.msgs(desc="Work on agent/<slug> from the base."), [self.TAG % "description"])
+        self.assertEqual(self.msgs(desc="Close it with </tag>."), [self.TAG % "description"])
+        self.assertEqual(self.msgs(desc='"quoted <b>bold</b>"'), [self.TAG % "description"])
+
+    def test_a_tag_in_the_name(self):
+        self.assertEqual(self.msgs(name="a<b>c"), [self.TAG % "name"])
+
+    def test_the_reserved_words_in_the_name_in_any_case(self):
+        for n in ("claude-helper", "my-Claude", "ANTHROPIC-tools", "xanthropicx"):
+            self.assertEqual(self.msgs(name=n), [self.WORD], n)
+        self.assertEqual(self.msgs(name="claude<x>"), [self.TAG % "name", self.WORD])
+
+    def test_the_reserved_words_are_no_finding_in_the_description_or_the_body(self):
+        self.assertEqual(self.msgs(desc="Works with Claude and Anthropic tools."), [])
+
+    def test_a_lone_angle_bracket_is_text(self):
+        for d in ("a < b and c > d", "needs 2 < 3", "a <- b", "x <3", "5<6"):
+            self.assertEqual(self.msgs(desc=d), [], d)
+
+    def test_a_value_over_several_lines_and_a_block_value(self):
+        self.assertEqual(self.msgs(desc=">\n  first line\n  then <slug> here\n"), [self.TAG % "description"])
+        self.assertEqual(self.msgs(extra="description: second key, ignored <b>\n"), [])
+        self.assertEqual(C.skill_field_msgs("name: x\ndescription: <b>\n"), [])         # no front matter: the review says that itself
+        self.assertEqual(C.skill_field_msgs("---\nname: x\ndescription: a <b>\n"), [self.TAG % "description"])   # never closed: still read
+
+    def test_the_review_fails_and_check_and_show_say_the_same(self):
+        def packs(lib):
+            skill(lib, "t-tag", md="---\nname: t-tag\ndescription: Work on agent/<slug> here.\n---\n")
+            skill(lib, "t-word", md="---\nname: t-claude\ndescription: Use for x.\n---\n")
+            skill(lib, "t-fine", md="---\nname: t-fine\ndescription: Work on agent/SLUG here.\n---\n")
+        fx = Fixture(extra=packs)
+        try:
+            for n in ("t-tag", "t-word", "t-fine"):
+                p = os.path.join(fx.lib, "skills", n)
+                rec = jload(os.path.join(p, ".pack.json"))
+                rec["sha256"] = C.content_hash(p)
+                put(os.path.join(p, ".pack.json"), json.dumps(rec))
+            out, rc = qargi(fx.env, "skill", "check", "alpha", "build")
+            self.assertEqual((out, rc), ("ok   skill:t-fine\nskill:t-tag: " + self.TAG % "description" + "\nskill:t-word: " + self.WORD + "\n", 1))
+            for n, want in (("t-tag", [self.TAG % "description"]), ("t-word", [self.WORD]), ("t-fine", [])):
+                shown, _ = qargi(fx.env, "skill", "show", n)
+                self.assertEqual([ln for ln in shown.split("\n") if ln.startswith("FAIL")], want, n)
+        finally:
+            fx.close()
+
+    def test_a_pack_that_fails_is_refused_at_import_and_at_seal_and_not_linked(self):
+        fx = Fixture(extra=lambda lib: None)
+        try:
+            src = os.path.join(fx.dir, "src")
+            put(os.path.join(src, "SKILL.md"), "---\nname: imp\ndescription: Work on agent/<slug> here.\n---\nbody\n")
+            out, rc = qargi(fx.env, "skill", "import", src, "--compatible", "any")
+            self.assertEqual(rc, 1, out)
+            self.assertIn(self.TAG % "description", out)
+            self.assertIn("refused: fix the source first", out)
+            self.assertEqual(os.listdir(os.path.join(fx.lib, "skills")), [])
+            # a copy in the library, as an older version left it: sealing is refused, and so is a link
+            skill(fx.lib, "old", md="---\nname: old\ndescription: Work on agent/<slug> here.\n---\n")
+            out, rc = qargi(fx.env, "skill", "seal", "old")
+            self.assertEqual(rc, 1, out)
+            self.assertIn(self.TAG % "description", out)
+            self.assertIn("refused: fix it first", out)
+            out, rc = qargi(fx.env, "skill", "link", "old", "--scope", "project", "--project", "alpha")
+            self.assertNotEqual(rc, 0, out)
+        finally:
+            fx.close()
+
+    def test_the_render_for_a_cloud_agent_refuses_before_any_upload(self):
+        """`packs apply INSTANCE` and the provisioning verbs render the packs first and stop when a pack fails its review: no call reaches the API."""
+        fx = Fixture(extra=lambda lib: skill(lib, "old", md="---\nname: old\ndescription: Work on agent/<slug> here.\n---\n"))
+        try:
+            p = os.path.join(fx.lib, "skills", "old")
+            rec = jload(os.path.join(p, ".pack.json"))
+            rec["sha256"] = C.content_hash(p)          # approved as it stands: the review is what refuses it
+            put(os.path.join(p, ".pack.json"), json.dumps(rec))
+            out, rc = qargi(fx.env, "packs", "render", "alpha", "build", os.path.join(fx.dir, "out"))
+            self.assertNotEqual(rc, 0, out)
+            self.assertIn("attached pack skill:old fails its review", out)
+            self.assertFalse(os.path.exists(os.path.join(fx.dir, "out", "skills", "old")), out)
+        finally:
+            fx.close()
+
+    def test_every_pack_shipped_in_packs_passes(self):
+        shipped = os.path.join(ROOT, "packs", "skills")
+        names = sorted(os.listdir(shipped))
+        self.assertTrue(names)
+        for n in names:
+            with open(os.path.join(shipped, n, "SKILL.md"), encoding="utf-8") as f:
+                self.assertEqual(C.skill_field_msgs(f.read()), [], n)
+            self.assertEqual(subprocess.run([sys.executable, "-I", os.path.join(ROOT, "lib", "packs_check.py"), "skillmsgs", os.path.join(shipped, n, "SKILL.md")],
+                                            stdout=subprocess.PIPE).stdout, b"", n)
+
+    def test_the_rules_are_data_and_nowhere_a_second_pattern(self):
+        rows = C.field_rules()
+        self.assertEqual([(f, w) for f, _, w in rows], [("name", "an XML-like tag"), ("description", "an XML-like tag"), ("name", "a reserved word (claude or anthropic)")])
+        held = []
+        for d in ("lib", "bin"):
+            for dp, _, fns in os.walk(os.path.join(ROOT, d)):
+                for f in fns:
+                    if f.endswith((".py", ".sh", "qargi")) and "__pycache__" not in dp:
+                        with open(os.path.join(dp, f), encoding="utf-8", errors="replace") as fh:
+                            if "claude|anthropic" in fh.read():
+                                held.append(os.path.relpath(os.path.join(dp, f), ROOT))
+        self.assertEqual(held, [], "the words are in packs/skill-rules.json and in no program")
+
+    def test_a_review_that_cannot_read_its_rules_fails(self):
+        saved = C.RULES_FILE, list(C._rules)
+        try:
+            for doc in (None, "not json", json.dumps({"schema": 2, "rules": []}), json.dumps({"schema": 1, "rules": [{"field": "name", "pattern": "(", "what": "x"}]}),
+                        json.dumps({"schema": 1, "rules": [{"field": "body", "pattern": "x", "what": "x"}]}), json.dumps({"schema": 1, "rules": []})):
+                d = tempfile.mkdtemp(prefix="pc.")
+                try:
+                    C.RULES_FILE = os.path.join(d, "skill-rules.json")
+                    C._rules.clear()
+                    if doc is not None:
+                        put(C.RULES_FILE, doc)
+                    got = C.skill_field_msgs("---\nname: x\ndescription: Use for x.\n---\n")
+                    self.assertEqual(len(got), 1, doc)
+                    self.assertTrue(got[0].startswith("FAIL: the rules for the front matter of a skill could not be read ("), got)
+                finally:
+                    shutil.rmtree(d, ignore_errors=True)
+        finally:
+            C.RULES_FILE = saved[0]
+            C._rules.clear()
+            C._rules.extend(saved[1])
+
+
+class StaleCopies(unittest.TestCase):
+    """`skill check` reports, after its own lines, each skill of the library that qargi ships (packs/baseline.json) and whose copy differs from the shipped
+    one, naming the pack and the command that takes the shipped text. It only reads: the library is as it was, and the exit status is the check's."""
+    SHIPPED = os.path.join(ROOT, "packs")
+
+    def seal(self, lib, name, source, shipped=True):
+        p = os.path.join(lib, "skills", name)
+        rec = jload(os.path.join(p, ".pack.json"))
+        rec["source"] = source
+        rec["sha256"] = C.content_hash(p)
+        if shipped:
+            rec["shipped"] = rec["sha256"]
+        put(os.path.join(p, ".pack.json"), json.dumps(rec))
+
+    def lines(self, out):
+        return [ln for ln in out.split("\n") if ln.startswith("stale ")]
+
+    def snapshot(self, lib):
+        got = {}
+        for dp, _, fns in os.walk(lib):
+            for f in fns:
+                with open(os.path.join(dp, f), "rb") as fh:
+                    got[os.path.join(dp, f)] = fh.read()
+        return got
+
+    def test_an_older_shipped_copy_names_the_seed_verb(self):
+        def packs(lib):
+            skill(lib, "gitflow-member", md="---\nname: gitflow-member\ndescription: An older text.\n---\nold\n")
+            self.seal(lib, "gitflow-member", "qargi-baseline 0.0.1")
+        fx = Fixture(extra=packs)
+        try:
+            before = self.snapshot(fx.lib)
+            out, rc = qargi(fx.env, "skill", "check", "alpha", "build")
+            self.assertEqual(rc, 0, out)
+            self.assertTrue(out.startswith("ok   skill:gitflow-member\n"), out)
+            want = C.content_hash(os.path.join(self.SHIPPED, "skills", "gitflow-member"), compat='["any"]')
+            have = C.content_hash(os.path.join(fx.lib, "skills", "gitflow-member"))
+            self.assertEqual(self.lines(out), ["stale skill gitflow-member: the library copy (content %s) differs from the shipped one (content %s); it is an older "
+                                               "shipped copy; to replace it with the shipped text: qargi packs seed (a plan, then --approved)" % (have, want)])
+            self.assertEqual(self.snapshot(fx.lib), before)
+        finally:
+            fx.close()
+
+    def test_an_edited_or_own_copy_names_the_way_to_the_shipped_text(self):
+        def packs(lib):
+            skill(lib, "gitflow-member", md="---\nname: gitflow-member\ndescription: My own text.\n---\nmine\n")
+            self.seal(lib, "gitflow-member", "created", shipped=False)
+            skill(lib, "shellcheck-gate", md="---\nname: shellcheck-gate\ndescription: Edited after the seed.\n---\n")
+            self.seal(lib, "shellcheck-gate", "qargi-baseline 0.0.1")
+            put(os.path.join(lib, "skills", "shellcheck-gate", "SKILL.md"), "---\nname: shellcheck-gate\ndescription: Edited after the seed, again.\n---\n")
+        fx = Fixture(extra=packs)
+        try:
+            out, rc = qargi(fx.env, "skill", "check", "alpha", "build")
+            got = self.lines(out)
+            self.assertEqual(sorted(ln.split(":")[0] for ln in got), ["stale skill gitflow-member", "stale skill shellcheck-gate"], out)   # in the order of the manifest, which is not sorted
+            for n in ("gitflow-member", "shellcheck-gate"):
+                ln = [x for x in got if x.startswith("stale skill %s:" % n)][0]
+                self.assertTrue(ln.endswith("it was edited, or the name is your own pack; to take the shipped text instead: qargi skill unlink %s (at each scope it is linked), "
+                                            "qargi skill remove %s, then qargi packs seed" % (n, n)), ln)
+        finally:
+            fx.close()
+
+    def test_a_copy_that_is_the_shipped_one_a_pack_of_another_name_and_a_tool_check_report_nothing(self):
+        def packs(lib):
+            shutil.copytree(os.path.join(self.SHIPPED, "skills", "gitflow-member"), os.path.join(lib, "skills", "gitflow-member"))
+            put(os.path.join(lib, "skills", "gitflow-member", ".pack.json"), json.dumps({"kind": "skill", "source": "qargi-baseline 0.0.1", "sha256": "0", "compatible_providers": ["any"]}))
+            self.seal(lib, "gitflow-member", "qargi-baseline 0.0.1")
+            skill(lib, "my-own-pack")
+            self.seal(lib, "my-own-pack", "created", shipped=False)
+            tool(lib, "t-ok", TOOL)
+        fx = Fixture(extra=packs)
+        try:
+            out, rc = qargi(fx.env, "skill", "check", "alpha", "build")
+            self.assertEqual((out, rc), ("ok   skill:gitflow-member\nok   skill:my-own-pack\n", 0))
+            out, rc = qargi(fx.env, "tool", "check", "alpha", "build")
+            self.assertEqual(self.lines(out), [])
+        finally:
+            fx.close()
+
+    def test_the_report_comes_with_a_failing_check_and_does_not_change_its_status(self):
+        def packs(lib):
+            skill(lib, "gitflow-member", md="---\nname: gitflow-member\ndescription: Old <b>.\n---\n")
+            self.seal(lib, "gitflow-member", "qargi-baseline 0.0.1")
+        fx = Fixture(extra=packs)
+        try:
+            out, rc = qargi(fx.env, "skill", "check", "alpha", "build")
+            self.assertEqual(rc, 1, out)
+            self.assertIn("skill:gitflow-member: FAIL: SKILL.md description holds an XML-like tag", out)
+            self.assertEqual(len(self.lines(out)), 1, out)
+        finally:
+            fx.close()
+
+    def test_the_verb_reads_only_and_ignores_what_is_not_a_baseline(self):
+        d = tempfile.mkdtemp(prefix="pc.")
+        try:
+            lib, ship = os.path.join(d, "lib"), os.path.join(d, "ship")
+            skill(lib, "a-pack", md="---\nname: a-pack\ndescription: Library text.\n---\n")
+            self.seal(lib, "a-pack", "qargi-baseline 0.0.1")
+            self.assertEqual(C.stale(ship, lib), [])                                       # no baseline
+            put(os.path.join(ship, "baseline.json"), "not json")
+            self.assertEqual(C.stale(ship, lib), [])
+            put(os.path.join(ship, "baseline.json"), json.dumps({"schema": 1, "packs": [
+                "x", {"kind": "tool", "name": "a-pack"}, {"kind": "skill", "name": "../a-pack", "compatible_providers": ["any"]},
+                {"kind": "skill", "name": "a-pack", "compatible_providers": "any"}, {"kind": "skill", "name": "no-copy", "compatible_providers": ["any"]},
+                {"kind": "skill", "name": "a-pack", "compatible_providers": ["any"]}]}))
+            put(os.path.join(ship, "skills", "no-copy", "SKILL.md"), GOOD)
+            self.assertEqual(C.stale(ship, lib), [])                                       # a-pack has no shipped directory
+            put(os.path.join(ship, "skills", "a-pack", "SKILL.md"), "---\nname: a-pack\ndescription: Shipped text.\n---\n")
+            self.assertEqual(len(C.stale(ship, lib)), 1)
+            put(os.path.join(lib, "tools", "a-pack.json"), "{}")                           # the name belongs to a tool pack
+            self.assertEqual(C.stale(ship, lib), [])
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
 
 
 if __name__ == "__main__":

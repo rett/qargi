@@ -1,0 +1,44 @@
+{
+ "schema": 4,
+ "kind": "qargi-marshal-status",
+ "project": "app",
+ "integrity": "off",
+ "backend": "local",
+ "remote": "none",
+ "features": [
+  {
+   "feature": "f1",
+   "project": "app",
+   "status": "active",
+   "lead": null,
+   "lease": "stale",
+   "lease_clock": "wall",
+   "minutes_since_renewal": null,
+   "ttl_minutes": 15,
+   "renewed_at": null,
+   "rev": 2,
+   "branch": true,
+   "ghost": false,
+   "updated_by": "alice",
+   "purpose": "",
+   "goal": "the first goal",
+   "plan": "step one, step two",
+   "note": "a note",
+   "finished_at": null
+  }
+ ],
+ "agent_unattributed": [
+  {
+   "branch": "agent/x1",
+   "base": "feature/none"
+  }
+ ],
+ "instance": null,
+ "instance_state": "ok",
+ "instance_bind": null,
+ "old_records": 0,
+ "observed_at": "1970-01-12T15:33:40Z",
+ "snapshot": "5555555555555555555555555555555555555555555555555555555555555555",
+ "fetched_at": null,
+ "project_id": null
+}

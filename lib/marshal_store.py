@@ -69,13 +69,19 @@ changed, try again; only the refs backend returns it).
 The refusals of status and check (not of the other verbs) print, on standard error, the contract line and the block of lib/refusals.json, then the sentence
 above: marshal-feature-unknown, marshal-feature-held, marshal-remote-unreachable (exit 3) and, for every other refusal, marshal-refused. The exit status is the
 exception's, whatever the rendering does: when it fails for any reason only the sentence is printed (report_refusal), so a refusal is never taken for a defect.
-status and check take --json: one document of the kind qargi-marshal-status or qargi-marshal-check (lib/kinds), built in memory, dumped without NaN and checked against
+status and check take --json: one document of the kind qargi-marshal-status or qargi-marshal-check (lib/kinds, schema 4), built in memory, dumped without NaN and checked against
 its registry file before anything is printed; a record that holds a value the shape does not allow is exit 70 with one line (never a document), and a stdout that
-cannot take the document is exit 1 with one plain line. `integrity` is the integrity setting of the project (off, advisory, strict); `remote` says whether the answer was checked against the remote of the shared records (none, checked,
+cannot take the document is exit 1 with one plain line. Four fields say where the answer comes from: `observed_at` (this machine's wall clock when the call began reading),
+`snapshot` (the sha256 of the sorted lines that name what the answer was computed from: on the refs backend every ref of the cache with its oid, the old refs, each local
+record file read, the observation cache as used and, with integrity on, the acceptance marks and the allowed signers; on the local backend each record file read, `-` for a file
+that was not there), `fetched_at` (refs: when this machine last fetched the shared records successfully, which is `observed_at` when this call fetched; local: null) and
+`project_id` (the id in the project's answers, which lib/marshal.sh passes as --project-id; null when the answers have none). A record file is read once per call (read_file),
+and every parse of it in the call uses those bytes, so the digest is of what the row was made from. A git that cannot list the refs of the cache ends the call with exit 70 and
+no document: an empty store is never read from a failure. `integrity` is the integrity setting of the project (off, advisory, strict); `remote` says whether the answer was checked against the remote of the shared records (none, checked,
 unchecked, not-asked). status and check also take --no-write: the call writes nothing (a record whose branch is gone is not marked abandoned, no audit line, no cache of
 the remote records, no lock file) and fetches nothing (it implies --no-fetch), so `remote` is not-asked. A lease age is a whole number of minutes on every backend.
 Run through lib/marshal.sh; python3 -I, standard library only."""
-import argparse, calendar, fcntl, io, json, os, re, subprocess, sys, time
+import argparse, calendar, fcntl, hashlib, io, json, os, re, subprocess, sys, time
 
 FMT = "%Y-%m-%dT%H:%M:%SZ"
 RECORD_V = 2          # the shape of a record of this release: {"record": 2, lead: {id, instance, since, ...}}; a record without it was written before 0.3.11 and is ignored
@@ -101,6 +107,10 @@ class Refuse(Exception):
 
 class Defect(Exception):
     """The document a verb was about to print breaks its registry file (lib/kinds), or cannot be written as JSON: exit 70, one line, no traceback and no document."""
+
+
+class CacheDefect(Defect):
+    """The cache of the shared records cannot be listed (git for-each-ref failed): exit 70 for status and check; the handoff falls back to the local records."""
 
 
 class Unwritable(Exception):
@@ -161,6 +171,8 @@ class Ctx:
         self.id = given or (self.instance or "")          # anonymous: the instance id; with no instance (a read, or a dry run) it is empty and nothing is mine
         self._worktree = None
         self.git_memo = None        # {git arguments: output} while a listing runs (gather): the repository is not changed meanwhile
+        self.read_bytes = {}        # {path: bytes of the record file as read, or None when it was not there}: one read of a path for each call (read_file), the digest of `snapshot`
+        self.project_id = getattr(a, "project_id", "") or None      # the id of the project's answers (lib/marshal.sh passes it); None: the answers hold none yet
         self.t = now()
         if self.no_write and self.be.refs:
             self.be.dry, self.be.persist = True, False        # the cache of the remote records is read, never written (a lock file is not made)
@@ -208,10 +220,30 @@ class Ctx:
 
 # ---- records -------------------------------------------------------------------------------------------------------
 
-def read_rec(path):
+def read_file(ctx, path):
+    """The bytes of the record file at PATH, or None when it is not there: read once for each call, kept in ctx.read_bytes, and every later parse in the call uses the
+    same bytes (so `snapshot` is the digest of what the answer was made from). Another error is a refusal."""
+    if path not in ctx.read_bytes:
+        try:
+            with open(path, "rb") as f:
+                ctx.read_bytes[path] = f.read()
+        except FileNotFoundError:
+            ctx.read_bytes[path] = None
+        except OSError as e:
+            raise Refuse("the record %s cannot be read (%s); fix or remove it" % (path, e))
+    return ctx.read_bytes[path]
+
+
+def read_rec(path, ctx=None):
     try:
-        with open(path) as f:
-            r = json.load(f)
+        if ctx is not None:
+            raw = read_file(ctx, path)
+            if raw is None:
+                return None
+            r = json.loads(raw.decode("utf-8"))
+        else:
+            with open(path) as f:
+                r = json.load(f)
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as e:
@@ -236,10 +268,10 @@ def local_r2(rec):
                           and "user" not in ld and "host" not in ld)
 
 
-def r2_rec(path):
+def r2_rec(path, ctx=None):
     """The record of a local file; None when there is none or the file is of the shape before 0.3.11 (it is named in a warning, never read, replaced by a claim or a start).
-    Its values are shown as it holds them: one the document does not allow is a defect when a document is made (exit 70), as before."""
-    rec = read_rec(path)
+    Its values are shown as it holds them: one the document does not allow is a defect when a document is made (exit 70), as before. With ctx the bytes are the call's (read_file)."""
+    rec = read_rec(path, ctx)
     return rec if local_r2(rec) else None
 
 
@@ -408,7 +440,7 @@ class LocalBackend:
         return None if r is None else ctx.t - r
 
     def get(self, ctx, name):
-        return r2_rec(ctx.path(name))
+        return r2_rec(ctx.path(name), ctx)
 
     def names(self, ctx, history=False):
         names = set(open_features(ctx))
@@ -418,7 +450,7 @@ class LocalBackend:
                 if f.startswith(prefix) and f.endswith(".json"):
                     n = f[len(prefix):-5]
                     if NAME_RE.match(n):
-                        rec = r2_rec(os.path.join(ctx.state, "features", f))
+                        rec = r2_rec(os.path.join(ctx.state, "features", f), ctx)
                         if n in names or (rec and (history or rec.get("status") != "finished")):
                             names.add(n)
         except OSError:
@@ -431,7 +463,7 @@ class LocalBackend:
         try:
             for f in sorted(os.listdir(os.path.join(ctx.state, "features"))):
                 if f.startswith(prefix) and f.endswith(".json") and NAME_RE.match(f[len(prefix):-5]):
-                    rec = soft_rec(os.path.join(ctx.state, "features", f))
+                    rec = soft_rec(os.path.join(ctx.state, "features", f), ctx)
                     if rec is not None and not local_r2(rec):
                         out.append(f[len(prefix):-5])
         except OSError:
@@ -452,7 +484,8 @@ class LocalBackend:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path + ".lock", "a") as lk:
             fcntl.flock(lk, fcntl.LOCK_EX)
-            rec = r2_rec(path)             # a file of the shape before 0.3.11 is no record: the new one replaces it, nothing carried over
+            ctx.read_bytes.pop(path, None)  # this one reads fresh, under its lock; what it read, or then wrote, replaces the entry of the call
+            rec = r2_rec(path, ctx)        # a file of the shape before 0.3.11 is no record: the new one replaces it, nothing carried over
             rev0 = rec.get("rev", 0) if rec else 0
             if not isinstance(rev0, int):
                 rev0 = 0
@@ -461,21 +494,24 @@ class LocalBackend:
                 return res
             if (r2_rec(path) or {}).get("rev", 0) != (rec or {}).get("rev", 0):
                 raise Refuse("feature %s changed while it was being updated; try again" % name)
+            new.pop(MIRROR_KEY, None)      # what the local backend writes is a record of its own, not a copy of a shared one
             new["record"] = RECORD_V
             new["rev"] = rev0 + 1
             new["updated_at"] = iso(ctx.t)
             new["feature"], new["project"] = name, ctx.project
-            write_local(path, new)
+            ctx.read_bytes[path] = write_local(path, new)
             return res
 
 
 def write_local(path, rec):
+    """Write the record (a new file of mode 600 renamed over the name) -> the bytes written."""
+    data = (json.dumps(rec, indent=1) + "\n").encode("utf-8")
     tmp = "%s.tmp.%d" % (path, os.getpid())
-    with open(tmp, "w") as f:
-        json.dump(rec, f, indent=1)
-        f.write("\n")
+    with open(tmp, "wb") as f:
+        f.write(data)
     os.chmod(tmp, 0o600)
     os.replace(tmp, path)
+    return data
 
 
 INST_MOD = None
@@ -525,7 +561,8 @@ def names_text(names):
     return ", ".join(clean(n) for n in names[:5]) + (", ..." if len(names) > 5 else "")
 
 
-NOTE_KEYS = ("state", "done_seen")           # keys of the local note of a claim that was not pushed; never part of a pushed record
+MIRROR_KEY = "mirrored"                       # true in a local file that the refs backend wrote as a copy of a shared record (lib/marshal_refs.py reads it, as mirror_files); the local backend drops it when it rewrites the file
+NOTE_KEYS = ("state", "done_seen", MIRROR_KEY)   # keys of the local note of a claim that was not pushed, and the mark of a copy; never part of a pushed record
 REFS_MOD = None
 
 
@@ -575,9 +612,9 @@ def sanitize(v):
     return v
 
 
-def soft_rec(path):
+def soft_rec(path, ctx=None):
     try:
-        return read_rec(path)
+        return read_rec(path, ctx)
     except Refuse:
         return None
 
@@ -854,6 +891,7 @@ class RefsBackend:
         self.heads = {}
         self.warned = set()
         self.old = []                 # the names under refs/qargi/features/ as of the last read: records of the shape before 0.3.11, never read
+        self.source_lines = set()     # the lines of `snapshot` that the last read of the cache gives (ref, old, observed, marks, signers); the local record files are the call's (Ctx.read_bytes)
 
     # -- the cache
     def repo_lock(self, ctx):
@@ -893,18 +931,31 @@ class RefsBackend:
                 if ok and self.persist:
                     R.stamp_write(ctx.state, ctx.project, self.remote, iso(ctx.t))
             heads = self.heads = {}
-            self.old = R.old_refs(ctx.repo)
-            guard = Integrity(self, ctx) if self.integrity != "off" else None
-            feats, done, ignored = R.read(ctx.repo, sane, guard.verify if guard else None, heads, guard.prefetch if guard else None)
+            try:
+                self.old = R.old_refs(ctx.repo)
+                guard = Integrity(self, ctx) if self.integrity != "off" else None
+                # what the integrity reading is made from: the signers (which verify reads), now; the marks (which settle reads and moves) after settle, see below
+                lines = {"signers " + file_digest(guard.signers)} if guard else set()
+                feats, done, ignored = R.read(ctx.repo, sane, guard.verify if guard else None, heads, guard.prefetch if guard else None)
+            except R.CacheUnreadable as e:
+                raise CacheDefect("the cache of the shared records cannot be read: %s" % e)
             bad = {r.rsplit("/", 1)[1] for r, _ in ignored if r.startswith("refs/qargi/r2/features/") and R.name_ok(r.rsplit("/", 1)[1])}
             if guard:
                 view, based, bad = guard.settle(feats, done, ignored, heads, self.persist, ctx.name)
                 notes, self.doubts = guard.notes, guard.doubts
+                # the marks as settle leaves them, not as it found them: a machine with no marks file gets one from its first call, and a digest of the file
+                # before that call would make the first two calls with no change differ; settle only raises a mark for a record it accepts, and the call after
+                # reads the same records against the marks this call left, so the two agree (with persist off settle writes nothing, and this is the file as read)
+                lines.add("marks " + file_digest(guard.marks_path))
             else:
                 view = based = {n: dict(rec, _oid=o, _acc=o) for n, (o, rec) in feats.items()}
                 notes, self.doubts = [], {}
             # the timer counts the oid of the record a write builds on: a junk or replayed push changes the head, not that oid
-            ages = R.observed(ctx.state, ctx.project, {n: e.get("_key", e["_acc"]) for n, e in based.items()}, persist=self.persist)
+            used = {}
+            ages = R.observed(ctx.state, ctx.project, {n: e.get("_key", e["_acc"]) for n, e in based.items()}, persist=self.persist, used=used)
+            lines |= {"ref %s %s" % (r, o) for r, o in heads.items()} | {"old " + R.OLD_FEATURES + n for n in self.old}
+            lines.add("observed " + hashlib.sha256(json.dumps(used, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest())
+            self.source_lines = lines
         finally:
             if lk is not None:
                 lk.close()
@@ -952,8 +1003,8 @@ class RefsBackend:
         return list(self.old)
 
     def provisional(self, ctx, name):
-        rec = soft_rec(ctx.path(name))
-        return rec if rec and rec.get("state") == "provisional" and is_r2(rec) else None
+        rec = soft_rec(ctx.path(name), ctx)
+        return rec if rec and rec.get("state") == "provisional" and local_r2(rec) else None
 
     def get(self, ctx, name):
         snap = self.snapshot(ctx)
@@ -996,12 +1047,15 @@ class RefsBackend:
 
     def mirror(self, ctx, name, rec, state=None):
         """Write the local file. A provisional note also keeps the done/<name> oid the cache showed when the claim was made: a
-        claim is dropped on settling only when another machine finished the feature since."""
+        claim is dropped on settling only when another machine finished the feature since. A copy of a shared record carries "mirrored": true, which tells it from a record
+        the local backend wrote (a change of remote removes the copies and keeps those)."""
         rec = {k: v for k, v in rec.items() if not k.startswith("_") and k not in NOTE_KEYS}
         if state:
             rec["state"] = state
             if state == "provisional":
                 rec["done_seen"] = self.done_oid(name)
+        else:
+            rec[MIRROR_KEY] = True
         write_local(ctx.path(name), rec)
 
     def signer(self, ctx):
@@ -1057,8 +1111,9 @@ class RefsBackend:
         retried, last = False, ""
         signer = self.signer(ctx)
         old_prov = soft_rec(path)
-        if old_prov and old_prov.get("state") == "provisional" and not is_r2(old_prov):
-            # a claim that was never pushed, made before 0.3.11: it is never pushed or adopted (its lead has no instance), only dropped
+        if old_prov and old_prov.get("state") == "provisional" and not local_r2(old_prov):
+            # a claim that was never pushed, of the shape before 0.3.11 (no "record": 2, or a lead with a user or a host, or one with no valid instance): it is never pushed or
+            # adopted (a shared record names no user and no host), only dropped
             os.unlink(path)
             print("qargi: the provisional claim of %s was made before 0.3.11 and was dropped, not pushed: claim it again" % name, file=sys.stderr)
         for _ in range(5):
@@ -1068,6 +1123,7 @@ class RefsBackend:
                 raise Refuse("refs/qargi/r2/features/%s exists on the remote but holds no valid record (see the warning above): ask whoever owns the remote to remove it%s" % (
                     name, "; an unsigned record from before integrity was switched on is signed by the owner with: qargi marshal resign %s --approved WORDS" % name if self.integrity == "strict" else ""))
             remote = snap.base.get(name)
+            ctx.read_bytes.pop(path, None)                        # under the lock, and after this call's own writes (the note of a lost create race): read the file again
             prov = self.provisional(ctx, name)
             if prov is not None and why is None:
                 # settle a claim that was not pushed: complete it when the remote still has no such feature, adopt the remote's record when
@@ -1472,6 +1528,42 @@ def instance_fields(ctx):
             "old_records": len(ctx.be.old_names(ctx))}
 
 
+def file_digest(path):
+    """The sha256 of the file at path as it is now, or `-` when there is none (the marks and the allowed signers of `snapshot`)."""
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return "-"
+
+
+def snapshot_digest(ctx):
+    """`snapshot` of a document: the sha256 of the sorted, distinct lines that say what the answer was computed from, each ending in a newline. Local record files:
+    `local FEATURE DIGEST` for each one the call read (DIGEST `-`: it was not there). The refs backend adds the lines of its last read of the cache (see RefsBackend.load)."""
+    lines = set(getattr(ctx.be, "source_lines", ()))
+    prefix = os.path.join(ctx.state, "features", ctx.project + "-")
+    for path, data in ctx.read_bytes.items():
+        if path.startswith(prefix) and path.endswith(".json"):
+            lines.add("local %s %s" % (path[len(prefix):-5], "-" if data is None else hashlib.sha256(data).hexdigest()))
+    return hashlib.sha256("".join(l + "\n" for l in sorted(lines)).encode("utf-8")).hexdigest()
+
+
+def fetched_at(ctx):
+    """When this machine last fetched the shared records successfully (refs), or null (local). A call that checked the remote fetched now: this call's time, also under
+    QARGI_DRY=1, where the stamp is not written. Any other call says what the stamp says."""
+    if not ctx.be.refs:
+        return None
+    if remote_of(ctx) == "checked":
+        return iso(ctx.t)
+    st = refs_mod().stamp_load(ctx.state, ctx.project)
+    return st.get("fetched_at") if st else None
+
+
+def source_fields(ctx):
+    """The fields of a status and a check document that say where the answer comes from: observed_at, snapshot, fetched_at and project_id (schema 4)."""
+    return {"observed_at": iso(ctx.t), "snapshot": snapshot_digest(ctx), "fetched_at": fetched_at(ctx), "project_id": ctx.project_id}
+
+
 JK = None
 
 
@@ -1623,8 +1715,8 @@ def v_status(ctx, a):
     # the agent branches of no open feature are said once, after the features, never under each of them
     ua = [] if a.brief else [{"branch": b, "base": base} for b, base in unattributed_agents(ctx)]
     if a.json:
-        write_stdout(json_document("qargi-marshal-status", {"schema": 3, "kind": "qargi-marshal-status", "project": ctx.project, "integrity": ctx.be.integrity, "backend": backend_of(ctx),
-                                                           "remote": remote_of(ctx), "features": [d for _, d, _ in items], "agent_unattributed": ua, **instance_fields(ctx)}))
+        write_stdout(json_document("qargi-marshal-status", {"schema": 4, "kind": "qargi-marshal-status", "project": ctx.project, "integrity": ctx.be.integrity, "backend": backend_of(ctx),
+                                                           "remote": remote_of(ctx), "features": [d for _, d, _ in items], "agent_unattributed": ua, **instance_fields(ctx), **source_fields(ctx)}))
         return
     if not items:
         print("no open features (qargi feature start NAME)")
@@ -1970,9 +2062,9 @@ def v_check(ctx, a):
             say_warning(ctx, w)       # the document carries them too: a person watching standard error still sees them
         answer = "yours" if is_me(ctx, ld) else ("free-stale" if ld else "free")
         if a.json:
-            write_stdout(json_document("qargi-marshal-check", {"schema": 3, "kind": "qargi-marshal-check", "project": ctx.project, "integrity": ctx.be.integrity, "backend": backend_of(ctx),
+            write_stdout(json_document("qargi-marshal-check", {"schema": 4, "kind": "qargi-marshal-check", "project": ctx.project, "integrity": ctx.be.integrity, "backend": backend_of(ctx),
                                                               "remote": remote_of(ctx), "feature": a.name, "answer": answer,
-                                                              "lead": d["lead"] if answer == "free-stale" else None, "warnings": warns, **instance_fields(ctx)}))
+                                                              "lead": d["lead"] if answer == "free-stale" else None, "warnings": warns, **instance_fields(ctx), **source_fields(ctx)}))
             return
         print({"yours": "yours", "free-stale": "free (the lead %s is stale)" % clean((ld or {}).get("id")), "free": "free"}[answer])
         return
@@ -1986,8 +2078,8 @@ def v_check(ctx, a):
             say_warning(ctx, w)
         rows.append(dict({k: v for k, v in d.items() if k not in DERIVED}, warnings=warns))
     if a.json:
-        write_stdout(json_document("qargi-marshal-check", {"schema": 3, "kind": "qargi-marshal-check", "project": ctx.project, "integrity": ctx.be.integrity, "backend": backend_of(ctx),
-                                                          "remote": remote_of(ctx), "feature": None, "answer": None, "lead": None, "warnings": [], "features": rows, **instance_fields(ctx)}))
+        write_stdout(json_document("qargi-marshal-check", {"schema": 4, "kind": "qargi-marshal-check", "project": ctx.project, "integrity": ctx.be.integrity, "backend": backend_of(ctx),
+                                                          "remote": remote_of(ctx), "feature": None, "answer": None, "lead": None, "warnings": [], "features": rows, **instance_fields(ctx), **source_fields(ctx)}))
     elif not items:
         print("no open features")
 
@@ -2180,7 +2272,7 @@ def old_provisional(a):
     for f in entries:
         if f.startswith(prefix) and f.endswith(".json") and NAME_RE.match(f[len(prefix):-5]):
             rec = soft_rec(os.path.join(a.state, "features", f))
-            if rec and rec.get("state") == "provisional" and rec.get("record") != RECORD_V:
+            if rec and rec.get("state") == "provisional" and not local_r2(rec):
                 out.append(f[len(prefix):-5])
     return out
 
@@ -2246,6 +2338,7 @@ def main(argv):
     p.add_argument('--expect-head', dest="expect_head")
     p.add_argument('--need-remote', dest="need_remote", action="store_true")
     p.add_argument('--no-write', dest="no_write", action="store_true")
+    p.add_argument('--project-id', dest="project_id", default="")
     p.add_argument('--integrity'), p.add_argument('--words')
     a = p.parse_intermixed_args(argv)   # NAME comes after the options: Python before 3.13 would take an empty optional positional too early
     plan_verbs = ("instance-ensure", "enable-check", "enable-apply", "switch-check")         # the verbs of the machine or of enable: no feature, no backend

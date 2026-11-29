@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The live lint of the JSON kinds (lib/kinds): the real output of every pinned verb, on both backends of the marshal, is what its registry file
 # and the fixtures of tests/fixtures/json say. The static lint (tests/test_json_registry.py) compares files with files; this one runs the verbs.
-#   1. the page docs/reference/json-output.md says what each verb writes, in the words of the registry files;
+#   1. the page docs/reference/json-output.md says what each form of each verb writes, in the words of the registry files (a row for each form with
+#      its targets, and a row for each target of the vocabulary);
 #   2. the fixed scenario of tests/fixtures/json/scenario.sh (a local project, one with many features and a shared refs one, the clocks held) is run
 #      for real, and its output is what the golden files hold, byte for byte once the values of the machine are replaced (a new field in the code
 #      fails here until the registry and the golden files follow in the same change), and each output file validates against its registry file
@@ -82,12 +83,18 @@ lint() {
   [ -z "$d" ] || { echo "$3: fields the registry does not name: $(echo "$d" | tr '\n' ' ')"; return 1; }
 }
 
-# ================================================================ (1) the page says what each verb writes, in the words of the registry
+# ================================================================ (1) the page says what each form writes, in the words of the registry
+PAGE=docs/reference/json-output.md
 for k in $KINDS; do
-  w=$(jq -r .writes "lib/kinds/$k.json" | tr -d '`')      # the page is compared without its backticks, so the sentence is too
-  tr -d '`' < docs/reference/json-output.md | grep -qF -e "$w" && ok "docs/reference/json-output.md holds the writes sentence of $k" || no "docs/reference/json-output.md does not hold the writes sentence of $k: $w"
-  grep -qF -e "\`$k\`" docs/reference/json-output.md && ok "the page names $k" || no "the page does not name $k"
+  grep -qF -e "\`$k\`" "$PAGE" && ok "the page names $k" || no "the page does not name $k"
+  # a row | `KIND` | `FORM` | targets | for every form of the kind, and the registry's `forms` on the page for the kinds that have options
+  while IFS=$'\t' read -r form cell; do
+    grep -qxF -e "| \`$k\` | \`$form\` | $cell |" "$PAGE" && ok "the page has the row of $k: $form" || no "the page has no row '| \`$k\` | \`$form\` | $cell |'"
+  done < <(jq -r '.writes | to_entries[] | [.key, (if .value == "emitter" then "the document is printed by other verbs; what was written is theirs" elif (.value | length) == 0 then "nothing" else (.value | map("`" + .target + "`") | join(", ")) end)] | @tsv' "lib/kinds/$k.json")
 done
+while IFS=$'\t' read -r target what; do
+  grep -qxF -e "| \`$target\` | $what |" "$PAGE" && ok "the page has the row of the target $target" || no "the page has no row '| \`$target\` | $what |'"
+done < <(python3 -I -c 'import sys; sys.path.insert(0, "lib"); import jsonkind; print("\n".join("%s\t%s" % kv for kv in jsonkind.WRITE_TARGETS.items()))')
 
 # ================================================================ (2) the scenario: real output, byte for byte the golden files, and valid
 # the scratch directory of the scenario is padded to a fixed length by the test it runs in, so TMPDIR must be short enough for that
@@ -101,7 +108,7 @@ for f in "$T"/raw/*; do
   k=$(kind_of "$f"); n=$((n + 1))
   msg=$(lint "$k" "$f" "$(basename "$f")") && ok "scenario $(basename "$f"): one valid $k document, no field the registry does not name" || no "scenario: $msg"
 done
-[ "$n" = 21 ] && ok "the scenario printed the 21 documents of the four kinds" || no "the scenario printed $n files, not 21"
+[ "$n" = 24 ] && ok "the scenario printed the 24 documents of the four kinds" || no "the scenario printed $n files, not 24"
 
 # ================================================================ (3) the local backend
 NOW=1000000
@@ -133,13 +140,13 @@ doc() { [ "$RC" = 0 ] || { echo "$2: exit $RC: $(head -c 300 "$T/e")"; return 1;
 L marshal claim f1 --as alice --goal "the goal" && [ "$RC" = 0 ] || no "setup: claim f1 ($RC): $(cat "$T/e")"
 NOW=$((NOW + 600))
 L marshal status --all --json
-msg=$(doc qargi-marshal-status "status --all --json") && jq -e '.kind == "qargi-marshal-status" and .schema == 3 and .integrity == "off" and .backend == "local" and .remote == "none" and (.features | length) == 3 and .instance_state == "ok" and (.instance | test("^[0-9a-f]{32}$")) and (.instance_bind | IN("machine", "none")) and .old_records == 0 and (.instance as $i | [.features[] | select(.lead != null) | .lead.instance] | all(. == $i))' "$T/o" >/dev/null \
+msg=$(doc qargi-marshal-status "status --all --json") && jq -e '.kind == "qargi-marshal-status" and .schema == 4 and .project_id == null and .fetched_at == null and (.observed_at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$")) and (.snapshot | test("^[0-9a-f]{64}$")) and .integrity == "off" and .backend == "local" and .remote == "none" and (.features | length) == 3 and .instance_state == "ok" and (.instance | test("^[0-9a-f]{32}$")) and (.instance_bind | IN("machine", "none")) and .old_records == 0 and (.instance as $i | [.features[] | select(.lead != null) | .lead.instance] | all(. == $i))' "$T/o" >/dev/null \
   && ok "local: status --all --json is one valid document, three rows, integrity off, backend local, remote none, the instance id of this state, old_records 0" || no "local status --all: ${msg:-$(head -c 300 "$T/o")}"
 L marshal status f1 --json
 msg=$(doc qargi-marshal-status "status f1 --json") && jq -e '(.features | length) == 1 and .features[0].lease_clock == "wall" and (.features[0].minutes_since_renewal | . == 10)' "$T/o" >/dev/null \
   && ok "local: status NAME --json is the same shape with one row; minutes_since_renewal is the integer 10 on the wall clock" || no "local status f1: ${msg:-$(head -c 300 "$T/o")}"
 L marshal check f1 --as alice --json
-msg=$(doc qargi-marshal-check "check f1 --json") && jq -e '.kind == "qargi-marshal-check" and .schema == 3 and .integrity == "off" and .answer == "yours" and (has("verb") | not) and .instance_state == "ok" and .old_records == 0' "$T/o" >/dev/null \
+msg=$(doc qargi-marshal-check "check f1 --json") && jq -e '.kind == "qargi-marshal-check" and .schema == 4 and .integrity == "off" and .answer == "yours" and (has("verb") | not) and .instance_state == "ok" and .old_records == 0' "$T/o" >/dev/null \
   && ok "local: check NAME --json is a qargi-marshal-check document (the command table leaves --json alone), answer yours" || no "local check f1: ${msg:-$(head -c 300 "$T/o")}"
 L marshal check --json
 msg=$(doc qargi-marshal-check "check --json") && jq -e '.answer == null and (.features | length) == 3' "$T/o" >/dev/null && ok "local: check --json (no NAME) has one row for each open feature" || no "local check all: ${msg:-$(head -c 300 "$T/o")}"
@@ -193,7 +200,7 @@ msg=$(doc qargi-marshal-status "status --all --json (the first read)") && jq -e 
   && ok "refs: the first read on a machine reports 0 minutes" || no "refs first read: ${msg:-$(jq -c '.features[0]' "$T/o")}"
 MONO=1600
 XE marshal status --all --json
-msg=$(doc qargi-marshal-status "status --all --json") && jq -e '.backend == "refs" and .remote == "checked" and (.features[] | select(.feature == "r1") | .lease_clock == "observed-here")' "$T/o" >/dev/null \
+msg=$(doc qargi-marshal-status "status --all --json") && jq -e '.backend == "refs" and .remote == "checked" and .fetched_at == .observed_at and (.features[] | select(.feature == "r1") | .lease_clock == "observed-here")' "$T/o" >/dev/null \
   && ok "refs: status --all --json is valid: backend refs, remote checked, lease_clock observed-here" || no "refs status: ${msg:-$(head -c 300 "$T/o")}"
 jq -e '.features[] | select(.feature == "r1") | .minutes_since_renewal | . == 10' "$T/o" >/dev/null && ! grep -Eq '"minutes_since_renewal": *-?[0-9]+[.eE]' "$T/o" \
   && ok "refs: with the monotonic clock held, minutes_since_renewal is the integer 10, not a float" || no "refs minutes_since_renewal: $(jq -c '.features[] | select(.feature == "r1")' "$T/o" | head -c 400)"

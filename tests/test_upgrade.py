@@ -9,6 +9,7 @@ GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
 INSTALL = '#!/bin/sh\necho "$@" >> "$QARGI_TEST_MARK"\n'
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 import install_record as IR  # noqa: E402
+import packs_check as PC  # noqa: E402
 
 
 def git(cwd, *a):
@@ -264,6 +265,98 @@ class T(unittest.TestCase):
             self.assertIn("cannot be read", r.stderr)
             self.assertNotIn("plan token", r.stdout)
         self.assertFalse(os.path.exists(self.mark))
+
+    def ship(self, names, compat=("any",)):
+        """Ship the skills NAMES in packs/ of the origin: a baseline manifest and one SKILL.md each, saying `text of NAME`."""
+        for n in names:
+            d = os.path.join(self.origin, "packs", "skills", n)
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, "SKILL.md"), "w") as f:
+                f.write("---\nname: %s\ndescription: Use when testing %s.\n---\ntext of %s\n" % (n, n, n))
+        with open(os.path.join(self.origin, "packs", "baseline.json"), "w") as f:
+            json.dump({"schema": 1, "packs": [{"kind": "skill", "name": n, "propose": "x", "compatible_providers": list(compat)} for n in names]}, f)
+
+    def library(self, name, text, source="qargi-baseline 0.1.0", sealed=True, shipped=True):
+        """A skill in the user's library: SKILL.md saying `text`, and a record that approves its content (as seed and seal write it)."""
+        d = os.path.join(self.conf, "packs", "skills", name)
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "SKILL.md"), "w") as f:
+            f.write("---\nname: %s\ndescription: Use when testing %s.\n---\n%s\n" % (name, name, text))
+        rec = {"kind": "skill", "source": source, "sha256": "0" * 16, "stored": "2026-01-01T00:00:00Z", "compatible_providers": ["any"]}
+        with open(os.path.join(d, ".pack.json"), "w") as f:
+            json.dump(rec, f)
+        h = PC.content_hash(d)
+        rec["sha256"] = h if sealed else "0" * 16
+        if shipped:
+            rec["shipped"] = h
+        with open(os.path.join(d, ".pack.json"), "w") as f:
+            json.dump(rec, f)
+        return d
+
+    def tree(self):
+        """Every file of the library and its bytes: what a report-only verb must leave as it is."""
+        out = {}
+        for dp, _, fns in os.walk(os.path.join(self.conf, "packs")):
+            for fn in fns:
+                with open(os.path.join(dp, fn), "rb") as f:
+                    out[os.path.join(dp, fn)] = f.read()
+        return out
+
+    def apply_upgrade(self):
+        tok = self.plan_token(self.q("--branch", "develop").stdout)
+        return self.q("--branch", "develop", "--plan", tok, "--approved", "go")
+
+    def test_the_end_of_the_upgrade_reports_the_library_copies_that_differ_from_the_shipped_ones(self):
+        """One line per shipped skill whose copy in the library differs, naming the pack and the command that takes the shipped text; the plan says
+        nothing; the library is not changed."""
+        self.ship(["old-pack", "edited-pack", "same-pack", "absent-pack"])
+        self.commit("0.2.0", "ships packs")
+        self.library("old-pack", "an older text")                                          # an untouched shipped copy of an older text
+        self.library("edited-pack", "my own text", sealed=False)                           # edited and not sealed
+        d = self.library("same-pack", "text of same-pack")                                 # the shipped text itself
+        self.library("mine", "only mine", source="created", shipped=False)                 # not a shipped name
+        before = self.tree()
+        plan = self.q("--branch", "develop")
+        self.assertNotIn("stale", plan.stdout)
+        r = self.apply_upgrade()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        lines = [ln for ln in r.stdout.splitlines() if "stale skill" in ln]
+        self.assertEqual(len(lines), 2, r.stdout)
+        self.assertIn("skills in your library that differ from the shipped ones (nothing was changed):", r.stdout)
+        self.assertRegex(lines[0], r"^  stale skill old-pack: .*older shipped copy.*: qargi packs seed \(a plan, then --approved\)$")
+        self.assertRegex(lines[1], r"^  stale skill edited-pack: .*edited.*qargi skill unlink edited-pack .*qargi skill remove edited-pack, then qargi packs seed$")
+        self.assertNotIn("same-pack", r.stdout)
+        self.assertNotIn("absent-pack", r.stdout)
+        self.assertNotIn("mine", r.stdout)
+        self.assertEqual(self.tree(), before)
+        self.assertTrue(os.path.isdir(d))
+
+    def test_no_report_when_the_library_has_no_differing_copy(self):
+        self.ship(["same-pack"])
+        self.commit("0.2.0", "ships packs")
+        r = self.apply_upgrade()                                                           # no library at all
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("stale", r.stdout)
+        self.library("same-pack", "text of same-pack")
+        self.commit("0.3.0", "again")
+        r = self.apply_upgrade()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("stale", r.stdout + r.stderr)
+        self.assertNotIn("differ from the shipped", r.stdout)
+
+    def test_a_checkout_with_no_baseline_or_a_broken_one_says_nothing_and_does_not_fail_the_upgrade(self):
+        self.library("old-pack", "an older text")
+        self.commit("0.2.0", "no packs")
+        r = self.apply_upgrade()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("stale", r.stdout)
+        os.makedirs(os.path.join(self.origin, "packs"), exist_ok=True)
+        with open(os.path.join(self.origin, "packs", "baseline.json"), "w") as f:
+            f.write("not json")
+        self.commit("0.3.0", "broken manifest")
+        r = self.apply_upgrade()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("stale", r.stdout + r.stderr)
 
     def test_guard_refuses_members(self):
         for cmd in ("qargi upgrade --branch develop", "bash lib/upgrade.sh --tag v1"):

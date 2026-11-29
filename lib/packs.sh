@@ -198,6 +198,9 @@ review() { # kind path [compat-json [tool-list-json]]: the declaration is the th
     head -1 "$p/SKILL.md" | grep -qx -- '---' || { echo "FAIL: SKILL.md has no front matter"; rc=1; }
     grep -q '^name: *[a-z0-9]' "$p/SKILL.md" || { echo "FAIL: SKILL.md front matter has no name"; rc=1; }
     grep -q '^description: *[^< ]' "$p/SKILL.md" || { echo "FAIL: SKILL.md front matter has no real description"; rc=1; }
+    # the name and the description as the cloud skills API takes them (an XML-like tag, the reserved words in the name): one table, in lib/packs_check.py
+    local fm; fm=$(python3 -I "$CHECKPY" skillmsgs "$p/SKILL.md") || { echo "FAIL: the front matter of SKILL.md could not be checked (lib/packs_check.py skillmsgs failed)"; rc=1; }
+    [ -z "$fm" ] || { echo "$fm" | showable; rc=1; }
     # the owner's policy for every pack: only text (no binary, archive, special file or symbolic link, no NUL byte, invalid UTF-8, control or
     # bidi character in a file or its name); the failures come escaped, from the same rules as the provider packs (conformance/review.py)
     pol=$(python3 -I "$REVIEWPY" policy "$p" 2>&1) || { echo "$pol"; rc=1; }
@@ -818,6 +821,8 @@ case "$VERB" in
     if [ -n "$any" ]; then :
     elif none_linked "$PRJ"; then echo "no pack is linked to any role of $PRJ"
     else echo "no $KIND packs reach $PRJ/$ROL"; fi
+    # the skills qargi ships (packs/) whose copy in the library differs from the shipped one: reported only, the library is changed with a plan (stale, packs_check.py)
+    [ "$KIND" != skill ] || python3 -I "$CHECKPY" stale "$(dirname "$(dirname "$(readlink -f "$0")")")/packs" "$PACKS" || true
     exit $rc;;
   remove)
     NAME=${NAME:-${ARGS[0]:-}}; P=$(item_path "$KIND" "$NAME"); [ -e "$P" ] || die "no such $KIND in the library"

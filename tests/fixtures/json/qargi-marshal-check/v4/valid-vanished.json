@@ -1,0 +1,29 @@
+{
+ "schema": 4,
+ "kind": "qargi-marshal-check",
+ "project": "app",
+ "integrity": "advisory",
+ "backend": "refs",
+ "remote": "checked",
+ "feature": "v1",
+ "answer": "free",
+ "lead": null,
+ "warnings": [
+  {
+   "text": "feature v1 has no lead (unled): claim or take it",
+   "severity": "info"
+  },
+  {
+   "text": "refs/qargi/r2/features/v1 vanished from the remote and there is no done/v1 that ends the record this machine accepted: it was deleted or rewound",
+   "severity": "damaging"
+  }
+ ],
+ "instance": "0123456789abcdef0123456789abcdef",
+ "instance_state": "ok",
+ "instance_bind": "machine",
+ "old_records": 0,
+ "observed_at": "1970-01-12T15:33:40Z",
+ "snapshot": "5555555555555555555555555555555555555555555555555555555555555555",
+ "fetched_at": "1970-01-12T15:33:40Z",
+ "project_id": "00112233445566778899aabbccddee03"
+}

@@ -456,6 +456,26 @@
       "message": "{verb} is refused: the project follows the {methodology} methodology, which has no feature, release or hotfix flow (its flow is plain, or cannot be read: qargi methodology check)",
       "next": {"lead": "work goes on a branch cut from the project's one long-lived branch: qargi local prepare, run and verify with --base BRANCH, qargi review check, save and apply, qargi local close and clean, and qargi backlog; the feature, release and hotfix verbs belong to a methodology of the git-flow shape", "host": "work goes on a branch cut from the project's one long-lived branch: qargi local prepare, run and verify with --base BRANCH, qargi review check, save and apply, qargi local close and clean, and qargi backlog; the feature, release and hotfix verbs belong to a methodology of the git-flow shape"}
     },
+    "project-id-change": {
+      "rule": "The id of a project is made once by qargi and no verb changes it",
+      "why": "the id tells one stored project from another and from a later project of the same name: an id that could be set, replaced or copied from another project's answers would make two projects one, or one project two",
+      "class": "project-rule",
+      "exit": 1,
+      "status": "live",
+      "fields": {"name": "label", "why": "enum:differs-from-stored,none-stored,set-or-unset,not-an-id"},
+      "message": "the id of project {name} is not changed or supplied from outside: nothing is stored ({why})",
+      "next": {"lead": "take id out of the file or the path: qargi project id {name} prints the stored id, and makes it when the project has none; to start the project over with another id, qargi project remove {name} and store it again", "host": "take id out of the file or the path: qargi project id {name} prints the stored id, and makes it when the project has none; to start the project over with another id, qargi project remove {name} and store it again"}
+    },
+    "project-id-taken": {
+      "rule": "No two projects of one machine hold the same id",
+      "why": "an id names one project: an import that gave a second project the id of another would make the two the same project to everything that keys on it",
+      "class": "project-rule",
+      "exit": 1,
+      "status": "live",
+      "fields": {"name": "label", "holder": "label"},
+      "message": "the answers of project {name} in the archive carry an id that the project {holder} already holds: nothing is imported",
+      "next": {"lead": "leave {name} out of the import (--project NAMES); when the archive holds the project stored here as {holder}, import it on a machine that has neither, or qargi project remove {holder} first and import again", "host": "leave {name} out of the import (--project NAMES); when the archive holds the project stored here as {holder}, import it on a machine that has neither, or qargi project remove {holder} first and import again"}
+    },
     "runtime-unusable": {
       "rule": "An extra runtime is sealed, local, started by a command, and not the project's own",
       "why": "qargi local run starts a member of an extra runtime itself, so it must be a definition qargi has reviewed that it can start",
@@ -1008,13 +1028,13 @@
       "next": {"lead": "report it to the owner; do not work round it", "host": "report it to the owner; do not work round it"}
     },
     "project-remove-unknown": {
-      "rule": "qargi project remove names a project with stored answers",
-      "why": "there is nothing to remove for a name that has no answers, and a misspelt name must not look like a removal",
+      "rule": "qargi project remove, set, unset and id name a project with stored answers",
+      "why": "a name that has no answers has nothing to remove, change or read, and a misspelt name must not look like a removal; a project that a removal took away while the verb waited on the lock of the answers does not come back",
       "class": "project-remove",
       "exit": 2,
       "status": "live",
-      "fields": {"name": "name"},
-      "message": "project remove is refused: no project named {name} has stored answers",
+      "fields": {"verb": "verb", "name": "name"},
+      "message": "{verb} is refused: no project named {name} has stored answers",
       "next": {"lead": "see the stored projects with qargi project list", "host": "see the stored projects with qargi project list"}
     },
     "project-remove-feature": {

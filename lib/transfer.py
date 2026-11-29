@@ -9,11 +9,13 @@ component. With a password the whole archive is encrypted by gpg (symmetric AES-
 never into an argument). Import reads the archive as untrusted data: names are checked, everything is extracted into
 memory, hashes must match, and nothing is written before the plan has been shown and you have said yes.
 """
-import datetime, getpass, hashlib, io, json, os, re, shutil, subprocess, sys, tarfile, termios, time
+import contextlib, datetime, getpass, hashlib, io, json, os, re, shutil, subprocess, sys, tarfile, termios, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import answers_lock  # noqa: E402  the lock of the stored answers of a project (the one helper of the Python writers)
 import paths as P  # noqa: E402  where the data lives
 import procenv as PE  # noqa: E402  the locked append to the audit log
+import refusal  # noqa: E402  the catalogue of refusals (lib/refusals.json): project-id-change and project-id-taken
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -683,6 +685,73 @@ def gate_answers(archive):
     return changed
 
 
+ID_RE = re.compile(r"[0-9a-f]{32}")
+
+
+def check_ids(archive, comps, projects):
+    """The project id of the answers an import would store (qargi project id NAME makes it, and no route changes it). Returns ({path: the entry with the
+    id the file must carry}, None), or ({}, (code, pairs, project)) for the refusal that stops the import before anything is written. For each project answers
+    file of the archive that the import takes (the config part, the selected projects):
+      - an id is stored for the project: an archive file with another is refused (project-id-change), one without takes the stored id;
+      - no id is stored (no stored project, or stored answers without one): the archive's id is kept, when it is 32 lower-case hex characters (else
+        project-id-change) and no other stored project, and no other project of the archive, holds it (else project-id-taken); a file with no id stays without."""
+    changed = {}
+    if "config" not in comps:
+        return changed, None
+    stored = {}
+    for n in project_files():
+        a = project_answers(n)
+        if isinstance(a, dict) and a.get("id") is not None:
+            stored[n] = a["id"]
+    held = {}
+    for path in sorted(archive):
+        m = re.fullmatch(r"config/projects/([^/]+)\.json", path)
+        if not m or not (archive[path][1] in projects or archive[path][1] is None):
+            continue
+        n = m.group(1)
+        try:
+            doc = json.loads(archive[path][0])
+        except ValueError:
+            continue
+        if not isinstance(doc, dict):
+            continue
+        theirs, mine = doc.get("id"), stored.get(n)
+        if mine is not None:
+            if theirs is not None and theirs != mine:
+                return {}, ("project-id-change", [("name", n), ("why", "differs-from-stored")], n)
+            if theirs is None:
+                doc["id"] = mine
+                changed[path] = (jdump(doc),) + tuple(archive[path][1:])
+            held.setdefault(mine, n)
+        elif theirs is not None:
+            if not (isinstance(theirs, str) and ID_RE.fullmatch(theirs)):
+                return {}, ("project-id-change", [("name", n), ("why", "not-an-id")], n)
+            other = next((s for s, i in stored.items() if s != n and i == theirs), None) or held.get(theirs)
+            if other:
+                return {}, ("project-id-taken", [("name", n), ("holder", other)], n)
+            held[theirs] = n
+    return changed, None
+
+
+def refuse_id(refused):
+    """Prints the refusal check_ids returned; its exit status."""
+    code, pairs, project = refused
+    if code == "project-id-taken":
+        return refusal.refuse("project-id-taken", pairs, verb="import", project=project)
+    return refusal.refuse("project-id-change", pairs, verb="import", project=project)
+
+
+def lock_answers(stack, names):
+    """Takes the lock of the answers of each project (lib/answers_lock.py, the lock of lib/project.sh answers_lock) in name order, on the ExitStack stack: the
+    locks are held until the stack is closed. A lock that cannot be taken stops the import, and the ones taken are let go."""
+    try:
+        for n in sorted(names):
+            stack.enter_context(answers_lock.held(CONF, n))
+    except answers_lock.LockError as e:
+        stack.close()
+        die(str(e))
+
+
 def memory_target(project, kind):
     return stores_of(project_answers(project)).get(kind) or ""
 
@@ -815,6 +884,12 @@ def cmd_import(args):
         projects = aprojects
     else:
         projects = pick(aprojects, "Which projects? (%s)" % ", ".join(aprojects), aprojects)
+    # the project id is kept in every mode: an archive that carries another id than the stored one, or an id another project holds, is refused whole; a file
+    # without an id takes the stored one. Looked at again, under the locks of the answers, before anything is written
+    ids, refused = check_ids(archive, comps, projects)
+    if refused:
+        return refuse_id(refused)
+    archive.update(ids)
     modes = {}
     for c in comps:
         if mode_arg:
@@ -860,13 +935,21 @@ def cmd_import(args):
         print("Nothing changed.")
         return 1
     approval = "interactive: confirmed at the terminal by %s at %s" % (getpass.getuser(), now())
-    done, bdir = apply_plan(plan, archive, projects)
+    # the answers are written under the lock of project.sh (a project id made, or a set done, since the plan was shown is not lost), and the ids are checked again under it
+    names = {re.fullmatch(r"config/projects/([^/]+)\.json", p).group(1) for p, a, c in plan if c == "config" and re.fullmatch(r"config/projects/([^/]+)\.json", p) and a in ("add", "change", "delete")}
+    with contextlib.ExitStack() as locks:
+        lock_answers(locks, names)
+        ids, refused = check_ids(archive, comps, projects)
+        if refused:
+            return refuse_id(refused)
+        archive.update(ids)
+        done, bdir = apply_plan(plan, archive, projects)
     audit("import", "%s from %s: %d added, %d changed, %d removed, %d appended" % (",".join(comps), os.path.basename(file), done["add"], done["change"], done["delete"], done["append"]), approval)
     print("\nDone: %d added, %d changed, %d removed. Backup of what was replaced: %s" % (done["add"], done["change"], done["delete"], bdir))
     if "memories" in comps:
         print("Check the stores with: qargi memory lint STORE_ID")
     if "config" in comps:
-        print("The project answers were imported as they were (apart from models.extensions, models.accept_no_barrier, models.extra_runtimes and models.run_options): check paths and ids with: qargi project show NAME")
+        print("The project answers were imported as they were (apart from models.extensions, models.accept_no_barrier, models.extra_runtimes and models.run_options; the project id is the stored one, or the archive's where none was stored): check paths and ids with: qargi project show NAME")
     return 0
 
 
