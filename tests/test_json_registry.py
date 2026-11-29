@@ -8,7 +8,7 @@
      points 2, 3 and 5 hold for each older v directory too, against the registry.json frozen in it (a reader of an old integer keeps qualifying); point 4 reports an older directory with no frozen registry;
   4. lib/kinds/KIND.json differs from the frozen KIND/vN/registry.json by more than R-J3 allows (a field removed or renamed, a type changed, an enum
      word lost, added to a closed enum, or a null added to any enum, a new entry in `required`, a changed pattern or constant: the fix is a new integer and a new vN directory),
-     or its `document` is not the frozen one (parsed equality, apart from fields added with an x-since): only the envelope may differ between the two, because a
+     or its `document` is not the frozen one (parsed equality, apart from fields added with an x-since and words added to an x-open enum): only the envelope may differ between the two, because a
      frozen file keeps the registry format of the day it was frozen and no code reads its envelope (it is judged by `check_shape`, never by `load_registry`);
   5. a field of the live registry appears in no valid fixture;
   6. a frozen registry.json differs from the same file at the last release tag (skipped, with one line, where there is no repository history or no tag);
