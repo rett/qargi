@@ -351,9 +351,9 @@ def show_json_list():
 
 
 def json_writes_lines(reg):
-    import textwrap
     """The Writes block of `help json KIND`: one entry for each form of the verbs, `FORM: nothing`, or `FORM: target (when); target (when)` (an upper bound of what the form
     may write), then how a call is mapped to its form."""
+    import textwrap
     out = [b("Writes") + "  (for each form of the call: nothing, or the most it may write, and when)"]
     for form, v in reg["writes"].items():
         text = "emitter (the verb that prints the line says what it wrote, in its own kind)" if v == "emitter" else \
