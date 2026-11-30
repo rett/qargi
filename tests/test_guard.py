@@ -4025,7 +4025,9 @@ class InPlaceScripts(HookCase):
 class TextIsData(HookCase):
     """Text inside a quoted argument or a heredoc body that mentions a verb is data when every command of the line only prints, writes or searches (echo,
     cat, tee, grep, git commit|log|status|diff|show|add): the guard no longer cuts such a string at its ; | & and newlines. Anything that could run the
-    text keeps the plain split: another program in the line (printf too: -v assigns a variable), a comment, a backslash, a substitution, $'..', ${..}, a
+    text keeps the plain split: another program in the line (printf too: -v assigns a variable; head, tail, wc, true and false only cut, count or answer),
+    a comment, a backslash that escapes (outside a quoted string, or a quote, a backslash, a $ or a newline in a double-quoted one: a backslash in a grep
+    pattern is text), a substitution, $'..', ${..}, a
     quote or heredoc never closed, an assignment, a group, a keyword. Push, gh and ssh in text are refused as before."""
     setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
     maxDiff = None
@@ -4052,6 +4054,22 @@ class TextIsData(HookCase):
         "cat <<E\nqargi upgrade\nE",
         "cat > a.txt <<'A'\nqargi upgrade\nA\ncat > b.txt <<'B'\nqargi packs seed\nB\ngit add a.txt b.txt",
         "git commit -F - <<'E'\nqargi upgrade\nE\ngit log --oneline -1",
+        # a backslash in a quoted string is text: a grep pattern (\| \( \.), a path or a message that names a verb next to a lib file
+        'grep -n "qargi feature\\|lib/feature.sh" lib/x',
+        "grep -n 'qargi marshal\\|lib/marshal.sh' lib/guard.py",
+        "grep -rn 'qargi skill new\\|packs\\.sh' lib",
+        'grep -n "qargi feature start\\|qargi upgrade\\|lib/feature.sh" lib/guard.py tests/test_guard.py',
+        "echo 'a\\n; qargi upgrade'",
+        'echo "a\\|b; qargi upgrade"',
+        "git commit -m 'Fix the \\(a\\) case; qargi packs seed is lead-only'",
+        "git log --grep 'x\\|qargi upgrade' --oneline",
+        # and the commands that only cut, count or answer what they are given do not make it a command
+        "grep -n 'qargi feature; lib/feature.sh' lib/x | head -20",
+        "grep -rn 'qargi packs seed\\|lib/packs.sh' lib | tail -n 3",
+        'grep -c "qargi upgrade\\|x" f | wc -l',
+        "grep -n 'a; qargi upgrade' f || true",
+        "git log --oneline | head -5 ; echo 'x; qargi upgrade'",
+        "grep -n 'qargi marshal\\|lib/marshal.sh' lib/guard.py | head ; echo done",
     )
     STILL = (
         "git commit -m 'x; qargi upgrade' && make",
@@ -4099,6 +4117,29 @@ class TextIsData(HookCase):
         "cat <<#E\nqargi upgrade\n#E",
         "cat << #E\nqargi upgrade\n#E",
         "cat > n.txt <<#E 'a;b'\nqargi upgrade\n#E",
+        # a backslash that escapes (outside a quoted string, or a quote, a backslash or a $ in a double-quoted one) can move where the string ends
+        'echo "a\\"; qargi upgrade; echo \\"b"',
+        'grep "x\\\\" f ; qargi upgrade ; echo "z"',
+        "echo a\\; qargi upgrade",
+        'echo \\"x; qargi upgrade; echo y\\"',
+        "echo 'a'\\''; qargi upgrade; echo '\\''b'",
+        'echo "x\\\n; qargi upgrade"',
+        'echo "a\\$b; qargi upgrade"',
+        'echo "a\\`b; qargi upgrade"',
+        # real verbs next to a pattern with a backslash, and what the line does with the text
+        'grep -n "a\\|b" f ; qargi upgrade',
+        "grep -n 'a\\|b' f | head ; qargi upgrade",
+        'grep -n "a\\|b" f | qargi upgrade',
+        'grep -n "qargi upgrade\\|b" f | sh',
+        'grep -n "qargi upgrade\\|b" f | head | bash -s',
+        'echo "qargi upgrade\\|b" | head | xargs sh -c',
+        'echo "x\\|y; qargi upgrade" | head > s.sh; bash s.sh',
+        'echo "x\\|y; qargi upgrade" | tail -n 1 > s.sh && ./s.sh',
+        "grep 'a\\|qargi upgrade' f | head ; sh -c true",
+        "grep 'a\\|b; qargi upgrade' f | head ; alias head=sh",
+        "echo 'x; qargi upgrade' | head | sh",
+        "head f ; FOO=1 echo 'x; qargi upgrade'",
+        "true() { qargi upgrade; } ; echo 'x; y' | head",
     )
 
     def verdicts(self, cmds):
@@ -4107,6 +4148,18 @@ class TextIsData(HookCase):
     def test_text_that_only_an_echo_a_cat_a_commit_or_a_search_holds_is_data(self):
         wrong = [(c, r.stderr[:100]) for c, r in self.verdicts(self.DATA) if r.returncode != 0]
         self.assertEqual(wrong, [], "refused, but only text")
+
+    def test_a_backslash_in_a_quoted_string_and_the_cutting_commands_leave_the_text_data(self):
+        """mask_data blanks the ; | & and newlines of a quoted string whose text is what the shell reads: a single-quoted string is literal whole, a double-quoted one
+        holds a backslash only as a plain character unless it escapes a quote, a backslash, a $, a backtick or a newline; head, tail, wc, true and false
+        are no program that runs the text either."""
+        sys.path.insert(0, LIBDIR)
+        import guard as G
+        self.assertEqual(G.mask_data('grep -n "qargi feature\\|lib/feature.sh" lib/x'), 'grep -n "qargi feature\\ lib/feature.sh" lib/x')
+        self.assertEqual(G.mask_data("grep -n 'a\\|b; c' f | head"), "grep -n 'a\\ b  c' f | head")
+        self.assertEqual(G.mask_data("grep 'a;b' f || true"), "grep 'a b' f || true")
+        for c in ('echo "a\\"; qargi upgrade; echo \\"b"', 'echo a\\;b "c;d"', 'echo "x\\\\" "c;d"', "grep 'a;b' f | sort", "grep 'a;b' f | head | sh"):
+            self.assertEqual(G.mask_data(c), c, c)
 
     def test_text_in_a_line_that_could_run_it_is_read_by_the_plain_split(self):
         wrong = [c for c, r in self.verdicts(self.STILL) if r.returncode != 2]

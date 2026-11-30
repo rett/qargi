@@ -196,9 +196,12 @@ Reading a Bash command (passes(), segments()): a word quoted $'...' (ANSI-C) or 
 or a heredoc body, so a refused verb is found wherever a command could start, and it is refused as text too: `git commit -m "Docs; qargi packs seed" && make` is
 refused, and a member writes a message to a file with its file tool and commits with `git commit -F FILE`. The one narrowing (mask_data(), for the verbs that change
 a skill or the marshal; push, gh and ssh are read in the whole text): when EVERY command of the line is echo, cat, tee, grep or git commit|log|status|diff|show|add
-(they print, write or search the text and run nothing from it; not printf, whose -v assigns a variable), the ; | & and newlines inside a quoted string are blanks and a heredoc body is cut out, so
-`git commit -m "Docs; qargi packs seed"` and a message written with `cat > msg <<'E'` are data. Another program in the line (a shell, make, a script, a
-function, an assignment, a keyword, a group), a comment, a backslash, a substitution, $'..', ${..}, a quote or heredoc never closed, or a heredoc
+(they print, write or search the text and run nothing from it; not printf, whose -v assigns a variable; head, tail, wc, true and false may stand in the line too, they only cut, count or answer),
+the ; | & and newlines inside a quoted string are blanks and a heredoc body is cut out, so
+`git commit -m "Docs; qargi packs seed"` and a message written with `cat > msg <<'E'` are data. A backslash is text inside a single-quoted string, and inside a double-quoted one when it
+escapes nothing there (a grep pattern with an escaped bar); one that escapes a quote, a backslash, a $, a backtick or a newline, and one outside a quoted string, keeps the plain split.
+Another program in the line (a shell, make, a script, a
+function, an assignment, a keyword, a group), a comment, a substitution, $'..', ${..}, a quote or heredoc never closed, or a heredoc
 delimiter that starts with # keeps the plain split; a file named in quotes (in a word with < or > or the word after one, or a file of tee) is never
 blanked. A line that does hold another command still has the heredoc bodies cut out that a plain writer (echo, cat, tee, grep, git commit ...) receives and does
 not pipe on, so a script written with `cat > run.sh <<'E'` and then made executable is not read as the commands its text mentions; that holds only while every
@@ -1124,6 +1127,9 @@ def segments(command):
 INERT = {"echo", "cat", "tee", "grep", "egrep", "fgrep"}   # programs that do nothing with the text of an argument or of their input but print, write or search it (not printf: -v assigns)
 INERT_GIT = {"commit", "log", "status", "diff", "show", "add"}       # git subcommands that are in the same case (git commit -m TEXT, git commit -F -)
 MASK_BAIL = re.compile(r"[\\`\0\r\x0b\x0c]|\$[\[\x27\"({]|[<>]\(")  # a backslash, a substitution, $'..', $"..", ${..}, $[..], a control character: not read here
+MASK_BAIL_STRICT = re.compile(r"[`\0\r\x0b\x0c]|\$[\[\x27\"({]|[<>]\(")   # the same without the backslash: strict reading finds the ones that stand outside a quoted string (a backslash in a word) and those that end one itself
+ESCAPED_IN_QUOTES = re.compile(r"\\[\\\"$`\n]")                 # in a double-quoted string a backslash escapes only these (and the closing quote), so any other is a plain character
+FILTERS = {"head", "tail", "wc", "true", "false"}            # commands that only cut, count or answer what they are given: in a line of inert commands they do not make the quoted text a command (they write no file and run nothing)
 MASK_TOKEN = re.compile(r"""'|"|<<<|<<-?|[;|&\n()]|[ \t]+|#|[^'"<;|&\n()# \t]+|.""", re.S)
 HEREDOC_WORD = re.compile(r"""[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|([^\s;&|<>()'"]+))(?=[ \t\n;&|)<>]|$)""")
 MASK_SEPARATORS = re.compile(r"[;|&\n]")
@@ -1186,8 +1192,10 @@ def mask_data(command):
     diff|show|add; not printf, whose -v NAME assigns a variable, and an array subscript in NAME runs a substitution), a quoted string of it cannot run
     anything, and a heredoc body is the input of such a command: the separators in the quoted strings become blanks and the heredoc bodies are cut out
     (the delimiter line stays), and nothing else changes, so a redirection or a path in the line is still judged. Any other command in the line (a shell,
-    make, find, a script, a function, an assignment, a keyword, a group), a comment, a backslash, a substitution, $'..', ${..}, a quote or heredoc that
-    is never closed, a heredoc delimiter that starts with # (bash reads it as a comment): the command is returned as it is, and the plain split reads all of it. A quoted string that names a file is not blanked: one in a
+    make, find, a script, a function, an assignment, a keyword, a group), a comment, a backslash outside a quoted string or one that escapes in a double-quoted
+    one (before a quote, a backslash, a $, a backtick or a newline: it may end the string where the shell does not), a substitution, $'..', ${..}, a quote or heredoc that
+    is never closed, a heredoc delimiter that starts with # (bash reads it as a comment): the command is returned as it is, and the plain split reads all of it. head, tail, wc,
+    true and false (FILTERS) may stand beside the inert commands (`grep -n "a;b" f | head`, `grep x f || true`): they cut, count or answer and run nothing from the text. A quoted string that names a file is not blanked: one in a
     word that holds a < or > (`>"a;b"`, `&>"a;b"`, `&>>"a;b"`, `x>"a;b"`, `{fd}>"a;b"`) or in the word after one (`> "a;b"`), and the command is returned
     as it is when a quoted string with a separator is among the words of tee (the files it writes). A line with another command in it still has its heredoc
     bodies cut out, when the command that receives the body is one of those (and does not pipe it on: `cat <<E | sh` runs it) and every other command of the
@@ -1203,12 +1211,16 @@ def mask_data(command):
 def mask_scan(command, strict):
     """mask_data's reading of the command, strict (every command of the line is inert, so quotes and every body are data) or not (only the bodies that an inert
     command receives are cut, and only their lines that cannot be a lead-only verb)."""
-    if strict and (not QUOTED.search(command) or MASK_BAIL.search(command)):
+    if strict and (not QUOTED.search(command) or MASK_BAIL_STRICT.search(command)):
         return command
     n, pos, count = len(command), 0, 0
     words, cur, spans, pending, docs = [], [], [], [], []      # docs: the heredocs of the command being read, pending: those of the line, waiting for its newline
     redir = False                                               # the word being read holds a < or >
     quotes = []                                                 # (start, end) of the quoted strings that hold a separator
+
+    def runs(ws):
+        """True when the command with the words ws could run something from the text of the line."""
+        return bool(ws) and not inert_command(ws) and not (strict and ws[0] in FILTERS) and (strict or runs_something(ws))
 
     def end_word():
         nonlocal redir
@@ -1226,11 +1238,13 @@ def mask_scan(command, strict):
         if t in ("'", '"'):
             j = command.find(t, end)
             if j < 0:
-                return command                              # never closed
+                return command                                 # never closed
+            if strict and t == '"' and ESCAPED_IN_QUOTES.search(command, end, j + 1):
+                return command                                 # a backslash that escapes in a double-quoted string (it may escape the quote that was taken for its end)
             target = redir or (not cur and bool(words) and bool(REDIRECT_END.search(words[-1])))   # a file a redirection names
             if MASK_SEPARATORS.search(command, end, j):
                 if words and words[0] == "tee":
-                    return command                          # a file tee writes: the plain split reads it, and separator_path_refusal the name
+                    return command                             # a file tee writes: the plain split reads it, and separator_path_refusal the name
                 if strict and not target:
                     quotes.append((end, j))
             cur.append("\x01")
@@ -1242,14 +1256,14 @@ def mask_scan(command, strict):
             end_word()
             m = HEREDOC_WORD.match(command, end)
             if not m or (m.group(3) or "").startswith("#"):
-                return command                              # no delimiter, or one bash reads as a comment (`cat <<#E`)
+                return command                                 # no delimiter, or one bash reads as a comment (`cat <<#E`)
             docs.append((next(g for g in m.groups() if g is not None), t == "<<-", m.group(3) is None))
             end = m.end()
         elif t == "(" or t == ")":
             return command
         elif t == "#":
             if not cur:
-                return command                              # a comment
+                return command                                 # a comment
             cur.append(t)
         elif t == "&" and (command[pos - 1:pos] in ("<", ">") or command[end:end + 1] == ">"):
             cur.append(t)                                   # 2>&1, <&3, &>file: a redirection, not a separator
@@ -1258,7 +1272,7 @@ def mask_scan(command, strict):
         elif t in (";", "|", "&", "\n"):
             end_word()
             inert = inert_command(words)
-            if words and not inert and (strict or runs_something(words)):
+            if runs(words):
                 return command
             pending += [d + (inert and t != "|",) for d in docs]     # the receiver of a body: a command that only prints or writes, and does not pipe it on
             docs, words = [], []
@@ -1272,7 +1286,7 @@ def mask_scan(command, strict):
                         if (line.lstrip("\t") if tabs else line) == delim:
                             break
                         if nl < 0:
-                            return command                  # the delimiter never comes
+                            return command                     # the delimiter never comes
                         s = nl + 1
                         count += 1
                         if not count & 255:
@@ -1284,11 +1298,13 @@ def mask_scan(command, strict):
         elif t in (" ", "\t"):
             end_word()
         else:
+            if strict and "\\" in t:
+                return command                                 # a backslash outside a quoted string escapes the next character, a quote or a separator too
             cur.append(t)
             redir = redir or "<" in t or ">" in t
         pos = end
     end_word()
-    if pending or docs or (words and not inert_command(words) and (strict or runs_something(words))):
+    if pending or docs or runs(words):
         return command
     if strict:
         cuts = sorted([(a, b, None) for a, b in quotes] + [(a, b, "") for a, b, _, _ in spans], key=lambda c: c[:2])
@@ -4349,7 +4365,7 @@ def judge(call):
 
 QUOTED = re.compile(r"[\"']|<<")
 TEXT_HINT = (" The guard cuts a command at every ; && || | and newline, inside quotes and heredocs too (not when every command of the line is echo, cat, tee, grep "
-             "or git commit|log|status|diff|show|add, with no comment, backslash or substitution): if the verb is only text (a commit message, a note), "
+             "or git commit|log|status|diff|show|add, with head, tail or wc after a pipe, and no comment, escaping backslash or substitution): if the verb is only text (a commit message, a note), "
              "write the text to a file with your file tool and commit with git commit -F FILE.")
 
 
