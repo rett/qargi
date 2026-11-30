@@ -450,6 +450,30 @@ class Policy(Base):
                 w, head = self.push({}, files)
                 self.verdict(w.run(head), "policy-changed", subtest=name)
 
+    def test_a_change_of_any_file_under_the_ci_directory_is_declined(self):
+        for name, p1, files in (("the workflow edited", {".github/workflows/test.yml": b"a\n"}, {".github/workflows/test.yml": b"b\n"}),
+                                ("a workflow added", {}, {".github/workflows/other.yml": b"on: push\n"}),
+                                ("the workflow deleted", {".github/workflows/test.yml": b"a\n"}, {".github/workflows/test.yml": None}),
+                                ("the reader edited", {".github/proof.py": b"a\n"}, {".github/proof.py": b"b\n"}),
+                                ("the carry script added", {}, {".github/carry.py": b"c\n"}),
+                                ("a file in a new directory", {}, {".github/a/b/c.txt": b"x\n"}),
+                                ("a file that is not the list or a script", {}, {".github/CODEOWNERS": b"* @a\n"})):
+            with self.subTest(name):
+                w, head = self.push(p1, files)
+                self.verdict(w.run(head), "ci-changed", subtest=name)
+
+    def test_a_change_outside_the_ci_directory_and_the_same_ci_files_are_accepted(self):
+        for name, p1, files in (("a file outside .github", {}, {"docs/x.md": b"x\n"}),
+                                ("a file whose name starts like it", {}, {".github-other/x": b"x\n"}),
+                                ("the same ci files on both sides", {".github/workflows/test.yml": b"a\n"}, {"docs/y.md": b"y\n"})):
+            with self.subTest(name):
+                w, head = self.push(p1, files)
+                self.verdict(w.run(head), "ok", tree=w.tf, subtest=name)
+
+    def test_the_list_changed_and_another_ci_file_changed_gives_the_policy_code_first(self):
+        w, head = self.push({}, {POLICY: SHIPPED + b"make test\n", ".github/workflows/test.yml": b"b\n"})
+        self.verdict(w.run(head), "policy-changed", subtest="both")
+
     def test_a_push_that_adds_the_list_is_declined(self):
         w = World(policy=None)
         self.addCleanup(w.close)

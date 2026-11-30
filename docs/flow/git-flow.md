@@ -137,12 +137,12 @@ refusal changes nothing.
    another command, gates or `verify.environment`, a malformed time. `SUITE` is the sha256 of the command that ran (for `run gates`, of
    the gate names, tiers and results in run order), `ENV` the first 16 hex of the sha256 of the `verify.environment` id or `none`. The
    merge message is exactly five lines (the subject, the line, and a closing sentence that says the line proves nothing by itself), written
-   from a file with `git merge --no-log --cleanup=verbatim -F`, so `merge.log` and the cleanup mode cannot change it, and it is never a
+   from a file with `git merge --no-log --cleanup=verbatim -F`, so `merge.log` and the cleanup mode cannot change it (a project with `merge.log` set gets no shortlog in a merge that carries a line), and it is never a
    trailer; finish compares the stored message with the one planned. When the claim line is as planned the merge stays, with a note
    if anything else changed: an appended line fails CI's shape check, and another edit (the subject renamed to another feature branch, say) is
    decided by the reader's normal rules. When the claim line differs (a field edited, the five-line shape kept), or a hook added a proof line
    where the plan approved none (a record with no tree), finish makes the merge again with the same tree and parents and the subject alone,
-   checks the stored bytes against that subject, and only then moves any ref. An ordinary message, a subject or one with a `merge.log` shortlog,
+   checks the stored bytes against that subject, and only then moves any ref. A hook that refuses the message (a `commit-msg` or `pre-merge-commit` hook that limits the length of a line, say) makes the merge fail without a conflict; finish then makes it again with the subject alone (git's own message, with a `merge.log` shortlog if set), no proof line, and says so in one `note:` line, and a failure of that second merge, or a conflict, ends the finish as for any merge. The same remaking happens when the tree of the merge (read with replace objects off) is not the tree of the feature head, which the line names: git merged a replacement of the head (`refs/replace/`), and the merge keeps no claim it can see is false. An ordinary message, a subject or one with a `merge.log` shortlog,
    is left as git made it. A finish that merges nothing (the feature is develop's own head) leaves develop's tip as it is and does not
    inspect it. The message is read with replace objects off, and a read that fails ends the finish before anything is recorded. The
    plan token covers the claim as it will be emitted (the label `proof`): a changed claim is another plan (a verify run again changes the time
@@ -171,7 +171,7 @@ refusal changes nothing.
    has another tree is never read, whatever its jobs say. The shards are then skipped, one job runs the fast tier on the pushed
    commit, and `result` is green with the source run named in its line. When develop moved between `release start` and `release
    finish` the trees differ; a run of an older workflow names no tree; and when `carry` finds no such run, cannot reach the API or
-   doubts anything else, the whole suite runs as before; a manual run always runs it. The people who can push to the repository are
+   doubts anything else, the whole suite runs as before; a manual run always runs it. `carry` writes its outputs `carried_from`, `tree` and, last, `carried`, and the workflow takes a carried verdict (the fast tier, and the line of `result`) only when `carried_from` is set too, so a write cut short never selects the fast tier on a verdict with no source. The people who can push to the repository are
    trusted: a branch with a changed workflow could name any tree.
    The proof line of `feature finish` gives a push to develop the fast tier alone. In the same job, before `carry`, the step `python3 -I
    .github/proof.py` (no token, no network) reads the merge commit that was pushed and checks that: the event is a push of develop that
@@ -180,7 +180,8 @@ refusal changes nothing.
    layout, version 1, the tree and head of this very merge (the first parent is an ancestor of the second, whose tree the merge has),
    `result pass` and `run command`; the digest of its command is one of those in `.github/proof-commands.txt`, a file that is the same
    in the develop before the push and in the pushed commit, so a push that changes it (the one that adds it too) is declined and every
-   accepted command is listed on both sides; and the line is at most 7 days old and at most 10 minutes ahead of the clock. A line that
+   accepted command is listed on both sides; nothing under `.github/` differs between the first parent and the pushed commit (`ci-changed`: the workflow,
+   the reader, `carry.py`, the list or any other file there, so a change to CI itself always runs the whole suite, or the carry decides); and the line is at most 7 days old and at most 10 minutes ahead of the clock. A line that
    says `run gates` is shown and never accepted. The step writes `proof_tree`, `proof_reason` (a fixed code such as
    `suite-unknown` or `policy-changed`) and, last, `proof`, so a write cut short never leaves `proof=true`; the workflow takes the proof side of
    `fast` only from all three. It reads the commit's structural headers as git lays them out (one tree, then the two parents, nothing

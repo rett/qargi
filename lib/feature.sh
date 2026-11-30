@@ -536,13 +536,16 @@ case $verb in
     #  - when MERGED is d0 nothing was merged (the feature is develop's own head): the existing tip is not this finish's to inspect, and it stays.
     # Made again is the merge commit with the same tree and parents and the subject alone, and its stored message is checked, byte for byte, before the intent record, the push or any ref.
     # The message is read with replace objects off, and a read that fails stops the finish here.
-    remake=''
+    remake='' why=''
     if [ "$MERGED" = "$d0" ]; then
       [ -z "$MERGE_MSG_FILE" ] || { rm -f "$MERGE_MSG_FILE"; MERGE_MSG_FILE=''; }
     else
       stored_body "$MERGED"
       if [ -n "$MERGE_MSG_FILE" ]; then
-        if ! cmp -s "$BODY_FILE" "$MERGE_MSG_FILE"; then
+        # the line names the tree of the head, read with replace objects off; a merge of another tree (git merged the replacement of the head, say) keeps no claim
+        if [ "$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse "$MERGED^{tree}")" != "$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse "$h^{tree}")" ]; then
+          remake=1 why="the merge does not have the tree of the head that the proof line names (a replacement of the head, say)"
+        elif ! cmp -s "$BODY_FILE" "$MERGE_MSG_FILE"; then
           if [ "$(sed -n 3p "$BODY_FILE")" = "$PROOF_LINE" ]; then
             echo "note: the merge message differs from the planned one (a hook or a setting changed it); CI decides as for any push" >&2
           else remake=1; fi
@@ -552,7 +555,7 @@ case $verb in
         remake=1
       fi
       if [ -n "$remake" ]; then
-        echo "note: the claim in the merge message is not the one the plan approved (a hook or a setting changed it): the merge is made with the subject alone, no proof line; CI decides as for any push" >&2
+        echo "note: ${why:-the claim in the merge message is not the one the plan approved (a hook or a setting changed it)}: the merge is made with the subject alone, no proof line; CI decides as for any push" >&2
         MERGED=$(GIT_NO_REPLACE_OBJECTS=1 g commit-tree "$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse "$MERGED^{tree}")" -p "$MERGED^1" -p "$MERGED^2" -m "Merge branch '$BR' into develop") \
           || fail "the merge could not be made again without the proof line: nothing was changed"
         stored_body "$MERGED"

@@ -33,8 +33,8 @@ every `/` as `__` and `@COMMIT` at the end (`repos__o__r__actions__workflows__te
 a run is the same key of its path (`repos__o__r__actions__runs__12__jobs.json`); a file KEY.status holding a number is an HTTP error
 with that status, and a missing file is a 404.
 
-Writes to GITHUB_OUTPUT: carried=true|false, carried_from=<URL of the source run, empty when false>, tree=<T>; prints one reason line
-and adds it to the step summary."""
+Writes to GITHUB_OUTPUT, in this order, one write for each: carried_from=<URL of the source run, empty when false>, tree=<T>, and last
+carried=true|false (so a write cut short never leaves carried=true without the source); prints one reason line and adds it to the step summary."""
 import json
 import os
 import re
@@ -230,19 +230,30 @@ def decide(repo, sha):
     raise Refuse("no run tested tree %s (%s)" % (tree[:12], "; ".join(why[:4])))
 
 
+def append(var, text):
+    """Append text to the file that the environment variable VAR names (nothing when it is not set); False when it could not be written."""
+    path = os.environ.get(var)
+    if not path:
+        return True
+    try:
+        with open(path, "a") as f:
+            f.write(text)
+        return True
+    except OSError as e:
+        print("carry: cannot write %s (%s)" % (var, type(e).__name__))
+        return False
+
+
 def emit(carried, source, tree, reason):
+    """The outputs, the positive flag last: a write that stops half way can leave the source or the tree, never `carried=true` without them (as
+    .github/proof.py writes its flag). The workflow takes a carried verdict only with `carried_from` set as well."""
     reason = " ".join(str(reason).split())[:600]
     line = "carry: %s" % reason
     print(line)
-    for var, text in (("GITHUB_OUTPUT", "carried=%s\ncarried_from=%s\ntree=%s\n" % ("true" if carried else "false", source, tree)),
-                      ("GITHUB_STEP_SUMMARY", "%s\n" % line)):
-        path = os.environ.get(var)
-        if path:
-            try:
-                with open(path, "a") as f:
-                    f.write(text)
-            except OSError as e:
-                print("carry: cannot write %s (%s)" % (var, type(e).__name__))
+    for text in ("carried_from=%s\n" % source, "tree=%s\n" % tree, "carried=%s\n" % ("true" if carried else "false")):
+        if not append("GITHUB_OUTPUT", text):
+            break
+    append("GITHUB_STEP_SUMMARY", "%s\n" % line)
 
 
 def main():

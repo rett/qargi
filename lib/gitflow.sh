@@ -392,8 +392,8 @@ trap on_exit EXIT   # the lease renewer never outlives the verb, whatever way it
 worktree() { # commit-ish -> a detached temporary worktree there (WT)
   WT=$(mktemp -d "$DA_STATE/release-wt.XXXXXX")
   # This detached-worktree helper has these callers: feature verify, release verify, the release preflight and finish_check, the release site build, the join of master's history (release.sh) and merge_step (the merge of the finishing and syncing verbs).
-# Other worktrees (feature start, bump and asset worktrees, review) are made with plain git worktree add, and the git merge of merge_step itself runs with the repository's replace objects.
-# without git's replace objects: a replacement of a blob or a tree below the root changes the bytes checked out while the commit's own tree id stays the same
+  # Other worktrees (feature start, bump and asset worktrees, review) are made with plain git worktree add, and the git merge of merge_step itself runs with the repository's replace objects (feature finish compares the tree it made).
+  # Without git's replace objects: a replacement of a blob or a tree below the root changes the bytes checked out while the commit's own tree id stays the same.
   GIT_NO_REPLACE_OBJECTS=1 g worktree add -q --detach "$WT" "$1" 2>/dev/null || { rm -rf "$WT"; WT=''; die "could not make a temporary worktree of $1"; }
 }
 held() { g worktree list --porcelain | awk -v b="refs/heads/$1" '/^worktree /{w=substr($0,10)} $1=="branch" && $2==b {print w}' | head -1; }
@@ -1118,6 +1118,15 @@ merge_step() {
   [ -z "${MERGE_MSG_FILE:-}" ] || margs=(--no-log --cleanup=verbatim -F "$MERGE_MSG_FILE")
   if out=$(git -C "$WT" -c rerere.enabled=false merge -q --no-ff "${margs[@]}" "$from" 2>&1); then MERGED=$(git -C "$WT" rev-parse HEAD); cleanup; return 0; fi
   files=$(git -C "$WT" diff --name-only --diff-filter=U)
+  if [ -z "$files" ] && [ -n "${MERGE_MSG_FILE:-}" ]; then
+    # a failure with no conflict while the message was the proof line's file: a hook (commit-msg, pre-merge-commit) may have refused the line, so the merge is made once more with the subject alone,
+    # which is the merge finish makes when a hook edits the claim. A failure of that merge too is a failure as for any merge; a conflict stays a conflict.
+    git -C "$WT" merge --abort >/dev/null 2>&1 || git -C "$WT" reset -q --hard >/dev/null 2>&1
+    echo "note: the merge with the proof line failed (${out%%$'\n'*}); the merge is made with the subject alone, no proof line; CI decides as for any push" >&2
+    rm -f "$MERGE_MSG_FILE"; MERGE_MSG_FILE=''
+    if out=$(git -C "$WT" -c rerere.enabled=false merge -q --no-ff -m "$msg" "$from" 2>&1); then MERGED=$(git -C "$WT" rev-parse HEAD); cleanup; return 0; fi
+    files=$(git -C "$WT" diff --name-only --diff-filter=U)
+  fi
   if [ -z "$files" ]; then cleanup; die "merging $from failed without a conflict: $out"; fi
   mkdir -p "$DA_STATE/conflicts"
   g worktree move "$WT" "$dir" >/dev/null 2>&1 || { cleanup; die "the merge of $label conflicts, and the worktree to resolve it in could not be kept; nothing was changed"; }

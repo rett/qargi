@@ -7,7 +7,7 @@ and the merge of nm into develop). The runs are as GitHub has them after the mer
 script against a local HTTP server to cover the real request path.
 Run: python3 tests/test_ci_carry.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import http.server, json, os, shutil, subprocess, tempfile, threading, unittest
+import contextlib, http.server, io, json, os, shutil, subprocess, tempfile, threading, unittest
 from datetime import datetime, timedelta, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -502,6 +502,38 @@ class Carry(unittest.TestCase):
         p, out = w.carry({"GITHUB_OUTPUT": os.path.join(w.dir, "no", "such", "dir", "out")})
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("cannot write GITHUB_OUTPUT", p.stdout)
+
+    def test_the_flag_is_written_last_so_a_write_cut_short_never_leaves_carried_true_without_the_source(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("carry_under_test", SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        src, tree = "https://github.com/owner/proj/actions/runs/9", "ab" * 20
+        for carried in (True, False):
+            for fail_at in range(4):
+                with self.subTest(carried=carried, fail_at=fail_at):
+                    written = []
+
+                    def fake_append(var, text, written=written, fail_at=fail_at):
+                        if var != "GITHUB_OUTPUT":
+                            return True
+                        if len(written) == fail_at:
+                            return False
+                        written.append(text)
+                        return True
+                    mod.append = fake_append
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        mod.emit(carried, src if carried else "", tree if carried else "", "why")
+                    want = ["carried_from=%s\n" % (src if carried else ""), "tree=%s\n" % (tree if carried else ""), "carried=%s\n" % ("true" if carried else "false")]
+                    self.assertEqual(written, want[:fail_at] if fail_at < 3 else want)
+                    self.assertEqual("carried=true\n" in written, carried and fail_at >= 3)
+        w = self.w
+        w.runs(w.h, w.release_run(72))
+        w.jobs(72)
+        p, out = w.carry()
+        with open(w.out) as f:
+            self.assertEqual([l.split("=", 1)[0] for l in f.read().splitlines()], ["carried_from", "tree", "carried"], p.stdout)
+        self.assertEqual(out.get("carried"), "true", p.stdout)
 
     def test_it_exits_0_without_the_github_variables(self):
         w = self.w
