@@ -247,6 +247,19 @@ finish nop
 [ "$frc" = 0 ] && ! grep -q 'the claim in the merge message' "$T/apply" && [ "$MERGE" = "$tip" ] && [ "$(git -C "$T/origin.git" rev-parse develop)" = "$tip" ] && [ "$(git -C "$R" rev-parse develop)" = "$tip" ] \
   && ok "a no-op finish keeps the existing tip with its proof line and completes" || no "no-op finish: rc=$frc $(cat "$T/apply") develop=$(git -C "$R" rev-parse develop)"
 
+# the same with a record that has a tree: no merge and no line are made, so the plan says so and binds the empty claim
+$F start nop2 >/dev/null 2>&1
+[ "$(git -C "$R" rev-parse feature/nop2)" = "$tip" ] && ok "(setup) the second feature is at develop's head" || no "(setup) feature/nop2 is not at the tip"
+$F verify nop2 >/dev/null 2>&1
+jq -e --arg t "$(git -C "$R" rev-parse "$tip^{tree}")" '.result == "pass" and .tree == $t' "$(rec feature_nop2)" >/dev/null && ok "(setup) the record has the tree of the head" || no "(setup) record: $(cat "$(rec feature_nop2)")"
+finish nop2
+[ "$PLINE" = 'none (nothing to merge)' ] && ! grep -q '^proof line: \[qargi-proof\]' "$T/plan" && [ "$frc" = 0 ] && [ "$MERGE" = "$tip" ] && [ "$(git -C "$T/origin.git" rev-parse develop)" = "$tip" ] \
+  && ok "a no-op finish whose record has a tree plans no proof line, and keeps the tip" || no "no-op plan: [$PLINE] rc=$frc $(cat "$T/plan") $(cat "$T/apply")"
+# the token binds the empty claim: the plan of a feature that does merge, with the same record shape, has another claim and so another token (control)
+feat nop3
+$F finish nop3 > "$T/plan3" 2>&1
+[ "$(sed -n 's/^proof line: //p' "$T/plan3" | cut -c1-14)" = '[qargi-proof] ' ] && ok "(control) a finish that merges plans a proof line" || no "(control) plan: $(cat "$T/plan3")"
+
 # --- 13. a variable of the caller's environment named like one qargi uses inside is not overwritten before the suite starts
 setcmd 'test "${cleanliness:-}" = approved'
 export cleanliness=approved
