@@ -179,9 +179,9 @@ sync_numbers() {
 # stored_body COMMIT -> the stored message of the commit (from the first empty line, byte for byte) in BODY_FILE, read with git's replace objects off; a read that fails ends the verb
 BODY_FILE=''
 stored_body() {
-  [ -n "$BODY_FILE" ] || BODY_FILE=$(mktemp "$DA_STATE/proof-body.XXXXXX") || die "could not make a file for the stored message in $DA_STATE: nothing was changed"
-  GIT_NO_REPLACE_OBJECTS=1 g cat-file commit "$1" > "$BODY_FILE" || die "the stored message of $1 could not be read: nothing was changed"
-  sed -i '1,/^$/d' "$BODY_FILE" || die "the stored message of $1 could not be read: nothing was changed"
+  [ -n "$BODY_FILE" ] || BODY_FILE=$(mktemp "$DA_STATE/proof-body.XXXXXX") || fail "could not make a file for the stored message in $DA_STATE: nothing was changed"
+  GIT_NO_REPLACE_OBJECTS=1 g cat-file commit "$1" > "$BODY_FILE" || fail "the stored message of $1 could not be read: nothing was changed"
+  sed -i '1,/^$/d' "$BODY_FILE" || fail "the stored message of $1 could not be read: nothing was changed"
 }
 # feature_finish_tail -> everything `finish` does once the merge is made and (with a push) pushed: the journal line, develop, the suite record, the deletion of
 # the branch, the audit line, the marshal, the notices. It reads d0 rd0 MERGED h k pushd pushwhy rdel KEEP (set by the finish, or loaded from the intent
@@ -524,8 +524,8 @@ case $verb in
     k="feature-$NAME_ARG-into-develop"
     # with a proof line the merge message is five fixed lines in a file of qargi's own, so that no setting (merge.log, a cleanup mode) and no -m quoting changes a byte of it
     if [ -n "$PROOF_LINE" ]; then
-      MERGE_MSG_FILE=$(mktemp "$DA_STATE/proof-msg.XXXXXX") || die "could not make a file for the merge message in $DA_STATE: nothing was changed"   # mode 600; removed by feat_exit from here on
-      printf "Merge branch '%s' into develop\n\n%s\n\n%s\n" "$BR" "$PROOF_LINE" "$PROOF_CLAIM" > "$MERGE_MSG_FILE" || die "could not write the merge message $MERGE_MSG_FILE: nothing was changed"
+      MERGE_MSG_FILE=$(mktemp "$DA_STATE/proof-msg.XXXXXX") || fail "could not make a file for the merge message in $DA_STATE: nothing was changed"   # mode 600; removed by feat_exit from here on
+      printf "Merge branch '%s' into develop\n\n%s\n\n%s\n" "$BR" "$PROOF_LINE" "$PROOF_CLAIM" > "$MERGE_MSG_FILE" || fail "could not write the merge message $MERGE_MSG_FILE: nothing was changed"
     fi
     merge_step "$d0" "refs/heads/$BR" "$k" "Merge branch '$BR' into develop"
     # the stored message, from the first empty line of the commit, against what the plan approved. A hook or a setting can change it.
@@ -554,9 +554,9 @@ case $verb in
       if [ -n "$remake" ]; then
         echo "note: the claim in the merge message is not the one the plan approved (a hook or a setting changed it): the merge is made with the subject alone, no proof line; CI decides as for any push" >&2
         MERGED=$(GIT_NO_REPLACE_OBJECTS=1 g commit-tree "$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse "$MERGED^{tree}")" -p "$MERGED^1" -p "$MERGED^2" -m "Merge branch '$BR' into develop") \
-          || die "the merge could not be made again without the proof line: nothing was changed"
+          || fail "the merge could not be made again without the proof line: nothing was changed"
         stored_body "$MERGED"
-        cmp -s "$BODY_FILE" <(printf "Merge branch '%s' into develop\n" "$BR") || die "the merge without the proof line does not have the subject alone: nothing was changed"
+        cmp -s "$BODY_FILE" <(printf "Merge branch '%s' into develop\n" "$BR") || fail "the merge without the proof line does not have the subject alone: nothing was changed"
       fi
     fi
     # the intent record comes before the push: a death after the push is finished by the next run (feature_finish_resume)
