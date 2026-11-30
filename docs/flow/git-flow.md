@@ -120,9 +120,9 @@ refusal changes nothing.
    applied refuses the run with a code, and a refusal can be waived for one run on the owner's words. Absent, nothing changes. See
    [verify.environment](../reference/verify-environment.md).
    The record of the last run (`$STATE/releases/PROJECT-BRANCH.json`) also holds `tree`, the tree of the checkout the suite ran in (read in
-   the run's own worktree, made and read with git's replace objects off, and the suite command and every gate run with them off too (`GIT_NO_REPLACE_OBJECTS=1`, set by qargi inside the `verify.environment` launcher as
-   well, after its allowlist, so it is not among the names the launcher reads back; a `verify.environment` that sets it to another value or
-   passes it is overridden, and the verify says so; a test of a project that needs replace objects clears it itself), so a
+   the run's own worktree, made and read with git's replace objects off, and the suite command and every gate run with them off too (`GIT_NO_REPLACE_OBJECTS=1`, which the `verify.environment` launcher sets in every environment it builds,
+   after the declaration, and lists in its readback; a `verify.environment` that sets it to another value or passes it is overridden, and the
+   verify says so; a test of a project that needs replace objects clears it itself), so a
    replacement below the root tree cannot change the files tested, by the checkout or through `git show`, while the tree id stays the same;
    the tree is kept only when `git status` succeeds and reports no tracked change before the suite starts, so a checkout hook that left a
    tracked file changed, staged or not, or an index git cannot read, leaves the record with no tree, and so no line). That check does not see

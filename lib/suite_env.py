@@ -101,6 +101,9 @@ CODES = {CODE_INVALID: None, CODE_CHANGE_UNAPPROVED: None, CODE_NO_SYSTEMD_RUN: 
          CODE_NO_USER_MANAGER: "cpu", CODE_CPU_READBACK: "cpu", CODE_SIGNALS: "signals", CODE_FDS: "fds", CODE_TTY: "tty",
          CODE_NO_LOG: "tty", CODE_WAIVE_UNAPPROVED: None, CODE_WAIVE_UNKNOWN: None, CODE_WAIVE_USED: None, CODE_WAIVER_DIR: None}
 RESERVED_NAMES = ("PATH", "HOME")
+# What the launcher sets in every environment it builds, after the declaration: the suite and the gates test the canonical files, so git's replace objects are off.
+# It is not a declared name: a declaration that sets it to another value, or passes it through, is overridden, and the report says so.
+FORCED_ENV = {"GIT_NO_REPLACE_OBJECTS": "1"}
 
 
 class Invalid(ValueError):
@@ -865,6 +868,9 @@ def _child(job, ends, route, no_scope):
         else:
             unset.append(n)
     env.update(decl["env_set"])
+    overridden = sorted(n for n, v in FORCED_ENV.items()
+                        if (n in decl["env_set"] and decl["env_set"][n] != v) or n in decl["env_pass"])
+    env.update(FORCED_ENV)
     report_fd = os.open(job["report"], os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_CLOEXEC, 0o600)
     rep = _base_report(decl, waive)
     rb = rep["readback"] = {}
@@ -885,6 +891,9 @@ def _child(job, ends, route, no_scope):
         if res:
             fails["cpu"] = res
     rb["env_names"] = sorted(env)
+    rb["env_forced"] = dict(FORCED_ENV)
+    for n in overridden:
+        warn.append("verify.environment sets or passes %s: the suite runs with %s=%s all the same" % (n, n, FORCED_ENV[n]))
     rb["env_pass_unset"] = unset
     if job.get("systemd") is not None:
         rb["systemd"] = job["systemd"]
@@ -917,7 +926,7 @@ def _child(job, ends, route, no_scope):
         _say("%s: %s: %s" % (d["code"], d["part"], d["found"]) if d["code"] in refused else
              "warning: verify.environment: %s waived-failed (%s): %s" % (d["part"], d["code"], d["found"]))
     for msg in warn:
-        if msg.startswith("SigIgn"):
+        if msg.startswith("SigIgn") or msg.startswith("verify.environment sets or passes"):
             _say("warning: " + msg)
     if refused:
         os._exit(REFUSED_STATUS)

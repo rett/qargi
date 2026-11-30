@@ -239,7 +239,7 @@ case $(sed -n 's/^PARENT=//p' "$T/seen") in python*) ok "on: the suite command i
 grep -qx "LEAK=unset VERIFY_X=1 LANG=${LANG-unset} OTHER=unset" "$T/seen" && ok "on: the environment is the allowlist: LANG passed, VERIFY_X set, nothing else of the caller's" || no "env seen: $(cat "$T/seen")"
 grep -qx 'FDS=0 1 2' "$T/seen" && grep -qx 'IN=/dev/null' "$T/seen" && ok "on: only descriptors 0-2, standard input from /dev/null" || no "fds seen: $(cat "$T/seen")"
 [ "$(jq -r '.environment | [.id, (.launcher | tostring), .declared.cpu_quota // "null", .parts.cpu, .parts.signals, .parts.fds, .parts.tty, .parts.env] | join(",")' "$FREC")" = "$(python3 -I "$SE" id '{"cpu_quota":null,"env_pass":["LANG"],"env_set":{"VERIFY_X":"1"}}'),1,null,off,applied,applied,applied,applied" ] \
-  && [ "$(jq -r '.environment.readback.sig_ign, .environment.readback.sig_blk' "$FREC" | tr '\n' ' ')" = "0 0 " ] && jq -e '.environment.readback.env_names == ["HOME","LANG","PATH","VERIFY_X"]' "$FREC" >/dev/null \
+  && [ "$(jq -r '.environment.readback.sig_ign, .environment.readback.sig_blk' "$FREC" | tr '\n' ' ')" = "0 0 " ] && jq -e '.environment.readback.env_names == ["GIT_NO_REPLACE_OBJECTS","HOME","LANG","PATH","VERIFY_X"] and .environment.readback.env_forced == {"GIT_NO_REPLACE_OBJECTS":"1"}' "$FREC" >/dev/null \
   && ok "the record: id, launcher, declaration, parts, and the read-back (signals clean, the environment names only)" || no "record: $(cat "$FREC")"
 ! grep -q secret "$FREC" && ok "the record holds no environment value" || no "record has a value"
 run $F status f
@@ -258,6 +258,23 @@ run $F status f
 saw 'why: the last run used verify.environment [0-9a-f]{12}, the answers now give off' && ok "status says the declaration is gone" || no "status removed: $(out)"
 reset; run $F verify f
 [ "$rc" = 0 ] && [ "$(jq -S -c 'del(.at, .seconds) | keys' "$FREC")" = '["command","mode","result","run","sha","tree"]' ] && run $F finish f && [ "$rc" = 0 ] && ok "verified with the setting off again: the record is the old one and finish plans" || no "off again: rc=$rc $(out)"
+
+# the launcher puts GIT_NO_REPLACE_OBJECTS=1 in every environment it builds; a declaration that sets it to another value or passes it is overridden, and a note says so
+C4=$(jq -r .test_command "$P")
+setcmd "echo \"REPLACE=\${GIT_NO_REPLACE_OBJECTS-unset}\" > $T/seen2; echo suite-ran; touch $T/ran"
+setenv '{"cpu_quota":null}'
+reset; GIT_NO_REPLACE_OBJECTS=0 run $F verify f
+[ "$rc" = 0 ] && grep -qx 'REPLACE=1' "$T/seen2" && ! saw 'sets or passes GIT_NO_REPLACE_OBJECTS' && jq -e '.environment.readback.env_forced == {"GIT_NO_REPLACE_OBJECTS":"1"}' "$FREC" >/dev/null \
+  && ok "on: the suite sees GIT_NO_REPLACE_OBJECTS=1 whatever the caller has, and a declaration that says nothing of it gets no note" || no "replace default: rc=$rc $(cat "$T/seen2" 2>&1): $(out)"
+for d in '{"cpu_quota":null,"env_set":{"GIT_NO_REPLACE_OBJECTS":"0"}}' '{"cpu_quota":null,"env_pass":["GIT_NO_REPLACE_OBJECTS"]}'; do
+  setenv "$d"; rm -f "$T/seen2"
+  reset; GIT_NO_REPLACE_OBJECTS=0 run $F verify f
+  [ "$rc" = 0 ] && grep -qx 'REPLACE=1' "$T/seen2" && saw '^note: verify.environment sets or passes GIT_NO_REPLACE_OBJECTS: the suite runs with GIT_NO_REPLACE_OBJECTS=1 all the same' \
+    && saw '^qargi: warning: verify.environment sets or passes GIT_NO_REPLACE_OBJECTS: the suite runs with GIT_NO_REPLACE_OBJECTS=1 all the same$' \
+    && jq -e '.environment.readback.env_forced == {"GIT_NO_REPLACE_OBJECTS":"1"}' "$FREC" >/dev/null \
+    && ok "on: $d: the suite still sees 1, the verify and the launcher say so, and the record's readback has it" || no "replace overridden ($d): rc=$rc $(cat "$T/seen2" 2>&1): $(out); $(cat "$FREC")"
+done
+unsetenv; setcmd "$C4"
 
 # --- 5. an answers file edited by hand (revision 3): refused at verify and finish, reported by status, and a raised launcher version is no edit
 setenv '{"cpu_quota":null}'

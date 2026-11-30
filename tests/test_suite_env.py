@@ -34,7 +34,7 @@ def fds():
     return sorted(int(n) for n in os.listdir("/proc/self/fd") if os.path.lexists("/proc/self/fd/" + n))
 st = open("/proc/self/status").read()
 env = [e.split(b"=", 1)[0].decode() for e in open("/proc/self/environ", "rb").read().split(b"\0") if e]
-print(json.dumps({"fds": fds(), "env": sorted(env), "sid": os.getsid(0), "pid": os.getpid(),
+print(json.dumps({"fds": fds(), "env": sorted(env), "replace": os.environ.get("GIT_NO_REPLACE_OBJECTS"), "sid": os.getsid(0), "pid": os.getpid(),
                   "tty0": os.isatty(0), "stdin": os.readlink("/proc/self/fd/0"),
                   "sigblk": re.search(r"SigBlk:\s*(\w+)", st).group(1)}))
 """
@@ -759,13 +759,36 @@ class Stage2(Scratch):
     def test_the_environment_is_built_from_nothing(self):
         out, rep = self.inspect({"cpu_quota": None, "env_pass": ["LANG", "NOT_SET_HERE"], "env_set": {"EXAMPLE_OFFLINE": "1", "CI": "true"}},
                                 hostile_parent=True)
-        self.assertEqual(out["env"], sorted(["PATH", "HOME", "LANG", "EXAMPLE_OFFLINE", "CI"]))
+        self.assertEqual(out["env"], sorted(["PATH", "HOME", "LANG", "EXAMPLE_OFFLINE", "CI", "GIT_NO_REPLACE_OBJECTS"]))
         self.assertEqual(rep["readback"]["env_names"], out["env"])
         self.assertEqual(rep["readback"]["env_pass_unset"], ["NOT_SET_HERE"])
         out, rep = self.inspect({"cpu_quota": None})
-        self.assertEqual(out["env"], ["HOME", "PATH"])
+        self.assertEqual(out["env"], ["GIT_NO_REPLACE_OBJECTS", "HOME", "PATH"])
         self.assertNotIn("v" * 50, json.dumps(rep))              # values are never recorded
         self.assertNotIn("SECRET_TOKEN", json.dumps(rep))
+
+    def test_git_replace_objects_are_off_in_every_environment_the_launcher_builds(self):
+        out, rep = self.inspect({"cpu_quota": None})
+        self.assertEqual(out["replace"], "1")
+        self.assertIn("GIT_NO_REPLACE_OBJECTS", rep["readback"]["env_names"])
+        self.assertEqual(rep["readback"]["env_forced"], {"GIT_NO_REPLACE_OBJECTS": "1"})
+        self.assertEqual(rep["warnings"], [])
+        # a declaration that sets it to another value, or passes it through, is overridden, and the report and the log say so
+        for decl in ({"cpu_quota": None, "env_set": {"GIT_NO_REPLACE_OBJECTS": "0"}}, {"cpu_quota": None, "env_pass": ["GIT_NO_REPLACE_OBJECTS"]},
+                     {"cpu_quota": None, "env_set": {"GIT_NO_REPLACE_OBJECTS": ""}}):
+            with self.subTest(decl=decl):
+                os.environ["GIT_NO_REPLACE_OBJECTS"] = "0"
+                self.addCleanup(os.environ.pop, "GIT_NO_REPLACE_OBJECTS", None)
+                r, rep = self.run_cmd(decl, [sys.executable, "-I", "-c", INSPECT])
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(json.loads(r.stdout)["replace"], "1")
+                self.assertEqual(rep["readback"]["env_forced"], {"GIT_NO_REPLACE_OBJECTS": "1"})
+                self.assertTrue(any("GIT_NO_REPLACE_OBJECTS" in w and "all the same" in w for w in rep["warnings"]), rep["warnings"])
+                self.assertIn("warning: verify.environment sets or passes GIT_NO_REPLACE_OBJECTS", r.stderr)
+        # the declaration that sets it to 1 is not overridden: nothing to say
+        r, rep = self.run_cmd({"cpu_quota": None, "env_set": {"GIT_NO_REPLACE_OBJECTS": "1"}}, [sys.executable, "-I", "-c", INSPECT])
+        self.assertEqual(json.loads(r.stdout)["replace"], "1")
+        self.assertEqual(rep["warnings"], [])
 
     def test_the_path_is_the_clean_one(self):
         env = dict(os.environ, PATH=":.:rel/bin:" + os.environ["PATH"])
