@@ -10,8 +10,9 @@ The rules (each test file: tests/test_*.sh, tests/test_*.py, tests/conformance.s
   pgrep   pkill, killall, or pgrep with -f (a pattern over every process's command line): it finds, and kills, the processes of other
           runs. Keep the pid of what the test started (spawn_bg and kill_bg of tests/hermetic.sh), or kill the child's process group.
   sleep   a `sleep N` (N under 10) that is a command of its own and not inside a for/while/until loop that is still open there (a loop
-          that an earlier `done` closed, on the same line or above, does not count): a fixed wait, too short on a slow host and too
-          long on a fast one. Poll for the condition with a deadline. A sleep inside a quoted command (the work of a fake) or
+          that an earlier `done` closed, on the same line or above, does not count; the body of a here-document and the inner lines
+          of a quoted string of several lines are text, not code, and a `do` with no `done` counts for MAX_LOOP_LINES lines at most): a
+          fixed wait, too short on a slow host and too long on a fast one. Poll for the condition with a deadline. A sleep inside a quoted command (the work of a fake) or
           `exec sleep` is not a wait of the test, and a sleep of 10 seconds or more is a simulated hang that a deadline kills.
   rm      rm -r of a directory the test did not make: "$TMPDIR", "$HOME" (alone), "~", a literal absolute path.
   port    a fixed TCP port (a host:NNNN address, --port NNNN, a bind to a number): two runs at once collide. Bind port 0 and read the
@@ -70,12 +71,19 @@ def in_loop_py(lines, i):
 LOOP_WORD = re.compile(r"(?:^|[;&|({)}])\s*(for|while|until|done|do)\b(?![-\w./])")
 
 
-def code_text(text):
-    """The part of a shell line that is code: a trailing unquoted `# ...` comment is cut off and the text of each quoted string that closes is blanked,
-    so a `do`, `done` or `for` in a comment (`start_it   # it starts the job; do not wait here`) or in a message (`no "the step failed (do it again)"`)
-    opens and closes nothing. A quote still open at the end of the text is kept as it is: it is the text of a fake that a test writes, where a loop
-    encloses a wait, or the start of a string of several lines, which is not followed from line to line."""
-    out, buf, q, k = [], [], None, 0
+HEREDOC = re.compile(r"""<<(-?)[ \t]*(?:'([^']*)'|"([^"]*)"|\\?([A-Za-z_]\w*))""")
+# a `do` that opened this many lines back or more and has no `done` yet counts for nothing: the longest loop of the tests is under forty lines, and
+# a `do` that the reader took for a loop but is not (a word in text it did not understand) must not open one for the rest of the file
+MAX_LOOP_LINES = 100
+
+
+def scan_line(text, q=None):
+    """Reads one shell line, from inside the quote q when the line goes on with a string of an earlier line. Returns (code, tail, q, qcol, closed, heredocs):
+    code is the code of the line (a trailing unquoted `# ...` comment cut off, the text of each quoted string that closes blanked, so a `do`, `done`
+    or `for` in a comment (`start_it   # it starts the job; do not wait here`) or in a message (`no "the step failed (do it again)"`) opens and
+    closes nothing); tail is the text of a quote still open at the end, q that quote, qcol its column (-1 when it opened on an earlier line);
+    closed is whether the quote that was open at the start closes on this line; heredocs the (strip tabs, word) of each here-document the line starts."""
+    out, buf, docs, closed, qcol, k, start = [], [], [], False, -1, 0, q
     while k < len(text):
         c = text[k]
         if q:
@@ -85,43 +93,121 @@ def code_text(text):
                 continue
             if c == q:
                 out.append(" ")
+                closed = closed or (start is not None and qcol < 0)
                 q = None
             else:
                 buf.append(c)
         elif c in "'\"":
-            q, buf = c, []
+            q, buf, qcol = c, [], k
         elif c == "\\" and k + 1 < len(text):
             out.append(text[k:k + 2])
             k += 2
             continue
         elif c == "#" and (k == 0 or text[k - 1] in " \t;&|("):
             break
+        elif c == "<" and text.startswith("<<", k) and text[k:k + 3] != "<<<" and (k == 0 or text[k - 1] != "<"):
+            m = HEREDOC.match(text, k)
+            if m:
+                docs.append((m.group(1) == "-", next(g for g in m.group(2, 3, 4) if g is not None)))
+                out.append(" ")
+                k = m.end()
+                continue
+            out.append(c)
         else:
             out.append(c)
         k += 1
-    if q:
-        out.append(" " + "".join(buf))
-    return "".join(out)
+    return "".join(out), "".join(buf) if q else "", q, qcol if q else -1, closed, docs
 
 
-def in_loop_sh(lines, i, upto):
-    """True when a loop is still open where the command at column upto of line i begins: a `do` with no `done` for it before that point, from the
-    top of the file, or a for/while/until on this line whose `do` has not come yet (a wait in the condition: `until [ -e f ] || sleep 1; do :; done`).
-    A loop already closed (`... ; done` on this line or on an earlier one) does not enclose the command, however close it is. A for/while/until
-    is read on this line only: on an earlier line the `do` of its own decides, so a word of a message that begins like a loop opens nothing. Comments
-    and the text of closed quoted strings are not read (code_text), so a trailing `# ...; do not` cannot open a loop that never closes."""
-    depth, header = 0, False
-    for j in range(i + 1):
-        text = code_text(lines[j] if j < i else lines[i][:upto])
+def code_text(text):
+    """The code of a shell line as scan_line reads it, and the text of a quote that is still open at its end, kept as it is (a space before it): it is the text of
+    a fake that a test writes, where a loop encloses a wait."""
+    code, tail, q, _, _, _ = scan_line(text)
+    return code + (" " + tail if q else "")
+
+
+def layout(lines):
+    """Reads the structure of a shell file: (main, region, qstate). main[j] is what line j holds of the code of the script itself: the body of a
+    here-document (<<WORD, <<-WORD, <<'WORD', <<"WORD"; one with no closing line is not read as one) and the inner lines of a quoted string of several lines
+    are not, because a `do` or `done` there is text, not a loop of the script. region[j] is None for a line of the script, ("h", first) for a line of the body of a
+    here-document that begins at line first, ("s", line, col) for a line that goes on with a quoted string that opened at that line and column; qstate[j] is the
+    quote that is open where line j starts. A quote that never closes is the old reading: its text stays on its line, which is the code."""
+    n = len(lines)
+    main, region, qstate = [""] * n, [None] * n, [None] * n
+    j, q, qs, pending = 0, None, None, []
+    while j < n:
+        code, tail, qe, qcol, closed, docs = scan_line(lines[j], q)
+        qstate[j] = q
+        if q:
+            region[j] = ("s",) + qs
+        if qe and (q is None or closed):
+            # a quote left open at the end of the line: followed only when some later line closes it
+            ok = any(scan_line(lines[k], qe)[4] for k in range(j + 1, n))
+            if not ok:
+                code, qe = code + " " + tail, None
+            elif q is None:
+                qs = (j, qcol)
+        if qe is None:
+            qs = None
+        main[j] = code
+        q = qe
+        pending += docs
+        j += 1
+        while pending and q is None:
+            strip, word = pending.pop(0)
+            end = next((k for k in range(j, n) if (lines[k].lstrip("\t") if strip else lines[k]) == word), None)
+            if end is None:
+                continue
+            for k in range(j, end):
+                region[k] = ("h", j)
+            j = end + 1
+    return main, region, qstate
+
+
+def open_loops(texts, i):
+    """The number of loops still open after the lines texts, a list of (line number, text): the `do` with no `done` for it, not counting one that opened
+    MAX_LOOP_LINES lines or more before line i; and whether a for/while/until on line i has not met its `do` yet (a wait in the condition)."""
+    stack, header = [], False
+    for j, text in texts:
         for m in LOOP_WORD.finditer(text):
             word = m.group(1)
             if word == "do":
-                depth, header = depth + 1, False
+                stack.append(j)
+                header = False
             elif word == "done":
-                depth = max(0, depth - 1)
+                if stack:
+                    stack.pop()
             elif j == i:
                 header = True
-    return depth > 0 or header
+    return sum(1 for j in stack if i - j < MAX_LOOP_LINES), header
+
+
+def in_loop_sh(lines, i, upto, lay=None):
+    """True when a loop is still open where the command at column upto of line i begins: a `do` with no `done` for it before that point, or a
+    for/while/until on this line whose `do` has not come yet (a wait in the condition: `until [ -e f ] || sleep 1; do :; done`).
+    A loop already closed (`... ; done` on this line or on an earlier one) does not enclose the command, however close it is. A for/while/until
+    is read on this line only: on an earlier line the `do` of its own decides, so a word of a message that begins like a loop opens nothing. Comments,
+    the text of closed quoted strings, the bodies of here-documents and the inner lines of strings of several lines are not read of the script (layout),
+    so a `do` at the head of a line of such text opens no loop that never closes, and a `do` that never meets a `done` counts only MAX_LOOP_LINES lines
+    on. A wait that is itself in a here-document or a string of several lines (the work of a fake) is read in that text, from where it begins, as well."""
+    main, region, qstate = lay or layout(lines)
+    code, tail, qe, _, _, _ = scan_line(lines[i][:upto], qstate[i])
+    texts = [(j, main[j]) for j in range(i)]
+    if region[i] is None or region[i][0] == "s" and qe is None:
+        # code of the script: the line up to the command, the text of a quote still open there kept (a fake's loop before its wait)
+        texts.append((i, code + (" " + tail if qe else "")))
+        depth, header = open_loops(texts, i)
+        return depth > 0 or header
+    # the command of a script's line that closes a string, or a line of a here-document or a string: also what the text around it holds
+    texts.append((i, code))
+    depth, header = open_loops(texts, i)
+    if region[i][0] == "h":
+        local = [(j, code_text(lines[j])) for j in range(region[i][1], i)] + [(i, code_text(lines[i][:upto]))]
+    else:
+        _, s, col = region[i]
+        local = [(s, lines[s][col + 1:])] + [(j, lines[j]) for j in range(s + 1, i)] + [(i, lines[i][:upto])]
+    ldepth, lheader = open_loops(local, i)
+    return depth > 0 or header or ldepth > 0 or lheader
 
 
 TMP = re.compile(r"(?<![\w}\]$.-])(/tmp|/dev/shm|/run)(?![\w.-])")
@@ -224,6 +310,7 @@ def lint(path):
     py = name.endswith(".py")
     with open(path, encoding="utf-8", errors="replace") as f:
         lines = f.read().split("\n")
+    lay = None if py else layout(lines)
     file_allow = set()
     for ln in lines[:40]:
         m = ALLOW.search(ln)
@@ -273,7 +360,7 @@ def lint(path):
                 add(i, "sleep", "a fixed wait outside a poll loop: " + line.strip()[:100])
         else:
             for m in SLEEP_SH.finditer(line):
-                if float(m.group(1).rstrip(".") or 0) < 10 and not in_loop_sh(lines, i, m.start(1)):
+                if float(m.group(1).rstrip(".") or 0) < 10 and not in_loop_sh(lines, i, m.start(1), lay):
                     add(i, "sleep", "a fixed wait outside a poll loop: " + line.strip()[:100])
                     break
     return out

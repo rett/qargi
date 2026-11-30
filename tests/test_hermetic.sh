@@ -322,6 +322,109 @@ grep -q '^test_open.sh' <<<"$lint" && no "lint flags a wait inside a loop that i
 grep -q '^test_clean.sh\|^test_pyclean.py' <<<"$lint" && no "lint flags a clean sample: $(grep '^test_clean\|^test_pyclean' <<<"$lint")" \
   || ok "lint: a poll loop, an allowed line, a comment, a quoted command and a short token that is present, whole-word, anchored, hyphenated or long are not findings"
 
+# a `do` at the head of a line of a here-document, or of a line inside a quoted string of several lines, is text: it opens no loop, so the fixed wait after it is
+# still found (the old lint counted every `do` from the top of the file, and the wait of each later line passed). Each of the four forms of a here-document (<<WORD,
+# <<-WORD with a tab before the closing line, <<'WORD', <<"WORD") and both quotes of a string are a sample. A `do` that the reader took for a loop and never
+# meets a `done` counts only for the next hundred lines. The waits that a fake holds in its own loop, in a here-document or in a string, are not findings, and
+# nor is a wait in a loop that encloses a here-document. The samples are written with SLEEP for the word, as above.
+mkdir -p "$T/lintdo"
+sed 's/SLEEP/sleep/g' > "$T/lintdo/test_heredoc.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: a `do` at the head of a line of a here-document, then a fixed wait. Not run.
+. tests/hermetic.sh
+cat > "$T/fake.sh" <<TXT
+for _ in 1 2 3
+do
+  step_it
+TXT
+SLEEP 1
+cat > "$T/fake.sh" <<'TXT'
+while true
+do
+TXT
+SLEEP 1
+cat > "$T/fake.sh" <<"TXT"
+do
+TXT
+SLEEP 1
+cat > "$T/fake.sh" <<-TXT
+	until false
+	do
+	TXT
+SLEEP 1
+cat <<TXT | grep -q fake; SLEEP 1
+do
+TXT
+cat <<A > "$T/one"; cat <<B > "$T/two"
+do
+A
+do
+B
+SLEEP 1
+EOF
+sed 's/SLEEP/sleep/g' > "$T/lintdo/test_string.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: a `do` at the head of a line inside a quoted string of several lines, then a fixed wait. Not run.
+. tests/hermetic.sh
+echo "for _ in 1 2 3
+do
+  step_it" > "$T/fake.sh"
+SLEEP 1
+printf '%s\n' 'while true
+do' > "$T/fake.sh"
+SLEEP 1
+msg="the first line of a message
+do it again
+and again"; SLEEP 1
+EOF
+{
+  echo '#!/usr/bin/env bash'
+  echo '# A sample for tests/test_hermetic.sh: a do that never meets a done counts for a hundred lines, not for the rest of the file. Not run.'
+  echo '. tests/hermetic.sh'
+  echo 'step_it; do'
+  echo 'SLEEP 1'
+  for _ in $(seq 1 120); do echo 'step_it'; done
+  echo 'SLEEP 1'
+} | sed 's/SLEEP/sleep/g' > "$T/lintdo/test_far.sh"
+sed 's/SLEEP/sleep/g' > "$T/lintdo/test_open.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: waits that a loop encloses, with here-documents and strings of several lines around them. Not run.
+. tests/hermetic.sh
+cat > "$T/fake.sh" <<TXT
+while [ ! -e "$T/ready" ]
+do
+  SLEEP 0.1
+done
+TXT
+cat > "$T/fake.sh" <<'TXT'
+for _ in 1 2 3; do
+  step_it
+  SLEEP 0.1
+done
+TXT
+for _ in $(seq 1 5); do
+  cat <<TXT > "$T/note"
+a line of the note
+TXT
+  SLEEP 0.1
+done
+echo "for _ in 1 2 3
+do
+  SLEEP 0.1
+done" > "$T/fake.sh"
+for _ in $(seq 1 5); do echo "a message
+that goes on"; SLEEP 0.1; done
+EOF
+lint=$(python3 -I tests/hermetic_lint.py "$T/lintdo" 2>&1)
+[ "$(grep -c '^test_heredoc.sh:[0-9]*: sleep:' <<<"$lint")" = 6 ] \
+  && ok "lint: a fixed wait after a here-document whose line begins with do (<<WORD, <<'WORD', <<\"WORD\", <<-WORD, one that ends a line with a command, two on a line) is found, six of six" || no "lint: here-document waits found: $lint"
+[ "$(grep -c '^test_string.sh:[0-9]*: sleep:' <<<"$lint")" = 3 ] \
+  && ok "lint: a fixed wait after a quoted string of several lines with a do at the head of a line (double quotes, single quotes, a message) is found, three of three" || no "lint: string waits found: $lint"
+[ "$(grep -c '^test_far.sh:[0-9]*: sleep:' <<<"$lint")" = 1 ] && grep -q '^test_far.sh:126: sleep:' <<<"$lint" \
+  && ok "lint: a do that never meets a done counts for a hundred lines (the wait after it is not a finding, the wait a hundred and twenty lines on is)" || no "lint: far wait found: $lint"
+[ "$(grep -c : <<<"$lint")" = 10 ] && ! grep -q '^test_open.sh' <<<"$lint" \
+  && ok "lint: the waits of a fake's own loop (in a here-document, in a string) and a wait in a loop around a here-document are not findings" || no "lint: here-document samples: $lint"
+
 # CONTRIBUTING.md lists the rules of the lint and the legacy lint: a rule added to the code must be named there
 missing=''
 for r in $(python3 -I -c 'import sys; sys.path.insert(0, "tests"); import hermetic_lint; print(*hermetic_lint.RULES)'); do
