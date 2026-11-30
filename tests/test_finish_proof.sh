@@ -188,5 +188,16 @@ feat_hook dh
   && ok "a post-checkout hook that edits a tracked file: the verify says so and the record has no tree" || no "hook verify rc=$vrc: $vout $(cat "$(rec feature_dh)")"
 $F finish dh 2>&1 | grep -qxF 'proof line: none (the verify record has no tree (verify again with this qargi))' && ok "and the plan has no line" || no "hook plan: $($F finish dh 2>&1)"
 
+# --- 10. a hook that edits a field of the claim and keeps the five-line shape: the merge is made with the subject alone
+feat hf
+printf '#!/bin/sh\nsed -i "s/ qargi [^ ]* / qargi 9.9.9 /" "$1"\n' > "$R/.git/hooks/prepare-commit-msg"; chmod +x "$R/.git/hooks/prepare-commit-msg"
+finish hf
+rm -f "$R/.git/hooks/prepare-commit-msg"
+[ "$frc" = 0 ] && grep -q '^note: the claim in the merge message differs from the planned one' "$T/apply" && [ "$(body "$MERGE")" = "Merge branch 'feature/hf' into develop" ] \
+  && [ "$(git -C "$R" rev-parse "$MERGE^2")" = "$(git -C "$T/origin.git" rev-parse "$MERGE^2")" ] && [ "$(git -C "$T/origin.git" rev-parse develop)" = "$MERGE" ] && [ "$(git -C "$R" rev-parse "$MERGE^1")" = "$P1" ] \
+  && ok "a hook that edits a field and keeps the shape: the merge is made again with the subject alone, checked, pushed" || no "field hook: rc=$frc $(cat "$T/apply") [$(body "$MERGE")]"
+[ "$(git -C "$R" rev-parse "$MERGE^{tree}")" = "$(git -C "$R" rev-parse "$MERGE^2^{tree}")" ] && [ "$(reader "$P1" "$MERGE")" = "proof=false proof_tree=none proof_reason=shape " ] && ok "with the tree of the feature, and the reader declines it" || no "field hook merge: $(reader "$P1" "$MERGE")"
+[ -z "$(find "$T/s" -maxdepth 1 -name 'proof-msg.*')" ] && ok "no message file is left" || no "message file left"
+
 [ "$fail" = 0 ] && echo "all finish-proof tests passed"
 exit "$fail"

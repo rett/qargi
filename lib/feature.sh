@@ -515,14 +515,25 @@ case $verb in
     k="feature-$NAME_ARG-into-develop"
     # with a proof line the merge message is five fixed lines in a file of qargi's own, so that no setting (merge.log, a cleanup mode) and no -m quoting changes a byte of it
     if [ -n "$PROOF_LINE" ]; then
-      MERGE_MSG_FILE=$DA_STATE/proof-msg.$$
-      ( umask 077; printf "Merge branch '%s' into develop\n\n%s\n\n%s\n" "$BR" "$PROOF_LINE" "$PROOF_CLAIM" > "$MERGE_MSG_FILE" ) || die "could not write the merge message $MERGE_MSG_FILE: nothing was changed"
+      MERGE_MSG_FILE=$(mktemp "$DA_STATE/proof-msg.XXXXXX") || die "could not make a file for the merge message in $DA_STATE: nothing was changed"   # mode 600; removed by feat_exit from here on
+      printf "Merge branch '%s' into develop\n\n%s\n\n%s\n" "$BR" "$PROOF_LINE" "$PROOF_CLAIM" > "$MERGE_MSG_FILE" || die "could not write the merge message $MERGE_MSG_FILE: nothing was changed"
     fi
     merge_step "$d0" "refs/heads/$BR" "$k" "Merge branch '$BR' into develop"
     if [ -n "$MERGE_MSG_FILE" ]; then
-      # the stored body, after the first empty line of the commit, against the planned one: a hook or a setting can change it (the proof then does not match, which is the safe side)
-      g cat-file commit "$MERGED" | sed '1,/^$/d' | cmp -s - "$MERGE_MSG_FILE" \
-        || echo "note: the merge message differs from the planned one (a hook or a setting changed it); CI decides as for any push" >&2
+      # the stored body, after the first empty line of the commit, against the planned one. A hook or a setting can change it. When the claim (the third line) is still the planned one
+      # whatever else changed (a line appended, say), the merge stays: the reader of CI declines it by its shape. When the claim itself differs, a hook may have edited a field and kept the
+      # shape, so the claim the plan bound is no longer what would be published: the merge is made again with the subject alone (no proof line), and that is checked before any ref moves.
+      if ! g cat-file commit "$MERGED" | sed '1,/^$/d' | cmp -s - "$MERGE_MSG_FILE"; then
+        if [ "$(g cat-file commit "$MERGED" | sed '1,/^$/d' | sed -n 3p)" = "$PROOF_LINE" ]; then
+          echo "note: the merge message differs from the planned one (a hook or a setting changed it); CI decides as for any push" >&2
+        else
+          echo "note: the claim in the merge message differs from the planned one (a hook or a setting changed it): the merge is made with the subject alone, no proof line; CI decides as for any push" >&2
+          MERGED=$(GIT_NO_REPLACE_OBJECTS=1 g commit-tree "$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse "$MERGED^{tree}")" -p "$MERGED^1" -p "$MERGED^2" -m "Merge branch '$BR' into develop") \
+            || die "the merge could not be made again without the proof line: nothing was changed"
+          [ "$(g cat-file commit "$MERGED" | sed '1,/^$/d')" = "Merge branch '$BR' into develop" ] && ! g cat-file commit "$MERGED" | grep -q 'qargi-proof' \
+            || die "the merge without the proof line does not have the subject alone: nothing was changed"
+        fi
+      fi
       rm -f "$MERGE_MSG_FILE"; MERGE_MSG_FILE=''
     fi
     # the intent record comes before the push: a death after the push is finished by the next run (feature_finish_resume)
