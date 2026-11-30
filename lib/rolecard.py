@@ -75,7 +75,7 @@ READ_ONLY = (
       "git init {clone}/y", "git -C {clone} init sub")),
     ("Read BASE with `git show BASE_SHA:PATH` and `git diff BASE_SHA`.", ("git show abc123:PATH", "git diff abc123"), ()),
     ("Assign no variable that picks a program or options (PATH, HOME, TMPDIR, GIT_*, LD_*, BASH_*, PYTHONPATH, NODE_OPTIONS, ...; see `qargi help guard`). "
-     "TMPDIR is TMP, where Go tests write. A target platform (GOOS, GOARCH) and `systemd-run` in TMP are allowed.",
+     "TMPDIR is already TMP; never assign it. A target platform (GOOS, GOARCH) and `systemd-run` in TMP are allowed.",
      ("GOOS=linux go build ./...", "GOARCH=arm64 go test ./...", "cd {tmp}/x && systemd-run --user --scope make test"),
      ("PATH=/x ls", "export HOME=/x", "TMPDIR={tmp} go test ./...", "GIT_DIR=x git log", "LD_PRELOAD=x ls", "BASH_ENV=x ls", "PYTHONPATH=src python3 -m pytest",
       "env PYTHONPATH=src pytest", "NODE_OPTIONS=--x npm test", "NODE_PATH=x npm test")),
