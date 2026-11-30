@@ -1,0 +1,22 @@
+{
+ "purpose": "qargi 0.3.14: run hygiene (codex run TMP on disk, side files survive clean, review apply finds its project), guard false positives, hermetic lint heredocs",
+ "started": "2026-11-30T17:57:52Z",
+ "goal": "qargi 0.3.14: run hygiene (codex run TMP on disk, side files survive clean, review apply finds its project), guard false positives, hermetic lint heredocs",
+ "plan": "",
+ "note": "",
+ "status": "active",
+ "lead": {
+  "id": "d58d54383df2ace617bc21e9ee9b73f8",
+  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
+  "since": "2026-11-30T17:57:52Z",
+  "worktree": "2cdb56d93550c225"
+ },
+ "renewed_at": "2026-11-30T17:57:52Z",
+ "finished_at": null,
+ "updated_by": "d58d54383df2ace617bc21e9ee9b73f8",
+ "record": 2,
+ "rev": 1,
+ "updated_at": "2026-11-30T17:57:52Z",
+ "feature": "release-0314",
+ "project": "qargi"
+}
