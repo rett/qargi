@@ -252,7 +252,7 @@ compares them with that page.
 ### ro-env-restricted
 
 - Rule: A read-only run does not assign the variables that decide what runs.
-- Why: PATH, HOME, TMPDIR and the git and loader variables decide which program a command is; only a lone TMPDIR=DIR in front of a test file of the clone (python3 tests/X.py, bash tests/X.sh), with DIR a literal path in OUT or TMP, is let through.
+- Why: PATH, HOME, TMPDIR and the git and loader variables decide which program a command is; a test needs no TMPDIR of its own, because the launcher already sets it to the run's TMP.
 - Exit 2, live.
 - Fields: none.
 - Message: `a read-only run may not assign this variable`

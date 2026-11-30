@@ -239,8 +239,7 @@ git subcommands that change the tree or the repository. A target the shell would
 substitution) is refused when it could name a record file of the run (`> abilit?`, `> $F`, `cp x $D/ability`) or, for a command that makes or replaces
 its file, whenever a variable or a substitution builds the name; a glob that can name a protected location is refused for a write. A directory that only lies above a protected location or the run
 (/tmp, $HOME) is refused as an mv destination only when something moved into it is, holds or has the name of the place (fits_beside), and always with -T. Under the read-only class the
-variables a read-only tool takes its programs and options from (PATH, GIT_*, PAGER, BASH_ENV, RIPGREP_CONFIG_PATH, LD_* ...) may not be assigned (the member runs with the ones it was given); the one exception is the single assignment TMPDIR=DIR (a literal absolute path in OUT or TMP of the run) in front of
-`python3 [-I -u ...] tests/X.py [NAMES]` or `bash tests/X.sh`, the word python3 or bash itself and a file of the run's clone that exists (test_tmpdir): where the tests make their files. A write to
+variables a read-only tool takes its programs and options from (PATH, GIT_*, PAGER, BASH_ENV, RIPGREP_CONFIG_PATH, LD_* ...) may not be assigned (the member runs with the ones it was given); TMPDIR is already the run's TMP, set by the launcher (local_run.child_env), so a test is run without assigning it. A write to
 a git configuration or hook file (GIT_PLACE: ~/.gitconfig, ~/.config/git, .git/config, .git/hooks, .git/modules, .git/worktrees, config.worktree, info/attributes) in a
 command that also runs git is refused for every member.
 The run: a directory is a run when it holds ability and refs.before, or the clone and out directories beside any file of the record (RUN_CONTROL), and it is not
@@ -2277,7 +2276,7 @@ RESTRICTED_ENV = {"PATH", "ENV", "BASH_ENV", "IFS", "HOME", "SHELL", "SHELLOPTS"
 RESTRICTED_ENV_PREFIX = ("GIT_", "LD_", "BASH_", "RIPGREP_")   # what a read-only tool reads its programs and options from
 RESTRICTED_MSG = ("under the read-only class %s may not be assigned (inline, env, export, declare ...): the tools it runs read their programs and options from it, "
                   "so a read-only member runs with the %s it was given. A build, vet or test command with the environment it was given is not refused; leave the assignment out. "
-                  "The one exception is TMPDIR=DIR, alone, in front of python3 tests/X.py or bash tests/X.sh of the clone, with DIR a literal path in OUT or TMP")
+                  "TMPDIR is already the run's TMP (qargi sets it for the member), so a test needs no assignment of it")
 ASSIGNMENT = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)(?:\[[^=]*\])?\+?=")
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
@@ -2300,53 +2299,6 @@ def env_names(toks, i):
         elif prog in ("read", "mapfile", "readarray", "getopts", "let"):
             names += [t for t in rest if NAME.fullmatch(t)]
     return [re.sub(r"\[.*", "", n) for n in names]
-
-
-TEST_OPTIONS = frozenset("BEIOSbqsu")                         # the options of python that take no value and change no search path or startup file (-I, -E, -s, -S, -B, -O, -b, -q, -u)
-TEST_PROGRAM = re.compile(r"python3(?:\.[0-9]+)?|bash")      # the word that names the program, as the shell finds it by PATH: no path, no other name
-TEST_SCRIPT = re.compile(r"(?:\./)?tests/(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\.(py|sh)")   # a test file below tests/: plain names only, no .. and nothing the shell expands (fullmatch)
-TEST_ARGUMENT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.]*")    # what python may be given after the file: the names of the tests to run, no option, no path
-TEST_TMPDIR = re.compile(r"/[A-Za-z0-9_@%+=:,./-]*")         # a literal absolute path: nothing the shell expands, no quote, no blank
-
-
-def test_tmpdir(toks, i, here, text):
-    """True when the segment is TMPDIR=DIR and one test command, nothing else: the single word before the program is the inline assignment of TMPDIR (no other
-    variable, no second assignment, no export, env, read or printf -v, no wrapper in front), the program is the word python3 (or python3.N) or bash (not another
-    interpreter, not a path), and its first word past the options python may have (-I -u ... -B) is a plain file below tests/ of the run's clone that exists, as a
-    file, with its links followed (the reviewed tree: not OUT, not TMP, not another checkout), .py for python and .sh for bash. The words after the file are the names
-    of tests for python ([A-Za-z0-9_.] only, none for bash), and redirections. DIR is read from the word as it was written (lex: a value the shell expands, in double
-    quotes or not, or one that has a ~ is not a literal): a literal absolute path whose real path lies in OUT or TMP of the run. TMPDIR is where the tests make their
-    files; the other names of the list are the tool's own programs and options, and a read-only member runs with the ones it was given."""
-    if i != 1 or len(toks) < 3 or not toks[0].startswith("TMPDIR=") or [n for n in env_names(toks, i) if restricted_name(n)] != ["TMPDIR"]:
-        return False                                         # one assignment and the program: another name, a second, a wrapper, a redirection first, or no program
-    words = lex(text)
-    if not words or words[0] != (toks[0], False):
-        return False                                         # the value is read from the word as the shell reads it: one it expands is not what the guard sees
-    value = toks[0][len("TMPDIR="):]
-    if not TEST_TMPDIR.fullmatch(value):
-        return False
-    prog, rest = toks[1], toks[2:]
-    if not TEST_PROGRAM.fullmatch(prog):
-        return False
-    py = prog != "bash"
-    k = 0
-    while py and k < len(rest) and re.fullmatch(r"-[A-Za-z]+", rest[k]) and set(rest[k][1:]) <= TEST_OPTIONS:
-        k += 1
-    m = TEST_SCRIPT.fullmatch(rest[k]) if k < len(rest) else None
-    if not m or (m.group(1) == "py") != py:
-        return False
-    args = without_redirections(rest[k + 1:])
-    if args and not (py and all(TEST_ARGUMENT.fullmatch(a) for a in args)):
-        return False
-    run = run_dir(here)
-    if not run:
-        return False
-    clone = os.path.realpath(os.path.join(run, "clone"))
-    tests = os.path.realpath(os.path.join(clone, "tests"))
-    script = resolve(here, rest[k])
-    if not inside(tests, clone) or not os.path.isfile(script) or not inside(script, tests):
-        return False
-    return member_space(resolve(here, value), run)
 
 
 def glob_reaches(pattern, destructive):
@@ -2477,7 +2429,7 @@ def review_segment(toks, i, here, text=""):
                          "write the path out")
     if reading(run_dir(here)):                               # what a read-only tool runs or reads its options from is not set by a member
         bad = next((n for n in env_names(toks, i) if restricted_name(n)), None)
-        if bad and not test_tmpdir(toks, i, here, text):
+        if bad:
             return coded(OwnReason(RESTRICTED_MSG % (bad, bad)), "ro-env-restricted")
     ro = reading(run_dir(here))
     src_last = None                                          # cp -t DIR SRC: write_targets names SRC too (as it always did); it is read, not written

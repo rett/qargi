@@ -4986,15 +4986,15 @@ class RunRecord(HookCase):
             self.assertEqual(self.call("Bash", {"command": c}).returncode, 0, c)
         self.assertEqual(self.call("Bash", {"command": "PATH=. ls"}, None, None).returncode, 0)               # a member that writes is not held to it
 
-    # a lone TMPDIR=DIR in front of a test file of the run's clone is the one assignment a read-only member may make: it says where the tests put their files
-    TEST_ENV_ALLOWED = (
+    # TMPDIR is the run's TMP already (the launcher sets it): a read-only member assigns it for no command, a test file of the clone included
+    TMPDIR_FORMERLY_ALLOWED = (
         "TMPDIR=@T python3 tests/test_x.py", "TMPDIR=@T/sub python3 tests/test_x.py", "TMPDIR=@O python3 tests/test_x.py", "TMPDIR=@T bash tests/test_x.sh",
         "TMPDIR=@T python3 -I tests/test_x.py", "TMPDIR=@T python3 -u -B tests/test_x.py TestA.test_b test_c", "TMPDIR=@T python3 -Bu tests/test_x.py", "TMPDIR=@T python3.12 tests/test_x.py",
         "TMPDIR=\"@T\" python3 tests/test_x.py", "TMPDIR='@T' python3 tests/test_x.py", "TMPDIR=@T python3 ./tests/test_x.py", "TMPDIR=@T python3 tests/sub/test_x.py",
         "TMPDIR=@T bash tests/run.sh", "TMPDIR=@T python3 tests/test_x.py > @O/log.txt 2>&1", "TMPDIR=@T python3 tests/test_x.py 2>&1 | tail -20",
         "TMPDIR=@T bash tests/test_x.sh 2> @O/err.txt", "cd @C && TMPDIR=@T python3 tests/test_x.py", "TMPDIR='@T'/x python3 tests/test_x.py", "echo start && TMPDIR=@T bash tests/test_x.sh",
     )
-    TEST_ENV_REFUSED = (
+    TMPDIR_REFUSED = (
         # the value: not a literal absolute path in OUT or TMP
         "TMPDIR=/tmp/x python3 tests/test_x.py", "TMPDIR=@C python3 tests/test_x.py", "TMPDIR=@C/x python3 tests/test_x.py", "TMPDIR=@T/../x python3 tests/test_x.py",
         "TMPDIR=@T/link python3 tests/test_x.py", "TMPDIR=~ python3 tests/test_x.py", "TMPDIR=~/x python3 tests/test_x.py", "TMPDIR='~' python3 tests/test_x.py",
@@ -5055,7 +5055,9 @@ class RunRecord(HookCase):
         os.symlink(os.path.join(tmp, "elsewhere_dir"), os.path.join(self.clone, "tests", "evildir"))
         os.makedirs(os.path.join(self.clone, "tests", "subdir_is_a_file.py"), exist_ok=True)         # a directory with the name of a test file
 
-    def test_a_read_only_member_may_set_tmpdir_for_a_test_file_and_nothing_else_of_it(self):
+    def test_a_read_only_member_assigns_tmpdir_for_no_command(self):
+        """TMPDIR is the run's TMP already, set by the launcher: a test needs no assignment of it, and there is no command, test file of the clone included, that a
+        read-only member may give one (the tool reads where it makes its files from it, and which of PATH, HOME and the rest it was run with the same way)."""
         tmp = os.path.join(self.run_dir, "tmp")
         os.makedirs(tmp, exist_ok=True)
         os.symlink("/etc", os.path.join(tmp, "link"))
@@ -5065,46 +5067,29 @@ class RunRecord(HookCase):
             if cls is None:                                          # the run's ability file says review: the same
                 with open(os.path.join(self.run_dir, "ability"), "w") as f:
                     f.write("review\n")
-            wrong = [(c, r.stderr[:100]) for c, r in self.table([sub(c) for c in self.TEST_ENV_ALLOWED], cls=cls) if r.returncode != 0]
-            self.assertEqual(wrong, [], "refused, but a test file of the clone with a TMPDIR the member may write (class %s)" % cls)
-            wrong = [(c, r.stderr[:100]) for c, r in self.table([sub(c) for c in self.TEST_ENV_REFUSED], cls=cls) if r.returncode != 2]
+            got = list(self.table([sub(c) for c in self.TMPDIR_FORMERLY_ALLOWED], cls=cls))
+            self.assertEqual([c for c, r in got if r.returncode != 2], [], "allowed (class %s)" % cls)
+            self.assertEqual([c for c, r in got if "[ro-env-restricted]" not in r.stderr], [], "refused for another reason (class %s)" % cls)
+            wrong = [(c, r.stderr[:100]) for c, r in self.table([sub(c) for c in self.TMPDIR_REFUSED], cls=cls) if r.returncode != 2]
             self.assertEqual(wrong, [], "allowed (class %s)" % cls)
         with open(os.path.join(self.run_dir, "ability"), "w") as f:
             f.write("build\n")
         for c in ("TMPDIR=/tmp/x python3 tests/test_x.py", "PATH=/x python3 tests/test_x.py"):                # a member that writes is not held to it
             self.assertEqual(self.call("Bash", {"command": c}, None, None).returncode, 0, c)
 
-    def test_the_name_of_the_test_file_is_matched_whole(self):
-        """The guard cuts a command at a newline, so a name that ends in one is never seen whole in a segment; the words test_tmpdir is given are matched whole all the same."""
-        tmp = os.path.join(self.run_dir, "tmp")
-        os.makedirs(tmp, exist_ok=True)
-        self.make_test_files(tmp)
-        G = self.J.m
-        here = self.clone
-        value = "TMPDIR=" + tmp
-        for prog, script in (("python3", "tests/test_x.py"), ("bash", "tests/test_x.sh")):
-            text = "%s %s %s" % (value, prog, script)
-            self.assertTrue(G.test_tmpdir([value, prog, script], 1, here, text), text)
-            for bad in (script + "\n", script + " ", "\n" + script, script + "\n;", script + "\x00"):
-                self.assertFalse(G.test_tmpdir([value, prog, bad], 1, here, "%s %s %s" % (value, prog, bad)), repr(bad))
-            self.assertFalse(G.test_tmpdir([value + "\n", prog, script], 1, here, "%s\n %s %s" % (value, prog, script)))
-
-    def test_a_test_file_outside_the_clone_gets_no_tmpdir(self):
-        """The file is read from where the command runs: a scratch checkout in TMP, a tests/ directory the member made in OUT, or the directory the shell is in
-        when it is none of the clone's, is no reviewed tree, though it is a file with a test file's name that the member may write."""
+    def test_no_directory_the_shell_is_in_gives_a_read_only_member_a_tmpdir(self):
         tmp = os.path.join(self.run_dir, "tmp")
         os.makedirs(tmp, exist_ok=True)
         self.make_test_files(tmp)
         for cwd in (self.clone, tmp, self.out, os.path.join(self.clone, "tests"), os.path.join(self.clone, "sub")):
             os.makedirs(cwd, exist_ok=True)
-            got = self.call("Bash", {"command": "TMPDIR=%s python3 tests/test_x.py" % tmp}, cwd).returncode
-            self.assertEqual(got, 0 if cwd == self.clone else 2, cwd)
-            got = self.call("Bash", {"command": "TMPDIR=%s bash tests/test_x.sh" % self.out}, cwd).returncode
-            self.assertEqual(got, 0 if cwd == self.clone else 2, cwd)
+            for c in ("TMPDIR=%s python3 tests/test_x.py" % tmp, "TMPDIR=%s bash tests/test_x.sh" % self.out):
+                r = self.call("Bash", {"command": c}, cwd)
+                self.assertEqual(r.returncode, 2, (cwd, c))
+                self.assertIn("[ro-env-restricted]", r.stderr, (cwd, c))
 
-    def test_tmpdir_is_read_from_the_word_as_written_not_as_the_guard_would_expand_it(self):
-        """TMPDIR='$REVIEW_OUTPUT' gives the test the text $REVIEW_OUTPUT, a name relative to where it runs; the guard must not read it as the OUT that the variable
-        names in its own environment."""
+    def test_tmpdir_that_names_a_variable_is_refused_whatever_the_quoting(self):
+        """TMPDIR='$REVIEW_OUTPUT' gives the test the text $REVIEW_OUTPUT, a name relative to where it runs, and the guard has the variable in its own environment."""
         tmp = os.path.join(self.run_dir, "tmp")
         os.makedirs(tmp, exist_ok=True)
         self.make_test_files(tmp)
@@ -5113,20 +5098,20 @@ class RunRecord(HookCase):
         try:
             for c in ("TMPDIR='$REVIEW_OUTPUT' python3 tests/test_x.py", "TMPDIR=$REVIEW_OUTPUT python3 tests/test_x.py", "TMPDIR=\"$REVIEW_OUTPUT\" python3 tests/test_x.py",
                       "TMPDIR=${REVIEW_OUTPUT} python3 tests/test_x.py", "TMPDIR='${REVIEW_OUTPUT}' python3 tests/test_x.py", "TMPDIR=$REVIEW_OUTPUT/x bash tests/test_x.sh",
-                      "TMPDIR='$REVIEW_OUTPUT/x' bash tests/test_x.sh", "TMPDIR=\\$REVIEW_OUTPUT python3 tests/test_x.py"):
+                      "TMPDIR='$REVIEW_OUTPUT/x' bash tests/test_x.sh", "TMPDIR=\\$REVIEW_OUTPUT python3 tests/test_x.py", "TMPDIR=%s python3 tests/test_x.py" % self.out):
                 self.assertEqual(self.call("Bash", {"command": c}).returncode, 2, c)
-            self.assertEqual(self.call("Bash", {"command": "TMPDIR=%s python3 tests/test_x.py" % self.out}).returncode, 0)
         finally:
             if saved is None:
                 del os.environ["REVIEW_OUTPUT"]
             else:
                 os.environ["REVIEW_OUTPUT"] = saved
 
-    def test_the_refusal_of_tmpdir_names_the_one_assignment_that_is_allowed(self):
+    def test_the_refusal_of_tmpdir_says_it_is_the_runs_tmp_already(self):
         r = self.call("Bash", {"command": "TMPDIR=/tmp/x python3 tests/test_x.py"})
         self.assertEqual(r.returncode, 2)
         self.assertIn("[ro-env-restricted] qargi guard: under the read-only class TMPDIR may not be assigned", r.stderr)
-        self.assertIn("The one exception is TMPDIR=DIR, alone, in front of python3 tests/X.py or bash tests/X.sh of the clone, with DIR a literal path in OUT or TMP", r.stderr)
+        self.assertIn("TMPDIR is already the run's TMP (qargi sets it for the member), so a test needs no assignment of it", r.stderr)
+        self.assertNotIn("exception", r.stderr)
 
     def test_the_refusal_of_an_assignment_says_a_read_only_member_may_not_assign_and_runs_with_the_one_it_was_given(self):
         """The refusal is for the command that ASSIGNS a restricted name (inline, env, export ...); it must not read as if the variable were missing from the
