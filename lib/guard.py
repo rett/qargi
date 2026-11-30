@@ -1257,6 +1257,8 @@ def mask_scan(command, strict, held=False):
     holds (held_messages): each must be the whole word after the -m of a git commit, outside any quote, and the answer is None, not the command, for a line that is
     read as it is."""
     fail = None if held else command
+    if strict and "<<" in command and "\\" in command:
+        return fail                                         # bash takes the delimiter of <<\D as D, and the scan below as \D: where the body ends would differ, and lines in between be cut out unread
     if strict and (MASK_BAIL_STRICT.search(command) or not (held or QUOTED.search(command))):
         return fail if MASK_BAIL_STRICT.search(command) else command
     n, pos, count = len(command), 0, 0

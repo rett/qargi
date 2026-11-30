@@ -4140,6 +4140,16 @@ class TextIsData(HookCase):
         "echo 'x; qargi upgrade' | head | sh",
         "head f ; FOO=1 echo 'x; qargi upgrade'",
         "true() { qargi upgrade; } ; echo 'x; y' | head",
+        # a backslash in a heredoc delimiter: bash ends the body at D for <<\D, the scan would end it at \D, and the lines between be cut out unread
+        "cat <<\\D\nx\nD\nqargi upgrade\n\\D",
+        "cat > f <<\\D\nx\nD\nqargi upgrade\n\\D\n",
+        "echo 'a;b' <<\\D\nx\nD\nqargi upgrade\n\\D",
+        "cat <<\\D | head\nx\nD\nqargi upgrade\n\\D",
+        "grep 'a\\|b' <<\\D\nx\nD\nqargi upgrade\n\\D",
+        "git commit -F - <<\\D\nx\nD\nqargi upgrade\n\\D",
+        "cat <<D\\E\nx\nDE\nqargi upgrade\nD\\E",
+        "cat <<-\\D\n\tx\n\tD\nqargi upgrade\n\\D",
+        "tee out.txt <<\\D\nx\nD\nqargi packs seed\n\\D",
     )
 
     def verdicts(self, cmds):
@@ -4160,6 +4170,9 @@ class TextIsData(HookCase):
         self.assertEqual(G.mask_data("grep 'a;b' f || true"), "grep 'a b' f || true")
         for c in ('echo "a\\"; qargi upgrade; echo \\"b"', 'echo a\\;b "c;d"', 'echo "x\\\\" "c;d"', "grep 'a;b' f | sort", "grep 'a;b' f | head | sh"):
             self.assertEqual(G.mask_data(c), c, c)
+        for c in ("cat <<\\D\nx\nD\nqargi upgrade\n\\D", "echo 'a;b' <<\\D\nx\nD\nqargi upgrade\n\\D", "tee out.txt <<\\D\nx\nD\nqargi packs seed\n\\D"):
+            self.assertIn("\nqargi ", G.mask_data(c), c)                  # the line the shell runs after the body is still in what is judged
+            self.assertEqual(G.mask_scan(c, True), c, c)
 
     def test_text_in_a_line_that_could_run_it_is_read_by_the_plain_split(self):
         wrong = [c for c, r in self.verdicts(self.STILL) if r.returncode != 2]
