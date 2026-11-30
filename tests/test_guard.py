@@ -5058,7 +5058,7 @@ class RunRecord(HookCase):
 
     # --- the variables a read-only tool reads its programs and options from
     ENV = ("printf -v PATH x", "printf -vPATH x", "PATH=. ls", "export GIT_PAGER=x", "RIPGREP_CONFIG_PATH=x rg y", "declare -x BASH_ENV=x", "env PAGER=x git log", "read PATH",
-           "GIT_EXTERNAL_DIFF=x git diff", "LD_PRELOAD=x ls", "PYTHONSTARTUP=x python3 -c pass", "NODE_OPTIONS=--require=x node -e 1", "RUBYOPT=-rx ruby -e 1", "PERL5OPT=-Mx perl -e 1",
+           "GIT_EXTERNAL_DIFF=x git diff", "LD_PRELOAD=x ls", "PYTHONSTARTUP=x python3 -c pass", "PYTHONHOME=/x python3 -c pass", "export PYTHONHOME=x", "env PYTHONHOME=x python3 -c pass", "NODE_OPTIONS=--require=x node -e 1", "RUBYOPT=-rx ruby -e 1", "PERL5OPT=-Mx perl -e 1",
            "EDITOR=x git log", "XDG_CONFIG_HOME=/tmp/x git log", "HOME=/tmp/x git log", "GIT_SSH_COMMAND=x ls", "export PROMPT_COMMAND=x", "printf -v a[0] x; printf -v PAGER x")
 
     def test_a_read_only_member_sets_none_of_them(self):
