@@ -500,6 +500,8 @@ case $verb in
     else pushd=1; fi
     # the proof line (gitflow.sh proof_line): what the verify record says of the head, written into the merge message; the token binds the claim as it will be emitted (the first 40 hex of its sha256, of the empty text when there is none)
     proof_line "$BR" "$h"
+    # a feature already in develop (the head is develop's own, or below it) merges nothing: no merge commit is made, so no line is planned and the token binds the empty claim
+    if [ -n "$PROOF_LINE" ] && g merge-base --is-ancestor "$h" "$d0" 2>/dev/null; then PROOF_LINE=''; PROOF_WHY='nothing to merge'; fi
     psha=$(printf '%s' "$PROOF_LINE" | sha256sum | cut -c1-40)
     tok=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$BR" "$h" "$d0" "$KEEP" "$DELETE_MERGED" "$rdel" "$pushd" "$psha" | tee "$PSF" | plan_token --basis "project:name branch:ref head:sha develop:sha keep:label delete-merged:label origin-branch:sha push:label proof:sha" --verb "feature finish" --target "$PROJ:$NAME_ARG")
     if [ -n "$pushd" ]; then echo "push: yes, to origin/develop"; else echo "push: no, develop stays local ($pushwhy)"; fi

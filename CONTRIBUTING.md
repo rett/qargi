@@ -70,6 +70,10 @@ request into master and on a manual run; there is no scheduled run. The time lim
 comment in the workflow shows, and `tests/test_ci.py` fails when the limit falls below that, so budgets that grow past it show in
 the same pull request.
 
+A push to develop does not always run the whole suite. A feature finish push whose merge commit carries an accepted proof line runs only the
+fast tier; a push whose tree a passed whole-suite run already tested carries that verdict (and runs the fast tier); and the pull request
+into master, the release pull request, always runs the whole suite. The rules, and what each of them trusts, are in `docs/flow/git-flow.md`.
+
 `tests/durations.txt` has one line per step, `seconds command`, from a whole run; the CI shards are balanced by it, and
 `tests/test_ci.py` fails when the five parts plan more than 1.3 times apart. Regenerate it when steps were added or their time
 changed much, from a whole run on a machine with eight CPUs, and commit it:

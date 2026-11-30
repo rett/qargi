@@ -6,10 +6,11 @@ recomputed here), and tests/durations.txt balances five shards (the slowest shar
 Run: python3 tests/test_ci.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import math, os, re, shutil, subprocess, tempfile, unittest
+import unittest.mock
 
 try:
     import yaml
-except ImportError:   # the parsing tests are skipped, the text tests still run
+except ImportError:   # the parsing tests are skipped, the text tests still run (outside CI: see need_yaml)
     yaml = None
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -18,6 +19,18 @@ ACTIONS = [WF, os.path.join(ROOT, ".github", "actions", "tools", "action.yml")]
 SLOW = 1.5      # the runner reports a step over 1.5 x its budget
 SETUP = 600     # seconds for checkout, packages and the git identity
 SHARDS = 5
+
+
+def need_yaml(have=None, ci=None):
+    """The parsing tests need PyYAML. Where it is absent they skip on a developer's machine, and fail in CI (CI=true, or GITHUB_ACTIONS=true, as the runner sets it):
+    CI installs it in the tools action, so a run that cannot parse the workflow must never pass without saying so."""
+    have = yaml if have is None else have
+    ci = (os.environ.get("CI") == "true" or os.environ.get("GITHUB_ACTIONS") == "true") if ci is None else ci
+    if have:
+        return
+    if ci:
+        raise AssertionError("PyYAML is not installed in CI: the workflow tests cannot run; install it in .github/actions/tools (python3-yaml)")
+    raise unittest.SkipTest("PyYAML is not installed")
 
 
 def plan(*args, root=ROOT):
@@ -40,10 +53,10 @@ def text(path):
         return f.read()
 
 
-@unittest.skipUnless(yaml, "PyYAML is not installed")
 class Workflow(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        need_yaml()
         cls.doc = yaml.safe_load(text(WF))
         cls.on = cls.doc.get("on", cls.doc.get(True))   # YAML 1.1 reads the key `on` as true
 
@@ -384,14 +397,34 @@ class Pins(unittest.TestCase):
                 self.assertRegex(m.group(2), r"^\s+#\s+v\d+(\.\d+)*\s*$", "%s: no version comment: %s" % (f, line.strip()))
         self.assertGreaterEqual(n, 3)
 
-    @unittest.skipUnless(yaml, "PyYAML is not installed")
     def test_the_action_parses_and_caches_the_packages_by_their_list(self):
+        need_yaml()
         a = yaml.safe_load(text(ACTIONS[1]))
         self.assertEqual(a["runs"]["using"], "composite")
         cache = [s for s in a["runs"]["steps"] if str(s.get("uses", "")).startswith("actions/cache@")]
         self.assertEqual(len(cache), 1)
         self.assertIn("inputs.packages", cache[0]["with"]["key"])
-        self.assertEqual(sorted(a["inputs"]["packages"]["default"].split()), ["jq", "shellcheck"])
+        self.assertEqual(sorted(a["inputs"]["packages"]["default"].split()), ["jq", "python3-yaml", "shellcheck"])   # python3-yaml: the tests that parse the workflow fail in CI without it
+
+
+class NeedYaml(unittest.TestCase):
+    def test_absent_pyyaml_skips_outside_ci_and_fails_in_ci(self):
+        need_yaml(have=object(), ci=True)
+        need_yaml(have=object(), ci=False)
+        with self.assertRaises(unittest.SkipTest):
+            need_yaml(have=False, ci=False)
+        with self.assertRaises(AssertionError):
+            need_yaml(have=False, ci=True)
+        for var in ("CI", "GITHUB_ACTIONS"):
+            with unittest.mock.patch.dict(os.environ, {"CI": "", "GITHUB_ACTIONS": "", var: "true"}):
+                with self.assertRaises(AssertionError):
+                    need_yaml(have=False)
+        with unittest.mock.patch.dict(os.environ, {"CI": "", "GITHUB_ACTIONS": ""}):
+            with self.assertRaises(unittest.SkipTest):
+                need_yaml(have=False)
+
+    def test_the_tools_action_installs_pyyaml(self):
+        self.assertIn("python3-yaml", text(ACTIONS[1]))
 
 
 class Manifest(unittest.TestCase):

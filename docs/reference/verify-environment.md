@@ -14,7 +14,7 @@ The answer is stored with the project answers (`qargi project set NAME verify.en
 | `fds` | only descriptors 0 to 2; with `ci-like` also the two pipes of the runner | the descriptor set is exactly what was declared; with `ci-like` each of the two is a pipe with the flags that were placed |
 | `tty` | a new session (`setsid`), no controlling terminal, stdin from `/dev/null`; the output goes to the suite log | `setsid` succeeded, descriptors 0 to 2 are not terminals, `/dev/tty` fails to open |
 | `cpu` | a transient cgroup scope below `qargi-verify.slice` with the cpu controller on, started with `systemd-run --user --scope` | the process is in a scope below that slice and its `cpu.max` is what was declared |
-| `env` | an environment built from nothing: `PATH`, `HOME`, the names in `env_pass` that are set, and `env_set` | cannot fail; the names (never the values) are recorded |
+| `env` | an environment built from nothing: `PATH`, `HOME`, the names in `env_pass` that are set, `env_set`, and `GIT_NO_REPLACE_OBJECTS=1` | cannot fail; the names (never the values) are recorded, and `env_forced` says what the launcher set whatever the declaration says |
 
 A part that cannot be applied refuses the run with a code (below). Nothing is skipped silently.
 
@@ -103,7 +103,7 @@ With the setting on, the suite record of a run has an `environment` member:
                "ci_fds": [{"fd": 142, "kind": "pipe", "end": "read", "flags": "04000", "cloexec": false, "read": "EAGAIN"},
                           {"fd": 145, "kind": "pipe", "end": "write", "flags": "01", "cloexec": false}],
                "cgroup": ".../qargi-verify.slice/run-u123.scope", "cpu_max": "200000 100000", "cpu_weight": "100",
-               "systemd": 262, "env_names": ["HOME", "LANG", "PATH"], "env_pass_unset": []},
+               "systemd": 262, "env_names": ["GIT_NO_REPLACE_OBJECTS", "HOME", "LANG", "PATH"], "env_forced": {"GIT_NO_REPLACE_OBJECTS": "1"}, "env_pass_unset": []},
   "cleanup": "cgroup", "leftovers": [{"pid": 4790, "comm": "sleep"}]}
 ```
 
@@ -115,7 +115,7 @@ With the setting on, the suite record of a run has an `environment` member:
 
 ## What a suite sees
 
-- **Environment.** Nothing passes undeclared: `PATH`, `HOME`, the `env_pass` names that are set and `env_set`. An `env_pass` name that is not set in the caller's environment stays absent, and is recorded.
+- **Environment.** Nothing passes undeclared except `GIT_NO_REPLACE_OBJECTS=1`, which every suite and gate receives (git's replace objects are off, so the files tested are the canonical ones; a declaration that sets it to another value or passes it is overridden, and the launcher says so in a warning of its report and in the log). Otherwise: `PATH`, `HOME`, the `env_pass` names that are set and `env_set`. An `env_pass` name that is not set in the caller's environment stays absent, and is recorded.
 - **Signals.** All default, empty mask. A suite that writes to a closed pipe dies of `SIGPIPE` here; in a runner's shell step `SIGPIPE` is ignored and it gets `EPIPE`. There is no option in 0.3.5 to reproduce the runner's signal state.
 - **Descriptors.** Only 0 to 2, plus the two pipes with `ci-like`.
 - **Terminal.** A new session and no controlling terminal. Standard input is `/dev/null`; standard output and error are the suite log.

@@ -26,13 +26,17 @@ rc=0
   "command": "echo suite-ran; touch TMP/ran",
   "mode": "",
   "result": "pass",
-  "sha": "SHA"
+  "run": "command",
+  "sha": "SHA",
+  "tree": "SHA"
 }
 {
   "command": "echo suite-ran; touch TMP/ran",
   "mode": "",
   "result": "pass",
-  "sha": "SHA"
+  "run": "command",
+  "sha": "SHA",
+  "tree": "SHA"
 }
 ### feature verify f
 running the whole suite on feature/f at SHA: echo before-fail; exit 3
@@ -68,13 +72,17 @@ rc=0
   "command": "echo before-fail; exit 3",
   "mode": "",
   "result": "fail",
-  "sha": "SHA"
+  "run": "command",
+  "sha": "SHA",
+  "tree": "SHA"
 }
 {
   "command": "echo before-fail; exit 3",
   "mode": "",
   "result": "fail",
-  "sha": "SHA"
+  "run": "command",
+  "sha": "SHA",
+  "tree": "SHA"
 }
 ### state
 ./busy

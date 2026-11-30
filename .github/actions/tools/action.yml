@@ -4,12 +4,12 @@
 # plain way. The cache key holds the package list, so a changed list is a cold cache. A package the runner image already has is
 # not downloaded, so there is nothing to cache for it.
 name: tools
-description: Install jq and shellcheck from a cache of the packages
+description: Install jq, shellcheck and PyYAML (python3-yaml, which the workflow tests parse with and fail without in CI) from a cache of the packages
 
 inputs:
   packages:
     description: The apt packages to install, separated by spaces
-    default: jq shellcheck
+    default: jq python3-yaml shellcheck
 
 runs:
   using: composite
