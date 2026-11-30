@@ -259,7 +259,7 @@ saw 'why: the last run used verify.environment [0-9a-f]{12}, the answers now giv
 reset; run $F verify f
 [ "$rc" = 0 ] && [ "$(jq -S -c 'del(.at, .seconds) | keys' "$FREC")" = '["command","mode","result","run","sha","tree"]' ] && run $F finish f && [ "$rc" = 0 ] && ok "verified with the setting off again: the record is the old one and finish plans" || no "off again: rc=$rc $(out)"
 
-# the launcher puts GIT_NO_REPLACE_OBJECTS=1 in every environment it builds; a declaration that sets it to another value or passes it is overridden, and a note says so
+# the launcher puts GIT_NO_REPLACE_OBJECTS=1 in every environment it builds; a declaration that sets it to another value or passes it is overridden, and the launcher's warning says so once
 C4=$(jq -r .test_command "$P")
 setcmd "echo \"REPLACE=\${GIT_NO_REPLACE_OBJECTS-unset}\" > $T/seen2; echo suite-ran; touch $T/ran"
 setenv '{"cpu_quota":null}'
@@ -269,10 +269,10 @@ reset; GIT_NO_REPLACE_OBJECTS=0 run $F verify f
 for d in '{"cpu_quota":null,"env_set":{"GIT_NO_REPLACE_OBJECTS":"0"}}' '{"cpu_quota":null,"env_pass":["GIT_NO_REPLACE_OBJECTS"]}'; do
   setenv "$d"; rm -f "$T/seen2"
   reset; GIT_NO_REPLACE_OBJECTS=0 run $F verify f
-  [ "$rc" = 0 ] && grep -qx 'REPLACE=1' "$T/seen2" && saw '^note: verify.environment sets or passes GIT_NO_REPLACE_OBJECTS: the suite runs with GIT_NO_REPLACE_OBJECTS=1 all the same' \
-    && saw '^qargi: warning: verify.environment sets or passes GIT_NO_REPLACE_OBJECTS: the suite runs with GIT_NO_REPLACE_OBJECTS=1 all the same$' \
+  [ "$rc" = 0 ] && grep -qx 'REPLACE=1' "$T/seen2" && saw '^qargi: warning: verify.environment sets or passes GIT_NO_REPLACE_OBJECTS: the suite runs with GIT_NO_REPLACE_OBJECTS=1 all the same$' \
+    && [ "$(out | grep -c 'sets or passes GIT_NO_REPLACE_OBJECTS')" = 1 ] \
     && jq -e '.environment.readback.env_forced == {"GIT_NO_REPLACE_OBJECTS":"1"}' "$FREC" >/dev/null \
-    && ok "on: $d: the suite still sees 1, the verify and the launcher say so, and the record's readback has it" || no "replace overridden ($d): rc=$rc $(cat "$T/seen2" 2>&1): $(out); $(cat "$FREC")"
+    && ok "on: $d: the suite still sees 1, the launcher says so once, and the record's readback has it" || no "replace overridden ($d): rc=$rc $(cat "$T/seen2" 2>&1): $(out); $(cat "$FREC")"
 done
 unsetenv; setcmd "$C4"
 

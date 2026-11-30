@@ -784,7 +784,7 @@ run_suite_cmd() {
   local -a opt=()
   [ -z "${ENV_CPU_CODE:-}" ] || { opt=(--cpu-route no-scope --cpu-code "$ENV_CPU_CODE"); route=noscope; }
   jq -e 'has("cpu_quota") and .cpu_quota == null' >/dev/null 2>&1 <<<"$SUITE_ENV" && route=noscope
-  run_clean "$WT" python3 -I "$SE" run --decl "$SUITE_ENV" --waive "${ENV_WAIVE:-}" --report "$rep" ${opt[@]+"${opt[@]}"} -- env GIT_NO_REPLACE_OBJECTS=1 bash -c "$cmd" || rc=$?
+  run_clean "$WT" python3 -I "$SE" run --decl "$SUITE_ENV" --waive "${ENV_WAIVE:-}" --report "$rep" ${opt[@]+"${opt[@]}"} -- bash -c "$cmd" || rc=$?
   st=missing
   [ -f "$rep" ] && st=$(jq -r 'if .complete == true then (if ((.refused // []) | length) > 0 then "refused " + (.refused | join(" ")) else "ok" end) else "incomplete" end' "$rep" 2>/dev/null)
   case $st in
@@ -868,11 +868,8 @@ run_suite_logged() {
       *) echo "note: whether the checkout was clean before the suite started could not be established (git status failed): the run is recorded with no tree, so feature finish writes no proof line" >&2; SUITE_TREE='';;
     esac
   fi
-  # The suite and the gates run with GIT_NO_REPLACE_OBJECTS=1 (run_suite_cmd), set by qargi after the launcher built its environment from the allowlist, so it is not among the
-  # names the launcher reads back. A verify.environment that sets it to another value, or passes it through, is overridden, and that is said here.
-  if [ -n "${SUITE_ENV:-}" ] && jq -e '((.env_set // {}) | (has("GIT_NO_REPLACE_OBJECTS") and .GIT_NO_REPLACE_OBJECTS != "1")) or ((.env_pass // []) | index("GIT_NO_REPLACE_OBJECTS") != null)' >/dev/null 2>&1 <<<"$SUITE_ENV"; then
-    echo "note: verify.environment sets or passes GIT_NO_REPLACE_OBJECTS: the suite runs with GIT_NO_REPLACE_OBJECTS=1 all the same (the files tested are the canonical ones)" >&2
-  fi
+  # The suite and the gates run with GIT_NO_REPLACE_OBJECTS=1: the launcher sets it in the environment it builds (the readback has it in env_names and env_forced) and warns
+  # when verify.environment sets it to another value or passes it through; without the launcher run_suite_cmd sets it.
   SUITE_LOG=$DA_STATE/suite-logs/$PROJ.${1//\//_}.log
   GATES_FILE=$DA_STATE/suite-logs/$PROJ.${1//\//_}.gates.jsonl   # of this run, as the log is: two verifies at once keep their gate lists apart. Set here, not in run_gates: that runs in the pipeline's subshell
   ENV_DIR=''

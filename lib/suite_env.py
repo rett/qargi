@@ -865,7 +865,7 @@ def _child(job, ends, route, no_scope):
     for n in decl["env_pass"]:
         if n in caller:
             env[n] = caller[n]
-        else:
+        elif n not in FORCED_ENV:   # a forced name is set below whatever the caller has: it is in env_names, so it is not unset
             unset.append(n)
     env.update(decl["env_set"])
     overridden = sorted(n for n, v in FORCED_ENV.items()

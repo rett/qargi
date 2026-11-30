@@ -255,9 +255,15 @@ jq -e --arg t "$(git -C "$R" rev-parse "$tip^{tree}")" '.result == "pass" and .t
 finish nop2
 [ "$PLINE" = 'none (nothing to merge)' ] && ! grep -q '^proof line: \[qargi-proof\]' "$T/plan" && [ "$frc" = 0 ] && [ "$MERGE" = "$tip" ] && [ "$(git -C "$T/origin.git" rev-parse develop)" = "$tip" ] \
   && ok "a no-op finish whose record has a tree plans no proof line, and keeps the tip" || no "no-op plan: [$PLINE] rc=$frc $(cat "$T/plan") $(cat "$T/apply")"
-# the token binds the empty claim: the plan of a feature that does merge, with the same record shape, has another claim and so another token (control)
+# the token binds the empty claim: the no-op plan's proof label holds the digest of the empty text, and the plan of a feature that does merge, with the same record shape,
+# holds another claim and so has another token (control)
+nop_tok=$(tok < "$T/plan")
+[ "$(jq -r '.lines[] | select(.label == "proof") | .value' "$T/s/plans/$nop_tok.json")" = "$(digest '' | cut -c1-40)" ] && ok "the no-op plan's proof label is the digest of the empty claim" || no "no-op empty claim label: $(jq -c .lines "$T/s/plans/$nop_tok.json")"
 feat nop3
 $F finish nop3 > "$T/plan3" 2>&1
+nop3_tok=$(tok < "$T/plan3")
+[ -n "$nop_tok" ] && [ -n "$nop3_tok" ] && [ "$nop_tok" != "$nop3_tok" ] && [ "$(jq -r '.lines[] | select(.label == "proof") | .value' "$T/s/plans/$nop3_tok.json")" != "$(digest '' | cut -c1-40)" ] \
+  && ok "(control) the plan of a finish that merges has another claim and so another token than the no-op plan" || no "(control) tokens: no-op [$nop_tok] merge [$nop3_tok]"
 [ "$(sed -n 's/^proof line: //p' "$T/plan3" | cut -c1-14)" = '[qargi-proof] ' ] && ok "(control) a finish that merges plans a proof line" || no "(control) plan: $(cat "$T/plan3")"
 
 # --- 13. a variable of the caller's environment named like one qargi uses inside is not overwritten before the suite starts

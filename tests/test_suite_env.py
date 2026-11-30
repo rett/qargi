@@ -790,6 +790,16 @@ class Stage2(Scratch):
         self.assertEqual(json.loads(r.stdout)["replace"], "1")
         self.assertEqual(rep["warnings"], [])
 
+    def test_a_forced_name_passed_and_not_set_by_the_caller_is_not_listed_unset(self):
+        # the caller does not have it and the declaration passes it: the launcher sets it all the same, so it is in env_names and not in env_pass_unset
+        env = {k: v for k, v in os.environ.items() if k != "GIT_NO_REPLACE_OBJECTS"}
+        r, rep = self.run_cmd({"cpu_quota": None, "env_pass": ["GIT_NO_REPLACE_OBJECTS", "NOT_SET_HERE"]}, [sys.executable, "-I", "-c", INSPECT], env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["replace"], "1")
+        self.assertIn("GIT_NO_REPLACE_OBJECTS", rep["readback"]["env_names"])
+        self.assertEqual(rep["readback"]["env_pass_unset"], ["NOT_SET_HERE"])
+        self.assertTrue(any("GIT_NO_REPLACE_OBJECTS" in w and "all the same" in w for w in rep["warnings"]), rep["warnings"])
+
     def test_the_path_is_the_clean_one(self):
         env = dict(os.environ, PATH=":.:rel/bin:" + os.environ["PATH"])
         r, rep = self.run_cmd({"cpu_quota": None}, ["sh", "-c", "echo $PATH"], env=env)
