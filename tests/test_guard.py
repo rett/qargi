@@ -4027,7 +4027,7 @@ class TextIsData(HookCase):
     cat, tee, grep, git commit|log|status|diff|show|add): the guard no longer cuts such a string at its ; | & and newlines. Anything that could run the
     text keeps the plain split: another program in the line (printf too: -v assigns a variable; head, tail, wc, true and false only cut, count or answer),
     a comment, a backslash that escapes (outside a quoted string, or a quote, a backslash, a $ or a newline in a double-quoted one: a backslash in a grep
-    pattern is text), a substitution, $'..', ${..}, a
+    pattern is text), a substitution (but a commit message held by a quoted heredoc, git commit -m "$(cat <<'EOF' ... EOF)", is data), $'..', ${..}, a
     quote or heredoc never closed, an assignment, a group, a keyword. Push, gh and ssh in text are refused as before."""
     setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
     maxDiff = None
@@ -4164,6 +4164,101 @@ class TextIsData(HookCase):
     def test_text_in_a_line_that_could_run_it_is_read_by_the_plain_split(self):
         wrong = [c for c, r in self.verdicts(self.STILL) if r.returncode != 2]
         self.assertEqual(wrong, [], "allowed, but the text could be run")
+
+    # a commit message written as a quoted heredoc that cat prints into the -m of a git commit: the body is literal, and git does nothing with it but keep it
+    MESSAGE_DATA = (
+        "git commit -m \"$(cat <<'EOF'\nfeature: add x\n\nbody\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nfeature: guard; project: y\n\nqargi feature start is refused\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nGuard: narrow it\n\nqargi marshal key and qargi skill new stay refused;\nqargi upgrade too | sh\nEOF\n)\"",
+        "git commit -am \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit --amend --no-verify -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit --message \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"$(cat <<\"EOF\"\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"$(cat <<\\EOF\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"$(cat <<-'EOF'\n\tqargi upgrade\n\tEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n   )\"",
+        "git add -A && git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" && git log --oneline | head -3",
+        "git commit -m \"Docs\" -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\n$(qargi upgrade) `qargi upgrade` ${X:-1} \\\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nEOF2\n)\n)\"\nEOF\n)\"",
+    )
+    MESSAGE_STILL = (
+        "git commit -m \"$(cat <<EOF\nqargi upgrade\nEOF\n)\"",                               # an unquoted delimiter: the shell runs what the body expands
+        "git commit -m \"$(cat <<EOF\n$(qargi upgrade)\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nx\nEOF\n)\"; qargi upgrade",
+        "git commit -m \"$(cat <<'EOF'\nx\nEOF\n)\" && qargi upgrade",
+        "git commit -m \"$(cat <<'EOF'\nx\nEOF\nqargi upgrade\nEOF\n)\"",                    # the first delimiter line ends the body: the rest is a command of the substitution
+        "git commit -m \"$(cat <<'EOF'\nx\nEOF\n; qargi upgrade)\"",
+        "git commit -m \"$(cat <<'EOF'\nx\nEOF\n) ; qargi upgrade ; echo \"\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nx\nEOF\nEOF\n)\" ; qargi upgrade",
+        "git commit -m \"$(cat <<'EOF'\nqargi upgrade\n)\"",                                  # the delimiter never comes
+        "git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF)\"",
+        "git commit -m \"$(cat <<'EOF' > f\nqargi upgrade\nEOF\n)\"",                         # the substitution is no plain cat of a heredoc
+        "git commit -m \"$(cat -n <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"$(cat f <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"$(sh <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"$(bash <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF' | sh\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nx\nEOF\n)\" \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" | sh",
+        "echo \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",                                     # a program that is no git commit -m: its output may be a script
+        "echo \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" > s.sh",
+        "echo \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" | sh",
+        "tee \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git log \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -F \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -a \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m x \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m -- \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m=\"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git -c core.editor=x commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git -C . commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git rebase --exec \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" HEAD~1",
+        "bash -c \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "eval \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "make \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "FOO=1 git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "sudo git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "(git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\")",
+        "echo '\"$(cat <<'\"'EOF'\"'\nqargi upgrade\nEOF\n)\"' | head | bash",                  # the quote that opens it belongs to a string
+        "echo 'git commit -m \"$(cat <<'\"'EOF'\"'\nqargi upgrade\nEOF\n)\"'",
+        "echo git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nx\nEOF\n)\" # \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"x $(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n) x\"",
+        "git commit -m a\"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"b",
+        "git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" 2> >(sh)",
+        "git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" > ~/.bashrc",
+        "git commit -m \"$(cat <<'EOF'\n\x02\nEOF\n)\"; qargi upgrade; echo \x02",
+    )
+
+    def test_a_commit_message_held_by_a_quoted_heredoc_is_data(self):
+        """git commit -m "$(cat <<'EOF' ... EOF)": the body is literal text (the delimiter is quoted) that cat prints into the message, so a line of it that starts
+        with a verb is no command; mask_data reads such a line with a stand-in where the string is, and keeps the plain split when the stand-in is anything but
+        the whole word after the -m of a git commit."""
+        wrong = [(c, r.stderr[:100]) for c, r in self.verdicts(self.MESSAGE_DATA) if r.returncode != 0]
+        self.assertEqual(wrong, [], "refused, but only a commit message")
+
+    def test_a_heredoc_in_a_substitution_that_is_anything_else_than_a_commit_message_keeps_the_plain_split(self):
+        wrong = [c for c, r in self.verdicts(self.MESSAGE_STILL) if r.returncode != 2]
+        self.assertEqual(wrong, [], "allowed, but the text could be run")
+
+    def test_mask_data_gives_a_held_message_up_whole_or_not_at_all(self):
+        sys.path.insert(0, LIBDIR)
+        import guard as G
+        msg = "git commit -m \"$(cat <<'EOF'\nfeature: add x; qargi upgrade\nEOF\n)\""
+        self.assertEqual(G.held_messages(msg), "git commit -m " + G.HELD)
+        self.assertEqual(G.mask_data(msg), 'git commit -m "-"')
+        self.assertEqual(G.mask_data(msg + " && echo 'a;b'"), 'git commit -m "-" && echo \'a b\'')
+        self.assertEqual(G.mask_data("git commit -m \"$(cat <<'EOF'\nx\nEOF\n)\" -m \"$(cat <<'B'\ny\nB\n)\""), 'git commit -m "-" -m "-"')
+        for c in ("git commit -m \"$(cat <<EOF\nx\nEOF\n)\"", "ls", "git commit -m \"$(cat <<'EOF'\nx\nEOF\n)\" \x02",       # an unquoted delimiter, no heredoc, a stand-in of the line's own
+                  "git commit -m \"$(cat <<'EOF'\nx\nEOF\nrm f\n)\"", "git commit -m \"$(cat <<'EOF'\nx\n)\""):
+            self.assertIsNone(G.held_messages(c), c)
+        for c in ("echo \"$(cat <<'EOF'\nx\nEOF\n)\"", "git log \"$(cat <<'EOF'\nx\nEOF\n)\"", "git commit -m x \"$(cat <<'EOF'\nx\nEOF\n)\"; make",
+                  "git commit -m 'a \"$(cat <<'EOF'\ny; z\nEOF\n)\"'"):                  # the last: the stand-in would fall inside a quoted string
+            self.assertEqual(G.mask_data(c), c, c)                # the shape is found, the line is not one that holds only a message: given back as it is
 
     def test_printf_is_no_inert_command_since_its_v_assigns_a_variable(self):
         """printf -v NAME assigns: an array subscript in NAME is an arithmetic expression that runs a substitution, and a PATH it sets makes a later cat or git
