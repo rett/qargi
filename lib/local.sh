@@ -57,6 +57,7 @@
 # about a run (lib.sh run_record): the repository, the URL and the credential path come from it, and a run whose own repo.path, repo.url or cred.path
 # (files a member can write) differ is refused, as is a directory the registry does not name. `clean` removes the temporary directory that this line names
 # for the run, not the one the run's own tmpdir file says (a member can write the run directory, and a file there could name another run's temporary directory).
+# The run's TMP is on /dev/shm (QARGI_RUN_TMP moves it) unless the local runtime's sandbox hides that place from the member (dispatch.hidden_paths, `provider hides`): then it is RUN/tmp, on disk, said in one `note:` line on stderr.
 # A --scratch on a tmpfs (stat -f) is warned about on stderr: a reboot empties it and the run is lost. When the project's local runtime declares
 # dispatch.hidden_paths (places its sandbox hides from the member) and a path the member of the run's class works with would lie there (the run
 # under --scratch, or its TMP), prepare refuses before it makes anything (exit 2), naming the path, the prefix and the fix. A passing verify copies OUT, a run bundle and
@@ -1062,6 +1063,13 @@ case $verb in
     # /dev/shm), else RUN/tmp; made below, once RUN is
     SHM=${QARGI_RUN_TMP:-/dev/shm}
     while [ "${SHM%/}" != "$SHM" ] && [ "$SHM" != / ]; do SHM=${SHM%/}; done
+    # a runtime whose sandbox hides the place TMP would be made in (dispatch.hidden_paths: a /dev of its own hides /dev/shm) gets its TMP on disk, in the
+    # run, whatever the class: its member could not use a directory there (a hermetic test: "TMPDIR=... is not a writable directory"). One line says so.
+    TMPDISK=''
+    if [ -n "$R" ] && [ -d "$SHM" ] && [ -w "$SHM" ]; then
+      TMPHID=$(pymod provider hides "$R" local "$SHM/qargi-run.XXXXXX" --project "$CPJ" </dev/null) || exit $?
+      [ -z "$TMPHID" ] || { TMPDISK=$TMPHID; SHM=''; }
+    fi
     if [ -d "$SHM" ] && [ -w "$SHM" ]; then TMPW=$SHM/qargi-run.XXXXXX; else TMPW=$SCR/qargi.XXXXXX/tmp; fi
     # a runtime whose sandbox hides part of the filesystem from its member (dispatch.hidden_paths: a sandbox with a /dev of its own hides /dev/shm)
     # refuses a run whose member would not see a path it works with, before anything is made; local run asks again (lib/provider.py hidden_run_paths)
@@ -1098,6 +1106,7 @@ case $verb in
     # parallel runs never touch each other's files
     if [ -d "$SHM" ] && [ -w "$SHM" ]; then TMPD=$(mktemp -d "$SHM/qargi-run.XXXXXX"); else TMPD=$RUN/tmp; mkdir -m 700 "$TMPD"; fi
     printf '%s\n' "$TMPD" > "$RUN/tmpdir"
+    [ -z "$TMPDISK" ] || echo "qargi: note: TMP is $TMPD, on disk in the run and not under ${QARGI_RUN_TMP:-/dev/shm}: the sandbox of $R hides $TMPDISK from the member (dispatch.hidden_paths)" >&2
     printf '%s\n' "$ROLE" > "$RUN/ability"
     printf '%s\n' "$CLASS" > "$RUN/class"
     [ -z "$MEMBER" ] || printf '%s\n' "$PROFILE" > "$RUN/profile"

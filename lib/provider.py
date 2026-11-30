@@ -1548,6 +1548,17 @@ def hidden_run_paths(disp, cls, paths):
     return out
 
 
+def hidden_prefix_of(disp, path):
+    """The prefix of dispatch.hidden_paths that PATH lies under (as given or by its real path: every link resolved, a path need not exist yet),
+    or None: whether the sandbox of the dispatch hides that place from the member, whatever the class shows of the run's own paths."""
+    hp = disp.get("hidden_paths") if isinstance(disp, dict) else None
+    if not isinstance(hp, dict) or not isinstance(hp.get("prefixes"), list):
+        return None
+    pre = [p for p in hp["prefixes"] if isinstance(p, str) and p.startswith("/") and p != "/"]
+    given, real = os.path.abspath(path), os.path.realpath(path)
+    return next((x for f in (given, real) for x in pre if f == x or f.startswith(x + "/")), None)
+
+
 def hidden_message(runtime, cls, hits, disp):
     """The refusal of a run whose member would not see a run path it works with (hidden_run_paths), naming each path, the prefix and the fix."""
     lines = ["the member of this %s run of %s would not see what it works with: its runtime's sandbox hides %s from the member's commands (dispatch.hidden_paths: %s)"
@@ -3408,6 +3419,24 @@ def cmd_hidden_paths(args):
     return 0
 
 
+def cmd_hides(args):
+    """hides NAME SURFACE PATH [--project P]: print the prefix of dispatch.hidden_paths that PATH lies under when the sandbox of the runtime (as the
+    project composes it) hides PATH from a member's commands, whatever the class, and nothing when it does not (a runtime that declares no hidden_paths
+    hides nothing); exit 0 either way, so an exit other than 0 is an error. local prepare asks it for the place it would make the run's TMP in, and
+    makes TMP on disk when the answer is a prefix."""
+    project = None
+    if len(args) == 5 and args[3] == "--project":
+        project, args = args[4], args[:3]
+    if len(args) != 3 or args[1] not in SURFACES:
+        print("usage: qargi provider hides NAME local|cloud PATH [--project P]", file=sys.stderr)
+        return 2
+    name, surface, path = args
+    hit = hidden_prefix_of(compose(name, surface, project)["definition"].get("dispatch"), path)
+    if hit is not None:
+        print(hit)
+    return 0
+
+
 def adapter_exec(name, surface, verb, root=None, library=None):
     """(path, cleanup) of the adapter of a runtime on a surface, ready to run for VERB. A shipped adapter is the file in the tool; a library
     pack's is run only as a private copy of the sealed pack (exec_copy: the content and the executable's hash are checked against the
@@ -3856,7 +3885,7 @@ def cmd_of(args, if_set=False):
 def main(argv):
     usage = ("usage: qargi provider list | show NAME [--project P] [--json] | effective RUNTIME SURFACE CAP [--project P] | check NAME|DIR [--project P] | new NAME [--kind K] [--from F] | import SOURCE [--name N] | seal NAME | remove NAME "
              "| enable|disable PROJECT EXT | attest NAME CAP --asked W ... | accept NAME --surface S --no-barrier [--project P] --asked WORDS "
-             "[--approved WORDS] [--plan TOKEN] | layout NAME [FIELD] [--project P] | require-skills NAME [--project P] | launch NAME RENDER [--project P] | adapter-run NAME SURFACE VERB [--check] | addenda NAME SURFACE | notes [TOPIC] [--project P] | model NAME SURFACE TIER | of PROJECT [--surface S] | of-if-set PROJECT --surface S | runtimes PROJECT | reads-warning NAME | enable|disable PROJECT --runtime NAME [--option OPT]")
+             "[--approved WORDS] [--plan TOKEN] | layout NAME [FIELD] [--project P] | require-skills NAME [--project P] | launch NAME RENDER [--project P] | adapter-run NAME SURFACE VERB [--check] | addenda NAME SURFACE | hides NAME SURFACE PATH [--project P] | notes [TOPIC] [--project P] | model NAME SURFACE TIER | of PROJECT [--surface S] | of-if-set PROJECT --surface S | runtimes PROJECT | reads-warning NAME | enable|disable PROJECT --runtime NAME [--option OPT]")
     if not argv:
         print(usage, file=sys.stderr)
         return 2
@@ -3906,6 +3935,8 @@ def main(argv):
             return cmd_addenda(rest)
         if verb == "hidden-paths":
             return cmd_hidden_paths(rest)
+        if verb == "hides":
+            return cmd_hides(rest)
         if verb == "notes":
             return cmd_notes(rest)
         if verb == "option-info":
