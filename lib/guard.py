@@ -1335,6 +1335,8 @@ def mask_scan(command, strict, held=False):
             words.append(t)
         elif t in ("<<", "<<-"):
             end_word()
+            if held:
+                words.append(t)                             # a redirection is no argument of git: message_words must see it, as it sees < and >
             m = HEREDOC_WORD.match(command, end)
             if not m or (m.group(3) or "").startswith("#"):
                 return fail                                 # no delimiter, or one bash reads as a comment (`cat <<#E`)
