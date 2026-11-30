@@ -5084,7 +5084,7 @@ class RunRecord(HookCase):
         "TMPDIR=@T/$X python3 tests/test_x.py", "TMPDIR=@T/$(echo x) python3 tests/test_x.py", "TMPDIR=@T/`echo x` python3 tests/test_x.py", "TMPDIR=@T/* python3 tests/test_x.py",
         "TMPDIR=@T/{a,b} python3 tests/test_x.py", "TMPDIR=@T/x?y python3 tests/test_x.py", "TMPDIR=x python3 tests/test_x.py", "TMPDIR= python3 tests/test_x.py",
         "TMPDIR=@T/'$X' python3 tests/test_x.py", "TMPDIR='@T/$X' python3 tests/test_x.py", "TMPDIR=@T/a\\ b python3 tests/test_x.py", "TMPDIR=\"@T/a b\" python3 tests/test_x.py",
-        "TMPDIR=@T/${X:-y} python3 tests/test_x.py", 
+        "TMPDIR=@T/${X:-y} python3 tests/test_x.py",
         "TMPDIR+=@T python3 tests/test_x.py", "TMPDIR[0]=@T python3 tests/test_x.py",
         # one assignment and nothing else before the program: no second TMPDIR, no other variable, harmless or not
         "TMPDIR=@T/a TMPDIR=@T/b python3 tests/test_x.py", "TMPDIR=@T TMPDIR=@T bash tests/test_x.sh", "TMPDIR=@T/a TMPDIR=/tmp python3 tests/test_x.py", "TMPDIR=/tmp TMPDIR=@T python3 tests/test_x.py",
