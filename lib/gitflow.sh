@@ -845,6 +845,13 @@ run_suite() { # the project's test command in the worktree WT, or the declared g
 # $DA_STATE/suite-logs/PROJECT.NAME.log (SUITE_LOG; mode 600; the last run of that name). The status is the suite's.
 # Under a waiver the token was claimed before the log is made (suite_env_claim_now: a losing verify must not clobber the winner's log), so a refusal here has spent it and
 # written its audit line, and its message says so.
+# checkout_state DIR -> 0 when git status of the checkout succeeds and reports no tracked change, 1 when it reports one, 2 when it fails. The capture lives in a local variable, so a
+# variable of the same name in the caller's environment (a verify.environment env_pass, say) is never overwritten before the suite starts.
+checkout_state() {
+  local changes
+  changes=$(GIT_NO_REPLACE_OBJECTS=1 git -C "$1" status --porcelain --untracked-files=no 2>/dev/null) || return 2
+  [ -z "$changes" ]
+}
 run_suite_logged() {
   local rc
   # the tree the suite runs on, read in the worktree it runs in (record_suite writes it; it is never recomputed from a branch name later), without git's replace objects.
@@ -854,15 +861,17 @@ run_suite_logged() {
   # skip-worktree), and anything that changes the files after this moment. The entry of the history (HIST_TREE) is the tree of the requested head, read before the run, and is
   # recorded whatever this check finds; finish reads the record of the run, not the history.
   if [ -n "$SUITE_TREE" ]; then
-    if cleanliness=$(GIT_NO_REPLACE_OBJECTS=1 git -C "$WT" status --porcelain --untracked-files=no 2>/dev/null); then
-      if [ -n "$cleanliness" ]; then
-        echo "note: a checkout hook changed tracked files before the suite started: the run is recorded with no tree, so feature finish writes no proof line" >&2
-        SUITE_TREE=''
-      fi
-    else
-      echo "note: whether the checkout was clean before the suite started could not be established (git status failed): the run is recorded with no tree, so feature finish writes no proof line" >&2
-      SUITE_TREE=''
-    fi
+    checkout_state "$WT"
+    case $? in
+      0) ;;
+      1) echo "note: a checkout hook changed tracked files before the suite started: the run is recorded with no tree, so feature finish writes no proof line" >&2; SUITE_TREE='';;
+      *) echo "note: whether the checkout was clean before the suite started could not be established (git status failed): the run is recorded with no tree, so feature finish writes no proof line" >&2; SUITE_TREE='';;
+    esac
+  fi
+  # The suite and the gates run with GIT_NO_REPLACE_OBJECTS=1 (run_suite_cmd), set by qargi after the launcher built its environment from the allowlist, so it is not among the
+  # names the launcher reads back. A verify.environment that sets it to another value, or passes it through, is overridden, and that is said here.
+  if [ -n "${SUITE_ENV:-}" ] && jq -e '((.env_set // {}) | (has("GIT_NO_REPLACE_OBJECTS") and .GIT_NO_REPLACE_OBJECTS != "1")) or ((.env_pass // []) | index("GIT_NO_REPLACE_OBJECTS") != null)' >/dev/null 2>&1 <<<"$SUITE_ENV"; then
+    echo "note: verify.environment sets or passes GIT_NO_REPLACE_OBJECTS: the suite runs with GIT_NO_REPLACE_OBJECTS=1 all the same (the files tested are the canonical ones)" >&2
   fi
   SUITE_LOG=$DA_STATE/suite-logs/$PROJ.${1//\//_}.log
   GATES_FILE=$DA_STATE/suite-logs/$PROJ.${1//\//_}.gates.jsonl   # of this run, as the log is: two verifies at once keep their gate lists apart. Set here, not in run_gates: that runs in the pipeline's subshell
