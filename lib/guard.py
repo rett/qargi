@@ -196,9 +196,14 @@ Reading a Bash command (passes(), segments()): a word quoted $'...' (ANSI-C) or 
 or a heredoc body, so a refused verb is found wherever a command could start, and it is refused as text too: `git commit -m "Docs; qargi packs seed" && make` is
 refused, and a member writes a message to a file with its file tool and commits with `git commit -F FILE`. The one narrowing (mask_data(), for the verbs that change
 a skill or the marshal; push, gh and ssh are read in the whole text): when EVERY command of the line is echo, cat, tee, grep or git commit|log|status|diff|show|add
-(they print, write or search the text and run nothing from it; not printf, whose -v assigns a variable), the ; | & and newlines inside a quoted string are blanks and a heredoc body is cut out, so
-`git commit -m "Docs; qargi packs seed"` and a message written with `cat > msg <<'E'` are data. Another program in the line (a shell, make, a script, a
-function, an assignment, a keyword, a group), a comment, a backslash, a substitution, $'..', ${..}, a quote or heredoc never closed, or a heredoc
+(they print, write or search the text and run nothing from it; not printf, whose -v assigns a variable; head, tail, wc, true and false may stand in the line too, they only cut, count or answer),
+the ; | & and newlines inside a quoted string are blanks and a heredoc body is cut out, so
+`git commit -m "Docs; qargi packs seed"` and a message written with `cat > msg <<'E'` are data. A backslash is text inside a single-quoted string, and inside a double-quoted one when it
+escapes nothing there (a grep pattern with an escaped bar); one that escapes a quote, a backslash, a $, a backtick or a newline, and one outside a quoted string, keeps the plain split.
+A commit message held by a quoted heredoc inside a double-quoted string, `git commit -m "$(cat <<'EOF' ... EOF)"` (the delimiter quoted, so the body is literal, and nothing but the end of the
+substitution after the delimiter line), is data when it is the whole word after the -m (or --message, or a cluster that ends in m, as -am) of a git commit, in a line of such commands only (held_messages).
+Another program in the line (a shell, make, a script, a
+function, an assignment, a keyword, a group), a comment, a substitution, $'..', ${..}, a quote or heredoc never closed, or a heredoc
 delimiter that starts with # keeps the plain split; a file named in quotes (in a word with < or > or the word after one, or a file of tee) is never
 blanked. A line that does hold another command still has the heredoc bodies cut out that a plain writer (echo, cat, tee, grep, git commit ...) receives and does
 not pipe on, so a script written with `cat > run.sh <<'E'` and then made executable is not read as the commands its text mentions; that holds only while every
@@ -234,7 +239,7 @@ git subcommands that change the tree or the repository. A target the shell would
 substitution) is refused when it could name a record file of the run (`> abilit?`, `> $F`, `cp x $D/ability`) or, for a command that makes or replaces
 its file, whenever a variable or a substitution builds the name; a glob that can name a protected location is refused for a write. A directory that only lies above a protected location or the run
 (/tmp, $HOME) is refused as an mv destination only when something moved into it is, holds or has the name of the place (fits_beside), and always with -T. Under the read-only class the
-variables a read-only tool takes its programs and options from (PATH, GIT_*, PAGER, BASH_ENV, RIPGREP_CONFIG_PATH, LD_* ...) may not be assigned (the member runs with the ones it was given), and a write to
+variables a read-only tool takes its programs and options from (PATH, GIT_*, PAGER, BASH_ENV, RIPGREP_CONFIG_PATH, LD_* ...) may not be assigned (the member runs with the ones it was given); TMPDIR is already the run's TMP, set by the launcher (local_run.child_env), so a test is run without assigning it. A write to
 a git configuration or hook file (GIT_PLACE: ~/.gitconfig, ~/.config/git, .git/config, .git/hooks, .git/modules, .git/worktrees, config.worktree, info/attributes) in a
 command that also runs git is refused for every member.
 The run: a directory is a run when it holds ability and refs.before, or the clone and out directories beside any file of the record (RUN_CONTROL), and it is not
@@ -1124,6 +1129,12 @@ def segments(command):
 INERT = {"echo", "cat", "tee", "grep", "egrep", "fgrep"}   # programs that do nothing with the text of an argument or of their input but print, write or search it (not printf: -v assigns)
 INERT_GIT = {"commit", "log", "status", "diff", "show", "add"}       # git subcommands that are in the same case (git commit -m TEXT, git commit -F -)
 MASK_BAIL = re.compile(r"[\\`\0\r\x0b\x0c]|\$[\[\x27\"({]|[<>]\(")  # a backslash, a substitution, $'..', $"..", ${..}, $[..], a control character: not read here
+MASK_BAIL_STRICT = re.compile(r"[`\0\r\x0b\x0c]|\$[\[\x27\"({]|[<>]\(")   # the same without the backslash: strict reading finds the ones that stand outside a quoted string (a backslash in a word) and those that end one itself
+ESCAPED_IN_QUOTES = re.compile(r"\\[\\\"$`\n]")                 # in a double-quoted string a backslash escapes only these (and the closing quote), so any other is a plain character
+FILTERS = {"head", "tail", "wc", "true", "false"}            # commands that only cut, count or answer what they are given: in a line of inert commands they do not make the quoted text a command (they write no file and run nothing)
+HELD = "\x02"                                                # stands in mask_data for a commit message that a quoted heredoc holds (held_messages)
+MESSAGE_OPEN = re.compile(r"\"\$\([ \t\n]*cat[ \t]+<<(-?)[ \t]*(?:'([A-Za-z_][A-Za-z0-9_]*)'|\"([A-Za-z_][A-Za-z0-9_]*)\"|\\([A-Za-z_][A-Za-z0-9_]*))[ \t]*\n")
+MESSAGE_CLOSE = re.compile(r"[ \t\n]*\)\"")                 # the blanks of the shell: \s would take a no-break space, which is part of a word
 MASK_TOKEN = re.compile(r"""'|"|<<<|<<-?|[;|&\n()]|[ \t]+|#|[^'"<;|&\n()# \t]+|.""", re.S)
 HEREDOC_WORD = re.compile(r"""[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|([^\s;&|<>()'"]+))(?=[ \t\n;&|)<>]|$)""")
 MASK_SEPARATORS = re.compile(r"[;|&\n]")
@@ -1186,8 +1197,12 @@ def mask_data(command):
     diff|show|add; not printf, whose -v NAME assigns a variable, and an array subscript in NAME runs a substitution), a quoted string of it cannot run
     anything, and a heredoc body is the input of such a command: the separators in the quoted strings become blanks and the heredoc bodies are cut out
     (the delimiter line stays), and nothing else changes, so a redirection or a path in the line is still judged. Any other command in the line (a shell,
-    make, find, a script, a function, an assignment, a keyword, a group), a comment, a backslash, a substitution, $'..', ${..}, a quote or heredoc that
-    is never closed, a heredoc delimiter that starts with # (bash reads it as a comment): the command is returned as it is, and the plain split reads all of it. A quoted string that names a file is not blanked: one in a
+    make, find, a script, a function, an assignment, a keyword, a group), a comment, a backslash outside a quoted string or one that escapes in a double-quoted
+    one (before a quote, a backslash, a $, a backtick or a newline: it may end the string where the shell does not), a substitution, $'..', ${..}, a quote or heredoc that
+    is never closed, a heredoc delimiter that starts with # (bash reads it as a comment): the command is returned as it is, and the plain split reads all of it. head, tail, wc,
+    true and false (FILTERS) may stand beside the inert commands (`grep -n "a;b" f | head`, `grep x f || true`): they cut, count or answer and run nothing from the text. A commit message held by a
+    quoted heredoc, `git commit -m "$(cat <<'EOF' ... EOF)"`, is read as the word it is (held_messages gives the line with HELD for each, mask_scan asks that every one is the whole word after the
+    -m of a git commit and outside any quote), and the result has `"-"` in its place. A quoted string that names a file is not blanked: one in a
     word that holds a < or > (`>"a;b"`, `&>"a;b"`, `&>>"a;b"`, `x>"a;b"`, `{fd}>"a;b"`) or in the word after one (`> "a;b"`), and the command is returned
     as it is when a quoted string with a separator is among the words of tee (the files it writes). A line with another command in it still has its heredoc
     bodies cut out, when the command that receives the body is one of those (and does not pipe it on: `cat <<E | sh` runs it) and every other command of the
@@ -1196,19 +1211,97 @@ def mask_data(command):
     the commands its text mentions. The lines of such a body that start a lead-only verb stay (readable_lines), so a file
     written with `qargi upgrade` in it is refused as before; a body whose delimiter is not quoted keeps the lines the outer shell expands. Used for the verbs
     that change a skill or the marshal, not for push/gh/ssh (blocked() reads the whole text); separator_path_refusal() judges such a name as a path."""
+    held = held_messages(command)
+    if held:                                                 # a commit message held by a quoted heredoc is data too: read the line with a stand-in for each
+        out = mask_scan(held, True, True)
+        if out is not None:
+            return out.replace(HELD, '"-"')
     out = mask_scan(command, True)
     return out if out != command or "<<" not in command else mask_scan(command, False)
 
 
-def mask_scan(command, strict):
+def held_messages(command):
+    """The command with each `"$(cat <<'DELIM' ... DELIM)"` (a quoted heredoc that cat prints, inside a double-quoted string) replaced by HELD, or None when it has
+    none. This is the shape `git commit -m "$(cat <<'EOF' ... EOF)"` writes a message in: the body is literal (the delimiter is quoted, so the shell expands nothing in it),
+    and cat prints it into the string, so it is the text of the message and no command. Only the shape is cut out here; that the stand-in is the value of the -m of a
+    git commit, and that every other command of the line is one that runs nothing from its text, is asked by mask_scan (held), which gives the line back unread otherwise."""
+    if HELD in command or "<<" not in command:
+        return None
+    out, pos, found = [], 0, False
+    while True:
+        tick()
+        m = MESSAGE_OPEN.search(command, pos)
+        if not m:
+            break
+        delim, s = next(g for g in m.groups()[1:] if g is not None), m.end()
+        while True:                                         # the first line that is the delimiter ends the body, as the shell reads it (<<- strips the tabs in front of it)
+            nl = command.find("\n", s)
+            line = command[s:len(command) if nl < 0 else nl]
+            if (line.lstrip("\t") if m.group(1) else line) == delim:
+                break
+            if nl < 0:
+                return None                                   # the delimiter never comes
+            s = nl + 1
+        close = MESSAGE_CLOSE.match(command, s + len(line) + 1 if nl >= 0 else len(command))
+        if nl < 0 or not close:
+            return None                                       # something else than the end of the substitution follows the body
+        out += [command[pos:m.start()], HELD]
+        pos, found = close.end(), True
+    return "".join(out) + command[pos:] if found else None
+
+
+COMMIT_FLAGS = frozenset({"--all", "--signoff", "--no-verify", "--no-edit", "--amend", "--edit", "--quiet", "--verbose", "--allow-empty", "--allow-empty-message",
+                          "--no-status", "--include", "--only", "--reset-author"})     # the options of git commit that take no argument (the long ones; the short ones are COMMIT_SHORT)
+COMMIT_SHORT = "asnevqio"                                     # the short ones: -a -s -n -e -v -q -i -o, alone or in a cluster that may end in m
+
+
+def message_words(ws, at):
+    """True when the words at the indices at of the git commit ws are, each, the argument of a message option of it: -m, --message, or a cluster of the short options
+    of COMMIT_SHORT that ends in m (-am). The words are read from the first one on through options whose arity is known (COMMIT_FLAGS, COMMIT_SHORT, the message options) and
+    the words that are no option, every one before the stand-in a plain literal (no $, backtick, glob, brace, ~, redirection: the shell could make of it no word, or more than one); an option the guard does not know may take the next word (--author -m), and a word that was quoted may be an option as git sees it ('--', "-a"), so the line is given back unread; a quoted message is the argument of -m and is no such word; nothing past -- counts."""
+    if any(re.search(r"[$`*?\[{}~<>\x03]", w) for w in ws[2:max(at)]):
+        return False                                         # a word that the shell expands or a redirection before the stand-in: the words git gets are not these
+    taken, k = set(), 2
+    while k < len(ws) and ws[k] != "--":
+        w = ws[k]
+        if re.fullmatch(r"-[%s]*m|--message" % COMMIT_SHORT, w):
+            if k + 1 >= len(ws):
+                return False
+            if HELD in ws[k + 1]:
+                taken.add(k + 1)
+            k += 2
+        elif "\x01" in w or (w.startswith("-") and not (w in COMMIT_FLAGS or re.fullmatch(r"-[%s]+" % COMMIT_SHORT, w))):
+            return False                                     # an option the guard does not know, or a word that was quoted (mask_scan keeps only that it was): '--' ends the options for git, "-a" is an option
+        else:
+            k += 1
+    return taken == set(at) and all(ws[j] == HELD for j in at)
+
+
+def mask_scan(command, strict, held=False):
     """mask_data's reading of the command, strict (every command of the line is inert, so quotes and every body are data) or not (only the bodies that an inert
-    command receives are cut, and only their lines that cannot be a lead-only verb)."""
-    if strict and (not QUOTED.search(command) or MASK_BAIL.search(command)):
-        return command
+    command receives are cut, and only their lines that cannot be a lead-only verb). held: the command has HELD in it for each commit message that a quoted heredoc
+    holds (held_messages): each must be the whole word after the -m of a git commit, outside any quote, and the answer is None, not the command, for a line that is
+    read as it is."""
+    fail = None if held else command
+    if strict and "<<" in command and "\\" in command:
+        return fail                                         # bash takes the delimiter of <<\D as D, and the scan below as \D: where the body ends would differ, and lines in between be cut out unread
+    if strict and (MASK_BAIL_STRICT.search(command) or not (held or QUOTED.search(command))):
+        return fail if MASK_BAIL_STRICT.search(command) else command
     n, pos, count = len(command), 0, 0
     words, cur, spans, pending, docs = [], [], [], [], []      # docs: the heredocs of the command being read, pending: those of the line, waiting for its newline
     redir = False                                               # the word being read holds a < or >
     quotes = []                                                 # (start, end) of the quoted strings that hold a separator
+    stood = 0                                                   # the stand-ins found as the message of a git commit
+
+    def runs(ws):
+        """True when the command with the words ws could run something from the text of the line."""
+        nonlocal stood
+        if any(HELD in w for w in ws):
+            at = [k for k, w in enumerate(ws) if HELD in w]
+            if ws[:2] != ["git", "commit"] or not message_words(ws, at):
+                return True
+            stood += len(at)
+        return bool(ws) and not inert_command(ws) and not (strict and ws[0] in FILTERS) and (strict or runs_something(ws))
 
     def end_word():
         nonlocal redir
@@ -1226,30 +1319,34 @@ def mask_scan(command, strict):
         if t in ("'", '"'):
             j = command.find(t, end)
             if j < 0:
-                return command                              # never closed
+                return fail                                 # never closed
+            if strict and t == '"' and ESCAPED_IN_QUOTES.search(command, end, j + 1):
+                return fail                                 # a backslash that escapes in a double-quoted string (it may escape the quote that was taken for its end)
             target = redir or (not cur and bool(words) and bool(REDIRECT_END.search(words[-1])))   # a file a redirection names
             if MASK_SEPARATORS.search(command, end, j):
                 if words and words[0] == "tee":
-                    return command                          # a file tee writes: the plain split reads it, and separator_path_refusal the name
+                    return fail                             # a file tee writes: the plain split reads it, and separator_path_refusal the name
                 if strict and not target:
                     quotes.append((end, j))
-            cur.append("\x01")
+            cur.append("\x01\x03" if t == '"' and re.search(r"[$`]", command[end:j]) else "\x01")     # \x03: a double-quoted string that the shell expands ($VAR, $@)
             end = j + 1
         elif t == "<<<":
             end_word()
             words.append(t)
         elif t in ("<<", "<<-"):
             end_word()
+            if held:
+                words.append(t)                             # a redirection is no argument of git: message_words must see it, as it sees < and >
             m = HEREDOC_WORD.match(command, end)
             if not m or (m.group(3) or "").startswith("#"):
-                return command                              # no delimiter, or one bash reads as a comment (`cat <<#E`)
+                return fail                                 # no delimiter, or one bash reads as a comment (`cat <<#E`)
             docs.append((next(g for g in m.groups() if g is not None), t == "<<-", m.group(3) is None))
             end = m.end()
         elif t == "(" or t == ")":
-            return command
+            return fail
         elif t == "#":
             if not cur:
-                return command                              # a comment
+                return fail                                 # a comment
             cur.append(t)
         elif t == "&" and (command[pos - 1:pos] in ("<", ">") or command[end:end + 1] == ">"):
             cur.append(t)                                   # 2>&1, <&3, &>file: a redirection, not a separator
@@ -1258,8 +1355,8 @@ def mask_scan(command, strict):
         elif t in (";", "|", "&", "\n"):
             end_word()
             inert = inert_command(words)
-            if words and not inert and (strict or runs_something(words)):
-                return command
+            if runs(words):
+                return fail
             pending += [d + (inert and t != "|",) for d in docs]     # the receiver of a body: a command that only prints or writes, and does not pipe it on
             docs, words = [], []
             if t == "\n" and pending:
@@ -1272,7 +1369,7 @@ def mask_scan(command, strict):
                         if (line.lstrip("\t") if tabs else line) == delim:
                             break
                         if nl < 0:
-                            return command                  # the delimiter never comes
+                            return fail                     # the delimiter never comes
                         s = nl + 1
                         count += 1
                         if not count & 255:
@@ -1281,15 +1378,17 @@ def mask_scan(command, strict):
                     s = n if nl < 0 else nl + 1
                 pending = []
                 end = s
-        elif t in (" ", "\t"):
+        elif t[0] in " \t":                                       # a run of blanks is one token: it ends the word as a single one does
             end_word()
         else:
+            if strict and "\\" in t:
+                return fail                                 # a backslash outside a quoted string escapes the next character, a quote or a separator too
             cur.append(t)
             redir = redir or "<" in t or ">" in t
         pos = end
     end_word()
-    if pending or docs or (words and not inert_command(words) and (strict or runs_something(words))):
-        return command
+    if pending or docs or runs(words) or stood != command.count(HELD):
+        return fail
     if strict:
         cuts = sorted([(a, b, None) for a, b in quotes] + [(a, b, "") for a, b, _, _ in spans], key=lambda c: c[:2])
     else:
@@ -2180,7 +2279,8 @@ RESTRICTED_ENV = {"PATH", "ENV", "BASH_ENV", "IFS", "HOME", "SHELL", "SHELLOPTS"
                   "EXINIT", "VIMINIT", "GREP_OPTIONS", "BROWSER", "PERL5LIB", "RUBYLIB", "NODE_PATH"}
 RESTRICTED_ENV_PREFIX = ("GIT_", "LD_", "BASH_", "RIPGREP_")   # what a read-only tool reads its programs and options from
 RESTRICTED_MSG = ("under the read-only class %s may not be assigned (inline, env, export, declare ...): the tools it runs read their programs and options from it, "
-                  "so a read-only member runs with the %s it was given. A build, vet or test command with the environment it was given is not refused; leave the assignment out")
+                  "so a read-only member runs with the %s it was given. A build, vet or test command with the environment it was given is not refused; leave the assignment out. "
+                  "TMPDIR is already the run's TMP (qargi sets it for the member), so a test needs no assignment of it")
 ASSIGNMENT = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)(?:\[[^=]*\])?\+?=")
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
@@ -4349,7 +4449,8 @@ def judge(call):
 
 QUOTED = re.compile(r"[\"']|<<")
 TEXT_HINT = (" The guard cuts a command at every ; && || | and newline, inside quotes and heredocs too (not when every command of the line is echo, cat, tee, grep "
-             "or git commit|log|status|diff|show|add, with no comment, backslash or substitution): if the verb is only text (a commit message, a note), "
+             "or git commit|log|status|diff|show|add, possibly with head, tail, wc, true or false, and no comment, escaping backslash or substitution; a commit message in a quoted heredoc, "
+             "git commit -m \"$(cat <<'EOF' ... EOF)\", is text too): if the verb is only text (a commit message, a note), "
              "write the text to a file with your file tool and commit with git commit -F FILE.")
 
 
