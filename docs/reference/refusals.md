@@ -630,7 +630,7 @@ compares them with that page.
 - Exit 1, planned.
 - Fields: `name` (label).
 - Message: `the member of this run on {name} would not see what it works with: the runtime's sandbox hides the place the run is in`
-- Next, for a lead: prepare the run again with --scratch on another filesystem, for example a directory under your home such as ~/.cache/qargi-runs, or set QARGI_RUN_TMP to a directory on another filesystem
+- Next, for a lead: prepare the run again with --scratch on another filesystem, for example a directory under your home such as ~/.cache/qargi-runs; when only its TMP is hidden, prepare the run again: its TMP is then made on disk in the run
 
 ## Class release
 
