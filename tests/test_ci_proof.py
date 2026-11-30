@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The reader of the proof line (.github/proof.py): the push of a merge that `qargi feature finish` made, with the line in its body, is accepted
-(proof=true, the tree of HEAD, ok) and every condition that fails gives its own code (proof=false, none, the code), with all three outputs
+(the tree of HEAD, ok, proof=true) and every condition that fails gives its own code (none, the code, proof=false), with all three outputs
 asserted in every case and none of the text of a commit message, the event or git reaching stdout, stderr, the outputs or the summary.
 No network and no key: each case is a small git repository built here (the commits by git plumbing, with the shipped
 .github/proof-commands.txt in develop), an event file, and `python3 -I .github/proof.py` as CI runs it.
@@ -95,9 +95,9 @@ class World:
         head += b"author " + AUTHOR + b"\ncommitter " + AUTHOR + b"\n" + extra
         return head + b"\n" + (message.encode() if isinstance(message, str) else message)
 
-    def merge(self, message, **kw):
-        """A merge commit made from the message, put on develop (the checkout's HEAD)."""
-        sha_ = self.git("hash-object", "-t", "commit", "-w", "--stdin", input=self.raw(message, **kw))
+    def merge(self, message, raw=None, **kw):
+        """A merge commit made from the message (or from the bytes RAW of a whole object), put on develop (the checkout's HEAD)."""
+        sha_ = self.git("hash-object", *(["--literally"] if raw is not None else []), "-t", "commit", "-w", "--stdin", input=raw if raw is not None else self.raw(message, **kw))
         self.git("symbolic-ref", "HEAD", "refs/heads/develop")
         self.git("update-ref", "refs/heads/develop", sha_)
         return sha_
@@ -141,9 +141,9 @@ class Base(unittest.TestCase):
         p, out, summary = res
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         if code == "ok":
-            self.assertEqual(out, "proof=true\nproof_tree=%s\nproof_reason=ok\n" % tree, "%s: %s%s" % (subtest, p.stdout, p.stderr))
+            self.assertEqual(out, "proof_tree=%s\nproof_reason=ok\nproof=true\n" % tree, "%s: %s%s" % (subtest, p.stdout, p.stderr))
         else:
-            self.assertEqual(out, "proof=false\nproof_tree=none\nproof_reason=%s\n" % code, "%s: %s%s" % (subtest, p.stdout, p.stderr))
+            self.assertEqual(out, "proof_tree=none\nproof_reason=%s\nproof=false\n" % code, "%s: %s%s" % (subtest, p.stdout, p.stderr))
         for where, text in (("stdout", p.stdout), ("stderr", p.stderr), ("outputs", out), ("summary", summary)):
             for needle in NEEDLES:
                 self.assertNotIn(needle, text, "%s: %s holds %s" % (subtest, where, needle))
@@ -277,6 +277,30 @@ class Refusals(Base):
         extra, _ = w.commit_on(w.d0, {"other.txt": b"o\n"})
         self.refuse("not-a-merge", w.message(), parents=[w.d0, w.f, extra])
         self.refuse("not-a-merge", w.message(), parents=[])
+
+    def test_the_structural_headers_are_git_own_layout_or_the_decision_is_the_error(self):
+        w = self.w
+        msg = w.message()
+        good = w.raw(msg)
+        who = AUTHOR.decode()
+        tree_h, par1, par2 = b"tree " + w.tf.encode() + b"\n", b"parent " + w.d0.encode() + b"\n", b"parent " + w.f.encode() + b"\n"
+        meta = b"author " + AUTHOR + b"\ncommitter " + AUTHOR + b"\n"
+        self.assertIn(who.encode(), good)
+        cases = {
+            "a second tree header": tree_h + par1 + par2 + meta + tree_h + b"\n" + msg.encode(),
+            "a parent after the committer": tree_h + par1 + par2 + meta + par2 + b"\n" + msg.encode(),
+            "a third parent after the metadata": tree_h + par1 + par2 + meta + b"parent " + w.d_old.encode() + b"\n\n" + msg.encode(),
+            "the parents not right after the tree": tree_h + meta + par1 + par2 + b"\n" + msg.encode(),
+            "a parent between the metadata": tree_h + par1 + b"author " + AUTHOR + b"\n" + par2 + b"committer " + AUTHOR + b"\n\n" + msg.encode(),
+            "a gap between the parents": tree_h + par1 + b"encoding UTF-8\n" + par2 + meta + b"\n" + msg.encode(),
+        }
+        for name, raw in cases.items():
+            with self.subTest(name):
+                head = w.merge(None, raw=raw)
+                self.verdict(w.run(head), "error", subtest=name)
+        ok_raw = tree_h + par1 + par2 + meta + b"gpgsig -----BEGIN PGP SIGNATURE-----\n \n abc\n -----END PGP SIGNATURE-----\nencoding UTF-8\n\n" + msg.encode()
+        head = w.merge(None, raw=ok_raw)
+        self.verdict(w.run(head), "ok", tree=w.tf, subtest="later metadata and a gpgsig continuation")
 
     def test_not_one_merge(self):
         w = self.w
@@ -505,7 +529,7 @@ class Process(Base):
             "GITHUB_SHA": w.f, "GITHUB_EVENT_PATH": os.path.join(w.tmp, "ev.json"), "GITHUB_OUTPUT": os.path.join(w.tmp, "o")})
         self.assertEqual(p.returncode, 0)
         with open(os.path.join(w.tmp, "o")) as f:
-            self.assertEqual(f.read(), "proof=false\nproof_tree=none\nproof_reason=error\n")
+            self.assertEqual(f.read(), "proof_tree=none\nproof_reason=error\nproof=false\n")
 
     def test_it_exits_0_without_the_github_variables_and_with_an_output_that_cannot_be_written(self):
         w = self.w
@@ -517,15 +541,82 @@ class Process(Base):
         self.assertEqual(p.returncode, 0)
         self.assertIn("cannot be written", p.stdout)
 
-    def test_the_summary_holds_the_fixed_text_and_the_validated_fields(self):
+    def test_the_summary_holds_the_fixed_text_and_the_tree_of_the_checkout_only(self):
         w = self.w
         head = w.merge(w.message())
         p, out, summary = w.run(head)
         self.assertEqual(summary, p.stdout)
-        self.assertEqual(summary, "proof: accepted: tree %s head %s at %s seconds 512 qargi 0.3.13 suite %s env %s "
-                                  "(a claim of qargi feature finish; the fast tier only runs)\n" % (w.tf, w.f, AT, SUITE_J3, ENV_ABC))
+        self.assertEqual(summary, "proof: accepted: the fast tier only runs; tree %s (a claim of qargi feature finish)\n" % w.tf)
         p, out, summary = w.run(head, env={"GITHUB_REF": "refs/heads/master"})
         self.assertEqual(summary, "proof: not accepted (event): not a push to develop\n")
+
+    def test_a_valid_version_suffix_stays_out_of_stdout_and_the_summary(self):
+        w = self.w
+        suffix = "release-candidate-private"
+        head = w.merge(w.message(w.line(qargi="0.3.13-" + suffix)))
+        res = w.run(head)
+        self.verdict(res, "ok", tree=w.tf, subtest="a version suffix")
+        for text in (res[0].stdout, res[0].stderr, res[1], res[2]):
+            self.assertNotIn(suffix, text)
+        for field in (w.f, AT, SUITE_J3, ENV_ABC, "512"):         # nor any other field of the message
+            self.assertNotIn(field, res[0].stdout + res[2])
+
+    @staticmethod
+    def module():
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("proof_under_test", SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_git_error_text_has_a_total_byte_budget(self):
+        mod = self.module()
+        w = self.w
+        fake = os.path.join(w.tmp, "fakegit")
+        with open(fake, "w") as f:
+            f.write('#!/bin/sh\nhead -c "$FAKE_STDERR" /dev/zero | tr "\\0" x >&2\necho out\n')
+        os.chmod(fake, 0o755)
+        mod.GIT = fake
+        try:
+            for n, ok in ((0, True), (mod.MAX_STDERR - 1, True), (mod.MAX_STDERR, True), (mod.MAX_STDERR + 1, False), (4 * mod.MAX_STDERR, False)):
+                with self.subTest(stderr_bytes=n):
+                    os.environ["FAKE_STDERR"] = str(n)
+                    if ok:
+                        self.assertEqual(mod.git("anything"), (0, b"out\n"))
+                    else:
+                        with self.assertRaises(mod.Refuse) as ctx:
+                            mod.git("anything")
+                        self.assertEqual(ctx.exception.args[0], "error")
+        finally:
+            os.environ.pop("FAKE_STDERR", None)
+
+    def test_an_interrupted_write_never_leaves_proof_true_without_the_tree_and_the_reason(self):
+        mod = self.module()
+        for fail_at in range(4):
+            with self.subTest(fail_at=fail_at):
+                written = []
+
+                def fake_append(path, text, written=written, fail_at=fail_at):
+                    if len(written) == fail_at:
+                        return False
+                    written.append(text)
+                    return True
+                mod.append = fake_append
+                self.assertEqual(mod.publish("out", "ab" * 20, "ok"), fail_at >= 3)
+                self.assertEqual(written[:2], ["proof_tree=%s\n" % ("ab" * 20), "proof_reason=ok\n"][:len(written)])
+                self.assertEqual("proof=true\n" in written, fail_at >= 3)
+        written = []
+        mod.append = lambda path, text: written.append(text) or True
+        mod.publish("out", "none", "stale")
+        self.assertEqual(written, ["proof_tree=none\n", "proof_reason=stale\n", "proof=false\n"])
+
+    def test_a_write_that_fails_at_the_close_stops_the_decision(self):
+        w = self.w
+        head = w.merge(w.message())
+        p, out, summary = w.run(head, env={"GITHUB_OUTPUT": "/dev/full"})        # opens, and every write fails
+        self.assertEqual(p.returncode, 0)
+        self.assertIn("cannot be written", p.stdout)
+        self.assertNotIn("proof=true", p.stdout + out)
 
     def test_the_script_is_standard_library_only_runs_no_shell_and_makes_no_request(self):
         with open(SCRIPT) as f:

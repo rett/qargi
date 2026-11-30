@@ -91,16 +91,29 @@ class Workflow(unittest.TestCase):
     def test_the_carry_job_runs_on_push_only_with_a_timeout_and_the_two_read_permissions(self):
         job = self.doc["jobs"]["carry"]
         self.assertEqual(job["if"], "github.event_name == 'push'")
+        # the proof side is taken from the complete output of the proof step only (the tree, the reason ok, the flag the step writes last)
+        complete = ("steps.proof.outputs.proof == 'true' && steps.proof.outputs.proof_reason == 'ok' "
+                    "&& steps.proof.outputs.proof_tree != '' && steps.proof.outputs.proof_tree != 'none'")
         self.assertIsInstance(job["timeout-minutes"], int)
         self.assertLessEqual(job["timeout-minutes"], 10)
         self.assertEqual(job["permissions"], {"actions": "read", "contents": "read"})
         self.assertNotIn("needs", job)
         self.assertEqual(job["outputs"], {"carried": "${{ steps.carry.outputs.carried }}",
                                           "carried_from": "${{ steps.carry.outputs.carried_from }}",
-                                          "proof": "${{ steps.proof.outputs.proof }}",
+                                          "proof": "${{ %s }}" % complete,
                                           "proof_tree": "${{ steps.proof.outputs.proof_tree }}",
                                           "proof_reason": "${{ steps.proof.outputs.proof_reason }}",
-                                          "fast": "${{ steps.carry.outputs.carried == 'true' || steps.proof.outputs.proof == 'true' }}"})
+                                          "fast": "${{ steps.carry.outputs.carried == 'true' || (%s) }}" % complete})
+
+    def test_a_decision_cut_short_never_selects_the_fast_tier(self):
+        fast = self.doc["jobs"]["carry"]["outputs"]["fast"][len("${{ "):-len(" }}")]
+        py = fast.replace("steps.carry.outputs.carried", "carried").replace("steps.proof.outputs.proof_reason", "reason") \
+                 .replace("steps.proof.outputs.proof_tree", "tree").replace("steps.proof.outputs.proof", "flag").replace("&&", " and ").replace("||", " or ")
+        for flag, reason, tree, carried, want in (("true", "ok", "ab" * 20, "", True), ("true", "", "ab" * 20, "", False), ("true", "ok", "", "", False),
+                                                  ("true", "ok", "none", "", False), ("true", "", "", "", False), ("false", "stale", "none", "", False),
+                                                  ("", "", "", "", False), ("true", "", "", "true", True), ("", "", "", "true", True)):
+            with self.subTest(flag=flag, reason=reason, tree=tree, carried=carried):
+                self.assertEqual(eval(py, {"__builtins__": {}}, {"flag": flag, "reason": reason, "tree": tree, "carried": carried}), want)
 
     def test_the_carry_job_uses_no_action_but_the_pinned_checkout_and_runs_the_script_isolated(self):
         steps = self.doc["jobs"]["carry"]["steps"]

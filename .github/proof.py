@@ -3,10 +3,11 @@
 
 Run by the `carry` job of .github/workflows/test.yml (push to develop only) as `python3 -I .github/proof.py`, in the checkout of the pushed
 commit (full history), before the step that asks GitHub for a carried verdict. Standard library only; no network, no token. It ALWAYS exits 0
-and writes to GITHUB_OUTPUT exactly three lines, each key once:
-    proof=true|false          proof_tree=HEX|none          proof_reason=CODE
-On success the values are `proof=true`, `proof_tree=<the tree of HEAD>` and `proof_reason=ok`; on any refusal they are `proof=false`,
-`proof_tree=none` and the code. The workflow then runs only the fast tier for the push (job `smoke`) instead of the five shards.
+and writes to GITHUB_OUTPUT exactly three lines, each key once, in this order:
+    proof_tree=HEX|none          proof_reason=CODE          proof=true|false
+On success the values are `proof_tree=<the tree of HEAD>`, `proof_reason=ok` and `proof=true`; on any refusal they are `proof_tree=none`, the
+code and `proof=false`. The flag comes last, and a write that fails stops there, so a decision cut short never holds `proof=true`; the workflow
+takes the proof side of `fast` only from the complete output. The workflow then runs only the fast tier for the push (job `smoke`) instead of the five shards.
 
 What the line is: a claim, not a proof. `qargi feature finish` writes it into the body of its merge of a feature into develop, from the
 verify record of the feature head: this tree, this suite command, a pass, the time. CI trusts whoever wrote the merge message, which is
@@ -35,8 +36,9 @@ The conditions, in this order; the first that fails gives its code (REASONS belo
   policy-*       .github/proof-commands.txt is the same file in P1 and in HEAD, exists in P1, is small, and lists the line's suite digest
   stale, future  the line's time is at most PROOF_MAX_AGE_DAYS days before now and at most 600 s after it
   error          anything else (a git failure, a missing object, an unreadable event file, any exception)
-No byte of the commit message, the event or git's error text is ever printed or written: the summary holds only validated fields and the
-fixed text of the code.
+No byte of the commit message, the event or git's error text is ever printed or written: the log and the summary hold the fixed text of the
+code and, when accepted, the tree of the checkout's HEAD, and no field of the message (not even the version, which may carry a free suffix).
+Git's error stream has a total budget (MAX_STDERR bytes); over it the command is killed and the decision is the error.
 
 Environment: GITHUB_EVENT_NAME, GITHUB_REF, GITHUB_SHA, GITHUB_EVENT_PATH (at most 1 MiB), GITHUB_OUTPUT, GITHUB_STEP_SUMMARY,
 PROOF_MAX_AGE_DAYS (default 7), PROOF_NOW (tests only: YYYYMMDDTHHMMSSZ)."""
@@ -58,6 +60,8 @@ MAX_VALUE = 80
 MAX_POLICY = 4096
 FUTURE = 600             # seconds a claim may be ahead of the clock
 GIT_TIMEOUT = 30         # seconds for one git command
+MAX_STDERR = 65536       # bytes of git's error text in all: more kills the command and ends in the error decision (the text itself is never kept)
+GIT = "git"
 CLOSING = "[claim] The line above is what qargi feature finish read from its verify record and it proves nothing by itself."
 SUBJECT = re.compile(r"Merge branch 'feature/([a-z0-9]+(?:-[a-z0-9]+)*)' into develop", re.ASCII)
 LAYOUT = re.compile(r"\[qargi-proof\] v(\S+) tree (\S+) head (\S+) result (\S+) at (\S+) seconds (\S+) qargi (\S+) run (\S+) suite (\S+) env (\S+)",
@@ -106,18 +110,28 @@ def read_bounded(stream, limit, code):
     return data
 
 
-def drop(stream):
-    """Read a stream to its end and keep nothing (git's error text is never shown)."""
-    while stream.read(4096):
-        pass
+def drop(stream, child, over):
+    """Read git's error stream to its end and keep nothing (it is never shown). More than MAX_STDERR bytes in all kills the child and sets
+    the flag: the decision is then the error."""
+    total = 0
+    while True:
+        chunk = stream.read(4096)
+        if not chunk:
+            return
+        total += len(chunk)
+        if total > MAX_STDERR:
+            over.append(True)
+            child.kill()
+            return
 
 
 def git(*args, limit=MAX_OBJECT, code="error", ok=(0,)):
-    """(returncode, stdout bytes) of one git command, with a timeout. Both streams are read (stderr is drained and dropped); stdout over the
-    limit refuses with the code. A return code outside `ok` is an error."""
-    p = subprocess.Popen(["git", "--no-pager", *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    """(returncode, stdout bytes) of one git command, with a timeout. Both streams are read: stdout over the limit refuses with the code, stderr
+    over its budget ends in the error. A return code outside `ok` is an error."""
+    p = subprocess.Popen([GIT, "--no-pager", *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    over = []
     timer = threading.Timer(GIT_TIMEOUT, p.kill)
-    drain = threading.Thread(target=drop, args=(p.stderr,), daemon=True)
+    drain = threading.Thread(target=drop, args=(p.stderr, p, over), daemon=True)
     timer.start()
     drain.start()
     try:
@@ -133,7 +147,7 @@ def git(*args, limit=MAX_OBJECT, code="error", ok=(0,)):
         p.stdout.close()
         p.stderr.close()
         p.wait()
-    if p.returncode not in ok:
+    if over or p.returncode not in ok:
         raise Refuse("error")
     return p.returncode, out
 
@@ -157,15 +171,21 @@ def parse_commit(raw, idlen):
         if line.startswith(b" "):
             if not fields:
                 raise Refuse("error")
-            continue                      # a continuation of the header before it
+            continue                      # a continuation of the header before it (gpgsig spans several)
         key, _, value = line.partition(b" ")
         fields.append((key, value))
-    trees = [v for k, v in fields if k == b"tree"]
-    parents = [v for k, v in fields if k == b"parent"]
+    # git's own layout: one tree first, then the parents, contiguous, right after it; no structural header anywhere else
+    if not fields or fields[0][0] != b"tree":
+        raise Refuse("error")
+    n = 1
+    while n < len(fields) and fields[n][0] == b"parent":
+        n += 1
+    if any(k in (b"tree", b"parent") for k, _ in fields[n:]):
+        raise Refuse("error")
     try:
-        tree = trees[0].decode("ascii")
-        parents = [v.decode("ascii") for v in parents]
-    except (IndexError, UnicodeDecodeError):
+        tree = fields[0][1].decode("ascii")
+        parents = [v.decode("ascii") for k, v in fields[1:n]]
+    except UnicodeDecodeError:
         raise Refuse("error")
     if not is_hex(tree, idlen) or not all(is_hex(v, idlen) for v in parents):
         raise Refuse("error")
@@ -195,7 +215,7 @@ def blob_of(commit, idlen):
 
 
 def check(env):
-    """(the tree of HEAD, the validated fields of the line) when the line is accepted; Refuse(code) otherwise."""
+    """The tree of HEAD (from the checkout) when the line is accepted; Refuse(code) otherwise."""
     if env.get("GITHUB_EVENT_NAME") != "push" or env.get("GITHUB_REF") != "refs/heads/develop":
         raise Refuse("event")
     path = env.get("GITHUB_EVENT_PATH", "")
@@ -288,22 +308,34 @@ def check(env):
         raise Refuse("stale")
     if claimed > now + timedelta(seconds=FUTURE):
         raise Refuse("future")
-    return tree, {"tree": tree, "head": lhead, "at": at, "seconds": seconds, "qargi": qargi, "suite": suite, "env": envid}
+    return tree
 
 
 def append(path, text):
+    """Append text to the file; False when it could not be written (and then nothing else is written)."""
     try:
         with open(path, "a") as f:
             f.write(text)
+        return True
     except OSError:
         print("proof: a file named by the environment cannot be written")
+        return False
+
+
+def publish(path, tree, code):
+    """The decision as three lines, the positive flag last: a write that stops half way can leave the tree and the reason, never `proof=true`
+    without them. The workflow takes the proof side of `fast` from all three."""
+    lines = ["proof_tree=%s\n" % tree, "proof_reason=%s\n" % code, "proof=%s\n" % ("true" if code == "ok" else "false")]
+    for line in lines:
+        if not append(path, line):
+            return False
+    return True
 
 
 def main():
     env = os.environ
-    fields = None
     try:
-        tree, fields = check(env)
+        tree = check(env)
         code = "ok"
     except Refuse as r:
         code, tree = str(r.args[0]), "none"
@@ -311,13 +343,11 @@ def main():
             code = "error"
     except Exception:
         code, tree = "error", "none"
-    ok = code == "ok"
     out = env.get("GITHUB_OUTPUT")
     if out:
-        append(out, "proof=%s\nproof_tree=%s\nproof_reason=%s\n" % ("true" if ok else "false", tree, code))
-    if ok:
-        line = "proof: accepted: tree %s head %s at %s seconds %s qargi %s suite %s env %s (a claim of qargi feature finish; the fast tier only runs)" % (
-            fields["tree"], fields["head"], fields["at"], fields["seconds"], fields["qargi"], fields["suite"], fields["env"])
+        publish(out, tree, code)
+    if code == "ok":
+        line = "proof: accepted: the fast tier only runs; tree %s (a claim of qargi feature finish)" % tree   # the tree is HEAD's own, read from the checkout
     else:
         line = "proof: not accepted (%s): %s" % (code, REASONS[code])
     print(line)

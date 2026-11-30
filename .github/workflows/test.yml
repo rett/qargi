@@ -24,7 +24,8 @@
 #     where. The list changes only by a push of its own, which is declined for proof, and write access to develop controls the workflow,
 #     the reader and the list. What bounds the claim is run 2: the release pull request always schedules the whole suite, and in the
 #     normal online `qargi release finish` those checks gate the release (with the documented exceptions of --ignore-checks and a
-#     repository with no origin). A false claim therefore costs a late finding at the release, never a release without the suite.
+#     repository with no origin). A false claim therefore costs a late finding at the release pull request; only `release finish
+#     --ignore-checks` (the owner's words) or a repository with no origin releases without those checks passing.
 # master is not a push trigger: after a release it holds develop's files, and the release is a pull request first.
 name: test
 
@@ -63,7 +64,9 @@ jobs:
   # push only. First the proof step: does the merge message of this commit hold the proof line of `qargi feature finish` that
   # .github/proof.py accepts (no token, no network)? Then the carry step: does an earlier run of this repository that passed the
   # whole suite have the tree of this commit? Its only extra permission is to read the runs (actions: read); it holds no write scope,
-  # and the answers are outputs, never a failure. `fast` says that only the fast tier runs: a carried verdict, or an accepted line.
+  # and the answers are outputs, never a failure. `fast` says that only the fast tier runs: a carried verdict, or an accepted line. The
+  # proof side of `proof` and `fast` is taken only from the complete output of the proof step (the tree, the reason ok and the flag, which
+  # the step writes last), so a decision cut short never selects the fast tier.
   carry:
     if: github.event_name == 'push'
     name: carry
@@ -75,10 +78,10 @@ jobs:
     outputs:
       carried: ${{ steps.carry.outputs.carried }}
       carried_from: ${{ steps.carry.outputs.carried_from }}
-      proof: ${{ steps.proof.outputs.proof }}
+      proof: ${{ steps.proof.outputs.proof == 'true' && steps.proof.outputs.proof_reason == 'ok' && steps.proof.outputs.proof_tree != '' && steps.proof.outputs.proof_tree != 'none' }}
       proof_tree: ${{ steps.proof.outputs.proof_tree }}
       proof_reason: ${{ steps.proof.outputs.proof_reason }}
-      fast: ${{ steps.carry.outputs.carried == 'true' || steps.proof.outputs.proof == 'true' }}
+      fast: ${{ steps.carry.outputs.carried == 'true' || (steps.proof.outputs.proof == 'true' && steps.proof.outputs.proof_reason == 'ok' && steps.proof.outputs.proof_tree != '' && steps.proof.outputs.proof_tree != 'none') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

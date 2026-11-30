@@ -64,12 +64,14 @@ finish() { # NAME: the plan, then the apply. $T/plan and $T/apply hold the outpu
 }
 body() { git -C "$R" cat-file commit "$1" | sed '1,/^$/d'; }   # the stored message of a commit, from the first empty line, byte for byte
 planned() { printf "Merge branch 'feature/%s' into develop\n\n%s\n\n%s\n" "$1" "$2" "$CLAIM"; }
+READER_RAW=''
 reader() { # BEFORE AFTER: .github/proof.py in a fresh clone of origin's develop, as CI runs it, with an event of a push of that merge; prints the three outputs on one line
   local c; c=$(mktemp -d "$T/ci.XXXXXX"); git clone -q -b develop "$T/origin.git" "$c/r" >/dev/null 2>&1
   jq -nc --arg b "$1" --arg a "$2" '{before:$b, after:$a, created:false, forced:false, ref:"refs/heads/develop"}' > "$c/event.json"
   ( cd "$c/r" && GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/develop GITHUB_SHA=$2 GITHUB_EVENT_PATH=$c/event.json GITHUB_OUTPUT=$c/out PROOF_NOW=$(date -u +%Y%m%dT%H%M%SZ) \
       python3 -I "$ROOT/.github/proof.py" >/dev/null 2>&1 )
-  tr '\n' ' ' < "$c/out"; rm -rf "$c"
+  READER_RAW=$(cat "$c/out")   # the file as the step wrote it: the tree, the reason, and the flag last
+  { tail -n 1 "$c/out"; head -n 2 "$c/out"; } | tr '\n' ' '; rm -rf "$c"
 }
 digest() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
 setcmd 'bash tests/run.sh -j 3'
@@ -86,6 +88,9 @@ body "$MERGE" > "$T/body"; planned fa "$want" > "$T/expected"
 cmp -s "$T/body" "$T/expected" && [ "$(git -C "$R" config merge.log)" = true ] && ok "the stored message is the planned five lines byte for byte, with merge.log=true" || no "stored body: $(cat "$T/body")"
 [ "$(git -C "$R" rev-parse "$MERGE^1")" = "$P1" ] && [ "$(git -C "$R" rev-parse "$MERGE^2")" = "$fh" ] && [ "$(git -C "$R" rev-parse "$MERGE^{tree}")" = "$ft" ] && ok "the merge is of the old develop and the feature head, and has the tree the suite ran on" || no "merge shape"
 [ "$(git -C "$T/origin.git" rev-parse develop)" = "$MERGE" ] && [ "$(reader "$P1" "$MERGE")" = "proof=true proof_tree=$ft proof_reason=ok " ] && ok "the reader of CI accepts the merge that finish pushed: proof=true with the tree" || no "reader: $(reader "$P1" "$MERGE")"
+reader "$P1" "$MERGE" >/dev/null
+[ "$(tail -n 1 <<<"$READER_RAW")" = "proof=true" ] && [ "$(sed -n 1p <<<"$READER_RAW")" = "proof_tree=$ft" ] && [ "$(sed -n 2p <<<"$READER_RAW")" = "proof_reason=ok" ] && [ "$(wc -l <<<"$READER_RAW")" = 3 ] \
+  && ok "the reader writes the tree, the reason and the flag last, three lines" || no "reader output order: $READER_RAW"
 { [ -z "$(git interpret-trailers --parse < "$T/body")" ] && [ -z "$(git -c trailer.separators=':=#' interpret-trailers --parse < "$T/body")" ] && [ -z "$(git -c trailer.separators=' ' interpret-trailers --parse < "$T/body")" ] \
   && [ -z "$(git -c core.commentChar=T -c trailer.separators=- interpret-trailers --parse < "$T/body")" ] && [ -z "$(git -c trailer.separators='[' interpret-trailers --parse < "$T/body")" ] \
   && [ -z "$(git -c core.commentChar='[' interpret-trailers --parse < "$T/body")" ]; } \
