@@ -1258,7 +1258,9 @@ COMMIT_SHORT = "asnevqio"                                     # the short ones: 
 def message_words(ws, at):
     """True when the words at the indices at of the git commit ws are, each, the argument of a message option of it: -m, --message, or a cluster of the short options
     of COMMIT_SHORT that ends in m (-am). The words are read from the first one on through options whose arity is known (COMMIT_FLAGS, COMMIT_SHORT, the message options) and
-    the words that are no option; an option the guard does not know may take the next word (--author -m), and a word that was quoted may be an option as git sees it ('--', "-a"), so the line is given back unread; a quoted message is the argument of -m and is no such word; nothing past -- counts."""
+    the words that are no option, every one before the stand-in a plain literal (no $, backtick, glob, brace, ~, redirection: the shell could make of it no word, or more than one); an option the guard does not know may take the next word (--author -m), and a word that was quoted may be an option as git sees it ('--', "-a"), so the line is given back unread; a quoted message is the argument of -m and is no such word; nothing past -- counts."""
+    if any(re.search(r"[$`*?\[{}~<>\x03]", w) for w in ws[2:max(at)]):
+        return False                                         # a word that the shell expands or a redirection before the stand-in: the words git gets are not these
     taken, k = set(), 2
     while k < len(ws) and ws[k] != "--":
         w = ws[k]
@@ -1326,7 +1328,7 @@ def mask_scan(command, strict, held=False):
                     return fail                             # a file tee writes: the plain split reads it, and separator_path_refusal the name
                 if strict and not target:
                     quotes.append((end, j))
-            cur.append("\x01")
+            cur.append("\x01\x03" if t == '"' and re.search(r"[$`]", command[end:j]) else "\x01")     # \x03: a double-quoted string that the shell expands ($VAR, $@)
             end = j + 1
         elif t == "<<<":
             end_word()
@@ -1374,7 +1376,7 @@ def mask_scan(command, strict, held=False):
                     s = n if nl < 0 else nl + 1
                 pending = []
                 end = s
-        elif t in (" ", "\t"):
+        elif t[0] in " \t":                                       # a run of blanks is one token: it ends the word as a single one does
             end_word()
         else:
             if strict and "\\" in t:
@@ -4445,7 +4447,7 @@ def judge(call):
 
 QUOTED = re.compile(r"[\"']|<<")
 TEXT_HINT = (" The guard cuts a command at every ; && || | and newline, inside quotes and heredocs too (not when every command of the line is echo, cat, tee, grep "
-             "or git commit|log|status|diff|show|add, with head, tail or wc after a pipe, and no comment, escaping backslash or substitution; a commit message in a quoted heredoc, "
+             "or git commit|log|status|diff|show|add, possibly with head, tail, wc, true or false, and no comment, escaping backslash or substitution; a commit message in a quoted heredoc, "
              "git commit -m \"$(cat <<'EOF' ... EOF)\", is text too): if the verb is only text (a commit message, a note), "
              "write the text to a file with your file tool and commit with git commit -F FILE.")
 

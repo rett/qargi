@@ -4150,6 +4150,16 @@ class TextIsData(HookCase):
         "cat <<D\\E\nx\nDE\nqargi upgrade\nD\\E",
         "cat <<-\\D\n\tx\n\tD\nqargi upgrade\n\\D",
         "tee out.txt <<\\D\nx\nD\nqargi packs seed\n\\D",
+        # a run of blanks ends a word as one blank does: after two, a comment is a comment (its quotes are no quotes) and a line after it is a command
+        "head /dev/null  # \"a\nqargi upgrade\n# b\"",
+        "head /dev/null \t# \"a\nqargi packs seed\n# b\"",
+        "head /dev/null  # \"a;b\"\nqargi upgrade",
+        "head /dev/null \t# \"a;b\"\nqargi upgrade",
+        "head /dev/null\t\t# 'a;b'\nqargi upgrade",
+        "echo 'a'   # \"x;y\"\nqargi upgrade",
+        "grep x f  # 'a;b\nqargi upgrade",
+        "cat f  # \"a;b\"\nqargi packs seed",
+        "git log  # \"a\nqargi marshal key",
     )
 
     def verdicts(self, cmds):
@@ -4174,6 +4184,15 @@ class TextIsData(HookCase):
             self.assertIn("\nqargi ", G.mask_data(c), c)                  # the line the shell runs after the body is still in what is judged
             self.assertEqual(G.mask_scan(c, True), c, c)
 
+    def test_a_comment_after_a_run_of_blanks_is_a_comment_for_the_inert_commands_too(self):
+        """The blank tokens of mask_scan were compared one by one: after two blanks (or a tab and a space) the comment that follows echo or cat was read as part of
+        the word, its quotes as quotes, and the lines inside them cut out of what is judged. The base had this as well; a comment keeps the plain split."""
+        for c in ("echo x\t\t# 'a\nqargi marshal key\n# b'", "cat f   # \"a\n:\nqargi upgrade\n# b\"", "echo x  # \"a\nqargi packs seed\n# b\"",
+                  "grep x f \t # \"a\nqargi upgrade\n# b\""):
+            self.assertEqual(self.bash(c).returncode, 2, c)
+        for c in ("echo 'a;b'  \t 'c;d'", "git commit -m 'a;b'   -m 'c;d'", "grep 'a;b' f \t || true"):
+            self.assertEqual(self.bash(c).returncode, 0, c)
+
     def test_text_in_a_line_that_could_run_it_is_read_by_the_plain_split(self):
         wrong = [c for c, r in self.verdicts(self.STILL) if r.returncode != 2]
         self.assertEqual(wrong, [], "allowed, but the text could be run")
@@ -4190,6 +4209,10 @@ class TextIsData(HookCase):
         "git commit -sm \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" --no-edit --signoff",
         "git commit -m a -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" -- src/a.go",
         "git commit -m 'a b' -m \"c; d\" -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" -- 'src/a.go'",
+        "git commit -m a  -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" \t -- src/a.go",
+        "git commit -m a -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" 2>/dev/null",
+        "git commit -m a -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" >/dev/null 2>&1 src/*.go",
+        "git commit -m \"a b\" -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" $x",
         "git commit -m \"$(cat <<\"EOF\"\nqargi upgrade\nEOF\n)\"",
         "git commit -m \"$(cat <<\\EOF\nqargi upgrade\nEOF\n)\"",
         "git commit -m \"$(cat <<-'EOF'\n\tqargi upgrade\n\tEOF\n)\"",
@@ -4266,6 +4289,30 @@ class TextIsData(HookCase):
         "git commit \"-m\" \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
         "git commit -m 'x' '--' -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
         "git commit -m x 'a b' -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        # a run of blanks between words: the same words, so the same refusal
+        "git commit -m summary  -- -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m summary \t-- -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m summary\t\t-- -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit  --author  -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        # a word that the shell expands, or a redirection, in front of the stand-in: the words git gets are not the words the guard reads
+        "git commit $review_opt -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit ${review_opt} -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"$@\" -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"$1\" -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m $x -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m x$y -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m < /dev/null -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m x > /dev/null -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit 2>/dev/null -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m x 2>/dev/null -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m x 2>&1 -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m x {fd}>f -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m x <<< y -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit * -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit src/?.go -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit src/[a].go -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit {--,-a} -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit ~ -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
         "git commit --author -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
         "git commit --author -m\"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
         "git commit -F -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
