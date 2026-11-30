@@ -7,7 +7,7 @@
 # ssh-keygen (OpenSSH) signs and verifies the marshal's records; the test suite runs it. It has no version option, so the doctor reads ssh -V.
 # flock (util-linux) keeps two runs of a finishing verb apart and timeout (coreutils) bounds a question put to a remote; `qargi doctor` warns when either is missing.
 TOOLS := bash git jq shellcheck python3 ssh-keygen flock timeout
-# PyYAML (the python3 yaml module) is the one python package: the CI workflow tests (tests/test_ci.py) parse the workflow with it, and without it they skip their routing checks.
+# PyYAML (the python3 yaml module) is the one python package: the CI workflow tests (tests/test_ci.py) parse the workflow with it, and without it they skip their routing checks on a developer's machine and fail in CI (CI=true or GITHUB_ACTIONS=true), where the tools action installs it.
 # It comes from the system packages, not from pip: python-yaml (Arch), python3-yaml (Debian, Ubuntu), python3-pyyaml (Fedora). The doctor imports it.
 PYTHON_MIN := 3.11
 # systemd-run is optional: only the cpu part of the project answer verify.environment needs it (a transient scope, systemd 254 or newer), and the bootstrap does not install it.
