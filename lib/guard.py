@@ -1134,8 +1134,8 @@ MASK_BAIL_STRICT = re.compile(r"[`\0\r\x0b\x0c]|\$[\[\x27\"({]|[<>]\(")   # the 
 ESCAPED_IN_QUOTES = re.compile(r"\\[\\\"$`\n]")                 # in a double-quoted string a backslash escapes only these (and the closing quote), so any other is a plain character
 FILTERS = {"head", "tail", "wc", "true", "false"}            # commands that only cut, count or answer what they are given: in a line of inert commands they do not make the quoted text a command (they write no file and run nothing)
 HELD = "\x02"                                                # stands in mask_data for a commit message that a quoted heredoc holds (held_messages)
-MESSAGE_OPEN = re.compile(r"\"\$\(\s*cat[ \t]+<<(-?)[ \t]*(?:'([A-Za-z_][A-Za-z0-9_]*)'|\"([A-Za-z_][A-Za-z0-9_]*)\"|\\([A-Za-z_][A-Za-z0-9_]*))[ \t]*\n")
-MESSAGE_CLOSE = re.compile(r"\s*\)\"")
+MESSAGE_OPEN = re.compile(r"\"\$\([ \t\n]*cat[ \t]+<<(-?)[ \t]*(?:'([A-Za-z_][A-Za-z0-9_]*)'|\"([A-Za-z_][A-Za-z0-9_]*)\"|\\([A-Za-z_][A-Za-z0-9_]*))[ \t]*\n")
+MESSAGE_CLOSE = re.compile(r"[ \t\n]*\)\"")                 # the blanks of the shell: \s would take a no-break space, which is part of a word
 MASK_TOKEN = re.compile(r"""'|"|<<<|<<-?|[;|&\n()]|[ \t]+|#|[^'"<;|&\n()# \t]+|.""", re.S)
 HEREDOC_WORD = re.compile(r"""[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|([^\s;&|<>()'"]+))(?=[ \t\n;&|)<>]|$)""")
 MASK_SEPARATORS = re.compile(r"[;|&\n]")
@@ -1251,6 +1251,31 @@ def held_messages(command):
     return "".join(out) + command[pos:] if found else None
 
 
+COMMIT_FLAGS = frozenset({"--all", "--signoff", "--no-verify", "--no-edit", "--amend", "--edit", "--quiet", "--verbose", "--allow-empty", "--allow-empty-message",
+                          "--no-status", "--include", "--only", "--reset-author"})     # the options of git commit that take no argument (the long ones; the short ones are COMMIT_SHORT)
+COMMIT_SHORT = "asnevqio"                                     # the short ones: -a -s -n -e -v -q -i -o, alone or in a cluster that may end in m
+
+
+def message_words(ws, at):
+    """True when the words at the indices at of the git commit ws are, each, the argument of a message option of it: -m, --message, or a cluster of the short options
+    of COMMIT_SHORT that ends in m (-am). The words are read from the first one on through options whose arity is known (COMMIT_FLAGS, COMMIT_SHORT, the message options) and
+    the words that are no option; an option the guard does not know may take the next word (--author -m), so the line is given back unread; nothing past -- counts."""
+    taken, k = set(), 2
+    while k < len(ws) and ws[k] != "--":
+        w = ws[k]
+        if re.fullmatch(r"-[%s]*m|--message" % COMMIT_SHORT, w):
+            if k + 1 >= len(ws):
+                return False
+            if HELD in ws[k + 1]:
+                taken.add(k + 1)
+            k += 2
+        elif w.startswith("-") and not (w in COMMIT_FLAGS or re.fullmatch(r"-[%s]+" % COMMIT_SHORT, w)):
+            return False
+        else:
+            k += 1
+    return taken == set(at) and all(ws[j] == HELD for j in at)
+
+
 def mask_scan(command, strict, held=False):
     """mask_data's reading of the command, strict (every command of the line is inert, so quotes and every body are data) or not (only the bodies that an inert
     command receives are cut, and only their lines that cannot be a lead-only verb). held: the command has HELD in it for each commit message that a quoted heredoc
@@ -1272,7 +1297,7 @@ def mask_scan(command, strict, held=False):
         nonlocal stood
         if any(HELD in w for w in ws):
             at = [k for k, w in enumerate(ws) if HELD in w]
-            if ws[:2] != ["git", "commit"] or any(ws[k] != HELD or k < 3 or not re.fullmatch(r"-[A-Za-z]*m|--message", ws[k - 1]) for k in at):
+            if ws[:2] != ["git", "commit"] or not message_words(ws, at):
                 return True
             stood += len(at)
         return bool(ws) and not inert_command(ws) and not (strict and ws[0] in FILTERS) and (strict or runs_something(ws))

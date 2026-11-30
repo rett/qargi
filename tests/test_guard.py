@@ -4186,6 +4186,9 @@ class TextIsData(HookCase):
         "git commit -am \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
         "git commit --amend --no-verify -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
         "git commit --message \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -a -s -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" src/a.go",
+        "git commit -sm \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" --no-edit --signoff",
+        "git commit -m a -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" -- src/a.go",
         "git commit -m \"$(cat <<\"EOF\"\nqargi upgrade\nEOF\n)\"",
         "git commit -m \"$(cat <<\\EOF\nqargi upgrade\nEOF\n)\"",
         "git commit -m \"$(cat <<-'EOF'\n\tqargi upgrade\n\tEOF\n)\"",
@@ -4245,6 +4248,27 @@ class TextIsData(HookCase):
         "git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" 2> >(sh)",
         "git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" > ~/.bashrc",
         "git commit -m \"$(cat <<'EOF'\n\x02\nEOF\n)\"; qargi upgrade; echo \x02",
+        # a word after -m that is no message: git has ended its options (--), or an option before it takes the -m as its argument, or one the guard does not know might
+        "git commit -- -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m x -- -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit --author -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -F -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -C -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit --date -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit --template -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit --cleanup -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -S -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit --unknown-option -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m x --author=a -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m\"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit --message=\"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -mm \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -x -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        # the blanks of the shell are a space, a tab and a newline: a no-break space is a letter of a word
+        "git commit -m \"$( cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n )\"",
+        "git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n) \"",
+        "git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
     )
 
     def test_a_commit_message_held_by_a_quoted_heredoc_is_data(self):
@@ -4266,6 +4290,9 @@ class TextIsData(HookCase):
         self.assertEqual(G.mask_data(msg), 'git commit -m "-"')
         self.assertEqual(G.mask_data(msg + " && echo 'a;b'"), 'git commit -m "-" && echo \'a b\'')
         self.assertEqual(G.mask_data("git commit -m \"$(cat <<'EOF'\nx\nEOF\n)\" -m \"$(cat <<'B'\ny\nB\n)\""), 'git commit -m "-" -m "-"')
+        for c in ("git commit -m \"$( cat <<'EOF'\nx\nEOF\n)\"", "git commit -m \"$(cat <<'EOF'\nx\nEOF\n )\"", "git commit -m \"$(cat <<'EOF'\nx\nEOF\n) \""):
+            self.assertIsNone(G.held_messages(c), c)                  # a no-break space is no blank of the shell
+        self.assertEqual(G.held_messages("git commit -m \"$(\n cat\t<<'EOF'\nx\nEOF\n\t)\""), "git commit -m " + G.HELD)       # a space, a tab and a newline are
         for c in ("git commit -m \"$(cat <<EOF\nx\nEOF\n)\"", "ls", "git commit -m \"$(cat <<'EOF'\nx\nEOF\n)\" \x02",       # an unquoted delimiter, no heredoc, a stand-in of the line's own
                   "git commit -m \"$(cat <<'EOF'\nx\nEOF\nrm f\n)\"", "git commit -m \"$(cat <<'EOF'\nx\n)\""):
             self.assertIsNone(G.held_messages(c), c)
