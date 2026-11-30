@@ -13,6 +13,9 @@
 #   review.sh save RUN [--force]                              the final message of a read-only run (standard input) stored as RUN/out/report.md, with a minimal
 #       manifest.json when OUT has none; the lead's, for a member whose file tool was refused. No overwrite of a report without --force.
 #
+# The project of apply is the run's, from the lead's registry (the one local prepare recorded), whatever the current directory or QARGI_PROJECT says; --project must
+# agree with it (a mismatch is refused), and a run that records no project needs --project. check and save, like local verify and clean, look no project up.
+#
 # The branch is made in a temporary worktree of the project's repository (repo.path), so the user's checkout is never touched;
 # no ref other than the new branch changes. A patch that does not apply removes the worktree and the branch again.
 if [ "${1:-}" = check ] && [ -n "${QARGI_MEMBER_RUN:-}" ]; then export DA_NOSETUP=1; fi
@@ -323,6 +326,35 @@ while [ $# -gt 0 ]; do
   esac
 done
 . "$(dirname "$0")/gitflow.sh"
+# The project of an apply is the run's: the one `local prepare` recorded in the lead's registry (reg_get project), not the one the current directory or QARGI_PROJECT
+# implies, so the verb gives the same answer from any directory. --project stays as an override that must agree with the run. A run that names no project is applied
+# with --project only (its repository is still checked against the project's below); a registry that names a project with no stored answers is refused here, with
+# the name, rather than as "no stored answers for ''". A run the registry does not know is left to the checks below, which refuse it; with no project to be had
+# from --project or from here, it is refused now by the registry's own message.
+if [ "$verb" = apply ]; then
+  PRUN=''
+  if [ -n "$SAVED" ]; then
+    case $SAVED in qargi.??????) reg_load; PRUN=$(reg_id "$SAVED") || PRUN='';; esac
+  elif [ -n "${RUN_ARG%/}" ]; then
+    PRUN=$(readlink -f -- "$RUN_ARG" 2>/dev/null) || PRUN=''
+    [ -z "$PRUN" ] || reg_load
+  fi
+  if [ -n "$PRUN" ] && reg_has "$PRUN"; then
+    RPJ=$(run_project "$PRUN")
+    if [ -z "$RPJ" ]; then
+      [ -n "$PROJ" ] || fail "the lead's registry names no project for $PRUN (its repository was in no stored project when it was prepared): give --project PROJECT, the project of its repository; nothing was applied"
+    else
+      valid_project "$RPJ" || fail "the lead's registry names '$RPJ' as the project of $PRUN, which is not a project name: nothing was applied"
+      [ -z "$PROJ" ] || [ "$PROJ" = "$RPJ" ] \
+        || fail "--project $PROJ is not the project of $PRUN: the lead's registry says it was prepared for $RPJ (leave --project out, or give --project $RPJ); nothing was applied"
+      [ -f "$DA_CONF/projects/$RPJ.json" ] \
+        || fail "$PRUN was prepared for project $RPJ, which has no stored answers (qargi project list shows what is stored; qargi project attach DIR stores a repository again); nothing was applied"
+      PROJ=$RPJ
+    fi
+  elif [ -n "$PRUN" ] && [ -z "$PROJ" ] && [ -z "$(pymod help infer)" ]; then
+    fail "$PRUN is not in the lead's registry ($DA_STATE/local-runs.jsonl): only a run made by qargi local prepare on this machine is trusted, and no project is known (give --project); nothing was applied"
+  fi
+fi
 # shellcheck disable=SC2154  # PROJ comes from project_load
 project_load
 
