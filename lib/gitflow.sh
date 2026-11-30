@@ -391,7 +391,8 @@ on_exit() { squeue_release; history_end interrupted; marshal_hold_stop; busy_end
 trap on_exit EXIT   # the lease renewer never outlives the verb, whatever way it ended
 worktree() { # commit-ish -> a detached temporary worktree there (WT)
   WT=$(mktemp -d "$DA_STATE/release-wt.XXXXXX")
-  g worktree add -q --detach "$WT" "$1" 2>/dev/null || { rm -rf "$WT"; WT=''; die "could not make a temporary worktree of $1"; }
+  # without git's replace objects: a replacement of a blob or a tree below the root changes the bytes checked out while the commit's own tree id stays the same
+  GIT_NO_REPLACE_OBJECTS=1 g worktree add -q --detach "$WT" "$1" 2>/dev/null || { rm -rf "$WT"; WT=''; die "could not make a temporary worktree of $1"; }
 }
 held() { g worktree list --porcelain | awk -v b="refs/heads/$1" '/^worktree /{w=substr($0,10)} $1=="branch" && $2==b {print w}' | head -1; }
 need_free() { # BRANCH... -> dies when one is checked out anywhere; for the project's main checkout it names the parking branch
@@ -842,8 +843,13 @@ run_suite() { # the project's test command in the worktree WT, or the declared g
 # written its audit line, and its message says so.
 run_suite_logged() {
   local rc
-  # the tree the suite runs on, read in the worktree it runs in (record_suite writes it; it is never recomputed from a branch name later)
-  SUITE_TREE=$(git -C "$WT" rev-parse 'HEAD^{tree}' 2>/dev/null) || SUITE_TREE=''
+  # the tree the suite runs on, read in the worktree it runs in (record_suite writes it; it is never recomputed from a branch name later), without git's replace objects.
+  # A checkout hook (post-checkout) that left a tracked file changed before the suite starts means the suite does not run on that tree: the record then has no tree.
+  SUITE_TREE=$(GIT_NO_REPLACE_OBJECTS=1 git -C "$WT" rev-parse 'HEAD^{tree}' 2>/dev/null) || SUITE_TREE=''
+  if [ -n "$SUITE_TREE" ] && [ -n "$(GIT_NO_REPLACE_OBJECTS=1 git -C "$WT" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+    echo "note: a checkout hook changed tracked files before the suite started: the run is recorded with no tree, so feature finish writes no proof line" >&2
+    SUITE_TREE=''
+  fi
   SUITE_LOG=$DA_STATE/suite-logs/$PROJ.${1//\//_}.log
   GATES_FILE=$DA_STATE/suite-logs/$PROJ.${1//\//_}.gates.jsonl   # of this run, as the log is: two verifies at once keep their gate lists apart. Set here, not in run_gates: that runs in the pipeline's subshell
   ENV_DIR=''
@@ -875,7 +881,7 @@ HISTW=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/history_write.py
 HIST_PENDING='' HIST_VERB='' HIST_NAME='' HIST_BRANCH='' HIST_HEAD='' HIST_TREE='' HIST_START='' HIST_T0=0 HIST_LOAD0=''
 history_prepare() {
   HIST_VERB=$1 HIST_NAME=$2 HIST_BRANCH=$3 HIST_HEAD=$4
-  HIST_TREE=$(g rev-parse "$4^{tree}" 2>/dev/null) || HIST_TREE=''
+  HIST_TREE=$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse "$4^{tree}" 2>/dev/null) || HIST_TREE=''
 }
 history_arm() {
   local l=''
@@ -1030,7 +1036,7 @@ proof_line() {
   cmd=$(jq -j '(.command | if type == "string" then . else "" end) + "x"' <<<"$snap" 2>/dev/null) || cmd='x'; cmd=${cmd%x}
   [ "$sha" = "$2" ] && [ "$result" = pass ] || { PROOF_WHY='the verify record is not a pass at the head'; return 0; }
   [ -n "$hastree" ] || { PROOF_WHY='the verify record has no tree (verify again with this qargi)'; return 0; }
-  want=$(g rev-parse "$2^{tree}" 2>/dev/null) || want=''
+  want=$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse "$2^{tree}" 2>/dev/null) || want=''
   [[ $tree =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] && [ "$tree" = "$want" ] || { PROOF_WHY='the recorded tree is not the tree of the head'; return 0; }
   case $run in
     command) [ "$cmd" = "$TESTCMD" ] && [ -z "${GATES:-}" ] || run='';;

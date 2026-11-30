@@ -159,5 +159,34 @@ rm -f "$R/.git/hooks/prepare-commit-msg"
   && ok "a prepare-commit-msg hook that appends a line: the note, the finish completes and pushes" || no "hook: rc=$frc $(cat "$T/apply")"
 [ "$(reader "$P1" "$MERGE")" = "proof=false proof_tree=none proof_reason=shape " ] && ok "and the reader declines that merge (shape)" || no "reader after hook: $(reader "$P1" "$MERGE")"
 
+# --- 8. git's replace objects: a replacement below the root tree changes the bytes checked out, never the root tree id
+setcmd 'grep -qx canonical sub/rp.txt'
+$F start rp >/dev/null 2>&1
+git -C "$R" branch agent/trp develop; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" agent/trp
+mkdir "$w/sub"; echo canonical > "$w/sub/rp.txt"; git -C "$w" add -A; git -C "$w" commit -q -m trp; git -C "$R" worktree remove --force "$w"
+$F merge rp agent/trp >/dev/null 2>&1   # the feature holds the canonical files before any replacement is made
+sub=$(git -C "$R" rev-parse agent/trp:sub); other=$(printf '100644 blob %s\trp.txt\n' "$(echo other | git -C "$R" hash-object -w --stdin)" | git -C "$R" mktree)
+git -C "$R" replace "$sub" "$other"
+[ "$(git -C "$R" show feature/rp:sub/rp.txt)" = other ] && ok "(setup) with the replacement a plain git sees the other file below the root tree" || no "(setup) replacement not in force: $(git -C "$R" show feature/rp:sub/rp.txt)"
+out=$($F verify rp 2>&1); vrc=$?
+rtree=$(GIT_NO_REPLACE_OBJECTS=1 git -C "$R" rev-parse 'feature/rp^{tree}'); rhead=$(git -C "$R" rev-parse feature/rp)
+[ "$vrc" = 0 ] && jq -e --arg t "$rtree" --arg h "$rhead" '.result == "pass" and .sha == $h and .tree == $t' "$(rec feature_rp)" >/dev/null \
+  && ok "verify checks out the real files (the suite sees canonical, not the replacement) and records the real tree" || no "replace verify rc=$vrc: $out $(cat "$(rec feature_rp)")"
+$F finish rp 2>&1 | grep -q "^proof line: \[qargi-proof\] v1 tree $rtree head $rhead " && ok "and the line names that tree and head" || no "replace plan: $($F finish rp 2>&1)"
+git -C "$R" replace -d "$sub" >/dev/null 2>&1
+setcmd 'bash tests/run.sh -j 3'
+
+# --- 9. a checkout hook that changes a tracked file before the suite starts: no tree, so no line
+feat_hook() {
+  $F start "$1" >/dev/null 2>&1; task "t$1"; $F merge "$1" "agent/t$1" >/dev/null 2>&1
+  printf '#!/bin/sh\necho changed-by-hook >> VERSION\n' > "$R/.git/hooks/post-checkout"; chmod +x "$R/.git/hooks/post-checkout"
+  vout=$($F verify "$1" 2>&1); vrc=$?
+  rm -f "$R/.git/hooks/post-checkout"
+}
+feat_hook dh
+[ "$vrc" = 0 ] && grep -q '^note: a checkout hook changed tracked files before the suite started' <<<"$vout" && ! jq -e 'has("tree")' "$(rec feature_dh)" >/dev/null \
+  && ok "a post-checkout hook that edits a tracked file: the verify says so and the record has no tree" || no "hook verify rc=$vrc: $vout $(cat "$(rec feature_dh)")"
+$F finish dh 2>&1 | grep -qxF 'proof line: none (the verify record has no tree (verify again with this qargi))' && ok "and the plan has no line" || no "hook plan: $($F finish dh 2>&1)"
+
 [ "$fail" = 0 ] && echo "all finish-proof tests passed"
 exit "$fail"
