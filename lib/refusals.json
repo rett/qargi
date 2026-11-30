@@ -617,7 +617,7 @@
     },
     "ro-env-restricted": {
       "rule": "A read-only run does not assign the variables that decide what runs",
-      "why": "PATH, HOME, TMPDIR and the git and loader variables decide which program a command is; only TMPDIR in front of a test file of the tree (python3 tests/X.py, bash tests/X.sh), set to OUT or TMP, is let through",
+      "why": "PATH, HOME, TMPDIR and the git and loader variables decide which program a command is; only a lone TMPDIR=DIR in front of a test file of the clone (python3 tests/X.py, bash tests/X.sh), with DIR a literal path in OUT or TMP, is let through",
       "class": "guard",
       "exit": 2,
       "status": "live",
@@ -625,7 +625,7 @@
       "message": "a read-only run may not assign this variable",
       "next": {"lead": "pass the path as an argument instead of assigning the variable", "host": "pass the path as an argument instead of assigning the variable"},
       "sites": [
-        {"verbs": ["guard"], "text": "[ro-env-restricted] qargi guard: under the read-only class NAME may not be assigned (inline, env, export, declare ...): the tools it runs read their programs and options from it, so a read-only member runs with the NAME it was given. A build, vet or test command with the environment it was given is not refused; leave the assignment out. The one exception is TMPDIR=DIR in front of python3 tests/X.py or bash tests/X.sh, with DIR in OUT or TMP."}
+        {"verbs": ["guard"], "text": "[ro-env-restricted] qargi guard: under the read-only class NAME may not be assigned (inline, env, export, declare ...): the tools it runs read their programs and options from it, so a read-only member runs with the NAME it was given. A build, vet or test command with the environment it was given is not refused; leave the assignment out. The one exception is TMPDIR=DIR, alone, in front of python3 tests/X.py or bash tests/X.sh of the clone, with DIR a literal path in OUT or TMP."}
       ]
     },
     "member-push": {
