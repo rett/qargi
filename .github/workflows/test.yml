@@ -21,7 +21,8 @@
 #     may name is .github/proof-commands.txt) or when a verdict is carried; a push with neither runs the five shards. The proof line is a
 #     claim, not a proof: it says that the verify record of the feature head names this tree and this command and a pass, and CI trusts
 #     whoever wrote the merge message (`qargi feature finish`, or anyone who can push develop); it does not check that a suite ran, or
-#     where. The list changes only by a push of its own, which is declined for proof, and write access to develop controls the workflow,
+#     where. A push whose merge changes anything under .github/ (the workflow, the reader, the carry script, the list) is declined for proof
+#     (`ci-changed`), so a change to CI itself runs the five shards or is decided by the carry. Write access to develop controls the workflow,
 #     the reader and the list. What bounds the claim is run 2: the release pull request always schedules the whole suite, and in the
 #     normal online `qargi release finish` those checks gate the release (with the documented exceptions of --ignore-checks and a
 #     repository with no origin). A false claim therefore costs a late finding at the release pull request; only `release finish

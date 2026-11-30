@@ -180,7 +180,8 @@ refusal changes nothing.
    layout, version 1, the tree and head of this very merge (the first parent is an ancestor of the second, whose tree the merge has),
    `result pass` and `run command`; the digest of its command is one of those in `.github/proof-commands.txt`, a file that is the same
    in the develop before the push and in the pushed commit, so a push that changes it (the one that adds it too) is declined and every
-   accepted command is listed on both sides; and the line is at most 7 days old and at most 10 minutes ahead of the clock. A line that
+   accepted command is listed on both sides; nothing under `.github/` differs between the first parent and the pushed commit (`ci-changed`: the workflow,
+   the reader, `carry.py`, the list or any other file there, so a change to CI itself always runs the whole suite, or the carry decides); and the line is at most 7 days old and at most 10 minutes ahead of the clock. A line that
    says `run gates` is shown and never accepted. The step writes `proof_tree`, `proof_reason` (a fixed code such as
    `suite-unknown` or `policy-changed`) and, last, `proof`, so a write cut short never leaves `proof=true`; the workflow takes the proof side of
    `fast` only from all three. It reads the commit's structural headers as git lays them out (one tree, then the two parents, nothing

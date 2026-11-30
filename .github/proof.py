@@ -33,7 +33,9 @@ The conditions, in this order; the first that fails gives its code (REASONS belo
   not-pass       the line says pass
   run-gates      the line is not a claim of declared gates (it is shown, never accepted)
   run-unknown    the line says run command
-  policy-*       .github/proof-commands.txt is the same file in P1 and in HEAD, exists in P1, is small, and lists the line's suite digest
+  policy-*       .github/proof-commands.txt is the same file in P1 and in HEAD, exists in P1, and is small
+  ci-changed     nothing under .github/ differs between P1 and HEAD (a change to CI itself always runs the whole suite, or the carry decides)
+  suite-unknown  the file lists the line's suite digest
   stale, future  the line's time is at most PROOF_MAX_AGE_DAYS days before now and at most 600 s after it
   error          anything else (a git failure, a missing object, an unreadable event file, any exception)
 No byte of the commit message, the event or git's error text is ever printed or written: the log and the summary hold the fixed text of the
@@ -52,6 +54,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 POLICY = ".github/proof-commands.txt"
+CI_DIR = ".github"          # a push that changes anything below it is declined (ci-changed)
 MAX_EVENT = 1 << 20      # the event file
 MAX_OBJECT = 65536       # the commit object
 MAX_MESSAGE = 8192
@@ -91,6 +94,7 @@ REASONS = {
     "policy-changed": "this push changes the list of accepted commands",
     "policy-missing": "the list of accepted commands is not in the develop before the push",
     "policy-size": "the list of accepted commands is too large",
+    "ci-changed": "this push changes a file under .github/ (the workflow, the reader, the carry script or the list)",
     "suite-unknown": "the proof line names a command that is not in the list",
     "stale": "the proof line is older than the limit",
     "future": "the proof line is dated in the future",
@@ -295,6 +299,9 @@ def check(env):
         raise Refuse("policy-missing")
     if int(git_text("cat-file", "-s", b1)) > MAX_POLICY:
         raise Refuse("policy-size")
+    # a change to CI itself (the workflow, this reader, the carry script, the list) is never taken on a claim: the whole suite tests the changed workflow at once
+    if git("ls-tree", "-z", p1, "--", CI_DIR)[1] != git("ls-tree", "-z", head, "--", CI_DIR)[1]:
+        raise Refuse("ci-changed")
     text = git("cat-file", "blob", b1, limit=MAX_POLICY, code="policy-size")[1].decode("utf-8")
     digests = {hashlib.sha256(l.encode("utf-8")).hexdigest() for l in text.split("\n") if l.strip() and not l.startswith("#")}
     if suite not in digests:
