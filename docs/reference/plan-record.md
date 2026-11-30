@@ -11,7 +11,7 @@ The plans listed here keep it: the ones whose hashed input is plain lines or one
 | Verb | Target object | Labels, in the order of the lines |
 | --- | --- | --- |
 | `branch prune` | `merged-branches` (`+origin` with `--remote`) | `project remote branches*` |
-| `feature finish` | the feature | `project branch head develop keep delete-merged origin-branch push`; a finish that was cut off: `record` |
+| `feature finish` | the feature | `project branch head develop keep delete-merged origin-branch push proof`; a finish that was cut off: `record` |
 | `feature merge` (into a detached branch) | the detached branch | `project detached head task task-head` |
 | `upstream sync` | the branch that carries the upstream line | `project into head upstream` |
 | `release plan` | the version | `project kind version date keep allow-empty branch base head master second steps start-plan fix-paths*` |

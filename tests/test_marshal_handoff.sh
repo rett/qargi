@@ -270,23 +270,51 @@ for ref in refs/qargi/r2/features refs/qargi/features; do
     # shellcheck disable=SC2086  # the words of the call
     run env PATH="$T/gshim:$PATH" T_FAIL_REF="$ref" "$DA" marshal handoff $a; rc=$?
     case "$a" in
-      *--json*) [ $rc = 0 ] && jq -e '.backend == "local" and .backend_fallback == true and ([.notes[] | select(startswith("the shared records cannot be read") and contains("git for-each-ref failed"))] | length) == 1' "$T/o" >/dev/null \
-        && ok "shared marshal, git cannot list $ref: handoff $a falls back to the local records (backend local, backend_fallback true, a note names the failure)" || no "SPEC handoff $a, for-each-ref $ref fails: rc=$rc $(out)";;
-      *) [ $rc = 0 ] && grep -q "^note: the shared records cannot be read (the cache of the shared records cannot be read: git for-each-ref failed" "$T/o" && grep -q "the local records of this host are shown" "$T/o" \
-        && ok "shared marshal, git cannot list $ref: handoff $a falls back to the local records, with a 'note:' line that says why" || no "SPEC handoff $a, for-each-ref $ref fails: rc=$rc $(out)";;
+      *--json*) [ $rc = 0 ] && jq -e '.backend == "local" and .backend_fallback == true and ([.notes[] | select(startswith("the shared records cannot be read (git for-each-ref failed") and (contains("the cache of the shared records") | not))] | length) == 1 and ([.notes[] | select(contains("the shared marshal is on") or contains("nothing is fetched") or contains("local cache of the shared records"))] | length) == 0' "$T/o" >/dev/null \
+        && ok "shared marshal, git cannot list $ref: handoff $a falls back to the local records (backend local, backend_fallback true, one note names the failure, none speaks of the shared cache)" || no "SPEC handoff $a, for-each-ref $ref fails: rc=$rc $(out)";;
+      *) [ $rc = 0 ] && grep -q "^note: the shared records cannot be read (git for-each-ref failed" "$T/o" && grep -q "the local records of this host are shown" "$T/o" \
+        && [ "$(grep -c "cannot be read" "$T/o")" = 1 ] && ! grep -q "the shared marshal is on\|nothing is fetched\|local cache of the shared records" "$T/o" \
+        && ok "shared marshal, git cannot list $ref: handoff $a falls back to the local records, with one 'note:' line that says why and none about the shared cache" || no "SPEC handoff $a, for-each-ref $ref fails: rc=$rc $(out)";;
     esac
   done
 done
+# the same with no open local feature (project "bare": its own repository with no feature branch, its own remote, the shared marshal on): the note says only what it read, so
+# nothing about the local cache of the shared records ("no open feature in ..., the remote was not asked") nor the shared marshal being on, in the text and in --json
+R3=$T/bare; git init -q -b master "$R3"; echo 0.1.0 > "$R3/VERSION"; git -C "$R3" add -A && git -C "$R3" commit -q -m one && git -C "$R3" branch develop
+jq --arg p "$R3" '.project = "bare" | .repo.path = $p | .repo.url = "https://github.com/acme/bare"' "$T/c/projects/app.json" > "$T/c/projects/bare.json"
+git init -q --bare "$T/origin3.git"; git -C "$R3" remote add origin "$T/origin3.git"; git -C "$R3" push -q origin master develop 2>/dev/null
+tk=$("$DA" marshal enable --project bare 2>/dev/null | sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p')
+run "$DA" marshal enable --project bare --plan "$tk" --approved "test"; rc=$?
+[ $rc = 0 ] && ok "setup: the shared marshal is on for a project with no feature" || no "setup: marshal enable (bare): rc=$rc $(out)"
+run "$DA" marshal status --project bare; rc=$?            # the one fetch: the handoff reads the cache this machine holds and fetches nothing
+[ $rc = 0 ] && ok "setup: the cache of the shared records of bare is fetched" || no "setup: marshal status (bare): rc=$rc $(out)"
+H --project bare; rc=$?
+[ $rc = 0 ] && grep -q "^note: the shared marshal is on" "$T/o" && grep -q "^note: no open feature in the local cache of the shared records; the remote was not asked" "$T/o" \
+  && ok "shared marshal, no open feature, nothing failed: the two notes about the cache of the shared records are said" || no "SPEC handoff bare, no failure: rc=$rc $(out)"
+for ref in refs/qargi/r2/features refs/qargi/features; do
+  for a in "" "--json"; do
+    # shellcheck disable=SC2086  # the words of the call
+    run env PATH="$T/gshim:$PATH" T_FAIL_REF="$ref" "$DA" marshal handoff --project bare $a; rc=$?
+    case "$a" in
+      --json) [ $rc = 0 ] && jq -e '.backend == "local" and .backend_fallback == true and .features == [] and (.notes | map(select(startswith("the shared records cannot be read (git for-each-ref failed"))) | length) == 1 and (.notes | map(select(contains("the shared marshal is on") or contains("nothing is fetched") or contains("local cache of the shared records") or contains("the remote was not asked"))) | length) == 0' "$T/o" >/dev/null \
+        && ok "no open local feature, git cannot list $ref: handoff --json says backend local and one note, nothing about the shared cache" || no "SPEC handoff --json bare, for-each-ref $ref fails: rc=$rc $(out)";;
+      *) [ $rc = 0 ] && grep -q "^note: the shared records cannot be read (git for-each-ref failed" "$T/o" && grep -q "no open feature" "$T/o" && [ "$(grep -c "cannot be read" "$T/o")" = 1 ] \
+        && ! grep -q "the shared marshal is on\|nothing is fetched\|local cache of the shared records\|the remote was not asked\|(the cache of the shared records" "$T/o" \
+        && ok "no open local feature, git cannot list $ref: the text has one note that says why, nothing about the shared cache" || no "SPEC handoff bare, for-each-ref $ref fails: rc=$rc $(out)";;
+    esac
+  done
+done
+"$DA" marshal disable --project bare >/dev/null 2>&1; rm -f "$S/marshal/bare.enabled"; git -C "$R3" remote remove origin
 echo "not json" > "$S/marshal/app.enabled"
 H f1; rc=$?
-[ $rc = 0 ] && grep -q "^note: the marshal switch cannot be used" "$T/o" && grep -q "alice" "$T/o" && ok "an unreadable switch degrades: a 'note:' line and the local record" || no "SPEC unreadable switch: rc=$rc $(out)"
+[ $rc = 0 ] && grep -q "^note: the marshal switch cannot be used" "$T/o" && grep -q "alice" "$T/o" && ! grep -q "the shared marshal is o" "$T/o" && ok "an unreadable switch degrades: a 'note:' line and the local record, and no claim that the shared marshal is on or off" || no "SPEC unreadable switch: rc=$rc $(out)"
 printf '{"backend": "refs", "remote": "origin", "enabled_at": "2026-01-01T00:00:00Z", "words": "w"}\n' > "$S/marshal/app.enabled"
 H f1; rc=$?
 [ $rc = 0 ] && grep -q "^note: the marshal switch cannot be used" "$T/o" && grep -q "written before 0.3.11" "$T/o" && ok "a switch written before 0.3.11 degrades the same way: a 'note:' line and the local record" || no "SPEC old switch: rc=$rc $(out)"
 H f1 --json; jq -e '.backend == "local" and .backend_fallback == true' "$T/o" >/dev/null && ok "--json: the fallback is said (backend local, backend_fallback true)" || no "SPEC old switch json: $(out)"
 printf '{"switch": 2, "backend": "refs", "remote": "origin", "enabled_at": "2026-01-01T00:00:00Z", "words": "w"}\n' > "$S/marshal/app.enabled"; rm -f "$S/marshal/app.remote"
 H f1; rc=$?
-[ $rc = 0 ] && grep -q "^note: the shared records cannot be read (this machine has not fetched the shared records of app from origin since the marshal was enabled" "$T/o" && ok "a remote this machine never fetched from degrades the same way (the handoff fetches nothing): a 'note:' line and the local record" || no "SPEC unfetched handoff: rc=$rc $(out)"
+[ $rc = 0 ] && grep -q "^note: the shared records cannot be read (this machine has not fetched the shared records of app from origin since the marshal was enabled" "$T/o" && ! grep -q "the shared marshal is on\|nothing is fetched" "$T/o" && ok "a remote this machine never fetched from degrades the same way (the handoff fetches nothing): a 'note:' line and the local record, nothing about reading the cache" || no "SPEC unfetched handoff: rc=$rc $(out)"
 "$DA" marshal disable --project app >/dev/null 2>&1; rm -f "$S/marshal/app.enabled"; git -C "$R" remote remove origin
 
 # --- packs and read first

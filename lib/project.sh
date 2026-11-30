@@ -1219,7 +1219,7 @@ PY
     # the project's id: 32 lower-case hex characters, made once and kept in the answers; a project stored before it existed gets it here. The file is read again
     # under the lock, so two calls print one id
     n=${1:-}; valid_project "$n" && [ $# = 1 ] || usage_die "id needs a project name (usage: qargi project id NAME)"
-    [ -f "$PROJ_DIR/$n.json" ] || fail "no project named '$n' (see: project list)"
+    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project id" name="$n"      # the same refusal, with the same exit, as when it is seen again under the lock below
     # as unset: the check answers 0 (a member run) or 3 (not one); any other status is a failure to tell, and an unknown caller is refused (fail closed)
     mrc=0; python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 3)' "$(dirname "$(readlink -f "$0")")" || mrc=$?
     case $mrc in
@@ -1242,7 +1242,7 @@ PY
     echo "$cur";;
   set)
     n=${1:-}; path=${2:-}; val=${3:-}; PLAN_ARG='' APPROVED=''
-    [ -f "$PROJ_DIR/$n.json" ] || die "no project named '$n' (see: project list)"
+    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project set" name="$n"      # the same refusal, with the same exit, as when it is seen again under the lock below
     [ -n "$path" ] && [ -n "$val" ] || usage_die "set needs NAME PATH VALUE (for example: set $n budget_cents 2500)"
     # --plan and --approved: the token and the owner's words for a change of verify.environment that loosens it (below); no other answer takes them
     shift 3
@@ -1332,7 +1332,7 @@ PY
       case $1 in --plan) need_val "$1" $#; PLAN_ARG=$2; shift 2;; --approved) need_val "$1" $#; APPROVED=$2; shift 2;; *) usage_die "unknown option $1";; esac
     done
     case $path in verify|verify.*) ;; *) [ -z "$PLAN_ARG$APPROVED" ] || usage_die "--plan and --approved apply only to verify.environment (removing it takes a plan token and the owner's words); $path takes neither";; esac
-    [ -f "$PROJ_DIR/$n.json" ] || die "no project named '$n' (see: project list)"
+    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project unset" name="$n"      # the same refusal, with the same exit, as when it is seen again under the lock below
     # the check answers 0 (a member run) or 3 (not one); any other status (python missing, the module unreadable, a traceback) is a failure to tell,
     # and an unknown caller is refused (fail closed), with python's own message left on stderr
     mrc=0; python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 3)' "$(dirname "$(readlink -f "$0")")" || mrc=$?

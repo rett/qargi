@@ -74,7 +74,7 @@ before=$(find "$PLANS" -type f 2>/dev/null | sort | md5sum)
 $F finish fa --dry-run >"$T/do" 2>&1; dt=$(tok < "$T/do")
 [ -n "$dt" ] && [ ! -e "$PLANS/$dt.json" ] && [ "$before" = "$(find "$PLANS" -type f 2>/dev/null | sort | md5sum)" ] && ok "feature finish --dry-run keeps no record" || no "finish dry run: $dt"
 ft=$($F finish fa | tok)
-chk "$ft" "feature finish" "fin:fa" "project:name branch:ref head:sha develop:sha keep:label delete-merged:label origin-branch:sha push:label"
+chk "$ft" "feature finish" "fin:fa" "project:name branch:ref head:sha develop:sha keep:label delete-merged:label origin-branch:sha push:label proof:sha"
 [ "$ft" = "$dt" ] && [ "$(jq -r '.lines | map(.value) | .[1]' "$PLANS/$ft.json")" = feature/fa ] && ok "the dry run's token is the plain plan's, and the branch line holds the branch" || no "finish: $ft $dt"
 # a finish that was cut off: its plan is the record, one line
 fh=$(git -C "$R" rev-parse feature/fa); dv=$(git -C "$R" rev-parse develop)

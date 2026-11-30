@@ -7,6 +7,7 @@ set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
+unset GIT_NO_REPLACE_OBJECTS   # an outer verify of qargi sets it for its suite; the replace case below needs git's replace objects active
 T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
@@ -242,6 +243,8 @@ cutup c8
 cm src/code.go "replaced" "a code fix that a replace ref hides"; p1=$(head_of release/0.2.0)
 rp=$(git -C "$R" commit-tree "$(git -C "$R" rev-parse "$p1^^{tree}")" -p "$(git -C "$R" rev-parse "$p1^")" -m "the same tree as its parent")
 git -C "$R" replace "$p1" "$rp"
+[ "$(git -C "$R" log -1 --format=%s "$p1")" = "the same tree as its parent" ] && [ -z "$(git -C "$R" diff --name-only "$p1^" "$p1")" ] \
+  && ok "(setup) the replacement is active: a plain git sees the commit as empty" || no "(setup) the replacement is not in force: $(git -C "$R" log -1 --format=%s "$p1"): $(git -C "$R" diff --name-only "$p1^" "$p1")"
 out=$($REL fix 0.2.0 --record 2>&1); rc=$?
 [ "$rc" = 0 ] && grep -q "outside the cut: push will take its own plan" <<<"$out" && grep -q "the commits ${p1:0:7} leave the paths" <<<"$out" && [ "$(cutget '.done | has("fix")')" = false ] \
   && ok "a refs/replace entry that makes a code commit look empty does not change what is judged" || no "replace: rc=$rc $out; $(cat "$CR")"

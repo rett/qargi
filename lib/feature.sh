@@ -75,7 +75,7 @@ PSF=/dev/null DRYTMP=''   # PSF: the text of the plan, kept for a dry run (tee i
 [ -z "$DRY_RUN" ] || { dry_on; PSF=$(mktemp) || fail "could not make a temporary file"; }   # QARGI_DRY=1 before anything reads the project: from here the helpers that write stop, and g passes only what reads
 feat_exit() {   # the one EXIT handler: what gitflow.sh cleans up, the temporary files of a dry run, and in a dry run the last line
   local rc=$?
-  [ "$PSF" = /dev/null ] || rm -f "$PSF"; [ -z "$DRYTMP" ] || rm -rf "$DRYTMP"
+  [ "$PSF" = /dev/null ] || rm -f "$PSF"; [ -z "$DRYTMP" ] || rm -rf "$DRYTMP"; [ -z "${MERGE_MSG_FILE:-}" ] || rm -f "$MERGE_MSG_FILE"; [ -z "${BODY_FILE:-}" ] || rm -f "$BODY_FILE"
   on_exit
   dry_finish "$rc"
 }
@@ -176,6 +176,13 @@ sync_numbers() {
   r=$(changelog_check "$1") || { echo "qargi: warning: $BR has duplicate changelog item numbers (release.changelog.numbered); feature finish refuses until they are renumbered:" >&2; printf '%s\n' "$r" | sed 's/^/  /' >&2; }
 }
 
+# stored_body COMMIT -> the stored message of the commit (from the first empty line, byte for byte) in BODY_FILE, read with git's replace objects off; a read that fails ends the verb
+BODY_FILE=''
+stored_body() {
+  [ -n "$BODY_FILE" ] || BODY_FILE=$(mktemp "$DA_STATE/proof-body.XXXXXX") || fail "could not make a file for the stored message in $DA_STATE: nothing was changed"
+  GIT_NO_REPLACE_OBJECTS=1 g cat-file commit "$1" > "$BODY_FILE" || fail "the stored message of $1 could not be read: nothing was changed"
+  sed -i '1,/^$/d' "$BODY_FILE" || fail "the stored message of $1 could not be read: nothing was changed"
+}
 # feature_finish_tail -> everything `finish` does once the merge is made and (with a push) pushed: the journal line, develop, the suite record, the deletion of
 # the branch, the audit line, the marshal, the notices. It reads d0 rd0 MERGED h k pushd pushwhy rdel KEEP (set by the finish, or loaded from the intent
 # record by feature_finish_resume) and marks each step in the record (gitflow.sh, intent_*), so a run that was cut off does only what is left. The record goes last.
@@ -376,7 +383,7 @@ case $verb in
     for b in $branches; do
       n=${b#feature/}; pj=$DA_STATE/features/$PROJ-$n.json
       ld=$(printf '%s\n' "$leads" | awk -v n="$n" '$1 == n && $2 ~ /^lead=/ {print substr($2, 6); exit}')
-      echo "$b: $(g rev-list --count "develop..$b") ahead, $(g rev-list --count "$b..develop") behind develop; $([ -f "$pj" ] && jq -r 'if (.record | tojson) == "2" and (.lead == null or (.lead | type == "object" and (.instance | type == "string" and test("\\A[A-Za-z0-9._@:+-]{1,128}\\z")) and has("user") == false and has("host") == false)) then (.purpose | if . == "" or . == null then "no purpose recorded" else . end) else "no purpose recorded" end' "$pj" 2>/dev/null || echo "no purpose recorded")${ld:+ [lead $ld]}"
+      echo "$b: $(g rev-list --count "develop..$b") ahead, $(g rev-list --count "$b..develop") behind develop; $(python3 -I "$QARGI_TOOL/lib/feature_purpose.py" "$pj" 2>/dev/null || echo "no purpose recorded")${ld:+ [lead $ld]}"
       g diff --name-only "develop...$b" > "$DA_STATE/.files.$$.$n" 2>/dev/null || true
     done
     any=''
@@ -491,11 +498,17 @@ case $verb in
     if ! g remote get-url origin >/dev/null 2>&1; then pushwhy="the repository has no origin"
     elif [ "$PUSH_DEVELOP" = false ]; then pushwhy="branches.push_develop is false"
     else pushd=1; fi
-    tok=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$BR" "$h" "$d0" "$KEEP" "$DELETE_MERGED" "$rdel" "$pushd" | tee "$PSF" | plan_token --basis "project:name branch:ref head:sha develop:sha keep:label delete-merged:label origin-branch:sha push:label" --verb "feature finish" --target "$PROJ:$NAME_ARG")
+    # the proof line (gitflow.sh proof_line): what the verify record says of the head, written into the merge message; the token binds the claim as it will be emitted (the first 40 hex of its sha256, of the empty text when there is none)
+    proof_line "$BR" "$h"
+    # a feature already in develop (the head is develop's own, or below it) merges nothing: no merge commit is made, so no line is planned and the token binds the empty claim
+    if [ -n "$PROOF_LINE" ] && g merge-base --is-ancestor "$h" "$d0" 2>/dev/null; then PROOF_LINE=''; PROOF_WHY='nothing to merge'; fi
+    psha=$(printf '%s' "$PROOF_LINE" | sha256sum | cut -c1-40)
+    tok=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$BR" "$h" "$d0" "$KEEP" "$DELETE_MERGED" "$rdel" "$pushd" "$psha" | tee "$PSF" | plan_token --basis "project:name branch:ref head:sha develop:sha keep:label delete-merged:label origin-branch:sha push:label proof:sha" --verb "feature finish" --target "$PROJ:$NAME_ARG")
     if [ -n "$pushd" ]; then echo "push: yes, to origin/develop"; else echo "push: no, develop stays local ($pushwhy)"; fi
     echo "merge into: develop"
     echo "finish feature $NAME_ARG of $PROJ: merge $BR into develop with --no-ff${KEEP:+, keep the branch}$([ -n "$KEEP" ] || echo ", delete the branch")${rdel:+, delete origin/$BR (${rdel:0:7})}${pushd:+, push develop}"
     [ -z "$rnote" ] || echo "  note: $rnote"
+    if [ -n "$PROOF_LINE" ]; then echo "proof line: $PROOF_LINE"; else echo "proof line: none ($PROOF_WHY)"; fi
     # the commits the lead made with git on the branch, which the deletion takes into the journal (journal_reach): how many, and from where to where
     [ -n "$KEEP" ] || journal_reach_plan local "refs/heads/$BR" "$h"
     [ -z "$rdel" ] || journal_reach_plan remote "refs/heads/$BR" "$rdel"
@@ -503,13 +516,52 @@ case $verb in
     suite_env_waived_line "$BR"
     show_incoming develop "$BR"; backlog_note develop "$BR"
     if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG${KEEP:+ --keep} --plan $tok --approved \"...\")"; [ -n "$DRY_RUN" ] || exit 0; fi
-    [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "project branch head develop keep delete-merged origin-branch push" feat_finish_checks
+    [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "project branch head develop keep delete-merged origin-branch push proof" feat_finish_checks
     need_plan "$tok"
     if [ -n "${STALE_REC:-}" ]; then intent_drop "feature-$NAME_ARG"; echo "note: an earlier finish of $NAME_ARG stopped before anything reached origin or moved here; its record is removed and this one starts again" >&2; fi
     feat_finish_checks
     hold_begin "$NAME_ARG"
     k="feature-$NAME_ARG-into-develop"
+    # with a proof line the merge message is five fixed lines in a file of qargi's own, so that no setting (merge.log, a cleanup mode) and no -m quoting changes a byte of it
+    if [ -n "$PROOF_LINE" ]; then
+      MERGE_MSG_FILE=$(mktemp "$DA_STATE/proof-msg.XXXXXX") || fail "could not make a file for the merge message in $DA_STATE: nothing was changed"   # mode 600; removed by feat_exit from here on
+      printf "Merge branch '%s' into develop\n\n%s\n\n%s\n" "$BR" "$PROOF_LINE" "$PROOF_CLAIM" > "$MERGE_MSG_FILE" || fail "could not write the merge message $MERGE_MSG_FILE: nothing was changed"
+    fi
     merge_step "$d0" "refs/heads/$BR" "$k" "Merge branch '$BR' into develop"
+    # the stored message, from the first empty line of the commit, against what the plan approved. A hook or a setting can change it.
+    #  - with a claim planned: a body equal to the planned one stays; a body that differs but whose claim line (the third) is still the planned one (a line appended, say) stays with a note,
+    #    and CI's reader decides it as for any push (an appended line fails its shape check); a body whose claim line differs may have a field edited with the shape kept, so it is made again;
+    #  - with no claim planned (a legacy record, say): a body that holds a proof line (a line that starts with the marker) was made by a hook, and is made again; any other message
+    #    (the subject, a merge.log shortlog) stays as git made it;
+    #  - when MERGED is d0 nothing was merged (the feature is develop's own head): the existing tip is not this finish's to inspect, and it stays.
+    # Made again is the merge commit with the same tree and parents and the subject alone, and its stored message is checked, byte for byte, before the intent record, the push or any ref.
+    # The message is read with replace objects off, and a read that fails stops the finish here.
+    remake='' why=''
+    if [ "$MERGED" = "$d0" ]; then
+      [ -z "$MERGE_MSG_FILE" ] || { rm -f "$MERGE_MSG_FILE"; MERGE_MSG_FILE=''; }
+    else
+      stored_body "$MERGED"
+      if [ -n "$MERGE_MSG_FILE" ]; then
+        # the line names the tree of the head, read with replace objects off; a merge of another tree (git merged the replacement of the head, say) keeps no claim
+        if [ "$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse "$MERGED^{tree}")" != "$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse "$h^{tree}")" ]; then
+          remake=1 why="the merge does not have the tree of the head that the proof line names (a replacement of the head, say)"
+        elif ! cmp -s "$BODY_FILE" "$MERGE_MSG_FILE"; then
+          if [ "$(sed -n 3p "$BODY_FILE")" = "$PROOF_LINE" ]; then
+            echo "note: the merge message differs from the planned one (a hook or a setting changed it); CI decides as for any push" >&2
+          else remake=1; fi
+        fi
+        rm -f "$MERGE_MSG_FILE"; MERGE_MSG_FILE=''
+      elif grep -q '^\[qargi-proof\] ' "$BODY_FILE"; then
+        remake=1
+      fi
+      if [ -n "$remake" ]; then
+        echo "note: ${why:-the claim in the merge message is not the one the plan approved (a hook or a setting changed it)}: the merge is made with the subject alone, no proof line; CI decides as for any push" >&2
+        MERGED=$(GIT_NO_REPLACE_OBJECTS=1 g commit-tree "$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse "$MERGED^{tree}")" -p "$MERGED^1" -p "$MERGED^2" -m "Merge branch '$BR' into develop") \
+          || fail "the merge could not be made again without the proof line: nothing was changed"
+        stored_body "$MERGED"
+        cmp -s "$BODY_FILE" <(printf "Merge branch '%s' into develop\n" "$BR") || fail "the merge without the proof line does not have the subject alone: nothing was changed"
+      fi
+    fi
     # the intent record comes before the push: a death after the push is finished by the next run (feature_finish_resume)
     rd0=''; [ -z "$pushd" ] || rd0=$(remote_was develop)   # what origin has (fetched above): the journal line of the push starts there
     intent_write "feature-$NAME_ARG" "$(jq -nc --arg name "$NAME_ARG" --arg project "$PROJ" --argjson pushed "$([ -n "$pushd" ] && echo true || echo false)" \

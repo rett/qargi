@@ -742,9 +742,13 @@ def refuse_id(refused):
 
 
 def lock_answers(stack, names):
-    """Takes the lock of the answers of each project (lib/answers_lock.py, the lock of lib/project.sh answers_lock) in name order, on the ExitStack stack: the
-    locks are held until the stack is closed. A lock that cannot be taken stops the import, and the ones taken are let go."""
+    """Takes the machine-wide lock of an import (lib/answers_lock.py import_held), then the lock of the answers of each project (the lock of lib/project.sh
+    answers_lock) in name order, on the ExitStack stack: the locks are held until the stack is closed. The order cannot deadlock with the other writers: nothing
+    else takes the import lock, and each of them takes one answers lock (then at most the lock of verify.environment). The import lock makes the check of the
+    ids and the apply one step on the machine: two imports of one id under two names, neither stored, would each see no holder if each held only its own name.
+    A lock that cannot be taken stops the import, and the ones taken are let go."""
     try:
+        stack.enter_context(answers_lock.import_held(CONF))
         for n in sorted(names):
             stack.enter_context(answers_lock.held(CONF, n))
     except answers_lock.LockError as e:
@@ -889,7 +893,8 @@ def cmd_import(args):
     ids, refused = check_ids(archive, comps, projects)
     if refused:
         return refuse_id(refused)
-    archive.update(ids)
+    planned = dict(archive)   # the plan is shown for the archive with the stored ids; `archive` stays as it was read, for the check under the locks
+    planned.update(ids)
     modes = {}
     for c in comps:
         if mode_arg:
@@ -902,7 +907,7 @@ def cmd_import(args):
             for n, m in enumerate(MODES, 1):
                 tout.write("  %d) %-9s %s\n" % (n, m, MODE_TEXT[m]))
             modes[c] = pick(list(MODES), "Mode for %s?" % c, ["merge"])[0]
-    plan = build_plan(archive, comps, projects, modes)
+    plan = build_plan(planned, comps, projects, modes)
     counts = {}
     for p, a, c in plan:
         counts.setdefault(c, {}).setdefault(a, []).append(p)
@@ -939,11 +944,13 @@ def cmd_import(args):
     names = {re.fullmatch(r"config/projects/([^/]+)\.json", p).group(1) for p, a, c in plan if c == "config" and re.fullmatch(r"config/projects/([^/]+)\.json", p) and a in ("add", "change", "delete")}
     with contextlib.ExitStack() as locks:
         lock_answers(locks, names)
+        # the check runs on the archive's own bytes: an id the first check filled in for a project stored then (and removed since) is not carried over
         ids, refused = check_ids(archive, comps, projects)
         if refused:
             return refuse_id(refused)
-        archive.update(ids)
-        done, bdir = apply_plan(plan, archive, projects)
+        applied = dict(archive)
+        applied.update(ids)
+        done, bdir = apply_plan(plan, applied, projects)
     audit("import", "%s from %s: %d added, %d changed, %d removed, %d appended" % (",".join(comps), os.path.basename(file), done["add"], done["change"], done["delete"], done["append"]), approval)
     print("\nDone: %d added, %d changed, %d removed. Backup of what was replaced: %s" % (done["add"], done["change"], done["delete"], bdir))
     if "memories" in comps:

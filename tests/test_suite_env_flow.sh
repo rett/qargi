@@ -79,12 +79,13 @@ setcmd "cat /proc/\$PPID/comm > $T/ppid; echo suite-ran; touch $T/ran"
 reset; run $F verify f
 [ "$rc" = 0 ] && saw '^full suite: pass at ' && ! saw 'verify.environment' && [ -f "$T/ran" ] && ok "off (unset): the suite runs and the verdict line is the old one" || no "off: rc=$rc: $(out)"
 case $(cat "$T/ppid") in python*) no "off (unset): the suite command is started by the launcher ($(cat "$T/ppid"))";; *) ok "off (unset): the suite command is not started by the launcher (its parent is $(cat "$T/ppid"))";; esac
-[ "$(jq -S -c 'del(.at, .seconds) | keys' "$FREC")" = '["command","mode","result","sha"]' ] && ok "off (unset): the record has the old members only, no environment" || no "off record: $(cat "$FREC")"
+[ "$(jq -S -c 'del(.at, .seconds) | keys' "$FREC")" = '["command","mode","result","run","sha","tree"]' ] && ok "off (unset): the record has no environment member (and the tree and run of every record)" || no "off record: $(cat "$FREC")"
 [ ! -s "$T/fakelog" ] && [ ! -e "$T/s/verify-env.json" ] && ok "off (unset): systemd-run is never asked and no state file is written" || no "off: fakelog $(cat "$T/fakelog" 2>&1)"
+[ "$(jq -r .tree "$FREC")" = "$(git -C "$R" rev-parse "$(jq -r .sha "$FREC")^{tree}")" ] && [ "$(jq -r .run "$FREC")" = command ] && ok "off (unset): the record's tree is the tree of its sha and its run is the command (the golden normalises the ids, so the values are pinned here)" || no "off record values: $(cat "$FREC")"
 v1=$(out | sed 's/[0-9a-f]\{7,\}/SHA/g')
 unsetenv; jq '.verify = {environment: null}' "$P" > "$P.new" && mv "$P.new" "$P"
 reset; run $F verify f
-[ "$rc" = 0 ] && [ "$(out | sed 's/[0-9a-f]\{7,\}/SHA/g')" = "$v1" ] && [ "$(jq -S -c 'del(.at, .seconds) | keys' "$FREC")" = '["command","mode","result","sha"]' ] \
+[ "$rc" = 0 ] && [ "$(out | sed 's/[0-9a-f]\{7,\}/SHA/g')" = "$v1" ] && [ "$(jq -S -c 'del(.at, .seconds) | keys' "$FREC")" = '["command","mode","result","run","sha","tree"]' ] \
   && ok "off (null): the same output and the same record as unset" || no "off null: rc=$rc: $(out)"
 run $F status f
 [ "$rc" = 0 ] && saw 'full suite: pass at this head' && ! saw 'verify.environment' && ! saw 'why:' && ok "off: status says nothing of verify.environment" || no "off status: $(out)"
@@ -238,7 +239,7 @@ case $(sed -n 's/^PARENT=//p' "$T/seen") in python*) ok "on: the suite command i
 grep -qx "LEAK=unset VERIFY_X=1 LANG=${LANG-unset} OTHER=unset" "$T/seen" && ok "on: the environment is the allowlist: LANG passed, VERIFY_X set, nothing else of the caller's" || no "env seen: $(cat "$T/seen")"
 grep -qx 'FDS=0 1 2' "$T/seen" && grep -qx 'IN=/dev/null' "$T/seen" && ok "on: only descriptors 0-2, standard input from /dev/null" || no "fds seen: $(cat "$T/seen")"
 [ "$(jq -r '.environment | [.id, (.launcher | tostring), .declared.cpu_quota // "null", .parts.cpu, .parts.signals, .parts.fds, .parts.tty, .parts.env] | join(",")' "$FREC")" = "$(python3 -I "$SE" id '{"cpu_quota":null,"env_pass":["LANG"],"env_set":{"VERIFY_X":"1"}}'),1,null,off,applied,applied,applied,applied" ] \
-  && [ "$(jq -r '.environment.readback.sig_ign, .environment.readback.sig_blk' "$FREC" | tr '\n' ' ')" = "0 0 " ] && jq -e '.environment.readback.env_names == ["HOME","LANG","PATH","VERIFY_X"]' "$FREC" >/dev/null \
+  && [ "$(jq -r '.environment.readback.sig_ign, .environment.readback.sig_blk' "$FREC" | tr '\n' ' ')" = "0 0 " ] && jq -e '.environment.readback.env_names == ["GIT_NO_REPLACE_OBJECTS","HOME","LANG","PATH","VERIFY_X"] and .environment.readback.env_forced == {"GIT_NO_REPLACE_OBJECTS":"1"}' "$FREC" >/dev/null \
   && ok "the record: id, launcher, declaration, parts, and the read-back (signals clean, the environment names only)" || no "record: $(cat "$FREC")"
 ! grep -q secret "$FREC" && ok "the record holds no environment value" || no "record has a value"
 run $F status f
@@ -256,7 +257,24 @@ run $F finish f
 run $F status f
 saw 'why: the last run used verify.environment [0-9a-f]{12}, the answers now give off' && ok "status says the declaration is gone" || no "status removed: $(out)"
 reset; run $F verify f
-[ "$rc" = 0 ] && [ "$(jq -S -c 'del(.at, .seconds) | keys' "$FREC")" = '["command","mode","result","sha"]' ] && run $F finish f && [ "$rc" = 0 ] && ok "verified with the setting off again: the record is the old one and finish plans" || no "off again: rc=$rc $(out)"
+[ "$rc" = 0 ] && [ "$(jq -S -c 'del(.at, .seconds) | keys' "$FREC")" = '["command","mode","result","run","sha","tree"]' ] && run $F finish f && [ "$rc" = 0 ] && ok "verified with the setting off again: the record is the old one and finish plans" || no "off again: rc=$rc $(out)"
+
+# the launcher puts GIT_NO_REPLACE_OBJECTS=1 in every environment it builds; a declaration that sets it to another value or passes it is overridden, and the launcher's warning says so once
+C4=$(jq -r .test_command "$P")
+setcmd "echo \"REPLACE=\${GIT_NO_REPLACE_OBJECTS-unset}\" > $T/seen2; echo suite-ran; touch $T/ran"
+setenv '{"cpu_quota":null}'
+reset; GIT_NO_REPLACE_OBJECTS=0 run $F verify f
+[ "$rc" = 0 ] && grep -qx 'REPLACE=1' "$T/seen2" && ! saw 'sets or passes GIT_NO_REPLACE_OBJECTS' && jq -e '.environment.readback.env_forced == {"GIT_NO_REPLACE_OBJECTS":"1"}' "$FREC" >/dev/null \
+  && ok "on: the suite sees GIT_NO_REPLACE_OBJECTS=1 whatever the caller has, and a declaration that says nothing of it gets no note" || no "replace default: rc=$rc $(cat "$T/seen2" 2>&1): $(out)"
+for d in '{"cpu_quota":null,"env_set":{"GIT_NO_REPLACE_OBJECTS":"0"}}' '{"cpu_quota":null,"env_pass":["GIT_NO_REPLACE_OBJECTS"]}'; do
+  setenv "$d"; rm -f "$T/seen2"
+  reset; GIT_NO_REPLACE_OBJECTS=0 run $F verify f
+  [ "$rc" = 0 ] && grep -qx 'REPLACE=1' "$T/seen2" && saw '^qargi: warning: verify.environment sets or passes GIT_NO_REPLACE_OBJECTS: the suite runs with GIT_NO_REPLACE_OBJECTS=1 all the same$' \
+    && [ "$(out | grep -c 'sets or passes GIT_NO_REPLACE_OBJECTS')" = 1 ] \
+    && jq -e '.environment.readback.env_forced == {"GIT_NO_REPLACE_OBJECTS":"1"}' "$FREC" >/dev/null \
+    && ok "on: $d: the suite still sees 1, the launcher says so once, and the record's readback has it" || no "replace overridden ($d): rc=$rc $(cat "$T/seen2" 2>&1): $(out); $(cat "$FREC")"
+done
+unsetenv; setcmd "$C4"
 
 # --- 5. an answers file edited by hand (revision 3): refused at verify and finish, reported by status, and a raised launcher version is no edit
 setenv '{"cpu_quota":null}'
@@ -371,7 +389,7 @@ run $REL status 0.2.0
 [ "$rc" = 0 ] && ! saw 'pass at' && saw 'full suite: not run' && saw 'why: the last run used verify.environment [0-9a-f]{12}, the answers now give off' && ! saw 'does not count.*pass' \
   && ok "release status: a run made under another declaration is not reported as a pass; one line says it does not count" || no "release status stale: rc=$rc $(out)"
 reset; run $REL verify 0.2.0
-[ "$rc" = 0 ] && [ "$(jq -S -c 'del(.at, .seconds) | keys' "$DREC")" = '["command","mode","result","sha"]' ] && ok "release verify with the setting off writes the old record" || no "release off: rc=$rc $(out)"
+[ "$rc" = 0 ] && [ "$(jq -S -c 'del(.at, .seconds) | keys' "$DREC")" = '["command","mode","result","run","sha","tree"]' ] && ok "release verify with the setting off writes the old record" || no "release off: rc=$rc $(out)"
 
 # a refusal of the verb's own pre-run checks (--strict with a CI job that matches no gate) comes before the claim of the waiver: the token is not spent, nothing is
 # written to the waiver directory and no audit line says a waiver was made for a run that never ran
