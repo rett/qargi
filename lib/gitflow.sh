@@ -392,8 +392,8 @@ trap on_exit EXIT   # the lease renewer never outlives the verb, whatever way it
 worktree() { # commit-ish -> a detached temporary worktree there (WT)
   WT=$(mktemp -d "$DA_STATE/release-wt.XXXXXX")
   # This detached-worktree helper has these callers: feature verify, release verify, the release preflight and finish_check, the release site build, the join of master's history (release.sh) and merge_step (the merge of the finishing and syncing verbs).
-# Other worktrees (feature start, bump and asset worktrees, review) are made with plain git worktree add, and the git merge of merge_step itself runs with the repository's replace objects.
-# without git's replace objects: a replacement of a blob or a tree below the root changes the bytes checked out while the commit's own tree id stays the same
+  # Other worktrees (feature start, bump and asset worktrees, review) are made with plain git worktree add, and the git merge of merge_step itself runs with the repository's replace objects (feature finish compares the tree it made).
+  # Without git's replace objects: a replacement of a blob or a tree below the root changes the bytes checked out while the commit's own tree id stays the same.
   GIT_NO_REPLACE_OBJECTS=1 g worktree add -q --detach "$WT" "$1" 2>/dev/null || { rm -rf "$WT"; WT=''; die "could not make a temporary worktree of $1"; }
 }
 held() { g worktree list --porcelain | awk -v b="refs/heads/$1" '/^worktree /{w=substr($0,10)} $1=="branch" && $2==b {print w}' | head -1; }
