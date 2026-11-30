@@ -7,6 +7,7 @@ set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
+unset GIT_NO_REPLACE_OBJECTS   # an outer verify of qargi sets it for its suite; the controls below need git's replace objects active (qargi sets it itself for what it runs)
 T=$(mktemp -d); fail=0; ROOT=$PWD; DA=$PWD/bin/qargi
 trap 'rm -rf "$T" "$HERMETIC"' EXIT
 # shellcheck source=fixtures.sh
@@ -65,8 +66,8 @@ finish() { # NAME: the plan, then the apply. $T/plan and $T/apply hold the outpu
 body() { git -C "$R" cat-file commit "$1" | sed '1,/^$/d'; }   # the stored message of a commit, from the first empty line, byte for byte
 planned() { printf "Merge branch 'feature/%s' into develop\n\n%s\n\n%s\n" "$1" "$2" "$CLAIM"; }
 READER_RAW=''
-reader() { # BEFORE AFTER: .github/proof.py in a fresh clone of origin's develop, as CI runs it, with an event of a push of that merge; prints the three outputs on one line
-  local c; c=$(mktemp -d "$T/ci.XXXXXX"); git clone -q -b develop "$T/origin.git" "$c/r" >/dev/null 2>&1
+reader() { # BEFORE AFTER [ORIGIN]: .github/proof.py in a fresh clone of origin's develop, as CI runs it, with an event of a push of that merge; prints the three outputs on one line
+  local c; c=$(mktemp -d "$T/ci.XXXXXX"); git clone -q -b develop "${3:-$T/origin.git}" "$c/r" >/dev/null 2>&1
   jq -nc --arg b "$1" --arg a "$2" '{before:$b, after:$a, created:false, forced:false, ref:"refs/heads/develop"}' > "$c/event.json"
   ( cd "$c/r" && GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/develop GITHUB_SHA=$2 GITHUB_EVENT_PATH=$c/event.json GITHUB_OUTPUT=$c/out PROOF_NOW=$(date -u +%Y%m%dT%H%M%SZ) \
       python3 -I "$ROOT/.github/proof.py" >/dev/null 2>&1 )
@@ -214,19 +215,45 @@ rm -f "$R/.git/hooks/prepare-commit-msg"
 
 # --- 11. no claim planned (a legacy record) and a hook that introduces a valid claim: it is removed before anything is published
 feat lh
+lhline=$($F finish lh 2>&1 | sed -n 's/^proof line: //p')   # the claim lh would have planned, before its record loses its tree
 jq 'del(.tree)' "$(rec feature_lh)" > "$T/rec.new" && mv "$T/rec.new" "$(rec feature_lh)"
-printf '#!/bin/sh\nprintf "%%s\\n\\n%%s\\n\\n%%s\\n" "Merge branch '"'"'feature/lh'"'"' into develop" "%s" "%s" > "$1"\n' "$want" "$CLAIM" > "$R/.git/hooks/prepare-commit-msg"; chmod +x "$R/.git/hooks/prepare-commit-msg"
+printf '#!/bin/sh\nprintf "%%s\\n\\n%%s\\n\\n%%s\\n" "Merge branch '"'"'feature/lh'"'"' into develop" "%s" "%s" > "$1"\n' "$lhline" "$CLAIM" > "$R/.git/hooks/prepare-commit-msg"; chmod +x "$R/.git/hooks/prepare-commit-msg"
 finish lh
 rm -f "$R/.git/hooks/prepare-commit-msg"
 [ "$frc" = 0 ] && [[ $PLINE == none* ]] && grep -q '^note: the claim in the merge message is not the one the plan approved' "$T/apply" && [ "$(body "$MERGE")" = "Merge branch 'feature/lh' into develop" ] \
   && [ "$(git -C "$T/origin.git" rev-parse develop)" = "$MERGE" ] && [ "$(git -C "$R" rev-parse "$MERGE^1")" = "$P1" ] \
   && ok "an empty claim and a hook that adds a valid one: the merge is made again with the subject alone before the push" || no "legacy hook: rc=$frc [$PLINE] $(cat "$T/apply") [$(body "$MERGE")]"
+# the control: the message the hook wrote, on a merge with the same tree and parents, is one the reader accepts; the subject alone that finish published is declined
+[[ $lhline == "[qargi-proof] v1 tree "* ]] && ctl=$(planned lh "$lhline" | git -C "$R" commit-tree "$MERGE^{tree}" -p "$MERGE^1" -p "$MERGE^2" -F -) && git -C "$R" update-ref refs/ctl "$ctl" \
+  && git clone -q --bare "$T/origin.git" "$T/o2.git" && git -C "$T/o2.git" fetch -q "$R" "+refs/ctl:refs/heads/develop" \
+  && [ "$(reader "$P1" "$ctl" "$T/o2.git")" = "proof=true proof_tree=$(git -C "$R" rev-parse "$MERGE^{tree}") proof_reason=ok " ] && [ "$(reader "$P1" "$MERGE")" = "proof=false proof_tree=none proof_reason=shape " ] \
+  && ok "the claim the hook wrote is one the reader accepts (the control), and the subject alone that finish published is declined" || no "control: [$lhline] $(reader "$P1" "$ctl" "$T/o2.git") $(reader "$P1" "$MERGE")"
 # ordinary messages stay as git made them: a subject, and a subject with a merge.log shortlog
 feat ls
 jq 'del(.tree)' "$(rec feature_ls)" > "$T/rec.new" && mv "$T/rec.new" "$(rec feature_ls)"
 finish ls
 [ "$frc" = 0 ] && ! grep -q 'the claim in the merge message' "$T/apply" && [ "$(git -C "$R" log -1 --format=%s "$MERGE")" = "Merge branch 'feature/ls' into develop" ] && body "$MERGE" | grep -q '^\* ' \
   && ok "with no claim and no hook the message (with its merge.log shortlog) is left as git made it" || no "legacy plain: rc=$frc [$(body "$MERGE")]"
+
+# --- 12. a finish that merges nothing (the feature is develop's own head) leaves the tip alone, also when the tip carries a proof line and the record has none
+feat pt
+finish pt
+tip=$MERGE; [ "$(git -C "$R" cat-file commit "$tip" | grep -c '^\[qargi-proof\] ')" = 1 ] && ok "(setup) develop's tip is a finish with a proof line" || no "(setup) no proof line on the tip"
+$F start nop >/dev/null 2>&1
+[ "$(git -C "$R" rev-parse feature/nop)" = "$tip" ] && ok "(setup) the feature is at develop's head" || no "(setup) feature/nop is not at the tip"
+$F verify nop >/dev/null 2>&1
+jq 'del(.tree)' "$(rec feature_nop)" > "$T/rec.new" && mv "$T/rec.new" "$(rec feature_nop)"
+finish nop
+[ "$frc" = 0 ] && ! grep -q 'the claim in the merge message' "$T/apply" && [ "$MERGE" = "$tip" ] && [ "$(git -C "$T/origin.git" rev-parse develop)" = "$tip" ] && [ "$(git -C "$R" rev-parse develop)" = "$tip" ] \
+  && ok "a no-op finish keeps the existing tip with its proof line and completes" || no "no-op finish: rc=$frc $(cat "$T/apply") develop=$(git -C "$R" rev-parse develop)"
+
+# --- 13. a variable of the caller's environment named like one qargi uses inside is not overwritten before the suite starts
+setcmd 'test "${cleanliness:-}" = approved'
+export cleanliness=approved
+feat cn
+unset cleanliness
+jq -e '.result == "pass"' "$(rec feature_cn)" >/dev/null && ok "an exported variable called cleanliness reaches the suite as it was" || no "cleanliness clobbered: $(cat "$(rec feature_cn)")"
+setcmd 'bash tests/run.sh -j 3'
 
 [ "$fail" = 0 ] && echo "all finish-proof tests passed"
 exit "$fail"

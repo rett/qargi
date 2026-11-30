@@ -187,7 +187,7 @@ fast | par | 300 | 35 | bash tests/test_runner.sh | tests/run.sh tests/suite.txt
 fast | par | 300 | 38 | python3 tests/test_ci.py | .github/* tests/run.sh tests/suite.txt tests/durations.txt
 fast | par | 300 | 7 | python3 tests/test_ci_carry.py | .github/*
 fast | par | 300 | 14 | python3 tests/test_ci_proof.py | .github/*
-full | par | 300 | 106 | bash tests/test_finish_proof.sh | lib/feature.sh lib/gitflow.sh .github/proof.py .github/proof-commands.txt
+full | par | 300 | 113 | bash tests/test_finish_proof.sh | lib/feature.sh lib/gitflow.sh .github/proof.py .github/proof-commands.txt
 fast | par | 300 | 1 | python3 tests/test_docs_links.py | README.md CONTRIBUTING.md docs/*
 fast | par | 300 | 1 | python3 tests/test_legacy_lint.py | lib/* tests/legacy-allowlist.txt
 fast | par | 300 | 5 | python3 tests/test_usage_exit.py | lib/*.sh tests/test_usage_exit.py

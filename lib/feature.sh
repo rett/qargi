@@ -75,7 +75,7 @@ PSF=/dev/null DRYTMP=''   # PSF: the text of the plan, kept for a dry run (tee i
 [ -z "$DRY_RUN" ] || { dry_on; PSF=$(mktemp) || fail "could not make a temporary file"; }   # QARGI_DRY=1 before anything reads the project: from here the helpers that write stop, and g passes only what reads
 feat_exit() {   # the one EXIT handler: what gitflow.sh cleans up, the temporary files of a dry run, and in a dry run the last line
   local rc=$?
-  [ "$PSF" = /dev/null ] || rm -f "$PSF"; [ -z "$DRYTMP" ] || rm -rf "$DRYTMP"; [ -z "${MERGE_MSG_FILE:-}" ] || rm -f "$MERGE_MSG_FILE"
+  [ "$PSF" = /dev/null ] || rm -f "$PSF"; [ -z "$DRYTMP" ] || rm -rf "$DRYTMP"; [ -z "${MERGE_MSG_FILE:-}" ] || rm -f "$MERGE_MSG_FILE"; [ -z "${BODY_FILE:-}" ] || rm -f "$BODY_FILE"
   on_exit
   dry_finish "$rc"
 }
@@ -176,6 +176,13 @@ sync_numbers() {
   r=$(changelog_check "$1") || { echo "qargi: warning: $BR has duplicate changelog item numbers (release.changelog.numbered); feature finish refuses until they are renumbered:" >&2; printf '%s\n' "$r" | sed 's/^/  /' >&2; }
 }
 
+# stored_body COMMIT -> the stored message of the commit (from the first empty line, byte for byte) in BODY_FILE, read with git's replace objects off; a read that fails ends the verb
+BODY_FILE=''
+stored_body() {
+  [ -n "$BODY_FILE" ] || BODY_FILE=$(mktemp "$DA_STATE/proof-body.XXXXXX") || die "could not make a file for the stored message in $DA_STATE: nothing was changed"
+  GIT_NO_REPLACE_OBJECTS=1 g cat-file commit "$1" > "$BODY_FILE" || die "the stored message of $1 could not be read: nothing was changed"
+  sed -i '1,/^$/d' "$BODY_FILE" || die "the stored message of $1 could not be read: nothing was changed"
+}
 # feature_finish_tail -> everything `finish` does once the merge is made and (with a push) pushed: the journal line, develop, the suite record, the deletion of
 # the branch, the audit line, the marshal, the notices. It reads d0 rd0 MERGED h k pushd pushwhy rdel KEEP (set by the finish, or loaded from the intent
 # record by feature_finish_resume) and marks each step in the record (gitflow.sh, intent_*), so a run that was cut off does only what is left. The record goes last.
@@ -523,25 +530,32 @@ case $verb in
     #  - with a claim planned: a body equal to the planned one stays; a body that differs but whose claim line (the third) is still the planned one (a line appended, say) stays with a note,
     #    and CI's reader decides it as for any push (an appended line fails its shape check); a body whose claim line differs may have a field edited with the shape kept, so it is made again;
     #  - with no claim planned (a legacy record, say): a body that holds a proof line (a line that starts with the marker) was made by a hook, and is made again; any other message
-    #    (the subject, a merge.log shortlog) stays as git made it.
+    #    (the subject, a merge.log shortlog) stays as git made it;
+    #  - when MERGED is d0 nothing was merged (the feature is develop's own head): the existing tip is not this finish's to inspect, and it stays.
     # Made again is the merge commit with the same tree and parents and the subject alone, and its stored message is checked, byte for byte, before the intent record, the push or any ref.
+    # The message is read with replace objects off, and a read that fails stops the finish here.
     remake=''
-    if [ -n "$MERGE_MSG_FILE" ]; then
-      if ! g cat-file commit "$MERGED" | sed '1,/^$/d' | cmp -s - "$MERGE_MSG_FILE"; then
-        if [ "$(g cat-file commit "$MERGED" | sed '1,/^$/d' | sed -n 3p)" = "$PROOF_LINE" ]; then
-          echo "note: the merge message differs from the planned one (a hook or a setting changed it); CI decides as for any push" >&2
-        else remake=1; fi
+    if [ "$MERGED" = "$d0" ]; then
+      [ -z "$MERGE_MSG_FILE" ] || { rm -f "$MERGE_MSG_FILE"; MERGE_MSG_FILE=''; }
+    else
+      stored_body "$MERGED"
+      if [ -n "$MERGE_MSG_FILE" ]; then
+        if ! cmp -s "$BODY_FILE" "$MERGE_MSG_FILE"; then
+          if [ "$(sed -n 3p "$BODY_FILE")" = "$PROOF_LINE" ]; then
+            echo "note: the merge message differs from the planned one (a hook or a setting changed it); CI decides as for any push" >&2
+          else remake=1; fi
+        fi
+        rm -f "$MERGE_MSG_FILE"; MERGE_MSG_FILE=''
+      elif grep -q '^\[qargi-proof\] ' "$BODY_FILE"; then
+        remake=1
       fi
-      rm -f "$MERGE_MSG_FILE"; MERGE_MSG_FILE=''
-    elif g cat-file commit "$MERGED" | sed '1,/^$/d' | grep -q '^\[qargi-proof\] '; then
-      remake=1
-    fi
-    if [ -n "$remake" ]; then
-      echo "note: the claim in the merge message is not the one the plan approved (a hook or a setting changed it): the merge is made with the subject alone, no proof line; CI decides as for any push" >&2
-      MERGED=$(GIT_NO_REPLACE_OBJECTS=1 g commit-tree "$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse "$MERGED^{tree}")" -p "$MERGED^1" -p "$MERGED^2" -m "Merge branch '$BR' into develop") \
-        || die "the merge could not be made again without the proof line: nothing was changed"
-      g cat-file commit "$MERGED" | sed '1,/^$/d' | cmp -s - <(printf "Merge branch '%s' into develop\n" "$BR") \
-        || die "the merge without the proof line does not have the subject alone: nothing was changed"
+      if [ -n "$remake" ]; then
+        echo "note: the claim in the merge message is not the one the plan approved (a hook or a setting changed it): the merge is made with the subject alone, no proof line; CI decides as for any push" >&2
+        MERGED=$(GIT_NO_REPLACE_OBJECTS=1 g commit-tree "$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse "$MERGED^{tree}")" -p "$MERGED^1" -p "$MERGED^2" -m "Merge branch '$BR' into develop") \
+          || die "the merge could not be made again without the proof line: nothing was changed"
+        stored_body "$MERGED"
+        cmp -s "$BODY_FILE" <(printf "Merge branch '%s' into develop\n" "$BR") || die "the merge without the proof line does not have the subject alone: nothing was changed"
+      fi
     fi
     # the intent record comes before the push: a death after the push is finished by the next run (feature_finish_resume)
     rd0=''; [ -z "$pushd" ] || rd0=$(remote_was develop)   # what origin has (fetched above): the journal line of the push starts there
