@@ -435,7 +435,61 @@ x=$(( 1 << EOT )); y=$((n<<EOT)); (( z << EOT ))
 SLEEP 1
 EOT
 EOF
+# a here-document inside a string (`"$(cat <<EOF ... EOF)"`) is a here-document: its body is skipped, whatever quote it holds (the apostrophe of the second line below),
+# so the string ends at the `)"` line, not at the end of the file, and the wait after the loop is found; and `$'it\'s'` is one quoted word, with the backslash escape
+{
+  sed 's/SLEEP/sleep/g' <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: a here-document in a command substitution in a string, with an apostrophe in its body. Not run.
+. tests/hermetic.sh
+while step_it; do
+  v="$(cat <<TXT
+it's a note
+TXT
+)"
+done
+SLEEP 1
+echo 'done'
+EOF
+  for _ in $(seq 1 300); do echo 'step_it'; done
+} > "$T/lintdo/test_hdq.sh"
+sed 's/SLEEP/sleep/g' > "$T/lintdo/test_ansic.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: an ANSI-C quote with an escaped apostrophe in a loop, then a fixed wait after the loop. Not run.
+. tests/hermetic.sh
+for _ in 1 2; do
+  printf %s $'it\'s' > "$T/note"
+  step_it
+done
+SLEEP 1
+echo 'done'
+EOF
+{
+  echo '#!/usr/bin/env bash'
+  echo '# A sample for tests/test_hermetic.sh: a quoted string that no line closes within the limit is not followed. Not run.'
+  echo '. tests/hermetic.sh'
+  echo 'msg="the first line of a long message'
+  for _ in $(seq 1 150); do echo 'one more line of the message'; done
+  echo 'the last line"'
+  echo 'SLEEP 1'
+} | sed 's/SLEEP/sleep/g' > "$T/lintdo/test_cap.sh"
 lint=$(python3 -I tests/hermetic_lint.py "$T/lintdo" 2>&1)
+[ "$(grep -c '^test_hdq.sh:[0-9]*: sleep:' <<<"$lint")" = 1 ] && grep -q '^test_hdq.sh:10: sleep:' <<<"$lint" && grep -q '^test_ansic.sh:8: sleep:' <<<"$lint" \
+  && ok "lint: a fixed wait after a loop, after a here-document in a string with an apostrophe in its body, and one after a loop with \$'it\\'s' in it, are found" || no "lint: here-document in a string, ANSI-C quote: $lint"
+[ "$(grep -c '^test_cap.sh:[0-9]*: sleep:' <<<"$lint")" = 1 ] \
+  && ok "lint: a wait after a quoted string that no line closes within the limit is found" || no "lint: long string: $lint"
+# the reading of a file (layout): the longest run of lines that go on with a string, and the lines of here-document bodies
+for f in test_hdq.sh test_cap.sh; do
+  longest_string=$(python3 -I -c '
+import sys
+sys.path.insert(0, "tests")
+import hermetic_lint as h
+region = h.layout(open(sys.argv[1]).read().split("\n"))[1]
+print(max([region.count(r) for r in region if r and r[0] == "s"] or [0]), h.MAX_STRING_LINES)
+' "$T/lintdo/$f")
+  read -r len limit <<<"$longest_string"
+  [ "$len" -lt "$limit" ] && [ "$len" -lt 10 ] && ok "lint: $f holds no string of several lines longer than $len lines (the limit is $limit)" || no "lint: a string of $len lines in $f (the limit is $limit)"
+done
 [ "$(grep -c '^test_nested.sh:[0-9]*: sleep:' <<<"$lint")" = 1 ] && grep -q '^test_nested.sh:6: sleep:' <<<"$lint" \
   && ok "lint: a fixed wait after a comment that says do, after a line with a quote nested in a command substitution, is found" || no "lint: nested quote wait found: $lint"
 # the reading of a file (layout): the lines that are a here-document body or go on with a string, per file
@@ -461,7 +515,7 @@ print(max([region.count(r) for r in region if r and r[0] == "s"] or [0]))
   && ok "lint: a fixed wait after a quoted string of several lines with a do at the head of a line (double quotes, single quotes, a message) is found, three of three" || no "lint: string waits found: $lint"
 [ "$(grep -c '^test_far.sh:[0-9]*: sleep:' <<<"$lint")" = 1 ] && grep -q '^test_far.sh:126: sleep:' <<<"$lint" \
   && ok "lint: a do that never meets a done counts for a hundred lines (the wait after it is not a finding, the wait a hundred and twenty lines on is)" || no "lint: far wait found: $lint"
-[ "$(grep -c : <<<"$lint")" = 12 ] && ! grep -q '^test_open.sh' <<<"$lint" \
+[ "$(grep -c : <<<"$lint")" = 15 ] && ! grep -q '^test_open.sh' <<<"$lint" \
   && ok "lint: the waits of a fake's own loop (in a here-document, in a string) and a wait in a loop around a here-document are not findings" || no "lint: here-document samples: $lint"
 
 # CONTRIBUTING.md lists the rules of the lint and the legacy lint: a rule added to the code must be named there
