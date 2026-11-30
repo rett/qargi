@@ -1846,9 +1846,14 @@ COMMANDS = {
                                "required form. Refused for a directory that is not a run in the lead's registry, for a run that is not read-only (a build run returns patches), for a run directory or OUT that is a "
                                "link, for an empty message, and from a member (the guard refuses the verb; so does the verb itself when the member mark is set).")),
             "apply": verb("Apply a collected, checked run to a task branch of the repository", [("RUN_DIR", "dir", True)],
-                          [PROJECT_OPT, opt("--branch", "the branch to create (default agent/<slug> of the run)", "BRANCH", "branch"),
+                          [opt("--project", "the project the run was prepared for (default: that one, from the lead's registry); another project is refused", "PROJECT", "project"),
+                           opt("--branch", "the branch to create (default agent/<slug> of the run)", "BRANCH", "branch"),
                            opt("--from-saved", "apply the copy local verify saved of a passed run whose directory is gone (ID: qargi.XXXXXX), with the same checks", "ID")],
-                          desc=("Refuses a run applied already or closed (local close --applied-by-am), and unless review check passes for RUN_DIR/out (warnings allowed) and local verify accepts the run (a refs-changed result "
+                          desc=("The project is the run's: the one local prepare recorded in the lead's registry, so the verb gives the same answer from any directory, inside another project's checkout or in none, and with or without QARGI_PROJECT. "
+                                "--project must agree with it: another project is refused, naming both, and nothing is applied. A run whose registry line names no project (its repository was in no stored project when it was prepared) is refused "
+                                "unless --project is given, and the repository of the run is still checked against the project's; a run that names a project with no stored answers is refused naming it; "
+                                "a directory the registry does not name is refused by the registry's message when no project can be had from --project or from here. "
+                                "Refuses a run applied already or closed (local close --applied-by-am), and unless review check passes for RUN_DIR/out (warnings allowed) and local verify accepts the run (a refs-changed result "
                                 "prints the diff). Creates the branch at the commit the run's base branch had when the run was prepared and applies every patch "
                                 "of out/patches in order with git am, in a temporary worktree of the project's repository: your checkout is never touched and no "
                                 "other ref changes. The committer is the one the repository has configured, else the author of the patches. "
