@@ -66,7 +66,8 @@ jobs:
   # whole suite have the tree of this commit? Its only extra permission is to read the runs (actions: read); it holds no write scope,
   # and the answers are outputs, never a failure. `fast` says that only the fast tier runs: a carried verdict, or an accepted line. The
   # proof side of `proof` and `fast` is taken only from the complete output of the proof step (the tree, the reason ok and the flag, which
-  # the step writes last), so a decision cut short never selects the fast tier.
+  # the step writes last), so a decision cut short never selects the fast tier. The carried side is taken only when `carried` is true and `carried_from` is set (carry.py writes the
+  # flag last, as proof.py does), and `result` names a carried verdict on the same two.
   carry:
     if: github.event_name == 'push'
     name: carry
@@ -81,7 +82,7 @@ jobs:
       proof: ${{ steps.proof.outputs.proof == 'true' && steps.proof.outputs.proof_reason == 'ok' && steps.proof.outputs.proof_tree != '' && steps.proof.outputs.proof_tree != 'none' }}
       proof_tree: ${{ steps.proof.outputs.proof_tree }}
       proof_reason: ${{ steps.proof.outputs.proof_reason }}
-      fast: ${{ steps.carry.outputs.carried == 'true' || (steps.proof.outputs.proof == 'true' && steps.proof.outputs.proof_reason == 'ok' && steps.proof.outputs.proof_tree != '' && steps.proof.outputs.proof_tree != 'none') }}
+      fast: ${{ (steps.carry.outputs.carried == 'true' && steps.carry.outputs.carried_from != '') || (steps.proof.outputs.proof == 'true' && steps.proof.outputs.proof_reason == 'ok' && steps.proof.outputs.proof_tree != '' && steps.proof.outputs.proof_tree != 'none') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -231,7 +232,7 @@ jobs:
           SUITE: ${{ needs.suite.result }}
           SMOKE: ${{ needs.smoke.result }}
           FAST: ${{ needs.carry.result == 'success' && needs.carry.outputs.fast == 'true' }}
-          CARRIED: ${{ needs.carry.outputs.carried }}
+          CARRIED: ${{ needs.carry.outputs.carried == 'true' && needs.carry.outputs.carried_from != '' }}
           SOURCE: ${{ needs.carry.outputs.carried_from }}
           PROOF: ${{ needs.carry.outputs.proof }}
           PROOF_TREE: ${{ needs.carry.outputs.proof_tree }}

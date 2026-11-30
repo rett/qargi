@@ -171,7 +171,7 @@ refusal changes nothing.
    has another tree is never read, whatever its jobs say. The shards are then skipped, one job runs the fast tier on the pushed
    commit, and `result` is green with the source run named in its line. When develop moved between `release start` and `release
    finish` the trees differ; a run of an older workflow names no tree; and when `carry` finds no such run, cannot reach the API or
-   doubts anything else, the whole suite runs as before; a manual run always runs it. The people who can push to the repository are
+   doubts anything else, the whole suite runs as before; a manual run always runs it. `carry` writes its outputs `carried_from`, `tree` and, last, `carried`, and the workflow takes a carried verdict (the fast tier, and the line of `result`) only when `carried_from` is set too, so a write cut short never selects the fast tier on a verdict with no source. The people who can push to the repository are
    trusted: a branch with a changed workflow could name any tree.
    The proof line of `feature finish` gives a push to develop the fast tier alone. In the same job, before `carry`, the step `python3 -I
    .github/proof.py` (no token, no network) reads the merge commit that was pushed and checks that: the event is a push of develop that

@@ -116,17 +116,23 @@ class Workflow(unittest.TestCase):
                                           "proof": "${{ %s }}" % complete,
                                           "proof_tree": "${{ steps.proof.outputs.proof_tree }}",
                                           "proof_reason": "${{ steps.proof.outputs.proof_reason }}",
-                                          "fast": "${{ steps.carry.outputs.carried == 'true' || (%s) }}" % complete})
+                                          "fast": "${{ (steps.carry.outputs.carried == 'true' && steps.carry.outputs.carried_from != '') || (%s) }}" % complete})
 
     def test_a_decision_cut_short_never_selects_the_fast_tier(self):
         fast = self.doc["jobs"]["carry"]["outputs"]["fast"][len("${{ "):-len(" }}")]
+        # steps.carry.outputs.carried_from becomes the name carried_from, steps.carry.outputs.carried the name carried
         py = fast.replace("steps.carry.outputs.carried", "carried").replace("steps.proof.outputs.proof_reason", "reason") \
                  .replace("steps.proof.outputs.proof_tree", "tree").replace("steps.proof.outputs.proof", "flag").replace("&&", " and ").replace("||", " or ")
-        for flag, reason, tree, carried, want in (("true", "ok", "ab" * 20, "", True), ("true", "", "ab" * 20, "", False), ("true", "ok", "", "", False),
-                                                  ("true", "ok", "none", "", False), ("true", "", "", "", False), ("false", "stale", "none", "", False),
-                                                  ("", "", "", "", False), ("true", "", "", "true", True), ("", "", "", "true", True)):
-            with self.subTest(flag=flag, reason=reason, tree=tree, carried=carried):
-                self.assertEqual(eval(py, {"__builtins__": {}}, {"flag": flag, "reason": reason, "tree": tree, "carried": carried}), want)
+        src = "https://example.invalid/runs/9"
+        for flag, reason, tree, carried, source, want in (
+                ("true", "ok", "ab" * 20, "", "", True), ("true", "", "ab" * 20, "", "", False), ("true", "ok", "", "", "", False),
+                ("true", "ok", "none", "", "", False), ("true", "", "", "", "", False), ("false", "stale", "none", "", "", False),
+                ("", "", "", "", "", False), ("true", "", "", "true", src, True), ("", "", "", "true", src, True),
+                # carried=true with no source (a write of the carry step cut short, or a hand-made output) never selects the fast tier by itself
+                ("", "", "", "true", "", False), ("true", "", "", "true", "", False), ("true", "ok", "ab" * 20, "true", "", True),
+                ("", "", "", "false", src, False)):
+            with self.subTest(flag=flag, reason=reason, tree=tree, carried=carried, source=source):
+                self.assertEqual(eval(py, {"__builtins__": {}}, {"flag": flag, "reason": reason, "tree": tree, "carried": carried, "carried_from": source}), want)
 
     def test_the_carry_job_uses_no_action_but_the_pinned_checkout_and_runs_the_script_isolated(self):
         steps = self.doc["jobs"]["carry"]["steps"]
@@ -302,7 +308,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(sorted(job["needs"]), ["carry", "pr", "smoke", "suite"])
         self.assertEqual(env, {"PR": "${{ needs.pr.result }}", "SUITE": "${{ needs.suite.result }}", "SMOKE": "${{ needs.smoke.result }}",
                                "FAST": "${{ needs.carry.result == 'success' && needs.carry.outputs.fast == 'true' }}",
-                               "CARRIED": "${{ needs.carry.outputs.carried }}", "SOURCE": "${{ needs.carry.outputs.carried_from }}",
+                               "CARRIED": "${{ needs.carry.outputs.carried == 'true' && needs.carry.outputs.carried_from != '' }}", "SOURCE": "${{ needs.carry.outputs.carried_from }}",
                                "PROOF": "${{ needs.carry.outputs.proof }}", "PROOF_TREE": "${{ needs.carry.outputs.proof_tree }}"})
         script = job["steps"][0]["run"]
         self.assertNotIn("${{", script)                                 # nothing is interpolated into the shell text
