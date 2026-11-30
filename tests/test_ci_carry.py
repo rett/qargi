@@ -572,7 +572,9 @@ class Http(unittest.TestCase):
             self.assertEqual(auth, "Bearer tok-123")
             self.assertEqual(accept, "application/vnd.github+json")
         first = self.seen[0][0]
-        self.assertIn("head_sha=", first)
+        w = self.w
+        first_candidate = next(c for c in w.behind if git(w.repo, "rev-parse", c + "^{tree}") == w.tree)   # the first commit behind the push that has its tree
+        self.assertIn("head_sha=%s" % first_candidate, first)
         self.assertIn("status=success", first)
 
     def test_a_403_is_refused_and_the_job_does_not_fail(self):
