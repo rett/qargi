@@ -105,6 +105,41 @@ git -C "$T/r2" update-ref refs/heads/feature/x "$AT"
 out=$(./bin/qargi local prepare --repo "$T/r2" --base main --slug c5 --scratch "$T"); C5=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); G5=$(sed -n '1,/^$/s/^GIT=//p' <<<"$out"); CL5=$(sed -n '1,/^$/s/^CLONE=//p' <<<"$out")
 echo z > "$CL5/h"; $G5 -C "$CL5" add h && $G5 -C "$CL5" commit -q -m work; echo '{}' > "$C5/out/manifest.json"; echo r > "$C5/out/report.md"; ./bin/qargi local verify "$C5" >/dev/null 2>&1
 err=$(./bin/qargi local clean "$C5" --discard 2>&1) && [ ! -e "$C5" ] && grep -q 'dropped 1 unmerged commit' <<<"$err" && ok "--discard drops it on purpose and says how many commits" || no "discard: $err"
+# clean removes OUT, but a file the member left beside the standard set (patches/, manifest.json, series.md, log.txt, run.bundle, report.md, transcript*) is
+# copied to the state first (STATE/runs-kept/RUN-ID/, at its path in OUT), one line each says where it went, and nothing else changes
+out=$(./bin/qargi local prepare --repo "$T/r2" --base main --slug k1 --scratch "$T"); K1=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); KID=${K1##*/}
+mkdir -p "$K1/out/patches" "$K1/out/notes"
+for f in manifest.json series.md log.txt run.bundle report.md transcript transcript.jsonl patches/0001-x.patch; do echo "std $f" > "$K1/out/$f"; done
+echo 'diff one' > "$K1/out/proposed-one.diff"; echo 'note' > "$K1/out/notes/why.txt"; ln -s /nonexistent "$K1/out/side-link"
+out=$(./bin/qargi local clean "$K1" 2>&1); rc=$?
+KD=$T/s/runs-kept/$KID
+{ [ "$rc" = 0 ] && [ ! -e "$K1" ] && [ "$(cat "$KD/proposed-one.diff")" = 'diff one' ] && [ "$(cat "$KD/notes/why.txt")" = note ] \
+  && grep -qxF "kept proposed-one.diff: copied to $KD/proposed-one.diff" <<<"$out" && grep -qxF "kept notes/why.txt: copied to $KD/notes/why.txt" <<<"$out" \
+  && [ "$(grep -c '^kept ' <<<"$out")" = 2 ] && [ "$(find "$KD" -type f | wc -l)" = 2 ]; } \
+  && ok "clean copies the files a member left beside the standard set to the state (runs-kept/RUN-ID, at their paths) and prints one line for each" || no "clean side files (rc=$rc): $out $(find "$T/s/runs-kept" 2>&1)"
+{ [ ! -e "$KD/manifest.json" ] && [ ! -e "$KD/report.md" ] && [ ! -e "$KD/series.md" ] && [ ! -e "$KD/log.txt" ] && [ ! -e "$KD/run.bundle" ] && [ ! -e "$KD/transcript.jsonl" ] \
+  && [ ! -e "$KD/patches" ] && [ ! -e "$KD/side-link" ] && [ ! -L "$KD/side-link" ]; } \
+  && ok "the standard set, the patches and a link are not copied" || no "std files copied: $(find "$KD")"
+[ "$(stat -c %a "$T/s/runs-kept")" = 700 ] && [ "$(stat -c %a "$KD")" = 700 ] && ok "the copies are private (mode 700 directories)" || no "runs-kept modes: $(stat -c '%n %a' "$T/s/runs-kept" "$KD")"
+# a run with nothing beside the standard set: no line, no copy; --discard copies too
+out=$(./bin/qargi local prepare --repo "$T/r2" --base main --slug k2 --scratch "$T"); K2=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
+echo '{}' > "$K2/out/manifest.json"; echo r > "$K2/out/report.md"
+out=$(./bin/qargi local clean "$K2" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$K2" ] && ! grep -q '^kept ' <<<"$out" && [ ! -e "$T/s/runs-kept/${K2##*/}" ]; } && ok "a run with only the standard set copies nothing and prints no kept line" || no "clean without side files (rc=$rc): $out"
+out=$(./bin/qargi local prepare --repo "$T/r2" --base main --slug k3 --scratch "$T"); K3=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
+echo 'late' > "$K3/out/proposed-late.diff"
+out=$(./bin/qargi local clean "$K3" --discard 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$K3" ] && [ "$(cat "$T/s/runs-kept/${K3##*/}/proposed-late.diff")" = late ] && grep -q '^kept proposed-late.diff: copied to ' <<<"$out"; } \
+  && ok "clean --discard keeps the side files too" || no "discard side files (rc=$rc): $out"
+# a copy that cannot be made stops the clean before anything is removed
+out=$(./bin/qargi local prepare --repo "$T/r2" --base main --slug k4 --scratch "$T"); K4=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); K4T=$(sed -n '1,/^$/s/^TMP=//p' <<<"$out")
+echo 'precious' > "$K4/out/proposed-x.diff"
+mv "$T/s/runs-kept" "$T/s/runs-kept.real"; ln -s "$T/s/runs-kept.real" "$T/s/runs-kept"
+out=$(./bin/qargi local clean "$K4" --discard 2>&1); rc=$?
+{ [ "$rc" != 0 ] && grep -q 'runs-kept is a link: nothing was removed' <<<"$out" && [ -f "$K4/out/proposed-x.diff" ] && [ -d "$K4T" ]; } \
+  && ok "a runs-kept that is a link stops clean: the run, its OUT and its TMP stay" || no "runs-kept link (rc=$rc): $out"
+rm -f "$T/s/runs-kept"; mv "$T/s/runs-kept.real" "$T/s/runs-kept"
+./bin/qargi local clean "$K4" --discard >/dev/null 2>&1; [ ! -e "$K4" ] && [ "$(cat "$T/s/runs-kept/${K4##*/}/proposed-x.diff")" = precious ] && ok "and the clean after the fix keeps the file and removes the run" || no "clean after the link was fixed: $(ls "$K4" 2>&1)"
 # an option that goes with another verb form is a usage error (exit 2), not a failure of the clean
 for bad in "--yes" "--scratch $T/ls"; do
   # shellcheck disable=SC2086

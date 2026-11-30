@@ -17,6 +17,7 @@
 #   local.sh close RUN_DIR --applied-by-am   mark a verified run whose patches the lead applied by hand (git am) closed: not open any more, files kept
 #   local.sh clean RUN_DIR [--discard] [--timings]   remove a collected, verified run and its temporary directory (--discard: whatever verify says); --timings: one `timings:` line,
 #                                        the seconds of each phase (checks, removal, prune; --applied and --stale: added up, runs=N), recorded in the run's registry line (clean_timings)
+#                                        a file OUT holds beside the standard set (proposed-*.diff, say) is copied to STATE/runs-kept/RUN-ID/ first, one `kept PATH: copied to DEST` line each (keep_side_files)
 #   local.sh clean --applied --scratch DIR   remove every run under DIR whose work is applied and merged; keep and name the others, one line each (the registry is read once, the refs
 #                                        of the repository asked once for all the runs, and a legacy run whose refs changed is decided here and named with the one command to run)
 #   local.sh clean --applied --legacy --scratch DIR [--plan TOKEN --approved WORDS]   the legacy runs (no lifecycle marker) that are applied and merged: a plan and a token; with the
@@ -326,6 +327,26 @@ save_run() {
 }
 # saved_of RUN -> the lead's saved copy of RUN ($DA_STATE/runs/<run id>), when there is one (a directory, not a link)
 saved_of() { local d=$DA_STATE/runs/${1##*/}; case ${1##*/} in qargi.??????) ;; *) return 0;; esac; [ -d "$d" ] && [ ! -L "$d" ] && echo "$d"; return 0; }
+# keep_side_files RUN: before clean removes OUT, copy every regular file in it that is not part of the standard set (patches/, manifest.json, series.md,
+# log.txt, run.bundle, report.md, transcript*) to $DA_STATE/runs-kept/<run id>/, at the path it had in OUT (a member's proposed-*.diff, notes, a copy of a
+# file it changed: what the lead may still need), and print one line for each, naming where it went. It is not the saved copy of verify ($DA_STATE/runs/<run id>),
+# which clean removes with the run. A link is not copied (a link is no file of the member's work and is never followed). A copy that fails stops clean
+# before anything is removed (fail), so no file is lost for want of a copy.
+keep_side_files() {
+  local run=$1 out id dest f rel
+  id=${run##*/}; out=$run/out; dest=$DA_STATE/runs-kept/$id
+  case $id in qargi.??????) ;; *) return 0;; esac
+  [ -d "$out" ] && [ ! -L "$out" ] || return 0
+  while IFS= read -r -d '' f; do
+    rel=${f#"$out"/}
+    case $rel in patches/*|manifest.json|series.md|log.txt|run.bundle|report.md|transcript*) continue;; esac
+    [ ! -L "$DA_STATE/runs-kept" ] && [ ! -L "$dest" ] || fail "$DA_STATE/runs-kept is a link: nothing was removed"
+    { ( umask 077; mkdir -p -- "$(dirname -- "$dest/$rel")" ) && cp --no-dereference --preserve=mode,timestamps -- "$f" "$dest/$rel"; } 2>/dev/null \
+      || fail "could not keep $f in $dest/$rel: nothing was removed (fix the state directory, or copy the file out and clean again)"
+    printf 'kept %s: copied to %s\n' "$(printf '%s' "$rel" | LC_ALL=C tr -d '\000-\037\177')" "$(printf '%s' "$dest/$rel" | LC_ALL=C tr -d '\000-\037\177')"
+  done < <(find "$out" -type f -print0 2>/dev/null | LC_ALL=C sort -z)
+  return 0
+}
 # The released recovery contract uses the registry's TMP, never RUN/tmpdir.
 # It records no identity and cannot prove process quiescence. Keep its confinement
 # and one-filesystem deletion separate from current lifecycle ownership.
@@ -1650,6 +1671,7 @@ WRAP
     # in the clone's git configuration runs): removed with the run, so it is said
     read -r wtt wtu _ <<<"$wt"
     tm_lap checks
+    keep_side_files "$RUN"   # what the member left in OUT beside the standard set is copied to the state before OUT is removed
     if [ "$LC_SCHEMA" = true ]; then
       clean_verb=clean-begin; [ -z "$DISCARD" ] || clean_verb=clean-discard
       lc "$clean_verb" "$RUN" >/dev/null && lc clean-stage "$RUN" >/dev/null || exit 3
