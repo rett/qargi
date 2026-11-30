@@ -131,7 +131,7 @@ def git(*args, limit=MAX_OBJECT, code="error", ok=(0,)):
     p = subprocess.Popen([GIT, "--no-pager", *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     over = []
     timer = threading.Timer(GIT_TIMEOUT, p.kill)
-    drain = threading.Thread(target=drop, args=(p.stderr, p, over), daemon=True)
+    drain = threading.Thread(target=drop, args=(p.stderr.raw, p, over), daemon=True)   # the raw pipe: a buffered reader would read ahead of the budget
     timer.start()
     drain.start()
     try:
@@ -348,9 +348,9 @@ def main():
     except Exception:
         code, tree = "error", "none"
     out = env.get("GITHUB_OUTPUT")
-    published = publish(out, tree, code) if out else True
+    published = bool(out) and publish(out, tree, code)
     if code == "ok" and not published:
-        line = "proof: the decision was unavailable to the workflow (its output could not be written): the shards run"
+        line = "proof: the decision was unavailable to the workflow"
     elif code == "ok":
         line = "proof: accepted: the fast tier only runs; tree %s (a claim of qargi feature finish)" % tree   # the tree is HEAD's own, read from the checkout
     else:

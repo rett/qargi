@@ -605,6 +605,40 @@ class Process(Base):
                 self.assertEqual(bool(killed), over)
                 self.assertEqual(stream.tell(), min(size, mod.MAX_STDERR + 1))
 
+    def test_the_budget_holds_at_the_pipe(self):
+        import threading
+        mod = self.module()
+        size = mod.MAX_STDERR + 4096 * 2
+        r, wfd = os.pipe()
+
+        def writer():
+            with os.fdopen(wfd, "wb") as f:
+                f.write(b"x" * size)
+        t = threading.Thread(target=writer)
+        t.start()
+        over, killed = [], []
+        child = type("C", (), {"kill": lambda self: killed.append(1)})()
+        with os.fdopen(r, "rb", buffering=0) as raw:
+            mod.drop(raw, child, over)
+            self.assertTrue(over and killed)
+            rest = 0
+            while True:
+                chunk = raw.read(65536)
+                if not chunk:
+                    break
+                rest += len(chunk)
+        t.join()
+        self.assertEqual(size - rest, mod.MAX_STDERR + 1)          # not a byte more was taken from the pipe
+
+    def test_without_an_output_file_the_decision_is_unavailable_to_the_workflow(self):
+        w = self.w
+        head = w.merge(w.message())
+        p, out, summary = w.run(head, env={"GITHUB_OUTPUT": MISSING})
+        self.assertEqual(p.returncode, 0)
+        self.assertIn("proof: the decision was unavailable to the workflow", p.stdout)
+        self.assertNotIn("the fast tier only runs", p.stdout + summary)
+        self.assertNotIn("the shards run", p.stdout + summary)         # it predicts no tier: another source may still select the fast tier
+
     def test_an_interrupted_write_never_leaves_proof_true_without_the_tree_and_the_reason(self):
         mod = self.module()
         for fail_at in range(4):
