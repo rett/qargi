@@ -295,5 +295,18 @@ rm -f "$R/.git/hooks/commit-msg"
 finish rj
 [ "$frc" = 0 ] && [ "$(body "$MERGE")" = "$(planned rj "$PLINE")" ] && ok "and with the hook gone the same feature finishes with its line" || no "after the failure: rc=$frc $(cat "$T/apply")"
 
+# --- 15. a replace ref of the feature head: git merges the replacement, whose tree is not the one the line names, so the merge keeps no line
+feat rr; rrh=$(git -C "$R" rev-parse feature/rr)
+rrt=$({ git -C "$R" ls-tree "$rrh^{tree}"; printf '100644 blob %s\tzz-replaced.txt\n' "$(echo replaced | git -C "$R" hash-object -w --stdin)"; } | git -C "$R" mktree)
+rra=$(git -C "$R" commit-tree "$rrt" -p "$rrh^1" -p "$rrh^2" -m replacement)
+git -C "$R" replace "$rrh" "$rra"
+finish rr
+git -C "$R" replace -d "$rrh" >/dev/null 2>&1
+[ "$frc" = 0 ] && grep -q '^note: the merge does not have the tree of the head that the proof line names (a replacement of the head, say): the merge is made with the subject alone, no proof line; CI decides as for any push$' "$T/apply" \
+  && [[ $PLINE == "[qargi-proof] v1 tree "* ]] && [ "$(git -C "$R" log -1 --format=%s "$MERGE")" = "Merge branch 'feature/rr' into develop" ] && [ "$(body "$MERGE")" = "Merge branch 'feature/rr' into develop" ] \
+  && [ "$(git -C "$R" rev-parse "$MERGE^1")" = "$P1" ] && [ "$(git -C "$R" rev-parse "$MERGE^2")" = "$rrh" ] && [ "$(git -C "$T/origin.git" rev-parse develop)" = "$MERGE" ] \
+  && ok "a replace ref of the head: the merge is of another tree than the line names, so finish makes it again with the subject alone, checked, and pushes" || no "replaced head: rc=$frc [$PLINE] $(cat "$T/apply") [$(body "$MERGE")]"
+[ "$(reader "$P1" "$MERGE")" = "proof=false proof_tree=none proof_reason=shape " ] && [ -z "$(find "$T/s" -maxdepth 1 -name 'proof-msg.*')" ] && ok "and the reader declines it, with no message file left" || no "replaced head after: $(reader "$P1" "$MERGE")"
+
 [ "$fail" = 0 ] && echo "all finish-proof tests passed"
 exit "$fail"
