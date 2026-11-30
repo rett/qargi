@@ -17,6 +17,7 @@
 #   local.sh close RUN_DIR --applied-by-am   mark a verified run whose patches the lead applied by hand (git am) closed: not open any more, files kept
 #   local.sh clean RUN_DIR [--discard] [--timings]   remove a collected, verified run and its temporary directory (--discard: whatever verify says); --timings: one `timings:` line,
 #                                        the seconds of each phase (checks, removal, prune; --applied and --stale: added up, runs=N), recorded in the run's registry line (clean_timings)
+#                                        a file OUT holds beside the standard set (proposed-*.diff, say) is copied to STATE/runs-kept/RUN-ID/ first, one `kept PATH: copied to DEST` line each, then a line saying to delete that directory when done (keep_side_files)
 #   local.sh clean --applied --scratch DIR   remove every run under DIR whose work is applied and merged; keep and name the others, one line each (the registry is read once, the refs
 #                                        of the repository asked once for all the runs, and a legacy run whose refs changed is decided here and named with the one command to run)
 #   local.sh clean --applied --legacy --scratch DIR [--plan TOKEN --approved WORDS]   the legacy runs (no lifecycle marker) that are applied and merged: a plan and a token; with the
@@ -57,6 +58,7 @@
 # about a run (lib.sh run_record): the repository, the URL and the credential path come from it, and a run whose own repo.path, repo.url or cred.path
 # (files a member can write) differ is refused, as is a directory the registry does not name. `clean` removes the temporary directory that this line names
 # for the run, not the one the run's own tmpdir file says (a member can write the run directory, and a file there could name another run's temporary directory).
+# The run's TMP is on /dev/shm (QARGI_RUN_TMP moves it) unless the local runtime's sandbox hides that place from the member (dispatch.hidden_paths, `provider hides`): then it is RUN/tmp, on disk, said in one `note:` line on stderr.
 # A --scratch on a tmpfs (stat -f) is warned about on stderr: a reboot empties it and the run is lost. When the project's local runtime declares
 # dispatch.hidden_paths (places its sandbox hides from the member) and a path the member of the run's class works with would lie there (the run
 # under --scratch, or its TMP), prepare refuses before it makes anything (exit 2), naming the path, the prefix and the fix. A passing verify copies OUT, a run bundle and
@@ -325,6 +327,56 @@ save_run() {
 }
 # saved_of RUN -> the lead's saved copy of RUN ($DA_STATE/runs/<run id>), when there is one (a directory, not a link)
 saved_of() { local d=$DA_STATE/runs/${1##*/}; case ${1##*/} in qargi.??????) ;; *) return 0;; esac; [ -d "$d" ] && [ ! -L "$d" ] && echo "$d"; return 0; }
+# keep_side_files RUN [DISCARD]: before clean removes OUT, copy every regular file in it that is not part of the standard set (patches/, manifest.json, series.md,
+# log.txt, run.bundle, report.md, report.md.previous (the lead's set-aside of an earlier report), transcript, transcript.err) to $DA_STATE/runs-kept/<run id>/, at
+# the path it had in OUT (a member's proposed-*.diff, notes, a copy of a file it changed: what the lead may still need), and print one line for each, naming where
+# it went, once every copy has been made. It is not the saved copy of verify ($DA_STATE/runs/<run id>), which clean removes with the run. A link is not copied (a link
+# is no file of the member's work and is never followed). A file over KEEP_LIMIT bytes cannot be kept, and a copy that fails (no room, a link in place of the
+# directory) leaves nothing of itself behind: either stops clean before anything is removed (fail, naming the file, the fix and where the files copied so far
+# are), so no file is lost for want of a copy. Under --discard (DISCARD set) each is a warning and the discard goes on: the run is dropped on purpose. qargi
+# never empties the directory: the last line names it for the lead to remove when the files are no longer wanted.
+KEEP_LIMIT=$((64 * 1024 * 1024))
+keep_side_files() {
+  local run=$1 discard=${2:-} out id dest f rel sz why nm nk=0 i lines=() cf=() cr=() cn=() sofar=''
+  id=${run##*/}; out=$run/out; dest=$DA_STATE/runs-kept/$id
+  case $id in qargi.??????) ;; *) return 0;; esac
+  [ -d "$out" ] && [ ! -L "$out" ] || return 0
+  # the files to keep, by the name they have in OUT (a name with a control character is shown in the form printf %q gives it)
+  while IFS= read -r -d '' f; do
+    rel=${f#"$out"/}
+    case $rel in patches/*|manifest.json|series.md|log.txt|run.bundle|report.md|report.md.previous|transcript|transcript.err) continue;; esac
+    nm=$rel; [ "$(printf '%s' "$rel" | LC_ALL=C tr -d '\000-\037\177')" = "$rel" ] || nm=$(printf '%q' "$rel")
+    sz=$(stat -c %s -- "$f" 2>/dev/null) || sz=0
+    if [ "$sz" -gt "$KEEP_LIMIT" ]; then
+      why="$nm is $sz bytes, over the $((KEEP_LIMIT / 1048576)) MiB that clean keeps"
+      [ -z "$discard" ] || { echo "qargi: warning: not kept: $why; it is dropped with $run" >&2; continue; }
+      fail "$why: nothing was removed. Move it out of OUT (or delete it), then clean again (--discard drops it with the run)"
+    fi
+    cf+=("$f"); cr+=("$rel"); cn+=("$nm")
+  done < <(find "$out" -type f -print0 2>/dev/null | LC_ALL=C sort -z)
+  [ "${#cf[@]}" -gt 0 ] || return 0
+  # the places they go to must not be links: checked once, before anything is written
+  why=''
+  if [ -L "$DA_STATE/runs-kept" ]; then why="$DA_STATE/runs-kept is a link, so nothing can be kept in it"
+  elif [ -L "$dest" ]; then why="$dest is a link, so nothing can be kept in it"; fi
+  if [ -n "$why" ]; then
+    [ -z "$discard" ] || { echo "qargi: warning: $why; $run is dropped on purpose" >&2; return 0; }
+    fail "$why: nothing was removed. Remove the link, or move the files out of OUT, then clean again (--discard drops them with the run)"
+  fi
+  for i in "${!cf[@]}"; do
+    if ! { ( umask 077; mkdir -p -- "$(dirname -- "$dest/${cr[i]}")" ) && cp --no-dereference --preserve=mode,timestamps -- "${cf[i]}" "$dest/${cr[i]}"; } 2>/dev/null; then
+      rm -f -- "$dest/${cr[i]}"   # a partly written copy is no copy
+      why="could not keep ${cn[i]} in $dest (no room, or the state directory cannot be written)"
+      [ "$nk" = 0 ] || sofar="; the files copied so far are in $dest"
+      [ -z "$discard" ] || { echo "qargi: warning: $why; $run is dropped on purpose$sofar" >&2; continue; }
+      fail "$why: nothing was removed. Remove ${cn[i]} from $out or move it out of the run, then clean again (--discard drops it with the run)$sofar"
+    fi
+    lines+=("kept ${cn[i]}: copied to $([ "${cn[i]}" = "${cr[i]}" ] && printf '%s' "$dest/${cr[i]}" || printf '%q' "$dest/${cr[i]}")"); nk=$((nk + 1))
+  done
+  [ "${#lines[@]}" = 0 ] || printf '%s\n' "${lines[@]}"   # every name in them is plain or in the printf %q form: no control character
+  [ "$nk" = 0 ] || echo "delete $dest when you no longer need these files (qargi never removes it)"
+  return 0
+}
 # The released recovery contract uses the registry's TMP, never RUN/tmpdir.
 # It records no identity and cannot prove process quiescence. Keep its confinement
 # and one-filesystem deletion separate from current lifecycle ownership.
@@ -1062,6 +1114,13 @@ case $verb in
     # /dev/shm), else RUN/tmp; made below, once RUN is
     SHM=${QARGI_RUN_TMP:-/dev/shm}
     while [ "${SHM%/}" != "$SHM" ] && [ "$SHM" != / ]; do SHM=${SHM%/}; done
+    # a runtime whose sandbox hides the place TMP would be made in (dispatch.hidden_paths: a /dev of its own hides /dev/shm) gets its TMP on disk, in the
+    # run, whatever the class: its member could not use a directory there (a hermetic test: "TMPDIR=... is not a writable directory"). One line says so.
+    TMPDISK=''
+    if [ -n "$R" ] && [ -d "$SHM" ] && [ -w "$SHM" ]; then
+      TMPHID=$(pymod provider hides "$R" local "$SHM/qargi-run.XXXXXX" --project "$CPJ" </dev/null) || exit $?
+      [ -z "$TMPHID" ] || { TMPDISK=$TMPHID; SHM=''; }
+    fi
     if [ -d "$SHM" ] && [ -w "$SHM" ]; then TMPW=$SHM/qargi-run.XXXXXX; else TMPW=$SCR/qargi.XXXXXX/tmp; fi
     # a runtime whose sandbox hides part of the filesystem from its member (dispatch.hidden_paths: a sandbox with a /dev of its own hides /dev/shm)
     # refuses a run whose member would not see a path it works with, before anything is made; local run asks again (lib/provider.py hidden_run_paths)
@@ -1098,6 +1157,7 @@ case $verb in
     # parallel runs never touch each other's files
     if [ -d "$SHM" ] && [ -w "$SHM" ]; then TMPD=$(mktemp -d "$SHM/qargi-run.XXXXXX"); else TMPD=$RUN/tmp; mkdir -m 700 "$TMPD"; fi
     printf '%s\n' "$TMPD" > "$RUN/tmpdir"
+    [ -z "$TMPDISK" ] || echo "qargi: note: TMP is $TMPD, on disk in the run and not under ${QARGI_RUN_TMP:-/dev/shm}: the sandbox of $R hides $TMPDISK from the member (dispatch.hidden_paths)" >&2
     printf '%s\n' "$ROLE" > "$RUN/ability"
     printf '%s\n' "$CLASS" > "$RUN/class"
     [ -z "$MEMBER" ] || printf '%s\n' "$PROFILE" > "$RUN/profile"
@@ -1641,6 +1701,7 @@ WRAP
     # in the clone's git configuration runs): removed with the run, so it is said
     read -r wtt wtu _ <<<"$wt"
     tm_lap checks
+    keep_side_files "$RUN" "$DISCARD"   # what the member left in OUT beside the standard set is copied to the state before OUT is removed
     if [ "$LC_SCHEMA" = true ]; then
       clean_verb=clean-begin; [ -z "$DISCARD" ] || clean_verb=clean-discard
       lc "$clean_verb" "$RUN" >/dev/null && lc clean-stage "$RUN" >/dev/null || exit 3
