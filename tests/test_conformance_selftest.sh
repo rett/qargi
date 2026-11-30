@@ -180,6 +180,15 @@ conf codex --tool "$T/cx.undated" > "$T/cx.undated.out" 2>&1; rc=$?
   && grep -Eq '^ok +\[14\] .*runs: write read-only;' "$T/cx.undated.out"; } \
   && ok "codex with an undated barrier claim: both classes still run in cases 12 and 14" || { no "codex undated: rc=$rc"; sed 's/^/     /' "$T/cx.undated.out"; }
 
+# a copy of codex whose write class does not show TMP (shown.write is the clone and OUT): prepare still makes the run's TMP on disk, as RUN/tmp, when only TMP lies in the hidden
+# place, so case 15 expects the run to go on (TMP=RUN/tmp printed, one note, nothing made in the hidden place) and not a refusal; it failed when it expected one
+mkdir -p "$T/cx.notmp"; cp -R lib agents "$T/cx.notmp/"
+jq '.dispatch.hidden_paths.shown = {"write": ["clone", "out"]}' lib/providers/codex.json > "$T/cx.notmp/lib/providers/codex.json"
+cmp -s "$T/cx.notmp/lib/providers/codex.json" lib/providers/codex.json && no "the codex copy that does not show tmp changed nothing"
+conf codex --tool "$T/cx.notmp" > "$T/cx.notmp.out" 2>&1; rc=$?
+{ [ "$rc" = 0 ] && ! grep -q '^FAIL' "$T/cx.notmp.out" && grep -Eq '^ok +\[15\] .*write/tmp:tmp-on-disk' "$T/cx.notmp.out" && grep -Eq '^ok +\[15\] .*write/run:refused\(CONTRACT GIT TMP\)' "$T/cx.notmp.out"; } \
+  && ok "codex that does not show tmp to a write run: a hidden TMP alone is made on disk and the run goes on (case 15)" || { no "codex without tmp shown: rc=$rc"; sed 's/^/     /' "$T/cx.notmp.out"; }
+
 # a schema 2 definition whose models are inline (no catalog) is read the same way, and the effort rule is tried on its own models
 mkdir -p "$T/inline"; cp -R lib agents "$T/inline/"
 jq --slurpfile c lib/providers/catalogs/claude.json '.models = {pattern: $c[0].pattern, tiers: $c[0].tiers, effort: $c[0].effort}' \
