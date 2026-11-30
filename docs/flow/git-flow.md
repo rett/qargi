@@ -120,7 +120,9 @@ refusal changes nothing.
    applied refuses the run with a code, and a refusal can be waived for one run on the owner's words. Absent, nothing changes. See
    [verify.environment](../reference/verify-environment.md).
    The record of the last run (`$STATE/releases/PROJECT-BRANCH.json`) also holds `tree`, the tree of the checkout the suite ran in (read in
-   the run's own worktree, made and read with git's replace objects off, and the suite command and every gate run with them off too, so a
+   the run's own worktree, made and read with git's replace objects off, and the suite command and every gate run with them off too (`GIT_NO_REPLACE_OBJECTS=1`, set by qargi inside the `verify.environment` launcher as
+   well, after its allowlist, so it is not among the names the launcher reads back; a `verify.environment` that sets it to another value or
+   passes it is overridden, and the verify says so; a test of a project that needs replace objects clears it itself), so a
    replacement below the root tree cannot change the files tested, by the checkout or through `git show`, while the tree id stays the same;
    the tree is kept only when `git status` succeeds and reports no tracked change before the suite starts, so a checkout hook that left a
    tracked file changed, staged or not, or an index git cannot read, leaves the record with no tree, and so no line). That check does not see
@@ -141,7 +143,8 @@ refusal changes nothing.
    decided by the reader's normal rules. When the claim line differs (a field edited, the five-line shape kept), or a hook added a proof line
    where the plan approved none (a record with no tree), finish makes the merge again with the same tree and parents and the subject alone,
    checks the stored bytes against that subject, and only then moves any ref. An ordinary message, a subject or one with a `merge.log` shortlog,
-   is left as git made it. The
+   is left as git made it. A finish that merges nothing (the feature is develop's own head) leaves develop's tip as it is and does not
+   inspect it. The message is read with replace objects off, and a read that fails ends the finish before anything is recorded. The
    plan token covers the claim as it will be emitted (the label `proof`): a changed claim is another plan (a verify run again changes the time
    when it falls in another second), and identical claim bytes keep the token. `release finish`, a hotfix finish and `feature merge` write no line.
 4. `qargi release start VERSION` cuts `release/VERSION` from develop (only from a head that passed the
