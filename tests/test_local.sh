@@ -105,11 +105,11 @@ git -C "$T/r2" update-ref refs/heads/feature/x "$AT"
 out=$(./bin/qargi local prepare --repo "$T/r2" --base main --slug c5 --scratch "$T"); C5=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); G5=$(sed -n '1,/^$/s/^GIT=//p' <<<"$out"); CL5=$(sed -n '1,/^$/s/^CLONE=//p' <<<"$out")
 echo z > "$CL5/h"; $G5 -C "$CL5" add h && $G5 -C "$CL5" commit -q -m work; echo '{}' > "$C5/out/manifest.json"; echo r > "$C5/out/report.md"; ./bin/qargi local verify "$C5" >/dev/null 2>&1
 err=$(./bin/qargi local clean "$C5" --discard 2>&1) && [ ! -e "$C5" ] && grep -q 'dropped 1 unmerged commit' <<<"$err" && ok "--discard drops it on purpose and says how many commits" || no "discard: $err"
-# clean removes OUT, but a file the member left beside the standard set (patches/, manifest.json, series.md, log.txt, run.bundle, report.md, transcript*) is
+# clean removes OUT, but a file the member left beside the standard set (patches/, manifest.json, series.md, log.txt, run.bundle, report.md, transcript, transcript.err) is
 # copied to the state first (STATE/runs-kept/RUN-ID/, at its path in OUT), one line each says where it went, and nothing else changes
 out=$(./bin/qargi local prepare --repo "$T/r2" --base main --slug k1 --scratch "$T"); K1=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); KID=${K1##*/}
 mkdir -p "$K1/out/patches" "$K1/out/notes"
-for f in manifest.json series.md log.txt run.bundle report.md transcript transcript.jsonl patches/0001-x.patch; do echo "std $f" > "$K1/out/$f"; done
+for f in manifest.json series.md log.txt run.bundle report.md transcript transcript.err patches/0001-x.patch; do echo "std $f" > "$K1/out/$f"; done
 echo 'diff one' > "$K1/out/proposed-one.diff"; echo 'note' > "$K1/out/notes/why.txt"; ln -s /nonexistent "$K1/out/side-link"
 out=$(./bin/qargi local clean "$K1" 2>&1); rc=$?
 KD=$T/s/runs-kept/$KID
@@ -117,7 +117,7 @@ KD=$T/s/runs-kept/$KID
   && grep -qxF "kept proposed-one.diff: copied to $KD/proposed-one.diff" <<<"$out" && grep -qxF "kept notes/why.txt: copied to $KD/notes/why.txt" <<<"$out" \
   && [ "$(grep -c '^kept ' <<<"$out")" = 2 ] && [ "$(find "$KD" -type f | wc -l)" = 2 ]; } \
   && ok "clean copies the files a member left beside the standard set to the state (runs-kept/RUN-ID, at their paths) and prints one line for each" || no "clean side files (rc=$rc): $out $(find "$T/s/runs-kept" 2>&1)"
-{ [ ! -e "$KD/manifest.json" ] && [ ! -e "$KD/report.md" ] && [ ! -e "$KD/series.md" ] && [ ! -e "$KD/log.txt" ] && [ ! -e "$KD/run.bundle" ] && [ ! -e "$KD/transcript.jsonl" ] \
+{ [ ! -e "$KD/manifest.json" ] && [ ! -e "$KD/report.md" ] && [ ! -e "$KD/series.md" ] && [ ! -e "$KD/log.txt" ] && [ ! -e "$KD/run.bundle" ] && [ ! -e "$KD/transcript.err" ] \
   && [ ! -e "$KD/patches" ] && [ ! -e "$KD/side-link" ] && [ ! -L "$KD/side-link" ]; } \
   && ok "the standard set, the patches and a link are not copied" || no "std files copied: $(find "$KD")"
 [ "$(stat -c %a "$T/s/runs-kept")" = 700 ] && [ "$(stat -c %a "$KD")" = 700 ] && ok "the copies are private (mode 700 directories)" || no "runs-kept modes: $(stat -c '%n %a' "$T/s/runs-kept" "$KD")"
@@ -133,13 +133,53 @@ out=$(./bin/qargi local clean "$K3" --discard 2>&1); rc=$?
   && ok "clean --discard keeps the side files too" || no "discard side files (rc=$rc): $out"
 # a copy that cannot be made stops the clean before anything is removed
 out=$(./bin/qargi local prepare --repo "$T/r2" --base main --slug k4 --scratch "$T"); K4=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); K4T=$(sed -n '1,/^$/s/^TMP=//p' <<<"$out")
-echo 'precious' > "$K4/out/proposed-x.diff"
+echo 'precious' > "$K4/out/proposed-x.diff"; echo '{}' > "$K4/out/manifest.json"
 mv "$T/s/runs-kept" "$T/s/runs-kept.real"; ln -s "$T/s/runs-kept.real" "$T/s/runs-kept"
-out=$(./bin/qargi local clean "$K4" --discard 2>&1); rc=$?
-{ [ "$rc" != 0 ] && grep -q 'runs-kept is a link: nothing was removed' <<<"$out" && [ -f "$K4/out/proposed-x.diff" ] && [ -d "$K4T" ]; } \
+out=$(./bin/qargi local clean "$K4" 2>&1); rc=$?
+{ [ "$rc" != 0 ] && grep -qF "$T/s/runs-kept is a link, so nothing can be kept in it: nothing was removed" <<<"$out" && [ -f "$K4/out/proposed-x.diff" ] && [ -d "$K4T" ]; } \
   && ok "a runs-kept that is a link stops clean: the run, its OUT and its TMP stay" || no "runs-kept link (rc=$rc): $out"
 rm -f "$T/s/runs-kept"; mv "$T/s/runs-kept.real" "$T/s/runs-kept"
-./bin/qargi local clean "$K4" --discard >/dev/null 2>&1; [ ! -e "$K4" ] && [ "$(cat "$T/s/runs-kept/${K4##*/}/proposed-x.diff")" = precious ] && ok "and the clean after the fix keeps the file and removes the run" || no "clean after the link was fixed: $(ls "$K4" 2>&1)"
+./bin/qargi local clean "$K4" >/dev/null 2>&1; [ ! -e "$K4" ] && [ "$(cat "$T/s/runs-kept/${K4##*/}/proposed-x.diff")" = precious ] && ok "and the clean after the fix keeps the file and removes the run" || no "clean after the link was fixed: $(ls "$K4" 2>&1)"
+# the last line of the kept lines says to delete the directory when done; a file named transcript-notes.md is the member's and is kept (transcript and transcript.err are not)
+out=$(./bin/qargi local prepare --repo "$T/r2" --base main --slug k9 --scratch "$T"); K9=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); K9D=$T/s/runs-kept/${K9##*/}
+echo t > "$K9/out/transcript"; echo t > "$K9/out/transcript.err"; echo 'my notes' > "$K9/out/transcript-notes.md"
+out=$(./bin/qargi local clean "$K9" --discard 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ "$(cat "$K9D/transcript-notes.md")" = 'my notes' ] && [ ! -e "$K9D/transcript" ] && [ ! -e "$K9D/transcript.err" ] && [ "$(grep -c '^kept ' <<<"$out")" = 1 ] \
+  && [ "$(grep -n '^delete ' <<<"$out" | cut -d: -f1)" = "$(( $(grep -n '^kept ' <<<"$out" | cut -d: -f1) + 1 ))" ] \
+  && grep -qxF "delete $K9D when you no longer need these files (qargi never removes it)" <<<"$out"; } \
+  && ok "transcript and transcript.err are the standard names (not kept), transcript-notes.md is kept, and a last line names the directory to delete" || no "transcript names (rc=$rc): $out $(find "$K9D" 2>&1)"
+# a file over 64 MiB is not copied: a line names it with its size, and the rest is kept
+out=$(./bin/qargi local prepare --repo "$T/r2" --base main --slug k7 --scratch "$T"); K7=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); K7D=$T/s/runs-kept/${K7##*/}
+echo small > "$K7/out/a-small.txt"; truncate -s 65M "$K7/out/b-huge.bin"
+out=$(./bin/qargi local clean "$K7" --discard 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$K7" ] && [ -f "$K7D/a-small.txt" ] && [ ! -e "$K7D/b-huge.bin" ] \
+  && grep -qxF 'not kept b-huge.bin: 68157440 bytes is over the 64 MiB that clean keeps; it is removed with OUT (copy it out first if you need it)' <<<"$out" \
+  && grep -q '^kept a-small.txt: copied to ' <<<"$out"; } \
+  && ok "a file over 64 MiB is not copied: a not-kept line names it with its size, the small file is kept" || no "over the limit (rc=$rc): $out"
+# a copy that fails midway (ulimit -f stops the write after 1 MiB, with SIGXFSZ ignored so cp gets an error): no partial file, no kept line, the run stays and the fix is named
+out=$(./bin/qargi local prepare --repo "$T/r2" --base main --slug k5 --scratch "$T"); K5=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); K5D=$T/s/runs-kept/${K5##*/}
+echo small > "$K5/out/a-small.txt"; echo '{}' > "$K5/out/manifest.json"; head -c 3145728 /dev/zero > "$K5/out/b-big.bin"
+out=$( ( ulimit -f 1024; trap '' XFSZ; ./bin/qargi local clean "$K5" ) 2>&1 ); rc=$?
+{ [ "$rc" != 0 ] && [ -f "$K5/out/b-big.bin" ] && [ -d "$K5" ] && [ ! -e "$K5D/b-big.bin" ] && ! grep -q '^kept ' <<<"$out" \
+  && grep -q 'could not keep b-big.bin in ' <<<"$out" && grep -q "nothing was removed. Remove b-big.bin from $K5/out or move it out of the run, then clean again" <<<"$out"; } \
+  && ok "a copy that fails leaves no partial file and prints no kept line (even for a file copied before it); the run stays and the message says to take the file out of OUT" || no "failed copy (rc=$rc): $out $(find "$K5D" -type f -printf '%p %s\n' 2>&1)"
+rm -f "$K5/out/b-big.bin"
+out=$(./bin/qargi local clean "$K5" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$K5" ] && grep -q '^kept a-small.txt: copied to ' <<<"$out"; } && ok "and once the file is out of OUT, clean finishes" || no "clean after the file was removed (rc=$rc): $out"
+# the same under --discard: a warning, the discard goes on, the partial file is gone, the file that was copied is kept
+out=$(./bin/qargi local prepare --repo "$T/r2" --base main --slug k6 --scratch "$T"); K6=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); K6D=$T/s/runs-kept/${K6##*/}
+echo small > "$K6/out/a-small.txt"; head -c 3145728 /dev/zero > "$K6/out/b-big.bin"
+out=$( ( ulimit -f 1024; trap '' XFSZ; ./bin/qargi local clean "$K6" --discard ) 2>&1 ); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$K6" ] && [ ! -e "$K6D/b-big.bin" ] && [ -f "$K6D/a-small.txt" ] && grep -q "^qargi: warning: could not keep b-big.bin in .*; $K6 is dropped on purpose" <<<"$out" \
+  && grep -q '^kept a-small.txt: copied to ' <<<"$out"; } \
+  && ok "clean --discard: a failed copy is a warning, the discard goes on, no partial file is left" || no "discard failed copy (rc=$rc): $out $(find "$K6D" -type f 2>&1)"
+# the refusal names the path that is a link: runs-kept/RUN-ID as well as runs-kept
+out=$(./bin/qargi local prepare --repo "$T/r2" --base main --slug k8 --scratch "$T"); K8=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); K8D=$T/s/runs-kept/${K8##*/}
+echo x > "$K8/out/proposed-y.diff"; echo '{}' > "$K8/out/manifest.json"; mkdir -p "$T/kept-elsewhere"; ln -s "$T/kept-elsewhere" "$K8D"
+out=$(./bin/qargi local clean "$K8" 2>&1); rc=$?
+{ [ "$rc" != 0 ] && [ -d "$K8" ] && grep -qF "$K8D is a link, so nothing can be kept in it: nothing was removed" <<<"$out" && ! grep -q "$T/s/runs-kept is a link" <<<"$out" && [ -z "$(ls -A "$T/kept-elsewhere")" ]; } \
+  && ok "a runs-kept/RUN-ID that is a link is named as the link, nothing is written through it and nothing is removed" || no "runs-kept/ID link (rc=$rc): $out"
+rm -f "$K8D"; ./bin/qargi local clean "$K8" --discard >/dev/null 2>&1
 # an option that goes with another verb form is a usage error (exit 2), not a failure of the clean
 for bad in "--yes" "--scratch $T/ls"; do
   # shellcheck disable=SC2086
