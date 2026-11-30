@@ -1118,6 +1118,15 @@ merge_step() {
   [ -z "${MERGE_MSG_FILE:-}" ] || margs=(--no-log --cleanup=verbatim -F "$MERGE_MSG_FILE")
   if out=$(git -C "$WT" -c rerere.enabled=false merge -q --no-ff "${margs[@]}" "$from" 2>&1); then MERGED=$(git -C "$WT" rev-parse HEAD); cleanup; return 0; fi
   files=$(git -C "$WT" diff --name-only --diff-filter=U)
+  if [ -z "$files" ] && [ -n "${MERGE_MSG_FILE:-}" ]; then
+    # a failure with no conflict while the message was the proof line's file: a hook (commit-msg, pre-merge-commit) may have refused the line, so the merge is made once more with the subject alone,
+    # which is the merge finish makes when a hook edits the claim. A failure of that merge too is a failure as for any merge; a conflict stays a conflict.
+    git -C "$WT" merge --abort >/dev/null 2>&1 || git -C "$WT" reset -q --hard >/dev/null 2>&1
+    echo "note: the merge with the proof line failed (${out%%$'\n'*}); the merge is made with the subject alone, no proof line; CI decides as for any push" >&2
+    rm -f "$MERGE_MSG_FILE"; MERGE_MSG_FILE=''
+    if out=$(git -C "$WT" -c rerere.enabled=false merge -q --no-ff -m "$msg" "$from" 2>&1); then MERGED=$(git -C "$WT" rev-parse HEAD); cleanup; return 0; fi
+    files=$(git -C "$WT" diff --name-only --diff-filter=U)
+  fi
   if [ -z "$files" ]; then cleanup; die "merging $from failed without a conflict: $out"; fi
   mkdir -p "$DA_STATE/conflicts"
   g worktree move "$WT" "$dir" >/dev/null 2>&1 || { cleanup; die "the merge of $label conflicts, and the worktree to resolve it in could not be kept; nothing was changed"; }
