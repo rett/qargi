@@ -115,7 +115,7 @@ def drop(stream, child, over):
     the flag: the decision is then the error."""
     total = 0
     while True:
-        chunk = stream.read(4096)
+        chunk = stream.read(min(4096, MAX_STDERR + 1 - total))   # never more than MAX_STDERR + 1 bytes in all
         if not chunk:
             return
         total += len(chunk)
@@ -166,25 +166,29 @@ def parse_commit(raw, idlen):
     if cut < 0:
         raise Refuse("error")
     headers, message = raw[:cut], raw[cut + 2:]
+    # git's own layout, checked on the physical lines before any continuation is set aside: one tree line first, the parent lines contiguous right after it, and
+    # no continuation line attached to the tree or a parent; no tree or parent header anywhere else. Continuations of later metadata (gpgsig spans several) are kept apart.
+    lines = headers.split(b"\n")
+    if not lines[0].startswith(b"tree "):
+        raise Refuse("error")
+    n = 1
+    while n < len(lines) and lines[n].startswith(b"parent "):
+        n += 1
+    if n < len(lines) and lines[n].startswith(b" "):
+        raise Refuse("error")
     fields = []
-    for line in headers.split(b"\n"):
+    for line in lines[n:]:
         if line.startswith(b" "):
             if not fields:
                 raise Refuse("error")
             continue                      # a continuation of the header before it (gpgsig spans several)
         key, _, value = line.partition(b" ")
         fields.append((key, value))
-    # git's own layout: one tree first, then the parents, contiguous, right after it; no structural header anywhere else
-    if not fields or fields[0][0] != b"tree":
-        raise Refuse("error")
-    n = 1
-    while n < len(fields) and fields[n][0] == b"parent":
-        n += 1
-    if any(k in (b"tree", b"parent") for k, _ in fields[n:]):
+    if any(k in (b"tree", b"parent") for k, _ in fields):
         raise Refuse("error")
     try:
-        tree = fields[0][1].decode("ascii")
-        parents = [v.decode("ascii") for k, v in fields[1:n]]
+        tree = lines[0][5:].decode("ascii")
+        parents = [l[7:].decode("ascii") for l in lines[1:n]]
     except UnicodeDecodeError:
         raise Refuse("error")
     if not is_hex(tree, idlen) or not all(is_hex(v, idlen) for v in parents):
@@ -344,9 +348,10 @@ def main():
     except Exception:
         code, tree = "error", "none"
     out = env.get("GITHUB_OUTPUT")
-    if out:
-        publish(out, tree, code)
-    if code == "ok":
+    published = publish(out, tree, code) if out else True
+    if code == "ok" and not published:
+        line = "proof: the decision was unavailable to the workflow (its output could not be written): the shards run"
+    elif code == "ok":
         line = "proof: accepted: the fast tier only runs; tree %s (a claim of qargi feature finish)" % tree   # the tree is HEAD's own, read from the checkout
     else:
         line = "proof: not accepted (%s): %s" % (code, REASONS[code])

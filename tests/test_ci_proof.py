@@ -290,6 +290,9 @@ class Refusals(Base):
             "a second tree header": tree_h + par1 + par2 + meta + tree_h + b"\n" + msg.encode(),
             "a parent after the committer": tree_h + par1 + par2 + meta + par2 + b"\n" + msg.encode(),
             "a third parent after the metadata": tree_h + par1 + par2 + meta + b"parent " + w.d_old.encode() + b"\n\n" + msg.encode(),
+            "a continuation attached to the tree": tree_h + b" cont\n" + par1 + par2 + meta + b"\n" + msg.encode(),
+            "a continuation between the parents": tree_h + par1 + b" cont\n" + par2 + meta + b"\n" + msg.encode(),
+            "a continuation after the last parent": tree_h + par1 + par2 + b" cont\n" + meta + b"\n" + msg.encode(),
             "the parents not right after the tree": tree_h + meta + par1 + par2 + b"\n" + msg.encode(),
             "a parent between the metadata": tree_h + par1 + b"author " + AUTHOR + b"\n" + par2 + b"committer " + AUTHOR + b"\n\n" + msg.encode(),
             "a gap between the parents": tree_h + par1 + b"encoding UTF-8\n" + par2 + meta + b"\n" + msg.encode(),
@@ -590,6 +593,18 @@ class Process(Base):
         finally:
             os.environ.pop("FAKE_STDERR", None)
 
+    def test_git_error_text_is_read_no_further_than_its_budget_plus_one_byte(self):
+        import io
+        mod = self.module()
+        for size, over in ((mod.MAX_STDERR, False), (mod.MAX_STDERR + 1, True), (2 * mod.MAX_STDERR, True)):
+            with self.subTest(size=size):
+                stream, flag, killed = io.BytesIO(b"x" * size), [], []
+                child = type("C", (), {"kill": lambda self: killed.append(1)})()
+                mod.drop(stream, child, flag)
+                self.assertEqual(bool(flag), over)
+                self.assertEqual(bool(killed), over)
+                self.assertEqual(stream.tell(), min(size, mod.MAX_STDERR + 1))
+
     def test_an_interrupted_write_never_leaves_proof_true_without_the_tree_and_the_reason(self):
         mod = self.module()
         for fail_at in range(4):
@@ -617,6 +632,9 @@ class Process(Base):
         self.assertEqual(p.returncode, 0)
         self.assertIn("cannot be written", p.stdout)
         self.assertNotIn("proof=true", p.stdout + out)
+        self.assertIn("the decision was unavailable to the workflow", p.stdout)
+        self.assertNotIn("the fast tier only runs", p.stdout + summary)
+        self.assertIn("the decision was unavailable to the workflow", summary)
 
     def test_the_script_is_standard_library_only_runs_no_shell_and_makes_no_request(self):
         with open(SCRIPT) as f:
