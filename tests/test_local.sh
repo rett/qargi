@@ -142,26 +142,35 @@ rm -f "$T/s/runs-kept"; mv "$T/s/runs-kept.real" "$T/s/runs-kept"
 ./bin/qargi local clean "$K4" >/dev/null 2>&1; [ ! -e "$K4" ] && [ "$(cat "$T/s/runs-kept/${K4##*/}/proposed-x.diff")" = precious ] && ok "and the clean after the fix keeps the file and removes the run" || no "clean after the link was fixed: $(ls "$K4" 2>&1)"
 # the last line of the kept lines says to delete the directory when done; a file named transcript-notes.md is the member's and is kept (transcript and transcript.err are not)
 out=$(./bin/qargi local prepare --repo "$T/r2" --base main --slug k9 --scratch "$T"); K9=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); K9D=$T/s/runs-kept/${K9##*/}
-echo t > "$K9/out/transcript"; echo t > "$K9/out/transcript.err"; echo 'my notes' > "$K9/out/transcript-notes.md"
+echo t > "$K9/out/transcript"; echo t > "$K9/out/transcript.err"; echo old > "$K9/out/report.md.previous"; echo 'my notes' > "$K9/out/transcript-notes.md"
 out=$(./bin/qargi local clean "$K9" --discard 2>&1); rc=$?
-{ [ "$rc" = 0 ] && [ "$(cat "$K9D/transcript-notes.md")" = 'my notes' ] && [ ! -e "$K9D/transcript" ] && [ ! -e "$K9D/transcript.err" ] && [ "$(grep -c '^kept ' <<<"$out")" = 1 ] \
+{ [ "$rc" = 0 ] && [ "$(cat "$K9D/transcript-notes.md")" = 'my notes' ] && [ ! -e "$K9D/transcript" ] && [ ! -e "$K9D/transcript.err" ] && [ ! -e "$K9D/report.md.previous" ] && [ "$(grep -c '^kept ' <<<"$out")" = 1 ] \
   && [ "$(grep -n '^delete ' <<<"$out" | cut -d: -f1)" = "$(( $(grep -n '^kept ' <<<"$out" | cut -d: -f1) + 1 ))" ] \
   && grep -qxF "delete $K9D when you no longer need these files (qargi never removes it)" <<<"$out"; } \
   && ok "transcript and transcript.err are the standard names (not kept), transcript-notes.md is kept, and a last line names the directory to delete" || no "transcript names (rc=$rc): $out $(find "$K9D" 2>&1)"
-# a file over 64 MiB is not copied: a line names it with its size, and the rest is kept
+# a file over 64 MiB cannot be kept: a plain clean refuses, naming it and its size, and removes nothing (and copies nothing); --discard warns and drops it, keeping the rest
 out=$(./bin/qargi local prepare --repo "$T/r2" --base main --slug k7 --scratch "$T"); K7=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); K7D=$T/s/runs-kept/${K7##*/}
-echo small > "$K7/out/a-small.txt"; truncate -s 65M "$K7/out/b-huge.bin"
+echo small > "$K7/out/a-small.txt"; truncate -s 65M "$K7/out/b-huge.bin"; echo '{}' > "$K7/out/manifest.json"; truncate -s 65M "$K7/out/c"$'\t'"tab.bin"
+out=$(./bin/qargi local clean "$K7" 2>&1); rc=$?
+{ [ "$rc" != 0 ] && [ -d "$K7" ] && [ -f "$K7/out/b-huge.bin" ] && [ ! -e "$K7D" ] \
+  && grep -qF 'b-huge.bin is 68157440 bytes, over the 64 MiB that clean keeps: nothing was removed. Move it out of OUT (or delete it), then clean again (--discard drops it with the run)' <<<"$out"; } \
+  && ok "a plain clean refuses a file over 64 MiB, naming it and its size: nothing is removed and nothing is copied" || no "over the limit, plain (rc=$rc): $out"
+rm -f "$K7/out/b-huge.bin"
+out=$(./bin/qargi local clean "$K7" 2>&1); rc=$?
+WANT=$(printf '%q' "c"$'\t'"tab.bin")
+{ [ "$rc" != 0 ] && [ -d "$K7" ] && grep -qF "$WANT is 68157440 bytes" <<<"$out" && [ -z "$(grep -P '\t' <<<"$out")" ]; } \
+  && ok "a name with a control character is shown in the form printf %q gives it" || no "control character name (rc=$rc): $out"
 out=$(./bin/qargi local clean "$K7" --discard 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ ! -e "$K7" ] && [ -f "$K7D/a-small.txt" ] && [ ! -e "$K7D/b-huge.bin" ] \
-  && grep -qxF 'not kept b-huge.bin: 68157440 bytes is over the 64 MiB that clean keeps; it is removed with OUT (copy it out first if you need it)' <<<"$out" \
+  && grep -qF "qargi: warning: not kept: $WANT is 68157440 bytes, over the 64 MiB that clean keeps; it is dropped with " <<<"$out" \
   && grep -q '^kept a-small.txt: copied to ' <<<"$out"; } \
-  && ok "a file over 64 MiB is not copied: a not-kept line names it with its size, the small file is kept" || no "over the limit (rc=$rc): $out"
+  && ok "clean --discard: a file over 64 MiB is a warning and goes with the run, the small file is kept" || no "over the limit, discard (rc=$rc): $out"
 # a copy that fails midway (ulimit -f stops the write after 1 MiB, with SIGXFSZ ignored so cp gets an error): no partial file, no kept line, the run stays and the fix is named
 out=$(./bin/qargi local prepare --repo "$T/r2" --base main --slug k5 --scratch "$T"); K5=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); K5D=$T/s/runs-kept/${K5##*/}
 echo small > "$K5/out/a-small.txt"; echo '{}' > "$K5/out/manifest.json"; head -c 3145728 /dev/zero > "$K5/out/b-big.bin"
 out=$( ( ulimit -f 1024; trap '' XFSZ; ./bin/qargi local clean "$K5" ) 2>&1 ); rc=$?
 { [ "$rc" != 0 ] && [ -f "$K5/out/b-big.bin" ] && [ -d "$K5" ] && [ ! -e "$K5D/b-big.bin" ] && ! grep -q '^kept ' <<<"$out" \
-  && grep -q 'could not keep b-big.bin in ' <<<"$out" && grep -q "nothing was removed. Remove b-big.bin from $K5/out or move it out of the run, then clean again" <<<"$out"; } \
+  && grep -q 'could not keep b-big.bin in ' <<<"$out" && grep -q "the files copied so far are in $K5D\$" <<<"$out" && grep -q "nothing was removed. Remove b-big.bin from $K5/out or move it out of the run, then clean again" <<<"$out"; } \
   && ok "a copy that fails leaves no partial file and prints no kept line (even for a file copied before it); the run stays and the message says to take the file out of OUT" || no "failed copy (rc=$rc): $out $(find "$K5D" -type f -printf '%p %s\n' 2>&1)"
 rm -f "$K5/out/b-big.bin"
 out=$(./bin/qargi local clean "$K5" 2>&1); rc=$?
