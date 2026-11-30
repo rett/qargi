@@ -160,7 +160,7 @@ rm -f "$R/.git/hooks/prepare-commit-msg"
 [ "$(reader "$P1" "$MERGE")" = "proof=false proof_tree=none proof_reason=shape " ] && ok "and the reader declines that merge (shape)" || no "reader after hook: $(reader "$P1" "$MERGE")"
 
 # --- 8. git's replace objects: a replacement below the root tree changes the bytes checked out, never the root tree id
-setcmd 'grep -qx canonical sub/rp.txt'
+setcmd 'grep -qx canonical sub/rp.txt && test "$(git show HEAD:sub/rp.txt)" = canonical'   # the checkout and git must agree
 $F start rp >/dev/null 2>&1
 git -C "$R" branch agent/trp develop; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" agent/trp
 mkdir "$w/sub"; echo canonical > "$w/sub/rp.txt"; git -C "$w" add -A; git -C "$w" commit -q -m trp; git -C "$R" worktree remove --force "$w"
@@ -173,20 +173,33 @@ rtree=$(GIT_NO_REPLACE_OBJECTS=1 git -C "$R" rev-parse 'feature/rp^{tree}'); rhe
 [ "$vrc" = 0 ] && jq -e --arg t "$rtree" --arg h "$rhead" '.result == "pass" and .sha == $h and .tree == $t' "$(rec feature_rp)" >/dev/null \
   && ok "verify checks out the real files (the suite sees canonical, not the replacement) and records the real tree" || no "replace verify rc=$vrc: $out $(cat "$(rec feature_rp)")"
 $F finish rp 2>&1 | grep -q "^proof line: \[qargi-proof\] v1 tree $rtree head $rhead " && ok "and the line names that tree and head" || no "replace plan: $($F finish rp 2>&1)"
+# the same through a declared gate (the other launch path of the suite command)
+jq --argjson g '[{"name":"agree","command":"grep -qx canonical sub/rp.txt && test \"$(git show HEAD:sub/rp.txt)\" = canonical","tier":"feature"}]' '.gates = $g' "$P" > "$P.new" && mv "$P.new" "$P"
+out=$($F verify rp 2>&1); vrc=$?
+[ "$vrc" = 0 ] && jq -e '.run == "gates" and .result == "pass"' "$(rec feature_rp)" >/dev/null && ok "a gate that reads the file from the checkout and through git sees the canonical one both ways" || no "replace gate rc=$vrc: $out"
+jq 'del(.gates)' "$P" > "$P.new" && mv "$P.new" "$P"
 git -C "$R" replace -d "$sub" >/dev/null 2>&1
 setcmd 'bash tests/run.sh -j 3'
 
-# --- 9. a checkout hook that changes a tracked file before the suite starts: no tree, so no line
-feat_hook() {
+# --- 9. a checkout hook that changes the checkout before the suite starts: unstaged, staged or an index git cannot read, and no tree, so no line
+feat_hook() { # NAME HOOK-BODY
   $F start "$1" >/dev/null 2>&1; task "t$1"; $F merge "$1" "agent/t$1" >/dev/null 2>&1
-  printf '#!/bin/sh\necho changed-by-hook >> VERSION\n' > "$R/.git/hooks/post-checkout"; chmod +x "$R/.git/hooks/post-checkout"
+  printf '#!/bin/sh\n%s\n' "$2" > "$R/.git/hooks/post-checkout"; chmod +x "$R/.git/hooks/post-checkout"
   vout=$($F verify "$1" 2>&1); vrc=$?
   rm -f "$R/.git/hooks/post-checkout"
 }
-feat_hook dh
-[ "$vrc" = 0 ] && grep -q '^note: a checkout hook changed tracked files before the suite started' <<<"$vout" && ! jq -e 'has("tree")' "$(rec feature_dh)" >/dev/null \
-  && ok "a post-checkout hook that edits a tracked file: the verify says so and the record has no tree" || no "hook verify rc=$vrc: $vout $(cat "$(rec feature_dh)")"
-$F finish dh 2>&1 | grep -qxF 'proof line: none (the verify record has no tree (verify again with this qargi))' && ok "and the plan has no line" || no "hook plan: $($F finish dh 2>&1)"
+notree() { # NAME WHAT NOTE-PATTERN
+  [ "$vrc" = 0 ] && grep -q "$3" <<<"$vout" && ! jq -e 'has("tree")' "$(rec "feature_$1")" >/dev/null \
+    && $F finish "$1" 2>&1 | grep -qxF 'proof line: none (the verify record has no tree (verify again with this qargi))' \
+    && ok "$2: the verify says so, the record has no tree and the plan has no line" || no "$2: rc=$vrc: $vout $(cat "$(rec "feature_$1")")"
+}
+jq -e 'has("tree")' "$(rec feature_fa)" >/dev/null && ok "(a clean checkout keeps its tree: the record of the first feature has one)" || no "clean case has no tree"
+feat_hook dh 'echo changed-by-hook >> VERSION'
+notree dh "a hook that leaves an unstaged change" '^note: a checkout hook changed tracked files before the suite started'
+feat_hook sh 'echo changed-by-hook >> VERSION; git add VERSION'
+notree sh "a hook that stages a change" '^note: a checkout hook changed tracked files before the suite started'
+feat_hook ix 'echo garbage > "$(git rev-parse --git-path index)"'
+notree ix "a hook that leaves an index git cannot read (git status fails)" '^note: whether the checkout was clean before the suite started could not be established'
 
 # --- 10. a hook that edits a field of the claim and keeps the five-line shape: the merge is made with the subject alone
 feat hf

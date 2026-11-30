@@ -391,7 +391,9 @@ on_exit() { squeue_release; history_end interrupted; marshal_hold_stop; busy_end
 trap on_exit EXIT   # the lease renewer never outlives the verb, whatever way it ended
 worktree() { # commit-ish -> a detached temporary worktree there (WT)
   WT=$(mktemp -d "$DA_STATE/release-wt.XXXXXX")
-  # without git's replace objects: a replacement of a blob or a tree below the root changes the bytes checked out while the commit's own tree id stays the same
+  # This detached-worktree helper has these callers: feature verify, release verify, the release preflight and finish_check, the release site build, the join of master's history (release.sh) and merge_step (the merge of the finishing and syncing verbs).
+# Other worktrees (feature start, bump and asset worktrees, review) are made with plain git worktree add, and the git merge of merge_step itself runs with the repository's replace objects.
+# without git's replace objects: a replacement of a blob or a tree below the root changes the bytes checked out while the commit's own tree id stays the same
   GIT_NO_REPLACE_OBJECTS=1 g worktree add -q --detach "$WT" "$1" 2>/dev/null || { rm -rf "$WT"; WT=''; die "could not make a temporary worktree of $1"; }
 }
 held() { g worktree list --porcelain | awk -v b="refs/heads/$1" '/^worktree /{w=substr($0,10)} $1=="branch" && $2==b {print w}' | head -1; }
@@ -775,12 +777,14 @@ suite_env_not_member() {
 # makes the status the command's; a refusal or a missing report is noted in ENV_DIR (refused, noreport) for suite_env_settle and the status is never 0.
 run_suite_cmd() {
   local cmd=$1 label=${2:-suite} rep rc=0 st route=scope
-  if [ -z "${SUITE_ENV:-}" ]; then run_clean "$WT" bash -c "$cmd"; return; fi
+  # git's replace objects are off for the command too (a suite that reads a tracked file with `git show` sees what the checkout holds); with the launcher the setting is made
+  # inside it, since the launcher builds the environment from an allowlist
+  if [ -z "${SUITE_ENV:-}" ]; then run_clean "$WT" env GIT_NO_REPLACE_OBJECTS=1 bash -c "$cmd"; return; fi
   rep=$ENV_DIR/$label.json
   local -a opt=()
   [ -z "${ENV_CPU_CODE:-}" ] || { opt=(--cpu-route no-scope --cpu-code "$ENV_CPU_CODE"); route=noscope; }
   jq -e 'has("cpu_quota") and .cpu_quota == null' >/dev/null 2>&1 <<<"$SUITE_ENV" && route=noscope
-  run_clean "$WT" python3 -I "$SE" run --decl "$SUITE_ENV" --waive "${ENV_WAIVE:-}" --report "$rep" ${opt[@]+"${opt[@]}"} -- bash -c "$cmd" || rc=$?
+  run_clean "$WT" python3 -I "$SE" run --decl "$SUITE_ENV" --waive "${ENV_WAIVE:-}" --report "$rep" ${opt[@]+"${opt[@]}"} -- env GIT_NO_REPLACE_OBJECTS=1 bash -c "$cmd" || rc=$?
   st=missing
   [ -f "$rep" ] && st=$(jq -r 'if .complete == true then (if ((.refused // []) | length) > 0 then "refused " + (.refused | join(" ")) else "ok" end) else "incomplete" end' "$rep" 2>/dev/null)
   case $st in
@@ -846,9 +850,19 @@ run_suite_logged() {
   # the tree the suite runs on, read in the worktree it runs in (record_suite writes it; it is never recomputed from a branch name later), without git's replace objects.
   # A checkout hook (post-checkout) that left a tracked file changed before the suite starts means the suite does not run on that tree: the record then has no tree.
   SUITE_TREE=$(GIT_NO_REPLACE_OBJECTS=1 git -C "$WT" rev-parse 'HEAD^{tree}' 2>/dev/null) || SUITE_TREE=''
-  if [ -n "$SUITE_TREE" ] && [ -n "$(GIT_NO_REPLACE_OBJECTS=1 git -C "$WT" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
-    echo "note: a checkout hook changed tracked files before the suite started: the run is recorded with no tree, so feature finish writes no proof line" >&2
-    SUITE_TREE=''
+  # The tree is kept only when git status succeeds and says nothing. What the check cannot see: untracked or ignored files, a change hidden by an index flag (assume-unchanged,
+  # skip-worktree), and anything that changes the files after this moment. The entry of the history (HIST_TREE) is the tree of the requested head, read before the run, and is
+  # recorded whatever this check finds; finish reads the record of the run, not the history.
+  if [ -n "$SUITE_TREE" ]; then
+    if cleanliness=$(GIT_NO_REPLACE_OBJECTS=1 git -C "$WT" status --porcelain --untracked-files=no 2>/dev/null); then
+      if [ -n "$cleanliness" ]; then
+        echo "note: a checkout hook changed tracked files before the suite started: the run is recorded with no tree, so feature finish writes no proof line" >&2
+        SUITE_TREE=''
+      fi
+    else
+      echo "note: whether the checkout was clean before the suite started could not be established (git status failed): the run is recorded with no tree, so feature finish writes no proof line" >&2
+      SUITE_TREE=''
+    fi
   fi
   SUITE_LOG=$DA_STATE/suite-logs/$PROJ.${1//\//_}.log
   GATES_FILE=$DA_STATE/suite-logs/$PROJ.${1//\//_}.gates.jsonl   # of this run, as the log is: two verifies at once keep their gate lists apart. Set here, not in run_gates: that runs in the pipeline's subshell
