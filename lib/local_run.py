@@ -109,7 +109,7 @@ made of comes from the definition's `dispatch` (schema 2, mode `command`); nothi
                        such as the writable directories of a write class). A run path the member of the class works with (provider.MEMBER_NEEDS:
                        CLONE, CONTRACT and GIT, and for a write run OUT and TMP too) whose path or real path lies under a prefix and that its
                        class does not show refuses the run before anything starts (exit 2), naming the path, the prefix and the fix (another
-                       --scratch, or QARGI_RUN_TMP); local prepare refuses the same run before it makes anything.
+                       --scratch; a TMP there is made on disk by prepare, so only a run prepared before can have it); local prepare refuses the same run before it makes anything.
   dispatch.timeout_s   the bound (default 1800, at most 86400); --timeout replaces it.
   dispatch.exit        {"0": "ok", "*": "failed"}: the exit status -> outcome ok|failed|refused|transport.
   dispatch.output      {format: text|jsonl, usage: {select, skip, tokens, fields, model}}: with usage (jsonl only), when the run ends every line

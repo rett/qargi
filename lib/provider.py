@@ -1569,7 +1569,7 @@ def hidden_message(runtime, cls, hits, disp):
     if any(h[0] != "tmp" for h in hits):
         fix.append("prepare the run again with --scratch on another filesystem, for example a directory under your home such as ~/.cache/qargi-runs")
     if any(h[0] == "tmp" for h in hits):
-        fix.append("set QARGI_RUN_TMP to a directory on another filesystem before you prepare the run")
+        fix.append("prepare the run again: its TMP is then made on disk in the run, wherever QARGI_RUN_TMP points")
     return "\n".join(lines) + "\nNothing was started: " + "; and ".join(fix) + "."
 
 
