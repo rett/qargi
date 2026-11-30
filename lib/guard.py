@@ -239,7 +239,8 @@ git subcommands that change the tree or the repository. A target the shell would
 substitution) is refused when it could name a record file of the run (`> abilit?`, `> $F`, `cp x $D/ability`) or, for a command that makes or replaces
 its file, whenever a variable or a substitution builds the name; a glob that can name a protected location is refused for a write. A directory that only lies above a protected location or the run
 (/tmp, $HOME) is refused as an mv destination only when something moved into it is, holds or has the name of the place (fits_beside), and always with -T. Under the read-only class the
-variables a read-only tool takes its programs and options from (PATH, GIT_*, PAGER, BASH_ENV, RIPGREP_CONFIG_PATH, LD_* ...) may not be assigned (the member runs with the ones it was given), and a write to
+variables a read-only tool takes its programs and options from (PATH, GIT_*, PAGER, BASH_ENV, RIPGREP_CONFIG_PATH, LD_* ...) may not be assigned (the member runs with the ones it was given); the one exception is TMPDIR=DIR inline in front of
+`python3 [-I -u ...] tests/X.py` or `bash tests/X.sh`, with DIR in OUT or TMP of the run (test_tmpdir): where the tests make their files. A write to
 a git configuration or hook file (GIT_PLACE: ~/.gitconfig, ~/.config/git, .git/config, .git/hooks, .git/modules, .git/worktrees, config.worktree, info/attributes) in a
 command that also runs git is refused for every member.
 The run: a directory is a run when it holds ability and refs.before, or the clone and out directories beside any file of the record (RUN_CONTROL), and it is not
@@ -2248,7 +2249,8 @@ RESTRICTED_ENV = {"PATH", "ENV", "BASH_ENV", "IFS", "HOME", "SHELL", "SHELLOPTS"
                   "EXINIT", "VIMINIT", "GREP_OPTIONS", "BROWSER", "PERL5LIB", "RUBYLIB", "NODE_PATH"}
 RESTRICTED_ENV_PREFIX = ("GIT_", "LD_", "BASH_", "RIPGREP_")   # what a read-only tool reads its programs and options from
 RESTRICTED_MSG = ("under the read-only class %s may not be assigned (inline, env, export, declare ...): the tools it runs read their programs and options from it, "
-                  "so a read-only member runs with the %s it was given. A build, vet or test command with the environment it was given is not refused; leave the assignment out")
+                  "so a read-only member runs with the %s it was given. A build, vet or test command with the environment it was given is not refused; leave the assignment out. "
+                  "The one exception is TMPDIR=DIR in front of python3 tests/X.py or bash tests/X.sh, with DIR in OUT or TMP")
 ASSIGNMENT = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)(?:\[[^=]*\])?\+?=")
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
@@ -2271,6 +2273,42 @@ def env_names(toks, i):
         elif prog in ("read", "mapfile", "readarray", "getopts", "let"):
             names += [t for t in rest if NAME.fullmatch(t)]
     return [re.sub(r"\[.*", "", n) for n in names]
+
+
+TEST_OPTIONS = frozenset("BEIOSbqsu")                         # the options of python that take no value and change no search path or startup file (-I, -E, -s, -S, -B, -O, -b, -q, -u)
+TEST_SCRIPT = re.compile(r"^(?:\./)?tests/(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\.(py|sh)$")   # a test file below tests/: plain names only, no .. and nothing the shell expands
+
+
+def test_tmpdir(toks, i, here):
+    """True when the only restricted variable the segment assigns is TMPDIR, inline in front of a test command (python3 [-I ...] tests/X.py, bash tests/X.sh) and with a
+    value that is a directory the member may write: a path in OUT or TMP of the run (the guard reads it with ~ and the variables of its environment expanded, and a value
+    that holds a variable it does not know, a substitution, a glob or a brace is not read). The restricted names are the tool's own programs and options, and a test run is
+    what a read-only member does with its own TMP: TMPDIR is where the tests make their files, and python3 tests/X.py or bash tests/X.sh runs a file of the tree under review
+    as it is (no PATH, PYTHONPATH, LD_*, BASH_ENV ..., no export or env, no option that reads a startup file or a module)."""
+    if i >= len(toks) or any(not ASSIGNMENT.match(t) for t in toks[:i]) or ASSIGNMENT.match(toks[i]):
+        return False                                         # a wrapper (env, sudo, timeout ...) in front of the program, or no program at all
+    wanted = [t for t in toks[:i] if restricted_name(ASSIGNMENT.match(t).group(1))]
+    if not wanted or any(not t.startswith("TMPDIR=") for t in wanted) or [n for n in env_names(toks, i) if restricted_name(n)] != ["TMPDIR"] * len(wanted):
+        return False                                         # another restricted name, an array or an appended TMPDIR, or one set by export, env or read
+    prog, rest = os.path.basename(toks[i]), toks[i + 1:]
+    k = 0
+    if re.match(r"^python[0-9.]*$", prog):
+        while k < len(rest) and re.match(r"^-[A-Za-z]+$", rest[k]) and set(rest[k][1:]) <= TEST_OPTIONS:
+            k += 1
+    elif prog != "bash":
+        return False
+    m = TEST_SCRIPT.match(rest[k]) if k < len(rest) else None
+    if not m or ".." in rest[k].split("/") or (m.group(1) == "py") != (prog != "bash"):
+        return False
+    for t in wanted:
+        v = expand_path(t[len("TMPDIR="):])
+        if not v.startswith("/") or UNKNOWN.search(v) or "{" in v or "}" in v:
+            return False
+        full = resolve(here, v)
+        run = run_dir(here) or tmp_run(full)
+        if not run or not member_space(full, run):
+            return False
+    return True
 
 
 def glob_reaches(pattern, destructive):
@@ -2401,7 +2439,7 @@ def review_segment(toks, i, here, text=""):
                          "write the path out")
     if reading(run_dir(here)):                               # what a read-only tool runs or reads its options from is not set by a member
         bad = next((n for n in env_names(toks, i) if restricted_name(n)), None)
-        if bad:
+        if bad and not test_tmpdir(toks, i, here):
             return coded(OwnReason(RESTRICTED_MSG % (bad, bad)), "ro-env-restricted")
     ro = reading(run_dir(here))
     src_last = None                                          # cp -t DIR SRC: write_targets names SRC too (as it always did); it is read, not written

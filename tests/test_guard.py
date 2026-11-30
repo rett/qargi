@@ -4946,6 +4946,66 @@ class RunRecord(HookCase):
             self.assertEqual(self.call("Bash", {"command": c}).returncode, 0, c)
         self.assertEqual(self.call("Bash", {"command": "PATH=. ls"}, None, None).returncode, 0)               # a member that writes is not held to it
 
+    # TMPDIR in front of a test file of the tree under review is the one assignment a read-only member may make: it says where the tests put their files
+    TEST_ENV_ALLOWED = (
+        "TMPDIR=@T python3 tests/test_x.py", "TMPDIR=@T/sub python3 tests/test_x.py", "TMPDIR=@O python3 tests/test_x.py", "TMPDIR=@T bash tests/test_x.sh",
+        "TMPDIR=@T python3 -I tests/test_x.py", "TMPDIR=@T python3 -u -B tests/test_x.py arg1 --flag", "TMPDIR=@T python3 -Bu tests/test_x.py", "TMPDIR=@T python3.12 tests/test_x.py",
+        "TMPDIR=@T python tests/test_x.py", "TMPDIR=\"@T\" python3 tests/test_x.py", "TMPDIR='@T' python3 tests/test_x.py", "TMPDIR=@T python3 ./tests/test_x.py",
+        "TMPDIR=@T python3 tests/sub/test_x.py", "TMPDIR=@T bash tests/run.sh --tier fast", "TMPDIR=@T python3 tests/test_x.py > @O/log.txt 2>&1",
+        "TMPDIR=@T python3 tests/test_x.py 2>&1 | tail -20", "TMPDIR=@T FOO=1 python3 tests/test_x.py", "FOO=1 TMPDIR=@T python3 tests/test_x.py", "LANG=C TMPDIR=@T bash tests/test_x.sh",
+        "TMPDIR=@T/a TMPDIR=@T/b python3 tests/test_x.py", "cd @T && TMPDIR=@T python3 tests/test_x.py", "git -C @T clone @C x && TMPDIR=@T/x python3 tests/test_x.py",
+    )
+    TEST_ENV_REFUSED = (
+        "TMPDIR=/tmp/x python3 tests/test_x.py", "TMPDIR=@C python3 tests/test_x.py", "TMPDIR=@C/x python3 tests/test_x.py", "TMPDIR=@T/../x python3 tests/test_x.py",
+        "TMPDIR=@T/link python3 tests/test_x.py", "TMPDIR=~ python3 tests/test_x.py", "TMPDIR=$HOME python3 tests/test_x.py", "TMPDIR=$QARGI_NO_SUCH_VARIABLE python3 tests/test_x.py",
+        "TMPDIR=@T/$X python3 tests/test_x.py", "TMPDIR=@T/$(echo x) python3 tests/test_x.py", "TMPDIR=@T/`echo x` python3 tests/test_x.py", "TMPDIR=@T/* python3 tests/test_x.py",
+        "TMPDIR=@T/{a,b} python3 tests/test_x.py", "TMPDIR=@T/x?y python3 tests/test_x.py", "TMPDIR=x python3 tests/test_x.py", "TMPDIR= python3 tests/test_x.py",
+        "TMPDIR=@T/a TMPDIR=/tmp python3 tests/test_x.py", "TMPDIR=/tmp TMPDIR=@T python3 tests/test_x.py",
+        "TMPDIR+=@T python3 tests/test_x.py", "TMPDIR[0]=@T python3 tests/test_x.py",
+        # no test file of the tree: a program, a script, an option or a module that is the member's choice
+        "TMPDIR=@T go test ./...", "TMPDIR=@T make test", "TMPDIR=@T python3 -c pass", "TMPDIR=@T python3 -m unittest", "TMPDIR=@T python3 -m pytest tests/test_x.py",
+        "TMPDIR=@T python3 -X dev tests/test_x.py", "TMPDIR=@T python3 -W error tests/test_x.py", "TMPDIR=@T python3 -P tests/test_x.py", "TMPDIR=@T python3 -i tests/test_x.py",
+        "TMPDIR=@T python3 -I -c pass", "TMPDIR=@T python3 -Ic pass", "TMPDIR=@T python3 --version", "TMPDIR=@T python3 tests/test_x.py; PATH=. ls",
+        "TMPDIR=@T python3 test_x.py", "TMPDIR=@T python3 x/tests/test_x.py", "TMPDIR=@T python3 /abs/tests/test_x.py", "TMPDIR=@T python3 tests/../x.py", "TMPDIR=@T python3 tests/test_x",
+        "TMPDIR=@T python3 tests/test_x.sh", "TMPDIR=@T bash tests/test_x.py", "TMPDIR=@T sh tests/test_x.sh", "TMPDIR=@T zsh tests/test_x.sh", "TMPDIR=@T bash -x tests/test_x.sh",
+        "TMPDIR=@T bash -c 'tests/test_x.sh'", "TMPDIR=@T ./tests/test_x.sh", "TMPDIR=@T tests/test_x.sh", "TMPDIR=@T python3 'tests/a b.py'", "TMPDIR=@T python3 tests/$X.py",
+        "TMPDIR=@T python3 tests/*.py", "TMPDIR=@T python3 tests/{a,b}.py", "TMPDIR=@T python3 2>&1 tests/test_x.py", "TMPDIR=@T python3 -- tests/test_x.py", "TMPDIR=@T python3",
+        "TMPDIR=@T bash", "TMPDIR=@T", "TMPDIR=@T && python3 tests/test_x.py",
+        # any other variable, with it or alone, and every other way to assign this one
+        "PATH=/x python3 tests/test_x.py", "TMPDIR=@T PATH=/x python3 tests/test_x.py", "PATH=/x TMPDIR=@T bash tests/test_x.sh", "TMPDIR=@T PYTHONPATH=. python3 tests/test_x.py",
+        "TMPDIR=@T HOME=/x python3 tests/test_x.py", "TMPDIR=@T LD_PRELOAD=x bash tests/test_x.sh", "TMPDIR=@T BASH_ENV=x bash tests/test_x.sh", "TMPDIR=@T GIT_DIR=x python3 tests/test_x.py",
+        "TMPDIR=@T PYTHONSTARTUP=x python3 tests/test_x.py", "TMPDIR=@T ENV=x bash tests/test_x.sh", "TMPDIR=@T IFS=x bash tests/test_x.sh",
+        "TMPDIR=@T RIPGREP_CONFIG_PATH=x python3 tests/test_x.py",
+        "export TMPDIR=@T", "export TMPDIR=@T; python3 tests/test_x.py", "env TMPDIR=@T python3 tests/test_x.py", "env -i TMPDIR=@T python3 tests/test_x.py",
+        "TMPDIR=@T env PATH=/x python3 tests/test_x.py", "TMPDIR=@T env python3 tests/test_x.py", "TMPDIR=@T timeout 5 python3 tests/test_x.py", "TMPDIR=@T sudo python3 tests/test_x.py",
+        "TMPDIR=@T nice python3 tests/test_x.py", "TMPDIR=@T time python3 tests/test_x.py", "TMPDIR=@T command python3 tests/test_x.py", "TMPDIR=@T xargs python3 tests/test_x.py",
+        "declare -x TMPDIR=@T", "printf -v TMPDIR %s @T", "read TMPDIR", "TMPDIR=@T; python3 tests/test_x.py", "TMPDIR=@T\npython3 tests/test_x.py",
+    )
+
+    def test_a_read_only_member_may_set_tmpdir_for_a_test_file_and_nothing_else_of_it(self):
+        tmp = os.path.join(self.run_dir, "tmp")
+        os.makedirs(tmp, exist_ok=True)
+        os.symlink("/etc", os.path.join(tmp, "link"))
+        sub = lambda c: c.replace("@T", tmp).replace("@O", self.out).replace("@C", self.clone)
+        for cls in ("read-only", None):
+            if cls is None:                                          # the run's ability file says review: the same
+                with open(os.path.join(self.run_dir, "ability"), "w") as f:
+                    f.write("review\n")
+            wrong = [c for c, r in self.table([sub(c) for c in self.TEST_ENV_ALLOWED], cls=cls) if r.returncode != 0]
+            self.assertEqual(wrong, [], "refused, but a test file with a TMPDIR the member may write (class %s)" % cls)
+            wrong = [(c, r.stderr[:100]) for c, r in self.table([sub(c) for c in self.TEST_ENV_REFUSED], cls=cls) if r.returncode != 2]
+            self.assertEqual(wrong, [], "allowed (class %s)" % cls)
+        with open(os.path.join(self.run_dir, "ability"), "w") as f:
+            f.write("build\n")
+        for c in ("TMPDIR=/tmp/x python3 tests/test_x.py", "PATH=/x python3 tests/test_x.py"):                # a member that writes is not held to it
+            self.assertEqual(self.call("Bash", {"command": c}, None, None).returncode, 0, c)
+
+    def test_the_refusal_of_tmpdir_names_the_one_assignment_that_is_allowed(self):
+        r = self.call("Bash", {"command": "TMPDIR=/tmp/x python3 tests/test_x.py"})
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("[ro-env-restricted] qargi guard: under the read-only class TMPDIR may not be assigned", r.stderr)
+        self.assertIn("The one exception is TMPDIR=DIR in front of python3 tests/X.py or bash tests/X.sh, with DIR in OUT or TMP", r.stderr)
+
     def test_the_refusal_of_an_assignment_says_a_read_only_member_may_not_assign_and_runs_with_the_one_it_was_given(self):
         """The refusal is for the command that ASSIGNS a restricted name (inline, env, export ...); it must not read as if the variable were missing from the
         environment of a command that only uses it. Every name of RESTRICTED_ENV and a name of each prefix gets the same sentence."""
