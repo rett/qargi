@@ -202,15 +202,31 @@ feat_hook ix 'echo garbage > "$(git rev-parse --git-path index)"'
 notree ix "a hook that leaves an index git cannot read (git status fails)" '^note: whether the checkout was clean before the suite started could not be established'
 
 # --- 10. a hook that edits a field of the claim and keeps the five-line shape: the merge is made with the subject alone
-feat hf
+feat qargi-proof
 printf '#!/bin/sh\nsed -i "s/ qargi [^ ]* / qargi 9.9.9 /" "$1"\n' > "$R/.git/hooks/prepare-commit-msg"; chmod +x "$R/.git/hooks/prepare-commit-msg"
-finish hf
+finish qargi-proof
 rm -f "$R/.git/hooks/prepare-commit-msg"
-[ "$frc" = 0 ] && grep -q '^note: the claim in the merge message differs from the planned one' "$T/apply" && [ "$(body "$MERGE")" = "Merge branch 'feature/hf' into develop" ] \
+[ "$frc" = 0 ] && grep -q '^note: the claim in the merge message is not the one the plan approved' "$T/apply" && [ "$(body "$MERGE")" = "Merge branch 'feature/qargi-proof' into develop" ] \
   && [ "$(git -C "$R" rev-parse "$MERGE^2")" = "$(git -C "$T/origin.git" rev-parse "$MERGE^2")" ] && [ "$(git -C "$T/origin.git" rev-parse develop)" = "$MERGE" ] && [ "$(git -C "$R" rev-parse "$MERGE^1")" = "$P1" ] \
   && ok "a hook that edits a field and keeps the shape: the merge is made again with the subject alone, checked, pushed" || no "field hook: rc=$frc $(cat "$T/apply") [$(body "$MERGE")]"
 [ "$(git -C "$R" rev-parse "$MERGE^{tree}")" = "$(git -C "$R" rev-parse "$MERGE^2^{tree}")" ] && [ "$(reader "$P1" "$MERGE")" = "proof=false proof_tree=none proof_reason=shape " ] && ok "with the tree of the feature, and the reader declines it" || no "field hook merge: $(reader "$P1" "$MERGE")"
 [ -z "$(find "$T/s" -maxdepth 1 -name 'proof-msg.*')" ] && ok "no message file is left" || no "message file left"
+
+# --- 11. no claim planned (a legacy record) and a hook that introduces a valid claim: it is removed before anything is published
+feat lh
+jq 'del(.tree)' "$(rec feature_lh)" > "$T/rec.new" && mv "$T/rec.new" "$(rec feature_lh)"
+printf '#!/bin/sh\nprintf "%%s\\n\\n%%s\\n\\n%%s\\n" "Merge branch '"'"'feature/lh'"'"' into develop" "%s" "%s" > "$1"\n' "$want" "$CLAIM" > "$R/.git/hooks/prepare-commit-msg"; chmod +x "$R/.git/hooks/prepare-commit-msg"
+finish lh
+rm -f "$R/.git/hooks/prepare-commit-msg"
+[ "$frc" = 0 ] && [[ $PLINE == none* ]] && grep -q '^note: the claim in the merge message is not the one the plan approved' "$T/apply" && [ "$(body "$MERGE")" = "Merge branch 'feature/lh' into develop" ] \
+  && [ "$(git -C "$T/origin.git" rev-parse develop)" = "$MERGE" ] && [ "$(git -C "$R" rev-parse "$MERGE^1")" = "$P1" ] \
+  && ok "an empty claim and a hook that adds a valid one: the merge is made again with the subject alone before the push" || no "legacy hook: rc=$frc [$PLINE] $(cat "$T/apply") [$(body "$MERGE")]"
+# ordinary messages stay as git made them: a subject, and a subject with a merge.log shortlog
+feat ls
+jq 'del(.tree)' "$(rec feature_ls)" > "$T/rec.new" && mv "$T/rec.new" "$(rec feature_ls)"
+finish ls
+[ "$frc" = 0 ] && ! grep -q 'the claim in the merge message' "$T/apply" && [ "$(git -C "$R" log -1 --format=%s "$MERGE")" = "Merge branch 'feature/ls' into develop" ] && body "$MERGE" | grep -q '^\* ' \
+  && ok "with no claim and no hook the message (with its merge.log shortlog) is left as git made it" || no "legacy plain: rc=$frc [$(body "$MERGE")]"
 
 [ "$fail" = 0 ] && echo "all finish-proof tests passed"
 exit "$fail"

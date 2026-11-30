@@ -519,22 +519,29 @@ case $verb in
       printf "Merge branch '%s' into develop\n\n%s\n\n%s\n" "$BR" "$PROOF_LINE" "$PROOF_CLAIM" > "$MERGE_MSG_FILE" || die "could not write the merge message $MERGE_MSG_FILE: nothing was changed"
     fi
     merge_step "$d0" "refs/heads/$BR" "$k" "Merge branch '$BR' into develop"
+    # the stored message, from the first empty line of the commit, against what the plan approved. A hook or a setting can change it.
+    #  - with a claim planned: a body equal to the planned one stays; a body that differs but whose claim line (the third) is still the planned one (a line appended, say) stays with a note,
+    #    and CI's reader decides it as for any push (an appended line fails its shape check); a body whose claim line differs may have a field edited with the shape kept, so it is made again;
+    #  - with no claim planned (a legacy record, say): a body that holds a proof line (a line that starts with the marker) was made by a hook, and is made again; any other message
+    #    (the subject, a merge.log shortlog) stays as git made it.
+    # Made again is the merge commit with the same tree and parents and the subject alone, and its stored message is checked, byte for byte, before the intent record, the push or any ref.
+    remake=''
     if [ -n "$MERGE_MSG_FILE" ]; then
-      # the stored body, after the first empty line of the commit, against the planned one. A hook or a setting can change it. When the claim (the third line) is still the planned one
-      # whatever else changed (a line appended, say), the merge stays: the reader of CI declines it by its shape. When the claim itself differs, a hook may have edited a field and kept the
-      # shape, so the claim the plan bound is no longer what would be published: the merge is made again with the subject alone (no proof line), and that is checked before any ref moves.
       if ! g cat-file commit "$MERGED" | sed '1,/^$/d' | cmp -s - "$MERGE_MSG_FILE"; then
         if [ "$(g cat-file commit "$MERGED" | sed '1,/^$/d' | sed -n 3p)" = "$PROOF_LINE" ]; then
           echo "note: the merge message differs from the planned one (a hook or a setting changed it); CI decides as for any push" >&2
-        else
-          echo "note: the claim in the merge message differs from the planned one (a hook or a setting changed it): the merge is made with the subject alone, no proof line; CI decides as for any push" >&2
-          MERGED=$(GIT_NO_REPLACE_OBJECTS=1 g commit-tree "$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse "$MERGED^{tree}")" -p "$MERGED^1" -p "$MERGED^2" -m "Merge branch '$BR' into develop") \
-            || die "the merge could not be made again without the proof line: nothing was changed"
-          [ "$(g cat-file commit "$MERGED" | sed '1,/^$/d')" = "Merge branch '$BR' into develop" ] && ! g cat-file commit "$MERGED" | grep -q 'qargi-proof' \
-            || die "the merge without the proof line does not have the subject alone: nothing was changed"
-        fi
+        else remake=1; fi
       fi
       rm -f "$MERGE_MSG_FILE"; MERGE_MSG_FILE=''
+    elif g cat-file commit "$MERGED" | sed '1,/^$/d' | grep -q '^\[qargi-proof\] '; then
+      remake=1
+    fi
+    if [ -n "$remake" ]; then
+      echo "note: the claim in the merge message is not the one the plan approved (a hook or a setting changed it): the merge is made with the subject alone, no proof line; CI decides as for any push" >&2
+      MERGED=$(GIT_NO_REPLACE_OBJECTS=1 g commit-tree "$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse "$MERGED^{tree}")" -p "$MERGED^1" -p "$MERGED^2" -m "Merge branch '$BR' into develop") \
+        || die "the merge could not be made again without the proof line: nothing was changed"
+      g cat-file commit "$MERGED" | sed '1,/^$/d' | cmp -s - <(printf "Merge branch '%s' into develop\n" "$BR") \
+        || die "the merge without the proof line does not have the subject alone: nothing was changed"
     fi
     # the intent record comes before the push: a death after the push is finished by the next run (feature_finish_resume)
     rd0=''; [ -z "$pushd" ] || rd0=$(remote_was develop)   # what origin has (fetched above): the journal line of the push starts there
