@@ -120,9 +120,13 @@ refusal changes nothing.
    applied refuses the run with a code, and a refusal can be waived for one run on the owner's words. Absent, nothing changes. See
    [verify.environment](../reference/verify-environment.md).
    The record of the last run (`$STATE/releases/PROJECT-BRANCH.json`) also holds `tree`, the tree of the checkout the suite ran in (read in
-   the run's own worktree, made and read with git's replace objects off, so a replacement below the root tree cannot change the files
-   tested while the tree id stays the same; a checkout hook that left a tracked file changed before the suite started leaves the record with no
-   tree, and so no line), and `run`: `command` when the project's `test_command` ran and `gates` when declared gates did. `feature
+   the run's own worktree, made and read with git's replace objects off, and the suite command and every gate run with them off too, so a
+   replacement below the root tree cannot change the files tested, by the checkout or through `git show`, while the tree id stays the same;
+   the tree is kept only when `git status` succeeds and reports no tracked change before the suite starts, so a checkout hook that left a
+   tracked file changed, staged or not, or an index git cannot read, leaves the record with no tree, and so no line). That check does not see
+   untracked or ignored files, a change hidden by an index flag (`assume-unchanged`, `skip-worktree`) or anything that changes the files after
+   it, and the entry of `qargi history` records the tree of the requested head whatever the check found; finish reads the record, not the
+   history. `run`: `command` when the project's `test_command` ran and `gates` when declared gates did. `feature
    finish` reads them, and in every project writes a **proof line** into the body of its merge into develop when the record is a pass at
    the head, names the tree of the head, matches the project's current test command (or gates) and `verify.environment`, and has a
    well-formed time. The plan and `--dry-run` print it, `proof line: [qargi-proof] v1 tree TREE head HEAD result pass at
@@ -132,9 +136,12 @@ refusal changes nothing.
    the gate names, tiers and results in run order), `ENV` the first 16 hex of the sha256 of the `verify.environment` id or `none`. The
    merge message is exactly five lines (the subject, the line, and a closing sentence that says the line proves nothing by itself), written
    from a file with `git merge --no-log --cleanup=verbatim -F`, so `merge.log` and the cleanup mode cannot change it, and it is never a
-   trailer; finish compares the stored message with the planned one. A hook that changed the message but left the claim as planned (a line
-   appended, say) is noted and the merge stays, which CI declines by its shape; a hook that changed the claim itself (a field edited, the
-   five-line shape kept) makes finish make the merge again with the subject alone, no proof line, and check that before any ref moves. The
+   trailer; finish compares the stored message with the one planned. When the claim line is as planned the merge stays, with a note
+   if anything else changed: an appended line fails CI's shape check, and another edit (the subject renamed to another feature branch, say) is
+   decided by the reader's normal rules. When the claim line differs (a field edited, the five-line shape kept), or a hook added a proof line
+   where the plan approved none (a record with no tree), finish makes the merge again with the same tree and parents and the subject alone,
+   checks the stored bytes against that subject, and only then moves any ref. An ordinary message, a subject or one with a `merge.log` shortlog,
+   is left as git made it. The
    plan token covers the claim as it will be emitted (the label `proof`): a changed claim is another plan (a verify run again changes the time
    when it falls in another second), and identical claim bytes keep the token. `release finish`, a hotfix finish and `feature merge` write no line.
 4. `qargi release start VERSION` cuts `release/VERSION` from develop (only from a head that passed the
