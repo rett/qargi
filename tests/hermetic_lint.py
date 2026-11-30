@@ -12,8 +12,9 @@ The rules (each test file: tests/test_*.sh, tests/test_*.py, tests/conformance.s
   sleep   a `sleep N` (N under 10) that is a command of its own and not inside a for/while/until loop that is still open there (a loop
           that an earlier `done` closed, on the same line or above, does not count; the body of a here-document and the inner lines
           of a quoted string of several lines are text, not code, and a `do` with no `done` counts for MAX_LOOP_LINES lines at most): a
-          fixed wait, too short on a slow host and too long on a fast one. Poll for the condition with a deadline. A sleep inside a quoted command (the work of a fake) or
-          `exec sleep` is not a wait of the test, and a sleep of 10 seconds or more is a simulated hang that a deadline kills.
+          fixed wait, too short on a slow host and too long on a fast one. Poll for the condition with a deadline. A sleep inside a
+          quoted command (the work of a fake) or `exec sleep` is not a wait of the test, and a sleep of 10 seconds or more is a
+          simulated hang that a deadline kills.
   rm      rm -r of a directory the test did not make: "$TMPDIR", "$HOME" (alone), "~", a literal absolute path.
   port    a fixed TCP port (a host:NNNN address, --port NNNN, a bind to a number): two runs at once collide. Bind port 0 and read the
           port back.
@@ -75,48 +76,106 @@ HEREDOC = re.compile(r"""<<(-?)[ \t]*(?:'([^']*)'|"([^"]*)"|\\?([A-Za-z_]\w*))""
 # a `do` that opened this many lines back or more and has no `done` yet counts for nothing: the longest loop of the tests is under forty lines, and
 # a `do` that the reader took for a loop but is not (a word in text it did not understand) must not open one for the rest of the file
 MAX_LOOP_LINES = 100
+# a quoted string of several lines that is not closed within this many lines is not followed (the longest of the tests is far shorter): a quote that the reader
+# paired wrongly cannot swallow the rest of the file
+MAX_STRING_LINES = 100
 
 
-def scan_line(text, q=None):
-    """Reads one shell line, from inside the quote q when the line goes on with a string of an earlier line. Returns (code, tail, q, qcol, closed, heredocs):
-    code is the code of the line (a trailing unquoted `# ...` comment cut off, the text of each quoted string that closes blanked, so a `do`, `done`
-    or `for` in a comment (`start_it   # it starts the job; do not wait here`) or in a message (`no "the step failed (do it again)"`) opens and
-    closes nothing); tail is the text of a quote still open at the end, q that quote, qcol its column (-1 when it opened on an earlier line);
-    closed is whether the quote that was open at the start closes on this line; heredocs the (strip tabs, word) of each here-document the line starts."""
-    out, buf, docs, closed, qcol, k, start = [], [], [], False, -1, 0, q
+def scan_line(text, q=""):
+    """Reads one shell line, from inside the quotes q when the line goes on with a string of an earlier line (q is a stack of what is open, one character each:
+    ' or " a quote, ( a command substitution `$( )` or a group, ` a backtick one, a an arithmetic `$(( ))` or `(( ))`: a quote inside a `$( )` that is inside
+    a string is a quote of its own, which `"$D/$(printf 'q"uote')"` shows, and only the outermost quote ends the string). Returns (code, tail, q, qcol, closed,
+    heredocs): code is the code of the line (a trailing unquoted `# ...` comment cut off, the text of each quoted string that closes blanked, so a `do`,
+    `done` or `for` in a comment (`start_it   # it starts the job; do not wait here`) or in a message (`no "the step failed (do it again)"`) opens and
+    closes nothing); tail is the text of the quote still open at the end, q the stack that is still open there (empty when no quote is), qcol the column of
+    the quote that opened it (-1 when it opened on an earlier line); closed is whether the quote that was open at the start closes on this line; heredocs
+    the (strip tabs, word) of each here-document the line starts (not inside arithmetic or a quote)."""
+    out, buf, docs, st = [], [], [], q
+    closed = opened = False
+    qcol, k = -1, 0
+
+    def quoted():
+        return "'" in st or '"' in st
+
+    def put(chunk):
+        (buf if quoted() else out).append(chunk)
+
+    def head(pos):
+        before = text[:pos].rstrip()
+        return not before or before[-1] in ";&|({"
+
     while k < len(text):
         c = text[k]
-        if q:
-            if c == "\\" and q == '"' and k + 1 < len(text):
-                buf.append(text[k:k + 2])
-                k += 2
-                continue
-            if c == q:
-                out.append(" ")
-                closed = closed or (start is not None and qcol < 0)
-                q = None
+        top = st[-1] if st else ""
+        if top == "'":
+            if c == "'":
+                st = st[:-1]
+                if not quoted():
+                    out.append(" ")
+                    closed = closed or not opened
             else:
                 buf.append(c)
-        elif c in "'\"":
-            q, buf, qcol = c, [], k
-        elif c == "\\" and k + 1 < len(text):
-            out.append(text[k:k + 2])
-            k += 2
-            continue
-        elif c == "#" and (k == 0 or text[k - 1] in " \t;&|("):
-            break
-        elif c == "<" and text.startswith("<<", k) and text[k:k + 3] != "<<<" and (k == 0 or text[k - 1] != "<"):
-            m = HEREDOC.match(text, k)
-            if m:
-                docs.append((m.group(1) == "-", next(g for g in m.group(2, 3, 4) if g is not None)))
-                out.append(" ")
-                k = m.end()
-                continue
-            out.append(c)
         else:
-            out.append(c)
+            if c == "\\" and k + 1 < len(text):
+                put(text[k:k + 2])
+                k += 2
+                continue
+            if c == "'" and top != '"':
+                if not quoted():
+                    buf, opened, qcol = [], True, k
+                st += c
+            elif c == '"':
+                if top == '"':
+                    st = st[:-1]
+                    if not quoted():
+                        out.append(" ")
+                        closed = closed or not opened
+                else:
+                    if not quoted():
+                        buf, opened, qcol = [], True, k
+                    st += c
+            elif c == "$" and text.startswith("$((", k):
+                put("$((")
+                st += "aa"
+                k += 3
+                continue
+            elif c == "$" and text.startswith("$(", k):
+                put("$(")
+                st += "("
+                k += 2
+                continue
+            elif c == "`":
+                put(c)
+                st = st[:-1] if top == "`" else st + "`"
+            elif top == '"':
+                buf.append(c)
+            elif c == "(" and text.startswith("((", k) and head(k):
+                put("((")
+                st += "aa"
+                k += 2
+                continue
+            elif c == "(" and top in ("(", "a"):
+                put(c)
+                st += top
+            elif c == ")" and top in ("(", "a"):
+                put(c)
+                st = st[:-1]
+            elif c == "#" and (k == 0 or text[k - 1] in " \t;&|(") and not quoted():
+                break
+            elif (c == "<" and text.startswith("<<", k) and text[k:k + 3] != "<<<" and (k == 0 or text[k - 1] != "<")
+                  and not quoted() and "a" not in st):
+                m = HEREDOC.match(text, k)
+                if m:
+                    docs.append((m.group(1) == "-", next(g for g in m.group(2, 3, 4) if g is not None)))
+                    out.append(" ")
+                    k = m.end()
+                    continue
+                out.append(c)
+            else:
+                put(c)
         k += 1
-    return "".join(out), "".join(buf) if q else "", q, qcol if q else -1, closed, docs
+    left = st if quoted() else ""
+    return "".join(out), "".join(buf) if left else "", left, qcol if left and opened else -1, closed, docs
 
 
 def code_text(text):
@@ -131,29 +190,29 @@ def layout(lines):
     here-document (<<WORD, <<-WORD, <<'WORD', <<"WORD"; one with no closing line is not read as one) and the inner lines of a quoted string of several lines
     are not, because a `do` or `done` there is text, not a loop of the script. region[j] is None for a line of the script, ("h", first) for a line of the body of a
     here-document that begins at line first, ("s", line, col) for a line that goes on with a quoted string that opened at that line and column; qstate[j] is the
-    quote that is open where line j starts. A quote that never closes is the old reading: its text stays on its line, which is the code."""
+    quote that is open where line j starts. A quote that never closes within MAX_STRING_LINES lines is the old reading: its text stays on its line, which is the code."""
     n = len(lines)
-    main, region, qstate = [""] * n, [None] * n, [None] * n
-    j, q, qs, pending = 0, None, None, []
+    main, region, qstate = [""] * n, [None] * n, [""] * n
+    j, q, qs, pending = 0, "", None, []
     while j < n:
         code, tail, qe, qcol, closed, docs = scan_line(lines[j], q)
         qstate[j] = q
         if q:
             region[j] = ("s",) + qs
-        if qe and (q is None or closed):
-            # a quote left open at the end of the line: followed only when some later line closes it
-            ok = any(scan_line(lines[k], qe)[4] for k in range(j + 1, n))
+        if qe and (not q or closed):
+            # a quote left open at the end of the line: followed only when a later line, not too far on, closes it
+            ok = any(scan_line(lines[k], qe)[4] for k in range(j + 1, min(n, j + 1 + MAX_STRING_LINES)))
             if not ok:
-                code, qe = code + " " + tail, None
-            elif q is None:
+                code, qe = code + " " + tail, ""
+            else:
                 qs = (j, qcol)
-        if qe is None:
+        if not qe:
             qs = None
         main[j] = code
         q = qe
         pending += docs
         j += 1
-        while pending and q is None:
+        while pending and not q:
             strip, word = pending.pop(0)
             end = next((k for k in range(j, n) if (lines[k].lstrip("\t") if strip else lines[k]) == word), None)
             if end is None:
@@ -189,11 +248,13 @@ def in_loop_sh(lines, i, upto, lay=None):
     is read on this line only: on an earlier line the `do` of its own decides, so a word of a message that begins like a loop opens nothing. Comments,
     the text of closed quoted strings, the bodies of here-documents and the inner lines of strings of several lines are not read of the script (layout),
     so a `do` at the head of a line of such text opens no loop that never closes, and a `do` that never meets a `done` counts only MAX_LOOP_LINES lines
-    on. A wait that is itself in a here-document or a string of several lines (the work of a fake) is read in that text, from where it begins, as well."""
+    on. A wait that is itself in a here-document or a string of several lines (the work of a fake) is read in that text, from where it begins, as well,
+    with the comments and closed strings of its inner lines stripped as in the script (the text that follows the quote on the line it opens on is kept as it is: it is
+    the text of a fake, like the text of a quote that opens and stays open on the line of the wait)."""
     main, region, qstate = lay or layout(lines)
     code, tail, qe, _, _, _ = scan_line(lines[i][:upto], qstate[i])
     texts = [(j, main[j]) for j in range(i)]
-    if region[i] is None or region[i][0] == "s" and qe is None:
+    if region[i] is None or region[i][0] == "s" and not qe:
         # code of the script: the line up to the command, the text of a quote still open there kept (a fake's loop before its wait)
         texts.append((i, code + (" " + tail if qe else "")))
         depth, header = open_loops(texts, i)
@@ -205,7 +266,7 @@ def in_loop_sh(lines, i, upto, lay=None):
         local = [(j, code_text(lines[j])) for j in range(region[i][1], i)] + [(i, code_text(lines[i][:upto]))]
     else:
         _, s, col = region[i]
-        local = [(s, lines[s][col + 1:])] + [(j, lines[j]) for j in range(s + 1, i)] + [(i, lines[i][:upto])]
+        local = [(s, lines[s][col + 1:])] + [(j, code_text(lines[j])) for j in range(s + 1, i)] + [(i, code_text(lines[i][:upto]))]
     ldepth, lheader = open_loops(local, i)
     return depth > 0 or header or ldepth > 0 or lheader
 

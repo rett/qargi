@@ -415,14 +415,53 @@ done" > "$T/fake.sh"
 for _ in $(seq 1 5); do echo "a message
 that goes on"; SLEEP 0.1; done
 EOF
+# a quote inside a `$( )` that is inside a string is a quote of its own (the first line below pairs its double quotes with nothing that comes later), so no
+# string of several lines starts there that would hide the comment on the next line from the lint: the wait after it is found; and `<<` inside arithmetic
+# opens no here-document
+sed 's/SLEEP/sleep/g' > "$T/lintdo/test_nested.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: a quote nested in a command substitution, a comment that says do, a fixed wait. Not run.
+. tests/hermetic.sh
+printf x > "$D/$(printf 'q"uote')"; finish
+start_it   # it starts the job; do not wait here
+SLEEP 1
+echo 'done'
+EOF
+sed 's/SLEEP/sleep/g' > "$T/lintdo/test_arith.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: `<<` in arithmetic is no here-document. Not run.
+. tests/hermetic.sh
+x=$(( 1 << EOT )); y=$((n<<EOT)); (( z << EOT ))
+SLEEP 1
+EOT
+EOF
 lint=$(python3 -I tests/hermetic_lint.py "$T/lintdo" 2>&1)
+[ "$(grep -c '^test_nested.sh:[0-9]*: sleep:' <<<"$lint")" = 1 ] && grep -q '^test_nested.sh:6: sleep:' <<<"$lint" \
+  && ok "lint: a fixed wait after a comment that says do, after a line with a quote nested in a command substitution, is found" || no "lint: nested quote wait found: $lint"
+# the reading of a file (layout): the lines that are a here-document body or go on with a string, per file
+longest_string=$(python3 -I -c '
+import sys
+sys.path.insert(0, "tests")
+import hermetic_lint as h
+region = h.layout(open(sys.argv[1]).read().split("\n"))[1]
+print(sum(1 for r in region if r and r[0] == "h"), max([region.count(r) for r in region if r and r[0] == "s"] or [0]))
+' "$T/lintdo/test_arith.sh")
+[ "$longest_string" = "0 0" ] && ok "lint: << in arithmetic (( )) and \$(( )) starts no here-document" || no "lint: arithmetic read as a here-document: $longest_string"
+longest_string=$(python3 -I -c '
+import sys
+sys.path.insert(0, "tests")
+import hermetic_lint as h
+region = h.layout(open(sys.argv[1]).read().split("\n"))[1]
+print(max([region.count(r) for r in region if r and r[0] == "s"] or [0]))
+' tests/test_packs_claude_hostile.sh)
+[ "$longest_string" -lt 20 ] && ok "lint: the quotes nested in a command substitution of test_packs_claude_hostile.sh start no string of several lines (the longest is $longest_string lines)" || no "lint: a string of $longest_string lines in test_packs_claude_hostile.sh"
 [ "$(grep -c '^test_heredoc.sh:[0-9]*: sleep:' <<<"$lint")" = 6 ] \
   && ok "lint: a fixed wait after a here-document whose line begins with do (<<WORD, <<'WORD', <<\"WORD\", <<-WORD, one that ends a line with a command, two on a line) is found, six of six" || no "lint: here-document waits found: $lint"
 [ "$(grep -c '^test_string.sh:[0-9]*: sleep:' <<<"$lint")" = 3 ] \
   && ok "lint: a fixed wait after a quoted string of several lines with a do at the head of a line (double quotes, single quotes, a message) is found, three of three" || no "lint: string waits found: $lint"
 [ "$(grep -c '^test_far.sh:[0-9]*: sleep:' <<<"$lint")" = 1 ] && grep -q '^test_far.sh:126: sleep:' <<<"$lint" \
   && ok "lint: a do that never meets a done counts for a hundred lines (the wait after it is not a finding, the wait a hundred and twenty lines on is)" || no "lint: far wait found: $lint"
-[ "$(grep -c : <<<"$lint")" = 10 ] && ! grep -q '^test_open.sh' <<<"$lint" \
+[ "$(grep -c : <<<"$lint")" = 12 ] && ! grep -q '^test_open.sh' <<<"$lint" \
   && ok "lint: the waits of a fake's own loop (in a here-document, in a string) and a wait in a loop around a here-document are not findings" || no "lint: here-document samples: $lint"
 
 # CONTRIBUTING.md lists the rules of the lint and the legacy lint: a rule added to the code must be named there
