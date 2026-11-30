@@ -1258,7 +1258,7 @@ COMMIT_SHORT = "asnevqio"                                     # the short ones: 
 def message_words(ws, at):
     """True when the words at the indices at of the git commit ws are, each, the argument of a message option of it: -m, --message, or a cluster of the short options
     of COMMIT_SHORT that ends in m (-am). The words are read from the first one on through options whose arity is known (COMMIT_FLAGS, COMMIT_SHORT, the message options) and
-    the words that are no option; an option the guard does not know may take the next word (--author -m), so the line is given back unread; nothing past -- counts."""
+    the words that are no option; an option the guard does not know may take the next word (--author -m), and a word that was quoted may be an option as git sees it ('--', "-a"), so the line is given back unread; a quoted message is the argument of -m and is no such word; nothing past -- counts."""
     taken, k = set(), 2
     while k < len(ws) and ws[k] != "--":
         w = ws[k]
@@ -1268,8 +1268,8 @@ def message_words(ws, at):
             if HELD in ws[k + 1]:
                 taken.add(k + 1)
             k += 2
-        elif w.startswith("-") and not (w in COMMIT_FLAGS or re.fullmatch(r"-[%s]+" % COMMIT_SHORT, w)):
-            return False
+        elif "\x01" in w or (w.startswith("-") and not (w in COMMIT_FLAGS or re.fullmatch(r"-[%s]+" % COMMIT_SHORT, w))):
+            return False                                     # an option the guard does not know, or a word that was quoted (mask_scan keeps only that it was): '--' ends the options for git, "-a" is an option
         else:
             k += 1
     return taken == set(at) and all(ws[j] == HELD for j in at)
