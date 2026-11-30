@@ -137,7 +137,7 @@ refusal changes nothing.
    another command, gates or `verify.environment`, a malformed time. `SUITE` is the sha256 of the command that ran (for `run gates`, of
    the gate names, tiers and results in run order), `ENV` the first 16 hex of the sha256 of the `verify.environment` id or `none`. The
    merge message is exactly five lines (the subject, the line, and a closing sentence that says the line proves nothing by itself), written
-   from a file with `git merge --no-log --cleanup=verbatim -F`, so `merge.log` and the cleanup mode cannot change it, and it is never a
+   from a file with `git merge --no-log --cleanup=verbatim -F`, so `merge.log` and the cleanup mode cannot change it (a project with `merge.log` set gets no shortlog in a merge that carries a line), and it is never a
    trailer; finish compares the stored message with the one planned. When the claim line is as planned the merge stays, with a note
    if anything else changed: an appended line fails CI's shape check, and another edit (the subject renamed to another feature branch, say) is
    decided by the reader's normal rules. When the claim line differs (a field edited, the five-line shape kept), or a hook added a proof line
