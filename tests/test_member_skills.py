@@ -27,6 +27,8 @@ import provider as P
 import local_run as R
 from attempt_fixture import attempt
 
+TOKEN = '.qargi-generation'     # the file prepare leaves in a run's TMP (attempts.TMP_TOKEN)
+
 
 class SnapshotPaths(unittest.TestCase):
     def test_depth_boundary_counts_the_pack_prefix_once(self):
@@ -789,6 +791,154 @@ class MemberSkills(unittest.TestCase):
         away.rename(tmp)
         self.cmd('local', 'run', self.run, '--again')
         self.assertEqual(json.loads((self.run / 'dispatch.json').read_text())['outcome'], 'ok')
+
+    def refused_launch(self, plan):
+        """run_it of an attempt on PLAN: the exit status, the dispatch record and the member's transcript (the fake runtime prints a line when it starts)."""
+        with attempt(self.run) as pending:
+            code = R.run_it(plan, str(self.run), pending)
+        dispatch = json.loads((self.run / 'dispatch.json').read_text())
+        transcript = self.run / 'out/transcript'
+        return code, dispatch, transcript.read_text() if transcript.exists() else ''
+
+    def test_a_real_launch_needs_the_lifecycle_record_at_the_last_check(self):
+        self.configure()
+        self.prepare('--role', 'review')
+        plan = R.build(str(self.run), 'demo', 'cmdone', 'read-only', None, None, None, None, [])
+        registry = self.state / 'local-runs.jsonl'
+        kept, launch_tmp = registry.read_text(), R.launch_tmp
+        def vanished(store, run, *args, **kwargs):
+            registry.write_text('')                          # the private registry row is gone just as the last check reads it
+            try:
+                return launch_tmp(store, run, *args, **kwargs)
+            finally:
+                registry.write_text(kept)
+        with mock.patch.object(R, 'launch_tmp', side_effect=vanished):
+            code, dispatch, transcript = self.refused_launch(plan)
+        self.assertEqual(code, 2)
+        self.assertEqual(dispatch['outcome'], 'refused')
+        self.assertIn('no lifecycle record', dispatch['error'])
+        self.assertIsNone(self.store.show()['attempts'][-1]['dispatch']['member'])
+        self.assertEqual(transcript, '')                     # the member never ran
+
+    def test_launch_tmp_of_a_real_run_has_no_legacy_fallback_and_a_dry_run_keeps_it(self):
+        self.configure()
+        self.prepare('--role', 'review')
+        registry = self.state / 'local-runs.jsonl'
+        kept = registry.read_text()
+        tmp = json.loads(kept.splitlines()[-1])['tmpdir']
+        registry.write_text('')
+        try:
+            with self.assertRaisesRegex(R.Stop, 'no lifecycle record'):
+                R.launch_tmp(A.Store(str(self.run)), str(self.run))
+            with self.assertRaisesRegex(R.Stop, 'no lifecycle record'):
+                R.build(str(self.run), 'demo', 'cmdone', 'read-only', None, None, None, None, [])
+            self.assertEqual(R.launch_tmp(A.Store(str(self.run)), str(self.run), real=False), os.path.join(str(self.run), 'tmp'))
+        finally:
+            registry.write_text(kept)
+        self.assertEqual(R.launch_tmp(A.Store(str(self.run)), str(self.run)), tmp)
+
+    def refused_generation(self, token, expect):
+        """Replace TMP by a new directory of the lead's with mode 700 and the TOKEN file in it (None: no file; a string: its content, mode 600; a function
+        of (directory, the right token): makes the entry itself), and make the identity checks see the recorded device and inode, as a filesystem that
+        recycled the inode of the removed directory would. The run is refused for the generation (EXPECT in the error), its member never starts, and with
+        the prepared directory back the same run starts."""
+        self.configure()
+        self.prepare('--role', 'review')
+        plan = R.build(str(self.run), 'demo', 'cmdone', 'read-only', None, None, None, None, [])
+        tmp = Path(plan['env']['TMPDIR'])
+        away = tmp.with_name(tmp.name + '.away')
+        item = json.loads((Path(self.store.path) / 'work.json').read_text())['tmp']
+        recorded = {k: item[k] for k in ('path', 'inode', 'parent')}
+        right = item.get('generation', 'a' * 32)
+        tmp.rename(away)
+        tmp.mkdir(mode=0o700)
+        if callable(token):
+            token(tmp, right)
+        elif token is not None:
+            (tmp / TOKEN).write_text(token)
+            (tmp / TOKEN).chmod(0o600)
+        real_open = getattr(A.Store, 'open_work', None)
+        def open_work(path, private_leaf=True):
+            fd, _ = real_open(path, private_leaf)
+            return fd, dict(recorded)
+        with mock.patch.object(A.Store, '_work_identity', return_value=recorded), mock.patch.object(A.Store, 'open_work', side_effect=open_work, create=True):
+            code, dispatch, transcript = self.refused_launch(plan)
+        self.assertEqual((code, dispatch['outcome']), (2, 'refused'), dispatch.get('error'))
+        self.assertIn(expect, dispatch['error'])
+        self.assertIsNone(self.store.show()['attempts'][-1]['dispatch']['member'])
+        self.assertEqual(transcript, '')                     # the member never ran
+        shutil.rmtree(tmp)
+        away.rename(tmp)
+        self.cmd('local', 'run', self.run, '--again')        # the prepared directory back: the same run starts
+        self.assertEqual(json.loads((self.run / 'dispatch.json').read_text())['outcome'], 'ok')
+
+    def test_prepare_leaves_a_generation_token_in_tmp_and_records_its_value(self):
+        self.configure()
+        self.prepare('--role', 'review')
+        item = json.loads((Path(self.store.path) / 'work.json').read_text())['tmp']
+        token = Path(item['path']) / TOKEN
+        self.assertEqual(A.TMP_TOKEN, TOKEN)
+        self.assertEqual(token.read_text(), item['generation'] + '\n')
+        self.assertRegex(item['generation'], r'^[0-9a-f]{32}$')
+        self.assertEqual(token.stat().st_mode & 0o7777, 0o600)
+        self.assertEqual(token.stat().st_uid, os.geteuid())
+
+    def test_a_run_whose_record_has_no_generation_token_is_refused_at_a_launch_and_still_cleaned(self):
+        self.configure()
+        self.prepare('--role', 'review')
+        path = Path(self.store.path) / 'work.json'
+        work = json.loads(path.read_text())
+        del work['tmp']['generation']
+        path.write_text(json.dumps(work))
+        for args in ((), ('--dry-run',)):
+            out = self.cmd('local', 'run', self.run, *args, code=2)
+            self.assertIn('has no generation token', out)
+            self.assertIn('re-prepare', out)
+        self.assertFalse((self.run / 'dispatch.json').exists())
+        self.cmd('local', 'clean', self.run, '--discard')
+        self.assertFalse(self.run.exists())
+
+    def test_a_new_directory_that_has_the_recorded_inode_is_refused_for_its_generation(self):
+        self.refused_generation(None, 'no usable generation token')
+        self.refused_generation('0' * 32 + '\n', 'is not the generation prepare made')
+
+    def test_the_generation_token_must_be_a_plain_private_file_of_the_lead_and_never_stops_the_lead(self):
+        def link(tmp, right):
+            real = self.root / 'token-elsewhere'
+            real.write_text(right + '\n')
+            real.chmod(0o600)
+            (tmp / TOKEN).symlink_to(real)                            # the right token, reached through a link
+        def pipe(tmp, right):
+            os.mkfifo(tmp / TOKEN, 0o600)                             # a writer would never come
+        def open_mode(tmp, right):
+            (tmp / TOKEN).write_text(right + '\n')
+            (tmp / TOKEN).chmod(0o644)
+        def second_name(tmp, right):
+            (tmp / TOKEN).write_text(right + '\n')
+            (tmp / TOKEN).chmod(0o600)
+            os.link(tmp / TOKEN, tmp / 'other-name')
+        for how in (link, pipe, open_mode, second_name):
+            with self.subTest(how=how.__name__):
+                self.refused_generation(how, 'no usable generation token')
+
+    def test_the_signin_refresh_makes_no_scratch_in_a_tmp_that_is_not_the_prepared_directory(self):
+        self.configure()
+        self.prepare('--role', 'review')
+        plan = R.build(str(self.run), 'demo', 'cmdone', 'read-only', None, None, None, None, [])
+        tmp = Path(plan['env']['TMPDIR'])
+        away = tmp.with_name(tmp.name + '.away')
+        tmp.rename(away)
+        tmp.symlink_to(away, target_is_directory=True)        # a link to a directory: it is one, and writable, but it is not what prepare made
+        src = self.root / 'signin' / 'auth.json'
+        src.parent.mkdir()
+        src.write_text('{}')
+        home = {'run': str(self.run), 'runtime': 'cmdone', 'private': {'auth.json': {'refresh': {'argv': ['qfakeone'], 'prompt': 'ok', 'timeout_seconds': 5}}},
+                'from': {'auth.json': str(src)}, 'refresh_tried': set(), 'locked': {str(src.parent / R.LOCK_NAME)}}
+        with mock.patch.object(R, 'load_copy', return_value=(b'{}', 0)), mock.patch.object(R, 'digest_of', return_value='x'), \
+                mock.patch.object(R.tempfile, 'mkdtemp', side_effect=AssertionError('a scratch directory was made')):
+            with self.assertRaisesRegex(R.Stop, 'a link now'):
+                R.refresh_signin(home, 'auth.json', str(src), plan, None, b'{}', 0, 100)
+        self.assertEqual(os.listdir(away), [TOKEN])           # nothing was written through the link
 
     def test_interrupted_cleanup_retains_evidence_then_public_again_recovers(self):
         self.configure()
