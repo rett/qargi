@@ -1500,7 +1500,7 @@ def registry_tmp(run):
     return (t.rstrip("/") or "") if isinstance(t, str) and os.path.isabs(t) else ""
 
 
-def launch_tmp(store, run):
+def launch_tmp(store, run, real=True):
     """The directory a launch hands the runtime as the run's writable TMP: the one `local prepare` made, else a refusal (Stop, exit 2).
 
     The registry names the pathname and private work.json (written once by prepare, read as lifecycle state) records the directory itself: its device and inode,
@@ -1508,10 +1508,17 @@ def launch_tmp(store, run):
     lead with mode 0700 (the owner and mode prepare made it with), the same inode in the same parent. A TMP that is missing, was replaced by another directory
     or a link, or whose owner or mode differs is never given to a runtime as writable (TMPDIR of child_env, the writable root of a sandbox). build calls it first (its refusal is raised after the check of the hidden places, which names a TMP that is a link into one):
     a real run holds the lifecycle lock there (lib/local.sh takes it for a real run only, so a --dry-run reads the record without it, as it reads the rest of
-    the prepared state); run_started calls it again, with the lock, directly before the member is started, after any wait for the lane and the delivery."""
+    the prepared state); run_started calls it again, with the lock, directly before the member is started, after any wait for the lane and the delivery, and
+    takes the path from that call.
+
+    A real launch (real true) needs the run's lifecycle record, at the first call and at the last: when the lead's registry has no row for the run, or one with
+    no lifecycle marker, nothing is given to a runtime. The pathname of the registry (or RUN/tmp) is the answer of a dry run (real false) of a run that has no
+    such record, never of a launch."""
     registered = registry_tmp(run)
     row = store.registry()
     if row is None or "lifecycle" not in row:
+        if real:
+            fail("the lead's registry has no lifecycle record for %s: its TMP cannot be shown to be the directory prepare made, and nothing is given to a runtime; re-prepare" % run)
         return registered or os.path.join(run, "tmp")
     fd = A.directory(store.path)
     try:
@@ -1645,8 +1652,8 @@ def drift_after_lock(plan, run):
     raise Drift("the run was prepared for the runtime %s, which it can no longer start on (%s): %s" % (plan["runtime"], why, detail), text + "qargi: %s\n" % detail)
 
 
-def build(run, project, runtime, cls, task_file, model, effort, timeout, keep):
-    """Everything a run needs, as a dict; Stop for a refusal. Nothing is written."""
+def build(run, project, runtime, cls, task_file, model, effort, timeout, keep, dry=False):
+    """Everything a run needs, as a dict; Stop for a refusal. Nothing is written. A real run (dry false) needs the run's lifecycle record (launch_tmp)."""
     if not os.path.isfile(os.path.join(run, "refs.before")) or not os.path.isdir(os.path.join(run, "clone")):
         fail("run needs a RUN dir made by qargi local prepare", 1)
     out = os.path.join(run, "out")
@@ -1654,7 +1661,7 @@ def build(run, project, runtime, cls, task_file, model, effort, timeout, keep):
     # Only private authority may select or bind a prepared command request.
     store = A.Store(run)
     try:
-        tmp, tmp_refusal = launch_tmp(store, run), None  # the directory prepare made, shown to be it (identity, owner, mode), else a refusal
+        tmp, tmp_refusal = launch_tmp(store, run, real=not dry), None  # the directory prepare made, shown to be it (identity, owner, mode), else a refusal
     except Stop as e:
         # the refusal waits for the hidden-path check below: a TMP that is a link into a place the sandbox hides is refused for the places it names
         # (the same refusal names CONTRACT and GIT too when they lie there), and any other TMP that is not the one prepare made is refused right after
@@ -2958,7 +2965,8 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
                     if plan.get('skills') is not None:
                         MS.launch_ready(store, plan['prepared'])
                     store.require_lock()
-                    launch_tmp(store, run)               # the last moment, after any wait for the lane and the delivery: TMP is still the directory prepare made, or the run is refused
+                    if launch_tmp(store, run) != plan["env"]["TMPDIR"]:   # the last moment, after any wait for the lane and the delivery: TMP is still the directory prepare made (a real launch needs its record), or the run is refused
+                        fail("the TMP of %s is not the one this launch was made for; nothing is given to a runtime" % run)
                     try:
                         proc = subprocess.Popen(argv, cwd=plan["cwd"], env=plan["env"], stdin=sin, stdout=so, stderr=se, shell=False, start_new_session=True, close_fds=True,
                                                 pass_fds=tuple(locks))   # the member keeps the lane: the lock descriptors go to it, so a runner killed with SIGKILL leaves them held until the member's group ends
@@ -3203,7 +3211,7 @@ def main(argv):
             return 0
         if not o["dry"]:
             earlier_start(run, o["again"])
-        plan = build(run, o["project"], o["runtime"], o["class"], o["task"], o["model"], o["effort"], o["timeout"], keep)
+        plan = build(run, o["project"], o["runtime"], o["class"], o["task"], o["model"], o["effort"], o["timeout"], keep, dry=o["dry"])
         if plan["home"]:
             plan["home"]["wait"] = o["wait"]             # --wait SECONDS: how long a run waits for the lane (None: no bound)
         for n in plan["notes"]:

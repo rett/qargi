@@ -252,6 +252,17 @@ out=$($DA local run "$RUN" --again 2>&1); rc=$?
   && ok "--again: a TMP replaced after the first attempt is refused, and the first attempt's record is kept" || no "again tmp: rc=$rc $out"
 rmdir "$TMP"; mv "$AWAY" "$TMP"
 
+# --- a real launch needs the run's lifecycle record: with the lead's registry row gone it starts nothing -------------------------------
+prep "$T/r" tp7; task
+cat "$T/s/local-runs.jsonl" > "$T/runs.keep"
+jq -c --arg r "$RUN" 'select(.run != $r)' "$T/runs.keep" > "$T/runs.new"; cat "$T/runs.new" > "$T/s/local-runs.jsonl"
+out=$(timeout 120 $DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 2 ] && [ ! -e "$RUN/dispatch.json" ] && [ ! -e "$OUT/transcript" ] && ! grep -q Traceback <<<"$out"; } \
+  && ok "a real run whose registry row is gone is refused (exit 2) and starts nothing" || no "no registry row: rc=$rc $out $(ls "$RUN" "$OUT")"
+cat "$T/runs.keep" > "$T/s/local-runs.jsonl"; rm -f "$T/runs.new" "$T/runs.keep"
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -q '^OUTCOME=ok' <<<"$out"; } && ok "and with the row back the same run starts" || no "row back: rc=$rc $out"
+
 # --- the prompt as an argument, or as a file ----------------------------------------------------------------------------------------
 setprov fakearg; prep "$T/r" w3; task
 out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?

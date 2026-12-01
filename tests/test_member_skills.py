@@ -790,6 +790,51 @@ class MemberSkills(unittest.TestCase):
         self.cmd('local', 'run', self.run, '--again')
         self.assertEqual(json.loads((self.run / 'dispatch.json').read_text())['outcome'], 'ok')
 
+    def refused_launch(self, plan):
+        """run_it of an attempt on PLAN: the exit status, the dispatch record and the member's transcript (the fake runtime prints a line when it starts)."""
+        with attempt(self.run) as pending:
+            code = R.run_it(plan, str(self.run), pending)
+        dispatch = json.loads((self.run / 'dispatch.json').read_text())
+        transcript = self.run / 'out/transcript'
+        return code, dispatch, transcript.read_text() if transcript.exists() else ''
+
+    def test_a_real_launch_needs_the_lifecycle_record_at_the_last_check(self):
+        self.configure()
+        self.prepare('--role', 'review')
+        plan = R.build(str(self.run), 'demo', 'cmdone', 'read-only', None, None, None, None, [])
+        registry = self.state / 'local-runs.jsonl'
+        kept, launch_tmp = registry.read_text(), R.launch_tmp
+        def vanished(store, run, *args, **kwargs):
+            registry.write_text('')                          # the private registry row is gone just as the last check reads it
+            try:
+                return launch_tmp(store, run, *args, **kwargs)
+            finally:
+                registry.write_text(kept)
+        with mock.patch.object(R, 'launch_tmp', side_effect=vanished):
+            code, dispatch, transcript = self.refused_launch(plan)
+        self.assertEqual(code, 2)
+        self.assertEqual(dispatch['outcome'], 'refused')
+        self.assertIn('no lifecycle record', dispatch['error'])
+        self.assertIsNone(self.store.show()['attempts'][-1]['dispatch']['member'])
+        self.assertEqual(transcript, '')                     # the member never ran
+
+    def test_launch_tmp_of_a_real_run_has_no_legacy_fallback_and_a_dry_run_keeps_it(self):
+        self.configure()
+        self.prepare('--role', 'review')
+        registry = self.state / 'local-runs.jsonl'
+        kept = registry.read_text()
+        tmp = json.loads(kept.splitlines()[-1])['tmpdir']
+        registry.write_text('')
+        try:
+            with self.assertRaisesRegex(R.Stop, 'no lifecycle record'):
+                R.launch_tmp(A.Store(str(self.run)), str(self.run))
+            with self.assertRaisesRegex(R.Stop, 'no lifecycle record'):
+                R.build(str(self.run), 'demo', 'cmdone', 'read-only', None, None, None, None, [])
+            self.assertEqual(R.launch_tmp(A.Store(str(self.run)), str(self.run), real=False), os.path.join(str(self.run), 'tmp'))
+        finally:
+            registry.write_text(kept)
+        self.assertEqual(R.launch_tmp(A.Store(str(self.run)), str(self.run)), tmp)
+
     def test_interrupted_cleanup_retains_evidence_then_public_again_recovers(self):
         self.configure()
         self.pack('fixture')
