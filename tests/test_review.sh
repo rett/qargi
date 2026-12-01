@@ -771,7 +771,7 @@ out=$(cd "$RV3/clone" && $DA review save "$RV3" < "$MSG" 2>&1); rc=$?
 UNREL=$T/unrelated; mkdir -p "$UNREL"                  # a directory that is in no project
 OTH=$T/otherapp; git init -q -b master "$OTH"; git -C "$OTH" config user.name lead; git -C "$OTH" config user.email lead@example.net
 echo o > "$OTH/o.txt"; git -C "$OTH" add -A; git -C "$OTH" commit -q -m other; git -C "$OTH" branch develop
-jq -n --arg p "$OTH" '{schema:1, project:"other", methodology:"gitflow", repo:{url:"https://github.com/acme/other", path:$p, long_lived:["master","develop"]}, test_command:"true"}' > "$T/c/projects/other.json"
+jq -n --arg p "$OTH" '{schema:1, project:"other", methodology:"gitflow", repo:{url:"https://example.invalid/other.git", path:$p, long_lived:["master","develop"]}, test_command:"true"}' > "$T/c/projects/other.json"
 setans '.models = {provider: {local: "claude-code", cloud: "claude-platform"}}'   # the answers as the original with a provider (a read-only run needs one)
 elsewhere() { ( cd "$UNREL" && env -u QARGI_PROJECT "$DA" "$@" 2>&1 ); }   # the lead somewhere that is in no project, with no QARGI_PROJECT
 inother() { ( cd "$OTH" && env -u QARGI_PROJECT "$DA" "$@" 2>&1 ); }       # the lead in a checkout of another stored project
