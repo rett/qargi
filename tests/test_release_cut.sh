@@ -624,10 +624,12 @@ done
 wtl() { ls -A "$R/.git/worktrees" 2>/dev/null | paste -sd' '; git -C "$R" worktree list | md5sum; }
 # none_in DIR PATTERN: nothing in DIR matches PATTERN. DIR is a literal directory (the pattern stays out of its path: "[sq]*odd" in a TMPDIR would make
 # `! compgen -G "$DIR/PATTERN"` true whatever DIR holds); a DIR that cannot be entered is not "none"
-none_in() { (cd -- "$1" && ! compgen -G "$2" >/dev/null); }
+none_in() { (cd -- "$1" 2>/dev/null && ! compgen -G "$2" >/dev/null); }
 PATD=$T/'[sq]*odd'; mkdir -p "$PATD/release-wt.left" "$PATD/empty"
 { ! none_in "$PATD" 'release-wt.*' && none_in "$PATD/empty" 'release-wt.*' && ! none_in "$T/no-such-dir" 'release-wt.*'; } \
   && ok "none_in sees a leftover under a path with pattern characters, and a directory that is not there is not 'none'" || no "none_in is vacuous under a pattern path"
+nerr=$(none_in "$T/no-such-dir" 'release-wt.*' 2>&1 >/dev/null)
+[ -z "$nerr" ] && ok "none_in of a directory that is not there says nothing on standard error" || no "none_in prints for a missing directory: $nerr"
 mk bump
 jq '.release = {preflight: ["false"]}' "$T/c/projects/bump.json" > "$T/x.json" && mv "$T/x.json" "$T/c/projects/bump.json"
 before=$(wtl); out=$($REL start 0.2.0 2>&1); rc=$?
