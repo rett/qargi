@@ -239,7 +239,7 @@ git subcommands that change the tree or the repository. A target the shell would
 substitution) is refused when it could name a record file of the run (`> abilit?`, `> $F`, `cp x $D/ability`) or, for a command that makes or replaces
 its file, whenever a variable or a substitution builds the name; a glob that can name a protected location is refused for a write. A directory that only lies above a protected location or the run
 (/tmp, $HOME) is refused as an mv destination only when something moved into it is, holds or has the name of the place (fits_beside), and always with -T. Under the read-only class the
-variables a read-only tool takes its programs and options from (PATH, GIT_*, PAGER, BASH_ENV, RIPGREP_CONFIG_PATH, LD_* ...) may not be assigned (the member runs with the ones it was given); TMPDIR is already the run's TMP, set by the launcher (local_run.child_env), so a test is run without assigning it. A write to
+variables a read-only tool takes its programs and options from (PATH, GIT_*, PAGER, BASH_ENV, RIPGREP_CONFIG_PATH, LD_* ...) may not be assigned (the member runs with the ones it was given); TMPDIR is never assigned: command dispatch sets it to the run's TMP (local_run.child_env), while an in-session member has the TMPDIR it inherited, which it checks before a test that writes. A write to
 a git configuration or hook file (GIT_PLACE: ~/.gitconfig, ~/.config/git, .git/config, .git/hooks, .git/modules, .git/worktrees, config.worktree, info/attributes) in a
 command that also runs git is refused for every member.
 The run: a directory is a run when it holds ability and refs.before, or the clone and out directories beside any file of the record (RUN_CONTROL), and it is not
@@ -2280,7 +2280,7 @@ RESTRICTED_ENV = {"PATH", "ENV", "BASH_ENV", "IFS", "HOME", "SHELL", "SHELLOPTS"
 RESTRICTED_ENV_PREFIX = ("GIT_", "LD_", "BASH_", "RIPGREP_")   # what a read-only tool reads its programs and options from
 RESTRICTED_MSG = ("under the read-only class %s may not be assigned (inline, env, export, declare ...): the tools it runs read their programs and options from it, "
                   "so a read-only member runs with the %s it was given. A build, vet or test command with the environment it was given is not refused; leave the assignment out. "
-                  "TMPDIR is already the run's TMP (qargi sets it for the member), so a test needs no assignment of it")
+                  "Never assign TMPDIR: command dispatch sets it to the run's TMP; in-session, check the inherited TMPDIR before a test that writes")
 ASSIGNMENT = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)(?:\[[^=]*\])?\+?=")
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 

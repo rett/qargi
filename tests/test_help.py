@@ -209,7 +209,7 @@ class Render(unittest.TestCase):
         self.assertIn("guard", C.TOPICS)
         title, paras = C.TOPICS["guard"]
         text = " ".join(paras)
-        self.assertLessEqual(len(text.split()), 590)
+        self.assertLessEqual(len(text.split()), 606)
         for needle in ("QARGI_NESTED", "plan token", "OUT", "local verify", "report", "push", "quotes", "heredoc", "substitution",
                        "Wrapper options", "except for the read-only class's writes, an unknown one is judged with and without the next word", "source -p DIR NAME",
                        "($(, ${ or a backtick; not a plain $NAME)", "The install record is install.json, install.d and install.lock.", "best-effort"):
@@ -271,9 +271,11 @@ class Render(unittest.TestCase):
         self.assertNotIn("is not set", topic)
         self.assertIn("is refused, not the command", topic)
         self.assertIn("the run's TMP", topic)
+        self.assertIn("never assign TMPDIR (command dispatch sets it to the run's TMP; in-session, check the inherited TMPDIR before a test that writes)", topic)
+        self.assertIn("only recognized literal git commit options before it", topic)
         card = subprocess.run([sys.executable, "-I", os.path.join(LIB, "rolecard.py"), "card", "review"], capture_output=True, text=True, check=True).stdout
         card = " ".join(card.split())
-        for needle in ("TMPDIR is already TMP; never assign it", "OUT and TMP", "PATH, HOME, TMPDIR, GIT_*, LD_*, BASH_*, PYTHONPATH, NODE_OPTIONS", "see `qargi help guard`",
+        for needle in ("Never assign TMPDIR. Command dispatch sets it to TMP; in-session, check the inherited TMPDIR before a test that writes", "OUT and TMP", "PATH, HOME, TMPDIR, GIT_*, LD_*, BASH_*, PYTHONPATH, NODE_OPTIONS", "see `qargi help guard`",
                        "A target platform (GOOS, GOARCH)", "Do not run the whole suite",
                        "A line, even in a heredoc, a quoted string or a commit message, that starts with git push, ssh or gh is refused: write such text with your file tool."):
             self.assertIn(needle, card, "the read-only card does not say %r" % needle)

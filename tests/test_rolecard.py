@@ -156,7 +156,7 @@ class Cards(unittest.TestCase):
         for need in ("Do not run the whole suite", "OUT/report.md", "qargi local report RUN < FILE", "--from NAME", "reads OUT only", "git -C TMP clone CLONE x",
                      "a relative directory lands under -C", "git -C TMP/x am", "cp -a CLONE TMP/x", "git worktree add", "git show BASE_SHA:PATH", "git diff BASE_SHA",
                      "Assign no variable that picks a program or options", "PATH, HOME, TMPDIR, GIT_*, LD_*, BASH_*, PYTHONPATH, NODE_OPTIONS", "see `qargi help guard`",
-                     "A target platform (GOOS, GOARCH)", "systemd-run", "TMPDIR is already TMP; never assign it", "[code]", RC.TEXT_LINE[0]):
+                     "A target platform (GOOS, GOARCH)", "systemd-run", "Never assign TMPDIR. Command dispatch sets it to TMP; in-session, check the inherited TMPDIR before a test that writes", "[code]", RC.TEXT_LINE[0]):
             self.assertIn(need, text)
         self.assertNotIn("Other build variables", text, "a variable that is not a target platform is not allowed because it is a build variable")
         text = RC.card("build")["card"]

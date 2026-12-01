@@ -5192,7 +5192,7 @@ class RunRecord(HookCase):
         r = self.call("Bash", {"command": "TMPDIR=/tmp/x python3 tests/test_x.py"})
         self.assertEqual(r.returncode, 2)
         self.assertIn("[ro-env-restricted] qargi guard: under the read-only class TMPDIR may not be assigned", r.stderr)
-        self.assertIn("TMPDIR is already the run's TMP (qargi sets it for the member), so a test needs no assignment of it", r.stderr)
+        self.assertIn("Never assign TMPDIR: command dispatch sets it to the run's TMP; in-session, check the inherited TMPDIR before a test that writes", r.stderr)
         self.assertNotIn("exception", r.stderr)
 
     def test_the_refusal_of_an_assignment_says_a_read_only_member_may_not_assign_and_runs_with_the_one_it_was_given(self):
