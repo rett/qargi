@@ -2636,6 +2636,31 @@ class Marshal(HookCase):
             res = self.bash(c, **env)
             self.assertEqual(res.returncode, 0, (c, res.stderr))
 
+    def test_a_name_with_a_character_the_guard_masks_values_with_is_read_as_written(self):
+        """The guard stands in for the pattern characters of a value (* ? [) with three private-use characters while it judges a word. A real name that holds
+        one of them (a link in the clone to the directory of the credentials) is that name, not a * ? or [: the key behind it is refused, as through a link
+        with an ordinary name, written in the word or held by a variable."""
+        cred = self.make_key()
+        for m in ("", "", ""):
+            link = os.path.join(self.clone, m)
+            os.symlink(self.conf, link)
+            self.key_refused(["cat %s/credentials/marshal_ed25519" % m, "cat %s/credentials/marshal_ed25519" % link, "cat ./%s/cred*/marshal_ed25519" % m,
+                              "base64 %s/credentials/marshal_*" % m, "cp -r %s/credentials %s/x" % (m, self.t), "cat %s*/credentials/marshal_ed25519" % m,
+                              "cat $XL/credentials/marshal_ed25519", "cat ${XL}/cred*/marshal_ed25519"], dict(XL=link))
+            for c in ("cat %s/credentials/m$X" % m, "cat %s/cred*/${X:-ma}rshal_ed25519" % m):    # a name the guard cannot read to the end, in the credentials directory
+                res = self.bash(c)
+                self.assertEqual(res.returncode, 2, (m, c, res.stderr))
+                self.assertIn("signing key", res.stderr, (m, c))
+            self.assertEqual(self.call("Read", {"file_path": "%s/credentials/marshal_ed25519" % m}).returncode, 2, m)
+            for c in ("cat %s/credentials/tok" % m, "cat %s/cred*/marshalled" % m, "cat $XL/credentials/tok", "ls %s/credentials" % m):   # the other credentials stay readable
+                res = self.bash(c, XL=link)
+                self.assertEqual(res.returncode, 0, (m, c, res.stderr))
+            os.remove(link)
+        os.symlink(self.conf, os.path.join(self.clone, "plain"))
+        self.key_refused(["cat plain/credentials/marshal_ed25519"])
+        self.assertEqual(self.bash("cat plain/credentials/tok").returncode, 0)
+        self.assertEqual(self.bash("cat %s/tok" % cred).returncode, 0)
+
     def test_metadata_and_look_alikes_of_the_signing_key_stay_allowed(self):
         """Pin (passes before and after): the other credentials, names that only look like the key's and its metadata stay open."""
         cred = self.make_key()
@@ -5395,6 +5420,22 @@ class GlobsAndProtectedRoots(HookCase):
         for c in ("rm -rf $XB", "rm -f ${XB}/*.o", "ls $XS"):                                # a glob that matches no protected location, and a read, stay allowed
             r = self.bash(c, **env)
             self.assertEqual(r.returncode, 0, (c, r.stderr))
+
+    def test_a_name_with_a_character_the_guard_masks_values_with_reaches_a_protected_location(self):
+        """A link whose name holds one of the private-use characters the guard stands in for the pattern characters of a value with is that name: a write through
+        it to the skills directory is refused, written in the word or held by a variable, as through a link with an ordinary name."""
+        for m in ("", "", ""):
+            link = os.path.join(self.clone, m)
+            os.symlink(os.path.join(self.home, ".claude"), link)
+            for c in ("rm -rf %s/skil*" % m, "rm -rf ./%s/s*" % m, "echo x > %s/skil*/x/SKILL.md" % m, "echo x > %s/skills/x/SKILL.md" % m, "rm -rf %s/skills" % m,
+                      "rm -rf $XL/skil*", "echo x > ${XL}/sk*/x/SKILL.md"):
+                r = self.bash(c, XL=link)
+                self.assertEqual(r.returncode, 2, (m, c, r.stderr))
+                self.assertIn("protected location", r.stderr, (m, c))
+            for c in ("ls %s/*" % m, "rm -f %s/build/*" % m, "cat %s/skills/*/SKILL.md" % m):                 # a read, and a glob that names no protected location
+                r = self.bash(c, XL=link)
+                self.assertEqual(r.returncode, 0, (m, c, r.stderr))
+            os.remove(link)
 
     def test_a_glob_that_cannot_is_not(self):
         for c in ("rm -rf %s/build/*" % self.clone, "echo x > %s/skills/*/note" % self.clone, "rm -f %s/.claude/skills/p/*" % self.clone, "ls %s/.claude/*" % self.home,
