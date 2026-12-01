@@ -196,6 +196,19 @@ TMPDIR="$T/[sq]*odd" conf codex > "$T/codex.odd.out" 2>&1; rc=$?
 { [ "$rc" = 0 ] && ! grep -q '^FAIL' "$T/codex.odd.out" && grep -Eq '^ok +\[15\] .*write/tmp:tmp-on-disk' "$T/codex.odd.out"; } \
   && ok "case 15 passes for a scratch path with pattern characters in it" || { no "codex under a scratch path with pattern characters: rc=$rc"; sed 's/^/     /' "$T/codex.odd.out"; }
 
+# the absence check of case 15 (nothing made in the hidden place when TMP alone is hidden) keeps the parent of the hidden place literal: with pattern characters in the scratch
+# path (`[sq]*odd` does not match its own name as a pattern) a stray qargi-run.* in the hidden place went unseen. A qargi local prepare that does not move TMP out of the hidden
+# place makes one there: the check must name it under the odd path as it does under a plain one
+mkdir -p "$T/cx.stray"; cp -R lib agents "$T/cx.stray/"
+sed -i 's|^      \[ -z "\$TMPHID" \] .*$|      :|' "$T/cx.stray/lib/local.sh"
+cmp -s "$T/cx.stray/lib/local.sh" lib/local.sh && no "the local prepare mutation stray changed nothing"
+for odd in plain "[sq]*odd"; do
+  mkdir -p "$T/$odd"
+  TMPDIR="$T/$odd" conf codex --tool "$T/cx.stray" > "$T/cx.stray.out" 2>&1; rc=$?
+  { [ "$rc" = 1 ] && grep -Eq 'write, tmp hidden: prepare made qargi-run\.[A-Za-z0-9]+ in the hidden place' "$T/cx.stray.out"; } \
+    && ok "case 15 sees a stray qargi-run.* in the hidden place under a scratch path '$odd'" || { no "case 15 misses a stray TMP in the hidden place under '$odd': rc=$rc"; sed 's/^/     /' "$T/cx.stray.out"; }
+done
+
 # a schema 2 definition whose models are inline (no catalog) is read the same way, and the effort rule is tried on its own models
 mkdir -p "$T/inline"; cp -R lib agents "$T/inline/"
 jq --slurpfile c lib/providers/catalogs/claude.json '.models = {pattern: $c[0].pattern, tiers: $c[0].tiers, effort: $c[0].effort}' \

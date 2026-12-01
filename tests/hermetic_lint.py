@@ -128,9 +128,10 @@ def scan_line(text, q=""):
     `done` or `for` in a comment (`start_it   # it starts the job; do not wait here`) or in a message (`no "the step failed (do it again)"`) opens and
     closes nothing); tail is the text of the quote still open at the end, q the stack that is still open there (empty when no quote is), qcol the column of
     the quote that opened it (-1 when it opened on an earlier line); closed is whether the quote that was open at the start closes on this line; heredocs
-    the (strip tabs, word, inner) of each here-document the line starts (not inside arithmetic or directly inside a quote: one in a `$( )` that is in a string is one,
+    the (strip tabs, word, inner, fold) of each here-document the line starts (not inside arithmetic or directly inside a quote: one in a `$( )` that is in a string is one,
     and has inner true, its body begins on the next line, where the others' begins after the line the command ends on, see deferred;
-    the word is the whole delimiter word, see heredoc_word, and a here-document whose word cannot be read is none); cont whether the line ends with a backslash
+    the word is the whole delimiter word, see heredoc_word, and a here-document whose word cannot be read is none; fold is true when no part of the word is quoted, see
+    heredoc_bodies); cont whether the line ends with a backslash
     that continues the command on the next line (not one in a comment or in single quotes)."""
     out, buf, docs, st = [], [], [], q
     closed = opened = cont = False
@@ -222,7 +223,7 @@ def scan_line(text, q=""):
                 m = HEREDOC.match(text, k)
                 w = heredoc_word(text, m.end())
                 if w:
-                    docs.append((m.group(1) == "-", w[0], quoted()))
+                    docs.append((m.group(1) == "-", w[0], quoted(), not any(ch in text[m.end():w[1]] for ch in "'\"\\")))
                     out.append(" ")
                     k = w[1]
                     continue
@@ -242,14 +243,26 @@ def code_text(text):
 
 
 def heredoc_bodies(lines, j, docs):
-    """The here-documents that a line starts, the bodies from line j on: ([(first, end)], next) with the body of each the lines first to end - 1 (end is its
-    closing line) and next the line after the last closing line; a here-document with no closing line is no here-document."""
+    """The here-documents that a line starts, the bodies from line j on: ([(first, end)], next) with the body of each the lines first to end - 1 (end is the first
+    physical line of its closing line) and next the line after the last closing line; a here-document with no closing line is no here-document. Bash folds a backslash
+    at the end of a line of an unquoted body (fold true) with the line that follows before it compares the line with the delimiter (the lines `tr\\` and `ue` close
+    `<<true`; two backslashes at the end fold nothing), so the closing line of such a body may be several physical lines, and next is the one after the last of
+    them. With <<-, the tabs at the start of the folded line are stripped, not those of the lines that went on."""
     found = []
-    for strip, word, _ in docs:
-        end = next((k for k in range(j, len(lines)) if (lines[k].lstrip("\t") if strip else lines[k]) == word), None)
-        if end is not None:
-            found.append((j, end))
-            j = end + 1
+    for strip, word, _, fold in docs:
+        end, k = None, j
+        while k < len(lines):
+            logical, last = lines[k], k
+            while fold and last + 1 < len(lines) and (len(logical) - len(logical.rstrip("\\"))) % 2:
+                logical, last = logical[:-1] + lines[last + 1], last + 1
+            if (logical.lstrip("\t") if strip else logical) == word:
+                end = k
+                break
+            k = last + 1
+        if end is None:
+            continue
+        found.append((j, end))
+        j = last + 1
     return found, j
 
 
@@ -257,7 +270,7 @@ def deferred(q, docs, cont):
     """True when the bodies of the here-documents docs, started on lines up to the one that ends with the quote stack q open, do not begin on the next line: the
     command goes on with it, because the line ends with a backslash (cont), or because a quote that the command opened outside any string is still open (a newline in
     a quote does not end a command). A here-document that is itself inside a string (`"$(cat <<EOF`) is not deferred by the string it is in."""
-    return cont or bool(q) and any(not inner for _, _, inner in docs)
+    return cont or bool(q) and any(not inner for _, _, inner, _ in docs)
 
 
 def string_closes(lines, j, q, docs, cont):
