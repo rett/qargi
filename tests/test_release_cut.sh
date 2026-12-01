@@ -49,6 +49,7 @@ DA_STATE=$1; PROJ=app; . "$2"
 case $3 in
   intent) intent_write k '{"a":1}';;
   journal) journal_line "$1" refs/heads/x "" abc123 test:verb "";;
+  journal-rc) journal_line "$1" refs/heads/x "" abc123 test:verb ""; echo "plain=$?"; journal_line "$1" refs/heads/x "" abc123 test:verb "" "" strict; echo "strict=$?"; JOURNAL_STRICT=1 journal_line "$1" refs/heads/x "" abc123 test:verb ""; echo "env=$?";;
 esac
 S
 for how in intent journal; do
@@ -69,6 +70,13 @@ for how in intent journal; do
   if [ $how = intent ]; then [ "$rc" = 0 ] && [ "$(cat "$T/ls/finish-intent/app-k.json")" = '{"a":1}' ] && ok "intent_write with flock writes the record as before" || no "intent_write: rc=$rc $out"
   else [ "$rc" = 0 ] && [ -z "$out" ] && [ "$(jq -r .ref "$T/ls/ref-journal.jsonl")" = refs/heads/x ] && ok "the ref journal with flock writes its line as before" || no "journal: rc=$rc $out"; fi
 done
+# the status of journal_line: 0 for every caller whatever happens (best effort), and the append's own result for a caller that passes the word strict (release site); a JOURNAL_STRICT in the environment changes nothing
+rm -rf "$T/ls"; mkdir -p "$T/ls"
+out=$(PATH=$T/bin:$PATH bash "$T/lockrun.sh" "$T/ls" "$T/lockfns.sh" journal-rc 2>&1)
+grep -qx "plain=0" <<<"$out" && grep -qx "strict=1" <<<"$out" && grep -qx "env=0" <<<"$out" && ok "journal_line with a flock that fails returns 0, and 1 for a caller that passes strict (a JOURNAL_STRICT in the environment makes no caller strict)" || no "journal_line status with a failing flock: $out"
+rm -rf "$T/ls"; mkdir -p "$T/ls"
+out=$(bash "$T/lockrun.sh" "$T/ls" "$T/lockfns.sh" journal-rc 2>&1)
+grep -qx "plain=0" <<<"$out" && grep -qx "strict=0" <<<"$out" && [ "$(wc -l < "$T/ls/ref-journal.jsonl")" = 3 ] && ok "journal_line that writes returns 0 in both modes" || no "journal_line status with flock: $out"
 
 # --- the bookkeeping file of a merge a finish parked belongs to the release that was given up: starting the version again removes it
 mk stale
@@ -411,9 +419,47 @@ $REL start 0.2.0 --plan "$lt" >/dev/null 2>&1; $REL verify 0.2.0 >/dev/null 2>&1
 LO=$T/lateorigin-origin.git; git init -q --bare "$LO"; git -C "$R" remote add origin "$LO"; git -C "$R" push -q origin master develop gh-pages
 G0=$(git -C "$R" rev-parse gh-pages)
 git -C "$R" push -q origin release/0.2.0
+# the plan said nothing is pushed, so an origin added since is a push the approval did not cover: finish under the cut is refused before it merges, tags or pushes anything, and the
+# release takes its own plan
 out=$($REL finish 0.2.0 --plan "$lt" 2>&1); rc=$?
-[ "$rc" = 0 ] && git -C "$LO" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && [ "$(git -C "$R" rev-parse gh-pages)" = "$G0" ] && [ "$(git -C "$LO" rev-parse gh-pages)" = "$G0" ] && grep -q "^next: qargi release site 0.2.0\$" <<<"$out" \
-  && ok "a cut planned with no origin and an origin added later: finish pushes the release but not the site; the site branch is untouched" || no "late origin: rc=$rc $out"
+[ "$rc" = 1 ] && grep -q "cut-not-covering" <<<"$out" && grep -q "no origin remote" <<<"$out" && ! git -C "$LO" rev-parse -q --verify refs/tags/0.2.0 >/dev/null 2>&1 && [ -z "$(git -C "$R" tag -l 0.2.0)" ] \
+  && [ "$(git -C "$R" rev-parse gh-pages)" = "$G0" ] && [ "$(git -C "$LO" rev-parse gh-pages)" = "$G0" ] && [ "$(git -C "$LO" rev-parse master)" = "$(git -C "$R" rev-parse master)" ] \
+  && ok "a cut planned with no origin and an origin added later: finish under the cut is refused, nothing is merged, tagged or pushed" || no "late origin: rc=$rc $out"
+# the other way: a cut planned with an origin (a push step), the origin removed since
+mk lostorigin with-origin
+$REL verify 0.2.0 >/dev/null 2>&1
+out=$($REL plan 0.2.0 --date 2026-03-04 2>&1); lo=$(tok <<<"$out")
+$REL plan 0.2.0 --date 2026-03-04 --plan "$lo" --approved "ship it" >/dev/null 2>&1
+$REL start 0.2.0 --plan "$lo" >/dev/null 2>&1; $REL push 0.2.0 --plan "$lo" >/dev/null 2>&1
+git -C "$T/lostorigin" remote remove origin
+out=$($REL finish 0.2.0 --plan "$lo" 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q "cut-not-covering" <<<"$out" && [ -z "$(git -C "$T/lostorigin" tag -l 0.2.0)" ] && [ "$(git -C "$T/lostorigin" rev-parse master)" = "$(git -C "$T/lostorigin-origin.git" rev-parse master)" ] \
+  && ok "a cut planned with an origin and the origin removed later: finish under the cut is refused before anything is merged or tagged" || no "lost origin: rc=$rc $out"
+
+# a cut record that says site_push true but whose steps have no push (a hand-edited record: the approval covers the push of the site branch only for a cut that pushes): finish under the cut is refused (its steps have no push, and origin exists), and once the release is made by its own plan site --plan CUT is refused
+mk nopushstep with-origin
+R=$T/nopushstep
+git -C "$R" checkout -q --orphan gh-pages && git -C "$R" rm -rq --cached . && git -C "$R" clean -fdxq
+mkdir -p "$R/site"; cp -r "$ROOT/tests/fixtures/site/pages" "$ROOT/tests/fixtures/site/static" "$ROOT/tests/fixtures/site/site.json" "$R/site/"
+echo "hand pages and site configuration" > "$R/README.md"
+git -C "$R" add -A && git -C "$R" commit -q -m "Site: the hand pages" && git -C "$R" checkout -q -f parked
+git -C "$R" push -q origin gh-pages
+jq '.site = {enabled: true} | .repo.long_lived += ["gh-pages"] | .repo.detached = ["gh-pages"]' "$T/c/projects/nopushstep.json" > "$T/x.json" && mv "$T/x.json" "$T/c/projects/nopushstep.json"
+G0=$(git -C "$R" rev-parse gh-pages)
+$REL verify 0.2.0 >/dev/null 2>&1
+out=$($REL plan 0.2.0 --date 2026-03-04 2>&1); nt=$(tok <<<"$out")
+$REL plan 0.2.0 --date 2026-03-04 --plan "$nt" --approved "ship it" >/dev/null 2>&1
+jq '.steps = ["start", "finish", "site"]' "$T/s/release/nopushstep-0.2.0.cut.json" > "$T/x.json" && mv "$T/x.json" "$T/s/release/nopushstep-0.2.0.cut.json"
+[ "$(jq -r '.site_push' "$T/s/release/nopushstep-0.2.0.cut.json")" = true ] || no "(setup) site_push is not true in the record"
+$REL start 0.2.0 --plan "$nt" >/dev/null 2>&1; git -C "$R" push -q origin release/0.2.0
+out=$($REL finish 0.2.0 --plan "$nt" 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q "cut-not-covering" <<<"$out" && [ -z "$(git -C "$R" tag -l 0.2.0)" ] && [ "$(git -C "$R" rev-parse gh-pages)" = "$G0" ] \
+  && ok "a record whose steps have no push, with an origin: finish under the cut is refused before anything moves" || no "finish under a record with no push step: rc=$rc $out"
+ft=$($REL finish 0.2.0 2>&1 | tok); $REL finish 0.2.0 --plan "$ft" --approved "its own plan" >/dev/null 2>&1   # the release goes by its own plan, and the cut records it
+[ "$(git -C "$O" rev-parse gh-pages)" = "$G0" ] && git -C "$O" rev-parse -q --verify refs/tags/0.2.0 >/dev/null || no "(setup) the own-plan finish of nopushstep: $($REL finish 0.2.0 2>&1 | tail -3)"
+out=$($REL site 0.2.0 --plan "$nt" 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q "has no push step" <<<"$out" && [ "$(git -C "$R" rev-parse gh-pages)" = "$G0" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$G0" ] \
+  && ok "site --plan CUT is refused for such a record: nothing was committed or pushed" || no "site under a record with no push step: rc=$rc $out"
 
 # --- a hotfix of a project whose unreleased heading carries the version: a release renames the heading, so master has none; the hotfix start adds
 # the heading of the hotfix (empty), a release start is still refused, and the default layout is unchanged

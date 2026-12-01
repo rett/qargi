@@ -168,8 +168,9 @@ t=$($REL site 0.5.0 | tok)
 $REL site 0.5.0 --plan "$t" --approved go >/dev/null 2>&1 && [ "$(rev "$R" gh-pages)" != "$s0" ] && ok "release site: the token still applies" || no "site apply: $($REL site 0.5.0 --plan "$t" --approved go 2>&1 | tail -3)"
 tree=$(git -C "$R" rev-parse "gh-pages^{tree}")
 [ "$(line "$t" 5)" = "$tree" ] || no "release site: the tree in the plan, $(line "$t" 5), is not the tree of the commit the apply made, $tree"
-want "$T/w" '%s\n%s\n%s\n%s\n%s\n%s\n' sitepub 0.5.0 "$tc" gh-pages "$s0" "$tree"
-site "$t" "release site" "sitepub:0.5.0" "project:name version:name tag:sha site-branch:ref site-head:sha tree:sha" "$T/w" "release site (the tree is the one of the commit the apply made)"
+# the plan also covers whether the site branch is pushed and where origin is (site_dest): this repository has no origin, so false and an empty address
+want "$T/w" '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' sitepub 0.5.0 "$tc" gh-pages "$s0" "$tree" false ""
+site "$t" "release site" "sitepub:0.5.0" "project:name version:name tag:sha site-branch:ref site-head:sha tree:sha site-push:label site-dest:name" "$T/w" "release site (the tree is the one of the commit the apply made; no origin: not pushed)"
 
 # ---------------------------------------------------------------------------------------------------------------------------- project new
 mkdir -p "$T/pn"

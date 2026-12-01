@@ -130,31 +130,37 @@ out=$($REL status 0.6.0 2>&1)
 grep -qx "site: pushed" <<<"$out" && ok "status: site: pushed" || no "status pushed: $out"
 out=$($REL status 0.5.0 2>&1); grep -qx "site: not built for 0.5.0" <<<"$out" && ok "another version is not built" || no "status 0.5.0: $out"
 
-# --- release site from an older tag, with an origin: the apply pushes the site branch to origin (a plain push); the push is journaled first, marked ahead
+# --- release site from an older tag, with an origin: the apply pushes the site branch to origin (a plain push); the push is journaled after it is made
 out=$($REL site 0.5.0 2>&1); t=$(tok <<<"$out")
-grep -q "^then push gh-pages to origin (a plain push, no force; that push is journaled first)" <<<"$out" && grep -q "^  origin gh-pages: remote ${P1:0:7}, local ${P1:0:7} (same)" <<<"$out" \
+grep -q "^then push gh-pages to origin (a plain push, no force; the push is journaled after it is made)" <<<"$out" && grep -q "^  origin gh-pages: remote ${P1:0:7}, local ${P1:0:7} (same)" <<<"$out" \
   && ok "the plan says that gh-pages will be pushed to origin, and where origin has it" || no "plan with origin: $out"
+grep -q "if the push fails the commit stays local: run release site again to plan and approve the remaining push" <<<"$out" && ! grep -q "the same command pushes it" <<<"$out" \
+  && ok "the plan says that a push that fails is retried with a new plan, not with the same command" || no "plan retry text: $out"
 [ "$(git -C "$R" rev-parse origin/gh-pages)" = "$P1" ] && ok "the plan pushes nothing" || no "the plan moved origin/gh-pages"
 $REL site 0.5.0 --plan "$t" --approved go > "$T/o" 2>&1; rc=$?
 P2=$(git -C "$R" rev-parse gh-pages)
 [ $rc = 0 ] && [ "$P2" != "$P1" ] && [ "$(git -C "$R" rev-parse origin/gh-pages)" = "$P2" ] && [ "$(git -C "$T/origin.git" rev-parse gh-pages)" = "$P2" ] && grep -q "^pushed gh-pages (${P2:0:7}) to origin\$" "$T/o" \
   && ok "with an origin the apply pushes the site branch to origin: origin has the new commit" || no "push: rc=$rc $(cat "$T/o")"
 ! grep -q "^push it with:\|^preview it before you push" "$T/o" && ok "it prints no push command and no preview hint any more" || no "old hints: $(cat "$T/o")"
-# the push is journaled first (verb release:site, from what origin has to the new commit, with the origin's URL, marked ahead), so a run prepared before verifies once it is pushed
+# the push is journaled once it has been made (verb release:site, from what origin had to the new commit, with the origin's URL), so a run prepared before it verifies after it
 jn=$(jq -c --arg o "$P1" --arg n "$P2" 'select(.verb == "release:site" and .ref == "refs/heads/gh-pages" and .remote == "origin" and .old == $o and .new == $n)' "$T/s/ref-journal.jsonl" 2>/dev/null | wc -l)
-[ "$jn" = 1 ] && grep -q "^journaled the push of gh-pages to origin (${P1:0:7} to ${P2:0:7}) ahead of it" "$T/o" && ok "with an origin the push is journaled first: origin's value to the new commit, verb release:site" || no "push journal ($jn): $(grep journal "$T/o"; tail -3 "$T/s/ref-journal.jsonl")"
-[ "$(jq -c 'select(.verb == "release:site" and has("remote")) | .ahead' "$T/s/ref-journal.jsonl" | paste -sd' ')" = true ] && ok "the release:site line of the push carries \"ahead\": true" || no "ahead field: $(grep '"remote"' "$T/s/ref-journal.jsonl")"
-[ "$(jq -c 'select(.verb == "release:site" and (has("remote") | not)) | has("ahead")' "$T/s/ref-journal.jsonl" | sort -u | paste -sd' ')" = false ] && ok "the branch move of release:site is journaled without the field" || no "branch move lines: $(cat "$T/s/ref-journal.jsonl")"
-# origin does not answer: the line starts at the remote-tracking ref, the message says that origin was not asked (it does not promise what it cannot know), the push fails:
-# the commit stays on the local branch, the verb says so and prints the manual push command, and exits non-zero
+[ "$jn" = 1 ] && grep -q "^journaled the push of gh-pages to origin (${P1:0:7} to ${P2:0:7}), so a run prepared before it still verifies" "$T/o" && ok "with an origin the push is journaled after it is made: origin's value to the new commit, verb release:site" || no "push journal ($jn): $(grep journal "$T/o"; tail -3 "$T/s/ref-journal.jsonl")"
+[ "$(jq -c 'select(.verb == "release:site") | has("ahead")' "$T/s/ref-journal.jsonl" | sort -u | paste -sd' ')" = false ] && ok "no release:site line carries an \"ahead\" field: not the push, not the move of the branch" || no "ahead field: $(grep release:site "$T/s/ref-journal.jsonl")"
+# origin does not answer and the push fails: nothing is journaled for it, the message does not say it was (it does not promise what it cannot know), the commit stays on the local branch,
+# the verb says so and prints the manual push command, and exits non-zero
 git -C "$R" remote set-url origin "$T/nowhere.git"
 out=$($REL site 0.6.0 2>&1); t=$(tok <<<"$out")
 $REL site 0.6.0 --plan "$t" --approved go > "$T/o" 2>&1; rc=$?
 P4=$(git -C "$R" rev-parse gh-pages)
-{ [ $rc = 1 ] && [ "$P4" != "$P2" ] && grep -q "^journaled the push of gh-pages to origin (${P2:0:7} to ${P4:0:7}) ahead of it, from the remote-tracking ref: origin was not asked (" "$T/o" && ! grep -q "a run prepared before it still verifies" "$T/o"; } \
-  && ok "origin that does not answer: the message says so (origin not asked, journaled from the remote-tracking ref) and promises nothing more" || no "unchecked: rc=$rc $(cat "$T/o")"
-grep -q "^qargi: the push of gh-pages to origin failed:" "$T/o" && grep -q "^the site commit ${P4:0:7} is on the local gh-pages; push it with: git -C $R push origin gh-pages\$" "$T/o" && [ "$(git -C "$T/origin.git" rev-parse gh-pages)" = "$P2" ] \
-  && ok "a push that fails says so, leaves the commit on the local branch, prints the manual push command and exits 1" || no "failed push: rc=$rc $(cat "$T/o")"
+{ [ $rc = 1 ] && [ "$P4" != "$P2" ] && ! grep -q "journaled the push" "$T/o" && [ "$(jq -c --arg n "$P4" 'select(.verb == "release:site" and has("remote") and .new == $n)' "$T/s/ref-journal.jsonl" | wc -l)" = 0 ]; } \
+  && ok "a push that fails is not journaled, and the verb does not say it was" || no "failed push, journal: rc=$rc $(cat "$T/o"); $(grep '"remote"' "$T/s/ref-journal.jsonl" | tail -n 2)"
+grep -q "^or push it by hand with: git -C $R push origin gh-pages (a push made by hand is not journaled, and a run prepared before it will not verify)\$" "$T/o" && ok "and it names the push by hand second, with the warning that it is not journaled" || no "manual push advice: $(cat "$T/o")"
+grep -q "^qargi: the push of gh-pages to origin failed:" "$T/o" && grep -q "^the site commit ${P4:0:7} is on the local gh-pages: run qargi release site 0.6.0 again (it pushes that commit and journals the push; it plans the remaining push anew and takes its own approval, the token of the plan just applied is stale, the site branch has the commit now)\$" "$T/o" \
+  && [ "$(git -C "$T/origin.git" rev-parse gh-pages)" = "$P2" ] \
+  && ok "a push that fails says so, leaves the commit on the local branch, prints the manual push command, says that a new plan is needed to retry, and exits 1" || no "failed push: rc=$rc $(cat "$T/o")"
+out=$($REL site 0.6.0 --plan "$t" --approved go 2>&1); rc=$?
+[ $rc != 0 ] && grep -q "refused \[plan-stale\]" <<<"$out" && [ "$(git -C "$R" rev-parse gh-pages)" = "$P4" ] \
+  && ok "the token of the plan that was applied is stale once the commit exists: the same command does not push it" || no "the same token again after the failed push: rc=$rc $out"
 out=$($REL status 0.6.0 2>&1); grep -q "^site: built at ${P4:0:7}, not pushed" <<<"$out" && ok "status: built at SHA, not pushed, after the failed push" || no "status after the failed push: $out"
 # the same command again, with origin back: the branch is the build of 0.6.0 already, and origin lacks it, so the plan pushes it (nothing is committed), and the apply does
 git -C "$R" remote set-url origin "$T/origin.git"
@@ -207,7 +213,7 @@ mkcut() { # NAME [broken]: a repository with the site branch and a bare origin t
   git -C "$R" add -A && git -C "$R" commit -q -m "Site: the hand pages" && git -C "$R" checkout -q -f -b scratch develop
   git init -q --bare "$O"; git -C "$R" remote add origin "$O"; git -C "$R" push -q origin master develop gh-pages
   jq -n --arg p "$R" --arg n "$1" '{schema:1, project:$n, methodology:"gitflow", test_command:"true", site:{enabled:true},
-    repo:{url:("https://github.com/acme/" + $n), path:$p, long_lived:["master","develop","gh-pages"], detached:["gh-pages"]}}' > "$T/c/projects/$1.json"
+    repo:{url:("https://example.invalid/acme/" + $n), path:$p, long_lived:["master","develop","gh-pages"], detached:["gh-pages"]}}' > "$T/c/projects/$1.json"
   export QARGI_PROJECT=$1; G0=$(git -C "$R" rev-parse gh-pages)
   $REL verify 0.6.0 >/dev/null 2>&1
 }
@@ -233,9 +239,18 @@ GK=$(git -C "$R" rev-parse gh-pages)
 ! grep -q "^next: qargi release site" <<<"$out" && grep -q "^site runs under the cut $CT of 0.6.0 (approved once, in the words: ship the site too)" <<<"$out" && grep -q "is complete: every step is done" <<<"$out" \
   && [ "$(cutstate)" = "start:done push:done finish:done site:done" ] && ok "no next-step line (the step is done), the site ran under the cut's words, the cut is complete" || no "cut finish output: $out"
 [ "$(grep -c '"verb":"release:cut"' "$T/s/audit.log")" = 1 ] && grep '"verb":"release:site"' "$T/s/audit.log" | grep -q '"approved":"ship the site too"' && ok "one approval of the cut covers the site: its audit line carries the cut's words" || no "audit: $(cat "$T/s/audit.log")"
-[ "$(jq -c 'select(.verb == "release:site" and .project == "cutok" and .remote == "origin") | .ahead' "$T/s/ref-journal.jsonl" | paste -sd' ')" = true ] && ok "the push of the site branch is journaled with \"ahead\": true" || no "ahead: $(grep release:site "$T/s/ref-journal.jsonl")"
+[ "$(jq -c --arg o "$G0" --arg n "$GK" 'select(.verb == "release:site" and .project == "cutok" and .remote == "origin" and .old == $o and .new == $n and (has("ahead") | not))' "$T/s/ref-journal.jsonl" | wc -l)" = 1 ] && ok "the push of the site branch is journaled once, after the push, from origin's value to the pushed commit" || no "journal of the cut's site push: $(grep release:site "$T/s/ref-journal.jsonl")"
 [ "$(leftovers)" = 0 ] && [ "$(git -C "$R" worktree list | wc -l)" = 1 ] && ok "no worktree and no extracted tag is left" || no "left: $(ls "$T/s") $(git -C "$R" worktree list)"
 out=$($REL status 0.6.0 2>&1); grep -qx "site: pushed" <<<"$out" && ok "status: site: pushed" || no "status after the cut: $out"
+# the site step of the cut is done: its token does not run it again. A later release changed the site (here site.json names 0.7.0, pushed); the old token must not put
+# release 0.6.0 back on top of it and push that
+git -C "$R" worktree add -q "$T/laterwt" gh-pages && jq '.release = "0.7.0"' "$T/laterwt/site/site.json" > "$T/later.json" && cp "$T/later.json" "$T/laterwt/site/site.json" \
+  && git -C "$T/laterwt" commit -q -am "Site: built from release 0.7.0" && git -C "$R" worktree remove "$T/laterwt" && git -C "$R" push -q origin gh-pages
+GL=$(git -C "$R" rev-parse gh-pages); before=$(cutstate)
+out=$($REL site 0.6.0 --plan "$CT" 2>&1); rc=$?
+[ $rc != 0 ] && grep -q "the site step of the cut is done already (at [0-9T:Z-]*, via cut, the tag commit " <<<"$out" && grep -q "cut-not-covering" <<<"$out" && [ "$(git -C "$R" rev-parse gh-pages)" = "$GL" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GL" ] \
+  && [ "$(git -C "$R" show gh-pages:site/site.json | jq -r .release)" = 0.7.0 ] && [ "$(cutstate)" = "$before" ] \
+  && ok "the token of a cut whose site step is done does not run it again: the later release stays on the site branch and on origin, and the refusal says what was recorded" || no "the done site step again: rc=$rc $out"
 
 # the site build fails after the release push: the release stands, finish says what failed and the retry, and exits non-zero; the retry with the cut token pushes the site
 mkcut cutbad broken; cutrun
@@ -261,14 +276,68 @@ out=$($REL finish 0.6.0 --plan "$CT" 2>&1); rc=$?
 GK=$(git -C "$R" rev-parse gh-pages)
 [ $rc = 1 ] && ohas refs/tags/0.6.0 && [ "$(git -C "$O" rev-parse master)" = "$(git -C "$R" rev-parse master)" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$G0" ] && [ "$GK" != "$G0" ] \
   && ok "origin refuses the site push: the release is pushed, origin's site branch is as it was, the commit is on the local site branch" || no "refused site push: rc=$rc $out"
-grep -q "^qargi: the push of gh-pages to origin failed:" <<<"$out" && grep -q "the site branch is refused here" <<<"$out" && grep -q "^the site commit ${GK:0:7} is on the local gh-pages; push it with: git -C $R push origin gh-pages " <<<"$out" \
+grep -q "^qargi: the push of gh-pages to origin failed:" <<<"$out" && grep -q "the site branch is refused here" <<<"$out" && grep -q "^the site commit ${GK:0:7} is on the local gh-pages: run qargi release site 0.6.0 --plan $CT again (it pushes that commit and journals the push)\$" <<<"$out" && grep -q "^or push it by hand with: git -C $R push origin gh-pages (a push made by hand is not journaled, and a run prepared before it will not verify)\$" <<<"$out" \
   && grep -q "^qargi: the release 0.6.0 is done and pushed and stands; only its site step failed (see above)\. Retry it with the same approval: qargi release site 0.6.0 --plan $CT\$" <<<"$out" && [ "$(cutstate)" = "start:done push:done finish:done site:pending" ] \
   && ok "it says the push failed, why, the manual command and the retry with the cut token; site stays pending in the cut" || no "refused site push text: $out; $(cutstate)"
+! grep -q "^origin has commits on gh-pages that this one lacks" <<<"$out" && ok "a pre-receive refusal is not called a non-fast-forward: no advice to fetch and rebase" || no "refusal taken for a non-fast-forward: $out"
 out=$($REL status 0.6.0 2>&1); grep -q "^site: built at ${GK:0:7}, not pushed" <<<"$out" && ok "status: built at SHA, not pushed" || no "status after the refused push: $out"
 rm -f "$O/hooks/pre-receive"
 out=$($REL site 0.6.0 --plan "$CT" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(git -C "$R" rev-parse gh-pages)" = "$GK" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GK" ] && [ "$(git -C "$R" log --format=%s gh-pages | grep -c '^Site: built from release 0.6.0$')" = 1 ] && [ "$(cutstate)" = "start:done push:done finish:done site:done" ] \
   && grep -q "^pushed gh-pages (${GK:0:7}) to origin" <<<"$out" && ok "the retry with the cut token pushes the commit made earlier (no second commit), and the cut is complete" || no "retry after the refusal: rc=$rc $out; $(cutstate)"
+
+# a cut approved with the push of the site branch (site_push true) never records the site step done without a push: after the release push the site push is refused, then the origin
+# remote is removed here; the retry with the cut token leaves the step pending and says why (it did not take the missing origin for a local-only success), and once origin is back
+# and takes the push the cut is complete
+mkcut cutgone; cutrun
+mkdir -p "$O/hooks"; printf '#!/bin/sh\nwhile read -r old new ref; do [ "$ref" != refs/heads/gh-pages ] || { echo "the site branch is refused here" >&2; exit 1; }; done\nexit 0\n' > "$O/hooks/pre-receive"; chmod +x "$O/hooks/pre-receive"
+out=$($REL finish 0.6.0 --plan "$CT" 2>&1); rc=$?
+GK=$(git -C "$R" rev-parse gh-pages)
+[ $rc = 1 ] && [ "$GK" != "$G0" ] && [ "$(cutstate)" = "start:done push:done finish:done site:pending" ] || no "(setup) the refused site push of cutgone: rc=$rc $out; $(cutstate)"
+git -C "$R" remote remove origin; rm -f "$O/hooks/pre-receive"
+out=$($REL site 0.6.0 --plan "$CT" 2>&1); rc=$?
+[ $rc != 0 ] && [ "$(cutstate)" = "start:done push:done finish:done site:pending" ] && grep -qi "origin" <<<"$out" && ! grep -q "nothing was pushed" <<<"$out" && ! grep -q "is complete: every step is done" <<<"$out" && [ "$(git -C "$O" rev-parse gh-pages)" = "$G0" ] \
+  && ok "a cut that approved the push of the site branch: with origin gone the retry leaves the site step pending, exits non-zero and says why" || no "missing origin on the retry: rc=$rc $out; $(cutstate)"
+git -C "$R" remote add origin "$O"
+out=$($REL site 0.6.0 --plan "$CT" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GK" ] && [ "$(cutstate)" = "start:done push:done finish:done site:done" ] \
+  && ok "with origin back the retry pushes the commit made earlier and the cut is complete" || no "retry with origin back: rc=$rc $out; $(cutstate)"
+# origin that vanishes after the commit of the site step was made (the gate has passed by then) leaves the step pending all the same, and finish says the release stands. A git in front
+# of the real one makes `git remote get-url origin` fail from the moment the site branch is moved
+mkdir -p "$T/shim2"
+printf '#!/usr/bin/env bash\ncase " $* " in *" update-ref refs/heads/gh-pages "*) : > "%s/gone.flag";; esac\nif [ -f "%s/gone.flag" ]; then case " $* " in *" remote get-url origin"*) exit 2;; esac; fi\nexec "%s" "$@"\n' "$T" "$T" "$RG" > "$T/shim2/git"; chmod +x "$T/shim2/git"
+rm -f "$T/gone.flag"
+mkcut cutrace; cutrun
+out=$(PATH=$T/shim2:$PATH $REL finish 0.6.0 --plan "$CT" 2>&1); rc=$?
+rm -f "$T/gone.flag"; GK=$(git -C "$R" rev-parse gh-pages)
+[ $rc = 1 ] && ohas refs/tags/0.6.0 && [ "$GK" != "$G0" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$G0" ] && [ "$(cutstate)" = "start:done push:done finish:done site:pending" ] && ! grep -q "is complete: every step is done" <<<"$out" \
+  && grep -q "^qargi: the release 0.6.0 is done and pushed and stands; only its site step failed" <<<"$out" \
+  && ok "origin that goes away after the site commit leaves the site step of the cut pending: the release stands, the commit stays local" || no "origin gone after the commit: rc=$rc $out; $(cutstate)"
+out=$($REL site 0.6.0 --plan "$CT" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GK" ] && [ "$(cutstate)" = "start:done push:done finish:done site:done" ] && ok "and the retry with origin there pushes it" || no "retry after the vanished origin: rc=$rc $out; $(cutstate)"
+
+# the ref journal cannot be written (its lock is a directory here): the push is made all the same, as journaling is best effort, but the verb never says that it journaled the push
+mkcut jfail
+out=$($REL site 0.5.0 2>&1); t=$(tok <<<"$out")
+JL=$T/s/ref-journal.jsonl.lock; rm -f "$JL"; mkdir "$JL"
+$REL site 0.5.0 --plan "$t" --approved go > "$T/o" 2>&1; rc=$?
+rmdir "$JL"
+GP=$(git -C "$R" rev-parse gh-pages)
+[ $rc = 0 ] && [ "$GP" != "$G0" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GP" ] && grep -q "^pushed gh-pages (${GP:0:7}) to origin\$" "$T/o" \
+  && grep -q "warning: the ref journal could not be written for refs/heads/gh-pages (release:site)" "$T/o" && ! grep -q "^journaled the push" "$T/o" \
+  && grep -q "^the push of gh-pages to origin could not be journaled (see above)" "$T/o" \
+  && ok "a journal that cannot be written: the push is made, the warning is printed, and the verb says the push could not be journaled, not that it was" || no "journal append failure: rc=$rc $(cat "$T/o")"
+[ "$(jq -c 'select(.verb == "release:site" and .project == "jfail" and has("remote"))' "$T/s/ref-journal.jsonl" 2>/dev/null | grep -c . || true)" = 0 ] && ok "(and no line of that push is in the journal)" || no "a journal line of the push exists: $(grep '"project":"jfail"' "$T/s/ref-journal.jsonl")"
+
+# origin is not asked (its fetch address does not answer) but takes the push (its push address works): the line starts at the remote-tracking ref and the message says that origin was not asked
+mkcut unasked
+git -C "$R" config remote.origin.pushurl "$O"; git -C "$R" remote set-url origin "$T/nowhere.git"
+out=$($REL site 0.5.0 2>&1); t=$(tok <<<"$out")
+$REL site 0.5.0 --plan "$t" --approved go > "$T/o" 2>&1; rc=$?
+GP=$(git -C "$R" rev-parse gh-pages)
+[ $rc = 0 ] && [ "$GP" != "$G0" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GP" ] && grep -q "^journaled the push of gh-pages to origin (${G0:0:7} to ${GP:0:7}) from the remote-tracking ref: origin was not asked (" "$T/o" && ! grep -q "so a run prepared before it still verifies" "$T/o" \
+  && ok "origin that does not answer but takes the push: the push is journaled from the remote-tracking ref, and the message says origin was not asked and promises nothing more" || no "unasked: rc=$rc $(cat "$T/o")"
+[ "$(jq -c --arg o "$G0" --arg n "$GP" 'select(.verb == "release:site" and .project == "unasked" and has("remote") and .old == $o and .new == $n)' "$T/s/ref-journal.jsonl" | wc -l)" = 1 ] && ok "(and the line is there)" || no "the journal line of the unasked push: $(grep unasked "$T/s/ref-journal.jsonl")"
 
 # origin took a commit on the site branch that the local one lacks: the push is rejected as non-fast-forward, the failure says to fetch and rebase; the release stands
 mkcut cutdiv; cutrun
@@ -278,6 +347,123 @@ out=$($REL finish 0.6.0 --plan "$CT" 2>&1); rc=$?
 [ $rc = 1 ] && ohas refs/tags/0.6.0 && [ "$(git -C "$O" rev-parse gh-pages)" = "$GD" ] && grep -q "^qargi: the push of gh-pages to origin failed:" <<<"$out" \
   && grep -q "^origin has commits on gh-pages that this one lacks: git -C $R fetch origin gh-pages, rebase gh-pages onto origin/gh-pages, then run this again" <<<"$out" && [ "$(cutstate)" = "start:done push:done finish:done site:pending" ] \
   && ok "a site push rejected as non-fast-forward suggests fetching the site branch and rebasing it; the release stands" || no "diverged site branch: rc=$rc $out"
+# the rejected push is not in the journal: no line goes from what origin had (the commit made elsewhere) to the commit that was refused, so a later forced update between the two is not explained by it
+[ "$(jq -c --arg o "$GD" 'select(.verb == "release:site" and .project == "cutdiv" and has("remote") and .old == $o)' "$T/s/ref-journal.jsonl" | wc -l)" = 0 ] && [ "$(jq -c 'select(.verb == "release:site" and .project == "cutdiv" and has("remote"))' "$T/s/ref-journal.jsonl" | wc -l)" = 0 ] \
+  && ok "the push that origin rejected leaves no line in the ref journal" || no "journal after the rejected push: $(grep cutdiv "$T/s/ref-journal.jsonl" | grep '"remote"')"
+
+# the approval binds the push of the site branch, its branch and its destination. The token of release site and the token of the cut carry whether the branch is pushed, the
+# branch and origin's address (as the ref journal spells it), and the cut's record keeps them: a change of site.branch, of origin's address, or an origin added or removed
+# after the plan needs a new plan
+setans() { jq "$1" "$T/c/projects/$QARGI_PROJECT.json" > "$T/x.json" && mv "$T/x.json" "$T/c/projects/$QARGI_PROJECT.json"; }
+mkcut toksite
+git -C "$R" remote remove origin
+out=$($REL site 0.5.0 2>&1); tl=$(tok <<<"$out")
+grep -q "^the repository has no origin remote: nothing is pushed" <<<"$out" || no "(setup) the local-only plan: $out"
+git -C "$R" remote add origin "$O"
+out=$($REL site 0.5.0 2>&1); tp=$(tok <<<"$out")
+[ -n "$tl" ] && [ -n "$tp" ] && [ "$tl" != "$tp" ] && ok "the token of a release site plan made with no origin is not the token of the plan made with one" || no "site tokens: local-only '$tl', with origin '$tp'"
+[ "$(git -C "$R" rev-parse gh-pages)" = "$G0" ] || no "(setup) gh-pages moved"
+out=$($REL site 0.5.0 --plan "$tl" --approved go 2>&1); rc=$?
+[ $rc != 0 ] && grep -q "refused \[plan-stale\].*site-push" <<<"$out" && [ "$(git -C "$R" rev-parse gh-pages)" = "$G0" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$G0" ] \
+  && ok "a release site plan made with no origin (nothing is pushed) is refused once origin exists: nothing was committed or pushed" || no "local-only plan with an origin: rc=$rc $out"
+git -C "$R" remote remove origin
+out=$($REL site 0.5.0 --plan "$tp" --approved go 2>&1); rc=$?
+[ $rc != 0 ] && grep -q "refused \[plan-stale\].*site-push" <<<"$out" && [ "$(git -C "$R" rev-parse gh-pages)" = "$G0" ] \
+  && ok "and a plan made with an origin is refused once origin is gone" || no "plan with an origin, origin removed: rc=$rc $out"
+git init -q --bare "$T/toksite-other.git"; git -C "$R" remote add origin "$T/toksite-other.git"
+out=$($REL site 0.5.0 --plan "$tp" --approved go 2>&1); rc=$?
+[ $rc != 0 ] && grep -q "refused \[plan-stale\].*site-dest" <<<"$out" && [ "$(git -C "$R" rev-parse gh-pages)" = "$G0" ] && ! git -C "$T/toksite-other.git" rev-parse -q --verify gh-pages >/dev/null \
+  && ok "a plan made for one origin is refused when origin is another repository: nothing was pushed there" || no "plan with an origin, another origin: rc=$rc $out"
+git -C "$R" remote set-url origin "$O"
+out=$($REL site 0.5.0 --plan "$tp" --approved go 2>&1); rc=$?
+GP=$(git -C "$R" rev-parse gh-pages)
+[ $rc = 0 ] && [ "$GP" != "$G0" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GP" ] && ok "with origin as planned the same plan applies and pushes" || no "plan applied with origin as planned: rc=$rc $out"
+# an address that only spells origin differently (a trailing slash: the same repository, as the ref journal spells it) is the same destination
+mkcut tokspell
+git -C "$R" remote set-url origin "$O/"
+out=$($REL site 0.5.0 2>&1); tq=$(tok <<<"$out")
+git -C "$R" remote set-url origin "$O"
+out=$($REL site 0.5.0 2>&1); tr=$(tok <<<"$out")
+[ -n "$tq" ] && [ "$tq" = "$tr" ] && ok "two spellings of one origin (the way url_key spells it) give one token" || no "two spellings of origin: '$tq' '$tr'"
+
+# the destination is where the push goes: a push address (remote.origin.pushurl, url.X.pushInsteadOf) or a second address of origin moves it while the fetch address stays, so the
+# plan made before is refused, and the same plan applies once the configuration is as it was
+mkcut tokpush
+out=$($REL site 0.5.0 2>&1); tp=$(tok <<<"$out")
+git init -q --bare "$T/tokpush-other.git"
+for how in pushurl pushinsteadof pushurl2 url2; do
+  case $how in
+    pushurl) git -C "$R" config remote.origin.pushurl "$T/tokpush-other.git";;
+    pushinsteadof) git -C "$R" config "url.$T/tokpush-other.git.pushInsteadOf" "$O";;
+    pushurl2) git -C "$R" config --add remote.origin.pushurl "$O"; git -C "$R" config --add remote.origin.pushurl "$T/tokpush-other.git";;
+    url2) git -C "$R" config --add remote.origin.url "$T/tokpush-other.git";;
+  esac
+  out=$($REL site 0.5.0 --plan "$tp" --approved go 2>&1); rc=$?
+  [ $rc != 0 ] && grep -q "refused \[plan-stale\].*site-dest" <<<"$out" && [ "$(git -C "$R" rev-parse gh-pages)" = "$G0" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$G0" ] && ! git -C "$T/tokpush-other.git" rev-parse -q --verify gh-pages >/dev/null \
+    && ok "a plan made before a push address was set ($how) is refused: nothing was committed or pushed" || no "plan after the push address ($how): rc=$rc $out"
+  git -C "$R" config --unset-all remote.origin.pushurl; git -C "$R" config --unset-all "url.$T/tokpush-other.git.pushInsteadOf"
+  git -C "$R" config --unset-all remote.origin.url; git -C "$R" config --add remote.origin.url "$O"
+done
+out=$($REL site 0.5.0 --plan "$tp" --approved go 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$(git -C "$R" rev-parse gh-pages)" ] && ok "with the push addresses as planned the same plan applies and pushes" || no "plan with the push addresses back: rc=$rc $out"
+
+# the token of the cut names the push, the branch and the destination when the cut has a site step, and the record keeps them; a project without a site step has the basis it had
+mkcut cutchg; cutrun
+CB=$(jq -r '[.lines[].label] | unique | sort | join(" ")' <<<"$($DA plan show "$CT" --json)")
+[ "$CB" = "allow-empty base branch date fix-paths head keep kind master project second site-branch site-dest site-push start-plan steps version" ] && ok "the plan of a cut with a site step has the lines site-push, site-branch and site-dest" || no "cut plan labels: $CB"
+CR=$T/s/release/cutchg-0.6.0.cut.json
+[ "$(jq -r '[.site_push, .site_branch, .site_origin] | join(" ")' "$CR")" = "true gh-pages ${O%.git}" ] && ok "the record of the approval keeps site_push, site_branch and site_origin (the destination as url_key spells it)" || no "cut record: $(jq -c '[.site_push, .site_branch, .site_origin]' "$CR")"
+setans '.site.branch = "docs-site" | .repo.long_lived += ["docs-site"] | .repo.detached += ["docs-site"]'; git -C "$R" branch docs-site gh-pages
+out=$($REL finish 0.6.0 --plan "$CT" 2>&1); rc=$?
+[ $rc != 0 ] && grep -q "cut-not-covering" <<<"$out" && grep -q "docs-site" <<<"$out" && [ -z "$(git -C "$R" tag -l 0.6.0)" ] && ! ohas refs/tags/0.6.0 && [ "$(cutstate)" = "start:done push:done finish:pending site:pending" ] \
+  && ok "site.branch changed after the plan: finish under the cut is refused before anything is merged, tagged or pushed" || no "finish after site.branch changed: rc=$rc $out; $(cutstate)"
+setans '.site.branch = "gh-pages"'
+git init -q --bare "$T/cutchg-other.git"; git -C "$R" remote set-url origin "$T/cutchg-other.git"
+out=$($REL finish 0.6.0 --plan "$CT" 2>&1); rc=$?
+[ $rc != 0 ] && grep -q "cut-not-covering" <<<"$out" && [ -z "$(git -C "$R" tag -l 0.6.0)" ] && [ "$(cutstate)" = "start:done push:done finish:pending site:pending" ] \
+  && ok "origin pointing elsewhere after the plan: finish under the cut is refused before anything moves" || no "finish after origin changed: rc=$rc $out; $(cutstate)"
+git -C "$R" remote remove origin
+out=$($REL finish 0.6.0 --plan "$CT" 2>&1); rc=$?
+[ $rc != 0 ] && grep -q "cut-not-covering" <<<"$out" && [ -z "$(git -C "$R" tag -l 0.6.0)" ] \
+  && ok "origin removed after the plan: finish under the cut is refused before anything moves" || no "finish after origin removed: rc=$rc $out"
+git -C "$R" remote add origin "$O"
+for how in pushurl pushinsteadof; do   # where the push goes, not the fetch address, is the destination the approval covered
+  case $how in
+    pushurl) git -C "$R" config remote.origin.pushurl "$T/cutchg-other.git";;
+    pushinsteadof) git -C "$R" config "url.$T/cutchg-other.git.pushInsteadOf" "$O";;
+  esac
+  out=$($REL finish 0.6.0 --plan "$CT" 2>&1); rc=$?
+  [ $rc != 0 ] && grep -q "cut-not-covering" <<<"$out" && [ -z "$(git -C "$R" tag -l 0.6.0)" ] && ! ohas refs/tags/0.6.0 && [ "$(cutstate)" = "start:done push:done finish:pending site:pending" ] \
+    && ok "a push address set after the plan ($how): finish under the cut is refused before it merges anything" || no "finish after the push address ($how): rc=$rc $out; $(cutstate)"
+  git -C "$R" config --unset-all remote.origin.pushurl; git -C "$R" config --unset-all "url.$T/cutchg-other.git.pushInsteadOf"
+done
+out=$($REL finish 0.6.0 --plan "$CT" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(cutstate)" = "start:done push:done finish:done site:done" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$(git -C "$R" rev-parse gh-pages)" ] \
+  && ok "with the site branch and origin as planned the same finish goes on, and does the site step" || no "finish with the answers back: rc=$rc $out; $(cutstate)"
+# the same for the site step run by its own entry after a failed push
+mkcut cutchg2; cutrun
+mkdir -p "$O/hooks"; printf '#!/bin/sh\nwhile read -r old new ref; do [ "$ref" != refs/heads/gh-pages ] || { echo "the site branch is refused here" >&2; exit 1; }; done\nexit 0\n' > "$O/hooks/pre-receive"; chmod +x "$O/hooks/pre-receive"
+$REL finish 0.6.0 --plan "$CT" >/dev/null 2>&1; rm -f "$O/hooks/pre-receive"
+[ "$(cutstate)" = "start:done push:done finish:done site:pending" ] || no "(setup) the site step of cutchg2 is not pending: $(cutstate)"
+GK=$(git -C "$R" rev-parse gh-pages)
+setans '.site.branch = "docs-site" | .repo.long_lived += ["docs-site"] | .repo.detached += ["docs-site"]'; git -C "$R" branch docs-site "$G0"
+out=$($REL site 0.6.0 --plan "$CT" 2>&1); rc=$?
+[ $rc != 0 ] && grep -q "cut-not-covering" <<<"$out" && [ "$(git -C "$R" rev-parse docs-site)" = "$G0" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$G0" ] && [ "$(cutstate)" = "start:done push:done finish:done site:pending" ] \
+  && ok "site.branch changed after the plan: the retry of the site step under the cut is refused, nothing is built on the other branch or pushed" || no "site retry after site.branch changed: rc=$rc $out; $(cutstate)"
+setans '.site.branch = "gh-pages"'
+git -C "$R" remote set-url origin "$T/cutchg-other.git"
+out=$($REL site 0.6.0 --plan "$CT" 2>&1); rc=$?
+[ $rc != 0 ] && grep -q "cut-not-covering" <<<"$out" && [ "$(git -C "$O" rev-parse gh-pages)" = "$G0" ] && [ "$(cutstate)" = "start:done push:done finish:done site:pending" ] \
+  && ok "origin pointing elsewhere after the plan: the retry of the site step is refused too" || no "site retry after origin changed: rc=$rc $out; $(cutstate)"
+git -C "$R" remote set-url origin "$O"
+out=$($REL site 0.6.0 --plan "$CT" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GK" ] && [ "$(cutstate)" = "start:done push:done finish:done site:done" ] \
+  && ok "with the answers and origin back the retry pushes the site and the cut is complete" || no "site retry with the answers back: rc=$rc $out; $(cutstate)"
+# a cut without a site step keeps its basis: no site line
+mkcut cutnosite; setans '.site.enabled = false'
+CPLAN=$($REL plan 0.6.0 --date 2026-04-01 2>&1); CT=$(tok <<<"$CPLAN")
+CB=$(jq -r '[.lines[].label] | unique | sort | join(" ")' <<<"$($DA plan show "$CT" --json)")
+[ "$CB" = "allow-empty base branch date fix-paths head keep kind master project second start-plan steps version" ] && ok "the plan of a cut without a site step has no site line: its basis is as it was" || no "cut plan labels without a site: $CB"
 
 # a finish cut off after its push resumes under the cut token and does the site step once
 mkcut cutoff; cutrun
