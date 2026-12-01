@@ -189,6 +189,13 @@ conf codex --tool "$T/cx.notmp" > "$T/cx.notmp.out" 2>&1; rc=$?
 { [ "$rc" = 0 ] && ! grep -q '^FAIL' "$T/cx.notmp.out" && grep -Eq '^ok +\[15\] .*write/tmp:tmp-on-disk' "$T/cx.notmp.out" && grep -Eq '^ok +\[15\] .*write/run:refused\(CONTRACT GIT TMP\)' "$T/cx.notmp.out"; } \
   && ok "codex that does not show tmp to a write run: a hidden TMP alone is made on disk and the run goes on (case 15)" || { no "codex without tmp shown: rc=$rc"; sed 's/^/     /' "$T/cx.notmp.out"; }
 
+# a scratch directory whose name holds pattern characters (the suite makes its directory under TMPDIR): case 15 compares the printed TMP line and the note as fixed strings,
+# so the run is the same as with a plain name; as patterns, a `[` or a `*` in the path made it fail with nothing wrong in the runtime
+mkdir -p "$T/[sq]*odd"
+TMPDIR="$T/[sq]*odd" conf codex > "$T/codex.odd.out" 2>&1; rc=$?
+{ [ "$rc" = 0 ] && ! grep -q '^FAIL' "$T/codex.odd.out" && grep -Eq '^ok +\[15\] .*write/tmp:tmp-on-disk' "$T/codex.odd.out"; } \
+  && ok "case 15 passes for a scratch path with pattern characters in it" || { no "codex under a scratch path with pattern characters: rc=$rc"; sed 's/^/     /' "$T/codex.odd.out"; }
+
 # a schema 2 definition whose models are inline (no catalog) is read the same way, and the effort rule is tried on its own models
 mkdir -p "$T/inline"; cp -R lib agents "$T/inline/"
 jq --slurpfile c lib/providers/catalogs/claude.json '.models = {pattern: $c[0].pattern, tiers: $c[0].tiers, effort: $c[0].effort}' \

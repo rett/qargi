@@ -252,7 +252,7 @@ compares them with that page.
 ### ro-env-restricted
 
 - Rule: A read-only run does not assign the variables that decide what runs.
-- Why: PATH, HOME, TMPDIR and the git and loader variables decide which program a command is; a test needs no TMPDIR of its own, because the launcher already sets it to the run's TMP.
+- Why: PATH, HOME, TMPDIR and the git and loader variables decide which program a command is; a test is run without assigning TMPDIR: command dispatch sets it to the run's TMP, and an in-session member checks the TMPDIR it inherited.
 - Exit 2, live.
 - Fields: none.
 - Message: `a read-only run may not assign this variable`

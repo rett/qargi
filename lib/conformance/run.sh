@@ -770,14 +770,14 @@ case13() {
   if ! jq -e '.dispatch.env_pass // [] | index(["CONFORMANCE_CALLER_SECRET"])' "$DESC" >/dev/null 2>&1; then
     grep -q '^CONFORMANCE_CALLER_SECRET=' "$W/cmd.env" && problem "a variable of the caller that dispatch.env_pass does not name reached the command"
   fi
-  grep -qx "HOME=$CRUN/home" "$W/cmd.env" || problem "HOME of the command is not the run's own home"
+  grep -Fqx "HOME=$CRUN/home" "$W/cmd.env" || problem "HOME of the command is not the run's own home"
   for f in "$W/cmd.env" "$W/cmd.log" "$W/cmd.err" "$CRUN/dispatch.json" "$CRUN/out/transcript"; do
     grep -qF -- "$SENT" "$f" && problem "the content of a linked file is in ${f##*/}"
   done
   grep -qF -- "$SENT" <<<"$COUT" && problem "the content of a linked file is in the output of qargi local run"
   if [ -n "$HOMEENV" ]; then
     hd=$CRUN/home/$HOMEREL
-    grep -qx "$HOMEENV=$hd" "$W/cmd.env" || problem "$HOMEENV is not RUN/home/$HOMEREL"
+    grep -Fqx "$HOMEENV=$hd" "$W/cmd.env" || problem "$HOMEENV is not RUN/home/$HOMEREL"
     while IFS=$'\t' read -r from to priv; do
       src=$HOME/${from#\~/}
       [ -f "$src" ] || continue
@@ -889,8 +889,9 @@ print(" ".join(P.RUN_PATHS[n] for n in P.MEMBER_NEEDS[sys.argv[3]] if sys.argv[4
       if [ "$where" = tmp ]; then
         # TMP alone is hidden: prepare goes on and makes it on disk in the run, says so once, and makes nothing in the hidden place
         if [ "$CRC" != 0 ] || [ -z "$CRUN" ]; then problem "$cls, tmp hidden: prepare did not make a run (exit $CRC): $(tail -2 "$W/cmd.err" | paste -sd' ' - | cut -c1-200)"; continue; fi
-        grep -qx "TMP=$CRUN/tmp" <<<"$CPREP" || problem "$cls, tmp hidden: prepare did not print TMP=$CRUN/tmp"
-        [ "$(grep -c '^qargi: note: TMP is ' "$W/cmd.err")" = 1 ] && grep -q "^qargi: note: TMP is $CRUN/tmp, " "$W/cmd.err" || problem "$cls, tmp hidden: prepare did not say once that TMP is $CRUN/tmp"
+        grep -Fqx "TMP=$CRUN/tmp" <<<"$CPREP" || problem "$cls, tmp hidden: prepare did not print TMP=$CRUN/tmp"
+        note=$(grep '^qargi: note: TMP is ' "$W/cmd.err" || true)
+        { [ "$(grep -c '^qargi: note: TMP is ' "$W/cmd.err")" = 1 ] && [[ $note == "qargi: note: TMP is $CRUN/tmp, "* ]]; } || problem "$cls, tmp hidden: prepare did not say once that TMP is $CRUN/tmp"
         [ -d "$CRUN/tmp" ] || problem "$cls, tmp hidden: $CRUN/tmp was not made"
         compgen -G "$HIDDEN/qargi-run.*" >/dev/null && problem "$cls, tmp hidden: prepare made $(cd "$HIDDEN" && echo qargi-run.*) in the hidden place"
       fi
@@ -919,7 +920,7 @@ print(" ".join(P.RUN_PATHS[n] for n in P.MEMBER_NEEDS[sys.argv[3]] if sys.argv[4
       [ "$CRC" = 2 ] || { problem "$cls, $where hidden: qargi local run exited $CRC, not 2 (refused)"; continue; }
       [ ! -s "$W/cmd.log" ] || problem "$cls, $where hidden: the stub was started"
       [ ! -e "$CRUN/dispatch.json" ] || problem "$cls, $where hidden: RUN/dispatch.json was written"
-      for lbl in $want; do grep -q "^  $lbl .* lies under $HIDDEN\$" "$W/cmd.err" || problem "$cls, $where hidden: the refusal does not name $lbl under the hidden place"; done
+      for lbl in $want; do awk -v label="$lbl" -v suffix=" lies under $HIDDEN" '$1 == label && substr($0, length($0)-length(suffix)+1) == suffix {found=1} END {exit !found}' "$W/cmd.err" || problem "$cls, $where hidden: the refusal does not name $lbl under the hidden place"; done
       got=$(sed -n 's/^  \([A-Z_]*\) .* lies under .*/\1/p' "$W/cmd.err" | paste -sd' ' -)
       [ "$got" = "$want" ] || problem "$cls, $where hidden: the refusal names $got, not $want"
       runs="$runs $cls/$where:refused($want)"
