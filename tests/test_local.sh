@@ -825,6 +825,7 @@ rbrun() { # slug -> a run under $T/rb with one commit, a manifest, a bundle besi
   echo "$1" > "$c/f-$1"; "$g" -C "$c" add "f-$1"; "$g" -C "$c" commit -q -m "work $1"; echo '{"status":"DONE"}' > "$r/out/manifest.json"; echo r > "$r/out/report.md"
   "$g" -C "$c" bundle create -q "$r/run.bundle" main..HEAD 2>/dev/null
   ln -s /etc/hostname "$r/out/link-out"
+  [ -z "${RBX:-}" ] || eval "$RBX"   # a command that puts more in OUT before verify saves it (a saved copy is never refreshed by a later verify)
   ./bin/qargi local verify "$r" > "$T/vout" 2>&1; echo "$r"
 }
 RB1=$(rbrun rb1); ID1=$(basename "$RB1"); SV1=$T/s/runs/$ID1
@@ -847,6 +848,35 @@ out=$(./bin/qargi local clean "$RB1" --discard 2>&1); rc=$?
   && [ "$(stat -c %a "$T/s/local-runs.jsonl")" = 600 ] && ! grep -q "$RB1" <<<"$(./bin/qargi local list)"; } \
   && ok "clean --discard of a vanished run removes its copy and keeps a cleaned registry entry (mode 600)" || no "discard gone (rc=$rc): $out"
 ./bin/qargi local clean "$RB1" --discard >/dev/null 2>&1 && ok "repeated cleanup is idempotent" || no "repeated cleanup refused"
+# a clean of a run whose directory is gone keeps the side files of its saved copy (<state>/runs/RUN-ID/out) like those of a live OUT: a proposed diff may be left nowhere else
+rbgone() { # slug OUT-COMMAND -> a run whose work is applied and merged, with what the command put in OUT in the saved copy, and no directory (the saved copy is all that is left of it)
+  local r id tr a
+  r=$(RBX=$2 rbrun "$1"); id=${r##*/}
+  [ -n "$r" ] && [ -f "$T/s/runs/$id/out/manifest.json" ] || return 1
+  a=$($LC -C "$T/r7" commit-tree -p main -m "applied $1" "$(git -C "$T/r7" rev-parse 'main^{tree}')"); git -C "$T/r7" update-ref "refs/heads/feature/$1" "$a"
+  record_applied "$r" "agent/$1" "$a"; printf 'agent/%s %s now\n' "$1" "$a" > "$T/s/runs/$id/applied"
+  tr=$(jq -r --arg r "$r" 'select(.run == $r) | .tmpdir' "$T/s/local-runs.jsonl"); rm -rf "$r" "$tr"
+  echo "$r"
+}
+RB6=$(rbgone rb6 'echo "proposed only in the saved copy" > "$r/out/proposed-saved.diff"; mkdir -p "$r/out/notes"; echo n > "$r/out/notes/n.txt"'); ID6=${RB6##*/}; SV6=$T/s/runs/$ID6; RB6K=$T/s/runs-kept/$ID6
+[ -n "$RB6" ] && [ ! -e "$RB6" ] && [ -f "$SV6/out/proposed-saved.diff" ] && ok "(fixture: a merged run with no directory whose saved copy holds a proposed diff)" || no "fixture rb6: $RB6 $(ls -A "$SV6/out" 2>&1)"
+out=$(./bin/qargi local clean "$RB6" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$SV6" ] && [ "$(cat "$RB6K/proposed-saved.diff")" = "proposed only in the saved copy" ] && [ "$(cat "$RB6K/notes/n.txt")" = n ] \
+  && grep -qxF "kept proposed-saved.diff: copied to $RB6K/proposed-saved.diff" <<<"$out" && grep -qxF "kept notes/n.txt: copied to $RB6K/notes/n.txt" <<<"$out" \
+  && [ "$(grep -c '^kept ' <<<"$out")" = 2 ] && grep -qxF "delete $RB6K when you no longer need these files (qargi never removes it)" <<<"$out" && grep -q "^cleaned $RB6 (directory gone) and its saved copy" <<<"$out" \
+  && [ ! -e "$RB6K/manifest.json" ] && [ ! -e "$RB6K/report.md" ] && [ ! -e "$RB6K/link-out" ] && [ -n "$(jq -r --arg r "$RB6" 'select(.run == $r) | .cleaned // empty' "$T/s/local-runs.jsonl")" ]; } \
+  && ok "a plain clean of a vanished run copies the side files of its saved copy to runs-kept before the copy is removed (the standard set and links are not copied)" || no "clean gone keeps (rc=$rc): $out $(find "$RB6K" 2>&1)"
+# the same rules as for a live OUT: a file over 64 MiB in the saved copy refuses a plain clean (nothing removed, the record and the copy stay) and --discard warns and drops it
+RB7=$(rbgone rb7 'echo small > "$r/out/a-small.txt"; truncate -s 65M "$r/out/b-huge.bin"'); ID7=${RB7##*/}; SV7=$T/s/runs/$ID7; RB7K=$T/s/runs-kept/$ID7
+[ -n "$RB7" ] && [ -f "$SV7/out/b-huge.bin" ] && ok "(fixture: a merged run with no directory whose saved copy holds a file over 64 MiB)" || no "fixture rb7: $RB7 $(ls -A "$SV7/out" 2>&1)"
+out=$(./bin/qargi local clean "$RB7" 2>&1); rc=$?
+{ [ "$rc" != 0 ] && [ -d "$SV7" ] && [ -f "$SV7/out/b-huge.bin" ] && [ ! -e "$RB7K" ] && [ -z "$(jq -r --arg r "$RB7" 'select(.run == $r) | .cleaned // empty' "$T/s/local-runs.jsonl")" ] \
+  && grep -qF 'b-huge.bin is 68157440 bytes, over the 64 MiB that clean keeps: nothing was removed.' <<<"$out"; } \
+  && ok "a saved copy with a file over 64 MiB refuses a plain clean of the vanished run: nothing is removed, nothing is copied" || no "clean gone, over the limit (rc=$rc): $out"
+out=$(./bin/qargi local clean "$RB7" --discard 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$SV7" ] && [ "$(cat "$RB7K/a-small.txt")" = small ] && [ ! -e "$RB7K/b-huge.bin" ] && grep -qF 'qargi: warning: not kept: b-huge.bin is 68157440 bytes, over the 64 MiB that clean keeps; it is dropped with ' <<<"$out" \
+  && grep -q '^kept a-small.txt: copied to ' <<<"$out"; } \
+  && ok "clean --discard of a vanished run keeps the small side file of its saved copy and drops the large one with a warning" || no "discard gone, over the limit (rc=$rc): $out"
 # a clean marks the registry's line cleaned and removes the saved copy: the run is not listed as gone afterwards
 RB2=$(rbrun rb2); SV2=$T/s/runs/$(basename "$RB2")
 ./bin/qargi local clean "$RB2" --discard >/dev/null 2>&1

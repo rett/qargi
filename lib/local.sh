@@ -327,10 +327,11 @@ save_run() {
 }
 # saved_of RUN -> the lead's saved copy of RUN ($DA_STATE/runs/<run id>), when there is one (a directory, not a link)
 saved_of() { local d=$DA_STATE/runs/${1##*/}; case ${1##*/} in qargi.??????) ;; *) return 0;; esac; [ -d "$d" ] && [ ! -L "$d" ] && echo "$d"; return 0; }
-# keep_side_files RUN [DISCARD]: before clean removes OUT, copy every regular file in it that is not part of the standard set (patches/, manifest.json, series.md,
+# keep_side_files RUN [DISCARD [OUT]]: before clean removes OUT, copy every regular file in it that is not part of the standard set (patches/, manifest.json, series.md,
 # log.txt, run.bundle, report.md, report.md.previous (the lead's set-aside of an earlier report), transcript, transcript.err) to $DA_STATE/runs-kept/<run id>/, at
 # the path it had in OUT (a member's proposed-*.diff, notes, a copy of a file it changed: what the lead may still need), and print one line for each, naming where
-# it went, once every copy has been made. A link is not copied (a link is no file of the member's work and is never followed). Both
+# it went, once every copy has been made. OUT is RUN/out unless the third word names another: clean of a run whose directory is gone keeps from the saved copy of
+# verify ($DA_STATE/runs/<run id>/out), which that clean removes. A link is not copied (a link is no file of the member's work and is never followed). Both
 # jobs are done by lib/keep_files.py. The inventory must be complete: a directory that cannot be read or a size that cannot be taken is a failure, never an empty
 # list. A file over KEEP_LIMIT bytes cannot be kept, and a copy that fails (no room, a link in place of a directory below runs-kept or of the name itself, a file that
 # grew past the limit) leaves nothing of itself behind and touches no earlier copy of the name (the file is written aside and renamed when complete): each stops
@@ -339,9 +340,9 @@ saved_of() { local d=$DA_STATE/runs/${1##*/}; case ${1##*/} in qargi.??????) ;; 
 # to remove when the files are no longer wanted.
 KEEP_LIMIT=$((64 * 1024 * 1024))
 keep_side_files() {
-  local run=$1 discard=${2:-} out id dest rel sz why nm nk=0 i n lines=() cr=() cn=() sofar='' inv='' errs='' rc=0 py res
+  local run=$1 discard=${2:-} out=${3:-} id dest rel sz why nm nk=0 i n lines=() cr=() cn=() sofar='' inv='' errs='' rc=0 py res
   py=$(dirname "$0")/keep_files.py
-  id=${run##*/}; out=$run/out; dest=$DA_STATE/runs-kept/$id
+  id=${run##*/}; [ -n "$out" ] || out=$run/out; dest=$DA_STATE/runs-kept/$id
   case $id in qargi.??????) ;; *) return 0;; esac
   [ -d "$out" ] && [ ! -L "$out" ] || return 0
   # the files to keep, by the name they have in OUT (a name with a control character is shown in the form printf %q gives it), from an inventory that was made whole or not at all
@@ -1646,6 +1647,8 @@ WRAP
         [ "$mrc" = 0 ] || die "$RUN's work (${atip:0:12}) is not merged into any branch yet: qargi feature merge NAME $_ab, then clean (--discard drops it on purpose)$(rwh=$(rewrite_hint "$rp" "$_ab"); [ -z "$rwh" ] || printf '\n%s' "$rwh")"
       fi
       tm_lap checks
+      # the saved copy goes with the run, and its OUT may hold the only copy of a member's side file (a proposed diff): kept like a live OUT, before any cleanup is recorded
+      [ -z "$sv" ] || keep_side_files "$RUN" "$DISCARD" "$sv/out"
       if [ "$LC_SCHEMA" = true ]; then
         clean_verb=clean-begin; [ -z "$DISCARD" ] || clean_verb=clean-discard
         lc "$clean_verb" "$RUN" >/dev/null && lc clean-stage "$RUN" >/dev/null || exit 3
