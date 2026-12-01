@@ -269,6 +269,32 @@ GK=$(git -C "$R" rev-parse gh-pages)
   && grep -q "is complete: every step is done" <<<"$out" && grep '"verb":"release:site"' "$T/s/audit.log" | grep -q '"approved":"ship the site too"' \
   && ok "the retry with the cut token builds, commits and pushes the site under the cut's words, and the cut is complete" || no "retry: rc=$rc $out; $(cutstate)"
 
+# the site step of a cut is pending (its build failed) and a later release has put its site on the site branch since: the retry with the cut's token is refused before anything is
+# built (the site of 0.6.0 would go on top of 0.7.0, and its push would be a fast-forward) and moves nothing; with nothing later on the branch the retry runs (above). The site of
+# 0.6.0 then takes its own plan, which says that it replaces the site of the later release
+mkcut cutlate broken; cutrun
+out=$($REL finish 0.6.0 --plan "$CT" 2>&1); rc=$?
+[ $rc = 1 ] && [ "$(cutstate)" = "start:done push:done finish:done site:pending" ] || no "(setup) the failed site build of cutlate: rc=$rc $out; $(cutstate)"
+git -C "$R" worktree add -q "$T/latewt" gh-pages && git -C "$T/latewt" rm -q site/pages/broken.md && jq '.release = "0.7.0"' "$T/latewt/site/site.json" > "$T/late.json" && cp "$T/late.json" "$T/latewt/site/site.json" \
+  && git -C "$T/latewt" commit -q -am "Site: built from release 0.7.0" && git -C "$R" worktree remove "$T/latewt" && git -C "$R" push -q origin gh-pages
+GL=$(git -C "$R" rev-parse gh-pages)
+out=$($REL site 0.6.0 --plan "$CT" 2>&1); rc=$?
+[ $rc != 0 ] && grep -q "cut-not-covering" <<<"$out" && grep -q "a later release, 0\.7\.0, is on the site branch (site/site\.json on gh-pages records it): the site of 0\.6\.0 would replace it, so the site of 0\.6\.0 takes its own plan and approval" <<<"$out" \
+  && [ "$(git -C "$R" rev-parse gh-pages)" = "$GL" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GL" ] && [ "$(git -C "$R" show gh-pages:site/site.json | jq -r .release)" = 0.7.0 ] \
+  && [ "$(git -C "$O" show gh-pages:site/site.json | jq -r .release)" = 0.7.0 ] && [ "$(cutstate)" = "start:done push:done finish:done site:pending" ] && [ "$(leftovers)" = 0 ] && [ "$(git -C "$R" worktree list | wc -l)" = 1 ] \
+  && ok "a pending site step of a cut is not retried with its token once a later release is on the site branch: refused, both site refs and site.json stay at the later release" || no "pending site step after a later release: rc=$rc $out; $(cutstate)"
+# the later release is on origin's site branch only (as the last push left it): the same refusal, naming origin/gh-pages
+git -C "$R" update-ref refs/heads/gh-pages "$GL^" "$GL"
+out=$($REL site 0.6.0 --plan "$CT" 2>&1); rc=$?
+[ $rc != 0 ] && grep -q "cut-not-covering" <<<"$out" && grep -q "a later release, 0\.7\.0, is on the site branch (site/site\.json on origin/gh-pages records it)" <<<"$out" \
+  && [ "$(git -C "$R" rev-parse gh-pages)" = "$(git -C "$R" rev-parse "$GL^")" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GL" ] && [ "$(cutstate)" = "start:done push:done finish:done site:pending" ] \
+  && ok "a later release known on origin's site branch refuses the retry as well" || no "later release on origin only: rc=$rc $out; $(cutstate)"
+git -C "$R" update-ref refs/heads/gh-pages "$GL"
+out=$($REL site 0.6.0 2>&1); rc=$?
+[ $rc = 0 ] && [ -n "$(tok <<<"$out")" ] && grep -q "^a later release, 0\.7\.0, is on the site branch (site/site\.json on gh-pages records it): this replaces the site of 0\.7\.0 with the site of 0\.6\.0, and the push puts it on origin\$" <<<"$out" \
+  && [ "$(git -C "$R" rev-parse gh-pages)" = "$GL" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GL" ] \
+  && ok "the own plan of release site says that it replaces the site of the later release" || no "own plan over a later release: rc=$rc $out"
+
 # origin refuses the push of the site branch (after taking the release): the release stands, the commit stays on the local site branch, the retry pushes it without a second commit
 mkcut cutrej; cutrun
 mkdir -p "$O/hooks"; printf '#!/bin/sh\nwhile read -r old new ref; do [ "$ref" != refs/heads/gh-pages ] || { echo "the site branch is refused here" >&2; exit 1; }; done\nexit 0\n' > "$O/hooks/pre-receive"; chmod +x "$O/hooks/pre-receive"
