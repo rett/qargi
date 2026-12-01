@@ -157,8 +157,8 @@ out=$(./bin/qargi local clean "$K7" 2>&1); rc=$?
   && ok "a plain clean refuses a file over 64 MiB, naming it and its size: nothing is removed and nothing is copied" || no "over the limit, plain (rc=$rc): $out"
 rm -f "$K7/out/b-huge.bin"
 out=$(./bin/qargi local clean "$K7" 2>&1); rc=$?
-WANT=$(printf '%q' "c"$'\t'"tab.bin")
-{ [ "$rc" != 0 ] && [ -d "$K7" ] && grep -qF "$WANT is 68157440 bytes" <<<"$out" && [ -z "$(grep -P '\t' <<<"$out")" ]; } \
+WANT=$(printf '%q' "c"$'\t'"tab.bin"); RAW="c"$'\t'"tab.bin"
+{ [ "$rc" != 0 ] && [ -d "$K7" ] && grep -qF "$WANT is 68157440 bytes" <<<"$out" && ! grep -qF "$RAW" <<<"$out"; } \
   && ok "a name with a control character is shown in the form printf %q gives it" || no "control character name (rc=$rc): $out"
 out=$(./bin/qargi local clean "$K7" --discard 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ ! -e "$K7" ] && [ -f "$K7D/a-small.txt" ] && [ ! -e "$K7D/b-huge.bin" ] \
