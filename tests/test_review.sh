@@ -528,6 +528,15 @@ out=$($DA review check "$R32/out" 2>&1); rc=$?
 { [ $rc = 0 ] && [ "$(scrubs "$out")" = 1 ] && grep -qx 'scrub: ok' <<<"$out"; } && ok "review.scrub runs in a checkout at the applied series with the range in its environment, and passes: scrub: ok" || no "scrub ok: rc=$rc $out"
 out=$($DA review check "$R32" 2>&1); rc=$?
 { [ $rc = 0 ] && grep -qx 'scrub: ok' <<<"$out"; } && ok "the scrub runs when the run directory is given instead of OUT" || no "scrub run dir: rc=$rc $out"
+# a series directory whose path holds pattern characters is a literal path, not a pattern: the take-in scrub still runs for it
+# (compgen -G "$SOUT/patches/*.patch" took "[sq]*odd" for a pattern, found no patch and skipped the scrub without a word; the check read the patches the same way)
+setans '.review.scrub = "echo odd scrub ran; exit 1"'
+PAT="$T/scr/[sq]*odd"; mkdir -p "$PAT"; NR_ARGS=(--scratch "$PAT"); R32P=$(newrun scrubpat); NR_ARGS=()
+case $R32P in "$PAT"/*) true;; *) no "(setup) the run is not under the pattern directory: $R32P";; esac
+out=$($DA review check "$R32P/out" 2>&1); rc=$?
+{ [ $rc = 1 ] && [ "$(scrubs "$out")" = 1 ] && grep -qx 'scrub: FAIL odd scrub ran' <<<"$out" && ! grep -q 'no patches' <<<"$out"; } \
+  && ok "the scrub runs for a series under a path with pattern characters ([sq]*odd)" || no "scrub in a pattern path: rc=$rc $out"
+$DA local clean "$R32P" --discard >/dev/null 2>&1 || rm -rf "$R32P"
 [ "$(refs_all)" = "$r0" ] && [ -z "$(git -C "$A" tag)" ] && ok "no ref, worktree or temporary directory is left behind" || no "left behind: $(refs_all)"
 # a run that was checked and never applied leaves the scrub record of review check; local clean removes the run and that record with it
 sok="$T/s/scrub_ok/${R32##*/}"
@@ -625,6 +634,9 @@ setans '.review.trailer_policy = "none"'
 setans '.review.scrub = "exit 1"'; mkdir -p "$T/rep2"; printf '# Findings\n\nnone\n\n# Checked\n\nnothing\n\nverdict: accept\n' > "$T/rep2/report.md"; printf '{"status":"DONE","commits":[]}\n' > "$T/rep2/manifest.json"
 out=$($DA review check "$T/rep2" 2>&1); rc=$?
 { [ $rc = 0 ] && ! grep -q '^scrub:' <<<"$out"; } && ok "a report-only run is not scrubbed" || no "report scrub: rc=$rc $out"
+# and its check says nothing on standard error: the test for patches went into OUT/patches, which a report-only OUT does not have ("cd: .../patches: No such file or directory")
+err=$($DA review check "$T/rep2" 2>&1 >/dev/null); rc=$?
+{ [ $rc = 0 ] && [ -z "$err" ]; } && ok "the check of a report-only OUT (no patches/) prints nothing on standard error" || no "report-only stderr: rc=$rc [$err]"
 # a member's own check (the member mark in its environment) neither runs the command nor makes the checkout, and does not fail for it
 MK=$T/scrub-ran; setans '.review.scrub = "touch '"$MK"'; exit 1"'
 R41=$(newrun membercheck)

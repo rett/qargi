@@ -86,7 +86,7 @@ def problems(path, root):
 
 def documents(root):
     return [p for p in [os.path.join(root, "README.md"), os.path.join(root, "CONTRIBUTING.md")] if os.path.isfile(p)] + \
-        sorted(glob.glob(os.path.join(root, "docs", "**", "*.md"), recursive=True))
+        sorted(glob.glob(os.path.join(glob.escape(root), "docs", "**", "*.md"), recursive=True))
 
 
 def table_rows(readme):
@@ -140,7 +140,7 @@ class DocsTree(unittest.TestCase):
             self.assertTrue(os.path.isfile(os.path.join(ROOT, m.group(1))), "%s does not exist" % m.group(1))
             listed.append(m.group(1))
         self.assertEqual(len(listed), len(set(listed)), "a topic is listed twice")
-        on_disk = sorted(os.path.relpath(p, ROOT) for p in glob.glob(os.path.join(ROOT, "docs", "*", "README.md")))
+        on_disk = sorted(os.path.relpath(p, ROOT) for p in glob.glob(os.path.join(glob.escape(ROOT), "docs", "*", "README.md")))
         self.assertEqual(sorted(listed), on_disk, "the Documentation table and the docs/<topic>/README.md files differ")
 
 

@@ -2593,6 +2593,49 @@ class Marshal(HookCase):
             res = self.call("Read", {"file_path": k}, **env)
             self.assertEqual(res.returncode, 2, (base, res.stderr))
 
+    def test_the_signing_key_is_named_from_a_directory_or_a_home_with_pattern_characters(self):
+        """A glob word names the key from a working directory or a HOME whose own path holds pattern characters ([, * or ?) as it does from a plain one: the
+        directory the member is in and the value of a variable are literal, only the word's own pattern is a pattern."""
+        self.make_key()
+        odd = os.path.join(self.conf, "[sq]*odd")                           # fnmatch reads this name as a pattern that does not match itself
+        os.makedirs(odd)
+        plain = os.path.join(self.conf, "plain")
+        os.makedirs(plain)
+        words = ["cat ../cred*/marshal_ed25519", "cat ../credentials/marshal_*", "cat ../cred*/marshal_ed2551?", "cat ../c*/marshal_{ed25519,x}",
+                 "cat ../cred*/${X:-ma}rshal_ed25519", "cat ../cred*/m$X"]
+        for c in words:
+            for cwd in (plain, odd):
+                res = self.bash(c, cwd=cwd)
+                self.assertEqual(res.returncode, 2, (c, cwd, res.stderr))
+                self.assertIn("signing key", res.stderr, (c, cwd))
+        for c in ("cat ../cred*/tok", "cat ../c*/marshalled", "cat ../cred*/to[k]"):          # the other credentials stay readable from there
+            res = self.bash(c, cwd=odd)
+            self.assertEqual(res.returncode, 0, (c, res.stderr))
+        self.assertEqual(self.call("Read", {"file_path": "../credentials/marshal_ed25519"}, cwd=odd).returncode, 2)
+        for name in ("[hm]*odd", "hm"):                                      # a HOME (the key is in HOME/.qargi/config) and a variable that hold pattern characters
+            home = os.path.join(self.t, name)
+            k = os.path.join(self.make_key(os.path.join(home, ".qargi/config")), "marshal_ed25519")
+            env = dict(HOME=home, QARGI_CONF=None, KEYHOME=home)
+            self.key_refused(["cat ~/.qargi/config/cred*/marshal_ed25519", "cat $HOME/.qargi/config/cred*/marshal_ed25519", "cat ${HOME}/.qargi/config/credentials/marshal_*",
+                              "cat $KEYHOME/.qargi/config/cred*/marshal_ed2551?", "cat %s" % k], env)
+            res = self.bash("cat $HOME/.qargi/config/cred*/${X:-ma}rshal_ed25519", **env)           # a name the guard cannot read to the end, in a directory a glob names
+            self.assertEqual(res.returncode, 2, (name, res.stderr))
+            self.assertIn("signing key", res.stderr, name)
+            for c in ("cat ~/.qargi/config/cred*/tok", "cat $KEYHOME/.qargi/config/credentials/marshalled"):
+                res = self.bash(c, **env)
+                self.assertEqual(res.returncode, 0, (name, c, res.stderr))
+
+    def test_a_variable_whose_value_is_a_glob_names_the_key_when_it_is_expanded_unquoted(self):
+        """bash globs an unquoted $X after it is expanded: a value with pattern characters in the hook's environment (XG=CONF/cred*) is a pattern there, and the
+        key it reaches is refused. The guard reads a word after its quotes are taken off, so a quoted "$XG" (a literal name in bash, which names no file here) is
+        read the same way and refused too: fail closed."""
+        cred = self.make_key()
+        env = dict(XG=os.path.join(self.conf, "cred*"), XK=os.path.join(cred, "marshal_*"))
+        self.key_refused(["cat $XG/marshal_ed25519", "cat ${XG}/marshal_*", "cp $XG/* %s/x" % self.t, "cat $XK", "base64 ${XK}", 'cat "$XG"/marshal_ed25519'], env)
+        for c in ("cat $XG/tok", "cat ${XG}/marshalled", 'cat "$XG/tok"'):               # the other credentials behind the same pattern stay readable
+            res = self.bash(c, **env)
+            self.assertEqual(res.returncode, 0, (c, res.stderr))
+
     def test_metadata_and_look_alikes_of_the_signing_key_stay_allowed(self):
         """Pin (passes before and after): the other credentials, names that only look like the key's and its metadata stay open."""
         cred = self.make_key()
@@ -5325,6 +5368,33 @@ class GlobsAndProtectedRoots(HookCase):
                   "cp /etc/hostname %s/.claude/skills/*/SKILL.md" % h, "tee %s/.claude/*/x/SKILL.md < /dev/null" % h, "rm -rf %s/.c*/skills" % h):
             r = self.bash(c)
             self.assertEqual(r.returncode, 2, (c, r.stderr))
+
+    def test_the_home_directory_with_pattern_characters_is_a_name_not_a_pattern(self):
+        """A home whose path holds [, * or ? (a directory `[hm]*odd`) is no pattern for the protected locations below it: the glob of the word is, as from a plain home."""
+        for name in ("hm", "[hm]*odd"):
+            home = os.path.join(self.t, name)
+            os.makedirs(os.path.join(home, ".claude/skills/x"))
+            for c in ("rm -rf $HOME/.claude/skil*", "rm -rf ~/.claude/s*", "rm -rf ${HOME}/.claude/sk*", "echo x > ~/.claude/skil*/x/SKILL.md", "mv ~/.cl*/skills /tmp/gone",
+                      "rm -rf ~/*"):
+                r = self.bash(c, HOME=home)
+                self.assertEqual(r.returncode, 2, (name, c, r.stderr))
+                self.assertIn("protected location", r.stderr, (name, c))
+            for c in ("ls ~/.claude/*", "rm -f ~/build/*", "cat ~/.claude/skills/*/SKILL.md"):
+                r = self.bash(c, HOME=home)
+                self.assertEqual(r.returncode, 0, (name, c, r.stderr))
+
+    def test_a_variable_whose_value_is_a_glob_reaches_a_protected_location_when_it_is_expanded_unquoted(self):
+        """An unquoted $X is globbed after it is expanded: a value with pattern characters (XS=$HOME/.claude/skil*) reaches the protected location it matches, as the
+        written-out glob does."""
+        env = dict(XS=os.path.join(self.home, ".claude/skil*"), XH=os.path.join(self.home, ".cl*"))
+        for c in ("rm -rf $XS", "echo x > ${XS}/x/SKILL.md", "rm -rf $XH/skills", "mv ${XH} /tmp/gone"):
+            r = self.bash(c, **env)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("protected location", r.stderr, c)
+        env["XB"] = os.path.join(self.clone, "bui*")
+        for c in ("rm -rf $XB", "rm -f ${XB}/*.o", "ls $XS"):                                # a glob that matches no protected location, and a read, stay allowed
+            r = self.bash(c, **env)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_a_glob_that_cannot_is_not(self):
         for c in ("rm -rf %s/build/*" % self.clone, "echo x > %s/skills/*/note" % self.clone, "rm -f %s/.claude/skills/p/*" % self.clone, "ls %s/.claude/*" % self.home,

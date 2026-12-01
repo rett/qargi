@@ -20,7 +20,7 @@ def run(cmd, *args):
 
 
 def kind_files():
-    return sorted(p for p in glob.glob(os.path.join(KINDS, "*.json")) if os.path.basename(p) != "MANIFEST.json")      # the manifest is no registry file
+    return sorted(p for p in glob.glob(os.path.join(glob.escape(KINDS), "*.json")) if os.path.basename(p) != "MANIFEST.json")      # the manifest is no registry file
 
 
 def registry(path):

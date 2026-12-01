@@ -893,7 +893,7 @@ print(" ".join(P.RUN_PATHS[n] for n in P.MEMBER_NEEDS[sys.argv[3]] if sys.argv[4
         note=$(grep '^qargi: note: TMP is ' "$W/cmd.err" || true)
         { [ "$(grep -c '^qargi: note: TMP is ' "$W/cmd.err")" = 1 ] && [[ $note == "qargi: note: TMP is $CRUN/tmp, "* ]]; } || problem "$cls, tmp hidden: prepare did not say once that TMP is $CRUN/tmp"
         [ -d "$CRUN/tmp" ] || problem "$cls, tmp hidden: $CRUN/tmp was not made"
-        (cd -- "$HIDDEN" && compgen -G 'qargi-run.*' >/dev/null) && problem "$cls, tmp hidden: prepare made $(cd "$HIDDEN" && echo qargi-run.*) in the hidden place"
+        (cd -- "$HIDDEN" && compgen -G 'qargi-run.*' >/dev/null) && problem "$cls, tmp hidden: prepare made $(cd -- "$HIDDEN" && echo qargi-run.*) in the hidden place"
       fi
       if [ -n "$want" ]; then
         [ "$CRC" = 2 ] && [ -z "$CRUN" ] || problem "$cls, $where hidden: prepare did not refuse before making a run (exit $CRC)"

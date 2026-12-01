@@ -299,7 +299,7 @@ def basis_store(token, specs, text, verb=None, target=None, state=None):
     os.makedirs(d, mode=0o700, exist_ok=True)
     os.chmod(d, 0o700)
     cutoff = time.time() - PLAN_DAYS * 86400
-    for p in glob.glob(os.path.join(d, "*.json")):          # a plan is kept seven days
+    for p in glob.glob(os.path.join(glob.escape(d), "*.json")):          # a plan is kept seven days
         try:
             if os.path.getmtime(p) < cutoff:
                 os.unlink(p)
@@ -481,7 +481,7 @@ KEY_RE = re.compile(r"(?:^|\s)([a-z][a-z0-9_]*)=")
 def raised(root):
     """[(path, line number, code, keys)] of every raise in lib/*.sh and lib/*.py."""
     out = []
-    for path in sorted(glob.glob(os.path.join(root, "lib", "*.sh")) + glob.glob(os.path.join(root, "lib", "*.py"))):
+    for path in sorted(glob.glob(os.path.join(glob.escape(root), "lib", "*.sh")) + glob.glob(os.path.join(glob.escape(root), "lib", "*.py"))):
         rel = os.path.relpath(path, root)
         with open(path, encoding="utf-8") as f:
             for n, line in enumerate(f, 1):
@@ -629,7 +629,7 @@ DIE_RE = re.compile(r"\bdie\s+[\"'$]")
 def die_sites(root):
     """{path: count} of the `die` calls of each lib/*.sh: unclassified refusals, a number that may only go down."""
     out = {}
-    for path in sorted(glob.glob(os.path.join(root, "lib", "*.sh"))):
+    for path in sorted(glob.glob(os.path.join(glob.escape(root), "lib", "*.sh"))):
         n = 0
         with open(path, encoding="utf-8") as f:
             for line in f:

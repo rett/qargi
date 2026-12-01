@@ -207,7 +207,7 @@ if [ "$verb" = check ]; then
   # that has patches, after the check above; a failing scrub fails the check
   if [ -n "$MCALL" ]; then
     echo "scrub: not run (a member's structural check; the lead's check runs it)"
-  elif [ "$rc" != 2 ] && [ -n "$SRUN" ] && compgen -G "$SOUT/patches/*.patch" >/dev/null && scrub_declared "$SRUN"; then
+  elif [ "$rc" != 2 ] && [ -n "$SRUN" ] && [ -d "$SOUT/patches" ] && (cd -- "$SOUT/patches" 2>/dev/null && compgen -G '*.patch' >/dev/null) && scrub_declared "$SRUN"; then
     if [ "$rc" != 0 ]; then echo "scrub: not run (the series check failed)"
     elif scrub_run "$SRUN" "$SOUT"; then scrub_ok_set "$SRUN" "$SOUT"   # review apply skips the scrub it has just seen pass for this series
     else rc=1; fi

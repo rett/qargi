@@ -179,6 +179,11 @@ class Render(unittest.TestCase):
             self.assertIn(t, out)
         self.assertNotIn("\033", out)
 
+    def test_local_clean_help_says_prepare_writes_a_generation_token_in_tmp(self):
+        """J3 binds TMP across prepare and launch with a token file; the help of `local clean` (and so the manual page) says so beside the identities."""
+        flat = " ".join(H.show_command("local", "clean").split())
+        self.assertIn("Prepare records RUN and TMP directory identities and writes a generation token in TMP (.qargi-generation) that a launch checks", flat)
+
     def test_every_command_and_verb_renders_within_the_width(self):
         for cmd in C.COMMANDS:
             txt = H.show_command(cmd)
@@ -1030,6 +1035,21 @@ class ProviderNameHelp(unittest.TestCase):
         r = subprocess.run([BIN, "provider", "layout", "claude"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(r.returncode, 1)
         self.assertIn("unknown provider 'claude'", r.stderr)
+
+
+class PatternCharactersInTheConfPath(unittest.TestCase):
+    def test_the_packs_of_the_library_are_listed_from_a_path_that_holds_pattern_characters(self):
+        """The completion of a skill or a tool names what the library holds, also when the conf path has a "[sq]*odd" in it (a path is not a pattern)."""
+        top = tempfile.mkdtemp(dir=os.environ["TMPDIR"])
+        self.addCleanup(lambda: shutil.rmtree(top, ignore_errors=True))
+        conf = os.path.join(top, "[sq]*odd", "c")
+        os.makedirs(os.path.join(conf, "packs", "skills", "pdf"))
+        os.makedirs(os.path.join(conf, "packs", "tools"))
+        open(os.path.join(conf, "packs", "tools", "github.json"), "w").close()
+        r = subprocess.run([sys.executable, "-I", "-c", "import json, sys; sys.path.insert(0, sys.argv[1]); import help as H; print(json.dumps(H.packs([])))", LIB],
+                           capture_output=True, text=True, env=dict(os.environ, QARGI_CONF=conf))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout), [["pdf", "skill"], ["github", "tool"]])
 
 
 if __name__ == "__main__":

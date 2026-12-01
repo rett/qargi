@@ -113,11 +113,11 @@ def uncommitted(out, status):
     if ch[1]:
         W("%s holds %d untracked file(s) no commit has (%s) and OUT holds no patches" % (clone, len(ch[1]), names(ch[1])))
 
-patches = sorted(glob.glob(os.path.join(run, "patches", "*.patch")))
+patches = sorted(glob.glob(os.path.join(glob.escape(run), "patches", "*.patch")))
 if not patches:
     # a review run returns a report, not patches
     # the report is report.md, or PREFIXreport.md when the task block gave an OUT_PREFIX (a team run: review--report.md)
-    for rep in sorted(glob.glob(os.path.join(run, "*report.md"))):
+    for rep in sorted(glob.glob(os.path.join(glob.escape(run), "*report.md"))):
         text = open(rep, errors="replace").read()
         if text.strip() and re.search(r"(?mi)^#+\s*findings\b", text):
             # the report is `# Findings`, `# Checked`, and a last line `verdict: accept` or `verdict: revise`; manifest.json travels with it
