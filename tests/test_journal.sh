@@ -790,6 +790,61 @@ out=$(verify "$RT"); rc=$?
 [ $rc = 0 ] && grep -qF "agent/pt moved by qargi test cut" <<<"$out" && ! grep -q "is not JSON" <<<"$out" \
   && ok "with the whole batch in the journal the same run verifies, and nothing is said about a line" || no "verify with the whole batch: rc=$rc $out"
 
+# --- a line journaled ahead of a push the lead makes by hand (release site): a run prepared after the line and before the push saw origin at the old value.
+# journal_push marks such a line "ahead":true and journal_steps reads it from up to AHEAD_WINDOW (7 days) before the run's start, on the remote side only, still
+# as a chain that starts at the value of the run's own snapshot. Every other line keeps the bound of the run's start.
+jp() { bash -c '. "$1/lib/lib.sh"; . "$1/lib/gitflow.sh"; REPO=$2; shift 2; journal_push "$@"' jp "$ROOT" "$A" "$@"; }
+[ "$(jq -c 'select(has("ahead"))' "$J" | wc -l)" = 0 ] && ok "(setup) no line before this part is marked ahead: feature finish, release push and finish, branch prune and ref note journal after the push" || no "(setup) a line is marked ahead: $(jq -c 'select(has("ahead"))' "$J" | head -n 2)"
+# aline BRANCH OLD NEW AGE [ahead]: the line of a push of a ref of origin journaled ahead of it (with a fifth word) or not, its epoch then made AGE seconds older
+aline() { jp "refs/heads/$1" "$2" "$3" release:site ${5:+ahead} 2>/dev/null || return 1; tamper ".epoch -= $4"; }
+# gpush BRANCH COMMIT: the lead pushes by hand
+gpush() { git -C "$A" push -q -f origin "$2:refs/heads/$1"; }
+# aheadrun NAME BRANCH OLD NEW AGE [ahead]: origin has OLD, the line OLD to NEW is journaled AGE seconds ago, and then a run is prepared (RUN)
+aheadrun() { gpush "$2" "$3"; aline "$2" "$3" "$4" "$5" "${6:-}" || no "(setup) journal line for $2"; RUN=$(mkrun "$1"); }
+g0=$(hand develop); g1=$(hand "$g0"); g1b=$(git -C "$A" commit-tree -p "$g0" -m "another commit" "$g0^{tree}")
+aheadrun ahead-run ghpa "$g0" "$g1" 3600 ahead
+[ "$(jq -c --arg o "$g0" --arg n "$g1" 'select(.ref == "refs/heads/ghpa" and .verb == "release:site" and .ahead == true and .remote == "origin" and .old == $o and .new == $n)' "$J" | wc -l)" = 1 ] \
+  && ok "journal_push with AHEAD writes one line of the push, from origin's value to the new commit, with remote origin and \"ahead\": true" || no "the ahead line: $(tail -n 1 "$J")"
+gpush ghpa "$g1"
+out=$(verify "$RUN"); rc=$?
+[ $rc = 0 ] && grep -q "ghpa on origin moved by qargi release site" <<<"$out" \
+  && ok "a run prepared after the ahead line (an hour older than the run) and before the push verifies after exactly that push, and names the verb" || no "ahead line, the push of that commit: rc=$rc $out"
+aheadrun ahead-other ghpb "$g0" "$g1" 3600 ahead
+gpush ghpb "$g1b"
+out=$(verify "$RUN"); rc=$?
+[ $rc != 0 ] && grep -qF "refs/heads/ghpb $g0 -> $g1b (not in the lead's ref journal)" <<<"$out" \
+  && ok "a different commit pushed than the one journaled is still refused" || no "ahead line, another commit pushed: rc=$rc $out"
+gpush ghpd "$g1b"; aline ghpd "$g0" "$g1" 3600 ahead   # origin had another value than the line's old one when the run was prepared
+RUN=$(mkrun ahead-wrong); gpush ghpd "$g1"
+out=$(verify "$RUN"); rc=$?
+[ $rc != 0 ] && grep -qF "refs/heads/ghpd $g1b -> $g1 (not in the lead's ref journal)" <<<"$out" \
+  && ok "an ahead line whose old value is not the run's snapshot does not explain the move (the chain starts at what the run saw)" || no "ahead line with another old value: rc=$rc $out"
+aheadrun ahead-stale ghpe "$g0" "$g1" $((8 * 86400)) ahead
+gpush ghpe "$g1"
+out=$(verify "$RUN"); rc=$?
+[ $rc != 0 ] && grep -qF "refs/heads/ghpe $g0 -> $g1 (not in the lead's ref journal)" <<<"$out" \
+  && ok "an ahead line more than 7 days older than the run does not explain the push" || no "stale ahead line: rc=$rc $out"
+aheadrun ahead-6d ghpf "$g0" "$g1" $((6 * 86400)) ahead
+gpush ghpf "$g1"
+out=$(verify "$RUN"); rc=$?
+[ $rc = 0 ] && ok "and one 6 days older does" || no "ahead line of 6 days: rc=$rc $out"
+aheadrun plain-line ghpg "$g0" "$g1" 3600
+gpush ghpg "$g1"
+out=$(verify "$RUN"); rc=$?
+[ $rc != 0 ] && grep -qF "refs/heads/ghpg $g0 -> $g1 (not in the lead's ref journal)" <<<"$out" \
+  && ok "a line of a ref of origin that is not marked ahead keeps the bound of the run's start" || no "plain line of origin before the run: rc=$rc $out"
+# a local ref: the field is not read there, whatever a line says
+git -C "$A" branch agent/lb develop; lb0=$(sha agent/lb); lb1=$(hand "$lb0")
+jl "$A" refs/heads/agent/lb "$lb0" "$lb1" test:ahead '' '' ahead && tamper '.epoch -= 3600'
+RUN=$(mkrun ahead-local); git -C "$A" update-ref refs/heads/agent/lb "$lb1" "$lb0"
+out=$(verify "$RUN"); rc=$?
+[ $rc != 0 ] && grep -qF "refs/heads/agent/lb $lb0 -> $lb1 (not in the lead's ref journal)" <<<"$out" \
+  && ok "a local ref keeps the bound of the run's start: an ahead line of it, an hour older than the run, explains nothing" || no "ahead line of a local ref: rc=$rc $out"
+# a line made after the run began is read as before, ahead or not
+gpush ghph "$g0"; RUN=$(mkrun ahead-after); jp refs/heads/ghph "$g0" "$g1" test:after >/dev/null 2>&1; gpush ghph "$g1"
+out=$(verify "$RUN"); rc=$?
+[ $rc = 0 ] && grep -q "ghph on origin moved by qargi test after" <<<"$out" && ok "a line made after the run began explains the push as it always did" || no "line after the run began: rc=$rc $out"
+
 # --- the guard protects the journal from a member; reading stays allowed
 RG=$(mkrun guard-run); cd "$RG/clone" || exit 1
 g() { # tool, json input -> exit status of the guard run in the clone, as a member would

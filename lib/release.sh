@@ -1666,7 +1666,9 @@ case $verb in
     cut_done site "" "$tc"
     # The push of the site branch is the lead's, by hand (release site never pushes), but it moves a ref of origin that a run prepared earlier knew: the line of
     # that push is journaled now, with the verb, from what origin has (asked live; the remote-tracking ref when origin does not answer) to the commit just made,
-    # so a run prepared before verifies once the lead pushes exactly that commit. A different commit pushed is not explained by it, and one never pushed does no harm.
+    # so a run prepared before verifies once the lead pushes exactly that commit. The line is marked "ahead" (journal_push): a run prepared after it and
+    # before the push, which saw origin at the old value, is explained by it too (journal_steps reads an ahead line from before the run's start). A
+    # different commit pushed is not explained by it, and one never pushed does no harm.
     remote_tip "$SITE_BR"
     case $RSTATE in
       found) srb0=$RTIP;;
@@ -1674,7 +1676,7 @@ case $verb in
       none) srb0=-;;
       *) srb0=$(remote_was "$SITE_BR");;
     esac
-    jok=0; [ "$srb0" = - ] || { journal_push "refs/heads/$SITE_BR" "$srb0" "$new" "release:site" && jok=1; }
+    jok=0; [ "$srb0" = - ] || { journal_push "refs/heads/$SITE_BR" "$srb0" "$new" "release:site" ahead && jok=1; }
     echo "built the site of $VER on $SITE_BR at ${new:0:7}; nothing was pushed"
     if [ "$srb0" != - ] && [ "$jok" = 1 ]; then
       if [ "$RSTATE" = unchecked ]; then   # the line starts at the remote-tracking ref, which may be older than origin's branch: it explains a push from there only

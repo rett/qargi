@@ -114,17 +114,21 @@ verified() { local f; f=$(rec "$1"); [ -f "$f" ] && jq -r --arg c "$TESTCMD" --a
 # changes explained. The one kind of line that no verb's own move stands behind is journal_reach's, below: the commits the lead made
 # with git on a branch that a verb then deletes.
 journal_ref() { journal_line "$1" "$2" "${3:-}" "${4:-}" "$5" ''; }
-# journal_push REF OLD NEW VERB -> the same for a ref of origin that VERB just pushed (NEW empty: deleted there). The line also
+# journal_push REF OLD NEW VERB [AHEAD] -> the same for a ref of origin that VERB just pushed (NEW empty: deleted there). The line also
 # carries remote "origin" and the origin URL as url_key writes it, so the run of a repository URL finds it. OLD is what origin had
 # (the remote-tracking ref after a fetch, or the live answer); when that was not so, the journal does not lead to origin's value
-# and verify names the change: the safe side.
+# and verify names the change: the safe side. With AHEAD (any text) the line is made ahead of a push that the verb does not make and the lead
+# makes by hand later: it carries "ahead":true, and journal_steps (lib/local.sh) reads such a line of a ref of origin from a little before the
+# start of a run too, because a run prepared between the line and the push saw origin at OLD. The callers: release site (verb release:site) is
+# the one that journals ahead; every other caller (feature finish and push, release push and finish, branch prune, ref note) journals after its own
+# push, or the lead's note after the lead's, and is read from the start of a run only.
 journal_push() {
   local u; u=$(g remote get-url origin 2>/dev/null) || u=''
-  journal_line "$REPO" "$1" "${2:-}" "${3:-}" "$4" "$(url_key "$u")"
+  journal_line "$REPO" "$1" "${2:-}" "${3:-}" "$4" "$(url_key "$u")" '' "${5:-}"
 }
-# journal_line REPO REF OLD NEW VERB URL [WHY]: one line; with URL a ref of origin, with WHY the reason the lead gave (qargi ref record).
+# journal_line REPO REF OLD NEW VERB URL [WHY [AHEAD]]: one line; with URL a ref of origin, with WHY the reason the lead gave (qargi ref record).
 # With OLD "-" the steps are read from standard input, one "OLD NEW" a line, and one journal line is written for each, all of REF and with
-# the same VERB, URL, WHY and time, appended together under one lock: the steps journal_reach writes (up to JOURNAL_REACH_MAX) cost one
+# the same VERB, URL, WHY, AHEAD (a non-empty text: the line carries "ahead":true, see journal_push) and time, appended together under one lock: the steps journal_reach writes (up to JOURNAL_REACH_MAX) cost one
 # append, not one each, and no other writer's line comes between them. One line is the same with one step.
 # What the append guarantees: under the lock every line is built first (a jq that fails part way writes none), and the journal then gets all of
 # them, with the newline that ends the last one, by one write(2) of one buffer (python3's os.write, on a descriptor opened with O_APPEND). Not
@@ -140,16 +144,16 @@ journal_push() {
 journal_line() {
   dry_stop journal_line
   local repo ref=$2 verb=$5 zero=0000000000000000000000000000000000000000 f=${DA_STATE:-}/ref-journal.jsonl
-  if [ "${3:-}" != - ]; then journal_line "$1" "$2" - '' "$5" "$6" "${7:-}" <<<"${3:-$zero} ${4:-$zero}"; return 0; fi
+  if [ "${3:-}" != - ]; then journal_line "$1" "$2" - '' "$5" "$6" "${7:-}" "${8:-}" <<<"${3:-$zero} ${4:-$zero}"; return 0; fi
   repo=$(readlink -f "$1" 2>/dev/null) || repo=$1
   [ -n "${DA_STATE:-}" ] && case $ref in refs/heads/?*|refs/tags/?*) ;; *) false;; esac \
     && ( umask 077; flock 9 || exit 4
          lines=$(jq -Rc --arg at "$(now)" --argjson ep "$(date +%s)" --arg v "$verb" --arg p "${PROJ:-}" --arg r "$repo" \
            --arg ref "$ref" --arg by "$(id -un 2>/dev/null || echo unknown)@$(hostname 2>/dev/null || echo unknown)" \
-           --arg u "$6" --arg w "${7:-}" \
+           --arg u "$6" --arg w "${7:-}" --arg ah "${8:-}" \
            'select(length > 0) | (. / " ") as [$o, $n]
             | {at:$at, epoch:$ep, verb:$v, project:$p, repo:$r, ref:$ref, old:$o, new:$n, by:$by}
-            + (if $u == "" then {} else {remote:"origin", url:$u} end) + (if $w == "" then {} else {why:$w} end)') || exit 1
+            + (if $u == "" then {} else {remote:"origin", url:$u} end) + (if $w == "" then {} else {why:$w} end) + (if $ah == "" then {} else {ahead:true} end)') || exit 1
          [ -n "$lines" ] || exit 0
          if [ -s "$f" ] && [ -n "$(tail -c 1 "$f")" ]; then lines=$'\n'$lines; fi
          printf '%s\n' "$lines" | python3 -I -c 'import os, sys
