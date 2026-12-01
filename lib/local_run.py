@@ -1506,7 +1506,7 @@ def launch_tmp(store, run):
     The registry names the pathname and private work.json (written once by prepare, read as lifecycle state) records the directory itself: its device and inode,
     those of its parent, the path. A launch takes the pathname only when the entry is still that directory: present, a directory and not a link, owned by the
     lead with mode 0700 (the owner and mode prepare made it with), the same inode in the same parent. A TMP that is missing, was replaced by another directory
-    or a link, or whose owner or mode differs is never given to a runtime as writable (TMPDIR of child_env, the writable root of a sandbox). build calls it first:
+    or a link, or whose owner or mode differs is never given to a runtime as writable (TMPDIR of child_env, the writable root of a sandbox). build calls it first (its refusal is raised after the check of the hidden places, which names a TMP that is a link into one):
     a real run holds the lifecycle lock there (lib/local.sh takes it for a real run only, so a --dry-run reads the record without it, as it reads the rest of
     the prepared state); run_started calls it again, with the lock, directly before the member is started, after any wait for the lane and the delivery."""
     registered = registry_tmp(run)
@@ -1653,7 +1653,12 @@ def build(run, project, runtime, cls, task_file, model, effort, timeout, keep):
     clone = os.path.join(run, "clone")
     # Only private authority may select or bind a prepared command request.
     store = A.Store(run)
-    tmp = launch_tmp(store, run)                         # the directory prepare made, shown to be it (identity, owner, mode), else a refusal
+    try:
+        tmp, tmp_refusal = launch_tmp(store, run), None  # the directory prepare made, shown to be it (identity, owner, mode), else a refusal
+    except Stop as e:
+        # the refusal waits for the hidden-path check below: a TMP that is a link into a place the sandbox hides is refused for the places it names
+        # (the same refusal names CONTRACT and GIT too when they lie there), and any other TMP that is not the one prepare made is refused right after
+        tmp, tmp_refusal = registry_tmp(run) or os.path.join(run, "tmp"), e
     row = store.registry()
     request = None
     prepared = None
@@ -1756,6 +1761,8 @@ def build(run, project, runtime, cls, task_file, model, effort, timeout, keep):
     hidden = P.hidden_run_paths(disp, cls, {"clone": clone, "contract": os.path.join(run, "contract"), "git": os.path.join(run, "git"), "out": out, "tmp": tmp})
     if hidden:
         fail(P.hidden_message(runtime, cls, hidden, disp))
+    if tmp_refusal is not None:
+        raise tmp_refusal
     if task_file is None:
         task_text = read_run_file(os.path.join(run, "task.md"), MAX_TASK, "the task block")
         if not task_text:
