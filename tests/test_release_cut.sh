@@ -419,12 +419,24 @@ $REL start 0.2.0 --plan "$lt" >/dev/null 2>&1; $REL verify 0.2.0 >/dev/null 2>&1
 LO=$T/lateorigin-origin.git; git init -q --bare "$LO"; git -C "$R" remote add origin "$LO"; git -C "$R" push -q origin master develop gh-pages
 G0=$(git -C "$R" rev-parse gh-pages)
 git -C "$R" push -q origin release/0.2.0
+# the plan said nothing is pushed, so an origin added since is a push the approval did not cover: finish under the cut is refused before it merges, tags or pushes anything, and the
+# release takes its own plan
 out=$($REL finish 0.2.0 --plan "$lt" 2>&1); rc=$?
-[ "$rc" = 0 ] && git -C "$LO" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && [ "$(git -C "$R" rev-parse gh-pages)" = "$G0" ] && [ "$(git -C "$LO" rev-parse gh-pages)" = "$G0" ] && grep -q "^next: qargi release site 0.2.0\$" <<<"$out" \
-  && ok "a cut planned with no origin and an origin added later: finish pushes the release but not the site; the site branch is untouched" || no "late origin: rc=$rc $out"
+[ "$rc" = 1 ] && grep -q "cut-not-covering" <<<"$out" && grep -q "no origin remote" <<<"$out" && ! git -C "$LO" rev-parse -q --verify refs/tags/0.2.0 >/dev/null 2>&1 && [ -z "$(git -C "$R" tag -l 0.2.0)" ] \
+  && [ "$(git -C "$R" rev-parse gh-pages)" = "$G0" ] && [ "$(git -C "$LO" rev-parse gh-pages)" = "$G0" ] && [ "$(git -C "$LO" rev-parse master)" = "$(git -C "$R" rev-parse master)" ] \
+  && ok "a cut planned with no origin and an origin added later: finish under the cut is refused, nothing is merged, tagged or pushed" || no "late origin: rc=$rc $out"
+# the other way: a cut planned with an origin (a push step), the origin removed since
+mk lostorigin with-origin
+$REL verify 0.2.0 >/dev/null 2>&1
+out=$($REL plan 0.2.0 --date 2026-03-04 2>&1); lo=$(tok <<<"$out")
+$REL plan 0.2.0 --date 2026-03-04 --plan "$lo" --approved "ship it" >/dev/null 2>&1
+$REL start 0.2.0 --plan "$lo" >/dev/null 2>&1; $REL push 0.2.0 --plan "$lo" >/dev/null 2>&1
+git -C "$T/lostorigin" remote remove origin
+out=$($REL finish 0.2.0 --plan "$lo" 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q "cut-not-covering" <<<"$out" && [ -z "$(git -C "$T/lostorigin" tag -l 0.2.0)" ] && [ "$(git -C "$T/lostorigin" rev-parse master)" = "$(git -C "$T/lostorigin-origin.git" rev-parse master)" ] \
+  && ok "a cut planned with an origin and the origin removed later: finish under the cut is refused before anything is merged or tagged" || no "lost origin: rc=$rc $out"
 
-# a cut record that says site_push true but whose steps have no push (a hand-edited record: the approval covers the push of the site branch only for a cut that pushes): finish does not run
-# the site step, and site --plan CUT is refused
+# a cut record that says site_push true but whose steps have no push (a hand-edited record: the approval covers the push of the site branch only for a cut that pushes): finish under the cut is refused (its steps have no push, and origin exists), and once the release is made by its own plan site --plan CUT is refused
 mk nopushstep with-origin
 R=$T/nopushstep
 git -C "$R" checkout -q --orphan gh-pages && git -C "$R" rm -rq --cached . && git -C "$R" clean -fdxq
@@ -441,9 +453,10 @@ jq '.steps = ["start", "finish", "site"]' "$T/s/release/nopushstep-0.2.0.cut.jso
 [ "$(jq -r '.site_push' "$T/s/release/nopushstep-0.2.0.cut.json")" = true ] || no "(setup) site_push is not true in the record"
 $REL start 0.2.0 --plan "$nt" >/dev/null 2>&1; git -C "$R" push -q origin release/0.2.0
 out=$($REL finish 0.2.0 --plan "$nt" 2>&1); rc=$?
-[ "$rc" = 0 ] && git -C "$O" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && [ "$(git -C "$R" rev-parse gh-pages)" = "$G0" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$G0" ] \
-  && grep -q "^next: qargi release site 0.2.0" <<<"$out" && ! grep -q "^site runs under the cut" <<<"$out" \
-  && ok "a record with site_push true and no push step: finish does not run the site step, the site branch is untouched, and it ends with the next line" || no "finish with site_push and no push step: rc=$rc $out"
+[ "$rc" = 1 ] && grep -q "cut-not-covering" <<<"$out" && [ -z "$(git -C "$R" tag -l 0.2.0)" ] && [ "$(git -C "$R" rev-parse gh-pages)" = "$G0" ] \
+  && ok "a record whose steps have no push, with an origin: finish under the cut is refused before anything moves" || no "finish under a record with no push step: rc=$rc $out"
+ft=$($REL finish 0.2.0 2>&1 | tok); $REL finish 0.2.0 --plan "$ft" --approved "its own plan" >/dev/null 2>&1   # the release goes by its own plan, and the cut records it
+[ "$(git -C "$O" rev-parse gh-pages)" = "$G0" ] && git -C "$O" rev-parse -q --verify refs/tags/0.2.0 >/dev/null || no "(setup) the own-plan finish of nopushstep: $($REL finish 0.2.0 2>&1 | tail -3)"
 out=$($REL site 0.2.0 --plan "$nt" 2>&1); rc=$?
 [ "$rc" = 1 ] && grep -q "has no push step" <<<"$out" && [ "$(git -C "$R" rev-parse gh-pages)" = "$G0" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$G0" ] \
   && ok "site --plan CUT is refused for such a record: nothing was committed or pushed" || no "site under a record with no push step: rc=$rc $out"

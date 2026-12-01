@@ -265,7 +265,9 @@ refusal changes nothing.
    `site` step and the repository had an origin when the cut was approved (the approval records `site_push: true`, with the site branch
    and origin's address as the ref journal spells it, which are also in the token of the plan; a cut approved without an origin, or before
    this field existed, records or has none), `finish` does the site step itself, in the same command and under the
-   same approval, once its own push (master, the second target and the tag) is made and final: it builds the site of the new tag, commits
+   same approval, once its own push (master, the second target and the tag) is made and final (`finish` under a cut is refused, `cut-not-covering`,
+   before it merges, tags or pushes anything, when the cut's steps and the repository disagree about origin: a cut planned with no origin whose repository
+   has one now, or a cut planned with an origin that has none now; the plan said what is pushed, and that no longer holds): it builds the site of the new tag, commits
    it on the site branch and pushes the site branch to origin as it stands then, with any local commits on it that origin does not have.
    Without that record, `finish` does not run the site step, ends with `next: qargi release site VERSION`, and `release site --plan TOKEN`
    is refused (`cut-not-covering`): the site step takes its own plan and approval, which show the push. If the site step fails (the build, a missing site branch,

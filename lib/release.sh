@@ -1064,6 +1064,15 @@ cut_why() {
       if [ "$h" != "$anchor" ]; then CW_CODE=cut-branch-moved CW_ARGS=(ref="$BR") CW_TEXT="$BR is at ${h:0:7}, not at ${anchor:0:7} where the cut left it (the head the pull request's checks ran on): something was committed on it"
       elif [ "$(sha_of master)" != "$(cut_get .master_sha)" ]; then CW_CODE=cut-branch-moved CW_ARGS=(ref=master) CW_TEXT="master is at $(sha_of master | cut -c1-7), not at $(cut_get .master_sha | cut -c1-7) where the plan showed it"
       elif [ "$second" != "$(cut_get .second)" ]; then CW_CODE=cut-not-covering CW_ARGS=(step=finish) CW_TEXT="the second merge goes into $second, the plan said $(cut_get .second)"; fi
+      # the cut's push step and the origin remote must agree: finish pushes master, the second target and the tag whenever origin exists, and the plan of a cut with no push step said
+      # nothing is pushed (and one with a push step, that they are pushed to origin)
+      if [ -z "$CW_CODE" ]; then
+        if jq -e '.steps | index("push") != null' "$CUTREC" >/dev/null 2>&1; then
+          g remote get-url origin >/dev/null 2>&1 || { CW_CODE=cut-not-covering CW_ARGS=(step=finish) CW_TEXT="the cut was planned with an origin remote (its steps push), and this repository has no origin remote now: finish would push nothing, which is not the plan the approval covered"; }
+        elif g remote get-url origin >/dev/null 2>&1; then
+          CW_CODE=cut-not-covering CW_ARGS=(step=finish) CW_TEXT="the cut was planned with no origin remote (its plan said nothing is pushed), and this repository has one now: finish would push master, $second and the tag $VER, which the approval did not cover"
+        fi
+      fi
       # a finish that goes on to the site step does so under the approval of its push: the branch, origin and its address are what the plan showed, before anything is merged, tagged or pushed
       if [ -z "$CW_CODE" ] && jq -e '(.steps | index("site") != null) and (.steps | index("push") != null) and (.site_push == true)' "$CUTREC" >/dev/null 2>&1; then cut_site_why; fi;;
     site)
