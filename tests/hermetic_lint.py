@@ -72,13 +72,52 @@ def in_loop_py(lines, i):
 LOOP_WORD = re.compile(r"(?:^|[;&|({)}])\s*(for|while|until|done|do)\b(?![-\w./])")
 
 
-HEREDOC = re.compile(r"""<<(-?)[ \t]*(?:'([^']*)'|"([^"]*)"|\\?([A-Za-z_]\w*))""")
+HEREDOC = re.compile(r"<<(-?)[ \t]*")
+# the characters that end a shell word when no quote is open
+WORD_END = " \t\n;&|()<>"
 # a `do` that opened this many lines back or more and has no `done` yet counts for nothing: the longest loop of the tests is under forty lines, and
 # a `do` that the reader took for a loop but is not (a word in text it did not understand) must not open one for the rest of the file
 MAX_LOOP_LINES = 100
 # a quoted string of several lines that is not closed within this many lines is not followed (the longest of the tests is far shorter): a quote that the reader
 # paired wrongly cannot swallow the rest of the file
 MAX_STRING_LINES = 100
+
+
+def heredoc_word(text, k):
+    """The delimiter word of a here-document that begins at column k of text, as (word, end): the whole shell word, up to a space or one of ; & | ( ) < >, with
+    its quotes and backslashes removed as the shell removes them (`true-data` is one word, `"a b"` and `a\\ b` are the word `a b`, `'x'y` is `xy`); end is the column after
+    it. None when the line does not say what the word is (no word, a quote that does not close on the line, a backslash at the end of the line, a `$'` or `$"`
+    quote, a backtick): the line is then read without a here-document, as before."""
+    word, i, quoted = [], k, False
+    while i < len(text) and text[i] not in WORD_END:
+        c = text[i]
+        if c == "'":
+            j = text.find("'", i + 1)
+            if j < 0:
+                return None
+            word.append(text[i + 1:j])
+            i, quoted = j + 1, True
+        elif c == '"':
+            i, quoted = i + 1, True
+            while i < len(text) and text[i] != '"':
+                if text[i] == "\\" and text[i + 1:i + 2] in ("$", "`", '"', "\\"):
+                    i += 1
+                word.append(text[i])
+                i += 1
+            if i >= len(text):
+                return None
+            i += 1
+        elif c == "\\":
+            if i + 1 >= len(text):
+                return None
+            word.append(text[i + 1])
+            i, quoted = i + 2, True
+        elif c == "`" or (c == "$" and text[i + 1:i + 2] in ("'", '"')):
+            return None
+        else:
+            word.append(c)
+            i += 1
+    return ("".join(word), i) if i > k and (word or quoted) else None
 
 
 def scan_line(text, q=""):
@@ -89,7 +128,8 @@ def scan_line(text, q=""):
     `done` or `for` in a comment (`start_it   # it starts the job; do not wait here`) or in a message (`no "the step failed (do it again)"`) opens and
     closes nothing); tail is the text of the quote still open at the end, q the stack that is still open there (empty when no quote is), qcol the column of
     the quote that opened it (-1 when it opened on an earlier line); closed is whether the quote that was open at the start closes on this line; heredocs
-    the (strip tabs, word) of each here-document the line starts (not inside arithmetic or directly inside a quote: one in a `$( )` that is in a string is one)."""
+    the (strip tabs, word) of each here-document the line starts (not inside arithmetic or directly inside a quote: one in a `$( )` that is in a string is one;
+    the word is the whole delimiter word, see heredoc_word, and a here-document whose word cannot be read is none)."""
     out, buf, docs, st = [], [], [], q
     closed = opened = False
     qcol, k = -1, 0
@@ -176,10 +216,11 @@ def scan_line(text, q=""):
             elif (c == "<" and text.startswith("<<", k) and text[k:k + 3] != "<<<" and (k == 0 or text[k - 1] != "<")
                   and "a" not in st):
                 m = HEREDOC.match(text, k)
-                if m:
-                    docs.append((m.group(1) == "-", next(g for g in m.group(2, 3, 4) if g is not None)))
+                w = heredoc_word(text, m.end())
+                if w:
+                    docs.append((m.group(1) == "-", w[0]))
                     out.append(" ")
-                    k = m.end()
+                    k = w[1]
                     continue
                 out.append(c)
             else:

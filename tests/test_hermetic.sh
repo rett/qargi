@@ -518,6 +518,70 @@ print(max([region.count(r) for r in region if r and r[0] == "s"] or [0]))
 [ "$(grep -c : <<<"$lint")" = 15 ] && ! grep -q '^test_open.sh' <<<"$lint" \
   && ok "lint: the waits of a fake's own loop (in a here-document, in a string) and a wait in a loop around a here-document are not findings" || no "lint: here-document samples: $lint"
 
+# the delimiter of a here-document is the whole shell word (`true-data` is not `true`; a quoted or escaped word is the word without its quotes). Each sample is a loop
+# that the word closes (its body ends at the whole word, and the `done` after it is code), then a fixed wait that must be found; the line that follows it is the word
+# that a reader of its first letters would take, which would then hide the `done` and the wait. The samples are written with SLEEP for the word.
+mkdir -p "$T/lintcont"
+sed 's/SLEEP/sleep/g' > "$T/lintcont/test_word.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: the delimiter of a here-document is the whole word, so its body ends at that word and the done after it closes the loop. Not run.
+. tests/hermetic.sh
+for item in one; do
+  cat <<true-data
+sample
+true-data
+done
+SLEEP 1
+true
+for item in one; do
+  cat <<x.y
+sample
+x.y
+done
+SLEEP 1
+x
+for item in one; do
+  cat <<7z
+sample
+7z
+done
+SLEEP 1
+7
+for item in one; do
+  cat <<a\ b
+sample
+a b
+done
+SLEEP 1
+a
+for item in one; do
+  cat <<"q r"
+sample
+q r
+done
+SLEEP 1
+q
+for item in one; do
+  cat <<'s'-t
+sample
+s-t
+done
+SLEEP 1
+s
+EOF
+lint=$(python3 -I tests/hermetic_lint.py "$T/lintcont" 2>&1)
+[ "$(grep -c '^test_word.sh:[0-9]*: sleep:' <<<"$lint")" = 6 ] && [ "$(grep -c : <<<"$lint")" = 6 ] \
+  && ok "lint: a fixed wait after a here-document whose delimiter is a whole word that begins like a shorter one (true-data, x.y, 7z, a\\ b, \"q r\", 's'-t) is found, six of six" || no "lint: delimiter word waits found: $lint"
+python3 -I - <<'PY' && ok "lint: heredoc_word reads the whole word, removes its quotes, and declines a word it cannot read" || no "lint: heredoc_word"
+import sys
+sys.path.insert(0, "tests")
+import hermetic_lint as h
+for text, want in (("true-data", ("true-data", 9)), ("EOF;", ("EOF", 3)), ("'a b'c; x", ("a bc", 6)), ('"q r")', ("q r", 5)), ("a\\ b x", ("a b", 4)),
+                   ('""', ("", 2)), ("A|B", ("A", 1)), ("", None), (" x", None), ("'open", None), ('"open', None), ("a\\", None), ("$'a'", None), ("a`b`", None)):
+    got = h.heredoc_word(text, 0)
+    assert got == want, (text, got, want)
+PY
+
 # CONTRIBUTING.md lists the rules of the lint and the legacy lint: a rule added to the code must be named there
 missing=''
 for r in $(python3 -I -c 'import sys; sys.path.insert(0, "tests"); import hermetic_lint; print(*hermetic_lint.RULES)'); do
