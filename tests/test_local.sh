@@ -1020,6 +1020,17 @@ out=$(./bin/qargi local clean "$R2" 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ ! -e "$R2" ] && [ "$(cat "$R2K/proposed.diff")" = "$(printf 'p\nlead-notes')" ] && [ "$(cat "$R2K/proposed.diff.live")" = lead-2 ] \
   && [ "$(cat "$R2K/proposed.diff.live.2")" = p ] && [ "$(cat "$R2K/new.txt")" = new ] && grep -qxF "kept proposed.diff: copied to $R2K/proposed.diff.live.2" <<<"$out"; } \
   && ok "a resumed clean never copies over a kept file the lead changed: the copy takes the next free name" || no "re-keep over the lead's edit (rc=$rc): $out $(grep -r . "$R2K" 2>&1)"
+# the refusals of the resume of a cleanup begun as a plain clean do not offer --discard, which that resume refuses; those of one begun as a discard still do
+R3=$(rvlive r3 ''); intent "$R3"; truncate -s 65M "$R3/out/huge.bin"
+out=$(./bin/qargi local clean "$R3" 2>&1); rc=$?
+{ [ "$rc" != 0 ] && [ -d "$R3" ] && grep -qF 'huge.bin is 68157440 bytes, over the 64 MiB that clean keeps: nothing was removed. Move it out of OUT (or delete it), then clean again' <<<"$out" && ! grep -qF -- '--discard' <<<"$out"; } \
+  && ok "the refusal of a resumed plain clean does not offer --discard" || no "plain resume refusal offers --discard (rc=$rc): $out"
+rm -f "$R3/out/huge.bin"; ./bin/qargi local clean "$R3" >/dev/null 2>&1
+R3D=$(rvlive r3d ''); intent "$R3D" 1; truncate -s 65M "$R3D/out/huge.bin"
+out=$(./bin/qargi local clean "$R3D" 2>&1); rc=$?
+{ [ "$rc" != 0 ] && [ -d "$R3D" ] && grep -qF 'then clean again (--discard drops it with the run)' <<<"$out"; } \
+  && ok "and that of a resumed discard, which --discard finishes, still offers it" || no "discard resume refusal (rc=$rc): $out"
+rm -f "$R3D/out/huge.bin"; ./bin/qargi local clean "$R3D" >/dev/null 2>&1
 # a clean marks the registry's line cleaned and removes the saved copy: the run is not listed as gone afterwards
 RB2=$(rbrun rb2); SV2=$T/s/runs/$(basename "$RB2")
 ./bin/qargi local clean "$RB2" --discard >/dev/null 2>&1

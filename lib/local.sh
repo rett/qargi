@@ -349,6 +349,10 @@ saved_of() { local d=$DA_STATE/runs/${1##*/}; case ${1##*/} in qargi.??????) ;; 
 # and the label of its generation, then that and .2, .3 and so on.
 # qargi never empties the directory: the last line names it for the lead to remove when the files are no longer wanted.
 KEEP_LIMIT=$((64 * 1024 * 1024))
+# discard_hint TEXT: ` (TEXT)`, the hint that --discard is a way out of a refusal of keep_side_files, unless KEEP_PLAIN is set: the resume of a cleanup begun as a plain clean,
+# where --discard is refused
+KEEP_PLAIN=''
+discard_hint() { [ -n "$KEEP_PLAIN" ] || printf ' (%s)' "$1"; }
 # kept_dirs_plain DEST REL: succeeds when neither runs-kept, nor DEST, nor a directory of REL below DEST is a link, so that what is there can be read without following one
 kept_dirs_plain() {
   local d=$1 r=$2
@@ -427,7 +431,7 @@ keep_side_files() {
     n=$(printf '%s\n' "$errs" | grep -c .)
     if [ -z "$discard" ]; then
       rm -rf -- "$kw"
-      fail "could not inspect everything in $what, so what it holds cannot be kept: nothing was removed. Fix what cannot be read, or move the files out of the run, then clean again (--discard drops the run on purpose). Not inspected:
+      fail "could not inspect everything in $what, so what it holds cannot be kept: nothing was removed. Fix what cannot be read, or move the files out of the run, then clean again$(discard_hint '--discard drops the run on purpose'). Not inspected:
 $errs"
     fi
     while IFS= read -r why; do echo "qargi: warning: could not inspect $why; whatever it holds is dropped with $run on purpose" >&2; done <<<"$errs"
@@ -445,7 +449,7 @@ $errs"
       [ -z "$discard" ] || { echo "qargi: warning: not kept: $why; it is dropped with $run" >&2; continue; }
       rm -rf -- "$kw"
       [ "$lab" = live ] && out=OUT
-      fail "$why: nothing was removed. Move it out of $out (or delete it), then clean again (--discard drops it with the run)"
+      fail "$why: nothing was removed. Move it out of $out (or delete it), then clean again$(discard_hint '--discard drops it with the run')"
     fi
     [ -z "${had["k:$sha $rel"]+x}" ] || continue
     dst=$rel
@@ -455,7 +459,7 @@ $errs"
         why="$nm$tag has other bytes than the copy of the same name kept first, and $(printf '%q' "$dst"), the name for a second copy, is a file of its own"
         [ -z "$discard" ] || { echo "qargi: warning: not kept: $why; it is dropped with $run" >&2; continue; }
         rm -rf -- "$kw"
-        fail "$why: nothing was removed. Move one of them out of the run, then clean again (--discard drops it with the run)"
+        fail "$why: nothing was removed. Move one of them out of the run, then clean again$(discard_hint '--discard drops it with the run')"
       fi
     fi
     # runs-kept may hold the name already (from a clean of the run that was stopped or refused, or a kept file the lead changed since): a file of other bytes there is never
@@ -487,7 +491,7 @@ $errs"
   elif [ -L "$dest" ]; then why="$dest is a link, so nothing can be kept in it"; fi
   if [ -n "$why" ]; then
     [ -z "$discard" ] || { echo "qargi: warning: $why; $run is dropped on purpose" >&2; return 0; }
-    fail "$why: nothing was removed. Remove the link, or move the files out of OUT, then clean again (--discard drops them with the run)"
+    fail "$why: nothing was removed. Remove the link, or move the files out of OUT, then clean again$(discard_hint '--discard drops them with the run')"
   fi
   for i in "${!cr[@]}"; do
     crc=0; view=''
@@ -509,7 +513,7 @@ $errs"
       why="could not keep ${cn[i]}${ct[i]} in $dest (${res:-no room, or the state directory cannot be written})"
       [ "$nk" = 0 ] || sofar="; the files copied so far are in $dest"
       [ -z "$discard" ] || { echo "qargi: warning: $why; $run is dropped on purpose$sofar" >&2; continue; }
-      fail "$why: nothing was removed. Remove ${cn[i]} from ${cs[i]} or move it out of the run, then clean again (--discard drops it with the run)$sofar"
+      fail "$why: nothing was removed. Remove ${cn[i]} from ${cs[i]} or move it out of the run, then clean again$(discard_hint '--discard drops it with the run')$sofar"
     fi
     lines+=("kept ${cn[i]}${ct[i]}: copied to $dn"); nk=$((nk + 1))
   done
@@ -1744,6 +1748,7 @@ WRAP
         # keeps now was never seen by that discard; a record of a version that carried no decision is finished by this command's
         run_generations "$RUN" || exit 3
         [ "$RDISCARD" != false ] || [ -z "$DISCARD" ] || die "the cleanup of $RUN began as a plain clean and is finished as one, so --discard is refused: run qargi local clean $RUN (a file it refuses, one over 64 MiB say, is moved out of the directory it names first)"
+        [ "$RDISCARD" != false ] || KEEP_PLAIN=1   # its refusals do not offer --discard
         kept_proved || keep_side_files "$RUN" "$DISCARD" ${RGENS[@]+"${RGENS[@]}"}
         lc clean-stage "$RUN" >/dev/null || exit 3
         lc clean-work "$RUN" >/dev/null || exit 3
