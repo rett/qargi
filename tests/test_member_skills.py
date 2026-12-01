@@ -950,7 +950,7 @@ class MemberSkills(unittest.TestCase):
         self.prepare('--role', 'review')
         from types import SimpleNamespace
         legacy = SimpleNamespace(registry=lambda: {'lifecycle': 1}, show=lambda: {'prepared': {'identity': 'a' * 32}})
-        with mock.patch.object(R.A, 'Store', return_value=legacy):
+        with mock.patch.object(R.A, 'Store', return_value=legacy), mock.patch.object(R, 'launch_tmp', return_value=str(self.run / 'tmp')):
             with self.assertRaisesRegex(MS.Invalid, 'enabled request has no snapshot; re-prepare'):
                 R.build(str(self.run), 'demo', 'cmdone', 'read-only', None, None, None, None, [])
 

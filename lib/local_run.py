@@ -1500,6 +1500,53 @@ def registry_tmp(run):
     return (t.rstrip("/") or "") if isinstance(t, str) and os.path.isabs(t) else ""
 
 
+def launch_tmp(store, run):
+    """The directory a launch hands the runtime as the run's writable TMP: the one `local prepare` made, else a refusal (Stop, exit 2).
+
+    The registry names the pathname and private work.json (written once by prepare, read as lifecycle state) records the directory itself: its device and inode,
+    those of its parent, the path. A launch takes the pathname only when the entry is still that directory: present, a directory and not a link, owned by the
+    lead with mode 0700 (the owner and mode prepare made it with), the same inode in the same parent. A TMP that is missing, was replaced by another directory
+    or a link, or whose owner or mode differs is never given to a runtime as writable (TMPDIR of child_env, the writable root of a sandbox). build calls it: a real
+    run holds the lifecycle lock there (lib/local.sh takes it for a real run only, so a --dry-run reads the record without it, as it reads the rest of the prepared
+    state), and a --again builds its plan anew, so it is checked as well."""
+    registered = registry_tmp(run)
+    row = store.registry()
+    if row is None or "lifecycle" not in row:
+        return registered or os.path.join(run, "tmp")
+    fd = A.directory(store.path)
+    try:
+        try:
+            work = A.decode(A.read_at(fd, "work.json", 32768, 0o600))
+        except FileNotFoundError:
+            fail("the TMP of %s has no prepared record (work.json): it cannot be shown to be the directory prepare made; preserve the run and re-prepare" % run)
+    finally:
+        os.close(fd)
+    item = work.get("tmp") if type(work) is dict else None
+    if type(item) is not dict or type(item.get("path")) is not str:
+        store._validate_work(work)                       # a malformed record refuses in its own words
+        fail("prepare recorded no TMP for %s: none is given to a runtime; re-prepare" % run)
+    path = item["path"]
+    if registered != path:
+        fail("the TMP the registry names for %s (%s) is not the one prepare made (%s); nothing is given to a runtime" % (run, registered or "none", path))
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        fail("the TMP of the run (%s) is missing: it is not made again at a launch; re-prepare" % path)
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        fail("the TMP of the run (%s) is no longer the directory prepare made (%s now); it is not given to a runtime as writable" % (path, "a link" if stat.S_ISLNK(st.st_mode) else "not a directory"))
+    if st.st_uid != os.geteuid() or stat.S_IMODE(st.st_mode) != 0o700:
+        fail("the TMP of the run (%s) is owned by uid %d with mode %o, not the lead with 700 as prepare made it; it is not given to a runtime as writable"
+             % (path, st.st_uid, stat.S_IMODE(st.st_mode)))
+    store._validate_work(work)                           # the record is well formed and names a path prepare could have made (a link was named above)
+    try:
+        now = A.Store._work_identity(path)
+    except (A.Refuse, OSError) as e:
+        fail("the TMP of the run (%s) cannot be shown to be the directory prepare made: %s" % (path, str(e)[:200]))
+    if now != {k: item[k] for k in ("path", "inode", "parent")}:
+        fail("the TMP of the run (%s) was replaced by another directory since prepare (device and inode or parent differ); it is not given to a runtime as writable" % path)
+    return path
+
+
 def base_sha(run, base):
     """The commit of BASE that `local prepare` recorded in RUN/refs.before (the line `local refs/heads/BASE SHA`), else "". Read as a file of the run:
     no link followed, no writer waited for, a regular file only (as review save and local report read it)."""
@@ -1604,9 +1651,9 @@ def build(run, project, runtime, cls, task_file, model, effort, timeout, keep):
         fail("run needs a RUN dir made by qargi local prepare", 1)
     out = os.path.join(run, "out")
     clone = os.path.join(run, "clone")
-    tmp = registry_tmp(run) or os.path.join(run, "tmp")
     # Only private authority may select or bind a prepared command request.
     store = A.Store(run)
+    tmp = launch_tmp(store, run)                         # the directory prepare made, shown to be it (identity, owner, mode), else a refusal
     row = store.registry()
     request = None
     prepared = None
