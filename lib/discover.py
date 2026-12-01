@@ -139,10 +139,10 @@ def load_catalog():
 def library_entries():
     out = []
     base = os.path.join(CONF, "packs")
-    for p in sorted(glob.glob(os.path.join(base, "skills", "*"))):
+    for p in sorted(glob.glob(os.path.join(glob.escape(base), "skills", "*"))):
         n = os.path.basename(p)
         out.append({"id": "library:skill:" + n, "kind": "skill", "name": n, "summary": "in your library already", "tags": [], "roles": {}, "stack": [], "risk": "low", "source": "library", "installed": True})
-    for p in sorted(glob.glob(os.path.join(base, "tools", "*.json"))):
+    for p in sorted(glob.glob(os.path.join(glob.escape(base), "tools", "*.json"))):
         n = os.path.basename(p)[:-5]
         out.append({"id": "library:tool:" + n, "kind": "mcp", "name": n, "summary": "in your library already", "tags": [], "roles": {}, "stack": [], "risk": "low", "source": "library", "installed": True})
     return out
@@ -216,7 +216,7 @@ def find_entry(ident, online=False):
 
 # --- the project and what it already has -------------------------------------------------------------------------
 def project_names():
-    return sorted(os.path.basename(f)[:-5] for f in glob.glob(os.path.join(CONF, "projects", "*.json")))
+    return sorted(os.path.basename(f)[:-5] for f in glob.glob(os.path.join(glob.escape(CONF), "projects", "*.json")))
 
 
 def project_answers(p):
@@ -249,11 +249,11 @@ def detect_stack(answers):
     if has("package.json"): stack.append("node")
     if has("Cargo.toml"): stack.append("rust")
     if has("Gemfile", "_config.yml", "site/_config.yml"): stack.append("jekyll")
-    if has("tests/bats", "test/bats") or glob.glob(os.path.join(path, "**", "*.bats"), recursive=True)[:1]: stack.append("bats")
+    if has("tests/bats", "test/bats") or glob.glob(os.path.join(glob.escape(path), "**", "*.bats"), recursive=True)[:1]: stack.append("bats")
     if has("Dockerfile", "Containerfile", "tests/containers"): stack.append("containers")
     if has(".github/workflows"): stack.append("actions")
     if has("man"): stack.append("man")
-    if glob.glob(os.path.join(path, "**", "*.sh"), recursive=True)[:1]: stack.append("shell")
+    if glob.glob(os.path.join(glob.escape(path), "**", "*.sh"), recursive=True)[:1]: stack.append("shell")
     return stack
 
 

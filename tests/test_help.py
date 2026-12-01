@@ -1032,5 +1032,20 @@ class ProviderNameHelp(unittest.TestCase):
         self.assertIn("unknown provider 'claude'", r.stderr)
 
 
+class PatternCharactersInTheConfPath(unittest.TestCase):
+    def test_the_packs_of_the_library_are_listed_from_a_path_that_holds_pattern_characters(self):
+        """The completion of a skill or a tool names what the library holds, also when the conf path has a "[sq]*odd" in it (a path is not a pattern)."""
+        top = tempfile.mkdtemp(dir=os.environ["TMPDIR"])
+        self.addCleanup(lambda: shutil.rmtree(top, ignore_errors=True))
+        conf = os.path.join(top, "[sq]*odd", "c")
+        os.makedirs(os.path.join(conf, "packs", "skills", "pdf"))
+        os.makedirs(os.path.join(conf, "packs", "tools"))
+        open(os.path.join(conf, "packs", "tools", "github.json"), "w").close()
+        r = subprocess.run([sys.executable, "-I", "-c", "import json, sys; sys.path.insert(0, sys.argv[1]); import help as H; print(json.dumps(H.packs([])))", LIB],
+                           capture_output=True, text=True, env=dict(os.environ, QARGI_CONF=conf))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout), [["pdf", "skill"], ["github", "tool"]])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

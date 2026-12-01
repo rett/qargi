@@ -658,9 +658,9 @@ def packs(words):
     import glob
     lib, out = os.path.join(conf(), "packs"), []
     if not words or words[0] != "tool":
-        out += [(os.path.basename(p), "skill") for p in sorted(glob.glob(os.path.join(lib, "skills", "*")))]
+        out += [(os.path.basename(p), "skill") for p in sorted(glob.glob(os.path.join(glob.escape(lib), "skills", "*")))]
     if not words or words[0] != "skill":
-        out += [(os.path.basename(p)[:-5], "tool") for p in sorted(glob.glob(os.path.join(lib, "tools", "*.json")))]
+        out += [(os.path.basename(p)[:-5], "tool") for p in sorted(glob.glob(os.path.join(glob.escape(lib), "tools", "*.json")))]
     return out
 
 

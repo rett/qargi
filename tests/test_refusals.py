@@ -494,6 +494,22 @@ class ThePlanBasis(unittest.TestCase):
         self.assertTrue(os.path.exists(fresh))
         self.assertTrue(os.path.exists(other), "only plan files are pruned")
 
+    def test_a_state_directory_with_pattern_characters_prunes_its_plans_as_well(self):
+        # glob.glob(os.path.join(plans, "*.json")) took the "[sq]*odd" of the state path for a pattern and pruned nothing
+        state = os.path.join(tempfile.mkdtemp(prefix="refstate."), "[sq]*odd")
+        self.addCleanup(shutil.rmtree, os.path.dirname(state), True)
+        plans = os.path.join(state, "plans")
+        os.makedirs(plans, mode=0o700)
+        old, fresh = (os.path.join(plans, n) for n in ("aaaaaaaaaaaa.json", "bbbbbbbbbbbb.json"))
+        for p in (old, fresh):
+            with open(p, "w") as f:
+                f.write("{}")
+        long_ago = time.time() - 8 * 86400
+        os.utime(old, (long_ago, long_ago))
+        self.token("prune\n", "line", QARGI_STATE=state)
+        self.assertFalse(os.path.exists(old))
+        self.assertTrue(os.path.exists(fresh))
+
     def test_labels_that_are_not_words_are_a_defect_and_a_missing_label_list_a_usage_error(self):
         rc, out, err = self.token("x\n", "Bad,Label")
         self.assertEqual((rc, out), (0, hashlib.sha256(b"x\n").hexdigest()[:12]), "the record is refused, the token is not")
@@ -714,6 +730,21 @@ class ThePage(Tree):
         self.assertEqual(R.check_page(real(), self.root), [])
         self.put(R.PAGE, R.page_text(real()) + "\nhand edit\n")
         self.assertTrue(any("not the page" in p for p in R.check_page(real(), self.root)))
+
+
+class ARootWithPatternCharacters(unittest.TestCase):
+    """The checks that read lib/*.sh and lib/*.py of a root take its path literally: "[sq]*odd" is a directory, not a pattern."""
+
+    def test_raised_and_die_sites_find_the_files(self):
+        root = os.path.join(tempfile.mkdtemp(prefix="refroot."), "[sq]*odd")
+        self.addCleanup(shutil.rmtree, os.path.dirname(root), True)
+        os.makedirs(os.path.join(root, "lib"))
+        with open(os.path.join(root, "lib", "a.sh"), "w") as f:
+            f.write('[ a ] || refuse demo-code verb="$v"\n[ a ] || die "one"\n')
+        with open(os.path.join(root, "lib", "b.py"), "w") as f:
+            f.write("refusal.refuse('demo-code', {})\n")
+        self.assertEqual([(p, n, c) for p, n, c, k in R.raised(root)], [("lib/a.sh", 1, "demo-code"), ("lib/b.py", 1, "demo-code")])
+        self.assertEqual(R.die_sites(root), {"lib/a.sh": 1})
 
 
 class TheRatchet(Tree):
