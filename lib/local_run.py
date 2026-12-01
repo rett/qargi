@@ -915,9 +915,11 @@ def refresh_signin(home, to, src, plan, sig, data, left, need):
         data2, left2 = load_copy(home, to, src)          # another run may have refreshed it while this one waited
         if left2 >= need:
             return data2, left2
+        tmp = (plan.get("env") or {}).get("TMPDIR")
+        if tmp and launch_tmp(A.Store(home["run"]), home["run"]) != tmp:   # the scratch lies in TMP: a TMP that is not the directory prepare made (a replaced one, a link) gets nothing written in it
+            fail("the TMP of %s is not the one this launch was made for; the sign-in is not refreshed" % home["run"])
         print("qargi: refreshing the sign-in of %s (expires in %d s)" % (home["runtime"], max(left2, 0)), file=sys.stderr, flush=True)
         before = digest_of(src)
-        tmp = (plan.get("env") or {}).get("TMPDIR")
         scratch = tempfile.mkdtemp(prefix="qargi-refresh.", dir=tmp if tmp and os.path.isdir(tmp) else None)
         work = os.path.join(scratch, "work")
         for d in (work, os.path.join(scratch, "home"), os.path.join(scratch, "tmp")):

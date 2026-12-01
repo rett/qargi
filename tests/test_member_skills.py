@@ -921,6 +921,25 @@ class MemberSkills(unittest.TestCase):
             with self.subTest(how=how.__name__):
                 self.refused_generation(how, 'no usable generation token')
 
+    def test_the_signin_refresh_makes_no_scratch_in_a_tmp_that_is_not_the_prepared_directory(self):
+        self.configure()
+        self.prepare('--role', 'review')
+        plan = R.build(str(self.run), 'demo', 'cmdone', 'read-only', None, None, None, None, [])
+        tmp = Path(plan['env']['TMPDIR'])
+        away = tmp.with_name(tmp.name + '.away')
+        tmp.rename(away)
+        tmp.symlink_to(away, target_is_directory=True)        # a link to a directory: it is one, and writable, but it is not what prepare made
+        src = self.root / 'signin' / 'auth.json'
+        src.parent.mkdir()
+        src.write_text('{}')
+        home = {'run': str(self.run), 'runtime': 'cmdone', 'private': {'auth.json': {'refresh': {'argv': ['qfakeone'], 'prompt': 'ok', 'timeout_seconds': 5}}},
+                'from': {'auth.json': str(src)}, 'refresh_tried': set(), 'locked': {str(src.parent / R.LOCK_NAME)}}
+        with mock.patch.object(R, 'load_copy', return_value=(b'{}', 0)), mock.patch.object(R, 'digest_of', return_value='x'), \
+                mock.patch.object(R.tempfile, 'mkdtemp', side_effect=AssertionError('a scratch directory was made')):
+            with self.assertRaisesRegex(R.Stop, 'a link now'):
+                R.refresh_signin(home, 'auth.json', str(src), plan, None, b'{}', 0, 100)
+        self.assertEqual(os.listdir(away), [TOKEN])           # nothing was written through the link
+
     def test_interrupted_cleanup_retains_evidence_then_public_again_recovers(self):
         self.configure()
         self.pack('fixture')

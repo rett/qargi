@@ -532,6 +532,9 @@ AWAY=$T/tmp.moved.elsewhere; mv "$TMP" "$AWAY"; ln -s "$AWAY" "$TMP"
 out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
 { [ "$rc" = 2 ] && grep -q 'a link' <<<"$out" && ! grep -q 'lies under' <<<"$out"; } \
   && ok "a TMP that is a link to a place that is not hidden is refused as a replaced TMP" || no "tmp link elsewhere: rc=$rc $out"
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 2 ] && grep -q 'a link' <<<"$out" && ! grep -q 'lies under' <<<"$out" && [ ! -e "$RUN/dispatch.json" ] && [ ! -e "$OUT/transcript" ] && ! grep -q Traceback <<<"$out"; } \
+  && ok "and a real run with that link starts nothing and records no attempt" || no "tmp link elsewhere, run: rc=$rc $out $(ls "$RUN" "$OUT")"
 rm -f "$TMP"; mv "$AWAY" "$TMP"
 setprov fakecmd
 
