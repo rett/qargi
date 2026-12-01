@@ -1506,9 +1506,9 @@ def launch_tmp(store, run):
     The registry names the pathname and private work.json (written once by prepare, read as lifecycle state) records the directory itself: its device and inode,
     those of its parent, the path. A launch takes the pathname only when the entry is still that directory: present, a directory and not a link, owned by the
     lead with mode 0700 (the owner and mode prepare made it with), the same inode in the same parent. A TMP that is missing, was replaced by another directory
-    or a link, or whose owner or mode differs is never given to a runtime as writable (TMPDIR of child_env, the writable root of a sandbox). build calls it: a real
-    run holds the lifecycle lock there (lib/local.sh takes it for a real run only, so a --dry-run reads the record without it, as it reads the rest of the prepared
-    state), and a --again builds its plan anew, so it is checked as well."""
+    or a link, or whose owner or mode differs is never given to a runtime as writable (TMPDIR of child_env, the writable root of a sandbox). build calls it first:
+    a real run holds the lifecycle lock there (lib/local.sh takes it for a real run only, so a --dry-run reads the record without it, as it reads the rest of
+    the prepared state); run_started calls it again, with the lock, directly before the member is started, after any wait for the lane and the delivery."""
     registered = registry_tmp(run)
     row = store.registry()
     if row is None or "lifecycle" not in row:
@@ -2950,6 +2950,8 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
                     sig.check()
                     if plan.get('skills') is not None:
                         MS.launch_ready(store, plan['prepared'])
+                    store.require_lock()
+                    launch_tmp(store, run)               # the last moment, after any wait for the lane and the delivery: TMP is still the directory prepare made, or the run is refused
                     try:
                         proc = subprocess.Popen(argv, cwd=plan["cwd"], env=plan["env"], stdin=sin, stdout=so, stderr=se, shell=False, start_new_session=True, close_fds=True,
                                                 pass_fds=tuple(locks))   # the member keeps the lane: the lock descriptors go to it, so a runner killed with SIGKILL leaves them held until the member's group ends

@@ -764,6 +764,32 @@ class MemberSkills(unittest.TestCase):
         self.cmd('local', 'run', self.run, '--again')
         self.cmd('local', 'verify', self.run)
 
+    def test_tmp_replaced_during_delivery_is_refused_before_the_member_starts(self):
+        self.configure()
+        self.pack('fixture')
+        self.prepare('--role', 'review')
+        plan = R.build(str(self.run), 'demo', 'cmdone', 'read-only', None, None, None, None, [])
+        tmp = Path(plan['env']['TMPDIR'])
+        away = tmp.with_name(tmp.name + '.away')
+        deliver = MS.deliver
+        def swapped(*args):
+            deliver(*args)
+            tmp.rename(away)                                     # the prepared directory goes, another one takes its name
+            tmp.mkdir(mode=0o700)
+        with attempt(self.run) as pending:
+            with mock.patch.object(MS, 'deliver', side_effect=swapped):
+                self.assertEqual(R.run_it(plan, str(self.run), pending), 2)
+        self.assertIsNone(self.store.show()['attempts'][-1]['dispatch']['member'])
+        dispatch = json.loads((self.run / 'dispatch.json').read_text())
+        self.assertEqual(dispatch['outcome'], 'refused')
+        self.assertIn('replaced by another directory', dispatch['error'])
+        transcript = self.run / 'out/transcript'
+        self.assertTrue(not transcript.exists() or not transcript.read_text())     # the member never ran
+        tmp.rmdir()
+        away.rename(tmp)
+        self.cmd('local', 'run', self.run, '--again')
+        self.assertEqual(json.loads((self.run / 'dispatch.json').read_text())['outcome'], 'ok')
+
     def test_interrupted_cleanup_retains_evidence_then_public_again_recovers(self):
         self.configure()
         self.pack('fixture')
