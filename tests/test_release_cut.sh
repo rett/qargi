@@ -323,7 +323,7 @@ jq '.release = {finish_check: "test -f VERSION && echo {version} > /dev/null"}' 
 out=$($REL start 0.2.0 --date 2026-03-04 2>&1); rc=$?
 [ "$rc" = 0 ] && grep -q "^plan token: " <<<"$out" && ok "release.finish_check may be a command line" || no "a command line is refused: rc=$rc $out"
 
-# --- site stays in the cut: start, finish and site under one token; publish with that token is refused (a project with no origin: no push step)
+# --- site stays in the cut: start, finish and site under one token (finish does the site step itself; with no origin nothing is pushed); publish with that token is refused (a project with no origin: no push step)
 ROOT=${DA%/bin/qargi}
 R=$T/cutsite; git init -q -b master "$R"
 cp -r "$ROOT/lib" "$R/lib"; cp "$ROOT/LICENSE" "$ROOT/README.md" "$R/"; echo 0.5.0 > "$R/VERSION"
@@ -348,7 +348,10 @@ $REL plan 0.6.0 --date 2026-04-01 --plan "$st" --approved "ship the site too" >/
 [ "$(sstate)" = "start:pending finish:pending site:pending" ] && ok "the recorded cut has start, finish and site (no origin, no push)" || no "site cut steps: $(sstate)"
 $REL start 0.6.0 --plan "$st" >/dev/null 2>&1; $REL verify 0.6.0 >/dev/null 2>&1
 out=$($REL finish 0.6.0 --plan "$st" 2>&1); rc=$?
-[ "$rc" = 0 ] && git -C "$R" rev-parse -q --verify refs/tags/0.6.0 >/dev/null && [ "$(sstate)" = "start:done finish:done site:pending" ] && ok "finish under the cut with a site step: the tag is made and the cut goes on to site" || no "site cut finish: rc=$rc $out; $(sstate)"
+[ "$rc" = 0 ] && git -C "$R" rev-parse -q --verify refs/tags/0.6.0 >/dev/null && [ "$(sstate)" = "start:done finish:done site:pending" ] && grep -q "^next: qargi release site 0.6.0\$" <<<"$out" \
+  && grep -q "^next: qargi release site 0.6.0 (with its own plan: the cut $st was approved without the push of the site branch, so its token does not cover it)" <<<"$out" \
+  && [ "$(jq -r '.site_push' "$T/s/release/cutsite-0.6.0.cut.json")" = false ] \
+  && ok "finish under a cut planned with no origin: the tag is made, the site step is not run (the record says site_push false), it ends with the next line and says the site takes its own plan" || no "site cut finish: rc=$rc $out; $(sstate)"
 S0=$(git -C "$R" rev-parse gh-pages)
 out=$($REL publish 0.6.0 --plan "$st" 2>&1); rc=$?
 [ "$rc" = 1 ] && grep -q "does not cover publish: run publish with its own plan" <<<"$out" && ok "publish with the token of a cut that has a site step is refused too" || no "site cut publish: rc=$rc $out"
@@ -358,8 +361,59 @@ O=''; before=$(snap); out=$(asb site 0.6.0 --plan "$st" 2>&1); rc=$?   # the cut
 out=$(cd "$T/memberrun" && $REL site 0.6.0 --plan "$st" 2>&1); rc=$?
 [ "$rc" = 2 ] && [ "$(git -C "$R" rev-parse gh-pages)" = "$S0" ] && ok "site under the cut is refused in a member run: the site branch did not move" || no "site under the cut in a member run: rc=$rc $out"
 out=$($REL site 0.6.0 --plan "$st" 2>&1); rc=$?
-[ "$rc" = 0 ] && [ "$(git -C "$R" rev-parse gh-pages)" != "$S0" ] && [ "$(sstate)" = "start:done finish:done site:done" ] && grep '"verb":"release:site"' "$T/s/audit.log" | grep -q '"approved":"ship the site too"' && grep -q "is complete" <<<"$out" \
-  && ok "site --plan alone builds the site on the site branch with the recorded words, and the cut is complete" || no "site under the cut: rc=$rc $out; $(sstate)"
+[ "$rc" = 1 ] && grep -q "does not cover site of 0.6.0\|cut-not-covering" <<<"$out" && grep -q "approved without the push of the site branch" <<<"$out" && [ "$(git -C "$R" rev-parse gh-pages)" = "$S0" ] && [ "$(sstate)" = "start:done finish:done site:pending" ] \
+  && ok "site --plan CUT is refused (cut-not-covering) for a cut with no site push: nothing was committed, the site is still pending" || no "site under the cut without site_push: rc=$rc $out; $(sstate)"
+out=$($REL site 0.6.0 2>&1); sit=$(tok <<<"$out")
+$REL site 0.6.0 --plan "$sit" --approved "build the site by its own plan" > "$T/o" 2>&1; rc=$?
+[ "$rc" = 0 ] && [ "$(git -C "$R" rev-parse gh-pages)" != "$S0" ] && [ "$(sstate)" = "start:done finish:done site:done" ] && grep '"verb":"release:site"' "$T/s/audit.log" | grep -q '"approved":"build the site by its own plan"' && grep -q "is complete" "$T/o" \
+  && ok "the site step with its own plan builds the site (no origin: nothing pushed), and the cut is complete" || no "site by its own plan: rc=$rc $(cat "$T/o"); $(sstate)"
+
+# a cut record with no site_push field (a cut approved before the field existed): finish does not run the site step, and site --plan CUT is refused
+mk oldsite with-origin
+R=$T/oldsite; ROOT=${DA%/bin/qargi}
+git -C "$R" checkout -q --orphan gh-pages && git -C "$R" rm -rq --cached . && git -C "$R" clean -fdxq
+mkdir -p "$R/site"; cp -r "$ROOT/tests/fixtures/site/pages" "$ROOT/tests/fixtures/site/static" "$ROOT/tests/fixtures/site/site.json" "$R/site/"
+echo "hand pages and site configuration" > "$R/README.md"
+git -C "$R" add -A && git -C "$R" commit -q -m "Site: the hand pages" && git -C "$R" checkout -q -f parked
+git -C "$R" push -q origin gh-pages
+jq '.site = {enabled: true} | .repo.long_lived += ["gh-pages"] | .repo.detached = ["gh-pages"]' "$T/c/projects/oldsite.json" > "$T/x.json" && mv "$T/x.json" "$T/c/projects/oldsite.json"
+G0=$(git -C "$R" rev-parse gh-pages)
+$REL verify 0.2.0 >/dev/null 2>&1
+out=$($REL plan 0.2.0 --date 2026-03-04 2>&1); ot=$(tok <<<"$out")
+grep -q "^4. site: build the documentation site of the tag 0.2.0 and commit it on gh-pages, then push gh-pages to origin as it stands then, including any local commits on it that origin does not have" <<<"$out" \
+  && ok "the plan of a cut with an origin and a site step says that the site branch is pushed as it stands then, with any local commits on it" || no "step 4 text: $out"
+$REL plan 0.2.0 --date 2026-03-04 --plan "$ot" --approved "ship it" >/dev/null 2>&1
+[ "$(jq -r '.site_push' "$T/s/release/oldsite-0.2.0.cut.json")" = true ] && ok "the approval of a cut with an origin and a site step records site_push true" || no "site_push: $(cat "$T/s/release/oldsite-0.2.0.cut.json")"
+jq 'del(.site_push)' "$T/s/release/oldsite-0.2.0.cut.json" > "$T/x.json" && mv "$T/x.json" "$T/s/release/oldsite-0.2.0.cut.json"   # the record an older qargi wrote
+$REL start 0.2.0 --plan "$ot" >/dev/null 2>&1; $REL push 0.2.0 --plan "$ot" >/dev/null 2>&1
+out=$($REL finish 0.2.0 --plan "$ot" 2>&1); rc=$?
+[ "$rc" = 0 ] && git -C "$O" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && [ "$(git -C "$R" rev-parse gh-pages)" = "$G0" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$G0" ] \
+  && grep -q "^next: qargi release site 0.2.0\$" <<<"$out" && ! grep -q "^site runs under the cut" <<<"$out" \
+  && ok "a cut record without site_push: finish pushes the release, does not run the site step, does not touch the site branch (local or origin) and ends with the next line" || no "finish with an old record: rc=$rc $out"
+out=$($REL site 0.2.0 --plan "$ot" 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q "approved without the push of the site branch" <<<"$out" && [ "$(git -C "$R" rev-parse gh-pages)" = "$G0" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$G0" ] \
+  && ok "site --plan CUT is refused for a record without site_push: nothing was committed or pushed" || no "site under an old record: rc=$rc $out"
+
+# a cut planned with no origin, then an origin is added: the record says site_push false, so finish does not push the site
+mk lateorigin
+R=$T/lateorigin
+git -C "$R" checkout -q --orphan gh-pages && git -C "$R" rm -rq --cached . && git -C "$R" clean -fdxq
+mkdir -p "$R/site"; cp -r "$ROOT/tests/fixtures/site/pages" "$ROOT/tests/fixtures/site/static" "$ROOT/tests/fixtures/site/site.json" "$R/site/"
+echo "hand pages and site configuration" > "$R/README.md"
+git -C "$R" add -A && git -C "$R" commit -q -m "Site: the hand pages" && git -C "$R" checkout -q -f parked
+jq '.site = {enabled: true} | .repo.long_lived += ["gh-pages"] | .repo.detached = ["gh-pages"]' "$T/c/projects/lateorigin.json" > "$T/x.json" && mv "$T/x.json" "$T/c/projects/lateorigin.json"
+$REL verify 0.2.0 >/dev/null 2>&1
+out=$($REL plan 0.2.0 --date 2026-03-04 2>&1); lt=$(tok <<<"$out")
+grep -q "^4. site: build the documentation site of the tag 0.2.0 and commit it on gh-pages (the repository has no origin, so this cut does not cover pushing it" <<<"$out" && ok "the plan of a cut with no origin says the cut does not cover pushing the site" || no "step 4 without origin: $out"
+$REL plan 0.2.0 --date 2026-03-04 --plan "$lt" --approved "ship it" >/dev/null 2>&1
+[ "$(jq -r '.site_push' "$T/s/release/lateorigin-0.2.0.cut.json")" = false ] && ok "the approval of a cut with no origin records site_push false" || no "site_push without origin: $(cat "$T/s/release/lateorigin-0.2.0.cut.json")"
+$REL start 0.2.0 --plan "$lt" >/dev/null 2>&1; $REL verify 0.2.0 >/dev/null 2>&1
+LO=$T/lateorigin-origin.git; git init -q --bare "$LO"; git -C "$R" remote add origin "$LO"; git -C "$R" push -q origin master develop gh-pages
+G0=$(git -C "$R" rev-parse gh-pages)
+git -C "$R" push -q origin release/0.2.0
+out=$($REL finish 0.2.0 --plan "$lt" 2>&1); rc=$?
+[ "$rc" = 0 ] && git -C "$LO" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && [ "$(git -C "$R" rev-parse gh-pages)" = "$G0" ] && [ "$(git -C "$LO" rev-parse gh-pages)" = "$G0" ] && grep -q "^next: qargi release site 0.2.0\$" <<<"$out" \
+  && ok "a cut planned with no origin and an origin added later: finish pushes the release but not the site; the site branch is untouched" || no "late origin: rc=$rc $out"
 
 # --- a hotfix of a project whose unreleased heading carries the version: a release renames the heading, so master has none; the hotfix start adds
 # the heading of the hotfix (empty), a release start is still refused, and the default layout is unchanged

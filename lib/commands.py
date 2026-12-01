@@ -885,7 +885,7 @@ COMMANDS = {
                  "A member may not set them: the lead runs them. "
                  "A project with a documentation site on a detached branch sets site.enabled to true, and optionally site.branch (default gh-pages when repo.detached "
                  "lists it) and site.config (the site.json on that branch, default site/site.json, with the hand pages in the folder pages/ beside it): then "
-                 "release finish ends with 'next: qargi release site VERSION' (the methodology's after_release step) and release status has a site line."),
+                 "release finish under the approved cut (release plan) does the site step itself after its push, and release finish with its own plan ends with 'next: qargi release site VERSION' (the methodology's after_release step); release status has a site line."),
         "scripts": ["release.sh"],
         "verbs": {
             "plan": verb("One plan and one approval for the whole cut: start, push, finish and site (publish has its own plan)", [("VERSION", "none")],
@@ -902,6 +902,8 @@ COMMANDS = {
                                "(release start, push, finish, site VERSION --plan TOKEN): the words are the record's and appear on that step's audit line, the step runs only when what the plan fixed "
                                "still holds, and each prints the next one. start must find its own plan as it was frozen (the head of the base, the files bumped, the date); push the branch where start left it; "
                                "finish the branch where push left it (the head CI ran on), master and the second target as planned and --keep as planned; site the tag on the commit finish tagged. "
+                               "With site.enabled true and an origin, finish does the site step itself under the same approval, right after its push (see release finish); the approval records site_push for it, "
+                               "and a cut planned with no origin, or recorded before that field existed, does not cover the site step (release site then takes its own plan). "
                                "release publish is not a step of the cut: what it creates (the notes and the release files, whose hashes exist only after the tag) is shown by its own plan, so it refuses the cut token (run publish with its own plan and approval). A step that no longer matches "
                                "is refused before anything moves and is run with its own plan and approval (a fix committed after start that changes a path outside fix_paths is pushed that way, release fix --push; one inside them rides the cut); the cut records it and goes on from "
                                "the new state. A step under the cut is the lead's, as approving is: it is refused (exit 2) in a member run and when QARGI_NESTED is set, and a --plan that is not the recorded cut's token (without --approved) is refused naming that a cut is recorded. "
@@ -1007,7 +1009,11 @@ COMMANDS = {
                                  "When the answer release.after_steps lists steps (a string, or an object {name, command, who, evidence}; {version} replaced), it prints each as an 'after the release: [pending] NAME (WHO): COMMAND' line, never runs them, and "
                                  "records them as pending under the state's release directory (PROJECT-VERSION.after.json) for release status and release step. "
                                  "It ends with a 'next: ...' line for each after_release step of the methodology whose answer is true: with site.enabled, "
-                                 "'next: qargi release site VERSION'.")),
+                                 "'next: qargi release site VERSION'. Under the approved cut (qargi release plan) whose steps include site and whose record says the approval covered the push of the site branch (site_push, written when the cut was planned with an origin), it does that step itself after its push, which is final: "
+                                 "it builds the site of the new tag, commits it on the site branch and pushes the site branch to origin as it stands then, with any local commits on it that origin does not have, under the cut's one approval, "
+                                 "and prints no next line for it. Without site_push (a cut planned with no origin, or an older record) it does not run the site step and ends with the next line as before, and release site --plan CUT is refused with cut-not-covering. If the build or the push of the site fails, the release stands as pushed, finish prints what failed, exits 1 and names the retry, "
+                                 "qargi release site VERSION --plan TOKEN (the cut's token). A finish that was cut off after its push resumes under the cut's token and does the site step once. "
+                                 "With site.enabled not true nothing of this applies.")),
             "step": verb("Mark an after-release step of VERSION done, with the evidence", [("VERSION", "none"), ("NAME", "none")],
                          [PROJECT_OPT, opt("--evidence", "what shows the step was done, one line (a line to quote); required when the step's answer has an evidence", "TEXT"),
                           opt("--again", "record a step that is marked done already once more")],
@@ -1052,7 +1058,7 @@ COMMANDS = {
                                   "It refuses when GitHub has the release already, when the tag is missing, when the notes are empty, and, when the answer release.sign is set, until "
                                   "qargi release sign recorded an ok for VERSION and none of the signed files or signatures changed since (without release.sign, which is the default, there is no such wait); --verify-tag makes gh refuse a tag that is not on origin. "
                                   "Needs the plan token and an approval; a member run cannot publish. The token of a release plan (the cut) is refused for it: publish has its own plan.")),
-            "site": verb("Build the documentation site of the tag VERSION and commit it on the detached site branch; never pushes", [("VERSION", "none")],
+            "site": verb("Build the documentation site of the tag VERSION, commit it on the detached site branch and push the branch to origin", [("VERSION", "none")],
                          [PROJECT_OPT, PLAN, APPROVED],
                          desc=("Only when the answer site.enabled is true. The source is the tree of the tag VERSION (its CHANGELOG.md, VERSION, README.md and "
                                "lib/commands.py, from which the reference is generated); the hand pages and site.json are those of the site branch (site.branch, "
@@ -1060,11 +1066,14 @@ COMMANDS = {
                                "lib/site.py builds it in a temporary worktree of the site branch: the site.json records release VERSION. The build checks the site, "
                                "but its output (_site/) is not committed, because a Pages build of the branch needs _site/ empty; a _site/ that an earlier build "
                                "committed is removed by the commit. The plan shows the build's warnings and the size of the change, and the token covers the tag, the branch's tip and the tree to commit; "
-                               "the apply commits it as 'Site: built from release VERSION' and moves the branch, touching no working tree, and prints the git push "
-                               "command for you to run. With an origin it first asks origin live for the branch (git ls-remote, at most QARGI_REMOTE_TIMEOUT seconds; "
-                               "the remote-tracking ref when origin does not answer, and it says so) and writes a release:site line to the ref journal for the push it prints, "
-                               "from what origin had to the commit just made, so a run prepared before the push still verifies once you push exactly that commit; "
-                               "without an origin nothing more is journaled. Nothing is committed when the build is already there. Refused when the branch is checked out somewhere, "
+                               "the apply commits it as 'Site: built from release VERSION' and moves the branch, touching no working tree, and then pushes the site branch to origin (a plain push, no force). "
+                               "The plan says so before the approval. With an origin it first asks origin live for the branch (git ls-remote, at most QARGI_REMOTE_TIMEOUT seconds; "
+                               "the remote-tracking ref when origin does not answer, and it says so) and writes a release:site line to the ref journal for the push, marked ahead, "
+                               "from what origin had to the commit just made, so a run prepared before the push still verifies once it is made; "
+                               "without an origin the commit is made, nothing is pushed or journaled for origin, and it says so. If the push fails the commit stays on the local site branch, "
+                               "the verb says so, prints the git push command for you to run and exits 1; run the verb again and, the branch being the build of VERSION already but not on origin, "
+                               "its plan pushes that commit (nothing new is committed). Nothing is committed or pushed when the build is already there and origin has it. "
+                               "It is also the step of the cut that finish runs itself (see release finish); under the cut it takes --plan CUT_TOKEN alone. Refused when the branch is checked out somewhere, "
                                "when the tag is missing and when the build reports an error; refused (exit 2) in a member run and when QARGI_NESTED is set."),
                          examples=["qargi release site 0.2.3", "qargi release site 0.2.3 --plan TOKEN --approved \"yes, commit the site\""]),
         },
