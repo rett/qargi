@@ -442,13 +442,17 @@ site_answers() {
   line=$(python3 -I "$RSITE" config "$af") || return 1
   IFS=$'\t' read -r SITE_ON SITE_BR SITE_CONF SITE_PAGES <<<"$line"
 }
-# site_dest -> SD_PUSH (true when the repository has an origin remote, else false) and SD_DEST (origin's address as the ref journal spells it, url_key: no user or password, no
-# trailing / and no .git; empty without an origin): the push that the approval of a site step covers. They are in the token of release site and of the cut, kept in the record of
-# the cut, and compared again when the step runs, so a site branch that is pushed (or not), the branch and the destination are the ones the owner saw.
+# site_dest -> SD_PUSH (true when the repository has an origin remote, else false) and SD_DEST (the addresses a push to origin goes to, each as the ref journal spells it, url_key: no
+# user or password, no trailing / and no .git, sorted, the one repository once, joined with a space; empty without an origin): the push that the approval of a site step covers. They are
+# the push addresses (git remote get-url --push --all: remote.origin.pushurl, url.X.pushInsteadOf and a second remote.origin.url all count), not the fetch address, because that is where
+# the push goes. They are in the token of release site and of the cut, kept in the record of the cut, and compared again when the step runs, so a site branch that is pushed (or not),
+# the branch and the destination are the ones the owner saw.
 site_dest() {
   local u
   SD_PUSH=false SD_DEST=''
-  if u=$(g remote get-url origin 2>/dev/null); then SD_PUSH=true; SD_DEST=$(url_key "$u"); fi
+  g remote get-url origin >/dev/null 2>&1 || return 0
+  SD_PUSH=true
+  SD_DEST=$(g remote get-url --push --all origin 2>/dev/null | while IFS= read -r u; do url_key "$u"; done | LC_ALL=C sort -u | paste -sd' ' -)
 }
 # site_status: when site.enabled is true, one line saying whether the site of VER is built on the site branch and whether origin has it. Read-only.
 site_status() {

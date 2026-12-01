@@ -384,7 +384,7 @@ above) goes on to `release site VERSION` after its own push, under the cut's one
 tag with `lib/site.py` to check it, commits the release it built on the site branch (`site.json`; the build's `_site/` is not
 committed, because a Pages build needs it empty), behind a plan and token, and then pushes the site branch to origin (a plain
 push, no force); the plan, shown before the approval, says so and names the destination, and its token covers the push: whether the
-branch is pushed, the branch and origin's address, so a plan made with no origin is refused once origin exists, and one made with an origin
+branch is pushed, the branch and the addresses a push to origin goes to (its push URLs, `pushInsteadOf` included, not only the fetch address), so a plan made with no origin is refused once origin exists, and one made with an origin
 once origin is gone or is another repository. With no origin nothing is pushed. If the push fails, the commit stays on the local
 site branch, the verb says so, prints the manual push command and exits 1, and running it again takes a new plan and approval (the token of the plan
 that was applied is stale once the commit exists) that pushes that commit (the plan says the build is there and the push is what is left) without making a

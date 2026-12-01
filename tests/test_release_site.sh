@@ -386,6 +386,27 @@ git -C "$R" remote set-url origin "$O"
 out=$($REL site 0.5.0 2>&1); tr=$(tok <<<"$out")
 [ -n "$tq" ] && [ "$tq" = "$tr" ] && ok "two spellings of one origin (the way url_key spells it) give one token" || no "two spellings of origin: '$tq' '$tr'"
 
+# the destination is where the push goes: a push address (remote.origin.pushurl, url.X.pushInsteadOf) or a second address of origin moves it while the fetch address stays, so the
+# plan made before is refused, and the same plan applies once the configuration is as it was
+mkcut tokpush
+out=$($REL site 0.5.0 2>&1); tp=$(tok <<<"$out")
+git init -q --bare "$T/tokpush-other.git"
+for how in pushurl pushinsteadof pushurl2 url2; do
+  case $how in
+    pushurl) git -C "$R" config remote.origin.pushurl "$T/tokpush-other.git";;
+    pushinsteadof) git -C "$R" config "url.$T/tokpush-other.git.pushInsteadOf" "$O";;
+    pushurl2) git -C "$R" config --add remote.origin.pushurl "$O"; git -C "$R" config --add remote.origin.pushurl "$T/tokpush-other.git";;
+    url2) git -C "$R" config --add remote.origin.url "$T/tokpush-other.git";;
+  esac
+  out=$($REL site 0.5.0 --plan "$tp" --approved go 2>&1); rc=$?
+  [ $rc != 0 ] && grep -q "refused \[plan-stale\].*site-dest" <<<"$out" && [ "$(git -C "$R" rev-parse gh-pages)" = "$G0" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$G0" ] && ! git -C "$T/tokpush-other.git" rev-parse -q --verify gh-pages >/dev/null \
+    && ok "a plan made before a push address was set ($how) is refused: nothing was committed or pushed" || no "plan after the push address ($how): rc=$rc $out"
+  git -C "$R" config --unset-all remote.origin.pushurl; git -C "$R" config --unset-all "url.$T/tokpush-other.git.pushInsteadOf"
+  git -C "$R" config --unset-all remote.origin.url; git -C "$R" config --add remote.origin.url "$O"
+done
+out=$($REL site 0.5.0 --plan "$tp" --approved go 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$(git -C "$R" rev-parse gh-pages)" ] && ok "with the push addresses as planned the same plan applies and pushes" || no "plan with the push addresses back: rc=$rc $out"
+
 # the token of the cut names the push, the branch and the destination when the cut has a site step, and the record keeps them; a project without a site step has the basis it had
 mkcut cutchg; cutrun
 CB=$(jq -r '[.lines[].label] | unique | sort | join(" ")' <<<"$($DA plan show "$CT" --json)")
@@ -406,6 +427,16 @@ out=$($REL finish 0.6.0 --plan "$CT" 2>&1); rc=$?
 [ $rc != 0 ] && grep -q "cut-not-covering" <<<"$out" && [ -z "$(git -C "$R" tag -l 0.6.0)" ] \
   && ok "origin removed after the plan: finish under the cut is refused before anything moves" || no "finish after origin removed: rc=$rc $out"
 git -C "$R" remote add origin "$O"
+for how in pushurl pushinsteadof; do   # where the push goes, not the fetch address, is the destination the approval covered
+  case $how in
+    pushurl) git -C "$R" config remote.origin.pushurl "$T/cutchg-other.git";;
+    pushinsteadof) git -C "$R" config "url.$T/cutchg-other.git.pushInsteadOf" "$O";;
+  esac
+  out=$($REL finish 0.6.0 --plan "$CT" 2>&1); rc=$?
+  [ $rc != 0 ] && grep -q "cut-not-covering" <<<"$out" && [ -z "$(git -C "$R" tag -l 0.6.0)" ] && ! ohas refs/tags/0.6.0 && [ "$(cutstate)" = "start:done push:done finish:pending site:pending" ] \
+    && ok "a push address set after the plan ($how): finish under the cut is refused before it merges anything" || no "finish after the push address ($how): rc=$rc $out; $(cutstate)"
+  git -C "$R" config --unset-all remote.origin.pushurl; git -C "$R" config --unset-all "url.$T/cutchg-other.git.pushInsteadOf"
+done
 out=$($REL finish 0.6.0 --plan "$CT" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(cutstate)" = "start:done push:done finish:done site:done" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$(git -C "$R" rev-parse gh-pages)" ] \
   && ok "with the site branch and origin as planned the same finish goes on, and does the site step" || no "finish with the answers back: rc=$rc $out; $(cutstate)"
