@@ -182,9 +182,10 @@ mkdir -p "$A/internal" "$A/docs" "$A/man"; echo a > "$A/internal/a.go"; echo a >
 git -C "$A" add -A; git -C "$A" commit -q -m base; git -C "$A" branch develop; git -C "$A" checkout -q -b parked
 jq -n --arg p "$A" '{schema:1, project:"app", methodology:"gitflow", repo:{url:"https://github.com/acme/app", path:$p, long_lived:["master","develop"]}, test_command:"true"}' > "$T/c/projects/app.json"
 NR_ARGS=()   # more arguments for the prepare of newrun
+NR_SRC=(--repo "$A")   # the repository of the prepare of newrun (a run of a URL: --repo-url URL)
 newrun() { # slug -> RUN (prepared, with a two-commit series collected into OUT)
   local out r c b
-  out=$($DA local prepare --repo "$A" --base develop --slug "$1" --scratch "$T/scr" ${NR_ARGS[@]+"${NR_ARGS[@]}"}) || return 1
+  out=$($DA local prepare "${NR_SRC[@]}" --base develop --slug "$1" --scratch "$T/scr" ${NR_ARGS[@]+"${NR_ARGS[@]}"}) || return 1
   r=$(echo "$out" | sed -n 's/^RUN=//p'); c=$r/clone; b=$(git -C "$c" rev-parse HEAD)
   ( cd "$c" || exit 1; export GIT_AUTHOR_NAME=agent GIT_AUTHOR_EMAIL=agent@example.invalid GIT_COMMITTER_NAME=agent GIT_COMMITTER_EMAIL=agent@example.invalid
     echo b >> internal/a.go; git add -A; mk "names: accept periods" "The pattern now allows single periods between runs." "2026-10-27T10:00:00"
@@ -771,7 +772,7 @@ out=$(cd "$RV3/clone" && $DA review save "$RV3" < "$MSG" 2>&1); rc=$?
 UNREL=$T/unrelated; mkdir -p "$UNREL"                  # a directory that is in no project
 OTH=$T/otherapp; git init -q -b master "$OTH"; git -C "$OTH" config user.name lead; git -C "$OTH" config user.email lead@example.net
 echo o > "$OTH/o.txt"; git -C "$OTH" add -A; git -C "$OTH" commit -q -m other; git -C "$OTH" branch develop
-jq -n --arg p "$OTH" '{schema:1, project:"other", methodology:"gitflow", repo:{url:"https://github.com/acme/other", path:$p, long_lived:["master","develop"]}, test_command:"true"}' > "$T/c/projects/other.json"
+jq -n --arg p "$OTH" '{schema:1, project:"other", methodology:"gitflow", repo:{url:"https://example.invalid/other.git", path:$p, long_lived:["master","develop"]}, test_command:"true", cloud:{profile:"other-profile", workspace_id:"wrk_other"}}' > "$T/c/projects/other.json"
 setans '.models = {provider: {local: "claude-code", cloud: "claude-platform"}}'   # the answers as the original with a provider (a read-only run needs one)
 elsewhere() { ( cd "$UNREL" && env -u QARGI_PROJECT "$DA" "$@" 2>&1 ); }   # the lead somewhere that is in no project, with no QARGI_PROJECT
 inother() { ( cd "$OTH" && env -u QARGI_PROJECT "$DA" "$@" 2>&1 ); }       # the lead in a checkout of another stored project
@@ -830,6 +831,19 @@ out=$(inother review apply --from-saved "$IP8" --project other); rc=$?
 { [ $rc = 1 ] && grep -q "is not the project of" <<<"$out" && nobranch agent/projsaved; } && ok "review apply --from-saved refuses a --project that is not the run's" || no "from-saved mismatch: rc=$rc $out"
 out=$(elsewhere review apply --from-saved "$IP8"); rc=$?
 { [ $rc = 0 ] && [ "$(git -C "$A" rev-list --count "$dev..agent/projsaved")" = 2 ]; } && ok "review apply --from-saved from a directory in no project takes the project from the run" || no "from-saved elsewhere: rc=$rc $out"
+# the project of the directory the lead stands in may be bound to the cloud under another profile than the one in use: apply is local, takes its project from the run, and
+# does not look at that binding (it used to stop at "uses ant profile ..." before it looked the run up)
+incloud() { ( cd "$OTH" && env -u QARGI_PROJECT ANTHROPIC_PROFILE=app-profile "$DA" "$@" 2>&1 ); }   # in a cloud-bound checkout of another project, another profile in use
+out=$(incloud review check "$T/good"); rc=$?
+{ [ $rc = 1 ] && grep -q "project other uses ant profile other-profile" <<<"$out"; } && ok "(setup) a command of the cloud-bound checkout is refused when another ant profile is in use" || no "cloud setup: rc=$rc $out"
+RC1=$(newrun cloudlive)
+out=$(incloud review apply "$RC1"); rc=$?
+{ [ $rc = 0 ] && [ "$(git -C "$A" rev-list --count "$dev..agent/cloudlive")" = 2 ] && ! grep -q "ant profile" <<<"$out"; } \
+  && ok "review apply from an unrelated cloud-bound project applies the run to its own project" || no "apply in cloud-bound other: rc=$rc $out"
+RC2=$(newrun cloudsaved); IC2=$(basename "$RC2"); $DA local verify "$RC2" >/dev/null 2>&1; rm -rf "$RC2"
+out=$(incloud review apply --from-saved "$IC2"); rc=$?
+{ [ $rc = 0 ] && [ "$(git -C "$A" rev-list --count "$dev..agent/cloudsaved")" = 2 ] && ! grep -q "ant profile" <<<"$out"; } \
+  && ok "review apply --from-saved from an unrelated cloud-bound project applies the saved copy to its own project" || no "from-saved in cloud-bound other: rc=$rc $out"
 # the other run verbs never looked a project up from here: they give the same answer from a directory in no project
 RP9=$(newrun projverify)
 out=$(elsewhere local verify "$RP9"); rc=$?
@@ -845,4 +859,54 @@ out=$(elsewhere local clean "$RP9" --discard); rc=$?
 { [ $rc = 0 ] && [ ! -e "$RP9" ] && ! grep -q "stored answers" <<<"$out"; } && ok "local clean from a directory in no project removes the run" || no "clean elsewhere: rc=$rc $out"
 out=$(inother local clean "$RPR" --discard); rc=$?
 { [ $rc = 0 ] && [ ! -e "$RPR" ]; } && ok "local clean from a checkout of another project removes the run" || no "clean in other: rc=$rc $out"
+# --- a run of a repository URL records no local path: the URL is what is compared with the selected project's repository
+# No network: git rewrites the URL of the run to a local repository (url.insteadOf in a git configuration of the test), so prepare, verify and apply read a file.
+GCFG=$T/gitcfg; GCFG0=$GIT_CONFIG_GLOBAL
+git config --file "$GCFG" "url.file://$A.insteadOf" https://example.invalid/app.git; export GIT_CONFIG_GLOBAL=$GCFG
+URLA=https://example.invalid/app.git
+ansurl() { setans '.models = {provider: {local: "claude-code", cloud: "claude-platform"}} | .repo.url = "'"$1"'"'; }   # the stored answers with a repository URL
+ansurl "$URLA"
+NR_SRC=(--repo-url "$URLA")
+RU1=$(newrun urlrun); [ -f "$RU1/repo.url" ] && [ ! -e "$RU1/repo.path" ] && [ -z "$(jq -r 'select(.run == "'"$RU1"'") | .repo // empty' "$T/s/local-runs.jsonl")" ] || no "(setup) $RU1 is not a run of a URL"
+[ "$(jq -r 'select(.run == "'"$RU1"'") | .project' "$T/s/local-runs.jsonl")" = app ] || no "(setup) the registry names no project for the run of the URL"
+out=$(elsewhere review apply "$RU1"); rc=$?
+{ [ $rc = 0 ] && [ "$(git -C "$A" rev-list --count "$dev..agent/urlrun")" = 2 ]; } \
+  && ok "a run of a URL is applied to the project whose repository URL it is" || no "url run: rc=$rc $out"
+# the URL is written with a slash the project's does not have, or without the .git: the same repository
+RU2=$(newrun urlsame); ansurl "${URLA%.git}/"
+out=$(elsewhere review apply "$RU2"); rc=$?
+{ [ $rc = 0 ] && [ "$(git -C "$A" rev-list --count "$dev..agent/urlsame")" = 2 ]; } && ok "a trailing slash and a .git do not make a URL another repository" || no "url same: rc=$rc $out"
+ansurl "$URLA"
+# a run that records no project, given another project with --project: the URL is not that project's, nothing is applied
+RU3=$(newrun urlother); regset "$RU3" '.project = ""'
+out=$(elsewhere review apply "$RU3" --project other); rc=$?
+{ [ $rc = 1 ] && grep -q "made from the repository URL $URLA, not from the repository of other (https://example.invalid/other.git" <<<"$out" && grep -q "nothing was applied" <<<"$out" && nobranch agent/urlother \
+  && [ ! -e "$T/s/apply/$(basename "$RU3").json" ]; } \
+  && ok "a run of a URL is refused for a project with another repository URL, naming both, and applies nothing" || no "url other: rc=$rc $out"
+# a project with no repository URL at all
+setans '.models = {provider: {local: "claude-code", cloud: "claude-platform"}} | del(.repo.url)'
+out=$(elsewhere review apply "$RU3" --project app); rc=$?
+{ [ $rc = 1 ] && grep -q "no repository URL is recorded for it" <<<"$out" && nobranch agent/urlother; } && ok "a project that records no repository URL is not the repository of a run of a URL" || no "url none: rc=$rc $out"
+ansurl "$URLA"
+out=$(elsewhere review apply "$RU3" --project app); rc=$?
+{ [ $rc = 0 ] && [ "$(git -C "$A" rev-list --count "$dev..agent/urlother")" = 2 ]; } && ok "--project names the project of a run of a URL that records none, when the URL is its own" || no "url project given: rc=$rc $out"
+# the registry's project is not the one with the run's URL: refused although it is the run's project
+RU4=$(newrun urlwrong); regset "$RU4" '.project = "other"'
+out=$(elsewhere review apply "$RU4"); rc=$?
+{ [ $rc = 1 ] && grep -q "not from the repository of other" <<<"$out" && nobranch agent/urlwrong; } && ok "a registry project whose repository URL is another is refused too" || no "url registry project: rc=$rc $out"
+# --from-saved: the same comparison from the saved copy
+RU5=$(newrun urlsaved); IU5=$(basename "$RU5"); $DA local verify "$RU5" >/dev/null 2>&1; rm -rf "$RU5"; regset "$RU5" '.project = ""'
+out=$(elsewhere review apply --from-saved "$IU5" --project other); rc=$?
+{ [ $rc = 1 ] && grep -q "made from the repository URL $URLA, not from the repository of other" <<<"$out" && nobranch agent/urlsaved && [ ! -e "$T/s/apply/$IU5.json" ]; } \
+  && ok "review apply --from-saved refuses a run of a URL for a project with another repository URL" || no "url saved other: rc=$rc $out"
+out=$(elsewhere review apply --from-saved "$IU5" --project app); rc=$?
+{ [ $rc = 0 ] && [ "$(git -C "$A" rev-list --count "$dev..agent/urlsaved")" = 2 ]; } && ok "and applies it for the project that has the URL" || no "url saved app: rc=$rc $out"
+# before an earlier apply is resumed: a run applied once (its record says done) is refused for the wrong project by the repository, not by "applied already"
+regset "$RU1" '.project = ""'
+out=$(elsewhere review apply "$RU1" --project other); rc=$?
+{ [ $rc = 1 ] && grep -q "not from the repository of other" <<<"$out" && ! grep -q "applied already" <<<"$out"; } \
+  && ok "the repository is compared before an earlier apply of the run is resumed" || no "url resume: rc=$rc $out"
+out=$(elsewhere review apply "$RU1" --project app); rc=$?
+{ [ $rc = 1 ] && grep -q "applied already" <<<"$out"; } && ok "for the project of the URL the earlier apply is what answers" || no "url resume, right project: rc=$rc $out"
+NR_SRC=(--repo "$A"); export GIT_CONFIG_GLOBAL=$GCFG0
 exit $fail

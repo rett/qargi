@@ -357,6 +357,28 @@ if [ "$verb" = apply ]; then
 fi
 # shellcheck disable=SC2154  # PROJ comes from project_load
 project_load
+# run_repo_refusal RUN_REPO RUN_URL -> nothing when the repository a run was made from is the repository of the selected project, else the refusal. A run made from a local
+# repository is compared by real path; a run made from a URL (no local path recorded) by the URL, against the project's repo.url (a trailing / and .git do not count).
+# An empty path with an empty URL names no repository and is left to the registry's own refusal.
+run_repo_refusal() {
+  local rep=$1 url=$2 have
+  if [ -n "$rep" ]; then
+    [ "$(readlink -f "$rep")" = "$(readlink -f "$REPO")" ] || printf 'the run was made from %s, not from the repository of %s (%s)' "$rep" "$PROJ" "$REPO"
+  elif [ -n "$url" ]; then
+    # shellcheck disable=SC2154  # af comes from project_load
+    have=$(jq -r '.repo.url // ""' "$af" 2>/dev/null) || have=''
+    [ -n "$have" ] && [ "$(url_same "$have")" = "$(url_same "$url")" ] \
+      || printf 'the run was made from the repository URL %s, not from the repository of %s (%s)' "$url" "$PROJ" "${have:-no repository URL is recorded for it}"
+  fi
+  return 0
+}
+url_same() { local u=${1%/}; u=${u%.git}; printf '%s' "${u%/}"; }
+# The repository of the run against the selected project's, before anything of the apply is read or resumed (an earlier apply of the run included): a run made from
+# a URL is taken to a project only when the URL is the project's own, whether the project came from the registry or from --project.
+if [ "$verb" = apply ] && [ -n "${PRUN:-}" ] && reg_has "$PRUN"; then
+  msg=$(run_repo_refusal "$(reg_get "$PRUN" repo)" "$(reg_get "$PRUN" url)")
+  [ -z "$msg" ] || fail "$msg; nothing was applied"
+fi
 
 # The apply marker. A run is applied once, and what says so is a record in the lead's own state, $DA_STATE/apply/RUNID.json, not the file `applied` in the run directory
 # (a member's to write, and kept only because local.sh reads it). The record is made (exclusively) before the branch is, and says how far the apply got:
@@ -490,8 +512,7 @@ case $verb in
     # the repository, the slug and the base are the lead's registry's (looked up by real path, so ./run and run/ are the same run), never the run directory's own files
     reg_load
     if [ -n "$SAVED" ]; then reg_record "$RUN" || exit 1; else run_record "$RUN" || exit 1; fi
-    [ -z "$RUN_REPO" ] || [ "$(readlink -f "$RUN_REPO")" = "$(readlink -f "$REPO")" ] \
-      || die "the run was made from $RUN_REPO, not from the repository of $PROJ ($REPO)"
+    msg=$(run_repo_refusal "$RUN_REPO" "$RUN_URL"); [ -z "$msg" ] || die "$msg"
     slug=$(reg_get "$RUN" slug); base=$(reg_get "$RUN" base)
     [ -n "$BRANCH" ] || { [ -n "$slug" ] || die "the run records no slug: give --branch"; BRANCH=agent/$slug; }
     git check-ref-format "refs/heads/$BRANCH" || die "'$BRANCH' is not a branch name"
