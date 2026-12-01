@@ -277,7 +277,14 @@ journal_warn_bad() {
 # the repository CREPO) or remote (a ref of its origin; for the run of a repository URL, the lines of that URL, CURLK). NEW must be reachable
 # from OLD by following lines of this repository, side and ref with epoch >= JSTART, each from its old value to its new one. Lines that
 # start elsewhere (an earlier creation made in the same second as the run) are not on the path, and an unjournaled hand anywhere breaks it,
-# because no line starts where the hand left the ref. A rewrite (qargi ref record --rewrite) is named with the reason the lead gave.
+# because no line starts where the hand left the ref.
+# One kind of line is read from before JSTART too: a line of a ref of origin that carries "ahead":true (journal_push in lib/gitflow.sh: `release site`
+# journals the push of the site branch ahead of it, and the lead makes that push by hand later) with an epoch of at most AHEAD_WINDOW seconds before
+# JSTART. A run prepared between such a line and the push has the ref of origin at the line's old value in its snapshot, and the push is the move the
+# line named. This is safe because the chain still starts at the value of the run's own snapshot (OLD), so the line explains only a move from what the
+# run saw, to the very commit the verb made, and nothing else: another commit, or a line whose old value is not the snapshot's, is not on the path; a
+# local ref never reads such a line (the field is written for a ref of origin only, and journal_steps ignores it on the local side); and a line
+# older than the window (a push that was never made) does not explain a push made long after. A rewrite (qargi ref record --rewrite) is named with the reason the lead gave.
 # A verb is named once, where it first comes on the path. The steps on the path that a deleting verb wrote for commits made with git on the
 # branch it took (journal_reach in lib/gitflow.sh: the lines of a flow verb whose why is the sentence below, the same text as there) are
 # counted and said with their verb: "qargi feature finish (2 commits made with git, taken by the verb)". Those moves were the lead's own
@@ -285,16 +292,18 @@ journal_warn_bad() {
 # A line of the journal that is not JSON (a write that was cut off, an edit by hand) is skipped and the others are read: the one line explains nothing,
 # and compare (the caller) says once that there is one (journal_warn_bad).
 # Trusted only as far as the state directory is (the guard keeps an agent from writing it; same-user code could).
+AHEAD_WINDOW=604800   # seconds: how long before the start of a run a line journaled ahead of a push (journal_push) is still read for it: 7 days
 journal_steps() {
   local f=$DA_STATE/ref-journal.jsonl rp='' out
   local git_why='a commit made on the branch with git; the verb took the branch with it'
   [ -f "$f" ] && [ -n "${JSTART:-}" ] || return 1
   [ -z "${CREPO:-}" ] || { rp=$(readlink -f "$CREPO" 2>/dev/null) || rp=$CREPO; }
   [ -n "$rp" ] || [ -n "${CURLK:-}" ] || return 1
-  out=$(jq -nRre --arg r "$rp" --arg u "${CURLK:-}" --arg side "$1" --arg n "$2" --arg o "$3" --arg w "$4" --arg g "$git_why" --argjson s "$JSTART" '
+  out=$(jq -nRre --arg r "$rp" --arg u "${CURLK:-}" --arg side "$1" --arg n "$2" --arg o "$3" --arg w "$4" --arg g "$git_why" --argjson s "$JSTART" --argjson win "$AHEAD_WINDOW" '
     def mine: if $side == "remote" then .remote == "origin" and (($r != "" and .repo == $r) or ($u != "" and .url == $u))
               else (has("remote") | not) and $r != "" and .repo == $r end;
-    [ inputs | fromjson? | select(type == "object" and .ref == $n and ((.epoch // 0) >= $s) and mine and (.old | type) == "string" and (.new | type) == "string") ] as $e
+    def early: $side == "remote" and .ahead == true and ((.epoch // 0) >= ($s - $win));
+    [ inputs | fromjson? | select(type == "object" and .ref == $n and (((.epoch // 0) >= $s) or early) and mine and (.old | type) == "string" and (.new | type) == "string") ] as $e
     | reduce range(0; ($e | length) + 1) as $i ({($o): -1};
         reduce range(0; $e | length) as $j (.; if has($e[$j].old) and (has($e[$j].new) | not) then .[$e[$j].new] = $j else . end))
     | select($w != $o and has($w)) | . as $p
@@ -597,7 +606,9 @@ owned_bases() {
 #     created or deleted by qargi's own verbs (feature finish and park, release and hotfix finish, branch prune, review apply, the
 #     parking branch following develop, a rewrite the lead recorded ...); a peeled tag line of origin (TAG^{}) goes with its tag. A branch
 #     that a verb deleted after the lead committed on it with git is named with the number of those commits, which the verb journaled when
-#     it took the branch ("feature/x deleted by qargi feature finish (2 commits made with git, taken by the verb)");
+#     it took the branch ("feature/x deleted by qargi feature finish (2 commits made with git, taken by the verb)"); a push that a verb journaled
+#     ahead of the lead's own push by hand (`release site`: the line carries "ahead":true) explains the move of the ref of origin also for a run prepared
+#     up to AHEAD_WINDOW (7 days) after that line, as long as the chain starts at the value in the run's snapshot (journal_steps);
 #   - a remote-tracking ref refs/remotes/origin/X now says what origin has (a fetch or a push did that; origin's own ref is compared
 #     on its own line), or a tag of the repository is now origin's tag of the same name (fetched);
 #   - the parking branch (answers repo.parking_branch, default scratch) was fast-forwarded to develop's tip, by hand or by qargi;
