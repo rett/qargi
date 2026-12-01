@@ -1624,7 +1624,7 @@ if sys.argv[3] == 'member':
                 + [(n, str(Path(self.store.path) / n / "out")) for n in retained]
             out = self.store.clean_outputs()
             self.assertEqual([(g["label"], g["out"]) for g in out["generations"]], expected)
-            self.assertFalse(out["pending"])
+            self.assertEqual((out["pending"], out["discard"], out["kept"]), (False, None, None))
             self.store.clean_begin()
             self.store.clean_stage()
             # Staged, the saved copy and the state are found where cleanup moved them; RUN is still where it was.
@@ -1634,6 +1634,74 @@ if sys.argv[3] == 'member':
             self.assertEqual([(g["label"], g["out"]) for g in self.store.clean_outputs()["generations"]], moved)
             # Once RUN is being removed, only the generations that are still to be deleted are listed.
             self.store.clean_work()
+            self.assertEqual([g["label"] for g in self.store.clean_outputs()["generations"]], ["saved"] + retained)
+
+    def test_cleanup_intent_carries_the_discard_decision_and_what_was_kept(self):
+        kept = {"live": "a" * 64, "saved": "b" * 64}
+        with self.locked():
+            self.outputs_run()
+            self.store.clean_begin(discard=True, kept=kept)
+            row = self.store.clean_pending()
+            self.assertEqual((row["discard"], row["kept"]), (True, kept))
+            self.assertEqual(self.store.clean_outputs()["discard"], True)
+            self.finish_clean()
+
+    def test_cleanup_intent_of_a_plain_clean_says_so(self):
+        with self.locked():
+            self.outputs_run()
+            self.store.clean_begin()
+            row = self.store.clean_pending()
+            self.assertEqual((row["discard"], row["kept"]), (False, None))
+            self.assertEqual(self.store.clean_outputs()["discard"], False)
+            self.finish_clean()
+
+    def test_cleanup_intent_refuses_a_malformed_record_of_what_was_kept(self):
+        with self.locked():
+            self.outputs_run()
+            for bad in ({"live": "short"}, {"../x": "a" * 64}, {"live": 5}, ["live"], {"live": "A" * 64}):
+                with self.subTest(bad=bad):
+                    with self.assertRaises(A.Refuse):
+                        self.store.clean_begin(kept=bad)
+                    self.assertIsNone(self.store.clean_pending())
+            self.store.clean_begin()
+            self.finish_clean()
+
+    def test_an_intent_without_a_record_of_what_was_kept_is_read_and_completed(self):
+        # What a version before the keeping of side files left: no discard decision and no kept record.
+        with self.locked():
+            self.outputs_run()
+            self.store.clean_begin()
+            row = self.store.clean_pending()
+            del row["discard"], row["kept"]
+            self.store._clean_commit(row)
+            out = self.store.clean_outputs()
+            self.assertEqual((out["pending"], out["discard"], out["kept"]), (True, None, None))
+            self.assertEqual(self.store.clean_pending(), row)
+            self.finish_clean()
+
+    def test_clean_outputs_lists_the_owned_run_where_cleanup_moved_it_and_never_a_replacement(self):
+        with self.locked():
+            retained = self.outputs_run()
+            self.store.clean_begin()
+            self.store.clean_stage()
+            row = self.store.clean_pending()
+            item = row["work"]["run"]
+            tomb = Path(self.store._work_tomb(item, row["identity"]))
+            # Stopped after clean_work moved RUN to its tombstone (before or after it recorded the phase): the tombstone's OUT is the live
+            # generation, and a directory made at RUN's name since is no generation of this run.
+            self.run.rename(tomb)
+            (self.run / "out").mkdir(parents=True)
+            self.write(self.run / "out" / "foreign.diff", b"not this run\n")
+            for phase in ("source", "staged"):
+                with self.subTest(phase=phase):
+                    item["phase"] = phase
+                    self.store._clean_commit(row)
+                    self.assertEqual([(g["label"], g["out"]) for g in self.store.clean_outputs()["generations"]][:1],
+                                     [("live", str(tomb / "out"))])
+            # A directory at the tombstone's name that the intent does not own is no generation either.
+            tomb.rename(tomb.with_name(tomb.name + ".moved"))
+            tomb.mkdir(mode=0o700)
+            (tomb / "out").mkdir()
             self.assertEqual([g["label"] for g in self.store.clean_outputs()["generations"]], ["saved"] + retained)
 
 

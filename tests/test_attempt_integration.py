@@ -1097,6 +1097,26 @@ A.save_product(s, Path(s.path + '/prepared.refs').read_bytes())
         self.assertIn('kept only-retained.diff (retained copy a1.saved.1): copied to %s' % (kept / 'only-retained.diff'), out)
         self.assertFalse(retained.exists() or self.run.exists())
 
+    def test_resumed_clean_keeps_the_side_files_of_the_run_it_moved_aside(self):
+        # A clean stopped after it moved RUN to its tombstone: the resume keeps what that OUT holds (a file written after verify, which
+        # the saved copy does not hold) before it deletes it, and a replacement made at RUN's name since is neither kept nor removed.
+        self.prepare('review')
+        (self.run / 'out/report.md').write_text('# Findings\nNo findings.\nverdict: accept\n')
+        self.verify()
+        (self.run / 'out/late.diff').write_text('late bytes')
+        source, tomb = self.interrupted_work_cleanup('run', 'rename')
+        self.assertEqual((tomb / 'out/late.diff').read_text(), 'late bytes')
+        source.mkdir(mode=0o700)
+        (source / 'out').mkdir()
+        (source / 'out/foreign.diff').write_text('not this run')
+        out = self.cmd('local', 'clean', self.run, '--discard')
+        kept = self.state / 'runs-kept' / self.run.name
+        self.assertIn('finished interrupted cleanup', out)
+        self.assertEqual((kept / 'late.diff').read_text(), 'late bytes')
+        self.assertFalse((kept / 'foreign.diff').exists())
+        self.assertFalse(tomb.exists())
+        self.assertEqual((source / 'out/foreign.diff').read_text(), 'not this run')
+
     def test_interrupted_clean_uses_owned_tmp_never_member_named_directory(self):
         self.prepare()
         tmp = Path((self.run / 'tmpdir').read_text().strip())

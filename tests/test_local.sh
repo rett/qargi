@@ -929,6 +929,62 @@ out=$(./bin/qargi local clean "$G9" 2>&1); rc=$?
 out=$(./bin/qargi local clean "$G9" --discard 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ ! -e "$G9" ] && [ "$(cat "$G9K/x")" = three ] && [ "$(cat "$G9K/x.saved")" = two ] && grep -qF 'qargi: warning: not kept: x (saved copy) has other bytes' <<<"$out"; } \
   && ok "and --discard keeps the files that have their names and drops the one that has none, with a warning" || no "name collision, discard (rc=$rc): $out"
+# a clean that stopped after it committed its cleanup intent and before it staged the run is finished by the next clean, which keeps what OUT holds now by the same rules
+# (the files and the limit) unless the intent shows that exactly that was kept; a plain clean is never finished as a discard (--discard on its resume is refused), and one
+# begun as a discard drops what it cannot keep only when the resume says --discard too
+intent() { # RUN [DISCARD] -> commits the cleanup intent of RUN under the lifecycle lock and stops there (what a clean killed right after the intent leaves)
+  python3 -I - "$PWD/lib" "$1" "${2:-}" <<'PY'
+import fcntl, os, sys
+sys.path.insert(0, sys.argv[1])
+import attempts
+store = attempts.Store(sys.argv[2])
+fd = store.open_lock()
+os.dup2(fd, 7)
+fcntl.flock(7, fcntl.LOCK_EX | fcntl.LOCK_NB)
+store.clean_begin(discard=bool(sys.argv[3]))
+PY
+}
+G5=$(rvlive g5 ''); G5K=$T/s/runs-kept/${G5##*/}
+intent "$G5" && [ -f "$T/s/attempts/${G5##*/}.clean.json" ] && echo late > "$G5/out/proposed-late.diff"
+out=$(./bin/qargi local clean "$G5" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$G5" ] && [ "$(cat "$G5K/proposed-late.diff")" = late ] && grep -qxF "kept proposed-late.diff: copied to $G5K/proposed-late.diff" <<<"$out" && grep -q '^finished interrupted cleanup of ' <<<"$out"; } \
+  && ok "a clean that resumes a recorded cleanup keeps a file that was added to OUT since" || no "resumed clean, added file (rc=$rc): $out"
+G6=$(rvlive g6 ''); G6K=$T/s/runs-kept/${G6##*/}
+intent "$G6"; echo small > "$G6/out/a-small.txt"; truncate -s 65M "$G6/out/b-huge.bin"
+out=$(./bin/qargi local clean "$G6" 2>&1); rc=$?
+{ [ "$rc" != 0 ] && [ -d "$G6" ] && [ -f "$G6/out/b-huge.bin" ] && [ -f "$T/s/attempts/${G6##*/}.clean.json" ] && [ ! -e "$G6K" ] && grep -qF 'b-huge.bin is 68157440 bytes, over the 64 MiB that clean keeps: nothing was removed.' <<<"$out"; } \
+  && ok "a resumed plain clean refuses a file that grew over 64 MiB since the intent: nothing is copied, the run and the recorded cleanup stay" || no "resumed clean, oversized file (rc=$rc): $out"
+rm -f "$G6/out/b-huge.bin"
+out=$(./bin/qargi local clean "$G6" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$G6" ] && [ "$(cat "$G6K/a-small.txt")" = small ] && [ ! -e "$T/s/attempts/${G6##*/}.clean.json" ]; } \
+  && ok "and the resumed clean after the file is moved out finishes and keeps the others" || no "resumed clean after the fix (rc=$rc): $out"
+G7=$(rvlive g7 '')
+intent "$G7"; truncate -s 65M "$G7/out/b-huge.bin"
+out=$(./bin/qargi local clean "$G7" --discard 2>&1); rc=$?
+{ [ "$rc" != 0 ] && [ -d "$G7" ] && [ -f "$G7/out/b-huge.bin" ] && grep -qF 'began as a plain clean' <<<"$out" && [ -f "$T/s/attempts/${G7##*/}.clean.json" ]; } \
+  && ok "a cleanup recorded by a plain clean is not finished as a discard: --discard on the resume is refused, naming the plain clean" || no "resumed plain with --discard (rc=$rc): $out"
+rm -f "$G7/out/b-huge.bin"; ./bin/qargi local clean "$G7" >/dev/null 2>&1
+[ ! -e "$G7" ] && ok "and the plain clean finishes it once the file is moved out" || no "resumed plain after the fix: $G7 is still there"
+G8=$(rvlive g8 ''); G8K=$T/s/runs-kept/${G8##*/}
+intent "$G8" 1; echo small > "$G8/out/a-small.txt"; truncate -s 65M "$G8/out/b-huge.bin"
+out=$(./bin/qargi local clean "$G8" 2>&1); rc=$?
+{ [ "$rc" != 0 ] && [ -d "$G8" ] && [ -f "$G8/out/b-huge.bin" ] && [ -f "$T/s/attempts/${G8##*/}.clean.json" ] && grep -qF 'b-huge.bin is 68157440 bytes, over the 64 MiB that clean keeps: nothing was removed.' <<<"$out"; } \
+  && ok "a cleanup recorded as a discard is not finished as one by a plain clean: a file over 64 MiB added since refuses it, with the run and the record left" || no "resumed discard, plain (rc=$rc): $out"
+out=$(./bin/qargi local clean "$G8" --discard 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$G8" ] && [ "$(cat "$G8K/a-small.txt")" = small ] && [ ! -e "$G8K/b-huge.bin" ] && grep -qF 'qargi: warning: not kept: b-huge.bin is 68157440 bytes, over the 64 MiB that clean keeps; it is dropped with ' <<<"$out"; } \
+  && ok "and --discard finishes it: the large file is a warning and the small one is kept" || no "resumed discard (rc=$rc): $out"
+# a cleanup recorded by a clean that stopped, whose record shows what was kept, is finished without keeping again: only a change to what the generations hold is kept anew
+G10=$(rvlive g10 'echo precious > "$r/out/proposed.diff"'); G10K=$T/s/runs-kept/${G10##*/}
+mkdir "$T/fakebin"; REALPY=$(command -v python3)
+printf '#!/usr/bin/env bash\ncase "$*" in *attempts.py\ clean-stage*) exit 1;; esac\nexec %s "$@"\n' "$REALPY" > "$T/fakebin/python3"; chmod +x "$T/fakebin/python3"
+out=$(PATH="$T/fakebin:$PATH" ./bin/qargi local clean "$G10" 2>&1); rc=$?
+rm -rf "$T/fakebin"
+{ [ "$rc" = 3 ] && [ -d "$G10" ] && [ "$(cat "$G10K/proposed.diff")" = precious ] && grep -qxF "kept proposed.diff: copied to $G10K/proposed.diff" <<<"$out" && [ -f "$T/s/attempts/${G10##*/}.clean.json" ] \
+  && [ "$(jq -r '.kept | keys | join(",")' "$T/s/attempts/${G10##*/}.clean.json")" = live,saved ] && [ "$(jq -r .discard "$T/s/attempts/${G10##*/}.clean.json")" = false ]; } \
+  && ok "a clean that stops after its intent leaves the intent with the decision to discard (false) and a digest of what it kept of each generation" || no "stopped clean (rc=$rc): $out $(cat "$T/s/attempts/${G10##*/}.clean.json" 2>&1)"
+out=$(./bin/qargi local clean "$G10" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$G10" ] && grep -q '^finished interrupted cleanup of ' <<<"$out" && ! grep -q '^kept ' <<<"$out" && [ "$(cat "$G10K/proposed.diff")" = precious ]; } \
+  && ok "and the clean that resumes it keeps nothing again: the record shows these contents were kept" || no "resumed clean, proved (rc=$rc): $out"
 # a clean marks the registry's line cleaned and removes the saved copy: the run is not listed as gone afterwards
 RB2=$(rbrun rb2); SV2=$T/s/runs/$(basename "$RB2")
 ./bin/qargi local clean "$RB2" --discard >/dev/null 2>&1
