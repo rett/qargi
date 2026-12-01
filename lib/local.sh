@@ -344,8 +344,18 @@ saved_of() { local d=$DA_STATE/runs/${1##*/}; case ${1##*/} in qargi.??????) ;; 
 # fails (no room, a link in place of a directory below runs-kept or of the name itself, a file that grew past the limit) leaves nothing of itself behind and touches no
 # earlier copy of the name (the file is written aside and renamed when complete): each stops clean before anything is removed (fail, naming the file, the fix and where the
 # files copied so far are), so no file is lost for want of a copy. Under --discard (DISCARD set) each is a warning and the discard goes on: the run is dropped on purpose.
+# A name that runs-kept/<run id> holds already (a clean of the run that stopped or was refused kept it, or the lead changed a kept file since) is never copied over: when
+# the file there has the same bytes it is kept already (`kept PATH: already in DEST`), and when it has other bytes this copy takes the next free name, the name and a dot
+# and the label of its generation, then that and .2, .3 and so on.
 # qargi never empties the directory: the last line names it for the lead to remove when the files are no longer wanted.
 KEEP_LIMIT=$((64 * 1024 * 1024))
+# kept_dirs_plain DEST REL: succeeds when neither runs-kept, nor DEST, nor a directory of REL below DEST is a link, so that what is there can be read without following one
+kept_dirs_plain() {
+  local d=$1 r=$2
+  [ ! -L "$DA_STATE/runs-kept" ] && [ ! -L "$d" ] || return 1
+  while [ "$r" != "${r%/*}" ]; do r=${r%/*}; [ ! -L "$d/$r" ] || return 1; done
+  return 0
+}
 # gen_tag LABEL: how a message names the generation a file is of, when the files of several are listed (nothing for the live OUT)
 gen_tag() { case $1 in live) ;; saved) printf ' (saved copy)';; *) printf ' (retained copy %s)' "$1";; esac; }
 # file_sha OUT REL: the sha256 (hex) of the regular file OUT/REL, of no more than its first KEEP_LIMIT + 1 bytes; a link is no file and a file that cannot be read is a failure
@@ -387,8 +397,8 @@ gen_digest() {
 KEPT_JSON='{}'
 keep_side_files() {
   local run=$1 discard=${2:-} id dest sz why nm tag nk=0 i g n ng lab out rel sha dst dn what multi='' kw=''
-  local lines=() gens=() cr=() cn=() ct=() cs=() cd=() rg=() rrel=() rsz=() rhash=() kd=()
-  local errs='' sofar='' res view kj='{}' ent crc
+  local lines=() gens=() cr=() cn=() ct=() cs=() cd=() ca=() rg=() rrel=() rsz=() rhash=() kd=()
+  local errs='' sofar='' res view kj='{}' ent crc ck cand k
   local -A names=() firsts=() used=() had=() big=()
   shift 2
   id=${run##*/}; dest=$DA_STATE/runs-kept/$id
@@ -448,8 +458,25 @@ $errs"
         fail "$why: nothing was removed. Move one of them out of the run, then clean again (--discard drops it with the run)"
       fi
     fi
+    # runs-kept may hold the name already (from a clean of the run that was stopped or refused, or a kept file the lead changed since): a file of other bytes there is never
+    # copied over, this copy takes the next free name (NAME.LABEL, NAME.LABEL.2, ...); one of the same bytes is kept already. A link or a directory at the name is left to the
+    # copy, which refuses it, naming it
+    ck=''; cand=$dst; k=1
+    if kept_dirs_plain "$dest" "$dst"; then
+      while [ -e "$dest/$cand" ] || [ -L "$dest/$cand" ]; do
+        if [ -f "$dest/$cand" ] && [ ! -L "$dest/$cand" ]; then
+          [ "$(file_sha "$dest" "$cand")" != "$sha" ] || { ck=1; break; }
+        elif [ "$cand" = "$dst" ]; then break
+        fi
+        while :; do
+          cand=$rel.$lab; [ "$k" = 1 ] || cand=$rel.$lab.$k; k=$((k + 1))
+          [ "$cand" != "$dst" ] && [ -z "${names["k:$cand"]+x}" ] && [ -z "${used["k:$cand"]+x}" ] && break
+        done
+      done
+    fi
+    dst=$cand
     firsts["k:$rel"]=1; used["k:$dst"]=1; had["k:$sha $rel"]=1
-    cr+=("$rel"); cn+=("$nm"); ct+=("$tag"); cs+=("$out"); cd+=("$dst")
+    cr+=("$rel"); cn+=("$nm"); ct+=("$tag"); cs+=("$out"); cd+=("$dst"); ca+=("$ck")
   done
   for ((g = 0; g < ng; g++)); do [ -z "${kd[g]:-}" ] || kj=$(jq -c --arg l "${gens[2 * g]}" --arg d "${kd[g]}" '. + {($l): $d}' <<<"$kj") || kj='{}'; done
   rm -rf -- "$kw"
@@ -464,12 +491,14 @@ $errs"
   fi
   for i in "${!cr[@]}"; do
     crc=0; view=''
+    dn=${cd[i]}; [ "$(printf '%s' "$dn" | LC_ALL=C tr -d '\000-\037\177')" = "$dn" ] && dn=$dest/$dn || dn=$(printf '%q' "$dest/$dn")
+    if [ -n "${ca[i]}" ]; then lines+=("kept ${cn[i]}${ct[i]}: already in $dn"); nk=$((nk + 1)); continue; fi
     if [ "${cd[i]}" = "${cr[i]}" ]; then
       res=$(umask 077; python3 -I "$(dirname "$0")/keep_files.py" copy "$KEEP_LIMIT" "$DA_STATE" "$id" "${cs[i]}" "${cr[i]}" 2>&1 </dev/null) || crc=$?
     else
       # a copy under another name than the one it has: it is made from a hard link of that name in a directory of its own (a link is made as a link, never followed), so that the
-      # one way to write a file below runs-kept stays the one that follows no link
-      if view=$(mktemp -d "$DA_STATE/.keep-view.XXXXXX" 2>/dev/null) \
+      # one way to write a file below runs-kept stays the one that follows no link; the directory is made beside OUT (in RUN, or in the saved copy), on the file system of the file
+      if view=$(mktemp -d "${cs[i]%/*}/.keep-view.XXXXXX" 2>/dev/null) \
         && { [ "${cd[i]}" = "${cd[i]%/*}" ] || mkdir -p -- "$view/${cd[i]%/*}"; } && ln -P -- "${cs[i]}/${cr[i]}" "$view/${cd[i]}" 2>/dev/null; then
         res=$(umask 077; python3 -I "$(dirname "$0")/keep_files.py" copy "$KEEP_LIMIT" "$DA_STATE" "$id" "$view" "${cd[i]}" 2>&1 </dev/null) || crc=$?
       else crc=1; res='no link to it could be made beside the others of the state'; fi
@@ -482,7 +511,6 @@ $errs"
       [ -z "$discard" ] || { echo "qargi: warning: $why; $run is dropped on purpose$sofar" >&2; continue; }
       fail "$why: nothing was removed. Remove ${cn[i]} from ${cs[i]} or move it out of the run, then clean again (--discard drops it with the run)$sofar"
     fi
-    dn=${cd[i]}; [ "$(printf '%s' "$dn" | LC_ALL=C tr -d '\000-\037\177')" = "$dn" ] && dn=$dest/$dn || dn=$(printf '%q' "$dest/$dn")
     lines+=("kept ${cn[i]}${ct[i]}: copied to $dn"); nk=$((nk + 1))
   done
   # what was kept is what the generations hold now: a file that was added, grown or changed while it was copied is not kept
