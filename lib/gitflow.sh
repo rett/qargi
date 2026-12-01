@@ -111,11 +111,11 @@ verified() { local f; f=$(rec "$1"); [ -f "$f" ] && jq -r --arg c "$TESTCMD" --a
 # `local clean` accept a change of a run's refs that this journal explains, and name the verb, so the changes the lead made while
 # a run was out are not blamed on the executor. Append only, under flock; the guard (lib/guard.py) keeps an agent from writing it.
 # A failure here is a warning, never a failure of the verb: the work is done, only a later `local verify` would then want the lead's
-# changes explained. The call returns 0 then; a caller that must not claim a line it did not write sets JOURNAL_STRICT=1 for the call and gets the result of the append as
+# changes explained. The call returns 0 then; a caller that must not claim a line it did not write passes the word strict (the 8th argument of journal_line, the 5th of journal_push) and gets the result of the append as
 # the return status (release site does, for the push of the site branch). The one kind of line that no verb's own move stands behind is journal_reach's, below: the commits the lead made
 # with git on a branch that a verb then deletes.
 journal_ref() { journal_line "$1" "$2" "${3:-}" "${4:-}" "$5" ''; }
-# journal_push REF OLD NEW VERB -> the same for a ref of origin that VERB just pushed (NEW empty: deleted there). The line also
+# journal_push REF OLD NEW VERB [STRICT] -> the same for a ref of origin that VERB just pushed (NEW empty: deleted there). The line also
 # carries remote "origin" and the origin URL as url_key writes it, so the run of a repository URL finds it. OLD is what origin had
 # (the remote-tracking ref after a fetch, or the live answer); when that was not so, the journal does not lead to origin's value
 # and verify names the change: the safe side. It is called after the push that succeeded, by every verb that pushes (feature finish and push, release push, finish and
@@ -123,9 +123,9 @@ journal_ref() { journal_line "$1" "$2" "${3:-}" "${4:-}" "$5" ''; }
 # (lib/local.sh) reads the line from the start of a run on, like every other.
 journal_push() {
   local u; u=$(g remote get-url origin 2>/dev/null) || u=''
-  journal_line "$REPO" "$1" "${2:-}" "${3:-}" "$4" "$(url_key "$u")"
+  journal_line "$REPO" "$1" "${2:-}" "${3:-}" "$4" "$(url_key "$u")" '' "${5:-}"
 }
-# journal_line REPO REF OLD NEW VERB URL [WHY]: one line; with URL a ref of origin, with WHY the reason the lead gave (qargi ref record).
+# journal_line REPO REF OLD NEW VERB URL [WHY [STRICT]]: one line; with URL a ref of origin, with WHY the reason the lead gave (qargi ref record).
 # With OLD "-" the steps are read from standard input, one "OLD NEW" a line, and one journal line is written for each, all of REF and with
 # the same VERB, URL, WHY and time, appended together under one lock: the steps journal_reach writes (up to JOURNAL_REACH_MAX) cost one
 # append, not one each, and no other writer's line comes between them. One line is the same with one step.
@@ -143,7 +143,7 @@ journal_push() {
 journal_line() {
   dry_stop journal_line
   local repo ref=$2 verb=$5 zero=0000000000000000000000000000000000000000 f=${DA_STATE:-}/ref-journal.jsonl jrc=0
-  if [ "${3:-}" != - ]; then journal_line "$1" "$2" - '' "$5" "$6" "${7:-}" <<<"${3:-$zero} ${4:-$zero}"; return; fi
+  if [ "${3:-}" != - ]; then journal_line "$1" "$2" - '' "$5" "$6" "${7:-}" "${8:-}" <<<"${3:-$zero} ${4:-$zero}"; return; fi
   repo=$(readlink -f "$1" 2>/dev/null) || repo=$1
   [ -n "${DA_STATE:-}" ] && case $ref in refs/heads/?*|refs/tags/?*) ;; *) false;; esac \
     && ( umask 077; flock 9 || exit 4
@@ -168,7 +168,7 @@ try:
 except OSError as e:
     sys.exit("qargi: " + str(e))' "$f" ) 9> "$f.lock" \
     || { jrc=$?; echo "qargi: warning: the ref journal could not be written for $ref ($verb)$([ "$jrc" != 4 ] || { command -v flock >/dev/null 2>&1 && echo ": flock on $f.lock failed" || echo ": the flock command (util-linux) is not installed"; }); a later 'qargi local verify' of a run prepared before this may not accept the change" >&2; }
-  [ -z "${JOURNAL_STRICT:-}" ] || [ "$jrc" = 0 ]   # best effort for every caller; a caller that sets JOURNAL_STRICT gets the append's own result (release site says whether the push was journaled)
+  [ -z "${8:-}" ] || [ "$jrc" = 0 ]   # best effort for every caller; a caller that passes STRICT (not an environment variable: nothing a user exports changes it) gets the append's own result (release site says whether the push was journaled)
 }
 # journal_warn_bad FILE -> nothing, or one line on stderr (once in a process) when FILE, the ref journal, has a line that is not JSON: a write that was
 # cut off, or an edit by hand. The readers of the journal skip such a line and read the others, so the one line is no reason to refuse every run; this says

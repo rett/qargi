@@ -49,7 +49,7 @@ DA_STATE=$1; PROJ=app; . "$2"
 case $3 in
   intent) intent_write k '{"a":1}';;
   journal) journal_line "$1" refs/heads/x "" abc123 test:verb "";;
-  journal-rc) journal_line "$1" refs/heads/x "" abc123 test:verb ""; echo "plain=$?"; JOURNAL_STRICT=1 journal_line "$1" refs/heads/x "" abc123 test:verb ""; echo "strict=$?";;
+  journal-rc) journal_line "$1" refs/heads/x "" abc123 test:verb ""; echo "plain=$?"; journal_line "$1" refs/heads/x "" abc123 test:verb "" "" strict; echo "strict=$?"; JOURNAL_STRICT=1 journal_line "$1" refs/heads/x "" abc123 test:verb ""; echo "env=$?";;
 esac
 S
 for how in intent journal; do
@@ -70,13 +70,13 @@ for how in intent journal; do
   if [ $how = intent ]; then [ "$rc" = 0 ] && [ "$(cat "$T/ls/finish-intent/app-k.json")" = '{"a":1}' ] && ok "intent_write with flock writes the record as before" || no "intent_write: rc=$rc $out"
   else [ "$rc" = 0 ] && [ -z "$out" ] && [ "$(jq -r .ref "$T/ls/ref-journal.jsonl")" = refs/heads/x ] && ok "the ref journal with flock writes its line as before" || no "journal: rc=$rc $out"; fi
 done
-# the status of journal_line: 0 for every caller whatever happens (best effort), and the append's own result for a caller that sets JOURNAL_STRICT (release site)
+# the status of journal_line: 0 for every caller whatever happens (best effort), and the append's own result for a caller that passes the word strict (release site); a JOURNAL_STRICT in the environment changes nothing
 rm -rf "$T/ls"; mkdir -p "$T/ls"
 out=$(PATH=$T/bin:$PATH bash "$T/lockrun.sh" "$T/ls" "$T/lockfns.sh" journal-rc 2>&1)
-grep -qx "plain=0" <<<"$out" && grep -qx "strict=1" <<<"$out" && ok "journal_line with a flock that fails returns 0, and 1 for a caller that set JOURNAL_STRICT" || no "journal_line status with a failing flock: $out"
+grep -qx "plain=0" <<<"$out" && grep -qx "strict=1" <<<"$out" && grep -qx "env=0" <<<"$out" && ok "journal_line with a flock that fails returns 0, and 1 for a caller that passes strict (a JOURNAL_STRICT in the environment makes no caller strict)" || no "journal_line status with a failing flock: $out"
 rm -rf "$T/ls"; mkdir -p "$T/ls"
 out=$(bash "$T/lockrun.sh" "$T/ls" "$T/lockfns.sh" journal-rc 2>&1)
-grep -qx "plain=0" <<<"$out" && grep -qx "strict=0" <<<"$out" && [ "$(wc -l < "$T/ls/ref-journal.jsonl")" = 2 ] && ok "journal_line that writes returns 0 in both modes" || no "journal_line status with flock: $out"
+grep -qx "plain=0" <<<"$out" && grep -qx "strict=0" <<<"$out" && [ "$(wc -l < "$T/ls/ref-journal.jsonl")" = 3 ] && ok "journal_line that writes returns 0 in both modes" || no "journal_line status with flock: $out"
 
 # --- the bookkeeping file of a merge a finish parked belongs to the release that was given up: starting the version again removes it
 mk stale

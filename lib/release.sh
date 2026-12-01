@@ -591,7 +591,7 @@ release_site_run() {
   [ "$mode" = push ] || echo "built the site of $VER on $SITE_BR at ${new:0:7}"
   if pout=$(GIT_TERMINAL_PROMPT=0 g push -q origin "$new:refs/heads/$SITE_BR" 2>&1 </dev/null); then
     echo "pushed $SITE_BR (${new:0:7}) to origin"
-    jok=0; JOURNAL_STRICT=1 journal_push "refs/heads/$SITE_BR" "$srb0" "$new" "release:site" && jok=1   # the result of the append itself: a journal that could not be written is not claimed
+    jok=0; journal_push "refs/heads/$SITE_BR" "$srb0" "$new" "release:site" strict && jok=1   # the result of the append itself: a journal that could not be written is not claimed
     if [ "$jok" = 1 ]; then
       if [ "$RSTATE" = unchecked ]; then   # the line starts at the remote-tracking ref, which may be older than origin's branch: it explains a push from there only
         echo "journaled the push of $SITE_BR to origin (${srb0:+${srb0:0:7} to }${new:0:7}) from the remote-tracking ref: origin was not asked ($RWHY), so a run prepared before the push verifies only when origin had that value"
