@@ -69,9 +69,9 @@ clean-outputs (read-only, under the lock) names every generation of the run's ou
 still there, as {"pending", "discard", "kept", "generations": [{"label", "out"}]}: the live RUN/out (live), the saved copy
 of verify (saved) and the retained copies of earlier attempts (a<n>.saved.<k>), each where cleanup has put it (with an
 intent, RUN only while it is the directory the intent owns, at its name or at its tombstone). local clean keeps the side
-files of all of them before it records its intent, and the intent carries what it did: clean-begin and clean-discard take
-{label: digest} on standard input (the digest local.sh takes of what a generation held of the files it kept; no input is
-none) and record it as kept, with the decision to discard or not as discard. A clean that finds an intent keeps again
+files of all of them before it records its intent, and the intent carries what it did: clean-begin RUN --kept-stdin and
+clean-discard RUN --kept-stdin take {label: digest} on standard input (the digest local.sh takes of what a generation held
+of the files it kept; no input is none; without --kept-stdin nothing is read and none is recorded) and record it as kept, with the decision to discard or not as discard. A clean that finds an intent keeps again
 whatever the digests do not show was kept: a plain one is never finished as a discard, and a discard is finished as one
 only when the command that resumes it says so too. An intent that predates these two fields has neither (discard null,
 kept null): everything is kept again, by the decision of the command that resumes it.
@@ -1844,8 +1844,10 @@ def save_product(store, refs):
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     try:
-        need(len(argv) == 2, "attempts requires COMMAND RUN")
-        cmd, run = argv
+        # clean-begin and clean-discard read what local clean kept from standard input only when --kept-stdin asks them to: a call without it never waits on a terminal
+        need(len(argv) == 2 or (len(argv) == 3 and argv[0] in ("clean-begin", "clean-discard") and argv[2] == "--kept-stdin"),
+             "attempts requires COMMAND RUN")
+        cmd, run = argv[:2]
         store = Store(run, cleanup=cmd in ('lock-open', 'lock-match', 'lock-check', 'ready-clean')
                       or cmd.startswith('clean-'))
         if cmd == "lock-open":
@@ -1880,9 +1882,12 @@ def main(argv=None):
         elif cmd in ("clean-check", "clean-check-discard"):
             result = store.clean_check(discard=cmd == "clean-check-discard")
         elif cmd in ("clean-begin", "clean-discard"):
-            data = sys.stdin.buffer.read(MAX_RECORD + 1)
-            need(len(data) <= MAX_RECORD, "oversized record of what was kept")
-            result = store.clean_begin(discard=cmd == "clean-discard", kept=decode(data) if data.strip() else None)
+            kept = None
+            if len(argv) == 3:
+                data = sys.stdin.buffer.read(MAX_RECORD + 1)
+                need(len(data) <= MAX_RECORD, "oversized record of what was kept")
+                kept = decode(data) if data.strip() else None
+            result = store.clean_begin(discard=cmd == "clean-discard", kept=kept)
         elif cmd in ("clean-pending", "clean-stage", "clean-work", "clean-finish", "clean-outputs", "legacy-check"):
             result = getattr(store, cmd.replace("-", "_"))()
         elif cmd == "saved-copy":

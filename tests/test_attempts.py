@@ -1704,6 +1704,48 @@ if sys.argv[3] == 'member':
             (tomb / "out").mkdir()
             self.assertEqual([g["label"] for g in self.store.clean_outputs()["generations"]], ["saved"] + retained)
 
+    def cli_clean(self, *args, data=None):
+        """attempts.py ARGS under the lock this test holds, its standard input a pipe that is written DATA and closed, or left open."""
+        proc = subprocess.Popen([sys.executable, "-I", str(ROOT / "lib/attempts.py"), *args], stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, pass_fds=(7,))
+        try:
+            if data is not None:
+                proc.stdin.write(data)
+                proc.stdin.close()
+            rc = proc.wait(timeout=30)   # a read of the open pipe would never end
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            if not proc.stdin.closed:
+                proc.stdin.close()
+            err = proc.stderr.read().decode()
+            proc.stdout.close()
+            proc.stderr.close()
+        return rc, err
+
+    def test_clean_begin_reads_standard_input_only_when_asked(self):
+        with self.locked():
+            self.outputs_run()
+            rc, err = self.cli_clean("clean-begin", str(self.run))
+            self.assertEqual(rc, 0, err)
+            row = self.store.clean_pending()
+            self.assertEqual((row["discard"], row["kept"]), (False, None))
+            self.finish_clean()
+
+    def test_clean_discard_takes_what_was_kept_with_kept_stdin(self):
+        kept = {"live": "d" * 64}
+        with self.locked():
+            self.outputs_run()
+            rc, err = self.cli_clean("clean-check", str(self.run), "--kept-stdin", data=b"{}")
+            self.assertEqual((rc, "attempts requires COMMAND RUN" in err), (1, True), err)
+            self.assertIsNone(self.store.clean_pending())
+            rc, err = self.cli_clean("clean-discard", str(self.run), "--kept-stdin", data=A.encode(kept))
+            self.assertEqual(rc, 0, err)
+            row = self.store.clean_pending()
+            self.assertEqual((row["discard"], row["kept"]), (True, kept))
+            self.finish_clean()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -1820,7 +1820,7 @@ WRAP
       keep_side_files "$RUN" "$DISCARD" ${RGENS[@]+"${RGENS[@]}"}
       if [ "$LC_SCHEMA" = true ]; then
         clean_verb=clean-begin; [ -z "$DISCARD" ] || clean_verb=clean-discard
-        lc "$clean_verb" "$RUN" <<<"$KEPT_JSON" >/dev/null && lc clean-stage "$RUN" >/dev/null || exit 3
+        lc "$clean_verb" "$RUN" --kept-stdin <<<"$KEPT_JSON" >/dev/null && lc clean-stage "$RUN" >/dev/null || exit 3
       else
         [ -z "$sv" ] || rm -rf --one-file-system -- "$sv"
       fi
@@ -1899,7 +1899,7 @@ WRAP
     keep_side_files "$RUN" "$DISCARD" ${RGENS[@]+"${RGENS[@]}"}
     if [ "$LC_SCHEMA" = true ]; then
       clean_verb=clean-begin; [ -z "$DISCARD" ] || clean_verb=clean-discard
-      lc "$clean_verb" "$RUN" <<<"$KEPT_JSON" >/dev/null && lc clean-stage "$RUN" >/dev/null || exit 3
+      lc "$clean_verb" "$RUN" --kept-stdin <<<"$KEPT_JSON" >/dev/null && lc clean-stage "$RUN" >/dev/null || exit 3
     fi
     if [ "$LC_SCHEMA" = true ]; then lc clean-work "$RUN" >/dev/null || exit 3
     else
