@@ -179,6 +179,11 @@ class Render(unittest.TestCase):
             self.assertIn(t, out)
         self.assertNotIn("\033", out)
 
+    def test_local_clean_help_says_prepare_writes_a_generation_token_in_tmp(self):
+        """J3 binds TMP across prepare and launch with a token file; the help of `local clean` (and so the manual page) says so beside the identities."""
+        flat = " ".join(H.show_command("local", "clean").split())
+        self.assertIn("Prepare records RUN and TMP directory identities and writes a generation token in TMP (.qargi-generation) that a launch checks", flat)
+
     def test_every_command_and_verb_renders_within_the_width(self):
         for cmd in C.COMMANDS:
             txt = H.show_command(cmd)
