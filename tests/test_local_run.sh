@@ -216,9 +216,9 @@ if [ -n "$kid" ] && ! kill -0 "$kid" 2>/dev/null; then ok "the whole process gro
 # --- the run's TMP at a launch is the directory prepare made: a replaced, linked, missing or changed one is refused before a runtime is handed it ---
 tmp_refused() { # LABEL PATTERN -> a dry run and a real run of RUN are refused for the TMP; no attempt is recorded and no transcript is made
   local label=$1 pat=$2 o r
-  o=$($DA local run "$RUN" --dry-run 2>&1); r=$?
+  o=$(timeout 120 $DA local run "$RUN" --dry-run 2>&1); r=$?
   { [ "$r" = 2 ] && grep -q "$pat" <<<"$o" && ! grep -q '^COMMAND=' <<<"$o" && ! grep -q Traceback <<<"$o"; } && ok "$label: a dry run is refused for the TMP" || no "$label dry: rc=$r $o"
-  o=$($DA local run "$RUN" 2>&1); r=$?
+  o=$(timeout 120 $DA local run "$RUN" 2>&1); r=$?
   { [ "$r" = 2 ] && grep -q "$pat" <<<"$o" && [ ! -e "$RUN/dispatch.json" ] && [ ! -e "$OUT/transcript" ] && ! grep -q Traceback <<<"$o"; } \
     && ok "$label: the run is refused, no attempt is recorded and no transcript is made" || no "$label run: rc=$r $o $(ls "$RUN" "$OUT")"
 }
@@ -251,6 +251,30 @@ out=$($DA local run "$RUN" --again 2>&1); rc=$?
 { [ "$rc" = 2 ] && grep -q 'replaced by another directory' <<<"$out" && [ "$(jq -r .outcome "$RUN/dispatch.json")" = ok ] && ! grep -q Traceback <<<"$out"; } \
   && ok "--again: a TMP replaced after the first attempt is refused, and the first attempt's record is kept" || no "again tmp: rc=$rc $out"
 rmdir "$TMP"; mv "$AWAY" "$TMP"
+# the generation of the directory: prepare leaves a random token in TMP (mode 600) and records its value privately; a launch reads the file back from the directory
+# it opened. A directory that has the inode of the prepared one (a filesystem can recycle it) has no token of prepare's, so none of these starts a runtime;
+# what a member does to the file only makes its own run refuse
+GEN=.qargi-generation
+prep "$T/r" tp5; task
+[ -f "$TMP/$GEN" ] && [ "$(stat -c %a "$TMP/$GEN")" = 600 ] && [ "$(wc -c < "$TMP/$GEN")" = 33 ] && ok "prepare leaves a generation token in TMP: a file of mode 600, 32 hex digits" || no "token file: $(ls -la "$TMP")"
+cp -p "$TMP/$GEN" "$T/gen.keep"
+rm -f "$TMP/$GEN"
+tmp_refused "a TMP whose generation token is gone" 'no usable generation token'
+printf '%s\n' 00000000000000000000000000000000 > "$TMP/$GEN"
+tmp_refused "a TMP whose generation token was rewritten" 'is not the generation prepare made'
+rm -f "$TMP/$GEN"; mkfifo "$TMP/$GEN"
+tmp_refused "a TMP whose generation token is a pipe (no wait for a writer)" 'no usable generation token'
+rm -f "$TMP/$GEN"; ln -s "$T/gen.keep" "$TMP/$GEN"
+tmp_refused "a TMP whose generation token is a link to a file that holds the right value" 'no usable generation token'
+rm -f "$TMP/$GEN"; cp -p "$T/gen.keep" "$TMP/$GEN"; chmod 644 "$TMP/$GEN"
+tmp_refused "a TMP whose generation token has mode 644" 'no usable generation token'
+chmod 600 "$TMP/$GEN"
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -q '^OUTCOME=ok' <<<"$out"; } && ok "and with the token as prepare made it the same run starts" || no "token back: rc=$rc $out"
+prep "$T/r" tp6; task; AWAY=$TMP.away
+mv "$TMP" "$AWAY"; mkdir -m 700 "$TMP"; cp -p "$AWAY/$GEN" "$TMP/$GEN"
+tmp_refused "a TMP replaced by a directory that holds a copy of the token" 'replaced by another directory'
+rm -rf "$TMP"; mv "$AWAY" "$TMP"
 
 # --- a real launch needs the run's lifecycle record: with the lead's registry row gone it starts nothing -------------------------------
 prep "$T/r" tp7; task

@@ -331,6 +331,39 @@ print('fixture transcript')
                         alias.unlink()
                         alias.symlink_to(parent, target_is_directory=True)
 
+    def test_prepare_stamps_the_generation_of_tmp_and_clean_needs_no_token(self):
+        seen = set()
+        for role in ('build', 'review'):
+            with self.subTest(role=role):
+                run = self.prepare(role)
+                work = json.loads((Path(A.Store(run).path) / 'work.json').read_text())
+                tmp = Path(work['tmp']['path'])
+                token = tmp / '.qargi-generation'
+                self.assertRegex(work['tmp']['generation'], r'^[0-9a-f]{32}$')
+                self.assertEqual(token.read_text(), work['tmp']['generation'] + '\n')
+                self.assertEqual((token.stat().st_mode & 0o7777, token.stat().st_uid), (0o600, os.geteuid()))
+                self.assertNotIn('generation', work['run'])             # the run directory has none
+                fd = os.open(tmp, os.O_RDONLY | os.O_DIRECTORY)
+                self.addCleanup(os.close, fd)
+                self.assertEqual(A.Store.tmp_generation(fd), work['tmp']['generation'])
+                seen.add(work['tmp']['generation'])                      # a new value for each directory
+                self.cmd('local', 'clean', run, '--discard')
+                self.assertFalse(tmp.exists() or run.exists())
+        self.assertEqual(len(seen), 2)
+        # cleanup reads no token: a record without one is cleaned, and one with a malformed value is refused as a corrupt record
+        self.prepare()
+        path = Path(self.store.path) / 'work.json'
+        work = json.loads(path.read_text())
+        tmp = Path(work['tmp']['path'])
+        work['tmp']['generation'] = 'not a token'
+        path.write_text(json.dumps(work))
+        self.cmd('local', 'clean', self.run, '--discard', ok=False)
+        self.assertTrue(tmp.exists() and self.run.exists())
+        del work['tmp']['generation']
+        path.write_text(json.dumps(work))
+        self.cmd('local', 'clean', self.run, '--discard')
+        self.assertFalse(tmp.exists() or self.run.exists())
+
     @contextlib.contextmanager
     def locked(self):
         fd = self.store.open_lock()

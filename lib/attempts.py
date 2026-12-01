@@ -154,6 +154,7 @@ MAX_EPOCH = 253402300799
 MAX_RECEIPT = 16 * 1024
 MAX_RECEIPT_ATTEMPTS = 64
 MAX_MANIFEST = 1024 * 1024
+TMP_TOKEN = ".qargi-generation"    # the file prepare leaves in the run's TMP: the generation of that directory (work.json records its value)
 RECEIPT_VERSION = 1
 NO_RECEIPT = "discarded, no receipt"
 NOFOLLOW = os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
@@ -657,6 +658,7 @@ class Store:
                          (re.fullmatch(r'qargi-run\.[A-Za-z0-9]{6}', name) and parent in allowed),
                          'TMP is outside prepare locations')
                     work['tmp'] = self._work_identity(tmpdir)
+                    work['tmp']['generation'] = self._stamp_generation(tmpdir)
                 fd = directory(self.path)
                 try:
                     atomic(fd, 'work.json', encode(work))
@@ -1271,12 +1273,56 @@ class Store:
 
     @staticmethod
     def _work_identity(path):
+        fd, identity = Store.open_work(path)
+        os.close(fd)
+        return identity
+
+    @staticmethod
+    def open_work(path, private_leaf=True):
+        """(descriptor, identity) of the directory at path, opened without following a link (lead-owned with mode 700 unless private_leaf is
+        false): the identity (path, device and inode of the directory, of its parent) is read from the two descriptors, so what is read through
+        the returned one is the directory it names."""
         parent = directory(os.path.dirname(path), private_leaf=False)
         try:
             st = os.fstat(parent)
-            return dict(path=path, inode=Store._dir_identity(path), parent=[st.st_dev, st.st_ino])
+            fd = os.open(os.path.basename(path), os.O_RDONLY | os.O_DIRECTORY | NOFOLLOW, dir_fd=parent)
         finally:
             os.close(parent)
+        try:
+            dst = os.fstat(fd)
+            if private_leaf:
+                private(dst, 0o700)
+        except BaseException:
+            os.close(fd)
+            raise
+        return fd, dict(path=path, inode=[dst.st_dev, dst.st_ino], parent=[st.st_dev, st.st_ino])
+
+    @staticmethod
+    def _stamp_generation(tmpdir):
+        """Write a new random generation token in the directory prepare just made for TMP (mode 600, exclusively created, never through a link)
+        and return it: work.json records the value, and a launch reads the file back from the directory it opened (tmp_generation). The
+        identity of a directory (device and inode) can be met again by another directory once the first is removed; the token cannot."""
+        fd = os.open(tmpdir, os.O_RDONLY | os.O_DIRECTORY | NOFOLLOW)
+        try:
+            need(os.fstat(fd).st_uid == os.geteuid(), 'TMP is not lead-owned')
+            token = uuid.uuid4().hex
+            f = os.open(TMP_TOKEN, os.O_WRONLY | os.O_CREAT | os.O_EXCL | NOFOLLOW, 0o600, dir_fd=fd)
+            with os.fdopen(f, 'wb') as stream:
+                stream.write(token.encode() + b'\n')
+                stream.flush()
+                os.fsync(stream.fileno())
+            return token
+        finally:
+            os.close(fd)
+
+    @staticmethod
+    def tmp_generation(fd):
+        """The generation token read from the TMP directory held open as fd. The directory is a member's to write: the file is opened without
+        following a link or waiting for a writer and must be a plain file of the lead's, mode 600, with no other name; anything else is a
+        refusal. A member that changes or removes it can only make a launch of its own run refuse."""
+        data = read_at(fd, TMP_TOKEN, 64, 0o600)
+        need(re.fullmatch(rb'[0-9a-f]{32}\n', data), 'the generation token of TMP is malformed')
+        return data[:-1].decode()
 
     def _validate_work(self, work, cleaning=False):
         shape(work, 'run tmp')
@@ -1284,7 +1330,11 @@ class Store:
         for key, item in work.items():
             if key == 'tmp' and item is None:
                 continue
-            shape(item, 'path inode parent phase' if cleaning else 'path inode parent')
+            # the generation token of TMP is in the record of a run prepared since it exists; cleanup needs none, so a record without one is cleaned as well
+            shape(item, ('path inode parent phase' if cleaning else 'path inode parent')
+                  + (' generation' if key == 'tmp' and type(item) is dict and 'generation' in item else ''))
+            need(key != 'tmp' or 'generation' not in item
+                 or (type(item['generation']) is str and re.fullmatch(r'[0-9a-f]{32}', item['generation'])), 'invalid TMP generation')
             # A cleanup record names the original object, not today's path target.
             canonical(item['path'], follow=not cleaning)
             need(item['path'] == self.run if key == 'run' else

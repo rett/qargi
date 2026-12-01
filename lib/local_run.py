@@ -1504,12 +1504,16 @@ def launch_tmp(store, run, real=True):
     """The directory a launch hands the runtime as the run's writable TMP: the one `local prepare` made, else a refusal (Stop, exit 2).
 
     The registry names the pathname and private work.json (written once by prepare, read as lifecycle state) records the directory itself: its device and inode,
-    those of its parent, the path. A launch takes the pathname only when the entry is still that directory: present, a directory and not a link, owned by the
-    lead with mode 0700 (the owner and mode prepare made it with), the same inode in the same parent. A TMP that is missing, was replaced by another directory
-    or a link, or whose owner or mode differs is never given to a runtime as writable (TMPDIR of child_env, the writable root of a sandbox). build calls it first (its refusal is raised after the check of the hidden places, which names a TMP that is a link into one):
-    a real run holds the lifecycle lock there (lib/local.sh takes it for a real run only, so a --dry-run reads the record without it, as it reads the rest of
-    the prepared state); run_started calls it again, with the lock, directly before the member is started, after any wait for the lane and the delivery, and
-    takes the path from that call.
+    those of its parent, the path, and the generation token prepare left in it (a file of the directory, mode 600, a random value). A launch takes the pathname
+    only when the entry opens, without following a link, as that directory: a directory owned by the lead with mode 0700 (what prepare made it with), the same
+    inode in the same parent, and holding the same token, read from the descriptor it opened. The inode alone is not enough: a filesystem can give the inode of
+    a removed directory to a new one of the same owner and mode, and only prepare's directory has the token. A TMP that is missing, was replaced by another
+    directory or a link, whose owner or mode differs or whose token is gone, changed or not a plain file of the lead is never given to a runtime as writable
+    (TMPDIR of child_env, the writable root of a sandbox). A member that writes the token file can only make its own run refuse.
+
+    build calls it first (its refusal is raised after the check of the hidden places, which names a TMP that is a link into one): a real run holds the lifecycle
+    lock there (lib/local.sh takes it for a real run only, so a --dry-run reads the record without it, as it reads the rest of the prepared state); run_started
+    calls it again, with the lock, directly before the member is started, after any wait for the lane and the delivery, and takes the path from that call.
 
     A real launch (real true) needs the run's lifecycle record, at the first call and at the last: when the lead's registry has no row for the run, or one with
     no lifecycle marker, nothing is given to a runtime. The pathname of the registry (or RUN/tmp) is the answer of a dry run (real false) of a run that has no
@@ -1536,21 +1540,38 @@ def launch_tmp(store, run, real=True):
     if registered != path:
         fail("the TMP the registry names for %s (%s) is not the one prepare made (%s); nothing is given to a runtime" % (run, registered or "none", path))
     try:
-        st = os.lstat(path)
+        dfd, now = A.Store.open_work(path, private_leaf=False)
     except FileNotFoundError:
         fail("the TMP of the run (%s) is missing: it is not made again at a launch; re-prepare" % path)
-    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
-        fail("the TMP of the run (%s) is no longer the directory prepare made (%s now); it is not given to a runtime as writable" % (path, "a link" if stat.S_ISLNK(st.st_mode) else "not a directory"))
-    if st.st_uid != os.geteuid() or stat.S_IMODE(st.st_mode) != 0o700:
-        fail("the TMP of the run (%s) is owned by uid %d with mode %o, not the lead with 700 as prepare made it; it is not given to a runtime as writable"
-             % (path, st.st_uid, stat.S_IMODE(st.st_mode)))
-    store._validate_work(work)                           # the record is well formed and names a path prepare could have made (a link was named above)
-    try:
-        now = A.Store._work_identity(path)
     except (A.Refuse, OSError) as e:
+        try:
+            st = os.lstat(path)
+        except OSError:
+            st = None
+        if st is not None and (stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode)):
+            fail("the TMP of the run (%s) is no longer the directory prepare made (%s now); it is not given to a runtime as writable" % (path, "a link" if stat.S_ISLNK(st.st_mode) else "not a directory"))
         fail("the TMP of the run (%s) cannot be shown to be the directory prepare made: %s" % (path, str(e)[:200]))
-    if now != {k: item[k] for k in ("path", "inode", "parent")}:
-        fail("the TMP of the run (%s) was replaced by another directory since prepare (device and inode or parent differ); it is not given to a runtime as writable" % path)
+    try:
+        st = os.fstat(dfd)                               # what follows is read from the one descriptor: the directory this launch opened
+        if st.st_uid != os.geteuid() or stat.S_IMODE(st.st_mode) != 0o700:
+            fail("the TMP of the run (%s) is owned by uid %d with mode %o, not the lead with 700 as prepare made it; it is not given to a runtime as writable"
+                 % (path, st.st_uid, stat.S_IMODE(st.st_mode)))
+        store._validate_work(work)                       # the record is well formed and names a path prepare could have made (a link was named above)
+        if now != {k: item[k] for k in ("path", "inode", "parent")}:
+            fail("the TMP of the run (%s) was replaced by another directory since prepare (device and inode or parent differ); it is not given to a runtime as writable" % path)
+        want = item.get("generation")
+        if want is None:
+            fail("the record of the TMP of %s has no generation token: it is not given to a runtime; re-prepare" % run)
+        try:
+            got = A.Store.tmp_generation(dfd)
+        except (A.Refuse, OSError) as e:
+            why = "missing" if isinstance(e, FileNotFoundError) else str(e)[:120]
+            fail("the TMP of the run (%s) has no usable generation token (%s): it is not shown to be the directory prepare made, so it is not given to a runtime as writable; re-prepare"
+                 % (path, why))
+        if not secrets.compare_digest(got.encode(), want.encode()):
+            fail("the TMP of the run (%s) is not the generation prepare made (its token differs, though its inode and parent match); it is not given to a runtime as writable" % path)
+    finally:
+        os.close(dfd)
     return path
 
 
