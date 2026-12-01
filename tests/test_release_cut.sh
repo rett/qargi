@@ -622,13 +622,19 @@ done
 
 # --- bump_worktree: the temporary worktree of the plan of release start is removed by the exit trap, whatever ends the verb, so .git/worktrees is what it was
 wtl() { ls -A "$R/.git/worktrees" 2>/dev/null | paste -sd' '; git -C "$R" worktree list | md5sum; }
+# none_in DIR PATTERN: nothing in DIR matches PATTERN. DIR is a literal directory (the pattern stays out of its path: "[sq]*odd" in a TMPDIR would make
+# `! compgen -G "$DIR/PATTERN"` true whatever DIR holds); a DIR that cannot be entered is not "none"
+none_in() { (cd -- "$1" && ! compgen -G "$2" >/dev/null); }
+PATD=$T/'[sq]*odd'; mkdir -p "$PATD/release-wt.left" "$PATD/empty"
+{ ! none_in "$PATD" 'release-wt.*' && none_in "$PATD/empty" 'release-wt.*' && ! none_in "$T/no-such-dir" 'release-wt.*'; } \
+  && ok "none_in sees a leftover under a path with pattern characters, and a directory that is not there is not 'none'" || no "none_in is vacuous under a pattern path"
 mk bump
 jq '.release = {preflight: ["false"]}' "$T/c/projects/bump.json" > "$T/x.json" && mv "$T/x.json" "$T/c/projects/bump.json"
 before=$(wtl); out=$($REL start 0.2.0 2>&1); rc=$?
-[ "$rc" = 1 ] && grep -q "release.preflight failed" <<<"$out" && [ "$before" = "$(wtl)" ] && ! compgen -G "$T/s/release-wt.*" >/dev/null && ok "a refusal in the worktree of the plan leaves no worktree: .git/worktrees and git worktree list are as they were" || no "refused start left a worktree: rc=$rc $out; $(wtl)"
+[ "$rc" = 1 ] && grep -q "release.preflight failed" <<<"$out" && [ "$before" = "$(wtl)" ] && none_in "$T/s" 'release-wt.*' && ok "a refusal in the worktree of the plan leaves no worktree: .git/worktrees and git worktree list are as they were" || no "refused start left a worktree: rc=$rc $out; $(wtl)"
 jq 'del(.release)' "$T/c/projects/bump.json" > "$T/x.json" && mv "$T/x.json" "$T/c/projects/bump.json"
 before=$(wtl); out=$($REL start 0.2.0 2>&1); rc=$?
-[ "$rc" = 0 ] && [ "$before" = "$(wtl)" ] && ! compgen -G "$T/s/release-wt.*" >/dev/null && ok "a plan that passes leaves no worktree either" || no "plan left a worktree: rc=$rc $out; $(wtl)"
+[ "$rc" = 0 ] && [ "$before" = "$(wtl)" ] && none_in "$T/s" 'release-wt.*' && ok "a plan that passes leaves no worktree either" || no "plan left a worktree: rc=$rc $out; $(wtl)"
 
 # --- --dry-run of release start, release push and release fix --push: the plan and the refusals the apply would meet, and nothing changed (refs of the repository and of origin, the
 # worktrees, the state directory with its files, the audit log)
