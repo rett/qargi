@@ -586,7 +586,7 @@ release_site_run() {
   exit 1
 }
 # site_with_finish -> 0 when `finish` does the site step too: under the approved cut (CUT), when the cut has a site step that is not done, its record says that the approval covered
-# the push of the site branch (site_push true, written at the approval only for a cut planned with an origin and a site step; a record without the field, as an older cut's, says no)
+# the push of the site branch (site_push true, written at the approval only for a cut planned with an origin and a site step; a record without the field says no)
 # and the project's site is enabled
 site_with_finish() {
   [ -n "$CUT" ] || return 1
