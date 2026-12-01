@@ -99,8 +99,12 @@
 #                                           the hand pages). Only when site.enabled is true. The source is the tag's tree (git archive), the generator is
 #                                           lib/site.py; the work is done in a temporary worktree of the site branch, which moves by update-ref only after
 #                                           the commit, so no working tree is touched. The commit sets "release" in the site.json; the build checks the site and its output (_site/) is not committed, a Pages build of the branch needing _site/ empty.
-#                                           It never pushes: it prints the push command, and with an origin journals that push (verb release:site, from what origin has to the new commit) first. Refused in a member run and when QARGI_NESTED is set.
-#                                           `finish` ends with "next: qargi release site VERSION" (the methodology's after_release step) and `status`
+#                                           With an origin it then pushes the site branch to origin (a plain push, no force) and, before it, journals that push (verb release:site, from what origin has to the new commit,
+#                                           marked ahead), so a run prepared between the line and the push still verifies; a push that fails leaves the commit on the local site branch, says so and prints the manual push command,
+#                                           and running the verb again pushes it (a site branch that is the build of VERSION already but is not on origin is pushed, not skipped). Without an origin nothing is pushed.
+#                                           Refused in a member run and when QARGI_NESTED is set. Under the approved cut that has a site step and whose record says site_push (a cut planned with an origin), `finish` does this step itself after its own push, under the cut's approval; for a cut without site_push `finish` ends with the next line and `site --plan CUT` is refused:
+#                                           the release is final first; a failure of the site step leaves the release as it is, makes finish exit non-zero and names the retry (release site VERSION --plan TOKEN).
+#                                           A finish without a cut (its own plan) ends with "next: qargi release site VERSION" (the methodology's after_release step), and `status`
 #                                           says whether the site of VERSION is built and pushed, both only when site.enabled is true.
 #
 # The layout of what a release updates is the project's: the answers release.version_file (default VERSION; none: the project has no such file),
@@ -459,6 +463,136 @@ site_status() {
   esac
   echo "site: built at ${c:0:7}, not pushed$why"
 }
+# site_remote_has COMMIT -> SP: yes when origin has COMMIT (its branch is there, at the commit or past it), no when it does not (or origin did not say: the push is then tried),
+# none when the repository has no origin. Asks the live origin (remote_tip).
+site_remote_has() {
+  SP=no
+  remote_tip "$SITE_BR"
+  case $RSTATE in
+    none) SP=none;;
+    found) if [ "$RTIP" = "$1" ] || { g cat-file -e "$RTIP^{commit}" 2>/dev/null && g merge-base --is-ancestor "$1" "$RTIP"; }; then SP=yes; fi;;
+  esac
+}
+# release_site_run -> `release site` whole: the checks, the plan (and its token), and with the approval the commit on the site branch, the journal line for the push, and the push
+# of the site branch to origin. It is the verb's body, and `finish` runs it too, in a subshell, as the last step of a cut that has a site step (release_finish_tail): the
+# plan is printed and the step_gate is the cut's, so the one approval of the cut covers it. It dies (exit 1) when the build or the push fails; the commit then stays on the
+# local site branch and the run again (qargi release site VERSION --plan TOKEN) pushes it. It ends the process only when there is nothing more to do.
+release_site_run() {
+  local tc s0 tree tok bout new srb0 jok mode=build pout sub
+  python3 -I "$RSITE" lead-only || exit $?
+  site_answers || die "the site answers of $PROJ are not valid (qargi project validate $PROJ)"
+  [ "$SITE_ON" = true ] || die "the site of $PROJ is not enabled: set site.enabled to true (qargi project set $PROJ site.enabled true; site.branch and site.config say where it lives)"
+  tc=$(g rev-parse -q --verify "refs/tags/$VER^{commit}") || die "no tag $VER (qargi release finish $VER makes it): the site is built from the tag"
+  if [ -n "$CUT" ]; then cut_why site ''; [ -z "$CW_CODE" ] || step_gate site ''; fi   # a cut that does not cover the step is refused before anything is built
+  s0=$(sha_of "$SITE_BR")
+  if [ -z "$s0" ]; then
+    g rev-parse -q --verify "refs/remotes/origin/$SITE_BR" >/dev/null && die "no local branch $SITE_BR: git -C $REPO branch $SITE_BR origin/$SITE_BR"
+    die "no branch $SITE_BR (site.branch): the hand pages live there; make it once with git switch --orphan $SITE_BR"
+  fi
+  is_detached "$SITE_BR" || die "$SITE_BR is not in repo.detached: the site branch never meets the git-flow branches"
+  g cat-file -e "$s0:$SITE_CONF" 2>/dev/null || die "$SITE_BR has no $SITE_CONF (site.config)"
+  g cat-file -e "$s0:$SITE_PAGES" 2>/dev/null || die "$SITE_BR has no folder $SITE_PAGES beside $SITE_CONF: the hand pages live there"
+  need_free "$SITE_BR"
+  # the source is the tag's tree, extracted; the hand pages and site.json are the site branch's, in a temporary worktree of it
+  SITESRC=$(mktemp -d "$DA_STATE/release-site-src.XXXXXX")
+  g archive --format=tar "$tc" | tar -x -C "$SITESRC" || die "could not extract the tree of tag $VER"
+  worktree "$s0"
+  python3 -I "$RSITE" set-release "$WT/$SITE_CONF" "$VER" || exit 1
+  git -C "$WT" rm -r -q --ignore-unmatch -- _site >/dev/null; rm -rf "${WT:?}/_site"
+  bout=$(cd "$WT" && python3 -I "$(dirname "$0")/site.py" build --release "$VER" --source "$SITESRC" --pages "$WT/$SITE_PAGES" --config "$WT/$SITE_CONF" \
+           --out "$WT/_site" --allow-root "$WT" </dev/null 2>&1) \
+    || die "the site of $VER did not build; nothing was changed:"$'\n'"$(printf '%s\n' "$bout" | tail -n 25 | sed 's/^/  | /')"
+  # the build runs to check the site (a page that does not build refuses), but its output is not committed: a Pages build of the branch needs _site/
+  # empty. A _site/ that an earlier build committed is removed by the commit (the git rm above).
+  rm -rf "${WT:?}/_site"
+  git -C "$WT" add -A -- "$SITE_CONF"
+  if git -C "$WT" diff --cached --quiet; then
+    # the site branch is the build of VER already. When its tip is that build's commit and origin lacks it (a push that failed, or one never made), the run goes on to push it;
+    # otherwise there is nothing to do
+    sub=$(g log -1 --format=%s "$s0" --)
+    site_remote_has "$s0"
+    if [ "$SP" = no ] && [ "$sub" != "$SITE_SUBJECT $VER" ]; then
+      echo "qargi: the site.json on $SITE_BR (at ${s0:0:7}) records release $VER already, but the tip is not the build commit ('$SITE_SUBJECT $VER'), and origin does not have it${RWHY:+ (origin was not asked: $RWHY)}: nothing was committed or pushed, and the site step is not done. Push $SITE_BR by hand (git -C $REPO push origin $SITE_BR), or put the build commit at its tip" >&2
+      exit 1
+    elif [ "$SP" = no ]; then mode=push
+    else
+      echo "the site on $SITE_BR (at ${s0:0:7}) is already the build of $VER: nothing to commit"
+      if [ -n "$CUT" ]; then step_gate site ''; cut_done site "" "$tc"; fi
+      exit 0
+    fi
+    tree=$(g rev-parse "$s0^{tree}")
+  else
+    tree=$(git -C "$WT" write-tree)
+  fi
+  tok=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$VER" "$tc" "$SITE_BR" "$s0" "$tree" | plan_token --basis "project:name version:name tag:sha site-branch:ref site-head:sha tree:sha" --verb "release site" --target "$PROJ:$VER")
+  echo "build the documentation site of $PROJ $VER: the tree of tag $VER (${tc:0:7}) with lib/site.py, and the hand pages of $SITE_BR (${s0:0:7}) in $SITE_PAGES"
+  if [ "$mode" = push ]; then
+    echo "the site on $SITE_BR (at ${s0:0:7}) is already the build of $VER, and origin does not have it: nothing is committed; $SITE_BR is pushed to origin (a plain push, no force; that push is journaled first)"
+  else
+    echo "commit it on $SITE_BR: $SITE_CONF records release $VER; the build only checks the site, _site/ is not committed (and one an earlier build committed is removed)"
+    if g remote get-url origin >/dev/null 2>&1; then echo "then push $SITE_BR to origin (a plain push, no force; that push is journaled first); if the push fails the commit stays local and the same command pushes it"
+    else echo "the repository has no origin remote: nothing is pushed"; fi
+  fi
+  printf '%s\n' "$bout" | grep -E '^(warning|error|note):|^build:' | head -20 | sed 's/^/  | /'
+  echo "  changes: $(git -C "$WT" diff --cached --shortstat | sed 's/^ *//')"
+  remote_report "$SITE_BR"
+  if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi release site $VER --plan $tok --approved \"...\")"; exit 0; fi
+  step_gate site "$tok"
+  if [ "$mode" = push ]; then new=$s0; audit_log "release:site" "$PROJ $VER $SITE_BR ${new:0:12} (pushed again)"
+  else
+    wcommit -m "$SITE_SUBJECT $VER" -m "Built by qargi release site from tag $VER (${tc:0:12}) with the hand pages of $SITE_BR at ${s0:0:12}: $SITE_CONF records release $VER; _site/ is not committed."
+    new=$(git -C "$WT" rev-parse HEAD)
+    g update-ref "refs/heads/$SITE_BR" "$new" "$s0" || die "$SITE_BR moved meanwhile; nothing was changed (run it again)"
+    journal_ref "$REPO" "refs/heads/$SITE_BR" "$s0" "$new" "release:site"
+    audit_log "release:site" "$PROJ $VER $SITE_BR ${new:0:12}"
+  fi
+  # The push of the site branch moves a ref of origin that a run prepared earlier knew: the line of that push is journaled before it, with the verb, from what origin has
+  # (asked live; the remote-tracking ref when origin does not answer) to the commit just made, so a run prepared before verifies once the push is made. The line is marked
+  # "ahead" (journal_push): a run prepared after it and before the push, which saw origin at the old value, is explained by it too (journal_steps reads an ahead line from
+  # before the run's start). If the push then fails the line explains nothing that happened, and does no harm.
+  remote_tip "$SITE_BR"
+  case $RSTATE in
+    found) srb0=$RTIP;;
+    absent) srb0='';;
+    none) srb0=-;;
+    *) srb0=$(remote_was "$SITE_BR");;
+  esac
+  if [ "$srb0" = - ]; then
+    echo "built the site of $VER on $SITE_BR at ${new:0:7}; nothing was pushed"
+    echo "the repository has no origin remote: push $SITE_BR where the site is deployed from"
+    cut_done site "" "$tc"
+    return 0
+  fi
+  jok=0; journal_push "refs/heads/$SITE_BR" "$srb0" "$new" "release:site" ahead && jok=1
+  [ "$mode" = push ] || echo "built the site of $VER on $SITE_BR at ${new:0:7}"
+  if [ "$jok" = 1 ]; then
+    if [ "$RSTATE" = unchecked ]; then   # the line starts at the remote-tracking ref, which may be older than origin's branch: it explains a push from there only
+      echo "journaled the push of $SITE_BR to origin (${srb0:+${srb0:0:7} to }${new:0:7}) ahead of it, from the remote-tracking ref: origin was not asked ($RWHY), so a run prepared before it verifies after the push only when origin still had that value"
+    else
+      echo "journaled the push of $SITE_BR to origin (${srb0:+${srb0:0:7} to }${new:0:7}) ahead of it, so a run prepared before it still verifies"
+    fi
+  else
+    echo "the push of $SITE_BR to origin could not be journaled (see above): a run prepared before it may refuse once it is pushed; the lead can record it afterwards with qargi ref note origin/$SITE_BR"
+  fi
+  if pout=$(GIT_TERMINAL_PROMPT=0 g push -q origin "$new:refs/heads/$SITE_BR" 2>&1 </dev/null); then
+    echo "pushed $SITE_BR (${new:0:7}) to origin"
+    cut_done site "" "$tc"
+    return 0
+  fi
+  echo "qargi: the push of $SITE_BR to origin failed:" >&2
+  printf '%s\n' "$pout" | tail -n 8 | sed 's/^/  | /' >&2
+  case $pout in *"non-fast-forward"*|*"fetch first"*|*rejected*) echo "origin has commits on $SITE_BR that this one lacks: git -C $REPO fetch origin $SITE_BR, rebase $SITE_BR onto origin/$SITE_BR, then run this again" >&2;; esac
+  echo "the site commit ${new:0:7} is on the local $SITE_BR; push it with: git -C $REPO push origin $SITE_BR$([ -z "$CUT" ] || echo "   (or run qargi release site $VER --plan $PLAN_ARG again)")" >&2
+  exit 1
+}
+# site_with_finish -> 0 when `finish` does the site step too: under the approved cut (CUT), when the cut has a site step that is not done, its record says that the approval covered
+# the push of the site branch (site_push true, written at the approval only for a cut planned with an origin and a site step; a record without the field, as an older cut's, says no)
+# and the project's site is enabled
+site_with_finish() {
+  [ -n "$CUT" ] || return 1
+  jq -e '(.steps | index("site") != null) and (.done.site == null) and (.site_push == true)' "$CUTREC" >/dev/null 2>&1 || return 1
+  site_answers 2>/dev/null && [ "$SITE_ON" = true ]
+}
 # after_release: the methodology's steps after a release (methodology.json after_release) whose answer is true, as "next: ..." lines
 after_release() { python3 -I "$RSITE" next "$af" "$METH" "$VER" 2>/dev/null || true; }
 
@@ -505,10 +639,20 @@ release_finish_tail() {
   fi
   lead_advice
   if ! intent_marked "$key" after; then after_steps_record; intent_mark "$key" after; fi
-  after_release
+  site_now=''; site_with_finish && site_now=1
+  if [ -n "$site_now" ]; then after_release | grep -vxF "next: qargi release site $VER" || true; else after_release; fi   # the site step is done below, not left as a next step
   cut_done finish "$h" "$nm"   # the commit the tag is on: site is held to it
+  intent_clear "$key"   # the release is complete: a site step that fails below does not reopen it
+  if [ -n "$site_now" ]; then
+    # the site step of the cut, under the same approval, after the push that is final: in a subshell (its EXIT trap removes its worktree and the extracted tag), so that a failure of the
+    # build or of the push of the site branch ends the step and not this command before it says that the release stands
+    site_rc=0; ( trap 'cleanup; [ -z "$SITESRC" ] || rm -rf "$SITESRC"' EXIT; release_site_run ) || site_rc=$?
+    if [ "$site_rc" != 0 ]; then
+      echo "qargi: the release $VER is done${PUSHED:+ and pushed} and stands; only its site step failed (see above). Retry it with the same approval: qargi release site $VER --plan $PLAN_ARG" >&2
+      exit 1
+    fi
+  fi
   cut_next
-  intent_clear "$key"
 }
 # release_finish_resume -> a finish of VER that was cut off after its push (intent_probe said so): shows what is left, and with --plan and --approved
 # does it (release_finish_tail). The values are the record's, not the command line's; the plan token covers the record.
@@ -524,6 +668,7 @@ release_finish_resume() {
   echo "  merge into: master (tag $VER), then the tag into $second; $([ -n "$PUSHED" ] && echo "push: yes, to origin/master, origin/$second and the tag $VER (origin holds them already)" || echo "push: no, master and $second stay local (no origin)")"
   echo "  master ${m0:0:7} -> ${nm:0:7}; $second ${s0:0:7} -> ${ns:0:7}; tag $VER ${tagsha:0:7}${KEEP:+; $BR is kept}$([ -n "$KEEP" ] || echo "; $BR is deleted")"
   echo "  steps already done: $(jq -r '.done | if length == 0 then "none" else join(", ") end' "$f")"
+  ! site_with_finish || echo "  then the site step of the cut $PLAN_ARG: build the site of $VER on $SITE_BR and push $SITE_BR to origin$([ -n "$PUSHED" ] || echo " (no origin: nothing is pushed)")"
   # as in the plan of the finish: the commits made with git that the deletions still to come take into the journal
   if [ -z "$KEEP" ]; then
     intent_marked "$key" branch || [ "$(sha_of "$BR")" != "$h" ] || journal_reach_plan local "refs/heads/$BR" "$h"
@@ -871,6 +1016,7 @@ cut_why() {
       elif [ "$(sha_of master)" != "$(cut_get .master_sha)" ]; then CW_CODE=cut-branch-moved CW_ARGS=(ref=master) CW_TEXT="master is at $(sha_of master | cut -c1-7), not at $(cut_get .master_sha | cut -c1-7) where the plan showed it"
       elif [ "$second" != "$(cut_get .second)" ]; then CW_CODE=cut-not-covering CW_ARGS=(step=finish) CW_TEXT="the second merge goes into $second, the plan said $(cut_get .second)"; fi;;
     site)
+      if [ "$(cut_get '.site_push // false')" != true ]; then CW_CODE=cut-not-covering CW_ARGS=(step=site) CW_TEXT="the cut was approved without the push of the site branch (its plan said nothing is pushed, or the repository had no origin then), so its approval does not cover a site step that pushes"; return 0; fi
       [ "$tc" = "$(cut_get '.done.finish.commit // empty')" ] || { CW_CODE=cut-branch-moved CW_ARGS=(ref="$VER") CW_TEXT="the tag $VER is at ${tc:0:7}, not the commit ($(cut_get '.done.finish.commit // empty' | cut -c1-7)) that the cut's finish tagged"; };;
   esac
 }
@@ -933,6 +1079,9 @@ cut_next() {
   [ -f "$CUTREC" ] || return 0
   n=$(jq -r '. as $r | [.steps[] | select($r.done[.] == null)] | first // empty' "$CUTREC"); tk=$(cut_get .token)
   if [ -z "$n" ]; then echo "the cut $tk of $VER is complete: every step is done (publish is not in the cut: qargi release publish $VER has its own plan, and is not needed when the tag's release workflow publishes the GitHub release)"; return 0; fi
+  if [ "$n" = site ] && [ "$(cut_get '.site_push // false')" != true ]; then
+    echo "next: qargi release site $VER (with its own plan: the cut $tk was approved without the push of the site branch, so its token does not cover it)"; return 0
+  fi
   echo "next in the cut $tk: qargi release $n $VER$([ "$n" = site ] || echo "${HOTFIX:+ --hotfix}") --plan $tk"
 }
 # cut_report: the cut of VER in one block for plan and status (nothing when no cut is recorded)
@@ -1038,7 +1187,13 @@ case $verb in
     n=3
     echo "$n. finish: merge $BR into master with --no-ff (master is at ${msha:0:7}), tag $VER on that merge commit, merge the tag commit into $second with --no-ff$([ -n "$KEEP" ] && echo ", keep $BR" || echo ", delete $BR")$([ -n "$haspush" ] && echo ", then push master, $second and the tag together (all or none). THIS IS THE PUSH AND TAG GATE" || echo ". Nothing is pushed: the repository has no origin. THIS IS THE TAG GATE"): the approval words you give record that you released it. $([ -n "$haspush" ] && echo "Needs the pull request's checks passed (a failing or pending check is refused; --ignore-checks \"...\" at the call, in your own words, is recorded) and the branch still at the head that was pushed." || echo "Needs a passing local whole-suite run at the head of $BR (qargi release verify $VER${HOTFIX:+ --hotfix}) and the branch still at that head.")$(! has_answer finish_check || echo " release.finish_check runs in a copy of the branch first, before anything is merged, tagged or pushed (a non-zero exit refuses): $(answer_text finish_check).")"
     echo "   merge into: master, then the tag into $second; push: $([ -n "$haspush" ] && echo "yes, to origin/master, origin/$second and the tag $VER" || echo "no, master and $second stay local (no origin)")"
-    if [ -n "$site" ]; then echo "4. site: build the documentation site of the tag $VER and commit it on $SITE_BR (nothing is pushed)"; fi
+    if [ -n "$site" ]; then
+      if [ -n "$haspush" ]; then
+        echo "4. site: build the documentation site of the tag $VER and commit it on $SITE_BR, then push $SITE_BR to origin as it stands then, including any local commits on it that origin does not have (a plain push, no force). finish does this step itself, right after its own push (which is final) and under this same approval; the approval records that it covers the push (site_push). If the build or the push of the site fails, the release stands, finish exits non-zero, and the step is run again with: qargi release site $VER --plan $tok"
+      else
+        echo "4. site: build the documentation site of the tag $VER and commit it on $SITE_BR (the repository has no origin, so this cut does not cover pushing it: finish does not run this step, it ends with 'next: qargi release site $VER', which has its own plan and token)"
+      fi
+    fi
     echo "publish is not in this cut: it creates the GitHub release of tag $VER with the changelog section as notes (and the release files, whose hashes exist only after the tag), and has its own plan after finish (qargi release publish $VER); skip it when the tag's release workflow publishes the release"
     echo "recorded in $CUTREC: the approval words, and each step as it runs; qargi release plan $VER${HOTFIX:+ --hotfix} (and release status) shows where the cut is, and a step can be run again after a refusal"
     if [ -z "$APPROVED" ]; then
@@ -1058,8 +1213,8 @@ case $verb in
     mkdir -p "$DA_STATE/release"
     jq -n --arg p "$PROJ" --arg v "$VER" --arg k "$KIND" --arg tok "$tok" --arg at "$(now)" --arg date "$DATE" --arg keep "$KEEP" --arg ae "$ALLOW_EMPTY" --arg b0 "$b0" --arg m "$msha" \
       --arg second "$second" --arg st "$stok" --arg words "$APPROVED" --argjson steps "$(printf '%s\n' "${steps// /$'\n'}" | jq -R . | jq -sc .)" --arg lead "$LEAD_ID" \
-      --argjson fixpaths "$(printf '%s\n' "$fixp" | jq -R . | jq -sc .)" --argjson fixdirs "$(printf '%s\n' "$fixd" | jq -R 'select(. != "")' | jq -sc .)" \
-      '{schema:1, project:$p, version:$v, kind:$k, token:$tok, at:$at, date:$date, keep:$keep, allow_empty:$ae, base_sha:$b0, master_sha:$m, second:$second, start_token:$st, steps:$steps, fix_paths:$fixpaths, fix_dirs:$fixdirs, approval:{words:$words, at:$at}, lead:{id:$lead}, done:{}}' > "$CUTREC.tmp" \
+      --argjson sp "$([ -n "$site" ] && [ -n "$haspush" ] && echo true || echo false)" --argjson fixpaths "$(printf '%s\n' "$fixp" | jq -R . | jq -sc .)" --argjson fixdirs "$(printf '%s\n' "$fixd" | jq -R 'select(. != "")' | jq -sc .)" \
+      '{schema:1, project:$p, version:$v, kind:$k, token:$tok, at:$at, date:$date, keep:$keep, allow_empty:$ae, base_sha:$b0, master_sha:$m, second:$second, start_token:$st, steps:$steps, fix_paths:$fixpaths, fix_dirs:$fixdirs, approval:{words:$words, at:$at}, lead:{id:$lead}, site_push:$sp, done:{}}' > "$CUTREC.tmp" \
       && chmod 600 "$CUTREC.tmp" && mv "$CUTREC.tmp" "$CUTREC" || die "could not write the cut record $CUTREC"
     audit_log "release:cut" "$PROJ $VER $KIND plan $tok steps: $steps"
     echo "approved the cut $tok of $KIND $VER in the words: $APPROVED"
@@ -1621,75 +1776,8 @@ case $verb in
     echo "published the release of tag $VER: $out"
     cut_next;;
   site)
-    python3 -I "$RSITE" lead-only || exit $?
     [ -z "$HOTFIX" ] || die "--hotfix does not belong to release site: the site is built from the tag VERSION, whatever made it"
-    site_answers || die "the site answers of $PROJ are not valid (qargi project validate $PROJ)"
-    [ "$SITE_ON" = true ] || die "the site of $PROJ is not enabled: set site.enabled to true (qargi project set $PROJ site.enabled true; site.branch and site.config say where it lives)"
-    tc=$(g rev-parse -q --verify "refs/tags/$VER^{commit}") || die "no tag $VER (qargi release finish $VER makes it): the site is built from the tag"
-    s0=$(sha_of "$SITE_BR")
-    if [ -z "$s0" ]; then
-      g rev-parse -q --verify "refs/remotes/origin/$SITE_BR" >/dev/null && die "no local branch $SITE_BR: git -C $REPO branch $SITE_BR origin/$SITE_BR"
-      die "no branch $SITE_BR (site.branch): the hand pages live there; make it once with git switch --orphan $SITE_BR"
-    fi
-    is_detached "$SITE_BR" || die "$SITE_BR is not in repo.detached: the site branch never meets the git-flow branches"
-    g cat-file -e "$s0:$SITE_CONF" 2>/dev/null || die "$SITE_BR has no $SITE_CONF (site.config)"
-    g cat-file -e "$s0:$SITE_PAGES" 2>/dev/null || die "$SITE_BR has no folder $SITE_PAGES beside $SITE_CONF: the hand pages live there"
-    need_free "$SITE_BR"
-    # the source is the tag's tree, extracted; the hand pages and site.json are the site branch's, in a temporary worktree of it
-    SITESRC=$(mktemp -d "$DA_STATE/release-site-src.XXXXXX")
-    g archive --format=tar "$tc" | tar -x -C "$SITESRC" || die "could not extract the tree of tag $VER"
-    worktree "$s0"
-    python3 -I "$RSITE" set-release "$WT/$SITE_CONF" "$VER" || exit 1
-    git -C "$WT" rm -r -q --ignore-unmatch -- _site >/dev/null; rm -rf "${WT:?}/_site"
-    bout=$(cd "$WT" && python3 -I "$(dirname "$0")/site.py" build --release "$VER" --source "$SITESRC" --pages "$WT/$SITE_PAGES" --config "$WT/$SITE_CONF" \
-             --out "$WT/_site" --allow-root "$WT" </dev/null 2>&1) \
-      || die "the site of $VER did not build; nothing was changed:"$'\n'"$(printf '%s\n' "$bout" | tail -n 25 | sed 's/^/  | /')"
-    # the build runs to check the site (a page that does not build refuses), but its output is not committed: a Pages build of the branch needs _site/
-    # empty. A _site/ that an earlier build committed is removed by the commit (the git rm above).
-    rm -rf "${WT:?}/_site"
-    git -C "$WT" add -A -- "$SITE_CONF"
-    if git -C "$WT" diff --cached --quiet; then echo "the site on $SITE_BR (at ${s0:0:7}) is already the build of $VER: nothing to commit"; exit 0; fi
-    tree=$(git -C "$WT" write-tree)
-    tok=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$VER" "$tc" "$SITE_BR" "$s0" "$tree" | plan_token --basis "project:name version:name tag:sha site-branch:ref site-head:sha tree:sha" --verb "release site" --target "$PROJ:$VER")
-    echo "build the documentation site of $PROJ $VER: the tree of tag $VER (${tc:0:7}) with lib/site.py, and the hand pages of $SITE_BR (${s0:0:7}) in $SITE_PAGES"
-    echo "commit it on $SITE_BR: $SITE_CONF records release $VER; the build only checks the site, _site/ is not committed (and one an earlier build committed is removed); nothing is pushed"
-    printf '%s\n' "$bout" | grep -E '^(warning|error|note):|^build:' | head -20 | sed 's/^/  | /'
-    echo "  changes: $(git -C "$WT" diff --cached --shortstat | sed 's/^ *//')"
-    remote_report "$SITE_BR"
-    if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi release site $VER --plan $tok --approved \"...\")"; exit 0; fi
-    step_gate site "$tok"
-    wcommit -m "$SITE_SUBJECT $VER" -m "Built by qargi release site from tag $VER (${tc:0:12}) with the hand pages of $SITE_BR at ${s0:0:12}: $SITE_CONF records release $VER; _site/ is not committed."
-    new=$(git -C "$WT" rev-parse HEAD)
-    g update-ref "refs/heads/$SITE_BR" "$new" "$s0" || die "$SITE_BR moved meanwhile; nothing was changed (run it again)"
-    journal_ref "$REPO" "refs/heads/$SITE_BR" "$s0" "$new" "release:site"
-    audit_log "release:site" "$PROJ $VER $SITE_BR ${new:0:12}"
-    cut_done site "" "$tc"
-    # The push of the site branch is the lead's, by hand (release site never pushes), but it moves a ref of origin that a run prepared earlier knew: the line of
-    # that push is journaled now, with the verb, from what origin has (asked live; the remote-tracking ref when origin does not answer) to the commit just made,
-    # so a run prepared before verifies once the lead pushes exactly that commit. The line is marked "ahead" (journal_push): a run prepared after it and
-    # before the push, which saw origin at the old value, is explained by it too (journal_steps reads an ahead line from before the run's start). A
-    # different commit pushed is not explained by it, and one never pushed does no harm.
-    remote_tip "$SITE_BR"
-    case $RSTATE in
-      found) srb0=$RTIP;;
-      absent) srb0='';;
-      none) srb0=-;;
-      *) srb0=$(remote_was "$SITE_BR");;
-    esac
-    jok=0; [ "$srb0" = - ] || { journal_push "refs/heads/$SITE_BR" "$srb0" "$new" "release:site" ahead && jok=1; }
-    echo "built the site of $VER on $SITE_BR at ${new:0:7}; nothing was pushed"
-    if [ "$srb0" != - ] && [ "$jok" = 1 ]; then
-      if [ "$RSTATE" = unchecked ]; then   # the line starts at the remote-tracking ref, which may be older than origin's branch: it explains a push from there only
-        echo "journaled the push of $SITE_BR to origin (${srb0:+${srb0:0:7} to }${new:0:7}) ahead of it, from the remote-tracking ref: origin was not asked ($RWHY), so a run prepared before it verifies after the push only when origin still had that value"
-      else
-        echo "journaled the push of $SITE_BR to origin (${srb0:+${srb0:0:7} to }${new:0:7}) ahead of it: push exactly that commit, and a run prepared before it still verifies"
-      fi
-    elif [ "$srb0" != - ]; then
-      echo "the push of $SITE_BR to origin could not be journaled (see above): a run prepared before it may refuse once it is pushed; qargi ref note origin/$SITE_BR explains it afterwards"
-    fi
-    echo "preview it before you push: build the site locally and serve it (the site branch's build script, for example tools/build-local.sh REPO OUT, then python3 -m http.server --directory OUT)"
-    if g remote get-url origin >/dev/null 2>&1; then echo "push it with: git -C $REPO push origin $SITE_BR"
-    else echo "the repository has no origin remote: push $SITE_BR where the site is deployed from"; fi
+    release_site_run
     cut_next;;
   *) usage_die "usage: qargi release plan|start|status|verify|fix|push|finish|step|assets|sign|publish|site VERSION [--hotfix] [--project P]";;
 esac

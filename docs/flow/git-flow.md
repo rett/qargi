@@ -261,7 +261,16 @@ refusal changes nothing.
    step (start; push when there is an origin; finish; site when `site.enabled`) with what moves, and one token; `publish` is not in the cut.
    `release plan VERSION --plan TOKEN --approved "<your words>"` records the approval once (the words, the plan, an audit line `release:cut`)
    in `<state>/release/PROJECT-VERSION.cut.json`. Each step is then its own verb with `--plan TOKEN` alone: `release start`, `push`,
-   `finish`, `site`; the words are the record's and are on that step's audit line, and each step prints the next. A step
+   `finish`, `site`; the words are the record's and are on that step's audit line, and each step prints the next. When the cut has a
+   `site` step and the repository had an origin when the cut was approved (the approval records `site_push: true`; a cut approved without
+   an origin, or before this field existed, records or has none), `finish` does the site step itself, in the same command and under the
+   same approval, once its own push (master, the second target and the tag) is made and final: it builds the site of the new tag, commits
+   it on the site branch and pushes the site branch to origin as it stands then, with any local commits on it that origin does not have.
+   Without that record, `finish` does not run the site step, ends with `next: qargi release site VERSION`, and `release site --plan TOKEN`
+   is refused (`cut-not-covering`): the site step takes its own plan and approval, which show the push. If the site step fails (the build, a missing site branch,
+   origin refusing the push), the release is not undone: `finish` says what failed, exits non-zero and names the retry,
+   `qargi release site VERSION --plan TOKEN` (the cut's token still covers it); a `finish` that was cut off after its push resumes the
+   tail and the site step under the cut's token, and the site step is not done twice. A step
    runs only when what the plan fixed still holds: `start` finds its own plan as it was frozen, `push` the branch where `start` left it,
    `finish` the branch where `push` left it (the head the checks ran on), master and the second target as planned and `--keep` as planned,
    `site` the tag on the commit `finish` tagged. Otherwise it is refused before anything moves, and the step
@@ -363,10 +372,15 @@ if the host did not delete it. A pull request merged by squash or rebase leaves 
 
 A documentation site kept on such a branch is regenerated when a release ships. With `site.enabled` set to `true` (and
 `site.branch`, which defaults to `gh-pages` when `repo.detached` lists it, and `site.config`, default `site/site.json` with the
-hand pages in `site/pages/`), `release finish` ends with `next: qargi release site VERSION`. That verb builds the site of the
-tag with `lib/site.py` to check it and commits the release it built on the site branch (`site.json`; the build's `_site/` is not
-committed, because a Pages build needs it empty), behind a plan and token; it never pushes and prints the push command. `release status VERSION` says whether the site of that version is built and pushed.
-With an origin, `release site` also journals the push it prints (the ref journal, verb `release:site`, from what origin has, asked live, to the commit it made), because the push moves a ref of origin that a run prepared earlier knew: push exactly that commit, and the verify of such a run does not fail with "refs changed". The line carries `"ahead": true` (the lines of the other verbs that push carry no such field: they are journaled after the push), and verify reads such a line of a ref of origin up to 7 days before the start of a run, so a run prepared after `release site` and before your push, which saw the site branch of origin at its old value, verifies after the push too. The chain still starts at the value in the run's own snapshot: a line whose old value is not what the run saw, a line older than 7 days, and any line of a local ref or without `"ahead"` that predates the run explain nothing. A commit other than the one it printed, or a push of the site branch made without `release site`, is not explained by that line. `qargi ref note origin/gh-pages` records a first push of a site branch that origin did not have (the line starts at absent) and each later push of it after your own earlier note, along a fast-forward; a site branch origin already had when the run was prepared is explained only by the line of `release site`, so build the site with the verb and push the commit it names.
+hand pages in `site/pages/`), a release cut does the site as its last step: `release finish` under the approved cut (see the cut,
+above) goes on to `release site VERSION` after its own push, under the cut's one approval, and a `finish` with its own plan ends with
+`next: qargi release site VERSION`. That verb builds the site of the
+tag with `lib/site.py` to check it, commits the release it built on the site branch (`site.json`; the build's `_site/` is not
+committed, because a Pages build needs it empty), behind a plan and token, and then pushes the site branch to origin (a plain
+push, no force); the plan, shown before the approval, says so. With no origin nothing is pushed. If the push fails, the commit stays on the local
+site branch, the verb says so, prints the manual push command and exits 1, and running it again pushes that commit (the plan says the build is there
+and the push is what is left) without making a new one. `release status VERSION` says whether the site of that version is built and pushed.
+With an origin, `release site` journals its push before making it (the ref journal, verb `release:site`, from what origin has, asked live, to the commit it made), because the push moves a ref of origin that a run prepared earlier knew, and the verify of such a run then does not fail with "refs changed". The line carries `"ahead": true` (the lines of the other verbs that push carry no such field: they are journaled after the push), and verify reads such a line of a ref of origin up to 7 days before the start of a run, so a run prepared after `release site` journals its push and before the push is made (by the verb, or by you after a failed push), which saw the site branch of origin at its old value, verifies after the push too. The chain still starts at the value in the run's own snapshot: a line whose old value is not what the run saw, a line older than 7 days, and any line of a local ref or without `"ahead"` that predates the run explain nothing. A commit other than the one `release site` made, or a push of the site branch made without `release site`, is not explained by that line. `qargi ref note origin/gh-pages` records a first push of a site branch that origin did not have (the line starts at absent) and each later push of it after your own earlier note, along a fast-forward; a site branch origin already had when the run was prepared is explained only by the line of `release site`, so build and push the site with the verb.
 
 Two optional fields of `site.json` add a line to the footer of every page, the 404 page included. `copyright` is one line of plain text (at most 200
 characters, no `<` or `>`, shown escaped), for example `"(c) 2026 Example Author. MIT licensed."`; the forbidden words of `site.json` apply to it.
