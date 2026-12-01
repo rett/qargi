@@ -1848,7 +1848,9 @@ def expand_path(p, literal=False):
     the environment has it, whatever the rest says (a trimmed or defaulted value is read as the value, close enough to judge the path). Not PWD and OLDPWD (the shell
     sets those, the hook's own are another directory's), and the variables the environment lacks, which stay as written (a ${NAME...} that stays is refused
     in a write and for a key by the callers; OUT is the run's out directory, see out_dir). With literal the pattern characters (* ? [) of the home directory and of the
-    values are replaced by private characters (see MASKED), so that what the caller reads as a pattern is the word's own."""
+    values are replaced by private characters (see MASKED), so that what the caller reads as a pattern is the word's own. A caller that judges a glob reads a word
+    both ways and refuses when either reading names what it guards: the masked one holds a value as the name it is (a quoted "$X", a home directory or working
+    directory with [ in it), the plain one as the pattern bash makes of an unquoted $X after expanding it."""
     def value(m):
         name, rest = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), "")
         if name in ("PWD", "OLDPWD"):
@@ -2387,11 +2389,11 @@ def glob_root(what, dest, here):
     if DEVICE.match(dest):
         return None
     for cand in brace_expand(dest):
-        c = expand_path(cand, True)
-        if UNKNOWN.search(c) and "$" not in c and "`" not in c:
-            root = glob_reaches(glob_pattern(c, here), what in DESTRUCTIVE)
-            if root:
-                return OwnReason("%s on %s could take in %s, a protected location (skills, the pack library, credentials), through a glob; write the path out" % (what, dest, root))
+        for c in dict.fromkeys((expand_path(cand, True), expand_path(cand, False))):      # each reading of the word (see expand_path)
+            if UNKNOWN.search(c) and "$" not in c and "`" not in c:
+                root = glob_reaches(glob_pattern(c, here), what in DESTRUCTIVE)
+                if root:
+                    return OwnReason("%s on %s could take in %s, a protected location (skills, the pack library, credentials), through a glob; write the path out" % (what, dest, root))
     return None
 
 
@@ -2936,7 +2938,8 @@ def key_named(word, here, recursive, assigned=None):
         if not c or c.startswith("-"):
             continue
         followed = bool(assigned) and with_assigned(c, assigned) != [c]     # a variable of the line stands in c: the values it gives are candidates themselves, and are judged as the real path
-        for b in brace_expand(expand_path(c, True)):          # b has the pattern characters of the values as private characters (MASKED): has_glob and glob_paths see the word's own only
+        readings = dict.fromkeys(b for lit in (True, False) for b in brace_expand(expand_path(c, lit)))
+        for b in readings:                                    # each reading of the word (see expand_path): the values as names (MASKED, has_glob and glob_paths see the word's own pattern only) and as the patterns an unquoted expansion makes
             if not followed and unresolved_directory(b):
                 return unmask(b)                              # $X/marshal_x, $(cmd)/marshal_x, DIR/../$X/marshal_x: a name that starts with marshal_ after a directory the guard cannot name
             m = UNREAD.search(b)
