@@ -877,6 +877,58 @@ out=$(./bin/qargi local clean "$RB7" --discard 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ ! -e "$SV7" ] && [ "$(cat "$RB7K/a-small.txt")" = small ] && [ ! -e "$RB7K/b-huge.bin" ] && grep -qF 'qargi: warning: not kept: b-huge.bin is 68157440 bytes, over the 64 MiB that clean keeps; it is dropped with ' <<<"$out" \
   && grep -q '^kept a-small.txt: copied to ' <<<"$out"; } \
   && ok "clean --discard of a vanished run keeps the small side file of its saved copy and drops the large one with a warning" || no "discard gone, over the limit (rc=$rc): $out"
+# a plain clean of a run that is still there keeps the side files of every generation of its output that it deletes, not only those of the live OUT: the saved copy that
+# verify made (<state>/runs/RUN-ID/out) goes with the run, and a file of the member's may be left only there (removed or cut short in OUT after verify, which does not
+# refresh the saved copy)
+rvlive() { # slug OUT-COMMAND -> a read-only run under $T/rb whose OUT holds a report and what the command puts in it, and a passing verify (which saves them)
+  local o r
+  o=$(./bin/qargi local prepare --repo "$T/r" --base main --slug "$1" --scratch "$T/rb" --role review 2>/dev/null) || return 1
+  r=$(sed -n '1,/^$/s/^RUN=//p' <<<"$o"); echo r > "$r/out/report.md"
+  [ -z "${2:-}" ] || eval "$2"
+  ./bin/qargi local verify "$r" >/dev/null 2>&1 || return 1
+  echo "$r"
+}
+G1=$(rvlive g1 'echo precious > "$r/out/proposed.diff"; mkdir "$r/out/notes"; echo n > "$r/out/notes/n.txt"'); G1K=$T/s/runs-kept/${G1##*/}; G1S=$T/s/runs/${G1##*/}
+rm -f "$G1/out/proposed.diff"
+[ -n "$G1" ] && [ -f "$G1S/out/proposed.diff" ] && [ ! -e "$G1/out/proposed.diff" ] && ok "(fixture: a live run whose saved copy alone holds a proposed diff)" || no "fixture g1: $G1 $(ls -A "$G1S/out" 2>&1)"
+out=$(./bin/qargi local clean "$G1" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$G1" ] && [ ! -e "$G1S" ] && [ "$(cat "$G1K/proposed.diff")" = precious ] && [ "$(cat "$G1K/notes/n.txt")" = n ] \
+  && grep -qxF "kept proposed.diff (saved copy): copied to $G1K/proposed.diff" <<<"$out" && grep -qxF "kept notes/n.txt: copied to $G1K/notes/n.txt" <<<"$out" \
+  && [ "$(grep -c '^kept ' <<<"$out")" = 2 ] && [ "$(find "$G1K" -type f | wc -l)" = 2 ]; } \
+  && ok "a plain clean of a live run keeps a side file that only its saved copy holds (and keeps one copy of a file both hold)" || no "saved-only side file (rc=$rc): $out $(find "$G1K" 2>&1)"
+# the same name with other bytes in the live OUT and in the saved copy: both are kept, under distinct names, and neither tree is copied over the other
+G2=$(rvlive g2 'echo original > "$r/out/proposed.diff"'); G2K=$T/s/runs-kept/${G2##*/}
+echo changed > "$G2/out/proposed.diff"
+out=$(./bin/qargi local clean "$G2" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$G2" ] && [ "$(cat "$G2K/proposed.diff")" = changed ] && [ "$(cat "$G2K/proposed.diff.saved")" = original ] && [ "$(find "$G2K" -type f | wc -l)" = 2 ] \
+  && grep -qxF "kept proposed.diff: copied to $G2K/proposed.diff" <<<"$out" && grep -qxF "kept proposed.diff (saved copy): copied to $G2K/proposed.diff.saved" <<<"$out"; } \
+  && ok "a name with other bytes in OUT and in the saved copy is kept twice, the live bytes under the name and the saved bytes under a generation suffix" || no "conflicting bytes (rc=$rc): $out $(find "$G2K" -type f 2>&1)"
+# a file that was cut short in OUT is no reason to lose what the saved copy holds
+G3=$(rvlive g3 'echo original > "$r/out/proposed.diff"'); G3K=$T/s/runs-kept/${G3##*/}
+: > "$G3/out/proposed.diff"
+out=$(./bin/qargi local clean "$G3" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$G3" ] && [ -f "$G3K/proposed.diff" ] && [ ! -s "$G3K/proposed.diff" ] && [ "$(cat "$G3K/proposed.diff.saved")" = original ]; } \
+  && ok "a side file emptied in OUT after verify is kept as it is and the saved bytes are kept beside it" || no "truncated live file (rc=$rc): $out $(find "$G3K" -type f 2>&1)"
+# the limit and the refusals are those of the live OUT: a file over 64 MiB that only the saved copy holds refuses a plain clean with nothing removed, and --discard warns and drops it
+G4=$(rvlive g4 'echo small > "$r/out/a-small.txt"; truncate -s 65M "$r/out/b-huge.bin"'); G4K=$T/s/runs-kept/${G4##*/}; G4S=$T/s/runs/${G4##*/}
+rm -f "$G4/out/b-huge.bin"
+out=$(./bin/qargi local clean "$G4" 2>&1); rc=$?
+{ [ "$rc" != 0 ] && [ -d "$G4" ] && [ -f "$G4S/out/b-huge.bin" ] && [ -f "$G4/out/a-small.txt" ] && [ ! -e "$G4K" ] && [ -z "$(jq -r --arg r "$G4" 'select(.run == $r) | .cleaned // empty' "$T/s/local-runs.jsonl")" ] \
+  && grep -qF 'b-huge.bin (saved copy) is 68157440 bytes, over the 64 MiB that clean keeps: nothing was removed.' <<<"$out" && [ ! -e "$T/s/attempts/${G4##*/}.clean.json" ]; } \
+  && ok "a file over 64 MiB that only the saved copy holds refuses a plain clean: nothing is copied, no cleanup is recorded and nothing is removed" || no "oversized saved-only file (rc=$rc): $out"
+out=$(./bin/qargi local clean "$G4" --discard 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$G4" ] && [ "$(cat "$G4K/a-small.txt")" = small ] && [ ! -e "$G4K/b-huge.bin" ] && grep -qF 'qargi: warning: not kept: b-huge.bin (saved copy) is 68157440 bytes, over the 64 MiB that clean keeps; it is dropped with ' <<<"$out"; } \
+  && ok "clean --discard keeps the small file and drops the large one of the saved copy with a warning" || no "oversized saved-only file, discard (rc=$rc): $out"
+# the name for the second copy of a name with other bytes (NAME.LABEL) is never one that is a file of the output: a plain clean stops, naming it, and nothing is copied over
+# another file; --discard warns, keeps the others and drops that copy with the run
+G9=$(rvlive g9 'echo one > "$r/out/x"; echo two > "$r/out/x.saved"'); G9K=$T/s/runs-kept/${G9##*/}
+echo three > "$G9/out/x"
+out=$(./bin/qargi local clean "$G9" 2>&1); rc=$?
+{ [ "$rc" != 0 ] && [ -d "$G9" ] && [ ! -e "$G9K" ] && grep -qF 'x (saved copy) has other bytes than the copy of the same name kept first, and x.saved, the name for a second copy, is a file of its own: nothing was removed.' <<<"$out"; } \
+  && ok "a second copy whose name is a file of the output stops a plain clean instead of being written over it" || no "name collision (rc=$rc): $out"
+out=$(./bin/qargi local clean "$G9" --discard 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$G9" ] && [ "$(cat "$G9K/x")" = three ] && [ "$(cat "$G9K/x.saved")" = two ] && grep -qF 'qargi: warning: not kept: x (saved copy) has other bytes' <<<"$out"; } \
+  && ok "and --discard keeps the files that have their names and drops the one that has none, with a warning" || no "name collision, discard (rc=$rc): $out"
 # a clean marks the registry's line cleaned and removes the saved copy: the run is not listed as gone afterwards
 RB2=$(rbrun rb2); SV2=$T/s/runs/$(basename "$RB2")
 ./bin/qargi local clean "$RB2" --discard >/dev/null 2>&1

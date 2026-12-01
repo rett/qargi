@@ -1606,6 +1606,36 @@ if sys.argv[3] == 'member':
         # The lifecycle run beside it left a receipt; the legacy run left none.
         self.assertEqual(os.listdir(self.receipts), ["qargi.Def456.%s.json" % identity])
 
+    def outputs_run(self):
+        """A verified run whose live OUT, saved copy and retained copies each hold a side file."""
+        self.outcome_run()
+        retained = ["a1.saved.2", "a1.saved.10", "a2.saved.1"]   # in the order of their attempts and copies, not of their names
+        self.write(self.run / "out" / "proposed.diff", b"live\n")
+        self.write(self.state / "runs" / self.store.id / "out" / "proposed.diff", b"saved\n")
+        for name in retained:
+            self.write(Path(self.store.path) / name / "out" / "proposed.diff", b"retained\n")
+        return retained
+
+    def test_clean_outputs_names_every_generation_cleanup_deletes_in_the_place_it_is_in(self):
+        with self.locked():
+            retained = self.outputs_run()
+            self.assertTrue(retained)
+            expected = [("live", str(self.run / "out")), ("saved", str(self.state / "runs" / self.store.id / "out"))] \
+                + [(n, str(Path(self.store.path) / n / "out")) for n in retained]
+            out = self.store.clean_outputs()
+            self.assertEqual([(g["label"], g["out"]) for g in out["generations"]], expected)
+            self.assertFalse(out["pending"])
+            self.store.clean_begin()
+            self.store.clean_stage()
+            # Staged, the saved copy and the state are found where cleanup moved them; RUN is still where it was.
+            moved = [("live", str(self.run / "out")),
+                     ("saved", str(self.state / "runs" / (".clean." + self.store.id) / "out"))] \
+                + [(n, str(Path(self.store.path + ".clean") / n / "out")) for n in retained]
+            self.assertEqual([(g["label"], g["out"]) for g in self.store.clean_outputs()["generations"]], moved)
+            # Once RUN is being removed, only the generations that are still to be deleted are listed.
+            self.store.clean_work()
+            self.assertEqual([g["label"] for g in self.store.clean_outputs()["generations"]], ["saved"] + retained)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

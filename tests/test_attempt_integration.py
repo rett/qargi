@@ -1077,6 +1077,26 @@ A.save_product(s, Path(s.path + '/prepared.refs').read_bytes())
         self.assertFalse(tmp.exists())
         self.assertFalse(self.run.exists())
 
+    def test_clean_keeps_the_side_files_of_every_retained_generation_it_deletes(self):
+        self.prepare('review')
+        (self.run / 'out/report.md').write_text('# Findings\nNo findings.\nverdict: accept\n')
+        (self.run / 'out/only-retained.diff').write_text('retained bytes')
+        (self.run / 'out/both.diff').write_text('both bytes')
+        self.verify()
+        with self.locked():
+            self.store.prepare_save()   # the verified copy is retained as a1.saved.1: the state holds it, runs/ID is gone
+        retained = Path(self.store.path) / 'a1.saved.1/out'
+        self.assertTrue((retained / 'only-retained.diff').is_file())
+        (self.run / 'out/only-retained.diff').unlink()
+        (self.run / 'out/both.diff').write_text('other bytes')
+        out = self.cmd('local', 'clean', self.run, '--discard')
+        kept = self.state / 'runs-kept' / self.run.name
+        self.assertEqual((kept / 'only-retained.diff').read_text(), 'retained bytes')
+        self.assertEqual((kept / 'both.diff').read_text(), 'other bytes')
+        self.assertEqual((kept / 'both.diff.a1.saved.1').read_text(), 'both bytes')
+        self.assertIn('kept only-retained.diff (retained copy a1.saved.1): copied to %s' % (kept / 'only-retained.diff'), out)
+        self.assertFalse(retained.exists() or self.run.exists())
+
     def test_interrupted_clean_uses_owned_tmp_never_member_named_directory(self):
         self.prepare()
         tmp = Path((self.run / 'tmpdir').read_text().strip())

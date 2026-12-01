@@ -65,6 +65,10 @@ runner itself, not one-shot subprocesses with different process identities.
 lock-open is a shell-only handshake: prints /proc/PID/fd/N of a safely opened
 regular lock, then waits for one input byte so bash can duplicate that inode.
 lock-match checks fd identity; lock-check proves the inherited exclusive lock.
+clean-outputs (read-only, under the lock) names every generation of the run's output that cleanup deletes and that is
+still there, as {"pending": bool, "generations": [{"label", "out"}]}: the live RUN/out (live), the saved copy of verify
+(saved) and the retained copies of earlier attempts (a<n>.saved.<k>), each where cleanup has put it. local clean keeps the
+side files of all of them before it records its intent.
 Errors exit 1 with qargi: diagnostics; successful JSON goes to stdout.
 
 Outcome receipt: clean_begin, after every check and before it commits the
@@ -1074,6 +1078,55 @@ class Store:
             os.close(fd)
         return True
 
+    def output_generations(self, row=None):
+        """[(label, OUT directory)] of every generation of the run's output that cleanup deletes and that is still there.
+
+        The live RUN/out (label live), the saved copy that verify made (saved) and the copies of earlier attempts that were
+        retained (a<n>.saved.<k>), in that order, each where cleanup has put it: with a recorded intent the saved copy and the
+        state may have moved to their tombstones, RUN/out is not listed once RUN is being removed (phase staged or removed)
+        and nothing but the live OUT can be listed once the saved copy and the state are being deleted. A path that is a link
+        is no generation.
+        """
+        gens = []
+
+        def add(label, path):
+            try:
+                st = os.lstat(path)
+            except FileNotFoundError:
+                return
+            if stat.S_ISDIR(st.st_mode):
+                gens.append((label, path))
+
+        item = row["work"]["run"] if row is not None else None
+        if item is None or item["phase"] == "source":
+            if os.path.lexists(self.run) and not os.path.islink(self.run):
+                if row is not None:
+                    self._check_work(item)
+                add("live", self.run + "/out")
+        if row is not None and row["phase"] == "deleting":
+            return gens
+        for base in (self.root + "/runs/" + self.id, self.root + "/runs/.clean." + self.id):
+            if os.path.lexists(base):
+                if not os.path.islink(base):
+                    add("saved", base + "/out")
+                break
+        for base in (self.path, self.path + ".clean"):
+            if os.path.lexists(base):
+                if not os.path.islink(base):
+                    found = [(int(m[1]), int(m[2]), name) for name in os.listdir(base)
+                             if (m := re.fullmatch(r"a([0-9]{1,3})\.saved\.([0-9]{1,3})", name))]
+                    for _, _, name in sorted(found):
+                        add(name, base + "/" + name + "/out")
+                break
+        return gens
+
+    def clean_outputs(self):
+        """Read-only: the generations of the run's output that cleanup deletes and is still to delete, for the keeping of their side files."""
+        self.require_lock()
+        row = self.clean_pending()
+        return dict(pending=row is not None,
+                    generations=[dict(label=label, out=out) for label, out in self.output_generations(row)])
+
     def clean_begin(self, discard=False):
         record, work = self.clean_check(discard)
         self.recover_stage()
@@ -1786,7 +1839,7 @@ def main(argv=None):
             result = store.clean_check(discard=cmd == "clean-check-discard")
         elif cmd in ("clean-begin", "clean-discard"):
             result = store.clean_begin(discard=cmd == "clean-discard")
-        elif cmd in ("clean-pending", "clean-stage", "clean-work", "clean-finish", "legacy-check"):
+        elif cmd in ("clean-pending", "clean-stage", "clean-work", "clean-finish", "clean-outputs", "legacy-check"):
             result = getattr(store, cmd.replace("-", "_"))()
         elif cmd == "saved-copy":
             try:
