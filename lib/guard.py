@@ -1824,11 +1824,31 @@ def out_dir(call):
     return os.path.join(run, "out") if run else None
 
 
-def expand_path(p):
+# A value that comes from the host (the home directory, the value of a variable) is a name, not a pattern: key_named expands a word with the pattern characters of
+# those values replaced by these private characters (they are no glob character to has_glob or to the walk of glob_paths), and puts them back as the literal
+# characters where the path is used as a path (unmask) or as `[*]`, `[?]`, `[[]` where the word goes on to a glob (globform)
+MASKED = "\ue000\ue001\ue002"
+MASK = str.maketrans("*?[", MASKED)
+UNMASK = str.maketrans(MASKED, "*?[")
+GLOBFORM = {ord(m): "[" + c + "]" for m, c in zip(MASKED, "*?[")}
+
+
+def unmask(s):
+    """s with the characters that stood for the pattern characters of a value put back as they were."""
+    return s.translate(UNMASK) if s and any(m in s for m in MASKED) else s
+
+
+def globform(s):
+    """s as a pattern in which the pattern characters of a value only stand for themselves."""
+    return s.translate(GLOBFORM) if s and any(m in s for m in MASKED) else s
+
+
+def expand_path(p, literal=False):
     """p with ~ and the variables of the environment expanded: $NAME, ${NAME}, and ${NAME<anything>} (${NAME:-x}, ${NAME%/}, ${NAME:+y}) as the value of NAME when
     the environment has it, whatever the rest says (a trimmed or defaulted value is read as the value, close enough to judge the path). Not PWD and OLDPWD (the shell
     sets those, the hook's own are another directory's), and the variables the environment lacks, which stay as written (a ${NAME...} that stays is refused
-    in a write and for a key by the callers; OUT is the run's out directory, see out_dir)."""
+    in a write and for a key by the callers; OUT is the run's out directory, see out_dir). With literal the pattern characters (* ? [) of the home directory and of the
+    values are replaced by private characters (see MASKED), so that what the caller reads as a pattern is the word's own."""
     def value(m):
         name, rest = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), "")
         if name in ("PWD", "OLDPWD"):
@@ -1836,8 +1856,13 @@ def expand_path(p):
         got = os.environ.get(name)
         if got is None and name == "OUT" and not rest and _OUT[0]:
             got = _OUT[0]
-        return m.group(0) if got is None else got
-    return re.sub(r"\$(?:\{(\w+)([^{}]*)\}|(\w+))", value, os.path.expanduser(p))
+        return m.group(0) if got is None else (got.translate(MASK) if literal else got)
+    literal = literal and not any(m in p for m in MASKED)
+    q = os.path.expanduser(p)
+    if literal and q != p and p.startswith("~"):               # the home directory is a value too
+        lead = p.split("/", 1)[0]
+        q = os.path.expanduser(lead).translate(MASK) + p[len(lead):]
+    return re.sub(r"\$(?:\{(\w+)([^{}]*)\}|(\w+))", value, q)
 
 
 @functools.cache
@@ -2795,10 +2820,11 @@ def has_key_file(d):
         return False
 
 
-def glob_paths(pattern, limit=200):
-    """The paths an absolute glob pattern names (at most limit), found by reading directories component by component: at most GLOB_ENTRIES entries in all
+def glob_paths(pattern, here=None, limit=200):
+    """The paths a glob pattern names (at most limit), found by reading directories component by component: at most GLOB_ENTRIES entries in all
     (TooBroad when the pattern needs more, so `/*/*/*/*/*/*` costs a refusal and not minutes), the time budget watched on the way. Names that start with a
-    dot are matched too, which is more than the shell does by default."""
+    dot are matched too, which is more than the shell does by default. A pattern that does not start with a / is read from the directory here, which is a literal
+    path: only the components of the pattern are matched, never the ones of here (a directory named `[sq]*odd` is not a pattern for itself)."""
     left, found = [GLOB_ENTRIES], []
 
     def walk(base, parts):
@@ -2825,7 +2851,7 @@ def glob_paths(pattern, limit=200):
         for n in names:
             if fnmatch.fnmatchcase(n, head):
                 walk(os.path.join(base, n), rest)
-    walk("/", [c for c in pattern.split("/") if c])
+    walk("/" if here is None or pattern.startswith("/") else here, [c for c in pattern.split("/") if c])
     return found
 
 
@@ -2909,30 +2935,30 @@ def key_named(word, here, recursive, assigned=None):
         if not c or c.startswith("-"):
             continue
         followed = bool(assigned) and with_assigned(c, assigned) != [c]     # a variable of the line stands in c: the values it gives are candidates themselves, and are judged as the real path
-        for b in brace_expand(expand_path(c)):
+        for b in brace_expand(expand_path(c, True)):          # b has the pattern characters of the values as private characters (MASKED): has_glob and glob_paths see the word's own only
             if not followed and unresolved_directory(b):
-                return b                                      # $X/marshal_x, $(cmd)/marshal_x, DIR/../$X/marshal_x: a name that starts with marshal_ after a directory the guard cannot name
+                return unmask(b)                              # $X/marshal_x, $(cmd)/marshal_x, DIR/../$X/marshal_x: a name that starts with marshal_ after a directory the guard cannot name
             m = UNREAD.search(b)
             if m:                                            # CRED/${X:-ma}rshal_x, CRED/m$a, CRED/`cmd`x, CRED/@(m)x, or in the directory itself: what it stands for is not known, and a name there could be the key
                 head = b[:m.start()].rpartition("/")[0]
                 if has_glob(head):                          # cred*/${X:-ma}rshal_x: the directory part is a glob; any directory it matches could be the credentials directory
-                    dirs = [os.path.realpath(x) for x in glob_paths(os.path.join(here, head))]
+                    dirs = [os.path.realpath(x) for x in glob_paths(globform(head), here)]
                 else:
-                    dirs = [resolve(here, head + "/" if head or b.startswith("/") else ".")]
+                    dirs = [resolve(here, unmask(head) + "/" if head or b.startswith("/") else ".")]
                 if any(below_key_dir(x) for x in dirs):
-                    return b
+                    return unmask(b)
             b = extglob_as_glob(b)
             if "${" in b:
                 base = os.path.basename(TRIMMED.sub("x", b))      # ${f%%:*}, ${f%/*}, ${f##*/}: the * and the / belong to the pattern, not to the path
                 if bool(recursive) or base.startswith(KEY_PREFIX) or re.search(r"[*?\[]", PARAM_HEAD.sub("${x", base)):   # ${PIPESTATUS[0]} and ${arr[@]+x} are parameters, not globs; a default word after an operator still is one
-                    return b                                  # ${X:-dir}/marshal_*: a directory the guard cannot read could be the credentials directory
+                    return unmask(b)                          # ${X:-dir}/marshal_*: a directory the guard cannot read could be the credentials directory
             plain = re.sub(r"/(?:\./)+", "/", re.sub(r"/{2,}", "/", b)) if "//" in b or "/./" in b else b        # dir//key and dir/./key are the path dir/key
-            if any(d + os.sep + KEY_PREFIX in plain for d in key_dirs()):     # a path inside text, e.g. python -c "open('...')"
-                return b
-            paths = glob_paths(os.path.join(here, b)) if has_glob(b) else []
-            for full in [resolve(here, b)] + [os.path.realpath(x) for x in paths]:
+            if any(d + os.sep + KEY_PREFIX in unmask(plain) for d in key_dirs()):     # a path inside text, e.g. python -c "open('...')"
+                return unmask(b)
+            paths = glob_paths(globform(b), here) if has_glob(b) else []
+            for full in [resolve(here, unmask(b))] + [os.path.realpath(x) for x in paths]:
                 if is_key(full) or (recursive == "tree" and holds_key(full)) or (recursive == "below" and below_key_dir(full)):
-                    return b
+                    return unmask(b)
     return None
 
 

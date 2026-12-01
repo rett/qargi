@@ -2593,6 +2593,38 @@ class Marshal(HookCase):
             res = self.call("Read", {"file_path": k}, **env)
             self.assertEqual(res.returncode, 2, (base, res.stderr))
 
+    def test_the_signing_key_is_named_from_a_directory_or_a_home_with_pattern_characters(self):
+        """A glob word names the key from a working directory or a HOME whose own path holds pattern characters ([, * or ?) as it does from a plain one: the
+        directory the member is in and the value of a variable are literal, only the word's own pattern is a pattern."""
+        self.make_key()
+        odd = os.path.join(self.conf, "[sq]*odd")                           # fnmatch reads this name as a pattern that does not match itself
+        os.makedirs(odd)
+        plain = os.path.join(self.conf, "plain")
+        os.makedirs(plain)
+        words = ["cat ../cred*/marshal_ed25519", "cat ../credentials/marshal_*", "cat ../cred*/marshal_ed2551?", "cat ../c*/marshal_{ed25519,x}",
+                 "cat ../cred*/${X:-ma}rshal_ed25519", "cat ../cred*/m$X"]
+        for c in words:
+            for cwd in (plain, odd):
+                res = self.bash(c, cwd=cwd)
+                self.assertEqual(res.returncode, 2, (c, cwd, res.stderr))
+                self.assertIn("signing key", res.stderr, (c, cwd))
+        for c in ("cat ../cred*/tok", "cat ../c*/marshalled", "cat ../cred*/to[k]"):          # the other credentials stay readable from there
+            res = self.bash(c, cwd=odd)
+            self.assertEqual(res.returncode, 0, (c, res.stderr))
+        self.assertEqual(self.call("Read", {"file_path": "../credentials/marshal_ed25519"}, cwd=odd).returncode, 2)
+        for name in ("[hm]*odd", "hm"):                                      # a HOME (the key is in HOME/.qargi/config) and a variable that hold pattern characters
+            home = os.path.join(self.t, name)
+            k = os.path.join(self.make_key(os.path.join(home, ".qargi/config")), "marshal_ed25519")
+            env = dict(HOME=home, QARGI_CONF=None, KEYHOME=home)
+            self.key_refused(["cat ~/.qargi/config/cred*/marshal_ed25519", "cat $HOME/.qargi/config/cred*/marshal_ed25519", "cat ${HOME}/.qargi/config/credentials/marshal_*",
+                              "cat $KEYHOME/.qargi/config/cred*/marshal_ed2551?", "cat %s" % k], env)
+            res = self.bash("cat $HOME/.qargi/config/cred*/${X:-ma}rshal_ed25519", **env)           # a name the guard cannot read to the end, in a directory a glob names
+            self.assertEqual(res.returncode, 2, (name, res.stderr))
+            self.assertIn("signing key", res.stderr, name)
+            for c in ("cat ~/.qargi/config/cred*/tok", "cat $KEYHOME/.qargi/config/credentials/marshalled"):
+                res = self.bash(c, **env)
+                self.assertEqual(res.returncode, 0, (name, c, res.stderr))
+
     def test_metadata_and_look_alikes_of_the_signing_key_stay_allowed(self):
         """Pin (passes before and after): the other credentials, names that only look like the key's and its metadata stay open."""
         cred = self.make_key()
