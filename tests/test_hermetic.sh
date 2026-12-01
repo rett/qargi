@@ -631,6 +631,51 @@ lint=$(python3 -I tests/hermetic_lint.py "$T/lintcont" 2>&1)
 grep -q '^test_contopen.sh' <<<"$lint" && no "lint flags a wait in a loop that a continued here-document holds open: $(grep '^test_contopen' <<<"$lint")" \
   || ok "lint: a done in the body of a here-document that a continued command starts, and a comment that ends with a backslash, close no loop: the wait in the loop is not a finding"
 
+# a quote that the command of a here-document opens (on its line, outside any string) and leaves open does not end the command at its newline: the body begins after
+# the line that closes it, and a `done` there is code. The first two samples are a loop that the closing line ends, with the here-document first and then with a
+# continuation between them, then a fixed wait that must be found; the third holds a `done` in the body, which closes no loop. (A here-document inside a string,
+# `"$(cat <<EOF`, still has its body on the next line: test_hdq.sh above.)
+sed 's/SLEEP/sleep/g' > "$T/lintcont/test_quote.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: a here-document, then a string of several lines that the command goes on with and a done that closes the loop, then a fixed wait. Not run.
+. tests/hermetic.sh
+for item in one; do
+  cat <<D; echo "x
+y"; done
+body
+D
+SLEEP 1
+EOF
+sed 's/SLEEP/sleep/g' > "$T/lintcont/test_quotecont.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: a here-document, a continuation, then a string of several lines and a done that closes the loop, then a fixed wait. Not run.
+. tests/hermetic.sh
+for item in one; do
+  cat <<D \
+    ; echo "a
+b"; done
+body
+D
+SLEEP 1
+EOF
+sed 's/SLEEP/sleep/g' > "$T/lintcont/test_quoteopen.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: the body of a here-document that starts before a string of several lines holds a done, which closes no loop. Not run.
+. tests/hermetic.sh
+for item in one; do
+  cat <<D; echo "x
+y"
+done
+D
+  SLEEP 0.1
+done
+EOF
+lint=$(python3 -I tests/hermetic_lint.py "$T/lintcont" 2>&1)
+[ "$(grep -c '^test_quote\(cont\)\?.sh:[0-9]*: sleep:' <<<"$lint")" = 2 ] && grep -q '^test_quote.sh:9: sleep:' <<<"$lint" && grep -q '^test_quotecont.sh:10: sleep:' <<<"$lint" \
+  && ok "lint: a fixed wait after a loop that a string of several lines closes on the line of a here-document's command (the body after that line; with a continuation too) is found, two of two" || no "lint: quoted here-document waits found: $lint"
+grep -q '^test_quoteopen.sh' <<<"$lint" && no "lint flags a wait in a loop that a here-document before a string holds open: $(grep '^test_quoteopen' <<<"$lint")" \
+  || ok "lint: a done in the body of a here-document that starts before a string of several lines closes no loop: the wait in the loop is not a finding"
+
 # CONTRIBUTING.md lists the rules of the lint and the legacy lint: a rule added to the code must be named there
 missing=''
 for r in $(python3 -I -c 'import sys; sys.path.insert(0, "tests"); import hermetic_lint; print(*hermetic_lint.RULES)'); do
