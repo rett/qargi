@@ -99,8 +99,8 @@
 #                                           the hand pages). Only when site.enabled is true. The source is the tag's tree (git archive), the generator is
 #                                           lib/site.py; the work is done in a temporary worktree of the site branch, which moves by update-ref only after
 #                                           the commit, so no working tree is touched. The commit sets "release" in the site.json; the build checks the site and its output (_site/) is not committed, a Pages build of the branch needing _site/ empty.
-#                                           With an origin it then pushes the site branch to origin (a plain push, no force) and, before it, journals that push (verb release:site, from what origin has to the new commit,
-#                                           marked ahead), so a run prepared between the line and the push still verifies; a push that fails leaves the commit on the local site branch, says so and prints the manual push command,
+#                                           With an origin it then pushes the site branch to origin (a plain push, no force) and, once the push has succeeded, journals it (verb release:site, from what origin had to the new commit),
+#                                           so a run prepared before the push still verifies; a push that fails is not journaled, leaves the commit on the local site branch, says so and prints the manual push command,
 #                                           and running the verb again pushes it (a site branch that is the build of VERSION already but is not on origin is pushed, not skipped). Without an origin nothing is pushed.
 #                                           Refused in a member run and when QARGI_NESTED is set. Under the approved cut that has a site step and whose record says site_push (a cut planned with an origin), `finish` does this step itself after its own push, under the cut's approval; for a cut without site_push `finish` ends with the next line and `site --plan CUT` is refused:
 #                                           the release is final first; a failure of the site step leaves the release as it is, makes finish exit non-zero and names the retry (release site VERSION --plan TOKEN).
@@ -483,8 +483,8 @@ site_record_done() {
   fi
   cut_done site "" "$tc"
 }
-# release_site_run -> `release site` whole: the checks, the plan (and its token), and with the approval the commit on the site branch, the journal line for the push, and the push
-# of the site branch to origin. It is the verb's body, and `finish` runs it too, in a subshell, as the last step of a cut that has a site step (release_finish_tail): the
+# release_site_run -> `release site` whole: the checks, the plan (and its token), and with the approval the commit on the site branch, the push
+# of the site branch to origin, and the journal line for that push, written once it has succeeded. It is the verb's body, and `finish` runs it too, in a subshell, as the last step of a cut that has a site step (release_finish_tail): the
 # plan is printed and the step_gate is the cut's, so the one approval of the cut covers it. It dies (exit 1) when the build or the push fails; the commit then stays on the
 # local site branch and the run again (qargi release site VERSION --plan TOKEN) pushes it. It ends the process only when there is nothing more to do.
 release_site_run() {
@@ -537,10 +537,10 @@ release_site_run() {
   tok=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$VER" "$tc" "$SITE_BR" "$s0" "$tree" | plan_token --basis "project:name version:name tag:sha site-branch:ref site-head:sha tree:sha" --verb "release site" --target "$PROJ:$VER")
   echo "build the documentation site of $PROJ $VER: the tree of tag $VER (${tc:0:7}) with lib/site.py, and the hand pages of $SITE_BR (${s0:0:7}) in $SITE_PAGES"
   if [ "$mode" = push ]; then
-    echo "the site on $SITE_BR (at ${s0:0:7}) is already the build of $VER, and origin does not have it: nothing is committed; $SITE_BR is pushed to origin (a plain push, no force; that push is journaled first)"
+    echo "the site on $SITE_BR (at ${s0:0:7}) is already the build of $VER, and origin does not have it: nothing is committed; $SITE_BR is pushed to origin (a plain push, no force; the push is journaled after it is made)"
   else
     echo "commit it on $SITE_BR: $SITE_CONF records release $VER; the build only checks the site, _site/ is not committed (and one an earlier build committed is removed)"
-    if g remote get-url origin >/dev/null 2>&1; then echo "then push $SITE_BR to origin (a plain push, no force; that push is journaled first); if the push fails the commit stays local and the same command pushes it"
+    if g remote get-url origin >/dev/null 2>&1; then echo "then push $SITE_BR to origin (a plain push, no force; the push is journaled after it is made); if the push fails the commit stays local and the same command pushes it"
     else echo "the repository has no origin remote: nothing is pushed"; fi
   fi
   printf '%s\n' "$bout" | grep -E '^(warning|error|note):|^build:' | head -20 | sed 's/^/  | /'
@@ -556,10 +556,10 @@ release_site_run() {
     journal_ref "$REPO" "refs/heads/$SITE_BR" "$s0" "$new" "release:site"
     audit_log "release:site" "$PROJ $VER $SITE_BR ${new:0:12}"
   fi
-  # The push of the site branch moves a ref of origin that a run prepared earlier knew: the line of that push is journaled before it, with the verb, from what origin has
-  # (asked live; the remote-tracking ref when origin does not answer) to the commit just made, so a run prepared before verifies once the push is made. The line is marked
-  # "ahead" (journal_push): a run prepared after it and before the push, which saw origin at the old value, is explained by it too (journal_steps reads an ahead line from
-  # before the run's start). If the push then fails the line explains nothing that happened, and does no harm.
+  # The push of the site branch moves a ref of origin that a run prepared earlier knew, and its line in the ref journal is made after the push has succeeded, as the lines of every
+  # verb that pushes are (journal_push): from what origin had (asked live; the remote-tracking ref when origin does not answer) to the commit pushed, with the verb. A run prepared
+  # before the push, or while it was made, has the line from its own start on and verifies once it is made. A push that fails leaves no line, so nothing in the journal explains a move
+  # that was not made (a plain push that origin rejected cannot explain a later forced update), and one made by hand is recorded with qargi ref note.
   remote_tip "$SITE_BR"
   case $RSTATE in
     found) srb0=$RTIP;;
@@ -573,19 +573,19 @@ release_site_run() {
     site_record_done
     return 0
   fi
-  jok=0; JOURNAL_STRICT=1 journal_push "refs/heads/$SITE_BR" "$srb0" "$new" "release:site" ahead && jok=1   # the result of the append itself: a journal that could not be written is not claimed
   [ "$mode" = push ] || echo "built the site of $VER on $SITE_BR at ${new:0:7}"
-  if [ "$jok" = 1 ]; then
-    if [ "$RSTATE" = unchecked ]; then   # the line starts at the remote-tracking ref, which may be older than origin's branch: it explains a push from there only
-      echo "journaled the push of $SITE_BR to origin (${srb0:+${srb0:0:7} to }${new:0:7}) ahead of it, from the remote-tracking ref: origin was not asked ($RWHY), so a run prepared before it verifies after the push only when origin still had that value"
-    else
-      echo "journaled the push of $SITE_BR to origin (${srb0:+${srb0:0:7} to }${new:0:7}) ahead of it, so a run prepared before it still verifies"
-    fi
-  else
-    echo "the push of $SITE_BR to origin could not be journaled (see above): a run prepared before it may refuse once it is pushed; the lead can record it afterwards with qargi ref note origin/$SITE_BR"
-  fi
   if pout=$(GIT_TERMINAL_PROMPT=0 g push -q origin "$new:refs/heads/$SITE_BR" 2>&1 </dev/null); then
     echo "pushed $SITE_BR (${new:0:7}) to origin"
+    jok=0; JOURNAL_STRICT=1 journal_push "refs/heads/$SITE_BR" "$srb0" "$new" "release:site" && jok=1   # the result of the append itself: a journal that could not be written is not claimed
+    if [ "$jok" = 1 ]; then
+      if [ "$RSTATE" = unchecked ]; then   # the line starts at the remote-tracking ref, which may be older than origin's branch: it explains a push from there only
+        echo "journaled the push of $SITE_BR to origin (${srb0:+${srb0:0:7} to }${new:0:7}) from the remote-tracking ref: origin was not asked ($RWHY), so a run prepared before the push verifies only when origin had that value"
+      else
+        echo "journaled the push of $SITE_BR to origin (${srb0:+${srb0:0:7} to }${new:0:7}), so a run prepared before it still verifies"
+      fi
+    else
+      echo "the push of $SITE_BR to origin could not be journaled (see above): a run prepared before it may refuse; qargi ref note origin/$SITE_BR records what origin has now"
+    fi
     cut_done site "" "$tc"
     return 0
   fi
@@ -593,6 +593,7 @@ release_site_run() {
   printf '%s\n' "$pout" | tail -n 8 | sed 's/^/  | /' >&2
   case $pout in *"non-fast-forward"*|*"fetch first"*|*rejected*) echo "origin has commits on $SITE_BR that this one lacks: git -C $REPO fetch origin $SITE_BR, rebase $SITE_BR onto origin/$SITE_BR, then run this again" >&2;; esac
   echo "the site commit ${new:0:7} is on the local $SITE_BR; push it with: git -C $REPO push origin $SITE_BR$([ -z "$CUT" ] || echo "   (or run qargi release site $VER --plan $PLAN_ARG again)")" >&2
+  echo "nothing was journaled for that push, and a push made by hand is not journaled either: a run prepared before it may refuse; release site makes the push and journals it" >&2
   exit 1
 }
 # site_with_finish -> 0 when `finish` does the site step too: under the approved cut (CUT), when the cut has a site step that is not done, its record says that the approval covered
