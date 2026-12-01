@@ -582,6 +582,55 @@ for text, want in (("true-data", ("true-data", 9)), ("EOF;", ("EOF", 3)), ("'a b
     assert got == want, (text, got, want)
 PY
 
+# a command can go on past the line that starts a here-document (a backslash at the end of the line), and the body then begins after its last line: a `done` of the
+# continuation is code that closes the loop, and the body that follows it is text. The first sample is a loop that the continuation closes, then a fixed wait that must
+# be found (the previous lint reads the body from the next physical line and hides that `done`); the second is a loop that a `done` in such a body must not close.
+sed 's/SLEEP/sleep/g' > "$T/lintcont/test_cont.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: a command that goes on past the line of its here-document closes the loop there, then a fixed wait. Not run.
+. tests/hermetic.sh
+for item in one; do
+  cat <<DATA \
+    >/dev/null; done
+sample
+DATA
+SLEEP 1
+for item in one; do
+  cat <<ONE \
+    | cat <<TWO \
+    >/dev/null; done
+first
+ONE
+second
+TWO
+SLEEP 1
+EOF
+sed 's/SLEEP/sleep/g' > "$T/lintcont/test_contopen.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: the body of a here-document that a continued command starts holds a done, which closes no loop. Not run.
+. tests/hermetic.sh
+for item in one; do
+  cat <<DATA \
+    >/dev/null
+a line of the body
+done
+DATA
+  SLEEP 0.1
+done
+for item in one; do
+  step_it # a comment that ends with a backslash \
+  cat <<DATA
+done
+DATA
+  SLEEP 0.1
+done
+EOF
+lint=$(python3 -I tests/hermetic_lint.py "$T/lintcont" 2>&1)
+[ "$(grep -c '^test_cont.sh:[0-9]*: sleep:' <<<"$lint")" = 2 ] && grep -q '^test_cont.sh:9: sleep:' <<<"$lint" && grep -q '^test_cont.sh:18: sleep:' <<<"$lint" \
+  && ok "lint: a fixed wait after a loop that a command closes past the line of its here-document (one here-document, two) is found, two of two" || no "lint: continued here-document waits found: $lint"
+grep -q '^test_contopen.sh' <<<"$lint" && no "lint flags a wait in a loop that a continued here-document holds open: $(grep '^test_contopen' <<<"$lint")" \
+  || ok "lint: a done in the body of a here-document that a continued command starts, and a comment that ends with a backslash, close no loop: the wait in the loop is not a finding"
+
 # CONTRIBUTING.md lists the rules of the lint and the legacy lint: a rule added to the code must be named there
 missing=''
 for r in $(python3 -I -c 'import sys; sys.path.insert(0, "tests"); import hermetic_lint; print(*hermetic_lint.RULES)'); do

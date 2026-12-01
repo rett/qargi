@@ -129,9 +129,10 @@ def scan_line(text, q=""):
     closes nothing); tail is the text of the quote still open at the end, q the stack that is still open there (empty when no quote is), qcol the column of
     the quote that opened it (-1 when it opened on an earlier line); closed is whether the quote that was open at the start closes on this line; heredocs
     the (strip tabs, word) of each here-document the line starts (not inside arithmetic or directly inside a quote: one in a `$( )` that is in a string is one;
-    the word is the whole delimiter word, see heredoc_word, and a here-document whose word cannot be read is none)."""
+    the word is the whole delimiter word, see heredoc_word, and a here-document whose word cannot be read is none); cont whether the line ends with a backslash
+    that continues the command on the next line (not one in a comment or in single quotes)."""
     out, buf, docs, st = [], [], [], q
-    closed = opened = False
+    closed = opened = cont = False
     qcol, k = -1, 0
 
     def quoted():
@@ -160,10 +161,12 @@ def scan_line(text, q=""):
             else:
                 buf.append(c)
         else:
-            if c == "\\" and k + 1 < len(text):
-                put(text[k:k + 2])
-                k += 2
-                continue
+            if c == "\\":
+                if k + 1 < len(text):
+                    put(text[k:k + 2])
+                    k += 2
+                    continue
+                cont = True    # a backslash that ends the line: the command goes on with the next line
             if c == "'" and top != '"':
                 if not quoted():
                     buf, opened, qcol = [], True, k
@@ -227,13 +230,13 @@ def scan_line(text, q=""):
                 put(c)
         k += 1
     left = st if quoted() else ""
-    return "".join(out), "".join(buf) if left else "", left, qcol if left and opened else -1, closed, docs
+    return "".join(out), "".join(buf) if left else "", left, qcol if left and opened else -1, closed, docs, cont
 
 
 def code_text(text):
     """The code of a shell line as scan_line reads it, and the text of a quote that is still open at its end, kept as it is (a space before it): it is the text of
     a fake that a test writes, where a loop encloses a wait."""
-    code, tail, q, _, _, _ = scan_line(text)
+    code, tail, q, _, _, _, _ = scan_line(text)
     return code + (" " + tail if q else "")
 
 
@@ -249,17 +252,20 @@ def heredoc_bodies(lines, j, docs):
     return found, j
 
 
-def string_closes(lines, j, q, docs):
-    """True when the quote stack q, open at the end of line j (which starts the here-documents docs), is closed by a line within MAX_STRING_LINES lines. The lines are read one after the other,
+def string_closes(lines, j, q, docs, cont):
+    """True when the quote stack q, open at the end of line j (which starts the here-documents docs; cont is whether the command goes on with line j + 1), is closed by a line within MAX_STRING_LINES lines. The lines are read one after the other,
     from the stack the one before left, with the bodies of the here-documents skipped, as layout() reads them: a line read alone can seem to close
     what the lines in between leave open."""
-    k, last = heredoc_bodies(lines, j + 1, docs)[1], min(len(lines), j + 1 + MAX_STRING_LINES)
-    while k < last:
-        _, _, q, _, closed, docs = scan_line(lines[k], q)
+    k, last, pending = j + 1, min(len(lines), j + 1 + MAX_STRING_LINES), list(docs)
+    while True:
+        if not cont:
+            k, pending = heredoc_bodies(lines, k, pending)[1], []
+        if k >= last:
+            return False
+        _, _, q, _, closed, docs, cont = scan_line(lines[k], q)
         if closed:
             return True
-        k = heredoc_bodies(lines, k + 1, docs)[1]
-    return False
+        k, pending = k + 1, pending + docs
 
 
 def layout(lines):
@@ -271,15 +277,15 @@ def layout(lines):
     the code; and a string is never followed further than that."""
     n = len(lines)
     main, region, qstate = [""] * n, [None] * n, [""] * n
-    j, q, qs = 0, "", None
+    j, q, qs, pending = 0, "", None, []
     while j < n:
-        code, tail, qe, qcol, closed, docs = scan_line(lines[j], q)
+        code, tail, qe, qcol, closed, docs, cont = scan_line(lines[j], q)
         qstate[j] = q
         if q:
             region[j] = ("s",) + qs
         if qe and (not q or closed):
             # a quote left open at the end of the line: followed only when a later line, not too far on, closes it
-            if string_closes(lines, j, qe, docs):
+            if string_closes(lines, j, qe, pending + docs, cont):
                 qs = (j, qcol)
             else:
                 code, qe = code + " " + tail, ""
@@ -287,7 +293,13 @@ def layout(lines):
             qe, qs = "", None
         main[j] = code
         q = qe
-        found, j = heredoc_bodies(lines, j + 1, docs)
+        pending += docs
+        if cont:
+            # the command goes on with the next line (a backslash at the end of this one): the here-documents it has started begin after its last line
+            j += 1
+            continue
+        found, j = heredoc_bodies(lines, j + 1, pending)
+        pending = []
         for first, end in found:
             for k in range(first, end):
                 region[k] = ("h", first)
@@ -323,7 +335,7 @@ def in_loop_sh(lines, i, upto, lay=None):
     with the comments and closed strings of its inner lines stripped as in the script (the text that follows the quote on the line it opens on is kept as it is: it is
     the text of a fake, like the text of a quote that opens and stays open on the line of the wait)."""
     main, region, qstate = lay or layout(lines)
-    code, tail, qe, _, _, _ = scan_line(lines[i][:upto], qstate[i])
+    code, tail, qe, _, _, _, _ = scan_line(lines[i][:upto], qstate[i])
     texts = [(j, main[j]) for j in range(i)]
     if region[i] is None or region[i][0] == "s" and not qe:
         # code of the script: the line up to the command, the text of a quote still open there kept (a fake's loop before its wait)
