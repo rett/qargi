@@ -964,8 +964,9 @@ out=$(./bin/qargi local clean "$G6" 2>&1); rc=$?
 G7=$(rvlive g7 '')
 intent "$G7"; truncate -s 65M "$G7/out/b-huge.bin"
 out=$(./bin/qargi local clean "$G7" --discard 2>&1); rc=$?
-{ [ "$rc" != 0 ] && [ -d "$G7" ] && [ -f "$G7/out/b-huge.bin" ] && grep -qF 'began as a plain clean' <<<"$out" && [ -f "$T/s/attempts/${G7##*/}.clean.json" ]; } \
-  && ok "a cleanup recorded by a plain clean is not finished as a discard: --discard on the resume is refused, naming the plain clean" || no "resumed plain with --discard (rc=$rc): $out"
+{ [ "$rc" = 1 ] && [ -d "$G7" ] && [ -f "$G7/out/b-huge.bin" ] && grep -qF "qargi: refused [clean-plain-resume-discard] the cleanup of $G7 began as a plain clean" <<<"$out" \
+  && grep -q '^qargi-refusal/1 {"code":"clean-plain-resume-discard","exit":1,"verb":"local clean",' <<<"$out" && [ -f "$T/s/attempts/${G7##*/}.clean.json" ]; } \
+  && ok "a cleanup recorded by a plain clean is not finished as a discard: --discard on the resume is refused ([clean-plain-resume-discard]), naming the plain clean" || no "resumed plain with --discard (rc=$rc): $out"
 rm -f "$G7/out/b-huge.bin"; ./bin/qargi local clean "$G7" >/dev/null 2>&1
 [ ! -e "$G7" ] && ok "and the plain clean finishes it once the file is moved out" || no "resumed plain after the fix: $G7 is still there"
 G8=$(rvlive g8 ''); G8K=$T/s/runs-kept/${G8##*/}

@@ -576,6 +576,16 @@
       "message": "the lane {lock} of {name} member runs is held by {holder} (for {age} s) and the wait of {wait} s ended: no member is started and no attempt is recorded",
       "next": {"lead": "start the run again when the lane is free: qargi local list --lanes shows the holder and the waiters; a longer --wait queues for longer, none queues without a bound (the default); the refusal used up no attempt, so no --again", "host": "start the run again when the lane is free: qargi local list --lanes shows the holder and the waiters; a longer --wait queues for longer, none queues without a bound (the default); the refusal used up no attempt, so no --again"}
     },
+    "clean-plain-resume-discard": {
+      "rule": "A cleanup that began as a plain clean is finished as a plain clean",
+      "why": "a plain clean keeps every side file of the run or stops with nothing removed; finished as a discard, a file it would have refused (one over 64 MiB, say) would be dropped although nobody decided to drop the run",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "the cleanup of {run} began as a plain clean and is finished as one, so --discard is refused; nothing was removed",
+      "next": {"lead": "run qargi local clean {run} without --discard; a file it refuses (one over 64 MiB, say) is moved out of the directory it names first", "host": "run qargi local clean {run} without --discard; a file it refuses (one over 64 MiB, say) is moved out of the directory it names first"}
+    },
     "runtime-hidden-path": {
       "rule": "A member sees its clone, contract and OUT",
       "why": "a run whose member would not see what it works with starts and fails in a way that looks like the member's fault: the sandbox of some runtimes hides a place (a /dev of its own hides /dev/shm) that a scratch directory or a run's temporary directory may be in",

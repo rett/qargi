@@ -133,6 +133,7 @@ compares them with that page.
 | [`runtime-drift`](#runtime-drift) | state | 1 | live | A run starts on the runtime it was prepared for |
 | [`runtime-signin-expiring`](#runtime-signin-expiring) | state | 1 | live | A member run starts only when its private copy of the sign-in outlasts the run |
 | [`lane-busy`](#lane-busy) | state | 1 | live | A member run that asked for a bounded wait starts only when the lane of its sign-in is free by then |
+| [`clean-plain-resume-discard`](#clean-plain-resume-discard) | state | 1 | live | A cleanup that began as a plain clean is finished as a plain clean |
 | [`suite-queue-busy`](#suite-queue-busy) | suite-queue | 1 | live | A whole-suite run that was given a bound on its wait for the suite queue is refused when the bound runs out |
 | [`verify-env-invalid`](#verify-env-invalid) | verify-environment | 1 | live | The verify.environment answer is a valid declaration |
 | [`verify-env-change-unapproved`](#verify-env-change-unapproved) | verify-environment | 1 | live | A change of verify.environment that loosens it takes the owner's approval, and the suite runs only under the declaration qargi last accepted |
@@ -963,6 +964,15 @@ compares them with that page.
 - Fields: `name` (label), `lock` (path), `wait` (count), `holder` (name), `age` (count).
 - Message: `the lane {lock} of {name} member runs is held by {holder} (for {age} s) and the wait of {wait} s ended: no member is started and no attempt is recorded`
 - Next, for a lead: start the run again when the lane is free: qargi local list --lanes shows the holder and the waiters; a longer --wait queues for longer, none queues without a bound (the default); the refusal used up no attempt, so no --again
+
+### clean-plain-resume-discard
+
+- Rule: A cleanup that began as a plain clean is finished as a plain clean.
+- Why: a plain clean keeps every side file of the run or stops with nothing removed; finished as a discard, a file it would have refused (one over 64 MiB, say) would be dropped although nobody decided to drop the run.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `the cleanup of {run} began as a plain clean and is finished as one, so --discard is refused; nothing was removed`
+- Next, for a lead: run qargi local clean {run} without --discard; a file it refuses (one over 64 MiB, say) is moved out of the directory it names first
 
 ## Class suite-queue
 

@@ -362,17 +362,19 @@ kept_dirs_plain() {
 }
 # gen_tag LABEL: how a message names the generation a file is of, when the files of several are listed (nothing for the live OUT)
 gen_tag() { case $1 in live) ;; saved) printf ' (saved copy)';; *) printf ' (retained copy %s)' "$1";; esac; }
-# file_sha OUT REL: the sha256 (hex) of the regular file OUT/REL, of no more than its first KEEP_LIMIT + 1 bytes; a link is no file and a file that cannot be read is a failure
+# file_sha OUT REL: the sha256 (hex) of the regular file OUT/REL, of no more than its first KEEP_LIMIT + 1 bytes; a link is no file and a file that cannot be read is a failure,
+# a read that fails part way included (pipefail: the status of head counts, not only that of sha256sum)
 file_sha() {
   local f=$1/$2 s
   { [ -f "$f" ] && [ ! -L "$f" ] && [ -r "$f" ]; } || return 1
-  s=$(head -c $((KEEP_LIMIT + 1)) -- "$f" 2>/dev/null | sha256sum) || return 1
+  s=$(set -o pipefail; head -c $((KEEP_LIMIT + 1)) -- "$f" 2>/dev/null | sha256sum) || return 1
   printf '%s\n' "${s%% *}"
 }
 # kept_entries OUT FILE: write to FILE one record, `REL NUL size NUL sha NUL`, for each file of the generation OUT that clean keeps (sha is - for one over KEEP_LIMIT bytes, which
 # is not read), in the order of lib/keep_files.py inventory. Returns 0 when the generation was inspected whole; 1 otherwise, with a line for each thing that could not be
-# inspected in KE_ERRS (the records of what could be are in FILE all the same). The digest of a generation, kept in the cleanup intent, is the sha256 of FILE: it changes when
-# a file is added, removed, grown or changed.
+# inspected in KE_ERRS (the records of what could be are in FILE all the same). A record that cannot be written to FILE (no room) and an inventory that cannot be read back
+# fail it too: a list cut short is no inventory, so an empty FILE shows an empty generation only when this returned 0. The digest of a generation, kept in the cleanup
+# intent, is the sha256 of FILE: it changes when a file is added, removed, grown or changed.
 kept_entries() {
   local out=$1 file=$2 inv rc=0 sz rel sha
   KE_ERRS=''
@@ -385,8 +387,10 @@ kept_entries() {
     elif ! sha=$(file_sha "$out" "$rel"); then
       KE_ERRS+="${KE_ERRS:+$'\n'}$(printf '%q' "$rel"): cannot be read"; rc=1; continue
     fi
-    printf '%s\0%s\0%s\0' "$rel" "$sz" "$sha" >> "$file"
-  done < "$inv"
+    if ! printf '%s\0%s\0%s\0' "$rel" "$sz" "$sha" 2>/dev/null >> "$file"; then
+      KE_ERRS+="${KE_ERRS:+$'\n'}$out: the list of its files could not be written to $file (no room, or the state directory cannot be written)"; rc=1; break
+    fi
+  done < "$inv" || { KE_ERRS+="${KE_ERRS:+$'\n'}$out: its inventory could not be read back from $inv"; rc=1; }
   rm -f -- "$inv"
   return "$rc"
 }
@@ -394,7 +398,7 @@ kept_entries() {
 gen_digest() {
   local f d
   f=$(mktemp "$DA_STATE/.keep-entries.XXXXXX" 2>/dev/null) || return 1
-  if kept_entries "$1" "$f"; then d=$(sha256sum < "$f"); rm -f -- "$f"; printf '%s\n' "${d%% *}"
+  if kept_entries "$1" "$f" && d=$(sha256sum < "$f"); then rm -f -- "$f"; printf '%s\n' "${d%% *}"
   else rm -f -- "$f"; return 1; fi
 }
 # KEPT_JSON is set by keep_side_files to {generation label: digest} for each generation it inspected whole and copied from: what a cleanup intent records as kept
@@ -417,9 +421,10 @@ keep_side_files() {
   # the files to keep, by the name they have in OUT (a name with a control character is shown in the form printf %q gives it), from inventories that were made whole or not at all
   for ((g = 0; g < ng; g++)); do
     lab=${gens[2 * g]}; out=${gens[2 * g + 1]}
-    if kept_entries "$out" "$kw/$g"; then
-      ent=$(sha256sum < "$kw/$g"); kd[g]=${ent%% *}
+    if kept_entries "$out" "$kw/$g" && ent=$(sha256sum < "$kw/$g"); then
+      kd[g]=${ent%% *}
     else
+      [ -n "$KE_ERRS" ] || KE_ERRS="$out: the list of its files could not be read"
       while IFS= read -r why; do [ -n "$why" ] || continue; [ "$lab" = live ] || why="$lab: $why"; errs+="${errs:+$'\n'}$why"; done <<<"$KE_ERRS"
     fi
     while IFS= read -r -d '' rel && IFS= read -r -d '' sz && IFS= read -r -d '' sha; do
@@ -1747,7 +1752,11 @@ WRAP
         # clean is finished as one (--discard here is refused); one begun as a discard drops what it cannot keep only when this command says --discard too, since what it
         # keeps now was never seen by that discard; a record of a version that carried no decision is finished by this command's
         run_generations "$RUN" || exit 3
-        [ "$RDISCARD" != false ] || [ -z "$DISCARD" ] || die "the cleanup of $RUN began as a plain clean and is finished as one, so --discard is refused: run qargi local clean $RUN (a file it refuses, one over 64 MiB say, is moved out of the directory it names first)"
+        if [ "$RDISCARD" = false ] && [ -n "$DISCARD" ]; then
+          # shellcheck disable=SC2034  # refuse (lib.sh) names the verb of its contract line from it
+          QARGI_VERB="local clean"
+          refuse clean-plain-resume-discard run="$RUN"
+        fi
         [ "$RDISCARD" != false ] || KEEP_PLAIN=1   # its refusals do not offer --discard
         kept_proved || keep_side_files "$RUN" "$DISCARD" ${RGENS[@]+"${RGENS[@]}"}
         lc clean-stage "$RUN" >/dev/null || exit 3
