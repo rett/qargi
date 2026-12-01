@@ -96,7 +96,7 @@
       "id": "site",
       "when": "site.enabled",
       "next": "qargi release site {version}",
-      "help": "build the documentation site of the tag on the detached site branch, as a commit there that you push"
+      "help": "build the documentation site of the tag, commit it on the detached site branch and push it to origin (release finish under the release cut does it itself)"
     }
   ],
   "roles": {
