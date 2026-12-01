@@ -454,6 +454,22 @@ site_dest() {
   SD_PUSH=true
   SD_DEST=$(g remote get-url --push --all origin 2>/dev/null | while IFS= read -r u; do url_key "$u"; done | LC_ALL=C sort -u | paste -sd' ' -)
 }
+# site_later -> SL_CUR (the release that site.json records on the site branch, or on origin's site branch as the last fetch or push left it, when that is a version later than VER
+# by version order; else empty) and SL_AT (where: the branch, or origin/BRANCH). The site of VER built on that branch would replace the site of the later release. Read-only; origin
+# is not asked.
+site_later() {
+  local ref v
+  SL_CUR='' SL_AT=''
+  for ref in "refs/heads/$SITE_BR" "refs/remotes/origin/$SITE_BR"; do
+    g rev-parse -q --verify "$ref^{commit}" >/dev/null || continue
+    v=$(g show "$ref:$SITE_CONF" 2>/dev/null | jq -r 'if type == "object" and (.release | type) == "string" then .release else empty end' 2>/dev/null) || continue
+    [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "$v" != "$VER" ] || continue
+    [ "$(printf '%s\n%s\n' "$VER" "$v" | sort -V | tail -n 1)" = "$v" ] || continue
+    SL_CUR=$v SL_AT=${ref#refs/heads/}; SL_AT=${SL_AT#refs/remotes/}
+    return 0
+  done
+  return 0
+}
 # site_status: when site.enabled is true, one line saying whether the site of VER is built on the site branch and whether origin has it. Read-only.
 site_status() {
   local c why=''
@@ -550,6 +566,8 @@ release_site_run() {
   tok=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$VER" "$tc" "$SITE_BR" "$s0" "$tree" "$SD_PUSH" "$SD_DEST" \
         | plan_token --basis "project:name version:name tag:sha site-branch:ref site-head:sha tree:sha site-push:label site-dest:name" --verb "release site" --target "$PROJ:$VER")
   echo "build the documentation site of $PROJ $VER: the tree of tag $VER (${tc:0:7}) with lib/site.py, and the hand pages of $SITE_BR (${s0:0:7}) in $SITE_PAGES"
+  site_later
+  [ -z "$SL_CUR" ] || echo "a later release, $SL_CUR, is on the site branch ($SITE_CONF on $SL_AT records it): this replaces the site of $SL_CUR with the site of $VER$([ "$SD_PUSH" != true ] || echo ", and the push puts it on origin")"
   if [ "$mode" = push ]; then
     echo "the site on $SITE_BR (at ${s0:0:7}) is already the build of $VER, and origin does not have it: nothing is committed; $SITE_BR is pushed to origin (a plain push, no force; the push is journaled after it is made)"
   else
@@ -589,7 +607,7 @@ release_site_run() {
     return 0
   fi
   [ "$mode" = push ] || echo "built the site of $VER on $SITE_BR at ${new:0:7}"
-  if pout=$(GIT_TERMINAL_PROMPT=0 g push -q origin "$new:refs/heads/$SITE_BR" 2>&1 </dev/null); then
+  if pout=$(GIT_TERMINAL_PROMPT=0 g push --no-follow-tags -q origin "$new:refs/heads/$SITE_BR" 2>&1 </dev/null); then
     echo "pushed $SITE_BR (${new:0:7}) to origin"
     jok=0; journal_push "refs/heads/$SITE_BR" "$srb0" "$new" "release:site" strict && jok=1   # the result of the append itself: a journal that could not be written is not claimed
     if [ "$jok" = 1 ]; then
@@ -1082,6 +1100,15 @@ cut_why() {
       if jq -e '.done.site != null' "$CUTREC" >/dev/null 2>&1; then
         CW_CODE=cut-not-covering CW_ARGS=(step=site)
         CW_TEXT="the site step of the cut is done already ($(jq -r '.done.site | "at " + (.at // "?") + ", via " + (.via // "?") + (if (.commit // "") != "" then ", the tag commit " + .commit[0:7] else "" end)' "$CUTREC")): the cut approved one site step and it ran, so its token does not build and push the site again"
+        return 0
+      fi
+      # a step that failed or is pending is retried under the cut only while no later release has put its site on the branch: once one has, the site of this release would
+      # replace it (the commit goes on top and the push is a fast-forward), which is not what the cut showed
+      SL_CUR=''
+      if site_answers 2>/dev/null && [ "$SITE_ON" = true ]; then site_later; fi
+      if [ -n "$SL_CUR" ]; then
+        CW_CODE=cut-not-covering CW_ARGS=(step=site)
+        CW_TEXT="a later release, $SL_CUR, is on the site branch ($SITE_CONF on $SL_AT records it): the site of $VER would replace it, so the site of $VER takes its own plan and approval, whose plan says so"
         return 0
       fi
       if [ "$(cut_get '.site_push // false')" != true ]; then CW_CODE=cut-not-covering CW_ARGS=(step=site) CW_TEXT="the cut was approved without the push of the site branch (its plan said nothing is pushed, or the repository had no origin then), so its approval does not cover a site step that pushes"; return 0; fi
