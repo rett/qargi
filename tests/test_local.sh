@@ -189,6 +189,83 @@ out=$(./bin/qargi local clean "$K8" 2>&1); rc=$?
 { [ "$rc" != 0 ] && [ -d "$K8" ] && grep -qF "$K8D is a link, so nothing can be kept in it: nothing was removed" <<<"$out" && ! grep -q "$T/s/runs-kept is a link" <<<"$out" && [ -z "$(ls -A "$T/kept-elsewhere")" ]; } \
   && ok "a runs-kept/RUN-ID that is a link is named as the link, nothing is written through it and nothing is removed" || no "runs-kept/ID link (rc=$rc): $out"
 rm -f "$K8D"; ./bin/qargi local clean "$K8" --discard >/dev/null 2>&1
+# the inventory of OUT must be whole: a directory that cannot be read stops a plain clean with nothing removed and nothing copied, and --discard names it, keeps what it could read and goes on
+kr() { ./bin/qargi local prepare --repo "$T/r2" --base main --slug "$1" --scratch "$T" | sed -n '1,/^$/s/^RUN=//p'; }
+K10=$(kr k10); K10D=$T/s/runs-kept/${K10##*/}
+echo keepme > "$K10/out/proposed-a.diff"; echo '{}' > "$K10/out/manifest.json"; mkdir "$K10/out/locked"; chmod 000 "$K10/out/locked"
+out=$(./bin/qargi local clean "$K10" 2>&1); rc=$?
+{ [ "$rc" != 0 ] && [ -f "$K10/out/proposed-a.diff" ] && [ -d "$K10/out/locked" ] && [ ! -e "$K10D" ] && grep -qF "could not inspect everything in $K10/out, so what it holds cannot be kept: nothing was removed." <<<"$out" \
+  && grep -qF 'locked: cannot be opened (Permission denied)' <<<"$out" && [ -z "$(jq -r --arg r "$K10" 'select(.run == $r) | .cleaned // empty' "$T/s/local-runs.jsonl")" ]; } \
+  && ok "a directory in OUT that cannot be read stops a plain clean: it is named, nothing is copied and nothing is removed" || no "unreadable directory, plain (rc=$rc): $out"
+out=$(./bin/qargi local clean "$K10" --discard 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$K10" ] && [ "$(cat "$K10D/proposed-a.diff")" = keepme ] && grep -qF 'qargi: warning: could not inspect locked: cannot be opened (Permission denied); whatever it holds is dropped with ' <<<"$out" \
+  && grep -q '^kept proposed-a.diff: copied to ' <<<"$out"; } \
+  && ok "clean --discard names what it could not inspect, keeps what it could read and drops the run" || no "unreadable directory, discard (rc=$rc): $out"
+# a size that cannot be taken is no zero-byte file: a directory that lists but cannot be searched gives the same stop
+K16=$(kr k16); K16D=$T/s/runs-kept/${K16##*/}
+echo keepme > "$K16/out/proposed-a.diff"; echo '{}' > "$K16/out/manifest.json"; mkdir "$K16/out/listed"; echo big > "$K16/out/listed/x.bin"; chmod 400 "$K16/out/listed"
+out=$(./bin/qargi local clean "$K16" 2>&1); rc=$?
+chmod 700 "$K16/out/listed"
+{ [ "$rc" != 0 ] && [ -d "$K16" ] && [ ! -e "$K16D" ] && grep -qF 'listed/x.bin: cannot be examined (Permission denied)' <<<"$out" && grep -qF 'nothing was removed.' <<<"$out"; } \
+  && ok "a size that cannot be taken stops a plain clean with nothing removed (it is not a file of no size)" || no "size lookup, plain (rc=$rc): $out"
+./bin/qargi local clean "$K16" >/dev/null 2>&1; [ ! -e "$K16" ] && [ "$(cat "$K16D/listed/x.bin")" = big ] && ok "and the clean after the fix keeps the file" || no "clean after the size fix: $(ls "$K16" 2>&1)"
+# an inventory producer that fails without a word (the helper exits 1 with no output) is a failed inventory, never an empty one
+K11=$(kr k11); K11D=$T/s/runs-kept/${K11##*/}
+echo x > "$K11/out/proposed-b.diff"; echo '{}' > "$K11/out/manifest.json"
+mkdir "$T/fakebin"; REALPY=$(command -v python3)
+printf '#!/usr/bin/env bash\ncase "$*" in *keep_files.py\\ inventory*) exit 1;; esac\nexec %s "$@"\n' "$REALPY" > "$T/fakebin/python3"; chmod +x "$T/fakebin/python3"
+out=$(PATH="$T/fakebin:$PATH" ./bin/qargi local clean "$K11" 2>&1); rc=$?
+{ [ "$rc" != 0 ] && [ -f "$K11/out/proposed-b.diff" ] && [ ! -e "$K11D" ] && grep -qF "the inventory of it failed" <<<"$out" && grep -qF 'nothing was removed.' <<<"$out"; } \
+  && ok "an inventory that fails with no message stops a plain clean with nothing removed" || no "failing inventory, plain (rc=$rc): $out"
+out=$(PATH="$T/fakebin:$PATH" ./bin/qargi local clean "$K11" --discard 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$K11" ] && grep -qF "qargi: warning: could not inspect $K11/out: the inventory of it failed; whatever it holds is dropped with " <<<"$out"; } \
+  && ok "clean --discard says what it could not inspect when the inventory fails, and drops the run" || no "failing inventory, discard (rc=$rc): $out"
+rm -rf "$T/fakebin"
+# a link planted at a directory below runs-kept/RUN-ID (what a retry finds) is never followed: nothing is written through it, nothing is removed, and the fix is named
+K12=$(kr k12); K12D=$T/s/runs-kept/${K12##*/}
+mkdir -p "$K12/out/notes" "$T/elsewhere12" "$K12D"; echo n > "$K12/out/notes/why.txt"; echo p > "$K12/out/proposed-c.diff"; echo '{}' > "$K12/out/manifest.json"; ln -s "$T/elsewhere12" "$K12D/notes"
+out=$(./bin/qargi local clean "$K12" 2>&1); rc=$?
+{ [ "$rc" != 0 ] && [ -d "$K12" ] && [ -f "$K12/out/notes/why.txt" ] && [ -z "$(ls -A "$T/elsewhere12")" ] && [ -L "$K12D/notes" ] && grep -qF "could not keep notes/why.txt in $K12D ($K12D/notes is a link, so nothing can be kept in it)" <<<"$out" \
+  && grep -qF 'nothing was removed.' <<<"$out"; } \
+  && ok "a link planted at a directory below runs-kept/RUN-ID is not followed: nothing is written through it and nothing is removed" || no "nested link (rc=$rc): $out $(ls -A "$T/elsewhere12")"
+rm -f "$K12D/notes"; out=$(./bin/qargi local clean "$K12" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$K12" ] && [ "$(cat "$K12D/notes/why.txt")" = n ] && [ "$(cat "$K12D/proposed-c.diff")" = p ] && [ -z "$(ls -A "$T/elsewhere12")" ]; } && ok "and the clean after the link is removed keeps both files" || no "clean after the nested link was removed (rc=$rc): $out"
+# a link at the name of the copy is not followed and not replaced: a plain clean stops, --discard warns and goes on, the file it points to is unchanged
+K13=$(kr k13); K13D=$T/s/runs-kept/${K13##*/}
+mkdir -p "$K13D"; echo victim > "$T/victim13"; ln -s "$T/victim13" "$K13D/proposed-d.diff"; echo new > "$K13/out/proposed-d.diff"; echo '{}' > "$K13/out/manifest.json"
+out=$(./bin/qargi local clean "$K13" 2>&1); rc=$?
+{ [ "$rc" != 0 ] && [ -d "$K13" ] && [ "$(cat "$T/victim13")" = victim ] && [ -L "$K13D/proposed-d.diff" ] && grep -qF "could not keep proposed-d.diff in $K13D ($K13D/proposed-d.diff is a link, so nothing can be kept in it)" <<<"$out"; } \
+  && ok "a link at the name of the copy is not written through and not replaced; a plain clean stops with nothing removed" || no "destination link, plain (rc=$rc): $out"
+out=$(./bin/qargi local clean "$K13" --discard 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$K13" ] && [ "$(cat "$T/victim13")" = victim ] && [ -L "$K13D/proposed-d.diff" ] && grep -qF "qargi: warning: could not keep proposed-d.diff in $K13D" <<<"$out" && ! grep -q '^kept ' <<<"$out"; } \
+  && ok "clean --discard warns about it, writes nothing through the link and drops the run" || no "destination link, discard (rc=$rc): $out"
+# a retry that fails leaves the earlier good copy as it was (the copy is made aside and renamed when complete), and a retry that succeeds replaces it whole
+K14=$(kr k14); K14D=$T/s/runs-kept/${K14##*/}
+mkdir -p "$K14D"; echo 'earlier good copy' > "$K14D/b-big.bin"; head -c 3145728 /dev/zero > "$K14/out/b-big.bin"; echo '{}' > "$K14/out/manifest.json"
+out=$( ( ulimit -f 1024; trap '' XFSZ; ./bin/qargi local clean "$K14" ) 2>&1 ); rc=$?
+{ [ "$rc" != 0 ] && [ -d "$K14" ] && [ "$(cat "$K14D/b-big.bin")" = 'earlier good copy' ] && [ -z "$(find "$K14D" -name '.keep.*')" ] && grep -q 'could not keep b-big.bin in .*(write failed: ' <<<"$out"; } \
+  && ok "a failed retry keeps the earlier copy as it was and leaves no temporary file" || no "failed retry (rc=$rc): $out $(find "$K14D" -type f -printf '%p %s\n' 2>&1)"
+out=$(./bin/qargi local clean "$K14" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$K14" ] && [ "$(stat -c %s "$K14D/b-big.bin")" = 3145728 ] && [ -z "$(find "$K14D" -name '.keep.*')" ] && [ "$(stat -c %a "$K14D/b-big.bin")" = 600 ]; } \
+  && ok "and the retry that succeeds replaces it with the whole file, mode kept" || no "retry after the failed one (rc=$rc): $out"
+# the limit is enforced while the bytes are read: a file that grew after its size was taken is refused, leaves no partial file and leaves the earlier copy alone
+mkdir -p "$T/kf/out" "$T/kf/st/runs-kept/qargi.KFKFKF"; echo earlier > "$T/kf/st/runs-kept/qargi.KFKFKF/grow.bin"; head -c 5000 /dev/zero > "$T/kf/out/grow.bin"
+out=$(python3 -I - "$PWD/lib" "$T/kf" <<'PY' 2>&1
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import keep_files
+real = os.fstat
+class Small:
+    st_size = 0   # the size the file had when it was measured
+    def __init__(self, r): self.r = r
+    def __getattr__(self, n): return getattr(self.r, n)
+os.fstat = lambda fd: Small(real(fd))
+sys.exit(keep_files.main(["keep_files.py", "copy", "1000", sys.argv[2] + "/st", "qargi.KFKFKF", sys.argv[2] + "/out", "grow.bin"]))
+PY
+); rc=$?
+{ [ "$rc" = 1 ] && grep -q 'grow.bin grew past the limit of 1000 bytes that clean keeps while it was read' <<<"$out" && [ "$(cat "$T/kf/st/runs-kept/qargi.KFKFKF/grow.bin")" = earlier ] && [ -z "$(find "$T/kf/st" -name '.keep.*')" ]; } \
+  && ok "the copy stops at the limit while it reads, and leaves no temporary file and the earlier copy" || no "limit while reading (rc=$rc): $out"
+rm -rf "$T/kf"
 # an option that goes with another verb form is a usage error (exit 2), not a failure of the clean
 for bad in "--yes" "--scratch $T/ls"; do
   # shellcheck disable=SC2086
