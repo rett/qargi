@@ -1747,7 +1747,11 @@ WRAP
         # clean is finished as one (--discard here is refused); one begun as a discard drops what it cannot keep only when this command says --discard too, since what it
         # keeps now was never seen by that discard; a record of a version that carried no decision is finished by this command's
         run_generations "$RUN" || exit 3
-        [ "$RDISCARD" != false ] || [ -z "$DISCARD" ] || die "the cleanup of $RUN began as a plain clean and is finished as one, so --discard is refused: run qargi local clean $RUN (a file it refuses, one over 64 MiB say, is moved out of the directory it names first)"
+        if [ "$RDISCARD" = false ] && [ -n "$DISCARD" ]; then
+          # shellcheck disable=SC2034  # refuse (lib.sh) names the verb of its contract line from it
+          QARGI_VERB="local clean"
+          refuse clean-plain-resume-discard run="$RUN"
+        fi
         [ "$RDISCARD" != false ] || KEEP_PLAIN=1   # its refusals do not offer --discard
         kept_proved || keep_side_files "$RUN" "$DISCARD" ${RGENS[@]+"${RGENS[@]}"}
         lc clean-stage "$RUN" >/dev/null || exit 3
