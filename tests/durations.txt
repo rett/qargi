@@ -133,6 +133,7 @@
 29 bash tests/test_release_unrelated.sh
 8 bash tests/test_release_snapshot_cycle.sh
 21 bash tests/test_local_concurrency.sh
+2 bash tests/test_keep_inventory.sh
 56 bash tests/test_local_bulk.sh
 18 bash tests/test_marshal_lease.sh
 0 python3 tests/test_docs_links.py
