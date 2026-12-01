@@ -5358,6 +5358,20 @@ class GlobsAndProtectedRoots(HookCase):
             r = self.bash(c)
             self.assertEqual(r.returncode, 2, (c, r.stderr))
 
+    def test_the_home_directory_with_pattern_characters_is_a_name_not_a_pattern(self):
+        """A home whose path holds [, * or ? (a directory `[hm]*odd`) is no pattern for the protected locations below it: the glob of the word is, as from a plain home."""
+        for name in ("hm", "[hm]*odd"):
+            home = os.path.join(self.t, name)
+            os.makedirs(os.path.join(home, ".claude/skills/x"))
+            for c in ("rm -rf $HOME/.claude/skil*", "rm -rf ~/.claude/s*", "rm -rf ${HOME}/.claude/sk*", "echo x > ~/.claude/skil*/x/SKILL.md", "mv ~/.cl*/skills /tmp/gone",
+                      "rm -rf ~/*"):
+                r = self.bash(c, HOME=home)
+                self.assertEqual(r.returncode, 2, (name, c, r.stderr))
+                self.assertIn("protected location", r.stderr, (name, c))
+            for c in ("ls ~/.claude/*", "rm -f ~/build/*", "cat ~/.claude/skills/*/SKILL.md"):
+                r = self.bash(c, HOME=home)
+                self.assertEqual(r.returncode, 0, (name, c, r.stderr))
+
     def test_a_glob_that_cannot_is_not(self):
         for c in ("rm -rf %s/build/*" % self.clone, "echo x > %s/skills/*/note" % self.clone, "rm -f %s/.claude/skills/p/*" % self.clone, "ls %s/.claude/*" % self.home,
                   "cat %s/.claude/skills/*/SKILL.md" % self.home, "rm -f %s/proj/src/*.o" % self.t):

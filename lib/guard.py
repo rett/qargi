@@ -2344,11 +2344,12 @@ def glob_reaches(pattern, destructive):
 
 
 def glob_pattern(word, here):
-    """The absolute pattern of a word that has a glob: the symbolic links of its literal head followed, the rest as written."""
+    """The absolute pattern of a word that has a glob: the symbolic links of its literal head followed (its own pattern characters, as those of the directory the
+    call is made in and of the values in the word, escaped: they are names), the rest as written. The word is expanded with literal=True (see MASKED)."""
     first = UNKNOWN.search(word).start()
-    lit = word[:first].rpartition("/")[0]
+    lit = unmask(word[:first].rpartition("/")[0])
     real = os.path.realpath(os.path.join(here, lit) if lit else here) if not lit.startswith("/") else os.path.realpath(lit or "/")
-    return os.path.join(real, word[len(lit):].lstrip("/"))
+    return os.path.join(re.sub(r"([*?\[])", r"[\1]", real), globform(word[len(lit):].lstrip("/")))
 
 
 def unreadable_target(what, dest, here):
@@ -2386,7 +2387,7 @@ def glob_root(what, dest, here):
     if DEVICE.match(dest):
         return None
     for cand in brace_expand(dest):
-        c = expand_path(cand)
+        c = expand_path(cand, True)
         if UNKNOWN.search(c) and "$" not in c and "`" not in c:
             root = glob_reaches(glob_pattern(c, here), what in DESTRUCTIVE)
             if root:
