@@ -489,7 +489,7 @@ out=$($DA local prepare --repo "$T/r" --base main --slug cxh2 --scratch "$CXHID"
   && ok "codex: and a build run there, whose clone, OUT and TMP the sandbox binds in but whose contract it hides" || no "codex hidden write: rc=$rc $out"
 for r in build review; do
   out=$(QARGI_RUN_TMP=$CXHID $DA local prepare --repo "$T/r" --base main --slug "cxh3$r" --scratch "$T" --role "$r" 2>&1); rc=$?
-  { [ "$rc" = 0 ] && grep -q '^TMP=.*/qargi[.][A-Za-z0-9]*/tmp$' <<<"$out" && ! grep -q "^TMP=$CXHID" <<<"$out" && grep -qF 'qargi: note: TMP is ' <<<"$out" && grep -qF "the sandbox of codex hides $CXHID from the member" <<<"$out"; } \
+  { [ "$rc" = 0 ] && grep -q '^TMP=.*/qargi[.][A-Za-z0-9]*/[t]mp$' <<<"$out" && ! grep -q "^TMP=$CXHID" <<<"$out" && grep -qF 'qargi: note: TMP is ' <<<"$out" && grep -qF "the sandbox of codex hides $CXHID from the member" <<<"$out"; } \
     && ok "codex: a $r run whose TMP place is hidden gets its TMP on disk in the run" || no "codex hidden tmp $r: rc=$rc $out"
 done
 # a copy with the barrier's date removed (in the library, with no record either): the claim counts as none, so the review role needs the acceptance
