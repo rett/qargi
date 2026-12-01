@@ -550,7 +550,7 @@ release_site_run() {
     echo "the site on $SITE_BR (at ${s0:0:7}) is already the build of $VER, and origin does not have it: nothing is committed; $SITE_BR is pushed to origin (a plain push, no force; the push is journaled after it is made)"
   else
     echo "commit it on $SITE_BR: $SITE_CONF records release $VER; the build only checks the site, _site/ is not committed (and one an earlier build committed is removed)"
-    if g remote get-url origin >/dev/null 2>&1; then echo "then push $SITE_BR to origin (a plain push, no force; the push is journaled after it is made); if the push fails the commit stays local and the same command pushes it"
+    if g remote get-url origin >/dev/null 2>&1; then echo "then push $SITE_BR to origin (a plain push, no force; the push is journaled after it is made); if the push fails the commit stays local: run release site again to plan and approve the remaining push (the token of this plan is stale once the commit exists)"
     else echo "the repository has no origin remote: nothing is pushed"; fi
   fi
   printf '%s\n' "$bout" | grep -E '^(warning|error|note):|^build:' | head -20 | sed 's/^/  | /'
@@ -602,8 +602,8 @@ release_site_run() {
   fi
   echo "qargi: the push of $SITE_BR to origin failed:" >&2
   printf '%s\n' "$pout" | tail -n 8 | sed 's/^/  | /' >&2
-  case $pout in *"non-fast-forward"*|*"fetch first"*|*rejected*) echo "origin has commits on $SITE_BR that this one lacks: git -C $REPO fetch origin $SITE_BR, rebase $SITE_BR onto origin/$SITE_BR, then run this again" >&2;; esac
-  echo "the site commit ${new:0:7} is on the local $SITE_BR; push it with: git -C $REPO push origin $SITE_BR$([ -z "$CUT" ] || echo "   (or run qargi release site $VER --plan $PLAN_ARG again)")" >&2
+  case $pout in *"non-fast-forward"*|*"fetch first"*) echo "origin has commits on $SITE_BR that this one lacks: git -C $REPO fetch origin $SITE_BR, rebase $SITE_BR onto origin/$SITE_BR, then run this again" >&2;; esac
+  echo "the site commit ${new:0:7} is on the local $SITE_BR; push it with: git -C $REPO push origin $SITE_BR$([ -n "$CUT" ] && echo "   (or run qargi release site $VER --plan $PLAN_ARG again)" || echo "   (or run qargi release site $VER again: it plans the remaining push anew and takes its own approval; the token of the plan just applied is stale, the site branch has the commit now)")" >&2
   echo "nothing was journaled for that push, and a push made by hand is not journaled either: a run prepared before it may refuse; release site makes the push and journals it" >&2
   exit 1
 }

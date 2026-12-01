@@ -134,6 +134,8 @@ out=$($REL status 0.5.0 2>&1); grep -qx "site: not built for 0.5.0" <<<"$out" &&
 out=$($REL site 0.5.0 2>&1); t=$(tok <<<"$out")
 grep -q "^then push gh-pages to origin (a plain push, no force; the push is journaled after it is made)" <<<"$out" && grep -q "^  origin gh-pages: remote ${P1:0:7}, local ${P1:0:7} (same)" <<<"$out" \
   && ok "the plan says that gh-pages will be pushed to origin, and where origin has it" || no "plan with origin: $out"
+grep -q "if the push fails the commit stays local: run release site again to plan and approve the remaining push" <<<"$out" && ! grep -q "the same command pushes it" <<<"$out" \
+  && ok "the plan says that a push that fails is retried with a new plan, not with the same command" || no "plan retry text: $out"
 [ "$(git -C "$R" rev-parse origin/gh-pages)" = "$P1" ] && ok "the plan pushes nothing" || no "the plan moved origin/gh-pages"
 $REL site 0.5.0 --plan "$t" --approved go > "$T/o" 2>&1; rc=$?
 P2=$(git -C "$R" rev-parse gh-pages)
@@ -153,8 +155,12 @@ P4=$(git -C "$R" rev-parse gh-pages)
 { [ $rc = 1 ] && [ "$P4" != "$P2" ] && ! grep -q "journaled the push" "$T/o" && [ "$(jq -c --arg n "$P4" 'select(.verb == "release:site" and has("remote") and .new == $n)' "$T/s/ref-journal.jsonl" | wc -l)" = 0 ]; } \
   && ok "a push that fails is not journaled, and the verb does not say it was" || no "failed push, journal: rc=$rc $(cat "$T/o"); $(grep '"remote"' "$T/s/ref-journal.jsonl" | tail -n 2)"
 grep -q "^nothing was journaled for that push, and a push made by hand is not journaled either: a run prepared before it may refuse; release site makes the push and journals it\$" "$T/o" && ok "and it says that nothing was journaled, and that release site is what makes the push and journals it" || no "journal advice: $(cat "$T/o")"
-grep -q "^qargi: the push of gh-pages to origin failed:" "$T/o" && grep -q "^the site commit ${P4:0:7} is on the local gh-pages; push it with: git -C $R push origin gh-pages\$" "$T/o" && [ "$(git -C "$T/origin.git" rev-parse gh-pages)" = "$P2" ] \
-  && ok "a push that fails says so, leaves the commit on the local branch, prints the manual push command and exits 1" || no "failed push: rc=$rc $(cat "$T/o")"
+grep -q "^qargi: the push of gh-pages to origin failed:" "$T/o" && grep -q "^the site commit ${P4:0:7} is on the local gh-pages; push it with: git -C $R push origin gh-pages   (or run qargi release site 0.6.0 again: it plans the remaining push anew and takes its own approval; the token of the plan just applied is stale, the site branch has the commit now)\$" "$T/o" \
+  && [ "$(git -C "$T/origin.git" rev-parse gh-pages)" = "$P2" ] \
+  && ok "a push that fails says so, leaves the commit on the local branch, prints the manual push command, says that a new plan is needed to retry, and exits 1" || no "failed push: rc=$rc $(cat "$T/o")"
+out=$($REL site 0.6.0 --plan "$t" --approved go 2>&1); rc=$?
+[ $rc != 0 ] && grep -q "refused \[plan-stale\]" <<<"$out" && [ "$(git -C "$R" rev-parse gh-pages)" = "$P4" ] \
+  && ok "the token of the plan that was applied is stale once the commit exists: the same command does not push it" || no "the same token again after the failed push: rc=$rc $out"
 out=$($REL status 0.6.0 2>&1); grep -q "^site: built at ${P4:0:7}, not pushed" <<<"$out" && ok "status: built at SHA, not pushed, after the failed push" || no "status after the failed push: $out"
 # the same command again, with origin back: the branch is the build of 0.6.0 already, and origin lacks it, so the plan pushes it (nothing is committed), and the apply does
 git -C "$R" remote set-url origin "$T/origin.git"
@@ -273,6 +279,7 @@ GK=$(git -C "$R" rev-parse gh-pages)
 grep -q "^qargi: the push of gh-pages to origin failed:" <<<"$out" && grep -q "the site branch is refused here" <<<"$out" && grep -q "^the site commit ${GK:0:7} is on the local gh-pages; push it with: git -C $R push origin gh-pages " <<<"$out" \
   && grep -q "^qargi: the release 0.6.0 is done and pushed and stands; only its site step failed (see above)\. Retry it with the same approval: qargi release site 0.6.0 --plan $CT\$" <<<"$out" && [ "$(cutstate)" = "start:done push:done finish:done site:pending" ] \
   && ok "it says the push failed, why, the manual command and the retry with the cut token; site stays pending in the cut" || no "refused site push text: $out; $(cutstate)"
+! grep -q "^origin has commits on gh-pages that this one lacks" <<<"$out" && ok "a pre-receive refusal is not called a non-fast-forward: no advice to fetch and rebase" || no "refusal taken for a non-fast-forward: $out"
 out=$($REL status 0.6.0 2>&1); grep -q "^site: built at ${GK:0:7}, not pushed" <<<"$out" && ok "status: built at SHA, not pushed" || no "status after the refused push: $out"
 rm -f "$O/hooks/pre-receive"
 out=$($REL site 0.6.0 --plan "$CT" 2>&1); rc=$?
