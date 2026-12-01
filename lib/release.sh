@@ -599,7 +599,7 @@ release_site_run() {
         echo "journaled the push of $SITE_BR to origin (${srb0:+${srb0:0:7} to }${new:0:7}), so a run prepared before it still verifies"
       fi
     else
-      echo "the push of $SITE_BR to origin could not be journaled (see above): a run prepared before it may refuse; qargi ref note origin/$SITE_BR records what origin has now"
+      echo "the push of $SITE_BR to origin could not be journaled (see above): a run prepared before the push will not verify and must be prepared again"
     fi
     cut_done site "" "$tc"
     return 0
@@ -607,8 +607,9 @@ release_site_run() {
   echo "qargi: the push of $SITE_BR to origin failed:" >&2
   printf '%s\n' "$pout" | tail -n 8 | sed 's/^/  | /' >&2
   case $pout in *"non-fast-forward"*|*"fetch first"*) echo "origin has commits on $SITE_BR that this one lacks: git -C $REPO fetch origin $SITE_BR, rebase $SITE_BR onto origin/$SITE_BR, then run this again" >&2;; esac
-  echo "the site commit ${new:0:7} is on the local $SITE_BR; push it with: git -C $REPO push origin $SITE_BR$([ -n "$CUT" ] && echo "   (or run qargi release site $VER --plan $PLAN_ARG again)" || echo "   (or run qargi release site $VER again: it plans the remaining push anew and takes its own approval; the token of the plan just applied is stale, the site branch has the commit now)")" >&2
-  echo "nothing was journaled for that push, and a push made by hand is not journaled either: a run prepared before it may refuse; release site makes the push and journals it" >&2
+  if [ -n "$CUT" ]; then echo "the site commit ${new:0:7} is on the local $SITE_BR: run qargi release site $VER --plan $PLAN_ARG again (it pushes that commit and journals the push)" >&2
+  else echo "the site commit ${new:0:7} is on the local $SITE_BR: run qargi release site $VER again (it pushes that commit and journals the push; it plans the remaining push anew and takes its own approval, the token of the plan just applied is stale, the site branch has the commit now)" >&2; fi
+  echo "or push it by hand with: git -C $REPO push origin $SITE_BR (a push made by hand is not journaled, and a run prepared before it will not verify)" >&2
   exit 1
 }
 # site_with_finish -> 0 when `finish` does the site step too: under the approved cut (CUT), when the cut has a site step that is not done, its record says that the approval covered
