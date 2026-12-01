@@ -128,7 +128,7 @@ journal_push() {
 }
 # journal_line REPO REF OLD NEW VERB URL [WHY [AHEAD]]: one line; with URL a ref of origin, with WHY the reason the lead gave (qargi ref record).
 # With OLD "-" the steps are read from standard input, one "OLD NEW" a line, and one journal line is written for each, all of REF and with
-# the same VERB, URL, WHY, AHEAD (a non-empty text: the line carries "ahead":true, see journal_push) and time, appended together under one lock: the steps journal_reach writes (up to JOURNAL_REACH_MAX) cost one
+# the same VERB, URL, WHY, AHEAD (a non-empty text: the line carries "ahead":true, see journal_push, and only when it has a URL, a ref of origin) and time, appended together under one lock: the steps journal_reach writes (up to JOURNAL_REACH_MAX) cost one
 # append, not one each, and no other writer's line comes between them. One line is the same with one step.
 # What the append guarantees: under the lock every line is built first (a jq that fails part way writes none), and the journal then gets all of
 # them, with the newline that ends the last one, by one write(2) of one buffer (python3's os.write, on a descriptor opened with O_APPEND). Not
@@ -153,7 +153,7 @@ journal_line() {
            --arg u "$6" --arg w "${7:-}" --arg ah "${8:-}" \
            'select(length > 0) | (. / " ") as [$o, $n]
             | {at:$at, epoch:$ep, verb:$v, project:$p, repo:$r, ref:$ref, old:$o, new:$n, by:$by}
-            + (if $u == "" then {} else {remote:"origin", url:$u} end) + (if $w == "" then {} else {why:$w} end) + (if $ah == "" then {} else {ahead:true} end)') || exit 1
+            + (if $u == "" then {} else {remote:"origin", url:$u} end) + (if $w == "" then {} else {why:$w} end) + (if $ah == "" or $u == "" then {} else {ahead:true} end)') || exit 1
          [ -n "$lines" ] || exit 0
          if [ -s "$f" ] && [ -n "$(tail -c 1 "$f")" ]; then lines=$'\n'$lines; fi
          printf '%s\n' "$lines" | python3 -I -c 'import os, sys

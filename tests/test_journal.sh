@@ -819,15 +819,15 @@ RUN=$(mkrun ahead-wrong); gpush ghpd "$g1"
 out=$(verify "$RUN"); rc=$?
 [ $rc != 0 ] && grep -qF "refs/heads/ghpd $g1b -> $g1 (not in the lead's ref journal)" <<<"$out" \
   && ok "an ahead line whose old value is not the run's snapshot does not explain the move (the chain starts at what the run saw)" || no "ahead line with another old value: rc=$rc $out"
-aheadrun ahead-stale ghpe "$g0" "$g1" $((8 * 86400)) ahead
+aheadrun ahead-stale ghpe "$g0" "$g1" $((7 * 86400 + 60)) ahead
 gpush ghpe "$g1"
 out=$(verify "$RUN"); rc=$?
 [ $rc != 0 ] && grep -qF "refs/heads/ghpe $g0 -> $g1 (not in the lead's ref journal)" <<<"$out" \
-  && ok "an ahead line more than 7 days older than the run does not explain the push" || no "stale ahead line: rc=$rc $out"
-aheadrun ahead-6d ghpf "$g0" "$g1" $((6 * 86400)) ahead
+  && ok "an ahead line a minute more than 7 days older than the run does not explain the push" || no "stale ahead line: rc=$rc $out"
+aheadrun ahead-6d ghpf "$g0" "$g1" $((7 * 86400 - 60)) ahead
 gpush ghpf "$g1"
 out=$(verify "$RUN"); rc=$?
-[ $rc = 0 ] && ok "and one 6 days older does" || no "ahead line of 6 days: rc=$rc $out"
+[ $rc = 0 ] && ok "and one a minute less than 7 days older does" || no "ahead line just inside 7 days: rc=$rc $out"
 aheadrun plain-line ghpg "$g0" "$g1" 3600
 gpush ghpg "$g1"
 out=$(verify "$RUN"); rc=$?
@@ -835,7 +835,7 @@ out=$(verify "$RUN"); rc=$?
   && ok "a line of a ref of origin that is not marked ahead keeps the bound of the run's start" || no "plain line of origin before the run: rc=$rc $out"
 # a local ref: the field is not read there, whatever a line says
 git -C "$A" branch agent/lb develop; lb0=$(sha agent/lb); lb1=$(hand "$lb0")
-jl "$A" refs/heads/agent/lb "$lb0" "$lb1" test:ahead '' '' ahead && tamper '.epoch -= 3600'
+jl "$A" refs/heads/agent/lb "$lb0" "$lb1" test:ahead && tamper '.epoch -= 3600 | .ahead = true'   # written by hand: journal_line writes the field for a ref of origin only
 RUN=$(mkrun ahead-local); git -C "$A" update-ref refs/heads/agent/lb "$lb1" "$lb0"
 out=$(verify "$RUN"); rc=$?
 [ $rc != 0 ] && grep -qF "refs/heads/agent/lb $lb0 -> $lb1 (not in the lead's ref journal)" <<<"$out" \
@@ -844,6 +844,12 @@ out=$(verify "$RUN"); rc=$?
 gpush ghph "$g0"; RUN=$(mkrun ahead-after); jp refs/heads/ghph "$g0" "$g1" test:after >/dev/null 2>&1; gpush ghph "$g1"
 out=$(verify "$RUN"); rc=$?
 [ $rc = 0 ] && grep -q "ghph on origin moved by qargi test after" <<<"$out" && ok "a line made after the run began explains the push as it always did" || no "line after the run began: rc=$rc $out"
+gpush ghpi "$g0"; RUN=$(mkrun ahead-after2); jp refs/heads/ghpi "$g0" "$g1" test:after ahead >/dev/null 2>&1; gpush ghpi "$g1"
+out=$(verify "$RUN"); rc=$?
+[ $rc = 0 ] && grep -q "ghpi on origin moved by qargi test after" <<<"$out" && ok "a line marked ahead that was made after the run began explains the push too" || no "ahead line after the run began: rc=$rc $out"
+# the field belongs to a ref of origin: journal_line writes it only for a line with a URL (a local line made with an AHEAD word has none)
+jl "$A" refs/heads/agent/lc "$lb0" "$lb1" test:local-ahead '' '' ahead
+[ "$(jq -c 'select(.verb == "test:local-ahead") | has("ahead")' "$J" | paste -sd' ')" = false ] && ok "journal_line with AHEAD writes no \"ahead\" field on a line of a local ref" || no "local ahead line: $(tail -n 1 "$J")"
 
 # --- the guard protects the journal from a member; reading stays allowed
 RG=$(mkrun guard-run); cd "$RG/clone" || exit 1

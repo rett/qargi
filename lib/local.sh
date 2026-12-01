@@ -284,7 +284,9 @@ journal_warn_bad() {
 # line named. This is safe because the chain still starts at the value of the run's own snapshot (OLD), so the line explains only a move from what the
 # run saw, to the very commit the verb made, and nothing else: another commit, or a line whose old value is not the snapshot's, is not on the path; a
 # local ref never reads such a line (the field is written for a ref of origin only, and journal_steps ignores it on the local side); and a line
-# older than the window (a push that was never made) does not explain a push made long after. A rewrite (qargi ref record --rewrite) is named with the reason the lead gave.
+# older than the window (a push that was never made) does not explain a push made long after. One residue is left: if the lead rolls origin back to OLD by hand within
+# the window (a force push, with no line of its own), the line re-opens for NEW, and a run prepared at that moment verifies a later push of exactly that commit; it is still
+# the very commit the verb made, from the value the run saw, so nothing else is let through. A rewrite (qargi ref record --rewrite) is named with the reason the lead gave.
 # A verb is named once, where it first comes on the path. The steps on the path that a deleting verb wrote for commits made with git on the
 # branch it took (journal_reach in lib/gitflow.sh: the lines of a flow verb whose why is the sentence below, the same text as there) are
 # counted and said with their verb: "qargi feature finish (2 commits made with git, taken by the verb)". Those moves were the lead's own
