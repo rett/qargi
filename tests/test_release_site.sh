@@ -207,7 +207,7 @@ mkcut() { # NAME [broken]: a repository with the site branch and a bare origin t
   git -C "$R" add -A && git -C "$R" commit -q -m "Site: the hand pages" && git -C "$R" checkout -q -f -b scratch develop
   git init -q --bare "$O"; git -C "$R" remote add origin "$O"; git -C "$R" push -q origin master develop gh-pages
   jq -n --arg p "$R" --arg n "$1" '{schema:1, project:$n, methodology:"gitflow", test_command:"true", site:{enabled:true},
-    repo:{url:("https://github.com/acme/" + $n), path:$p, long_lived:["master","develop","gh-pages"], detached:["gh-pages"]}}' > "$T/c/projects/$1.json"
+    repo:{url:("https://example.invalid/acme/" + $n), path:$p, long_lived:["master","develop","gh-pages"], detached:["gh-pages"]}}' > "$T/c/projects/$1.json"
   export QARGI_PROJECT=$1; G0=$(git -C "$R" rev-parse gh-pages)
   $REL verify 0.6.0 >/dev/null 2>&1
 }
