@@ -327,35 +327,57 @@ save_run() {
 }
 # saved_of RUN -> the lead's saved copy of RUN ($DA_STATE/runs/<run id>), when there is one (a directory, not a link)
 saved_of() { local d=$DA_STATE/runs/${1##*/}; case ${1##*/} in qargi.??????) ;; *) return 0;; esac; [ -d "$d" ] && [ ! -L "$d" ] && echo "$d"; return 0; }
-# keep_side_files RUN [DISCARD]: before clean removes OUT, copy every regular file in it that is not part of the standard set (patches/, manifest.json, series.md,
+# keep_side_files RUN [DISCARD [OUT]]: before clean removes OUT, copy every regular file in it that is not part of the standard set (patches/, manifest.json, series.md,
 # log.txt, run.bundle, report.md, report.md.previous (the lead's set-aside of an earlier report), transcript, transcript.err) to $DA_STATE/runs-kept/<run id>/, at
 # the path it had in OUT (a member's proposed-*.diff, notes, a copy of a file it changed: what the lead may still need), and print one line for each, naming where
-# it went, once every copy has been made. It is not the saved copy of verify ($DA_STATE/runs/<run id>), which clean removes with the run. A link is not copied (a link
-# is no file of the member's work and is never followed). A file over KEEP_LIMIT bytes cannot be kept, and a copy that fails (no room, a link in place of the
-# directory) leaves nothing of itself behind: either stops clean before anything is removed (fail, naming the file, the fix and where the files copied so far
-# are), so no file is lost for want of a copy. Under --discard (DISCARD set) each is a warning and the discard goes on: the run is dropped on purpose. qargi
-# never empties the directory: the last line names it for the lead to remove when the files are no longer wanted.
+# it went, once every copy has been made. OUT is RUN/out unless the third word names another: clean of a run whose directory is gone keeps from the saved copy of
+# verify ($DA_STATE/runs/<run id>/out), which that clean removes. A link is not copied (a link is no file of the member's work and is never followed). Both
+# jobs are done by lib/keep_files.py. The inventory must be complete: a directory that cannot be read or a size that cannot be taken is a failure, never an empty
+# list. A file over KEEP_LIMIT bytes cannot be kept, and a copy that fails (no room, a link in place of a directory below runs-kept or of the name itself, a file that
+# grew past the limit) leaves nothing of itself behind and touches no earlier copy of the name (the file is written aside and renamed when complete): each stops
+# clean before anything is removed (fail, naming the file, the fix and where the files copied so far are), so no file is lost for want of a copy. Under --discard
+# (DISCARD set) each is a warning and the discard goes on: the run is dropped on purpose. qargi never empties the directory: the last line names it for the lead
+# to remove when the files are no longer wanted.
 KEEP_LIMIT=$((64 * 1024 * 1024))
 keep_side_files() {
-  local run=$1 discard=${2:-} out id dest f rel sz why nm nk=0 i lines=() cf=() cr=() cn=() sofar=''
-  id=${run##*/}; out=$run/out; dest=$DA_STATE/runs-kept/$id
+  local run=$1 discard=${2:-} out=${3:-} id dest rel sz why nm nk=0 i n lines=() cr=() cn=() sofar='' inv='' errs='' rc=0 py res
+  py=$(dirname "$0")/keep_files.py
+  id=${run##*/}; [ -n "$out" ] || out=$run/out; dest=$DA_STATE/runs-kept/$id
   case $id in qargi.??????) ;; *) return 0;; esac
   [ -d "$out" ] && [ ! -L "$out" ] || return 0
-  # the files to keep, by the name they have in OUT (a name with a control character is shown in the form printf %q gives it)
-  while IFS= read -r -d '' f; do
-    rel=${f#"$out"/}
-    case $rel in patches/*|manifest.json|series.md|log.txt|run.bundle|report.md|report.md.previous|transcript|transcript.err) continue;; esac
-    nm=$rel; [ "$(printf '%s' "$rel" | LC_ALL=C tr -d '\000-\037\177')" = "$rel" ] || nm=$(printf '%q' "$rel")
-    sz=$(stat -c %s -- "$f" 2>/dev/null) || sz=0
-    if [ "$sz" -gt "$KEEP_LIMIT" ]; then
-      why="$nm is $sz bytes, over the $((KEEP_LIMIT / 1048576)) MiB that clean keeps"
-      [ -z "$discard" ] || { echo "qargi: warning: not kept: $why; it is dropped with $run" >&2; continue; }
-      fail "$why: nothing was removed. Move it out of OUT (or delete it), then clean again (--discard drops it with the run)"
+  # the files to keep, by the name they have in OUT (a name with a control character is shown in the form printf %q gives it), from an inventory that was made whole or not at all
+  if inv=$(mktemp "$DA_STATE/.keep-inventory.XXXXXX" 2>/dev/null); then
+    errs=$(python3 -I "$py" inventory "$out" 2>&1 >"$inv" </dev/null) || rc=$?
+  else
+    inv=''; rc=1; errs="$out: no private file could be made in $DA_STATE to list it in"
+  fi
+  if [ "$rc" != 0 ]; then
+    [ -n "$errs" ] || errs="$out: the inventory of it failed"
+    errs=$(printf '%s\n' "$errs" | LC_ALL=C tr -d '\000-\011\013-\037\177' | head -n 10)
+    n=$(printf '%s\n' "$errs" | grep -c .)
+    if [ -z "$discard" ]; then
+      [ -z "$inv" ] || rm -f -- "$inv"
+      fail "could not inspect everything in $out, so what it holds cannot be kept: nothing was removed. Fix what cannot be read, or move the files out of the run, then clean again (--discard drops the run on purpose). Not inspected:
+$errs"
     fi
-    cf+=("$f"); cr+=("$rel"); cn+=("$nm")
-  done < <(find "$out" -type f -print0 2>/dev/null | LC_ALL=C sort -z)
-  [ "${#cf[@]}" -gt 0 ] || return 0
-  # the places they go to must not be links: checked once, before anything is written
+    while IFS= read -r why; do echo "qargi: warning: could not inspect $why; whatever it holds is dropped with $run on purpose" >&2; done <<<"$errs"
+    [ "$n" -lt 10 ] || echo "qargi: warning: at most ten lines of what could not be inspected are shown" >&2
+  fi
+  if [ -n "$inv" ]; then
+    while IFS= read -r -d '' sz && IFS= read -r -d '' rel; do
+      nm=$rel; [ "$(printf '%s' "$rel" | LC_ALL=C tr -d '\000-\037\177')" = "$rel" ] || nm=$(printf '%q' "$rel")
+      if [ "$sz" -gt "$KEEP_LIMIT" ]; then
+        why="$nm is $sz bytes, over the $((KEEP_LIMIT / 1048576)) MiB that clean keeps"
+        [ -z "$discard" ] || { echo "qargi: warning: not kept: $why; it is dropped with $run" >&2; continue; }
+        rm -f -- "$inv"
+        fail "$why: nothing was removed. Move it out of OUT (or delete it), then clean again (--discard drops it with the run)"
+      fi
+      cr+=("$rel"); cn+=("$nm")
+    done <"$inv"
+    rm -f -- "$inv"
+  fi
+  [ "${#cr[@]}" -gt 0 ] || return 0
+  # the places they go to must not be links: checked here for the message, and again, without following one, by each copy
   why=''
   if [ -L "$DA_STATE/runs-kept" ]; then why="$DA_STATE/runs-kept is a link, so nothing can be kept in it"
   elif [ -L "$dest" ]; then why="$dest is a link, so nothing can be kept in it"; fi
@@ -363,10 +385,10 @@ keep_side_files() {
     [ -z "$discard" ] || { echo "qargi: warning: $why; $run is dropped on purpose" >&2; return 0; }
     fail "$why: nothing was removed. Remove the link, or move the files out of OUT, then clean again (--discard drops them with the run)"
   fi
-  for i in "${!cf[@]}"; do
-    if ! { ( umask 077; mkdir -p -- "$(dirname -- "$dest/${cr[i]}")" ) && cp --no-dereference --preserve=mode,timestamps -- "${cf[i]}" "$dest/${cr[i]}"; } 2>/dev/null; then
-      rm -f -- "$dest/${cr[i]}"   # a partly written copy is no copy
-      why="could not keep ${cn[i]} in $dest (no room, or the state directory cannot be written)"
+  for i in "${!cr[@]}"; do
+    if ! res=$(umask 077; python3 -I "$py" copy "$KEEP_LIMIT" "$DA_STATE" "$id" "$out" "${cr[i]}" 2>&1 </dev/null); then
+      res=$(printf '%s' "$res" | LC_ALL=C tr -d '\000-\037\177')
+      why="could not keep ${cn[i]} in $dest (${res:-no room, or the state directory cannot be written})"
       [ "$nk" = 0 ] || sofar="; the files copied so far are in $dest"
       [ -z "$discard" ] || { echo "qargi: warning: $why; $run is dropped on purpose$sofar" >&2; continue; }
       fail "$why: nothing was removed. Remove ${cn[i]} from $out or move it out of the run, then clean again (--discard drops it with the run)$sofar"
@@ -1625,6 +1647,8 @@ WRAP
         [ "$mrc" = 0 ] || die "$RUN's work (${atip:0:12}) is not merged into any branch yet: qargi feature merge NAME $_ab, then clean (--discard drops it on purpose)$(rwh=$(rewrite_hint "$rp" "$_ab"); [ -z "$rwh" ] || printf '\n%s' "$rwh")"
       fi
       tm_lap checks
+      # the saved copy goes with the run, and its OUT may hold the only copy of a member's side file (a proposed diff): kept like a live OUT, before any cleanup is recorded
+      [ -z "$sv" ] || keep_side_files "$RUN" "$DISCARD" "$sv/out"
       if [ "$LC_SCHEMA" = true ]; then
         clean_verb=clean-begin; [ -z "$DISCARD" ] || clean_verb=clean-discard
         lc "$clean_verb" "$RUN" >/dev/null && lc clean-stage "$RUN" >/dev/null || exit 3
