@@ -213,6 +213,45 @@ out=$(FAKE_MODE="sleep" timeout 600 $DA local run "$RUN" --again --timeout 1 2>&
 kid=$(cat "$OUT/child.pid" 2>/dev/null)
 if [ -n "$kid" ] && ! kill -0 "$kid" 2>/dev/null; then ok "the whole process group was killed"; else no "a child of the timed-out run is still alive (pid '${kid:-none}')"; [ -z "$kid" ] || kill -KILL "$kid" 2>/dev/null; fi
 
+# --- the run's TMP at a launch is the directory prepare made: a replaced, linked, missing or changed one is refused before a runtime is handed it ---
+tmp_refused() { # LABEL PATTERN -> a dry run and a real run of RUN are refused for the TMP; no attempt is recorded and no transcript is made
+  local label=$1 pat=$2 o r
+  o=$($DA local run "$RUN" --dry-run 2>&1); r=$?
+  { [ "$r" = 2 ] && grep -q "$pat" <<<"$o" && ! grep -q '^COMMAND=' <<<"$o" && ! grep -q Traceback <<<"$o"; } && ok "$label: a dry run is refused for the TMP" || no "$label dry: rc=$r $o"
+  o=$($DA local run "$RUN" 2>&1); r=$?
+  { [ "$r" = 2 ] && grep -q "$pat" <<<"$o" && [ ! -e "$RUN/dispatch.json" ] && [ ! -e "$OUT/transcript" ] && ! grep -q Traceback <<<"$o"; } \
+    && ok "$label: the run is refused, no attempt is recorded and no transcript is made" || no "$label run: rc=$r $o $(ls "$RUN" "$OUT")"
+}
+prep "$T/r" tp0; task
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -q '^OUTCOME=ok' <<<"$out" && [ "$(jq -r .outcome "$RUN/dispatch.json")" = ok ]; } && ok "an ordinary run still starts: its TMP is the directory prepare made" || no "ordinary tmp run: rc=$rc $out"
+prep "$T/r" tp1; task; AWAY=$TMP.away
+mv "$TMP" "$AWAY"; mkdir -m 700 "$TMP"
+tmp_refused "a TMP replaced by another directory" 'replaced by another directory'
+rmdir "$TMP"; mv "$AWAY" "$TMP"
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -q '^OUTCOME=ok' <<<"$out"; } && ok "and with the prepared directory back in place the same run starts" || no "tmp put back: rc=$rc $out"
+prep "$T/r" tp2; task; AWAY=$TMP.away
+mv "$TMP" "$AWAY"; ln -s "$AWAY" "$TMP"
+tmp_refused "a TMP replaced by a link" 'a link'
+rm -f "$TMP"; mv "$AWAY" "$TMP"
+prep "$T/r" tp3; task; AWAY=$TMP.away
+mv "$TMP" "$AWAY"
+tmp_refused "a missing TMP" 'is missing'
+mv "$AWAY" "$TMP"
+prep "$T/r" tp4; task; AWAY=$TMP.away
+chmod 755 "$TMP"
+tmp_refused "a TMP of another mode" 'mode 755'
+chmod 700 "$TMP"
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -q '^OUTCOME=ok' <<<"$out"; } && ok "and with the mode back the run starts" || no "tmp mode back: rc=$rc $out"
+# --again is a new launch: a TMP replaced after the first attempt is refused for it, and the first attempt's record is kept
+mv "$TMP" "$AWAY"; mkdir -m 700 "$TMP"
+out=$($DA local run "$RUN" --again 2>&1); rc=$?
+{ [ "$rc" = 2 ] && grep -q 'replaced by another directory' <<<"$out" && [ "$(jq -r .outcome "$RUN/dispatch.json")" = ok ] && ! grep -q Traceback <<<"$out"; } \
+  && ok "--again: a TMP replaced after the first attempt is refused, and the first attempt's record is kept" || no "again tmp: rc=$rc $out"
+rmdir "$TMP"; mv "$AWAY" "$TMP"
+
 # --- the prompt as an argument, or as a file ----------------------------------------------------------------------------------------
 setprov fakearg; prep "$T/r" w3; task
 out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
