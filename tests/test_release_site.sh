@@ -344,6 +344,89 @@ out=$($REL finish 0.6.0 --plan "$CT" 2>&1); rc=$?
 [ "$(jq -c --arg o "$GD" 'select(.verb == "release:site" and .project == "cutdiv" and has("remote") and .old == $o)' "$T/s/ref-journal.jsonl" | wc -l)" = 0 ] && [ "$(jq -c 'select(.verb == "release:site" and .project == "cutdiv" and has("remote"))' "$T/s/ref-journal.jsonl" | wc -l)" = 0 ] \
   && ok "the push that origin rejected leaves no line in the ref journal" || no "journal after the rejected push: $(grep cutdiv "$T/s/ref-journal.jsonl" | grep '"remote"')"
 
+# the approval binds the push of the site branch, its branch and its destination. The token of release site and the token of the cut carry whether the branch is pushed, the
+# branch and origin's address (as the ref journal spells it), and the cut's record keeps them: a change of site.branch, of origin's address, or an origin added or removed
+# after the plan needs a new plan
+setans() { jq "$1" "$T/c/projects/$QARGI_PROJECT.json" > "$T/x.json" && mv "$T/x.json" "$T/c/projects/$QARGI_PROJECT.json"; }
+mkcut toksite
+git -C "$R" remote remove origin
+out=$($REL site 0.5.0 2>&1); tl=$(tok <<<"$out")
+grep -q "^the repository has no origin remote: nothing is pushed" <<<"$out" || no "(setup) the local-only plan: $out"
+git -C "$R" remote add origin "$O"
+out=$($REL site 0.5.0 2>&1); tp=$(tok <<<"$out")
+[ -n "$tl" ] && [ -n "$tp" ] && [ "$tl" != "$tp" ] && ok "the token of a release site plan made with no origin is not the token of the plan made with one" || no "site tokens: local-only '$tl', with origin '$tp'"
+[ "$(git -C "$R" rev-parse gh-pages)" = "$G0" ] || no "(setup) gh-pages moved"
+out=$($REL site 0.5.0 --plan "$tl" --approved go 2>&1); rc=$?
+[ $rc != 0 ] && grep -q "refused \[plan-stale\].*site-push" <<<"$out" && [ "$(git -C "$R" rev-parse gh-pages)" = "$G0" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$G0" ] \
+  && ok "a release site plan made with no origin (nothing is pushed) is refused once origin exists: nothing was committed or pushed" || no "local-only plan with an origin: rc=$rc $out"
+git -C "$R" remote remove origin
+out=$($REL site 0.5.0 --plan "$tp" --approved go 2>&1); rc=$?
+[ $rc != 0 ] && grep -q "refused \[plan-stale\].*site-push" <<<"$out" && [ "$(git -C "$R" rev-parse gh-pages)" = "$G0" ] \
+  && ok "and a plan made with an origin is refused once origin is gone" || no "plan with an origin, origin removed: rc=$rc $out"
+git init -q --bare "$T/toksite-other.git"; git -C "$R" remote add origin "$T/toksite-other.git"
+out=$($REL site 0.5.0 --plan "$tp" --approved go 2>&1); rc=$?
+[ $rc != 0 ] && grep -q "refused \[plan-stale\].*site-dest" <<<"$out" && [ "$(git -C "$R" rev-parse gh-pages)" = "$G0" ] && ! git -C "$T/toksite-other.git" rev-parse -q --verify gh-pages >/dev/null \
+  && ok "a plan made for one origin is refused when origin is another repository: nothing was pushed there" || no "plan with an origin, another origin: rc=$rc $out"
+git -C "$R" remote set-url origin "$O"
+out=$($REL site 0.5.0 --plan "$tp" --approved go 2>&1); rc=$?
+GP=$(git -C "$R" rev-parse gh-pages)
+[ $rc = 0 ] && [ "$GP" != "$G0" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GP" ] && ok "with origin as planned the same plan applies and pushes" || no "plan applied with origin as planned: rc=$rc $out"
+# an address that only spells origin differently (a trailing slash: the same repository, as the ref journal spells it) is the same destination
+mkcut tokspell
+git -C "$R" remote set-url origin "$O/"
+out=$($REL site 0.5.0 2>&1); tq=$(tok <<<"$out")
+git -C "$R" remote set-url origin "$O"
+out=$($REL site 0.5.0 2>&1); tr=$(tok <<<"$out")
+[ -n "$tq" ] && [ "$tq" = "$tr" ] && ok "two spellings of one origin (the way url_key spells it) give one token" || no "two spellings of origin: '$tq' '$tr'"
+
+# the token of the cut names the push, the branch and the destination when the cut has a site step, and the record keeps them; a project without a site step has the basis it had
+mkcut cutchg; cutrun
+CB=$(jq -r '[.lines[].label] | unique | sort | join(" ")' <<<"$($DA plan show "$CT" --json)")
+[ "$CB" = "allow-empty base branch date fix-paths head keep kind master project second site-branch site-dest site-push start-plan steps version" ] && ok "the plan of a cut with a site step has the lines site-push, site-branch and site-dest" || no "cut plan labels: $CB"
+CR=$T/s/release/cutchg-0.6.0.cut.json
+[ "$(jq -r '[.site_push, .site_branch, .site_origin] | join(" ")' "$CR")" = "true gh-pages ${O%.git}" ] && ok "the record of the approval keeps site_push, site_branch and site_origin (the destination as url_key spells it)" || no "cut record: $(jq -c '[.site_push, .site_branch, .site_origin]' "$CR")"
+setans '.site.branch = "docs-site" | .repo.long_lived += ["docs-site"] | .repo.detached += ["docs-site"]'; git -C "$R" branch docs-site gh-pages
+out=$($REL finish 0.6.0 --plan "$CT" 2>&1); rc=$?
+[ $rc != 0 ] && grep -q "cut-not-covering" <<<"$out" && grep -q "docs-site" <<<"$out" && [ -z "$(git -C "$R" tag -l 0.6.0)" ] && ! ohas refs/tags/0.6.0 && [ "$(cutstate)" = "start:done push:done finish:pending site:pending" ] \
+  && ok "site.branch changed after the plan: finish under the cut is refused before anything is merged, tagged or pushed" || no "finish after site.branch changed: rc=$rc $out; $(cutstate)"
+setans '.site.branch = "gh-pages"'
+git init -q --bare "$T/cutchg-other.git"; git -C "$R" remote set-url origin "$T/cutchg-other.git"
+out=$($REL finish 0.6.0 --plan "$CT" 2>&1); rc=$?
+[ $rc != 0 ] && grep -q "cut-not-covering" <<<"$out" && [ -z "$(git -C "$R" tag -l 0.6.0)" ] && [ "$(cutstate)" = "start:done push:done finish:pending site:pending" ] \
+  && ok "origin pointing elsewhere after the plan: finish under the cut is refused before anything moves" || no "finish after origin changed: rc=$rc $out; $(cutstate)"
+git -C "$R" remote remove origin
+out=$($REL finish 0.6.0 --plan "$CT" 2>&1); rc=$?
+[ $rc != 0 ] && grep -q "cut-not-covering" <<<"$out" && [ -z "$(git -C "$R" tag -l 0.6.0)" ] \
+  && ok "origin removed after the plan: finish under the cut is refused before anything moves" || no "finish after origin removed: rc=$rc $out"
+git -C "$R" remote add origin "$O"
+out=$($REL finish 0.6.0 --plan "$CT" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(cutstate)" = "start:done push:done finish:done site:done" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$(git -C "$R" rev-parse gh-pages)" ] \
+  && ok "with the site branch and origin as planned the same finish goes on, and does the site step" || no "finish with the answers back: rc=$rc $out; $(cutstate)"
+# the same for the site step run by its own entry after a failed push
+mkcut cutchg2; cutrun
+mkdir -p "$O/hooks"; printf '#!/bin/sh\nwhile read -r old new ref; do [ "$ref" != refs/heads/gh-pages ] || { echo "the site branch is refused here" >&2; exit 1; }; done\nexit 0\n' > "$O/hooks/pre-receive"; chmod +x "$O/hooks/pre-receive"
+$REL finish 0.6.0 --plan "$CT" >/dev/null 2>&1; rm -f "$O/hooks/pre-receive"
+[ "$(cutstate)" = "start:done push:done finish:done site:pending" ] || no "(setup) the site step of cutchg2 is not pending: $(cutstate)"
+GK=$(git -C "$R" rev-parse gh-pages)
+setans '.site.branch = "docs-site" | .repo.long_lived += ["docs-site"] | .repo.detached += ["docs-site"]'; git -C "$R" branch docs-site "$G0"
+out=$($REL site 0.6.0 --plan "$CT" 2>&1); rc=$?
+[ $rc != 0 ] && grep -q "cut-not-covering" <<<"$out" && [ "$(git -C "$R" rev-parse docs-site)" = "$G0" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$G0" ] && [ "$(cutstate)" = "start:done push:done finish:done site:pending" ] \
+  && ok "site.branch changed after the plan: the retry of the site step under the cut is refused, nothing is built on the other branch or pushed" || no "site retry after site.branch changed: rc=$rc $out; $(cutstate)"
+setans '.site.branch = "gh-pages"'
+git -C "$R" remote set-url origin "$T/cutchg-other.git"
+out=$($REL site 0.6.0 --plan "$CT" 2>&1); rc=$?
+[ $rc != 0 ] && grep -q "cut-not-covering" <<<"$out" && [ "$(git -C "$O" rev-parse gh-pages)" = "$G0" ] && [ "$(cutstate)" = "start:done push:done finish:done site:pending" ] \
+  && ok "origin pointing elsewhere after the plan: the retry of the site step is refused too" || no "site retry after origin changed: rc=$rc $out; $(cutstate)"
+git -C "$R" remote set-url origin "$O"
+out=$($REL site 0.6.0 --plan "$CT" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GK" ] && [ "$(cutstate)" = "start:done push:done finish:done site:done" ] \
+  && ok "with the answers and origin back the retry pushes the site and the cut is complete" || no "site retry with the answers back: rc=$rc $out; $(cutstate)"
+# a cut without a site step keeps its basis: no site line
+mkcut cutnosite; setans '.site.enabled = false'
+CPLAN=$($REL plan 0.6.0 --date 2026-04-01 2>&1); CT=$(tok <<<"$CPLAN")
+CB=$(jq -r '[.lines[].label] | unique | sort | join(" ")' <<<"$($DA plan show "$CT" --json)")
+[ "$CB" = "allow-empty base branch date fix-paths head keep kind master project second start-plan steps version" ] && ok "the plan of a cut without a site step has no site line: its basis is as it was" || no "cut plan labels without a site: $CB"
+
 # a finish cut off after its push resumes under the cut token and does the site step once
 mkcut cutoff; cutrun
 out=$(PATH=$T/shim:$PATH PUSH_LIE=1 $REL finish 0.6.0 --plan "$CT" 2>&1); rc=$?
