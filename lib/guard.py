@@ -1843,6 +1843,19 @@ def globform(s):
     return s.translate(GLOBFORM) if s and any(m in s for m in MASKED) else s
 
 
+def as_written(s):
+    """s as it is."""
+    return s
+
+
+def private_views(word):
+    """How a caller reads the private characters (see MASKED) in a reading of word back, as pairs of (a path, a pattern): as the pattern characters of a value
+    they stood for (unmask, globform), and, when the word or a value it expands holds one of them itself (a file may be named with it), also as written, a name
+    and in a pattern a character that stands for itself. The caller judges every view and refuses when one names what it guards."""
+    views = ((unmask, globform),)
+    return views + ((as_written, as_written),) if any(m in expand_path(word) for m in MASKED) else views
+
+
 def expand_path(p, literal=False):
     """p with ~ and the variables of the environment expanded: $NAME, ${NAME}, and ${NAME<anything>} (${NAME:-x}, ${NAME%/}, ${NAME:+y}) as the value of NAME when
     the environment has it, whatever the rest says (a trimmed or defaulted value is read as the value, close enough to judge the path). Not PWD and OLDPWD (the shell
@@ -2345,13 +2358,16 @@ def glob_reaches(pattern, destructive):
     return None
 
 
-def glob_pattern(word, here):
+def glob_pattern(word, here, view=(unmask, globform)):
     """The absolute pattern of a word that has a glob: the symbolic links of its literal head followed (its own pattern characters, as those of the directory the
-    call is made in and of the values in the word, escaped: they are names), the rest as written. The word is expanded with literal=True (see MASKED)."""
+    call is made in and of the values in the word, escaped: they are names), the rest as written. The word is expanded with literal=True (see MASKED); view is
+    how its private characters are read back (see private_views)."""
+    name, pattern = view
     first = UNKNOWN.search(word).start()
-    lit = unmask(word[:first].rpartition("/")[0])
+    head = word[:first].rpartition("/")[0]
+    lit = name(head)
     real = os.path.realpath(os.path.join(here, lit) if lit else here) if not lit.startswith("/") else os.path.realpath(lit or "/")
-    return os.path.join(re.sub(r"([*?\[])", r"[\1]", real), globform(word[len(lit):].lstrip("/")))
+    return os.path.join(re.sub(r"([*?\[])", r"[\1]", real), pattern(word[len(head):].lstrip("/")))
 
 
 def unreadable_target(what, dest, here):
@@ -2389,11 +2405,13 @@ def glob_root(what, dest, here):
     if DEVICE.match(dest):
         return None
     for cand in brace_expand(dest):
+        views = private_views(cand)
         for c in dict.fromkeys((expand_path(cand, True), expand_path(cand, False))):      # each reading of the word (see expand_path)
             if UNKNOWN.search(c) and "$" not in c and "`" not in c:
-                root = glob_reaches(glob_pattern(c, here), what in DESTRUCTIVE)
-                if root:
-                    return OwnReason("%s on %s could take in %s, a protected location (skills, the pack library, credentials), through a glob; write the path out" % (what, dest, root))
+                for view in views:
+                    root = glob_reaches(glob_pattern(c, here, view), what in DESTRUCTIVE)
+                    if root:
+                        return OwnReason("%s on %s could take in %s, a protected location (skills, the pack library, credentials), through a glob; write the path out" % (what, dest, root))
     return None
 
 
@@ -2939,30 +2957,34 @@ def key_named(word, here, recursive, assigned=None):
             continue
         followed = bool(assigned) and with_assigned(c, assigned) != [c]     # a variable of the line stands in c: the values it gives are candidates themselves, and are judged as the real path
         readings = dict.fromkeys(b for lit in (True, False) for b in brace_expand(expand_path(c, lit)))
+        views = private_views(c)
         for b in readings:                                    # each reading of the word (see expand_path): the values as names (MASKED, has_glob and glob_paths see the word's own pattern only) and as the patterns an unquoted expansion makes
+            shown = views[-1][0](b)                           # the word as the member wrote it: a private character of its own stays as written
             if not followed and unresolved_directory(b):
-                return unmask(b)                              # $X/marshal_x, $(cmd)/marshal_x, DIR/../$X/marshal_x: a name that starts with marshal_ after a directory the guard cannot name
+                return shown                                  # $X/marshal_x, $(cmd)/marshal_x, DIR/../$X/marshal_x: a name that starts with marshal_ after a directory the guard cannot name
             m = UNREAD.search(b)
             if m:                                            # CRED/${X:-ma}rshal_x, CRED/m$a, CRED/`cmd`x, CRED/@(m)x, or in the directory itself: what it stands for is not known, and a name there could be the key
                 head = b[:m.start()].rpartition("/")[0]
-                if has_glob(head):                          # cred*/${X:-ma}rshal_x: the directory part is a glob; any directory it matches could be the credentials directory
-                    dirs = [os.path.realpath(x) for x in glob_paths(globform(head), here)]
-                else:
-                    dirs = [resolve(here, unmask(head) + "/" if head or b.startswith("/") else ".")]
-                if any(below_key_dir(x) for x in dirs):
-                    return unmask(b)
+                for name, pattern in views:
+                    if has_glob(head):                      # cred*/${X:-ma}rshal_x: the directory part is a glob; any directory it matches could be the credentials directory
+                        dirs = [os.path.realpath(x) for x in glob_paths(pattern(head), here)]
+                    else:
+                        dirs = [resolve(here, name(head) + "/" if head or b.startswith("/") else ".")]
+                    if any(below_key_dir(x) for x in dirs):
+                        return shown
             b = extglob_as_glob(b)
             if "${" in b:
                 base = os.path.basename(TRIMMED.sub("x", b))      # ${f%%:*}, ${f%/*}, ${f##*/}: the * and the / belong to the pattern, not to the path
                 if bool(recursive) or base.startswith(KEY_PREFIX) or re.search(r"[*?\[]", PARAM_HEAD.sub("${x", base)):   # ${PIPESTATUS[0]} and ${arr[@]+x} are parameters, not globs; a default word after an operator still is one
-                    return unmask(b)                          # ${X:-dir}/marshal_*: a directory the guard cannot read could be the credentials directory
+                    return shown                              # ${X:-dir}/marshal_*: a directory the guard cannot read could be the credentials directory
             plain = re.sub(r"/(?:\./)+", "/", re.sub(r"/{2,}", "/", b)) if "//" in b or "/./" in b else b        # dir//key and dir/./key are the path dir/key
-            if any(d + os.sep + KEY_PREFIX in unmask(plain) for d in key_dirs()):     # a path inside text, e.g. python -c "open('...')"
-                return unmask(b)
-            paths = glob_paths(globform(b), here) if has_glob(b) else []
-            for full in [resolve(here, unmask(b))] + [os.path.realpath(x) for x in paths]:
-                if is_key(full) or (recursive == "tree" and holds_key(full)) or (recursive == "below" and below_key_dir(full)):
-                    return unmask(b)
+            for name, pattern in views:
+                if any(d + os.sep + KEY_PREFIX in name(plain) for d in key_dirs()):     # a path inside text, e.g. python -c "open('...')"
+                    return shown
+                paths = glob_paths(pattern(b), here) if has_glob(b) else []
+                for full in [resolve(here, name(b))] + [os.path.realpath(x) for x in paths]:
+                    if is_key(full) or (recursive == "tree" and holds_key(full)) or (recursive == "below" and below_key_dir(full)):
+                        return shown
     return None
 
 
