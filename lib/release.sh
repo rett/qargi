@@ -597,11 +597,11 @@ release_site_run() {
   exit 1
 }
 # site_with_finish -> 0 when `finish` does the site step too: under the approved cut (CUT), when the cut has a site step that is not done, its record says that the approval covered
-# the push of the site branch (site_push true, written at the approval only for a cut planned with an origin and a site step; a record without the field says no)
-# and the project's site is enabled
+# the push of the site branch (site_push true, written at the approval only for a cut planned with an origin, so with a push step, and a site step; a record without the field, or whose
+# steps have no push, says no) and the project's site is enabled
 site_with_finish() {
   [ -n "$CUT" ] || return 1
-  jq -e '(.steps | index("site") != null) and (.done.site == null) and (.site_push == true)' "$CUTREC" >/dev/null 2>&1 || return 1
+  jq -e '(.steps | index("site") != null) and (.steps | index("push") != null) and (.done.site == null) and (.site_push == true)' "$CUTREC" >/dev/null 2>&1 || return 1
   site_answers 2>/dev/null && [ "$SITE_ON" = true ]
 }
 # after_release: the methodology's steps after a release (methodology.json after_release) whose answer is true, as "next: ..." lines
@@ -1042,6 +1042,7 @@ cut_why() {
         return 0
       fi
       if [ "$(cut_get '.site_push // false')" != true ]; then CW_CODE=cut-not-covering CW_ARGS=(step=site) CW_TEXT="the cut was approved without the push of the site branch (its plan said nothing is pushed, or the repository had no origin then), so its approval does not cover a site step that pushes"; return 0; fi
+      if ! jq -e '.steps | index("push") != null' "$CUTREC" >/dev/null 2>&1; then CW_CODE=cut-not-covering CW_ARGS=(step=site) CW_TEXT="the record of the cut says its approval covered the push of the site branch, but it has no push step (a cut that pushes lists one), so the approval does not cover a site step that pushes"; return 0; fi
       cut_site_why; [ -z "$CW_CODE" ] || return 0
       [ "$tc" = "$(cut_get '.done.finish.commit // empty')" ] || { CW_CODE=cut-branch-moved CW_ARGS=(ref="$VER") CW_TEXT="the tag $VER is at ${tc:0:7}, not the commit ($(cut_get '.done.finish.commit // empty' | cut -c1-7)) that the cut's finish tagged"; };;
   esac
