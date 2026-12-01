@@ -573,7 +573,7 @@ release_site_run() {
     site_record_done
     return 0
   fi
-  jok=0; journal_push "refs/heads/$SITE_BR" "$srb0" "$new" "release:site" ahead && jok=1
+  jok=0; JOURNAL_STRICT=1 journal_push "refs/heads/$SITE_BR" "$srb0" "$new" "release:site" ahead && jok=1   # the result of the append itself: a journal that could not be written is not claimed
   [ "$mode" = push ] || echo "built the site of $VER on $SITE_BR at ${new:0:7}"
   if [ "$jok" = 1 ]; then
     if [ "$RSTATE" = unchecked ]; then   # the line starts at the remote-tracking ref, which may be older than origin's branch: it explains a push from there only

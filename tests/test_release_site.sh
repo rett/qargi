@@ -309,6 +309,19 @@ rm -f "$T/gone.flag"; GK=$(git -C "$R" rev-parse gh-pages)
 out=$($REL site 0.6.0 --plan "$CT" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GK" ] && [ "$(cutstate)" = "start:done push:done finish:done site:done" ] && ok "and the retry with origin there pushes it" || no "retry after the vanished origin: rc=$rc $out; $(cutstate)"
 
+# the ref journal cannot be written (its lock is a directory here): the push is made all the same, as journaling is best effort, but the verb never says that it journaled the push
+mkcut jfail
+out=$($REL site 0.5.0 2>&1); t=$(tok <<<"$out")
+JL=$T/s/ref-journal.jsonl.lock; rm -f "$JL"; mkdir "$JL"
+$REL site 0.5.0 --plan "$t" --approved go > "$T/o" 2>&1; rc=$?
+rmdir "$JL"
+GP=$(git -C "$R" rev-parse gh-pages)
+[ $rc = 0 ] && [ "$GP" != "$G0" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GP" ] && grep -q "^pushed gh-pages (${GP:0:7}) to origin\$" "$T/o" \
+  && grep -q "warning: the ref journal could not be written for refs/heads/gh-pages (release:site)" "$T/o" && ! grep -q "^journaled the push" "$T/o" \
+  && grep -q "^the push of gh-pages to origin could not be journaled (see above)" "$T/o" \
+  && ok "a journal that cannot be written: the push is made, the warning is printed, and the verb says the push could not be journaled, not that it was" || no "journal append failure: rc=$rc $(cat "$T/o")"
+[ "$(jq -c 'select(.verb == "release:site" and .project == "jfail" and has("remote"))' "$T/s/ref-journal.jsonl" 2>/dev/null | grep -c . || true)" = 0 ] && ok "(and no line of that push is in the journal)" || no "a journal line of the push exists: $(grep '"project":"jfail"' "$T/s/ref-journal.jsonl")"
+
 # origin took a commit on the site branch that the local one lacks: the push is rejected as non-fast-forward, the failure says to fetch and rebase; the release stands
 mkcut cutdiv; cutrun
 git clone -q "$O" "$T/cutdiv-o2" && git -C "$T/cutdiv-o2" checkout -q gh-pages && echo "elsewhere" >> "$T/cutdiv-o2/README.md" && git -C "$T/cutdiv-o2" commit -q -am "Site: edited elsewhere" && git -C "$T/cutdiv-o2" push -q origin gh-pages

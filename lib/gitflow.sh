@@ -111,7 +111,8 @@ verified() { local f; f=$(rec "$1"); [ -f "$f" ] && jq -r --arg c "$TESTCMD" --a
 # `local clean` accept a change of a run's refs that this journal explains, and name the verb, so the changes the lead made while
 # a run was out are not blamed on the executor. Append only, under flock; the guard (lib/guard.py) keeps an agent from writing it.
 # A failure here is a warning, never a failure of the verb: the work is done, only a later `local verify` would then want the lead's
-# changes explained. The one kind of line that no verb's own move stands behind is journal_reach's, below: the commits the lead made
+# changes explained. The call returns 0 then; a caller that must not claim a line it did not write sets JOURNAL_STRICT=1 for the call and gets the result of the append as
+# the return status (release site does, for the push of the site branch). The one kind of line that no verb's own move stands behind is journal_reach's, below: the commits the lead made
 # with git on a branch that a verb then deletes.
 journal_ref() { journal_line "$1" "$2" "${3:-}" "${4:-}" "$5" ''; }
 # journal_push REF OLD NEW VERB [AHEAD] -> the same for a ref of origin that VERB just pushed (NEW empty: deleted there). The line also
@@ -143,8 +144,8 @@ journal_push() {
 # alone for the lock cases, from another directory, so neither a second function that journal_line called nor a path to a file of lib/ would be there.
 journal_line() {
   dry_stop journal_line
-  local repo ref=$2 verb=$5 zero=0000000000000000000000000000000000000000 f=${DA_STATE:-}/ref-journal.jsonl
-  if [ "${3:-}" != - ]; then journal_line "$1" "$2" - '' "$5" "$6" "${7:-}" "${8:-}" <<<"${3:-$zero} ${4:-$zero}"; return 0; fi
+  local repo ref=$2 verb=$5 zero=0000000000000000000000000000000000000000 f=${DA_STATE:-}/ref-journal.jsonl jrc=0
+  if [ "${3:-}" != - ]; then journal_line "$1" "$2" - '' "$5" "$6" "${7:-}" "${8:-}" <<<"${3:-$zero} ${4:-$zero}"; return; fi
   repo=$(readlink -f "$1" 2>/dev/null) || repo=$1
   [ -n "${DA_STATE:-}" ] && case $ref in refs/heads/?*|refs/tags/?*) ;; *) false;; esac \
     && ( umask 077; flock 9 || exit 4
@@ -168,8 +169,8 @@ try:
     os.close(fd)
 except OSError as e:
     sys.exit("qargi: " + str(e))' "$f" ) 9> "$f.lock" \
-    || echo "qargi: warning: the ref journal could not be written for $ref ($verb)$([ $? != 4 ] || { command -v flock >/dev/null 2>&1 && echo ": flock on $f.lock failed" || echo ": the flock command (util-linux) is not installed"; }); a later 'qargi local verify' of a run prepared before this may not accept the change" >&2
-  return 0
+    || { jrc=$?; echo "qargi: warning: the ref journal could not be written for $ref ($verb)$([ "$jrc" != 4 ] || { command -v flock >/dev/null 2>&1 && echo ": flock on $f.lock failed" || echo ": the flock command (util-linux) is not installed"; }); a later 'qargi local verify' of a run prepared before this may not accept the change" >&2; }
+  [ -z "${JOURNAL_STRICT:-}" ] || [ "$jrc" = 0 ]   # best effort for every caller; a caller that sets JOURNAL_STRICT gets the append's own result (release site says whether the push was journaled)
 }
 # journal_warn_bad FILE -> nothing, or one line on stderr (once in a process) when FILE, the ref journal, has a line that is not JSON: a write that was
 # cut off, or an edit by hand. The readers of the journal skip such a line and read the others, so the one line is no reason to refuse every run; this says
