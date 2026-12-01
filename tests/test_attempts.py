@@ -1606,6 +1606,146 @@ if sys.argv[3] == 'member':
         # The lifecycle run beside it left a receipt; the legacy run left none.
         self.assertEqual(os.listdir(self.receipts), ["qargi.Def456.%s.json" % identity])
 
+    def outputs_run(self):
+        """A verified run whose live OUT, saved copy and retained copies each hold a side file."""
+        self.outcome_run()
+        retained = ["a1.saved.2", "a1.saved.10", "a2.saved.1"]   # in the order of their attempts and copies, not of their names
+        self.write(self.run / "out" / "proposed.diff", b"live\n")
+        self.write(self.state / "runs" / self.store.id / "out" / "proposed.diff", b"saved\n")
+        for name in retained:
+            self.write(Path(self.store.path) / name / "out" / "proposed.diff", b"retained\n")
+        return retained
+
+    def test_clean_outputs_names_every_generation_cleanup_deletes_in_the_place_it_is_in(self):
+        with self.locked():
+            retained = self.outputs_run()
+            self.assertTrue(retained)
+            expected = [("live", str(self.run / "out")), ("saved", str(self.state / "runs" / self.store.id / "out"))] \
+                + [(n, str(Path(self.store.path) / n / "out")) for n in retained]
+            out = self.store.clean_outputs()
+            self.assertEqual([(g["label"], g["out"]) for g in out["generations"]], expected)
+            self.assertEqual((out["pending"], out["discard"], out["kept"]), (False, None, None))
+            self.store.clean_begin()
+            self.store.clean_stage()
+            # Staged, the saved copy and the state are found where cleanup moved them; RUN is still where it was.
+            moved = [("live", str(self.run / "out")),
+                     ("saved", str(self.state / "runs" / (".clean." + self.store.id) / "out"))] \
+                + [(n, str(Path(self.store.path + ".clean") / n / "out")) for n in retained]
+            self.assertEqual([(g["label"], g["out"]) for g in self.store.clean_outputs()["generations"]], moved)
+            # Once RUN is being removed, only the generations that are still to be deleted are listed.
+            self.store.clean_work()
+            self.assertEqual([g["label"] for g in self.store.clean_outputs()["generations"]], ["saved"] + retained)
+
+    def test_cleanup_intent_carries_the_discard_decision_and_what_was_kept(self):
+        kept = {"live": "a" * 64, "saved": "b" * 64}
+        with self.locked():
+            self.outputs_run()
+            self.store.clean_begin(discard=True, kept=kept)
+            row = self.store.clean_pending()
+            self.assertEqual((row["discard"], row["kept"]), (True, kept))
+            self.assertEqual(self.store.clean_outputs()["discard"], True)
+            self.finish_clean()
+
+    def test_cleanup_intent_of_a_plain_clean_says_so(self):
+        with self.locked():
+            self.outputs_run()
+            self.store.clean_begin()
+            row = self.store.clean_pending()
+            self.assertEqual((row["discard"], row["kept"]), (False, None))
+            self.assertEqual(self.store.clean_outputs()["discard"], False)
+            self.finish_clean()
+
+    def test_cleanup_intent_refuses_a_malformed_record_of_what_was_kept(self):
+        with self.locked():
+            self.outputs_run()
+            for bad in ({"live": "short"}, {"../x": "a" * 64}, {"live": 5}, ["live"], {"live": "A" * 64}):
+                with self.subTest(bad=bad):
+                    with self.assertRaises(A.Refuse):
+                        self.store.clean_begin(kept=bad)
+                    self.assertIsNone(self.store.clean_pending())
+            self.store.clean_begin()
+            self.finish_clean()
+
+    def test_an_intent_without_a_record_of_what_was_kept_is_read_and_completed(self):
+        # What a version before the keeping of side files left: no discard decision and no kept record.
+        with self.locked():
+            self.outputs_run()
+            self.store.clean_begin()
+            row = self.store.clean_pending()
+            del row["discard"], row["kept"]
+            self.store._clean_commit(row)
+            out = self.store.clean_outputs()
+            self.assertEqual((out["pending"], out["discard"], out["kept"]), (True, None, None))
+            self.assertEqual(self.store.clean_pending(), row)
+            self.finish_clean()
+
+    def test_clean_outputs_lists_the_owned_run_where_cleanup_moved_it_and_never_a_replacement(self):
+        with self.locked():
+            retained = self.outputs_run()
+            self.store.clean_begin()
+            self.store.clean_stage()
+            row = self.store.clean_pending()
+            item = row["work"]["run"]
+            tomb = Path(self.store._work_tomb(item, row["identity"]))
+            # Stopped after clean_work moved RUN to its tombstone (before or after it recorded the phase): the tombstone's OUT is the live
+            # generation, and a directory made at RUN's name since is no generation of this run.
+            self.run.rename(tomb)
+            (self.run / "out").mkdir(parents=True)
+            self.write(self.run / "out" / "foreign.diff", b"not this run\n")
+            for phase in ("source", "staged"):
+                with self.subTest(phase=phase):
+                    item["phase"] = phase
+                    self.store._clean_commit(row)
+                    self.assertEqual([(g["label"], g["out"]) for g in self.store.clean_outputs()["generations"]][:1],
+                                     [("live", str(tomb / "out"))])
+            # A directory at the tombstone's name that the intent does not own is no generation either.
+            tomb.rename(tomb.with_name(tomb.name + ".moved"))
+            tomb.mkdir(mode=0o700)
+            (tomb / "out").mkdir()
+            self.assertEqual([g["label"] for g in self.store.clean_outputs()["generations"]], ["saved"] + retained)
+
+    def cli_clean(self, *args, data=None):
+        """attempts.py ARGS under the lock this test holds, its standard input a pipe that is written DATA and closed, or left open."""
+        proc = subprocess.Popen([sys.executable, "-I", str(ROOT / "lib/attempts.py"), *args], stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, pass_fds=(7,))
+        try:
+            if data is not None:
+                proc.stdin.write(data)
+                proc.stdin.close()
+            rc = proc.wait(timeout=30)   # a read of the open pipe would never end
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            if not proc.stdin.closed:
+                proc.stdin.close()
+            err = proc.stderr.read().decode()
+            proc.stdout.close()
+            proc.stderr.close()
+        return rc, err
+
+    def test_clean_begin_reads_standard_input_only_when_asked(self):
+        with self.locked():
+            self.outputs_run()
+            rc, err = self.cli_clean("clean-begin", str(self.run))
+            self.assertEqual(rc, 0, err)
+            row = self.store.clean_pending()
+            self.assertEqual((row["discard"], row["kept"]), (False, None))
+            self.finish_clean()
+
+    def test_clean_discard_takes_what_was_kept_with_kept_stdin(self):
+        kept = {"live": "d" * 64}
+        with self.locked():
+            self.outputs_run()
+            rc, err = self.cli_clean("clean-check", str(self.run), "--kept-stdin", data=b"{}")
+            self.assertEqual((rc, "attempts requires COMMAND RUN" in err), (1, True), err)
+            self.assertIsNone(self.store.clean_pending())
+            rc, err = self.cli_clean("clean-discard", str(self.run), "--kept-stdin", data=A.encode(kept))
+            self.assertEqual(rc, 0, err)
+            row = self.store.clean_pending()
+            self.assertEqual((row["discard"], row["kept"]), (True, kept))
+            self.finish_clean()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

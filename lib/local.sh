@@ -17,7 +17,7 @@
 #   local.sh close RUN_DIR --applied-by-am   mark a verified run whose patches the lead applied by hand (git am) closed: not open any more, files kept
 #   local.sh clean RUN_DIR [--discard] [--timings]   remove a collected, verified run and its temporary directory (--discard: whatever verify says); --timings: one `timings:` line,
 #                                        the seconds of each phase (checks, removal, prune; --applied and --stale: added up, runs=N), recorded in the run's registry line (clean_timings)
-#                                        a file OUT holds beside the standard set (proposed-*.diff, say) is copied to STATE/runs-kept/RUN-ID/ first, one `kept PATH: copied to DEST` line each, then a line saying to delete that directory when done (keep_side_files)
+#                                        a file OUT holds beside the standard set (proposed-*.diff, say), or that the saved copy of verify or a retained copy of an earlier attempt holds, is copied to STATE/runs-kept/RUN-ID/ first, one `kept PATH: copied to DEST` line each, then a line saying to delete that directory when done (keep_side_files)
 #   local.sh clean --applied --scratch DIR   remove every run under DIR whose work is applied and merged; keep and name the others, one line each (the registry is read once, the refs
 #                                        of the repository asked once for all the runs, and a legacy run whose refs changed is decided here and named with the one command to run)
 #   local.sh clean --applied --legacy --scratch DIR [--plan TOKEN --approved WORDS]   the legacy runs (no lifecycle marker) that are applied and merged: a plan and a token; with the
@@ -331,76 +331,231 @@ save_run() {
 }
 # saved_of RUN -> the lead's saved copy of RUN ($DA_STATE/runs/<run id>), when there is one (a directory, not a link)
 saved_of() { local d=$DA_STATE/runs/${1##*/}; case ${1##*/} in qargi.??????) ;; *) return 0;; esac; [ -d "$d" ] && [ ! -L "$d" ] && echo "$d"; return 0; }
-# keep_side_files RUN [DISCARD [OUT]]: before clean removes OUT, copy every regular file in it that is not part of the standard set (patches/, manifest.json, series.md,
-# log.txt, run.bundle, report.md, report.md.previous (the lead's set-aside of an earlier report), transcript, transcript.err) to $DA_STATE/runs-kept/<run id>/, at
-# the path it had in OUT (a member's proposed-*.diff, notes, a copy of a file it changed: what the lead may still need), and print one line for each, naming where
-# it went, once every copy has been made. OUT is RUN/out unless the third word names another: clean of a run whose directory is gone keeps from the saved copy of
-# verify ($DA_STATE/runs/<run id>/out), which that clean removes. A link is not copied (a link is no file of the member's work and is never followed). Both
-# jobs are done by lib/keep_files.py. The inventory must be complete: a directory that cannot be read or a size that cannot be taken is a failure, never an empty
-# list. A file over KEEP_LIMIT bytes cannot be kept, and a copy that fails (no room, a link in place of a directory below runs-kept or of the name itself, a file that
-# grew past the limit) leaves nothing of itself behind and touches no earlier copy of the name (the file is written aside and renamed when complete): each stops
-# clean before anything is removed (fail, naming the file, the fix and where the files copied so far are), so no file is lost for want of a copy. Under --discard
-# (DISCARD set) each is a warning and the discard goes on: the run is dropped on purpose. qargi never empties the directory: the last line names it for the lead
-# to remove when the files are no longer wanted.
+# keep_side_files RUN DISCARD [LABEL OUT]...: before clean removes the output of RUN, copy every regular file in it that is not part of the standard set (patches/,
+# manifest.json, series.md, log.txt, run.bundle, report.md, report.md.previous (the lead's set-aside of an earlier report), transcript, transcript.err) to
+# $DA_STATE/runs-kept/<run id>/, at the path it had in OUT (a member's proposed-*.diff, notes, a copy of a file it changed: what the lead may still need), and print one
+# line for each, naming where it went, once every copy has been made. Each LABEL OUT pair is a generation of the output that clean deletes (run_generations names them):
+# the live RUN/out (label live), the saved copy that verify made ($DA_STATE/runs/<run id>/out, label saved) and the copies of earlier attempts that the lifecycle retained
+# (label a<n>.saved.<k>). A file that only a saved generation holds (the live copy was removed or cut short after verify, which does not refresh the saved copy) is kept
+# like one of the live OUT; a name that has the same bytes in several generations is kept once; one that has other bytes in a later generation is kept again under the name
+# and a dot and the label of that generation, and when that name is itself a file the clean stops: one generation is never copied over another. A link is not copied (a
+# link is no file of the member's work and is never followed). The inventory of each generation and the copies are done by lib/keep_files.py. The inventory must be
+# complete: a directory that cannot be read or a size that cannot be taken is a failure, never an empty list. A file over KEEP_LIMIT bytes cannot be kept, and a copy that
+# fails (no room, a link in place of a directory below runs-kept or of the name itself, a file that grew past the limit) leaves nothing of itself behind and touches no
+# earlier copy of the name (the file is written aside and renamed when complete): each stops clean before anything is removed (fail, naming the file, the fix and where the
+# files copied so far are), so no file is lost for want of a copy. Under --discard (DISCARD set) each is a warning and the discard goes on: the run is dropped on purpose.
+# A name that runs-kept/<run id> holds already (a clean of the run that stopped or was refused kept it, or the lead changed a kept file since) is never copied over: when
+# the file there has the same bytes it is kept already (`kept PATH: already in DEST`), and when it has other bytes this copy takes the next free name, the name and a dot
+# and the label of its generation, then that and .2, .3 and so on.
+# qargi never empties the directory: the last line names it for the lead to remove when the files are no longer wanted.
 KEEP_LIMIT=$((64 * 1024 * 1024))
+# discard_hint TEXT: ` (TEXT)`, the hint that --discard is a way out of a refusal of keep_side_files, unless KEEP_PLAIN is set: the resume of a cleanup begun as a plain clean,
+# where --discard is refused
+KEEP_PLAIN=''
+discard_hint() { [ -n "$KEEP_PLAIN" ] || printf ' (%s)' "$1"; }
+# kept_dirs_plain DEST REL: succeeds when neither runs-kept, nor DEST, nor a directory of REL below DEST is a link, so that what is there can be read without following one
+kept_dirs_plain() {
+  local d=$1 r=$2
+  [ ! -L "$DA_STATE/runs-kept" ] && [ ! -L "$d" ] || return 1
+  while [ "$r" != "${r%/*}" ]; do r=${r%/*}; [ ! -L "$d/$r" ] || return 1; done
+  return 0
+}
+# gen_tag LABEL: how a message names the generation a file is of, when the files of several are listed (nothing for the live OUT)
+gen_tag() { case $1 in live) ;; saved) printf ' (saved copy)';; *) printf ' (retained copy %s)' "$1";; esac; }
+# file_sha OUT REL: the sha256 (hex) of the regular file OUT/REL, of no more than its first KEEP_LIMIT + 1 bytes; a link is no file and a file that cannot be read is a failure
+file_sha() {
+  local f=$1/$2 s
+  { [ -f "$f" ] && [ ! -L "$f" ] && [ -r "$f" ]; } || return 1
+  s=$(head -c $((KEEP_LIMIT + 1)) -- "$f" 2>/dev/null | sha256sum) || return 1
+  printf '%s\n' "${s%% *}"
+}
+# kept_entries OUT FILE: write to FILE one record, `REL NUL size NUL sha NUL`, for each file of the generation OUT that clean keeps (sha is - for one over KEEP_LIMIT bytes, which
+# is not read), in the order of lib/keep_files.py inventory. Returns 0 when the generation was inspected whole; 1 otherwise, with a line for each thing that could not be
+# inspected in KE_ERRS (the records of what could be are in FILE all the same). The digest of a generation, kept in the cleanup intent, is the sha256 of FILE: it changes when
+# a file is added, removed, grown or changed.
+kept_entries() {
+  local out=$1 file=$2 inv rc=0 sz rel sha
+  KE_ERRS=''
+  : > "$file" || { KE_ERRS="$out: no file could be made to list it in"; return 1; }
+  inv=$(mktemp "$DA_STATE/.keep-inventory.XXXXXX" 2>/dev/null) || { KE_ERRS="$out: no private file could be made in $DA_STATE to list it in"; return 1; }
+  KE_ERRS=$(python3 -I "$(dirname "$0")/keep_files.py" inventory "$out" 2>&1 >"$inv" </dev/null) || rc=$?
+  [ "$rc" = 0 ] || [ -n "$KE_ERRS" ] || KE_ERRS="$out: the inventory of it failed"
+  while IFS= read -r -d '' sz && IFS= read -r -d '' rel; do
+    if [ "$sz" -gt "$KEEP_LIMIT" ]; then sha=-
+    elif ! sha=$(file_sha "$out" "$rel"); then
+      KE_ERRS+="${KE_ERRS:+$'\n'}$(printf '%q' "$rel"): cannot be read"; rc=1; continue
+    fi
+    printf '%s\0%s\0%s\0' "$rel" "$sz" "$sha" >> "$file"
+  done < "$inv"
+  rm -f -- "$inv"
+  return "$rc"
+}
+# gen_digest OUT: the digest of what clean keeps of the generation OUT now (see kept_entries); fails when it cannot be inspected whole
+gen_digest() {
+  local f d
+  f=$(mktemp "$DA_STATE/.keep-entries.XXXXXX" 2>/dev/null) || return 1
+  if kept_entries "$1" "$f"; then d=$(sha256sum < "$f"); rm -f -- "$f"; printf '%s\n' "${d%% *}"
+  else rm -f -- "$f"; return 1; fi
+}
+# KEPT_JSON is set by keep_side_files to {generation label: digest} for each generation it inspected whole and copied from: what a cleanup intent records as kept
+KEPT_JSON='{}'
 keep_side_files() {
-  local run=$1 discard=${2:-} out=${3:-} id dest rel sz why nm nk=0 i n lines=() cr=() cn=() sofar='' inv='' errs='' rc=0 py res
-  py=$(dirname "$0")/keep_files.py
-  id=${run##*/}; [ -n "$out" ] || out=$run/out; dest=$DA_STATE/runs-kept/$id
+  local run=$1 discard=${2:-} id dest sz why nm tag nk=0 i g n ng lab out rel sha dst dn what multi='' kw=''
+  local lines=() gens=() cr=() cn=() ct=() cs=() cd=() ca=() rg=() rrel=() rsz=() rhash=() kd=()
+  local errs='' sofar='' res view kj='{}' ent crc ck cand k
+  local -A names=() firsts=() used=() had=() big=()
+  shift 2
+  id=${run##*/}; dest=$DA_STATE/runs-kept/$id
+  KEPT_JSON='{}'
   case $id in qargi.??????) ;; *) return 0;; esac
-  [ -d "$out" ] && [ ! -L "$out" ] || return 0
-  # the files to keep, by the name they have in OUT (a name with a control character is shown in the form printf %q gives it), from an inventory that was made whole or not at all
-  if inv=$(mktemp "$DA_STATE/.keep-inventory.XXXXXX" 2>/dev/null); then
-    errs=$(python3 -I "$py" inventory "$out" 2>&1 >"$inv" </dev/null) || rc=$?
-  else
-    inv=''; rc=1; errs="$out: no private file could be made in $DA_STATE to list it in"
-  fi
-  if [ "$rc" != 0 ]; then
-    [ -n "$errs" ] || errs="$out: the inventory of it failed"
+  while [ $# -ge 2 ]; do [ ! -d "$2" ] || [ -L "$2" ] || gens+=("$1" "$2"); shift 2; done
+  ng=$(( ${#gens[@]} / 2 ))
+  [ "$ng" -gt 0 ] || return 0
+  [ "$ng" -le 1 ] || multi=1
+  what="the output of $run"; if [ -z "$multi" ]; then what=${gens[1]}; fi
+  kw=$(mktemp -d "$DA_STATE/.keep-work.XXXXXX" 2>/dev/null) || fail "no private directory could be made in $DA_STATE to list $what in: nothing was removed. Fix the state directory, then clean again"
+  # the files to keep, by the name they have in OUT (a name with a control character is shown in the form printf %q gives it), from inventories that were made whole or not at all
+  for ((g = 0; g < ng; g++)); do
+    lab=${gens[2 * g]}; out=${gens[2 * g + 1]}
+    if kept_entries "$out" "$kw/$g"; then
+      ent=$(sha256sum < "$kw/$g"); kd[g]=${ent%% *}
+    else
+      while IFS= read -r why; do [ -n "$why" ] || continue; [ "$lab" = live ] || why="$lab: $why"; errs+="${errs:+$'\n'}$why"; done <<<"$KE_ERRS"
+    fi
+    while IFS= read -r -d '' rel && IFS= read -r -d '' sz && IFS= read -r -d '' sha; do
+      rg+=("$g"); rrel+=("$rel"); rsz+=("$sz"); rhash+=("$sha"); names["k:$rel"]=1
+    done < "$kw/$g"
+  done
+  if [ -n "$errs" ]; then
     errs=$(printf '%s\n' "$errs" | LC_ALL=C tr -d '\000-\011\013-\037\177' | head -n 10)
     n=$(printf '%s\n' "$errs" | grep -c .)
     if [ -z "$discard" ]; then
-      [ -z "$inv" ] || rm -f -- "$inv"
-      fail "could not inspect everything in $out, so what it holds cannot be kept: nothing was removed. Fix what cannot be read, or move the files out of the run, then clean again (--discard drops the run on purpose). Not inspected:
+      rm -rf -- "$kw"
+      fail "could not inspect everything in $what, so what it holds cannot be kept: nothing was removed. Fix what cannot be read, or move the files out of the run, then clean again$(discard_hint '--discard drops the run on purpose'). Not inspected:
 $errs"
     fi
     while IFS= read -r why; do echo "qargi: warning: could not inspect $why; whatever it holds is dropped with $run on purpose" >&2; done <<<"$errs"
     [ "$n" -lt 10 ] || echo "qargi: warning: at most ten lines of what could not be inspected are shown" >&2
   fi
-  if [ -n "$inv" ]; then
-    while IFS= read -r -d '' sz && IFS= read -r -d '' rel; do
-      nm=$rel; [ "$(printf '%s' "$rel" | LC_ALL=C tr -d '\000-\037\177')" = "$rel" ] || nm=$(printf '%q' "$rel")
-      if [ "$sz" -gt "$KEEP_LIMIT" ]; then
-        why="$nm is $sz bytes, over the $((KEEP_LIMIT / 1048576)) MiB that clean keeps"
+  # what is kept, and under which name: a name is kept once for each bytes it has; the first is kept as it is named, a later one with other bytes under the name and the label
+  for i in "${!rrel[@]}"; do
+    g=${rg[i]}; lab=${gens[2 * g]}; out=${gens[2 * g + 1]}; rel=${rrel[i]}; sz=${rsz[i]}; sha=${rhash[i]}
+    nm=$rel; [ "$(printf '%s' "$rel" | LC_ALL=C tr -d '\000-\037\177')" = "$rel" ] || nm=$(printf '%q' "$rel")
+    tag=''; [ -z "$multi" ] || tag=$(gen_tag "$lab")
+    if [ "$sha" = - ]; then   # over the limit: not read, not kept; the same name and size in another generation is the same refusal, said once
+      [ -z "${big["k:$rel $sz"]+x}" ] || continue
+      big["k:$rel $sz"]=1
+      why="$nm$tag is $sz bytes, over the $((KEEP_LIMIT / 1048576)) MiB that clean keeps"
+      [ -z "$discard" ] || { echo "qargi: warning: not kept: $why; it is dropped with $run" >&2; continue; }
+      rm -rf -- "$kw"
+      [ "$lab" = live ] && out=OUT
+      fail "$why: nothing was removed. Move it out of $out (or delete it), then clean again$(discard_hint '--discard drops it with the run')"
+    fi
+    [ -z "${had["k:$sha $rel"]+x}" ] || continue
+    dst=$rel
+    if [ -n "${firsts["k:$rel"]+x}" ]; then
+      dst=$rel.$lab
+      if [ -n "${names["k:$dst"]+x}" ] || [ -n "${used["k:$dst"]+x}" ]; then
+        why="$nm$tag has other bytes than the copy of the same name kept first, and $(printf '%q' "$dst"), the name for a second copy, is a file of its own"
         [ -z "$discard" ] || { echo "qargi: warning: not kept: $why; it is dropped with $run" >&2; continue; }
-        rm -f -- "$inv"
-        fail "$why: nothing was removed. Move it out of OUT (or delete it), then clean again (--discard drops it with the run)"
+        rm -rf -- "$kw"
+        fail "$why: nothing was removed. Move one of them out of the run, then clean again$(discard_hint '--discard drops it with the run')"
       fi
-      cr+=("$rel"); cn+=("$nm")
-    done <"$inv"
-    rm -f -- "$inv"
-  fi
-  [ "${#cr[@]}" -gt 0 ] || return 0
+    fi
+    # runs-kept may hold the name already (from a clean of the run that was stopped or refused, or a kept file the lead changed since): a file of other bytes there is never
+    # copied over, this copy takes the next free name (NAME.LABEL, NAME.LABEL.2, ...); one of the same bytes is kept already. A link or a directory at the name is left to the
+    # copy, which refuses it, naming it
+    ck=''; cand=$dst; k=1
+    if kept_dirs_plain "$dest" "$dst"; then
+      while [ -e "$dest/$cand" ] || [ -L "$dest/$cand" ]; do
+        if [ -f "$dest/$cand" ] && [ ! -L "$dest/$cand" ]; then
+          [ "$(file_sha "$dest" "$cand")" != "$sha" ] || { ck=1; break; }
+        elif [ "$cand" = "$dst" ]; then break
+        fi
+        while :; do
+          cand=$rel.$lab; [ "$k" = 1 ] || cand=$rel.$lab.$k; k=$((k + 1))
+          [ "$cand" != "$dst" ] && [ -z "${names["k:$cand"]+x}" ] && [ -z "${used["k:$cand"]+x}" ] && break
+        done
+      done
+    fi
+    dst=$cand
+    firsts["k:$rel"]=1; used["k:$dst"]=1; had["k:$sha $rel"]=1
+    cr+=("$rel"); cn+=("$nm"); ct+=("$tag"); cs+=("$out"); cd+=("$dst"); ca+=("$ck")
+  done
+  for ((g = 0; g < ng; g++)); do [ -z "${kd[g]:-}" ] || kj=$(jq -c --arg l "${gens[2 * g]}" --arg d "${kd[g]}" '. + {($l): $d}' <<<"$kj") || kj='{}'; done
+  rm -rf -- "$kw"
+  [ "${#cr[@]}" -gt 0 ] || { KEPT_JSON=$kj; return 0; }
   # the places they go to must not be links: checked here for the message, and again, without following one, by each copy
   why=''
   if [ -L "$DA_STATE/runs-kept" ]; then why="$DA_STATE/runs-kept is a link, so nothing can be kept in it"
   elif [ -L "$dest" ]; then why="$dest is a link, so nothing can be kept in it"; fi
   if [ -n "$why" ]; then
     [ -z "$discard" ] || { echo "qargi: warning: $why; $run is dropped on purpose" >&2; return 0; }
-    fail "$why: nothing was removed. Remove the link, or move the files out of OUT, then clean again (--discard drops them with the run)"
+    fail "$why: nothing was removed. Remove the link, or move the files out of OUT, then clean again$(discard_hint '--discard drops them with the run')"
   fi
   for i in "${!cr[@]}"; do
-    if ! res=$(umask 077; python3 -I "$py" copy "$KEEP_LIMIT" "$DA_STATE" "$id" "$out" "${cr[i]}" 2>&1 </dev/null); then
+    crc=0; view=''
+    dn=${cd[i]}; [ "$(printf '%s' "$dn" | LC_ALL=C tr -d '\000-\037\177')" = "$dn" ] && dn=$dest/$dn || dn=$(printf '%q' "$dest/$dn")
+    if [ -n "${ca[i]}" ]; then lines+=("kept ${cn[i]}${ct[i]}: already in $dn"); nk=$((nk + 1)); continue; fi
+    if [ "${cd[i]}" = "${cr[i]}" ]; then
+      res=$(umask 077; python3 -I "$(dirname "$0")/keep_files.py" copy "$KEEP_LIMIT" "$DA_STATE" "$id" "${cs[i]}" "${cr[i]}" 2>&1 </dev/null) || crc=$?
+    else
+      # a copy under another name than the one it has: it is made from a hard link of that name in a directory of its own (a link is made as a link, never followed), so that the
+      # one way to write a file below runs-kept stays the one that follows no link; the directory is made beside OUT (in RUN, or in the saved copy), on the file system of the file
+      if view=$(mktemp -d "${cs[i]%/*}/.keep-view.XXXXXX" 2>/dev/null) \
+        && { [ "${cd[i]}" = "${cd[i]%/*}" ] || mkdir -p -- "$view/${cd[i]%/*}"; } && ln -P -- "${cs[i]}/${cr[i]}" "$view/${cd[i]}" 2>/dev/null; then
+        res=$(umask 077; python3 -I "$(dirname "$0")/keep_files.py" copy "$KEEP_LIMIT" "$DA_STATE" "$id" "$view" "${cd[i]}" 2>&1 </dev/null) || crc=$?
+      else crc=1; res='no link to it could be made beside the others of the state'; fi
+      [ -z "$view" ] || rm -rf -- "$view"
+    fi
+    if [ "$crc" != 0 ]; then
       res=$(printf '%s' "$res" | LC_ALL=C tr -d '\000-\037\177')
-      why="could not keep ${cn[i]} in $dest (${res:-no room, or the state directory cannot be written})"
+      why="could not keep ${cn[i]}${ct[i]} in $dest (${res:-no room, or the state directory cannot be written})"
       [ "$nk" = 0 ] || sofar="; the files copied so far are in $dest"
       [ -z "$discard" ] || { echo "qargi: warning: $why; $run is dropped on purpose$sofar" >&2; continue; }
-      fail "$why: nothing was removed. Remove ${cn[i]} from $out or move it out of the run, then clean again (--discard drops it with the run)$sofar"
+      fail "$why: nothing was removed. Remove ${cn[i]} from ${cs[i]} or move it out of the run, then clean again$(discard_hint '--discard drops it with the run')$sofar"
     fi
-    lines+=("kept ${cn[i]}: copied to $([ "${cn[i]}" = "${cr[i]}" ] && printf '%s' "$dest/${cr[i]}" || printf '%q' "$dest/${cr[i]}")"); nk=$((nk + 1))
+    lines+=("kept ${cn[i]}${ct[i]}: copied to $dn"); nk=$((nk + 1))
   done
+  # what was kept is what the generations hold now: a file that was added, grown or changed while it was copied is not kept
+  for ((g = 0; g < ng; g++)); do
+    [ -n "${kd[g]:-}" ] || continue
+    if [ "$(gen_digest "${gens[2 * g + 1]}")" != "${kd[g]}" ]; then
+      why="${gens[2 * g + 1]} changed while its files were being kept"
+      [ -z "$discard" ] || { echo "qargi: warning: $why; $run is dropped on purpose" >&2; kj=$(jq -c --arg l "${gens[2 * g]}" 'del(.[$l])' <<<"$kj"); continue; }
+      fail "$why: nothing was removed. Clean again once nothing writes to the run"
+    fi
+  done
+  KEPT_JSON=$kj
   [ "${#lines[@]}" = 0 ] || printf '%s\n' "${lines[@]}"   # every name in them is plain or in the printf %q form: no control character
   [ "$nk" = 0 ] || echo "delete $dest when you no longer need these files (qargi never removes it)"
+  return 0
+}
+# kept_proved: succeeds when the cleanup intent (RKEPT, from run_generations) says that what every generation in RGENS holds now is what was kept of it: the digest it
+# recorded is the digest of the generation as it is. An intent that records none (a version before side files were kept), a file added, grown, changed or removed since, and a
+# generation that cannot be inspected whole prove nothing.
+kept_proved() {
+  local k want
+  for ((k = 0; k < ${#RGENS[@]}; k += 2)); do
+    want=$(jq -r --arg l "${RGENS[k]}" '.[$l] // ""' <<<"$RKEPT")
+    [ -n "$want" ] && [ "$(gen_digest "${RGENS[k + 1]}" 2>/dev/null)" = "$want" ] || return 1
+  done
+  return 0
+}
+# run_generations RUN: sets RGENS to the LABEL OUT pairs of every generation of the output of RUN that cleaning it deletes and that is still there (the live OUT, the saved copy of
+# verify, the retained copies of earlier attempts), live first. A lifecycle run's list is the lifecycle's (it knows where cleanup has moved what, and which are still to be
+# deleted); a legacy run has the live OUT and the saved copy.
+run_generations() {
+  local run=$1 j l o sv
+  RGENS=() RDISCARD=null RKEPT=null
+  if [ "$LC_SCHEMA" = true ]; then
+    j=$(lc clean-outputs "$run") || return 1
+    RDISCARD=$(jq -r '.discard' <<<"$j"); RKEPT=$(jq -c '.kept' <<<"$j")
+    while IFS= read -r -d '' l && IFS= read -r -d '' o; do RGENS+=("$l" "$o"); done < <(jq -j '.generations[] | .label, "\u0000", .out, "\u0000"' <<<"$j")
+  else
+    [ ! -d "$run/out" ] || [ -L "$run/out" ] || RGENS+=(live "$run/out")
+    sv=$(saved_of "$run"); [ -z "$sv" ] || RGENS+=(saved "$sv/out")
+  fi
   return 0
 }
 # The released recovery contract uses the registry's TMP, never RUN/tmpdir.
@@ -1587,6 +1742,14 @@ WRAP
     if [ "$LC_SCHEMA" = true ]; then
       pending_clean=$(lc clean-pending "$RUN") || exit 3
       if [ "$pending_clean" != null ]; then
+        # the cleanup was recorded by a clean that stopped: what OUT, the saved copy and the retained copies hold now (RUN where cleanup has put it) is kept again unless the
+        # record shows that exactly these contents were kept, so a file added or grown since is neither deleted unseen nor exempt from the limit. A cleanup begun as a plain
+        # clean is finished as one (--discard here is refused); one begun as a discard drops what it cannot keep only when this command says --discard too, since what it
+        # keeps now was never seen by that discard; a record of a version that carried no decision is finished by this command's
+        run_generations "$RUN" || exit 3
+        [ "$RDISCARD" != false ] || [ -z "$DISCARD" ] || die "the cleanup of $RUN began as a plain clean and is finished as one, so --discard is refused: run qargi local clean $RUN (a file it refuses, one over 64 MiB say, is moved out of the directory it names first)"
+        [ "$RDISCARD" != false ] || KEEP_PLAIN=1   # its refusals do not offer --discard
+        kept_proved || keep_side_files "$RUN" "$DISCARD" ${RGENS[@]+"${RGENS[@]}"}
         lc clean-stage "$RUN" >/dev/null || exit 3
         lc clean-work "$RUN" >/dev/null || exit 3
         scrub_ok_drop "$RUN"
@@ -1653,10 +1816,11 @@ WRAP
       fi
       tm_lap checks
       # the saved copy goes with the run, and its OUT may hold the only copy of a member's side file (a proposed diff): kept like a live OUT, before any cleanup is recorded
-      [ -z "$sv" ] || keep_side_files "$RUN" "$DISCARD" "$sv/out"
+      run_generations "$RUN" || exit 3
+      keep_side_files "$RUN" "$DISCARD" ${RGENS[@]+"${RGENS[@]}"}
       if [ "$LC_SCHEMA" = true ]; then
         clean_verb=clean-begin; [ -z "$DISCARD" ] || clean_verb=clean-discard
-        lc "$clean_verb" "$RUN" >/dev/null && lc clean-stage "$RUN" >/dev/null || exit 3
+        lc "$clean_verb" "$RUN" --kept-stdin <<<"$KEPT_JSON" >/dev/null && lc clean-stage "$RUN" >/dev/null || exit 3
       else
         [ -z "$sv" ] || rm -rf --one-file-system -- "$sv"
       fi
@@ -1730,10 +1894,12 @@ WRAP
     # in the clone's git configuration runs): removed with the run, so it is said
     read -r wtt wtu _ <<<"$wt"
     tm_lap checks
-    keep_side_files "$RUN" "$DISCARD"   # what the member left in OUT beside the standard set is copied to the state before OUT is removed
+    # what the member left in OUT beside the standard set is copied to the state before OUT is removed, with what the saved generations of it hold (they go with the run)
+    run_generations "$RUN" || exit 3
+    keep_side_files "$RUN" "$DISCARD" ${RGENS[@]+"${RGENS[@]}"}
     if [ "$LC_SCHEMA" = true ]; then
       clean_verb=clean-begin; [ -z "$DISCARD" ] || clean_verb=clean-discard
-      lc "$clean_verb" "$RUN" >/dev/null && lc clean-stage "$RUN" >/dev/null || exit 3
+      lc "$clean_verb" "$RUN" --kept-stdin <<<"$KEPT_JSON" >/dev/null && lc clean-stage "$RUN" >/dev/null || exit 3
     fi
     if [ "$LC_SCHEMA" = true ]; then lc clean-work "$RUN" >/dev/null || exit 3
     else
