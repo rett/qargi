@@ -339,6 +339,15 @@ GP=$(git -C "$R" rev-parse gh-pages)
   && ok "origin that does not answer but takes the push: the push is journaled from the remote-tracking ref, and the message says origin was not asked and promises nothing more" || no "unasked: rc=$rc $(cat "$T/o")"
 [ "$(jq -c --arg o "$G0" --arg n "$GP" 'select(.verb == "release:site" and .project == "unasked" and has("remote") and .old == $o and .new == $n)' "$T/s/ref-journal.jsonl" | wc -l)" = 1 ] && ok "(and the line is there)" || no "the journal line of the unasked push: $(grep unasked "$T/s/ref-journal.jsonl")"
 
+# the push of the site branch moves that branch only: with push.followTags set, an annotated tag on a commit of the site branch that origin lacks is not pushed with it
+mkcut follow
+git -C "$R" config push.followTags true; git -C "$R" tag -a site-mark -m "a tag on the site branch" "$G0"
+out=$($REL site 0.5.0 2>&1); t=$(tok <<<"$out")
+$REL site 0.5.0 --plan "$t" --approved go > "$T/o" 2>&1; rc=$?
+GP=$(git -C "$R" rev-parse gh-pages)
+[ $rc = 0 ] && [ "$GP" != "$G0" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GP" ] && ! ohas refs/tags/site-mark && [ -z "$(git -C "$O" tag -l)" ] \
+  && ok "with push.followTags set the site push takes no tag along: origin has the site branch and no tag" || no "followTags: rc=$rc tags on origin: $(git -C "$O" tag -l | paste -sd' ') $(cat "$T/o")"
+
 # origin took a commit on the site branch that the local one lacks: the push is rejected as non-fast-forward, the failure says to fetch and rebase; the release stands
 mkcut cutdiv; cutrun
 git clone -q "$O" "$T/cutdiv-o2" && git -C "$T/cutdiv-o2" checkout -q gh-pages && echo "elsewhere" >> "$T/cutdiv-o2/README.md" && git -C "$T/cutdiv-o2" commit -q -am "Site: edited elsewhere" && git -C "$T/cutdiv-o2" push -q origin gh-pages

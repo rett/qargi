@@ -589,7 +589,7 @@ release_site_run() {
     return 0
   fi
   [ "$mode" = push ] || echo "built the site of $VER on $SITE_BR at ${new:0:7}"
-  if pout=$(GIT_TERMINAL_PROMPT=0 g push -q origin "$new:refs/heads/$SITE_BR" 2>&1 </dev/null); then
+  if pout=$(GIT_TERMINAL_PROMPT=0 g push --no-follow-tags -q origin "$new:refs/heads/$SITE_BR" 2>&1 </dev/null); then
     echo "pushed $SITE_BR (${new:0:7}) to origin"
     jok=0; journal_push "refs/heads/$SITE_BR" "$srb0" "$new" "release:site" strict && jok=1   # the result of the append itself: a journal that could not be written is not claimed
     if [ "$jok" = 1 ]; then
