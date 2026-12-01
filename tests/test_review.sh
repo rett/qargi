@@ -771,7 +771,7 @@ out=$(cd "$RV3/clone" && $DA review save "$RV3" < "$MSG" 2>&1); rc=$?
 UNREL=$T/unrelated; mkdir -p "$UNREL"                  # a directory that is in no project
 OTH=$T/otherapp; git init -q -b master "$OTH"; git -C "$OTH" config user.name lead; git -C "$OTH" config user.email lead@example.net
 echo o > "$OTH/o.txt"; git -C "$OTH" add -A; git -C "$OTH" commit -q -m other; git -C "$OTH" branch develop
-jq -n --arg p "$OTH" '{schema:1, project:"other", methodology:"gitflow", repo:{url:"https://example.invalid/other.git", path:$p, long_lived:["master","develop"]}, test_command:"true"}' > "$T/c/projects/other.json"
+jq -n --arg p "$OTH" '{schema:1, project:"other", methodology:"gitflow", repo:{url:"https://example.invalid/other.git", path:$p, long_lived:["master","develop"]}, test_command:"true", cloud:{profile:"other-profile", workspace_id:"wrk_other"}}' > "$T/c/projects/other.json"
 setans '.models = {provider: {local: "claude-code", cloud: "claude-platform"}}'   # the answers as the original with a provider (a read-only run needs one)
 elsewhere() { ( cd "$UNREL" && env -u QARGI_PROJECT "$DA" "$@" 2>&1 ); }   # the lead somewhere that is in no project, with no QARGI_PROJECT
 inother() { ( cd "$OTH" && env -u QARGI_PROJECT "$DA" "$@" 2>&1 ); }       # the lead in a checkout of another stored project
@@ -830,6 +830,19 @@ out=$(inother review apply --from-saved "$IP8" --project other); rc=$?
 { [ $rc = 1 ] && grep -q "is not the project of" <<<"$out" && nobranch agent/projsaved; } && ok "review apply --from-saved refuses a --project that is not the run's" || no "from-saved mismatch: rc=$rc $out"
 out=$(elsewhere review apply --from-saved "$IP8"); rc=$?
 { [ $rc = 0 ] && [ "$(git -C "$A" rev-list --count "$dev..agent/projsaved")" = 2 ]; } && ok "review apply --from-saved from a directory in no project takes the project from the run" || no "from-saved elsewhere: rc=$rc $out"
+# the project of the directory the lead stands in may be bound to the cloud under another profile than the one in use: apply is local, takes its project from the run, and
+# does not look at that binding (it used to stop at "uses ant profile ..." before it looked the run up)
+incloud() { ( cd "$OTH" && env -u QARGI_PROJECT ANTHROPIC_PROFILE=app-profile "$DA" "$@" 2>&1 ); }   # in a cloud-bound checkout of another project, another profile in use
+out=$(incloud review check "$T/good"); rc=$?
+{ [ $rc = 1 ] && grep -q "project other uses ant profile other-profile" <<<"$out"; } && ok "(setup) a command of the cloud-bound checkout is refused when another ant profile is in use" || no "cloud setup: rc=$rc $out"
+RC1=$(newrun cloudlive)
+out=$(incloud review apply "$RC1"); rc=$?
+{ [ $rc = 0 ] && [ "$(git -C "$A" rev-list --count "$dev..agent/cloudlive")" = 2 ] && ! grep -q "ant profile" <<<"$out"; } \
+  && ok "review apply from an unrelated cloud-bound project applies the run to its own project" || no "apply in cloud-bound other: rc=$rc $out"
+RC2=$(newrun cloudsaved); IC2=$(basename "$RC2"); $DA local verify "$RC2" >/dev/null 2>&1; rm -rf "$RC2"
+out=$(incloud review apply --from-saved "$IC2"); rc=$?
+{ [ $rc = 0 ] && [ "$(git -C "$A" rev-list --count "$dev..agent/cloudsaved")" = 2 ] && ! grep -q "ant profile" <<<"$out"; } \
+  && ok "review apply --from-saved from an unrelated cloud-bound project applies the saved copy to its own project" || no "from-saved in cloud-bound other: rc=$rc $out"
 # the other run verbs never looked a project up from here: they give the same answer from a directory in no project
 RP9=$(newrun projverify)
 out=$(elsewhere local verify "$RP9"); rc=$?

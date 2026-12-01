@@ -1241,14 +1241,16 @@ def actor_check(argv):
 def preamble(argv):
     """What bin/qargi does before every command, in one process: the dev-run banner on stderr; the arguments resolved
     (resolve); the cloud binding of the project the command is about (none for qargi cloud itself, which manages the
-    bindings). On stdout, NUL-separated: project, profile, workspace id, then the resolved arguments. None (exit 2) when
-    resolve refused."""
+    bindings, and none for qargi review apply, which is about the project of the run and never calls the cloud: the project of
+    the directory it is run from must not decide whether it runs). On stdout, NUL-separated: project, profile, workspace id,
+    then the resolved arguments. None (exit 2) when resolve refused."""
     if P.banner():
         print("qargi: " + P.banner(), file=sys.stderr)
     r = resolve(argv)
     if r is None:
         return None
-    binding = cloud_binding(r) if r and r[0] not in ("cloud", "help", "version") else ("", "", "")
+    local_only = r[:2] == ["review", "apply"]
+    binding = cloud_binding(r) if r and r[0] not in ("cloud", "help", "version") and not local_only else ("", "", "")
     return list(binding) + r
 
 
