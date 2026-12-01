@@ -304,6 +304,14 @@ $DA packs render cpj build "$T/ocp" >/dev/null 2>&1 && [ -z "$(find "$T/ocp" -na
 $DA skill unlink cpy --scope project --project cpj >/dev/null && $DA skill remove cpy >/dev/null
 out=$($DA skill import "$T/src/cpy" --compatible any 2>&1); ctok=$(sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$out")
 $DA skill import "$T/src/cpy" --compatible any --plan "$ctok" --approved x >/dev/null 2>&1 && [ "$(rec skill sha256 cpy)" = "$(rec skill sha256 cpy2)" ] && ok "a pack copied out of the library is imported again under the same name" || no "same-name re-import: $out"
+# the review of a pack under a path with pattern characters counts its files and bytes as it does under a plain one: the record is no part of either
+# (find "$p" ! -path "$p/.pack.json" took the [ of the path for a pattern, so the exclusion failed and the record was counted)
+ODDC="$T/[sq]*odd/c"; mkdir -p "$ODDC/projects"
+QARGI_CONF=$ODDC $DA skill new oddlib --compatible any >/dev/null 2>&1; $DA skill new oddlib --compatible any >/dev/null 2>&1
+plain=$($DA skill show oddlib 2>&1 | grep '^files: ')
+odd=$(QARGI_CONF=$ODDC $DA skill show oddlib 2>&1 | grep '^files: ')
+{ [ -n "$plain" ] && [ "$plain" = "$odd" ] && [ -f "$ODDC/packs/skills/oddlib/.pack.json" ]; } && ok "the review of a library under a path with pattern characters ([sq]*odd) leaves the record out of the count: $odd" || no "files line: plain [$plain] odd [$odd]"
+rm -rf "$T/[sq]*odd" "$T/c/packs/skills/oddlib"
 # a .pack.json below the top level is skill content that nothing reads as a record: a finding, in the review of an import and of a check
 mkdir -p "$T/src/cpy/refs"; echo '{}' > "$T/src/cpy/refs/.pack.json"
 rm -rf "$T/c/packs/skills/cpy3"
