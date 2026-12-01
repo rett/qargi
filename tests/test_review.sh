@@ -634,6 +634,9 @@ setans '.review.trailer_policy = "none"'
 setans '.review.scrub = "exit 1"'; mkdir -p "$T/rep2"; printf '# Findings\n\nnone\n\n# Checked\n\nnothing\n\nverdict: accept\n' > "$T/rep2/report.md"; printf '{"status":"DONE","commits":[]}\n' > "$T/rep2/manifest.json"
 out=$($DA review check "$T/rep2" 2>&1); rc=$?
 { [ $rc = 0 ] && ! grep -q '^scrub:' <<<"$out"; } && ok "a report-only run is not scrubbed" || no "report scrub: rc=$rc $out"
+# and its check says nothing on standard error: the test for patches went into OUT/patches, which a report-only OUT does not have ("cd: .../patches: No such file or directory")
+err=$($DA review check "$T/rep2" 2>&1 >/dev/null); rc=$?
+{ [ $rc = 0 ] && [ -z "$err" ]; } && ok "the check of a report-only OUT (no patches/) prints nothing on standard error" || no "report-only stderr: rc=$rc [$err]"
 # a member's own check (the member mark in its environment) neither runs the command nor makes the checkout, and does not fail for it
 MK=$T/scrub-ran; setans '.review.scrub = "touch '"$MK"'; exit 1"'
 R41=$(newrun membercheck)
