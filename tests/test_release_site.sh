@@ -279,6 +279,36 @@ out=$($REL site 0.6.0 --plan "$CT" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(git -C "$R" rev-parse gh-pages)" = "$GK" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GK" ] && [ "$(git -C "$R" log --format=%s gh-pages | grep -c '^Site: built from release 0.6.0$')" = 1 ] && [ "$(cutstate)" = "start:done push:done finish:done site:done" ] \
   && grep -q "^pushed gh-pages (${GK:0:7}) to origin" <<<"$out" && ok "the retry with the cut token pushes the commit made earlier (no second commit), and the cut is complete" || no "retry after the refusal: rc=$rc $out; $(cutstate)"
 
+# a cut approved with the push of the site branch (site_push true) never records the site step done without a push: after the release push the site push is refused, then the origin
+# remote is removed here; the retry with the cut token leaves the step pending and says why (it did not take the missing origin for a local-only success), and once origin is back
+# and takes the push the cut is complete
+mkcut cutgone; cutrun
+mkdir -p "$O/hooks"; printf '#!/bin/sh\nwhile read -r old new ref; do [ "$ref" != refs/heads/gh-pages ] || { echo "the site branch is refused here" >&2; exit 1; }; done\nexit 0\n' > "$O/hooks/pre-receive"; chmod +x "$O/hooks/pre-receive"
+out=$($REL finish 0.6.0 --plan "$CT" 2>&1); rc=$?
+GK=$(git -C "$R" rev-parse gh-pages)
+[ $rc = 1 ] && [ "$GK" != "$G0" ] && [ "$(cutstate)" = "start:done push:done finish:done site:pending" ] || no "(setup) the refused site push of cutgone: rc=$rc $out; $(cutstate)"
+git -C "$R" remote remove origin; rm -f "$O/hooks/pre-receive"
+out=$($REL site 0.6.0 --plan "$CT" 2>&1); rc=$?
+[ $rc != 0 ] && [ "$(cutstate)" = "start:done push:done finish:done site:pending" ] && grep -qi "origin" <<<"$out" && ! grep -q "nothing was pushed" <<<"$out" && ! grep -q "is complete: every step is done" <<<"$out" && [ "$(git -C "$O" rev-parse gh-pages)" = "$G0" ] \
+  && ok "a cut that approved the push of the site branch: with origin gone the retry leaves the site step pending, exits non-zero and says why" || no "missing origin on the retry: rc=$rc $out; $(cutstate)"
+git -C "$R" remote add origin "$O"
+out=$($REL site 0.6.0 --plan "$CT" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GK" ] && [ "$(cutstate)" = "start:done push:done finish:done site:done" ] \
+  && ok "with origin back the retry pushes the commit made earlier and the cut is complete" || no "retry with origin back: rc=$rc $out; $(cutstate)"
+# origin that vanishes after the commit of the site step was made (the gate has passed by then) leaves the step pending all the same, and finish says the release stands. A git in front
+# of the real one makes `git remote get-url origin` fail from the moment the site branch is moved
+mkdir -p "$T/shim2"
+printf '#!/usr/bin/env bash\ncase " $* " in *" update-ref refs/heads/gh-pages "*) : > "%s/gone.flag";; esac\nif [ -f "%s/gone.flag" ]; then case " $* " in *" remote get-url origin"*) exit 2;; esac; fi\nexec "%s" "$@"\n' "$T" "$T" "$RG" > "$T/shim2/git"; chmod +x "$T/shim2/git"
+rm -f "$T/gone.flag"
+mkcut cutrace; cutrun
+out=$(PATH=$T/shim2:$PATH $REL finish 0.6.0 --plan "$CT" 2>&1); rc=$?
+rm -f "$T/gone.flag"; GK=$(git -C "$R" rev-parse gh-pages)
+[ $rc = 1 ] && ohas refs/tags/0.6.0 && [ "$GK" != "$G0" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$G0" ] && [ "$(cutstate)" = "start:done push:done finish:done site:pending" ] && ! grep -q "is complete: every step is done" <<<"$out" \
+  && grep -q "^qargi: the release 0.6.0 is done and pushed and stands; only its site step failed" <<<"$out" \
+  && ok "origin that goes away after the site commit leaves the site step of the cut pending: the release stands, the commit stays local" || no "origin gone after the commit: rc=$rc $out; $(cutstate)"
+out=$($REL site 0.6.0 --plan "$CT" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GK" ] && [ "$(cutstate)" = "start:done push:done finish:done site:done" ] && ok "and the retry with origin there pushes it" || no "retry after the vanished origin: rc=$rc $out; $(cutstate)"
+
 # origin took a commit on the site branch that the local one lacks: the push is rejected as non-fast-forward, the failure says to fetch and rebase; the release stands
 mkcut cutdiv; cutrun
 git clone -q "$O" "$T/cutdiv-o2" && git -C "$T/cutdiv-o2" checkout -q gh-pages && echo "elsewhere" >> "$T/cutdiv-o2/README.md" && git -C "$T/cutdiv-o2" commit -q -am "Site: edited elsewhere" && git -C "$T/cutdiv-o2" push -q origin gh-pages

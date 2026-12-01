@@ -473,6 +473,16 @@ site_remote_has() {
     found) if [ "$RTIP" = "$1" ] || { g cat-file -e "$RTIP^{commit}" 2>/dev/null && g merge-base --is-ancestor "$1" "$RTIP"; }; then SP=yes; fi;;
   esac
 }
+# site_record_done -> records the site step done in the cut (cut_done), for the two ends that made no push: the build was there already, or the repository has no origin. A cut that
+# approved the push of the site branch (site_push true) does not record it without an origin: the step stays pending and the verb exits 1. cut_site_why refuses that before the build;
+# this is the same rule for an origin that went away after it.
+site_record_done() {
+  if [ -n "$CUT" ] && [ "$(cut_get '.site_push // false')" = true ] && ! g remote get-url origin >/dev/null 2>&1; then
+    echo "qargi: the cut approved the push of $SITE_BR to origin, and the repository has no origin remote now: the site step is not recorded done. Add origin again and run it again with the cut's token: qargi release site $VER --plan $PLAN_ARG" >&2
+    exit 1
+  fi
+  cut_done site "" "$tc"
+}
 # release_site_run -> `release site` whole: the checks, the plan (and its token), and with the approval the commit on the site branch, the journal line for the push, and the push
 # of the site branch to origin. It is the verb's body, and `finish` runs it too, in a subshell, as the last step of a cut that has a site step (release_finish_tail): the
 # plan is printed and the step_gate is the cut's, so the one approval of the cut covers it. It dies (exit 1) when the build or the push fails; the commit then stays on the
@@ -517,7 +527,7 @@ release_site_run() {
     elif [ "$SP" = no ]; then mode=push
     else
       echo "the site on $SITE_BR (at ${s0:0:7}) is already the build of $VER: nothing to commit"
-      if [ -n "$CUT" ]; then step_gate site ''; cut_done site "" "$tc"; fi
+      if [ -n "$CUT" ]; then step_gate site ''; site_record_done; fi
       exit 0
     fi
     tree=$(g rev-parse "$s0^{tree}")
@@ -560,7 +570,7 @@ release_site_run() {
   if [ "$srb0" = - ]; then
     echo "built the site of $VER on $SITE_BR at ${new:0:7}; nothing was pushed"
     echo "the repository has no origin remote: push $SITE_BR where the site is deployed from"
-    cut_done site "" "$tc"
+    site_record_done
     return 0
   fi
   jok=0; journal_push "refs/heads/$SITE_BR" "$srb0" "$new" "release:site" ahead && jok=1
@@ -989,6 +999,13 @@ fix_scan() {
     { [ "${ps[0]}" = 0 ] && [ "${ps[1]}" = 0 ]; } || FIX_OUT+=("${c:0:7}")
   done
 }
+# cut_site_why -> sets CW_CODE, CW_ARGS and CW_TEXT as cut_why does, when the cut approved the push of the site branch (site_push true) and there is no origin to push it to now:
+# the step is not done without that push, so it stays pending. A plan of `release site` of its own, made and approved with no origin, keeps its local-only result.
+cut_site_why() {
+  g remote get-url origin >/dev/null 2>&1 && return 0
+  CW_CODE=cut-not-covering CW_ARGS=(step=site)
+  CW_TEXT="the cut approved the push of $SITE_BR to origin, and this repository has no origin remote now, so the step stays pending (it is not done without that push; add origin again and run it with the cut's token)"
+}
 # cut_why STEP OWN_TOKEN -> sets CW_CODE (empty when the cut may stand in for this step now; else the refusal code: cut-not-covering, cut-branch-moved), CW_ARGS (the
 # fields of that code besides the verb) and CW_TEXT (what is particular: the heads, the sentence step_gate adds to the refusal). It reads what the verb has at that point:
 # h and second (push, finish), tc (site).
@@ -1024,6 +1041,7 @@ cut_why() {
         return 0
       fi
       if [ "$(cut_get '.site_push // false')" != true ]; then CW_CODE=cut-not-covering CW_ARGS=(step=site) CW_TEXT="the cut was approved without the push of the site branch (its plan said nothing is pushed, or the repository had no origin then), so its approval does not cover a site step that pushes"; return 0; fi
+      cut_site_why; [ -z "$CW_CODE" ] || return 0
       [ "$tc" = "$(cut_get '.done.finish.commit // empty')" ] || { CW_CODE=cut-branch-moved CW_ARGS=(ref="$VER") CW_TEXT="the tag $VER is at ${tc:0:7}, not the commit ($(cut_get '.done.finish.commit // empty' | cut -c1-7)) that the cut's finish tagged"; };;
   esac
 }
