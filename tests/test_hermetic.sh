@@ -676,6 +676,78 @@ lint=$(python3 -I tests/hermetic_lint.py "$T/lintcont" 2>&1)
 grep -q '^test_quoteopen.sh' <<<"$lint" && no "lint flags a wait in a loop that a here-document before a string holds open: $(grep '^test_quoteopen' <<<"$lint")" \
   || ok "lint: a done in the body of a here-document that starts before a string of several lines closes no loop: the wait in the loop is not a finding"
 
+# Bash folds a backslash at the end of a line of an unquoted here-document before it compares the line with the delimiter, so the two lines `tr\` and `ue` close a
+# here-document that `<<true` opens; a quoted delimiter (<<'true', <<\true) reads the body as it is, and an even run of backslashes folds nothing. The first sample
+# is a loop whose here-document the folded lines close, then the real `done`, a `true` command and a fixed wait that must be found (the physical-line search used
+# `true` for the delimiter and took the real `done` for text), and the same with <<- (the tabs at the start of the folded line are stripped); the second has the lines
+# of a quoted body, of a body with two backslashes, and of a <<- body whose second line has tabs (not stripped, so no fold makes the delimiter), where a `done` is text and
+# the wait in the loop is not a finding.
+mkdir -p "$T/lintfold"
+sed 's/SLEEP/sleep/g' > "$T/lintfold/test_fold.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: an unquoted here-document that two lines of a folded delimiter close, the done of the loop, then a fixed wait. Not run.
+. tests/hermetic.sh
+for item in one; do
+  cat <<true
+tr\
+ue
+done
+true
+SLEEP 1
+for item in one; do
+  cat <<-true
+	tr\
+ue
+done
+SLEEP 1
+EOF
+sed 's/SLEEP/sleep/g' > "$T/lintfold/test_foldquoted.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: quoted or unfolded here-document bodies hold a done that closes no loop. Not run.
+. tests/hermetic.sh
+for item in one; do
+  cat <<'true'
+tr\
+ue
+done
+true
+  cat <<\true
+tr\
+ue
+done
+true
+  cat <<true
+tr\\
+ue
+done
+true
+  SLEEP 0.1
+done
+for item in one; do
+  cat <<-true
+	tr\
+		ue
+x\
+	true
+done
+	true
+  SLEEP 0.1
+done
+EOF
+lint=$(python3 -I tests/hermetic_lint.py "$T/lintfold" 2>&1)
+[ "$(grep -c '^test_fold.sh:[0-9]*: sleep:' <<<"$lint")" = 2 ] && grep -q '^test_fold.sh:10: sleep:' <<<"$lint" && grep -q '^test_fold.sh:16: sleep:' <<<"$lint" \
+  && ok "lint: a fixed wait after a loop that the folded lines of an unquoted here-document delimiter (tr\\ ue, and with <<-) leave to a real done is found, two of two" || no "lint: folded here-document waits found: $lint"
+grep -q '^test_foldquoted.sh' <<<"$lint" && no "lint flags a wait in a loop whose quoted or unfolded here-document body holds a done: $(grep '^test_foldquoted' <<<"$lint")" \
+  || ok "lint: a quoted delimiter, an even run of backslashes and a <<- line that went on read the body as bash does: no fold, the done in the body closes no loop"
+python3 -I - <<'PY' && ok "lint: heredoc_bodies ends a body at the folded delimiter and keeps the physical line where it ended" || no "lint: heredoc_bodies folding"
+import sys
+sys.path.insert(0, "tests")
+import hermetic_lint as h
+lines = ["a", "tr\\", "ue", "z", "true"]
+assert h.heredoc_bodies(lines, 0, [(False, "true", False, True)]) == ([(0, 1)], 3)
+assert h.heredoc_bodies(lines, 0, [(False, "true", False, False)]) == ([(0, 4)], 5)
+PY
+
 # CONTRIBUTING.md lists the rules of the lint and the legacy lint: a rule added to the code must be named there
 missing=''
 for r in $(python3 -I -c 'import sys; sys.path.insert(0, "tests"); import hermetic_lint; print(*hermetic_lint.RULES)'); do
