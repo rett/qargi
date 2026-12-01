@@ -478,6 +478,26 @@ out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
 prep "$T/r" hd10 review; task
 out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q '^ARGV=' <<<"$out"; } && ok "a read-only run of the same runtime outside the hidden place goes on" || no "hidden ro outside: rc=$rc $out"
+# a TMP that was moved into the hidden place and left as a link is refused for the hidden place it names (it is no longer the directory prepare made either, but the
+# refusal that says where the member would not see it comes first, as case 15 of the conformance suite expects); one linked to a place that is not hidden is refused
+# as a replaced TMP
+setprov fakehidtmp
+prep "$T/r" hd11; task; AWAY=$HID/tmp.moved
+mv "$TMP" "$AWAY"; ln -s "$AWAY" "$TMP"
+out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
+{ [ "$rc" = 2 ] && grep -qF "TMP $TMP (its real path $AWAY) lies under $HID" <<<"$out" && ! grep -q '^ARGV=' <<<"$out" && ! grep -q Traceback <<<"$out"; } \
+  && ok "hidden paths: a TMP that is a link into the hidden place is refused naming the TMP (dry run)" || no "hidden tmp link, dry: rc=$rc $out"
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 2 ] && grep -qF "TMP $TMP (its real path $AWAY) lies under $HID" <<<"$out" && [ ! -e "$RUN/dispatch.json" ] && [ ! -e "$OUT/transcript" ]; } \
+  && ok "and a real run starts nothing" || no "hidden tmp link, run: rc=$rc $out"
+rm -f "$TMP"; mv "$AWAY" "$TMP"
+out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -q '^ARGV=' <<<"$out"; } && ok "and with the directory back the run goes on" || no "hidden tmp back: rc=$rc $out"
+AWAY=$T/tmp.moved.elsewhere; mv "$TMP" "$AWAY"; ln -s "$AWAY" "$TMP"
+out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
+{ [ "$rc" = 2 ] && grep -q 'a link' <<<"$out" && ! grep -q 'lies under' <<<"$out"; } \
+  && ok "a TMP that is a link to a place that is not hidden is refused as a replaced TMP" || no "tmp link elsewhere: rc=$rc $out"
+rm -f "$TMP"; mv "$AWAY" "$TMP"
 setprov fakecmd
 
 # --- the shipped codex runtime: the argv of each class comes from its data alone (a fake codex on PATH; nothing reaches the vendor) ----------
