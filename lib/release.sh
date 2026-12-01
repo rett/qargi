@@ -1016,6 +1016,13 @@ cut_why() {
       elif [ "$(sha_of master)" != "$(cut_get .master_sha)" ]; then CW_CODE=cut-branch-moved CW_ARGS=(ref=master) CW_TEXT="master is at $(sha_of master | cut -c1-7), not at $(cut_get .master_sha | cut -c1-7) where the plan showed it"
       elif [ "$second" != "$(cut_get .second)" ]; then CW_CODE=cut-not-covering CW_ARGS=(step=finish) CW_TEXT="the second merge goes into $second, the plan said $(cut_get .second)"; fi;;
     site)
+      # the cut approved one site step, and a step that ran is done: its token must not build and push the site of this tag again (after a later release that would put this
+      # release back on top of the site and push it). A step that failed or is still pending has no record and is retried under the cut.
+      if jq -e '.done.site != null' "$CUTREC" >/dev/null 2>&1; then
+        CW_CODE=cut-not-covering CW_ARGS=(step=site)
+        CW_TEXT="the site step of the cut is done already ($(jq -r '.done.site | "at " + (.at // "?") + ", via " + (.via // "?") + (if (.commit // "") != "" then ", the tag commit " + .commit[0:7] else "" end)' "$CUTREC")): the cut approved one site step and it ran, so its token does not build and push the site again"
+        return 0
+      fi
       if [ "$(cut_get '.site_push // false')" != true ]; then CW_CODE=cut-not-covering CW_ARGS=(step=site) CW_TEXT="the cut was approved without the push of the site branch (its plan said nothing is pushed, or the repository had no origin then), so its approval does not cover a site step that pushes"; return 0; fi
       [ "$tc" = "$(cut_get '.done.finish.commit // empty')" ] || { CW_CODE=cut-branch-moved CW_ARGS=(ref="$VER") CW_TEXT="the tag $VER is at ${tc:0:7}, not the commit ($(cut_get '.done.finish.commit // empty' | cut -c1-7)) that the cut's finish tagged"; };;
   esac

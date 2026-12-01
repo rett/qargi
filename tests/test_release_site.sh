@@ -236,6 +236,15 @@ GK=$(git -C "$R" rev-parse gh-pages)
 [ "$(jq -c 'select(.verb == "release:site" and .project == "cutok" and .remote == "origin") | .ahead' "$T/s/ref-journal.jsonl" | paste -sd' ')" = true ] && ok "the push of the site branch is journaled with \"ahead\": true" || no "ahead: $(grep release:site "$T/s/ref-journal.jsonl")"
 [ "$(leftovers)" = 0 ] && [ "$(git -C "$R" worktree list | wc -l)" = 1 ] && ok "no worktree and no extracted tag is left" || no "left: $(ls "$T/s") $(git -C "$R" worktree list)"
 out=$($REL status 0.6.0 2>&1); grep -qx "site: pushed" <<<"$out" && ok "status: site: pushed" || no "status after the cut: $out"
+# the site step of the cut is done: its token does not run it again. A later release changed the site (here site.json names 0.7.0, pushed); the old token must not put
+# release 0.6.0 back on top of it and push that
+git -C "$R" worktree add -q "$T/laterwt" gh-pages && jq '.release = "0.7.0"' "$T/laterwt/site/site.json" > "$T/later.json" && cp "$T/later.json" "$T/laterwt/site/site.json" \
+  && git -C "$T/laterwt" commit -q -am "Site: built from release 0.7.0" && git -C "$R" worktree remove "$T/laterwt" && git -C "$R" push -q origin gh-pages
+GL=$(git -C "$R" rev-parse gh-pages); before=$(cutstate)
+out=$($REL site 0.6.0 --plan "$CT" 2>&1); rc=$?
+[ $rc != 0 ] && grep -q "the site step of the cut is done already (at [0-9T:Z-]*, via cut, the tag commit " <<<"$out" && grep -q "cut-not-covering" <<<"$out" && [ "$(git -C "$R" rev-parse gh-pages)" = "$GL" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GL" ] \
+  && [ "$(git -C "$R" show gh-pages:site/site.json | jq -r .release)" = 0.7.0 ] && [ "$(cutstate)" = "$before" ] \
+  && ok "the token of a cut whose site step is done does not run it again: the later release stays on the site branch and on origin, and the refusal says what was recorded" || no "the done site step again: rc=$rc $out"
 
 # the site build fails after the release push: the release stands, finish says what failed and the retry, and exits non-zero; the retry with the cut token pushes the site
 mkcut cutbad broken; cutrun

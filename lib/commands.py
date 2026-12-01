@@ -1073,7 +1073,8 @@ COMMANDS = {
                                "without an origin the commit is made, nothing is pushed or journaled for origin, and it says so. If the push fails the commit stays on the local site branch, "
                                "the verb says so, prints the git push command for you to run and exits 1; run the verb again and, the branch being the build of VERSION already but not on origin, "
                                "its plan pushes that commit (nothing new is committed). Nothing is committed or pushed when the build is already there and origin has it. "
-                               "It is also the step of the cut that finish runs itself (see release finish); under the cut it takes --plan CUT_TOKEN alone. Refused when the branch is checked out somewhere, "
+                               "It is also the step of the cut that finish runs itself (see release finish); under the cut it takes --plan CUT_TOKEN alone, and runs once: a site step that the cut has recorded as done is refused (cut-not-covering, with the recorded result), a failed or pending one is retried. "
+                               "Refused when the branch is checked out somewhere, "
                                "when the tag is missing and when the build reports an error; refused (exit 2) in a member run and when QARGI_NESTED is set."),
                          examples=["qargi release site 0.2.3", "qargi release site 0.2.3 --plan TOKEN --approved \"yes, commit the site\""]),
         },
