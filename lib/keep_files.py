@@ -15,8 +15,10 @@
       as is the source. The bytes go to a fresh file in STATE/runs-kept/ID (mode 600, O_EXCL), at most LIMIT of them (a
       file that grows past it while it is read is refused), and a rename publishes the file only when the copy is
       complete: a copy that fails leaves no temporary file, and an earlier copy of the same name is neither truncated nor
-      removed. A destination name that is a link or a directory is refused, never followed or replaced. Exit 0 on success,
-      1 with the reason on standard error.
+      removed. The file is synced before the rename, its directory after it, and the parent of each directory the copy
+      makes after it is made, so a copy that returned 0 survives a crash. A destination name that is a link or a
+      directory is refused, never followed or replaced. Exit 0 on success, 1 with the reason on standard error (a sync
+      that fails included).
 
 Standard library only; start it as `python3 -I`.
 """
@@ -127,10 +129,13 @@ def inventory(out):
 
 
 def make_dir(parent_fd, name, path):
+    """The directory `name` in parent_fd, made (mode 700) when it is missing; a directory it makes is durable: the parent is synced."""
     try:
         os.mkdir(name, 0o700, dir_fd=parent_fd)
     except FileExistsError:
         pass
+    else:
+        os.fsync(parent_fd)
     return open_dir(parent_fd, name, path)
 
 
@@ -207,6 +212,10 @@ def copy(limit, state, rid, out, rel):
         tmp_fd = None
         os.rename(tmp_name, final, src_dir_fd=idd, dst_dir_fd=dd)
         tmp_name = None
+        # the published name is durable once its directory is synced (and the directory the temporary name left, when it is another)
+        os.fsync(dd)
+        if idd != dd:
+            os.fsync(idd)
     finally:
         if tmp_fd is not None:
             os.close(tmp_fd)
