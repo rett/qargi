@@ -523,23 +523,58 @@ site_status() {
   esac
   echo "site: built at ${c:0:7}, not pushed$why"
 }
-# site_remote_has COMMIT -> SP: yes when origin has COMMIT (its branch is there, at the commit or past it), no when it does not (or origin did not say: the push is then tried),
-# none when the repository has no origin. Asks the live origin (remote_tip).
+# site_remote_has COMMIT -> SP: yes when every address a push to origin goes to (site_dest: SD_RAW) has COMMIT on the site branch (at it, or past it with that tip here), no
+# when one of them lacks it or did not answer (RWHY then says which address, as dest_spell shows it, and why: the push is then tried), none when the repository has no origin.
+# Each push address is asked live (git ls-remote, at most QARGI_REMOTE_TIMEOUT seconds, 10 by default) through a remote that only that command knows, defined in its
+# environment (GIT_CONFIG_COUNT), so the address and its credentials are in no argument list. The fetch address is not asked: the push need not have gone there.
 site_remote_has() {
-  SP=no
-  remote_tip "$SITE_BR"
-  case $RSTATE in
-    none) SP=none;;
-    found) if [ "$RTIP" = "$1" ] || { g cat-file -e "$RTIP^{commit}" 2>/dev/null && g merge-base --is-ancestor "$1" "$RTIP"; }; then SP=yes; fi;;
-  esac
+  local u d name n out rc tip
+  SP=no RWHY=''
+  site_dest
+  [ "$SD_PUSH" = true ] || { SP=none; return 0; }
+  command -v timeout >/dev/null 2>&1 || { RWHY="no timeout command to bound the check"; return 0; }
+  [ "${#SD_RAW[@]}" -gt 0 ] || { RWHY="origin has no push address"; return 0; }
+  n=${GIT_CONFIG_COUNT:-0}; [[ $n =~ ^[0-9]+$ ]] || n=0
+  name=qargi-site-dest-$$
+  for u in "${SD_RAW[@]}"; do
+    d=$(dest_spell "$u")
+    out=$(env GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=$((n + 1)) "GIT_CONFIG_KEY_$n=remote.$name.url" "GIT_CONFIG_VALUE_$n=$u" \
+            timeout "${QARGI_REMOTE_TIMEOUT:-10}" git -C "$REPO" ls-remote "$name" "refs/heads/$SITE_BR" 2>&1 </dev/null) && rc=0 || rc=$?
+    out=${out//"$u"/"$d"}
+    if [ "$rc" = 124 ]; then RWHY="no answer from the push address $d within ${QARGI_REMOTE_TIMEOUT:-10}s"; return 0; fi
+    if [ "$rc" != 0 ]; then RWHY="the push address $d: $(printf '%s' "$out" | grep -v '^[[:space:]]*$' | head -1 | cut -c1-120)"; return 0; fi
+    tip=$(printf '%s\n' "$out" | awk -v r="refs/heads/$SITE_BR" '$2 == r {print $1; exit}')
+    [ -n "$tip" ] || return 0
+    [ "$tip" = "$1" ] || { g cat-file -e "$tip^{commit}" 2>/dev/null && g merge-base --is-ancestor "$1" "$tip"; } || return 0
+  done
+  SP=yes
 }
 # site_record_done -> records the site step done in the cut (cut_done), for the two ends that made no push: the build was there already, or the repository has no origin. A cut that
-# approved the push of the site branch (site_push true) does not record it without an origin: the step stays pending and the verb exits 1. cut_site_why refuses that before the build;
-# this is the same rule for an origin that went away after it.
+# approved the push of the site branch (site_push true) is not recorded done without that push. Under the cut the step stays pending and the verb exits 1 (cut_site_why refuses
+# that before the build; this is the same rule for an origin that went away after it). A `release site` of its own plan, made and approved with no origin, keeps its local-only
+# result and exits 0, says that the site step of that cut stays pending, and records nothing in the cut.
 site_record_done() {
-  if [ -n "$CUT" ] && [ "$(cut_get '.site_push // false')" = true ] && ! g remote get-url origin >/dev/null 2>&1; then
-    echo "qargi: the cut approved the push of $SITE_BR to origin, and the repository has no origin remote now: the site step is not recorded done. Add origin again and run it again with the cut's token: qargi release site $VER --plan $PLAN_ARG" >&2
-    exit 1
+  if [ "$(cut_get '.site_push // false')" = true ] && ! g remote get-url origin >/dev/null 2>&1; then
+    if [ -n "$CUT" ]; then
+      echo "qargi: the cut approved the push of $SITE_BR to origin, and the repository has no origin remote now: the site step is not recorded done. Add origin again and run it again with the cut's token: qargi release site $VER --plan $PLAN_ARG" >&2
+      exit 1
+    fi
+    echo "the cut $(cut_get .token) of $VER approved the push of $SITE_BR to origin, and this build pushed nothing: the site step of the cut stays pending (with origin as the cut approved it, qargi release site $VER --plan $(cut_get .token) pushes it)"
+    return 0
+  fi
+  cut_done site "" "$tc"
+}
+# site_push_done -> after the push of the site branch succeeded: records the site step done in the cut (cut_done). A `release site` of its own plan does so for a cut that
+# approved the push of the site branch only when it pushed to the push addresses that cut approved (site_dest of its record; a record without them is taken as it is); a push
+# elsewhere leaves the cut's site step pending and says so.
+site_push_done() {
+  local rd
+  if [ -z "$CUT" ] && [ "$(cut_get '.site_push // false')" = true ]; then
+    rd=$(jq -c 'if (.site_dest | type) == "array" then .site_dest else empty end' "$CUTREC" 2>/dev/null)
+    if [ -n "$rd" ] && [ "$rd" != "$SD_DEST" ]; then
+      echo "the cut $(cut_get .token) of $VER approved the push of $SITE_BR to origin at $(dest_show "$rd"), and this push went to $SD_SHOW: the site step of the cut stays pending"
+      return 0
+    fi
   fi
   cut_done site "" "$tc"
 }
@@ -654,7 +689,7 @@ release_site_run() {
     else
       echo "the push of $SITE_BR to origin could not be journaled (see above): a run prepared before the push will not verify and must be prepared again"
     fi
-    cut_done site "" "$tc"
+    site_push_done
     return 0
   fi
   echo "qargi: the push of $SITE_BR to origin failed:" >&2

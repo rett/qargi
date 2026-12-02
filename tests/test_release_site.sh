@@ -342,6 +342,55 @@ rm -f "$T/gone.flag"; GK=$(git -C "$R" rev-parse gh-pages)
 out=$($REL site 0.6.0 --plan "$CT" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GK" ] && [ "$(cutstate)" = "start:done push:done finish:done site:done" ] && ok "and the retry with origin there pushes it" || no "retry after the vanished origin: rc=$rc $out; $(cutstate)"
 
+# origin has two push addresses and the second refuses the site branch (a pre-receive hook): the first takes the push, the step fails. The retry with the cut's token asks every
+# push address, not the fetch address (which has the commit), so it pushes again, is refused again and leaves the step pending; once the second takes it the cut is complete
+mkcut cuttwo
+B=$T/cuttwo-b.git; git init -q --bare "$B"; git -C "$R" push -q "$B" master develop gh-pages
+git -C "$R" config --add remote.origin.pushurl "$O"; git -C "$R" config --add remote.origin.pushurl "$B"
+cutrun
+mkdir -p "$B/hooks"; printf '#!/bin/sh\nwhile read -r old new ref; do [ "$ref" != refs/heads/gh-pages ] || { echo "the site branch is refused here" >&2; exit 1; }; done\nexit 0\n' > "$B/hooks/pre-receive"; chmod +x "$B/hooks/pre-receive"
+out=$($REL finish 0.6.0 --plan "$CT" 2>&1); rc=$?
+GK=$(git -C "$R" rev-parse gh-pages)
+[ $rc = 1 ] && [ "$GK" != "$G0" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GK" ] && [ "$(git -C "$B" rev-parse gh-pages)" = "$G0" ] && [ "$(git -C "$B" rev-parse master)" = "$(git -C "$R" rev-parse master)" ] \
+  && [ "$(cutstate)" = "start:done push:done finish:done site:pending" ] || no "(setup) the site push refused by one of two push addresses: rc=$rc $out; $(cutstate)"
+out=$($REL site 0.6.0 --plan "$CT" 2>&1); rc=$?
+[ $rc = 1 ] && [ "$(cutstate)" = "start:done push:done finish:done site:pending" ] && [ "$(git -C "$B" rev-parse gh-pages)" = "$G0" ] && ! grep -q "already the build of 0.6.0: nothing to commit" <<<"$out" \
+  && grep -q "the site branch is refused here" <<<"$out" && ! grep -q "is complete: every step is done" <<<"$out" \
+  && ok "two push addresses, one refuses: the retry asks each push address, pushes again and leaves the site step pending" || no "retry with one push address lacking the commit: rc=$rc $out; $(cutstate)"
+rm -f "$B/hooks/pre-receive"
+out=$($REL site 0.6.0 --plan "$CT" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(git -C "$B" rev-parse gh-pages)" = "$GK" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GK" ] && [ "$(cutstate)" = "start:done push:done finish:done site:done" ] \
+  && ok "once every push address takes it, the retry records the site step done" || no "retry with both push addresses taking it: rc=$rc $out; $(cutstate)"
+out=$($REL site 0.6.0 2>&1); rc=$?
+[ $rc = 0 ] && grep -q "already the build of 0.6.0: nothing to commit" <<<"$out" && ok "and with both push addresses at the build there is nothing to do" || no "both push addresses at the build: rc=$rc $out"
+
+# a release site of its own plan does not complete the site step of a cut that approved the push of the site branch unless it made that push: approved with no origin (a
+# local-only build) it exits 0 and says the cut's step stays pending; a push to other addresses than the cut approved does not complete it either
+mkcut cutlocal broken; cutrun
+$REL finish 0.6.0 --plan "$CT" >/dev/null 2>&1
+[ "$(cutstate)" = "start:done push:done finish:done site:pending" ] || no "(setup) the failed site build of cutlocal: $(cutstate)"
+git -C "$R" worktree add -q "$T/localwt" gh-pages && git -C "$T/localwt" rm -q site/pages/broken.md && git -C "$T/localwt" commit -q -m "Site: drop the broken page" && git -C "$R" worktree remove "$T/localwt"
+git -C "$R" remote remove origin
+out=$($REL site 0.6.0 2>&1); t=$(tok <<<"$out")
+out=$($REL site 0.6.0 --plan "$t" --approved "a local build" 2>&1); rc=$?
+GK=$(git -C "$R" rev-parse gh-pages)
+[ $rc = 0 ] && [ "$(git -C "$R" log -1 --format=%s gh-pages)" = "Site: built from release 0.6.0" ] && [ "$(cutstate)" = "start:done push:done finish:done site:pending" ] \
+  && grep -q "^the cut $CT of 0.6.0 approved the push of gh-pages to origin, and this build pushed nothing: the site step of the cut stays pending" <<<"$out" && ! grep -q "is complete: every step is done" <<<"$out" \
+  && ok "a local-only release site of its own plan does not record the site step of a cut that approved the push: it stays pending, and the verb says so" || no "local-only build under a push cut: rc=$rc $out; $(cutstate)"
+git -C "$R" remote add origin "$O"
+out=$($REL site 0.6.0 --plan "$CT" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GK" ] && [ "$(cutstate)" = "start:done push:done finish:done site:done" ] \
+  && ok "with origin back the cut's token pushes that build and the cut is complete" || no "cut token after the local build: rc=$rc $out; $(cutstate)"
+mkcut cutelse broken; cutrun
+$REL finish 0.6.0 --plan "$CT" >/dev/null 2>&1
+git -C "$R" worktree add -q "$T/elsewt" gh-pages && git -C "$T/elsewt" rm -q site/pages/broken.md && git -C "$T/elsewt" commit -q -m "Site: drop the broken page" && git -C "$R" worktree remove "$T/elsewt"
+git init -q --bare "$T/cutelse-other.git"; git -C "$R" remote set-url origin "$T/cutelse-other.git"
+out=$($REL site 0.6.0 2>&1); t=$(tok <<<"$out")
+out=$($REL site 0.6.0 --plan "$t" --approved "push it elsewhere" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(git -C "$T/cutelse-other.git" rev-parse gh-pages)" = "$(git -C "$R" rev-parse gh-pages)" ] && [ "$(cutstate)" = "start:done push:done finish:done site:pending" ] \
+  && grep -q "^the cut $CT of 0.6.0 approved the push of gh-pages to origin at '$O', and this push went to '$T/cutelse-other.git': the site step of the cut stays pending" <<<"$out" \
+  && ok "a release site of its own plan that pushed to other addresses than the cut approved does not record the cut's site step" || no "own-plan push elsewhere under a push cut: rc=$rc $out; $(cutstate)"
+
 # the ref journal cannot be written (its lock is a directory here): the push is made all the same, as journaling is best effort, but the verb never says that it journaled the push
 mkcut jfail
 out=$($REL site 0.5.0 2>&1); t=$(tok <<<"$out")
