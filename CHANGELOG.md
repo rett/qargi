@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- `qargi release finish` holds the section of the version in its merge into master to the release branch's byte for byte, blank lines included: a merge that removed the blank line between two paragraphs was accepted, so the tag carried other notes. On develop an added entry of more than one paragraph goes back under the unreleased heading whole (it was refused), and only when taking the added entries out gives back the release branch's section exactly.
+
 ## [0.3.16] - 2026-12-02
 
 ### Fixed

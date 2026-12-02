@@ -227,10 +227,11 @@ refusal changes nothing.
    alike (an open release branch that takes a hotfix is not checked): `release start` puts the dated heading above the categories that develop still has under the unreleased heading, so an entry
    develop adds to one of them during the release (with the union driver also one at the same place as a release fix) lands under the
    dated heading on the merge back. Before anything is tagged or pushed, `release finish` compares that section in its merges with the
-   release branch's: entries that only develop's merge adds go back under the unreleased heading, each at the end of its category (made
-   at the end of the unreleased section when it is not there), in their order, in the merge commit itself, and the finish names them;
-   any other difference (a line changed or removed, text that is not an entry, a difference on master) refuses with the lines and the
-   remedy, and nothing is merged, tagged, pushed or recorded; a merge resolved by hand (`--resolved`) is held to the same rule. To fix a failed check, `qargi release
+   release branch's, byte for byte: entries that only develop's merge adds (an entry of more than one paragraph with its blank lines) go
+   back under the unreleased heading, each at the end of its category (made at the end of the unreleased section when it is not there),
+   in their order, in the merge commit itself, and the finish names them, when taking them out with the blank lines beside them gives
+   back the release branch's section exactly; any other difference (a line changed or removed, a blank line added or removed, text that
+   is not an entry, any difference on master) refuses with the lines and the remedy, and nothing is merged, tagged, pushed or recorded; a merge resolved by hand (`--resolved`) is held to the same rule. To fix a failed check, `qargi release
    fix VERSION` makes a worktree on the release branch and `release fix VERSION --push` pushes the fix to the open
    pull request; `release fix VERSION --record` journals the commits first and asks nothing (item 6).
    Pushing the tag publishes the GitHub release through the workflow; for a tag that predates it,
