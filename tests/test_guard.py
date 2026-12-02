@@ -5381,13 +5381,13 @@ class MoveBesideUnderShm(MoveBeside):
 
 class GlobBound(HookCase):
     """The key checks used to expand a glob to the end: `cat /*/*/*/*/*/*` took 106 seconds, five times the time the hook has. A glob is expanded by reading
-    at most GLOB_ENTRIES directory entries; a pattern that needs more is refused."""
+    at most GLOB_DIRS directories, following at most GLOB_LINKS links and reading at most GLOB_ENTRIES entries; a pattern that needs more is refused."""
     setUp, tearDown, bash = Skills.setUp, Skills.tearDown, Skills.bash
     call = Skills.call
 
     def test_a_wide_glob_is_refused_in_seconds_not_minutes(self):
         for c in ("cat /*/*/*/*/*/*", "grep -r x /*/*/*/*/*/*/*/*", "cat /*/*/*/*/*/*/*/*/zzz_not_here", "cp -r /*/*/*/*/*/* /tmp/x"):
-            with self.budget(READINGS):                               # it took minutes: the entries read are bounded, not the time
+            with self.budget(READINGS):                               # it took minutes: the directories read and the links followed are bounded, not the time
                 r = self.bash(c)
             self.assertNotIn(BUDGET_REFUSAL, r.stderr, c)
             self.assertEqual(r.returncode, 2, c)
@@ -5402,6 +5402,61 @@ class GlobBound(HookCase):
             self.assertEqual(self.bash(c).returncode, 2, c)
         for c in ("cat %s/cred*/other_*" % self.conf, "ls %s/*" % self.clone, "grep -n x %s/skills/*/*" % self.clone):
             self.assertEqual(self.bash(c).returncode, 0, c)
+
+    def key(self):
+        cred = os.path.join(self.conf, "credentials")
+        os.makedirs(cred)
+        with open(os.path.join(cred, "marshal_ed25519"), "w") as f:
+            f.write("k\n")
+        return cred
+
+    def test_a_link_to_the_key_behind_many_matches_is_found(self):
+        """The key checks expanded a glob to 200 matches and dropped the rest without a word: with 250 files in a/ and a link zz in the clone to the
+        credentials directory, `cat */*` was allowed while `cat zz/*` was refused (and `cat */*/*` with zz to the configuration directory). Every match is
+        read now."""
+        cred = self.key()
+        w = os.path.join(self.clone, "w")                                 # the clone of the fixture has a link to / (>r): a glob of it from there is too broad
+        for k in range(250):
+            os.makedirs(os.path.join(w, "a", "d%03d" % k))
+            open(os.path.join(w, "a", "f%03d" % k), "w").close()
+            open(os.path.join(w, "a", "d%03d" % k, "x"), "w").close()
+        zz = os.path.join(w, "zz")
+        for target, cmds in ((cred, ("cat */*", "cat */marshal*", "cat zz/*", "cp -r */* /tmp/x", "grep -n x */m*")),
+                             (self.conf, ("cat */*/*", "cat zz/*/*", "cat */cred*/*"))):
+            os.symlink(target, zz)
+            for c in cmds:
+                r = self.call("Bash", {"command": c}, cwd=w)
+                self.assertEqual(r.returncode, 2, (c, r.stderr))
+                self.assertIn("signing key", r.stderr, c)
+            os.remove(zz)
+
+    def test_a_link_to_the_key_among_many_plain_files_is_found_and_a_read_of_them_allowed(self):
+        """The walk is bounded by the links it follows, not by plain entries: a read of 9000 plain files, or of 60 directories of 100, is allowed (it was
+        refused as too broad past 4000 entries, or read only the first 200 matches), and a link to the key, or to the credentials directory, among 5000
+        plain files is found."""
+        cred = self.key()
+        big = os.path.join(self.clone, "big")
+        os.makedirs(big)
+        for k in range(9000):
+            open(os.path.join(big, "f%04d.o" % k), "w").close()
+        for d in range(60):
+            os.makedirs(os.path.join(self.clone, "src", "d%02d" % d))
+            for k in range(100):
+                open(os.path.join(self.clone, "src", "d%02d" % d, "f%03d.c" % k), "w").close()
+        for c in ("cat big/*.o", "rm -f big/*.o", "rm -rf big/*", "cat src/*/*.c", "grep -n x src/*/*", "cp -r src/*/* /tmp/x"):
+            with self.budget(READINGS // 20):
+                r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+        for k in range(5000, 9000):
+            os.remove(os.path.join(big, "f%04d.o" % k))
+        os.symlink(os.path.join(cred, "marshal_ed25519"), os.path.join(big, "f2500x.o"))
+        os.symlink(cred, os.path.join(big, "zc"))
+        os.symlink(os.path.join(cred, "marshal_ed25519"), os.path.join(self.clone, "src", "d30", "f050x.c"))
+        for c in ("cat big/*.o", "cat big/*", "cat big/*/marshal*", "cp -r big/* /tmp/x", "cat src/*/*.c"):
+            with self.budget(READINGS // 20):
+                r = self.bash(c)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("signing key", r.stderr, c)
 
 
 class BraceBudget(HookCase):
@@ -5530,23 +5585,28 @@ class GlobsAndProtectedRoots(HookCase):
             os.remove(link)
 
     def test_following_a_glob_is_bounded_on_a_large_directory(self):
-        """Following the paths a glob of a write matches reads the directories as the key checks do: a directory of 3000 entries costs a small part of the budget
-        (counted in readings, no clock) and stays allowed, and one past GLOB_ENTRIES is refused as too broad rather than slow."""
+        """Following the paths a glob of a write matches reads the directories as the key checks do: a directory of 3000 entries, or of 9000 (past the 4000
+        entries that used to be refused), costs a small part of the budget (counted in readings, no clock) and stays allowed; a directory of more links than
+        GLOB_LINKS is refused as too broad rather than slow."""
         big = os.path.join(self.clone, "big")
         os.makedirs(big)
-        for k in range(3000):
-            open(os.path.join(big, "f%04d.o" % k), "w").close()
-        for c in ("rm -f big/*.o", "rm -rf big/*", "echo x > big/f*/x", "mv big/f0* /tmp/gone"):
-            with self.budget(READINGS // 20):
-                r = self.bash(c)
-            self.assertEqual(r.returncode, 0, (c, r.stderr))
-        for k in range(3000, 4200):
-            open(os.path.join(big, "f%04d.o" % k), "w").close()
+        for n in (3000, 9000):
+            for k in range(len(os.listdir(big)), n):
+                open(os.path.join(big, "f%04d.o" % k), "w").close()
+            for c in ("rm -f big/*.o", "rm -rf big/*", "echo x > big/f*/x", "mv big/f0* /tmp/gone"):
+                with self.budget(READINGS // 20):
+                    r = self.bash(c)
+                self.assertEqual(r.returncode, 0, (n, c, r.stderr))
+        lk = os.path.join(self.clone, "lk")
+        os.makedirs(lk)
+        for k in range(self.J.m.GLOB_LINKS + 1):
+            os.symlink(os.path.join(big, "f%04d.o" % k), os.path.join(lk, "l%04d" % k))
         with self.budget(READINGS):
-            r = self.bash("rm -f big/*.o")
+            r = self.bash("rm -f lk/*")
         self.assertNotIn(BUDGET_REFUSAL, r.stderr)
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn("too many directories", r.stderr)
+        self.assertIn("symbolic links to follow", r.stderr)
 
     def test_a_write_glob_over_a_large_ordinary_tree_is_allowed(self):
         """Following the matches of a write glob reads each directory once and follows only its links: 60 directories of 100 files (6000 entries, more than the
@@ -5575,8 +5635,9 @@ class GlobsAndProtectedRoots(HookCase):
             self.assertIn("protected location", r.stderr, c)
 
     def test_the_walk_is_bounded_by_the_links_it_follows_and_the_directories_it_reads(self):
-        """Past GLOB_LINKS links followed, or GLOB_DIRS directories read, a write glob is refused as too broad, the bound it passed named; at the bound it is
-        allowed. (The bounds are lowered here so the fixture stays small.)"""
+        """Past GLOB_LINKS links followed, or GLOB_DIRS directories looked into, a write glob is refused as too broad, the bound it passed named; at the link
+        bound it is allowed. (The bounds are lowered here so the fixture stays small; the directories of the literal path to the tree count too, so the
+        directory bound is shown below the 61 the glob reads.)"""
         G = self.J.m
         real = G.GLOB_LINKS, G.GLOB_DIRS
         lk, tree = os.path.join(self.clone, "lk"), os.path.join(self.clone, "tree")
@@ -5586,7 +5647,7 @@ class GlobsAndProtectedRoots(HookCase):
         for d in range(60):
             os.makedirs(os.path.join(tree, "d%02d" % d))
         try:
-            G.GLOB_LINKS, G.GLOB_DIRS = 101, 61
+            G.GLOB_LINKS = 101
             for c in ("rm -f lk/*", "rm -rf tree/*/*"):
                 r = self.bash(c)
                 self.assertEqual(r.returncode, 0, (c, r.stderr))

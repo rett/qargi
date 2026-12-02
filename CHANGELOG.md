@@ -7,7 +7,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Fixed
-- The member guard no longer refuses as too broad a write glob over a large ordinary tree (`rm -f src/*/*.c` over 60 directories of 100 files): following the matches of a write glob reads each directory once and follows only the symbolic links among them, so it is bounded by the directories it reads and the links it follows (4000 each), not by their plain entries, and a link among thousands of plain files is still followed. The refusal names the bound the glob passed.
+- The member guard no longer refuses as too broad a write glob over a large ordinary tree (`rm -f src/*/*.c` over 60 directories of 100 files): following the matches of a write glob reads each directory once and follows only the symbolic links among them, so it is bounded by the directories it looks into and the links it follows (4000 each) and by 100000 directory entries read in all (a cost bound; it was 4000), and a link among thousands of plain files is still followed. The refusal names the bound the glob passed.
+- The member guard finds the lead's signing key behind a glob with more than 200 matches: `key_named` read only the first 200 paths a glob matched, so with 250 files in `a/` and a link `zz` in the clone to the credentials directory `cat */*` was allowed while `cat zz/*` was refused. The key checks now use the same walk as a write glob, which follows every link a glob matches and reads the plain entries only near a credentials directory, so a read over a large ordinary tree (9000 files in one directory) is no longer refused as too broad either.
 
 ## [0.3.14] - 2026-12-01
 
