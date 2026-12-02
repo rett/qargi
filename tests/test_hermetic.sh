@@ -74,15 +74,19 @@ set -u
 printf 'home=%s tmp=%s tz=%s lang=%s umask=%s gcg=%s nosys=%s branch=%s py=%s%s term=%s\n' "\$HOME" "\$TMPDIR" "\$TZ" "\$LANG" "\$(umask)" \
   "\$GIT_CONFIG_GLOBAL" "\$GIT_CONFIG_NOSYSTEM" "\$(git config init.defaultBranch)" "\$PYTHONNOUSERSITE" "\$PYTHONDONTWRITEBYTECODE" "\$TERM"
 printf 'leak=%s%s%s%s%s\n' "\${GIT_DIR-} " "\${SSH_AUTH_SOCK-} " "\${PYTHONPATH-} " "\${QARGI_PROJECT-}" "\${ANTHROPIC_API_KEY-}"
+printf 'session=%s%s%s%s\n' "\${CLAUDE_CONFIG_DIR-}" "\${CLAUDE_CODE_SHELL-}" "\${CLAUDE_CODE_SHELL_PREFIX-}" "\${CLAUDE_ENV_FILE-}"
 printf 'root=%s\n' "\$HERMETIC"
 EOF
 mkdir -p "$T/outer"
-out=$(cd "$T/outer" && env TMPDIR="$T/outer" GIT_DIR=/nowhere SSH_AUTH_SOCK=/nowhere PYTHONPATH=/nowhere ANTHROPIC_API_KEY=k QARGI_PROJECT=leaky TZ=Asia/Tokyo LC_ALL=de_DE.UTF-8 bash "$T/env.sh" 2>&1)
+out=$(cd "$T/outer" && env TMPDIR="$T/outer" GIT_DIR=/nowhere SSH_AUTH_SOCK=/nowhere PYTHONPATH=/nowhere ANTHROPIC_API_KEY=k QARGI_PROJECT=leaky TZ=Asia/Tokyo LC_ALL=de_DE.UTF-8 \
+  CLAUDE_CONFIG_DIR=/nowhere/config CLAUDE_CODE_SHELL=/nowhere/sh CLAUDE_CODE_SHELL_PREFIX=/nowhere/prefix CLAUDE_ENV_FILE=/nowhere/env bash "$T/env.sh" 2>&1)
 root=$(sed -n 's/^root=//p' <<<"$out")
 case $root in "$T"/outer/*) in_outer=1;; *) in_outer=;; esac
 grep -q "^home=$root/home tmp=$root/tmp tz=UTC lang=C\.UTF-8 umask=0022 gcg=/dev/null nosys=1 branch=master py=11 term=dumb\$" <<<"$out" \
   && ok "the environment: HOME and TMPDIR under one directory, UTC, C.UTF-8, umask 022, git without host configuration, a default branch" || no "environment: $out"
 grep -q '^leak= *$' <<<"$out" && ok "the environment: GIT_DIR, SSH_AUTH_SOCK, PYTHONPATH and the caller's ANTHROPIC_* do not get through" || no "leaks: $out"
+grep -qx 'session=' <<<"$out" && ok "the environment: the variables a runtime's session sets (CLAUDE_CONFIG_DIR, CLAUDE_CODE_SHELL, CLAUDE_CODE_SHELL_PREFIX, CLAUDE_ENV_FILE) do not get through" \
+  || no "session variables: $out"
 [ -n "$in_outer" ] && [ ! -e "$root" ] && [ -z "$(ls -A "$T/outer")" ] && ok "the directory of the test is made in the caller's TMPDIR and gone when the test ends, which is left empty" || no "root $root: $(ls -A "$T/outer")"
 
 # 6. the python tests have the same environment, and what tempfile makes goes into their directory

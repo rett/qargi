@@ -2,7 +2,9 @@
 # Sourced by every shell test, right after `set -u`. Makes the test independent of the caller. The environment is the caller's with an
 # allowlist applied as explicit exports and unsets (a full `env -i` would drop what the tests need to find their tools, the PATH
 # search for git, jq and python3 and the shell's own variables, and every test would then have to rebuild it): no ANTHROPIC_* or QARGI_*
-# variable gets through; HOME, TMPDIR, qargi's config and state are fresh directories under one temporary directory (HERMETIC); the
+# variable gets through, nor the variables a session of the first runtime sets for the commands it starts (CLAUDE_CONFIG_DIR, its sign-in
+# and settings; CLAUDE_CODE_SHELL and CLAUDE_CODE_SHELL_PREFIX, the shell and the wrapper of its commands; CLAUDE_ENV_FILE, a file its
+# hooks append to); HOME, TMPDIR, qargi's config and state are fresh directories under one temporary directory (HERMETIC); the
 # first `ant`, `claude` and `codex` on PATH are stubs that fail, so a test that did not bring its own fake cannot reach the real tools; the
 # locale, time zone and umask are fixed (LANG=C.UTF-8, TZ=UTC, umask 022); git reads no configuration of the host or the user
 # (GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1) and has a default branch name from the environment (no identity: a test that commits sets
@@ -18,7 +20,7 @@
 # (TMPDIR removed under it, as logind does to /dev/shm when the user's last session ends and RemoveIPC is on). Without the stop,
 # T=$(mktemp -d) and w=$(mktemp -d "$T/w.XXXXXX") come back empty and the test goes on in /, in $HOME or in the checkout it runs from.
 for _v in $(compgen -e); do case $_v in ANTHROPIC_*|QARGI_*) unset "$_v";; esac; done
-unset _v
+unset _v CLAUDE_CONFIG_DIR CLAUDE_CODE_SHELL CLAUDE_CODE_SHELL_PREFIX CLAUDE_ENV_FILE
 mktemp() {
   command mktemp "$@" && return 0
   printf 'hermetic test: mktemp %s failed (TMPDIR=%s): the test stops before it works outside its temporary directory\n' "$*" "${TMPDIR:-unset}" >&2
