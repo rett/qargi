@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.15] - 2026-12-02
+
 ### Changed
 - `.gitattributes` merges `CHANGELOG.md` with git's union driver, so two branches that add entries at the same place no longer stop `qargi feature merge`, `feature sync` or the merge of `release finish` into develop with a conflict (exit 3). An entry that both branches edited is kept in both versions; CONTRIBUTING.md asks a change to add its entry at the end of its category and never rewrite another change's entry.
 - The topic `qargi help guard` (and the manual page) says that the member guard holds the lead's shell setup files beside its git configuration and session files.
