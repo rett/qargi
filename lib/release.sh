@@ -509,26 +509,25 @@ site_later() {
   done
   return 0
 }
-# site_status: when site.enabled is true, one line saying whether the site of VER is built on the site branch and whether origin has it. Read-only.
+# site_status: when site.enabled is true, one line saying whether the site of VER is built on the site branch and whether origin has it. Pushed means what the site step means
+# by it (site_remote_has): every address a push to origin goes to has the build, each asked live, not the fetch address, so a push that reached only some of them is not called
+# pushed, and the line names the address that lacks it. Read-only: an address that cannot be read or asked is named (origin not checked), and the build is not called pushed.
 site_status() {
-  local c why=''
+  local c res sp rwhy lack
   site_answers 2>/dev/null && [ "$SITE_ON" = true ] || return 0
   branch_exists "$SITE_BR" || { echo "site: not built for $VER (no local branch $SITE_BR)"; return 0; }
   c=$(g log -1 --format=%H --grep="^$SITE_SUBJECT ${VER//./\\.}\$" "refs/heads/$SITE_BR" --)
   [ -n "$c" ] || { echo "site: not built for $VER"; return 0; }
-  remote_tip "$SITE_BR"
-  case $RSTATE in
-    found)
-      if [ "$RTIP" = "$c" ] || { g cat-file -e "$RTIP^{commit}" 2>/dev/null && g merge-base --is-ancestor "$c" "$RTIP"; }; then echo "site: pushed"; return 0; fi
-      g cat-file -e "$RTIP^{commit}" 2>/dev/null || why=" (origin $SITE_BR is at ${RTIP:0:7}, which is not fetched)";;
-    unchecked)
-      if g rev-parse -q --verify "refs/remotes/origin/$SITE_BR" >/dev/null && g merge-base --is-ancestor "$c" "refs/remotes/origin/$SITE_BR"; then
-        echo "site: pushed (as of the last fetch; origin not checked: $RWHY)"; return 0
-      fi
-      why=" (origin not checked: $RWHY)";;
-    none) why=" (no origin remote)";;
+  # in a subshell: site_dest ends the process on a push address that is not valid UTF-8, which a status only reports
+  res=$(site_remote_has "$c" >/dev/null 2>&1; printf '%s\037%s\037%s' "$SP" "$RWHY" "$SP_LACK") || res=''
+  IFS=$'\037' read -r sp rwhy lack <<<"$res"
+  case $sp in
+    yes) echo "site: pushed";;
+    none) echo "site: built at ${c:0:7}, not pushed (no origin remote)";;
+    no) if [ -n "$lack" ]; then echo "site: built at ${c:0:7}, not pushed ($lack)"
+        else echo "site: built at ${c:0:7}, not pushed (origin not checked: ${rwhy:-no push address was asked})"; fi;;
+    *) echo "site: built at ${c:0:7}, not pushed (origin not checked: a push address of origin cannot be read)";;
   esac
-  echo "site: built at ${c:0:7}, not pushed$why"
 }
 # site_remote_has COMMIT -> SP: yes when every address a push to origin goes to (site_dest: SD_RAW) has COMMIT on the site branch (at it, or past it with that tip here), no
 # when one of them lacks it or did not answer (RWHY then says which address, as dest_spell shows it, and why: the push is then tried), none when the repository has no origin.
@@ -536,10 +535,11 @@ site_status() {
 # environment of a subshell (GIT_CONFIG_COUNT, set with export, a builtin), so the address and its credentials are in no process's argument list. The fetch address is not
 # asked: the push need not have gone there. git gives the push addresses already rewritten (pushInsteadOf, or insteadOf for a pushurl), and reading that remote it applies
 # url.X.insteadOf to the address once more, where the push does not: when that gives another address (git ls-remote --get-url, which asks nothing), the address is not
-# asked (RWHY says so) and SP is no, so the approved push is tried in place of a question put to a repository the push does not go to.
+# asked (RWHY says so) and SP is no, so the approved push is tried in place of a question put to a repository the push does not go to. SP_LACK, when an address answered
+# and lacks COMMIT, names that address and what it has (for release status).
 site_remote_has() {
   local u d name n out rc tip asked to
-  SP=no RWHY=''
+  SP=no RWHY='' SP_LACK=''
   site_dest
   [ "$SD_PUSH" = true ] || { SP=none; return 0; }
   command -v timeout >/dev/null 2>&1 || { RWHY="no timeout command to bound the check"; return 0; }
@@ -562,8 +562,12 @@ site_remote_has() {
     if [ "$rc" = 124 ]; then RWHY="no answer from the push address $d within ${QARGI_REMOTE_TIMEOUT:-10}s"; return 0; fi
     if [ "$rc" != 0 ]; then RWHY="the push address $d: $(printf '%s' "$out" | grep -v '^[[:space:]]*$' | head -1 | cut -c1-120)"; return 0; fi
     tip=$(printf '%s\n' "$out" | awk -v r="refs/heads/$SITE_BR" '$2 == r {print $1; exit}')
-    [ -n "$tip" ] || return 0
-    [ "$tip" = "$1" ] || { g cat-file -e "$tip^{commit}" 2>/dev/null && g merge-base --is-ancestor "$1" "$tip"; } || return 0
+    [ -n "$tip" ] || { SP_LACK="the push address $d has no $SITE_BR"; return 0; }
+    if [ "$tip" != "$1" ] && ! { g cat-file -e "$tip^{commit}" 2>/dev/null && g merge-base --is-ancestor "$1" "$tip"; }; then
+      if g cat-file -e "$tip^{commit}" 2>/dev/null; then SP_LACK="the push address $d has $SITE_BR at ${tip:0:7}, which does not hold ${1:0:7}"
+      else SP_LACK="the push address $d has $SITE_BR at ${tip:0:7}, which is not fetched"; fi
+      return 0
+    fi
   done
   SP=yes
 }
