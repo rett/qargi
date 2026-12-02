@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import shlex
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -363,6 +364,28 @@ print('fixture transcript')
         path.write_text(json.dumps(work))
         self.cmd('local', 'clean', self.run, '--discard')
         self.assertFalse(tmp.exists() or self.run.exists())
+
+    def test_a_run_prepared_before_tmp_evidence_was_taken_at_creation_still_launches(self):
+        """A run prepared before prepare read TMP's identity in the step that makes it: initialization read the identity of the
+        directory it found (Store._work_identity) and wrote the token then. Its record has the fields a record of today has, and
+        both launch checks (the build of the plan and the one directly before the member starts) take it."""
+        self.prepare()
+        path = Path(self.store.path) / 'work.json'
+        work = json.loads(path.read_text())
+        tmp = work['tmp']['path']
+        self.assertEqual(set(work['tmp']), {'path', 'inode', 'parent', 'generation'})
+        os.unlink(os.path.join(tmp, A.TMP_TOKEN))
+        earlier = A.Store._work_identity(tmp)                    # what initialization recorded then
+        fd = os.open(tmp, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            earlier['generation'] = A.Store._stamp_generation(fd)
+        finally:
+            os.close(fd)
+        work['tmp'] = earlier
+        path.write_text(json.dumps(work))
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.cmd('local', 'run', self.run)
+        self.assertEqual(json.loads((self.run / 'dispatch.json').read_text())['outcome'], 'ok')
 
     @contextlib.contextmanager
     def locked(self):

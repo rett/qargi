@@ -65,6 +65,45 @@ out=$(./bin/qargi local prepare --repo "$T/rs2" --base main --slug sub2 --scratc
   && ok "a submodule whose objects are not on this host is a note, nothing is fetched and the run is still made" || no "unavailable submodule: $out $(cat "$T/sub2.err")"
 [ ! -e "$S2/clone/vendor/acme-test/.git" ] && ok "and the clone's submodule is left alone" || no "submodule fetched"
 rm -rf "$S1" "$S2" "$T/c/projects/rs2proj.json"; mv "$T/rproj.bak" "$T/c/projects/rproj.json"; sed -i '/"slug":"sub[12]"/d' "$T/s/local-runs.jsonl"
+# TMP is made, its identity read and its generation token written in one step, before the repository is cloned; the lifecycle record that follows the clones
+# refuses a directory that took TMP's place in between (a lead-owned one of mode 700 got an identity and a token of its own, and both launch checks accepted it).
+# The seam: a git first on PATH that, at prepare's bare clone, moves the TMP prepare made aside and puts another directory of mode 700 at its path
+SWB=$T/swapbin; mkdir -p "$SWB" "$T/swp" "$T/swt"; REALGIT=$(command -v git)
+printf '%s\n' '#!/usr/bin/env bash' \
+  'if [ "${1:-}" = clone ] && [ "${2:-}" = -q ] && [ "${3:-}" = --bare ] && [ "${SWAP_TMP:-none}" != none ]; then' \
+  '  run=${*: -1}; run=${run%/bare.git}; tmp=$(cat "$run/tmpdir")' \
+  '  mv "$tmp" "$tmp.away" && mkdir -m 700 "$tmp"' \
+  '  [ "$SWAP_TMP" != token ] || cp -p "$tmp.away/.qargi-generation" "$tmp/"' \
+  'fi' \
+  "exec $REALGIT \"\$@\"" > "$SWB/git"; chmod 755 "$SWB/git"
+swprep() { # SWAP_TMP QARGI_RUN_TMP SLUG -> prepare through the seam; sets out, rc
+  out=$(SWAP_TMP=$1 QARGI_RUN_TMP=$2 PATH="$SWB:$PATH" ./bin/qargi local prepare --repo "$T/r" --base main --slug "$3" --scratch "$T/swp" 2>&1); rc=$?
+}
+nreg=$(wc -l < "$T/s/local-runs.jsonl"); nlc=$(find "$T/s/attempts" -mindepth 1 -maxdepth 1 -name 'qargi.*' | wc -l)
+for mode in dir token; do
+  swprep "$mode" "$T/swt" "swap-$mode"; ST=$(find "$T/swt" -mindepth 1 -maxdepth 1 -name 'qargi-run.??????' | head -1)
+  { [ "$rc" = 1 ] && grep -q '^qargi-refusal/1 ' <<<"$out" && grep -qF 'refused [prepare-tmp-replaced]' <<<"$out" && grep -q 'was replaced by another directory since prepare made it' <<<"$out" \
+    && [ "$(wc -l < "$T/s/local-runs.jsonl")" = "$nreg" ] && [ -z "$(ls -A "$T/swp")" ] \
+    && [ "$(find "$T/s/attempts" -mindepth 1 -maxdepth 1 -name 'qargi.*' | wc -l)" = "$nlc" ] \
+    && [ -n "$ST" ] && [ -d "$ST" ] && [ -d "$ST.away" ] && grep -qF "$ST is not the directory prepare made: it is left as it is" <<<"$out" && ! grep -q Traceback <<<"$out"; } \
+    && ok "a TMP replaced while prepare clones ($mode) is refused [prepare-tmp-replaced]: nothing registered, no lifecycle state, the run removed, the directory there left" \
+    || no "TMP swap during the clones ($mode, rc=$rc): $out; scratch $(ls -A "$T/swp"); tmp $(ls -A "$T/swt")"
+  rm -rf "${T:?}/swt/"* "${T:?}/swp/"*
+done
+# the TMP made on disk in the run (no usable QARGI_RUN_TMP): the run is emptied but for the directory that took RUN/tmp's place
+swprep dir "$T/no-such-tmp-parent" swap-disk; SD=$(find "$T/swp" -mindepth 1 -maxdepth 1 -name 'qargi.*' | head -1)
+{ [ "$rc" = 1 ] && grep -qF 'refused [prepare-tmp-replaced]' <<<"$out" && [ "$(wc -l < "$T/s/local-runs.jsonl")" = "$nreg" ] \
+  && [ -n "$SD" ] && [ "$(ls -A "$SD")" = tmp ] && [ -d "$SD/tmp" ] && [ -z "$(ls -A "$SD/tmp")" ]; } \
+  && ok "a RUN/tmp replaced while prepare clones is refused too: nothing registered, the run emptied but for the directory there, which is left" \
+  || no "RUN/tmp swap (rc=$rc): $out; run $(ls -A "$SD" 2>&1)"
+rm -rf "${T:?}/swp/"*
+# the same seam with nothing swapped: prepare records the TMP it made, with the token it wrote
+swprep none "$T/swt" swap-none; SN=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); STN=$(sed -n '1,/^$/s/^TMP=//p' <<<"$out")
+{ [ "$rc" = 0 ] && [ -n "$SN" ] && [ "$(jq -r .tmp.path "$T/s/attempts/${SN##*/}/work.json")" = "$STN" ] \
+  && [ "$(jq -r .tmp.generation "$T/s/attempts/${SN##*/}/work.json")" = "$(cat "$STN/.qargi-generation")" ] \
+  && [ "$(jq -r '.tmp.inode[1]' "$T/s/attempts/${SN##*/}/work.json")" = "$(stat -c %i "$STN")" ]; } \
+  && ok "an ordinary prepare records the TMP it made: its path, inode and the token in it" || no "ordinary prepare through the seam (rc=$rc): $out"
+QARGI_RUN_TMP=$T/swt ./bin/qargi local clean "$SN" --discard >/dev/null 2>&1; rm -rf "$SWB" "$T/swp" "$T/swt"
 # clean: collected output can be removed after its safety checks, without granting verification
 git init -q -b main "$T/r2" && git -C "$T/r2" -c user.name=t -c user.email=t@example.net commit -q --allow-empty -m one
 out=$(./bin/qargi local prepare --repo "$T/r2" --base main --slug c1 --scratch "$T"); C1=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); TM=$(sed -n '1,/^$/s/^TMP=//p' <<<"$out")
