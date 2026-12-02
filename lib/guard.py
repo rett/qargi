@@ -244,7 +244,7 @@ target (@(..), *(..), +(..), ?(..), !(..)) is read as * too (extglob_readings), 
 (/tmp, $HOME) is refused as an mv destination, or as the directory cp, install, rsync or ditto copies into, only when something moved or copied into it (each entry of
 the content a copy merges: SRC/., rsync SRC/, -T) is, holds or has the name of the place (fits_beside, copy_places), and always with mv -T and rsync --delete. A command that takes a
 directory away whole (rm, rmdir, mv, rename, find -delete, a git pathspec) takes every project's skills or agents directory below it too (holds_resource, at most HOLD_DIRS
-directories looked into in one call; more is refused). Under the read-only class the
+directories looked into in one call; more is refused, and so is a directory below it that cannot be read). Under the read-only class the
 variables a read-only tool takes its programs and options from (PATH, GIT_*, PAGER, BASH_ENV, RIPGREP_CONFIG_PATH, LD_* ...) may not be assigned (the member runs with the ones it was given); TMPDIR is never assigned: command dispatch sets it to the run's TMP (local_run.child_env), while an in-session member has the TMPDIR it inherited, which it checks before a test that writes. A write to
 a git configuration or hook file (GIT_PLACE: ~/.gitconfig, ~/.config/git, .git/config, .git/hooks, .git/modules, .git/worktrees, config.worktree, info/attributes) in a
 command that also runs git is refused for every member.
@@ -487,8 +487,11 @@ class TooBroad(TooSlow):
 
 
 class TooDeep(TooSlow):
-    """A directory a command removes, moves or copies over holds more directories than HOLD_DIRS (in all, for one call), so the guard cannot look through it for a
-    project's skills or agents directory (holds_resource): the call is refused."""
+    """A directory a command removes, moves or copies over holds more directories than HOLD_DIRS (in all, for one call), or one the guard cannot read
+    (unreadable), so the guard cannot look through it for a project's skills or agents directory (holds_resource): the call is refused."""
+    def __init__(self, text, unreadable=False):
+        super().__init__(text)
+        self.unreadable = unreadable
 
 
 def tick():
@@ -3680,7 +3683,8 @@ def holds_resource(full):
     """The first project's skills or agents directory (resource_dirs, by its components) below the real directory full that is not in a run's clone, else None.
     The walk does not follow a symbolic link (rm, mv and a copy over the directory take the link, not what it leads to) and does not go into the clone of a
     run (its skills are the work product). It looks into HOLD_DIRS directories at most in one call, the directories of every path judged together: past
-    that the call is refused (TooDeep), since the directory could hold one past the bound."""
+    that the call is refused (TooDeep), since the directory could hold one past the bound. A directory below it that cannot be read (a mode of 000: the
+    walk is not complete) is refused the same way, since it could hold one: a rename takes it along without reading it."""
     if not os.path.isdir(full) or os.path.islink(full):
         return None
     heads = {}
@@ -3694,22 +3698,18 @@ def holds_resource(full):
             raise TooDeep("more than %d directories below %s" % (HOLD_DIRS, full))
         tick()
         try:
-            it = os.scandir(d)
-        except OSError:
-            continue
-        with it:
-            for e in it:
-                try:
+            with os.scandir(d) as it:
+                for e in it:
                     if not e.is_dir(follow_symlinks=False):
                         continue
-                except OSError:
-                    continue
-                for rest in heads.get(e.name, ()):
-                    found = os.path.join(e.path, *rest)
-                    if os.path.isdir(found) and not in_clone(found):
-                        return found
-                if not (e.name == "clone" and is_run(d)):
-                    todo.append(e.path)
+                    for rest in heads.get(e.name, ()):
+                        found = os.path.join(e.path, *rest)
+                        if os.path.isdir(found) and not in_clone(found):
+                            return found
+                    if not (e.name == "clone" and is_run(d)):
+                        todo.append(e.path)
+        except OSError as err:
+            raise TooDeep("%s: %s" % (d, err.strerror or err), unreadable=True)
     return None
 
 
@@ -5177,6 +5177,9 @@ def judge(call):
         return ("qargi guard: substitutions nested more than %d deep cannot be checked in the time the hook has, so the command is not available to an agent. "
                 "Write it in parts." % MAX_NESTED)
     except TooDeep as e:
+        if e.unreadable:
+            return ("qargi guard: a directory this command removes, moves or copies over holds a directory the guard cannot read (%s), which could hold a project's skills or "
+                    "agents directory, so it is not available to an agent. Make that directory readable, or remove or move the other parts." % e)
         return ("qargi guard: a directory this command removes, moves or copies over holds too many directories to look through for a project's skills or agents directory (%s), "
                 "so it is not available to an agent. Remove or move its parts." % e)
     except TooBroad as e:

@@ -8422,6 +8422,31 @@ class ParentsOfProtected(HookCase):
             G.HOLD_DIRS = before
         self.assertEqual(self.call("Bash", {"command": "rm -rf %s" % wide}).returncode, 0)
 
+    def test_a_directory_the_walk_below_cannot_read_is_refused(self):
+        """holds_resource skipped a directory it could not read (scandir or is_dir failing), as if nothing were below it, so `mv PROJ /tmp/x` took the skills
+        of PROJ along when a directory of mode 000 lay between PROJ and its .claude/skills (a rename reads nothing of what it moves). A walk that cannot be
+        completed is refused as one past HOLD_DIRS is, with the directory it could not read."""
+        if os.geteuid() == 0:
+            self.skipTest("root reads a directory of mode 000")
+        locked, shut = os.path.join(self.top, "locked"), os.path.join(self.top, "shut")
+        os.makedirs(os.path.join(locked, "mid", ".claude", "skills", "s"))
+        os.makedirs(os.path.join(shut, ".claude", "agents"))
+        os.makedirs(os.path.join(self.top, "open", "x"))
+        mid, dot = os.path.join(locked, "mid"), os.path.join(shut, ".claude")
+        os.chmod(mid, 0)
+        os.chmod(dot, 0)
+        try:
+            bad = self.fill(("mv {top}/locked /tmp/gone", "rm -rf {top}/locked", "mv {top}/shut {top}/elsewhere", "rm -rf {top}/shut", "git -C {top}/locked rm -rq -- '*'",
+                             "rm -rf {top}/l*", "find {top}/locked -delete"))
+            for cls in (None, "read-only"):
+                self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+            r = self.call("Bash", {"command": "mv %s /tmp/gone" % locked})
+            self.assertIn("holds a directory the guard cannot read (%s: " % mid, r.stderr)
+            self.assertEqual(self.not_allowed(self.fill(("rm -rf {top}/open", "mv {top}/open {top}/moved", "rm -rf {top}/o*"))), [])
+        finally:
+            os.chmod(mid, 0o755)
+            os.chmod(dot, 0o755)
+
 
 
 class OtherRunGlobs(HookCase):
