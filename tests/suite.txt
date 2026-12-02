@@ -119,8 +119,13 @@ fast | par | 300 | 2 | python3 tests/test_keep_files.py | lib/keep_files.py
 # Local list and clean over many runs (the work done once for all of them, the legacy run's one line, clean --applied --legacy): 50 checks over eight synthetic runs measured 24 s in a member run (not the reference machine); recorded 24 s, budget ceil(24 * 1.10) = 27 s.
 full | par | 300 | 75 | bash tests/test_local_bulk.sh | lib/local.sh lib/local_list.py lib/lib.sh lib/merged.py lib/legacy_runs.py lib/commands.py tests/test_local_bulk.sh
 fast | par | 60 | 4 | python3 tests/test_attempts.py | lib/attempts.py lib/local_run.py lib/prepared_request.py lib/lib.sh lib/paths.py lib/procenv.py bin/qargi tests/attempt_fixture.py
-# Measured by a member on this host (not the reference machine): 590 s alone, with TMPDIR on disk. A whole run beside other steps took 790 s (as the lead saw it), too near the old timeout of 900 s, so the timeout is raised to 1200 s. The budget stays at 195 s: the time limit of the CI jobs (.github/workflows/test.yml, checked by tests/test_ci.py) has no room for a larger one until the workflow follows.
-full | par | 1200 | 195 | python3 tests/test_attempt_integration.py | lib/attempts.py lib/local.sh lib/local_run.py lib/lib.sh lib/review.sh lib/lead_usage.py lib/marshal.sh tests/attempt_fixture.py tests/dummy_signin.py
+# tests/test_attempt_integration.py runs as three steps, one per class (its 55 cases are independent: each makes its own repository, state and runs in setUp). Measured
+# alone on this host, one class at a time with a scratch HOME, while other members worked on it (load average 4 to 6): PrepareAndVerify 159 s, ApplyAndSignals 159 s,
+# Cleanup 170 s (the whole file took 590 s alone and 790 s in a whole run before). Timeouts about 3x the measure. The budgets share the 195 s the step had, in
+# proportion to the measures: the time limit of the CI jobs (.github/workflows/test.yml, checked by tests/test_ci.py) has no room for ceil(x * 1.1) until the workflow follows.
+full | par | 500 | 64 | python3 tests/test_attempt_integration.py PrepareAndVerify | lib/attempts.py lib/local.sh lib/local_run.py lib/lib.sh lib/review.sh lib/lead_usage.py lib/marshal.sh tests/attempt_fixture.py tests/dummy_signin.py
+full | par | 500 | 64 | python3 tests/test_attempt_integration.py ApplyAndSignals | lib/attempts.py lib/local.sh lib/local_run.py lib/lib.sh lib/review.sh lib/lead_usage.py lib/marshal.sh tests/attempt_fixture.py tests/dummy_signin.py
+full | par | 600 | 69 | python3 tests/test_attempt_integration.py Cleanup | lib/attempts.py lib/local.sh lib/local_run.py lib/lib.sh lib/review.sh lib/lead_usage.py lib/marshal.sh tests/attempt_fixture.py tests/dummy_signin.py
 # Checkpoint1 e77c682: local_run exceeded 975s without assertion failures; the unchanged-tree
 # reduced-concurrency reproduction passed all cases in 748.49s. Serial scheduling mitigates contention
 # with a longer serial tail; it is neither a root-cause finding nor a universal performance guarantee.
