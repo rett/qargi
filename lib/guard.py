@@ -2429,24 +2429,29 @@ def unreadable_target(what, dest, here, whole=True):
         if hit:
             return coded(OwnReason("%s on %s could name %s, a record of the run (the coordinator wrote it), through a glob, a variable or a substitution the guard cannot read; "
                                    "write the path out" % (what, dest, hit[0])), "member-run-record")
-        why = glob_record(cand, here, whole)
+        why = glob_record(cand, here, whole, what.split()[0] in DESTRUCTIVE)
         if why:
             return why
     return None
 
 
-def glob_record(word, here, whole):
-    """The refusal of a glob word one of whose matches is a record of a run, else None: each path the glob matches is read as its real path (glob_walk, the links
-    among the matches followed: `> l*` with a link lnk in the clone to the run's ability) and checked as the path written out is (control_refusal, and for the
-    target of a write, whole, run_dir_refusal). The plain entries the last component matches are checked in a run directory or below a link; elsewhere their
-    names are the ones unreadable_target compared with the record's."""
+def glob_record(word, here, whole, destructive=False):
+    """The refusal of a glob word one of whose matches is a record of a run, the run directory or one that holds it, else None: each path the glob matches is
+    read as its real path (glob_walk, the links among the matches followed: `> l*` with a link lnk in the clone to the run's ability) and checked as the path
+    written out is (control_refusal; for the target of a write, whole, run_dir_refusal; for a command that removes or moves it, destructive, run_refusal). The
+    plain entries the last component matches are checked in a run directory, in the run directory of the call or a directory above it (`cp -r src/. ../ru?`),
+    and below a link; elsewhere they are no record and hold no run, and their names are the ones unreadable_target compared with the record's."""
+    run = run_dir(here)
+
+    def keep(d, linked):
+        return True if linked or is_run(d) or (run and inside(run, d)) else None
     views = private_views(word)
     for c in dict.fromkeys((expand_path(word, True), expand_path(word, False))):      # each reading of the word (see expand_path)
         if UNKNOWN.search(c) and "$" not in c and "`" not in c:
             for view in views:
-                for got, real in glob_walk(glob_pattern(c, here, view), keep=lambda d, linked: True if linked or is_run(d) else None, missing=True):
+                for got, real in glob_walk(glob_pattern(c, here, view), keep=keep, missing=True):
                     tick()
-                    why = control_refusal(real) or (run_dir_refusal(real) if whole else None)
+                    why = control_refusal(real) or (run_dir_refusal(real) if whole else None) or (run_refusal(real, here) if destructive else None)
                     if why:
                         return why
     return None

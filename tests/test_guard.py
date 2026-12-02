@@ -5138,6 +5138,29 @@ class RunRecord(HookCase):
         with open(os.path.join(self.run_dir, "ability")) as f:
             self.assertEqual(f.read(), "build\n")
 
+    def test_a_glob_that_matches_the_run_directory_or_one_above_it_is_refused(self):
+        """Each path a glob matches is checked as the path written out is, for the run directory too: a copy into `../../../ru?` (the run directory, no link on
+        the way) and a removal or a move through a link to a directory that holds the run (`rm -rf u?`, as `rm -rf up`) are refused."""
+        w = os.path.join(self.clone, "w")
+        os.makedirs(os.path.join(w, "src"))
+        outer = os.path.join(self.t, "outer")
+        run2 = os.path.join(outer, "run2")
+        for d in ("clone/w", "out"):
+            os.makedirs(os.path.join(run2, d))
+        for name in ("ability", "refs.before"):
+            with open(os.path.join(run2, name), "w") as f:
+                f.write("build\n" if name == "ability" else "")
+        w2 = os.path.join(run2, "clone", "w")
+        os.symlink(outer, os.path.join(w2, "up"))
+        for c, cwd in (("cp -r src/. ../../../ru?", w), ("rm -rf ../../../r?n", w), ("mv ../../../ru? /tmp/gone", w), ("rm -rf up", w2), ("rm -rf u?", w2),
+                       ("mv u? /tmp/gone", w2), ("rm -rf ./u*", w2)):
+            r = self.call("Bash", {"command": c}, cwd, None)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("[member-run-record]", r.stderr, c)
+        for c, cwd in (("cp -r src/. ../../../pr?j", w), ("rm -rf ../../out/tmp*", w), ("ls u?", w2), ("rm -rf u?/notes", w2)):
+            r = self.call("Bash", {"command": c}, cwd, None)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
     def test_a_glob_that_names_no_record_file_here_is_not_the_record(self):
         for c in ("rm -rf clone/build/*", "rm -f clone/*.o", "echo x > clone/n*.txt", "rm -f out/ab*"):
             self.assertEqual(self.call("Bash", {"command": c}, self.run_dir, None).returncode, 0, c)
