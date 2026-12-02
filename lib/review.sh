@@ -106,8 +106,8 @@ scrub_in() {
   fi
   for p in "${patches[@]}"; do
     # the lead's hooks and signing do not run on a throw-away commit; the committer is a fixed one (the author is the patch's). --keep-cr: the scrub sees the
-    # bytes the member committed (without it git am drops the CR of a line that ends in CRLF)
-    if ! git -C "$tmp/t" -c core.hooksPath=/dev/null -c commit.gpgsign=false -c user.name=qargi-scrub -c user.email=scrub@localhost am -q --3way --keep-cr "$p" >/dev/null 2>&1; then
+    # bytes the member committed (without it git am drops the CR of a line that ends in CRLF); --patch-format=mbox as in apply_series
+    if ! git -C "$tmp/t" -c core.hooksPath=/dev/null -c commit.gpgsign=false -c user.name=qargi-scrub -c user.email=scrub@localhost am -q --3way --keep-cr --patch-format=mbox "$p" >/dev/null 2>&1; then
       echo "scrub: FAIL $(basename "$p") does not apply on ${sha:0:12}"; return 1
     fi
   done
@@ -460,13 +460,14 @@ pick_author() {
   AUTH_SRC='no answer git.author and no user.name and user.email in the repository'
 }
 # apply_series WT PATCH...: git am --keep-cr of each patch in the worktree, in order (without --keep-cr git am drops the CR of a line that ends in CRLF, and the
-# file is no longer the member's); with AUTH_MODE=reset every applied commit then has its author set to AUTH (the date stays, the committer is what git am used).
+# file is no longer the member's), each read as a mail in mbox format (--patch-format=mbox, as review check reads it: git am that tells the format itself follows
+# an StGit series to the patch files it lists); with AUTH_MODE=reset every applied commit then has its author set to AUTH (the date stays, the committer is what git am used).
 # MEMBERS gets the distinct authors the patches carried. On failure FAIL is the patch and FAILMSG says what failed (a patch that does not apply is aborted, so the worktree is left clean).
 apply_series() {
   local wt=$1 p m; shift
   MEMBERS='' failmsg=''
   for p in "$@"; do
-    if ! git -C "$wt" am -q --3way --keep-cr "$p" >/dev/null 2>&1; then fail=$p; failmsg="$(basename "$p") does not apply on $sha"; git -C "$wt" am --abort >/dev/null 2>&1 || true; return 0; fi
+    if ! git -C "$wt" am -q --3way --keep-cr --patch-format=mbox "$p" >/dev/null 2>&1; then fail=$p; failmsg="$(basename "$p") does not apply on $sha"; git -C "$wt" am --abort >/dev/null 2>&1 || true; return 0; fi
     m=$(git -C "$wt" log -1 --format='%an <%ae>')
     case "; $MEMBERS;" in *"; $m;"*) ;; *) MEMBERS=${MEMBERS:+$MEMBERS; }$m;; esac
     if [ "$AUTH_MODE" = reset ] && [ "$m" != "$AUTH" ]; then

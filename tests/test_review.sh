@@ -1,7 +1,16 @@
 #!/usr/bin/env bash
 # Area counts prompt cohesion review. Structural defects fail in `qargi review check`.
-# Run: tests/test_review.sh
+# Run: tests/test_review.sh [PART]
 set -u
+# PART picks what runs: the suite runs the four parts as four steps beside each other (tests/suite.txt; tests/test_ci.py checks that it
+# names each once). apply: the structural checks of review check, then review apply (a death in the middle, clean of what it left, --from-saved);
+# author: the author of the applied commits, review save and a CR at the end of a line; scrub: the declared take-in scrub and the trailer
+# policy, at check and at apply; project: the project of a run verb, the runs of a repository URL and review widen. Every part runs the setup and
+# the fixture lines outside the `if part` blocks and prepares its own runs; without PART, all of them in the order of the file.
+PARTS="apply author scrub project"
+PART=${1:-all}
+[[ $PART =~ ^[a-z0-9-]+$ && " all $PARTS " == *" $PART "* ]] || { echo "usage: tests/test_review.sh [all|${PARTS// /|}]" >&2; exit 2; }
+part() { [[ " $PARTS " == *" $1 "* ]] || { echo "unknown part $1 (PARTS: $PARTS)" >&2; exit 2; }; [ "$PART" = all ] || [ "$PART" = "$1" ]; }   # a name not in PARTS stops the test
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
@@ -24,7 +33,9 @@ manifest() { # dir with n commits
     [split("\n")[] | select(length>0) | split("\t") | {sha:.[0], subject:.[1]}] as $c
     | {status:"DONE", commits:$c, commit_advice:($c|map(. + {why_separate:"x", depends_on:[], builds_alone:true})),
        patch_groups:(if $g then [{name:"dots", why:"one change", commits:($c|map(.sha))}] else [] end)}' > "$1/manifest.json"; }
-run good; manifest "$T/good"; echo "# series" > "$T/good/series.md"
+run good; manifest "$T/good"; echo "# series" > "$T/good/series.md"   # the parts scrub and project read it too
+
+if part apply; then
 out=$($DA review check "$T/good" 2>&1); rc=$?
 [ $rc = 0 ] && ok "a series of change-specific patches with messages passes" || { no "good series: $out"; }
 echo "$out" | grep -q "within" && no "a spread-out series was flagged as a batch" || ok "commits made over time are not flagged as a batch"
@@ -174,7 +185,9 @@ out=$($DA review check "$T/rep" 2>&1); [ $? = 0 ] && echo "$out" | grep -q "repo
 printf '# Review\n\nlooks fine\n' > "$T/rep/review--report.md"
 $DA review check "$T/rep" >/dev/null 2>&1; [ $? = 1 ] && ok "a prefixed report without a Findings section is refused" || no "prefixed report without findings"
 rm -f "$T/rep/review--report.md" "$T/rep/review--manifest.json"
-# --- qargi review apply: a collected, checked run becomes a task branch of the real repository
+fi
+
+# --- the lead's state, the project app and the runs of it that every part below prepares (each part prepares its own runs)
 export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_RUN_TMP=$T/shm QARGI_PROJECT=app
 mkdir -p "$HOME" "$T/c/projects" "$T/shm" "$T/scr"
 A=$T/app; git init -q -b master "$A"; git -C "$A" config user.name lead; git -C "$A" config user.email lead@example.net
@@ -194,7 +207,13 @@ newrun() { # slug -> RUN (prepared, with a two-commit series collected into OUT)
   echo "$r"
 }
 heads() { git -C "$A" for-each-ref --format='%(refname) %(objectname)'; }
+AF=$T/c/projects/app.json; AF0=$T/af0.json; cp "$AF" "$AF0"   # the stored answers of app, and the original to go back to
+setans() { jq "$1" "$AF0" > "$AF.new" && mv "$AF.new" "$AF"; }   # the stored answers: the original with one change
+rorun() { $DA local prepare --repo "$A" --base develop --slug "$1" --scratch "$T/scr" --role review | sed -n 's/^RUN=//p'; }   # a read-only run (review)
+MSG=$T/message.md; printf '# Findings\n\nnone: if n > 0 the line is fine\n\ngit push is only text here\n\nverdict: accept\n' > "$MSG"   # the final message of a read-only run
 dev=$(git -C "$A" rev-parse develop); h0=$(heads)
+
+if part apply; then
 R1=$(newrun names)
 out=$($DA review apply "$R1" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(git -C "$A" rev-parse agent/names~2)" = "$dev" ] && [ "$(git -C "$A" rev-list --count "$dev..agent/names")" = 2 ] && ok "apply creates agent/<slug> at the run's base with every patch" || no "apply: rc=$rc $out"
@@ -427,13 +446,15 @@ RS3=$(newrun saved3); IS3=$(basename "$RS3"); $DA local verify "$RS3" >/dev/null
 rm -f "$T/s/runs/$IS3/out/manifest.json"
 out=$($DA review apply --from-saved "$IS3" 2>&1); rc=$?
 [ $rc != 0 ] && grep -q "review check refuses" <<<"$out" && ! git -C "$A" rev-parse -q --verify agent/saved3 >/dev/null && ok "--from-saved runs review check on the saved OUT" || no "from-saved, check: rc=$rc $out"
+fi
+
+if part author; then
 # --- the author of the applied commits: the lead's (answer git.author, else the repository's identity), the member's with review.keep_author or with no identity
-AF=$T/c/projects/app.json; AF0=$T/af0.json; cp "$AF" "$AF0"
 authors() { git -C "$A" log --format='%an <%ae>' "$dev..$1" | sort -u; }
-names_tip=$(git -C "$A" rev-parse agent/names)
 # default: no git.author, so the repository's user.name and user.email; the committer, the dates and the message are the patch's; the member is in the journal
 R20=$(newrun auth1); ad1=$(git -C "$R20/clone" log -1 --format=%aI HEAD~1)
 out=$($DA review apply "$R20" 2>&1); rc=$?
+auth1_tip=$(git -C "$A" rev-parse -q --verify agent/auth1)   # applied before git.author is set: the history that must not be rewritten below
 { [ $rc = 0 ] && [ "$(authors agent/auth1)" = "lead <lead@example.net>" ] && [ "$(git -C "$A" log --format=%cn "$dev..agent/auth1" | sort -u)" = lead ] \
   && [ "$(git -C "$A" log --reverse --format=%aI "$dev..agent/auth1" | head -1)" = "$ad1" ] && [ "$(git -C "$A" log -1 --format=%B agent/auth1 | grep -c .)" = 2 ]; } \
   && ok "apply resets the author to the repository's identity (no git.author), keeps the committer, the dates and the message" || no "default reset: rc=$rc $(authors agent/auth1) $out"
@@ -470,7 +491,7 @@ out=$($DA review apply "$R21" 2>&1); rc=$?
 { [ $rc = 0 ] && [ "$(authors agent/auth2)" = "Example Author <author@example.com>" ] && [ "$(git -C "$A" log --format=%cn "$dev..agent/auth2" | sort -u)" = lead ] \
   && grep -q "^author reset to Example Author <author@example.com> (answer git.author); member author recorded in the ref journal: agent <agent@example.invalid>$" <<<"$out"; } \
   && ok "the answer git.author is the author of the applied commits, the committer stays the repository's" || no "git.author: rc=$rc $(authors agent/auth2) $out"
-[ "$(git -C "$A" rev-parse agent/names)" = "$names_tip" ] && [ "$(authors agent/names)" = "lead <lead@example.net>" ] && ok "history applied before is not rewritten" || no "old history rewritten"
+[ "$(git -C "$A" rev-parse agent/auth1)" = "$auth1_tip" ] && [ "$(authors agent/auth1)" = "lead <lead@example.net>" ] && ok "history applied before is not rewritten" || no "old history rewritten"
 # the answers are the run's own (the lead's registry holds the copy taken at prepare): an answer changed after prepare, or a decoy project file for the same
 # repository, changes neither the author nor keep_author of this run
 R25=$(newrun decoy)
@@ -511,11 +532,13 @@ for bad in '.git={author:"no email"}' '.git={author:3}' '.review={keep_author:"y
   $DA local clean "$R24" --discard >/dev/null 2>&1 || rm -rf "$R24"
 done
 cp "$AF0" "$AF"
+fi
+
+if part scrub; then
 # --- the declared take-in scrub: review.scrub (a command run in a temporary checkout of the applied series, with the range in QARGI_SCRUB_BASE and
 # QARGI_SCRUB_TIP) and review.trailer_policy reject; both are the run's own copy (taken at prepare); no answer, no change
 refs_all() { git -C "$A" for-each-ref --format='%(refname) %(objectname)'; git -C "$A" worktree list; find "$T/s" -maxdepth 1 -name 'scrub-wt.*' | wc -l; }
 scrubs() { grep -c '^scrub:' <<<"$1" || true; }
-setans() { jq "$1" "$AF0" > "$AF.new" && mv "$AF.new" "$AF"; }   # the stored answers: the original with one change
 R30=$(newrun noscrub); out=$($DA review check "$R30/out" 2>&1); rc=$?
 { [ $rc = 0 ] && ! grep -q '^scrub:' <<<"$out"; } && ok "no review.scrub and no trailer policy: nothing more is checked or printed" || no "no scrub: rc=$rc $out"
 R31=$(newrun scrubnone)
@@ -740,10 +763,11 @@ cp "$AF0" "$AF"; R57=$(newrun applynone)
 out=$($DA review apply "$R57" 2>&1); rc=$?
 { [ $rc = 0 ] && ! grep -q '^scrub:' <<<"$out"; } && ok "with no declared scrub apply prints no scrub line" || no "apply none: rc=$rc $out"
 cp "$AF0" "$AF"
+fi
+
+if part author; then
 # --- review save: the final message of a read-only run, stored by the lead as OUT/report.md
 setans '.models = {provider: {local: "claude-code", cloud: "claude-platform"}}'   # a read-only run is looked up through the project's provider
-rorun() { $DA local prepare --repo "$A" --base develop --slug "$1" --scratch "$T/scr" --role review | sed -n 's/^RUN=//p'; }
-MSG=$T/message.md; printf '# Findings\n\nnone: if n > 0 the line is fine\n\ngit push is only text here\n\nverdict: accept\n' > "$MSG"
 RV1=$(rorun savea)
 out=$($DA review save "$RV1" < "$MSG" 2>&1); rc=$?
 { [ $rc = 0 ] && cmp -s "$MSG" "$RV1/out/report.md" && grep -q "wrote $RV1/out/report.md" <<<"$out" && grep -q "wrote $RV1/out/manifest.json" <<<"$out" && grep -qx "next: qargi review check $RV1/out --lead" <<<"$out"; } \
@@ -779,6 +803,9 @@ RV3=$(rorun saveinrun)
 out=$(cd "$RV3/clone" && $DA review save "$RV3" < "$MSG" 2>&1); rc=$?
 { [ $rc = 0 ] && cmp -s "$MSG" "$RV3/out/report.md" && grep -q "wrote $RV3/out/report.md" <<<"$out"; } \
   && ok "the lead's save from a directory in the run stores the report" || no "save in run: rc=$rc $out"
+fi
+
+if part project; then
 # --- the project of a run verb is the run's: the lead's registry records it at prepare, so the verbs give the same answer from any directory
 # (review apply used to look the project up from the current directory and from QARGI_PROJECT, and refused "no stored answers for ''" from a directory in no project)
 UNREL=$T/unrelated; mkdir -p "$UNREL"                  # a directory that is in no project
@@ -921,6 +948,9 @@ out=$(elsewhere review apply "$RU1" --project other); rc=$?
 out=$(elsewhere review apply "$RU1" --project app); rc=$?
 { [ $rc = 1 ] && grep -q "applied already" <<<"$out"; } && ok "for the project of the URL the earlier apply is what answers" || no "url resume, right project: rc=$rc $out"
 NR_SRC=(--repo "$A"); export GIT_CONFIG_GLOBAL=$GCFG0
+fi
+
+if part author; then
 # --- a CR at the end of a line is a byte of the member's commit: review apply (also --from-saved) and the scrub's checkout keep it (git am --keep-cr), so every
 # applied commit has the tree of the member's commit in OUT/run.bundle (git am without --keep-cr dropped it, and a DONE that checks such a line failed on the branch)
 cp "$AF0" "$AF"
@@ -953,6 +983,10 @@ RC3=$(crrun crlfscrub)
 out=$($DA review check "$RC3/out" 2>&1); rc=$?
 { [ $rc = 0 ] && grep -qx 'scrub: ok' <<<"$out"; } && ok "the scrub's throw-away checkout holds the member's bytes, the CR included" || no "crlf scrub: rc=$rc $out"
 cp "$AF0" "$AF"
+fi
+
+if part project; then
+cp "$AF0" "$AF"   # the original answers (in the part project the runs of a URL above changed them)
 # --- qargi review widen: the lead accepts paths outside the SCOPE it set at local prepare. The record is appended to the run's line of the lead's registry (who, when,
 # the old and the new scope, the reason); RUN/task.md and the member's manifest are never written; review check and review apply then accept the paths and say so.
 WIDEN=${DA%/bin/qargi}/lib/review.sh   # the script bin/qargi runs for qargi review (the verb widen is its own branch of it)
@@ -1122,6 +1156,27 @@ printf 'From 0 Mon Sep 17 00:00:00 2001\nFrom: t <t@example.net>\nDate: Tue, 27 
   > "$WP/qdot/out/patches/0001-tools-a-plain-file.patch"
 out=$(QARGI_SCOPE_WIDENED='[]' python3 -I "$RCK" "$WP/qdot/out" 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q "^FAIL 0001-tools-a-plain-file.patch: 1 path(s) with a .. component (internal/../x)" <<<"$out"; } && ok "a path with a .. component fails" || no "dotdot path: rc=$rc $out"
+# a patch file is a mail in mbox format, as git format-patch writes it: git am reads a file in another format in its own way (an StGit series names other patch
+# files, which git am reads relative to the series' directory and this check never sees), so such a file fails with its format named, subject and body or not
+mkdir -p "$WP/qfmt/out/patches"; cp -r "$WP/plain/out/manifest.json" "$WP/plain/out/series.md" "$WP/qfmt/out/"; printf 'TASK: x\nSCOPE: internal/\n' > "$WP/qfmt/task.md"
+for kf in '# This series applies on GIT commit 0123456789abcdef0123456789abcdef01234567|an StGit series file' '# HG changeset patch|a Mercurial patch'; do
+  printf '%s\nSubject: [PATCH] tools: a plain file\n\nA file that git am does not read as a mail.\n---\n../../elsewhere.patch\n' "${kf%%|*}" > "$WP/qfmt/out/patches/0001-tools-a-plain-file.patch"
+  out=$(QARGI_SCOPE_WIDENED='[]' python3 -I "$RCK" "$WP/qfmt/out" 2>&1); rc=$?
+  { [ $rc = 1 ] && grep -q "^FAIL 0001-tools-a-plain-file.patch: ${kf#*|}.*, not a mail in mbox format (git format-patch output)" <<<"$out"; } \
+    && ok "a patch file that is ${kf#*|}, not a mail in mbox format, fails with its format named" || no "format ${kf#*|}: rc=$rc $out"
+done
+# and git am itself reads every patch file of review apply and of the scrub as a mail in mbox format (--patch-format=mbox), never by the format it detects: an
+# StGit series given to apply_series directly (past the check above) is refused, where git am that detected the format applied the patch files the series lists
+SA=$T/stgit; mkdir -p "$SA/s"; git init -q -b main "$SA/r"; git -C "$SA/r" config user.name t; git -C "$SA/r" config user.email t@example.net
+echo a > "$SA/r/a"; git -C "$SA/r" add a; git -C "$SA/r" commit -q -m base
+echo b > "$SA/r/b"; git -C "$SA/r" add b; git -C "$SA/r" commit -q -m "tools: add b"
+git -C "$SA/r" format-patch -q -o "$SA/s" HEAD~1; git -C "$SA/r" reset -q --hard HEAD~1; sa0=$(git -C "$SA/r" rev-parse HEAD)
+printf '# This series applies on GIT commit %s\n0001-tools-add-b.patch\n' "$sa0" > "$SA/s/series"
+out=$(eval "$(sed -n '/^apply_series() {$/,/^}$/p' "$WIDEN")"; fail='' failmsg=''; sha=$sa0 AUTH_MODE='' AUTH='' apply_series "$SA/r" "$SA/s/series"; printf '%s|%s' "$fail" "$failmsg")
+{ [ "$out" = "$SA/s/series|series does not apply on $sa0" ] && [ "$(git -C "$SA/r" rev-parse HEAD)" = "$sa0" ] && [ -z "$(git -C "$SA/r" status --porcelain)" ] && [ ! -e "$SA/r/b" ]; } \
+  && ok "apply_series hands git am an StGit series, which git am refuses as a mail in mbox format, leaving the worktree as it was" || no "stgit series to git am: $out; HEAD $(git -C "$SA/r" log --oneline -1)"
+n=$(grep -cE '[[:space:]]am -q ' "$WIDEN"); m=$(grep -E '[[:space:]]am -q ' "$WIDEN" | grep -c -- ' --patch-format=mbox ')
+{ [ "$n" = 2 ] && [ "$m" = 2 ]; } && ok "both git am of lib/review.sh (review apply and the scrub) read a patch file as a mail in mbox format" || no "git am without --patch-format=mbox: $m of $n"
 # end to end: a run whose series adds a skill below a directory widened with qargi review widen is refused by review check and by review apply
 NR_ARGS=(--task-file "$T/task-widen.txt" --done true --scope internal/); RW7=$(newrun widen7); NR_ARGS=()
 ( cd "$RW7/clone" || exit 1; export GIT_AUTHOR_NAME=agent GIT_AUTHOR_EMAIL=agent@example.invalid GIT_COMMITTER_NAME=agent GIT_COMMITTER_EMAIL=agent@example.invalid
@@ -1151,4 +1206,5 @@ NR_ARGS=(--task-file "$T/task-widen.txt" --done true --scope internal/); RW6=$(n
 w6=$(regline "$RW6"); out=$(widen "$RW6" --scope tools --why "x"); rc=$?
 { [ $rc != 0 ] && grep -q "holds tools/.claude/skills/x/SKILL.md at the run's base" <<<"$out" && [ "$(regline "$RW6")" = "$w6" ]; } \
   && ok "review widen refuses a directory that holds a protected location at the run's base" || no "widen protected holder: rc=$rc $out"
+fi
 exit $fail
