@@ -80,7 +80,7 @@ Skills: only a person, through qargi's own skills, changes a skill, so the guard
     a command that names a protected path as the destination of a write construct: a redirection (also `>file`
     without a space), tee, cp, mv, rm, ln, install, rsync, touch, mkdir, chmod, chown, truncate, shred, patch,
     `sed|perl -i`, `awk -i inplace`, ex, vi, vim, ed, rename, sqlite3, setfacl, mkfifo, `dd of=`, a git command that changes the tree or the repository (`--work-tree` and GIT_WORK_TREE
-    name the place as -C does, `--git-dir` and GIT_DIR the repository of every git write, GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY and GIT_COMMON_DIR the same when given in front of the command; `export|declare|typeset|readonly|local` of GIT_DIR, GIT_WORK_TREE and those three is refused, as the guard reads one command at a time; a top-level `--bare` the directory it is read in, for `git init` with no DIR, or whenever an option it does not know may have taken the DIR; the pathspecs of git rm, clean, checkout, restore and mv below the work tree, as a removal of what they match: git_pathspec_targets), find with -delete or -exec (rooted above a protected directory too when it removes), the command after find -exec|-execdir|-ok|-okdir
+    name the place as -C does, `--git-dir` and GIT_DIR the repository of every git write, GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY and GIT_COMMON_DIR the same when given in front of the command; `export|declare|typeset|readonly|local` of GIT_DIR, GIT_WORK_TREE and those three is refused, as the guard reads one command at a time; a top-level `--bare` the directory it is read in, for `git init` with no DIR, or whenever an option it does not know may have taken the DIR; the pathspecs of git rm, clean, checkout, restore and mv below the work tree, as a removal of what git matches with them, but for a dry run of git clean: git_pathspec_targets), find with -delete or -exec (rooted above a protected directory too when it removes), the command after find -exec|-execdir|-ok|-okdir
     and parallel (a command of its own), ln of a protected location or a directory above one (a glob source by each word it makes), and any argument of
     tar, unzip, curl or wget. `~`, $HOME, $QARGI_CONF, ${NAME:-x} and ${NAME%/} (by the value of NAME when the environment has it, else a write through it is
     refused) and cd are followed (a brace word is judged as the words it stands for; $OUT is the run's out
@@ -2245,14 +2245,164 @@ def git_clean_dry_run(args):
     return dry
 
 
+PATHSPEC_MAGIC_READ = {"top", "glob", "icase", "literal", "exclude"}   # the magic words git_pathspec_targets reads; another (attr:..., prefix:...) keeps the pathspec judged as the glob of its literal head
+PATHSPEC_UNREAD = re.compile(r"[$`{}()\\-]")       # in a pathspec: a variable, a substitution, a brace, an extglob, an escape or a private character, which git_pathspec_reaches does not read
+
+
+def pathspec_tokens(pattern, glob, literal):
+    """The pattern of a pathspec below its literal head as git's wildmatch reads it, as a list of tokens, or None for a form not read here (a class with no
+    end). ("lit", c) is one character, ("one",) is ?, ("class", negated, items) is [...], ("star",) is * (inside one component under :(glob)), ("any",) is a
+    ** that ends the pattern after a / (any text), ("dirs",) is **/ at the start or after a / (no text, or any text that ends with a /). A token matches
+    at least what git's does: a class matches a / too, and a [:name:] in it any character."""
+    toks, k = [], 0
+    while k < len(pattern):
+        c = pattern[k]
+        if literal or c not in "*?[":
+            toks.append(("lit", c))
+            k += 1
+        elif c == "?":
+            toks.append(("one",))
+            k += 1
+        elif c == "*":
+            j = k
+            while j < len(pattern) and pattern[j] == "*":
+                j += 1
+            if j - k > 1 and (k == 0 or pattern[k - 1] == "/") and (j == len(pattern) or pattern[j] == "/"):
+                toks.append(("any",) if j == len(pattern) else ("dirs",))
+                j += 0 if j == len(pattern) else 1
+            else:
+                toks.append(("star",))
+            k = j
+        else:
+            j = k + 1
+            negated = j < len(pattern) and pattern[j] in "!^"
+            j += 1 if negated else 0
+            items, first = [], True
+            while j < len(pattern) and (first or pattern[j] != "]"):
+                if pattern.startswith("[:", j):
+                    end = pattern.find(":]", j + 2)
+                    if end < 0:
+                        return None
+                    items.append(None)                          # a character class by name: read as any character
+                    j = end + 2
+                elif j + 2 < len(pattern) and pattern[j + 1] == "-" and pattern[j + 2] != "]":
+                    items.append((pattern[j], pattern[j + 2]))
+                    j += 3
+                else:
+                    items.append((pattern[j], pattern[j]))
+                    j += 1
+                first = False
+            if j >= len(pattern):
+                return None
+            toks.append(("class", negated, items))
+            k = j + 1
+    return toks
+
+
+def pathspec_step(toks, states, c, glob, icase):
+    """The states of the matcher of pathspec_tokens after the character c, from the states before it (closed under the tokens that match no text)."""
+    out = set()
+    for s in states:
+        if s == len(toks):
+            continue
+        t = toks[s]
+        kind = t[0]
+        if kind == "lit":
+            hit = t[1] == c or (icase and t[1].lower() == c.lower())
+        elif kind == "one":
+            hit = not (glob and c == "/")
+        elif kind == "class":
+            cs = {c, c.lower(), c.upper()} if icase else {c}
+            inside_ = any(item is None or any(item[0] <= x <= item[1] for x in cs) for item in t[2])
+            hit = inside_ != t[1] or any(item is None for item in t[2])
+        elif kind == "star":
+            hit = False
+            if not (glob and c == "/"):
+                out.add(s)
+        else:                                                   # any, dirs: any character stays; a / may end dirs
+            hit = kind == "dirs" and c == "/"
+            out.add(s)
+        if hit:
+            out.add(s + 1)
+    return pathspec_close(toks, out)
+
+
+def pathspec_close(toks, states):
+    """states with every state after a token that can match no text (*, **, **/) added."""
+    out, todo = set(states), list(states)
+    while todo:
+        s = todo.pop()
+        if s < len(toks) and toks[s][0] in ("star", "any", "dirs") and s + 1 not in out:
+            out.add(s + 1)
+            todo.append(s + 1)
+    return out
+
+
+def pathspec_takes(toks, rel, glob, icase, below):
+    """True when a pathspec pattern (pathspec_tokens, read from a directory D) takes the path rel below D or something in it: the pattern matches rel, or a
+    directory above it (with or without its final /: git takes a directory it matches whole), or, when below (rel is a directory, or not there), a path
+    below rel (the pattern can still match after rel/)."""
+    states = pathspec_close(toks, {0})
+    for n, c in enumerate(rel + "/"):
+        if c == "/" and len(toks) in states:
+            return True                                     # the pattern matches the directory (or the file) rel[:n]
+        states = pathspec_step(toks, states, c, glob, icase)
+        if not states:
+            return False
+        if c == "/" and (n < len(rel) or below) and len(toks) in states:
+            return True                                     # it matches rel[:n] + "/", a directory
+    return below
+
+
+def git_pathspec_reaches(pattern, head, glob, icase, literal=False):
+    """The protected location a pathspec pattern can take, read below the real directory head of its literal head as git matches it (pathspec_tokens), None
+    when it can take none, False when pathspec_tokens does not read the pattern. Checked: head itself (a pattern below a protected location takes it), every
+    protected root below head by its path, and the entries of head that the walk of a write glob judges (could_protect), which find a project's skills and
+    agents directories and a link to a protected location: an entry that is or leads into one by itself, else each root and each skills or agents directory
+    below it. Any pattern can match a path below a directory, so a protected directory is taken by * and by *.o (they match its files); a protected file only
+    by a pattern that matches it or a directory above it."""
+    toks = pathspec_tokens(pattern, glob, literal)
+    if toks is None:
+        return False
+    within = protected(head)
+    if within:
+        return within
+    roots = protected_roots()
+    for r in roots:
+        tick()
+        if inside(r, head) and pathspec_takes(toks, os.path.relpath(r, head), glob, icase, not os.path.isfile(r)):
+            return r
+    for got, real in glob_walk(os.path.join(re.sub(r"([*?\[])", r"[\1]", head), "*"), keep=could_protect):
+        tick()
+        root = protected(real, True)
+        if not root:
+            continue
+        name = os.path.basename(got)
+        if real != os.path.join(head, name) or protected(real):
+            cands = [(name, real)]
+        else:
+            cands = [(name + "/" + os.path.relpath(r, real), r) for r in roots if inside(r, real) and r != real]
+            parts = real.split(os.sep)
+            cands += [(name + "/" + "/".join(comps[m:]), os.path.join(real, *comps[m:])) for comps in resource_dirs()[0] for m in range(1, len(comps))
+                      if tuple(parts[-m:]) == comps[:m] and os.path.isdir(os.path.join(real, *comps[m:]))]
+            cands = cands or [(name, real)]
+        for rel, path in cands:
+            if pathspec_takes(toks, rel, glob, icase, not os.path.isfile(path)):
+                return root
+    return None
+
+
 def git_pathspec_targets(toks, i, here):
-    """[(what, word)]: what each pathspec of git rm, clean, checkout, restore and mv can reach, as a word read from the directory here. A pathspec is git's own
-    glob: * and ? match a / too and a name that starts with a dot, and a directory matches every file below it, so each is judged as a command that takes away
-    what it names (takes_whole): a literal pathspec as its path, one with a pattern character (or read with its case ignored: :(icase), --icase-pathspecs,
-    GIT_ICASE_PATHSPECS) as the glob of its literal head and *, which the walk of a write glob reads. It is read below the directory git runs in (-C) and below
-    each work tree (--work-tree, GIT_WORK_TREE), and a pathspec of the top of the tree (:/, :(top)) also below the top of the tree that holds that directory.
-    An excluding pathspec (:!, :^, :(exclude)) names nothing that is taken away. Every word that is no option counts (a branch of checkout too: it is then judged
-    as a path, which names nothing protected). A dry run of git clean (git_clean_dry_run) removes nothing and has none."""
+    """[(what, word)]: what each pathspec of git rm, clean, checkout, restore and mv can reach, as a word read from the directory here. A pathspec is judged
+    as a command that takes away what it names (takes_whole), as git matches it: a literal one (also :(literal), whose pattern characters are then names)
+    as its path, with everything below it; one with a pattern character (or read with its case ignored: :(icase), --icase-pathspecs, GIT_ICASE_PATHSPECS)
+    by git_pathspec_reaches, which reads the pattern below its literal head as git's wildmatch does (* and ? match a / too, and under :(glob) ** does), and
+    is then the glob of its literal head and * (and the location it reaches) when it can take a protected location, else nothing. A pattern with a magic
+    word, a character or a form that is not read there is judged as that glob, as before. It is read below the directory git runs in (-C) and below each
+    work tree (--work-tree, GIT_WORK_TREE), and a pathspec of the top of the tree (:/, :(top)) also below the top of the tree that holds that directory. An
+    excluding pathspec (:!, :^, :(exclude)) names nothing that is taken away, but excluding ones alone, and git clean with no pathspec, take the directory
+    git runs in (.). Every word that is no option counts (a branch of checkout too: it is then judged as a path, which names nothing protected). A dry run
+    of git clean (git_clean_dry_run) removes nothing and has none."""
     if i >= len(toks) or os.path.basename(toks[i]) != "git":
         return []
     rest = without_redirections(toks[i + 1:])
@@ -2276,20 +2426,39 @@ def git_pathspec_targets(toks, i, here):
                 n += 1                                        # the value of -b NAME, --source TREE, -e PATTERN
             continue
         specs.append(a)
-    out = []
+    parsed = []
     for spec in specs:
-        tick()
         m = PATHSPEC_MAGIC.match(spec)
-        magic = ([w.strip() for w in m.group(1).split(",")] if m.group(1) is not None else [{"/": "top", "!": "exclude", "^": "exclude"}[c] for c in m.group(2)]) if m else []
-        body = spec[m.end():] if m else spec
+        magic = ([w.strip() for w in m.group(1).split(",") if w.strip()] if m.group(1) is not None else [{"/": "top", "!": "exclude", "^": "exclude"}[c] for c in m.group(2)]) if m else []
+        parsed.append((magic, spec[m.end():] if m else spec))
+    if all("exclude" in magic for magic, _ in parsed) and (parsed or sub == "clean"):
+        parsed.append(([], "."))                              # excluding pathspecs alone, and git clean with none, take the directory git runs in
+    what, out = "git %s %s" % (sub, PATHSPEC), []
+    for magic, body in parsed:
+        tick()
         if "exclude" in magic:
             continue
-        if icase or "icase" in magic or has_glob(body):
-            comps = body.split("/")
-            n = next(j for j, c in enumerate(comps + ["*"]) if has_glob(c) or ((icase or "icase" in magic) and c.lower() != c.upper()) or c == "*")
-            body = "/".join(comps[:n] + ["*"])
+        ci, lit, known = icase or "icase" in magic, "literal" in magic, set(magic) <= PATHSPEC_MAGIC_READ
         places = bases + ([git_top(resolve(here, chdir or "."))] if "top" in magic else [])
-        out += [("git %s %s" % (sub, PATHSPEC), git_under(b, body) if body else (b or ".")) for b in dict.fromkeys(places)]
+        if not (ci or has_glob(body)) or (known and lit and not ci):
+            word = re.sub(r"([*?\[])", r"[\1]", body) if known and lit else body     # :(literal)*.o is the file named *.o: the caller's glob reads [*].o as that name
+            out += [(what, git_under(b, word) if word else (b or ".")) for b in dict.fromkeys(places)]
+            continue
+        comps = body.split("/")
+        n = next(j for j, c in enumerate(comps + ["*"]) if (has_glob(c) and not (known and lit)) or (ci and c.lower() != c.upper()) or c == "*")
+        head, tail = "/".join(comps[:n]) or ("/" if body.startswith("/") else ""), "/".join(comps[n:])
+        readable = known and not PATHSPEC_UNREAD.search(body) and not any(c in (".", "..") or (not c and j < len(comps) - 1) for j, c in enumerate(comps[n:], n))
+        for b in dict.fromkeys(places):
+            glob_word = git_under(b, "/".join(comps[:n] + ["*"]))   # the glob of the literal head and *: every path below the head
+            head_word = git_under(b, head) if head else (b or ".")
+            if not readable or not tail or UNKNOWN.search(head_word) or PATHSPEC_UNREAD.search(head_word):
+                out.append((what, glob_word))
+                continue
+            root = git_pathspec_reaches(tail, resolve(here, head_word), "glob" in magic, ci, lit)
+            if root is False:
+                out.append((what, glob_word))
+            elif root:
+                out += [(what, glob_word), (what, root)]
     return out
 
 

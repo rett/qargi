@@ -8149,9 +8149,13 @@ class GitPathspecs(HookCase):
 
 
 class GitPathspecMatching(HookCase):
-    """git clean -n (--dry-run) writes nothing, so its pathspecs take nothing away: it is not judged by them when its options say so (not a name after --,
-    nor the value of -e), and -i, which asks which files to remove, or an option the guard does not know keeps it judged. The protected file is the one
-    BASH_ENV names in the clone (a build environment's setup file); the base is ThirdReview's run directory."""
+    """A pathspec is judged by what git matches with it, not by the directory its literal head names: without :(glob) a pattern is matched against the whole
+    path below the place it is read from, with * and ? matching a / too, so *.o names src/x.o and never scripts/ or scripts/setup.sh; :(glob) keeps * and ?
+    inside one component and lets ** cross them; :(icase), :(literal), :(top), :/ and :(exclude) are read as git reads them, and a magic or a form the guard
+    does not read keeps the pathspec refused as the glob of its literal head. A directory a pattern matches is taken whole. git clean -n (--dry-run) writes
+    nothing, so its pathspecs take nothing away: it is not judged by them when its options say so (not a name after --, nor the value of -e), and -i, which
+    asks which files to remove, or an option the guard does not know keeps it judged. The protected file is the one BASH_ENV names in the clone (a build
+    environment's setup file); the base is ThirdReview's run directory."""
     tearDown, call, table, not_refused, not_allowed = ThirdReview.tearDown, ThirdReview.call, ThirdReview.table, ThirdReview.not_refused, ThirdReview.not_allowed
     maxDiff = None
 
@@ -8179,6 +8183,43 @@ class GitPathspecMatching(HookCase):
                "git clean -nz scripts", "git clean -n --frobnicate scripts", "git rm -r scripts"]
         for cls in (None, "read-only"):
             self.assertEqual(self.not_refused(bad, self.clone, cls), [], cls)
+
+
+    def test_a_pathspec_is_matched_as_git_matches_it(self):
+        ok = ["git clean -f -- '*.o'", "git clean -fdx -- '*.o'", "git rm -r -- '*.o'", "git rm --cached -r '*.o'", "git checkout -- '*.c'", "git restore -- '*.o'",
+              "git restore --source=HEAD -- '*.[ch]'", "git rm -r ':(glob)**/*.o'", "git rm -r ':(glob)*.sh'", "git clean -f -- ':/*.o'", "git clean -f -- ':(top)*.o'",
+              "git -C sub clean -f -- ':/*.o'", "git restore ':(icase)*.O'", "git --icase-pathspecs rm -r '*.O'", "git rm ':(literal)*.o'", "git rm -r ':(glob,icase)**/*.O'",
+              "git -C sub rm -r '../*.o'", "git clean -f -- '*.o' ':!scripts'", "git rm -r 'src/*'", "git rm -r '?rc'", "git restore -- 'src/**'", "git rm -r ':(glob)s?c/**'"]
+        self.assertEqual(self.not_allowed(ok, self.clone), [])
+        bad = ["git clean -f -- scripts/", "git rm -r scripts", "git clean -f -- '*.sh'", "git restore .", "git checkout -- .", "git clean -fd -- .", "git clean -f -- 'sc*'",
+               "git clean -f -- '*/setup.sh'", "git rm -r 's?ripts'", "git rm -r '[s]cripts'", "git rm -r ':(icase)SCRIPTS'", "git --icase-pathspecs rm -r '*.SH'",
+               "git restore ':(icase)*.SH'", "git rm -r ':(glob)**/setup.sh'", "git rm -r ':(glob)scripts/**'", "git rm -r ':(glob)s*'", "git -C sub rm -r ':/*.sh'",
+               "git -C sub rm -r ':(top)scripts'", "git -C sub clean -f -- '../*.sh'", "git rm -r '*'", "git rm -r ':(attr:x)*.o'", "git rm -r 'scripts/*'",
+               "git checkout HEAD -- '*.sh'", "git mv scripts x", "git clean -f -- '*.o' scripts", "git rm -r '*p.sh'", "git rm -r '*/*'", "git rm -r ':(glob)*/*'",
+               "git rm -r '[!x]*'", "git rm -r 'scripts?setup.sh'", "git rm -r ':(glob)**'", "git rm -r ':(glob)scr*/set*'", "git rm -r '[[:alpha:]]cripts'",
+               "git rm -r 'scripts[/]setup.sh'", "git rm -r ':(glob)**/s*/'", "git rm -r ':(icase,glob)SCR*'"]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, self.clone, cls), [], cls)
+
+    def test_a_pattern_below_a_protected_directory_is_refused_though_it_matches_nothing_there_yet(self):
+        """git checkout and git restore write the files of the index or of a commit that a pattern matches, also where the work tree has none yet."""
+        proj = os.path.join(self.t, "proj")
+        for d in ("proj/.git", "proj/.claude/skills", "proj/src"):
+            os.makedirs(os.path.join(self.t, d), exist_ok=True)
+        bad = ["git -C %s checkout -- '.claude/skills/*'" % proj, "git -C %s restore -- '.claude/skills/*.md'" % proj, "git -C %s rm -r ':(glob).claude/**'" % proj,
+               "git -C %s checkout HEAD -- '.cl*'" % proj, "git -C %s restore -- '*.md'" % proj]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, self.clone, cls), [], cls)
+        self.assertEqual(self.not_allowed(["git -C %s checkout -- 'src/*.c'" % proj, "git -C %s restore -- ':(glob)*.md'" % proj], self.clone), [])
+
+    def test_with_only_excluding_pathspecs_or_none_git_clean_takes_the_directory_it_runs_in(self):
+        """git reads excluding pathspecs alone as everything below the directory it runs in but what they exclude, and git clean with no pathspec cleans that
+        directory: neither names nothing."""
+        bad = ["git rm -r ':!src'", "git clean -fd", "git clean -fdx -e '*.o'", "git restore ':(exclude)src'", "git checkout -- ':^src'", "git clean -f -- ':!src'",
+               "git -C sub clean -fd -- ':/' ':!src'"]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, self.clone, cls), [], cls)
+        self.assertEqual(self.not_allowed(["git -C sub clean -fdx", "git -C sub rm -r ':!x'", "git clean -n", "git -C sub restore ':(exclude)x'"], self.clone), [])
 
 
 if __name__ == "__main__":
