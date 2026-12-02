@@ -525,10 +525,13 @@ site_status() {
 }
 # site_remote_has COMMIT -> SP: yes when every address a push to origin goes to (site_dest: SD_RAW) has COMMIT on the site branch (at it, or past it with that tip here), no
 # when one of them lacks it or did not answer (RWHY then says which address, as dest_spell shows it, and why: the push is then tried), none when the repository has no origin.
-# Each push address is asked live (git ls-remote, at most QARGI_REMOTE_TIMEOUT seconds, 10 by default) through a remote that only that command knows, defined in its
-# environment (GIT_CONFIG_COUNT), so the address and its credentials are in no argument list. The fetch address is not asked: the push need not have gone there.
+# Each push address is asked live (git ls-remote, at most QARGI_REMOTE_TIMEOUT seconds, 10 by default) through a remote that only that command knows, defined in the
+# environment of a subshell (GIT_CONFIG_COUNT, set with export, a builtin), so the address and its credentials are in no process's argument list. The fetch address is not
+# asked: the push need not have gone there. git gives the push addresses already rewritten (pushInsteadOf, or insteadOf for a pushurl), and reading that remote it applies
+# url.X.insteadOf to the address once more, where the push does not: when that gives another address (git ls-remote --get-url, which asks nothing), the address is not
+# asked (RWHY says so) and SP is no, so the approved push is tried in place of a question put to a repository the push does not go to.
 site_remote_has() {
-  local u d name n out rc tip
+  local u d name n out rc tip asked
   SP=no RWHY=''
   site_dest
   [ "$SD_PUSH" = true ] || { SP=none; return 0; }
@@ -538,8 +541,14 @@ site_remote_has() {
   name=qargi-site-dest-$$
   for u in "${SD_RAW[@]}"; do
     d=$(dest_spell "$u")
-    out=$(env GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=$((n + 1)) "GIT_CONFIG_KEY_$n=remote.$name.url" "GIT_CONFIG_VALUE_$n=$u" \
-            timeout "${QARGI_REMOTE_TIMEOUT:-10}" git -C "$REPO" ls-remote "$name" "refs/heads/$SITE_BR" 2>&1 </dev/null) && rc=0 || rc=$?
+    asked=$(export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=$((n + 1)) "GIT_CONFIG_KEY_$n=remote.$name.url" "GIT_CONFIG_VALUE_$n=$u"
+            git -C "$REPO" ls-remote --get-url "$name" 2>/dev/null </dev/null) || asked=''
+    if [ "$asked" != "$u" ]; then
+      RWHY="the push address $d was not asked: url.*.insteadOf rewrites it once more for a question (to ${asked:+$(dest_spell "$asked")}${asked:-an address git did not give}), which the push does not"
+      return 0
+    fi
+    out=$(export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=$((n + 1)) "GIT_CONFIG_KEY_$n=remote.$name.url" "GIT_CONFIG_VALUE_$n=$u"
+          timeout "${QARGI_REMOTE_TIMEOUT:-10}" git -C "$REPO" ls-remote "$name" "refs/heads/$SITE_BR" 2>&1 </dev/null) && rc=0 || rc=$?
     out=${out//"$u"/"$d"}
     if [ "$rc" = 124 ]; then RWHY="no answer from the push address $d within ${QARGI_REMOTE_TIMEOUT:-10}s"; return 0; fi
     if [ "$rc" != 0 ]; then RWHY="the push address $d: $(printf '%s' "$out" | grep -v '^[[:space:]]*$' | head -1 | cut -c1-120)"; return 0; fi

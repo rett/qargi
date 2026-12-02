@@ -399,6 +399,22 @@ out=$($REL site 0.6.0 --plan "$CT" 2>&1); rc=$?
 out=$($REL site 0.6.0 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "already the build of 0.6.0: nothing to commit" <<<"$out" && ok "and with both push addresses at the build there is nothing to do" || no "both push addresses at the build: rc=$rc $out"
 
+# a push address that url.*.insteadOf would rewrite once more for a question is not asked: here a push goes to REAL (pushInsteadOf), and insteadOf would send the question
+# to MIRROR, which has the build while REAL lacks it. The verb does not take MIRROR's answer for REAL's: the build is pushed to REAL
+mkcut chain
+P=$T/chain-real.git; M=$T/chain-mirror.git; git init -q --bare "$P"; git init -q --bare "$M"; git -C "$R" push -q "$P" gh-pages; git -C "$R" push -q "$M" gh-pages
+git -C "$R" config "url.$P.pushInsteadOf" "$O"; git -C "$R" config "url.$M.insteadOf" "$P"
+mkdir -p "$P/hooks"; printf '#!/bin/sh\nwhile read -r old new ref; do [ "$ref" != refs/heads/gh-pages ] || { echo "the site branch is refused here" >&2; exit 1; }; done\nexit 0\n' > "$P/hooks/pre-receive"; chmod +x "$P/hooks/pre-receive"
+out=$($REL site 0.5.0 2>&1); t=$(tok <<<"$out")
+$REL site 0.5.0 --plan "$t" --approved go >/dev/null 2>&1
+GK=$(git -C "$R" rev-parse gh-pages); rm -f "$P/hooks/pre-receive"; git -C "$R" push -q "$M" gh-pages
+[ "$GK" != "$G0" ] && [ "$(git -C "$P" rev-parse gh-pages)" = "$G0" ] && [ "$(git -C "$M" rev-parse gh-pages)" = "$GK" ] || no "(setup) the build on MIRROR only: $(git -C "$P" rev-parse gh-pages) $(git -C "$M" rev-parse gh-pages) $GK"
+out=$($REL site 0.5.0 2>&1); t=$(tok <<<"$out")
+[ -n "$t" ] && ! grep -q "already the build of 0.5.0: nothing to commit" <<<"$out" && grep -q "is already the build of 0.5.0, and origin does not have it: nothing is committed; gh-pages is pushed to origin" <<<"$out" \
+  && ok "a push address that insteadOf rewrites again for a question is not asked: the plan pushes the build" || no "chained insteadOf, plan: $out"
+out=$($REL site 0.5.0 --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(git -C "$P" rev-parse gh-pages)" = "$GK" ] && ok "and the apply pushes it to the address the push goes to" || no "chained insteadOf, apply: rc=$rc $out"
+
 # a release site of its own plan does not complete the site step of a cut that approved the push of the site branch unless it made that push: approved with no origin (a
 # local-only build) it exits 0 and says the cut's step stays pending; a push to other addresses than the cut approved does not complete it either
 mkcut cutlocal broken; cutrun

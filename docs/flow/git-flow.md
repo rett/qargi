@@ -280,7 +280,8 @@ refusal changes nothing.
    refused (`cut-not-covering`, with the recorded result) when its token is used again, so the token of an older release cannot
    build and push its site on top of a later one. A cut that approved the push never records the site step done without it: with no
    origin remote the step stays pending (refused before anything is built, or exit 1 when origin goes away after the commit). The step is
-   done only when every push address of origin has the build (each is asked, not the fetch address), and a `release site` of its own plan
+   done only when every push address of origin has the build (each is asked, not the fetch address; one that `url.*.insteadOf` would rewrite
+   once more for the question is not asked but pushed to), and a `release site` of its own plan
    approved with no origin, or one that pushed to other addresses than the cut approved, leaves it pending and says so. A change
    of `site.branch` or of a push address of origin (`/x/site` and `/x/site.git` are two), or an origin added or removed, after the plan needs a new plan: `finish` and `site` refuse
    before anything is merged, tagged, built or pushed, and a record that keeps only `site_origin` (origin's address as the ref journal spells it,
