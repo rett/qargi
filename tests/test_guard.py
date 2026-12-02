@@ -8222,5 +8222,37 @@ class GitPathspecMatching(HookCase):
         self.assertEqual(self.not_allowed(["git -C sub clean -fdx", "git -C sub rm -r ':!x'", "git clean -n", "git -C sub restore ':(exclude)x'"], self.clone), [])
 
 
+    def test_a_pathspec_is_matched_with_its_case_ignored_whatever_sets_it(self):
+        """GIT_ICASE_PATHSPECS may be in the environment or exported earlier on the line, and core.ignorecase in the configuration: the guard reads none of
+        them, so it matches every pathspec with its case ignored. GIT_GLOB_PATHSPECS, GIT_NOGLOB_PATHSPECS and GIT_LITERAL_PATHSPECS only make git match less."""
+        bad = ["export GIT_ICASE_PATHSPECS=1; git clean -f -- '*.SH'", "declare -x GIT_ICASE_PATHSPECS=1; git restore -- '*.SH'", "git -c core.ignorecase=true clean -f -- '[S]*'",
+               "git clean -f -- '*.SH'", "export GIT_ICASE_PATHSPECS=1 && git rm -r -- SCRIPTS", "git rm -r Scripts/Setup.sh", "git clean -f -- 'SCR*/'",
+               "GIT_NOGLOB_PATHSPECS=1 git rm -r 'scripts/*'", "GIT_GLOB_PATHSPECS=1 git clean -f -- '*/*.sh'", "GIT_LITERAL_PATHSPECS=1 git rm -r 'scripts/*'"]
+        self.assertEqual(self.not_refused(bad, self.clone), [])
+        self.assertEqual(self.not_allowed(["git clean -f -- '*.O'", "git rm -r SRC", "git checkout -- Src/A.c", "git restore -- 'SRC/*'"], self.clone), [])
+        e = self.env
+
+        def with_icase():
+            got = e()
+            got["GIT_ICASE_PATHSPECS"] = "1"
+            return got
+        self.env = with_icase
+        self.assertEqual(self.not_refused(["git clean -f -- '*.SH'", "git rm -r SCRIPTS", "git restore -- 'S*'"], self.clone), [])
+
+    def test_a_pathspec_that_can_name_a_file_beside_the_ref_journal_is_refused(self):
+        """The rotated and temporary files beside the ref journal and the registry (ref-journal.jsonl.1, local-runs.jsonl.tmp) are protected by their names
+        (journal_sibling); a pattern that can match such a name below the place it is read from takes one."""
+        for name in ("ref-journal.jsonl.1", "local-runs.jsonl.tmp"):
+            with open(os.path.join(self.state, name), "w") as f:
+                f.write("{}\n")
+        t, st = self.t, self.state
+        bad = ["git -C %s clean -f -- ':(glob)*/*.1'" % t, "git -C %s rm -- ':(glob)*/*.1'" % t, "git -C %s checkout -- ':(glob)*/*.1'" % t, "git -C %s clean -f -- ':(glob)state/*.1'" % t,
+               "git -C %s clean -f -- ':(glob)*/ref-journal.jsonl.1'" % t, "git -C %s clean -f -- '*.1'" % st, "git -C %s rm -- ':(glob)*.tmp'" % st,
+               "git -C %s restore -- ':(glob)*/local-runs*'" % t, "git -C %s clean -f -- ':(glob)*/*.zz'" % t]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, self.clone, cls), [], cls)
+        self.assertEqual(self.not_allowed(["git -C %s clean -f -- ':(glob)*/x*'" % t, "git -C %s clean -f -- ':(glob)x*'" % st], self.clone), [])
+
+
 if __name__ == "__main__":
     unittest.main()

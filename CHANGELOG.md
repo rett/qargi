@@ -9,6 +9,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 - The member guard no longer judges the pathspecs of a dry run of `git clean` (`-n`, `--dry-run`, also among other letters as in `-nd`), which removes nothing: `git clean -n -- '*.o'` was refused in a clone whose `BASH_ENV` file is in it. Only the options count, so `git clean -f -- -n` and `git clean -f -e -n` stay judged, and so does `-i`.
 - The member guard matches a pathspec of `git rm`, `clean`, `checkout`, `restore` and `mv` as git does (`*` and `?` match a `/` too, `**` under `:(glob)`, with `:(icase)`, `:(literal)`, `:(top)` and `:(exclude)`) instead of reading it as the directory of its literal head: `git clean -f -- '*.o'` was refused when a protected file such as `scripts/setup.sh` lay in the tree, though `*.o` cannot name it. A pattern that does reach one stays refused, and so does one with a magic it does not read; excluding pathspecs alone, and `git clean` with no pathspec, are judged as `.` (they were allowed).
+- The member guard matches every pathspec of those git commands with its case ignored, as `GIT_ICASE_PATHSPECS` (from the environment or an earlier `export`) and `core.ignorecase` can make git do, so `export GIT_ICASE_PATHSPECS=1; git clean -f -- '*.SH'` is refused. A pattern that can name a file beside the lead's ref journal or registry (`ref-journal.jsonl.1`) is refused too.
 
 ## [0.3.15] - 2026-12-02
 
