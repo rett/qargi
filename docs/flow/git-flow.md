@@ -270,7 +270,10 @@ refusal changes nothing.
    has one now, or a cut planned with an origin that has none now; the plan said what is pushed, and that no longer holds): it builds the site of the new tag, commits
    it on the site branch and pushes the site branch to origin as it stands then, with any local commits on it that origin does not have.
    Without that record, `finish` does not run the site step, ends with `next: qargi release site VERSION`, and `release site --plan TOKEN`
-   is refused (`cut-not-covering`): the site step takes its own plan and approval, which show the push. If the site step fails (the build, a missing site branch,
+   is refused (`cut-not-covering`): the site step takes its own plan and approval, which show the push. The same holds when a later release
+   is on the site branch (its `site.json`, or origin's as the last fetch or push left it, records a later version): the site of VERSION
+   would replace it, which the cut does not cover, so `finish` does not run the step, says that it takes its own plan, and the next step of
+   the cut names `qargi release site VERSION` with its own plan; the plan of the cut says so before the approval. If the site step fails (the build, a missing site branch,
    origin refusing the push), the release is not undone: `finish` says what failed, exits non-zero and names the retry,
    `qargi release site VERSION --plan TOKEN` (the cut's token still covers it); a `finish` that was cut off after its push resumes the
    tail and the site step under the cut's token, and the site step is not done twice: a site step that the cut has recorded as done is

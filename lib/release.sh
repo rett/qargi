@@ -702,11 +702,15 @@ release_site_run() {
 }
 # site_with_finish -> 0 when `finish` does the site step too: under the approved cut (CUT), when the cut has a site step that is not done, its record says that the approval covered
 # the push of the site branch (site_push true, written at the approval only for a cut planned with an origin, so with a push step, and a site step; a record without the field, or whose
-# steps have no push, says no) and the project's site is enabled
+# steps have no push, says no), the project's site is enabled and no later release is on the site branch (site_later: the cut does not cover a site that would replace it, and
+# cut_why refuses the step). It returns 1 with SL_CUR set in that last case only, so finish can say why the step is not run.
 site_with_finish() {
+  SL_CUR=''
   [ -n "$CUT" ] || return 1
   jq -e '(.steps | index("site") != null) and (.steps | index("push") != null) and (.done.site == null) and (.site_push == true)' "$CUTREC" >/dev/null 2>&1 || return 1
-  site_answers 2>/dev/null && [ "$SITE_ON" = true ]
+  site_answers 2>/dev/null && [ "$SITE_ON" = true ] || return 1
+  site_later
+  [ -z "$SL_CUR" ]
 }
 # after_release: the methodology's steps after a release (methodology.json after_release) whose answer is true, as "next: ..." lines
 after_release() { python3 -I "$RSITE" next "$af" "$METH" "$VER" 2>/dev/null || true; }
@@ -754,10 +758,11 @@ release_finish_tail() {
   fi
   lead_advice
   if ! intent_marked "$key" after; then after_steps_record; intent_mark "$key" after; fi
-  site_now=''; site_with_finish && site_now=1
+  site_now='' site_own=''; if site_with_finish; then site_now=1; elif [ -n "$SL_CUR" ]; then site_own=$SL_CUR site_own_at=$SL_AT; fi
   if [ -n "$site_now" ]; then after_release | grep -vxF "next: qargi release site $VER" || true; else after_release; fi   # the site step is done below, not left as a next step
   cut_done finish "$h" "$nm"   # the commit the tag is on: site is held to it
   intent_clear "$key"   # the release is complete: a site step that fails below does not reopen it
+  [ -z "$site_own" ] || echo "the site step of the cut $PLAN_ARG is not run: a later release, $site_own, is on the site branch ($SITE_CONF on $site_own_at records it), and the site of $VER would replace it, which the cut does not cover: the site of $VER takes its own plan and approval (qargi release site $VER), whose plan says so"
   if [ -n "$site_now" ]; then
     # the site step of the cut, under the same approval, after the push that is final: in a subshell (its EXIT trap removes its worktree and the extracted tag), so that a failure of the
     # build or of the push of the site branch ends the step and not this command before it says that the release stands
@@ -1258,6 +1263,10 @@ cut_next() {
   if [ "$n" = site ] && [ "$(cut_get '.site_push // false')" != true ]; then
     echo "next: qargi release site $VER (with its own plan: the cut $tk was approved without the push of the site branch, so its token does not cover it)"; return 0
   fi
+  if [ "$n" = site ]; then
+    SL_CUR=''; if site_answers 2>/dev/null && [ "$SITE_ON" = true ]; then site_later; fi
+    if [ -n "$SL_CUR" ]; then echo "next: qargi release site $VER (with its own plan: a later release, $SL_CUR, is on the site branch, and the site of $VER would replace it, so the token of the cut $tk does not cover it)"; return 0; fi
+  fi
   echo "next in the cut $tk: qargi release $n $VER$([ "$n" = site ] || echo "${HOTFIX:+ --hotfix}") --plan $tk"
 }
 # cut_report: the cut of VER in one block for plan and status (nothing when no cut is recorded)
@@ -1377,6 +1386,8 @@ case $verb in
       else
         echo "4. site: build the documentation site of the tag $VER and commit it on $SITE_BR (the repository has no origin, so this cut does not cover pushing it: finish does not run this step, it ends with 'next: qargi release site $VER', which has its own plan and token)"
       fi
+      site_later
+      [ -z "$SL_CUR" ] || echo "   a later release, $SL_CUR, is on the site branch already ($SITE_CONF on $SL_AT records it): the site of $VER would replace it, so the cut does not cover the site step while it is there: finish does not run it and ends with 'next: qargi release site $VER', which takes its own plan and approval (that plan says it replaces the site of $SL_CUR)"
     fi
     echo "publish is not in this cut: it creates the GitHub release of tag $VER with the changelog section as notes (and the release files, whose hashes exist only after the tag), and has its own plan after finish (qargi release publish $VER); skip it when the tag's release workflow publishes the release"
     echo "recorded in $CUTREC: the approval words, and each step as it runs; qargi release plan $VER${HOTFIX:+ --hotfix} (and release status) shows where the cut is, and a step can be run again after a refusal"

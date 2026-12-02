@@ -295,6 +295,26 @@ out=$($REL site 0.6.0 2>&1); rc=$?
   && [ "$(git -C "$R" rev-parse gh-pages)" = "$GL" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GL" ] \
   && ok "the own plan of release site says that it replaces the site of the later release" || no "own plan over a later release: rc=$rc $out"
 
+# a later release is on the site branch before finish under a cut with a site step: the plan of the cut says so before the approval; finish releases, does not run the site step
+# under the cut (it would replace the later release, and the cut's token is refused for it), says that the site of the version takes its own plan, names no retry with the cut's
+# token and exits 0; the next step of the cut and its report say the same
+mkcut cutafter
+git -C "$R" worktree add -q "$T/afterwt" gh-pages && jq '.release = "0.7.0"' "$T/afterwt/site/site.json" > "$T/after.json" && cp "$T/after.json" "$T/afterwt/site/site.json" \
+  && git -C "$T/afterwt" commit -q -am "Site: built from release 0.7.0" && git -C "$R" worktree remove "$T/afterwt" && git -C "$R" push -q origin gh-pages
+GL=$(git -C "$R" rev-parse gh-pages)
+cutrun
+grep -q "^   a later release, 0\.7\.0, is on the site branch already (site/site\.json on gh-pages records it): the site of 0\.6\.0 would replace it, so the cut does not cover the site step while it is there: finish does not run it and ends with 'next: qargi release site 0\.6\.0', which takes its own plan and approval" <<<"$CPLAN" \
+  && ok "the plan of the cut says before the approval that a later release is on the site branch and that the site step takes its own plan" || no "cut plan over a later release: $CPLAN"
+out=$($REL finish 0.6.0 --plan "$CT" 2>&1); rc=$?
+[ $rc = 0 ] && ohas refs/tags/0.6.0 && [ "$(git -C "$R" rev-parse gh-pages)" = "$GL" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GL" ] && [ "$(cutstate)" = "start:done push:done finish:done site:pending" ] \
+  && grep -q "^the site step of the cut $CT is not run: a later release, 0\.7\.0, is on the site branch (site/site\.json on gh-pages records it), and the site of 0\.6\.0 would replace it, which the cut does not cover: the site of 0\.6\.0 takes its own plan and approval (qargi release site 0\.6\.0), whose plan says so\$" <<<"$out" \
+  && ! grep -q "Retry it with the same approval\|cut-not-covering\|^site runs under the cut" <<<"$out" && grep -q "^next: qargi release site 0\.6\.0 (with its own plan: a later release, 0\.7\.0, is on the site branch, and the site of 0\.6\.0 would replace it, so the token of the cut $CT does not cover it)\$" <<<"$out" \
+  && ! grep -q "^next in the cut $CT: qargi release site" <<<"$out" \
+  && ok "finish under the cut with a later release on the site branch: the release is pushed, the site step is not run, finish says it takes its own plan and names no retry with the cut's token" || no "finish over a later release: rc=$rc $out; $(cutstate)"
+out=$($REL plan 0.6.0 2>&1)
+grep -q "^next: qargi release site 0\.6\.0 (with its own plan: a later release, 0\.7\.0, is on the site branch" <<<"$out" && ! grep -q "^next in the cut $CT: qargi release site" <<<"$out" \
+  && ok "the report of the cut names the site step with its own plan too" || no "cut report over a later release: $out"
+
 # origin refuses the push of the site branch (after taking the release): the release stands, the commit stays on the local site branch, the retry pushes it without a second commit
 mkcut cutrej; cutrun
 mkdir -p "$O/hooks"; printf '#!/bin/sh\nwhile read -r old new ref; do [ "$ref" != refs/heads/gh-pages ] || { echo "the site branch is refused here" >&2; exit 1; }; done\nexit 0\n' > "$O/hooks/pre-receive"; chmod +x "$O/hooks/pre-receive"
