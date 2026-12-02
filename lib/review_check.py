@@ -237,17 +237,43 @@ def clean(t):
 # SCOPE is a hard limit: the scope of the task block when it records one (with the paths the lead added with `qargi review widen`), else the manifest's scope[];
 # no patch may touch a path outside it
 scope = task_scope(run)
+given_scope = list(scope or [])   # the SCOPE of the task block alone, before any widening
 if scope:
     for w in widened():
         scope = scope + [p for p in w["added"] if p not in scope]
         print("scope widened by %s at %s: added %s; why: %s" % (clean(w.get("by") or "?"), clean(w.get("at") or "?"), clean(", ".join(w["added"])), clean(w.get("why") or "?")))
 scope = scope or [str(s) for s in (man.get("scope") if isinstance(man.get("scope"), list) else [])]
+
+def guarded(paths):
+    """(the paths that lie in a location the guard protects, None) or ([], why) when those locations cannot be told: a project's installed skills and agent
+    definitions, found as a sequence of path components anywhere in the path (guard.resource_dirs, as the guard finds them)."""
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    try:
+        import guard
+        held = [tuple(c) for c in guard.resource_dirs()[0]]
+    except Exception as e:
+        return [], " ".join(str(e).split())[:200] or type(e).__name__
+    def hit(p):
+        comps = p.split("/")
+        return any(tuple(comps[k:k + len(c)]) == c for c in held for k in range(len(comps) - len(c) + 1))
+    return [p for p in paths if hit(p)], None
+
 if scope:
     listed = man.get("touched_paths") if isinstance(man.get("touched_paths"), list) else []
     touched = {f for i in info for f in i["paths"]} | {str(t.get("path", "") if isinstance(t, dict) else t) for t in listed}
     outside = sorted(p for p in touched if p and not in_scope(p, scope))
     if outside:
         F("%d path(s) outside SCOPE (%s): %s; stop with BLOCKED naming the path, or list the change under noticed_not_acted_on" % (len(outside), ", ".join(scope), ", ".join(outside[:8]) + (" ..." if len(outside) > 8 else "")))
+    # a path inside SCOPE only through a widened entry (both sides of a rename, and the manifest's touched_paths, count) never lies in a location the guard protects:
+    # review widen refuses such a path by its name and in the base tree, and this refuses what the series itself adds below a widened directory
+    via_widen = sorted(p for p in touched if p and given_scope and in_scope(p, scope) and not in_scope(p, given_scope))
+    if via_widen:
+        bad, why = guarded(via_widen)
+        if why:
+            F("%d path(s) inside SCOPE only through qargi review widen, and the locations the guard protects cannot be told (%s): %s" % (len(via_widen), why, ", ".join(via_widen[:8])))
+        elif bad:
+            F("%d path(s) inside SCOPE only through qargi review widen lie in a location the guard protects (installed skills or agent definitions): %s; a widened SCOPE never accepts them"
+              % (len(bad), ", ".join(bad[:8]) + (" ..." if len(bad) > 8 else "")))
 
 dp = done_problem(man, run) if man else None
 if dp:

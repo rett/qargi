@@ -167,6 +167,7 @@ if [ "$verb" = check ]; then
     esac
   done
   MCALL=''; ! member_call || MCALL=1
+  CLASS_RUN=''   # set below only for the lead's check of a run of its registry: an inherited value never names the run whose records are read
   if [ -z "$MCALL" ] && [ -n "$SRUN" ] && [ -f "$SRUN/refs.before" ] && [ -f "$SRUN/ability" ]; then
     reg_load
     CLASS_RUN=$SRUN
@@ -283,7 +284,8 @@ if [ "$verb" = widen ]; then
   # written. review check and review apply then accept the added paths and print who widened the scope, when and why. It only adds paths (a path inside the scope already
   # is not added, and none left is a refusal), and refuses a member, a run that is not the lead's, read-only, closed, cleaned or applied (or being applied), a run whose
   # task block records no SCOPE, a path that is not a plain relative path, holds a pattern or reaches a protected location of the guard (a project's skills or agents
-  # directory, or a directory that holds one at the run's base), and an empty reason. A refusal changes nothing.
+  # directory, or a directory that holds one at the run's base), and an empty reason. A refusal changes nothing. What the series itself adds below a widened path in
+  # such a location is failed by review_check.py.
   WRUN='' WWHY='' WHY_SET='' WADD=()
   WUSE='usage: qargi review widen RUN_DIR --scope PATH [--scope PATH]... --why TEXT'
   while [ $# -gt 0 ]; do

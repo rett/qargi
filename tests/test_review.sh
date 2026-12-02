@@ -1029,6 +1029,55 @@ w4=$(regline "$RW4"); out=$(widen "$RW4" --scope docs --why "x"); rc=$?
 $DA local clean "$RW5" --discard >/dev/null 2>&1 || no "(setup) clean $RW5"
 w5=$(regline "$RW5"); out=$(widen "$RW5" --scope docs --why "x"); rc=$?
 { [ $rc != 0 ] && grep -q "is not a run directory" <<<"$out" && [ "$(regline "$RW5")" = "$w5" ] && [ ! -e "$RW5" ]; } && ok "review widen refuses a cleaned run and changes nothing" || no "widen cleaned: rc=$rc $out"
+# a widened directory never takes a new protected location: review check fails a path of the series inside SCOPE only through a widened path that lies in a
+# project's installed skills or agent definitions (what the series adds, both sides of a rename); review_check.py is given the records as review.sh gives them
+RCK=${DA%/bin/qargi}/lib/review_check.py
+WREC='[{"by":"lead","at":"t","added":["tools"],"why":"w"}]'
+WP=$T/wprot; git init -q -b main "$WP/r"
+( cd "$WP/r" || exit 1; git config user.name t; git config user.email t@example.net
+  mkdir -p internal tools/.claude/agents; echo a > internal/a.go; echo t > tools/t.md; echo g > tools/.claude/agents/g.md; git add -A; git commit -q -m base )
+wb=$(git -C "$WP/r" rev-parse HEAD)
+wseries() { # NAME -> WP/NAME/out holds the series wb..HEAD of WP/r (renames found), with its manifest; WP/NAME/task.md has the SCOPE internal/
+  mkdir -p "$WP/$1/out/patches"; printf 'TASK: x\nSCOPE: internal/\n' > "$WP/$1/task.md"
+  ( cd "$WP/r" || exit 1; BASE=$wb; git format-patch -q -M -o "$WP/$1/out/patches" "$wb..HEAD"; manifest "$WP/$1/out"; echo "# s" > "$WP/$1/out/series.md" )
+}
+( cd "$WP/r" || exit 1; echo b >> internal/a.go; mkdir -p tools/.claude/skills/x; echo s > tools/.claude/skills/x/SKILL.md; git add -A
+  mk "tools: add a skill" "A new skill below the widened directory." "2026-10-27T10:00:00" )
+wseries add
+out=$(QARGI_SCOPE_WIDENED=$WREC python3 -I "$RCK" "$WP/add/out" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "^scope widened by lead" <<<"$out" && grep -q "^FAIL 1 path(s) inside SCOPE only through qargi review widen lie in a location the guard protects (installed skills or agent definitions): tools/.claude/skills/x/SKILL.md;" <<<"$out"; } \
+  && ok "review check fails a skill the series adds below a widened directory" || no "widen, new skill: rc=$rc $out"
+out=$(QARGI_SCOPE_WIDENED='[]' python3 -I "$RCK" "$WP/add/out" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "outside SCOPE (internal/): tools/.claude/skills/x/SKILL.md" <<<"$out" && ! grep -q "only through qargi review widen" <<<"$out"; } && ok "without the widening the path is outside SCOPE, as before" || no "widen, new skill, no record: rc=$rc $out"
+git -C "$WP/r" reset -q --hard "$wb"
+( cd "$WP/r" || exit 1; git mv tools/.claude/agents/g.md internal/g.md; mk "internal: take the agent file" "Moved out of the agents directory." "2026-10-27T10:00:00" )
+wseries renfrom
+out=$(QARGI_SCOPE_WIDENED=$WREC python3 -I "$RCK" "$WP/renfrom/out" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "^FAIL 1 path(s) inside SCOPE only through qargi review widen lie in a location the guard protects (installed skills or agent definitions): tools/.claude/agents/g.md;" <<<"$out"; } \
+  && ok "and the old side of a rename out of a protected directory" || no "widen, rename from: rc=$rc $out"
+git -C "$WP/r" reset -q --hard "$wb"
+( cd "$WP/r" || exit 1; git mv internal/a.go tools/.claude/agents/a.md; mk "tools: an agent file" "Moved into the agents directory." "2026-10-27T10:00:00" )
+wseries rento
+out=$(QARGI_SCOPE_WIDENED=$WREC python3 -I "$RCK" "$WP/rento/out" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "^FAIL 1 path(s) inside SCOPE only through qargi review widen lie in a location the guard protects (installed skills or agent definitions): tools/.claude/agents/a.md;" <<<"$out"; } \
+  && ok "and the new side of a rename into one" || no "widen, rename to: rc=$rc $out"
+git -C "$WP/r" reset -q --hard "$wb"
+( cd "$WP/r" || exit 1; echo u >> tools/t.md; git add -A; mk "tools: a plain file" "Below the widened directory, outside any protected location." "2026-10-27T10:00:00" )
+wseries plain
+out=$(QARGI_SCOPE_WIDENED=$WREC python3 -I "$RCK" "$WP/plain/out" 2>&1); rc=$?
+[ $rc = 0 ] && ok "a plain path below the widened directory passes" || no "widen, plain path: rc=$rc $out"
+# end to end: a run whose series adds a skill below a directory widened with qargi review widen is refused by review check and by review apply
+NR_ARGS=(--task-file "$T/task-widen.txt" --done true --scope internal/); RW7=$(newrun widen7); NR_ARGS=()
+( cd "$RW7/clone" || exit 1; export GIT_AUTHOR_NAME=agent GIT_AUTHOR_EMAIL=agent@example.invalid GIT_COMMITTER_NAME=agent GIT_COMMITTER_EMAIL=agent@example.invalid
+  mkdir -p plugins/.claude/skills/x; echo s > plugins/.claude/skills/x/SKILL.md; git add -A; mk "plugins: add a skill" "A skill below the directory the lead widens to." "2026-10-27T10:40:00"
+  BASE=$(git rev-parse HEAD~3); rm -f "$RW7"/out/patches/*.patch; git format-patch -q -o "$RW7/out/patches" "$BASE..HEAD"; manifest "$RW7/out" )
+out=$(widen "$RW7" --scope docs --scope man --scope plugins --why "the lead accepts the plugins directory"); rc=$?
+[ $rc = 0 ] || no "(setup) widen $RW7: rc=$rc $out"
+out=$($DA review check "$RW7/out" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "lie in a location the guard protects (installed skills or agent definitions): plugins/.claude/skills/x/SKILL.md" <<<"$out"; } \
+  && ok "review check of a widened run fails a skill its series adds below the widened directory" || no "widen e2e check: rc=$rc $out"
+out=$($DA review apply "$RW7" 2>&1); rc=$?
+{ [ $rc != 0 ] && grep -q "lie in a location the guard protects" <<<"$out" && nobranch agent/widen7; } && ok "and review apply refuses it, making no branch" || no "widen e2e apply: rc=$rc $out"
 # a directory that holds a protected location at the run's base is refused (last: it moves develop, which the runs above were prepared from)
 WC=$T/wclone; git clone -q "$A" "$WC"; git -C "$WC" checkout -q develop; mkdir -p "$WC/tools/.claude/skills/x"; echo s > "$WC/tools/.claude/skills/x/SKILL.md"
 git -C "$WC" add -A; git -C "$WC" -c user.name=lead -c user.email=lead@example.net commit -q -m "tools"; git -C "$A" fetch -q "$WC" develop:develop

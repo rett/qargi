@@ -38,8 +38,9 @@ refusal changes nothing.
      `qargi review widen RUN --scope PATH [--scope PATH]... --why TEXT`: it appends a record (who, when, the old and the new scope,
      the reason) to the run's line in your registry and never writes `RUN/task.md` or the member's manifest. `review check` and
      `review apply` then accept the path and print `scope widened by WHO at WHEN: added PATHS; why: TEXT`. It only adds paths, and it
-     refuses a member, a run that is applied, closed or cleaned, a pattern, a path that would include a skills or agents directory
-     the guard protects, and an empty reason.
+     refuses a member, a run that is applied, closed or cleaned, a pattern, a path inside, naming or (by name or in the run's base
+     tree) holding a skills or agents directory the guard protects, and an empty reason. `review check` fails a path of the series
+     that is inside SCOPE only through a widened path and lies in such a directory, so a widened directory never takes a new one.
    - Then `qargi feature merge NAME BRANCH`, `qargi local clean RUN`, and `qargi branch prune --agents` to delete merged `agent/*`
      branches (at once, no token: see Pruning merged branches). Run `qargi local verify RUN` on every returned run before merging any of them. Verify and clean accept and name
      qargi's own moves (`develop moved by qargi feature finish`, a fetch, the parking branch fast-forwarded to develop), so a run

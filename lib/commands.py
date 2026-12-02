@@ -1856,7 +1856,7 @@ COMMANDS = {
                                 "A report whose verdict is revise (the reviewer asks for changes) is exit 1 with a plain line on standard error that names the verdict, so a script or a DONE check never takes it for a pass; "
                                 "--lead is the lead reading that verdict on purpose: it keeps exit 0 and prints the verdict line. Any other verdict word behaves as before. "
                                 "A patch, or a touched_paths entry of the manifest, outside SCOPE fails: SCOPE is the SCOPE line of RUN/task.md (beside OUT) when it records one, else the manifest's scope[]. "
-                                "In the lead's check of a run of its registry the paths qargi review widen added count as inside SCOPE, and each such record is printed (scope widened by WHO at WHEN: added PATHS; why: TEXT). "
+                                "In the lead's check of a run of its registry the paths qargi review widen added count as inside SCOPE, and each such record is printed (scope widened by WHO at WHEN: added PATHS; why: TEXT); a path inside SCOPE only through such a path fails when it lies in a location the guard protects (a project's installed skills or agent definitions). "
                                 "A manifest whose done.command is not the DONE line of RUN/task.md (the check the lead set) fails, with both commands named; a manifest with no done.command warns. "
                                 "Commits dated within two minutes of each other (made in one batch at the end) warn: explain the warning in the report. "
                                 "Prints OK, WARN or FAIL lines and a summary; exit 1 when any line is FAIL (warnings alone exit 0). "
@@ -1898,7 +1898,7 @@ COMMANDS = {
                                 "A member's apply does not run the scrub (scrub: not run), as its check does not."),
                           examples=["qargi review apply ./run", "qargi feature merge search agent/fix-names", "qargi local clean ./run"]),
             "widen": verb("Accept paths outside the SCOPE you set at local prepare: a recorded widening that review check and review apply honour", [("RUN_DIR", "dir", True)],
-                          [opt("--scope", "a path to add to the run's SCOPE: relative, written out (a file or a directory, no pattern), with no space, comma, . or .. in it (repeat for several)", "PATH"),
+                          [opt("--scope", "a path to add to the run's SCOPE: relative, written out (a file or a directory, no pattern), with no space or comma, and no . or .. component (repeat for several)", "PATH"),
                            opt("--why", "the reason, one line of at most 500 characters (required, not empty): it is recorded and printed with every check of the run", "TEXT")],
                           desc=("For a run whose review check fails on a path outside SCOPE because the SCOPE you gave local prepare was too narrow. One record (at, by: QARGI_LEAD or "
                                 "the user name, the old and the new scope, the added paths, the reason) is appended to the run's line of the lead's registry and to the audit log; RUN_DIR/task.md "
@@ -1906,8 +1906,10 @@ COMMANDS = {
                                 "record: scope widened by WHO at WHEN: added PATHS; why: TEXT. It only adds: a path inside the scope already is named and not added, and none left to add "
                                 "is refused. Refused, with nothing changed: from a member (the guard refuses the verb; so does the verb for the member mark and from a directory in a run), "
                                 "for a directory the registry does not name, a read-only run, a run closed, cleaned, applied or with an apply started, a run whose task block records no SCOPE, "
-                                "a path with a pattern, absolute or with . or .., one that names the repository's git directory, one that would include a location the guard protects "
-                                "(a project's installed skills or agent definitions, or a directory that holds one at the run's base), and an empty --why. "
+                                "a path with a pattern, absolute or with a . or .. component, one with a .git component, one that is inside a location the guard protects (a project's installed skills "
+                                "or agent definitions), names one or the directory above one by name, or holds one in the run's base tree, and an empty --why. A directory that is "
+                                "accepted can still not take a new protected location: review check fails a path of the series (either side of a rename, or a touched_paths entry) that is "
+                                "inside SCOPE only through a widened path and lies in a location the guard protects. "
                                 "A member's own review check does not read the record: its check still fails on the path."),
                           examples=["qargi review widen ./run --scope docs/usage.md --why 'the docs page describes the changed flag'", "qargi review check ./run/out"]),
         },
