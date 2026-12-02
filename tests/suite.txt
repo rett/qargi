@@ -173,7 +173,14 @@ full | par | 804 | 214 | bash tests/test_packs_link.sh | lib/packs*.sh lib/packs
 fast | par | 300 | 20 | bash tests/test_linker.sh | lib/linker.py
 full | par | 1038 | 313 | bash tests/test_packs_audit.sh | lib/packs*.sh lib/packs*.py
 full | par | 612 | 108 | bash tests/test_packs_claude_hostile.sh | lib/packs*.sh lib/packs*.py
-full | par | 1356 | 226 | bash tests/test_review.sh | lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py contract/contract.md
+# tests/test_review.sh runs as four parts beside each other (PART: apply, author, scrub, project; see the header of the file): it took 626 s alone on this host, the longest
+# step, made of about 150 starts of qargi local prepare, review apply and review check; each part makes its own scratch, state, repositories and runs. Measured alone on this
+# host, one part at a time with a scratch HOME, while another member ran long tests (load average 4 to 7): apply 144 s, author 124 s, scrub 186 s, project 164 s. Timeouts
+# three times the measures; the budgets share the 226 s the step had, in proportion to the measures.
+full | par | 432 | 53 | bash tests/test_review.sh apply | lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py contract/contract.md
+full | par | 372 | 46 | bash tests/test_review.sh author | lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py contract/contract.md
+full | par | 558 | 68 | bash tests/test_review.sh scrub | lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py contract/contract.md
+full | par | 492 | 60 | bash tests/test_review.sh project | lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py contract/contract.md
 full | par | 306 | 61 | bash tests/test_marshal.sh | lib/marshal.sh
 full | par | 300 | 32 | bash tests/test_marshal_flow.sh | lib/marshal*.sh lib/marshal*.py
 full | par | 300 | 20 | bash tests/test_marshal_lease.sh | lib/marshal*.sh lib/marshal*.py lib/review.sh lib/local.sh lib/feature.sh
