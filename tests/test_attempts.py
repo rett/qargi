@@ -975,6 +975,52 @@ class Attempts(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(registry.read_bytes().endswith(b'{ "run": "/other/qargi.Zzz999", "x": 1 }\nmalformed\n'))
 
+    def test_registry_rewrites_rename_only_a_whole_file(self):
+        """reg_del, reg_edit and reg_mark write a whole new registry or none: a write that fails (the file size limit here, as a full file system would),
+        with the signal of the limit ignored or not, leaves the registry as it was, byte for byte, and no temporary file; the lines of other runs survive
+        every rewrite. The run's line is the last one: a rewrite that dropped it as its last step once took the status of that step for the whole file's."""
+        registry = self.state / "local-runs.jsonl"
+        others = b"".join(A.encode(dict(run=str(self.root / ("qargi.Oth%03d" % i)), note="n" * 60)) for i in range(20)) + b"malformed\n"
+        self.write(registry, others + A.encode(dict(run=str(self.run), verified="old", retained="yes")))
+        before = registry.read_bytes()
+        self.assertGreater(len(before), 1024)
+        left = lambda: sorted(p.name for p in self.state.iterdir() if p.name.startswith("local-runs.jsonl.tmp"))
+        for limit in ("trap '' XFSZ; ulimit -f 1; ", "ulimit -c 0; ulimit -f 1; "):
+            for call, fails in (('reg_del "$1" verified', True), ('reg_edit "$1" drop', True), ('reg_edit "$1" cleaned', True),
+                                ('reg_edit "$1" cleaned exact', True), ('reg_mark "$1" verified new', False)):
+                with self.subTest(limit=limit, call=call):
+                    r = self.shell(limit + call, self.run)
+                    if fails:
+                        self.assertNotEqual(r.returncode, 0, r.stderr)
+                    else:   # reg_mark reports no failure: the mark is a record, not the caller's decision
+                        self.assertEqual(r.returncode, 0, r.stderr)
+                    try:
+                        self.assertEqual(registry.read_bytes(), before)
+                        self.assertEqual(left(), [])
+                    finally:   # each case on its own: what one left is not the next one's input
+                        self.write(registry, before)
+                        for name in left():
+                            (self.state / name).unlink()
+        # without the limit each one changes the run's line only
+        def last():
+            body = registry.read_bytes()
+            self.assertTrue(body.startswith(others), body)
+            return json.loads(body[len(others):])
+        for call, want in (('reg_mark "$1" verified new', dict(run=str(self.run), verified="new", retained="yes")),
+                           ('reg_del "$1" verified', dict(run=str(self.run), retained="yes"))):
+            with self.subTest(call=call):
+                r = self.shell(call, self.run)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(last(), want)
+                self.assertEqual(stat.S_IMODE(registry.stat().st_mode), 0o600)
+        r = self.shell('reg_edit "$1" cleaned', self.run)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(sorted(last()), ["cleaned", "retained", "run"])
+        r = self.shell('reg_edit "$1" drop', self.run)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(registry.read_bytes(), others)
+        self.assertEqual(left(), [])
+
     def test_lock_other_run_does_not_release_original(self):
         other = self.root / "qargi.Def456"
         code = 'lc_lock "$1" || exit 1; lc_lock "$2" && exit 2; lc_lock "$1"'

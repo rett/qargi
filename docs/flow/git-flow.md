@@ -39,7 +39,10 @@ refusal changes nothing.
      the reason) to the run's line in your registry and never writes `RUN/task.md` or the member's manifest. `review check` and
      `review apply` then accept the path and print `scope widened by WHO at WHEN: added PATHS; why: TEXT`. It only adds paths, and it
      refuses a member, a run that is applied, closed or cleaned, a pattern, a path inside, naming or (by name or in the run's base
-     tree) holding a skills or agents directory the guard protects, and an empty reason. `review check` fails a path of the series
+     tree) holding a skills or agents directory the guard protects, and an empty reason. The base tree of a run prepared with
+     `--repo-url` is read in the repository of the run's project, whose `repo.url` must be the run's URL; a base tree that cannot
+     be read refuses the widening, and nothing changes. When the audit line cannot be written after the record is made, the
+     widening stays recorded: the verb prints the record on standard error with that warning and exits 1. `review check` fails a path of the series
      that is inside SCOPE only through a widened path and lies in such a directory, so a widened directory never takes a new one.
    - Then `qargi feature merge NAME BRANCH`, `qargi local clean RUN`, and `qargi branch prune --agents` to delete merged `agent/*`
      branches (at once, no token: see Pruning merged branches). Run `qargi local verify RUN` on every returned run before merging any of them. Verify and clean accept and name
