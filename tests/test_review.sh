@@ -1078,6 +1078,16 @@ out=$($DA review check "$RW7/out" 2>&1); rc=$?
   && ok "review check of a widened run fails a skill its series adds below the widened directory" || no "widen e2e check: rc=$rc $out"
 out=$($DA review apply "$RW7" 2>&1); rc=$?
 { [ $rc != 0 ] && grep -q "lie in a location the guard protects" <<<"$out" && nobranch agent/widen7; } && ok "and review apply refuses it, making no branch" || no "widen e2e apply: rc=$rc $out"
+# end to end through bin/qargi: qargi review widen reaches the verb (not the usage of qargi review), and the check it fails before passes after
+NR_ARGS=(--task-file "$T/task-widen.txt" --done true --scope internal/); RW8=$(newrun widen8); NR_ARGS=()
+out=$($DA review check "$RW8/out" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "outside SCOPE (internal/): docs/a.md, man/a.1" <<<"$out"; } || no "(qargi review widen) check before: rc=$rc $out"
+out=$(QARGI_LEAD=lead-b "$DA" review widen "$RW8" --scope docs --scope man --why "the docs describe the rule" 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q "widened the SCOPE of $RW8 by lead-b: added docs, man" <<<"$out" && [ "$(regline "$RW8" | jq -c '.scope_widened[0].added')" = '["docs","man"]' ]; } \
+  && ok "qargi review widen runs the verb through bin/qargi and records the widening" || no "qargi review widen: rc=$rc $out"
+out=$($DA review check "$RW8/out" 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q "^scope widened by lead-b at .*: added docs, man; why: the docs describe the rule$" <<<"$out" && ! grep -q "outside SCOPE" <<<"$out"; } \
+  && ok "and qargi review check of the run passes after it" || no "qargi review widen, check after: rc=$rc $out"
 # a directory that holds a protected location at the run's base is refused (last: it moves develop, which the runs above were prepared from)
 WC=$T/wclone; git clone -q "$A" "$WC"; git -C "$WC" checkout -q develop; mkdir -p "$WC/tools/.claude/skills/x"; echo s > "$WC/tools/.claude/skills/x/SKILL.md"
 git -C "$WC" add -A; git -C "$WC" -c user.name=lead -c user.email=lead@example.net commit -q -m "tools"; git -C "$A" fetch -q "$WC" develop:develop
