@@ -102,6 +102,74 @@ class Copy(unittest.TestCase):
         self.assertIn("write failed: Input/output error", err.getvalue())
 
 
+class SyncKept(unittest.TestCase):
+    """keep_files.py sync: a copy that runs-kept holds already, which a clean keeps in place of copying it again, is made as durable as a copy."""
+
+    def setUp(self):
+        import hashlib
+        self.tmp = Path(tempfile.mkdtemp())
+        self.state = self.tmp / "s"
+        self.kept = self.state / "runs-kept" / RID
+        (self.kept / "sub").mkdir(parents=True, mode=0o700)
+        (self.kept / "sub" / "a.txt").write_bytes(b"precious\n")
+        self.sha = hashlib.sha256(b"precious\n").hexdigest()
+
+    def run_sync(self, rel="sub/a.txt", sha=None, fsync=None):
+        """(exit status, standard error, the (device, inode, is a directory) of each descriptor synced) of keep_files.py sync."""
+        synced, real, err = [], os.fsync, io.StringIO()
+
+        def record(fd):
+            st = os.fstat(fd)
+            synced.append((st.st_dev, st.st_ino, stat.S_ISDIR(st.st_mode)))
+            (fsync or real)(fd)
+
+        with mock.patch.object(K.os, "fsync", side_effect=record), mock.patch("sys.stderr", err):
+            rc = K.main(["keep_files.py", "sync", str(1 << 20), str(self.state), RID, rel, sha or self.sha])
+        return rc, err.getvalue(), synced
+
+    def test_the_file_its_directory_and_the_parent_of_each_directory_on_its_way_are_synced(self):
+        # a copy killed after its rename and before its directory sync left the name: nothing proves it durable but a sync now
+        rc, err, synced = self.run_sync()
+        self.assertEqual((rc, err), (0, ""))
+        self.assertIn(Copy.ident(self.kept / "sub" / "a.txt"), synced, "the file is synced")
+        for d in (self.state, self.state / "runs-kept", self.kept, self.kept / "sub"):
+            self.assertIn(Copy.ident(d), synced, "%s is synced" % d)
+        self.assertEqual((self.kept / "sub" / "a.txt").read_bytes(), b"precious\n")
+
+    def test_a_directory_sync_the_file_system_does_not_do_is_a_warning(self):
+        import errno
+
+        def refuse_directory(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError(errno.EINVAL, os.strerror(errno.EINVAL))
+
+        rc, err, _ = self.run_sync(fsync=refuse_directory)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("warning: %s was not synced: its file system does not sync a directory" % (self.kept / "sub"), err)
+
+    def test_a_sync_that_fails_fails_it(self):
+        def fail_directory(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError(5, "Input/output error")
+
+        rc, err, _ = self.run_sync(fsync=fail_directory)
+        self.assertEqual(rc, 1)
+        self.assertIn("write failed: Input/output error", err)
+
+    def test_other_bytes_a_link_and_a_missing_directory_are_refused_and_nothing_is_made(self):
+        rc, err, _ = self.run_sync(sha="0" * 64)
+        self.assertEqual(rc, 1)
+        self.assertIn("sub/a.txt no longer holds the bytes it was kept with", err)
+        (self.tmp / "outside").write_bytes(b"precious\n")
+        os.symlink(str(self.tmp / "outside"), self.kept / "l.txt")
+        rc, err, _ = self.run_sync(rel="l.txt")
+        self.assertEqual(rc, 1)
+        self.assertIn("l.txt cannot be read", err)
+        rc, err, _ = self.run_sync(rel="gone/a.txt")
+        self.assertEqual(rc, 1)
+        self.assertFalse((self.kept / "gone").exists(), "a missing directory is not made")
+
+
 class Inventory(unittest.TestCase):
     LIMIT = 1000
 

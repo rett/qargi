@@ -238,16 +238,22 @@ merged_prefetch() {
   done
 }
 
+# jq_exact TEXT -> 0 when jq gives TEXT back byte for byte. jq reads a byte that is not UTF-8 as U+FFFD, so a path or a name with such a byte and one that holds that
+# character compare equal in a jq expression (and the journal, written by jq, holds the second): a reader of the journal compares only a TEXT that passes, as
+# lib/merged.py compares the bytes
+jq_exact() { [ "$(jq -jn --arg t "$1" '$t' 2>/dev/null; echo x)" = "${1}x" ]; }
+
 # rewrite_hint REPO BRANCH -> nothing, or the sentence that names the fix when the lead rewrote the applied branch by hand: BRANCH is at a commit other than the
 # tip of its review:apply line in the lead's ref journal (the tip merged_tip tests), the two commits have the same tree (what qargi ref record --rewrite
 # records), and no rewrite of the journaled tip is recorded yet. The branch and the tips are checked before they reach git or the terminal: BRANCH is the
-# first word of the member's applied file, the journal is the lead's.
+# first word of the member's applied file, the journal is the lead's. A repository path or a branch that jq does not give back byte for byte gets no hint (jq_exact).
 rewrite_hint() {
   local jt cur rp qb
   [ -n "${1:-}" ] && [ -n "${2:-}" ] && [ -f "$DA_STATE/ref-journal.jsonl" ] || return 0
   git check-ref-format "refs/heads/$2" 2>/dev/null || return 0
   case $2 in agent/?*) ;; *) return 0;; esac   # the one kind of branch qargi ref record --rewrite moves
   rp=$(readlink -f -- "$1" 2>/dev/null) || rp=$1
+  jq_exact "$rp" && jq_exact "$2" || return 0
   jt=$(jq -Rr --arg r "$rp" --arg b "refs/heads/$2" 'fromjson? | select(type == "object" and .verb == "review:apply" and .repo == $r and .ref == $b and (has("remote") | not) and (.new | type) == "string") | .new' \
     "$DA_STATE/ref-journal.jsonl" 2>/dev/null | tail -n 1)
   [[ $jt =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || return 0
@@ -288,6 +294,7 @@ journal_warn_bad() {
 # git, not the verb's, and the reader of verify is told which is which.
 # A line of the journal that is not JSON (a write that was cut off, an edit by hand) is skipped and the others are read: the one line explains nothing,
 # and compare (the caller) says once that there is one (journal_warn_bad).
+# A repository path, URL key or ref name that jq does not give back byte for byte (jq_exact) is explained by no line: the change is named, as one no verb made.
 # Trusted only as far as the state directory is (the guard keeps an agent from writing it; same-user code could).
 journal_steps() {
   local f=$DA_STATE/ref-journal.jsonl rp='' out
@@ -295,6 +302,7 @@ journal_steps() {
   [ -f "$f" ] && [ -n "${JSTART:-}" ] || return 1
   [ -z "${CREPO:-}" ] || { rp=$(readlink -f "$CREPO" 2>/dev/null) || rp=$CREPO; }
   [ -n "$rp" ] || [ -n "${CURLK:-}" ] || return 1
+  jq_exact "$rp" && jq_exact "${CURLK:-}" && jq_exact "$2" || return 1
   out=$(jq -nRre --arg r "$rp" --arg u "${CURLK:-}" --arg side "$1" --arg n "$2" --arg o "$3" --arg w "$4" --arg g "$git_why" --argjson s "$JSTART" '
     def mine: if $side == "remote" then .remote == "origin" and (($r != "" and .repo == $r) or ($u != "" and .url == $u))
               else (has("remote") | not) and $r != "" and .repo == $r end;
@@ -346,7 +354,8 @@ saved_of() { local d=$DA_STATE/runs/${1##*/}; case ${1##*/} in qargi.??????) ;; 
 # files copied so far are), so no file is lost for want of a copy. Under --discard (DISCARD set) each is a warning and the discard goes on: the run is dropped on purpose.
 # A name that runs-kept/<run id> holds already (a clean of the run that stopped or was refused kept it, or the lead changed a kept file since) is never copied over: when
 # the file there has the same bytes it is kept already (`kept PATH: already in DEST`), and when it has other bytes this copy takes the next free name, the name and a dot
-# and the label of its generation, then that and .2, .3 and so on.
+# and the label of its generation, then that and .2, .3 and so on. A copy kept already is made durable as a copy is (lib/keep_files.py sync: the file, its directory and
+# the parent of each directory on its way are synced, since a copy killed after its rename and before its directory sync left it); a sync that fails is a copy that failed.
 # qargi never empties the directory: the last line names it for the lead to remove when the files are no longer wanted.
 KEEP_LIMIT=$((64 * 1024 * 1024))
 # discard_hint TEXT: ` (TEXT)`, the hint that --discard is a way out of a refusal of keep_side_files, unless KEEP_PLAIN is set: the resume of a cleanup begun as a plain clean,
@@ -354,18 +363,19 @@ KEEP_LIMIT=$((64 * 1024 * 1024))
 KEEP_PLAIN=''
 discard_hint() { [ -n "$KEEP_PLAIN" ] || printf ' (%s)' "$1"; }
 # KEEP_HELD: set, for keep_side_files, by a plain resume that keeps again by the decision of a cleanup begun as a discard, to what its intent records as kept (kept_files: a
-# list of [DEST, sha256], or null when it records no names). A file the discard kept is kept by the plain rules: a copy of it that cannot be made again, or a generation
-# that cannot be listed again, stops the clean with nothing removed; only what the discard dropped is dropped again.
+# list of [DEST, sha256], or null when it records no names). A file the discard kept is kept by the plain rules: a copy of it that cannot be made again, a generation
+# that cannot be listed again, or one that changes while its files are kept, stops the clean with nothing removed; only what the discard dropped is dropped again.
 KEEP_HELD=''
 # kept_held REL LABEL SHA: succeeds when KEEP_HELD says the file REL of the generation LABEL with the bytes SHA was kept: a recorded name that is REL, REL.LABEL or
-# REL.LABEL.N (the names a copy takes) holds those bytes. A list of no names (null), or one that cannot be read, holds every file
+# REL.LABEL.N, N a number from 2 on (the names a copy takes, and no other name that starts so) holds those bytes. A list of no names (null), or one that cannot be read,
+# holds every file
 kept_held() {
   local d s
   [ -n "$KEEP_HELD" ] || return 1
   jq -e 'type == "array" and all(.[]; type == "array" and length == 2 and all(.[]; type == "string"))' <<<"$KEEP_HELD" >/dev/null 2>&1 || return 0
   while IFS= read -r -d '' d && IFS= read -r -d '' s; do
     [ "$s" = "$3" ] || continue
-    case $d in "$1" | "$1.$2" | "$1.$2".*) return 0 ;; esac
+    case $d in "$1" | "$1.$2") return 0 ;; "$1.$2".*) [[ ${d#"$1.$2".} =~ ^([2-9]|[1-9][0-9]+)$ ]] && return 0 ;; esac
   done < <(jq -j '.[] | .[0], "\u0000", .[1], "\u0000"' <<<"$KEEP_HELD" 2>/dev/null)
   return 1
 }
@@ -523,8 +533,10 @@ $errs"
   for i in "${!cr[@]}"; do
     crc=0; view=''
     dn=${cd[i]}; [ "$(printf '%s' "$dn" | LC_ALL=C tr -d '\000-\037\177')" = "$dn" ] && dn=$dest/$dn || dn=$(printf '%q' "$dest/$dn")
-    if [ -n "${ca[i]}" ]; then lines+=("kept ${cn[i]}${ct[i]}: already in $dn"); kf+=("${cd[i]}" "${ch[i]}"); nk=$((nk + 1)); continue; fi
-    if [ "${cd[i]}" = "${cr[i]}" ]; then
+    if [ -n "${ca[i]}" ]; then
+      # kept already: made durable as a copy is, since a copy killed between its rename and its directory sync left the name
+      res=$(python3 -I "$(dirname "$0")/keep_files.py" sync "$KEEP_LIMIT" "$DA_STATE" "$id" "${cd[i]}" "${ch[i]}" 2>&1 </dev/null) || crc=$?
+    elif [ "${cd[i]}" = "${cr[i]}" ]; then
       res=$(umask 077; python3 -I "$(dirname "$0")/keep_files.py" copy "$KEEP_LIMIT" "$DA_STATE" "$id" "${cs[i]}" "${cr[i]}" 2>&1 </dev/null) || crc=$?
     else
       # a copy under another name than the one it has: it is made from a hard link of that name in a directory of its own (a link is made as a link, never followed), so that the
@@ -546,19 +558,21 @@ $errs"
       fi
       fail "$why: nothing was removed. Remove ${cn[i]} from ${cs[i]} or move it out of the run, then clean again$(discard_hint '--discard drops it with the run')$sofar"
     fi
-    # a copy that was made says what it could not make durable (a directory sync the file system does not do): each warning once
+    # a copy that was made (or found) says what it could not make durable (a directory sync the file system does not do): each warning once
     while IFS= read -r why; do
       why=$(printf '%s' "$why" | LC_ALL=C tr -d '\000-\037\177')
       case $why in warning:*) [ -n "${warned["k:$why"]+x}" ] || { warned["k:$why"]=1; echo "qargi: $why" >&2; };; esac
     done <<<"$res"
-    lines+=("kept ${cn[i]}${ct[i]}: copied to $dn"); kf+=("${cd[i]}" "${ch[i]}"); nk=$((nk + 1))
+    if [ -n "${ca[i]}" ]; then lines+=("kept ${cn[i]}${ct[i]}: already in $dn"); else lines+=("kept ${cn[i]}${ct[i]}: copied to $dn"); fi
+    kf+=("${cd[i]}" "${ch[i]}"); nk=$((nk + 1))
   done
-  # what was kept is what the generations hold now: a file that was added, grown or changed while it was copied is not kept
+  # what was kept is what the generations hold now: a file that was added, grown or changed while it was copied is not kept. Under KEEP_HELD (a plain resume that keeps
+  # by the decision of a discard) the change stops the clean as it stops a plain one: what was added or changed was never seen by that discard
   for ((g = 0; g < ng; g++)); do
     [ -n "${kd[g]:-}" ] || continue
     if [ "$(gen_digest "${gens[2 * g + 1]}")" != "${kd[g]}" ]; then
       why="${gens[2 * g + 1]} changed while its files were being kept"
-      [ -z "$discard" ] || { echo "qargi: warning: $why; $run is dropped on purpose" >&2; kj=$(jq -c --arg l "${gens[2 * g]}" 'del(.[$l])' <<<"$kj"); continue; }
+      [ -z "$discard" ] || [ -n "$KEEP_HELD" ] || { echo "qargi: warning: $why; $run is dropped on purpose" >&2; kj=$(jq -c --arg l "${gens[2 * g]}" 'del(.[$l])' <<<"$kj"); continue; }
       fail "$why: nothing was removed. Clean again once nothing writes to the run"
     fi
   done
