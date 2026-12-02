@@ -2278,8 +2278,10 @@ def ascii_cases(c):
 def pathspec_tokens(pattern, glob, literal):
     """The pattern of a pathspec below its literal head as git's wildmatch reads it, as a list of tokens, or None for a form not read here (a class with no
     end). ("lit", c) is one character, ("one",) is ?, ("class", negated, items) is [...], ("star",) is * (inside one component under :(glob)), ("any",) is a
-    ** that ends the pattern after a / (any text), ("dirs",) is **/ at the start or after a / (no text, or any text that ends with a /). A token matches
-    at least what git's does: a class matches a / too, and a [:name:] in it any character. A character is a byte (wild_bytes)."""
+    ** that ends the pattern after a / (any text), ("dirs",) is **/ at the start or after a / (no text, or any text that ends with a /). Under :(glob) git
+    compares the text before the first pattern character as a string and matches the rest of the pattern against the rest of the path, so a ** right after
+    that text is at the start too (set**/up.sh matches setup.sh). A token matches at least what git's does: a class matches a / too, and a [:name:] in it
+    any character. A character is a byte (wild_bytes)."""
     toks, k = [], 0
     while k < len(pattern):
         c = pattern[k]
@@ -2293,7 +2295,8 @@ def pathspec_tokens(pattern, glob, literal):
             j = k
             while j < len(pattern) and pattern[j] == "*":
                 j += 1
-            if j - k > 1 and (k == 0 or pattern[k - 1] == "/") and (j == len(pattern) or pattern[j] == "/"):
+            start = k == 0 or pattern[k - 1] == "/" or (glob and all(t[0] == "lit" for t in toks))
+            if j - k > 1 and start and (j == len(pattern) or pattern[j] == "/"):
                 toks.append(("any",) if j == len(pattern) else ("dirs",))
                 j += 0 if j == len(pattern) else 1
             else:

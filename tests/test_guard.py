@@ -8265,6 +8265,16 @@ class GitPathspecMatching(HookCase):
         for cls in (None, "read-only"):
             self.assertEqual(self.not_refused(bad, self.clone, cls), [], cls)
 
+    def test_under_glob_a_double_star_right_after_the_literal_start_is_at_the_start(self):
+        """Under :(glob) git compares the text before the first pattern character as a string and matches the rest of the pattern against the rest of the
+        path, so a ** right after that text is at the start of what it reads: :(glob)scripts/set**/up.sh matches scripts/setup.sh (**/ there matches no
+        directory). Checked with git ls-files. Without :(glob) the pattern does not match it."""
+        bad = ["git rm ':(glob)scripts/set**/up.sh'", "git clean -f -- ':(glob)scripts/setup.sh**/'", "git rm ':(glob)scr**/ipts/setup.sh'",
+               "git restore -- ':(icase,glob)SCRIPTS/SET**/UP.SH'", "git rm ':(glob)scripts/setup.sh**'"]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, self.clone, cls), [], cls)
+        self.assertEqual(self.not_allowed(["git rm ':(glob)src/a**/x.c'", "git rm ':(glob)s?c/**/x.o'"], self.clone), [])
+
     def test_a_pattern_below_a_protected_directory_is_refused_though_it_matches_nothing_there_yet(self):
         """git checkout and git restore write the files of the index or of a commit that a pattern matches, also where the work tree has none yet."""
         proj = os.path.join(self.t, "proj")
