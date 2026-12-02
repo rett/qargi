@@ -4,6 +4,7 @@ Source acceptance requires independent review of concrete changes and dependenci
 OUT is the member's output directory (RUN/out; given RUN, whose out directory exists, it checks RUN/out): it holds manifest.json and the patches in OUT/patches/*.patch, the one place `review apply` reads them from.
 SCOPE is a hard limit: the SCOPE line of RUN/task.md (beside OUT) when it records one, with the paths the lead added with `qargi review widen` (QARGI_SCOPE_WIDENED,
 set by review.sh from the lead's registry), else the manifest's scope[]; a patch outside it fails. The paths of a patch are read as git reads them (patch_paths), and a patch whose paths cannot be read fails.
+A patch file that git am would not read as a mail in mbox format (am_format: an StGit series, which names other files, a Mercurial patch) fails.
 The DONE line of RUN/task.md is the check the lead set: a manifest whose done.command is another command fails (a missing done.command is a warning).
 A review run has no patches: report.md (or PREFIXreport.md) with a Findings heading and a last line `verdict: accept` or `verdict: revise`, with manifest.json beside it, is its deliverable.
 A run with no patches whose clone (RUN/clone, beside OUT) holds uncommitted changes to tracked files fails unless its manifest says BLOCKED: a change left
@@ -265,6 +266,26 @@ def git(args, stdin=None):
 def git_error(r, what):
     return "%s: %s" % (what, " ".join(r.stderr.decode("utf-8", "replace").split())[:200] or "exit %d" % r.returncode)
 
+def am_format(raw):
+    """None when git am reads the patch file raw as a mail in mbox format, as git format-patch writes it, else the format git am reads it as. git am tells
+    the format by the first line that is not empty (and the two after it), as builtin/am.c does: `From ` or `From: ` is mbox; `# This series applies on GIT
+    commit` an StGit series, a list of other patch files git am reads relative to the series' directory, which this check never sees; `# HG changeset patch`
+    a Mercurial patch; an empty second line and a third that starts with From:, Author: or Date: an StGit patch. Anything else is not accepted either."""
+    lines = [l[:-1] if l.endswith(b"\r") else l for l in raw.split(b"\n")]
+    k = next((i for i, l in enumerate(lines) if l), None)
+    if k is None:
+        return "an empty file"
+    first, nxt = lines[k], lines[k + 1:k + 3] + [b"", b""]
+    if first.startswith((b"From ", b"From: ")):
+        return None
+    if first.startswith(b"# This series applies on GIT commit"):
+        return "an StGit series file (a list of other patch files, which git am reads relative to its directory)"
+    if first == b"# HG changeset patch":
+        return "a Mercurial patch"
+    if not nxt[0] and nxt[1].startswith((b"From:", b"Author:", b"Date:")):
+        return "an StGit patch"
+    return "a file whose first line that is not empty starts with neither `From ` nor `From: `"
+
 def am_parts(path):
     """(the files of the patches git am would apply from the patch file at path, None) or (None, why): split as git am splits an mbox (git mailsplit -b
     --keep-cr, as review apply runs git am --keep-cr) and each message read by git mailinfo -u, which decodes the transfer encoding of the body."""
@@ -361,7 +382,10 @@ for p in patches:
     head, _, rest = t.partition("\n---\n")
     body = head.split("\n\n", 1)[1].strip() if "\n\n" in head else ""
     files, paths = [], set()
-    parts, why = am_parts(p)
+    fmt = am_format(raw)
+    if fmt:   # its paths are not read: git am would not read it as the mail am_parts splits
+        F("%s: %s, not a mail in mbox format (git format-patch output): git am reads it in another way, and only that format is accepted" % (os.path.basename(p), fmt))
+    parts, why = am_parts(p) if not fmt else ([], None)
     for part in parts or []:
         with open(part, "rb") as f:
             pf, pp, why = patch_paths(part, f.read())

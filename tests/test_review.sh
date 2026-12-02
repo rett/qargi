@@ -1156,6 +1156,15 @@ printf 'From 0 Mon Sep 17 00:00:00 2001\nFrom: t <t@example.net>\nDate: Tue, 27 
   > "$WP/qdot/out/patches/0001-tools-a-plain-file.patch"
 out=$(QARGI_SCOPE_WIDENED='[]' python3 -I "$RCK" "$WP/qdot/out" 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q "^FAIL 0001-tools-a-plain-file.patch: 1 path(s) with a .. component (internal/../x)" <<<"$out"; } && ok "a path with a .. component fails" || no "dotdot path: rc=$rc $out"
+# a patch file is a mail in mbox format, as git format-patch writes it: git am reads a file in another format in its own way (an StGit series names other patch
+# files, which git am reads relative to the series' directory and this check never sees), so such a file fails with its format named, subject and body or not
+mkdir -p "$WP/qfmt/out/patches"; cp -r "$WP/plain/out/manifest.json" "$WP/plain/out/series.md" "$WP/qfmt/out/"; printf 'TASK: x\nSCOPE: internal/\n' > "$WP/qfmt/task.md"
+for kf in '# This series applies on GIT commit 0123456789abcdef0123456789abcdef01234567|an StGit series file' '# HG changeset patch|a Mercurial patch'; do
+  printf '%s\nSubject: [PATCH] tools: a plain file\n\nA file that git am does not read as a mail.\n---\n../../elsewhere.patch\n' "${kf%%|*}" > "$WP/qfmt/out/patches/0001-tools-a-plain-file.patch"
+  out=$(QARGI_SCOPE_WIDENED='[]' python3 -I "$RCK" "$WP/qfmt/out" 2>&1); rc=$?
+  { [ $rc = 1 ] && grep -q "^FAIL 0001-tools-a-plain-file.patch: ${kf#*|}.*, not a mail in mbox format (git format-patch output)" <<<"$out"; } \
+    && ok "a patch file that is ${kf#*|}, not a mail in mbox format, fails with its format named" || no "format ${kf#*|}: rc=$rc $out"
+done
 # end to end: a run whose series adds a skill below a directory widened with qargi review widen is refused by review check and by review apply
 NR_ARGS=(--task-file "$T/task-widen.txt" --done true --scope internal/); RW7=$(newrun widen7); NR_ARGS=()
 ( cd "$RW7/clone" || exit 1; export GIT_AUTHOR_NAME=agent GIT_AUTHOR_EMAIL=agent@example.invalid GIT_COMMITTER_NAME=agent GIT_COMMITTER_EMAIL=agent@example.invalid
