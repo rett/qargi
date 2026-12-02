@@ -2699,21 +2699,21 @@ def could_protect(real, linked=False):
     return True if any(p in names for p in real.split(os.sep)) else names
 
 
-class Holders:
-    """The names of the entries of a directory that could_take keeps: those of could_protect, and each directory that holds a project's skills or agents
-    directory (holds_resource), asked of a name only when the glob matches it."""
-    def __init__(self, real, names):
-        self.real, self.names = real, names
+class Entries:
+    """keep of glob_walk as a set of the names of the entries of the real directory real: those in names, and each entry whose path the predicate test holds
+    for, asked of a name only when the glob matches it."""
+    def __init__(self, real, test, names=frozenset()):
+        self.real, self.test, self.names = real, test, names
 
     def __contains__(self, n):
-        return n in self.names or bool(holds_resource(os.path.join(self.real, n)))
+        return n in self.names or bool(self.test(os.path.join(self.real, n)))
 
 
 def could_take(real, linked=False):
     """keep of glob_walk for a command that takes a directory it names away whole (rm -rf, mv, a git pathspec) or copies over it: what could_protect keeps,
     and each plain directory that holds a project's skills or agents directory at any depth (`rm -rf TOP/p*` takes the skills directory of TOP/proj, as `rm -rf TOP/proj` does)."""
     keep = could_protect(real, linked)
-    return keep if keep is True or keep is None else Holders(real, keep)
+    return keep if keep is True or keep is None else Entries(real, holds_resource, keep)
 
 
 def glob_pattern(word, here, view=(unmask, globform)):
@@ -2772,11 +2772,12 @@ def glob_record(word, here, whole, destructive=False):
     read as its real path (glob_walk, the links among the matches followed: `> l*` with a link lnk in the clone to the run's ability) and checked as the path
     written out is (control_refusal; for the target of a write, whole, run_dir_refusal; for a command that removes or moves it, destructive, run_refusal). The
     plain entries the last component matches are checked in a run directory, in the run directory of the call or a directory above it (`cp -r src/. ../ru?`),
-    and below a link; elsewhere they are no record and hold no run, and their names are the ones unreadable_target compared with the record's."""
+    and below a link; elsewhere only those that are the directory of a run (another run's too: `rm -rf SCR/qargi.*` as `rm -rf SCR/qargi.abc`, which
+    run_dir_refusal refuses) are checked, since the others are no record and hold no run, and their names are the ones unreadable_target compared with the record's."""
     run = run_dir(here)
 
     def keep(d, linked):
-        return True if linked or is_run(d) or (run and inside(run, d)) else None
+        return True if linked or is_run(d) or (run and inside(run, d)) else Entries(d, is_run)
     views = private_views(word)
     for c in dict.fromkeys((expand_path(word, True), expand_path(word, False))):      # each reading of the word (see expand_path)
         if UNKNOWN.search(c) and "$" not in c and "`" not in c:

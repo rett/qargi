@@ -8321,5 +8321,34 @@ class ParentsOfProtected(HookCase):
         self.assertEqual(self.call("Bash", {"command": "rm -rf %s" % wide}).returncode, 0)
 
 
+
+class OtherRunGlobs(HookCase):
+    """A glob whose match is the directory of another run (in a scratch directory of its own, away from the run of the call) is judged as that path written
+    out: `rm -rf SCR/qargi.abc` was refused [member-run-record] (run_dir_refusal) while `rm -rf SCR/qargi.*` was allowed, since glob_record checked the plain
+    matches only in a run directory and in or above the run of the call. The base is ThirdReview's run directory."""
+    tearDown, env, call, table, not_refused, not_allowed = (ThirdReview.tearDown, ThirdReview.env, ThirdReview.call, ThirdReview.table, ThirdReview.not_refused,
+                                                            ThirdReview.not_allowed)
+
+    def setUp(self):
+        ThirdReview.setUp(self)
+        self.scr = os.path.join(self.t, "scr")
+        for d in ("scr/qargi.abc/clone/src", "scr/qargi.abc/out", "scr/notes/x", "scr/qargi-notes"):
+            os.makedirs(os.path.join(self.t, d))
+        for name in ("scr/qargi.abc/ability", "scr/qargi.abc/refs.before", "scr/qargi.abc/clone/src/a.go"):
+            with open(os.path.join(self.t, name), "w") as f:
+                f.write("x\n")
+
+    def test_a_glob_that_matches_another_runs_directory_is_refused_as_the_path_is(self):
+        s = self.scr
+        bad = ["rm -rf %s/qargi.abc" % s, "rm -rf %s/qargi.*" % s, "rm -rf %s/qargi.ab?" % s, "rm -rf %s/*" % s, "rm -rf %s/[q]argi.abc" % s, "mv %s/qargi.* %s/gone" % (s, self.t),
+               "cp -r %s/clone/docs %s/qargi.*" % (self.run_dir, s), "cd %s && rm -rf qargi.*" % s, "rm -rf %s/q*/" % s]
+        for c, r in self.table(bad):
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("[member-run-record]", r.stderr, c)
+            self.assertIn(os.path.join(s, "qargi.abc"), r.stderr, c)
+        ok = ["rm -rf %s" % s, "rm -rf %s/qargi.abc/clone/*" % s, "rm -rf %s/qargi.abc/out/*" % s, "rm -rf %s/n*" % s, "rm -rf %s/qargi-*" % s]
+        self.assertEqual(self.not_allowed(ok), [])
+
+
 if __name__ == "__main__":
     unittest.main()
