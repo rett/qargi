@@ -133,13 +133,16 @@ fast | par | 60 | 4 | python3 tests/test_attempts.py | lib/attempts.py lib/local
 full | par | 500 | 64 | python3 tests/test_attempt_integration.py PrepareAndVerify | lib/attempts.py lib/local.sh lib/local_run.py lib/lib.sh lib/review.sh lib/lead_usage.py lib/marshal.sh tests/attempt_fixture.py tests/dummy_signin.py
 full | par | 500 | 64 | python3 tests/test_attempt_integration.py ApplyAndSignals | lib/attempts.py lib/local.sh lib/local_run.py lib/lib.sh lib/review.sh lib/lead_usage.py lib/marshal.sh tests/attempt_fixture.py tests/dummy_signin.py
 full | par | 600 | 69 | python3 tests/test_attempt_integration.py Cleanup | lib/attempts.py lib/local.sh lib/local_run.py lib/lib.sh lib/review.sh lib/lead_usage.py lib/marshal.sh tests/attempt_fixture.py tests/dummy_signin.py
-# Checkpoint1 e77c682: local_run exceeded 975s without assertion failures; the unchanged-tree
-# reduced-concurrency reproduction passed all cases in 748.49s. Serial scheduling mitigates contention
-# with a longer serial tail; it is neither a root-cause finding nor a universal performance guarantee.
-# Measured alone on the reference machine (this host, scratch HOME and TMPDIR under /var/tmp because codex refuses a scratch under /dev): 1173 s, all cases passing, since the codex sign-in lock and swap cases were added.
-# The whole run stopped it at 975 s, so the timeout is 2x the measure rounded up (2400 s). The budget stays at 222 s (the rule would give ceil(1173 * 1.10) = 1291 s): with it the CI jobs
-# would ask for 72 min of the 65-minute limit (tests/test_ci.py), so it follows when the limit is raised.
-full | serial | 2400 | 222 | bash tests/test_local_run.sh | lib/local*.sh lib/local*.py lib/prepared_request.py lib/procenv.py lib/review_check.py lib/lib.sh tests/inspection_cases.py tests/prepared_request_cases.py tests/attempt_fixture.py
+# tests/test_local_run.sh runs as four parts beside the pool (PART: fake, codex, report, request; see the header of the file). It ran alone after the pool since a whole
+# run stopped it at 975 s (it took 1173 s alone): its length, about 250 starts of qargi local prepare, run, verify and review check of a few seconds each and the
+# prepared-request cases, not a need for the machine; each part makes its own scratch, home, repositories and runs. Measured alone on this host, one part at a time
+# with a scratch HOME, while other members worked on it: fake 450 s (load average 8 to 9), codex 338 s (11 to 18), report 280 s (8 to 11), request 258 s (6 to 8).
+# Timeouts about 3x the measure. The budgets share the 222 s the step had, in proportion to the measures: ceil(x * 1.1) would ask the CI jobs for more than the
+# time limit of .github/workflows/test.yml has room for (tests/test_ci.py), so they follow when the limit is raised.
+full | par | 1400 | 76 | bash tests/test_local_run.sh fake | lib/local*.sh lib/local*.py lib/prepared_request.py lib/procenv.py lib/review_check.py lib/lib.sh tests/inspection_cases.py tests/prepared_request_cases.py tests/attempt_fixture.py
+full | par | 1100 | 57 | bash tests/test_local_run.sh codex | lib/local*.sh lib/local*.py lib/prepared_request.py lib/procenv.py lib/review_check.py lib/lib.sh tests/inspection_cases.py tests/prepared_request_cases.py tests/attempt_fixture.py
+full | par | 900 | 47 | bash tests/test_local_run.sh report | lib/local*.sh lib/local*.py lib/prepared_request.py lib/procenv.py lib/review_check.py lib/lib.sh tests/inspection_cases.py tests/prepared_request_cases.py tests/attempt_fixture.py
+full | par | 800 | 44 | bash tests/test_local_run.sh request | lib/local*.sh lib/local*.py lib/prepared_request.py lib/procenv.py lib/review_check.py lib/lib.sh tests/inspection_cases.py tests/prepared_request_cases.py tests/attempt_fixture.py
 # A private copy of the members' sign-in (dispatch.home.link[].private), its automatic refresh, the lane lock of a plain link (it outlives a killed runner, a replaced file is noticed), the holder line, --wait and local list --lanes: 94 cases, about 100 local prepare and run starts; 345 s alone on this host (not the reference machine) before the review rework of the lane, 410 s after it with a little load beside it, so the budget (380 s, unchanged here) is re-recorded from the next whole run; the timeout 1200 s.
 full | par | 1200 | 382 | bash tests/test_signin_copy.sh | lib/local*.sh lib/local*.py lib/lane.py lib/provider.py lib/providers/* lib/refusals.json lib/refusal.py tests/fixtures.sh tests/attempt_fixture.py
 full | par | 300 | 37 | bash tests/test_taskblock.sh | lib/local.sh lib/done_words.py lib/review_check.py roles/*/ROLE.md tests/golden/taskblock-*.md

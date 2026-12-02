@@ -1,7 +1,16 @@
 #!/usr/bin/env bash
 # qargi local run: the command line of a member is made from the data of the project's local runtime, and a fake CLI stands in for
-# the real one (nothing here spends or reaches a network). Run: tests/test_local_run.sh
+# the real one (nothing here spends or reaches a network). Run: tests/test_local_run.sh [PART]
 set -u
+# PART picks what runs: the suite runs the four parts as four steps beside each other (tests/suite.txt; tests/test_ci.py checks that it
+# names each once). fake: the fake runtimes, from the dry run to a sandbox that hides paths; codex: the shipped codex (its argv, run home,
+# sign-in, configuration file and skill delivery); report: the last message, the read-only report, write runs, the clone's .git and how a
+# run ends; request: in-session and sealed pack runtimes, refusals of a definition, the real program, the run itself, and the inspection
+# and prepared-request cases. Every part runs the setup and the fixture lines outside the `if part` blocks; without PART, all of them in order.
+PARTS="fake codex report request"
+PART=${1:-all}
+[[ $PART =~ ^[a-z0-9-]+$ && " all $PARTS " == *" $PART "* ]] || { echo "usage: tests/test_local_run.sh [all|${PARTS// /|}]" >&2; exit 2; }
+part() { [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
@@ -119,6 +128,7 @@ arg0() { sed -n 's/^ARGV=//p'; }
 finarg() { # the argv on stdin with the value of -o, when it is the run's own new {final_message} file (RUN/final.XXXXXXXXXXXX/message.md), as FINAL
   jq -c --arg r "$RUN/final." '(index(["-o"])) as $i | if $i != null and (.[$i+1] | startswith($r) and endswith("/message.md") and (ltrimstr($r) | test("^[0-9a-f]{12}/message[.]md$"))) then .[$i+1] = "FINAL" else . end'; }
 
+if part fake; then
 # --- dry run: the exact argv and the prompt, nothing written -----------------------------------------------------------------------
 prep "$T/r" w1; task
 out=$($DA local run "$RUN" --dry-run 2>"$T/err"); rc=$?
@@ -538,7 +548,10 @@ out=$($DA local run "$RUN" 2>&1); rc=$?
 rm -f "$TMP"; mv "$AWAY" "$TMP"
 setprov fakecmd
 
+fi
+
 # --- the shipped codex runtime: the argv of each class comes from its data alone (a fake codex on PATH; nothing reaches the vendor) ----------
+# (a fixture of the later parts: it runs in every part)
 cp "$T/bin/fakellm" "$T/bin/codex"
 # a member run of codex needs the members' sign-in (the file the shipped definition links, ~/.codex-members/auth.json: MEM here), and never uses the
 # user's own: ~/.codex/auth.json is a decoy with a sentinel that no run may link, write or lock
@@ -546,6 +559,7 @@ SECRET=sk-test-$RANDOM$RANDOM-marker; OWNSECRET=owner-own-signin-$RANDOM$RANDOM;
 mkdir -p "$MEM" "$HOME/.codex"; printf '{"token": "%s"}\n' "$SECRET" > "$MEM/auth.json"
 printf '{"token": "%s"}\n' "$OWNSECRET" > "$HOME/.codex/auth.json"
 SUM=$(sha256sum < "$MEM/auth.json" | cut -c1-64); OWNSUM=$(sha256sum < "$HOME/.codex/auth.json" | cut -c1-64); MEMREAL=$(realpath "$MEM/auth.json")
+if part codex; then
 setprov codex; prep "$T/r" cx1; task
 out=$($DA local run "$RUN" --dry-run 2>"$T/err"); rc=$?
 want=$(jq -nc --arg c "$CLONE" --arg o "$OUT" '["codex","exec","--json","--ephemeral","--ignore-rules","--strict-config","-C",$c,"-m","gpt-6.1-terra","-c","model_reasoning_effort=high","-o","FINAL","--sandbox","workspace-write","--add-dir",$o,"--add-dir",($c + "/.git")]')
@@ -608,9 +622,12 @@ want=$(jq -nc --arg c "$CLONE" '["codex","exec","--json","--ephemeral","--ignore
   && ok "codex undated, read-only (accepted): the same read-only sandbox" || no "codex undated ro argv: rc=$rc [$(arg0 <<<"$out")] want [$want]"
 jq 'del(.models.accept_no_barrier)' "$T/c/projects/rproj.json" > "$T/p.tmp" && mv "$T/p.tmp" "$T/c/projects/rproj.json"
 # copies in the library, attested: with the read-only group the barrier holds (partial, with its note); without it a read-only run is refused
+fi
+# (a fixture of the codex and report parts: it runs in every part)
 mk codexro "$(jq '.provider = "codexro" | del(.resources.contract_addenda)' "$CX")"
 mk codexnoro "$(jq '.provider = "codexnoro" | del(.resources.contract_addenda) | .dispatch.argv |= map(select((type == "object" and .class == "read-only") | not))' "$CX")"
 verify_controls codexro; verify_ro codexnoro
+if part codex; then
 setprov codexro; prep "$T/r" cxr2 review; task
 out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ "$(arg0 <<<"$out" | jq -c '.[-2:]')" = '["--sandbox","read-only"]' ] && grep -q '^NOTE=codexro has only a partial read-only barrier on local' <<<"$out"; } \
@@ -1032,6 +1049,9 @@ out=$(codex exec 2>&1); rc=$?
   && ok "with no fake, codex is the hermetic stub, which fails" || no "codex stub: $(command -v codex) rc=$rc $out"
 setprov fakecmd
 
+fi
+
+if part report; then
 # --- the member's last message ({final_message}): codex writes it to a new private file of the run, which the lead checks and publishes as OUT/report.md ---
 # The fake codex does what $T/fin-mode says with the file -o names (and, with outlink, first plants a link to the victim as OUT/report.md, as a write member can).
 cat > "$T/bin/codex" <<SH
@@ -1525,6 +1545,9 @@ rm -f "$T/ir-child" "$T/ir-member" "$T/ir.rc" "$T/ir.out" "$T/ir-mode" "$T/bin/c
   && ok "after every codex run of this file the user's own ~/.codex/auth.json is byte for byte as it was, and no lock file is in ~/.codex" || no "own codex sign-in changed: $(ls -lA "$HOME/.codex")"
 rm -rf "$HOME/.codex"
 
+fi
+
+if part request; then
 # --- an in-session runtime is not started here ----------------------------------------------------------------------------------------
 prep "$T/r2" c1; task
 out=$($DA local run "$RUN" 2>&1); rc=$?
@@ -1897,5 +1920,6 @@ PY
 
 python3 tests/inspection_cases.py && ok "private Git inspection: PASS" || no "private Git inspection"
 python3 tests/prepared_request_cases.py && ok "prepared command requests: PASS" || no "prepared command requests"
+fi
 rm -rf "$T"
 exit $fail

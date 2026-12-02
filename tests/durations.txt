@@ -26,7 +26,10 @@
 315 bash tests/test_conformance_selftest.sh codex
 285 bash tests/test_conformance_selftest.sh hidden
 196 bash tests/test_conformance_selftest.sh layouts
-201 bash tests/test_local_run.sh
+450 bash tests/test_local_run.sh fake
+338 bash tests/test_local_run.sh codex
+280 bash tests/test_local_run.sh report
+258 bash tests/test_local_run.sh request
 55 bash tests/test_marshal.sh
 276 bash tests/test_marshal_sign.sh main
 24 bash tests/test_marshal_sign.sh review-a
