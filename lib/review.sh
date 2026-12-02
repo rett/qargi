@@ -403,22 +403,31 @@ PY
   wby=${QARGI_LEAD:-$(id -un 2>/dev/null || echo unknown)}
   wrec=$(jq -c --arg at "$(now)" --arg by "$wby" --arg user "$(id -un 2>/dev/null || echo unknown)" --arg why "$WWHY" \
     '{at:$at, by:$by, user:$user, old:.old, new:.new, added:.added, why:$why}' <<<"$wcalc") || fail "could not make the record: nothing was changed"
-  # appended to the run's line (every line of the run, as reg_mark marks them) under the registry's lock, written to a new file and renamed over the registry
+  # appended to the run's line (every line of the run, as reg_mark marks them) under the registry's lock, written to a new file and renamed over the registry.
+  # Only a whole new file is renamed: every write and the loop are checked, and the file closed is checked to hold every byte written (a full file system,
+  # a size limit); on any failure, or a signal, the new file is removed and the registry and the audit log are left as they were.
   wreg=$DA_STATE/local-runs.jsonl
   ( umask 077; flock 9 || exit 1
-    tmp=$(mktemp "$wreg.tmp.XXXXXX") || exit 1; n=0
+    LC_ALL=C   # ${#line} counts bytes
+    tmp=''; trap '[ -z "$tmp" ] || rm -f -- "$tmp"' EXIT
+    tmp=$(mktemp "$wreg.tmp.XXXXXX") || exit 1; n=0 size=0
+    exec 8> "$tmp" || exit 1
     while IFS= read -r line || [ -n "$line" ]; do
+      hit=0
       case $line in
         *"$wid"*)
           r=$(jq -r 'if type == "object" and (.run | type) == "string" then .run else empty end' <<<"$line" 2>/dev/null) || r=''
           if [ -n "$r" ] && [ "$(readlink -m -- "$r" 2>/dev/null)" = "$RUN" ]; then
-            line=$(jq -c --argjson w "$wrec" '.scope_widened = ((if (.scope_widened | type) == "array" then .scope_widened else [] end) + [$w])' <<<"$line") || { rm -f -- "$tmp"; exit 1; }
-            n=$((n + 1))
+            line=$(jq -c --argjson w "$wrec" '.scope_widened = ((if (.scope_widened | type) == "array" then .scope_widened else [] end) + [$w])' <<<"$line") || exit 1
+            hit=1
           fi;;
       esac
-      printf '%s\n' "$line"
-    done < "$wreg" > "$tmp"
-    [ "$n" -gt 0 ] && chmod 600 "$tmp" && mv -f -- "$tmp" "$wreg" || { rm -f -- "$tmp"; exit 1; }
+      printf '%s\n' "$line" >&8 || exit 1
+      n=$((n + hit)) size=$((size + ${#line} + 1))
+    done < "$wreg" || exit 1
+    exec 8>&- || exit 1
+    [ "$n" -gt 0 ] && [ "$(stat -c %s -- "$tmp")" = "$size" ] && chmod 600 "$tmp" && mv -f -- "$tmp" "$wreg" || exit 1
+    tmp=''
   ) 9> "$wreg.lock" || fail "could not record the widened scope in $wreg: nothing was changed"
   audit_log "review:widen" "$RUN +$(jq -r '.added | join(",")' <<<"$wrec"): $WWHY"
   echo "widened the SCOPE of $RUN by $wby: added $(jq -r '.added | join(", ")' <<<"$wrec")"

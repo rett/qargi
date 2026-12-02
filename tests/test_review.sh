@@ -1025,6 +1025,16 @@ rm -rf "$T/scr/qargi.wnreg1"
 RW0=$(newrun widen0)
 o=$(widen "$RW0" --scope docs --why "x"); r=$?
 { [ $r != 0 ] && grep -q "records no SCOPE" <<<"$o" && [ "$(regline "$RW0" | jq -r 'has("scope_widened")')" = false ]; } && ok "review widen refuses a run whose task block records no SCOPE" || no "widen no scope: rc=$r $o"
+# a write that fails during the rewrite of the registry (the file size limit here, as a full file system would) is never renamed over it: the registry, the
+# run and the audit log stay as they were, and no temporary file is left
+[ "$(stat -c %s "$T/s/local-runs.jsonl")" -gt 1024 ] || no "(setup) the registry is not larger than 1 KiB: $(stat -c %s "$T/s/local-runs.jsonl")"
+cp "$T/s/local-runs.jsonl" "$T/wreg.before"; w0=$(wstate "$RW1")
+o=$(trap '' XFSZ; ulimit -f 1; widen "$RW1" --scope docs --why "x"); r=$?
+{ [ $r = 1 ] && grep -q "could not record the widened scope in $T/s/local-runs.jsonl: nothing was changed" <<<"$o" && cmp -s "$T/wreg.before" "$T/s/local-runs.jsonl" \
+  && [ -z "$(find "$T/s" -maxdepth 1 -name 'local-runs.jsonl.tmp.*')" ] && [ "$(wstate "$RW1")" = "$w0" ]; } \
+  && ok "review widen whose rewrite of the registry fails leaves the registry, the run and the audit log as they were and no temporary file" \
+  || no "widen, failed write: rc=$r $o; registry: $(cmp "$T/wreg.before" "$T/s/local-runs.jsonl" 2>&1); left: $(find "$T/s" -maxdepth 1 -name 'local-runs.jsonl.tmp.*')"
+rm -f "$T/wreg.before"
 # the widening: recorded with who, when, the old and the new scope and the reason; a path inside the scope already is named, not added
 out=$(QARGI_LEAD=lead-a widen "$RW1" --scope docs --scope ./man/a.1 --scope internal/a.go --why "the docs and the manual page describe the period rule"); rc=$?
 rec=$(regline "$RW1" | jq -c '.scope_widened')
@@ -1041,6 +1051,10 @@ out=$(QARGI_MEMBER_RUN=$RW1 "$DA" review check "$RW1/out" 2>&1); rc=$?
 NR_ARGS=(--task-file "$T/task-widen.txt" --done true --scope internal/); RW2=$(newrun widen2); NR_ARGS=()
 out=$(QARGI_SCOPE_WIDENED='[{"by":"x","added":["docs","man"],"why":"x"}]' "$DA" review check "$RW2/out" 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q "outside SCOPE" <<<"$out" && ! grep -q "scope widened" <<<"$out"; } && ok "a widening in the caller's environment is not believed" || no "widen, inherited variable: rc=$rc $out"
+wwhy=$'the na\xc3\xafve rule, in a reason of more bytes than characters'   # the rewrite counts the bytes it writes
+out=$(widen "$RW2" --scope docs --why "$wwhy"); rc=$?
+{ [ $rc = 0 ] && [ "$(regline "$RW2" | jq -r '.scope_widened[0].why')" = "$wwhy" ] && [ -z "$(find "$T/s" -maxdepth 1 -name 'local-runs.jsonl.tmp.*')" ]; } \
+  && ok "review widen records a reason with characters of more than one byte" || no "widen, multibyte reason: rc=$rc $out"
 out=$(widen "$RW1" --scope docs/a.md --why "again"); rc=$?
 { [ $rc != 0 ] && grep -q "inside the SCOPE already" <<<"$out" && [ "$(regline "$RW1" | jq '.scope_widened | length')" = 1 ]; } && ok "a widening run again finds the paths inside the scope and records nothing" || no "widen again: rc=$rc $out"
 out=$($DA review apply "$RW1" 2>&1); rc=$?
