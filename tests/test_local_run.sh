@@ -10,7 +10,7 @@ set -u
 PARTS="fake codex report request"
 PART=${1:-all}
 [[ $PART =~ ^[a-z0-9-]+$ && " all $PARTS " == *" $PART "* ]] || { echo "usage: tests/test_local_run.sh [all|${PARTS// /|}]" >&2; exit 2; }
-part() { [ "$PART" = all ] || [ "$PART" = "$1" ]; }
+part() { [[ " $PARTS " == *" $1 "* ]] || { echo "unknown part $1 (PARTS: $PARTS)" >&2; exit 2; }; [ "$PART" = all ] || [ "$PART" = "$1" ]; }   # a name not in PARTS stops the test
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
