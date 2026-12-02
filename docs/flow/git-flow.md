@@ -275,8 +275,10 @@ refusal changes nothing.
    would replace it, which the cut does not cover, so `finish` does not run the step, says that it takes its own plan, and the next step of
    the cut names `qargi release site VERSION` with its own plan; the plan of the cut says so before the approval. If the site step fails (the build, a missing site branch,
    origin refusing the push), the release is not undone: `finish` says what failed, exits non-zero and names the retry,
-   `qargi release site VERSION --plan TOKEN` (the cut's token still covers it); a `finish` that was cut off after its push resumes the
-   tail and the site step under the cut's token, and the site step is not done twice: a site step that the cut has recorded as done is
+   `qargi release site VERSION --plan TOKEN`. The cut's token covers that retry by the same rule: while no later release is on the site
+   branch; when one is there by the time of the retry, `release site --plan TOKEN` is refused (`cut-not-covering`) and the site step takes
+   its own plan, as above. A `finish` that was cut off after its push resumes the tail and the site step under the cut's token, by that
+   rule too, and the site step is not done twice: a site step that the cut has recorded as done is
    refused (`cut-not-covering`, with the recorded result) when its token is used again, so the token of an older release cannot
    build and push its site on top of a later one. A cut that approved the push never records the site step done without it: with no
    origin remote the step stays pending (refused before anything is built, or exit 1 when origin goes away after the commit). The step is

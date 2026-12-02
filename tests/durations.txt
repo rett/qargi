@@ -9,7 +9,7 @@
 264 python3 tests/test_pack_targets.py TokensAndApproval
 206 python3 tests/test_pack_targets.py Cleanup
 178 python3 tests/test_pack_targets.py SecondaryTargets
-220 bash tests/test_flow.sh
+286 bash tests/test_flow.sh
 128 bash tests/test_fverify.sh
 251 bash tests/test_local.sh
 97 bash tests/test_packs.sh
