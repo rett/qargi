@@ -5766,6 +5766,32 @@ class GlobsAndProtectedRoots(HookCase):
                   "cat %s/.claude/skills/*/SKILL.md" % self.home, "rm -f %s/proj/src/*.o" % self.t):
             self.assertEqual(self.bash(c).returncode, 0, c)
 
+    def test_a_glob_in_the_source_of_a_link_is_judged_by_its_matches(self):
+        """ln judged the source word as written: with a link hl in the directory to ~/.claude, `ln -s h?/skills mylink` was allowed while `ln -s hl/skills mylink`
+        was refused. The words the shell makes of the glob are judged as the source written out is, from the directory of the call and from the directory of
+        the link (where a relative link is resolved: `k?/skills` matches the plain kx/skills here, and sub/kx is a link to ~/.claude)."""
+        w = os.path.join(self.clone, "w")
+        for d in ("kx/skills", "sub", "src/x"):
+            os.makedirs(os.path.join(w, d))
+        os.symlink(os.path.join(self.home, ".claude"), os.path.join(w, "hl"))
+        os.symlink(os.path.join(self.home, ".claude"), os.path.join(w, "sub", "kx"))
+        for c in ("ln -s hl/skills mylink", "ln -s h?/skills mylink", "ln -s h*/skills/x mylink", "ln -s -t dst h?/skills", "ln -s ./h[l]/skills mylink",
+                  "ln -sf %s/h?/skills mylink" % w, "ln -s h? mylink", "ln -s kx/skills sub/mylink", "ln -s k?/skills sub/mylink", "ln -s k*/s* sub/mylink"):
+            r = self.bash(c, cwd=w)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("makes a link to", r.stderr, c)
+        for c in ("ln -s s?c/x mylink", "ln -s h?/notes mylink", "ln -s src/* sub/", "ln -s kx/skills mylink", "ln -s k?/skills mylink"):
+            r = self.bash(c, cwd=w)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+        big = os.path.join(w, "big")                                     # the matches of a wide glob cost a small part of the budget, the link made here or elsewhere
+        os.makedirs(big)
+        for k in range(9000):
+            open(os.path.join(big, "f%04d.o" % k), "w").close()
+        for c in ("ln -s big/*.o sub/", "ln -s big/* mylink", "ln -s %s/big/f0* sub/mylink" % w, "ln -s big/f0*.o sub/mylink"):
+            with self.budget(READINGS // 20):
+                r = self.bash(c, cwd=w)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
     def test_an_absolute_glob_whose_first_component_is_a_pattern_walks_from_the_root(self):
         """The literal head of `/t?p/...` is empty, and an empty head was read as the directory of the call: the pattern was looked for below it, so
         `rm -rf /t?p/.../.claude/skills` and `rm -rf /t*/.../.claude/sk*` were allowed while the same word with a pattern in a later component was refused. An
