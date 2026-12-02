@@ -323,6 +323,21 @@ class Render(unittest.TestCase):
         self.assertIn("`qargi local report`", skill)
         self.assertIn("report", verbs("local"))
 
+    def test_every_git_am_the_texts_advise_keeps_the_cr(self):
+        """review apply applies a series with git am --keep-cr (without it git drops the CR of a line that ends in CRLF); a `git am` with options that a
+        skill, a role seed, a role, the contract or a page advises says --keep-cr too, so a series applied by hand is the member's byte for byte."""
+        bad = []
+        for top in ("provision", "skills", "docs", "contract", "roles", "packs", "agents", "methodologies"):
+            for d, _, fs in os.walk(os.path.join(ROOT, top)):
+                for f in fs:
+                    if not f.endswith(".md"):
+                        continue
+                    p = os.path.join(d, f)
+                    for m in re.finditer(r"`git am (-[^`]*)`", slurp(p)):
+                        if "--keep-cr" not in m.group(1).split():
+                            bad.append("%s: %s" % (os.path.relpath(p, ROOT), m.group(0)))
+        self.assertEqual(bad, [])
+
     # verbs the guard refuses that the topic need not name, each with the reason: none yet
     GUARD_TOPIC_EXEMPT = {}
 

@@ -11,7 +11,7 @@ Sources: qargi seed
 - [ ] DONE and every required gate ran on the final commit; verdict lines are quoted verbatim.
 - [ ] No secret, private name or real device output anywhere; examples are the approved ones.
 - [ ] Generated files are regenerated; docs and changelog changed with the code that needs them.
-- [ ] Each commit has a body that says why; the series applies cleanly on BASE (`git am --3way`).
+- [ ] Each commit has a body that says why; the series applies cleanly on BASE (`git am --3way --keep-cr`).
 
 ### Project specifics
 

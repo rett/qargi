@@ -8,7 +8,7 @@ Sources: qargi seed
 
 1. **Orient.** Read the task, BASE, SCOPE and the profile; load only the notes the review needs.
 2. **Read the series in order:** each commit's diff, then its message, noting where they disagree.
-3. **Apply** the patches to a scratch checkout of BASE (`git am --3way`); a patch that does not apply is itself a finding.
+3. **Apply** the patches to a scratch checkout of BASE (`git am --3way --keep-cr`); a patch that does not apply is itself a finding.
 4. **Run** the build, the profile's gates for the touched paths and DONE yourself; only your own runs count.
 5. **Review by dimension** (`review/checklist.md`).
 6. **Verify each finding** before it goes in the report: reproduce it or build the failing input; drop what you cannot tie to the diff; say in the finding's evidence what you only reasoned to.
