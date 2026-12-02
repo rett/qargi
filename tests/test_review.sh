@@ -1165,6 +1165,18 @@ for kf in '# This series applies on GIT commit 0123456789abcdef0123456789abcdef0
   { [ $rc = 1 ] && grep -q "^FAIL 0001-tools-a-plain-file.patch: ${kf#*|}.*, not a mail in mbox format (git format-patch output)" <<<"$out"; } \
     && ok "a patch file that is ${kf#*|}, not a mail in mbox format, fails with its format named" || no "format ${kf#*|}: rc=$rc $out"
 done
+# and git am itself reads every patch file of review apply and of the scrub as a mail in mbox format (--patch-format=mbox), never by the format it detects: an
+# StGit series given to apply_series directly (past the check above) is refused, where git am that detected the format applied the patch files the series lists
+SA=$T/stgit; mkdir -p "$SA/s"; git init -q -b main "$SA/r"; git -C "$SA/r" config user.name t; git -C "$SA/r" config user.email t@example.net
+echo a > "$SA/r/a"; git -C "$SA/r" add a; git -C "$SA/r" commit -q -m base
+echo b > "$SA/r/b"; git -C "$SA/r" add b; git -C "$SA/r" commit -q -m "tools: add b"
+git -C "$SA/r" format-patch -q -o "$SA/s" HEAD~1; git -C "$SA/r" reset -q --hard HEAD~1; sa0=$(git -C "$SA/r" rev-parse HEAD)
+printf '# This series applies on GIT commit %s\n0001-tools-add-b.patch\n' "$sa0" > "$SA/s/series"
+out=$(eval "$(sed -n '/^apply_series() {$/,/^}$/p' "$WIDEN")"; fail='' failmsg=''; sha=$sa0 AUTH_MODE='' AUTH='' apply_series "$SA/r" "$SA/s/series"; printf '%s|%s' "$fail" "$failmsg")
+{ [ "$out" = "$SA/s/series|series does not apply on $sa0" ] && [ "$(git -C "$SA/r" rev-parse HEAD)" = "$sa0" ] && [ -z "$(git -C "$SA/r" status --porcelain)" ] && [ ! -e "$SA/r/b" ]; } \
+  && ok "apply_series hands git am an StGit series, which git am refuses as a mail in mbox format, leaving the worktree as it was" || no "stgit series to git am: $out; HEAD $(git -C "$SA/r" log --oneline -1)"
+n=$(grep -cE '[[:space:]]am -q ' "$WIDEN"); m=$(grep -E '[[:space:]]am -q ' "$WIDEN" | grep -c -- ' --patch-format=mbox ')
+{ [ "$n" = 2 ] && [ "$m" = 2 ]; } && ok "both git am of lib/review.sh (review apply and the scrub) read a patch file as a mail in mbox format" || no "git am without --patch-format=mbox: $m of $n"
 # end to end: a run whose series adds a skill below a directory widened with qargi review widen is refused by review check and by review apply
 NR_ARGS=(--task-file "$T/task-widen.txt" --done true --scope internal/); RW7=$(newrun widen7); NR_ARGS=()
 ( cd "$RW7/clone" || exit 1; export GIT_AUTHOR_NAME=agent GIT_AUTHOR_EMAIL=agent@example.invalid GIT_COMMITTER_NAME=agent GIT_COMMITTER_EMAIL=agent@example.invalid
