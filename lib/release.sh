@@ -759,7 +759,7 @@ release_finish_tail() {
   [ "$second" != develop ] || parking_follow
   if [ -n "$PUSHED" ]; then
     if [ -z "$KEEP" ] && [ -n "$rb0" ]; then
-      if g push -q origin --delete "$BR"; then journal_reach remote "refs/heads/$BR" "$rb0" "$KIND:finish"; journal_push "refs/heads/$BR" "$rb0" "" "$KIND:finish"; else echo "note: could not delete origin/$BR" >&2; fi
+      if g push -q --no-follow-tags origin --delete "$BR"; then journal_reach remote "refs/heads/$BR" "$rb0" "$KIND:finish"; journal_push "refs/heads/$BR" "$rb0" "" "$KIND:finish"; else echo "note: could not delete origin/$BR" >&2; fi
     fi
     echo "pushed master, $second and tag $VER"
   else
@@ -1625,7 +1625,7 @@ case $verb in
       audit_log "release:join" "$PROJ $BR"
     fi
     rb0=$RTIP; [ "$RSTATE" = found ] || [ "$RSTATE" = absent ] || rb0=$(remote_was "$BR")   # remote_report asked origin live
-    g push -q -u origin "$BR" || die "pushing $BR failed"
+    g push -q --no-follow-tags -u origin "$BR" || die "pushing $BR failed"
     journal_push "refs/heads/$BR" "$rb0" "$h" "$KIND:push"
     audit_log "release:push" "$PROJ $BR"
     cut_done push "$h" "" "$([ -n "$CUT" ] || echo "$tok")"   # a push under its own plan records its token (own_plan) and re-anchors the cut: a later fix is counted from this head
@@ -1790,7 +1790,7 @@ case $verb in
     if [ -n "$PUSHED" ]; then
       # all or none, and the push comes before any local branch moves. A push that exits non-zero may still have reached origin (the answer was
       # lost), so the record and the local tag stay: the next run asks origin and completes the finish, or drops the tag and starts over
-      if ! g push -q --atomic origin "$nm:refs/heads/master" "$ns:refs/heads/$second" "refs/tags/$VER"; then
+      if ! g push -q --atomic --no-follow-tags origin "$nm:refs/heads/master" "$ns:refs/heads/$second" "refs/tags/$VER"; then   # the tag of the release by name; no other tag goes along
         die "the push reported a failure, and origin may hold the release anyway (master and $second here were not moved; the local tag $VER and the record of this finish are kept): run qargi release finish $VER${HOTFIX:+ --hotfix} again; it asks origin, then completes the finish or drops the tag and starts it over"
       fi
     fi
