@@ -1636,6 +1636,85 @@ if sys.argv[3] == 'member':
             self.store.clean_work()
             self.assertEqual([g["label"] for g in self.store.clean_outputs()["generations"]], ["saved"] + retained)
 
+    def test_clean_outputs_lists_the_tombstones_a_clean_stopped_while_deleting_left(self):
+        with self.locked():
+            retained = self.outputs_run()
+            self.store.clean_begin()
+            self.store.clean_stage()
+            self.store.clean_work()
+            # stopped by clean_finish after it committed phase deleting and before it removed the tombstones
+            row = self.store.clean_pending()
+            row["phase"] = "deleting"
+            self.store._clean_commit(row)
+            saved_tomb = self.state / "runs" / (".clean." + self.store.id)
+            state_tomb = Path(self.store.path + ".clean")
+            self.assertEqual([(g["label"], g["out"]) for g in self.store.clean_outputs()["generations"]],
+                             [("saved", str(saved_tomb / "out"))] + [(n, str(state_tomb / n / "out")) for n in retained])
+            # one tombstone gone (removed by the stopped clean): the other is still listed
+            shutil.rmtree(saved_tomb)
+            self.assertEqual([g["label"] for g in self.store.clean_outputs()["generations"]], retained)
+            # a directory at a tombstone's name that the intent does not own is no generation (clean_finish refuses it)
+            state_tomb.rename(state_tomb.with_name(state_tomb.name + ".moved"))
+            state_tomb.mkdir(mode=0o700)
+            (state_tomb / "a1.saved.1" / "out").mkdir(parents=True)
+            self.assertEqual(self.store.clean_outputs()["generations"], [])
+
+    def test_clean_outputs_refuses_a_tombstone_whose_identity_cannot_be_taken(self):
+        with self.locked():
+            self.outputs_run()
+            self.store.clean_begin()
+            self.store.clean_stage()
+            self.store.clean_work()
+            row = self.store.clean_pending()
+            row["phase"] = "deleting"
+            self.store._clean_commit(row)
+            saved_tomb = self.state / "runs" / (".clean." + self.store.id)
+            saved_tomb.chmod(0o755)   # not private: no identity is taken of it, so it is not known whose it is
+            try:
+                with self.assertRaises(A.Refuse):
+                    self.store.clean_outputs()
+            finally:
+                saved_tomb.chmod(0o700)
+
+    def stopped_save(self):
+        """A run whose save of verify was cut off while it copied: the owned save.stage holds part of OUT."""
+        self.outcome_run()
+        self.write(self.run / "out" / "proposed.diff", b"live\n")
+        stage = Path(self.store.stage_product())
+        self.write(stage / "out" / "only-staged.diff", b"staged\n")
+        return stage
+
+    def test_clean_outputs_lists_an_owned_staging_and_the_gate_of_clean_leaves_it(self):
+        with self.locked():
+            stage = self.stopped_save()
+            # the gate of clean (ready-clean) leaves it for clean to inventory; the other gates recover it as before
+            self.assertTrue(A.ready(self.store, closed=True))
+            self.assertTrue((stage / "out" / "only-staged.diff").is_file())
+            labels = [(g["label"], g["out"]) for g in self.store.clean_outputs()["generations"]]
+            self.assertEqual(labels[:2], [("live", str(self.run / "out")), ("staged", str(stage / "out"))])
+            # recorded as kept with its label; clean_begin then recovers the staging, and a resume finds none
+            self.store.clean_begin(kept={"staged": "c" * 64})
+            self.assertFalse(stage.exists())
+            self.assertNotIn("staged", [g["label"] for g in self.store.clean_outputs()["generations"]])
+            self.finish_clean()
+
+    def test_clean_outputs_lists_no_staging_that_is_not_owned(self):
+        with self.locked():
+            stage = self.stopped_save()
+            record = A.decode((Path(self.store.path) / "save-stage.json").read_bytes())
+            record["identity"] = "0" * 32
+            self.write(Path(self.store.path) / "save-stage.json", A.encode(record))
+            self.assertNotIn("staged", [g["label"] for g in self.store.clean_outputs()["generations"]])
+            with self.assertRaisesRegex(A.Refuse, "invalid save staging ownership"):
+                self.store.clean_begin()
+            self.assertTrue((stage / "out" / "only-staged.diff").is_file())
+
+    def test_the_ordinary_gate_still_recovers_the_staging(self):
+        with self.locked():
+            stage = self.stopped_save()
+            self.assertTrue(A.ready(self.store))
+            self.assertFalse(stage.exists())
+
     def test_cleanup_intent_carries_the_discard_decision_and_what_was_kept(self):
         kept = {"live": "a" * 64, "saved": "b" * 64}
         with self.locked():
@@ -1735,15 +1814,44 @@ if sys.argv[3] == 'member':
 
     def test_clean_discard_takes_what_was_kept_with_kept_stdin(self):
         kept = {"live": "d" * 64}
+        files = [["proposed.diff", "e" * 64], ["notes/n.txt.saved", "f" * 64]]
         with self.locked():
             self.outputs_run()
             rc, err = self.cli_clean("clean-check", str(self.run), "--kept-stdin", data=b"{}")
             self.assertEqual((rc, "attempts requires COMMAND RUN" in err), (1, True), err)
             self.assertIsNone(self.store.clean_pending())
+            # the record is {"kept", "files"}: a bare map of what was kept is no record
             rc, err = self.cli_clean("clean-discard", str(self.run), "--kept-stdin", data=A.encode(kept))
+            self.assertEqual((rc, "invalid record of what was kept" in err), (1, True), err)
+            self.assertIsNone(self.store.clean_pending())
+            rc, err = self.cli_clean("clean-discard", str(self.run), "--kept-stdin", data=A.encode(dict(kept=kept, files=files)))
             self.assertEqual(rc, 0, err)
             row = self.store.clean_pending()
-            self.assertEqual((row["discard"], row["kept"]), (True, kept))
+            self.assertEqual((row["discard"], row["kept"], row["kept_files"]), (True, kept, files))
+            self.assertEqual(self.store.clean_outputs()["kept_files"], files)
+            self.finish_clean()
+
+    def test_cleanup_intent_refuses_a_malformed_record_of_the_files_that_were_kept(self):
+        with self.locked():
+            self.outputs_run()
+            for bad in ([["../x", "a" * 64]], [["", "a" * 64]], [["a//b", "a" * 64]], [["x", "short"]], [["x"]], {"x": "a" * 64},
+                        [["x\0y", "a" * 64]], [[5, "a" * 64]]):
+                with self.subTest(bad=bad):
+                    with self.assertRaises(A.Refuse):
+                        self.store.clean_begin(kept={"live": "a" * 64}, files=bad)
+                    self.assertIsNone(self.store.clean_pending())
+            self.store.clean_begin(kept={"live": "a" * 64}, files=[])
+            self.assertEqual(self.store.clean_pending()["kept_files"], [])
+            self.finish_clean()
+
+    def test_a_list_of_kept_files_too_long_to_record_is_left_out_and_the_digests_stay(self):
+        kept = {"live": "a" * 64}
+        files = [["f%05d" % n, "b" * 64] for n in range(400)]
+        with self.locked():
+            self.outputs_run()
+            self.store.clean_begin(kept=kept, files=files)
+            row = self.store.clean_pending()
+            self.assertEqual((row["kept"], row["kept_files"]), (kept, None))
             self.finish_clean()
 
 

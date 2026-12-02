@@ -335,8 +335,8 @@ saved_of() { local d=$DA_STATE/runs/${1##*/}; case ${1##*/} in qargi.??????) ;; 
 # manifest.json, series.md, log.txt, run.bundle, report.md, report.md.previous (the lead's set-aside of an earlier report), transcript, transcript.err) to
 # $DA_STATE/runs-kept/<run id>/, at the path it had in OUT (a member's proposed-*.diff, notes, a copy of a file it changed: what the lead may still need), and print one
 # line for each, naming where it went, once every copy has been made. Each LABEL OUT pair is a generation of the output that clean deletes (run_generations names them):
-# the live RUN/out (label live), the saved copy that verify made ($DA_STATE/runs/<run id>/out, label saved) and the copies of earlier attempts that the lifecycle retained
-# (label a<n>.saved.<k>). A file that only a saved generation holds (the live copy was removed or cut short after verify, which does not refresh the saved copy) is kept
+# the live RUN/out (label live), the copy of a save of verify that was cut off while it copied ($DA_STATE/attempts/<run id>/save.stage/out, label staged), the saved copy
+# that verify made ($DA_STATE/runs/<run id>/out, label saved) and the copies of earlier attempts that the lifecycle retained (label a<n>.saved.<k>). A file that only a saved generation holds (the live copy was removed or cut short after verify, which does not refresh the saved copy) is kept
 # like one of the live OUT; a name that has the same bytes in several generations is kept once; one that has other bytes in a later generation is kept again under the name
 # and a dot and the label of that generation, and when that name is itself a file the clean stops: one generation is never copied over another. A link is not copied (a
 # link is no file of the member's work and is never followed). The inventory of each generation and the copies are done by lib/keep_files.py. The inventory must be
@@ -361,38 +361,27 @@ kept_dirs_plain() {
   return 0
 }
 # gen_tag LABEL: how a message names the generation a file is of, when the files of several are listed (nothing for the live OUT)
-gen_tag() { case $1 in live) ;; saved) printf ' (saved copy)';; *) printf ' (retained copy %s)' "$1";; esac; }
-# file_sha OUT REL: the sha256 (hex) of the regular file OUT/REL, of no more than its first KEEP_LIMIT + 1 bytes; a link is no file and a file that cannot be read is a failure,
-# a read that fails part way included (pipefail: the status of head counts, not only that of sha256sum)
-file_sha() {
-  local f=$1/$2 s
-  { [ -f "$f" ] && [ ! -L "$f" ] && [ -r "$f" ]; } || return 1
-  s=$(set -o pipefail; head -c $((KEEP_LIMIT + 1)) -- "$f" 2>/dev/null | sha256sum) || return 1
-  printf '%s\n' "${s%% *}"
-}
-# kept_entries OUT FILE: write to FILE one record, `REL NUL size NUL sha NUL`, for each file of the generation OUT that clean keeps (sha is - for one over KEEP_LIMIT bytes, which
-# is not read), in the order of lib/keep_files.py inventory. Returns 0 when the generation was inspected whole; 1 otherwise, with a line for each thing that could not be
-# inspected in KE_ERRS (the records of what could be are in FILE all the same). A record that cannot be written to FILE (no room) and an inventory that cannot be read back
-# fail it too: a list cut short is no inventory, so an empty FILE shows an empty generation only when this returned 0. The digest of a generation, kept in the cleanup
-# intent, is the sha256 of FILE: it changes when a file is added, removed, grown or changed.
+gen_tag() { case $1 in live) ;; staged) printf ' (copy of an interrupted save)';; saved) printf ' (saved copy)';; *) printf ' (retained copy %s)' "$1";; esac; }
+# kept_sha REL: the sha256 (hex) of $DA_STATE/runs-kept/<run id>/REL (the run id is $id of the caller), read by lib/keep_files.py sha without following a link or
+# waiting on a FIFO, or - when it is no regular file that can be read whole within KEEP_LIMIT bytes
+kept_sha() { printf '%s\0' "$1" | python3 -I "$(dirname "$0")/keep_files.py" sha "$KEEP_LIMIT" "$DA_STATE" "$id" 2>/dev/null || echo -; }
+# kept_entries OUT FILE: write to FILE the list of lib/keep_files.py inventory of the generation OUT: one record, `REL NUL size NUL sha NUL`, for each file of it that clean
+# keeps (sha is - for one over KEEP_LIMIT bytes, of which no more than KEEP_LIMIT + 1 are read), then the end of the list (`NUL count NUL end NUL`). Returns 0 when the
+# generation was inspected whole; 1 otherwise, with a line for each thing that could not be inspected in KE_ERRS (the records of what could be are in FILE all the same),
+# and KE_WRITE set when it is the list that could not be written (no room). A reader of FILE takes it as whole only when it reads the end of the list: a list cut short,
+# or a read of it that fails part way, is no inventory, so an empty generation is one whose list ends at once. The digest of a generation, kept in the cleanup intent, is
+# the sha256 of FILE: it changes when a file is added, removed, grown or changed.
 kept_entries() {
-  local out=$1 file=$2 inv rc=0 sz rel sha
-  KE_ERRS=''
-  : > "$file" || { KE_ERRS="$out: no file could be made to list it in"; return 1; }
-  inv=$(mktemp "$DA_STATE/.keep-inventory.XXXXXX" 2>/dev/null) || { KE_ERRS="$out: no private file could be made in $DA_STATE to list it in"; return 1; }
-  KE_ERRS=$(python3 -I "$(dirname "$0")/keep_files.py" inventory "$out" 2>&1 >"$inv" </dev/null) || rc=$?
-  [ "$rc" = 0 ] || [ -n "$KE_ERRS" ] || KE_ERRS="$out: the inventory of it failed"
-  while IFS= read -r -d '' sz && IFS= read -r -d '' rel; do
-    if [ "$sz" -gt "$KEEP_LIMIT" ]; then sha=-
-    elif ! sha=$(file_sha "$out" "$rel"); then
-      KE_ERRS+="${KE_ERRS:+$'\n'}$(printf '%q' "$rel"): cannot be read"; rc=1; continue
-    fi
-    if ! printf '%s\0%s\0%s\0' "$rel" "$sz" "$sha" 2>/dev/null >> "$file"; then
-      KE_ERRS+="${KE_ERRS:+$'\n'}$out: the list of its files could not be written to $file (no room, or the state directory cannot be written)"; rc=1; break
-    fi
-  done < "$inv" || { KE_ERRS+="${KE_ERRS:+$'\n'}$out: its inventory could not be read back from $inv"; rc=1; }
-  rm -f -- "$inv"
-  return "$rc"
+  local out=$1 file=$2 rc=0
+  KE_ERRS='' KE_WRITE=''
+  : 2>/dev/null > "$file" || { KE_ERRS="$out: no file could be made to list it in"; KE_WRITE=1; return 1; }
+  KE_ERRS=$(python3 -I "$(dirname "$0")/keep_files.py" inventory "$KEEP_LIMIT" "$out" 2>&1 >"$file" </dev/null) || rc=$?
+  if [ "$rc" = 3 ]; then
+    KE_WRITE=1; KE_ERRS=$(grep -v '^the list could not be written' <<<"$KE_ERRS")
+    KE_ERRS+="${KE_ERRS:+$'\n'}$out: the list of its files could not be written to $file (no room, or the state directory cannot be written)"
+  elif [ "$rc" != 0 ] && [ -z "$KE_ERRS" ]; then KE_ERRS="$out: the inventory of it failed"
+  fi
+  [ "$rc" = 0 ]
 }
 # gen_digest OUT: the digest of what clean keeps of the generation OUT now (see kept_entries); fails when it cannot be inspected whole
 gen_digest() {
@@ -401,16 +390,19 @@ gen_digest() {
   if kept_entries "$1" "$f" && d=$(sha256sum < "$f"); then rm -f -- "$f"; printf '%s\n' "${d%% *}"
   else rm -f -- "$f"; return 1; fi
 }
-# KEPT_JSON is set by keep_side_files to {generation label: digest} for each generation it inspected whole and copied from: what a cleanup intent records as kept
+# KEPT_JSON is set by keep_side_files to {generation label: digest} for each generation it inspected whole and copied from: what a cleanup intent records as kept;
+# KEPT_FILES to [[DEST, sha256], ...], each name below runs-kept/<run id> that holds a file it kept (copied there, or found there with the same bytes) and the sha256 of those
+# bytes: what a resume checks is still there
 KEPT_JSON='{}'
+KEPT_FILES='[]'
 keep_side_files() {
   local run=$1 discard=${2:-} id dest sz why nm tag nk=0 i g n ng lab out rel sha dst dn what multi='' kw=''
-  local lines=() gens=() cr=() cn=() ct=() cs=() cd=() ca=() rg=() rrel=() rsz=() rhash=() kd=()
-  local errs='' sofar='' res view kj='{}' ent crc ck cand k
-  local -A names=() firsts=() used=() had=() big=()
+  local lines=() gens=() cr=() cn=() ct=() cs=() cd=() ca=() ch=() kf=() rg=() rrel=() rsz=() rhash=() kd=()
+  local errs='' sofar='' res view kj='{}' ent crc ck cand k whole fin rerr='' werr=''
+  local -A names=() firsts=() used=() had=() big=() warned=()
   shift 2
   id=${run##*/}; dest=$DA_STATE/runs-kept/$id
-  KEPT_JSON='{}'
+  KEPT_JSON='{}' KEPT_FILES='[]'
   case $id in qargi.??????) ;; *) return 0;; esac
   while [ $# -ge 2 ]; do [ ! -d "$2" ] || [ -L "$2" ] || gens+=("$1" "$2"); shift 2; done
   ng=$(( ${#gens[@]} / 2 ))
@@ -421,22 +413,35 @@ keep_side_files() {
   # the files to keep, by the name they have in OUT (a name with a control character is shown in the form printf %q gives it), from inventories that were made whole or not at all
   for ((g = 0; g < ng; g++)); do
     lab=${gens[2 * g]}; out=${gens[2 * g + 1]}
-    if kept_entries "$out" "$kw/$g" && ent=$(sha256sum < "$kw/$g"); then
+    whole=1; kept_entries "$out" "$kw/$g" || whole=''
+    # the list is read back to its end: a read that stops before the end of the list (cut short, or a read that failed part way) fails the generation
+    n=0; fin=''
+    while IFS= read -r -d '' rel && IFS= read -r -d '' sz && IFS= read -r -d '' sha; do
+      if [ -z "$rel" ]; then [ "$sz" = "$n" ] && [ "$sha" = end ] && fin=1; break; fi
+      rg+=("$g"); rrel+=("$rel"); rsz+=("$sz"); rhash+=("$sha"); names["k:$rel"]=1; n=$((n + 1))
+    done < "$kw/$g"
+    if [ -n "$whole" ] && [ -z "$fin" ]; then whole=''; KE_ERRS="$out: the list of its files could not be read back from $DA_STATE"; KE_WRITE=1; fi
+    if [ -n "$whole" ] && ent=$(sha256sum < "$kw/$g"); then
       kd[g]=${ent%% *}
     else
-      [ -n "$KE_ERRS" ] || KE_ERRS="$out: the list of its files could not be read"
+      [ -n "$KE_ERRS" ] || { KE_ERRS="$out: the list of its files could not be read"; KE_WRITE=1; }
+      if [ -n "$KE_WRITE" ]; then werr=1; else rerr=1; fi
       while IFS= read -r why; do [ -n "$why" ] || continue; [ "$lab" = live ] || why="$lab: $why"; errs+="${errs:+$'\n'}$why"; done <<<"$KE_ERRS"
     fi
-    while IFS= read -r -d '' rel && IFS= read -r -d '' sz && IFS= read -r -d '' sha; do
-      rg+=("$g"); rrel+=("$rel"); rsz+=("$sz"); rhash+=("$sha"); names["k:$rel"]=1
-    done < "$kw/$g"
   done
   if [ -n "$errs" ]; then
     errs=$(printf '%s\n' "$errs" | LC_ALL=C tr -d '\000-\011\013-\037\177' | head -n 10)
     n=$(printf '%s\n' "$errs" | grep -c .)
     if [ -z "$discard" ]; then
       rm -rf -- "$kw"
-      fail "could not inspect everything in $what, so what it holds cannot be kept: nothing was removed. Fix what cannot be read, or move the files out of the run, then clean again$(discard_hint '--discard drops the run on purpose'). Not inspected:
+      # the fix the header names is that of the cause: what cannot be read in the output, a list that the state directory could not take, or both
+      if [ -z "$rerr" ]; then
+        fail "could not list everything in $what in $DA_STATE, so what it holds cannot be kept: nothing was removed. Make room in $DA_STATE (or make it writable), then clean again$(discard_hint '--discard drops the run on purpose'). Not listed:
+$errs"
+      fi
+      why="Fix what cannot be read, or move the files out of the run"
+      [ -z "$werr" ] || why="Fix what cannot be read and make room in $DA_STATE (or make it writable)"
+      fail "could not inspect everything in $what, so what it holds cannot be kept: nothing was removed. $why, then clean again$(discard_hint '--discard drops the run on purpose'). Not inspected:
 $errs"
     fi
     while IFS= read -r why; do echo "qargi: warning: could not inspect $why; whatever it holds is dropped with $run on purpose" >&2; done <<<"$errs"
@@ -474,7 +479,7 @@ $errs"
     if kept_dirs_plain "$dest" "$dst"; then
       while [ -e "$dest/$cand" ] || [ -L "$dest/$cand" ]; do
         if [ -f "$dest/$cand" ] && [ ! -L "$dest/$cand" ]; then
-          [ "$(file_sha "$dest" "$cand")" != "$sha" ] || { ck=1; break; }
+          [ "$(kept_sha "$cand")" != "$sha" ] || { ck=1; break; }
         elif [ "$cand" = "$dst" ]; then break
         fi
         while :; do
@@ -485,7 +490,7 @@ $errs"
     fi
     dst=$cand
     firsts["k:$rel"]=1; used["k:$dst"]=1; had["k:$sha $rel"]=1
-    cr+=("$rel"); cn+=("$nm"); ct+=("$tag"); cs+=("$out"); cd+=("$dst"); ca+=("$ck")
+    cr+=("$rel"); cn+=("$nm"); ct+=("$tag"); cs+=("$out"); cd+=("$dst"); ca+=("$ck"); ch+=("$sha")
   done
   for ((g = 0; g < ng; g++)); do [ -z "${kd[g]:-}" ] || kj=$(jq -c --arg l "${gens[2 * g]}" --arg d "${kd[g]}" '. + {($l): $d}' <<<"$kj") || kj='{}'; done
   rm -rf -- "$kw"
@@ -501,7 +506,7 @@ $errs"
   for i in "${!cr[@]}"; do
     crc=0; view=''
     dn=${cd[i]}; [ "$(printf '%s' "$dn" | LC_ALL=C tr -d '\000-\037\177')" = "$dn" ] && dn=$dest/$dn || dn=$(printf '%q' "$dest/$dn")
-    if [ -n "${ca[i]}" ]; then lines+=("kept ${cn[i]}${ct[i]}: already in $dn"); nk=$((nk + 1)); continue; fi
+    if [ -n "${ca[i]}" ]; then lines+=("kept ${cn[i]}${ct[i]}: already in $dn"); kf+=("${cd[i]}" "${ch[i]}"); nk=$((nk + 1)); continue; fi
     if [ "${cd[i]}" = "${cr[i]}" ]; then
       res=$(umask 077; python3 -I "$(dirname "$0")/keep_files.py" copy "$KEEP_LIMIT" "$DA_STATE" "$id" "${cs[i]}" "${cr[i]}" 2>&1 </dev/null) || crc=$?
     else
@@ -520,7 +525,12 @@ $errs"
       [ -z "$discard" ] || { echo "qargi: warning: $why; $run is dropped on purpose$sofar" >&2; continue; }
       fail "$why: nothing was removed. Remove ${cn[i]} from ${cs[i]} or move it out of the run, then clean again$(discard_hint '--discard drops it with the run')$sofar"
     fi
-    lines+=("kept ${cn[i]}${ct[i]}: copied to $dn"); nk=$((nk + 1))
+    # a copy that was made says what it could not make durable (a directory sync the file system does not do): each warning once
+    while IFS= read -r why; do
+      why=$(printf '%s' "$why" | LC_ALL=C tr -d '\000-\037\177')
+      case $why in warning:*) [ -n "${warned["k:$why"]+x}" ] || { warned["k:$why"]=1; echo "qargi: $why" >&2; };; esac
+    done <<<"$res"
+    lines+=("kept ${cn[i]}${ct[i]}: copied to $dn"); kf+=("${cd[i]}" "${ch[i]}"); nk=$((nk + 1))
   done
   # what was kept is what the generations hold now: a file that was added, grown or changed while it was copied is not kept
   for ((g = 0; g < ng; g++)); do
@@ -532,13 +542,23 @@ $errs"
     fi
   done
   KEPT_JSON=$kj
+  # a name that is not text jq can keep is recorded in another form: the check of a resume then finds no such file and keeps again, which copies over nothing
+  [ "${#kf[@]}" = 0 ] || KEPT_FILES=$(printf '%s\0' "${kf[@]}" | jq -Rsc 'split("\u0000")[:-1] | [range(0; length; 2) as $i | [.[$i], .[$i + 1]]]') || KEPT_FILES=null
   [ "${#lines[@]}" = 0 ] || printf '%s\n' "${lines[@]}"   # every name in them is plain or in the printf %q form: no control character
   [ "$nk" = 0 ] || echo "delete $dest when you no longer need these files (qargi never removes it)"
   return 0
 }
+# kept_doc: what a cleanup intent records of what keep_side_files kept, for clean-begin --kept-stdin: {"kept": KEPT_JSON, "files": KEPT_FILES}; the list of files is left out
+# (null) when it is too long to be recorded, and a resume then keeps again
+kept_doc() {
+  local d
+  d=$(jq -nc --argjson k "$KEPT_JSON" --argjson f "${KEPT_FILES:-null}" '{kept: $k, files: $f}' 2>/dev/null) && [ "${#d}" -le 16384 ] \
+    || d=$(jq -nc --argjson k "$KEPT_JSON" '{kept: $k, files: null}')
+  printf '%s\n' "$d"
+}
 # kept_proved: succeeds when the cleanup intent (RKEPT, from run_generations) says that what every generation in RGENS holds now is what was kept of it: the digest it
 # recorded is the digest of the generation as it is. An intent that records none (a version before side files were kept), a file added, grown, changed or removed since, and a
-# generation that cannot be inspected whole prove nothing.
+# generation that cannot be inspected whole prove nothing. It says nothing of runs-kept: kept_files_proved does.
 kept_proved() {
   local k want
   for ((k = 0; k < ${#RGENS[@]}; k += 2)); do
@@ -547,15 +567,25 @@ kept_proved() {
   done
   return 0
 }
+# kept_files_proved: succeeds when every name the cleanup intent records as kept (RKFILES, from run_generations) still holds, below runs-kept/<run id>, the bytes that
+# were kept there (read without following a link by lib/keep_files.py sha). A kept file the lead edited or removed since, a link in its place, and an intent that records
+# no names (one made before they were recorded, or with a list too long to record) prove nothing.
+kept_files_proved() {
+  local want have id=${RUN##*/}
+  [ "${RKFILES:-null}" != null ] || return 1
+  want=$(jq -r '.[] | .[1]' <<<"$RKFILES") || return 1
+  have=$(jq -j '.[] | .[0], "\u0000"' <<<"$RKFILES" | python3 -I "$(dirname "$0")/keep_files.py" sha "$KEEP_LIMIT" "$DA_STATE" "$id") || return 1
+  [ "$have" = "$want" ]
+}
 # run_generations RUN: sets RGENS to the LABEL OUT pairs of every generation of the output of RUN that cleaning it deletes and that is still there (the live OUT, the saved copy of
-# verify, the retained copies of earlier attempts), live first. A lifecycle run's list is the lifecycle's (it knows where cleanup has moved what, and which are still to be
+# verify, the retained copies of earlier attempts; the copy of an interrupted save), live first. A lifecycle run's list is the lifecycle's (it knows where cleanup has moved what, and which are still to be
 # deleted); a legacy run has the live OUT and the saved copy.
 run_generations() {
   local run=$1 j l o sv
-  RGENS=() RDISCARD=null RKEPT=null
+  RGENS=() RDISCARD=null RKEPT=null RKFILES=null
   if [ "$LC_SCHEMA" = true ]; then
     j=$(lc clean-outputs "$run") || return 1
-    RDISCARD=$(jq -r '.discard' <<<"$j"); RKEPT=$(jq -c '.kept' <<<"$j")
+    RDISCARD=$(jq -r '.discard' <<<"$j"); RKEPT=$(jq -c '.kept' <<<"$j"); RKFILES=$(jq -c '.kept_files' <<<"$j")
     while IFS= read -r -d '' l && IFS= read -r -d '' o; do RGENS+=("$l" "$o"); done < <(jq -j '.generations[] | .label, "\u0000", .out, "\u0000"' <<<"$j")
   else
     [ ! -d "$run/out" ] || [ -L "$run/out" ] || RGENS+=(live "$run/out")
@@ -1758,7 +1788,17 @@ WRAP
           refuse clean-plain-resume-discard run="$RUN"
         fi
         [ "$RDISCARD" != false ] || KEEP_PLAIN=1   # its refusals do not offer --discard
-        kept_proved || keep_side_files "$RUN" "$DISCARD" ${RGENS[@]+"${RGENS[@]}"}
+        # the generations hold what was kept of them, and runs-kept still holds what was kept there: nothing is kept again. When the generations are as the intent
+        # saw them but a kept file was edited or removed in runs-kept since, what is missing is kept again (under the next free name, never over the lead's edit), by
+        # the decision the intent recorded, which saw exactly these contents; anything else is kept again by this command's decision
+        if kept_proved; then
+          if ! kept_files_proved; then
+            kdec=$DISCARD; [ "$RDISCARD" != true ] || kdec=1
+            keep_side_files "$RUN" "$kdec" ${RGENS[@]+"${RGENS[@]}"}
+          fi
+        else
+          keep_side_files "$RUN" "$DISCARD" ${RGENS[@]+"${RGENS[@]}"}
+        fi
         lc clean-stage "$RUN" >/dev/null || exit 3
         lc clean-work "$RUN" >/dev/null || exit 3
         scrub_ok_drop "$RUN"
@@ -1829,7 +1869,7 @@ WRAP
       keep_side_files "$RUN" "$DISCARD" ${RGENS[@]+"${RGENS[@]}"}
       if [ "$LC_SCHEMA" = true ]; then
         clean_verb=clean-begin; [ -z "$DISCARD" ] || clean_verb=clean-discard
-        lc "$clean_verb" "$RUN" --kept-stdin <<<"$KEPT_JSON" >/dev/null && lc clean-stage "$RUN" >/dev/null || exit 3
+        lc "$clean_verb" "$RUN" --kept-stdin <<<"$(kept_doc)" >/dev/null && lc clean-stage "$RUN" >/dev/null || exit 3
       else
         [ -z "$sv" ] || rm -rf --one-file-system -- "$sv"
       fi
@@ -1908,7 +1948,7 @@ WRAP
     keep_side_files "$RUN" "$DISCARD" ${RGENS[@]+"${RGENS[@]}"}
     if [ "$LC_SCHEMA" = true ]; then
       clean_verb=clean-begin; [ -z "$DISCARD" ] || clean_verb=clean-discard
-      lc "$clean_verb" "$RUN" --kept-stdin <<<"$KEPT_JSON" >/dev/null && lc clean-stage "$RUN" >/dev/null || exit 3
+      lc "$clean_verb" "$RUN" --kept-stdin <<<"$(kept_doc)" >/dev/null && lc clean-stage "$RUN" >/dev/null || exit 3
     fi
     if [ "$LC_SCHEMA" = true ]; then lc clean-work "$RUN" >/dev/null || exit 3
     else
