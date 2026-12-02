@@ -861,16 +861,20 @@ release_finish_resume() {
 # still has under the unreleased heading, so an entry made there during the release lands in the released section. MODE move (develop): when the merge only adds entries
 # to the section, FC_COMMIT is a commit like MERGE (its parents, message and author) whose CHANGELOG.md has the section as TRUTH has it and those entries back under the
 # unreleased heading (release_layout.py merged-section), and a note names them. Anything else, and MODE refuse (master), stops the finish before anything is tagged,
-# pushed or moved; the merge commits stay unreferenced objects. Nothing is checked when either side has no CHANGELOG.md. A merge resolved by hand (--resolved) is held to
+# pushed or moved; the merge commits stay unreferenced objects. Nothing is checked when TRUTH has no CHANGELOG.md. A MERGE without one (a delete/modify conflict resolved
+# by keeping the deletion) is read as an empty changelog, so it is refused when TRUTH has the released section. A merge resolved by hand (--resolved) is held to
 # the same rule, and the refusal says where that resolution is kept (merge_step's .done file), to be removed for a resolution anew.
 finish_changelog() {
-  local target=$1 m=$2 truth=$3 mode=$4 d rc=0 out fm blob tree an ae ad lines how
+  local target=$1 m=$2 truth=$3 mode=$4 d rc=0 out fm blob tree an ae ad lines how nofile=''
   local -a ps=()
   FC_COMMIT=$m
-  g cat-file -e "$truth:CHANGELOG.md" 2>/dev/null && g cat-file -e "$m:CHANGELOG.md" 2>/dev/null || return 0
+  g cat-file -e "$truth:CHANGELOG.md" 2>/dev/null || return 0
+  g cat-file -e "$m:CHANGELOG.md" 2>/dev/null || nofile=1
   d=$(mktemp -d) || fail "could not make a temporary directory: nothing was tagged, pushed or moved"
-  g cat-file blob "$truth:CHANGELOG.md" > "$d/tag" && g cat-file blob "$m:CHANGELOG.md" > "$d/merged" || { rm -rf "$d"; fail "could not read the CHANGELOG.md of the merge into $target: nothing was tagged, pushed or moved"; }
+  if [ -n "$nofile" ]; then : > "$d/merged"; else g cat-file blob "$m:CHANGELOG.md" > "$d/merged"; fi \
+    && g cat-file blob "$truth:CHANGELOG.md" > "$d/tag" || { rm -rf "$d"; fail "could not read the CHANGELOG.md of the merge into $target: nothing was tagged, pushed or moved"; }
   out=$(python3 -I "$RL" merged-section "$d/tag" "$d/merged" "$VER" "$af" "$d/new" "$mode") || rc=$?
+  [ -z "$nofile" ] || out=$'why\tthe merge has no CHANGELOG.md'$'\n'"$out"   # the reason of the refusal, before the one of the empty file
   [ "$rc" != 0 ] || { rm -rf "$d"; return 0; }   # the section is the tag's
   if [ "$rc" = 3 ]; then
     fm=$(g ls-tree "$m" -- CHANGELOG.md | awk '{print $1}')
