@@ -8460,6 +8460,41 @@ class ParentsOfProtected(HookCase):
             os.chmod(mid, 0o755)
             os.chmod(dot, 0o755)
 
+    def test_a_directory_that_goes_away_during_the_walk_is_skipped(self):
+        """A directory the walk listed and that is gone when it looks into it (a cleanup beside the call removed it) holds nothing any more: the walk refused
+        the call as one it could not read. It is skipped now; a directory that is still there and cannot be read (here one that became a file) stays refused.
+        The race is made without timing: os.scandir removes the directory, or puts a file in its place, right before it lists it."""
+        real, pending = os.scandir, {}
+
+        def racing(path=".", *rest):
+            act = pending.pop(path, None) if isinstance(path, str) else None
+            if act:
+                act(path)
+            return real(path, *rest)
+
+        def swap(p):
+            os.rmdir(p)
+            open(p, "w").close()
+        os.scandir = racing
+        try:
+            for name, act in (("gone", os.rmdir), ("swapped", swap)):
+                for c in ("rm -rf {top}/%s" % name, "mv {top}/%s {top}/moved" % name):
+                    sub = os.path.join(self.top, name, "a", "sub")
+                    shutil.rmtree(os.path.join(self.top, name), ignore_errors=True)
+                    shutil.rmtree(os.path.join(self.top, "moved"), ignore_errors=True)
+                    os.makedirs(sub)
+                    pending.clear()
+                    pending[sub] = act
+                    r = self.call("Bash", {"command": self.fill((c,))[0]})
+                    self.assertNotIn(sub, pending, (c, "the walk did not reach it"))
+                    if name == "gone":
+                        self.assertEqual(r.returncode, 0, (c, r.stderr))
+                    else:
+                        self.assertEqual(r.returncode, 2, (c, r.stderr))
+                        self.assertIn("holds a directory the guard cannot read (%s: " % sub, r.stderr)
+        finally:
+            os.scandir = real
+
 
 class UnresolvedTargets(HookCase):
     """The write check read a variable the environment lacks as the text $X: `rm -rf PROJ/.claude/$X` was judged as a file named $X inside .claude and

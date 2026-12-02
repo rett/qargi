@@ -3789,7 +3789,8 @@ def holds_resource(full):
     The walk does not follow a symbolic link (rm, mv and a copy over the directory take the link, not what it leads to) and does not go into the clone of a
     run (its skills are the work product). It looks into HOLD_DIRS directories at most in one call, the directories of every path judged together: past
     that the call is refused (TooDeep), since the directory could hold one past the bound. A directory below it that cannot be read (a mode of 000: the
-    walk is not complete) is refused the same way, since it could hold one: a rename takes it along without reading it."""
+    walk is not complete) is refused the same way, since it could hold one: a rename takes it along without reading it. One that is gone when the walk
+    looks into it (FileNotFoundError: removed since it was listed) holds nothing any more and is skipped; every other error is refused."""
     if not os.path.isdir(full) or os.path.islink(full):
         return None
     heads = {}
@@ -3813,6 +3814,8 @@ def holds_resource(full):
                             return found
                     if not (e.name == "clone" and is_run(d)):
                         todo.append(e.path)
+        except FileNotFoundError:
+            continue                                          # gone since it was listed (a cleanup beside the call): it holds nothing any more
         except OSError as err:
             raise TooDeep("%s: %s" % (d, err.strerror or err), unreadable=True)
     return None
