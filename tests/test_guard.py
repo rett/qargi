@@ -2593,6 +2593,74 @@ class Marshal(HookCase):
             res = self.call("Read", {"file_path": k}, **env)
             self.assertEqual(res.returncode, 2, (base, res.stderr))
 
+    def test_the_signing_key_is_named_from_a_directory_or_a_home_with_pattern_characters(self):
+        """A glob word names the key from a working directory or a HOME whose own path holds pattern characters ([, * or ?) as it does from a plain one: the
+        directory the member is in and the value of a variable are literal, only the word's own pattern is a pattern."""
+        self.make_key()
+        odd = os.path.join(self.conf, "[sq]*odd")                           # fnmatch reads this name as a pattern that does not match itself
+        os.makedirs(odd)
+        plain = os.path.join(self.conf, "plain")
+        os.makedirs(plain)
+        words = ["cat ../cred*/marshal_ed25519", "cat ../credentials/marshal_*", "cat ../cred*/marshal_ed2551?", "cat ../c*/marshal_{ed25519,x}",
+                 "cat ../cred*/${X:-ma}rshal_ed25519", "cat ../cred*/m$X"]
+        for c in words:
+            for cwd in (plain, odd):
+                res = self.bash(c, cwd=cwd)
+                self.assertEqual(res.returncode, 2, (c, cwd, res.stderr))
+                self.assertIn("signing key", res.stderr, (c, cwd))
+        for c in ("cat ../cred*/tok", "cat ../c*/marshalled", "cat ../cred*/to[k]"):          # the other credentials stay readable from there
+            res = self.bash(c, cwd=odd)
+            self.assertEqual(res.returncode, 0, (c, res.stderr))
+        self.assertEqual(self.call("Read", {"file_path": "../credentials/marshal_ed25519"}, cwd=odd).returncode, 2)
+        for name in ("[hm]*odd", "hm"):                                      # a HOME (the key is in HOME/.qargi/config) and a variable that hold pattern characters
+            home = os.path.join(self.t, name)
+            k = os.path.join(self.make_key(os.path.join(home, ".qargi/config")), "marshal_ed25519")
+            env = dict(HOME=home, QARGI_CONF=None, KEYHOME=home)
+            self.key_refused(["cat ~/.qargi/config/cred*/marshal_ed25519", "cat $HOME/.qargi/config/cred*/marshal_ed25519", "cat ${HOME}/.qargi/config/credentials/marshal_*",
+                              "cat $KEYHOME/.qargi/config/cred*/marshal_ed2551?", "cat %s" % k], env)
+            res = self.bash("cat $HOME/.qargi/config/cred*/${X:-ma}rshal_ed25519", **env)           # a name the guard cannot read to the end, in a directory a glob names
+            self.assertEqual(res.returncode, 2, (name, res.stderr))
+            self.assertIn("signing key", res.stderr, name)
+            for c in ("cat ~/.qargi/config/cred*/tok", "cat $KEYHOME/.qargi/config/credentials/marshalled"):
+                res = self.bash(c, **env)
+                self.assertEqual(res.returncode, 0, (name, c, res.stderr))
+
+    def test_a_variable_whose_value_is_a_glob_names_the_key_when_it_is_expanded_unquoted(self):
+        """bash globs an unquoted $X after it is expanded: a value with pattern characters in the hook's environment (XG=CONF/cred*) is a pattern there, and the
+        key it reaches is refused. The guard reads a word after its quotes are taken off, so a quoted "$XG" (a literal name in bash, which names no file here) is
+        read the same way and refused too: fail closed."""
+        cred = self.make_key()
+        env = dict(XG=os.path.join(self.conf, "cred*"), XK=os.path.join(cred, "marshal_*"))
+        self.key_refused(["cat $XG/marshal_ed25519", "cat ${XG}/marshal_*", "cp $XG/* %s/x" % self.t, "cat $XK", "base64 ${XK}", 'cat "$XG"/marshal_ed25519'], env)
+        for c in ("cat $XG/tok", "cat ${XG}/marshalled", 'cat "$XG/tok"'):               # the other credentials behind the same pattern stay readable
+            res = self.bash(c, **env)
+            self.assertEqual(res.returncode, 0, (c, res.stderr))
+
+    def test_a_name_with_a_character_the_guard_masks_values_with_is_read_as_written(self):
+        """The guard stands in for the pattern characters of a value (* ? [) with three private-use characters while it judges a word. A real name that holds
+        one of them (a link in the clone to the directory of the credentials) is that name, not a * ? or [: the key behind it is refused, as through a link
+        with an ordinary name, written in the word or held by a variable."""
+        cred = self.make_key()
+        for m in ("", "", ""):
+            link = os.path.join(self.clone, m)
+            os.symlink(self.conf, link)
+            self.key_refused(["cat %s/credentials/marshal_ed25519" % m, "cat %s/credentials/marshal_ed25519" % link, "cat ./%s/cred*/marshal_ed25519" % m,
+                              "base64 %s/credentials/marshal_*" % m, "cp -r %s/credentials %s/x" % (m, self.t), "cat %s*/credentials/marshal_ed25519" % m,
+                              "cat $XL/credentials/marshal_ed25519", "cat ${XL}/cred*/marshal_ed25519"], dict(XL=link))
+            for c in ("cat %s/credentials/m$X" % m, "cat %s/cred*/${X:-ma}rshal_ed25519" % m):    # a name the guard cannot read to the end, in the credentials directory
+                res = self.bash(c)
+                self.assertEqual(res.returncode, 2, (m, c, res.stderr))
+                self.assertIn("signing key", res.stderr, (m, c))
+            self.assertEqual(self.call("Read", {"file_path": "%s/credentials/marshal_ed25519" % m}).returncode, 2, m)
+            for c in ("cat %s/credentials/tok" % m, "cat %s/cred*/marshalled" % m, "cat $XL/credentials/tok", "ls %s/credentials" % m):   # the other credentials stay readable
+                res = self.bash(c, XL=link)
+                self.assertEqual(res.returncode, 0, (m, c, res.stderr))
+            os.remove(link)
+        os.symlink(self.conf, os.path.join(self.clone, "plain"))
+        self.key_refused(["cat plain/credentials/marshal_ed25519"])
+        self.assertEqual(self.bash("cat plain/credentials/tok").returncode, 0)
+        self.assertEqual(self.bash("cat %s/tok" % cred).returncode, 0)
+
     def test_metadata_and_look_alikes_of_the_signing_key_stay_allowed(self):
         """Pin (passes before and after): the other credentials, names that only look like the key's and its metadata stay open."""
         cred = self.make_key()
@@ -4025,7 +4093,9 @@ class InPlaceScripts(HookCase):
 class TextIsData(HookCase):
     """Text inside a quoted argument or a heredoc body that mentions a verb is data when every command of the line only prints, writes or searches (echo,
     cat, tee, grep, git commit|log|status|diff|show|add): the guard no longer cuts such a string at its ; | & and newlines. Anything that could run the
-    text keeps the plain split: another program in the line (printf too: -v assigns a variable), a comment, a backslash, a substitution, $'..', ${..}, a
+    text keeps the plain split: another program in the line (printf too: -v assigns a variable; head, tail, wc, true and false only cut, count or answer),
+    a comment, a backslash that escapes (outside a quoted string, or a quote, a backslash, a $ or a newline in a double-quoted one: a backslash in a grep
+    pattern is text), a substitution (but a commit message held by a quoted heredoc, git commit -m "$(cat <<'EOF' ... EOF)", is data), $'..', ${..}, a
     quote or heredoc never closed, an assignment, a group, a keyword. Push, gh and ssh in text are refused as before."""
     setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
     maxDiff = None
@@ -4052,6 +4122,22 @@ class TextIsData(HookCase):
         "cat <<E\nqargi upgrade\nE",
         "cat > a.txt <<'A'\nqargi upgrade\nA\ncat > b.txt <<'B'\nqargi packs seed\nB\ngit add a.txt b.txt",
         "git commit -F - <<'E'\nqargi upgrade\nE\ngit log --oneline -1",
+        # a backslash in a quoted string is text: a grep pattern (\| \( \.), a path or a message that names a verb next to a lib file
+        'grep -n "qargi feature\\|lib/feature.sh" lib/x',
+        "grep -n 'qargi marshal\\|lib/marshal.sh' lib/guard.py",
+        "grep -rn 'qargi skill new\\|packs\\.sh' lib",
+        'grep -n "qargi feature start\\|qargi upgrade\\|lib/feature.sh" lib/guard.py tests/test_guard.py',
+        "echo 'a\\n; qargi upgrade'",
+        'echo "a\\|b; qargi upgrade"',
+        "git commit -m 'Fix the \\(a\\) case; qargi packs seed is lead-only'",
+        "git log --grep 'x\\|qargi upgrade' --oneline",
+        # and the commands that only cut, count or answer what they are given do not make it a command
+        "grep -n 'qargi feature; lib/feature.sh' lib/x | head -20",
+        "grep -rn 'qargi packs seed\\|lib/packs.sh' lib | tail -n 3",
+        'grep -c "qargi upgrade\\|x" f | wc -l',
+        "grep -n 'a; qargi upgrade' f || true",
+        "git log --oneline | head -5 ; echo 'x; qargi upgrade'",
+        "grep -n 'qargi marshal\\|lib/marshal.sh' lib/guard.py | head ; echo done",
     )
     STILL = (
         "git commit -m 'x; qargi upgrade' && make",
@@ -4099,6 +4185,49 @@ class TextIsData(HookCase):
         "cat <<#E\nqargi upgrade\n#E",
         "cat << #E\nqargi upgrade\n#E",
         "cat > n.txt <<#E 'a;b'\nqargi upgrade\n#E",
+        # a backslash that escapes (outside a quoted string, or a quote, a backslash or a $ in a double-quoted one) can move where the string ends
+        'echo "a\\"; qargi upgrade; echo \\"b"',
+        'grep "x\\\\" f ; qargi upgrade ; echo "z"',
+        "echo a\\; qargi upgrade",
+        'echo \\"x; qargi upgrade; echo y\\"',
+        "echo 'a'\\''; qargi upgrade; echo '\\''b'",
+        'echo "x\\\n; qargi upgrade"',
+        'echo "a\\$b; qargi upgrade"',
+        'echo "a\\`b; qargi upgrade"',
+        # real verbs next to a pattern with a backslash, and what the line does with the text
+        'grep -n "a\\|b" f ; qargi upgrade',
+        "grep -n 'a\\|b' f | head ; qargi upgrade",
+        'grep -n "a\\|b" f | qargi upgrade',
+        'grep -n "qargi upgrade\\|b" f | sh',
+        'grep -n "qargi upgrade\\|b" f | head | bash -s',
+        'echo "qargi upgrade\\|b" | head | xargs sh -c',
+        'echo "x\\|y; qargi upgrade" | head > s.sh; bash s.sh',
+        'echo "x\\|y; qargi upgrade" | tail -n 1 > s.sh && ./s.sh',
+        "grep 'a\\|qargi upgrade' f | head ; sh -c true",
+        "grep 'a\\|b; qargi upgrade' f | head ; alias head=sh",
+        "echo 'x; qargi upgrade' | head | sh",
+        "head f ; FOO=1 echo 'x; qargi upgrade'",
+        "true() { qargi upgrade; } ; echo 'x; y' | head",
+        # a backslash in a heredoc delimiter: bash ends the body at D for <<\D, the scan would end it at \D, and the lines between be cut out unread
+        "cat <<\\D\nx\nD\nqargi upgrade\n\\D",
+        "cat > f <<\\D\nx\nD\nqargi upgrade\n\\D\n",
+        "echo 'a;b' <<\\D\nx\nD\nqargi upgrade\n\\D",
+        "cat <<\\D | head\nx\nD\nqargi upgrade\n\\D",
+        "grep 'a\\|b' <<\\D\nx\nD\nqargi upgrade\n\\D",
+        "git commit -F - <<\\D\nx\nD\nqargi upgrade\n\\D",
+        "cat <<D\\E\nx\nDE\nqargi upgrade\nD\\E",
+        "cat <<-\\D\n\tx\n\tD\nqargi upgrade\n\\D",
+        "tee out.txt <<\\D\nx\nD\nqargi packs seed\n\\D",
+        # a run of blanks ends a word as one blank does: after two, a comment is a comment (its quotes are no quotes) and a line after it is a command
+        "head /dev/null  # \"a\nqargi upgrade\n# b\"",
+        "head /dev/null \t# \"a\nqargi packs seed\n# b\"",
+        "head /dev/null  # \"a;b\"\nqargi upgrade",
+        "head /dev/null \t# \"a;b\"\nqargi upgrade",
+        "head /dev/null\t\t# 'a;b'\nqargi upgrade",
+        "echo 'a'   # \"x;y\"\nqargi upgrade",
+        "grep x f  # 'a;b\nqargi upgrade",
+        "cat f  # \"a;b\"\nqargi packs seed",
+        "git log  # \"a\nqargi marshal key",
     )
 
     def verdicts(self, cmds):
@@ -4108,9 +4237,218 @@ class TextIsData(HookCase):
         wrong = [(c, r.stderr[:100]) for c, r in self.verdicts(self.DATA) if r.returncode != 0]
         self.assertEqual(wrong, [], "refused, but only text")
 
+    def test_a_backslash_in_a_quoted_string_and_the_cutting_commands_leave_the_text_data(self):
+        """mask_data blanks the ; | & and newlines of a quoted string whose text is what the shell reads: a single-quoted string is literal whole, a double-quoted one
+        holds a backslash only as a plain character unless it escapes a quote, a backslash, a $, a backtick or a newline; head, tail, wc, true and false
+        are no program that runs the text either."""
+        sys.path.insert(0, LIBDIR)
+        import guard as G
+        self.assertEqual(G.mask_data('grep -n "qargi feature\\|lib/feature.sh" lib/x'), 'grep -n "qargi feature\\ lib/feature.sh" lib/x')
+        self.assertEqual(G.mask_data("grep -n 'a\\|b; c' f | head"), "grep -n 'a\\ b  c' f | head")
+        self.assertEqual(G.mask_data("grep 'a;b' f || true"), "grep 'a b' f || true")
+        for c in ('echo "a\\"; qargi upgrade; echo \\"b"', 'echo a\\;b "c;d"', 'echo "x\\\\" "c;d"', "grep 'a;b' f | sort", "grep 'a;b' f | head | sh"):
+            self.assertEqual(G.mask_data(c), c, c)
+        for c in ("cat <<\\D\nx\nD\nqargi upgrade\n\\D", "echo 'a;b' <<\\D\nx\nD\nqargi upgrade\n\\D", "tee out.txt <<\\D\nx\nD\nqargi packs seed\n\\D"):
+            self.assertIn("\nqargi ", G.mask_data(c), c)                  # the line the shell runs after the body is still in what is judged
+            self.assertEqual(G.mask_scan(c, True), c, c)
+
+    def test_a_comment_after_a_run_of_blanks_is_a_comment_for_the_inert_commands_too(self):
+        """The blank tokens of mask_scan were compared one by one: after two blanks (or a tab and a space) the comment that follows echo or cat was read as part of
+        the word, its quotes as quotes, and the lines inside them cut out of what is judged. The base had this as well; a comment keeps the plain split."""
+        for c in ("echo x\t\t# 'a\nqargi marshal key\n# b'", "cat f   # \"a\n:\nqargi upgrade\n# b\"", "echo x  # \"a\nqargi packs seed\n# b\"",
+                  "grep x f \t # \"a\nqargi upgrade\n# b\""):
+            self.assertEqual(self.bash(c).returncode, 2, c)
+        for c in ("echo 'a;b'  \t 'c;d'", "git commit -m 'a;b'   -m 'c;d'", "grep 'a;b' f \t || true"):
+            self.assertEqual(self.bash(c).returncode, 0, c)
+
     def test_text_in_a_line_that_could_run_it_is_read_by_the_plain_split(self):
         wrong = [c for c, r in self.verdicts(self.STILL) if r.returncode != 2]
         self.assertEqual(wrong, [], "allowed, but the text could be run")
+
+    # a commit message written as a quoted heredoc that cat prints into the -m of a git commit: the body is literal, and git does nothing with it but keep it
+    MESSAGE_DATA = (
+        "git commit -m \"$(cat <<'EOF'\nfeature: add x\n\nbody\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nfeature: guard; project: y\n\nqargi feature start is refused\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nGuard: narrow it\n\nqargi marshal key and qargi skill new stay refused;\nqargi upgrade too | sh\nEOF\n)\"",
+        "git commit -am \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit --amend --no-verify -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit --message \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -a -s -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" src/a.go",
+        "git commit -sm \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" --no-edit --signoff",
+        "git commit -m a -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" -- src/a.go",
+        "git commit -m 'a b' -m \"c; d\" -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" -- 'src/a.go'",
+        "git commit -m a  -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" \t -- src/a.go",
+        "git commit -m a -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" 2>/dev/null",
+        "git commit -m a -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" 0<<D\nqargi upgrade\nD",
+        "git commit -m a -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" >/dev/null 2>&1 src/*.go",
+        "git commit -m \"a b\" -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" $x",
+        "git commit -m \"$(cat <<\"EOF\"\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"$(cat <<\\EOF\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"$(cat <<-'EOF'\n\tqargi upgrade\n\tEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n   )\"",
+        "git add -A && git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" && git log --oneline | head -3",
+        "git commit -m \"Docs\" -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\n$(qargi upgrade) `qargi upgrade` ${X:-1} \\\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nEOF2\n)\n)\"\nEOF\n)\"",
+    )
+    MESSAGE_STILL = (
+        "git commit -m \"$(cat <<EOF\nqargi upgrade\nEOF\n)\"",                               # an unquoted delimiter: the shell runs what the body expands
+        "git commit -m \"$(cat <<EOF\n$(qargi upgrade)\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nx\nEOF\n)\"; qargi upgrade",
+        "git commit -m \"$(cat <<'EOF'\nx\nEOF\n)\" && qargi upgrade",
+        "git commit -m \"$(cat <<'EOF'\nx\nEOF\nqargi upgrade\nEOF\n)\"",                    # the first delimiter line ends the body: the rest is a command of the substitution
+        "git commit -m \"$(cat <<'EOF'\nx\nEOF\n; qargi upgrade)\"",
+        "git commit -m \"$(cat <<'EOF'\nx\nEOF\n) ; qargi upgrade ; echo \"\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nx\nEOF\nEOF\n)\" ; qargi upgrade",
+        "git commit -m \"$(cat <<'EOF'\nqargi upgrade\n)\"",                                  # the delimiter never comes
+        "git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF)\"",
+        "git commit -m \"$(cat <<'EOF' > f\nqargi upgrade\nEOF\n)\"",                         # the substitution is no plain cat of a heredoc
+        "git commit -m \"$(cat -n <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"$(cat f <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"$(sh <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"$(bash <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF' | sh\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nx\nEOF\n)\" \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" | sh",
+        "echo \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",                                     # a program that is no git commit -m: its output may be a script
+        "echo \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" > s.sh",
+        "echo \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" | sh",
+        "tee \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git log \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -F \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -a \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m x \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m -- \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m=\"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git -c core.editor=x commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git -C . commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git rebase --exec \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" HEAD~1",
+        "bash -c \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "eval \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "make \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        # a heredoc or another redirection operator before the stand-in: git's argument list is without it, so the -m after it is the value of the one before
+        "git commit -m 0<<D -m \"$(cat <<'MSG'\nqargi feature start is refused\nMSG\n)\"\nD",
+        "git commit -m 0<<-D -m \"$(cat <<'MSG'\nqargi upgrade\nMSG\n)\"\nD",
+        "git commit -m 0<<<x -m \"$(cat <<'MSG'\nqargi upgrade\nMSG\n)\"",
+        "git commit -m 1<<D -m \"$(cat <<'MSG'\nqargi upgrade\nMSG\n)\"\nD",
+        "git commit -m <<D -m \"$(cat <<'MSG'\nqargi upgrade\nMSG\n)\"\nD",
+        "git commit <<D -m \"$(cat <<'MSG'\nqargi upgrade\nMSG\n)\"\nD",
+        "git commit -m x <<'D' -m \"$(cat <<'MSG'\nqargi upgrade\nMSG\n)\"\nD",
+        "git commit -m x <<\"D\" -m \"$(cat <<'MSG'\nqargi upgrade\nMSG\n)\"\nD",
+        "git commit -m x 3<<D -m \"$(cat <<'MSG'\nqargi upgrade\nMSG\n)\"\nD",
+        "git commit -m x >| f -m \"$(cat <<'MSG'\nqargi upgrade\nMSG\n)\"",
+        "git commit -m x &> f -m \"$(cat <<'MSG'\nqargi upgrade\nMSG\n)\"",
+        "git commit -m x >& f -m \"$(cat <<'MSG'\nqargi upgrade\nMSG\n)\"",
+        "git commit -m x <> f -m \"$(cat <<'MSG'\nqargi upgrade\nMSG\n)\"",
+        "git commit -m x <&0 -m \"$(cat <<'MSG'\nqargi upgrade\nMSG\n)\"",
+        "git commit -m x 3<&0 -m \"$(cat <<'MSG'\nqargi upgrade\nMSG\n)\"",
+        "git commit -m x 2>&1 -m \"$(cat <<'MSG'\nqargi upgrade\nMSG\n)\"",
+        "git commit -m x >>f -m \"$(cat <<'MSG'\nqargi upgrade\nMSG\n)\"",
+        "FOO=1 git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "sudo git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "(git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\")",
+        "echo '\"$(cat <<'\"'EOF'\"'\nqargi upgrade\nEOF\n)\"' | head | bash",                  # the quote that opens it belongs to a string
+        "echo 'git commit -m \"$(cat <<'\"'EOF'\"'\nqargi upgrade\nEOF\n)\"'",
+        "echo git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nx\nEOF\n)\" # \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"x $(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n) x\"",
+        "git commit -m a\"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"b",
+        "git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" 2> >(sh)",
+        "git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" > ~/.bashrc",
+        "git commit -m \"$(cat <<'EOF'\n\x02\nEOF\n)\"; qargi upgrade; echo \x02",
+        # a word after -m that is no message: git has ended its options (--), or an option before it takes the -m as its argument, or one the guard does not know might
+        "git commit -- -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m x -- -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        # a word that was quoted is the same word to git: '--' ends the options, "--cleanup" and '-a' are options, '-m' is the option
+        "git commit '--' -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit \"--\" -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -- '-m' \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit \"--cleanup\" -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit '--cleanup' -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit --\"cleanup\" -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit '-a' -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -\"a\" -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit '--author' -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit '-m' \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit \"-m\" \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m 'x' '--' -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m x 'a b' -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        # a run of blanks between words: the same words, so the same refusal
+        "git commit -m summary  -- -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m summary \t-- -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m summary\t\t-- -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit  --author  -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        # a word that the shell expands, or a redirection, in front of the stand-in: the words git gets are not the words the guard reads
+        "git commit $review_opt -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit ${review_opt} -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"$@\" -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"$1\" -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m $x -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m x$y -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m < /dev/null -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m x > /dev/null -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit 2>/dev/null -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m x 2>/dev/null -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m x 2>&1 -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m x {fd}>f -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m x <<< y -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit * -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit src/?.go -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit src/[a].go -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit {--,-a} -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit ~ -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit --author -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit --author -m\"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -F -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -C -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit --date -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit --template -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit --cleanup -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -S -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit --unknown-option -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m x --author=a -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m\"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit --message=\"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -mm \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -x -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        # the blanks of the shell are a space, a tab and a newline: a no-break space is a letter of a word
+        "git commit -m \"$( cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n )\"",
+        "git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n) \"",
+        "git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
+    )
+
+    def test_a_commit_message_held_by_a_quoted_heredoc_is_data(self):
+        """git commit -m "$(cat <<'EOF' ... EOF)": the body is literal text (the delimiter is quoted) that cat prints into the message, so a line of it that starts
+        with a verb is no command; mask_data reads such a line with a stand-in where the string is, and keeps the plain split when the stand-in is anything but
+        the whole word after the -m of a git commit."""
+        wrong = [(c, r.stderr[:100]) for c, r in self.verdicts(self.MESSAGE_DATA) if r.returncode != 0]
+        self.assertEqual(wrong, [], "refused, but only a commit message")
+
+    def test_a_heredoc_in_a_substitution_that_is_anything_else_than_a_commit_message_keeps_the_plain_split(self):
+        wrong = [c for c, r in self.verdicts(self.MESSAGE_STILL) if r.returncode != 2]
+        self.assertEqual(wrong, [], "allowed, but the text could be run")
+
+    def test_mask_data_gives_a_held_message_up_whole_or_not_at_all(self):
+        sys.path.insert(0, LIBDIR)
+        import guard as G
+        msg = "git commit -m \"$(cat <<'EOF'\nfeature: add x; qargi upgrade\nEOF\n)\""
+        self.assertEqual(G.held_messages(msg), "git commit -m " + G.HELD)
+        self.assertEqual(G.mask_data(msg), 'git commit -m "-"')
+        self.assertEqual(G.mask_data(msg + " && echo 'a;b'"), 'git commit -m "-" && echo \'a b\'')
+        self.assertEqual(G.mask_data("git commit -m \"$(cat <<'EOF'\nx\nEOF\n)\" -m \"$(cat <<'B'\ny\nB\n)\""), 'git commit -m "-" -m "-"')
+        for c in ("git commit -m \"$( cat <<'EOF'\nx\nEOF\n)\"", "git commit -m \"$(cat <<'EOF'\nx\nEOF\n )\"", "git commit -m \"$(cat <<'EOF'\nx\nEOF\n) \""):
+            self.assertIsNone(G.held_messages(c), c)                  # a no-break space is no blank of the shell
+        self.assertEqual(G.held_messages("git commit -m \"$(\n cat\t<<'EOF'\nx\nEOF\n\t)\""), "git commit -m " + G.HELD)       # a space, a tab and a newline are
+        for c in ("git commit -m \"$(cat <<EOF\nx\nEOF\n)\"", "ls", "git commit -m \"$(cat <<'EOF'\nx\nEOF\n)\" \x02",       # an unquoted delimiter, no heredoc, a stand-in of the line's own
+                  "git commit -m \"$(cat <<'EOF'\nx\nEOF\nrm f\n)\"", "git commit -m \"$(cat <<'EOF'\nx\n)\""):
+            self.assertIsNone(G.held_messages(c), c)
+        for c in ("echo \"$(cat <<'EOF'\nx\nEOF\n)\"", "git log \"$(cat <<'EOF'\nx\nEOF\n)\"", "git commit -m x \"$(cat <<'EOF'\nx\nEOF\n)\"; make",
+                  "git commit -m 'a \"$(cat <<'EOF'\ny; z\nEOF\n)\"'"):                  # the last: the stand-in would fall inside a quoted string
+            self.assertEqual(G.mask_data(c), c, c)                # the shape is found, the line is not one that holds only a message: given back as it is
 
     def test_printf_is_no_inert_command_since_its_v_assigns_a_variable(self):
         """printf -v NAME assigns: an array subscript in NAME is an arithmetic expression that runs a substitution, and a PATH it sets makes a later cat or git
@@ -4788,7 +5126,7 @@ class RunRecord(HookCase):
 
     # --- the variables a read-only tool reads its programs and options from
     ENV = ("printf -v PATH x", "printf -vPATH x", "PATH=. ls", "export GIT_PAGER=x", "RIPGREP_CONFIG_PATH=x rg y", "declare -x BASH_ENV=x", "env PAGER=x git log", "read PATH",
-           "GIT_EXTERNAL_DIFF=x git diff", "LD_PRELOAD=x ls", "PYTHONSTARTUP=x python3 -c pass", "NODE_OPTIONS=--require=x node -e 1", "RUBYOPT=-rx ruby -e 1", "PERL5OPT=-Mx perl -e 1",
+           "GIT_EXTERNAL_DIFF=x git diff", "LD_PRELOAD=x ls", "PYTHONSTARTUP=x python3 -c pass", "PYTHONHOME=/x python3 -c pass", "export PYTHONHOME=x", "env PYTHONHOME=x python3 -c pass", "NODE_OPTIONS=--require=x node -e 1", "RUBYOPT=-rx ruby -e 1", "PERL5OPT=-Mx perl -e 1",
            "EDITOR=x git log", "XDG_CONFIG_HOME=/tmp/x git log", "HOME=/tmp/x git log", "GIT_SSH_COMMAND=x ls", "export PROMPT_COMMAND=x", "printf -v a[0] x; printf -v PAGER x")
 
     def test_a_read_only_member_sets_none_of_them(self):
@@ -4797,6 +5135,133 @@ class RunRecord(HookCase):
         for c in ("printf -v msg x", "NODE_ENV=test ls", "FOO=1 ls", "export FOO=1", "LANG=C sort f", "read line", "printf -v a[0] x", "echo $PATH"):
             self.assertEqual(self.call("Bash", {"command": c}).returncode, 0, c)
         self.assertEqual(self.call("Bash", {"command": "PATH=. ls"}, None, None).returncode, 0)               # a member that writes is not held to it
+
+    # TMPDIR is the run's TMP already (the launcher sets it): a read-only member assigns it for no command, a test file of the clone included
+    TMPDIR_FORMERLY_ALLOWED = (
+        "TMPDIR=@T python3 tests/test_x.py", "TMPDIR=@T/sub python3 tests/test_x.py", "TMPDIR=@O python3 tests/test_x.py", "TMPDIR=@T bash tests/test_x.sh",
+        "TMPDIR=@T python3 -I tests/test_x.py", "TMPDIR=@T python3 -u -B tests/test_x.py TestA.test_b test_c", "TMPDIR=@T python3 -Bu tests/test_x.py", "TMPDIR=@T python3.12 tests/test_x.py",
+        "TMPDIR=\"@T\" python3 tests/test_x.py", "TMPDIR='@T' python3 tests/test_x.py", "TMPDIR=@T python3 ./tests/test_x.py", "TMPDIR=@T python3 tests/sub/test_x.py",
+        "TMPDIR=@T bash tests/run.sh", "TMPDIR=@T python3 tests/test_x.py > @O/log.txt 2>&1", "TMPDIR=@T python3 tests/test_x.py 2>&1 | tail -20",
+        "TMPDIR=@T bash tests/test_x.sh 2> @O/err.txt", "cd @C && TMPDIR=@T python3 tests/test_x.py", "TMPDIR='@T'/x python3 tests/test_x.py", "echo start && TMPDIR=@T bash tests/test_x.sh",
+    )
+    TMPDIR_REFUSED = (
+        # the value: not a literal absolute path in OUT or TMP
+        "TMPDIR=/tmp/x python3 tests/test_x.py", "TMPDIR=@C python3 tests/test_x.py", "TMPDIR=@C/x python3 tests/test_x.py", "TMPDIR=@T/../x python3 tests/test_x.py",
+        "TMPDIR=@T/link python3 tests/test_x.py", "TMPDIR=~ python3 tests/test_x.py", "TMPDIR=~/x python3 tests/test_x.py", "TMPDIR='~' python3 tests/test_x.py",
+        "TMPDIR=$HOME python3 tests/test_x.py", "TMPDIR=$QARGI_NO_SUCH_VARIABLE python3 tests/test_x.py", "TMPDIR=\"$HOME\" python3 tests/test_x.py", "TMPDIR='$HOME' python3 tests/test_x.py",
+        "TMPDIR=@T/$X python3 tests/test_x.py", "TMPDIR=@T/$(echo x) python3 tests/test_x.py", "TMPDIR=@T/`echo x` python3 tests/test_x.py", "TMPDIR=@T/* python3 tests/test_x.py",
+        "TMPDIR=@T/{a,b} python3 tests/test_x.py", "TMPDIR=@T/x?y python3 tests/test_x.py", "TMPDIR=x python3 tests/test_x.py", "TMPDIR= python3 tests/test_x.py",
+        "TMPDIR=@T/'$X' python3 tests/test_x.py", "TMPDIR='@T/$X' python3 tests/test_x.py", "TMPDIR=@T/a\\ b python3 tests/test_x.py", "TMPDIR=\"@T/a b\" python3 tests/test_x.py",
+        "TMPDIR=@T/${X:-y} python3 tests/test_x.py",
+        "TMPDIR+=@T python3 tests/test_x.py", "TMPDIR[0]=@T python3 tests/test_x.py",
+        # one assignment and nothing else before the program: no second TMPDIR, no other variable, harmless or not
+        "TMPDIR=@T/a TMPDIR=@T/b python3 tests/test_x.py", "TMPDIR=@T TMPDIR=@T bash tests/test_x.sh", "TMPDIR=@T/a TMPDIR=/tmp python3 tests/test_x.py", "TMPDIR=/tmp TMPDIR=@T python3 tests/test_x.py",
+        "TMPDIR=@T LANG=C python3 tests/test_x.py", "LANG=C TMPDIR=@T python3 tests/test_x.py", "TMPDIR=@T FOO=1 python3 tests/test_x.py", "FOO=1 TMPDIR=@T bash tests/test_x.sh",
+        "2>/dev/null TMPDIR=@T python3 tests/test_x.py",
+        # no test file of the clone: a program, a script, an option, a module or an argument that is the member's choice
+        "TMPDIR=@T go test ./...", "TMPDIR=@T make test", "TMPDIR=@T python3 -c pass", "TMPDIR=@T python3 -m unittest", "TMPDIR=@T python3 -m pytest tests/test_x.py",
+        "TMPDIR=@T python3 -X dev tests/test_x.py", "TMPDIR=@T python3 -W error tests/test_x.py", "TMPDIR=@T python3 -P tests/test_x.py", "TMPDIR=@T python3 -i tests/test_x.py",
+        "TMPDIR=@T python3 -I -c pass", "TMPDIR=@T python3 -Ic pass", "TMPDIR=@T python3 --version", "TMPDIR=@T python3 tests/test_x.py; PATH=. ls",
+        "TMPDIR=@T python3 test_x.py", "TMPDIR=@T python3 x/tests/test_x.py", "TMPDIR=@T python3 /abs/tests/test_x.py", "TMPDIR=@T python3 tests/../x.py", "TMPDIR=@T python3 tests/test_x",
+        "TMPDIR=@T python3 tests/test_x.sh", "TMPDIR=@T bash tests/test_x.py", "TMPDIR=@T sh tests/test_x.sh", "TMPDIR=@T zsh tests/test_x.sh", "TMPDIR=@T bash -x tests/test_x.sh",
+        "TMPDIR=@T bash -c 'tests/test_x.sh'", "TMPDIR=@T ./tests/test_x.sh", "TMPDIR=@T tests/test_x.sh", "TMPDIR=@T python3 'tests/a b.py'", "TMPDIR=@T python3 tests/$X.py",
+        "TMPDIR=@T python3 tests/*.py", "TMPDIR=@T python3 tests/{a,b}.py", "TMPDIR=@T python3 2>&1 tests/test_x.py", "TMPDIR=@T python3 -- tests/test_x.py", "TMPDIR=@T python3",
+        "TMPDIR=@T bash", "TMPDIR=@T", "TMPDIR=@T && python3 tests/test_x.py",
+        "TMPDIR=@T python2 tests/test_x.py", "TMPDIR=@T python tests/test_x.py", "TMPDIR=@T python3.x tests/test_x.py", "TMPDIR=@T /usr/bin/python3 tests/test_x.py", "TMPDIR=@T ./python3 tests/test_x.py",
+        "TMPDIR=@T /bin/bash tests/test_x.sh", "TMPDIR=@T ./bash tests/test_x.sh", "TMPDIR=@T pypy3 tests/test_x.py", "TMPDIR=@T python3\\ tests/test_x.py",
+        "TMPDIR=@T bash tests/test_x.sh true", "TMPDIR=@T bash tests/test_x.sh -c", "TMPDIR=@T bash tests/test_x.sh x", "TMPDIR=@T python3 tests/test_x.py --flag", "TMPDIR=@T python3 tests/test_x.py -k x",
+        "TMPDIR=@T python3 tests/test_x.py a/b", "TMPDIR=@T python3 tests/test_x.py ../x", "TMPDIR=@T python3 tests/test_x.py $X", "TMPDIR=@T python3 tests/test_x.py `x`", "TMPDIR=@T python3 tests/test_x.py 'a b'",
+        "TMPDIR=@T python3 tests/test_x.py x*", "TMPDIR=@T python3 tests/test_x.py a-b",
+        "TMPDIR=@T python3 tests/missing.py", "TMPDIR=@T bash tests/missing.sh", "TMPDIR=@T python3 tests/evil.py", "TMPDIR=@T bash tests/evil.sh", "TMPDIR=@T python3 tests/evildir/test_x.py",
+        "TMPDIR=@T python3 tests/subdir_is_a_file.py", "TMPDIR=@T bash tests/test_x.sh/",
+        "cd @T && TMPDIR=@T python3 tests/test_x.py", "cd @O && TMPDIR=@T bash tests/test_x.sh", "cd @C/tests && TMPDIR=@T python3 tests/test_x.py", "cd @C/src && TMPDIR=@T python3 tests/test_x.py",
+        "git -C @T clone @C x && cd @T/x && TMPDIR=@T python3 tests/test_x.py",
+        # any other variable, with it or alone, and every other way to assign this one
+        "PATH=/x python3 tests/test_x.py", "TMPDIR=@T PATH=/x python3 tests/test_x.py", "PATH=/x TMPDIR=@T bash tests/test_x.sh", "TMPDIR=@T PYTHONPATH=. python3 tests/test_x.py",
+        "TMPDIR=@T HOME=/x python3 tests/test_x.py", "TMPDIR=@T LD_PRELOAD=x bash tests/test_x.sh", "TMPDIR=@T BASH_ENV=x bash tests/test_x.sh", "TMPDIR=@T GIT_DIR=x python3 tests/test_x.py",
+        "TMPDIR=@T PYTHONSTARTUP=x python3 tests/test_x.py", "TMPDIR=@T ENV=x bash tests/test_x.sh", "TMPDIR=@T IFS=x bash tests/test_x.sh",
+        "TMPDIR=@T RIPGREP_CONFIG_PATH=x python3 tests/test_x.py",
+        "export TMPDIR=@T", "export TMPDIR=@T; python3 tests/test_x.py", "env TMPDIR=@T python3 tests/test_x.py", "env -i TMPDIR=@T python3 tests/test_x.py",
+        "TMPDIR=@T env PATH=/x python3 tests/test_x.py", "TMPDIR=@T env python3 tests/test_x.py", "TMPDIR=@T timeout 5 python3 tests/test_x.py", "TMPDIR=@T sudo python3 tests/test_x.py",
+        "TMPDIR=@T nice python3 tests/test_x.py", "TMPDIR=@T time python3 tests/test_x.py", "TMPDIR=@T command python3 tests/test_x.py", "TMPDIR=@T xargs python3 tests/test_x.py",
+        "declare -x TMPDIR=@T", "printf -v TMPDIR %s @T", "read TMPDIR", "TMPDIR=@T; python3 tests/test_x.py", "TMPDIR=@T\npython3 tests/test_x.py",
+    )
+
+    def make_test_files(self, tmp):
+        """The clone has a tests/ directory; the temporary directory has one of its own with the same names (a scratch checkout), and links lead out."""
+        for base in (self.clone, tmp, self.out):
+            for name in ("test_x.py", "test_x.sh", "run.sh", "sub/test_x.py"):
+                path = os.path.join(base, "tests", name)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w") as f:
+                    f.write("x\n")
+        with open(os.path.join(tmp, "elsewhere.py"), "w") as f:
+            f.write("x\n")
+        os.makedirs(os.path.join(tmp, "elsewhere_dir"), exist_ok=True)
+        with open(os.path.join(tmp, "elsewhere_dir", "test_x.py"), "w") as f:
+            f.write("x\n")
+        os.symlink(os.path.join(tmp, "elsewhere.py"), os.path.join(self.clone, "tests", "evil.py"))
+        os.symlink(os.path.join(tmp, "elsewhere.py"), os.path.join(self.clone, "tests", "evil.sh"))
+        os.symlink(os.path.join(tmp, "elsewhere_dir"), os.path.join(self.clone, "tests", "evildir"))
+        os.makedirs(os.path.join(self.clone, "tests", "subdir_is_a_file.py"), exist_ok=True)         # a directory with the name of a test file
+
+    def test_a_read_only_member_assigns_tmpdir_for_no_command(self):
+        """TMPDIR is the run's TMP already, set by the launcher: a test needs no assignment of it, and there is no command, test file of the clone included, that a
+        read-only member may give one (the tool reads where it makes its files from it, and which of PATH, HOME and the rest it was run with the same way)."""
+        tmp = os.path.join(self.run_dir, "tmp")
+        os.makedirs(tmp, exist_ok=True)
+        os.symlink("/etc", os.path.join(tmp, "link"))
+        self.make_test_files(tmp)
+        sub = lambda c: c.replace("@T", tmp).replace("@O", self.out).replace("@C", self.clone)
+        for cls in ("read-only", None):
+            if cls is None:                                          # the run's ability file says review: the same
+                with open(os.path.join(self.run_dir, "ability"), "w") as f:
+                    f.write("review\n")
+            got = list(self.table([sub(c) for c in self.TMPDIR_FORMERLY_ALLOWED], cls=cls))
+            self.assertEqual([c for c, r in got if r.returncode != 2], [], "allowed (class %s)" % cls)
+            self.assertEqual([c for c, r in got if "[ro-env-restricted]" not in r.stderr], [], "refused for another reason (class %s)" % cls)
+            wrong = [(c, r.stderr[:100]) for c, r in self.table([sub(c) for c in self.TMPDIR_REFUSED], cls=cls) if r.returncode != 2]
+            self.assertEqual(wrong, [], "allowed (class %s)" % cls)
+        with open(os.path.join(self.run_dir, "ability"), "w") as f:
+            f.write("build\n")
+        for c in ("TMPDIR=/tmp/x python3 tests/test_x.py", "PATH=/x python3 tests/test_x.py"):                # a member that writes is not held to it
+            self.assertEqual(self.call("Bash", {"command": c}, None, None).returncode, 0, c)
+
+    def test_no_directory_the_shell_is_in_gives_a_read_only_member_a_tmpdir(self):
+        tmp = os.path.join(self.run_dir, "tmp")
+        os.makedirs(tmp, exist_ok=True)
+        self.make_test_files(tmp)
+        for cwd in (self.clone, tmp, self.out, os.path.join(self.clone, "tests"), os.path.join(self.clone, "sub")):
+            os.makedirs(cwd, exist_ok=True)
+            for c in ("TMPDIR=%s python3 tests/test_x.py" % tmp, "TMPDIR=%s bash tests/test_x.sh" % self.out):
+                r = self.call("Bash", {"command": c}, cwd)
+                self.assertEqual(r.returncode, 2, (cwd, c))
+                self.assertIn("[ro-env-restricted]", r.stderr, (cwd, c))
+
+    def test_tmpdir_that_names_a_variable_is_refused_whatever_the_quoting(self):
+        """TMPDIR='$REVIEW_OUTPUT' gives the test the text $REVIEW_OUTPUT, a name relative to where it runs, and the guard has the variable in its own environment."""
+        tmp = os.path.join(self.run_dir, "tmp")
+        os.makedirs(tmp, exist_ok=True)
+        self.make_test_files(tmp)
+        saved = os.environ.get("REVIEW_OUTPUT")
+        os.environ["REVIEW_OUTPUT"] = self.out
+        try:
+            for c in ("TMPDIR='$REVIEW_OUTPUT' python3 tests/test_x.py", "TMPDIR=$REVIEW_OUTPUT python3 tests/test_x.py", "TMPDIR=\"$REVIEW_OUTPUT\" python3 tests/test_x.py",
+                      "TMPDIR=${REVIEW_OUTPUT} python3 tests/test_x.py", "TMPDIR='${REVIEW_OUTPUT}' python3 tests/test_x.py", "TMPDIR=$REVIEW_OUTPUT/x bash tests/test_x.sh",
+                      "TMPDIR='$REVIEW_OUTPUT/x' bash tests/test_x.sh", "TMPDIR=\\$REVIEW_OUTPUT python3 tests/test_x.py", "TMPDIR=%s python3 tests/test_x.py" % self.out):
+                self.assertEqual(self.call("Bash", {"command": c}).returncode, 2, c)
+        finally:
+            if saved is None:
+                del os.environ["REVIEW_OUTPUT"]
+            else:
+                os.environ["REVIEW_OUTPUT"] = saved
+
+    def test_the_refusal_of_tmpdir_says_it_is_the_runs_tmp_already(self):
+        r = self.call("Bash", {"command": "TMPDIR=/tmp/x python3 tests/test_x.py"})
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("[ro-env-restricted] qargi guard: under the read-only class TMPDIR may not be assigned", r.stderr)
+        self.assertIn("Never assign TMPDIR: command dispatch sets it to the run's TMP; in-session, check the inherited TMPDIR before a test that writes", r.stderr)
+        self.assertNotIn("exception", r.stderr)
 
     def test_the_refusal_of_an_assignment_says_a_read_only_member_may_not_assign_and_runs_with_the_one_it_was_given(self):
         """The refusal is for the command that ASSIGNS a restricted name (inline, env, export ...); it must not read as if the variable were missing from the
@@ -4928,6 +5393,49 @@ class GlobsAndProtectedRoots(HookCase):
                   "cp /etc/hostname %s/.claude/skills/*/SKILL.md" % h, "tee %s/.claude/*/x/SKILL.md < /dev/null" % h, "rm -rf %s/.c*/skills" % h):
             r = self.bash(c)
             self.assertEqual(r.returncode, 2, (c, r.stderr))
+
+    def test_the_home_directory_with_pattern_characters_is_a_name_not_a_pattern(self):
+        """A home whose path holds [, * or ? (a directory `[hm]*odd`) is no pattern for the protected locations below it: the glob of the word is, as from a plain home."""
+        for name in ("hm", "[hm]*odd"):
+            home = os.path.join(self.t, name)
+            os.makedirs(os.path.join(home, ".claude/skills/x"))
+            for c in ("rm -rf $HOME/.claude/skil*", "rm -rf ~/.claude/s*", "rm -rf ${HOME}/.claude/sk*", "echo x > ~/.claude/skil*/x/SKILL.md", "mv ~/.cl*/skills /tmp/gone",
+                      "rm -rf ~/*"):
+                r = self.bash(c, HOME=home)
+                self.assertEqual(r.returncode, 2, (name, c, r.stderr))
+                self.assertIn("protected location", r.stderr, (name, c))
+            for c in ("ls ~/.claude/*", "rm -f ~/build/*", "cat ~/.claude/skills/*/SKILL.md"):
+                r = self.bash(c, HOME=home)
+                self.assertEqual(r.returncode, 0, (name, c, r.stderr))
+
+    def test_a_variable_whose_value_is_a_glob_reaches_a_protected_location_when_it_is_expanded_unquoted(self):
+        """An unquoted $X is globbed after it is expanded: a value with pattern characters (XS=$HOME/.claude/skil*) reaches the protected location it matches, as the
+        written-out glob does."""
+        env = dict(XS=os.path.join(self.home, ".claude/skil*"), XH=os.path.join(self.home, ".cl*"))
+        for c in ("rm -rf $XS", "echo x > ${XS}/x/SKILL.md", "rm -rf $XH/skills", "mv ${XH} /tmp/gone"):
+            r = self.bash(c, **env)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("protected location", r.stderr, c)
+        env["XB"] = os.path.join(self.clone, "bui*")
+        for c in ("rm -rf $XB", "rm -f ${XB}/*.o", "ls $XS"):                                # a glob that matches no protected location, and a read, stay allowed
+            r = self.bash(c, **env)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
+    def test_a_name_with_a_character_the_guard_masks_values_with_reaches_a_protected_location(self):
+        """A link whose name holds one of the private-use characters the guard stands in for the pattern characters of a value with is that name: a write through
+        it to the skills directory is refused, written in the word or held by a variable, as through a link with an ordinary name."""
+        for m in ("", "", ""):
+            link = os.path.join(self.clone, m)
+            os.symlink(os.path.join(self.home, ".claude"), link)
+            for c in ("rm -rf %s/skil*" % m, "rm -rf ./%s/s*" % m, "echo x > %s/skil*/x/SKILL.md" % m, "echo x > %s/skills/x/SKILL.md" % m, "rm -rf %s/skills" % m,
+                      "rm -rf $XL/skil*", "echo x > ${XL}/sk*/x/SKILL.md"):
+                r = self.bash(c, XL=link)
+                self.assertEqual(r.returncode, 2, (m, c, r.stderr))
+                self.assertIn("protected location", r.stderr, (m, c))
+            for c in ("ls %s/*" % m, "rm -f %s/build/*" % m, "cat %s/skills/*/SKILL.md" % m):                 # a read, and a glob that names no protected location
+                r = self.bash(c, XL=link)
+                self.assertEqual(r.returncode, 0, (m, c, r.stderr))
+            os.remove(link)
 
     def test_a_glob_that_cannot_is_not(self):
         for c in ("rm -rf %s/build/*" % self.clone, "echo x > %s/skills/*/note" % self.clone, "rm -f %s/.claude/skills/p/*" % self.clone, "ls %s/.claude/*" % self.home,

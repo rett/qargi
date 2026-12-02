@@ -2,8 +2,9 @@
 """The documentation site of a release (the part of `qargi release site`, `release status` and `release finish` that is not shell).
 
 Answers, under `site` in the project's answers file (all optional; nothing happens while site.enabled is not true):
-  site.enabled   true: the project regenerates its site when a release ships (release finish ends with the next step, release status
-                 has a site line, release site builds it)
+  site.enabled   true: the project regenerates its site when a release ships (release finish under the approved cut does the site step
+                 itself and pushes the site branch, release finish with its own plan ends with the next step, release status has a site
+                 line, release site builds it, commits it and pushes it to origin)
   site.branch    the detached branch that holds the hand pages and the built site (it must be in repo.detached); default gh-pages
                  when repo.detached lists it
   site.config    the site.json on that branch, relative to the branch's root (default site/site.json); the hand pages are the

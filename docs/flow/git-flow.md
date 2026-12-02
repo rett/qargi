@@ -119,6 +119,34 @@ refusal changes nothing.
    controller on, and an environment built from an allowlist. This is stricter than CI and than your shell, a part that cannot be
    applied refuses the run with a code, and a refusal can be waived for one run on the owner's words. Absent, nothing changes. See
    [verify.environment](../reference/verify-environment.md).
+   The record of the last run (`$STATE/releases/PROJECT-BRANCH.json`) also holds `tree`, the tree of the checkout the suite ran in (read in
+   the run's own worktree, made and read with git's replace objects off, and the suite command and every gate run with them off too (`GIT_NO_REPLACE_OBJECTS=1`, which the `verify.environment` launcher sets in every environment it builds,
+   after the declaration, and lists in its readback; a `verify.environment` that sets it to another value or passes it is overridden, and the
+   verify says so; a test of a project that needs replace objects clears it itself), so a
+   replacement below the root tree cannot change the files tested, by the checkout or through `git show`, while the tree id stays the same;
+   the tree is kept only when `git status` succeeds and reports no tracked change before the suite starts, so a checkout hook that left a
+   tracked file changed, staged or not, or an index git cannot read, leaves the record with no tree, and so no line). That check does not see
+   untracked or ignored files, a change hidden by an index flag (`assume-unchanged`, `skip-worktree`) or anything that changes the files after
+   it, and the entry of `qargi history` records the tree of the requested head whatever the check found; finish reads the record, not the
+   history. `run`: `command` when the project's `test_command` ran and `gates` when declared gates did. `feature
+   finish` reads them, and in every project writes a **proof line** into the body of its merge into develop when the record is a pass at
+   the head, names the tree of the head, matches the project's current test command (or gates) and `verify.environment`, and has a
+   well-formed time. The plan and `--dry-run` print it, `proof line: [qargi-proof] v1 tree TREE head HEAD result pass at
+   20261129T101500Z seconds 512 qargi 0.3.13 run command suite SUITE env ENV`, or `proof line: none (the reason)`: no record, not a pass
+   at the head, `the verify record has no tree (verify again with this qargi)` for a record of an older qargi, another tree than the head's,
+   another command, gates or `verify.environment`, a malformed time. `SUITE` is the sha256 of the command that ran (for `run gates`, of
+   the gate names, tiers and results in run order), `ENV` the first 16 hex of the sha256 of the `verify.environment` id or `none`. The
+   merge message is exactly five lines (the subject, the line, and a closing sentence that says the line proves nothing by itself), written
+   from a file with `git merge --no-log --cleanup=verbatim -F`, so `merge.log` and the cleanup mode cannot change it (a project with `merge.log` set gets no shortlog in a merge that carries a line), and it is never a
+   trailer; finish compares the stored message with the one planned. When the claim line is as planned the merge stays, with a note
+   if anything else changed: an appended line fails CI's shape check, and another edit (the subject renamed to another feature branch, say) is
+   decided by the reader's normal rules. When the claim line differs (a field edited, the five-line shape kept), or a hook added a proof line
+   where the plan approved none (a record with no tree), finish makes the merge again with the same tree and parents and the subject alone,
+   checks the stored bytes against that subject, and only then moves any ref. A hook that refuses the message (a `commit-msg` or `pre-merge-commit` hook that limits the length of a line, say) makes the merge fail without a conflict; finish then makes it again with the subject alone (git's own message, with a `merge.log` shortlog if set), no proof line, and says so in one `note:` line, and a failure of that second merge, or a conflict, ends the finish as for any merge. The same remaking happens when the tree of the merge (read with replace objects off) is not the tree of the feature head, which the line names: git merged a replacement of the head (`refs/replace/`), and the merge keeps no claim it can see is false. An ordinary message, a subject or one with a `merge.log` shortlog,
+   is left as git made it. A finish that merges nothing (the feature is develop's own head) leaves develop's tip as it is and does not
+   inspect it. The message is read with replace objects off, and a read that fails ends the finish before anything is recorded. The
+   plan token covers the claim as it will be emitted (the label `proof`): a changed claim is another plan (a verify run again changes the time
+   when it falls in another second), and identical claim bytes keep the token. `release finish`, a hotfix finish and `feature merge` write no line.
 4. `qargi release start VERSION` cuts `release/VERSION` from develop (only from a head that passed the
    suite) and bumps `VERSION` and the changelog date. Like the pushes and merges it prints a plan (the branch, the base, the files
    the bump commit changes) and a token first, and applies with `--plan TOKEN --approved "<your words>"`, which also writes the
@@ -128,7 +156,51 @@ refusal changes nothing.
    (`--no-ff`, message `Merge tag 'VERSION' into develop`) and pushes. Master therefore holds no merge commit that develop lacks:
    the release's commits and every earlier master merge reach develop through that one merge, GitHub shows develop not behind
    master, and `git describe` on develop reaches the release tag. History already on master is not rewritten; the first finish
-   of this shape brings the earlier master-only merge commits into develop. Both finishing verbs (`feature finish`, `release
+   of this shape brings the earlier master-only merge commits into develop. CI does not run the whole suite again on that push to
+   develop when its tree equals the tree that the release pull request into master tested and passed. Every run that has the whole
+   suite records the tree it tested and what started it: the job `tree` reads the tree hash of its checkout (the merge ref on a pull
+   request, the commit on a push) and the job `tested` has it in its name, `tested tree <40 hex> push`, `tested tree <40 hex>
+   pull_request into <branch>` or `tested tree <40 hex> workflow_dispatch`; they hold no permission and nothing waits for them. The
+   workflow run object is not used for this: its `pull_requests` lists only pull requests that are open when it is read, so it is
+   empty for the release pull request by the time `release finish` has merged it. On a push to develop the `carry` job of
+   `.github/workflows/test.yml` (`.github/carry.py`; push only, with `actions: read` and `contents: read`) looks at the commits among
+   the ten behind the pushed one that have the pushed tree themselves, asks for their successful runs of `test.yml` and accepts the
+   first that is a push run of this repository or a pull request run into master of this repository (no fork, no manual run, no pull
+   request into another branch even with the whole suite, no run that was itself carried), at most 7 days old, whose `tested` job
+   names exactly the pushed tree and a source that fits the run, and with all five shards and `result` green. A run at a commit that
+   has another tree is never read, whatever its jobs say. The shards are then skipped, one job runs the fast tier on the pushed
+   commit, and `result` is green with the source run named in its line. When develop moved between `release start` and `release
+   finish` the trees differ; a run of an older workflow names no tree; and when `carry` finds no such run, cannot reach the API or
+   doubts anything else, the whole suite runs as before; a manual run always runs it. `carry` writes its outputs `carried_from`, `tree` and, last, `carried`, and the workflow takes a carried verdict (the fast tier, and the line of `result`) only when `carried_from` is set too, so a write cut short never selects the fast tier on a verdict with no source. The people who can push to the repository are
+   trusted: a branch with a changed workflow could name any tree.
+   The proof line of `feature finish` gives a push to develop the fast tier alone. In the same job, before `carry`, the step `python3 -I
+   .github/proof.py` (no token, no network) reads the merge commit that was pushed and checks that: the event is a push of develop that
+   created nothing and forced nothing, and its `after` is the checked-out commit; the commit has two parents and its `before` is the
+   first; the message is the five lines of `feature finish` with a subject `Merge branch 'feature/NAME' into develop`; the line has the
+   layout, version 1, the tree and head of this very merge (the first parent is an ancestor of the second, whose tree the merge has),
+   `result pass` and `run command`; the digest of its command is one of those in `.github/proof-commands.txt`, a file that is the same
+   in the develop before the push and in the pushed commit, so a push that changes it (the one that adds it too) is declined and every
+   accepted command is listed on both sides; nothing under `.github/` differs between the first parent and the pushed commit (`ci-changed`: the workflow,
+   the reader, `carry.py`, the list or any other file there, so a change to CI itself always runs the whole suite, or the carry decides); and the line is at most 7 days old and at most 10 minutes ahead of the clock. A line that
+   says `run gates` is shown and never accepted. The step writes `proof_tree`, `proof_reason` (a fixed code such as
+   `suite-unknown` or `policy-changed`) and, last, `proof`, so a write cut short never leaves `proof=true`; the workflow takes the proof side of
+   `fast` only from all three. It reads the commit's structural headers as git lays them out (one tree, then the two parents, nothing
+   repeated or misplaced), gives git's error text a total byte budget (over it the decision is the error), and prints only fixed text and
+   the tree of the checkout, never a byte of the commit message, not even the version. When it is accepted, or a verdict is carried, the shards are skipped, one job runs the fast tier, and `result` is green with the line `fast tier
+   only: the merge message of qargi feature finish claims a passing run ... not a CI run` (and the source run when a verdict is
+   carried too). A push with no line, or a line CI declines, falls back to the decision of `carry`: a carried verdict with the fast tier,
+   or the five shards.
+   What this trusts: the line is a claim, not a proof. It says that the verify record of the feature head names this tree, this command
+   and a pass, and CI trusts whoever wrote the merge message, which is `qargi feature finish` in the normal case and anyone who can push
+   develop otherwise. CI does not check that a suite ran, where it ran or with which tools, and a local run is not hermetic: local tools,
+   `/dev/shm`, the home directory or the network can make a test pass there and fail on a clean runner. CI also trusts what develop holds:
+   the workflow, `.github/proof.py` and `.github/proof-commands.txt` come from the pushed checkout, so write access to develop is the
+   authority over all three and over what a listed command runs; review of a change to them is the guard, not this check. What bounds
+   the claim is the release pull request into master, which always runs the whole suite. In the normal online `release finish` those
+   checks gate the release; the two documented exceptions are `--ignore-checks "<the owner's words>"` and a repository with no origin,
+   where `release verify` stands in. A false claim therefore costs a late finding, a test that fails only in CI shows up at the release
+   pull request, possibly mixed with other features; the develop commits in between carry a fast-tier verdict only.
+   Both finishing verbs (`feature finish`, `release
    finish`) write an intent record under the state (`finish-intent/`) before they push, and remove it when the last
    step is done. If the process dies after the push, run the same command again: it asks origin, and when origin
    holds exactly what the record intended it shows the local steps left (move the branches, delete the branch, the
@@ -189,7 +261,24 @@ refusal changes nothing.
    step (start; push when there is an origin; finish; site when `site.enabled`) with what moves, and one token; `publish` is not in the cut.
    `release plan VERSION --plan TOKEN --approved "<your words>"` records the approval once (the words, the plan, an audit line `release:cut`)
    in `<state>/release/PROJECT-VERSION.cut.json`. Each step is then its own verb with `--plan TOKEN` alone: `release start`, `push`,
-   `finish`, `site`; the words are the record's and are on that step's audit line, and each step prints the next. A step
+   `finish`, `site`; the words are the record's and are on that step's audit line, and each step prints the next. When the cut has a
+   `site` step and the repository had an origin when the cut was approved (the approval records `site_push: true`, with the site branch
+   and origin's address as the ref journal spells it, which are also in the token of the plan; a cut approved without an origin, or before
+   this field existed, records or has none), `finish` does the site step itself, in the same command and under the
+   same approval, once its own push (master, the second target and the tag) is made and final (`finish` under a cut is refused, `cut-not-covering`,
+   before it merges, tags or pushes anything, when the cut's steps and the repository disagree about origin: a cut planned with no origin whose repository
+   has one now, or a cut planned with an origin that has none now; the plan said what is pushed, and that no longer holds): it builds the site of the new tag, commits
+   it on the site branch and pushes the site branch to origin as it stands then, with any local commits on it that origin does not have.
+   Without that record, `finish` does not run the site step, ends with `next: qargi release site VERSION`, and `release site --plan TOKEN`
+   is refused (`cut-not-covering`): the site step takes its own plan and approval, which show the push. If the site step fails (the build, a missing site branch,
+   origin refusing the push), the release is not undone: `finish` says what failed, exits non-zero and names the retry,
+   `qargi release site VERSION --plan TOKEN` (the cut's token still covers it); a `finish` that was cut off after its push resumes the
+   tail and the site step under the cut's token, and the site step is not done twice: a site step that the cut has recorded as done is
+   refused (`cut-not-covering`, with the recorded result) when its token is used again, so the token of an older release cannot
+   build and push its site on top of a later one. A cut that approved the push never records the site step done without it: with no
+   origin remote the step stays pending (refused before anything is built, or exit 1 when origin goes away after the commit). A change
+   of `site.branch` or of origin's address, or an origin added or removed, after the plan needs a new plan: `finish` and `site` refuse
+   before anything is merged, tagged, built or pushed. A step
    runs only when what the plan fixed still holds: `start` finds its own plan as it was frozen, `push` the branch where `start` left it,
    `finish` the branch where `push` left it (the head the checks ran on), master and the second target as planned and `--keep` as planned,
    `site` the tag on the commit `finish` tagged. Otherwise it is refused before anything moves, and the step
@@ -291,10 +380,19 @@ if the host did not delete it. A pull request merged by squash or rebase leaves 
 
 A documentation site kept on such a branch is regenerated when a release ships. With `site.enabled` set to `true` (and
 `site.branch`, which defaults to `gh-pages` when `repo.detached` lists it, and `site.config`, default `site/site.json` with the
-hand pages in `site/pages/`), `release finish` ends with `next: qargi release site VERSION`. That verb builds the site of the
-tag with `lib/site.py` to check it and commits the release it built on the site branch (`site.json`; the build's `_site/` is not
-committed, because a Pages build needs it empty), behind a plan and token; it never pushes and prints the push command. `release status VERSION` says whether the site of that version is built and pushed.
-With an origin, `release site` also journals the push it prints (the ref journal, verb `release:site`, from what origin has, asked live, to the commit it made), because the push moves a ref of origin that a run prepared earlier knew: push exactly that commit, and the verify of such a run does not fail with "refs changed". A commit other than the one it printed, or a push of the site branch made without `release site`, is not explained by that line. `qargi ref note origin/gh-pages` records a first push of a site branch that origin did not have (the line starts at absent) and each later push of it after your own earlier note, along a fast-forward; a site branch origin already had when the run was prepared is explained only by the line of `release site`, so build the site with the verb and push the commit it names.
+hand pages in `site/pages/`), a release cut does the site as its last step: `release finish` under the approved cut (see the cut,
+above) goes on to `release site VERSION` after its own push, under the cut's one approval, and a `finish` with its own plan ends with
+`next: qargi release site VERSION`. That verb builds the site of the
+tag with `lib/site.py` to check it, commits the release it built on the site branch (`site.json`; the build's `_site/` is not
+committed, because a Pages build needs it empty), behind a plan and token, and then pushes the site branch to origin (a plain
+push, no force); the plan, shown before the approval, says so and names the destination, and its token covers the push: whether the
+branch is pushed, the branch and the addresses a push to origin goes to (its push URLs, `pushInsteadOf` included, not only the fetch address), so a plan made with no origin is refused once origin exists, and one made with an origin
+once origin is gone or is another repository. With no origin nothing is pushed. If the push fails, the commit stays on the local
+site branch, the verb says so, prints the manual push command and exits 1, and running it again takes a new plan and approval (the token of the plan
+that was applied is stale once the commit exists) that pushes that commit (the plan says the build is there and the push is what is left) without making a
+new one. Only a push that origin rejected as non-fast-forward (or "fetch first") is called one, with the advice to fetch the site branch and rebase it onto
+origin's; a refusal of another kind, a hook of origin for instance, is shown as it is. `release status VERSION` says whether the site of that version is built and pushed.
+With an origin, `release site` journals its push once it has made it (the ref journal, verb `release:site`, from what origin had, asked live, to the commit it pushed, with origin's address), as every verb that pushes does, because the push moves a ref of origin that a run prepared earlier knew, and the verify of such a run then does not fail with "refs changed". A run prepared before the push, or while it was made, has the line from its own start on and verifies after the push. A push that fails is not journaled: no line is written for it, so nothing in the journal explains a move that was not made. A plain push that origin rejected as non-fast-forward cannot explain a later forced update to the commit it tried to push, and a push of that commit made by hand is not journaled either: run `release site` again, which pushes the commit it made (the plan says the build is there and the push is what is left) and journals the push once it has succeeded. The journal reader takes no line from before the start of a run, and the chain of lines it follows starts at the value in the run's own snapshot, so a line from B to C made before the run does not explain a move from A to C that the run saw start at A. If the journal cannot be written (a full disk), the verb says that the push could not be journaled, and does not say that it was. The same holds if qargi is killed between the push and the journal line: the push stands and the journal has no line for it, so `qargi local verify` refuses a run prepared before it (`ref of origin moved ... not in the lead's ref journal`). Prepare that run again (`qargi local prepare`): its snapshot then has the new value. Running `release site` again does not write the line (origin has the commit already: "nothing to commit"), and `qargi ref note origin/gh-pages` cannot chain the old run from a branch that origin already had, because its line starts at absent. A commit other than the one `release site` made, or a push of the site branch made without `release site`, is not explained by that line. `qargi ref note origin/gh-pages` records a first push of a site branch that origin did not have (the line starts at absent) and each later push of it after your own earlier note, along a fast-forward; a site branch origin already had when the run was prepared is explained only by the line of `release site`, so build and push the site with the verb.
 
 Two optional fields of `site.json` add a line to the footer of every page, the 404 page included. `copyright` is one line of plain text (at most 200
 characters, no `<` or `>`, shown escaped), for example `"(c) 2026 Example Author. MIT licensed."`; the forbidden words of `site.json` apply to it.

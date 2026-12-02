@@ -180,6 +180,35 @@ conf codex --tool "$T/cx.undated" > "$T/cx.undated.out" 2>&1; rc=$?
   && grep -Eq '^ok +\[14\] .*runs: write read-only;' "$T/cx.undated.out"; } \
   && ok "codex with an undated barrier claim: both classes still run in cases 12 and 14" || { no "codex undated: rc=$rc"; sed 's/^/     /' "$T/cx.undated.out"; }
 
+# a copy of codex whose write class does not show TMP (shown.write is the clone and OUT): prepare still makes the run's TMP on disk, as RUN/tmp, when only TMP lies in the hidden
+# place, so case 15 expects the run to go on (TMP=RUN/tmp printed, one note, nothing made in the hidden place) and not a refusal; it failed when it expected one
+mkdir -p "$T/cx.notmp"; cp -R lib agents "$T/cx.notmp/"
+jq '.dispatch.hidden_paths.shown = {"write": ["clone", "out"]}' lib/providers/codex.json > "$T/cx.notmp/lib/providers/codex.json"
+cmp -s "$T/cx.notmp/lib/providers/codex.json" lib/providers/codex.json && no "the codex copy that does not show tmp changed nothing"
+conf codex --tool "$T/cx.notmp" > "$T/cx.notmp.out" 2>&1; rc=$?
+{ [ "$rc" = 0 ] && ! grep -q '^FAIL' "$T/cx.notmp.out" && grep -Eq '^ok +\[15\] .*write/tmp:tmp-on-disk' "$T/cx.notmp.out" && grep -Eq '^ok +\[15\] .*write/run:refused\(CONTRACT GIT TMP\)' "$T/cx.notmp.out"; } \
+  && ok "codex that does not show tmp to a write run: a hidden TMP alone is made on disk and the run goes on (case 15)" || { no "codex without tmp shown: rc=$rc"; sed 's/^/     /' "$T/cx.notmp.out"; }
+
+# a scratch directory whose name holds pattern characters (the suite makes its directory under TMPDIR): case 15 compares the printed TMP line and the note as fixed strings,
+# so the run is the same as with a plain name; as patterns, a `[` or a `*` in the path made it fail with nothing wrong in the runtime
+mkdir -p "$T/[sq]*odd"
+TMPDIR="$T/[sq]*odd" conf codex > "$T/codex.odd.out" 2>&1; rc=$?
+{ [ "$rc" = 0 ] && ! grep -q '^FAIL' "$T/codex.odd.out" && grep -Eq '^ok +\[15\] .*write/tmp:tmp-on-disk' "$T/codex.odd.out"; } \
+  && ok "case 15 passes for a scratch path with pattern characters in it" || { no "codex under a scratch path with pattern characters: rc=$rc"; sed 's/^/     /' "$T/codex.odd.out"; }
+
+# the absence check of case 15 (nothing made in the hidden place when TMP alone is hidden) keeps the parent of the hidden place literal: with pattern characters in the scratch
+# path (`[sq]*odd` does not match its own name as a pattern) a stray qargi-run.* in the hidden place went unseen. A qargi local prepare that does not move TMP out of the hidden
+# place makes one there: the check must name it under the odd path as it does under a plain one
+mkdir -p "$T/cx.stray"; cp -R lib agents "$T/cx.stray/"
+sed -i 's|^      \[ -z "\$TMPHID" \] .*$|      :|' "$T/cx.stray/lib/local.sh"
+cmp -s "$T/cx.stray/lib/local.sh" lib/local.sh && no "the local prepare mutation stray changed nothing"
+for odd in plain "[sq]*odd"; do
+  mkdir -p "$T/$odd"
+  TMPDIR="$T/$odd" conf codex --tool "$T/cx.stray" > "$T/cx.stray.out" 2>&1; rc=$?
+  { [ "$rc" = 1 ] && grep -Eq 'write, tmp hidden: prepare made qargi-run\.[A-Za-z0-9]+ in the hidden place' "$T/cx.stray.out"; } \
+    && ok "case 15 sees a stray qargi-run.* in the hidden place under a scratch path '$odd'" || { no "case 15 misses a stray TMP in the hidden place under '$odd': rc=$rc"; sed 's/^/     /' "$T/cx.stray.out"; }
+done
+
 # a schema 2 definition whose models are inline (no catalog) is read the same way, and the effort rule is tried on its own models
 mkdir -p "$T/inline"; cp -R lib agents "$T/inline/"
 jq --slurpfile c lib/providers/catalogs/claude.json '.models = {pattern: $c[0].pattern, tiers: $c[0].tiers, effort: $c[0].effort}' \

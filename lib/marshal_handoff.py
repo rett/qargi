@@ -62,6 +62,7 @@ NAMES_MAX = 3000         # bytes of feature names the truncation line (and --jso
 INDEX_MAX = 3072         # bytes of index lines before the index says "and N more features"
 INDEX_NAMES = 400        # bytes of the names the "and N more features" line of the index may carry
 NOTE_NAMES = 400         # bytes of feature names the one note about features without a marshal record may carry before "and N more"
+CACHE_UNREADABLE = "the cache of the shared records cannot be read: "     # how a CacheDefect (lib/marshal_store.py) begins; the fallback note says it once, in its own words
 STATUS_RANK = {"active": 0, "planned": 1, "blocked": 2, "verifying": 3, "released": 4}
 DO_NOT_ASSUME = (
     "Approvals and plan tokens do not carry over: every approval you were told about was given for one action in another session; ask the owner again.",
@@ -497,11 +498,14 @@ def collect(a, argv_name):
         fallback = True
         notes.append("the marshal switch cannot be used (%s): the local records of this host are shown" % line(str(e), 200))
     ctx = M.Ctx(ns, be)
+    backend_note = None             # what the backend chosen says of itself; dropped when the records are read from the local ones after all (a note says only what was read)
     if be.refs:
-        notes.append("the shared marshal is on (remote %s): the records are read from the cache this host already holds and nothing is fetched; "
-                     "`qargi marshal status NAME` asks the remote" % line(be.remote, 60))
-    else:
-        notes.append("the shared marshal is off for %s: the record is local to this host, a lead on another host is not visible here" % a.project)
+        backend_note = ("the shared marshal is on (remote %s): the records are read from the cache this host already holds and nothing is fetched; "
+                        "`qargi marshal status NAME` asks the remote" % line(be.remote, 60))
+    elif not fallback:
+        backend_note = "the shared marshal is off for %s: the record is local to this host, a lead on another host is not visible here" % a.project
+    if backend_note:
+        notes.append(backend_note)
 
     try:
         cwd = head_of(os.getcwd())
@@ -529,7 +533,12 @@ def collect(a, argv_name):
     except (M.Refuse, M.CacheDefect) as e:
         if argv_name and getattr(e, "code", None) == "marshal-feature-unknown":
             raise
-        notes.append("the shared records cannot be read (%s): the local records of this host are shown" % line(str(e), 200))
+        why = str(e)
+        if isinstance(e, M.CacheDefect):
+            why = why.removeprefix(CACHE_UNREADABLE)       # the note already says the shared records cannot be read
+        if backend_note in notes:
+            notes.remove(backend_note)                     # it described the shared cache, which is not what is shown now
+        notes.append("the shared records cannot be read (%s): the local records of this host are shown" % line(why, 200))
         fallback = True
         ns.backend = "local"
         ctx = M.Ctx(ns, M.LocalBackend())
@@ -546,7 +555,7 @@ def collect(a, argv_name):
         elif owner is None or (not argv_name and owner not in names):
             wts_other.append(w)
     unattributed = [{"branch": line(b), "base": line(base)} for b, base in M.unattributed_agents(ctx)] if repo else []
-    if be.refs and not argv_name and not feats:
+    if ctx.be.refs and not argv_name and not feats:
         notes.append("no open feature in the local cache of the shared records; the remote was not asked")
     norec = [f["name"] for f in feats if not f["record"]["has_record"]]
     if norec:           # one note for all of them, in the order of the entries: the names up to NOTE_NAMES bytes, then the count of the rest

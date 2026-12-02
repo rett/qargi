@@ -59,30 +59,39 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "hermetic.sh"
 # Waiting for a writer that is blocked on a lock. A fixed sleep guesses how long the writer takes to reach the lock: too short on a slow host
 # (the test then looks at a writer that has not blocked yet and passes or fails by chance), too long on a fast one. The kernel knows: a
 # process blocked on a lock is a line of /proc/locks that begins "N: ->" and carries the device and inode of the lock file.
-def lock_waiters(path):
-    """The number of processes blocked on a lock of the file at path (an flock or a POSIX lock another process holds). Linux only: it reads
-    /proc/locks, and raises OSError when that cannot be read or the file is not there. A line names the file by device and inode: the
-    inode must be equal, and the device too, except where one side is an anonymous device (major number 0, which btrfs and an overlay
-    report to stat and not to /proc/locks, as lib/lane.py match_flock reads it): the inode alone decides then."""
-    st = os.stat(path)
-    n = 0
-    with open("/proc/locks") as f:
-        for line in f:
-            parts = line.split()
-            if parts[1:2] != ["->"]:
+def lock_table_waiters(lines, st_dev, st_ino):
+    """The number of processes blocked on a lock of the file with device st_dev and inode st_ino (as os.stat gives them), read from the lines of
+    a lock table in the format of /proc/locks. A line names the file by device and inode. The device decides, and the inode with it: the lines
+    of the table with this device and inode (a holder's or a waiter's) are the file's. Only when no line of the table has this device exactly is
+    the inode alone taken, and only for a line with an anonymous device (major number 0), or when stat reports one: btrfs and an overlay report
+    one device to stat and another to /proc/locks, as lib/lane.py match_flock reads it. With an exact match, the file of another filesystem that
+    has the same inode number (a tmpfs, a btrfs subvolume) is not counted. The same rule as lock_table_waiters of tests/hermetic.sh."""
+    exact, exact_n, loose_n = False, 0, 0
+    for line in lines:
+        parts = line.split()
+        for part in parts[2:]:
+            q = part.split(":")
+            if len(q) != 3 or not q[2].isdigit() or int(q[2]) != st_ino:
                 continue
-            for part in parts:
-                q = part.split(":")
-                if len(q) != 3 or not q[2].isdigit() or int(q[2]) != st.st_ino:
-                    continue
-                try:
-                    dev = os.makedev(int(q[0], 16), int(q[1], 16))
-                except ValueError:
-                    continue
-                if dev == st.st_dev or os.major(dev) == 0 or os.major(st.st_dev) == 0:
-                    n += 1
-                break
-    return n
+            try:
+                dev = os.makedev(int(q[0], 16), int(q[1], 16))
+            except ValueError:
+                continue
+            if dev == st_dev:
+                exact = True
+                exact_n += parts[1:2] == ["->"]
+            elif parts[1:2] == ["->"] and (os.major(dev) == 0 or os.major(st_dev) == 0):
+                loose_n += 1
+            break
+    return exact_n if exact else loose_n
+
+
+def lock_waiters(path):
+    """The number of processes blocked on a lock of the file at path (an flock or a POSIX lock another process holds), by lock_table_waiters over
+    /proc/locks. Linux only: it raises OSError when that cannot be read or the file is not there."""
+    st = os.stat(path)
+    with open("/proc/locks") as f:
+        return lock_table_waiters(f, st.st_dev, st.st_ino)
 
 
 def wait_lock_waiters(path, n, procs=(), timeout=60):

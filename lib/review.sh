@@ -13,6 +13,9 @@
 #   review.sh save RUN [--force]                              the final message of a read-only run (standard input) stored as RUN/out/report.md, with a minimal
 #       manifest.json when OUT has none; the lead's, for a member whose file tool was refused. No overwrite of a report without --force.
 #
+# The project of apply is the run's, from the lead's registry (the one local prepare recorded), whatever the current directory or QARGI_PROJECT says; --project must
+# agree with it (a mismatch is refused), and a run that records no project needs --project. check and save, like local verify and clean, look no project up.
+#
 # The branch is made in a temporary worktree of the project's repository (repo.path), so the user's checkout is never touched;
 # no ref other than the new branch changes. A patch that does not apply removes the worktree and the branch again.
 if [ "${1:-}" = check ] && [ -n "${QARGI_MEMBER_RUN:-}" ]; then export DA_NOSETUP=1; fi
@@ -204,7 +207,7 @@ if [ "$verb" = check ]; then
   # that has patches, after the check above; a failing scrub fails the check
   if [ -n "$MCALL" ]; then
     echo "scrub: not run (a member's structural check; the lead's check runs it)"
-  elif [ "$rc" != 2 ] && [ -n "$SRUN" ] && compgen -G "$SOUT/patches/*.patch" >/dev/null && scrub_declared "$SRUN"; then
+  elif [ "$rc" != 2 ] && [ -n "$SRUN" ] && [ -d "$SOUT/patches" ] && (cd -- "$SOUT/patches" 2>/dev/null && compgen -G '*.patch' >/dev/null) && scrub_declared "$SRUN"; then
     if [ "$rc" != 0 ]; then echo "scrub: not run (the series check failed)"
     elif scrub_run "$SRUN" "$SOUT"; then scrub_ok_set "$SRUN" "$SOUT"   # review apply skips the scrub it has just seen pass for this series
     else rc=1; fi
@@ -323,8 +326,59 @@ while [ $# -gt 0 ]; do
   esac
 done
 . "$(dirname "$0")/gitflow.sh"
+# The project of an apply is the run's: the one `local prepare` recorded in the lead's registry (reg_get project), not the one the current directory or QARGI_PROJECT
+# implies, so the verb gives the same answer from any directory. --project stays as an override that must agree with the run. A run that names no project is applied
+# with --project only (its repository is still checked against the project's below); a registry that names a project with no stored answers is refused here, with
+# the name, rather than as "no stored answers for ''". A run the registry does not know is left to the checks below, which refuse it; with no project to be had
+# from --project or from here, it is refused now by the registry's own message.
+if [ "$verb" = apply ]; then
+  PRUN=''
+  if [ -n "$SAVED" ]; then
+    case $SAVED in qargi.??????) reg_load; PRUN=$(reg_id "$SAVED") || PRUN='';; esac
+  elif [ -n "${RUN_ARG%/}" ]; then
+    PRUN=$(readlink -f -- "$RUN_ARG" 2>/dev/null) || PRUN=''
+    [ -z "$PRUN" ] || reg_load
+  fi
+  if [ -n "$PRUN" ] && reg_has "$PRUN"; then
+    RPJ=$(run_project "$PRUN")
+    if [ -z "$RPJ" ]; then
+      [ -n "$PROJ" ] || fail "the lead's registry names no project for $PRUN (its repository was in no stored project when it was prepared): give --project PROJECT, the project of its repository; nothing was applied"
+    else
+      valid_project "$RPJ" || fail "the lead's registry names '$RPJ' as the project of $PRUN, which is not a project name: nothing was applied"
+      [ -z "$PROJ" ] || [ "$PROJ" = "$RPJ" ] \
+        || fail "--project $PROJ is not the project of $PRUN: the lead's registry says it was prepared for $RPJ (leave --project out, or give --project $RPJ); nothing was applied"
+      [ -f "$DA_CONF/projects/$RPJ.json" ] \
+        || fail "$PRUN was prepared for project $RPJ, which has no stored answers (qargi project list shows what is stored; qargi project attach DIR stores a repository again); nothing was applied"
+      PROJ=$RPJ
+    fi
+  elif [ -n "$PRUN" ] && [ -z "$PROJ" ] && [ -z "$(pymod help infer)" ]; then
+    fail "$PRUN is not in the lead's registry ($DA_STATE/local-runs.jsonl): only a run made by qargi local prepare on this machine is trusted, and no project is known (give --project); nothing was applied"
+  fi
+fi
 # shellcheck disable=SC2154  # PROJ comes from project_load
 project_load
+# run_repo_refusal RUN_REPO RUN_URL -> nothing when the repository a run was made from is the repository of the selected project, else the refusal. A run made from a local
+# repository is compared by real path; a run made from a URL (no local path recorded) by the URL, against the project's repo.url (a trailing / and .git do not count).
+# An empty path with an empty URL names no repository and is left to the registry's own refusal.
+run_repo_refusal() {
+  local rep=$1 url=$2 have
+  if [ -n "$rep" ]; then
+    [ "$(readlink -f "$rep")" = "$(readlink -f "$REPO")" ] || printf 'the run was made from %s, not from the repository of %s (%s)' "$rep" "$PROJ" "$REPO"
+  elif [ -n "$url" ]; then
+    # shellcheck disable=SC2154  # af comes from project_load
+    have=$(jq -r '.repo.url // ""' "$af" 2>/dev/null) || have=''
+    [ -n "$have" ] && [ "$(url_same "$have")" = "$(url_same "$url")" ] \
+      || printf 'the run was made from the repository URL %s, not from the repository of %s (%s)' "$url" "$PROJ" "${have:-no repository URL is recorded for it}"
+  fi
+  return 0
+}
+url_same() { local u=${1%/}; u=${u%.git}; printf '%s' "${u%/}"; }
+# The repository of the run against the selected project's, before anything of the apply is read or resumed (an earlier apply of the run included): a run made from
+# a URL is taken to a project only when the URL is the project's own, whether the project came from the registry or from --project.
+if [ "$verb" = apply ] && [ -n "${PRUN:-}" ] && reg_has "$PRUN"; then
+  msg=$(run_repo_refusal "$(reg_get "$PRUN" repo)" "$(reg_get "$PRUN" url)")
+  [ -z "$msg" ] || fail "$msg; nothing was applied"
+fi
 
 # The apply marker. A run is applied once, and what says so is a record in the lead's own state, $DA_STATE/apply/RUNID.json, not the file `applied` in the run directory
 # (a member's to write, and kept only because local.sh reads it). The record is made (exclusively) before the branch is, and says how far the apply got:
@@ -458,8 +512,7 @@ case $verb in
     # the repository, the slug and the base are the lead's registry's (looked up by real path, so ./run and run/ are the same run), never the run directory's own files
     reg_load
     if [ -n "$SAVED" ]; then reg_record "$RUN" || exit 1; else run_record "$RUN" || exit 1; fi
-    [ -z "$RUN_REPO" ] || [ "$(readlink -f "$RUN_REPO")" = "$(readlink -f "$REPO")" ] \
-      || die "the run was made from $RUN_REPO, not from the repository of $PROJ ($REPO)"
+    msg=$(run_repo_refusal "$RUN_REPO" "$RUN_URL"); [ -z "$msg" ] || die "$msg"
     slug=$(reg_get "$RUN" slug); base=$(reg_get "$RUN" base)
     [ -n "$BRANCH" ] || { [ -n "$slug" ] || die "the run records no slug: give --branch"; BRANCH=agent/$slug; }
     git check-ref-format "refs/heads/$BRANCH" || die "'$BRANCH' is not a branch name"

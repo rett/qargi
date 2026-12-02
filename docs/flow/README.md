@@ -185,9 +185,16 @@ Every route that reads the stored answers of a project and writes them back hold
 the read to the write, so none can write back a copy that lacks an id made at the same moment. The routes: `project id`, `set`, `unset`,
 `init` and `attach --force`, `new`, `import`, `project remove` (so a `project id` that runs beside it cannot write the answers back and bring the
 project back), `cloud set` and `cloud unset`, and the stores behind `provider enable`, `provider disable`, `provider accept` and `packs member-skills`.
-Each reads the answers again once it has the lock, and takes it before any other lock of the verb (the lock of `verify.environment`). The lock file
-is never removed, not by `project remove` either: it stays, empty, because a waiter on a deleted lock file and a process that makes it anew would both
-hold "the lock".
+Each reads the answers again once it has the lock, and takes it before any other lock of the verb (the lock of `verify.environment`).
+The lock file is never removed, not by `project remove` either: it stays, empty, because a waiter on a deleted lock file and a process that makes it anew would both
+hold "the lock". The same goes for the import lock file. Neither kind of lock file travels in an export.
+
+`import` takes one more lock before the answers locks of the projects it writes: `~/.qargi/config/projects/.import-ids.lock`, one for the whole
+machine. It covers the last check of the ids and the writes after it, so two imports that run at once cannot both store one id under two names
+(the second is refused with `project-id-taken`), and the check runs on the archive's own answers: a project stored when the plan was made and
+removed before it is applied comes back as the archive has it, not with the id it had. No other verb takes the import lock, so the order cannot
+make two verbs wait on each other. `project init`, `new`, `attach` and `id` make a fresh random id, which no archive carries, and need no import
+lock.
 
 Because no route changes an id, two machines that each made an id for the same project can never import each other's answers: the
 import is refused with `project-id-change`. The way out is `qargi project remove NAME` on one of them and an import of the other's

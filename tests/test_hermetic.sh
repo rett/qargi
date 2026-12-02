@@ -188,6 +188,52 @@ out=$(cd / && timeout 120 python3 -I "$T/lk.py" "$SRC/tests" 2>&1)
 [ "$out" = "held=0 two=True count=2 ended=False deadline=False after=0 missing=OSError" ] \
   && ok "lock helpers (python): lock_waiters and wait_lock_waiters count the blocked writers, stop at once for a writer that ended and at the deadline, and a missing lock file is an error" || no "lock helpers (python): $out"
 
+# 7a2. which lines of the lock table are a file's: the device decides when a line has it exactly, the inode alone only when no line does. The table
+#      is a file in the format of /proc/locks, with one inode number per case so that one table serves all (a holder's line has FLOCK in the second
+#      field, a waiter's has "->"). tmpfs, btrfs and overlay report an anonymous device (major 0), and a lock of another filesystem can have the inode
+#      number of ours. Shell and python read the same table and must give the same numbers.
+cat > "$T/locks.table" <<'EOF'
+1: FLOCK  ADVISORY  WRITE 100 00:2b:500 0 EOF
+1: -> FLOCK  ADVISORY  WRITE 101 00:2b:500 0 EOF
+2: -> FLOCK  ADVISORY  WRITE 102 00:2c:500 0 EOF
+3: -> FLOCK  ADVISORY  WRITE 103 08:01:500 0 EOF
+4: FLOCK  ADVISORY  WRITE 200 00:2c:600 0 EOF
+4: -> FLOCK  ADVISORY  WRITE 201 00:2c:600 0 EOF
+4: -> FLOCK  ADVISORY  WRITE 202 00:2c:600 0 EOF
+5: FLOCK  ADVISORY  WRITE 300 08:01:700 0 EOF
+5: -> FLOCK  ADVISORY  WRITE 301 08:01:700 0 EOF
+6: -> FLOCK  ADVISORY  WRITE 302 00:2b:700 0 EOF
+7: -> FLOCK  ADVISORY  WRITE 400 08:02:800 0 EOF
+8: FLOCK  ADVISORY  WRITE 500 00:2b:900 0 EOF
+9: -> FLOCK  ADVISORY  WRITE 600 00:2c:901 0 EOF
+EOF
+# DEV:INO=WANT. 00:2b:500 has one waiter: the lines of 00:2c and of 08:01 with the same inode number are other files (the old rule counted all three).
+# 00:2c:500 is the one line of that device. 00:2b:600: stat says 00:2b and the table 00:2c (what btrfs does): no line has the device exactly, so the inode
+# alone decides, two waiters. 08:01:700: the anonymous line of the same inode number is not this file's. 08:01:800: another real device, not a match.
+# 00:2b:900: a holder and no waiter. 00:2b:901: no line has the device, the inode alone, one waiter. 00:2b:999: no line at all.
+cases="00:2b:500=1 00:2c:500=1 00:2b:600=2 08:01:700=1 08:01:800=0 00:2b:900=0 00:2b:901=1 00:2b:999=0"
+sh_got=''
+for c in $cases; do
+  spec=${c%%=*}
+  sh_got="$sh_got${sh_got:+ }$spec=$(lock_table_waiters "${spec%:*}" "${spec##*:}" < "$T/locks.table")"
+done
+[ "$sh_got" = "$cases" ] \
+  && ok "lock table (shell): the device decides when a line has it exactly (a file of another device with the same inode number is not counted), the inode alone only when no line has it" || no "lock table (shell): got '$sh_got', want '$cases'"
+cat > "$T/lt.py" <<'EOF'
+import sys, os
+sys.path.insert(0, sys.argv[1]); import hermetic
+lines = open(sys.argv[2]).read().splitlines()
+out = []
+for c in sys.argv[3:]:
+    spec = c.split("=")[0]
+    major, minor, ino = spec.split(":")
+    out.append("%s=%d" % (spec, hermetic.lock_table_waiters(lines, os.makedev(int(major, 16), int(minor, 16)), int(ino))))
+print(" ".join(out))
+EOF
+# shellcheck disable=SC2086
+py_got=$(cd / && python3 -I "$T/lt.py" "$SRC/tests" "$T/locks.table" $cases 2>&1)
+[ "$py_got" = "$cases" ] && ok "lock table (python): the same table gives the same numbers as the shell helper" || no "lock table (python): got '$py_got', want '$cases'"
+
 # 7b. python writes no bytecode into the source tree: python3 -I ignores PYTHONDONTWRITEBYTECODE, so the python3 first on PATH is a wrapper
 #     that adds -B. A copy of bin/ and lib/ is run through qargi verbs that import lib modules (the help preamble); nothing may appear in it.
 #     The control runs the same verb with the real python3 (the caller's PATH, the variable set as the suite sets it): it does write, so the
@@ -222,8 +268,485 @@ done
 [ "$(grep -c '^test_tmp.sh:' <<<"$lint")" = 3 ] && [ "$(grep -c '^test_pgrep.sh:' <<<"$lint")" = 3 ] && [ "$(grep -c '^test_rm.sh:' <<<"$lint")" = 3 ] \
   && ok "lint: each line of a sample is found (three shared places, three ways to kill by pattern, three directories not made by the test)" || no "lint: lines found: $lint"
 [ "$(grep -c '^test_absent.sh:' <<<"$lint")" = 7 ] && ok "lint: each of the seven short absent tokens of a sample is found (! grep, && no, a count of 0, an empty capture, one alternative of a pattern)" || no "lint: absent lines found: $lint"
+# a fixed wait after a poll loop that is already closed (the loop before it does not enclose it: the old lint looked three lines back for a loop word and let each of the
+# first three pass), and after a line whose trailing comment or message holds the word do (it opens no loop: the last two), and waits inside loops that are still open, in every shape a poll takes (none is a finding, also after a closed loop). The samples are written here, with SLEEP
+# for the word, so that this file holds no wait of its own for the lint to read
+mkdir -p "$T/lintsleep"
+sed 's/SLEEP/sleep/g' > "$T/lintsleep/test_closed.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: a fixed wait that comes after a poll loop that is already closed. Not run.
+. tests/hermetic.sh
+for _ in $(seq 1 50); do [ -e "$T/ready" ] && break; SLEEP 0.1; done
+start_it & p=$!; SLEEP 1.5
+for _ in $(seq 1 50); do [ -e "$T/ready" ] && break; SLEEP 0.1; done; SLEEP 1.5
+while [ ! -e "$T/ready" ]; do
+  step_it
+done
+SLEEP 2
+start_it    # it starts the job; do not wait here
+SLEEP 1
+no "the step failed (do it again)"
+SLEEP 1
+check_it
+EOF
+sed 's/SLEEP/sleep/g' > "$T/lintsleep/test_open.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: a wait inside a loop that is still open where the wait is, after a loop that is closed. Not run.
+. tests/hermetic.sh
+for _ in $(seq 1 3); do step_it; done
+for _ in $(seq 1 50); do [ -e "$T/ready" ] && break; SLEEP 0.1; done
+while [ ! -e "$T/ready" ]; do
+  step_it
+  SLEEP 0.1
+done
+for _ in $(seq 1 50)
+do
+  [ -e "$T/ready" ] && break
+  if step_it; then
+    SLEEP 0.2
+  fi
+done
+until [ -e "$T/ready" ] || SLEEP 0.1; do :; done
+for _ in $(seq 1 50); do [ -e "$T/ready" ] && break; for _ in 1 2; do SLEEP 0.1; done; done
+echo 'for _ in $(seq 100); do [ -e "$1" ] && break; SLEEP 0.02; done' > "$T/fake.sh"
+for _ in $(seq 1 5); do    # polls until it is ready; done when it is
+  echo "step; done"        # a done in a message or a comment closes nothing
+  SLEEP 0.1
+done
+EOF
+lint=$(python3 -I tests/hermetic_lint.py "$T/lintsleep" 2>&1)
+[ "$(grep -c '^test_closed.sh:[0-9]*: sleep:' <<<"$lint")" = 5 ] && [ "$(grep -c : <<<"$lint")" = 5 ] \
+  && ok "lint: a fixed wait after a poll loop that is already closed (on the same line, on the line above, with a loop of several lines before it) or after a line whose comment or message says do (\"; do not\", \"(do it again)\") is found, five of five" || no "lint: closed-loop waits found: $lint"
+grep -q '^test_open.sh' <<<"$lint" && no "lint flags a wait inside a loop that is still open: $(grep '^test_open' <<<"$lint")" \
+  || ok "lint: a wait inside a loop that is still open (one line, many lines, the do on a line of its own, an until whose condition waits, a loop in a loop, the text of a fake, a done in a comment or a message) is not a finding, after a closed loop too"
 grep -q '^test_clean.sh\|^test_pyclean.py' <<<"$lint" && no "lint flags a clean sample: $(grep '^test_clean\|^test_pyclean' <<<"$lint")" \
   || ok "lint: a poll loop, an allowed line, a comment, a quoted command and a short token that is present, whole-word, anchored, hyphenated or long are not findings"
+
+# a `do` at the head of a line of a here-document, or of a line inside a quoted string of several lines, is text: it opens no loop, so the fixed wait after it is
+# still found (the old lint counted every `do` from the top of the file, and the wait of each later line passed). Each of the four forms of a here-document (<<WORD,
+# <<-WORD with a tab before the closing line, <<'WORD', <<"WORD") and both quotes of a string are a sample. A `do` that the reader took for a loop and never
+# meets a `done` counts only for the next hundred lines. The waits that a fake holds in its own loop, in a here-document or in a string, are not findings, and
+# nor is a wait in a loop that encloses a here-document. The samples are written with SLEEP for the word, as above.
+mkdir -p "$T/lintdo"
+sed 's/SLEEP/sleep/g' > "$T/lintdo/test_heredoc.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: a `do` at the head of a line of a here-document, then a fixed wait. Not run.
+. tests/hermetic.sh
+cat > "$T/fake.sh" <<TXT
+for _ in 1 2 3
+do
+  step_it
+TXT
+SLEEP 1
+cat > "$T/fake.sh" <<'TXT'
+while true
+do
+TXT
+SLEEP 1
+cat > "$T/fake.sh" <<"TXT"
+do
+TXT
+SLEEP 1
+cat > "$T/fake.sh" <<-TXT
+	until false
+	do
+	TXT
+SLEEP 1
+cat <<TXT | grep -q fake; SLEEP 1
+do
+TXT
+cat <<A > "$T/one"; cat <<B > "$T/two"
+do
+A
+do
+B
+SLEEP 1
+EOF
+sed 's/SLEEP/sleep/g' > "$T/lintdo/test_string.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: a `do` at the head of a line inside a quoted string of several lines, then a fixed wait. Not run.
+. tests/hermetic.sh
+echo "for _ in 1 2 3
+do
+  step_it" > "$T/fake.sh"
+SLEEP 1
+printf '%s\n' 'while true
+do' > "$T/fake.sh"
+SLEEP 1
+msg="the first line of a message
+do it again
+and again"; SLEEP 1
+EOF
+{
+  echo '#!/usr/bin/env bash'
+  echo '# A sample for tests/test_hermetic.sh: a do that never meets a done counts for a hundred lines, not for the rest of the file. Not run.'
+  echo '. tests/hermetic.sh'
+  echo 'step_it; do'
+  echo 'SLEEP 1'
+  for _ in $(seq 1 120); do echo 'step_it'; done
+  echo 'SLEEP 1'
+} | sed 's/SLEEP/sleep/g' > "$T/lintdo/test_far.sh"
+sed 's/SLEEP/sleep/g' > "$T/lintdo/test_open.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: waits that a loop encloses, with here-documents and strings of several lines around them. Not run.
+. tests/hermetic.sh
+cat > "$T/fake.sh" <<TXT
+while [ ! -e "$T/ready" ]
+do
+  SLEEP 0.1
+done
+TXT
+cat > "$T/fake.sh" <<'TXT'
+for _ in 1 2 3; do
+  step_it
+  SLEEP 0.1
+done
+TXT
+for _ in $(seq 1 5); do
+  cat <<TXT > "$T/note"
+a line of the note
+TXT
+  SLEEP 0.1
+done
+echo "for _ in 1 2 3
+do
+  SLEEP 0.1
+done" > "$T/fake.sh"
+for _ in $(seq 1 5); do echo "a message
+that goes on"; SLEEP 0.1; done
+EOF
+# a quote inside a `$( )` that is inside a string is a quote of its own (the first line below pairs its double quotes with nothing that comes later), so no
+# string of several lines starts there that would hide the comment on the next line from the lint: the wait after it is found; and `<<` inside arithmetic
+# opens no here-document
+sed 's/SLEEP/sleep/g' > "$T/lintdo/test_nested.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: a quote nested in a command substitution, a comment that says do, a fixed wait. Not run.
+. tests/hermetic.sh
+printf x > "$D/$(printf 'q"uote')"; finish
+start_it   # it starts the job; do not wait here
+SLEEP 1
+echo 'done'
+EOF
+sed 's/SLEEP/sleep/g' > "$T/lintdo/test_arith.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: `<<` in arithmetic is no here-document. Not run.
+. tests/hermetic.sh
+x=$(( 1 << EOT )); y=$((n<<EOT)); (( z << EOT ))
+SLEEP 1
+EOT
+EOF
+# a here-document inside a string (`"$(cat <<EOF ... EOF)"`) is a here-document: its body is skipped, whatever quote it holds (the apostrophe of the second line below),
+# so the string ends at the `)"` line, not at the end of the file, and the wait after the loop is found; and `$'it\'s'` is one quoted word, with the backslash escape
+{
+  sed 's/SLEEP/sleep/g' <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: a here-document in a command substitution in a string, with an apostrophe in its body. Not run.
+. tests/hermetic.sh
+while step_it; do
+  v="$(cat <<TXT
+it's a note
+TXT
+)"
+done
+SLEEP 1
+echo 'done'
+EOF
+  for _ in $(seq 1 300); do echo 'step_it'; done
+} > "$T/lintdo/test_hdq.sh"
+sed 's/SLEEP/sleep/g' > "$T/lintdo/test_ansic.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: an ANSI-C quote with an escaped apostrophe in a loop, then a fixed wait after the loop. Not run.
+. tests/hermetic.sh
+for _ in 1 2; do
+  printf %s $'it\'s' > "$T/note"
+  step_it
+done
+SLEEP 1
+echo 'done'
+EOF
+{
+  echo '#!/usr/bin/env bash'
+  echo '# A sample for tests/test_hermetic.sh: a quoted string that no line closes within the limit is not followed. Not run.'
+  echo '. tests/hermetic.sh'
+  echo 'msg="the first line of a long message'
+  for _ in $(seq 1 150); do echo 'one more line of the message'; done
+  echo 'the last line"'
+  echo 'SLEEP 1'
+} | sed 's/SLEEP/sleep/g' > "$T/lintdo/test_cap.sh"
+lint=$(python3 -I tests/hermetic_lint.py "$T/lintdo" 2>&1)
+[ "$(grep -c '^test_hdq.sh:[0-9]*: sleep:' <<<"$lint")" = 1 ] && grep -q '^test_hdq.sh:10: sleep:' <<<"$lint" && grep -q '^test_ansic.sh:8: sleep:' <<<"$lint" \
+  && ok "lint: a fixed wait after a loop, after a here-document in a string with an apostrophe in its body, and one after a loop with \$'it\\'s' in it, are found" || no "lint: here-document in a string, ANSI-C quote: $lint"
+[ "$(grep -c '^test_cap.sh:[0-9]*: sleep:' <<<"$lint")" = 1 ] \
+  && ok "lint: a wait after a quoted string that no line closes within the limit is found" || no "lint: long string: $lint"
+# the reading of a file (layout): the longest run of lines that go on with a string, and the lines of here-document bodies
+for f in test_hdq.sh test_cap.sh; do
+  longest_string=$(python3 -I -c '
+import sys
+sys.path.insert(0, "tests")
+import hermetic_lint as h
+region = h.layout(open(sys.argv[1]).read().split("\n"))[1]
+print(max([region.count(r) for r in region if r and r[0] == "s"] or [0]), h.MAX_STRING_LINES)
+' "$T/lintdo/$f")
+  read -r len limit <<<"$longest_string"
+  [ "$len" -lt "$limit" ] && [ "$len" -lt 10 ] && ok "lint: $f holds no string of several lines longer than $len lines (the limit is $limit)" || no "lint: a string of $len lines in $f (the limit is $limit)"
+done
+[ "$(grep -c '^test_nested.sh:[0-9]*: sleep:' <<<"$lint")" = 1 ] && grep -q '^test_nested.sh:6: sleep:' <<<"$lint" \
+  && ok "lint: a fixed wait after a comment that says do, after a line with a quote nested in a command substitution, is found" || no "lint: nested quote wait found: $lint"
+# the reading of a file (layout): the lines that are a here-document body or go on with a string, per file
+longest_string=$(python3 -I -c '
+import sys
+sys.path.insert(0, "tests")
+import hermetic_lint as h
+region = h.layout(open(sys.argv[1]).read().split("\n"))[1]
+print(sum(1 for r in region if r and r[0] == "h"), max([region.count(r) for r in region if r and r[0] == "s"] or [0]))
+' "$T/lintdo/test_arith.sh")
+[ "$longest_string" = "0 0" ] && ok "lint: << in arithmetic (( )) and \$(( )) starts no here-document" || no "lint: arithmetic read as a here-document: $longest_string"
+longest_string=$(python3 -I -c '
+import sys
+sys.path.insert(0, "tests")
+import hermetic_lint as h
+region = h.layout(open(sys.argv[1]).read().split("\n"))[1]
+print(max([region.count(r) for r in region if r and r[0] == "s"] or [0]))
+' tests/test_packs_claude_hostile.sh)
+[ "$longest_string" -lt 20 ] && ok "lint: the quotes nested in a command substitution of test_packs_claude_hostile.sh start no string of several lines (the longest is $longest_string lines)" || no "lint: a string of $longest_string lines in test_packs_claude_hostile.sh"
+[ "$(grep -c '^test_heredoc.sh:[0-9]*: sleep:' <<<"$lint")" = 6 ] \
+  && ok "lint: a fixed wait after a here-document whose line begins with do (<<WORD, <<'WORD', <<\"WORD\", <<-WORD, one that ends a line with a command, two on a line) is found, six of six" || no "lint: here-document waits found: $lint"
+[ "$(grep -c '^test_string.sh:[0-9]*: sleep:' <<<"$lint")" = 3 ] \
+  && ok "lint: a fixed wait after a quoted string of several lines with a do at the head of a line (double quotes, single quotes, a message) is found, three of three" || no "lint: string waits found: $lint"
+[ "$(grep -c '^test_far.sh:[0-9]*: sleep:' <<<"$lint")" = 1 ] && grep -q '^test_far.sh:126: sleep:' <<<"$lint" \
+  && ok "lint: a do that never meets a done counts for a hundred lines (the wait after it is not a finding, the wait a hundred and twenty lines on is)" || no "lint: far wait found: $lint"
+[ "$(grep -c : <<<"$lint")" = 15 ] && ! grep -q '^test_open.sh' <<<"$lint" \
+  && ok "lint: the waits of a fake's own loop (in a here-document, in a string) and a wait in a loop around a here-document are not findings" || no "lint: here-document samples: $lint"
+
+# the delimiter of a here-document is the whole shell word (`true-data` is not `true`; a quoted or escaped word is the word without its quotes). Each sample is a loop
+# that the word closes (its body ends at the whole word, and the `done` after it is code), then a fixed wait that must be found; the line that follows it is the word
+# that a reader of its first letters would take, which would then hide the `done` and the wait. The samples are written with SLEEP for the word.
+mkdir -p "$T/lintcont"
+sed 's/SLEEP/sleep/g' > "$T/lintcont/test_word.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: the delimiter of a here-document is the whole word, so its body ends at that word and the done after it closes the loop. Not run.
+. tests/hermetic.sh
+for item in one; do
+  cat <<true-data
+sample
+true-data
+done
+SLEEP 1
+true
+for item in one; do
+  cat <<x.y
+sample
+x.y
+done
+SLEEP 1
+x
+for item in one; do
+  cat <<7z
+sample
+7z
+done
+SLEEP 1
+7
+for item in one; do
+  cat <<a\ b
+sample
+a b
+done
+SLEEP 1
+a
+for item in one; do
+  cat <<"q r"
+sample
+q r
+done
+SLEEP 1
+q
+for item in one; do
+  cat <<'s'-t
+sample
+s-t
+done
+SLEEP 1
+s
+EOF
+lint=$(python3 -I tests/hermetic_lint.py "$T/lintcont" 2>&1)
+[ "$(grep -c '^test_word.sh:[0-9]*: sleep:' <<<"$lint")" = 6 ] && [ "$(grep -c : <<<"$lint")" = 6 ] \
+  && ok "lint: a fixed wait after a here-document whose delimiter is a whole word that begins like a shorter one (true-data, x.y, 7z, a\\ b, \"q r\", 's'-t) is found, six of six" || no "lint: delimiter word waits found: $lint"
+python3 -I - <<'PY' && ok "lint: heredoc_word reads the whole word, removes its quotes, and declines a word it cannot read" || no "lint: heredoc_word"
+import sys
+sys.path.insert(0, "tests")
+import hermetic_lint as h
+for text, want in (("true-data", ("true-data", 9)), ("EOF;", ("EOF", 3)), ("'a b'c; x", ("a bc", 6)), ('"q r")', ("q r", 5)), ("a\\ b x", ("a b", 4)),
+                   ('""', ("", 2)), ("A|B", ("A", 1)), ("", None), (" x", None), ("'open", None), ('"open', None), ("a\\", None), ("$'a'", None), ("a`b`", None)):
+    got = h.heredoc_word(text, 0)
+    assert got == want, (text, got, want)
+PY
+
+# a command can go on past the line that starts a here-document (a backslash at the end of the line), and the body then begins after its last line: a `done` of the
+# continuation is code that closes the loop, and the body that follows it is text. The first sample is a loop that the continuation closes, then a fixed wait that must
+# be found (the previous lint reads the body from the next physical line and hides that `done`); the second is a loop that a `done` in such a body must not close.
+sed 's/SLEEP/sleep/g' > "$T/lintcont/test_cont.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: a command that goes on past the line of its here-document closes the loop there, then a fixed wait. Not run.
+. tests/hermetic.sh
+for item in one; do
+  cat <<DATA \
+    >/dev/null; done
+sample
+DATA
+SLEEP 1
+for item in one; do
+  cat <<ONE \
+    | cat <<TWO \
+    >/dev/null; done
+first
+ONE
+second
+TWO
+SLEEP 1
+EOF
+sed 's/SLEEP/sleep/g' > "$T/lintcont/test_contopen.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: the body of a here-document that a continued command starts holds a done, which closes no loop. Not run.
+. tests/hermetic.sh
+for item in one; do
+  cat <<DATA \
+    >/dev/null
+a line of the body
+done
+DATA
+  SLEEP 0.1
+done
+for item in one; do
+  step_it # a comment that ends with a backslash \
+  cat <<DATA
+done
+DATA
+  SLEEP 0.1
+done
+EOF
+lint=$(python3 -I tests/hermetic_lint.py "$T/lintcont" 2>&1)
+[ "$(grep -c '^test_cont.sh:[0-9]*: sleep:' <<<"$lint")" = 2 ] && grep -q '^test_cont.sh:9: sleep:' <<<"$lint" && grep -q '^test_cont.sh:18: sleep:' <<<"$lint" \
+  && ok "lint: a fixed wait after a loop that a command closes past the line of its here-document (one here-document, two) is found, two of two" || no "lint: continued here-document waits found: $lint"
+grep -q '^test_contopen.sh' <<<"$lint" && no "lint flags a wait in a loop that a continued here-document holds open: $(grep '^test_contopen' <<<"$lint")" \
+  || ok "lint: a done in the body of a here-document that a continued command starts, and a comment that ends with a backslash, close no loop: the wait in the loop is not a finding"
+
+# a quote that the command of a here-document opens (on its line, outside any string) and leaves open does not end the command at its newline: the body begins after
+# the line that closes it, and a `done` there is code. The first two samples are a loop that the closing line ends, with the here-document first and then with a
+# continuation between them, then a fixed wait that must be found; the third holds a `done` in the body, which closes no loop. (A here-document inside a string,
+# `"$(cat <<EOF`, still has its body on the next line: test_hdq.sh above.)
+sed 's/SLEEP/sleep/g' > "$T/lintcont/test_quote.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: a here-document, then a string of several lines that the command goes on with and a done that closes the loop, then a fixed wait. Not run.
+. tests/hermetic.sh
+for item in one; do
+  cat <<D; echo "x
+y"; done
+body
+D
+SLEEP 1
+EOF
+sed 's/SLEEP/sleep/g' > "$T/lintcont/test_quotecont.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: a here-document, a continuation, then a string of several lines and a done that closes the loop, then a fixed wait. Not run.
+. tests/hermetic.sh
+for item in one; do
+  cat <<D \
+    ; echo "a
+b"; done
+body
+D
+SLEEP 1
+EOF
+sed 's/SLEEP/sleep/g' > "$T/lintcont/test_quoteopen.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: the body of a here-document that starts before a string of several lines holds a done, which closes no loop. Not run.
+. tests/hermetic.sh
+for item in one; do
+  cat <<D; echo "x
+y"
+done
+D
+  SLEEP 0.1
+done
+EOF
+lint=$(python3 -I tests/hermetic_lint.py "$T/lintcont" 2>&1)
+[ "$(grep -c '^test_quote\(cont\)\?.sh:[0-9]*: sleep:' <<<"$lint")" = 2 ] && grep -q '^test_quote.sh:9: sleep:' <<<"$lint" && grep -q '^test_quotecont.sh:10: sleep:' <<<"$lint" \
+  && ok "lint: a fixed wait after a loop that a string of several lines closes on the line of a here-document's command (the body after that line; with a continuation too) is found, two of two" || no "lint: quoted here-document waits found: $lint"
+grep -q '^test_quoteopen.sh' <<<"$lint" && no "lint flags a wait in a loop that a here-document before a string holds open: $(grep '^test_quoteopen' <<<"$lint")" \
+  || ok "lint: a done in the body of a here-document that starts before a string of several lines closes no loop: the wait in the loop is not a finding"
+
+# Bash folds a backslash at the end of a line of an unquoted here-document before it compares the line with the delimiter, so the two lines `tr\` and `ue` close a
+# here-document that `<<true` opens; a quoted delimiter (<<'true', <<\true) reads the body as it is, and an even run of backslashes folds nothing. The first sample
+# is a loop whose here-document the folded lines close, then the real `done`, a `true` command and a fixed wait that must be found (the physical-line search used
+# `true` for the delimiter and took the real `done` for text), and the same with <<- (the tabs at the start of the folded line are stripped); the second has the lines
+# of a quoted body, of a body with two backslashes, and of a <<- body whose second line has tabs (not stripped, so no fold makes the delimiter), where a `done` is text and
+# the wait in the loop is not a finding.
+mkdir -p "$T/lintfold"
+sed 's/SLEEP/sleep/g' > "$T/lintfold/test_fold.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: an unquoted here-document that two lines of a folded delimiter close, the done of the loop, then a fixed wait. Not run.
+. tests/hermetic.sh
+for item in one; do
+  cat <<true
+tr\
+ue
+done
+true
+SLEEP 1
+for item in one; do
+  cat <<-true
+	tr\
+ue
+done
+SLEEP 1
+EOF
+sed 's/SLEEP/sleep/g' > "$T/lintfold/test_foldquoted.sh" <<'EOF'
+#!/usr/bin/env bash
+# A sample for tests/test_hermetic.sh: quoted or unfolded here-document bodies hold a done that closes no loop. Not run.
+. tests/hermetic.sh
+for item in one; do
+  cat <<'true'
+tr\
+ue
+done
+true
+  cat <<\true
+tr\
+ue
+done
+true
+  cat <<true
+tr\\
+ue
+done
+true
+  SLEEP 0.1
+done
+for item in one; do
+  cat <<-true
+	tr\
+		ue
+x\
+	true
+done
+	true
+  SLEEP 0.1
+done
+EOF
+lint=$(python3 -I tests/hermetic_lint.py "$T/lintfold" 2>&1)
+[ "$(grep -c '^test_fold.sh:[0-9]*: sleep:' <<<"$lint")" = 2 ] && grep -q '^test_fold.sh:10: sleep:' <<<"$lint" && grep -q '^test_fold.sh:16: sleep:' <<<"$lint" \
+  && ok "lint: a fixed wait after a loop that the folded lines of an unquoted here-document delimiter (tr\\ ue, and with <<-) leave to a real done is found, two of two" || no "lint: folded here-document waits found: $lint"
+grep -q '^test_foldquoted.sh' <<<"$lint" && no "lint flags a wait in a loop whose quoted or unfolded here-document body holds a done: $(grep '^test_foldquoted' <<<"$lint")" \
+  || ok "lint: a quoted delimiter, an even run of backslashes and a <<- line that went on read the body as bash does: no fold, the done in the body closes no loop"
+python3 -I - <<'PY' && ok "lint: heredoc_bodies ends a body at the folded delimiter and keeps the physical line where it ended" || no "lint: heredoc_bodies folding"
+import sys
+sys.path.insert(0, "tests")
+import hermetic_lint as h
+lines = ["a", "tr\\", "ue", "z", "true"]
+assert h.heredoc_bodies(lines, 0, [(False, "true", False, True)]) == ([(0, 1)], 3)
+assert h.heredoc_bodies(lines, 0, [(False, "true", False, False)]) == ([(0, 4)], 5)
+PY
 
 # CONTRIBUTING.md lists the rules of the lint and the legacy lint: a rule added to the code must be named there
 missing=''

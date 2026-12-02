@@ -72,7 +72,7 @@ def lint(text):
 
 
 def files():
-    return sorted(p for g in GLOBS for p in glob.glob(os.path.join(ROOT, g)))
+    return sorted(p for g in GLOBS for p in glob.glob(os.path.join(glob.escape(ROOT), g)))
 
 
 class LintUnit(unittest.TestCase):

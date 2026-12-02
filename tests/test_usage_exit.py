@@ -43,7 +43,7 @@ class UsageLint(unittest.TestCase):
 
     def test_no_shell_script_ends_a_usage_line_with_a_plain_die(self):
         found = []
-        for path in sorted(glob.glob(os.path.join(ROOT, "lib", "*.sh"))):
+        for path in sorted(glob.glob(os.path.join(glob.escape(ROOT), "lib", "*.sh"))):
             with open(path, encoding="utf-8") as f:
                 found += ["%s:%d: %s" % (os.path.relpath(path, ROOT), n, line) for n, line in offenders(f.read())]
         self.assertEqual(found, [], "a usage error is usage_die (exit 2), not die (exit 1)")

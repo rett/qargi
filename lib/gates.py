@@ -280,7 +280,7 @@ def scan(gates, tree, not_gates=()):
             covers.setdefault(j, g["name"])
     skip = set(not_gates)
     found, bad, have, sure = [], 0, set(), True
-    files = sorted(glob.glob(os.path.join(tree, ".github", "workflows", "*.yml")) + glob.glob(os.path.join(tree, ".github", "workflows", "*.yaml")))
+    files = sorted(glob.glob(os.path.join(glob.escape(tree), ".github", "workflows", "*.yml")) + glob.glob(os.path.join(glob.escape(tree), ".github", "workflows", "*.yaml")))
     for f in files:
         rel = os.path.relpath(f, tree)
         try:

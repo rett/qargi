@@ -3721,6 +3721,31 @@ class HiddenPaths(unittest.TestCase):
                             "/dev/shm/s/qargi.XXXXXX", "/dev/shm/t"], capture_output=True, text=True)
         self.assertEqual((r.returncode, r.stderr), (0, ""))                                       # a runtime that declares nothing hides nothing
 
+    def test_hidden_prefix_of_names_the_prefix_a_place_lies_under_whatever_the_class_shows(self):
+        d = {"hidden_paths": self.HP}                                                             # HP shows the clone, OUT and TMP to a write run
+        self.assertEqual(P.hidden_prefix_of(d, "/hid/qargi-run.1"), "/hid")
+        self.assertEqual(P.hidden_prefix_of(d, "/hid"), "/hid")
+        self.assertIsNone(P.hidden_prefix_of(d, "/hidden/qargi-run.1"))                           # a whole path, not a string prefix
+        self.assertIsNone(P.hidden_prefix_of(d, "/srv/qargi-run.1"))
+        self.assertIsNone(P.hidden_prefix_of({}, "/hid/qargi-run.1"))                             # nothing declared: nothing hidden
+        self.assertIsNone(P.hidden_prefix_of(None, "/hid/qargi-run.1"))
+        link = tempfile.mkdtemp(prefix="hides.")
+        self.addCleanup(shutil.rmtree, link, True)
+        os.symlink("/hid", os.path.join(link, "to-hid"))
+        self.assertEqual(P.hidden_prefix_of(d, os.path.join(link, "to-hid", "qargi-run.1")), "/hid")   # by its real path too
+
+    def test_the_hides_verb_prints_the_prefix_of_the_shipped_codex_for_dev_shm_and_nothing_elsewhere(self):
+        def cli(runtime, path):
+            r = subprocess.run([sys.executable, "-I", os.path.join(LIB, "provider.py"), "hides", runtime, "local", path], capture_output=True, text=True)
+            return r.returncode, r.stdout, r.stderr
+        self.assertEqual(cli("codex", "/dev/shm/qargi-run.XXXXXX"), (0, "/dev\n", ""))
+        self.assertEqual(cli("codex", "/srv/scratch/qargi-run.XXXXXX"), (0, "", ""))
+        self.assertEqual(cli("claude-code", "/dev/shm/qargi-run.XXXXXX"), (0, "", ""))            # a runtime that declares nothing hides nothing
+        self.assertEqual(cli("codex", "/dev/shm/x")[0:2], (0, "/dev\n"))
+        r = subprocess.run([sys.executable, "-I", os.path.join(LIB, "provider.py"), "hides", "codex", "local"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("usage: qargi provider hides", r.stderr)
+
     def test_codex_hidden_paths_refuses_a_missing_members_sign_in_with_exit_2(self):
         home = tempfile.mkdtemp(prefix="home.")
         self.addCleanup(shutil.rmtree, home, True)

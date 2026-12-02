@@ -26,6 +26,11 @@ class Inspection(unittest.TestCase):
         self.git('-C', str(self.clone), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'base')
         self.git('-C', str(self.clone), 'update-ref', 'refs/remotes/origin/main', 'HEAD')
         self.gd = self.clone / '.git'
+        # qargi's own verify runs a suite with GIT_NO_REPLACE_OBJECTS=1; the control of the replacement test needs replacements active, so the fixture clears it
+        env = patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop('GIT_NO_REPLACE_OBJECTS', None)
 
     def git(self, *args):
         return subprocess.run([L.INSPECTION_GIT, *args], check=True, capture_output=True)

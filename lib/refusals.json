@@ -576,6 +576,16 @@
       "message": "the lane {lock} of {name} member runs is held by {holder} (for {age} s) and the wait of {wait} s ended: no member is started and no attempt is recorded",
       "next": {"lead": "start the run again when the lane is free: qargi local list --lanes shows the holder and the waiters; a longer --wait queues for longer, none queues without a bound (the default); the refusal used up no attempt, so no --again", "host": "start the run again when the lane is free: qargi local list --lanes shows the holder and the waiters; a longer --wait queues for longer, none queues without a bound (the default); the refusal used up no attempt, so no --again"}
     },
+    "clean-plain-resume-discard": {
+      "rule": "A cleanup that began as a plain clean is finished as a plain clean",
+      "why": "a plain clean keeps every side file of the run or stops with nothing removed; finished as a discard, a file it would have refused (one over 64 MiB, say) would be dropped although nobody decided to drop the run",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path"},
+      "message": "the cleanup of {run} began as a plain clean and is finished as one, so --discard is refused; nothing was removed",
+      "next": {"lead": "run qargi local clean {run} without --discard; a file it refuses (one over 64 MiB, say) is moved out of the directory it names first", "host": "run qargi local clean {run} without --discard; a file it refuses (one over 64 MiB, say) is moved out of the directory it names first"}
+    },
     "runtime-hidden-path": {
       "rule": "A member sees its clone, contract and OUT",
       "why": "a run whose member would not see what it works with starts and fails in a way that looks like the member's fault: the sandbox of some runtimes hides a place (a /dev of its own hides /dev/shm) that a scratch directory or a run's temporary directory may be in",
@@ -584,7 +594,7 @@
       "status": "planned",
       "fields": {"name": "label"},
       "message": "the member of this run on {name} would not see what it works with: the runtime's sandbox hides the place the run is in",
-      "next": {"lead": "prepare the run again with --scratch on another filesystem, for example a directory under your home such as ~/.cache/qargi-runs, or set QARGI_RUN_TMP to a directory on another filesystem", "host": "prepare the run again with --scratch on another filesystem, for example a directory under your home such as ~/.cache/qargi-runs, or set QARGI_RUN_TMP to a directory on another filesystem"}
+      "next": {"lead": "prepare the run again with --scratch on another filesystem, for example a directory under your home such as ~/.cache/qargi-runs; when only its TMP is hidden, prepare the run again: its TMP is then made on disk in the run", "host": "prepare the run again with --scratch on another filesystem, for example a directory under your home such as ~/.cache/qargi-runs; when only its TMP is hidden, prepare the run again: its TMP is then made on disk in the run"}
     },
     "ro-write-outside": {
       "rule": "A read-only run writes only OUT and TMP",
@@ -617,7 +627,7 @@
     },
     "ro-env-restricted": {
       "rule": "A read-only run does not assign the variables that decide what runs",
-      "why": "PATH, HOME, TMPDIR and the git and loader variables decide which program a command is",
+      "why": "PATH, HOME, TMPDIR and the git and loader variables decide which program a command is; a test is run without assigning TMPDIR: command dispatch sets it to the run's TMP, and an in-session member checks the TMPDIR it inherited",
       "class": "guard",
       "exit": 2,
       "status": "live",
@@ -625,7 +635,7 @@
       "message": "a read-only run may not assign this variable",
       "next": {"lead": "pass the path as an argument instead of assigning the variable", "host": "pass the path as an argument instead of assigning the variable"},
       "sites": [
-        {"verbs": ["guard"], "text": "[ro-env-restricted] qargi guard: under the read-only class NAME may not be assigned (inline, env, export, declare ...): the tools it runs read their programs and options from it, so a read-only member runs with the NAME it was given. A build, vet or test command with the environment it was given is not refused; leave the assignment out."}
+        {"verbs": ["guard"], "text": "[ro-env-restricted] qargi guard: under the read-only class NAME may not be assigned (inline, env, export, declare ...): the tools it runs read their programs and options from it, so a read-only member runs with the NAME it was given. A build, vet or test command with the environment it was given is not refused; leave the assignment out. Never assign TMPDIR: command dispatch sets it to the run's TMP; in-session, check the inherited TMPDIR before a test that writes."}
       ]
     },
     "member-push": {

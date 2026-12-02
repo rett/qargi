@@ -55,7 +55,7 @@
 19 python3 tests/test_tiers.py
 29 bash tests/test_marshal_flow.sh
 27 bash tests/test_release_publish.sh
-37 bash tests/test_release_site.sh
+318 bash tests/test_release_site.sh
 27 bash tests/test_release_assets.sh
 21 bash tests/test_release_after_steps.sh
 40 python3 tests/test_home.py
@@ -114,6 +114,9 @@
 1 bash tests/test_tool_copy.sh
 74 shellcheck -x -S warning lib/*.sh lib/conformance/*.sh bin/qargi install.sh tests/*.sh
 34 python3 tests/test_ci.py
+6 python3 tests/test_ci_carry.py
+12 python3 tests/test_ci_proof.py
+102 bash tests/test_finish_proof.sh
 0 python3 tests/test_gates.py
 58 bash tests/test_gates.sh
 0 python3 tests/test_backlog.py
@@ -130,6 +133,8 @@
 29 bash tests/test_release_unrelated.sh
 8 bash tests/test_release_snapshot_cycle.sh
 21 bash tests/test_local_concurrency.sh
+2 bash tests/test_keep_inventory.sh
+1 python3 tests/test_keep_files.py
 56 bash tests/test_local_bulk.sh
 18 bash tests/test_marshal_lease.sh
 0 python3 tests/test_docs_links.py

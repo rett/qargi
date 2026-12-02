@@ -111,18 +111,21 @@ verified() { local f; f=$(rec "$1"); [ -f "$f" ] && jq -r --arg c "$TESTCMD" --a
 # `local clean` accept a change of a run's refs that this journal explains, and name the verb, so the changes the lead made while
 # a run was out are not blamed on the executor. Append only, under flock; the guard (lib/guard.py) keeps an agent from writing it.
 # A failure here is a warning, never a failure of the verb: the work is done, only a later `local verify` would then want the lead's
-# changes explained. The one kind of line that no verb's own move stands behind is journal_reach's, below: the commits the lead made
+# changes explained. The call returns 0 then; a caller that must not claim a line it did not write passes the word strict (the 8th argument of journal_line, the 5th of journal_push) and gets the result of the append as
+# the return status (release site does, for the push of the site branch). The one kind of line that no verb's own move stands behind is journal_reach's, below: the commits the lead made
 # with git on a branch that a verb then deletes.
 journal_ref() { journal_line "$1" "$2" "${3:-}" "${4:-}" "$5" ''; }
-# journal_push REF OLD NEW VERB -> the same for a ref of origin that VERB just pushed (NEW empty: deleted there). The line also
+# journal_push REF OLD NEW VERB [STRICT] -> the same for a ref of origin that VERB just pushed (NEW empty: deleted there). The line also
 # carries remote "origin" and the origin URL as url_key writes it, so the run of a repository URL finds it. OLD is what origin had
 # (the remote-tracking ref after a fetch, or the live answer); when that was not so, the journal does not lead to origin's value
-# and verify names the change: the safe side.
+# and verify names the change: the safe side. It is called after the push that succeeded, by every verb that pushes (feature finish and push, release push, finish and
+# site, branch prune), and by ref note after the lead's own push: a push that failed is not journaled, so no line explains a move that was not made, and journal_steps
+# (lib/local.sh) reads the line from the start of a run on, like every other.
 journal_push() {
   local u; u=$(g remote get-url origin 2>/dev/null) || u=''
-  journal_line "$REPO" "$1" "${2:-}" "${3:-}" "$4" "$(url_key "$u")"
+  journal_line "$REPO" "$1" "${2:-}" "${3:-}" "$4" "$(url_key "$u")" '' "${5:-}"
 }
-# journal_line REPO REF OLD NEW VERB URL [WHY]: one line; with URL a ref of origin, with WHY the reason the lead gave (qargi ref record).
+# journal_line REPO REF OLD NEW VERB URL [WHY [STRICT]]: one line; with URL a ref of origin, with WHY the reason the lead gave (qargi ref record).
 # With OLD "-" the steps are read from standard input, one "OLD NEW" a line, and one journal line is written for each, all of REF and with
 # the same VERB, URL, WHY and time, appended together under one lock: the steps journal_reach writes (up to JOURNAL_REACH_MAX) cost one
 # append, not one each, and no other writer's line comes between them. One line is the same with one step.
@@ -139,8 +142,8 @@ journal_push() {
 # alone for the lock cases, from another directory, so neither a second function that journal_line called nor a path to a file of lib/ would be there.
 journal_line() {
   dry_stop journal_line
-  local repo ref=$2 verb=$5 zero=0000000000000000000000000000000000000000 f=${DA_STATE:-}/ref-journal.jsonl
-  if [ "${3:-}" != - ]; then journal_line "$1" "$2" - '' "$5" "$6" "${7:-}" <<<"${3:-$zero} ${4:-$zero}"; return 0; fi
+  local repo ref=$2 verb=$5 zero=0000000000000000000000000000000000000000 f=${DA_STATE:-}/ref-journal.jsonl jrc=0
+  if [ "${3:-}" != - ]; then journal_line "$1" "$2" - '' "$5" "$6" "${7:-}" "${8:-}" <<<"${3:-$zero} ${4:-$zero}"; return; fi
   repo=$(readlink -f "$1" 2>/dev/null) || repo=$1
   [ -n "${DA_STATE:-}" ] && case $ref in refs/heads/?*|refs/tags/?*) ;; *) false;; esac \
     && ( umask 077; flock 9 || exit 4
@@ -164,8 +167,8 @@ try:
     os.close(fd)
 except OSError as e:
     sys.exit("qargi: " + str(e))' "$f" ) 9> "$f.lock" \
-    || echo "qargi: warning: the ref journal could not be written for $ref ($verb)$([ $? != 4 ] || { command -v flock >/dev/null 2>&1 && echo ": flock on $f.lock failed" || echo ": the flock command (util-linux) is not installed"; }); a later 'qargi local verify' of a run prepared before this may not accept the change" >&2
-  return 0
+    || { jrc=$?; echo "qargi: warning: the ref journal could not be written for $ref ($verb)$([ "$jrc" != 4 ] || { command -v flock >/dev/null 2>&1 && echo ": flock on $f.lock failed" || echo ": the flock command (util-linux) is not installed"; }); a later 'qargi local verify' of a run prepared before this may not accept the change" >&2; }
+  [ -z "${8:-}" ] || [ "$jrc" = 0 ]   # best effort for every caller; a caller that passes STRICT (not an environment variable: nothing a user exports changes it) gets the append's own result (release site says whether the push was journaled)
 }
 # journal_warn_bad FILE -> nothing, or one line on stderr (once in a process) when FILE, the ref journal, has a line that is not JSON: a write that was
 # cut off, or an edit by hand. The readers of the journal skip such a line and read the others, so the one line is no reason to refuse every run; this says
@@ -391,7 +394,10 @@ on_exit() { squeue_release; history_end interrupted; marshal_hold_stop; busy_end
 trap on_exit EXIT   # the lease renewer never outlives the verb, whatever way it ended
 worktree() { # commit-ish -> a detached temporary worktree there (WT)
   WT=$(mktemp -d "$DA_STATE/release-wt.XXXXXX")
-  g worktree add -q --detach "$WT" "$1" 2>/dev/null || { rm -rf "$WT"; WT=''; die "could not make a temporary worktree of $1"; }
+  # This detached-worktree helper has these callers: feature verify, release verify, the release preflight and finish_check, the release site build, the join of master's history (release.sh) and merge_step (the merge of the finishing and syncing verbs).
+  # Other worktrees (feature start, bump and asset worktrees, review) are made with plain git worktree add, and the git merge of merge_step itself runs with the repository's replace objects (feature finish compares the tree it made).
+  # Without git's replace objects: a replacement of a blob or a tree below the root changes the bytes checked out while the commit's own tree id stays the same.
+  GIT_NO_REPLACE_OBJECTS=1 g worktree add -q --detach "$WT" "$1" 2>/dev/null || { rm -rf "$WT"; WT=''; die "could not make a temporary worktree of $1"; }
 }
 held() { g worktree list --porcelain | awk -v b="refs/heads/$1" '/^worktree /{w=substr($0,10)} $1=="branch" && $2==b {print w}' | head -1; }
 need_free() { # BRANCH... -> dies when one is checked out anywhere; for the project's main checkout it names the parking branch
@@ -774,7 +780,9 @@ suite_env_not_member() {
 # makes the status the command's; a refusal or a missing report is noted in ENV_DIR (refused, noreport) for suite_env_settle and the status is never 0.
 run_suite_cmd() {
   local cmd=$1 label=${2:-suite} rep rc=0 st route=scope
-  if [ -z "${SUITE_ENV:-}" ]; then run_clean "$WT" bash -c "$cmd"; return; fi
+  # git's replace objects are off for the command too (a suite that reads a tracked file with `git show` sees what the checkout holds); with the launcher the setting is made
+  # inside it, since the launcher builds the environment from an allowlist
+  if [ -z "${SUITE_ENV:-}" ]; then run_clean "$WT" env GIT_NO_REPLACE_OBJECTS=1 bash -c "$cmd"; return; fi
   rep=$ENV_DIR/$label.json
   local -a opt=()
   [ -z "${ENV_CPU_CODE:-}" ] || { opt=(--cpu-route no-scope --cpu-code "$ENV_CPU_CODE"); route=noscope; }
@@ -840,8 +848,31 @@ run_suite() { # the project's test command in the worktree WT, or the declared g
 # $DA_STATE/suite-logs/PROJECT.NAME.log (SUITE_LOG; mode 600; the last run of that name). The status is the suite's.
 # Under a waiver the token was claimed before the log is made (suite_env_claim_now: a losing verify must not clobber the winner's log), so a refusal here has spent it and
 # written its audit line, and its message says so.
+# checkout_state DIR -> 0 when git status of the checkout succeeds and reports no tracked change, 1 when it reports one, 2 when it fails. The capture lives in a local variable, so a
+# variable of the same name in the caller's environment (a verify.environment env_pass, say) is never overwritten before the suite starts.
+checkout_state() {
+  local changes
+  changes=$(GIT_NO_REPLACE_OBJECTS=1 git -C "$1" status --porcelain --untracked-files=no 2>/dev/null) || return 2
+  [ -z "$changes" ]
+}
 run_suite_logged() {
   local rc
+  # the tree the suite runs on, read in the worktree it runs in (record_suite writes it; it is never recomputed from a branch name later), without git's replace objects.
+  # A checkout hook (post-checkout) that left a tracked file changed before the suite starts means the suite does not run on that tree: the record then has no tree.
+  SUITE_TREE=$(GIT_NO_REPLACE_OBJECTS=1 git -C "$WT" rev-parse 'HEAD^{tree}' 2>/dev/null) || SUITE_TREE=''
+  # The tree is kept only when git status succeeds and says nothing. What the check cannot see: untracked or ignored files, a change hidden by an index flag (assume-unchanged,
+  # skip-worktree), and anything that changes the files after this moment. The entry of the history (HIST_TREE) is the tree of the requested head, read before the run, and is
+  # recorded whatever this check finds; finish reads the record of the run, not the history.
+  if [ -n "$SUITE_TREE" ]; then
+    checkout_state "$WT"
+    case $? in
+      0) ;;
+      1) echo "note: a checkout hook changed tracked files before the suite started: the run is recorded with no tree, so feature finish writes no proof line" >&2; SUITE_TREE='';;
+      *) echo "note: whether the checkout was clean before the suite started could not be established (git status failed): the run is recorded with no tree, so feature finish writes no proof line" >&2; SUITE_TREE='';;
+    esac
+  fi
+  # The suite and the gates run with GIT_NO_REPLACE_OBJECTS=1: the launcher sets it in the environment it builds (the readback has it in env_names and env_forced) and warns
+  # when verify.environment sets it to another value or passes it through; without the launcher run_suite_cmd sets it.
   SUITE_LOG=$DA_STATE/suite-logs/$PROJ.${1//\//_}.log
   GATES_FILE=$DA_STATE/suite-logs/$PROJ.${1//\//_}.gates.jsonl   # of this run, as the log is: two verifies at once keep their gate lists apart. Set here, not in run_gates: that runs in the pipeline's subshell
   ENV_DIR=''
@@ -861,7 +892,7 @@ run_suite_logged() {
   return "$rc"
 }
 # suite_piped -> run_suite with both streams through tee into the log; SUITE_RC is the suite's status (not tee's)
-SUITE_RC=0
+SUITE_RC=0 SUITE_TREE=''
 suite_piped() { run_suite 2>&1 | tee "$SUITE_LOG"; SUITE_RC=${PIPESTATUS[0]}; }
 # The history of the whole-suite runs (lib/history.py; docs/reference/history.md): one line for each run of feature verify and release verify, appended when the run
 # ends, and with the result interrupted when the verb ends before it had a verdict (the exit trap, on_exit). It is evidence and no gate: nothing here changes what a
@@ -873,7 +904,7 @@ HISTW=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/history_write.py
 HIST_PENDING='' HIST_VERB='' HIST_NAME='' HIST_BRANCH='' HIST_HEAD='' HIST_TREE='' HIST_START='' HIST_T0=0 HIST_LOAD0=''
 history_prepare() {
   HIST_VERB=$1 HIST_NAME=$2 HIST_BRANCH=$3 HIST_HEAD=$4
-  HIST_TREE=$(g rev-parse "$4^{tree}" 2>/dev/null) || HIST_TREE=''
+  HIST_TREE=$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse "$4^{tree}" 2>/dev/null) || HIST_TREE=''
 }
 history_arm() {
   local l=''
@@ -981,21 +1012,72 @@ suite_mode() {
   printf '%s' "$mode"
 }
 # record_suite BRANCH SHA RESULT SECONDS: the record of the last whole-suite run of BRANCH (the head, the verdict, when, the command, how
-# long it took and the mode the command names), which `release status` shows
+# long it took and the mode the command names), which `release status` shows. It also holds `tree`, the tree of the checkout the suite ran in
+# (run_suite_logged read it there), and `run`: "command" when the project's test command ran, "gates" when declared gates ran (as run_suite
+# chooses). `feature finish` reads both to write its proof line (proof_line).
 record_suite() {
-  local gj=null ej
+  local gj=null ej run=command
   # with declared gates the record also lists each gate's name, tier and result, in the order they ran
-  if [ -n "${GATES:-}" ]; then gj=$(jq -sc '.' "${GATES_FILE:-/dev/null}" 2>/dev/null) || gj='[]'; [ -n "$gj" ] || gj='[]'; fi
+  if [ -n "${GATES:-}" ]; then run=gates; gj=$(jq -sc '.' "${GATES_FILE:-/dev/null}" 2>/dev/null) || gj='[]'; [ -n "$gj" ] || gj='[]'; fi
   # with verify.environment the record also holds what the launcher applied (suite_env_record); off: no such member, the record is as it always was
   ej=$(suite_env_record) || die "the environment of the run cannot be recorded (see above); nothing is recorded"; [ -n "$ej" ] || ej=null
-  jq -nc --arg s "$2" --arg r "$3" --arg t "$(now)" --arg c "$TESTCMD" --argjson d "$4" --arg m "$(suite_mode "$TESTCMD")" --argjson g "$gj" --argjson e "$ej" \
-    '{sha:$s, result:$r, at:$t, command:$c, seconds:$d, mode:$m} + (if $g == null then {} else {gates:$g} end) + (if $e == null then {} else {environment:$e} end)' > "$(rec "$1")"
+  jq -nc --arg s "$2" --arg r "$3" --arg t "$(now)" --arg c "$TESTCMD" --argjson d "$4" --arg m "$(suite_mode "$TESTCMD")" --argjson g "$gj" --argjson e "$ej" --arg tr "${SUITE_TREE:-}" --arg run "$run" \
+    '{sha:$s, result:$r, at:$t, command:$c, seconds:$d, mode:$m} + (if $tr == "" then {} else {tree:$tr} end) + {run:$run} + (if $g == null then {} else {gates:$g} end) + (if $e == null then {} else {environment:$e} end)' > "$(rec "$1")"
 }
 # gates_line BRANCH -> "  gates: NAME pass, NAME fail, NAME not run" from the last record of BRANCH; nothing when the record lists no gate
 gates_line() {
   local f l; f=$(rec "$1"); [ -f "$f" ] || return 0
   l=$(jq -r '(.gates // []) | if length == 0 then empty else map("\(.name) \(.result)") | join(", ") end' "$f" 2>/dev/null) || return 0
   [ -z "$l" ] || echo "  gates: $l"
+}
+# proof_line BRANCH HEAD -> PROOF_LINE and PROOF_WHY (called directly, never in $( ): a subshell would lose them). The proof line of `feature finish` (docs/flow/git-flow.md,
+# .github/proof.py reads it in CI): one line of ASCII, at most 400 bytes, what the verify record of BRANCH says of its head, as a claim and no proof:
+#   [qargi-proof] v1 tree TREE head HEAD result pass at YYYYMMDDTHHMMSSZ seconds N qargi VERSION run command|gates suite SHA256 env 16HEX|none
+# suite is the sha256 of the record's command (run command) or of its gate identity, jq -cjS '[.gates[] | {name, tier, result}]' (run gates); env is the first 16 hex of the
+# sha256 of the record's verify.environment id. PROOF_LINE is empty, and PROOF_WHY is the first condition that failed, unless the record is one qargi would stand behind:
+# it names the tree of HEAD now, the project's current command (or declared gates), the current verify.environment, and its time and seconds are well formed.
+# The record file is read once, into one snapshot.
+PROOF_LINE='' PROOF_WHY=''
+PROOF_CLAIM='[claim] The line above is what qargi feature finish read from its verify record and it proves nothing by itself.'
+proof_line() {
+  local f snap fields cmd sha result tree run at secs envid gstate hastree want ver suite envd mark=$'\x1f'
+  local -a vl=()
+  PROOF_LINE='' PROOF_WHY=''
+  f=$(rec "$1")
+  [ -f "$f" ] || { PROOF_WHY='no verify record'; return 0; }
+  snap=$(jq -c 'select(type == "object")' "$f" 2>/dev/null) || snap=''
+  [ -n "$snap" ] && [ "$(wc -l <<<"$snap")" = 1 ] || { PROOF_WHY='the verify record is malformed'; return 0; }
+  # every field starts with a mark, so that an empty one is not lost when the line is split
+  fields=$(jq -r --arg m "$mark" 'def s: if type == "string" then . else "" end;
+    [ ($m + (.sha | s)), ($m + (.result | s)), ($m + (.tree | s)), ($m + (.run | s)), ($m + (.at | s)),
+      ($m + (.seconds | if type == "number" and . >= 0 and . == floor and . < 1e12 then tostring else "" end)),
+      ($m + ((.environment // {}) | (.id? // "") | s)),
+      ($m + (if (.gates | type) == "array" and (.gates | length) > 0 then (if all(.gates[]; .result == "pass") then "pass" else "other" end) else "none" end)),
+      ($m + (if has("tree") then "yes" else "" end)) ] | join("")' <<<"$snap" 2>/dev/null) || { PROOF_WHY='the verify record is malformed'; return 0; }
+  fields=${fields#"$mark"}
+  IFS=$mark read -r sha result tree run at secs envid gstate hastree <<<"$fields"
+  cmd=$(jq -j '(.command | if type == "string" then . else "" end) + "x"' <<<"$snap" 2>/dev/null) || cmd='x'; cmd=${cmd%x}
+  [ "$sha" = "$2" ] && [ "$result" = pass ] || { PROOF_WHY='the verify record is not a pass at the head'; return 0; }
+  [ -n "$hastree" ] || { PROOF_WHY='the verify record has no tree (verify again with this qargi)'; return 0; }
+  want=$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse "$2^{tree}" 2>/dev/null) || want=''
+  [[ $tree =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] && [ "$tree" = "$want" ] || { PROOF_WHY='the recorded tree is not the tree of the head'; return 0; }
+  case $run in
+    command) [ "$cmd" = "$TESTCMD" ] && [ -z "${GATES:-}" ] || run='';;
+    gates) [ "$gstate" = pass ] && [ -n "${GATES:-}" ] || run='';;
+    *) run='';;
+  esac
+  [ -n "$run" ] || { PROOF_WHY="the verify record does not match the project's test command or gates"; return 0; }
+  [ "$envid" = "${SUITE_ENV_ID:-}" ] || { PROOF_WHY='the verify record has another verify.environment'; return 0; }
+  if ! [[ $at =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || ! date -u -d "$at" +%s >/dev/null 2>&1 || ! [[ $secs =~ ^[0-9]+$ ]]; then
+    PROOF_WHY='the verify record is malformed'; return 0
+  fi
+  mapfile -t vl < "$QARGI_TOOL/VERSION" 2>/dev/null || vl=()
+  ver=${vl[0]:-}
+  if [ "${#vl[@]}" != 1 ] || [ "${#ver}" -gt 80 ] || ! [[ $ver =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then PROOF_WHY='the qargi version is unreadable'; return 0; fi
+  if [ "$run" = command ]; then suite=$(printf '%s' "$cmd" | sha256sum | cut -d' ' -f1)
+  else suite=$(jq -cjS '[.gates[] | {name, tier, result}]' <<<"$snap" | sha256sum | cut -d' ' -f1); fi
+  envd=none; [ -z "$envid" ] || envd=$(printf '%s' "$envid" | sha256sum | cut -c1-16)
+  PROOF_LINE="[qargi-proof] v1 tree $tree head $sha result pass at ${at//[-:]/} seconds $secs qargi $ver run $run suite $suite env $envd"
 }
 wcommit() { dry_stop wcommit; git -C "$WT" commit -q "$@" || die "the commit failed (is a git user.name and user.email set?)"; }
 
@@ -1006,8 +1088,10 @@ wcommit() { dry_stop wcommit; git -C "$WT" commit -q "$@" || die "the commit fai
 # --resolved: the commit is used if it is a merge of exactly INTO_SHA and FROM, with nothing left unmerged. Running the command
 # again without --resolved while a resolution is waiting is refused, not overwritten. LABEL (default FROM) is what the messages call FROM: a commit
 # that is only a sha, like the tagged master merge commit, is named by its tag.
+# MERGE_MSG_FILE (empty unless a caller sets it; only feature finish does) names the file that holds the whole message instead of MESSAGE.
 # The merge runs with rerere off: with rerere.enabled in the repository git resolves a conflict from its cache, stages the file, leaves no
 # unmerged path and still exits non-zero, which would read as a failure without a conflict. A conflict is always one the lead resolves here.
+MERGE_MSG_FILE=''
 merge_step() {
   local into=$1 from=$2 key=$3 msg=$4 label=${5:-$2} dir from_sha files out donef di df dm
   dir=$DA_STATE/conflicts/$PROJ-$key; donef=$dir.done
@@ -1032,8 +1116,20 @@ merge_step() {
   fi
   rm -f "$donef"
   worktree "$into"
-  if out=$(git -C "$WT" -c rerere.enabled=false merge -q --no-ff "$from" -m "$msg" 2>&1); then MERGED=$(git -C "$WT" rev-parse HEAD); cleanup; return 0; fi
+  # with MERGE_MSG_FILE (feature finish, with a proof line) the message is that file, byte for byte: no shortlog (merge.log), no cleanup of the lines
+  local -a margs=(-m "$msg")
+  [ -z "${MERGE_MSG_FILE:-}" ] || margs=(--no-log --cleanup=verbatim -F "$MERGE_MSG_FILE")
+  if out=$(git -C "$WT" -c rerere.enabled=false merge -q --no-ff "${margs[@]}" "$from" 2>&1); then MERGED=$(git -C "$WT" rev-parse HEAD); cleanup; return 0; fi
   files=$(git -C "$WT" diff --name-only --diff-filter=U)
+  if [ -z "$files" ] && [ -n "${MERGE_MSG_FILE:-}" ]; then
+    # a failure with no conflict while the message was the proof line's file: a hook (commit-msg, pre-merge-commit) may have refused the line, so the merge is made once more with the subject alone,
+    # which is the merge finish makes when a hook edits the claim. A failure of that merge too is a failure as for any merge; a conflict stays a conflict.
+    git -C "$WT" merge --abort >/dev/null 2>&1 || git -C "$WT" reset -q --hard >/dev/null 2>&1
+    echo "note: the merge with the proof line failed (${out%%$'\n'*}); the merge is made with the subject alone, no proof line; CI decides as for any push" >&2
+    rm -f "$MERGE_MSG_FILE"; MERGE_MSG_FILE=''
+    if out=$(git -C "$WT" -c rerere.enabled=false merge -q --no-ff -m "$msg" "$from" 2>&1); then MERGED=$(git -C "$WT" rev-parse HEAD); cleanup; return 0; fi
+    files=$(git -C "$WT" diff --name-only --diff-filter=U)
+  fi
   if [ -z "$files" ]; then cleanup; die "merging $from failed without a conflict: $out"; fi
   mkdir -p "$DA_STATE/conflicts"
   g worktree move "$WT" "$dir" >/dev/null 2>&1 || { cleanup; die "the merge of $label conflicts, and the worktree to resolve it in could not be kept; nothing was changed"; }

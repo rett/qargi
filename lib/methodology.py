@@ -29,7 +29,8 @@ output is the template's {{^gates}} part, which is what it was before gates exis
 Development environment section) or "targets" (the file holds the bootstrap and doctor targets of a task runner): project attach
 and adopt then treat the entry as present when the repository already has the piece in another file.
 The optional after_release list names the steps that follow a release, each {id, when, next, help}: `qargi release finish` ends with
-"next: NEXT" ({version} replaced) for each step whose `when`, a dotted project answer such as site.enabled, is true.
+"next: NEXT" ({version} replaced) for each step whose `when`, a dotted project answer such as site.enabled, is true. It does so
+when finish runs under its own plan; under the release cut it does the site step itself.
 """
 import json, os, re, sys, datetime
 
