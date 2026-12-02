@@ -2842,6 +2842,20 @@ class RefJournal(HookCase):
                       "cd %s && echo y >> ref-journal.jsonl" % self.state, "echo y >> to-journal", "bash -c 'echo y >> %s'" % j,
                       "echo y >> $QARGI_STATE/ref-journal.jsonl", "sudo rm %s" % j, "touch %s.lock" % j, "dd if=/dev/zero of=%s" % j])
 
+    def test_a_glob_that_matches_a_file_beside_the_journal_is_refused(self):
+        """A glob of a write is judged path by path as the path written out is: a rotated file beside the journal that the glob matches (`*.1`), in the state
+        directory or through a link in the clone to it, is the journal's own (glob_reaches compared the matches with the protected roots only)."""
+        with open(self.jn + ".1", "w") as f:
+            f.write("{}\n")
+        os.symlink(self.state, os.path.join(self.clone, "st"))
+        for c in ("echo x > %s/*.1" % self.state, "rm -f %s/ref-*.1" % self.state, "echo x > st/*.1", "rm -f s?/*.1", "tee s*/*.1 < /dev/null"):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 2, (c, res.stderr))
+            self.assertIn("ref-journal.jsonl", res.stderr, c)
+        for c in ("echo x > %s/*.md" % self.state, "rm -f st/other*", "cat s*/*.1"):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 0, (c, res.stderr))
+
     def test_reads_and_look_alikes_stay_allowed(self):
         j = self.jn
         for c in ("cat %s" % j, "grep -n agent %s" % j, "jq -c . %s" % j, "tail -n 5 %s" % j, "cp %s %s/run/out/j.jsonl" % (j, self.t),
@@ -5100,6 +5114,53 @@ class RunRecord(HookCase):
                  if r.returncode != 0 and not c.startswith("cp ability")]
         self.assertEqual(wrong, [])
 
+    def test_a_glob_that_matches_a_link_to_the_record_is_the_record(self):
+        """A glob that matches a link to a record file is checked as the link written out is: with a link lnk in the clone to the run's ability, `printf x > l*`
+        was allowed while `printf x > lnk` was refused (the glob's names were compared with the record's, and the link not followed). Also a link to the run
+        directory as the target of a copy, and a link among 5000 plain files. (In a directory of the clone of its own: the fixture's clone links to the library.)"""
+        w = os.path.join(self.clone, "w")
+        os.makedirs(os.path.join(w, "src"))
+        os.symlink(os.path.join(self.run_dir, "ability"), os.path.join(w, "lnk"))
+        os.symlink(self.run_dir, os.path.join(w, "rl"))
+        big = os.path.join(w, "big")
+        os.makedirs(big)
+        for k in range(5000):
+            open(os.path.join(big, "f%04d" % k), "w").close()
+        os.symlink(os.path.join(self.run_dir, "refs.before"), os.path.join(big, "f2500x"))
+        refused = ("printf x > l*", "printf x > ln?", "printf x > lnk", "cp /etc/hostname l*", "tee l* < /dev/null", "rm -f l*", "sed -i s/a/b/ ln?", "mv ln? /tmp/gone",
+                   "cp -r src/. r?", "tee big/* < /dev/null", "printf x > big/f2500*", "rm -f big/f25*")
+        for c, r in self.table(refused, cwd=w, cls=None):
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("[member-run-record]", r.stderr, c)
+        allowed = ("cat l*", "ls ln?", "grep -n x ln?", "printf x > s*/new.go", "tee big/f00* < /dev/null", "rm -f big/f1*")
+        for c, r in self.table(allowed, cwd=w, cls=None):
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+        with open(os.path.join(self.run_dir, "ability")) as f:
+            self.assertEqual(f.read(), "build\n")
+
+    def test_a_glob_that_matches_the_run_directory_or_one_above_it_is_refused(self):
+        """Each path a glob matches is checked as the path written out is, for the run directory too: a copy into `../../../ru?` (the run directory, no link on
+        the way) and a removal or a move through a link to a directory that holds the run (`rm -rf u?`, as `rm -rf up`) are refused."""
+        w = os.path.join(self.clone, "w")
+        os.makedirs(os.path.join(w, "src"))
+        outer = os.path.join(self.t, "outer")
+        run2 = os.path.join(outer, "run2")
+        for d in ("clone/w", "out"):
+            os.makedirs(os.path.join(run2, d))
+        for name in ("ability", "refs.before"):
+            with open(os.path.join(run2, name), "w") as f:
+                f.write("build\n" if name == "ability" else "")
+        w2 = os.path.join(run2, "clone", "w")
+        os.symlink(outer, os.path.join(w2, "up"))
+        for c, cwd in (("cp -r src/. ../../../ru?", w), ("rm -rf ../../../r?n", w), ("mv ../../../ru? /tmp/gone", w), ("rm -rf up", w2), ("rm -rf u?", w2),
+                       ("mv u? /tmp/gone", w2), ("rm -rf ./u*", w2)):
+            r = self.call("Bash", {"command": c}, cwd, None)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("[member-run-record]", r.stderr, c)
+        for c, cwd in (("cp -r src/. ../../../pr?j", w), ("rm -rf ../../out/tmp*", w), ("ls u?", w2), ("rm -rf u?/notes", w2)):
+            r = self.call("Bash", {"command": c}, cwd, None)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
     def test_a_glob_that_names_no_record_file_here_is_not_the_record(self):
         for c in ("rm -rf clone/build/*", "rm -f clone/*.o", "echo x > clone/n*.txt", "rm -f out/ab*"):
             self.assertEqual(self.call("Bash", {"command": c}, self.run_dir, None).returncode, 0, c)
@@ -5381,13 +5442,13 @@ class MoveBesideUnderShm(MoveBeside):
 
 class GlobBound(HookCase):
     """The key checks used to expand a glob to the end: `cat /*/*/*/*/*/*` took 106 seconds, five times the time the hook has. A glob is expanded by reading
-    at most GLOB_ENTRIES directory entries; a pattern that needs more is refused."""
+    at most GLOB_DIRS directories, following at most GLOB_LINKS links and reading at most GLOB_ENTRIES entries; a pattern that needs more is refused."""
     setUp, tearDown, bash = Skills.setUp, Skills.tearDown, Skills.bash
     call = Skills.call
 
     def test_a_wide_glob_is_refused_in_seconds_not_minutes(self):
         for c in ("cat /*/*/*/*/*/*", "grep -r x /*/*/*/*/*/*/*/*", "cat /*/*/*/*/*/*/*/*/zzz_not_here", "cp -r /*/*/*/*/*/* /tmp/x"):
-            with self.budget(READINGS):                               # it took minutes: the entries read are bounded, not the time
+            with self.budget(READINGS):                               # it took minutes: the directories read and the links followed are bounded, not the time
                 r = self.bash(c)
             self.assertNotIn(BUDGET_REFUSAL, r.stderr, c)
             self.assertEqual(r.returncode, 2, c)
@@ -5402,6 +5463,61 @@ class GlobBound(HookCase):
             self.assertEqual(self.bash(c).returncode, 2, c)
         for c in ("cat %s/cred*/other_*" % self.conf, "ls %s/*" % self.clone, "grep -n x %s/skills/*/*" % self.clone):
             self.assertEqual(self.bash(c).returncode, 0, c)
+
+    def key(self):
+        cred = os.path.join(self.conf, "credentials")
+        os.makedirs(cred)
+        with open(os.path.join(cred, "marshal_ed25519"), "w") as f:
+            f.write("k\n")
+        return cred
+
+    def test_a_link_to_the_key_behind_many_matches_is_found(self):
+        """The key checks expanded a glob to 200 matches and dropped the rest without a word: with 250 files in a/ and a link zz in the clone to the
+        credentials directory, `cat */*` was allowed while `cat zz/*` was refused (and `cat */*/*` with zz to the configuration directory). Every match is
+        read now."""
+        cred = self.key()
+        w = os.path.join(self.clone, "w")                                 # the clone of the fixture has a link to / (>r): a glob of it from there is too broad
+        for k in range(250):
+            os.makedirs(os.path.join(w, "a", "d%03d" % k))
+            open(os.path.join(w, "a", "f%03d" % k), "w").close()
+            open(os.path.join(w, "a", "d%03d" % k, "x"), "w").close()
+        zz = os.path.join(w, "zz")
+        for target, cmds in ((cred, ("cat */*", "cat */marshal*", "cat zz/*", "cp -r */* /tmp/x", "grep -n x */m*")),
+                             (self.conf, ("cat */*/*", "cat zz/*/*", "cat */cred*/*"))):
+            os.symlink(target, zz)
+            for c in cmds:
+                r = self.call("Bash", {"command": c}, cwd=w)
+                self.assertEqual(r.returncode, 2, (c, r.stderr))
+                self.assertIn("signing key", r.stderr, c)
+            os.remove(zz)
+
+    def test_a_link_to_the_key_among_many_plain_files_is_found_and_a_read_of_them_allowed(self):
+        """The walk is bounded by the links it follows, not by plain entries: a read of 9000 plain files, or of 60 directories of 100, is allowed (it was
+        refused as too broad past 4000 entries, or read only the first 200 matches), and a link to the key, or to the credentials directory, among 5000
+        plain files is found."""
+        cred = self.key()
+        big = os.path.join(self.clone, "big")
+        os.makedirs(big)
+        for k in range(9000):
+            open(os.path.join(big, "f%04d.o" % k), "w").close()
+        for d in range(60):
+            os.makedirs(os.path.join(self.clone, "src", "d%02d" % d))
+            for k in range(100):
+                open(os.path.join(self.clone, "src", "d%02d" % d, "f%03d.c" % k), "w").close()
+        for c in ("cat big/*.o", "rm -f big/*.o", "rm -rf big/*", "cat src/*/*.c", "grep -n x src/*/*", "cp -r src/*/* /tmp/x"):
+            with self.budget(READINGS // 20):
+                r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+        for k in range(5000, 9000):
+            os.remove(os.path.join(big, "f%04d.o" % k))
+        os.symlink(os.path.join(cred, "marshal_ed25519"), os.path.join(big, "f2500x.o"))
+        os.symlink(cred, os.path.join(big, "zc"))
+        os.symlink(os.path.join(cred, "marshal_ed25519"), os.path.join(self.clone, "src", "d30", "f050x.c"))
+        for c in ("cat big/*.o", "cat big/*", "cat big/*/marshal*", "cp -r big/* /tmp/x", "cat src/*/*.c"):
+            with self.budget(READINGS // 20):
+                r = self.bash(c)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("signing key", r.stderr, c)
 
 
 class BraceBudget(HookCase):
@@ -5530,23 +5646,98 @@ class GlobsAndProtectedRoots(HookCase):
             os.remove(link)
 
     def test_following_a_glob_is_bounded_on_a_large_directory(self):
-        """Following the paths a glob of a write matches reads the directories as the key checks do: a directory of 3000 entries costs a small part of the budget
-        (counted in readings, no clock) and stays allowed, and one past GLOB_ENTRIES is refused as too broad rather than slow."""
+        """Following the paths a glob of a write matches reads the directories as the key checks do: a directory of 3000 entries, or of 9000 (past the 4000
+        entries that used to be refused), costs a small part of the budget (counted in readings, no clock) and stays allowed; a directory of more links than
+        GLOB_LINKS is refused as too broad rather than slow."""
         big = os.path.join(self.clone, "big")
         os.makedirs(big)
-        for k in range(3000):
-            open(os.path.join(big, "f%04d.o" % k), "w").close()
-        for c in ("rm -f big/*.o", "rm -rf big/*", "echo x > big/f*/x", "mv big/f0* /tmp/gone"):
-            with self.budget(READINGS // 20):
-                r = self.bash(c)
-            self.assertEqual(r.returncode, 0, (c, r.stderr))
-        for k in range(3000, 4200):
-            open(os.path.join(big, "f%04d.o" % k), "w").close()
+        for n in (3000, 9000):
+            for k in range(len(os.listdir(big)), n):
+                open(os.path.join(big, "f%04d.o" % k), "w").close()
+            for c in ("rm -f big/*.o", "rm -rf big/*", "echo x > big/f*/x", "mv big/f0* /tmp/gone"):
+                with self.budget(READINGS // 20):
+                    r = self.bash(c)
+                self.assertEqual(r.returncode, 0, (n, c, r.stderr))
+        lk = os.path.join(self.clone, "lk")
+        os.makedirs(lk)
+        for k in range(self.J.m.GLOB_LINKS + 1):
+            os.symlink(os.path.join(big, "f%04d.o" % k), os.path.join(lk, "l%04d" % k))
         with self.budget(READINGS):
-            r = self.bash("rm -f big/*.o")
+            r = self.bash("rm -f lk/*")
         self.assertNotIn(BUDGET_REFUSAL, r.stderr)
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn("too many directories", r.stderr)
+        self.assertIn("symbolic links to follow", r.stderr)
+
+    def test_a_write_glob_over_a_large_ordinary_tree_is_allowed(self):
+        """Following the matches of a write glob reads each directory once and follows only its links: 60 directories of 100 files (6000 entries, more than the
+        4000 the walk used to read before it refused) cost a small part of the budget and stay allowed."""
+        for d in range(60):
+            os.makedirs(os.path.join(self.clone, "src", "d%02d" % d))
+            for k in range(100):
+                open(os.path.join(self.clone, "src", "d%02d" % d, "f%03d.c" % k), "w").close()
+        for c in ("rm -f src/*/*.c", "rm -rf src/*/*", "echo x > src/d*/notes", "mv src/*/f00* /tmp/gone"):
+            with self.budget(READINGS // 20):
+                r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
+    def test_a_link_among_many_plain_entries_is_still_followed(self):
+        """The plain entries of a directory are not what bounds the walk: a link to ~/.claude among 5000 plain files is found, and a write through it refused
+        as a protected location (not as a glob too broad to check)."""
+        big = os.path.join(self.clone, "big")
+        os.makedirs(big)
+        for k in range(5000):
+            open(os.path.join(big, "f%04d" % k), "w").close()
+        os.symlink(os.path.join(self.home, ".claude"), os.path.join(big, "lnk"))
+        for c in ("rm -rf big/*/skills", "echo x > big/l*/skills/x/SKILL.md", "rm -rf big/*/sk*"):
+            with self.budget(READINGS // 20):
+                r = self.bash(c)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("protected location", r.stderr, c)
+
+    def test_the_walk_is_bounded_by_the_links_it_follows_and_the_directories_it_reads(self):
+        """Past GLOB_LINKS links followed, or GLOB_DIRS directories looked into, a write glob is refused as too broad, the bound it passed named; at the link
+        bound it is allowed. (The bounds are lowered here so the fixture stays small; the directories of the literal path to the tree count too, so the
+        directory bound is shown below the 61 the glob reads.)"""
+        G = self.J.m
+        real = G.GLOB_LINKS, G.GLOB_DIRS
+        lk, tree = os.path.join(self.clone, "lk"), os.path.join(self.clone, "tree")
+        os.makedirs(lk)
+        for k in range(101):
+            os.symlink(os.path.join(self.clone, "skills"), os.path.join(lk, "l%03d" % k))
+        for d in range(60):
+            os.makedirs(os.path.join(tree, "d%02d" % d))
+        try:
+            G.GLOB_LINKS = 101
+            for c in ("rm -f lk/*", "rm -rf tree/*/*"):
+                r = self.bash(c)
+                self.assertEqual(r.returncode, 0, (c, r.stderr))
+            G.GLOB_LINKS, G.GLOB_DIRS = 100, 60
+            for c, bound in (("rm -f lk/*", "more than 100 symbolic links to follow"), ("rm -rf tree/*/*", "more than 60 directories to read")):
+                with self.budget(READINGS):
+                    r = self.bash(c)
+                self.assertNotIn(BUDGET_REFUSAL, r.stderr)
+                self.assertEqual(r.returncode, 2, (c, r.stderr))
+                self.assertIn("too many directories", r.stderr, c)
+                self.assertIn(bound, r.stderr, c)
+        finally:
+            G.GLOB_LINKS, G.GLOB_DIRS = real
+
+    def test_a_glob_match_is_judged_as_the_path_written_out(self):
+        """Each path a write glob matches is judged by its real path with the predicate the path written out gets (protected), not against the named roots
+        only: through a link in the clone to another project's .claude (`rm -rf l*/skills`, as `rm -rf lnk/skills`), and without a link, a project's skills
+        directory found by its components (`rm -rf PROJ/.claude/s*`, as `rm -rf PROJ/.claude/skills`)."""
+        os.symlink(os.path.join(self.proj, ".claude"), os.path.join(self.clone, "pl"))
+        p = self.proj
+        for c in ("rm -rf p?/skills", "rm -rf pl/skills", "echo x > p*/skills/p/SKILL.md", "rm -rf ./p*/sk*", "mv p?/skills /tmp/gone", "rm -rf p?",
+                  "rm -rf %s/.claude/s*" % p, "rm -rf %s/.c*" % p, "echo x > %s/.claude/sk*/p/SKILL.md" % p, "rm -rf %s/*" % p, "mv %s/.claude/sk* /tmp/gone" % p):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("skills", r.stderr, c)
+        for c in ("rm -rf p?/notes", "echo x > p*/notes", "ls p?/skills", "cat p*/skills/p/*", "rm -f %s/src/*" % p, "rm -rf %s/src/*" % p, "echo x > %s/.claude/notes*" % p,
+                  "rm -f .claude/skills/p/*", "rm -rf .c*/skills"):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_a_glob_that_cannot_is_not(self):
         for c in ("rm -rf %s/build/*" % self.clone, "echo x > %s/skills/*/note" % self.clone, "rm -f %s/.claude/skills/p/*" % self.clone, "ls %s/.claude/*" % self.home,
