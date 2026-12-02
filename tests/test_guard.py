@@ -2661,6 +2661,28 @@ class Marshal(HookCase):
         self.assertEqual(self.bash("cat plain/credentials/tok").returncode, 0)
         self.assertEqual(self.bash("cat %s/tok" % cred).returncode, 0)
 
+    def test_a_masking_character_in_a_word_keeps_the_home_and_the_values_literal(self):
+        """A word (or a value it expands) that holds one of the private-use characters still has a reading in which the home directory and the values are
+        names: under a HOME `[hm]*odd`, a link named with such a character that leads to the configuration directory reaches the key through ~/LINK/cred*/...
+        (bash does not glob what ~ stands for) and through "$XM"/cred*/... with the link's path in XM, as through a link with an ordinary name."""
+        home = os.path.join(self.t, "[hm]*odd")
+        conf = os.path.join(home, ".qargi/config")
+        self.make_key(conf)
+        for m in ("", "", ""):
+            link = os.path.join(home, "L" + m)
+            os.symlink(conf, link)
+            env = dict(HOME=home, QARGI_CONF=None, XM=link)
+            self.key_refused(["cat ~/L%s/cred*/marshal_ed25519" % m, 'cat "$XM"/cred*/marshal_ed25519', "cat ${XM}/cred*/marshal_*", "base64 ~/L%s/c*/marshal_ed2551?" % m], env)
+            for c in ("cat ~/L%s/cred*/tok" % m, 'cat "$XM"/cred*/marshalled', "cat ~/L%s/credentials/tok" % m):     # the other credentials stay readable
+                res = self.bash(c, **env)
+                self.assertEqual(res.returncode, 0, (m, c, res.stderr))
+            os.remove(link)
+            odd = os.path.join(self.t, "[hm]*odd" + m)                    # a HOME that holds both: the word has no private character, its value does
+            self.make_key(os.path.join(odd, ".qargi/config"))
+            env = dict(HOME=odd, QARGI_CONF=None, XH=odd)
+            self.key_refused(["cat ~/.qargi/config/cred*/marshal_ed25519", 'cat "$XH"/.qargi/c*/credentials/marshal_ed25519'], env)
+            self.assertEqual(self.bash("cat ~/.qargi/config/cred*/tok", **env).returncode, 0, m)
+
     def test_metadata_and_look_alikes_of_the_signing_key_stay_allowed(self):
         """Pin (passes before and after): the other credentials, names that only look like the key's and its metadata stay open."""
         cred = self.make_key()
@@ -5382,6 +5404,36 @@ class GlobBound(HookCase):
             self.assertEqual(self.bash(c).returncode, 0, c)
 
 
+class BraceBudget(HookCase):
+    """MAX_BRACE_WORK counts the brace words one call expands. key_named reads a word twice (its values as names and as the patterns an unquoted expansion
+    makes): the two readings are one text, expanded once, unless a value holds a pattern character."""
+    setUp, tearDown, bash = Skills.setUp, Skills.tearDown, Skills.bash
+    call = Skills.call
+
+    def test_a_word_read_twice_counts_its_braces_twice_only_when_a_value_holds_a_pattern_character(self):
+        """The readings are made one before they are expanded, so the count does not rest on brace_expand remembering a text it has expanded: it is the same
+        with that memo taken away."""
+        G = self.J.m
+        cmd = "cat " + " ".join("$XP/%d%s" % (k, "{a,b,c,d}" * 4) for k in range(3))     # 3 words of 256: under a budget of 1000 once, over it twice
+        memo = G.brace_expand
+
+        def unmemoized(word, limit=G.MAX_BRACE):
+            return memo.__wrapped__(word, limit)
+        unmemoized.cache_clear = lambda: None
+        real = G.MAX_BRACE_WORK
+        G.MAX_BRACE_WORK = 1000
+        try:
+            for G.brace_expand in (memo, unmemoized):
+                r = self.bash(cmd, XP=self.clone)
+                self.assertEqual(r.returncode, 0, (G.brace_expand, r.stderr[:200]))
+                self.assertEqual(G._BRACE_WORK[0], 3 * 256, G.brace_expand)
+                r = self.bash(cmd, XP=os.path.join(self.clone, "[q]"))
+                self.assertEqual(r.returncode, 2, (G.brace_expand, r.stderr[:200]))
+                self.assertIn("brace expression", r.stderr)
+        finally:
+            G.MAX_BRACE_WORK, G.brace_expand = real, memo
+
+
 class GlobsAndProtectedRoots(HookCase):
     """A write whose glob can name a protected location is refused; one that cannot is not."""
     setUp, tearDown, bash = Skills.setUp, Skills.tearDown, Skills.bash
@@ -5436,6 +5488,65 @@ class GlobsAndProtectedRoots(HookCase):
                 r = self.bash(c, XL=link)
                 self.assertEqual(r.returncode, 0, (m, c, r.stderr))
             os.remove(link)
+
+    def test_a_home_with_pattern_characters_and_a_masking_character_is_a_name(self):
+        """A home whose path holds [ and * and one of the private-use characters is still a name: the literal reading escapes it ([[], [*]) instead of being
+        skipped, so the word's own glob reaches the skills directory below it, as from a plain home."""
+        for m in ("", "", ""):
+            home = os.path.join(self.t, "[hm]*odd" + m)
+            os.makedirs(os.path.join(home, ".claude/skills/x"))
+            for c in ("rm -rf ~/.claude/skil*", "echo x > $HOME/.claude/sk*/x/SKILL.md", "rm -rf ~/.cl*/skills", 'rm -rf "$XH"/.claude/s*'):
+                r = self.bash(c, HOME=home, XH=home)
+                self.assertEqual(r.returncode, 2, (m, c, r.stderr))
+                self.assertIn("protected location", r.stderr, (m, c))
+            for c in ("ls ~/.claude/*", "rm -f ~/build/*"):
+                r = self.bash(c, HOME=home)
+                self.assertEqual(r.returncode, 0, (m, c, r.stderr))
+
+    def test_a_glob_follows_the_links_it_matches(self):
+        """The paths a glob matches are followed: a link in the clone to ~/.claude that `q*` matches (or the link to the pack library that `link-to-l*` does) leads
+        a write or a removal through it into the protected location, as the link written out does; so does, under a home `[hm]*odd`, a link named with a
+        private-use character, written in the word, matched by it or held by a variable."""
+        os.symlink(os.path.join(self.home, ".claude"), os.path.join(self.clone, "qlnk"))
+        for c in ("rm -rf q*/skills", "echo x > q*/skills/x/SKILL.md", "rm -rf ./q*/sk*", "mv q?nk/skills /tmp/gone", "rm -rf q*", "rm -rf qlnk",
+                  "rm -rf link-to-l*/skills/s", "echo x > link-to-l*/skills/s/SKILL.md"):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("protected location", r.stderr, c)
+        for c in ("ls q*/skills", "cat q*/skills/*/SKILL.md", "rm -rf q*/build", "echo x > q*/notes", "rm -f src*/x"):     # a read, and a glob whose matches lead elsewhere
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+        home = os.path.join(self.t, "[hm]*odd")
+        os.makedirs(os.path.join(home, ".claude/skills/x"))
+        for m in ("", "", ""):
+            link = os.path.join(home, "C" + m)
+            os.symlink(os.path.join(home, ".claude"), link)
+            for c in ("rm -rf ~/C%s/skil*" % m, "echo x > ~/C%s/sk*/x/SKILL.md" % m, "rm -rf ~/C*/skills", 'rm -rf "$XC"/s*'):
+                r = self.bash(c, HOME=home, XC=link)
+                self.assertEqual(r.returncode, 2, (m, c, r.stderr))
+                self.assertIn("protected location", r.stderr, (m, c))
+            r = self.bash("ls ~/C%s/*" % m, HOME=home)
+            self.assertEqual(r.returncode, 0, (m, r.stderr))
+            os.remove(link)
+
+    def test_following_a_glob_is_bounded_on_a_large_directory(self):
+        """Following the paths a glob of a write matches reads the directories as the key checks do: a directory of 3000 entries costs a small part of the budget
+        (counted in readings, no clock) and stays allowed, and one past GLOB_ENTRIES is refused as too broad rather than slow."""
+        big = os.path.join(self.clone, "big")
+        os.makedirs(big)
+        for k in range(3000):
+            open(os.path.join(big, "f%04d.o" % k), "w").close()
+        for c in ("rm -f big/*.o", "rm -rf big/*", "echo x > big/f*/x", "mv big/f0* /tmp/gone"):
+            with self.budget(READINGS // 20):
+                r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+        for k in range(3000, 4200):
+            open(os.path.join(big, "f%04d.o" % k), "w").close()
+        with self.budget(READINGS):
+            r = self.bash("rm -f big/*.o")
+        self.assertNotIn(BUDGET_REFUSAL, r.stderr)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("too many directories", r.stderr)
 
     def test_a_glob_that_cannot_is_not(self):
         for c in ("rm -rf %s/build/*" % self.clone, "echo x > %s/skills/*/note" % self.clone, "rm -f %s/.claude/skills/p/*" % self.clone, "ls %s/.claude/*" % self.home,
@@ -7150,7 +7261,9 @@ class FifthReview(HookCase):
         """FD_NAME starts every pattern that reads a redirection ({fd}>f, {a[i]}>f): its subscript is a lazy run, so a word of 200000 characters that holds no
         closing bracket, or only closings that no brace follows, must cost a pass over it and no more (each pattern is tried at the start of the word only).
         No wall-clock constant: each word is built at a size n and at 4n, and the run on 4n must cost under eight times the run on n (a pass over it costs
-        four times, a quadratic one sixteen) plus a floor that timer noise cannot pass."""
+        four times, a quadratic one sixteen) plus a floor that timer noise cannot pass. The run on n is the baseline, measured in this process beside the run
+        on 4n (the two in turn, the best of three each), so a stretch of host load falls on both; a round that load still spoils is measured again, up to five
+        rounds, and a quadratic pattern, which costs sixteen times in every round, fails them all."""
         m = _Judge(LIBDIR, "guard_fd_name", self.clone).m
 
         def words(n):
@@ -7158,21 +7271,31 @@ class FifthReview(HookCase):
                     "blanks": "{a[" + "x y" * (n // 3) + "]}>f", "quoted blank": '{a["x y"]}>f' + "g" * n, "braces": "{a[" + "]}" * (n // 2), "long name": "{" + "a" * n + "}>f"}
 
         def cost(word):
-            best = None
+            t0 = time.perf_counter()
+            for rx in (m.REDIR, m.LEADING_REDIR, m.BARE_REDIR, m.FD_REDIR_WORD):
+                rx.match(word)
+            m.is_redirection(word)
+            m.quoted_string(word)
+            return time.perf_counter() - t0
+
+        def costs(small, large):
+            """The best of three runs on each word, the two taken in turn."""
+            s = g = float("inf")
             for _ in range(3):
-                t0 = time.perf_counter()
-                for rx in (m.REDIR, m.LEADING_REDIR, m.BARE_REDIR, m.FD_REDIR_WORD):
-                    rx.match(word)
-                m.is_redirection(word)
-                m.quoted_string(word)
-                spent = time.perf_counter() - t0
-                best = spent if best is None else min(best, spent)
-            return best
+                s, g = min(s, cost(small)), min(g, cost(large))
+            return s, g
 
         n = 50000
         small, large = words(n), words(4 * n)
         for name in small:
-            self.assertLess(cost(large[name]), 8 * cost(small[name]) + 0.05, name)
+            seen = []
+            for _ in range(5):
+                s, g = costs(small[name], large[name])
+                seen.append("%.4f/%.4f" % (s, g))
+                if g < 8 * s + 0.05:
+                    break
+            else:
+                self.fail("%s: the run on 4n cost eight times the run on n or more in every round (n/4n, seconds): %s" % (name, ", ".join(seen)))
 
 
 def case_pool(t):
