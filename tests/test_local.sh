@@ -1148,6 +1148,16 @@ stopped_clean "$F3" --discard && rm -f "$F3K/a-small.txt"
 out=$(./bin/qargi local clean "$F3" 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ ! -e "$F3" ] && [ "$(cat "$F3K/a-small.txt")" = small ] && [ ! -e "$F3K/b-huge.bin" ] && grep -qF 'qargi: warning: not kept: b-huge.bin' <<<"$out"; } \
   && ok "a plain resume of a discard whose generations are unchanged keeps again a missing kept file by the discard's decision" || no "resume of a discard, kept file removed (rc=$rc): $out"
+# a name jq cannot carry as it is: a byte that is not UTF-8 (note-\xff) and the character U+FFFD (note-\xef\xbf\xbd) are one string to jq, so the intent records no names
+# (null) rather than one name twice, and a resume after one kept copy was removed keeps both again instead of checking the other name twice
+NFF=note-$'\xff'; NFD=note-$'\xef\xbf\xbd'
+F4=$(rvlive f4 'printf same > "$r/out/$NFF"; printf same > "$r/out/$NFD"'); F4K=$T/s/runs-kept/${F4##*/}
+{ stopped_clean "$F4" && [ "$(cat "$F4K/$NFF")" = same ] && [ "$(cat "$F4K/$NFD")" = same ] && [ "$(jq -c '.kept_files' "$T/s/attempts/${F4##*/}.clean.json")" = null ]; } \
+  && ok "a stopped clean whose kept names do not come back from jq byte for byte records no names (kept_files null)" || no "kept_files of names jq cannot carry: $(cat "$T/s/attempts/${F4##*/}.clean.json" 2>&1)"
+rm -f "$F4K/$NFF"
+out=$(./bin/qargi local clean "$F4" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$F4" ] && [ "$(cat "$F4K/$NFF")" = same ] && [ "$(cat "$F4K/$NFD")" = same ] && grep -q '^finished interrupted cleanup of ' <<<"$out"; } \
+  && ok "and a resume after the copy of the name that is not UTF-8 was removed keeps it again before the run is removed" || no "resume, name jq cannot carry (rc=$rc): $out $(ls "$F4K" 2>&1)"
 # a clean marks the registry's line cleaned and removes the saved copy: the run is not listed as gone afterwards
 RB2=$(rbrun rb2); SV2=$T/s/runs/$(basename "$RB2")
 ./bin/qargi local clean "$RB2" --discard >/dev/null 2>&1

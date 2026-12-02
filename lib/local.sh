@@ -542,8 +542,14 @@ $errs"
     fi
   done
   KEPT_JSON=$kj
-  # a name that is not text jq can keep is recorded in another form: the check of a resume then finds no such file and keeps again, which copies over nothing
-  [ "${#kf[@]}" = 0 ] || KEPT_FILES=$(printf '%s\0' "${kf[@]}" | jq -Rsc 'split("\u0000")[:-1] | [range(0; length; 2) as $i | [.[$i], .[$i + 1]]]') || KEPT_FILES=null
+  # the names are recorded only when jq gives them back byte for byte: jq reads a byte that is not UTF-8 as U+FFFD, so such a name and one that holds that character would be
+  # one name in the list, and a resume would check one of them twice. A list that does not come back whole is not recorded (null): the check of a resume then proves nothing
+  # and keeps again, which copies over nothing
+  if [ "${#kf[@]}" != 0 ]; then
+    KEPT_FILES=null
+    [ "$(printf '%s\0' "${kf[@]}" | jq -Rsj . 2>/dev/null | sha256sum)" != "$(printf '%s\0' "${kf[@]}" | sha256sum)" ] \
+      || KEPT_FILES=$(printf '%s\0' "${kf[@]}" | jq -Rsc 'split("\u0000")[:-1] | [range(0; length; 2) as $i | [.[$i], .[$i + 1]]]') || KEPT_FILES=null
+  fi
   [ "${#lines[@]}" = 0 ] || printf '%s\n' "${lines[@]}"   # every name in them is plain or in the printf %q form: no control character
   [ "$nk" = 0 ] || echo "delete $dest when you no longer need these files (qargi never removes it)"
   return 0
