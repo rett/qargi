@@ -1541,11 +1541,15 @@ if ir_start; then
     && ok "local clean --discard removes a SIGKILLed run with its link (the link only: the sign-in file is untouched)" || no "sigkill clean: rc=$rc $out"
 else no "SIGKILL 2: the member did not start: $(cat "$T/ir.out")"; fi
 rm -f "$T/ir-child" "$T/ir-member" "$T/ir.rc" "$T/ir.out" "$T/ir-mode" "$T/bin/codex"; rm -rf "$MEM"
+fi
+
+# after the runs of the codex part and of the report part (each compares with the sign-in the fixture above wrote, before its own runs);
+# the user's ~/.codex goes in every part, so the parts after it start as they do in a whole run
+if part codex || part report; then
 { [ "$(sha256sum < "$HOME/.codex/auth.json" | cut -c1-64)" = "$OWNSUM" ] && [ ! -e "$HOME/.codex/.qargi-run.lock" ]; } \
   && ok "after every codex run of this file the user's own ~/.codex/auth.json is byte for byte as it was, and no lock file is in ~/.codex" || no "own codex sign-in changed: $(ls -lA "$HOME/.codex")"
-rm -rf "$HOME/.codex"
-
 fi
+rm -rf "$HOME/.codex"
 
 if part request; then
 # --- an in-session runtime is not started here ----------------------------------------------------------------------------------------
