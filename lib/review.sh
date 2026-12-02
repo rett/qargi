@@ -429,7 +429,12 @@ PY
     line=$(jq -c --argjson w "$3" '.scope_widened = ((if (.scope_widened | type) == "array" then .scope_widened else [] end) + [$w])' <<<"$line") && hit=1
   }
   [ -f "$wreg" ] && reg_rewrite --hit widen_line "$RUN" "$wid" "$wrec" || fail "could not record the widened scope in $wreg: nothing was changed"
-  audit_log "review:widen" "$RUN +$(jq -r '.added | join(",")' <<<"$wrec"): $WWHY"
+  # the widening is recorded from here on: an audit line that cannot be written is said, with the record, and the verb ends with 1 after its report
+  wst=0
+  if ! ( audit_log "review:widen" "$RUN +$(jq -r '.added | join(",")' <<<"$wrec"): $WWHY" ); then
+    echo "qargi: the widening is recorded in $wreg and stays recorded (review check and review apply honour it), but its audit line could not be written to $DA_STATE/audit.log; the record: $wrec" >&2
+    wst=1
+  fi
   echo "widened the SCOPE of $RUN by $wby: added $(jq -r '.added | join(", ")' <<<"$wrec")"
   echo "  old: $(jq -r '.old | join(", ")' <<<"$wrec")"
   echo "  new: $(jq -r '.new | join(", ")' <<<"$wrec")"
@@ -437,7 +442,7 @@ PY
   [ "$(jq -r '.inside | length' <<<"$wcalc")" = 0 ] || echo "  inside the SCOPE already, not added: $(jq -r '.inside | join(", ")' <<<"$wcalc")"
   echo "recorded in the lead's registry; $RUN/task.md and the member's manifest are unchanged"
   echo "next: qargi review check $RUN/out"
-  exit 0
+  exit "$wst"
 fi
 # pick_author: AUTH_MODE (reset | keep), AUTH ("Name <email>") and AUTH_SRC (where it comes from, or why the member's author stays) from the run's answers.
 # review.keep_author true keeps the member's author; else git.author, else the repository's user.name/user.email; with none of them the member's stays.

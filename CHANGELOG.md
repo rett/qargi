@@ -11,6 +11,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi review widen` records the widened scope through the same checked rewrite of the registry, in place of a copy of its own: a rewrite ended by a signal, such as the one of a file size limit, no longer leaves a temporary file beside the registry.
 - `qargi review apply` writes the run's snapshot with the new branch through the same checked rewrite: a command or a write that fails no longer renames a partial snapshot over `refs.before`. The snapshot stays as it was, the apply stops with its record at built, and a second `qargi review apply` finishes it; a dot in the branch name no longer drops the line of another branch.
 - `qargi review widen` of a run prepared with `--repo-url` reads the run's base tree in the repository of its project, whose `repo.url` must be the run's URL, so it refuses a directory that holds a protected skills or agents directory there; it skipped that check for such a run. A base tree that cannot be read now refuses the widening, and nothing changes.
+- `qargi review widen` whose audit line cannot be written after the registry took the record now says on standard error that the widening stays recorded, with the record, and exits 1 after its report; it said only that the audit log could not be appended to.
 
 ## [0.3.16] - 2026-12-02
 

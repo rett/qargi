@@ -1088,6 +1088,15 @@ wwhy=$'the na\xc3\xafve rule, in a reason of more bytes than characters'   # the
 out=$(widen "$RW2" --scope docs --why "$wwhy"); rc=$?
 { [ $rc = 0 ] && [ "$(regline "$RW2" | jq -r '.scope_widened[0].why')" = "$wwhy" ] && [ -z "$(find "$T/s" -maxdepth 1 -name 'local-runs.jsonl.tmp.*')" ]; } \
   && ok "review widen records a reason with characters of more than one byte" || no "widen, multibyte reason: rc=$rc $out"
+# the audit line cannot be written after the registry took the record (a directory where the audit log is): the widening stays recorded, and the verb says so on
+# standard error with the record, then ends with 1
+wa0=$(grep -c review:widen "$T/s/audit.log"); mv "$T/s/audit.log" "$T/audit.keep"; mkdir "$T/s/audit.log"
+out=$(widen "$RW2" --scope README.md --why "the audit log is gone"); rc=$?
+rmdir "$T/s/audit.log"; mv "$T/audit.keep" "$T/s/audit.log"
+wr2=$(regline "$RW2" | jq -c '.scope_widened[1]')
+{ [ $rc = 1 ] && [ "$(jq -r '.added[0]' <<<"$wr2")" = README.md ] && grep -qF "stays recorded (review check and review apply honour it), but its audit line could not be written to $T/s/audit.log; the record: $wr2" <<<"$out" \
+  && grep -q "widened the SCOPE of $RW2" <<<"$out" && [ "$(grep -c review:widen "$T/s/audit.log")" = "$wa0" ]; } \
+  && ok "review widen whose audit line cannot be written says the widening stays recorded, with the record, and ends with 1" || no "widen, audit fails: rc=$rc $out; $wr2"
 out=$(widen "$RW1" --scope docs/a.md --why "again"); rc=$?
 { [ $rc != 0 ] && grep -q "inside the SCOPE already" <<<"$out" && [ "$(regline "$RW1" | jq '.scope_widened | length')" = 1 ]; } && ok "a widening run again finds the paths inside the scope and records nothing" || no "widen again: rc=$rc $out"
 out=$($DA review apply "$RW1" 2>&1); rc=$?
