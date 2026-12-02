@@ -1,0 +1,22 @@
+{
+ "purpose": "0.3.15: deferred 0.3.14 advisor findings, guard corners, suite speed (split long steps), changelog merge rule",
+ "started": "2026-12-02T02:52:13Z",
+ "goal": "0.3.15: deferred 0.3.14 advisor findings, guard corners, suite speed (split long steps), changelog merge rule",
+ "plan": "",
+ "note": "",
+ "status": "active",
+ "lead": {
+  "id": "d58d54383df2ace617bc21e9ee9b73f8",
+  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
+  "since": "2026-12-02T02:52:13Z",
+  "worktree": "2cdb56d93550c225"
+ },
+ "renewed_at": "2026-12-02T02:52:13Z",
+ "finished_at": null,
+ "updated_by": "d58d54383df2ace617bc21e9ee9b73f8",
+ "record": 2,
+ "rev": 1,
+ "updated_at": "2026-12-02T02:52:13Z",
+ "feature": "release-0315",
+ "project": "qargi"
+}
