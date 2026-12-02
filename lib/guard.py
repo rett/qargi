@@ -2980,7 +2980,8 @@ def key_named(word, here, recursive, assigned=None):
         if not c or c.startswith("-"):
             continue
         followed = bool(assigned) and with_assigned(c, assigned) != [c]     # a variable of the line stands in c: the values it gives are candidates themselves, and are judged as the real path
-        readings = dict.fromkeys(b for lit in (True, False) for b in brace_expand(expand_path(c, lit)))
+        texts = dict.fromkeys(expand_path(c, lit) for lit in (True, False))     # one text when no value holds a pattern character: its braces count once (MAX_BRACE_WORK)
+        readings = dict.fromkeys(b for e in texts for b in brace_expand(e))
         views = private_views(c)
         for b in readings:                                    # each reading of the word (see expand_path): the values as names (MASKED, has_glob and glob_paths see the word's own pattern only) and as the patterns an unquoted expansion makes
             shown = views[-1][0](b)                           # the word as the member wrote it: a private character of its own stays as written

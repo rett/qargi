@@ -5404,6 +5404,36 @@ class GlobBound(HookCase):
             self.assertEqual(self.bash(c).returncode, 0, c)
 
 
+class BraceBudget(HookCase):
+    """MAX_BRACE_WORK counts the brace words one call expands. key_named reads a word twice (its values as names and as the patterns an unquoted expansion
+    makes): the two readings are one text, expanded once, unless a value holds a pattern character."""
+    setUp, tearDown, bash = Skills.setUp, Skills.tearDown, Skills.bash
+    call = Skills.call
+
+    def test_a_word_read_twice_counts_its_braces_twice_only_when_a_value_holds_a_pattern_character(self):
+        """The readings are made one before they are expanded, so the count does not rest on brace_expand remembering a text it has expanded: it is the same
+        with that memo taken away."""
+        G = self.J.m
+        cmd = "cat " + " ".join("$XP/%d%s" % (k, "{a,b,c,d}" * 4) for k in range(3))     # 3 words of 256: under a budget of 1000 once, over it twice
+        memo = G.brace_expand
+
+        def unmemoized(word, limit=G.MAX_BRACE):
+            return memo.__wrapped__(word, limit)
+        unmemoized.cache_clear = lambda: None
+        real = G.MAX_BRACE_WORK
+        G.MAX_BRACE_WORK = 1000
+        try:
+            for G.brace_expand in (memo, unmemoized):
+                r = self.bash(cmd, XP=self.clone)
+                self.assertEqual(r.returncode, 0, (G.brace_expand, r.stderr[:200]))
+                self.assertEqual(G._BRACE_WORK[0], 3 * 256, G.brace_expand)
+                r = self.bash(cmd, XP=os.path.join(self.clone, "[q]"))
+                self.assertEqual(r.returncode, 2, (G.brace_expand, r.stderr[:200]))
+                self.assertIn("brace expression", r.stderr)
+        finally:
+            G.MAX_BRACE_WORK, G.brace_expand = real, memo
+
+
 class GlobsAndProtectedRoots(HookCase):
     """A write whose glob can name a protected location is refused; one that cannot is not."""
     setUp, tearDown, bash = Skills.setUp, Skills.tearDown, Skills.bash
