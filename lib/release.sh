@@ -634,7 +634,16 @@ release_site_run() {
         | plan_token --basis "project:name version:name tag:sha site-branch:ref site-head:sha tree:sha site-push:label site-dest:name" --verb "release site" --target "$PROJ:$VER")
   echo "build the documentation site of $PROJ $VER: the tree of tag $VER (${tc:0:7}) with lib/site.py, and the hand pages of $SITE_BR (${s0:0:7}) in $SITE_PAGES"
   site_later
-  [ -z "$SL_CUR" ] || echo "a later release, $SL_CUR, is on the site branch ($SITE_CONF on $SL_AT records it): this replaces the site of $SL_CUR with the site of $VER$([ "$SD_PUSH" != true ] || echo ", and the push puts it on origin")"
+  if [ -z "$SL_CUR" ]; then :
+  elif [ "$SL_AT" = "$SITE_BR" ] || g merge-base --is-ancestor "refs/remotes/origin/$SITE_BR" "$s0" 2>/dev/null; then
+    # the local branch has the later release (its own site.json, or origin's commit under its tip): the commit goes on top of it and a plain push is a fast-forward
+    echo "a later release, $SL_CUR, is on the site branch ($SITE_CONF on $SL_AT records it): this replaces the site of $SL_CUR with the site of $VER$([ "$SD_PUSH" != true ] || echo ", and the push puts it on origin")"
+  elif [ "$SD_PUSH" = true ]; then
+    # only origin's branch, as the last fetch or push left it, has the later release: the local branch does not have that commit, so a plain push is not a fast-forward
+    echo "a later release, $SL_CUR, is on origin's site branch as the last fetch or push left it ($SITE_CONF on $SL_AT records it), and the local $SITE_BR does not have that commit: the push of $SITE_BR is not a fast-forward of it, so origin refuses it while its branch is there (a plain push, no force) and keeps the site of $SL_CUR; the site of $VER stays on the local $SITE_BR"
+  else
+    echo "a later release, $SL_CUR, is on origin's site branch as the last fetch or push left it ($SITE_CONF on $SL_AT records it), and the local $SITE_BR does not have that commit: the site of $VER is built on the local $SITE_BR only (nothing is pushed)"
+  fi
   if [ "$mode" = push ]; then
     echo "the site on $SITE_BR (at ${s0:0:7}) is already the build of $VER, and origin does not have it: nothing is committed; $SITE_BR is pushed to origin (a plain push, no force; the push is journaled after it is made)"
   else

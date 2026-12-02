@@ -315,6 +315,21 @@ out=$($REL plan 0.6.0 2>&1)
 grep -q "^next: qargi release site 0\.6\.0 (with its own plan: a later release, 0\.7\.0, is on the site branch" <<<"$out" && ! grep -q "^next in the cut $CT: qargi release site" <<<"$out" \
   && ok "the report of the cut names the site step with its own plan too" || no "cut report over a later release: $out"
 
+# the plan line of release site on a later release says what will happen. Nothing later on the site branch: no such line. A later release only on origin's site branch (the
+# remote-tracking ref after a fetch), which the local site branch does not have: the plan says that the push is not a fast-forward, so origin refuses it and keeps that site, and
+# not that it replaces it; the token does not depend on the line, and is the same again once nothing later is known
+mkcut laterorig
+out=$($REL site 0.5.0 2>&1); t1=$(tok <<<"$out")
+[ -n "$t1" ] && ! grep -q "a later release" <<<"$out" && ok "nothing later on the site branch: the plan has no line about a later release" || no "plan with nothing later: $out"
+git clone -q "$O" "$T/laterorig-o2" && git -C "$T/laterorig-o2" checkout -q gh-pages && jq '.release = "0.7.0"' "$T/laterorig-o2/site/site.json" > "$T/lo.json" && cp "$T/lo.json" "$T/laterorig-o2/site/site.json" \
+  && git -C "$T/laterorig-o2" commit -q -am "Site: built from release 0.7.0" && git -C "$T/laterorig-o2" push -q origin gh-pages && git -C "$R" fetch -q origin
+out=$($REL site 0.5.0 2>&1); t2=$(tok <<<"$out")
+grep -q "^a later release, 0\.7\.0, is on origin's site branch as the last fetch or push left it (site/site\.json on origin/gh-pages records it), and the local gh-pages does not have that commit: the push of gh-pages is not a fast-forward of it, so origin refuses it while its branch is there (a plain push, no force) and keeps the site of 0\.7\.0; the site of 0\.5\.0 stays on the local gh-pages\$" <<<"$out" \
+  && ! grep -q "this replaces the site of 0\.7\.0" <<<"$out" && [ "$t2" = "$t1" ] && ok "a later release on origin's site branch only: the plan says origin refuses the push and keeps that site, and the token is the same" || no "plan with a later release on origin only: '$t1' '$t2' $out"
+git -C "$R" update-ref refs/remotes/origin/gh-pages "$G0"
+out=$($REL site 0.5.0 2>&1); t3=$(tok <<<"$out")
+! grep -q "a later release" <<<"$out" && [ "$t3" = "$t1" ] && ok "with nothing later known again the line is gone and the token is unchanged" || no "plan after the later release is forgotten: '$t1' '$t3' $out"
+
 # origin refuses the push of the site branch (after taking the release): the release stands, the commit stays on the local site branch, the retry pushes it without a second commit
 mkcut cutrej; cutrun
 mkdir -p "$O/hooks"; printf '#!/bin/sh\nwhile read -r old new ref; do [ "$ref" != refs/heads/gh-pages ] || { echo "the site branch is refused here" >&2; exit 1; }; done\nexit 0\n' > "$O/hooks/pre-receive"; chmod +x "$O/hooks/pre-receive"
