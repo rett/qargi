@@ -414,6 +414,19 @@ out=$($REL site 0.5.0 2>&1); t=$(tok <<<"$out")
   && ok "a push address that insteadOf rewrites again for a question is not asked: the plan pushes the build" || no "chained insteadOf, plan: $out"
 out=$($REL site 0.5.0 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(git -C "$P" rev-parse gh-pages)" = "$GK" ] && ok "and the apply pushes it to the address the push goes to" || no "chained insteadOf, apply: rc=$rc $out"
+# the reason a push address was not asked names the address of the question without its credentials, as it names the push address: a push goes to
+# https://example.invalid/leak.git (pushInsteadOf), and insteadOf would put a user and a password in the question. The tip of the site branch is a hand commit over the
+# build, so the verb prints that reason and stops; nothing is asked, built or pushed (example.invalid is never contacted)
+mkcut leak
+out=$($REL site 0.5.0 2>&1); t=$(tok <<<"$out"); $REL site 0.5.0 --plan "$t" --approved go >/dev/null 2>&1
+git -C "$R" worktree add -q "$T/leakwt" gh-pages && echo "a hand edit" >> "$T/leakwt/README.md" && git -C "$T/leakwt" commit -q -am "Site: a hand edit" && git -C "$R" worktree remove "$T/leakwt"
+GK=$(git -C "$R" rev-parse gh-pages); GO=$(git -C "$O" rev-parse gh-pages)
+[ "$(git -C "$R" log -1 --format=%s "$GK^")" = "Site: built from release 0.5.0" ] && [ "$GO" = "$(git -C "$R" rev-parse "$GK^")" ] || no "(setup) the build of 0.5.0 on origin, a hand commit over it here: $(git -C "$R" log --oneline -2 gh-pages) origin at $GO"
+git -C "$R" config "url.https://example.invalid/leak.git.pushInsteadOf" "$O"; git -C "$R" config "url.https://u:SECRET@example.invalid/.insteadOf" "https://example.invalid/"
+out=$($REL site 0.5.0 2>&1); rc=$?
+[ $rc = 1 ] && grep -qF "and origin does not have it (origin was not asked: the push address https://example.invalid/leak.git was not asked: url.*.insteadOf rewrites it once more for a question (to https://example.invalid/leak.git), which the push does not)" <<<"$out" \
+  && ! grep -q "SECRET" <<<"$out" && ! grep -rq "SECRET" "$T/s" && [ "$(git -C "$R" rev-parse gh-pages)" = "$GK" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GO" ] \
+  && ok "the address a question would go to is named without its credentials: the password of an insteadOf rule is not in the output or the state" || no "credentials of a rewritten question: rc=$rc $out; $(grep -rl SECRET "$T/s")"
 
 # a release site of its own plan does not complete the site step of a cut that approved the push of the site branch unless it made that push: approved with no origin (a
 # local-only build) it exits 0 and says the cut's step stays pending; a push to other addresses than the cut approved does not complete it either

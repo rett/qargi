@@ -531,7 +531,7 @@ site_status() {
 # url.X.insteadOf to the address once more, where the push does not: when that gives another address (git ls-remote --get-url, which asks nothing), the address is not
 # asked (RWHY says so) and SP is no, so the approved push is tried in place of a question put to a repository the push does not go to.
 site_remote_has() {
-  local u d name n out rc tip asked
+  local u d name n out rc tip asked to
   SP=no RWHY=''
   site_dest
   [ "$SD_PUSH" = true ] || { SP=none; return 0; }
@@ -544,7 +544,9 @@ site_remote_has() {
     asked=$(export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=$((n + 1)) "GIT_CONFIG_KEY_$n=remote.$name.url" "GIT_CONFIG_VALUE_$n=$u"
             git -C "$REPO" ls-remote --get-url "$name" 2>/dev/null </dev/null) || asked=''
     if [ "$asked" != "$u" ]; then
-      RWHY="the push address $d was not asked: url.*.insteadOf rewrites it once more for a question (to ${asked:+$(dest_spell "$asked")}${asked:-an address git did not give}), which the push does not"
+      # the address of the question is named as dest_spell spells it, never as git gives it: an insteadOf rule can put credentials in it
+      to=${asked:+$(dest_spell "$asked")}
+      RWHY="the push address $d was not asked: url.*.insteadOf rewrites it once more for a question (to ${to:-an address git did not give}), which the push does not"
       return 0
     fi
     out=$(export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=$((n + 1)) "GIT_CONFIG_KEY_$n=remote.$name.url" "GIT_CONFIG_VALUE_$n=$u"
