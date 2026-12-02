@@ -2,7 +2,7 @@
 """qargi __guard: the PreToolUse hook that keeps a local agent's Bash from publishing."""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 # hermetic: allow-file tmp,lock (the commands and paths the guard judges are text; the fixtures make their own directories)
-import collections, contextlib, importlib.util, io, json, multiprocessing, os, random, re, shutil, subprocess, sys, tarfile, tempfile, time, traceback, unittest
+import collections, contextlib, functools, importlib.util, io, json, multiprocessing, os, random, re, shutil, subprocess, sys, tarfile, tempfile, time, traceback, unittest
 
 BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "qargi")
 LIBDIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib")
@@ -5161,6 +5161,28 @@ class RunRecord(HookCase):
             r = self.call("Bash", {"command": c}, cwd, None)
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
+    def test_an_absolute_glob_whose_first_component_is_a_pattern_reaches_the_record_and_the_run(self):
+        """`/t?p/...` has an empty literal head, which was read as the directory of the call: a write through such a word to a link to the run's ability, a copy
+        into the run directory and its removal were allowed. The word walks from / now, as one with a pattern in a later component does."""
+        w = os.path.join(self.clone, "w")
+        os.makedirs(os.path.join(w, "src"))
+        os.symlink(os.path.join(self.run_dir, "ability"), os.path.join(w, "lnk"))
+        for form in ("?", "*"):
+            g = functools.partial(from_root, form=form)
+            refused = ("printf x > %s" % g(os.path.join(w, "lnk")), "printf x > %s/l*" % g(w), "rm -f %s/ln?" % g(w), "cp /etc/hostname %s/lnk" % g(w),
+                       "cp -r src/. %s" % g(self.run_dir), "rm -rf %s" % g(self.run_dir), "mv %s /tmp/gone" % g(self.run_dir))
+            for c in refused:
+                with self.budget(READINGS // 20):
+                    r = self.call("Bash", {"command": c}, w, None)
+                self.assertEqual(r.returncode, 2, (c, r.stderr))
+                self.assertIn("[member-run-record]", r.stderr, c)
+            for c in ("printf x > %s/notes" % g(w), "rm -rf %s/src/*" % g(w), "cat %s/l*" % g(w), "cp -r src/. %s/out" % g(self.run_dir)):
+                with self.budget(READINGS // 20):
+                    r = self.call("Bash", {"command": c}, w, None)
+                self.assertEqual(r.returncode, 0, (c, r.stderr))
+        with open(os.path.join(self.run_dir, "ability")) as f:
+            self.assertEqual(f.read(), "build\n")
+
     def test_a_glob_that_names_no_record_file_here_is_not_the_record(self):
         for c in ("rm -rf clone/build/*", "rm -f clone/*.o", "echo x > clone/n*.txt", "rm -f out/ab*"):
             self.assertEqual(self.call("Bash", {"command": c}, self.run_dir, None).returncode, 0, c)
@@ -5743,6 +5765,57 @@ class GlobsAndProtectedRoots(HookCase):
         for c in ("rm -rf %s/build/*" % self.clone, "echo x > %s/skills/*/note" % self.clone, "rm -f %s/.claude/skills/p/*" % self.clone, "ls %s/.claude/*" % self.home,
                   "cat %s/.claude/skills/*/SKILL.md" % self.home, "rm -f %s/proj/src/*.o" % self.t):
             self.assertEqual(self.bash(c).returncode, 0, c)
+
+    def test_a_glob_in_the_source_of_a_link_is_judged_by_its_matches(self):
+        """ln judged the source word as written: with a link hl in the directory to ~/.claude, `ln -s h?/skills mylink` was allowed while `ln -s hl/skills mylink`
+        was refused. The words the shell makes of the glob are judged as the source written out is, from the directory of the call and from the directory of
+        the link (where a relative link is resolved: `k?/skills` matches the plain kx/skills here, and sub/kx is a link to ~/.claude)."""
+        w = os.path.join(self.clone, "w")
+        for d in ("kx/skills", "sub", "src/x"):
+            os.makedirs(os.path.join(w, d))
+        os.symlink(os.path.join(self.home, ".claude"), os.path.join(w, "hl"))
+        os.symlink(os.path.join(self.home, ".claude"), os.path.join(w, "sub", "kx"))
+        for c in ("ln -s hl/skills mylink", "ln -s h?/skills mylink", "ln -s h*/skills/x mylink", "ln -s -t dst h?/skills", "ln -s ./h[l]/skills mylink",
+                  "ln -sf %s/h?/skills mylink" % w, "ln -s h? mylink", "ln -s kx/skills sub/mylink", "ln -s k?/skills sub/mylink", "ln -s k*/s* sub/mylink"):
+            r = self.bash(c, cwd=w)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("makes a link to", r.stderr, c)
+        for c in ("ln -s s?c/x mylink", "ln -s h?/notes mylink", "ln -s src/* sub/", "ln -s kx/skills mylink", "ln -s k?/skills mylink"):
+            r = self.bash(c, cwd=w)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+        big = os.path.join(w, "big")                                     # the matches of a wide glob cost a small part of the budget, the link made here or elsewhere
+        os.makedirs(big)
+        for k in range(9000):
+            open(os.path.join(big, "f%04d.o" % k), "w").close()
+        for c in ("ln -s big/*.o sub/", "ln -s big/* mylink", "ln -s %s/big/f0* sub/mylink" % w, "ln -s big/f0*.o sub/mylink"):
+            with self.budget(READINGS // 20):
+                r = self.bash(c, cwd=w)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
+    def test_an_absolute_glob_whose_first_component_is_a_pattern_walks_from_the_root(self):
+        """The literal head of `/t?p/...` is empty, and an empty head was read as the directory of the call: the pattern was looked for below it, so
+        `rm -rf /t?p/.../.claude/skills` and `rm -rf /t*/.../.claude/sk*` were allowed while the same word with a pattern in a later component was refused. An
+        absolute word walks from /, within the bounds of the walk and a small part of the budget."""
+        for form in ("?", "*"):
+            g = functools.partial(from_root, form=form)
+            for c in ("rm -rf %s" % g(self.lskill), "rm -rf %s/.claude/sk*" % g(self.home), "echo x > %s/x/SKILL.md" % g(self.lskill), "rm -rf %s/skills/s" % g(self.lib),
+                      "mv %s /tmp/gone" % g(self.lskill), "rm -rf %s/.claude/skills" % g(self.proj), "rm -rf %s/.c*/s*" % g(self.proj)):
+                with self.budget(READINGS // 20):
+                    r = self.bash(c)
+                self.assertEqual(r.returncode, 2, (c, r.stderr))
+                self.assertIn("protected location", r.stderr, c)
+            for c in ("rm -rf %s/build/*" % g(self.clone), "rm -f %s/src/*.o" % g(self.proj), "ls %s/*" % g(self.lskill), "echo x > %s/notes" % g(self.clone),
+                      "cat %s/x/*" % g(self.lskill)):
+                with self.budget(READINGS // 20):
+                    r = self.bash(c)
+                self.assertEqual(r.returncode, 0, (c, r.stderr))
+
+
+def from_root(path, form="?"):
+    """The absolute path with a pattern in its first component, so that the literal head of the word is empty: `/t?p/...` (one character replaced by ?) or
+    `/t*/...` (all but the first by *) for /tmp/..."""
+    first, _, rest = path[1:].partition("/")
+    return "/%s/%s" % (form + first[1:] if form == "?" else first[0] + form, rest)
 
 
 class LibraryScripts(HookCase):

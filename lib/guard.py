@@ -79,7 +79,7 @@ Skills: only a person, through qargi's own skills, changes a skill, so the guard
     without a space), tee, cp, mv, rm, ln, install, rsync, touch, mkdir, chmod, chown, truncate, shred, patch,
     `sed|perl -i`, `awk -i inplace`, ex, vi, vim, ed, rename, sqlite3, setfacl, mkfifo, `dd of=`, a git command that changes the tree or the repository (`--work-tree` and GIT_WORK_TREE
     name the place as -C does, `--git-dir` and GIT_DIR the repository of every git write, GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY and GIT_COMMON_DIR the same when given in front of the command; `export|declare|typeset|readonly|local` of GIT_DIR, GIT_WORK_TREE and those three is refused, as the guard reads one command at a time; a top-level `--bare` the directory it is read in, for `git init` with no DIR, or whenever an option it does not know may have taken the DIR), find with -delete or -exec (rooted above a protected directory too when it removes), the command after find -exec|-execdir|-ok|-okdir
-    and parallel (a command of its own), ln of a protected location or a directory above one, and any argument of
+    and parallel (a command of its own), ln of a protected location or a directory above one (a glob source by each word it makes), and any argument of
     tar, unzip, curl or wget. `~`, $HOME, $QARGI_CONF, ${NAME:-x} and ${NAME%/} (by the value of NAME when the environment has it, else a write through it is
     refused) and cd are followed (a brace word is judged as the words it stands for; $OUT is the run's out
     directory when nothing in the command could set it; a cd only as the next paragraph says). What an agent edits in its own clone, the
@@ -2394,11 +2394,16 @@ def glob_pattern(word, here, view=(unmask, globform)):
     call is made in and of the values in the word, escaped: they are names), the rest as written. The word is expanded with literal=True (see MASKED); view is
     how its private characters are read back (see private_views)."""
     name, pattern = view
-    first = UNKNOWN.search(word).start()
-    head = word[:first].rpartition("/")[0]
-    lit = name(head)
-    real = os.path.realpath(os.path.join(here, lit) if lit else here) if not lit.startswith("/") else os.path.realpath(lit or "/")
+    head = word[:UNKNOWN.search(word).start()].rpartition("/")[0]
+    real = glob_head(word, here, name)[1]
     return os.path.join(re.sub(r"([*?\[])", r"[\1]", real), pattern(word[len(head):].lstrip("/")))
+
+
+def glob_head(word, here, name=unmask):
+    """(the literal head of a word that has a glob, the components before the one with its first pattern character, read with name; its real path). An
+    absolute word is read from / whatever its head: the head of `/t?p/x` is empty, and it is the root, not the directory of the call."""
+    lit = name(word[:UNKNOWN.search(word).start()].rpartition("/")[0])
+    return lit, os.path.realpath(lit or "/") if word.startswith("/") else os.path.realpath(os.path.join(here, lit) if lit else here)
 
 
 def unreadable_target(what, dest, here, whole=True):
@@ -2470,6 +2475,23 @@ def glob_root(what, dest, here):
                     if root:
                         return OwnReason("%s on %s could take in %s, a protected location (skills, the pack library, credentials), through a glob; write the path out" % (what, dest, root))
     return None
+
+
+def glob_words(word, here, keep=None):
+    """The words the shell makes of a glob word: each path it matches from the directory here (glob_walk with keep, every entry for None), written as the
+    shell writes it, the word's own literal head and the names matched after it; [] for a word with no glob (or one a variable or a substitution builds). A
+    glob that matches nothing stays the word as written, which the caller judges anyway. ln makes a link to such a word, read from the directory of the link too."""
+    out = []
+    views = private_views(word)
+    for c in dict.fromkeys((expand_path(word, True), expand_path(word, False))):      # each reading of the word (see expand_path)
+        if UNKNOWN.search(c) and "$" not in c and "`" not in c:
+            for view in views:
+                lit, real = glob_head(c, here, view[0])
+                before = lit + "/" if lit else "/" if c.startswith("/") else ""
+                for got, _ in glob_walk(glob_pattern(c, here, view), keep=keep):
+                    tick()
+                    out.append(before + got[len(real):].lstrip("/"))
+    return out
 
 
 def unknown_dir_refusal(toks, i):
@@ -4174,14 +4196,16 @@ def protected_write(toks, i, here):
     if prog == "ln":                                         # ln -s PROT DST; echo x > DST/x: the link is a name the guard has not seen when the write is judged
         links = [a for a in (args if any(t in ("-t", "--target-directory") or t.startswith("--target-directory=") for t in rest) else args[:-1])]
         beside = os.path.dirname(resolve(here, args[-1])) if args else here
+        away = beside != real_dir(here)                      # the link is made in another directory, where a word a glob makes is resolved whatever its name
         for a in links:
             tick()
             for one in brace_expand(a):
-                heres = [here] + ([beside] if not one.startswith(("/", "~")) else [])
-                root = next((r for r in (protected(resolve(h, one), True) for h in heres) if r), None)
-                if root and root not in key_dirs():              # a link to the credentials directory is the signing key's own refusal (key_read), with its own reason
-                    return OwnReason("ln of %s makes a link to %s (or a directory that holds it), a protected location, under a name the guard cannot follow in the same command line; "
-                                     "link to something else" % (a, root))
+                for word in [one] + glob_words(one, here, None if away else could_protect):   # a glob source: each word the shell makes of it, judged as the source written out (h?/skills as hl/skills)
+                    heres = [here] + ([beside] if not word.startswith(("/", "~")) else [])
+                    root = next((r for r in (protected(resolve(h, word), True) for h in heres) if r), None)
+                    if root and root not in key_dirs():          # a link to the credentials directory is the signing key's own refusal (key_read), with its own reason
+                        return OwnReason("ln of %s makes a link to %s (or a directory that holds it), a protected location, under a name the guard cannot follow in the same command line; "
+                                         "link to something else" % (a, root))
     for what, dest in cands:
         tick()
         if not dest or dest.startswith("-") and dest != "-":
