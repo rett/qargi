@@ -66,7 +66,8 @@ check() {
     r=$(basename "$d")
     [ "$r" != lead ] || continue
     echo "== $r"
-    python3 -I "$here/review_check.py" "$d" --allow-empty --lead || rc=1
+    # a team run is in no registry line, so no `qargi review widen` record counts: QARGI_SCOPE_WIDENED is set empty, never inherited from the caller
+    QARGI_SCOPE_WIDENED='' python3 -I "$here/review_check.py" "$d" --allow-empty --lead || rc=1
   done
   if [ -f "$dir/lead/team.json" ]; then
     tj=$dir/lead/team.json
