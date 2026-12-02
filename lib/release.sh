@@ -442,17 +442,49 @@ site_answers() {
   line=$(python3 -I "$RSITE" config "$af") || return 1
   IFS=$'\t' read -r SITE_ON SITE_BR SITE_CONF SITE_PAGES <<<"$line"
 }
-# site_dest -> SD_PUSH (true when the repository has an origin remote, else false) and SD_DEST (the addresses a push to origin goes to, each as the ref journal spells it, url_key: no
-# user or password, no trailing / and no .git, sorted, the one repository once, joined with a space; empty without an origin): the push that the approval of a site step covers. They are
-# the push addresses (git remote get-url --push --all: remote.origin.pushurl, url.X.pushInsteadOf and a second remote.origin.url all count), not the fetch address, because that is where
-# the push goes. They are in the token of release site and of the cut, kept in the record of the cut, and compared again when the step runs, so a site branch that is pushed (or not),
-# the branch and the destination are the ones the owner saw.
+# dest_spell URL -> URL as the approval of the site push binds it: the push address exactly as git gives it, with only the credentials of a URL that has a scheme left out (the
+# user and password before the host: a token can be either). Nothing else is changed, so /x/site and /x/site.git, or an address and the same with a trailing /, are two destinations
+# (url_key, the spelling of the ref journal, makes one of each pair; it names a repository, not where a push goes).
+dest_spell() {
+  local u=$1 s r h
+  case $u in
+    *://*) s=${u%%://*} r=${u#*://}; h=${r%%/*}; case $h in *@*) r=${h##*@}${r#"$h"};; esac; printf '%s://%s\n' "$s" "$r";;
+    *) printf '%s\n' "$u";;
+  esac
+}
+# site_dest -> SD_PUSH (true when the repository has an origin remote, else false), SD_RAW (the addresses a push to origin goes to, as git gives them, credentials included: for
+# the questions put to them, never printed), SD_DEST (the same addresses spelled by dest_spell, sorted, the one address once, as a JSON array; empty without an origin) and
+# SD_SHOW (SD_DEST for the eye: each address quoted as the shell quotes it). They are the push addresses (git remote get-url --push --all: remote.origin.pushurl,
+# url.X.pushInsteadOf and a second remote.origin.url all count), not the fetch address, because that is where the push goes. SD_DEST is in the token of release site and of
+# the cut, kept in the record of the cut (site_dest), compared again when the step runs and read again right before the push (site_dest_held), so a site branch that is
+# pushed (or not), the branch and the destination are the ones the owner saw.
 site_dest() {
   local u
-  SD_PUSH=false SD_DEST=''
+  SD_PUSH=false SD_DEST='' SD_SHOW='' SD_RAW=()
   g remote get-url origin >/dev/null 2>&1 || return 0
   SD_PUSH=true
-  SD_DEST=$(g remote get-url --push --all origin 2>/dev/null | while IFS= read -r u; do url_key "$u"; done | LC_ALL=C sort -u | paste -sd' ' -)
+  mapfile -t SD_RAW < <(g remote get-url --push --all origin 2>/dev/null)
+  SD_DEST=$(for u in ${SD_RAW[@]+"${SD_RAW[@]}"}; do dest_spell "$u"; done | LC_ALL=C sort -u | jq -R . | jq -sc .)
+  SD_SHOW=$(jq -r 'map(@sh) | join(" ")' <<<"$SD_DEST")
+}
+# dest_show JSON -> a destination kept as SD_DEST is (a JSON array of addresses), for the eye as SD_SHOW is; the text itself when it is not such an array
+dest_show() { jq -r 'if type == "array" then map(@sh) | join(" ") else tostring end' <<<"$1" 2>/dev/null || printf '%s\n' "$1"; }
+# site_dest_held BOUND_PUSH BOUND_DEST NEW: the push of the site branch goes to origin by its name, so origin is read again right before it (and before the question to origin
+# that precedes it): when origin is gone, or a push to it goes to other addresses than the approval covered (SD_PUSH and SD_DEST of the gate), nothing is pushed, the commit NEW
+# stays on the local site branch, the verb says so and exits 1 (the site step stays pending). Returns 0 when origin is as approved.
+site_dest_held() {
+  site_dest
+  [ "$SD_PUSH" != "$1" ] || [ "$SD_DEST" != "$2" ] || return 0
+  if [ "$1" = true ] && [ "$SD_PUSH" != true ]; then
+    echo "qargi: the approval covered the push of $SITE_BR to origin at $(dest_show "$2"), and the repository has no origin remote now: nothing was pushed, and the site step is not done" >&2
+  elif [ "$1" = true ]; then
+    echo "qargi: the approval covered the push of $SITE_BR to origin at $(dest_show "$2"), and a push to origin goes to $SD_SHOW now: nothing was pushed, and the site step is not done" >&2
+  else
+    echo "qargi: the approval covered a site of $VER that is not pushed (the repository had no origin remote), and origin exists now: nothing was pushed, and the site step is not done" >&2
+  fi
+  if [ -n "$CUT" ]; then echo "the site commit ${3:0:7} is on the local $SITE_BR: with origin as the cut approved it, run qargi release site $VER --plan $PLAN_ARG again (it pushes that commit)" >&2
+  else echo "the site commit ${3:0:7} is on the local $SITE_BR: run qargi release site $VER again for a plan of the push to origin as it is now, and its own approval" >&2; fi
+  exit 1
 }
 # site_later -> SL_CUR (the release that site.json records on the site branch, or on origin's site branch as the last fetch or push left it, when that is a version later than VER
 # by version order; else empty) and SL_AT (where: the branch, or origin/BRANCH). The site of VER built on that branch would replace the site of the later release. Read-only; origin
@@ -516,7 +548,7 @@ site_record_done() {
 # plan is printed and the step_gate is the cut's, so the one approval of the cut covers it. It dies (exit 1) when the build or the push fails; the commit then stays on the
 # local site branch and the run again (qargi release site VERSION --plan TOKEN) pushes it. It ends the process only when there is nothing more to do.
 release_site_run() {
-  local tc s0 tree tok bout new srb0 jok mode=build pout sub
+  local tc s0 tree tok bout new srb0 jok mode=build pout sub bpush bdest
   python3 -I "$RSITE" lead-only || exit $?
   site_answers || die "the site answers of $PROJ are not valid (qargi project validate $PROJ)"
   [ "$SITE_ON" = true ] || die "the site of $PROJ is not enabled: set site.enabled to true (qargi project set $PROJ site.enabled true; site.branch and site.config say where it lives)"
@@ -577,10 +609,11 @@ release_site_run() {
   fi
   printf '%s\n' "$bout" | grep -E '^(warning|error|note):|^build:' | head -20 | sed 's/^/  | /'
   echo "  changes: $(git -C "$WT" diff --cached --shortstat | sed 's/^ *//')"
-  [ "$SD_PUSH" != true ] || echo "  the approval covers the push of $SITE_BR to origin at $SD_DEST; it is refused if the branch, origin or its address is not this when it is applied"
+  [ "$SD_PUSH" != true ] || echo "  the approval covers the push of $SITE_BR to origin at $SD_SHOW (the push addresses, exactly); it is refused if the branch, origin or one of its push addresses is not this when it is applied"
   remote_report "$SITE_BR"
   if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi release site $VER --plan $tok --approved \"...\")"; exit 0; fi
   step_gate site "$tok"
+  bpush=$SD_PUSH bdest=$SD_DEST   # what the gate held to: the token's (the record's under the cut, which cut_site_why compared)
   if [ "$mode" = push ]; then new=$s0; audit_log "release:site" "$PROJ $VER $SITE_BR ${new:0:12} (pushed again)"
   else
     wcommit -m "$SITE_SUBJECT $VER" -m "Built by qargi release site from tag $VER (${tc:0:12}) with the hand pages of $SITE_BR at ${s0:0:12}: $SITE_CONF records release $VER; _site/ is not committed."
@@ -593,6 +626,7 @@ release_site_run() {
   # verb that pushes are (journal_push): from what origin had (asked live; the remote-tracking ref when origin does not answer) to the commit pushed, with the verb. A run prepared
   # before the push, or while it was made, has the line from its own start on and verifies once it is made. A push that fails leaves no line, so nothing in the journal explains a move
   # that was not made (a plain push that origin rejected cannot explain a later forced update), and one made by hand is recorded with qargi ref note.
+  site_dest_held "$bpush" "$bdest" "$new"
   remote_tip "$SITE_BR"
   case $RSTATE in
     found) srb0=$RTIP;;
@@ -607,6 +641,7 @@ release_site_run() {
     return 0
   fi
   [ "$mode" = push ] || echo "built the site of $VER on $SITE_BR at ${new:0:7}"
+  site_dest_held "$bpush" "$bdest" "$new"   # right before the push, which names origin: the question to origin above took time
   if pout=$(GIT_TERMINAL_PROMPT=0 g push --no-follow-tags -q origin "$new:refs/heads/$SITE_BR" 2>&1 </dev/null); then
     echo "pushed $SITE_BR (${new:0:7}) to origin"
     jok=0; journal_push "refs/heads/$SITE_BR" "$srb0" "$new" "release:site" strict && jok=1   # the result of the append itself: a journal that could not be written is not claimed
@@ -1035,25 +1070,34 @@ fix_scan() {
   done
 }
 # cut_site_why -> sets CW_CODE, CW_ARGS and CW_TEXT as cut_why does, when the cut approved the push of the site branch (site_push true) and what it covered does not hold now: there is no
-# origin to push to (the step is not done without that push, so it stays pending), or the site branch or origin's address is not the one the plan showed and the record kept. Then the
-# cut is planned again. A plan of `release site` of its own, made and approved with no origin, keeps its local-only result.
+# origin to push to (the step is not done without that push, so it stays pending), or the site branch or the push addresses of origin are not the ones the plan showed and the record
+# kept (site_branch, site_dest: the addresses exactly, as site_dest spells them). A record that has no site_dest (one that kept only site_origin, the address as the ref journal
+# spells it, which does not tell /x/site from /x/site.git) does not cover the push either. Then the cut is planned again, or the step takes its own plan. A plan of `release site`
+# of its own, made and approved with no origin, keeps its local-only result.
 cut_site_why() {
   local rb rd
-  rb=$(cut_get '.site_branch // empty'); rd=$(cut_get '.site_origin // empty')
+  rb=$(cut_get '.site_branch // empty'); rd=$(jq -c 'if (.site_dest | type) == "array" then .site_dest else empty end' "$CUTREC" 2>/dev/null)
   site_dest
   CW_ARGS=(step=site)
   if [ "$SD_PUSH" != true ]; then
     CW_CODE=cut-not-covering
-    CW_TEXT="the cut approved the push of ${rb:-the site branch} to origin${rd:+ at $rd}, and this repository has no origin remote now, so the step stays pending (it is not done without that push; add origin again and run it with the cut's token)"
+    CW_TEXT="the cut approved the push of ${rb:-the site branch} to origin${rd:+ at $(dest_show "$rd")}, and this repository has no origin remote now, so the step stays pending (it is not done without that push; add origin again and run it with the cut's token)"
     return 0
   fi
   site_answers 2>/dev/null && [ "$SITE_ON" = true ] || return 0   # no site step is run when the site is not enabled
   if [ "$rb" != "$SITE_BR" ]; then
     CW_CODE=cut-not-covering
     CW_TEXT="the cut approved the push of ${rb:-a site branch its record does not name} to origin, and site.branch is $SITE_BR now: plan the cut again to approve that branch"
+  elif [ -z "$rd" ]; then
+    CW_CODE=cut-not-covering
+    if jq -e 'has("site_origin")' "$CUTREC" >/dev/null 2>&1; then
+      CW_TEXT="the record of the cut keeps origin's address only as the ref journal spells it (site_origin $(cut_get .site_origin): no .git, credentials or trailing /), which does not tell two repositories such as /x/site and /x/site.git apart, and not the exact push addresses (site_dest), so it does not cover the push of $SITE_BR to origin at $SD_SHOW"
+    else
+      CW_TEXT="the record of the cut does not name the push addresses of origin that the approval covered (site_dest), so it does not cover the push of $SITE_BR to origin at $SD_SHOW"
+    fi
   elif [ "$rd" != "$SD_DEST" ]; then
     CW_CODE=cut-not-covering
-    CW_TEXT="the cut approved the push of $SITE_BR to origin at ${rd:-an address its record does not name}, and origin is at $SD_DEST now: plan the cut again to approve that destination"
+    CW_TEXT="the cut approved the push of $SITE_BR to origin at $(dest_show "$rd"), and a push to origin goes to $SD_SHOW now: plan the cut again to approve that destination"
   else CW_ARGS=()
   fi
 }
@@ -1276,9 +1320,9 @@ case $verb in
     # a cut with a site step also covers whether the site branch is pushed, which branch it is and where origin is (site_dest): the same lines are in the record, and finish and site compare them again
     tokv=("$PROJ" "$KIND" "$VER" "$DATE" "$KEEP" "$ALLOW_EMPTY" "$BR" "$BASE" "$b0" "$msha" "$second" "$steps" "$stok" "$fixl")
     tokl="project:name kind:label version:name date:label keep:label allow-empty:label branch:ref base:ref head:sha master:sha second:ref steps:label start-plan:sha fix-paths:path"
-    sitebr='' sitedest=''
+    sitebr='' sitedest='' siteshow=''
     if [ -n "$site" ]; then
-      site_dest; sitebr=$SITE_BR sitedest=$SD_DEST
+      site_dest; sitebr=$SITE_BR sitedest=$SD_DEST siteshow=$SD_SHOW
       tokv+=("$SD_PUSH" "$sitebr" "$sitedest"); tokl+=" site-push:label site-branch:ref site-dest:name"
     fi
     tok=$(printf '%s\n' "${tokv[@]}" | plan_token --basis "$tokl" --verb "release plan" --target "$PROJ:$VER")
@@ -1294,7 +1338,7 @@ case $verb in
     echo "   merge into: master, then the tag into $second; push: $([ -n "$haspush" ] && echo "yes, to origin/master, origin/$second and the tag $VER" || echo "no, master and $second stay local (no origin)")"
     if [ -n "$site" ]; then
       if [ -n "$haspush" ]; then
-        echo "4. site: build the documentation site of the tag $VER and commit it on $SITE_BR, then push $SITE_BR to origin as it stands then, including any local commits on it that origin does not have (a plain push, no force). finish does this step itself, right after its own push (which is final) and under this same approval; the approval records that it covers the push of $SITE_BR to origin at $sitedest (site_push, the branch and the address): if the branch or origin changes, or origin is added or removed, the cut no longer covers the step and is planned again. If the build or the push of the site fails, the release stands, finish exits non-zero, and the step is run again with: qargi release site $VER --plan $tok"
+        echo "4. site: build the documentation site of the tag $VER and commit it on $SITE_BR, then push $SITE_BR to origin as it stands then, including any local commits on it that origin does not have (a plain push, no force). finish does this step itself, right after its own push (which is final) and under this same approval; the approval records that it covers the push of $SITE_BR to origin at $siteshow (site_push, the branch and the push addresses, exactly): if the branch or origin changes, or origin is added or removed, the cut no longer covers the step and is planned again. If the build or the push of the site fails, the release stands, finish exits non-zero, and the step is run again with: qargi release site $VER --plan $tok"
       else
         echo "4. site: build the documentation site of the tag $VER and commit it on $SITE_BR (the repository has no origin, so this cut does not cover pushing it: finish does not run this step, it ends with 'next: qargi release site $VER', which has its own plan and token)"
       fi
@@ -1318,8 +1362,8 @@ case $verb in
     mkdir -p "$DA_STATE/release"
     jq -n --arg p "$PROJ" --arg v "$VER" --arg k "$KIND" --arg tok "$tok" --arg at "$(now)" --arg date "$DATE" --arg keep "$KEEP" --arg ae "$ALLOW_EMPTY" --arg b0 "$b0" --arg m "$msha" \
       --arg second "$second" --arg st "$stok" --arg words "$APPROVED" --argjson steps "$(printf '%s\n' "${steps// /$'\n'}" | jq -R . | jq -sc .)" --arg lead "$LEAD_ID" \
-      --argjson sp "$([ -n "$site" ] && [ -n "$haspush" ] && echo true || echo false)" --arg sbr "$sitebr" --arg sdest "$sitedest" --argjson fixpaths "$(printf '%s\n' "$fixp" | jq -R . | jq -sc .)" --argjson fixdirs "$(printf '%s\n' "$fixd" | jq -R 'select(. != "")' | jq -sc .)" \
-      '{schema:1, project:$p, version:$v, kind:$k, token:$tok, at:$at, date:$date, keep:$keep, allow_empty:$ae, base_sha:$b0, master_sha:$m, second:$second, start_token:$st, steps:$steps, fix_paths:$fixpaths, fix_dirs:$fixdirs, approval:{words:$words, at:$at}, lead:{id:$lead}, site_push:$sp, site_branch:$sbr, site_origin:$sdest, done:{}}' > "$CUTREC.tmp" \
+      --argjson sp "$([ -n "$site" ] && [ -n "$haspush" ] && echo true || echo false)" --arg sbr "$sitebr" --argjson sdest "${sitedest:-null}" --argjson fixpaths "$(printf '%s\n' "$fixp" | jq -R . | jq -sc .)" --argjson fixdirs "$(printf '%s\n' "$fixd" | jq -R 'select(. != "")' | jq -sc .)" \
+      '{schema:1, project:$p, version:$v, kind:$k, token:$tok, at:$at, date:$date, keep:$keep, allow_empty:$ae, base_sha:$b0, master_sha:$m, second:$second, start_token:$st, steps:$steps, fix_paths:$fixpaths, fix_dirs:$fixdirs, approval:{words:$words, at:$at}, lead:{id:$lead}, site_push:$sp, site_branch:$sbr, site_dest:$sdest, done:{}}' > "$CUTREC.tmp" \
       && chmod 600 "$CUTREC.tmp" && mv "$CUTREC.tmp" "$CUTREC" || die "could not write the cut record $CUTREC"
     audit_log "release:cut" "$PROJ $VER $KIND plan $tok steps: $steps"
     echo "approved the cut $tok of $KIND $VER in the words: $APPROVED"
