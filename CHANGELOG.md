@@ -9,6 +9,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 - `qargi local verify`, `local clean` and `local close` now rewrite the lead's registry of runs (`local-runs.jsonl`) only as a whole: the new file is written through its own descriptor with every write, its close and its size checked, and renamed only when complete. A full file system or a file size limit no longer renames a partial file over the registry, which erased the records of other runs; the registry stays as it was and no temporary file is left.
 - `qargi review widen` records the widened scope through the same checked rewrite of the registry, in place of a copy of its own: a rewrite ended by a signal, such as the one of a file size limit, no longer leaves a temporary file beside the registry.
+- `qargi review apply` writes the run's snapshot with the new branch through the same checked rewrite: a command or a write that fails no longer renames a partial snapshot over `refs.before`. The snapshot stays as it was, the apply stops with its record at built, and a second `qargi review apply` finishes it; a dot in the branch name no longer drops the line of another branch.
 
 ## [0.3.16] - 2026-12-02
 

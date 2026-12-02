@@ -567,9 +567,8 @@ apply_record() {
   # the branch is a change `local verify` would report: record it in the snapshot the run is compared against
   if ! apply_marked snapshot; then
     if grep -q '^local ' "$SRC/refs.before"; then
-      rec=$(mktemp "$DA_STATE/apply-rec.XXXXXX") || die "could not record the branch in the snapshot of $SRC"
-      { { grep '^local ' "$SRC/refs.before" | grep -v "^local refs/heads/$BRANCH " || true; echo "local refs/heads/$BRANCH $tip"; } | sort; grep -v '^local ' "$SRC/refs.before" || true; } > "$rec" \
-        && mv -T -- "$rec" "$SRC/refs.before" || { rm -f "$rec"; die "could not update the snapshot $SRC/refs.before"; }
+      file_rewrite --tmp "$DA_STATE/apply-rec" "$SRC/refs.before" snap_branch "$SRC/refs.before" "$BRANCH" "$tip" \
+        || die "could not update the snapshot $SRC/refs.before (it is left as it was): $BRANCH was made at ${tip:0:12}; run qargi review apply again to finish it"
     fi
     apply_mark snapshot
   fi
@@ -583,6 +582,15 @@ apply_record() {
   echo "next:"
   echo "  qargi feature merge NAME $BRANCH    (NAME: the feature this task belongs to)"
   echo "  qargi local clean $RUN${SAVED:+   (its directory is gone: once the work is merged, clean drops its record and the saved copy)}"
+}
+# snap_branch SNAPSHOT BRANCH TIP (a file_rewrite FN): the lines of the snapshot with refs/heads/BRANCH at TIP, its line made or replaced (the name compared
+# whole, never as a pattern): the local lines sorted, then the others as they were
+snap_branch() {
+  local l loc rest
+  loc=$(set -o pipefail; { awk -v p="local refs/heads/$2 " 'index($0, "local ") == 1 && index($0, p) != 1' "$1" && printf 'local refs/heads/%s %s\n' "$2" "$3"; } | sort) \
+    && rest=$(awk 'index($0, "local ") != 1' "$1") || return 1
+  while IFS= read -r l; do fw_line "$l"; done <<<"$loc"
+  [ -z "$rest" ] || while IFS= read -r l; do fw_line "$l"; done <<<"$rest"
 }
 # apply_resume -> a marker of this run exists (amark): done, refuse; built, finish it; started, remove what it left and go on (the caller then applies the series again)
 apply_resume() {

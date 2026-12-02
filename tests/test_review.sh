@@ -287,6 +287,30 @@ PATH=$T/shim:$PATH DIE_AFTER="log --reverse" DIE_FLAG=$T/die-3 $DA review apply 
 git -C "$A" update-ref refs/heads/agent/moved "$dev"
 out=$($DA review apply "$R9" 2>&1); rc=$?
 [ $rc != 0 ] && grep -q "built agent/moved at" <<<"$out" && grep -q "is at" <<<"$out" && [ ! -e "$R9/applied" ] && ok "a branch that is not where the record says it was built is refused, precisely" || no "moved: rc=$rc $out"
+# (3b) the new snapshot of an apply that fails while it is made (a sort shim fails on the line of the new branch, as a write that fails would) is never
+# renamed over the one the run is compared against: the snapshot stays as it was, no temporary file is left, the record says built, and a re-run finishes it
+mkdir -p "$T/sortshim"; REALSORT=$(command -v sort)
+printf '#!/usr/bin/env bash\nREALSORT=%q\n' "$REALSORT" > "$T/sortshim/sort"
+cat >> "$T/sortshim/sort" <<'S'
+if [ -n "${SORT_FAIL:-}" ] && [ $# = 0 ]; then
+  in=$(cat; echo x); in=${in%x}
+  case $in in "local refs/heads/$SORT_FAIL "*|*$'\n'"local refs/heads/$SORT_FAIL "*) exit 2;; esac
+  printf '%s' "$in" | "$REALSORT"; exit
+fi
+exec "$REALSORT" "$@"
+S
+chmod +x "$T/sortshim/sort"
+R14=$(newrun snapfail); id14=${R14##*/}; cp "$R14/refs.before" "$T/snap14.before"
+out=$(PATH=$T/sortshim:$PATH SORT_FAIL=agent/snapfail $DA review apply "$R14" 2>&1); rc=$?
+snap14=$(sed -n 's/.*could not update the snapshot \(.*\)\/refs\.before (it is left as it was).*/\1/p' <<<"$out" | head -n 1)
+{ [ $rc != 0 ] && [ -n "$snap14" ] && cmp -s "$T/snap14.before" "$snap14/refs.before" && [ -z "$(find "$T/s" -maxdepth 1 -name 'apply-rec.*')" ] \
+  && [ "$(jq -r .status "$T/s/apply/$id14.json")" = built ]; } \
+  && ok "an apply whose new snapshot fails while it is made leaves the snapshot as it was, no temporary file, and a record that says built" \
+  || no "snapshot fails: rc=$rc $out; snapshot: $(cmp "$T/snap14.before" "${snap14:-/nonexistent}/refs.before" 2>&1); left: $(find "$T/s" -maxdepth 1 -name 'apply-rec.*')"
+out=$($DA review apply "$R14" 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q "finishing it" <<<"$out" && grep -q "^local refs/heads/agent/snapfail $(git -C "$A" rev-parse agent/snapfail)$" "$snap14/refs.before" \
+  && [ "$(grep -c '^local ' "$snap14/refs.before")" = "$(( $(grep -c '^local ' "$T/snap14.before") + 1 ))" ] && [ "$(jq -r .status "$T/s/apply/$id14.json")" = "done" ]; } \
+  && ok "and the re-run finishes it: the snapshot gains the branch and keeps every other line" || no "snapshot re-run: rc=$rc $out; $(cat "$snap14/refs.before" 2>&1)"
 # (4) two applies of one run: the second is refused while the first is under way and touches nothing (it used to remove the first one's worktree and branch);
 # the first finishes. The first is held inside, right after its branch and worktree were made, by the shim.
 R12=$(newrun conc); id12=${R12##*/}; rec12=$T/s/apply/$id12.json
