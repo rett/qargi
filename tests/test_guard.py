@@ -8047,5 +8047,44 @@ class ShellSetupFiles(HookCase):
         self.assertEqual(self.not_allowed(["echo x > ~/.fakert/other", "echo x > %s/up" % self.home, "echo x > %s/fake-moved/other" % self.t]), [])
 
 
+class ExtglobWriteTargets(HookCase):
+    """An extglob pattern in the target of a write (@(..), *(..), +(..), ?(..), !(..)) is read as the glob * that holds every name it could stand for, as the key
+    checks read it (extglob_as_glob): bash with extglob on (a shell snapshot can turn it on) matches a name that starts with a dot with @(.x), *(.)x and ?(.)x, so
+    `rm -rf PROJ/@(.claude)` takes the project's skills away. The literal reading of the word is judged too. The base is ThirdReview's run directory."""
+    tearDown, env, call, table, not_refused, not_allowed = (ThirdReview.tearDown, ThirdReview.env, ThirdReview.call, ThirdReview.table, ThirdReview.not_refused,
+                                                            ThirdReview.not_allowed)
+
+    def setUp(self):
+        ThirdReview.setUp(self)
+        self.proj = os.path.join(self.t, "proj")
+        for d in ("proj/.claude/skills/s", "proj/src/x", "home/.claude/skills/x"):
+            os.makedirs(os.path.join(self.t, d), exist_ok=True)
+
+    def test_an_extglob_pattern_in_a_write_target_is_read_as_a_glob(self):
+        p = self.proj
+        bad = ["rm -rf %s/@(.claude)" % p, "rm -rf %s/*(.)claude" % p, "rm -rf %s/+(.claude)" % p, "rm -rf %s/?(.)claude" % p, "rm -rf %s/!(x)" % p,
+               "rm -rf %s/@(@(.cl)aude)" % p, "rm -rf %s/.claude/@(skills)" % p, "rm -rf %s/@(.c)laude/skills" % p, "mv %s/@(.claude) /tmp/zz" % p,
+               "cd %s && rm -rf @(.claude)" % p, "echo x > ~/.claude/@(skills)/x/SKILL.md", "cp a ~/.claude/@(sk)ills/x/", "rm -rf ~/@(.claude)",
+               "echo x > $HOME/.claude/+(s)kills/x/SKILL.md", "tee %s/@(.claude)/skills/s/SKILL.md < /dev/null" % p, "sed -i s/a/b/ %s/@(.claude)/skills/s/SKILL.md" % p,
+               "touch %s/.claude/@(skills)/n" % p]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        r = self.call("Bash", {"command": "rm -rf %s/@(.claude)" % p})
+        self.assertIn("through a glob", r.stderr)
+        ok = ["rm -f @(a|b).o", "rm -rf %s/src/@(x)" % p, "echo x > %s/@(report).md" % self.out, "cp a %s/+(n)" % self.clone, "rm -rf ./!(keep)"]
+        self.assertEqual(self.not_allowed(ok), [])
+
+    def test_an_extglob_pattern_that_can_name_a_record_of_the_run_is_refused(self):
+        bad = ["echo x > ../../@(ability)", "cp a ../../abilit@(y)", "echo x > ../../?(c)lass", "rm ../../@(refs.before)", "echo x > %s/@(tmpdir)" % self.run_dir]
+        self.assertEqual(self.not_refused(bad), [])
+        self.assertEqual(self.not_allowed(["echo x > ../../out/@(n)", "echo x > @(n).txt"]), [])
+
+    def test_under_the_read_only_class_an_extglob_pattern_in_a_directory_of_the_target_is_unreadable(self):
+        """bash 5.2 skips . and .. in a glob by default (globskipdots); with it off, @(..) matches .., and OUT/@(..)/clone/f is a file of the clone."""
+        bad = ["echo x > %s/@(..)/clone/f" % self.out, "cp a %s/?(..)/clone/f" % self.out, "cp a %s/@(x)/f" % self.out]
+        self.assertEqual(self.not_refused(bad, None, "read-only"), [])
+        self.assertEqual(self.not_allowed(["echo x > %s/@(report).md" % self.out], None, "read-only"), [])
+
+
 if __name__ == "__main__":
     unittest.main()

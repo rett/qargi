@@ -239,7 +239,8 @@ install rsync ditto (every operand of mv: the sources are removed; -t DIR, also 
 shell is), curl and wget output, patch (where the shell is, or -d DIR), git apply --directory, clone, init and worktree add DIR, dd of=, sort -o|--output, uniq INPUT OUTPUT, sed|perl -i, git --output=FILE, format-patch -o, archive -o, bundle create, and the
 git subcommands that change the tree or the repository. A target the shell would expand and the guard cannot read (a glob or a variable, a command
 substitution) is refused when it could name a record file of the run (`> abilit?`, `> $F`, `cp x $D/ability`) or, for a command that makes or replaces
-its file, whenever a variable or a substitution builds the name; a glob that can name a protected location is refused for a write. A directory that only lies above a protected location or the run
+its file, whenever a variable or a substitution builds the name; a glob that can name a protected location is refused for a write, and an extglob pattern in the
+target (@(..), *(..), +(..), ?(..), !(..)) is read as * too (extglob_readings), since bash with extglob on matches a name that starts with a dot with it. A directory that only lies above a protected location or the run
 (/tmp, $HOME) is refused as an mv destination only when something moved into it is, holds or has the name of the place (fits_beside), and always with -T. Under the read-only class the
 variables a read-only tool takes its programs and options from (PATH, GIT_*, PAGER, BASH_ENV, RIPGREP_CONFIG_PATH, LD_* ...) may not be assigned (the member runs with the ones it was given); TMPDIR is never assigned: command dispatch sets it to the run's TMP (local_run.child_env), while an in-session member has the TMPDIR it inherited, which it checks before a test that writes. A write to
 a git configuration or hook file (GIT_PLACE: ~/.gitconfig, ~/.config/git, .git/config, .git/hooks, .git/modules, .git/worktrees, config.worktree, info/attributes) in a
@@ -2416,7 +2417,7 @@ def unreadable_target(what, dest, here, whole=True):
     a link it matches leads to (glob_record; whole: the word is the target of a write, which may not be the run directory either)."""
     if DEVICE.match(dest):
         return None
-    for cand in brace_expand(dest):
+    for cand in (r for b in brace_expand(dest) for r in extglob_readings(b)):
         c = expand_path(cand)
         if not UNKNOWN.search(c):
             continue
@@ -2468,7 +2469,7 @@ def glob_root(what, dest, here):
     """The reason a glob in the file a command writes or takes away can name a protected location (skills, the pack library, credentials ...), or None."""
     if DEVICE.match(dest):
         return None
-    for cand in brace_expand(dest):
+    for cand in (r for b in brace_expand(dest) for r in extglob_readings(b)):
         views = private_views(cand)
         for c in dict.fromkeys((expand_path(cand, True), expand_path(cand, False))):      # each reading of the word (see expand_path)
             if UNKNOWN.search(c) and "$" not in c and "`" not in c:
@@ -2484,8 +2485,7 @@ def glob_words(word, here, keep=None):
     shell writes it, the word's own literal head and the names matched after it; [] for a word with no glob (or one a variable or a substitution builds). A
     glob that matches nothing stays the word as written, which the caller judges anyway. ln makes a link to such a word, read from the directory of the link too."""
     out = []
-    views = private_views(word)
-    for c in dict.fromkeys((expand_path(word, True), expand_path(word, False))):      # each reading of the word (see expand_path)
+    for c, views in ((c, private_views(w)) for w in extglob_readings(word) for c in dict.fromkeys((expand_path(w, True), expand_path(w, False)))):   # each reading of the word (see expand_path, extglob_readings)
         if UNKNOWN.search(c) and "$" not in c and "`" not in c:
             for view in views:
                 lit, real = glob_head(c, here, view[0])
@@ -2572,7 +2572,7 @@ def review_segment(toks, i, here, text=""):
             why = unreadable_target(what, dest, here)
             if why:
                 return why
-            if ro and not DEVICE.match(dest) and UNKNOWN.search(expand_path(dest) if what in ("git clone", "git init") else expand_path(dest).rpartition("/")[0]):   # a clone or an init makes the whole name: its last word too
+            if ro and not DEVICE.match(dest) and UNKNOWN.search(extglob_as_glob(expand_path(dest) if what in ("git clone", "git init") else expand_path(dest).rpartition("/")[0])):   # a clone or an init makes the whole name: its last word too
                 return coded(OwnReason("under the read-only class %s writes through a directory name that a variable, a substitution or a glob builds (%s), which the guard cannot read "
                                        "to tell the clone from OUT; write the path out" % (what, dest)), "ro-write-outside")
             full = resolve(here, dest)
@@ -3116,6 +3116,14 @@ def extglob_as_glob(b):
             break
         b = c
     return b
+
+
+def extglob_readings(word):
+    """The readings of a word that a command writes or takes away: as written, and, when it holds an extglob pattern, with each one read as * (extglob_as_glob),
+    a glob that holds every name the pattern could stand for. bash with extglob on (a line or a shell snapshot can turn it on) matches a name that starts with
+    a dot with @(.x), *(.)x and ?(.)x, and the guard's glob matches such names too, so `rm -rf PROJ/@(.x)` is read as `rm -rf PROJ/*`."""
+    g = extglob_as_glob(word)
+    return (word,) if g == word else (word, g)
 
 
 def unresolved_directory(b):
@@ -4312,7 +4320,7 @@ def fits_beside(moves, one, full, here, taken):
         return False
     for s in sources:
         name = os.path.basename(s.rstrip("/"))
-        if name in ("", ".", "..") or re.search(r"[$`*?\[{~\\]", name) or taken(resolve(here, s)) or taken(os.path.join(full, name)):
+        if name in ("", ".", "..") or re.search(r"[$`*?\[{~\\]", name) or extglob_as_glob(name) != name or taken(resolve(here, s)) or taken(os.path.join(full, name)):
             return False
     return True
 
