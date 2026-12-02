@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.14] - 2026-12-01
+
 ### Added
 - PyYAML (the python3 `yaml` module) is a prerequisite: `make bootstrap` installs it with the system packages (`python-yaml`, `python3-yaml`, `python3-pyyaml`), `make doctor` imports it and prints `ok: PyYAML VERSION` or `missing: PyYAML (python3 yaml module)` (exit 1), and `AGENTS.md` lists it. The CI workflow tests parse the workflow with it; without it they skip their routing checks on a developer's machine and fail in CI (where the tools action installs it).
 
