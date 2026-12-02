@@ -134,6 +134,7 @@ compares them with that page.
 | [`runtime-signin-expiring`](#runtime-signin-expiring) | state | 1 | live | A member run starts only when its private copy of the sign-in outlasts the run |
 | [`lane-busy`](#lane-busy) | state | 1 | live | A member run that asked for a bounded wait starts only when the lane of its sign-in is free by then |
 | [`clean-plain-resume-discard`](#clean-plain-resume-discard) | state | 1 | live | A cleanup that began as a plain clean is finished as a plain clean |
+| [`prepare-tmp-replaced`](#prepare-tmp-replaced) | state | 1 | live | A run is recorded with the TMP that prepare made for it |
 | [`suite-queue-busy`](#suite-queue-busy) | suite-queue | 1 | live | A whole-suite run that was given a bound on its wait for the suite queue is refused when the bound runs out |
 | [`verify-env-invalid`](#verify-env-invalid) | verify-environment | 1 | live | The verify.environment answer is a valid declaration |
 | [`verify-env-change-unapproved`](#verify-env-change-unapproved) | verify-environment | 1 | live | A change of verify.environment that loosens it takes the owner's approval, and the suite runs only under the declaration qargi last accepted |
@@ -973,6 +974,15 @@ compares them with that page.
 - Fields: `run` (path).
 - Message: `the cleanup of {run} began as a plain clean and is finished as one, so --discard is refused; nothing was removed`
 - Next, for a lead: run qargi local clean {run} without --discard; a file it refuses (one over 64 MiB, say) is moved out of the directory it names first
+
+### prepare-tmp-replaced
+
+- Rule: A run is recorded with the TMP that prepare made for it.
+- Why: prepare makes TMP before it clones the repository and records it after; a directory that took its place in between would be given to the member as its writable TMP, with an identity and a generation token of its own that every later check accepts.
+- Exit 1, live.
+- Fields: `path` (path).
+- Message: `the directory at the run's TMP {path} is not the one prepare made for it before it cloned the repository: the run is not recorded, prepare removed what it made, and the directory there is left as it is`
+- Next, for a lead: find what put a directory at {path} (it is the lead's own: another process of yours under /dev/shm, QARGI_RUN_TMP or the scratch directory), then run qargi local prepare again
 
 ## Class suite-queue
 

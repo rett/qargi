@@ -14,7 +14,9 @@ short leaf locks. Children that need no authority MUST use close_fds=True (shell
 7>&-), especially members, scrub/git and marshal background hold renewers.
 
 API (snapshots are bounded bytes, never filenames supplied by the member):
-  init(refs, epoch=, base=, base_sha=) -> initial state; exclusive creation
+  make_tmp(parent) -> TMP made and its evidence read and stamped in one step
+  init(refs, epoch=, base=, base_sha=, tmp=) -> initial state; exclusive creation;
+                 refuses (TmpReplaced) a TMP that is not the one make_tmp made
   show() -> validated record, including hashes of every referenced snapshot
   gate() -> baseline name/hash, epoch and strict/after-verify comparison phase
   gate_pending(refs, epoch=, owner_pid=None) -> bounded, state-bound plan owned
@@ -56,8 +58,13 @@ Liveness covers the recorded Linux process group only, not escaped descendants;
 missing platform evidence is an error, not proof of death.
 
 CLI: COMMAND RUN; mutations consume one bounded JSON object on stdin (refs is a
-UTF-8 string). init: refs/epoch/base/base_sha; gate-pending: refs/epoch; begin:
-pending/refs; member: pid; end: outcome; verified: refs. Other verbs take no input.
+UTF-8 string). init: refs/epoch/base/base_sha, and tmp, the evidence make-tmp
+printed (init exits 3 when TMP is no longer that directory); gate-pending:
+refs/epoch; begin: pending/refs; member: pid; end: outcome; verified: refs.
+make-tmp: {parent} (a directory, or null for RUN/tmp) makes TMP and prints its
+evidence {path, inode, parent, generation}; tmp-drop: that evidence, removes TMP
+while it is still that directory and prints true, else false. Other verbs take
+no input.
 CLI gate-pending defaults to its parent; in a pipeline/command substitution pass
 owner_pid=$$ explicitly in the JSON so the shell can exec the Python runtime
 which imports begin/member/end. Those owner-sensitive APIs must execute in the
@@ -147,8 +154,10 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import stat
+import string
 import subprocess
 import sys
 import uuid
@@ -184,6 +193,10 @@ class Refuse(Exception):
 
 class Legacy(Refuse):
     """Registry explicitly has no lifecycle marker; no automatic adoption."""
+
+
+class TmpReplaced(Refuse):
+    """The TMP at initialization is not the directory make_tmp made for the run (the CLI exits 3)."""
 
 
 def need(ok, message):
@@ -661,7 +674,129 @@ class Store:
         return dict(n=n, epoch=epoch, baseline=baseline, baseline_sha256=sha,
                     gate="strict", dispatch=None, verified=None, history=[], saved=[], superseded_at=None, save_nonce=None)
 
-    def init(self, refs, *, epoch, base, base_sha, tmpdir=None, request=None):
+    def _tmp_place(self, tmpdir, follow=True):
+        """Refuse a TMP path that is not one prepare makes: RUN/tmp, or a qargi-run.XXXXXX directory under /dev/shm or QARGI_RUN_TMP
+        (follow false: what is at the path now is not resolved, so a link there is left to the identity check to name)."""
+        canonical(tmpdir, follow=follow)
+        parent, name = os.path.split(tmpdir)
+        allowed = [os.path.realpath(p) for p in ('/dev/shm', os.environ.get('QARGI_RUN_TMP')) if p]
+        need(tmpdir == self.run + '/tmp' or
+             (re.fullmatch(r'qargi-run\.[A-Za-z0-9]{6}', name) and parent in allowed),
+             'TMP is outside prepare locations')
+
+    def make_tmp(self, parent=None):
+        """Make the run's TMP and return its evidence {path, inode, parent, generation}, read in the one step that makes it: a new
+        qargi-run.XXXXXX directory in parent (/dev/shm or QARGI_RUN_TMP, resolved), or RUN/tmp when parent is None; mode 700, made
+        and opened through the descriptor of its parent without following a link, its identity read from those two descriptors, and
+        the generation token written into the directory just opened. init compares the directory it finds with this evidence, so a
+        directory put in TMP's place between the two is refused rather than adopted. On a failure nothing made here is left."""
+        if parent is None:
+            parent, names = self.run, iter(('tmp',))
+        else:
+            canonical(parent)
+            alphabet = string.ascii_letters + string.digits
+            names = ('qargi-run.' + ''.join(secrets.choice(alphabet) for _ in range(6)) for _ in range(100))
+        pfd = directory(parent, private_leaf=False)
+        try:
+            pst = os.fstat(pfd)
+            for name in names:
+                self._tmp_place(parent + '/' + name)
+                try:
+                    os.mkdir(name, 0o700, dir_fd=pfd)
+                    break
+                except FileExistsError:
+                    if name == 'tmp':
+                        raise
+            else:
+                raise Refuse('no free qargi-run.XXXXXX name in %s' % parent)
+            fd = None
+            try:
+                fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | NOFOLLOW, dir_fd=pfd)
+                st = os.fstat(fd)
+                need(stat.S_ISDIR(st.st_mode) and st.st_uid == os.geteuid(), 'TMP is not lead-owned')
+                os.fchmod(fd, 0o700)                     # what mktemp -d and mkdir -m 700 made, whatever the umask
+                need(not os.listdir(fd), 'TMP was not empty when it was made')
+                token = self._stamp_generation(fd)
+                return dict(path=parent + '/' + name, inode=[st.st_dev, st.st_ino], parent=[pst.st_dev, pst.st_ino], generation=token)
+            except BaseException:
+                if fd is not None:
+                    with contextlib.suppress(OSError):
+                        os.unlink(TMP_TOKEN, dir_fd=fd)
+                with contextlib.suppress(OSError):
+                    os.rmdir(name, dir_fd=pfd)       # only an empty directory: never what another hand put there
+                raise
+            finally:
+                if fd is not None:
+                    os.close(fd)
+        finally:
+            os.close(pfd)
+
+    def _tmp_evidence(self, tmp):
+        """Refuse evidence of make_tmp that is malformed or names a path prepare does not make."""
+        shape(tmp, 'path inode parent generation')
+        self._tmp_place(tmp['path'], follow=False)
+        canonical(os.path.dirname(tmp['path']))
+        for field in ('inode', 'parent'):
+            need(type(tmp[field]) is list and len(tmp[field]) == 2 and all(type(n) is int and n >= 0 for n in tmp[field]),
+                 'invalid TMP evidence')
+        need(type(tmp['generation']) is str and re.fullmatch(r'[0-9a-f]{32}', tmp['generation']), 'invalid TMP generation')
+
+    def _tmp_unchanged(self, tmp):
+        """Refuse (TmpReplaced) when the directory at TMP's path is not the one make_tmp made: the same device and inode in the same
+        parent, lead-owned with mode 700, holding the token it wrote."""
+        path = tmp['path']
+        try:
+            fd, now_ = self.open_work(path)
+        except FileNotFoundError as e:
+            raise TmpReplaced('TMP %s is gone since prepare made it' % path) from e
+        except (Refuse, OSError) as e:
+            raise TmpReplaced('TMP %s is not the directory prepare made (%s)' % (path, str(e)[:200])) from e
+        try:
+            if now_ != {k: tmp[k] for k in ('path', 'inode', 'parent')}:
+                raise TmpReplaced('TMP %s was replaced by another directory since prepare made it (device and inode or parent differ)' % path)
+            try:
+                got = self.tmp_generation(fd)
+            except (Refuse, OSError) as e:
+                raise TmpReplaced('TMP %s holds no usable generation token of prepare (%s)' % (
+                    path, 'missing' if isinstance(e, FileNotFoundError) else str(e)[:120])) from e
+            if not secrets.compare_digest(got.encode(), tmp['generation'].encode()):
+                raise TmpReplaced('TMP %s holds another generation token than the one prepare wrote' % path)
+        finally:
+            os.close(fd)
+
+    def drop_tmp(self, tmp):
+        """Remove the TMP make_tmp made when prepare cannot record the run, only while it is still that directory: its token, then the
+        directory itself, which rmdir removes only when empty. True when it is gone, False when it is left (it is another directory, a
+        link, or holds more than the token)."""
+        self._tmp_evidence(tmp)
+        try:
+            self._tmp_unchanged(tmp)
+        except TmpReplaced:
+            return False
+        parent, name = os.path.split(tmp['path'])
+        pfd = directory(parent, private_leaf=False)
+        try:
+            pst = os.fstat(pfd)
+            if [pst.st_dev, pst.st_ino] != tmp['parent']:
+                return False
+            fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | NOFOLLOW, dir_fd=pfd)
+            try:
+                st = os.fstat(fd)
+                if [st.st_dev, st.st_ino] != tmp['inode']:
+                    return False
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(TMP_TOKEN, dir_fd=fd)
+            finally:
+                os.close(fd)
+            try:
+                os.rmdir(name, dir_fd=pfd)
+            except OSError:
+                return False
+            return True
+        finally:
+            os.close(pfd)
+
+    def init(self, refs, *, epoch, base, base_sha, tmp=None, request=None):
         self.require_lock()
         need(self.registry() is None, "run already registered; refusing lifecycle adoption")
         need(not os.path.lexists(self.root + "/runs/" + self.id), "leftover saved copy exists")
@@ -685,15 +820,11 @@ class Store:
                         record['prepared']['skills'] = skills
                 self._commit(record)
                 work = dict(run=self._work_identity(self.run), tmp=None)
-                if tmpdir is not None:
-                    canonical(tmpdir)
-                    parent, name = os.path.split(tmpdir)
-                    allowed = [os.path.realpath(p) for p in ('/dev/shm', os.environ.get('QARGI_RUN_TMP')) if p]
-                    need(tmpdir == self.run + '/tmp' or
-                         (re.fullmatch(r'qargi-run\.[A-Za-z0-9]{6}', name) and parent in allowed),
-                         'TMP is outside prepare locations')
-                    work['tmp'] = self._work_identity(tmpdir)
-                    work['tmp']['generation'] = self._stamp_generation(tmpdir)
+                if tmp is not None:
+                    # the evidence make_tmp read when it made TMP: the directory there now must be that one, never adopted as found
+                    self._tmp_evidence(tmp)
+                    self._tmp_unchanged(tmp)
+                    work['tmp'] = {k: tmp[k] for k in ('path', 'inode', 'parent', 'generation')}
                 fd = directory(self.path)
                 try:
                     atomic(fd, 'work.json', encode(work))
@@ -1460,22 +1591,18 @@ class Store:
         return fd, dict(path=path, inode=[dst.st_dev, dst.st_ino], parent=[st.st_dev, st.st_ino])
 
     @staticmethod
-    def _stamp_generation(tmpdir):
-        """Write a new random generation token in the directory prepare just made for TMP (mode 600, exclusively created, never through a link)
-        and return it: work.json records the value, and a launch reads the file back from the directory it opened (tmp_generation). The
-        identity of a directory (device and inode) can be met again by another directory once the first is removed; the token cannot."""
-        fd = os.open(tmpdir, os.O_RDONLY | os.O_DIRECTORY | NOFOLLOW)
-        try:
-            need(os.fstat(fd).st_uid == os.geteuid(), 'TMP is not lead-owned')
-            token = uuid.uuid4().hex
-            f = os.open(TMP_TOKEN, os.O_WRONLY | os.O_CREAT | os.O_EXCL | NOFOLLOW, 0o600, dir_fd=fd)
-            with os.fdopen(f, 'wb') as stream:
-                stream.write(token.encode() + b'\n')
-                stream.flush()
-                os.fsync(stream.fileno())
-            return token
-        finally:
-            os.close(fd)
+    def _stamp_generation(fd):
+        """Write a new random generation token in the directory make_tmp just made for TMP and holds open as fd (mode 600, exclusively
+        created, never through a link) and return it: work.json records the value, and a launch reads the file back from the directory it
+        opened (tmp_generation). The identity of a directory (device and inode) can be met again by another directory once the first is
+        removed; the token cannot."""
+        token = uuid.uuid4().hex
+        f = os.open(TMP_TOKEN, os.O_WRONLY | os.O_CREAT | os.O_EXCL | NOFOLLOW, 0o600, dir_fd=fd)
+        with os.fdopen(f, 'wb') as stream:
+            stream.write(token.encode() + b'\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+        return token
 
     @staticmethod
     def tmp_generation(fd):
@@ -1980,12 +2107,21 @@ def main(argv=None):
             if "refs" in args:
                 need(isinstance(args["refs"], str), "refs must be a string")
                 args["refs"] = args["refs"].encode()
-            need(cmd in ("init", "gate-pending", "begin", "member", "end", "verified", "save-product"), "unknown lifecycle command")
+            need(cmd in ("init", "gate-pending", "begin", "member", "end", "verified", "save-product", "make-tmp", "tmp-drop"), "unknown lifecycle command")
             if cmd == "gate-pending":
                 args.setdefault("owner_pid", os.getppid())
-            result = save_product(store, **args) if cmd == "save-product" else getattr(store, cmd.replace("-", "_"))(**args)
+            if cmd == "make-tmp":
+                need(set(args) == {"parent"} and (args["parent"] is None or isinstance(args["parent"], str)), "make-tmp takes {parent}")
+                result = store.make_tmp(args["parent"])
+            elif cmd == "tmp-drop":
+                result = store.drop_tmp(args)
+            else:
+                result = save_product(store, **args) if cmd == "save-product" else getattr(store, cmd.replace("-", "_"))(**args)
         print(json.dumps(result, sort_keys=True))
         return 0
+    except TmpReplaced as e:
+        print("qargi: lifecycle: %s" % str(e)[:1000], file=sys.stderr)
+        return 3
     except (Refuse, OSError, TypeError, ValueError, RecursionError, subprocess.CalledProcessError,
             packs_mcp.McpError, provider.ProviderError) as e:
         print("qargi: lifecycle: %s" % str(e)[:1000], file=sys.stderr)

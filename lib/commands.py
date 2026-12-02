@@ -1681,7 +1681,10 @@ COMMANDS = {
                                   "The place the run's TMP would be made in (/dev/shm, or QARGI_RUN_TMP) is not refused for it: when the runtime's sandbox hides that place from the member, whatever the class, "
                                   "TMP is made on disk instead, as RUN/tmp (mode 700, removed by clean with the run), and one `qargi: note: TMP is ...` line on standard error says so; "
                                   "a runtime that does not hide the place keeps TMP there. "
-                                  "The temporary parent is resolved once before directory creation: QARGI_RUN_TMP accepts aliases, relative paths and ..; TMP in the display, task, registry and private ownership record is the canonical path. Cleanup uses that recorded path even if an alias is later repointed.")),
+                                  "The temporary parent is resolved once before directory creation: QARGI_RUN_TMP accepts aliases, relative paths and ..; TMP in the display, task, registry and private ownership record is the canonical path. Cleanup uses that recorded path even if an alias is later repointed. "
+                                  "TMP's identity (its device and inode and those of its parent) is read, and its generation token written, in the step that makes it, before the repository is cloned; "
+                                  "when the directory at TMP is another one by the time the run is recorded, prepare refuses it [prepare-tmp-replaced] (exit 1): nothing is registered, "
+                                  "the run directory is removed (but for a replaced RUN/tmp) and the directory at TMP is left as it is.")),
             "verify": verb("Compare observed repository refs with the run's current authoritative snapshot", [("RUN_DIR", "dir", True)],
                            [opt("--saved", "verify the lead's saved copy of a passed run whose directory is gone (ID: the name of the run directory, qargi.XXXXXX)", "ID"),
                             opt("--mine", "a coordinator's own runs: verify every open run whose recorded label is this session's QARGI_ACTOR, each as local verify RUN would; one line per run, the worst exit status; takes no RUN"),

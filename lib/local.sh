@@ -1372,7 +1372,20 @@ case $verb in
     [ -z "$ADDENDA" ] || printf '%s\n' "$ADDENDA" > "$RUN/contract/runtime-addenda.md"
     # a private temporary directory for the run's test sandboxes (SHM above); `clean` removes it, so a run leaves nothing behind in /dev/shm and
     # parallel runs never touch each other's files
-    if [ -d "$SHM" ] && [ -w "$SHM" ]; then TMPD=$(mktemp -d "$SHM/qargi-run.XXXXXX"); else TMPD=$RUN/tmp; mkdir -m 700 "$TMPD"; fi
+    # TMP is made, its identity read and its generation token written in one step (lib/attempts.py make_tmp): TMPEV is that evidence, and lifecycle
+    # initialization below refuses a directory that took TMP's place since (while the repository is cloned) instead of recording whatever is there
+    TMPAT=null; if [ -d "$SHM" ] && [ -w "$SHM" ]; then TMPAT=$(jq -nc --arg p "$SHM" '$p'); fi
+    TMPEV=$(printf '{"parent":%s}' "$TMPAT" | lc make-tmp "$RUN") && TMPD=$(jq -er .path <<<"$TMPEV") \
+      || { rm -rf --one-file-system -- "$RUN"; fail "could not make the run's TMP (the line above says why); the run directory was removed and nothing was registered"; }
+    # prep_undo: what prepare made, removed when it cannot record the run: RUN, and TMP only while it is still the directory it made (a directory
+    # that took its place is left as it is, and so is a RUN that holds one as RUN/tmp, emptied of everything else)
+    prep_undo() {
+      local gone
+      gone=$(lc tmp-drop "$RUN" <<<"$TMPEV" 2>/dev/null) || gone=false
+      if [ "$gone" = true ] || [ "$TMPD" != "$RUN/tmp" ]; then rm -rf --one-file-system -- "$RUN"
+      else find "$RUN" -mindepth 1 -maxdepth 1 ! -name tmp -exec rm -rf --one-file-system -- {} +; fi
+      [ "$gone" = true ] || echo "qargi: $TMPD is not the directory prepare made: it is left as it is" >&2
+    }
     printf '%s\n' "$TMPD" > "$RUN/tmpdir"
     [ -z "$TMPDISK" ] || echo "qargi: note: TMP is $TMPD, on disk in the run and not under ${QARGI_RUN_TMP:-/dev/shm}: the sandbox of $R hides $TMPDISK from the member (dispatch.hidden_paths)" >&2
     printf '%s\n' "$ROLE" > "$RUN/ability"
@@ -1418,8 +1431,16 @@ exec env -i HOME="$RUN/home" PATH="\$PATH" LANG=C.UTF-8 TERM=dumb \\
 WRAP
     chmod 755 "$RUN/git"
     lc_lock "$RUN" || die "cannot lock prepared run"
-    jq -nc --rawfile refs "$RUN/refs.before" --argjson epoch "$(cat "$RUN/started")" --arg base "$BASE" --arg base_sha "$BSHA" --arg tmpdir "$TMPD" --argjson request "$REQUEST" \
-      '{refs:$refs,epoch:$epoch,base:$base,base_sha:$base_sha,tmpdir:$tmpdir,request:$request}' | lc init "$RUN" >/dev/null || die "cannot initialize prepared authority"
+    irc=0
+    jq -nc --rawfile refs "$RUN/refs.before" --argjson epoch "$(cat "$RUN/started")" --arg base "$BASE" --arg base_sha "$BSHA" --argjson tmp "$TMPEV" --argjson request "$REQUEST" \
+      '{refs:$refs,epoch:$epoch,base:$base,base_sha:$base_sha,tmp:$tmp,request:$request}' | lc init "$RUN" >/dev/null || irc=$?
+    if [ "$irc" != 0 ]; then
+      prep_undo
+      # shellcheck disable=SC2034  # refuse (lib.sh) names the verb of its contract line from it
+      QARGI_VERB="local prepare"
+      [ "$irc" != 3 ] || refuse prepare-tmp-replaced path="$TMPD"   # lc init said what it found there
+      die "cannot initialize prepared authority"
+    fi
     jq -nc --arg r "$RUN" --arg s "$SLUG" --arg a "$ROLE" --arg b "$BASE" --arg t "$(now)" --arg l "$LEAD" --arg p "$PROFILE" --arg d "$TMPD" --arg rp "$REPO" --arg ru "$URL" --arg rc "$CRED" --arg pj "$CPJ" --argjson ans "$ANS" --arg cl "$CLASS" --argjson request "$REQUEST" --arg actor "$ACTOR" --arg afeat "$ACTOR_FEATURE" --arg rt "$RTREC" --arg mc "$MCONF" --arg md "$MODEL" \
       '{lifecycle:1, run:$r, slug:$s, ability:$a, profile:$p, base:$b, started:$t, lead:(if $l == "" then null else $l end), tmpdir:$d, class:$cl, project:$pj, answers:$ans}
        + (if $actor == "" then {} else {actor:$actor, feature:$afeat} end)
