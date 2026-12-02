@@ -8461,6 +8461,47 @@ class ParentsOfProtected(HookCase):
             os.chmod(dot, 0o755)
 
 
+class UnresolvedTargets(HookCase):
+    """The write check read a variable the environment lacks as the text $X: `rm -rf PROJ/.claude/$X` was judged as a file named $X inside .claude and
+    allowed, though with X empty it removes PROJ/.claude with the skills in it, and `rm -rf PROJ/.cl$X` the same with X=aude. A target with an expansion
+    the guard cannot resolve is judged by its literal head and everything below it, whatever the command (rm, rmdir, touch, find -delete, a source of mv,
+    a redirection or a copy into a directory below it, the source of ln, git -C), and with no head by the names after it. A variable the line assigns is
+    read as each value the line gives it, never as the environment's; one the line builds from a substitution as unknown. A head that holds nothing
+    protected stays allowed. The base is ParentsOfProtected's tree."""
+    setUp, tearDown, env, call, table, not_refused, not_allowed, fill = (ParentsOfProtected.setUp, ThirdReview.tearDown, ThirdReview.env, ThirdReview.call,
+                                                                         ThirdReview.table, ThirdReview.not_refused, ThirdReview.not_allowed, ParentsOfProtected.fill)
+
+    def test_a_target_built_from_an_unresolved_variable_is_judged_by_its_literal_head(self):
+        bad = self.fill(("rm -rf {proj}/.claude/$X", "rm -rf {proj}/.cl$X", "rm -rf {proj}/$X", "rm -rf {proj}/.claude/${{X:-}}", "rm -rf {proj}/.claude/${{X}}",
+                         "rmdir {proj}/.claude/$X", "find {proj}/.claude/$X -delete", "touch {proj}/.claude/$X", "mv {proj}/.claude/$X/a /tmp/y",
+                         "echo x > {proj}/.claude/$X/f", "tee {proj}/.claude/$X/f < /dev/null", "cp -r {top}/plain {proj}/.claude/$X/", "install {top}/a {proj}/.claude/$X/f",
+                         "rsync -a {top}/plain/ {proj}/.claude/$X/", "ln -s {proj}/.claude/$X {top}/lnk", "rm -rf {top}/p$X", "rm -rf {top}/deep/$X/b",
+                         "X=skills; rm -rf {proj}/.claude/$X", "d=.claude; rm -rf {proj}/$d", "X=$(echo s); rm -rf {proj}/.claude/$X", "rm -rf \"$X\"/.claude/skills",
+                         "rm -rf $X/.claude", "git -C {proj}/.claude/$X rm -r a", "chmod -R 0 {proj}/.claude/$X"))
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        r = self.call("Bash", {"command": self.fill(("rm -rf {proj}/.claude/$X",))[0]})
+        self.assertIn("through a variable or a substitution the guard cannot resolve", r.stderr)
+        ok = self.fill(("rm -rf {top}/plain/$X", "rm -rf build/$X", "mkdir -p {top}/side/$X", "d=build; rm -rf {proj}/$d", "for d in a b; do rm -rf {proj}/src/$d; done",
+                        "T=$(mktemp -d); mkdir $T/h; rm -rf $T", "rm -rf \"$T\"/build", "rm -rf {proj}/src/$X/y", "touch {top}/side/$X.txt"))
+        self.assertEqual(self.not_allowed(ok), [])
+
+    def test_a_variable_the_line_assigns_is_not_read_from_the_environment(self):
+        """With X=harmless in the environment the guard reads {proj}/.claude/$X as {proj}/.claude/harmless, which holds nothing; a line that sets X itself
+        runs rm with the line's value."""
+        e = self.env
+
+        def with_x():
+            got = e()
+            got["X"] = "harmless"
+            return got
+        self.env = with_x
+        bad = self.fill(("X=skills; rm -rf {proj}/.claude/$X", "X=$(echo skills); rm -rf {proj}/.claude/$X", "for X in a skills; do rm -rf {proj}/.claude/$X; done",
+                         "export X=''; rm -rf {proj}/.claude/$X"))
+        self.assertEqual(self.not_refused(bad), [])
+        self.assertEqual(self.not_allowed(self.fill(("rm -rf {proj}/.claude/$X", "rm -rf {proj}/.cl$X", "X=x; rm -rf {proj}/.claude/$X"))), [])
+
+
 
 class OtherRunGlobs(HookCase):
     """A glob whose match is the directory of another run (in a scratch directory of its own, away from the run of the call) is judged as that path written
