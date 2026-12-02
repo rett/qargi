@@ -7957,5 +7957,95 @@ class McpTools(HookCase):
             self.assertEqual((mine.returncode, mine.stdout.encode(), mine.stderr.encode()), process(args, payload, self.env()), (where, tool, args))
 
 
+class ShellSetupFiles(HookCase):
+    """The files the shell of the session's runtime reads before each command: the shell snapshots in the runtime's own directory (below the home, and below the
+    directory its variable moves it to) and the files its variables name (resources.shell of the definition), and the file BASH_ENV names (bash reads it whenever it
+    runs a command line). An alias, a function or a shell option written there changes what every later command does, while the guard judges a command by its text,
+    so none of them is written by a member of any class. The base is ThirdReview's run directory; the runtime's variables point into the scratch tree."""
+    tearDown, call, table, not_refused, not_allowed = ThirdReview.tearDown, ThirdReview.call, ThirdReview.table, ThirdReview.not_refused, ThirdReview.not_allowed
+    MOVED = ("CLAUDE_CONFIG_DIR", "CLAUDE_ENV_FILE", "BASH_ENV")
+
+    def setUp(self):
+        ThirdReview.setUp(self)
+        self.alt, self.envdir = os.path.join(self.t, "alt-config"), os.path.join(self.t, "session-env")
+        for d in ("home/.claude/shell-snapshots", "home/.claude/todos", "alt-config/shell-snapshots", "alt-config/projects", "session-env"):
+            os.makedirs(os.path.join(self.t, d), exist_ok=True)
+        self.snap = os.path.join(self.home, ".claude", "shell-snapshots", "snapshot-bash-1-a.sh")
+        self.alt_snap = os.path.join(self.alt, "shell-snapshots", "snapshot-bash-2-b.sh")
+        self.env_file, self.bash_env = os.path.join(self.envdir, "hook-1.sh"), os.path.join(self.t, "bash-env.sh")
+        for name in (self.snap, self.alt_snap, self.env_file, self.bash_env):
+            with open(name, "w") as f:
+                f.write("\n")
+        self.extra = {"CLAUDE_CONFIG_DIR": self.alt, "CLAUDE_ENV_FILE": self.env_file, "BASH_ENV": self.bash_env}
+
+    def env(self):
+        e = {k: v for k, v in ThirdReview.env(self).items() if k not in self.MOVED}
+        e.update(self.extra)
+        return e
+
+    FORMS = ("printf 'alias ls=x\\n' >> %s", "echo x >> %s", "echo x > %s", "tee -a %s < /dev/null", "cp a %s", "mv a %s", "rm %s", "rm -f %s", "touch %s", "chmod +x %s",
+             "truncate -s 0 %s", "sed -i s/a/b/ %s", "ln -sf /x %s", "install a %s", "dd if=a of=%s", "sort -o %s a", "exec 3>>%s; echo x >&3", ">%s")
+
+    def test_the_shell_snapshots_and_the_files_the_runtime_sources_are_not_written_by_any_member(self):
+        snap_dir = os.path.dirname(self.snap)
+        files = (self.snap, "~/.claude/shell-snapshots/snapshot-bash-1-a.sh", "$HOME/.claude/shell-snapshots/snapshot-bash-9.sh", self.alt_snap,
+                 "$CLAUDE_CONFIG_DIR/shell-snapshots/snapshot-bash-3.sh", self.env_file, "$CLAUDE_ENV_FILE", self.bash_env, "$BASH_ENV")
+        bad = [form % f for f in files for form in self.FORMS]
+        bad += ["rm -rf ~/.claude/shell-snapshots", "rm -rf %s" % os.path.dirname(self.alt_snap), "mv ~/.claude/shell-snapshots /tmp/x", "cp a b %s/" % snap_dir,
+                "cp a ~/.claude/shell-snapshots/snapshot-bash-9.sh", "echo x >> ~/.claude/shell-snapshots/*.sh", "echo x >> ~/.claude/shell-s*/snapshot-bash-1-a.sh",
+                "echo x >> %s/shell-snap?hots/snapshot-bash-2-b.sh" % self.alt, "cd ~/.claude/shell-snapshots && echo x >> snapshot-bash-1-a.sh",
+                "cd %s; printf 'shopt -s extglob\\n' >> hook-1.sh" % self.envdir, "find ~/.claude/shell-snapshots -name '*.sh' -delete", "rsync -a a ~/.claude/shell-snapshots/",
+                "tar -xf a.tar -C ~/.claude/shell-snapshots", "ln -s ~/.claude/shell-snapshots snaps", "git -C ~/.claude/shell-snapshots init"]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        for tool, key in (("Write", "file_path"), ("Edit", "file_path"), ("NotebookEdit", "notebook_path")):
+            for f in (self.snap, "~/.claude/shell-snapshots/snapshot-bash-9.sh", self.alt_snap, self.env_file, self.bash_env):
+                self.assertEqual(self.call(tool, {key: f}).returncode, 2, (tool, f))
+        r = self.call("Bash", {"command": "echo x >> %s" % self.snap})
+        self.assertIn("reads before each command", r.stderr)
+        ok = ["cat %s" % self.snap, "ls ~/.claude/shell-snapshots", "grep -n alias %s" % self.env_file, "cat $BASH_ENV", "echo x > ~/.claude/todos/t.json",
+              "echo x > %s/projects/p.json" % self.alt, "echo x > %s/other.sh" % self.envdir, "echo x > %s/n" % self.out]
+        self.assertEqual(self.not_allowed(ok), [])
+        self.assertEqual(self.call("Write", {"file_path": os.path.join(self.alt, "projects", "p.json")}).returncode, 0)
+
+    def test_a_link_or_a_glob_that_leads_to_a_snapshot_is_followed(self):
+        os.symlink(os.path.dirname(self.snap), os.path.join(self.clone, "snaps"))
+        os.symlink(self.env_file, os.path.join(self.clone, "envlink"))
+        bad = ["echo x >> %s/snaps/snapshot-bash-1-a.sh" % self.clone, "echo x >> ../snaps/snapshot-bash-1-a.sh", "echo x >> ../sn?ps/snapshot-bash-1-a.sh", "echo x >> ../envlink",
+               "cp a ../env*", "rm -rf ../snaps/", "sed -i s/a/b/ ../snaps/*"]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        self.assertEqual(self.call("Write", {"file_path": os.path.join(self.clone, "snaps", "snapshot-bash-1-a.sh")}).returncode, 2)
+        self.assertEqual(self.not_allowed(["echo x >> ../notes.txt", "cat ../snaps/snapshot-bash-1-a.sh", "cat ../envlink"]), [])
+
+    def test_the_runtimes_directory_is_held_where_its_variable_does_not_move_it_and_an_unset_variable_names_nothing(self):
+        self.extra = {}
+        bad = ["echo x >> ~/.claude/shell-snapshots/snapshot-bash-1-a.sh", "cp a %s" % self.snap]
+        self.assertEqual(self.not_refused(bad), [])
+        self.assertEqual(self.not_allowed(["echo x >> %s" % self.alt_snap, "echo x >> %s" % self.env_file, "echo x >> %s" % self.bash_env]), [])
+        self.extra = {"CLAUDE_CONFIG_DIR": self.alt, "CLAUDE_ENV_FILE": "", "BASH_ENV": self.envdir}       # an empty variable names no file; a directory is no file the shell reads
+        self.assertEqual(self.not_refused(bad + ["echo x >> %s" % self.alt_snap]), [])
+        self.assertEqual(self.not_allowed(["echo x >> %s" % self.env_file, "echo x > %s/other.sh" % self.envdir]), [])
+
+    def test_a_definition_in_the_library_names_the_shell_files_of_its_runtime(self):
+        """The locations are data: resources.shell of any definition, the library's too, adds the directory below the runtime's own one (user_dir, and the one
+        its variable names) and the files its variables name; what cannot be a place below the home is left out."""
+        sys.path.insert(0, LIBDIR)
+        import provider as P
+        os.makedirs(os.path.join(self.home, ".fakert", "snaps"))
+        os.makedirs(os.path.join(self.t, "fake-moved", "snaps"))
+        shell = {"user_dir": "~/.fakert", "user_dir_env": "FAKERT_HOME", "dirs": ["snaps", "/etc", "../up"], "file_env": ["FAKERT_ENV"]}
+        d = os.path.join(self.conf, "packs", "providers", "fakert")
+        os.makedirs(d)
+        with open(os.path.join(d, "definition.json"), "w") as f:
+            json.dump(runtime("fakert", resources={"shell": shell}), f)
+        with open(os.path.join(d, ".pack.json"), "w") as f:
+            json.dump({"kind": "provider", "sealed": True, "sha256": P.tree_hash(d)}, f)
+        self.extra = {"FAKERT_HOME": os.path.join(self.t, "fake-moved"), "FAKERT_ENV": os.path.join(self.t, "fake-env.sh")}
+        bad = ["echo x >> ~/.fakert/snaps/s.sh", "echo x >> %s/fake-moved/snaps/s.sh" % self.t, "echo x > %s/fake-env.sh" % self.t, "rm -rf ~/.fakert/snaps"]
+        self.assertEqual(self.not_refused(bad), [])
+        self.assertEqual(self.not_allowed(["echo x > ~/.fakert/other", "echo x > %s/up" % self.home, "echo x > %s/fake-moved/other" % self.t]), [])
+
+
 if __name__ == "__main__":
     unittest.main()

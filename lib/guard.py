@@ -71,7 +71,9 @@ Skills: only a person, through qargi's own skills, changes a skill, so the guard
     its skills, tools and members from: what `packs apply --target RUNTIME` makes), the providers/ directory of the state, the memory tiers (<root>/memory and
     ~/.qargi/memory), ~/.config/anthropic, the lead's own git configuration (~/.gitconfig, ~/.config/git, ~/.git: `git config --global|--system`, `--file` outside
     the clone and `git init` of the home directory included) and the lead's session files (lead_files: ~/.claude/settings.json, settings.local.json, CLAUDE.md,
-    commands/, hooks/, ~/.claude.json, the shell startup files such as ~/.bashrc, ~/.ssh/config and authorized_keys), for every member whatever its class. Inside the clone, found from the nearest `qargi local
+    commands/, hooks/, ~/.claude.json, the shell startup files such as ~/.bashrc, ~/.ssh/config and authorized_keys), and the files the shell of the session's runtime
+    reads before each command (shell_setup_roots: the directories resources.shell of a definition names below the runtime's own directory and below the one its
+    variable moves it to, the files its variables name, and the file BASH_ENV names), for every member whatever its class. Inside the clone, found from the nearest `qargi local
     prepare` run directory, a project directory such as .claude/skills is the work product and stays writable; the path is resolved first, so a
     symbolic link in the clone that leads to a protected root is still denied. Edit, Write and
     NotebookEdit are decided by the resolved path (symbolic links followed). A Bash command is decided by a heuristic:
@@ -2623,10 +2625,12 @@ CLAUDE_RESOURCE_DIRS = ((".claude", "skills"), (".claude", "agents")), ("~/.clau
 
 
 def resource_dirs():
-    """(project, user): the skills and agents directories that the resources of every provider definition name (the shipped ones and the
+    """(project, user, shell): the skills and agents directories that the resources of every provider definition name (the shipped ones and the
     library's, every surface), and those of Claude Code. project: tuples of path components (".claude/skills" is (".claude", "skills")),
     found anywhere in a path; user: real directories below the home. A path that cannot be one (absolute, with .., a user path not below
-    ~/) is left out. Read once per call of the hook. A definition that does not load (unreadable, a name clash, a name that disagrees with
+    ~/) is left out. shell: what resources.shell of each definition says of the files the runtime's shell reads before each command, as
+    (its directory below the home or None, the variable that moves it or None, the directories below it, the variables that name a file); see
+    shell_setup_roots. Read once per call of the hook. A definition that does not load (unreadable, a name clash, a name that disagrees with
     its directory) leaves directories the guard cannot know, so a call that needs the roots (one that writes, or reads a protected place) is refused
     with a message naming the definitions and the cause (Unreadable); a call that needs no roots (ls, git status) is not asked."""
     if not _RESOURCE_DIRS:
@@ -2634,7 +2638,7 @@ def resource_dirs():
         home = os.path.expanduser("~")
         project = [tuple(c) for c in CLAUDE_RESOURCE_DIRS[0]]
         user = [os.path.join(home, u[2:]) for u in CLAUDE_RESOURCE_DIRS[1]]
-        skipped = []
+        skipped, shell = [], []
         for name in provider.names():
             try:
                 defs = list(provider.definitions_unsealed(name).values())   # unsealed or changed packs too: what they name stays protected
@@ -2652,11 +2656,58 @@ def resource_dirs():
                         project.append(comps)
                     if isinstance(u, str) and u.startswith("~/") and len(u) > 2 and os.path.join(home, u[2:]) not in user:
                         user.append(os.path.join(home, u[2:]))
+                sh = res.get("shell") if isinstance(res, dict) else None
+                if isinstance(sh, dict):
+                    shell.append(shell_spec(sh, home))
         if skipped:
             raise Unreadable("provider definitions that do not load: %s; the guard cannot tell which skills and agents directories they name, so it cannot tell whether this call "
                              "reaches one; refusing the call until the library is fixed (qargi provider check NAME, or remove the definition)" % "; ".join(skipped))
-        _RESOURCE_DIRS.append((project, user))
+        _RESOURCE_DIRS.append((project, user, shell))
     return _RESOURCE_DIRS[0]
+
+
+ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+SHELL_FILE_ENV = ("BASH_ENV",)                               # bash reads the file this names before it runs a command line (a non-interactive shell: the one a runtime starts for each command)
+
+
+def shell_spec(sh, home):
+    """(the runtime's directory below the home or None, the variable that moves it or None, the directories below it, the variables that name a file) of a
+    resources.shell: what cannot be one is left out (a user_dir not below ~/, a directory that is absolute or climbs with .., a name that is no variable)."""
+    u, env, dirs, files = sh.get("user_dir"), sh.get("user_dir_env"), sh.get("dirs"), sh.get("file_env")
+    base = os.path.join(home, u[2:]) if isinstance(u, str) and u.startswith("~/") and len(u) > 2 and ".." not in u.split("/") else None
+    env = env if isinstance(env, str) and ENV_NAME.fullmatch(env) else None
+    keep = []
+    for d in dirs if isinstance(dirs, list) else ():
+        comps = tuple(c for c in os.path.normpath(d).split("/") if c not in ("", ".")) if isinstance(d, str) and d else ()
+        if comps and not d.startswith(("/", "~")) and ".." not in comps:
+            keep.append("/".join(comps))
+    names = tuple(n for n in (files if isinstance(files, list) else ()) if isinstance(n, str) and ENV_NAME.fullmatch(n))
+    return base, env, tuple(keep), names
+
+
+def shell_env_names():
+    """The variables the shell setup files are found by (shell_setup_roots): those the definitions name, and SHELL_FILE_ENV."""
+    return tuple(n for base, env, dirs, files in resource_dirs()[2] for n in ((env,) if env else ()) + files) + SHELL_FILE_ENV
+
+
+def shell_setup_roots():
+    """The files the shell of a runtime's session reads before each command (real paths): each directory of a definition's resources.shell below the
+    runtime's own directory (user_dir, below the home) and below the directory the variable user_dir_env names when the environment sets it (both:
+    the hook's environment is the member's, and the lead's runtime may keep its own elsewhere), each file a variable of file_env names, and the file
+    BASH_ENV names (SHELL_FILE_ENV). A variable that is unset or empty names nothing, and neither does one that names a directory (no shell reads a
+    directory as a file of commands); a relative value is read from the directory of the hook. An alias, a function or a shell option written to one of
+    them changes what every later command does, while the guard judges a command by its text."""
+    out = set()
+
+    def named(n):
+        v = os.environ.get(n) if n else None
+        return os.path.abspath(os.path.expanduser(v)) if v else None
+    for base, env, dirs, files in resource_dirs()[2]:
+        bases = [b for b in (base, named(env)) if b]
+        out.update(os.path.join(b, d) for b in bases for d in dirs)
+        out.update(f for f in map(named, files) if f and not os.path.isdir(f))
+    out.update(f for f in map(named, SHELL_FILE_ENV) if f and not os.path.isdir(f))
+    return {os.path.realpath(p) for p in out}
 
 
 _ROOTS = {}
@@ -2665,7 +2716,7 @@ _ROOTS = {}
 def protected_roots():
     """The locations whose content is a skill, the library of them, a credential or the install record (real paths). Worked out once per
     environment (a command of thousands of segments asks for every one)."""
-    key = tuple(os.environ.get(k) for k in ("HOME", "QARGI_CONF", "QARGI_HOME", "QARGI_STATE", "XDG_CONFIG_HOME"))
+    key = tuple(os.environ.get(k) for k in ("HOME", "QARGI_CONF", "QARGI_HOME", "QARGI_STATE", "XDG_CONFIG_HOME") + shell_env_names())
     if key not in _ROOTS:
         _ROOTS[key] = _protected_roots()
     return _ROOTS[key]
@@ -2703,6 +2754,7 @@ def _protected_roots():
     roots.update(resume_roots(P, home))
     roots.update(journal_roots(P, home))
     roots.update(memory_roots(P, home))
+    roots.update(shell_setup_roots())
     roots.update(lead_roots(home) | lead_files(home))
     lead = lead_files(home)                                   # the skills, the library and the like first: a refusal names the most specific reason
     return sorted(r for r in {os.path.realpath(r) for r in roots} if r not in lead) + sorted(lead)
@@ -2715,7 +2767,8 @@ LEAD_FILES = (".claude/settings.json", ".claude/settings.local.json", ".claude/C
 def lead_files(home=None):
     """The lead's own session settings (~/.claude/settings.json, CLAUDE.md, commands/, hooks/, ~/.claude.json) and the files its shell and ssh read at start
     (~/.bashrc ... ~/.ssh/config): a hook, a command or a program set there runs in the lead's session (real paths). The skills and agents directories are
-    the provider definitions' own (resource_dirs); the rest of ~/.claude (projects, todos ...) is the runtime's working space and stays open."""
+    the provider definitions' own (resource_dirs); the rest of ~/.claude (projects, todos ...) is the runtime's working space and stays open, apart from
+    the files its shell reads before each command that the definitions name (shell_setup_roots)."""
     home = home or os.path.expanduser("~")
     return {os.path.realpath(os.path.join(home, f)) for f in LEAD_FILES}
 
@@ -2870,6 +2923,10 @@ def refusal_text(what, dest, root):
                              % (what, dest, root, MARSHAL_NOTE))
     if root in switch_roots():
         return MarshalReason("%s on %s would change %s, the marshal's per-project switch of the shared-refs backend; %s" % (what, dest, root, MARSHAL_NOTE))
+    if root in shell_setup_roots():
+        return OwnReason("%s on %s would change %s, a file that the shell of the session's runtime reads before each command (an alias, a function or a shell option set there "
+                         "changes what every later command does, while the guard judges a command by its text); a member does not change it, propose the change in your report"
+                         % (what, dest, root))
     if root in lead_files():
         return OwnReason("%s on %s would change %s, a setting or startup file of the lead's own session (a hook, a command or a program set there runs in the lead's session); "
                          "a member does not change it, propose the change in your report" % (what, dest, root))
