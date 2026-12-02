@@ -1158,6 +1158,18 @@ rm -f "$F4K/$NFF"
 out=$(./bin/qargi local clean "$F4" 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ ! -e "$F4" ] && [ "$(cat "$F4K/$NFF")" = same ] && [ "$(cat "$F4K/$NFD")" = same ] && grep -q '^finished interrupted cleanup of ' <<<"$out"; } \
   && ok "and a resume after the copy of the name that is not UTF-8 was removed keeps it again before the run is removed" || no "resume, name jq cannot carry (rc=$rc): $out $(ls "$F4K" 2>&1)"
+# a plain resume of a discard drops again only what that discard dropped: a file it kept (in kept_files) whose copy is missing and cannot be made again (runs-kept/RUN-ID
+# cannot be written) stops the clean with nothing removed, as a plain clean does; once the copy can be made it is kept again and the large file is dropped as decided
+F5=$(rvlive f5 'echo small > "$r/out/a-small.txt"; truncate -s 65M "$r/out/b-huge.bin"'); F5K=$T/s/runs-kept/${F5##*/}
+stopped_clean "$F5" --discard && rm -f "$F5K/a-small.txt" && chmod 500 "$F5K"
+out=$(./bin/qargi local clean "$F5" 2>&1); rc=$?
+chmod 700 "$F5K"
+{ [ "$rc" != 0 ] && [ -d "$F5" ] && [ "$(cat "$F5/out/a-small.txt")" = small ] && [ -f "$F5/out/b-huge.bin" ] && [ -f "$T/s/attempts/${F5##*/}.clean.json" ] && [ ! -e "$F5K/a-small.txt" ] \
+  && grep -qF "could not keep a-small.txt in $F5K" <<<"$out" && grep -qF 'nothing was removed' <<<"$out" && ! grep -q '^finished interrupted cleanup' <<<"$out"; } \
+  && ok "a plain resume of a discard whose kept file cannot be copied again stops with nothing removed: the run, the file and the recorded cleanup stay" || no "resume of a discard, re-copy fails (rc=$rc): $out"
+out=$(./bin/qargi local clean "$F5" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$F5" ] && [ "$(cat "$F5K/a-small.txt")" = small ] && [ ! -e "$F5K/b-huge.bin" ] && grep -qF 'qargi: warning: not kept: b-huge.bin' <<<"$out" && grep -q '^finished interrupted cleanup of ' <<<"$out"; } \
+  && ok "and with the copy possible again it keeps the file, drops the large one as the discard decided and finishes" || no "resume of a discard, re-copy possible (rc=$rc): $out"
 # a clean marks the registry's line cleaned and removes the saved copy: the run is not listed as gone afterwards
 RB2=$(rbrun rb2); SV2=$T/s/runs/$(basename "$RB2")
 ./bin/qargi local clean "$RB2" --discard >/dev/null 2>&1
