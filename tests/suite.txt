@@ -33,9 +33,16 @@ fast | par | 600 | 250 | bash tests/test_runtime_run.sh | lib/local.sh lib/revie
 fast | par | 300 | 20 | bash tests/conformance.sh claude-code
 fast | par | 300 | 8 | bash tests/conformance.sh claude-platform
 fast | par | 300 | 5 | bash tests/conformance.sh codex | lib/conformance/run.sh lib/conformance/cases.py lib/local_run.py lib/providers/codex.json lib/local.sh lib/lib.sh lib/attempts.py
-# The selftest runs fault cases concurrently, so it runs alone after the pool.
-# The whole run timed out the selftest at 432s; separate reruns on an idle machine passed in 380s (this feature) and 388s (develop), so its limit is raised for headroom; budget unchanged.
-full | serial | 900 | 179 | bash tests/test_conformance_selftest.sh
+# The selftest runs as four parts beside the pool (PART: adapters, codex, hidden, layouts; see the header of the file). It ran alone after the pool since its whole run
+# timed out at 432 s under contention, not because it needs the machine: each part works in its own scratch, the fault cases it runs side by side (at most 13 at once)
+# share nothing with another step, and every part checks that it changed no tracked file. Measured alone on this host, one part at a time with a scratch HOME, while
+# other members worked on it (load average 5 to 11): adapters 174 s, codex 315 s, hidden 285 s, layouts 196 s (the whole file 380 s on an idle machine, 750 s alone
+# after a whole run at -j 6). Timeouts about 3x the measure. The budgets share the 179 s the step had, in proportion to the measures: ceil(x * 1.1) would add
+# about 890 s, more than the time limit of the CI jobs (.github/workflows/test.yml, checked by tests/test_ci.py) has room for until the workflow follows.
+full | par | 600 | 33 | bash tests/test_conformance_selftest.sh adapters
+full | par | 1000 | 59 | bash tests/test_conformance_selftest.sh codex
+full | par | 900 | 53 | bash tests/test_conformance_selftest.sh hidden
+full | par | 600 | 37 | bash tests/test_conformance_selftest.sh layouts
 full | par | 300 | 43 | python3 tests/test_tierplan.py | lib/tierplan.py
 fast | par | 300 | 22 | bash tests/test_tier_hook.sh
 full | par | 300 | 17 | bash tests/test_tier_packet.sh

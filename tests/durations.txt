@@ -22,7 +22,10 @@
 41 python3 tests/test_startup_modules.py
 115 python3 tests/test_guard.py
 143 bash tests/test_no_default_provider.sh
-162 bash tests/test_conformance_selftest.sh
+174 bash tests/test_conformance_selftest.sh adapters
+315 bash tests/test_conformance_selftest.sh codex
+285 bash tests/test_conformance_selftest.sh hidden
+196 bash tests/test_conformance_selftest.sh layouts
 201 bash tests/test_local_run.sh
 55 bash tests/test_marshal.sh
 276 bash tests/test_marshal_sign.sh main
