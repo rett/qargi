@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- A copy that `<state>/runs-kept/<run id>/` holds already, which `qargi local clean` keeps in place of copying it again (`kept PATH: already in DEST`), is now made durable as a new copy is: the file, its directory and the parent of each directory on its way are synced, since a clean killed after the rename of its copy and before the sync of its directory left the name. A sync that fails stops a plain clean with nothing removed, as a failed copy does.
+
 ## [0.3.15] - 2026-12-02
 
 ### Changed

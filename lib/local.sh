@@ -346,7 +346,8 @@ saved_of() { local d=$DA_STATE/runs/${1##*/}; case ${1##*/} in qargi.??????) ;; 
 # files copied so far are), so no file is lost for want of a copy. Under --discard (DISCARD set) each is a warning and the discard goes on: the run is dropped on purpose.
 # A name that runs-kept/<run id> holds already (a clean of the run that stopped or was refused kept it, or the lead changed a kept file since) is never copied over: when
 # the file there has the same bytes it is kept already (`kept PATH: already in DEST`), and when it has other bytes this copy takes the next free name, the name and a dot
-# and the label of its generation, then that and .2, .3 and so on.
+# and the label of its generation, then that and .2, .3 and so on. A copy kept already is made durable as a copy is (lib/keep_files.py sync: the file, its directory and
+# the parent of each directory on its way are synced, since a copy killed after its rename and before its directory sync left it); a sync that fails is a copy that failed.
 # qargi never empties the directory: the last line names it for the lead to remove when the files are no longer wanted.
 KEEP_LIMIT=$((64 * 1024 * 1024))
 # discard_hint TEXT: ` (TEXT)`, the hint that --discard is a way out of a refusal of keep_side_files, unless KEEP_PLAIN is set: the resume of a cleanup begun as a plain clean,
@@ -523,8 +524,10 @@ $errs"
   for i in "${!cr[@]}"; do
     crc=0; view=''
     dn=${cd[i]}; [ "$(printf '%s' "$dn" | LC_ALL=C tr -d '\000-\037\177')" = "$dn" ] && dn=$dest/$dn || dn=$(printf '%q' "$dest/$dn")
-    if [ -n "${ca[i]}" ]; then lines+=("kept ${cn[i]}${ct[i]}: already in $dn"); kf+=("${cd[i]}" "${ch[i]}"); nk=$((nk + 1)); continue; fi
-    if [ "${cd[i]}" = "${cr[i]}" ]; then
+    if [ -n "${ca[i]}" ]; then
+      # kept already: made durable as a copy is, since a copy killed between its rename and its directory sync left the name
+      res=$(python3 -I "$(dirname "$0")/keep_files.py" sync "$KEEP_LIMIT" "$DA_STATE" "$id" "${cd[i]}" "${ch[i]}" 2>&1 </dev/null) || crc=$?
+    elif [ "${cd[i]}" = "${cr[i]}" ]; then
       res=$(umask 077; python3 -I "$(dirname "$0")/keep_files.py" copy "$KEEP_LIMIT" "$DA_STATE" "$id" "${cs[i]}" "${cr[i]}" 2>&1 </dev/null) || crc=$?
     else
       # a copy under another name than the one it has: it is made from a hard link of that name in a directory of its own (a link is made as a link, never followed), so that the
@@ -546,12 +549,13 @@ $errs"
       fi
       fail "$why: nothing was removed. Remove ${cn[i]} from ${cs[i]} or move it out of the run, then clean again$(discard_hint '--discard drops it with the run')$sofar"
     fi
-    # a copy that was made says what it could not make durable (a directory sync the file system does not do): each warning once
+    # a copy that was made (or found) says what it could not make durable (a directory sync the file system does not do): each warning once
     while IFS= read -r why; do
       why=$(printf '%s' "$why" | LC_ALL=C tr -d '\000-\037\177')
       case $why in warning:*) [ -n "${warned["k:$why"]+x}" ] || { warned["k:$why"]=1; echo "qargi: $why" >&2; };; esac
     done <<<"$res"
-    lines+=("kept ${cn[i]}${ct[i]}: copied to $dn"); kf+=("${cd[i]}" "${ch[i]}"); nk=$((nk + 1))
+    if [ -n "${ca[i]}" ]; then lines+=("kept ${cn[i]}${ct[i]}: already in $dn"); else lines+=("kept ${cn[i]}${ct[i]}: copied to $dn"); fi
+    kf+=("${cd[i]}" "${ch[i]}"); nk=$((nk + 1))
   done
   # what was kept is what the generations hold now: a file that was added, grown or changed while it was copied is not kept
   for ((g = 0; g < ng; g++)); do

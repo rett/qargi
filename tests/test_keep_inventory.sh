@@ -115,6 +115,24 @@ out=$(unit "$WRAP"'; KEEP_HELD=$3; keep_side_files "$1" 1 live "$2"; echo "retur
 { [ "$rc" = 1 ] && ! grep -q '^returned' <<<"$out" && grep -qF "could not list everything in $OUT in $T/s" <<<"$out" && [ ! -e "$T/s/runs-kept" ]; } \
   && ok "and so does a generation that cannot be listed again" || no "held, unwritable list (rc=$rc): $out"
 
+# a copy that runs-kept holds already (a clean killed after the rename of its copy and before the sync of its directory left the name) is made durable as a copy is:
+# keep_files.py sync runs on it, and a sync that fails is a copy that failed (a plain clean stops with nothing removed, --discard warns)
+mkdir -p "$T/s/runs-kept/qargi.abcdef" "$T/pybin"; echo precious > "$T/s/runs-kept/qargi.abcdef/proposed.diff"
+printf '#!/usr/bin/env bash\ncase "$*" in *keep_files.py\\ sync\\ *) printf "%%s\\n" "$*" >> "$CALLS"; [ -z "${SYNCFAIL:-}" ] || { echo "write failed: Input/output error" >&2; exit 1; };; esac\nexec %s "$@"\n' \
+  "$(command -v python3)" > "$T/pybin/python3"; chmod +x "$T/pybin/python3"
+out=$(CALLS=$T/calls PATH="$T/pybin:$PATH" unit 'keep_side_files "$1" "" live "$2"; echo "returned $?"' "$RUN" "$OUT" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -qx 'returned 0' <<<"$out" && grep -qxF "kept proposed.diff: already in $T/s/runs-kept/qargi.abcdef/proposed.diff" <<<"$out" \
+  && grep -qxF -- "-I $PWD/lib/keep_files.py sync 67108864 $T/s qargi.abcdef proposed.diff $PSHA" "$T/calls" 2>/dev/null; } \
+  && ok "a copy that runs-kept holds already is synced (keep_files.py sync on its name and bytes), not taken as durable" || no "reused copy, sync (rc=$rc): $out $(cat "$T/calls" 2>&1)"
+out=$(SYNCFAIL=1 CALLS=$T/calls PATH="$T/pybin:$PATH" unit 'keep_side_files "$1" "" live "$2"; echo "returned $?"' "$RUN" "$OUT" 2>&1); rc=$?
+{ [ "$rc" = 1 ] && ! grep -q '^returned' <<<"$out" \
+  && grep -qF "could not keep proposed.diff in $T/s/runs-kept/qargi.abcdef (write failed: Input/output error): nothing was removed" <<<"$out" && [ "$(cat "$OUT/proposed.diff")" = precious ]; } \
+  && ok "a sync of a copy kept already that fails stops a plain clean with nothing removed" || no "reused copy, sync fails (rc=$rc): $out"
+out=$(SYNCFAIL=1 CALLS=$T/calls PATH="$T/pybin:$PATH" unit 'keep_side_files "$1" 1 live "$2"; echo "returned $? files $KEPT_FILES"' "$RUN" "$OUT" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -qx 'returned 0 files \[\]' <<<"$out" && grep -qF "qargi: warning: could not keep proposed.diff in $T/s/runs-kept/qargi.abcdef (write failed: Input/output error)" <<<"$out"; } \
+  && ok "and --discard warns and does not record it as kept" || no "reused copy, sync fails, --discard (rc=$rc): $out"
+rm -rf "${T:?}/pybin" "$T/s/runs-kept" "$T/calls"
+
 # the same functions with nothing in the way keep the file
 out=$(unit 'keep_side_files "$1" "" live "$2"; echo "returned $?"' "$RUN" "$OUT" 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -qx 'returned 0' <<<"$out" && [ "$(cat "$T/s/runs-kept/qargi.abcdef/proposed.diff")" = precious ]; } \
