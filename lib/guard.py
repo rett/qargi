@@ -2392,12 +2392,13 @@ def could_protect(real, linked=False):
 def glob_pattern(word, here, view=(unmask, globform)):
     """The absolute pattern of a word that has a glob: the symbolic links of its literal head followed (its own pattern characters, as those of the directory the
     call is made in and of the values in the word, escaped: they are names), the rest as written. The word is expanded with literal=True (see MASKED); view is
-    how its private characters are read back (see private_views)."""
+    how its private characters are read back (see private_views). An absolute word is read from / whatever its head: the head of `/t?p/x` is empty, and it
+    is the root, not the directory of the call."""
     name, pattern = view
     first = UNKNOWN.search(word).start()
     head = word[:first].rpartition("/")[0]
     lit = name(head)
-    real = os.path.realpath(os.path.join(here, lit) if lit else here) if not lit.startswith("/") else os.path.realpath(lit or "/")
+    real = os.path.realpath(lit or "/") if word.startswith("/") else os.path.realpath(os.path.join(here, lit) if lit else here)
     return os.path.join(re.sub(r"([*?\[])", r"[\1]", real), pattern(word[len(head):].lstrip("/")))
 
 
