@@ -454,6 +454,19 @@ out=$($REL site 0.6.0 --plan "$t" --approved "push it elsewhere" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(git -C "$T/cutelse-other.git" rev-parse gh-pages)" = "$(git -C "$R" rev-parse gh-pages)" ] && [ "$(cutstate)" = "start:done push:done finish:done site:pending" ] \
   && grep -q "^the cut $CT of 0.6.0 approved the push of gh-pages to origin at '$O', and this push went to '$T/cutelse-other.git': the site step of the cut stays pending" <<<"$out" \
   && ok "a release site of its own plan that pushed to other addresses than the cut approved does not record the cut's site step" || no "own-plan push elsewhere under a push cut: rc=$rc $out; $(cutstate)"
+# nor does one that pushed another site branch to the same origin: the cut approved the push of gh-pages, and site.branch is docs-site since
+mkcut cutbranch broken; cutrun
+$REL finish 0.6.0 --plan "$CT" >/dev/null 2>&1
+[ "$(cutstate)" = "start:done push:done finish:done site:pending" ] || no "(setup) the failed site build of cutbranch: $(cutstate)"
+git -C "$R" branch docs-site gh-pages
+git -C "$R" worktree add -q "$T/branchwt" docs-site && git -C "$T/branchwt" rm -q site/pages/broken.md && git -C "$T/branchwt" commit -q -m "Site: drop the broken page" && git -C "$R" worktree remove "$T/branchwt"
+jq '.site.branch = "docs-site" | .repo.long_lived += ["docs-site"] | .repo.detached += ["docs-site"]' "$T/c/projects/cutbranch.json" > "$T/x.json" && mv "$T/x.json" "$T/c/projects/cutbranch.json"
+out=$($REL site 0.6.0 2>&1); t=$(tok <<<"$out")
+out=$($REL site 0.6.0 --plan "$t" --approved "push the other branch" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(git -C "$O" rev-parse -q --verify docs-site)" = "$(git -C "$R" rev-parse docs-site)" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$G0" ] \
+  && [ "$(jq -c '.done.site' "$T/s/release/cutbranch-0.6.0.cut.json")" = null ] && [ "$(cutstate)" = "start:done push:done finish:done site:pending" ] \
+  && grep -q "^the cut $CT of 0.6.0 approved the push of gh-pages to origin, and this push was of docs-site: the site step of the cut stays pending\$" <<<"$out" && ! grep -q "is complete: every step is done" <<<"$out" \
+  && ok "a release site of its own plan that pushed another site branch than the cut approved does not record the cut's site step" || no "own-plan push of another branch under a push cut: rc=$rc $out; $(jq -c .done "$T/s/release/cutbranch-0.6.0.cut.json")"
 
 # the ref journal cannot be written (its lock is a directory here): the push is made all the same, as journaling is best effort, but the verb never says that it journaled the push
 mkcut jfail

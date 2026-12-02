@@ -581,11 +581,17 @@ site_record_done() {
   cut_done site "" "$tc"
 }
 # site_push_done -> after the push of the site branch succeeded: records the site step done in the cut (cut_done). A `release site` of its own plan does so for a cut that
-# approved the push of the site branch only when it pushed to the push addresses that cut approved (site_dest of its record; a record without them is taken as it is); a push
-# elsewhere leaves the cut's site step pending and says so.
+# approved the push of the site branch only when it pushed the site branch that cut approved (site_branch of its record, compared as cut_site_why compares it) to the push
+# addresses that cut approved (site_dest of its record; a record without them is taken as it is); a push of another branch or elsewhere leaves the cut's site step pending and
+# says so.
 site_push_done() {
-  local rd
+  local rd rb
   if [ -z "$CUT" ] && [ "$(cut_get '.site_push // false')" = true ]; then
+    rb=$(cut_get '.site_branch // empty')
+    if [ "$rb" != "$SITE_BR" ]; then
+      echo "the cut $(cut_get .token) of $VER approved the push of ${rb:-a site branch its record does not name} to origin, and this push was of $SITE_BR: the site step of the cut stays pending"
+      return 0
+    fi
     rd=$(jq -c 'if (.site_dest | type) == "array" then .site_dest else empty end' "$CUTREC" 2>/dev/null)
     if [ -n "$rd" ] && [ "$rd" != "$SD_DEST" ]; then
       echo "the cut $(cut_get .token) of $VER approved the push of $SITE_BR to origin at $(dest_show "$rd"), and this push went to $SD_SHOW: the site step of the cut stays pending"
