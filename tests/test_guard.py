@@ -8200,6 +8200,17 @@ class GitPathspecs(HookCase):
             self.assertEqual(self.not_refused(bad, None, cls), [], cls)
         self.assertEqual(self.not_allowed(["git -C %s rm -r 'p[2]'" % w, "git -C %s rm -r 'x[1]'" % w]), [])
 
+    def test_a_class_by_name_ends_at_the_first_bracket(self):
+        """git reads [: in a class up to the first ]: a class by name when :] ends it, else the [ is a member, so [[:p]:]] is the class {[, :, p} and then
+        :]], which names p:]]. Checked with git: `git ls-files -- '[[:p]:]]/k/f'` lists p:]]/k/f."""
+        v = os.path.join(self.t, "v")
+        os.makedirs(os.path.join(v, "p:]]", ".claude", "skills", "s"))
+        os.makedirs(os.path.join(v, ".git"))
+        bad = ["git -C %s rm -r '[[:p]:]]/.claude/skills'" % v, "git -C %s clean -fdx -- ':(glob)[[:p]:]]/.claude'" % v, "git -C %s rm -r '[[:p]:]]'" % v]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        self.assertEqual(self.not_allowed(["git -C %s rm -r '[[:x]:]]/.claude/skills'" % v, "git -C %s rm -r ':(glob)[[:alpha:]]x'" % v]), [])
+
 
 class GitPathspecMatching(HookCase):
     """A pathspec is judged by what git matches with it, not by the directory its literal head names: without :(glob) a pattern is matched against the whole

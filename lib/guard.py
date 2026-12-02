@@ -2306,11 +2306,15 @@ def pathspec_tokens(pattern, glob, literal):
             items, first = [], True
             while j < len(pattern) and (first or pattern[j] != "]"):
                 if pattern.startswith("[:", j):
-                    end = pattern.find(":]", j + 2)
+                    end = pattern.find("]", j + 2)              # git ends [: at the first ], a name when :] ends it, else the [ is a member
                     if end < 0:
                         return None
-                    items.append(None)                          # a character class by name: read as any character
-                    j = end + 2
+                    if end > j + 2 and pattern[end - 1] == ":":
+                        items.append(None)                      # a character class by name: read as any character
+                        j = end + 1
+                    else:
+                        items.append(("[", "["))
+                        j += 1
                 elif j + 2 < len(pattern) and pattern[j + 1] == "-" and pattern[j + 2] != "]":
                     items.append((pattern[j], pattern[j + 2]))
                     j += 3
