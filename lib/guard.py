@@ -33,11 +33,11 @@ reflog expire and delete, hash-object -w, unpack-objects and git lfs included).
 
 Skills: only a person, through qargi's own skills, changes a skill, so the guard refuses a member
   - the lead's runs and agents: qargi local run|prepare|verify|close|clean (`local clean --discard` removes another run with no token), agent remove, project new and remove,
-    review apply|save, team run and task;
+    review apply|save|widen (also through lib/review.sh, and a review verb held in a variable), team run and task;
   - the verbs that change one: qargi skill|tool new|import|seal|remove|unlink|link|enable|disable, qargi skill accept|unaccept
     (they record which skills the owner accepts, in <packs>/accepted.json), qargi discover
     install, qargi packs apply|seed|link|unlink|member-skills, qargi project link|unlink (they link the project's skills, agents and memory into the
-    checkout and the runtime's memory directory, which changes what a session loads) and qargi import (it restores the pack library).
+    checkout and the runtime's memory directory, which changes what a session loads) and qargi import (it restores the pack library; also through lib/transfer.py).
     Read-only verbs (list, show, check, effective, search, render, export) stay allowed. The verb is found after wrappers, inside `sh|bash -c STRING` and
     `eval STRING`, in the program a shell reads on its standard input (below), inside $(...) and backticks, and when the script is named directly or sourced (packs.sh, discover.py, and the scripts the shell
     verbs call: env_apply.py is env apply in any use (qargi env plan and apply run the project's dry-run and bootstrap commands: project code; env.py is env,
@@ -352,11 +352,12 @@ SKILL_VERBS = {"new", "import", "seal", "remove", "unlink", "link", "enable", "d
 SCRIPTS = ("qargi", "packs.sh", "discover.py", "cloud.py", "upgrade.sh", "marshal.sh", "feature.sh", "provider.py", "provider.sh",
            "memory.sh", "tierwrite.sh", "tierplan.py", "memplan.py", "packs_link.py", "project_link.py", "gated_answers.py", "project.sh", "packs_audit.py", "marshal_handoff.py", "linker.py", "render.py", "local_run.py", "local.sh", "release.sh", "release_sign.py",
            "agent.sh", "team.sh", "env.py", "env_apply.py", "branch.sh", "changelog.sh", "changelog_numbers.py", "upstream.sh", "backlog.sh", "backlog.py", "campaign.py", "ref.sh", "jsonplan.py",
-           "install.sh", "install_record.py", "history.py", "history_write.py", "suite.sh", "suite_queue.py")
+           "install.sh", "install_record.py", "history.py", "history_write.py", "suite.sh", "suite_queue.py", "review.sh", "transfer.py")
 # the command and the scripts behind the refused verbs (packs_link.py is packs link|unlink, packs_audit.py store is skill accept|unaccept,
 # marshal_handoff.py is marshal handoff: the shell verbs call them, and a member could call them directly with a hand-made inputs file;
 # linker.py, the link engine packs_link.py calls, is packs link, render.py renders member definitions and runs the command a definition names,
-# and install_record.py is the install engine install.sh runs: its uninstall and apply remove and relink what the install records list)
+# and install_record.py is the install engine install.sh runs: its uninstall and apply remove and relink what the install records list; review.sh is
+# qargi review and transfer.py is qargi export and import, read as AREA VERB)
 OWN_ONLY = ("linker.py", "render.py", "env.py", "install.sh", "install_record.py", "history.py", "history_write.py", "suite.sh", "suite_queue.py")   # names a project may use too: only the file of the tool is the script (own_script)
 ROOT_SCRIPTS = ("install.sh",)                                       # of those, the ones at the top of the tool, not in its lib directory
 # Known limit, by design: the scripts are recognized by the NAME the command gives. `python3 LINK` where LINK is a symlink to lib/linker.py or
@@ -427,9 +428,9 @@ ROOT_SCRIPTS = ("install.sh",)                                       # of those,
 MEMORY_VERBS = ("init", "move", "split", "merge", "copy")                          # qargi memory verbs that change a memory tier
 MEMORY_READ = ("tiers", "check", "get", "lint")
 PROVIDER_READ = ("", "list", "show", "effective", "require-barrier", "skills-dirs", "of", "layout", "require-skills", "launch", "addenda", "notes", "model", "runtimes", "reads-warning")   # the provider verbs that only read; the rest, and any verb added later, change the definitions or run code (check, adapter-run)
-BUILT_VERB_AREAS = {"skill", "tool", "packs", "discover", "project", "local", "cloud", "memory"}   # a verb the shell builds in these is refused: one of the verbs that change something may be what it builds
+BUILT_VERB_AREAS = {"skill", "tool", "packs", "discover", "project", "local", "cloud", "memory", "review"}   # a verb the shell builds in these is refused: one of the verbs that change something may be what it builds
 ENV_LEAD = ("plan", "apply")                                   # the verbs of qargi env that run a project's commands (lib/env_apply.py)
-LEAD_VERBS = {("local", "clean"), ("local", "close"), ("local", "prepare"), ("local", "verify"), ("agent", "remove"), ("project", "new"), ("project", "remove"), ("review", "apply"), ("review", "save"), ("team", "run")}   # the lead's runs and agents: `local clean --discard` removes another run with no token
+LEAD_VERBS = {("local", "clean"), ("local", "close"), ("local", "prepare"), ("local", "verify"), ("agent", "remove"), ("project", "new"), ("project", "remove"), ("review", "apply"), ("review", "save"), ("review", "widen"), ("team", "run")}   # the lead's runs and agents: `local clean --discard` removes another run with no token
 MEMORY_NOTE = "propose it in your report"
 MARSHAL_READ = ("status", "check", "handoff")                # handoff only reads; with --write it makes a file and is refused (skill_verb)
 MARSHAL_SIGNING = {"key": "manages the marshal's signing key", "signers": "manages the marshal's allowed signers",
@@ -4611,6 +4612,8 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip):
             if words[:1] in (["apply"], ["plan-init"], ["plan-move"], ["plan"]) else None
     if name in ("memory.sh", "tierwrite.sh"):
         words = ["memory"] + words
+    if name == "review.sh":                              # qargi review VERB runs lib/review.sh VERB: apply, save and widen are the lead's, check is open
+        words = ["review"] + words
     area, verb = (words + ["", ""])[:2]
     if area == "ref":
         return OwnReason("qargi ref %s writes the lead's ref journal, which local verify trusts (record --rewrite also moves a branch of the lead's repository), and is the lead's to run; "
@@ -4751,7 +4754,7 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip):
         return ("qargi %s%s is the lead's (it prepares, verifies or removes runs and agents, or dispatches work, with the lead's credentials and its own record) and is not "
                 "available to an agent; report what you need in your task output" % (area, " " + verb if verb else ""))
     if (area in ("skill", "tool") and verb in SKILL_VERBS) or (area, verb) in (("packs", "member-skills"), ("discover", "install"), ("packs", "apply"), ("packs", "seed"), ("packs", "link"), ("packs", "unlink"), ("local", "run")) \
-            or (area == "import" and name == "qargi") or (area == "cloud" and verb in ("set", "unset", "login")) or area == "upgrade":
+            or (area == "import" and name in ("qargi", "transfer.py")) or (area == "cloud" and verb in ("set", "unset", "login")) or area == "upgrade":
         if area == "upgrade":
             return "qargi upgrade changes the installed tool and its skills and is not available to an agent"
         if area == "cloud":

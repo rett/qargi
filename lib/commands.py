@@ -2342,7 +2342,7 @@ TOPICS = {
         "read); release publish, sign, site, assets and fix; marshal claim, set, renew, release, take, "
         "takeover, finish, enable, disable, key, signers and resign (handoff only with --write); feature start, finish, verify and park; branch prune; changelog renumber without --check; "
         "upstream status, sync; backlog done; ref record; memory init, "
-        "move, split, merge and copy; cloud set, unset and login; upgrade; local run, prepare, verify and clean; agent remove; review apply; env plan and apply; team run and task.",
+        "move, split, merge and copy; cloud set, unset and login; upgrade; local run, prepare, verify and clean; agent remove; review apply, save and widen; env plan and apply; team run and task.",
         "It refuses writes in the pack library, credentials, the install record, the runtime's skills, agents and plugin directories, the installed copy, "
         "the state's render, providers, marshal, feature and saved-run directories, its ref journal, the memory tiers, ~/.config/anthropic, and the "
         "lead's git configuration, session and shell setup files. "
@@ -2354,10 +2354,10 @@ TOPICS = {
         "and the line has no comment, substitution or backslash that could move a quote or a separator (none at all beside a heredoc), "
         "as is a heredoc body cat or tee gets, bar lines starting qargi, and a commit message in a quoted heredoc that is the whole -m word, git commit -m \"$(cat <<'EOF' ... EOF)\" (only recognized literal git commit options before it). "
         "Shell programs piped in or here-strings are read; curl | sh and bash < f are refused. A cd it cannot read refuses relative writes.",
-        "Wrapper options (sudo, env, timeout and the like) are read from a table; except for the read-only class's writes, an unknown one is judged with and without the next word as its value. "
+        "Wrapper options (sudo, env, timeout and others) are read from a table; except for the read-only class's writes, an unknown one is judged with and without the next word as its value. "
         "bash's one-dash long options and source -p DIR NAME are read. A value the shell builds ($(, ${ or a backtick; not a plain $NAME) makes a shell's or python's options unreadable: any lead-only script the command names is refused.",
         "The read-only class (review) may write only OUT and TMP. Recognized clone mutations are refused. It runs build, vet and test commands with its given environment; assigning PATH, GIT_* or any other name that picks a program or options is refused, not the command; never assign TMPDIR (command dispatch sets it to the run's TMP; in-session, check the inherited TMPDIR before a test that writes).",
-        "Setting QARGI_NESTED (skips a plan token), or setting or unsetting QARGI_LEAD or QARGI_INSTANCE, is refused.",
+        "Setting QARGI_NESTED (skips a plan token), or changing QARGI_LEAD or QARGI_INSTANCE, is refused.",
         "A refusal is a result: report it."]),
     "refusal": ("A refusal's code and the rule behind it", [
         "A command that a rule stops prints, on standard error, a line that starts qargi-refusal/1 and holds one JSON object (the code, the exit status, the verb, the project, the role and, in detail, qargi's own text: "

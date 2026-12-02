@@ -8567,5 +8567,29 @@ class LinkDirectory(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
 
+
+class LeadScriptsDirect(HookCase):
+    """lib/review.sh is the script behind `qargi review`: SCRIPTS did not name it, so `bash lib/review.sh apply ...` (sh, ./lib/review.sh, the path of an installed
+    copy) got past the rule that refuses `qargi review apply`. It is judged as `qargi review VERB`: apply, save and widen are the lead's, a verb a variable builds
+    is refused, check stays open. Of the other scripts behind a refused verb, lib/transfer.py (`qargi import`) had the same gap."""
+    setUp, tearDown, bash = Skills.setUp, Skills.tearDown, Skills.bash
+    call = Skills.call
+
+    def test_the_script_behind_qargi_review_is_judged_as_the_verb(self):
+        bad = ("bash lib/review.sh apply ../out", "sh lib/review.sh apply ../out", "./lib/review.sh apply ../out", "/opt/q/lib/review.sh apply ../out",
+               "bash /opt/q/lib/review.sh save ../out", "bash lib/review.sh widen ../out", "qargi review widen ../out", "env X=1 bash lib/review.sh apply x",
+               ". lib/review.sh apply x", "source lib/review.sh save x", "bash -c 'lib/review.sh apply x'", "bash -o errexit lib/review.sh apply x", "cd lib && ./review.sh apply x",
+               "bash lib/review.sh $V x", "qargi review $V x", "echo x | xargs bash lib/review.sh apply", "timeout 5 lib/review.sh apply x",
+               "python3 lib/transfer.py import b.tgz", "python3 -I /opt/q/lib/transfer.py import b.tgz", "cd lib && python3 transfer.py import b.tgz")
+        for c in bad:
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("[member-lead-verb]", r.stderr, c)
+        for c in ("bash lib/review.sh check ../out", "lib/review.sh check ../out --lead", "/opt/q/lib/review.sh check ../out", "qargi review check ../out",
+                  "python3 lib/transfer.py export b.tgz", "cat lib/review.sh", "grep -n apply lib/review.sh"):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
+
 if __name__ == "__main__":
     unittest.main()
