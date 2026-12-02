@@ -1414,4 +1414,15 @@ su=$(JSTART=0 jrun 'CREPO=$1 journal_steps local refs/heads/agent/x "$2" "$3"' "
 { [ "$rb" = 1 ] && [ -z "$sb" ] && [ "$ru" = 0 ] && [ "$su" = "qargi feature finish" ]; } \
   && ok "journal_steps explains no move of a repository named with the byte ff by the lines of one named with U+FFFD, and still explains that repository's own" \
   || no "journal_steps of a name that is not UTF-8: [$rb $sb] [$ru $su]"
+
+# the help of local clean and the page of members and providers say what a resume does when the record lists no kept names (kept_files null), and neither says that
+# missing kept files are kept again by the decision of the record (a plain resume of a discard keeps what that discard kept by the plain rules)
+# (the texts are compared with every space and line end taken out: the help is wrapped to the width of the terminal, and a line may end at a hyphen)
+hc=$(./bin/qargi help local clean 2>&1 | tr -d ' \n'); dm=$(tr -d ' \n' < docs/members-and-providers/README.md)
+hn='When it could not list them (kept_files null: a name not valid UTF-8, or a list too long to record), nothing proves that runs-kept still holds them, and the resume keeps every file again by these rules, also when the generations are as recorded'
+dn1='`kept_files` is null (a name not valid UTF-8, or a list too long to record), nothing proves that `runs-kept` still holds them, and every file is kept again'
+dn2='a file the record lists as kept is kept again or the plain resume stops with nothing removed'
+{ [[ $hc == *"${hn// /}"* ]] && [[ $dm == *"${dn1// /}"* ]] && [[ $dm == *"${dn2// /}"* ]] && [[ $dm != *bythedecisionoftherecord* ]]; } \
+  && ok "the help of local clean and the members page say that a record with no kept names (kept_files null) keeps every file again, and no longer say 'by the decision of the record'" \
+  || no "local clean help or members page on a resume: $(grep -o 'Whenitcouldnotlistthem.\{0,80\}' <<<"$hc")"
 exit $fail
