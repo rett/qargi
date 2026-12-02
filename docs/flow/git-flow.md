@@ -12,6 +12,7 @@ refusal changes nothing.
    - Per task: `qargi review check RUN/out` and `qargi review apply RUN`. The apply puts the series on `agent/<slug>`; the author
      of each commit is reset to yours: the answer `git.author`, a string `Name <email>`, else the repository's `user.name` and
      `user.email`. `review.keep_author` `true` keeps the member's. The member's author is recorded in the ref journal and the audit log.
+     The patches go in with `git am --keep-cr`, so a line that ends in CRLF keeps its CR and every file is the member's, byte for byte.
    - A project can declare a take-in scrub. `qargi review check` runs it after the series check passes, and `qargi review apply`
      runs it again before it applies anything, unless a passing check recorded the same series. The record, in your state directory,
      holds a hash of the patches and of the declared scrub. When it matches, apply prints
@@ -19,7 +20,7 @@ refusal changes nothing.
      scrub again; a failing scrub refuses the apply with nothing applied.
    - The scrub is set by two answers. `review.scrub` names a command (one command line, or a list of words), run with the lead's
      rights in a throw-away checkout of the applied series (`BASE..tip`, the commit the run's base branch had when it was prepared,
-     then the patches with `git am`), with the range in `QARGI_SCRUB_BASE` and `QARGI_SCRUB_TIP`. `review.trailer_policy` is `none`
+     then the patches with `git am --keep-cr`), with the range in `QARGI_SCRUB_BASE` and `QARGI_SCRUB_TIP`. `review.trailer_policy` is `none`
      (default) or `reject`, which fails any commit whose message carries a `Co-Authored-By` or `Generated with` style trailer.
      `review.reject_trailers` adds trailer keys to those two under `reject` (a list such as `["Signed-off-by", "Change-Id", "X-*"]`:
      letters, digits and hyphens, `*` for any run of them; a list while the policy is not `reject` is refused when it is set). A

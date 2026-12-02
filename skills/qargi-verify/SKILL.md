@@ -19,7 +19,7 @@ For each run:
 
 ## 2. Apply and check
 
-- Local: `qargi review apply RUN_DIR` makes `agent/<slug>` (the slug it prints) in a temporary base worktree. Cloud: `git am --3way` the `*.patch` files in name order on a scratch base checkout.
+- Local: `qargi review apply RUN_DIR` makes `agent/<slug>` (the slug it prints) in a temporary base worktree. Cloud: `git am --3way --keep-cr` the `*.patch` files in name order on a scratch base checkout (`--keep-cr` keeps a CR that ends a line).
 - Rebuild the generated files the profile names, run its gates yourself (trust only their verdict lines), then the DONE of `RUN_DIR/task.md` verbatim. Check each commit builds.
 - A whole-suite run (`feature verify`, `release verify`) waits in a per-user queue (`qargi suite status` shows it, `--queue-wait SECONDS` bounds it); a suite run by hand goes through `qargi suite run -- CMD`.
 - Anything the profile marks for a second-model review gets one first.
@@ -30,7 +30,7 @@ Report DONE or BLOCKED, evidence, deviations and the agent's `noticed_not_acted_
 
 A verified task's `feature merge` into its own open feature takes no token: do not ask. Only `feature finish`, releases and pushes need the owner's words.
 
-On approval, for each run, with an open feature: `qargi feature merge NAME agent/<slug>` (the run's slug). For a cloud collect or a project with no open feature, apply the series with `git am` onto the branch the user names (authors reset to the user), or split a mixed commit by file yourself. Apply the profile's coordinator steps and strip trailers. Colliding changelog numbers: `qargi changelog renumber`, then commit. **Never squash**: keep the agent's separate commits; send one that mixes changes back to be split.
+On approval, for each run, with an open feature: `qargi feature merge NAME agent/<slug>` (the run's slug). For a cloud collect or a project with no open feature, apply the series with `git am --keep-cr` onto the branch the user names (authors reset to the user), or split a mixed commit by file yourself. Apply the profile's coordinator steps and strip trailers. Colliding changelog numbers: `qargi changelog renumber`, then commit. **Never squash**: keep the agent's separate commits; send one that mixes changes back to be split.
 
 ## 4. Clean up, after the merge
 

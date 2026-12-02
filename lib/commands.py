@@ -1860,7 +1860,7 @@ COMMANDS = {
                                 "Commits dated within two minutes of each other (made in one batch at the end) warn: explain the warning in the report. "
                                 "Prints OK, WARN or FAIL lines and a summary; exit 1 when any line is FAIL (warnings alone exit 0). "
                                 "When the run is in the lead's registry and the project declared a take-in scrub, a series that passes is then scrubbed: the answer review.scrub (a command line or a list of words) "
-                                "runs in a throw-away checkout of the applied series (the run's base commit, then every patch with git am), with the range in QARGI_SCRUB_BASE and QARGI_SCRUB_TIP, and the answer "
+                                "runs in a throw-away checkout of the applied series (the run's base commit, then every patch with git am --keep-cr), with the range in QARGI_SCRUB_BASE and QARGI_SCRUB_TIP, and the answer "
                                 "review.trailer_policy reject fails any commit whose message has a Co-Authored-By or Generated-with trailer (none, the default, checks nothing). One more line says scrub: ok, or "
                                 "scrub: FAIL and the first lines of the output (scrub: not run when the series check failed), and a failing scrub exits 1. The checkout is a shared clone, so no branch, tag or worktree entry "
                                 "is made in the repository. Both answers are the run's own copy taken by local prepare; with neither set nothing changes. A member's guard refuses setting them, and a member's own check (the member mark that local run sets is in its environment) does not run the scrub: it says scrub: not run (a member's check; the lead's check runs it) and does not fail.")),
@@ -1882,7 +1882,7 @@ COMMANDS = {
                                 "a directory the registry does not name is refused by the registry's message when no project can be had from --project or from here. "
                                 "Refuses a run applied already or closed (local close --applied-by-am), and unless review check passes for RUN_DIR/out (warnings allowed) and local verify accepts the run (a refs-changed result "
                                 "prints the diff). Creates the branch at the commit the run's base branch had when the run was prepared and applies every patch "
-                                "of out/patches in order with git am, in a temporary worktree of the project's repository: your checkout is never touched and no "
+                                "of out/patches in order with git am --keep-cr (a line that ends in CRLF keeps its CR, so every file is the member's byte for byte), in a temporary worktree of the project's repository: your checkout is never touched and no "
                                 "other ref changes. The committer is the one the repository has configured, else the author of the patches. "
                                 "The author of every applied commit is reset to the lead's: the answer git.author ('Name <email>'), else the repository's user.name and user.email "
                                 "(with neither, the member's author stays and the output says so); the answer review.keep_author true keeps the member's author instead. The date "

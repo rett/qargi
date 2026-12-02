@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- `qargi review apply` (also `--from-saved`) and the throw-away checkout of the take-in scrub apply a series with `git am --keep-cr`: without it git dropped the CR of a line that ends in CRLF, so a patched file was not the member's commit and a DONE that checks such a line failed on the applied branch. The qargi-verify skill names `--keep-cr` for a series applied by hand.
+
 ## [0.3.15] - 2026-12-02
 
 ### Changed

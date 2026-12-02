@@ -921,4 +921,36 @@ out=$(elsewhere review apply "$RU1" --project other); rc=$?
 out=$(elsewhere review apply "$RU1" --project app); rc=$?
 { [ $rc = 1 ] && grep -q "applied already" <<<"$out"; } && ok "for the project of the URL the earlier apply is what answers" || no "url resume, right project: rc=$rc $out"
 NR_SRC=(--repo "$A"); export GIT_CONFIG_GLOBAL=$GCFG0
+# --- a CR at the end of a line is a byte of the member's commit: review apply (also --from-saved) and the scrub's checkout keep it (git am --keep-cr), so every
+# applied commit has the tree of the member's commit in OUT/run.bundle (git am without --keep-cr dropped it, and a DONE that checks such a line failed on the branch)
+cp "$AF0" "$AF"
+crrun() { # slug -> RUN whose series adds a file with a CRLF line, then changes such a line; OUT/run.bundle holds the member's commits
+  local out r c b
+  out=$($DA local prepare --repo "$A" --base develop --slug "$1" --scratch "$T/scr") || return 1
+  r=$(echo "$out" | sed -n 's/^RUN=//p'); c=$r/clone; b=$(git -C "$c" rev-parse HEAD)
+  ( cd "$c" || exit 1; export GIT_AUTHOR_NAME=agent GIT_AUTHOR_EMAIL=agent@example.invalid GIT_COMMITTER_NAME=agent GIT_COMMITTER_EMAIL=agent@example.invalid
+    printf 'one\r\ntwo\n' > internal/crlf.txt; git add -A; mk "crlf: add a file with a CRLF line" "The first line ends in CRLF on purpose." "2026-10-27T10:00:00"
+    printf 'ONE\r\ntwo\r\n' > internal/crlf.txt; git add -A; mk "crlf: change the CRLF line" "Both lines end in CRLF now." "2026-10-27T10:20:00"
+    BASE=$b; mkdir -p "$r/out/patches"; git format-patch -q -o "$r/out/patches" "$b..HEAD"; manifest "$r/out"; echo "# series" > "$r/out/series.md"
+    git bundle create -q "$r/out/run.bundle" "$b..HEAD" )
+  echo "$r"
+}
+crtrees() { # BUNDLE BRANCH -> 0 when each of the two commits of BRANCH in the lead's repository has the tree of the bundle's commit at the same place
+  local x; x=$(mktemp -d "$T/crb.XXXXXX")
+  git clone -q --no-checkout --shared "$A" "$x/r" && git -C "$x/r" fetch -q "$1" HEAD 2>/dev/null \
+    && [ "$(git -C "$A" rev-parse "$2^{tree}" "$2~1^{tree}")" = "$(git -C "$x/r" rev-parse 'FETCH_HEAD^{tree}' 'FETCH_HEAD~1^{tree}')" ] \
+    && [ "$(git -C "$A" show "$2:internal/crlf.txt" | od -An -c | tr -d ' \n')" = 'ONE\r\ntwo\r\n' ]
+}
+RC1=$(crrun crlfapply)
+out=$($DA review apply "$RC1" 2>&1); rc=$?
+{ [ $rc = 0 ] && crtrees "$RC1/out/run.bundle" agent/crlfapply; } && ok "review apply keeps a CR at the end of a line: every applied commit has the tree of the run bundle's commit" || no "crlf apply: rc=$rc $out"
+RC2=$(crrun crlfsaved); IC2=$(basename "$RC2"); $DA local verify "$RC2" >/dev/null 2>&1; rm -rf "$RC2"
+out=$($DA review apply --from-saved "$IC2" 2>&1); rc=$?
+{ [ $rc = 0 ] && crtrees "$T/s/runs/$IC2/out/run.bundle" agent/crlfsaved; } && ok "review apply --from-saved keeps it too" || no "crlf from-saved: rc=$rc $out"
+CRSC='printf "ONE\r\ntwo\r\n" | cmp -s - internal/crlf.txt'
+jq --arg c "$CRSC" '.review.scrub = $c' "$AF0" > "$AF.new" && mv "$AF.new" "$AF"
+RC3=$(crrun crlfscrub)
+out=$($DA review check "$RC3/out" 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -qx 'scrub: ok' <<<"$out"; } && ok "the scrub's throw-away checkout holds the member's bytes, the CR included" || no "crlf scrub: rc=$rc $out"
+cp "$AF0" "$AF"
 exit $fail
