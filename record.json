@@ -4,19 +4,14 @@
  "goal": "0.3.16: deferred 0.3.15 advisor findings, held dot-names guard patch, review apply keep-cr, lead scope widening, suite split",
  "plan": "",
  "note": "",
- "status": "active",
- "lead": {
-  "id": "d58d54383df2ace617bc21e9ee9b73f8",
-  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
-  "since": "2026-12-02T14:08:50Z",
-  "worktree": "2cdb56d93550c225"
- },
+ "status": "finished",
+ "lead": null,
  "renewed_at": "2026-12-02T22:13:52Z",
- "finished_at": null,
+ "finished_at": "2026-12-02T22:31:53Z",
  "updated_by": "d58d54383df2ace617bc21e9ee9b73f8",
  "record": 2,
- "rev": 23,
- "updated_at": "2026-12-02T22:13:52Z",
+ "rev": 24,
+ "updated_at": "2026-12-02T22:31:53Z",
  "feature": "release-0316",
  "project": "qargi"
 }
