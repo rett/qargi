@@ -550,6 +550,19 @@ out=$($REL site 0.5.0 2>&1); tc1=$(tok <<<"$out")
 [ -n "$tc1" ] && grep -q "^  the approval covers the push of gh-pages to origin at 'https://example.invalid/acme/tokcred.git' (the push addresses, exactly)" <<<"$out" && ! grep -q "s3cret\|someone" <<<"$out" \
   && ! grep -rq "s3cret" "$T/s/plans" && ok "the push address is bound and shown without its credentials (and with its .git)" || no "credentials of the push address: $out; $(grep -rl s3cret "$T/s/plans")"
 git -C "$R" config --unset-all remote.origin.pushurl
+# a push address that is not valid UTF-8 cannot be bound to the approval exactly (the JSON of the token and the record reads such bytes as U+FFFD, so two paths that
+# differ in them would read alike): the plan of release site and the plan of the cut refuse it before a token, and nothing is built or pushed; with the site off the cut plans
+mkcut tokbyte
+XO=$T/tokbyte-$'\xff'.git; git init -q --bare "$XO"; git -C "$R" push -q "$XO" gh-pages; git -C "$R" remote set-url origin "$XO"
+out=$($REL site 0.5.0 2>&1); rc=$?
+[ $rc = 1 ] && [ -z "$(tok <<<"$out")" ] && grep -q "a push address of origin is not valid UTF-8" <<<"$out" && [ "$(git -C "$R" rev-parse gh-pages)" = "$G0" ] && [ "$(git -C "$XO" rev-parse gh-pages)" = "$G0" ] \
+  && [ "$(leftovers)" = 0 ] && [ "$(git -C "$R" worktree list | wc -l)" = 1 ] && ok "a push address that is not valid UTF-8: the plan of release site refuses it, nothing is built or pushed" || no "release site with a push address that is not UTF-8: rc=$rc $out"
+out=$($REL plan 0.6.0 --date 2026-04-01 2>&1); rc=$?
+[ $rc = 1 ] && [ -z "$(tok <<<"$out")" ] && grep -q "a push address of origin is not valid UTF-8" <<<"$out" && [ ! -e "$T/s/release/tokbyte-0.6.0.cut.json" ] \
+  && ok "and the plan of a cut with a site step refuses it before a token" || no "cut plan with a push address that is not UTF-8: rc=$rc $out"
+jq '.site.enabled = false' "$T/c/projects/tokbyte.json" > "$T/x.json" && mv "$T/x.json" "$T/c/projects/tokbyte.json"
+out=$($REL plan 0.6.0 --date 2026-04-01 2>&1); rc=$?
+[ $rc = 0 ] && [ -n "$(tok <<<"$out")" ] && ! grep -q "UTF-8" <<<"$out" && ok "a project with no site step plans its cut with that origin as before" || no "cut plan without a site step: rc=$rc $out"
 # origin is read again right before the push, which names it: a push address changed after the gate (here when the site branch is moved) is not pushed to; the commit stays local
 mkcut reread
 git init -q --bare "$T/reread-other.git"

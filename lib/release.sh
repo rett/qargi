@@ -457,13 +457,18 @@ dest_spell() {
 # SD_SHOW (SD_DEST for the eye: each address quoted as the shell quotes it). They are the push addresses (git remote get-url --push --all: remote.origin.pushurl,
 # url.X.pushInsteadOf and a second remote.origin.url all count), not the fetch address, because that is where the push goes. SD_DEST is in the token of release site and of
 # the cut, kept in the record of the cut (site_dest), compared again when the step runs and read again right before the push (site_dest_held), so a site branch that is
-# pushed (or not), the branch and the destination are the ones the owner saw.
+# pushed (or not), the branch and the destination are the ones the owner saw. It dies (exit 1) when a push address is not valid UTF-8, which SD_DEST could not hold exactly.
 site_dest() {
   local u
   SD_PUSH=false SD_DEST='' SD_SHOW='' SD_RAW=()
   g remote get-url origin >/dev/null 2>&1 || return 0
   SD_PUSH=true
   mapfile -t SD_RAW < <(g remote get-url --push --all origin 2>/dev/null)
+  # jq reads bytes that are not UTF-8 as U+FFFD, so two such addresses would read alike in SD_DEST: one that does not come back as it went in is refused, before a plan or an apply
+  for u in ${SD_RAW[@]+"${SD_RAW[@]}"}; do
+    [ "$(printf '%s' "$u" | jq -Rrj .)" = "$u" ] \
+      || die "a push address of origin is not valid UTF-8, so it cannot be bound to the approval of the site push (the plan and its token would read it as they read an address that differs from it only in those bytes): nothing was pushed. Give origin push addresses that are valid UTF-8 (git -C $REPO remote get-url --push --all origin lists them)"
+  done
   SD_DEST=$(for u in ${SD_RAW[@]+"${SD_RAW[@]}"}; do dest_spell "$u"; done | LC_ALL=C sort -u | jq -R . | jq -sc .)
   SD_SHOW=$(jq -r 'map(@sh) | join(" ")' <<<"$SD_DEST")
 }
