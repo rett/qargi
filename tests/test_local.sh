@@ -208,7 +208,7 @@ out=$(./bin/qargi local prepare --repo "$T/r2" --base main --slug k7 --scratch "
 echo small > "$K7/out/a-small.txt"; truncate -s 65M "$K7/out/b-huge.bin"; echo '{}' > "$K7/out/manifest.json"; truncate -s 65M "$K7/out/c"$'\t'"tab.bin"
 out=$(./bin/qargi local clean "$K7" 2>&1); rc=$?
 { [ "$rc" != 0 ] && [ -d "$K7" ] && [ -f "$K7/out/b-huge.bin" ] && [ ! -e "$K7D" ] \
-  && grep -qF 'b-huge.bin is 68157440 bytes, over the 64 MiB that clean keeps: nothing was removed. Move it out of OUT (or delete it), then clean again (--discard drops it with the run)' <<<"$out"; } \
+  && grep -qF "b-huge.bin is 68157440 bytes, over the 64 MiB that clean keeps: nothing was removed. Move it out of OUT (or delete it), then clean again (qargi local clean $K7 --discard drops it with the run)" <<<"$out"; } \
   && ok "a plain clean refuses a file over 64 MiB, naming it and its size: nothing is removed and nothing is copied" || no "over the limit, plain (rc=$rc): $out"
 rm -f "$K7/out/b-huge.bin"
 out=$(./bin/qargi local clean "$K7" 2>&1); rc=$?
@@ -1098,8 +1098,8 @@ out=$(./bin/qargi local clean "$R3" 2>&1); rc=$?
 rm -f "$R3/out/huge.bin"; ./bin/qargi local clean "$R3" >/dev/null 2>&1
 R3D=$(rvlive r3d ''); intent "$R3D" 1; truncate -s 65M "$R3D/out/huge.bin"
 out=$(./bin/qargi local clean "$R3D" 2>&1); rc=$?
-{ [ "$rc" != 0 ] && [ -d "$R3D" ] && grep -qF 'then clean again (--discard drops it with the run)' <<<"$out"; } \
-  && ok "and that of a resumed discard, which --discard finishes, still offers it" || no "discard resume refusal (rc=$rc): $out"
+{ [ "$rc" != 0 ] && [ -d "$R3D" ] && grep -qF "then clean again (qargi local clean $R3D --discard drops it with the run)" <<<"$out"; } \
+  && ok "and that of a resumed discard, which --discard finishes, still offers it, as the command with the run's path" || no "discard resume refusal (rc=$rc): $out"
 rm -f "$R3D/out/huge.bin"; ./bin/qargi local clean "$R3D" >/dev/null 2>&1
 # a clean stopped after it began to delete the saved copy and the retained copies (phase deleting) leaves their tombstones: the next clean inventories them before it
 # removes them, so a file that only the saved copy holds and that the stopped clean did not record as kept is kept, not deleted unseen

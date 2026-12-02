@@ -485,7 +485,7 @@ $errs"
       [ -z "$discard" ] || { echo "qargi: warning: not kept: $why; it is dropped with $run" >&2; continue; }
       rm -rf -- "$kw"
       [ "$lab" = live ] && out=OUT
-      fail "$why: nothing was removed. Move it out of $out (or delete it), then clean again$(discard_hint '--discard drops it with the run')"
+      fail "$why: nothing was removed. Move it out of $out (or delete it), then clean again$(discard_hint "qargi local clean $run --discard drops it with the run")"
     fi
     [ -z "${had["k:$sha $rel"]+x}" ] || continue
     dst=$rel
