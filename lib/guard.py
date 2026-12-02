@@ -2419,7 +2419,8 @@ def git_pathspec_reaches(pattern, head, glob, icase, literal=False):
     agents directories and a link to a protected location: an entry that is or leads into one by itself, else each root and each skills or agents directory
     below it. Any pattern can match a path below a directory, so a protected directory is taken by * and by *.o (they match its files); a protected file only
     by a pattern that matches it or a directory above it. git also matches a pattern as the literal name it spells (a[b] names a[b] as well as ab), so
-    each path is tried with both readings."""
+    each path is tried with both readings. The location is an absolute path: a project's skills or agents directory, which protected() names by its
+    components, is given as head or as the path below head the pattern takes."""
     pattern = wild_bytes(pattern)
     toks = None if pattern is None else pathspec_tokens(pattern, glob, literal)
     if toks is None:
@@ -2430,7 +2431,7 @@ def git_pathspec_reaches(pattern, head, glob, icase, literal=False):
         return any(pathspec_takes(t, rel, glob, icase, below, prefix) for t in readings)
     within = protected(head)
     if within:
-        return within
+        return within if os.path.isabs(within) else head   # a project's skills or agents directory is named by its components: give the caller a path
     roots = protected_roots()
     for r in roots:
         tick()
@@ -2459,7 +2460,7 @@ def git_pathspec_reaches(pattern, head, glob, icase, literal=False):
             cands = cands or [(name, real)]
         for rel, path in cands:
             if takes(rel, not os.path.isfile(path)):
-                return root
+                return root if os.path.isabs(root) else path    # the caller resolves a word against the shell's directory: a relative name would name nothing there
     return None
 
 

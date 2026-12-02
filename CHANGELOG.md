@@ -9,6 +9,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 - The member guard reads a backslash in a pathspec of `git rm`, `clean`, `checkout`, `restore` and `mv` as git does, as an escape of the next character: `git -C PROJ rm -- '.claude/sk\ills/x/SKILL.md'` was judged as the path it spells and allowed, while git removes `.claude/skills/x/SKILL.md`. A pathspec of a form the guard does not read, a plain path too, is now judged as the glob of its literal head, which matches a name that starts with a dot and everything below it.
 - The member guard refuses a command that removes, moves or copies over a directory holding one it cannot read (a mode of 000): its look below for a project's skills or agents directory skipped such a directory, so `mv PROJ /tmp/x` took the skills of PROJ along when a directory between PROJ and `.claude/skills` could not be read. The refusal names that directory.
+- The member guard refuses a pathspec that reaches a project's skills or agents directory only with its case ignored, as `core.ignorecase` or `GIT_ICASE_PATHSPECS` make git match: `git -C PROJ rm -r .CLAUDE` and `git -C PROJ/.claude rm -r SKILLS` were allowed, since the location found was named by its components and then read from the shell's directory.
 
 ## [0.3.16] - 2026-12-02
 

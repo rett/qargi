@@ -8227,6 +8227,19 @@ class GitPathspecs(HookCase):
               "git -C %s rm -r 'src/\\deep'" % p, "git -C %s rm -r '\\*'" % p, "git -C %s rm -r src/a.c" % p, "git -C %s checkout -- 'src/*.c'" % p]
         self.assertEqual(self.not_allowed(ok), [])
 
+    def test_a_projects_directory_a_pathspec_reaches_with_its_case_ignored_is_judged_by_its_path(self):
+        """git_pathspec_reaches found a project's .claude/skills for .CLAUDE, read with its case ignored (core.ignorecase, GIT_ICASE_PATHSPECS), but gave it
+        back as the components protected() names it by, a relative word that was then read from the directory of the shell (the clone), where it names
+        nothing: `git -C PROJ rm -r .CLAUDE` was allowed. It gives the path now; the pathspecs written in the case of the directory stay refused."""
+        p = self.proj
+        bad = ["git -C %s rm -r .CLAUDE" % p, "git -C %s checkout -- .CLAUDE/SKILLS" % p, "git -C %s/.claude rm -r SKILLS" % p, "git -C %s restore -- .Claude/Skills/s" % p,
+               "git -C %s rm -r .claude" % p, "git -C %s checkout -- .claude/skills" % p, "git -C %s/.claude rm -r skills" % p, "git -C %s/.claude/skills rm -r S" % p]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        r = self.call("Bash", {"command": "git -C %s rm -r .CLAUDE" % p})
+        self.assertIn(os.path.join(p, ".claude"), r.stderr)
+        self.assertEqual(self.not_allowed(["git -C %s rm -r SRC" % p, "git -C %s checkout -- Src/A.c" % p, "git -C %s/.claude rm -r OTHER" % p]), [])
+
 
 class GitPathspecMatching(HookCase):
     """A pathspec is judged by what git matches with it, not by the directory its literal head names: without :(glob) a pattern is matched against the whole
