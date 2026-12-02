@@ -1031,10 +1031,16 @@ o=$(widen "$RW0" --scope docs --why "x"); r=$?
 cp "$T/s/local-runs.jsonl" "$T/wreg.before"; w0=$(wstate "$RW1")
 o=$(trap '' XFSZ; ulimit -f 1; widen "$RW1" --scope docs --why "x"); r=$?
 { [ $r = 1 ] && grep -q "could not record the widened scope in $T/s/local-runs.jsonl: nothing was changed" <<<"$o" && cmp -s "$T/wreg.before" "$T/s/local-runs.jsonl" \
-  && [ -z "$(find "$T/s" -maxdepth 1 -name 'local-runs.jsonl.tmp.*')" ] && [ "$(wstate "$RW1")" = "$w0" ]; } \
+  && [ -z "$(find "$T/s" -maxdepth 1 -name 'local-runs.jsonl.tmp*')" ] && [ "$(wstate "$RW1")" = "$w0" ]; } \
   && ok "review widen whose rewrite of the registry fails leaves the registry, the run and the audit log as they were and no temporary file" \
-  || no "widen, failed write: rc=$r $o; registry: $(cmp "$T/wreg.before" "$T/s/local-runs.jsonl" 2>&1); left: $(find "$T/s" -maxdepth 1 -name 'local-runs.jsonl.tmp.*')"
-rm -f "$T/wreg.before"
+  || no "widen, failed write: rc=$r $o; registry: $(cmp "$T/wreg.before" "$T/s/local-runs.jsonl" 2>&1); left: $(find "$T/s" -maxdepth 1 -name 'local-runs.jsonl.tmp*')"
+# the signal of the limit not ignored: the writer it ends leaves no temporary file either
+o=$(ulimit -c 0; ulimit -f 1; widen "$RW1" --scope docs --why "x"); r=$?
+{ [ $r = 1 ] && grep -q "could not record the widened scope" <<<"$o" && cmp -s "$T/wreg.before" "$T/s/local-runs.jsonl" \
+  && [ -z "$(find "$T/s" -maxdepth 1 -name 'local-runs.jsonl.tmp*')" ] && [ "$(wstate "$RW1")" = "$w0" ]; } \
+  && ok "and so does one whose writer the signal of the file size limit ends" \
+  || no "widen, write ended by SIGXFSZ: rc=$r $o; registry: $(cmp "$T/wreg.before" "$T/s/local-runs.jsonl" 2>&1); left: $(find "$T/s" -maxdepth 1 -name 'local-runs.jsonl.tmp*')"
+rm -f "$T/wreg.before" "$T"/s/local-runs.jsonl.tmp*
 # the widening: recorded with who, when, the old and the new scope and the reason; a path inside the scope already is named, not added
 out=$(QARGI_LEAD=lead-a widen "$RW1" --scope docs --scope ./man/a.1 --scope internal/a.go --why "the docs and the manual page describe the period rule"); rc=$?
 rec=$(regline "$RW1" | jq -c '.scope_widened')
