@@ -171,10 +171,13 @@ try:
 except Exception as e:
     man = {}; F("manifest.json missing or unreadable (%s)" % e)
 
-# The paths a patch touches, read as git reads them (git apply, which git am runs with -p1): the names of each `diff --git` header and of its extended header
-# lines (---/+++, rename from/to, copy from/to), each name in git's C-style quotes unquoted, /dev/null no path. A name with a space, a tab or a byte that is not
-# ASCII counts like any other. git itself then lists the paths it would write (git apply --numstat -z, nothing applied, outside any repository: in one, git
-# drops the paths outside the current directory); a path git names that the reading has not, or a patch git cannot read, is a patch whose paths cannot be read.
+# The paths a patch touches, read as git am reads them. A patch file is first split and decoded as git am does (am_parts: git mailsplit -b --keep-cr, then
+# git mailinfo -u for each message, which undoes a base64 or quoted-printable Content-Transfer-Encoding), and each extracted patch is read as git apply reads
+# it with -p1: the names of each `diff --git` header and of its extended header lines (---/+++, rename from/to, copy from/to), each name in git's C-style
+# quotes unquoted, /dev/null no path. A name with a space, a tab or a byte that is not ASCII counts like any other. git itself then lists the paths it would
+# write (git apply --numstat -z, nothing applied); a path git names that the reading has not, a message mailinfo cannot parse, or a patch git cannot read,
+# is a patch whose paths cannot be read. git runs outside any repository (in one, git apply drops the paths outside the current directory) and with no
+# configuration of the system or the user.
 _C_ESC = {ord("a"): 7, ord("b"): 8, ord("f"): 12, ord("n"): 10, ord("r"): 13, ord("t"): 9, ord("v"): 11, ord("\\"): 92, ord('"'): 34}
 _EXT = (b"old mode ", b"new mode ", b"deleted file mode ", b"new file mode ", b"copy from ", b"copy to ", b"rename old ", b"rename new ", b"rename from ",
         b"rename to ", b"similarity index ", b"dissimilarity index ", b"index ", b"--- ", b"+++ ")
@@ -238,24 +241,55 @@ def line_name(v, prefixed):
         name = v.split(b"\t", 1)[0] if prefixed else v
     return strip1(name) if prefixed else (name or None)
 
-def git_names(path):
-    """(the paths git apply --numstat -z names for the patch at path, None) or (None, why). Run in an empty directory with no repository above it, so the
-    configuration of no repository applies and no path is dropped, and with no configuration of the host or the user."""
+def git_dir():
+    """The empty directory git runs in (made once, removed at exit), with no repository above it."""
     global _GIT_DIR
-    import subprocess, tempfile
     if not _GIT_DIR:
-        import atexit, shutil
+        import atexit, shutil, tempfile
         _GIT_DIR = tempfile.mkdtemp(prefix="review-check.")
         atexit.register(shutil.rmtree, _GIT_DIR, True)
+    return _GIT_DIR
+
+def git(args, stdin=None):
+    """(the completed git ARGS, None) or (None, why): run in git_dir(), with no GIT_* variable of the caller, no configuration of the system or the user,
+    and the C locale."""
+    import subprocess
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_CEILING_DIRECTORIES=os.path.dirname(_GIT_DIR), LC_ALL="C")
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_CEILING_DIRECTORIES=os.path.dirname(git_dir()), LC_ALL="C")
     try:
-        r = subprocess.run(["git", "apply", "--numstat", "-z", "--whitespace=nowarn", os.path.abspath(path)], cwd=_GIT_DIR, env=env,
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+        with open(stdin, "rb") if stdin else open(os.devnull, "rb") as f:
+            return subprocess.run(["git"] + args, cwd=git_dir(), env=env, stdin=f, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120), None
     except (OSError, subprocess.SubprocessError) as e:
-        return None, "git apply --numstat: %s" % e
+        return None, "git %s: %s" % (args[0], e)
+
+def git_error(r, what):
+    return "%s: %s" % (what, " ".join(r.stderr.decode("utf-8", "replace").split())[:200] or "exit %d" % r.returncode)
+
+def am_parts(path):
+    """(the files of the patches git am would apply from the patch file at path, None) or (None, why): split as git am splits an mbox (git mailsplit -b
+    --keep-cr, as review apply runs git am --keep-cr) and each message read by git mailinfo -u, which decodes the transfer encoding of the body."""
+    import tempfile
+    d = tempfile.mkdtemp(dir=git_dir())
+    r, why = git(["mailsplit", "-b", "--keep-cr", "-o" + d, "--", os.path.abspath(path)])
+    if why or r.returncode:
+        return None, why or git_error(r, "git mailsplit")
+    parts = []
+    for m in sorted(f for f in os.listdir(d) if f.isdigit()):
+        r, why = git(["mailinfo", "-u", os.path.join(d, m + ".msg"), os.path.join(d, m + ".patch")], stdin=os.path.join(d, m))
+        if why or r.returncode:
+            return None, why or git_error(r, "git mailinfo of message %d" % int(m))
+        parts.append(os.path.join(d, m + ".patch"))
+    return parts, None
+
+def git_names(path, empty_ok=False):
+    """(the paths git apply --numstat -z names for the patch at path, None) or (None, why); with empty_ok a patch in which git finds no diff names none."""
+    r, why = git(["apply", "--numstat", "-z", "--whitespace=nowarn", os.path.abspath(path)])
+    if why:
+        return None, why
     if r.returncode:
-        return None, "git apply --numstat: " + (" ".join(r.stderr.decode("utf-8", "replace").split())[:200] or "exit %d" % r.returncode)
+        if empty_ok and b"No valid patches in input" in r.stderr:
+            return set(), None
+        return None, git_error(r, "git apply --numstat")
     names, toks = set(), r.stdout.split(b"\0")
     while toks:
         t = toks.pop(0)
@@ -300,8 +334,8 @@ def patch_paths(path, raw):
         names.append(got[-1]); paths.update(got)
     if not names and any(a.startswith(b"--- ") and b.startswith(b"+++ ") for a, b in zip(lines, lines[1:])):
         return None, None, "a diff that is not in git's format"
-    if names:
-        gn, why = git_names(path)
+    if raw.strip():
+        gn, why = git_names(path, empty_ok=not names)
         if why:
             return None, None, why
         if gn - paths:
@@ -326,10 +360,19 @@ for p in patches:
     date = re.search(r"(?m)^Date: (.*)$", t)
     head, _, rest = t.partition("\n---\n")
     body = head.split("\n\n", 1)[1].strip() if "\n\n" in head else ""
-    files, paths, why = patch_paths(p, raw)
+    files, paths = [], set()
+    parts, why = am_parts(p)
+    for part in parts or []:
+        with open(part, "rb") as f:
+            pf, pp, why = patch_paths(part, f.read())
+        if why:
+            break
+        files += pf; paths |= pp
     if why:
         F("%s: the paths it touches cannot be read (%s): a patch whose paths cannot be read is never accepted" % (os.path.basename(p), why))
-        files, paths = [], set()
+    climb = sorted(x for x in paths if ".." in x.split("/"))
+    if climb:
+        F("%s: %d path(s) with a .. component (%s): git am refuses such a path, and so does this check" % (os.path.basename(p), len(climb), ", ".join(map(shown, climb[:8]))))
     changed = len(re.findall(r"(?m)^[+-](?![+-]{2} )", t))
     areas = {f.split("/")[0] for f in files}
     ts = None

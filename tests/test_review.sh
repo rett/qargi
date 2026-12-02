@@ -1069,7 +1069,9 @@ out=$(QARGI_SCOPE_WIDENED=$WREC python3 -I "$RCK" "$WP/plain/out" 2>&1); rc=$?
 # the paths of a patch are read as git reads them: a name with a space, a tab or a character that is not ASCII (git quotes the last two), and both sides of a
 # quoted rename, are checked against SCOPE (internal/) like any other; and the protected-location check of a widened scope sees the same paths
 qpath() { # NAME RC PATTERN WHAT [WIDENED]: the series wb..HEAD of WP/r, checked, has exit status RC and (for 1) prints PATTERN; the case is reset
-  local o r; wseries "$1"; o=$(QARGI_SCOPE_WIDENED=${5:-[]} python3 -I "$RCK" "$WP/$1/out" 2>&1); r=$?
+  local o r f; wseries "$1"
+  if [ -n "${QENC:-}" ]; then for f in "$WP/$1"/out/patches/*.patch; do menc "$f" "$QENC"; done; fi
+  o=$(QARGI_SCOPE_WIDENED=${5:-[]} python3 -I "$RCK" "$WP/$1/out" 2>&1); r=$?
   { [ "$r" = "$2" ] && { [ "$2" = 0 ] || grep -qF -- "$3" <<<"$o"; }; } && ok "$4" || no "$4: rc=$r $o"
   git -C "$WP/r" reset -q --hard "$wb"
 }
@@ -1092,6 +1094,34 @@ printf 'From 0 Mon Sep 17 00:00:00 2001\nFrom: t <t@example.net>\nDate: Tue, 27 
   > "$WP/qbad/out/patches/0001-tools-a-plain-file.patch"
 out=$(QARGI_SCOPE_WIDENED=$WREC python3 -I "$RCK" "$WP/qbad/out" 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q "^FAIL 0001-tools-a-plain-file.patch: the paths it touches cannot be read" <<<"$out"; } && ok "a patch whose paths cannot be read fails, inside a widened scope too" || no "unreadable paths: rc=$rc $out"
+# a patch is read as git am reads it: git mailinfo undoes a base64 or quoted-printable Content-Transfer-Encoding of the body, so the diff it hides is checked
+menc() { # FILE b64|qp: the mail FILE (git format-patch output) rewritten with its body in that encoding; qp breaks every line after three characters (dif=, f --git)
+  python3 -I - "$1" "$2" <<'PY'
+import base64, sys
+p, how = sys.argv[1], sys.argv[2]
+head, body = open(p, "rb").read().split(b"\n\n", 1)
+head = [l for l in head.split(b"\n") if not l.lower().startswith((b"mime-version:", b"content-type:", b"content-transfer-encoding:"))]
+head += [b"MIME-Version: 1.0", b"Content-Type: text/plain; charset=UTF-8", b"Content-Transfer-Encoding: " + (b"base64" if how == "b64" else b"quoted-printable")]
+if how == "b64":
+    body = base64.encodebytes(body)
+else:
+    lines = []
+    for l in body.split(b"\n"):
+        t = [chr(c) if 33 <= c <= 126 and c != 61 else "=%02X" % c for c in l]
+        lines.append("=\n".join("".join(t[k:k + 3]) for k in range(0, len(t), 3)).encode())
+    body = b"\n".join(lines)
+open(p, "wb").write(b"\n".join(head) + b"\n\n" + body)
+PY
+}
+QENC=b64; qadd ".claude/skills/x/SKILL.md"; qpath qb641 1 "outside SCOPE (internal/): .claude/skills/x/SKILL.md;" "a base64 body outside SCOPE fails"
+qadd "internal/b.go"; qpath qb642 0 "" "a base64 body inside SCOPE passes"
+QENC=qp; qadd ".claude/skills/x/SKILL.md"; qpath qqp1 1 "outside SCOPE (internal/): .claude/skills/x/SKILL.md;" "a quoted-printable body with soft line breaks outside SCOPE fails"
+qadd "internal/b.go"; qpath qqp2 0 "" "a quoted-printable body inside SCOPE passes"; QENC=
+mkdir -p "$WP/qdot/out/patches"; cp -r "$WP/plain/out/manifest.json" "$WP/plain/out/series.md" "$WP/qdot/out/"; printf 'TASK: x\nSCOPE: internal/\n' > "$WP/qdot/task.md"
+printf 'From 0 Mon Sep 17 00:00:00 2001\nFrom: t <t@example.net>\nDate: Tue, 27 Oct 2026 10:00:00 +0000\nSubject: [PATCH] tools: a plain file\n\nA path that climbs out of internal/.\n---\ndiff --git a/internal/../x b/internal/../x\nnew file mode 100644\n--- /dev/null\n+++ b/internal/../x\n@@ -0,0 +1 @@\n+x\n' \
+  > "$WP/qdot/out/patches/0001-tools-a-plain-file.patch"
+out=$(QARGI_SCOPE_WIDENED='[]' python3 -I "$RCK" "$WP/qdot/out" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "^FAIL 0001-tools-a-plain-file.patch: 1 path(s) with a .. component (internal/../x)" <<<"$out"; } && ok "a path with a .. component fails" || no "dotdot path: rc=$rc $out"
 # end to end: a run whose series adds a skill below a directory widened with qargi review widen is refused by review check and by review apply
 NR_ARGS=(--task-file "$T/task-widen.txt" --done true --scope internal/); RW7=$(newrun widen7); NR_ARGS=()
 ( cd "$RW7/clone" || exit 1; export GIT_AUTHOR_NAME=agent GIT_AUTHOR_EMAIL=agent@example.invalid GIT_COMMITTER_NAME=agent GIT_COMMITTER_EMAIL=agent@example.invalid
