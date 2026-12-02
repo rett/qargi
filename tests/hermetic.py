@@ -1,6 +1,8 @@
 """Imported first by every Python test (the tests directory is on sys.path when a test runs as a script).
 It makes the test independent of the caller, with the environment of tests/hermetic.sh (read its header for the reasons): no ANTHROPIC_*
-or QARGI_* variable gets through, HOME, TMPDIR and qargi's config and state are fresh directories under one temporary directory (ROOT,
+or QARGI_* variable gets through, nor the shell variables of the runtime that may run the test (its configuration directory and environment
+file, through which the guard would read the session's real ones, its shell and shell prefix), HOME, TMPDIR and qargi's config and state are
+fresh directories under one temporary directory (ROOT,
 removed at exit; what tempfile makes goes into ROOT/tmp), and the first `ant`, `claude` and `codex` on PATH are stubs that fail, so a
 test that did not bring its own fake cannot reach the real tools. The locale, time zone and umask are fixed, git reads no configuration of the
 host or the user and has a default branch name (no identity: a test that commits sets its own), and python writes no bytecode (the first
@@ -17,6 +19,9 @@ import time
 
 for _k in [k for k in os.environ if k.startswith(("ANTHROPIC_", "QARGI_"))]:
     del os.environ[_k]
+# the runtime's shell variables, named here (tests only, never in lib/): a session that sets its configuration directory would make the guard read the real one
+for _k in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SHELL", "CLAUDE_ENV_FILE", "CLAUDE_CODE_SHELL_PREFIX"):
+    os.environ.pop(_k, None)
 # A TMPDIR that is gone (removed under the test) is not replaced by another directory: tempfile would quietly fall back to /tmp,
 # outside the temporary root the caller gave the test. The test does not run (the same rule as tests/hermetic.sh).
 if os.environ.get("TMPDIR") and not (os.path.isdir(os.environ["TMPDIR"]) and os.access(os.environ["TMPDIR"], os.W_OK)):
