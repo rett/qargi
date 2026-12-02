@@ -143,8 +143,9 @@ class Sync(unittest.TestCase):
         ignore = {"--help"}
         # (script, flag) pairs that a script hands to another program and does not parse itself: doctor.py asks systemd-run `--version`, which is
         # an argument of systemd-run and no flag of `qargi doctor`; rolecard.py looks for the flag --plan in the command description to list the verbs that
-        # take a plan on the lead's card, and parses none of it
-        passed_on = {("doctor.py", "--version"), ("rolecard.py", "--plan")}
+        # take a plan on the lead's card, and parses none of it; review_check.py runs git mailsplit `--keep-cr` and git apply `--numstat` to read a
+        # patch as git am does, arguments of git and no flags of `qargi review check`
+        passed_on = {("doctor.py", "--version"), ("rolecard.py", "--plan"), ("review_check.py", "--keep-cr"), ("review_check.py", "--numstat")}
         for s, documented in by_script.items():
             src = slurp(os.path.join(LIB, s))
             found = set()
@@ -191,6 +192,14 @@ class Render(unittest.TestCase):
         self.assertIn("a file the discard dropped still goes", flat)
         self.assertIn("a record that could not list the kept names (a name not valid UTF-8, or too many) counts every file as kept", flat)
         self.assertNotIn("by the decision the record carries", flat)
+
+    def test_release_status_help_says_every_push_address_is_asked_for_the_site(self):
+        """The site line of release status asks every push address of origin (site_remote_has), not the live origin's fetch address, and names the one
+        that lacks the build; the help (and so the manual page) says so."""
+        flat = " ".join(H.show_command("release", "status").split())
+        self.assertIn("It is pushed only when every push address of origin has it, each asked live (git ls-remote, as the site step asks them), never the fetch address", flat)
+        self.assertIn("WHY names the push address that lacks it, or says 'origin not checked' and why when an address cannot be asked, or 'no origin remote'", flat)
+        self.assertNotIn("whether the live origin has it", flat)
 
     def test_every_command_and_verb_renders_within_the_width(self):
         for cmd in C.COMMANDS:
@@ -314,6 +323,21 @@ class Render(unittest.TestCase):
         self.assertIn("`qargi review save RUN_DIR` stores it", skill)
         self.assertIn("`qargi local report`", skill)
         self.assertIn("report", verbs("local"))
+
+    def test_every_git_am_the_texts_advise_keeps_the_cr(self):
+        """review apply applies a series with git am --keep-cr (without it git drops the CR of a line that ends in CRLF); a `git am` with options that a
+        skill, a role seed, a role, the contract or a page advises says --keep-cr too, so a series applied by hand is the member's byte for byte."""
+        bad = []
+        for top in ("provision", "skills", "docs", "contract", "roles", "packs", "agents", "methodologies"):
+            for d, _, fs in os.walk(os.path.join(ROOT, top)):
+                for f in fs:
+                    if not f.endswith(".md"):
+                        continue
+                    p = os.path.join(d, f)
+                    for m in re.finditer(r"`git am (-[^`]*)`", slurp(p)):
+                        if "--keep-cr" not in m.group(1).split():
+                            bad.append("%s: %s" % (os.path.relpath(p, ROOT), m.group(0)))
+        self.assertEqual(bad, [])
 
     # verbs the guard refuses that the topic need not name, each with the reason: none yet
     GUARD_TOPIC_EXEMPT = {}

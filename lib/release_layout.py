@@ -33,6 +33,12 @@ Answers, under `release` in the project's answers file (every one optional; the 
   release_layout.py has-version FILE|- VER             exit 0 when FILE (or stdin) contains VER as a whole version (0.2.1 is not found in 0.2.10 or 10.2.1)
   release_layout.py fragments                          reads file names (NUL separated, git ls-tree -r -z --name-only) on standard input and prints the changelog fragments: any but README* and .gitkeep (exit 1 when none)
   release_layout.py section-empty FILE VER AF          exit 0 when the released section of VER has notes (a line that is neither blank nor a heading), 1 when it is empty, 2 when there is no such section
+  release_layout.py merged-section TAG MERGED VER AF OUT MODE  compare the released section of VER in the changelog MERGED (a merge of `release finish`) with the
+                               one in TAG (the changelog of the commit that is tagged): exit 0 when they are the same, or when TAG has none. When MERGED only adds entries
+                               to it, MODE move writes MERGED to OUT with the section as TAG has it and those entries under the unreleased heading, each at the end of its
+                               category (made at the end of the unreleased section when it is not there), in their order; it prints `moved<TAB>CATEGORY<TAB>ENTRY` for each
+                               and exits 3. Otherwise (MODE refuse, or a difference that is not entries added) it prints `added<TAB>LINE`, `missing<TAB>LINE` and
+                               `why<TAB>TEXT` lines and exits 1
   release_layout.py outside PATH...                    reads file names (NUL separated, as git diff -z prints them) on standard input and prints each one that is
                                neither one of the PATHs nor under one (a path is matched whole, a directory by prefix); exit 1 when there is one. A rename lists both of its names
 """
@@ -246,6 +252,152 @@ def cmd_section_empty(argv):
     return 0 if [l for l in body.split("\n") if l.strip() and not l.startswith("#")] else 1
 
 
+def released_span(t, rel, ver):
+    """(start of the heading, end of the heading line, end of the section) of the released section of ver in t, or None."""
+    m = re.search(r"^" + heading_re(rel, ver) + r"[^\n]*(?:\n|\Z)", t, re.M)
+    if not m:
+        return None
+    return m.start(), m.end(), m.end() + section_end(t[m.end():], level(rel))
+
+
+def bare(line):
+    return line.rstrip("\r\n")
+
+
+def added_lines(tag_lines, lines):
+    """The indexes in lines of the lines that tag_lines lacks, when the others are tag_lines in order (None when a line of tag_lines is missing
+    or changed): each line of the tag is matched with the first line that is the same, as git's union keeps the lines of both sides in order.
+    Blank lines are not compared: a merge that only moves one changes no notes."""
+    a = [bare(x) for x in tag_lines if bare(x).strip()]
+    i, added = 0, []
+    for j, x in enumerate(lines):
+        if not bare(x).strip():
+            continue
+        if i < len(a) and bare(x) == a[i]:
+            i += 1
+        else:
+            added.append(j)
+    return added if i == len(a) else None
+
+
+def cmd_merged_section(argv):
+    """TAG MERGED VER AF OUT MODE: see the documentation of the module."""
+    tag_path, merged_path, ver, af, out_path, mode = argv[:6]
+    unrel, rel = templates(load_release(af))
+    tag = open(tag_path, encoding="utf-8", errors="surrogateescape", newline="").read()
+    t = open(merged_path, encoding="utf-8", errors="surrogateescape", newline="").read()
+    ts = released_span(tag, rel, ver)
+    if ts is None:
+        return 0
+    ms = released_span(t, rel, ver)
+    if ms is None:
+        print("why\tthe merge has no released section of %s, which the tagged changelog has" % ver)
+        return 1
+    if tag[ts[0]:ts[2]] == t[ms[0]:ms[2]]:
+        return 0
+    if bare(tag[ts[0]:ts[1]]) != bare(t[ms[0]:ms[1]]):
+        print("why\tthe heading of the released section is %s in the merge and %s in the tagged changelog" % (bare(t[ms[0]:ms[1]]), bare(tag[ts[0]:ts[1]])))
+        return 1
+    tag_lines = tag[ts[1]:ts[2]].splitlines(True)
+    lines = t[ms[1]:ms[2]].splitlines(True)
+    added = added_lines(tag_lines, lines)
+    if added is None:
+        have, want = [bare(x) for x in lines], [bare(x) for x in tag_lines]
+        for x in dict.fromkeys(want):
+            if x.strip() and want.count(x) > have.count(x):
+                print("missing\t%s" % x)
+        for x in dict.fromkeys(have):
+            if x.strip() and have.count(x) > want.count(x):
+                print("added\t%s" % x)
+        print("why\tthe merge changes or removes lines of the released section, and only entries it adds can be moved")
+        return 1
+    if not added:
+        return 0   # the same notes; the merge is left as it is
+    # the added lines read in their place: a category heading that was added sets the category of the entries after it (else the category is the last heading of
+    # the section above them); an entry is a bullet with the indented lines that follow it; a blank line goes with them. Anything else (text that is no entry, a
+    # line added inside an entry the tag has) cannot be moved exactly.
+    add = set(added)
+    cats, entries, odd = [], {}, []
+    cat, cur = None, None   # the category (its heading line; None above the first) and the entry being read when it is an added one
+    for j, line in enumerate(lines):
+        b = bare(line)
+        is_cat = re.match(r"#{%d,6} " % (level(rel) + 1), b) is not None
+        if j not in add:
+            cat = b if is_cat else cat
+            cur = None
+        elif not b.strip():
+            continue
+        elif is_cat:
+            cat, cur = b, None
+        elif BULLET_RE.match(b):
+            cur = [line]
+            if cat not in entries:
+                cats.append(cat)
+                entries[cat] = []
+            entries[cat].append(cur)
+        elif b[:1] in (" ", "\t") and cur is not None:
+            cur.append(line)
+        else:
+            odd.append(b)
+    if odd or mode != "move":
+        for j in added:
+            if bare(lines[j]).strip():
+                print("added\t%s" % bare(lines[j]))
+        print("why\t%s" % ("the merge adds lines to the released section that are not entries, or adds them inside an entry the tag has, so they cannot be moved exactly"
+                           if odd else "the merge adds entries to the released section"))
+        return 1
+    u = find_unreleased(t, unrel)
+    if not u:
+        for j in added:
+            if bare(lines[j]).strip():
+                print("added\t%s" % bare(lines[j]))
+        print("why\tthe changelog of the merge has no unreleased heading (%s) to move them under" % unrel)
+        return 1
+    nl = "\r\n" if "\r\n" in t else "\n"
+    # the released section becomes the tag's, byte for byte; the entries go under the unreleased heading
+    t2 = t[:ms[1]] + tag[ts[1]:ts[2]] + t[ms[2]:]
+    u = find_unreleased(t2, unrel)
+    ub = t2[u.end():][:section_end(t2[u.end():], level(unrel))]
+    body = ub.splitlines(True)
+
+    def eol(x):
+        return x if x.endswith("\n") else x + nl
+    for c in cats:
+        block = [eol(x) for e in entries[c] for x in e]
+        if c is None:
+            hs = [-1]
+        else:
+            hs = [k for k, x in enumerate(body) if bare(x) == c]
+        if hs:
+            start = hs[0] + 1
+            at = next((k for k in range(start, len(body)) if re.match(r"#+ ", bare(body[k]))), len(body))
+            while at > start and not bare(body[at - 1]).strip():
+                at -= 1
+            body[at:at] = block
+            continue
+        # a category the unreleased section lacks is made at its end, written as the released section writes it (a blank line after the heading or none)
+        hi = next(k for k, x in enumerate(lines) if bare(x) == c)
+        gap = [nl] if hi + 1 < len(lines) and not bare(lines[hi + 1]).strip() else []
+        last = len(body)
+        while last > 0 and not bare(body[last - 1]).strip():
+            last -= 1
+        if last == 0:
+            body = (body or [nl]) + [eol(c)] + gap + block + [nl]
+        else:
+            body[last:last] = [nl, eol(c)] + gap + block
+    t3 = t2[:u.end()] + "".join(body) + t2[u.end() + len(ub):]
+    s3 = released_span(t3, rel, ver)
+    if s3 is None or t3[s3[1]:s3[2]] != tag[ts[1]:ts[2]]:
+        print("why\tthe entries could not be moved so that the released section is the tagged one")
+        return 1
+    with open(out_path, "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
+        f.write(t3)
+    for c in cats:
+        for e in entries[c]:
+            print("moved\t%s\t%s" % (c or "", bare(e[0])))
+    return 3
+
+
 def cmd_fragments(argv):
     """The names on standard input (NUL separated: git ls-tree -r -z --name-only) that are changelog fragments: any file but README* and .gitkeep. Printed one to a line; exit 1 when there is none."""
     out = []
@@ -441,6 +593,8 @@ def main(argv):
         return cmd_fragments(rest)
     if cmd == "section-empty" and len(rest) == 3:
         return cmd_section_empty(rest)
+    if cmd == "merged-section" and len(rest) == 6 and rest[5] in ("move", "refuse"):
+        return cmd_merged_section(rest)
     print("qargi: release_layout.py: unknown command or wrong arguments: %s" % cmd, file=sys.stderr)
     return 2
 

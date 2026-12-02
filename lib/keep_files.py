@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The two operations behind `qargi local clean`'s keeping of side files (keep_side_files in lib/local.sh).
+"""The operations behind `qargi local clean`'s keeping of side files (keep_side_files in lib/local.sh).
 
   keep_files.py inventory LIMIT OUT
       Walks OUT without following a link and writes, to standard output, one record for each regular file that is not part
@@ -33,6 +33,15 @@
       (EINVAL, ENOTSUP) is a `warning:` line on standard error and the copy goes on; any other failure of a sync fails
       it. A destination name that is a link or a directory is refused, never followed or replaced. Exit 0 on success
       (with the warnings, if any, on standard error), 1 with the reason on standard error.
+
+  keep_files.py sync LIMIT STATE ID REL SHA
+      Makes durable a copy that STATE/runs-kept/ID/REL holds already, which a clean keeps in place of copying it again (a
+      copy killed after its rename and before its directory sync left a name whose durability is unproved). Each directory
+      below STATE is opened from its parent with O_NOFOLLOW (none is made: one that is missing, a link or no directory is
+      refused), and the parent of each is synced on the way, as a copy syncs it; the file is opened without following a
+      link or waiting on a FIFO, read (no more than LIMIT + 1 bytes), refused unless it is a regular file whose sha256 is
+      SHA, and synced, then the directory that holds it. A directory sync is judged as a copy judges it (a `warning:` line
+      for EINVAL or ENOTSUP, a failure for any other error). Exit 0 on success, 1 with the reason on standard error.
 
 Standard library only; start it as `python3 -I`.
 """
@@ -95,22 +104,27 @@ def file_digest(fd, name, limit):
     when its size says so). Refused when it is no longer a regular file."""
     f = os.open(name, FILE_FLAGS, dir_fd=fd)
     try:
-        st = os.fstat(f)
-        if not stat.S_ISREG(st.st_mode):
-            raise Refused("is no longer a regular file")
-        if st.st_size > limit:
-            return st.st_size, "-"
-        h, total = hashlib.sha256(), 0
-        while True:
-            chunk = os.read(f, min(CHUNK, limit + 1 - total))
-            if not chunk:
-                return total, h.hexdigest()
-            total += len(chunk)
-            if total > limit:
-                return max(total, os.fstat(f).st_size), "-"
-            h.update(chunk)
+        return open_digest(f, limit)
     finally:
         os.close(f)
+
+
+def open_digest(f, limit):
+    """(size, sha256 hex) of the file open at f, as file_digest gives them."""
+    st = os.fstat(f)
+    if not stat.S_ISREG(st.st_mode):
+        raise Refused("is no longer a regular file")
+    if st.st_size > limit:
+        return st.st_size, "-"
+    h, total = hashlib.sha256(), 0
+    while True:
+        chunk = os.read(f, min(CHUNK, limit + 1 - total))
+        if not chunk:
+            return total, h.hexdigest()
+        total += len(chunk)
+        if total > limit:
+            return max(total, os.fstat(f).st_size), "-"
+        h.update(chunk)
 
 
 def write_all(fd, data):
@@ -334,6 +348,45 @@ def copy(limit, state, rid, out, rel):
     return 0
 
 
+def sync_kept(limit, state, rid, rel, want):
+    """The sync command: make STATE/runs-kept/ID/REL, which holds the bytes of sha256 WANT already, as durable as a copy that returned 0."""
+    parts = rel.split(b"/")
+    if rid in ("", ".", "..") or "/" in rid or any(p in (b"", b".", b"..") for p in parts):
+        raise Refused("%s is not a name that can be kept" % show(rel))
+    opened = []
+    try:
+        d = os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        opened.append(d)
+        base = state
+        # each directory below STATE opened from its parent, none of them a link and none made; the parent of each is synced, as a copy syncs it
+        for p in [b"runs-kept", os.fsencode(rid)] + parts[:-1]:
+            sync_dir(d, base)
+            base = os.path.join(base, os.fsdecode(p))
+            d = open_dir(d, p, base)
+            opened.append(d)
+        path = os.path.join(base, os.fsdecode(parts[-1]))
+        try:
+            f = os.open(parts[-1], FILE_FLAGS, dir_fd=d)
+        except OSError as e:
+            raise Refused("%s cannot be read (%s)" % (show(path), why(e)))
+        opened.append(f)
+        try:
+            _, sha = open_digest(f, limit)
+        except Refused as e:
+            raise Refused("%s %s" % (show(path), e))
+        if sha != want:
+            raise Refused("%s no longer holds the bytes it was kept with" % show(path))
+        os.fsync(f)
+        sync_dir(d, base)
+    finally:
+        for fd in opened:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+    return 0
+
+
 def main(argv):
     try:
         if len(argv) == 4 and argv[1] == "inventory":
@@ -344,7 +397,9 @@ def main(argv):
             return 0
         if len(argv) == 7 and argv[1] == "copy":
             return copy(int(argv[2]), argv[3], argv[4], argv[5], os.fsencode(argv[6]))
-        print("usage: keep_files.py inventory LIMIT OUT | sha LIMIT STATE ID | copy LIMIT STATE ID OUT REL", file=sys.stderr)
+        if len(argv) == 7 and argv[1] == "sync":
+            return sync_kept(int(argv[2]), argv[3], argv[4], os.fsencode(argv[5]), argv[6])
+        print("usage: keep_files.py inventory LIMIT OUT | sha LIMIT STATE ID | copy LIMIT STATE ID OUT REL | sync LIMIT STATE ID REL SHA", file=sys.stderr)
         return 2
     except Refused as e:
         print(e, file=sys.stderr)

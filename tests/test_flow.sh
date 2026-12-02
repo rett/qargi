@@ -309,7 +309,9 @@ t=$($REL finish 0.4.0 | tok)
 $REL finish 0.4.0 --plan "$t" --approved go >/dev/null 2>&1; rc=$?
 cm=$T/s/conflicts/app-release-0.4.0-into-master
 [ $rc = 3 ] && [ -d "$cm" ] && ok "the first conflict (master) exits 3 with a worktree to resolve it in" || no "master conflict rc=$rc"
-echo 0.4.0 > "$cm/VERSION"; git -C "$cm" add -A; git -C "$cm" commit -q --no-edit; msha=$(git -C "$cm" rev-parse HEAD)
+# CHANGELOG.md conflicts here too (the hotfix above kept only the release branch's changelog): the release branch's is the one released, so it is taken; one
+# committed with the conflict markers in the section of 0.4.0 is refused by finish, as that section would not be the release branch's
+echo 0.4.0 > "$cm/VERSION"; git -C "$cm" checkout -q --theirs CHANGELOG.md 2>/dev/null; git -C "$cm" add -A; git -C "$cm" commit -q --no-edit; msha=$(git -C "$cm" rev-parse HEAD)
 $REL finish 0.4.0 --resolved --plan "$t" --approved go >/dev/null 2>&1; rc=$?
 cd4=$T/s/conflicts/app-release-0.4.0-into-develop
 [ $rc = 3 ] && [ -d "$cd4" ] && [ -f "$cm.done" ] && ok "after resolving master, the develop merge conflicts next and the first resolution is kept" || no "second conflict rc=$rc"

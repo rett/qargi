@@ -1250,6 +1250,21 @@ class Skills(HookCase):
             r = self.bash(c)
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
+    def test_refuses_review_widen_to_a_member(self):
+        """qargi review widen records in the lead's registry that the lead accepts paths outside a run's SCOPE: the lead's, declared in LEAD_VERBS like review apply,
+        so a member cannot widen its own scope. Reading the reviews (review check) and talking about it stays allowed."""
+        for form in ("qargi review widen %s", "/opt/q/bin/qargi review widen %s", "sudo qargi review widen %s", "bash -c 'qargi review widen %s'", "env FOO=1 qargi review widen %s",
+                     "cd src && qargi review widen %s", "echo $(qargi review widen %s)", "true && qargi review widen %s", "eval 'qargi review widen %s'",
+                     "qargi 'review' 'widen' %s", "xargs qargi review widen %s"):
+            for tail in ("/tmp/r --scope docs --why x", "/tmp/r --scope lib/a.sh --scope b --why 'the lead set it too narrowly'"):
+                c = form % tail
+                r = self.bash(c)
+                self.assertEqual(r.returncode, 2, c)
+                self.assertIn("qargi review widen is the lead's", r.stderr, c)
+        for c in ("echo qargi review widen", "grep -n 'review widen' lib/commands.py", "qargi review check /tmp/r"):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
     def test_refuses_provider_accept_to_a_member(self):
         for form in ("qargi provider accept claude --surface cloud --no-barrier --asked x", "/opt/q/bin/qargi provider accept claude --surface local --no-barrier",
                      "sudo qargi provider accept nobarrier", "bash -c 'qargi provider accept claude --surface cloud'", "env FOO=1 qargi provider accept x",
@@ -8146,6 +8161,323 @@ class GitPathspecs(HookCase):
         os.makedirs(os.path.join(self.clone, "sub", ".claude", "skills", "c"), exist_ok=True)
         self.assertEqual(self.not_allowed(["git rm -r '*'", "git rm -r .claude"]), [])
         self.assertEqual(self.not_refused(["git -C %s rm -r '*'" % self.proj, "git -C %s rm -r .claude" % self.proj]), [])
+
+    def test_a_negated_class_matches_a_character_whose_other_case_it_holds(self):
+        """The guard cannot tell whether git matches a pathspec with its case ignored, so it takes both readings: [!C] matches c (git, reading the case,
+        finds c outside the class), as [C] matches c (with the case ignored). Only ASCII letters have another case, as in git."""
+        p = self.proj
+        bad = ["git -C %s clean -fdx -- '.[!C]laude'" % p, "git -C %s clean -fdx -- '.[^C]laude/skills'" % p, "git -C %s rm -r '.[!C]laude'" % p,
+               "git -C %s restore -- '.[!C]l[!A]ude/skills'" % p, "git -C %s rm -r '.claude/[!S]kills'" % p, "git -C %s rm -r '.[!C]laude/[^S]kills/s'" % p,
+               "git -C %s clean -f -- '.[C]laude'" % p, "git -C %s rm -r '.[[:upper:]]laude'" % p]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        self.assertEqual(self.not_allowed(["git -C %s rm -r '.[!c]x*'" % p, "git -C %s rm -r 's[!R]c'" % p, "git -C %s rm -r '[!.]rc'" % p]), [])
+
+    def test_a_pathspec_is_matched_byte_by_byte(self):
+        """git's wildmatch reads a pathspec and a path a byte at a time: ? and a class match one byte, so ?? matches a directory é (two bytes in UTF-8) and ?
+        does not, while ? matches a directory named by one byte that is not UTF-8. Checked with git: `git ls-files -- '??/x'` lists é/x, `'?/x'` does not."""
+        p = self.proj
+        os.makedirs(os.path.join(p, "é", ".claude", "skills", "s"))
+        bad = ["git -C %s clean -fdx -- '??/.claude'" % p, "git -C %s rm -r -- '??/.claude/skills'" % p, "git -C %s rm -r '?[!x]/.claude'" % p,
+               "git -C %s rm -r ':(glob)??/.claude'" % p, "git -C %s rm -r '[!x]?/.claude'" % p]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        self.assertEqual(self.not_allowed(["git -C %s clean -fdx -- '?/.claude'" % p, "git -C %s rm -r ':(glob)?/.claude'" % p, "git -C %s rm -r '[!x]/.claude'" % p]), [])
+        raw = os.path.join(self.t, "raw")
+        os.makedirs(os.path.join(os.fsencode(raw), b"\xff", b".claude", b"skills"))
+        os.makedirs(os.path.join(raw, ".git"))
+        self.assertEqual(self.not_refused(["git -C %s clean -fdx -- '?/.claude'" % raw, "git -C %s rm -r ':(glob)[!x]/.claude/skills'" % raw]), [])
+
+    def test_a_pattern_also_names_the_path_it_spells(self):
+        """git matches a pathspec with a pattern character first as the path it spells, also under :(glob) and with the case ignored: p[1] names the
+        directory p[1] as well as p1. Checked with git: `git ls-files -- 'q[1]/k/f'` lists q[1]/k/f."""
+        w = os.path.join(self.t, "w")
+        os.makedirs(os.path.join(w, "p[1]", ".claude", "skills", "s"))
+        os.makedirs(os.path.join(w, ".git"))
+        bad = ["git -C %s rm -r 'p[1]'" % w, "git -C %s clean -fdx -- 'p[1]/.claude'" % w, "git -C %s rm -r ':(glob)p[1]/.claude/skills'" % w,
+               "git -C %s rm -r 'P[1]'" % w, "git -C %s restore -- 'p[1]/.claude/skills/s'" % w]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        self.assertEqual(self.not_allowed(["git -C %s rm -r 'p[2]'" % w, "git -C %s rm -r 'x[1]'" % w]), [])
+
+    def test_a_class_by_name_ends_at_the_first_bracket(self):
+        """git reads [: in a class up to the first ]: a class by name when :] ends it, else the [ is a member, so [[:p]:]] is the class {[, :, p} and then
+        :]], which names p:]]. Checked with git: `git ls-files -- '[[:p]:]]/k/f'` lists p:]]/k/f."""
+        v = os.path.join(self.t, "v")
+        os.makedirs(os.path.join(v, "p:]]", ".claude", "skills", "s"))
+        os.makedirs(os.path.join(v, ".git"))
+        bad = ["git -C %s rm -r '[[:p]:]]/.claude/skills'" % v, "git -C %s clean -fdx -- ':(glob)[[:p]:]]/.claude'" % v, "git -C %s rm -r '[[:p]:]]'" % v]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        self.assertEqual(self.not_allowed(["git -C %s rm -r '[[:x]:]]/.claude/skills'" % v, "git -C %s rm -r ':(glob)[[:alpha:]]x'" % v]), [])
+
+
+class GitPathspecMatching(HookCase):
+    """A pathspec is judged by what git matches with it, not by the directory its literal head names: without :(glob) a pattern is matched against the whole
+    path below the place it is read from, with * and ? matching a / too, so *.o names src/x.o and never scripts/ or scripts/setup.sh; :(glob) keeps * and ?
+    inside one component and lets ** cross them; :(icase), :(literal), :(top), :/ and :(exclude) are read as git reads them, and a magic or a form the guard
+    does not read keeps the pathspec refused as the glob of its literal head. A directory a pattern matches is taken whole. git clean -n (--dry-run) writes
+    nothing, so its pathspecs take nothing away: it is not judged by them when its options say so (not a name after --, nor the value of -e), and -i, which
+    asks which files to remove, or an option the guard does not know keeps it judged. The protected file is the one BASH_ENV names in the clone (a build
+    environment's setup file); the base is ThirdReview's run directory."""
+    tearDown, call, table, not_refused, not_allowed = ThirdReview.tearDown, ThirdReview.call, ThirdReview.table, ThirdReview.not_refused, ThirdReview.not_allowed
+    maxDiff = None
+
+    def setUp(self):
+        ThirdReview.setUp(self)
+        for d in ("run/clone/.git", "run/clone/scripts", "run/clone/src/deep"):
+            os.makedirs(os.path.join(self.t, d), exist_ok=True)
+        self.setup_file = os.path.join(self.clone, "scripts", "setup.sh")
+        for name in (self.setup_file, os.path.join(self.clone, "src", "a.c"), os.path.join(self.clone, "src", "deep", "x.o")):
+            with open(name, "w") as f:
+                f.write("\n")
+
+    def env(self):
+        e = ThirdReview.env(self)
+        e["BASH_ENV"] = self.setup_file
+        return e
+
+    def test_a_dry_run_of_git_clean_is_not_judged_by_its_pathspecs(self):
+        ok = ["git clean -n -- '*.o'", "git clean -n -- scripts/", "git clean --dry-run -d -- .", "git clean -nd -- '*.sh'", "git clean -dn -- scripts", "git clean -ndx -- scripts",
+              "git clean -dxn", "git clean --dry -fd -- scripts", "git clean -n -e x -- scripts", "git clean -ne x scripts", "git clean -q -n -x scripts", "git clean -fn .",
+              "git -C sub clean -n -- ../scripts", "git clean scripts -n"]
+        self.assertEqual(self.not_allowed(ok, self.clone), [])
+        bad = ["git clean -f -- -n scripts", "git clean -f -- -n '*.sh'", "git clean -f scripts -- -n", "git clean -fd -e -n scripts", "git clean -fe-n scripts",
+               "git clean -fd --exclude -n scripts", "git clean -i -n scripts", "git clean -ni -- scripts", "git clean -n --interactive scripts", "git clean -n --no-dry-run -f scripts",
+               "git clean -nz scripts", "git clean -n --frobnicate scripts", "git rm -r scripts"]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, self.clone, cls), [], cls)
+
+
+    def test_a_pathspec_is_matched_as_git_matches_it(self):
+        ok = ["git clean -f -- '*.o'", "git clean -fdx -- '*.o'", "git rm -r -- '*.o'", "git rm --cached -r '*.o'", "git checkout -- '*.c'", "git restore -- '*.o'",
+              "git restore --source=HEAD -- '*.[ch]'", "git rm -r ':(glob)**/*.o'", "git rm -r ':(glob)*.sh'", "git clean -f -- ':/*.o'", "git clean -f -- ':(top)*.o'",
+              "git -C sub clean -f -- ':/*.o'", "git restore ':(icase)*.O'", "git --icase-pathspecs rm -r '*.O'", "git rm ':(literal)*.o'", "git rm -r ':(glob,icase)**/*.O'",
+              "git -C sub rm -r '../*.o'", "git clean -f -- '*.o' ':!scripts'", "git rm -r 'src/*'", "git rm -r '?rc'", "git restore -- 'src/**'", "git rm -r ':(glob)s?c/**'"]
+        self.assertEqual(self.not_allowed(ok, self.clone), [])
+        bad = ["git clean -f -- scripts/", "git rm -r scripts", "git clean -f -- '*.sh'", "git restore .", "git checkout -- .", "git clean -fd -- .", "git clean -f -- 'sc*'",
+               "git clean -f -- '*/setup.sh'", "git rm -r 's?ripts'", "git rm -r '[s]cripts'", "git rm -r ':(icase)SCRIPTS'", "git --icase-pathspecs rm -r '*.SH'",
+               "git restore ':(icase)*.SH'", "git rm -r ':(glob)**/setup.sh'", "git rm -r ':(glob)scripts/**'", "git rm -r ':(glob)s*'", "git -C sub rm -r ':/*.sh'",
+               "git -C sub rm -r ':(top)scripts'", "git -C sub clean -f -- '../*.sh'", "git rm -r '*'", "git rm -r ':(attr:x)*.o'", "git rm -r 'scripts/*'",
+               "git checkout HEAD -- '*.sh'", "git mv scripts x", "git clean -f -- '*.o' scripts", "git rm -r '*p.sh'", "git rm -r '*/*'", "git rm -r ':(glob)*/*'",
+               "git rm -r '[!x]*'", "git rm -r 'scripts?setup.sh'", "git rm -r ':(glob)**'", "git rm -r ':(glob)scr*/set*'", "git rm -r '[[:alpha:]]cripts'",
+               "git rm -r 'scripts[/]setup.sh'", "git rm -r ':(glob)**/s*/'", "git rm -r ':(icase,glob)SCR*'"]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, self.clone, cls), [], cls)
+
+    def test_under_glob_a_double_star_right_after_the_literal_start_is_at_the_start(self):
+        """Under :(glob) git compares the text before the first pattern character as a string and matches the rest of the pattern against the rest of the
+        path, so a ** right after that text is at the start of what it reads: :(glob)scripts/set**/up.sh matches scripts/setup.sh (**/ there matches no
+        directory). Checked with git ls-files. Without :(glob) the pattern does not match it."""
+        bad = ["git rm ':(glob)scripts/set**/up.sh'", "git clean -f -- ':(glob)scripts/setup.sh**/'", "git rm ':(glob)scr**/ipts/setup.sh'",
+               "git restore -- ':(icase,glob)SCRIPTS/SET**/UP.SH'", "git rm ':(glob)scripts/setup.sh**'"]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, self.clone, cls), [], cls)
+        self.assertEqual(self.not_allowed(["git rm ':(glob)src/a**/x.c'", "git rm ':(glob)s?c/**/x.o'"], self.clone), [])
+
+    def test_a_pattern_below_a_protected_directory_is_refused_though_it_matches_nothing_there_yet(self):
+        """git checkout and git restore write the files of the index or of a commit that a pattern matches, also where the work tree has none yet."""
+        proj = os.path.join(self.t, "proj")
+        for d in ("proj/.git", "proj/.claude/skills", "proj/src"):
+            os.makedirs(os.path.join(self.t, d), exist_ok=True)
+        bad = ["git -C %s checkout -- '.claude/skills/*'" % proj, "git -C %s restore -- '.claude/skills/*.md'" % proj, "git -C %s rm -r ':(glob).claude/**'" % proj,
+               "git -C %s checkout HEAD -- '.cl*'" % proj, "git -C %s restore -- '*.md'" % proj]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, self.clone, cls), [], cls)
+        self.assertEqual(self.not_allowed(["git -C %s checkout -- 'src/*.c'" % proj, "git -C %s restore -- ':(glob)*.md'" % proj], self.clone), [])
+
+    def test_with_only_excluding_pathspecs_or_none_git_clean_takes_the_directory_it_runs_in(self):
+        """git reads excluding pathspecs alone as everything below the directory it runs in but what they exclude, and git clean with no pathspec cleans that
+        directory: neither names nothing."""
+        bad = ["git rm -r ':!src'", "git clean -fd", "git clean -fdx -e '*.o'", "git restore ':(exclude)src'", "git checkout -- ':^src'", "git clean -f -- ':!src'",
+               "git -C sub clean -fd -- ':/' ':!src'"]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, self.clone, cls), [], cls)
+        self.assertEqual(self.not_allowed(["git -C sub clean -fdx", "git -C sub rm -r ':!x'", "git clean -n", "git -C sub restore ':(exclude)x'"], self.clone), [])
+
+
+    def test_a_pathspec_is_matched_with_its_case_ignored_whatever_sets_it(self):
+        """GIT_ICASE_PATHSPECS may be in the environment or exported earlier on the line, and core.ignorecase in the configuration: the guard reads none of
+        them, so it matches every pathspec with its case ignored. GIT_GLOB_PATHSPECS, GIT_NOGLOB_PATHSPECS and GIT_LITERAL_PATHSPECS only make git match less."""
+        bad = ["export GIT_ICASE_PATHSPECS=1; git clean -f -- '*.SH'", "declare -x GIT_ICASE_PATHSPECS=1; git restore -- '*.SH'", "git -c core.ignorecase=true clean -f -- '[S]*'",
+               "git clean -f -- '*.SH'", "export GIT_ICASE_PATHSPECS=1 && git rm -r -- SCRIPTS", "git rm -r Scripts/Setup.sh", "git clean -f -- 'SCR*/'",
+               "GIT_NOGLOB_PATHSPECS=1 git rm -r 'scripts/*'", "GIT_GLOB_PATHSPECS=1 git clean -f -- '*/*.sh'", "GIT_LITERAL_PATHSPECS=1 git rm -r 'scripts/*'"]
+        self.assertEqual(self.not_refused(bad, self.clone), [])
+        self.assertEqual(self.not_allowed(["git clean -f -- '*.O'", "git rm -r SRC", "git checkout -- Src/A.c", "git restore -- 'SRC/*'"], self.clone), [])
+        e = self.env
+
+        def with_icase():
+            got = e()
+            got["GIT_ICASE_PATHSPECS"] = "1"
+            return got
+        self.env = with_icase
+        self.assertEqual(self.not_refused(["git clean -f -- '*.SH'", "git rm -r SCRIPTS", "git restore -- 'S*'"], self.clone), [])
+
+    def test_a_pathspec_that_can_name_a_file_beside_the_ref_journal_is_refused(self):
+        """The rotated and temporary files beside the ref journal and the registry (ref-journal.jsonl.1, local-runs.jsonl.tmp) are protected by their names
+        (journal_sibling); a pattern that can match such a name below the place it is read from takes one."""
+        for name in ("ref-journal.jsonl.1", "local-runs.jsonl.tmp"):
+            with open(os.path.join(self.state, name), "w") as f:
+                f.write("{}\n")
+        t, st = self.t, self.state
+        bad = ["git -C %s clean -f -- ':(glob)*/*.1'" % t, "git -C %s rm -- ':(glob)*/*.1'" % t, "git -C %s checkout -- ':(glob)*/*.1'" % t, "git -C %s clean -f -- ':(glob)state/*.1'" % t,
+               "git -C %s clean -f -- ':(glob)*/ref-journal.jsonl.1'" % t, "git -C %s clean -f -- '*.1'" % st, "git -C %s rm -- ':(glob)*.tmp'" % st,
+               "git -C %s restore -- ':(glob)*/local-runs*'" % t, "git -C %s clean -f -- ':(glob)*/*.zz'" % t]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, self.clone, cls), [], cls)
+        self.assertEqual(self.not_allowed(["git -C %s clean -f -- ':(glob)*/x*'" % t, "git -C %s clean -f -- ':(glob)x*'" % st], self.clone), [])
+
+
+
+class ParentsOfProtected(HookCase):
+    """A command that takes a directory away whole (rm -rf, rmdir, mv, rename, find -delete, a git pathspec) takes every project's skills or agents directory below
+    it: protected() named a project's .claude/skills only by its components and the directory right above it (.claude), so `rm -rf PROJ` and `mv PROJ /tmp/x`
+    were allowed while `rm -rf PROJ/.claude` was refused. A copy into or over a directory above one (cp, install, rsync, ditto) is judged as mv judges its
+    destination: allowed when what is copied into it neither is, holds nor meets the place (the content a copy merges, SRC/., rsync SRC/, ditto and -T, entry
+    by entry), refused otherwise and for rsync --delete. The base is ThirdReview's run directory."""
+    tearDown, env, call, table, not_refused, not_allowed = (ThirdReview.tearDown, ThirdReview.env, ThirdReview.call, ThirdReview.table, ThirdReview.not_refused,
+                                                            ThirdReview.not_allowed)
+
+    def setUp(self):
+        ThirdReview.setUp(self)
+        for d in ("top/proj/.claude/skills/s", "top/proj/src/x", "top/deep/a/b/proj/.claude/agents", "top/plain/x", "top/holder/.claude/skills/q", "top/side/n",
+                  "scr/qargi.other/clone/.claude/skills/w", "scr/qargi.other/out", "run/clone/w/.claude/skills/z"):
+            os.makedirs(os.path.join(self.t, d))
+        for name in ("scr/qargi.other/ability", "scr/qargi.other/refs.before", "top/plain/f", "top/a"):
+            with open(os.path.join(self.t, name), "w") as f:
+                f.write("x\n")
+        self.top = os.path.join(self.t, "top")
+
+    def fill(self, cmds):
+        return [c.format(top=self.top, proj=os.path.join(self.top, "proj"), t=self.t, home=self.home) for c in cmds]
+
+    def test_a_directory_that_holds_a_projects_skills_or_agents_directory_is_not_taken_away(self):
+        bad = self.fill(("rm -rf {proj}", "rm -rf {proj}/", "rm -rf {proj}/.", "rm -r {top}/deep", "rm -rf {top}/deep/a", "rmdir {proj}", "mv {proj} /tmp/gone",
+                         "mv {top}/deep {top}/deep2", "mv -t {top}/side {proj}", "rename proj gone {proj}", "find {proj} -delete", "find {top}/deep -exec rm -rf {{}} +",
+                         "cd {top} && rm -rf proj", "rm -rf {top}/p*", "rm -rf {top}/d*/a", "mv {top}/d?ep /tmp/gone", "git -C {top}/deep rm -rq -- '*'",
+                         "git -C {top} clean -fdx -- 'd*'", "ln -s {proj} mylink"))
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        r = self.call("Bash", {"command": "rm -rf %s" % os.path.join(self.top, "deep")})
+        self.assertIn(os.path.join(self.top, "deep", "a", "b", "proj", ".claude", "agents"), r.stderr)
+        ok = self.fill(("rm -rf {proj}/src", "rm -rf {top}/plain", "rm -rf {top}/pl*", "mv {proj}/src /tmp/gone", "rm -rf {top}/side {top}/plain", "rm -rf %s/w" % self.clone,
+                        "rm -rf {t}/scr", "git -C {top}/deep rm -rq -- 'b*'", "rm -rf {top}/deep/a/b/proj/src", "mv {top}/a {proj}", "mv {top}/plain/f {top}/deep"))
+        self.assertEqual(self.not_allowed(ok), [])
+
+    def test_a_copy_into_a_directory_above_a_protected_location_is_judged_as_a_move_is(self):
+        bad = self.fill(("cp -r {top}/holder/. {proj}", "cp -rT {top}/holder {proj}", "cp -r --no-target-directory {top}/holder {proj}", "rsync -a {top}/holder/ {proj}/",
+                         "ditto {top}/holder {proj}", "cp -rt {proj} {top}/holder/.", "cp -r --target-directory={proj} {top}/holder/.", "cp -r {top}/holder/. {home}",
+                         "rsync -a {top}/holder/ {home}/", "cd {top}/holder && cp -r . {proj}", "rsync -a --delete {top}/plain/ {proj}", "rsync -a --delete-after {top}/plain/ {home}/",
+                         "install -T {top}/a {proj}", "cp -r {top}/holder {top}/deep", "cp -r {top}/holder {home}/", "cp -r {top}/holder/.claude/skills {proj}/.claude"))
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        ok = self.fill(("cp {top}/a {proj}", "cp -r {top}/plain {proj}", "rsync -a {top}/plain {proj}/", "install -m 644 {top}/a {proj}", "cp {top}/a {home}",
+                        "cp -r {top}/plain {home}/", "cp -t {top}/side {proj}/src/x", "install -d {proj}", "cp {top}/a {proj}/.claude", "cp -r {proj}/src {top}/side",
+                        "cp -r {top}/plain/. {proj}", "cp -rT {top}/plain {proj}", "rsync -a {top}/plain/ {proj}/", "ditto {top}/plain {proj}", "rsync -a {top}/plain/ {home}/",
+                        "rsync -a --delete {top}/plain/ {top}/side/", "cp -r {top}/plain/. {top}/side"))
+        self.assertEqual(self.not_allowed(ok), [])
+
+    def test_the_walk_below_a_directory_is_bounded(self):
+        """holds_resource looks into HOLD_DIRS directories in all for one call: past that the call is refused, since the directory could hold one past the bound."""
+        wide = os.path.join(self.top, "wide")
+        for k in range(40):
+            os.makedirs(os.path.join(wide, "d%02d" % k, "e"))
+        G = self.J.m
+        before = G.HOLD_DIRS
+        G.HOLD_DIRS = 50
+        try:
+            r = self.call("Bash", {"command": "rm -rf %s" % wide})
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("holds too many directories", r.stderr)
+            self.assertEqual(self.call("Bash", {"command": "rm -rf %s/d01" % wide}).returncode, 0)
+        finally:
+            G.HOLD_DIRS = before
+        self.assertEqual(self.call("Bash", {"command": "rm -rf %s" % wide}).returncode, 0)
+
+
+
+class OtherRunGlobs(HookCase):
+    """A glob whose match is the directory of another run (in a scratch directory of its own, away from the run of the call) is judged as that path written
+    out: `rm -rf SCR/qargi.abc` was refused [member-run-record] (run_dir_refusal) while `rm -rf SCR/qargi.*` was allowed, since glob_record checked the plain
+    matches only in a run directory and in or above the run of the call. The base is ThirdReview's run directory."""
+    tearDown, env, call, table, not_refused, not_allowed = (ThirdReview.tearDown, ThirdReview.env, ThirdReview.call, ThirdReview.table, ThirdReview.not_refused,
+                                                            ThirdReview.not_allowed)
+
+    def setUp(self):
+        ThirdReview.setUp(self)
+        self.scr = os.path.join(self.t, "scr")
+        for d in ("scr/qargi.abc/clone/src", "scr/qargi.abc/out", "scr/notes/x", "scr/qargi-notes"):
+            os.makedirs(os.path.join(self.t, d))
+        for name in ("scr/qargi.abc/ability", "scr/qargi.abc/refs.before", "scr/qargi.abc/clone/src/a.go"):
+            with open(os.path.join(self.t, name), "w") as f:
+                f.write("x\n")
+
+    def test_a_glob_that_matches_another_runs_directory_is_refused_as_the_path_is(self):
+        s = self.scr
+        bad = ["rm -rf %s/qargi.abc" % s, "rm -rf %s/qargi.*" % s, "rm -rf %s/qargi.ab?" % s, "rm -rf %s/*" % s, "rm -rf %s/[q]argi.abc" % s, "mv %s/qargi.* %s/gone" % (s, self.t),
+               "cp -r %s/clone/docs %s/qargi.*" % (self.run_dir, s), "cd %s && rm -rf qargi.*" % s, "rm -rf %s/q*/" % s]
+        for c, r in self.table(bad):
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("[member-run-record]", r.stderr, c)
+            self.assertIn(os.path.join(s, "qargi.abc"), r.stderr, c)
+        ok = ["rm -rf %s" % s, "rm -rf %s/qargi.abc/clone/*" % s, "rm -rf %s/qargi.abc/out/*" % s, "rm -rf %s/n*" % s, "rm -rf %s/qargi-*" % s]
+        self.assertEqual(self.not_allowed(ok), [])
+
+
+class LinkDirectory(HookCase):
+    """ln makes the link DIR/NAME (NAME the source's base name) with -t DIR, or when its last operand is a directory or ends in /: the guard read the link's
+    directory as the one the last operand is in, and with -t as the one of the source, so `ln -s kx/skills sub/` (sub/kx a link to ~/.claude) and
+    `ln -s -t sub kx/skills` were allowed while `ln -s kx/skills sub/mylink` was refused, and `ln -s /x/skills PROJ/.claude/` made PROJ/.claude/skills unjudged.
+    A relative source is now read from that directory too, and the link DIR/NAME is judged as a write. The base is Skills."""
+    setUp, tearDown, bash = Skills.setUp, Skills.tearDown, Skills.bash
+    call = Skills.call
+
+    def test_the_link_is_made_in_the_directory_ln_names(self):
+        w = os.path.join(self.clone, "w")
+        for d in ("kx/skills", "sub", "src/x", "cr"):
+            os.makedirs(os.path.join(w, d))
+        os.symlink(os.path.join(self.home, ".claude"), os.path.join(w, "sub", "kx"))
+        cred = os.path.join(self.conf, "credentials")
+        os.makedirs(cred)
+        with open(os.path.join(cred, "marshal_ed25519"), "w") as f:
+            f.write("k\n")
+        os.symlink(cred, os.path.join(w, "sub", "cr"))
+        p = self.proj
+        bad = ("ln -s kx/skills sub/", "ln -s kx/skills sub", "ln -s -t sub kx/skills", "ln -s --target-directory=sub kx/skills", "ln -st sub kx/skills", "ln -s -tsub kx/skills",
+               "ln -s k?/skills sub/", "ln -s src/x kx/skills sub/", "ln -s cr sub/", "ln -s -t sub cr/marshal_ed25519", "ln -s /x/skills %s/.claude/" % p,
+               "ln -s -t %s/.claude /x/skills" % p, "ln -s /x/skills %s/.claude" % p, "ln -sf /x/agents %s/.claude/" % p, "ln -s /x/skills -t %s/.claude" % p)
+        for c in bad:
+            r = self.bash(c, cwd=w)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("protected location", r.stderr, c)
+        for c in ("ln -s kx/skills mylink", "ln -s src/x sub/", "ln -s -t sub src/x", "ln -s /x/notes %s/.claude/" % p, "ln -s src/* sub/", "ln -s kx/skills newdir/",
+                  "ln -s src/x", "ln -sT src/x sub/y"):
+            r = self.bash(c, cwd=w)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
+
+
+class LeadScriptsDirect(HookCase):
+    """lib/review.sh is the script behind `qargi review`: SCRIPTS did not name it, so `bash lib/review.sh apply ...` (sh, ./lib/review.sh, the path of an installed
+    copy) got past the rule that refuses `qargi review apply`. It is judged as `qargi review VERB`: apply, save and widen are the lead's, a verb a variable builds
+    is refused, check stays open. Of the other scripts behind a refused verb, lib/transfer.py (`qargi import`) had the same gap."""
+    setUp, tearDown, bash = Skills.setUp, Skills.tearDown, Skills.bash
+    call = Skills.call
+
+    def test_the_script_behind_qargi_review_is_judged_as_the_verb(self):
+        bad = ("bash lib/review.sh apply ../out", "sh lib/review.sh apply ../out", "./lib/review.sh apply ../out", "/opt/q/lib/review.sh apply ../out",
+               "bash /opt/q/lib/review.sh save ../out", "bash lib/review.sh widen ../out", "qargi review widen ../out", "env X=1 bash lib/review.sh apply x",
+               ". lib/review.sh apply x", "source lib/review.sh save x", "bash -c 'lib/review.sh apply x'", "bash -o errexit lib/review.sh apply x", "cd lib && ./review.sh apply x",
+               "bash lib/review.sh $V x", "qargi review $V x", "echo x | xargs bash lib/review.sh apply", "timeout 5 lib/review.sh apply x",
+               "python3 lib/transfer.py import b.tgz", "python3 -I /opt/q/lib/transfer.py import b.tgz", "cd lib && python3 transfer.py import b.tgz")
+        for c in bad:
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("[member-lead-verb]", r.stderr, c)
+        for c in ("bash lib/review.sh check ../out", "lib/review.sh check ../out --lead", "/opt/q/lib/review.sh check ../out", "qargi review check ../out",
+                  "python3 lib/transfer.py export b.tgz", "cat lib/review.sh", "grep -n apply lib/review.sh"):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
 
 
 if __name__ == "__main__":

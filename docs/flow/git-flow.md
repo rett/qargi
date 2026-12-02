@@ -12,6 +12,7 @@ refusal changes nothing.
    - Per task: `qargi review check RUN/out` and `qargi review apply RUN`. The apply puts the series on `agent/<slug>`; the author
      of each commit is reset to yours: the answer `git.author`, a string `Name <email>`, else the repository's `user.name` and
      `user.email`. `review.keep_author` `true` keeps the member's. The member's author is recorded in the ref journal and the audit log.
+     The patches go in with `git am --keep-cr`, so a line that ends in CRLF keeps its CR and every file is the member's, byte for byte.
    - A project can declare a take-in scrub. `qargi review check` runs it after the series check passes, and `qargi review apply`
      runs it again before it applies anything, unless a passing check recorded the same series. The record, in your state directory,
      holds a hash of the patches and of the declared scrub. When it matches, apply prints
@@ -19,7 +20,7 @@ refusal changes nothing.
      scrub again; a failing scrub refuses the apply with nothing applied.
    - The scrub is set by two answers. `review.scrub` names a command (one command line, or a list of words), run with the lead's
      rights in a throw-away checkout of the applied series (`BASE..tip`, the commit the run's base branch had when it was prepared,
-     then the patches with `git am`), with the range in `QARGI_SCRUB_BASE` and `QARGI_SCRUB_TIP`. `review.trailer_policy` is `none`
+     then the patches with `git am --keep-cr`), with the range in `QARGI_SCRUB_BASE` and `QARGI_SCRUB_TIP`. `review.trailer_policy` is `none`
      (default) or `reject`, which fails any commit whose message carries a `Co-Authored-By` or `Generated with` style trailer.
      `review.reject_trailers` adds trailer keys to those two under `reject` (a list such as `["Signed-off-by", "Change-Id", "X-*"]`:
      letters, digits and hyphens, `*` for any run of them; a list while the policy is not `reject` is refused when it is set). A
@@ -33,6 +34,13 @@ refusal changes nothing.
    - A member's guard refuses `project set` of both answers, as the command is the lead's. A member's own `review check` (the
      member mark that `qargi local run` sets is in its environment) does not run the scrub or make the checkout and prints
      `scrub: not run (a member's check; the lead's check runs it)`; that does not fail the check.
+   - A patch outside the SCOPE you gave `local prepare` fails `review check`. When that SCOPE was too narrow, accept the path with
+     `qargi review widen RUN --scope PATH [--scope PATH]... --why TEXT`: it appends a record (who, when, the old and the new scope,
+     the reason) to the run's line in your registry and never writes `RUN/task.md` or the member's manifest. `review check` and
+     `review apply` then accept the path and print `scope widened by WHO at WHEN: added PATHS; why: TEXT`. It only adds paths, and it
+     refuses a member, a run that is applied, closed or cleaned, a pattern, a path inside, naming or (by name or in the run's base
+     tree) holding a skills or agents directory the guard protects, and an empty reason. `review check` fails a path of the series
+     that is inside SCOPE only through a widened path and lies in such a directory, so a widened directory never takes a new one.
    - Then `qargi feature merge NAME BRANCH`, `qargi local clean RUN`, and `qargi branch prune --agents` to delete merged `agent/*`
      branches (at once, no token: see Pruning merged branches). Run `qargi local verify RUN` on every returned run before merging any of them. Verify and clean accept and name
      qargi's own moves (`develop moved by qargi feature finish`, a fetch, the parking branch fast-forwarded to develop), so a run
@@ -215,7 +223,14 @@ refusal changes nothing.
    anything moves: the finish plan and the `release plan` cut plan list it, and once the plan is approved `release finish` runs it
    in a copy of the branch, before any merge, tag or push. A non-zero exit refuses with the tail of its output and nothing moved
    (no ref here or on origin, no tag, no record). It is off unless set, and a member may not set it (`project set` refuses every
-   `release.*` answer). To fix a failed check, `qargi release
+   `release.*` answer). The section of the version in `CHANGELOG.md` is the one the release branch has, on master and on develop
+   alike (an open release branch that takes a hotfix is not checked): `release start` puts the dated heading above the categories that develop still has under the unreleased heading, so an entry
+   develop adds to one of them during the release (with the union driver also one at the same place as a release fix) lands under the
+   dated heading on the merge back. Before anything is tagged or pushed, `release finish` compares that section in its merges with the
+   release branch's: entries that only develop's merge adds go back under the unreleased heading, each at the end of its category (made
+   at the end of the unreleased section when it is not there), in their order, in the merge commit itself, and the finish names them;
+   any other difference (a line changed or removed, text that is not an entry, a difference on master) refuses with the lines and the
+   remedy, and nothing is merged, tagged, pushed or recorded; a merge resolved by hand (`--resolved`) is held to the same rule. To fix a failed check, `qargi release
    fix VERSION` makes a worktree on the release branch and `release fix VERSION --push` pushes the fix to the open
    pull request; `release fix VERSION --record` journals the commits first and asks nothing (item 6).
    Pushing the tag publishes the GitHub release through the workflow; for a tag that predates it,
@@ -284,7 +299,9 @@ refusal changes nothing.
    origin remote the step stays pending (refused before anything is built, or exit 1 when origin goes away after the commit). The step is
    done only when every push address of origin has the build (each is asked, not the fetch address; one that `url.*.insteadOf` would rewrite
    once more for the question is not asked but pushed to), and a `release site` of its own plan
-   approved with no origin, or one that pushed to other addresses than the cut approved, leaves it pending and says so. A change
+   approved with no origin, or one that pushed to other addresses than the cut approved, leaves it pending and says so. So does a
+   `release site` of its own plan that built or pushed another site branch than the one the cut's record names (`site_branch`), for a cut
+   approved without the push of the site branch too. A change
    of `site.branch` or of a push address of origin (`/x/site` and `/x/site.git` are two), or an origin added or removed, after the plan needs a new plan: `finish` and `site` refuse
    before anything is merged, tagged, built or pushed, and a record that keeps only `site_origin` (origin's address as the ref journal spells it,
    without `.git`) and no `site_dest` does not cover the push either. The site push names origin, so origin is read again right before it: when
@@ -401,7 +418,10 @@ once origin is gone or is another repository (`site` and `site.git` are two). Or
 site branch, the verb says so, prints the manual push command and exits 1, and running it again takes a new plan and approval (the token of the plan
 that was applied is stale once the commit exists) that pushes that commit (the plan says the build is there and the push is what is left) without making a
 new one. Only a push that origin rejected as non-fast-forward (or "fetch first") is called one, with the advice to fetch the site branch and rebase it onto
-origin's; a refusal of another kind, a hook of origin for instance, is shown as it is. `release status VERSION` says whether the site of that version is built and pushed.
+origin's; a refusal of another kind, a hook of origin for instance, is shown as it is. `release status VERSION` says whether the site of that version is built and pushed;
+pushed means what the site step means by it: every push address of origin has the build, each asked live, not the fetch address, so after a push that reached only some of
+them the line says `not pushed` and names the address that lacks it; when an address cannot be asked the build is not called pushed either and the
+line says why (`origin not checked: ...`), where it went by the last fetch before.
 With an origin, `release site` journals its push once it has made it (the ref journal, verb `release:site`, from what origin had, asked live, to the commit it pushed, with origin's address), as every verb that pushes does, because the push moves a ref of origin that a run prepared earlier knew, and the verify of such a run then does not fail with "refs changed". A run prepared before the push, or while it was made, has the line from its own start on and verifies after the push. A push that fails is not journaled: no line is written for it, so nothing in the journal explains a move that was not made. A plain push that origin rejected as non-fast-forward cannot explain a later forced update to the commit it tried to push, and a push of that commit made by hand is not journaled either: run `release site` again, which pushes the commit it made (the plan says the build is there and the push is what is left) and journals the push once it has succeeded. The journal reader takes no line from before the start of a run, and the chain of lines it follows starts at the value in the run's own snapshot, so a line from B to C made before the run does not explain a move from A to C that the run saw start at A. If the journal cannot be written (a full disk), the verb says that the push could not be journaled, and does not say that it was. The same holds if qargi is killed between the push and the journal line: the push stands and the journal has no line for it, so `qargi local verify` refuses a run prepared before it (`ref of origin moved ... not in the lead's ref journal`). Prepare that run again (`qargi local prepare`): its snapshot then has the new value. Running `release site` again does not write the line (origin has the commit already: "nothing to commit"), and `qargi ref note origin/gh-pages` cannot chain the old run from a branch that origin already had, because its line starts at absent. A commit other than the one `release site` made, or a push of the site branch made without `release site`, is not explained by that line. `qargi ref note origin/gh-pages` records a first push of a site branch that origin did not have (the line starts at absent) and each later push of it after your own earlier note, along a fast-forward; a site branch origin already had when the run was prepared is explained only by the line of `release site`, so build and push the site with the verb.
 
 Two optional fields of `site.json` add a line to the footer of every page, the 404 page included. `copyright` is one line of plain text (at most 200

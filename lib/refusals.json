@@ -586,6 +586,26 @@
       "message": "the cleanup of {run} began as a plain clean and is finished as one, so --discard is refused; nothing was removed",
       "next": {"lead": "run qargi local clean {run} without --discard; a file it refuses (one over 64 MiB, say) is moved out of the directory it names first", "host": "run qargi local clean {run} without --discard; a file it refuses (one over 64 MiB, say) is moved out of the directory it names first"}
     },
+    "widen-lead-only": {
+      "rule": "Only the lead widens the SCOPE of a run",
+      "why": "a widened SCOPE lets review check and review apply take in paths the lead did not hand out; a member that could widen its own SCOPE would set its own limit",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb"},
+      "message": "qargi review widen is the lead's, and this call is a member's (the member mark is set, or it is made from a directory in a run: its clone, OUT or TMP); nothing was changed",
+      "next": {"lead": "run it as the lead from a directory outside the run; a member reports the path it needs (BLOCKED, naming the path) and the lead decides", "host": "run it as the lead from a directory outside the run; a member reports the path it needs (BLOCKED, naming the path) and the lead decides"}
+    },
+    "widen-refused": {
+      "rule": "A widened SCOPE adds plain paths, with a reason, to a run that is not taken in yet",
+      "why": "the record is the lead's account of why a path outside the SCOPE handed to the member was accepted: it only adds, it names each path written out, it never reaches the installed skills or agent definitions the guard protects, and a run already applied, closed or cleaned has nothing left to accept",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "run": "path", "reason": "enum:read-only,taken-in,no-scope,path,nothing-to-add,no-reason"},
+      "message": "qargi review widen refuses {run} ({reason}); nothing was changed",
+      "next": {"lead": "the line above says what was refused; give each path written out (a file or a directory, relative, no pattern), a one-line reason with --why, and a run of yours that review apply has not taken in", "host": "the line above says what was refused; give each path written out (a file or a directory, relative, no pattern), a one-line reason with --why, and a run of yours that review apply has not taken in"}
+    },
     "prepare-tmp-replaced": {
       "rule": "A run is recorded with the TMP that prepare made for it",
       "why": "prepare makes TMP before it clones the repository and records it after; a directory that took its place in between would be given to the member as its writable TMP, with an identity and a generation token of its own that every later check accepts",
