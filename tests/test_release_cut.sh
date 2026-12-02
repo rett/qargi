@@ -177,6 +177,20 @@ t=$($REL publish 0.2.0 | tok); out=$($REL publish 0.2.0 --plan "$t" --approved "
 out=$($REL plan 0.2.0 2>&1); grep -q "is complete: every step is done (publish is not in the cut" <<<"$out" && ok "the cut is complete without publish, and says publish has its own plan" || no "complete: $out"
 out=$($REL plan 0.2.0 2>&1); grep -q "is recorded already" <<<"$out" && grep -q "^  start: done" <<<"$out" && ok "plan on a recorded cut shows it and plans nothing new" || no "plan again: $out"
 
+# the pushes of the cut take no tag along: with push.followTags set, an annotated tag on a commit of develop that origin lacks stays local through release push and finish;
+# finish still pushes the tag of the release, which it names, and not a tag made on the release branch after its push
+mk follow with-origin
+git -C "$R" config push.followTags true; git -C "$R" tag -a local-mark -m "a tag only here" develop
+out=$($REL plan 0.2.0 --date 2026-03-04 2>&1); ft=$(tok <<<"$out"); $REL plan 0.2.0 --date 2026-03-04 --plan "$ft" --approved "ship it" >/dev/null 2>&1
+$REL start 0.2.0 --plan "$ft" >/dev/null 2>&1
+out=$($REL push 0.2.0 --plan "$ft" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ -n "$(git -C "$O" rev-parse -q --verify refs/heads/release/0.2.0)" ] && [ -z "$(git -C "$O" tag -l local-mark)" ] \
+  && ok "release push with push.followTags set pushes the branch and takes no tag along" || no "release push with followTags: rc=$rc tags on origin: $(git -C "$O" tag -l | paste -sd' ') $out"
+git -C "$R" tag -a local-mark2 -m "a second tag only here" release/0.2.0   # made after the push: only the finish push could take it along
+out=$($REL finish 0.2.0 --plan "$ft" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ -n "$(git -C "$O" rev-parse -q --verify refs/tags/0.2.0)" ] && [ -z "$(git -C "$O" tag -l 'local-mark*')" ] && [ "$(git -C "$O" rev-parse master)" = "$(git -C "$R" rev-parse master)" ] \
+  && ok "finish with push.followTags set pushes master, develop and the release tag, and no other tag" || no "finish with followTags: rc=$rc tags on origin: $(git -C "$O" tag -l | paste -sd' ') $out"
+
 # a fix committed after the cut left the branch: push and finish refuse the cut token; the fix goes by its own plan and the cut goes on from there
 mk cut2 with-origin
 out=$($REL plan 0.2.0 --date 2026-03-04 2>&1); ct=$(tok <<<"$out"); $REL plan 0.2.0 --date 2026-03-04 --plan "$ct" --approved "go ahead" >/dev/null 2>&1

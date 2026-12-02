@@ -184,6 +184,14 @@ class Render(unittest.TestCase):
         flat = " ".join(H.show_command("local", "clean").split())
         self.assertIn("Prepare records RUN and TMP directory identities and writes a generation token in TMP (.qargi-generation) that a launch checks", flat)
 
+    def test_local_clean_help_says_a_plain_resume_of_a_discard_keeps_what_it_kept(self):
+        """A plain resume of a cleanup begun with --discard keeps again what the record lists as kept or stops; the help (and so the manual page) says so."""
+        flat = " ".join(H.show_command("local", "clean").split())
+        self.assertIn("a file the record lists as kept is kept again or the clean stops with nothing removed (resume with --discard to drop it)", flat)
+        self.assertIn("a file the discard dropped still goes", flat)
+        self.assertIn("a record that could not list the kept names (a name not valid UTF-8, or too many) counts every file as kept", flat)
+        self.assertNotIn("by the decision the record carries", flat)
+
     def test_every_command_and_verb_renders_within_the_width(self):
         for cmd in C.COMMANDS:
             txt = H.show_command(cmd)
@@ -214,10 +222,11 @@ class Render(unittest.TestCase):
         self.assertIn("guard", C.TOPICS)
         title, paras = C.TOPICS["guard"]
         text = " ".join(paras)
-        self.assertLessEqual(len(text.split()), 606)
+        self.assertLessEqual(len(text.split()), 608)
         for needle in ("QARGI_NESTED", "plan token", "OUT", "local verify", "report", "push", "quotes", "heredoc", "substitution",
                        "Wrapper options", "except for the read-only class's writes, an unknown one is judged with and without the next word", "source -p DIR NAME",
-                       "($(, ${ or a backtick; not a plain $NAME)", "The install record is install.json, install.d and install.lock.", "best-effort"):
+                       "($(, ${ or a backtick; not a plain $NAME)", "The install record is install.json, install.d and install.lock.", "best-effort",
+                       "the lead's git configuration, session and shell setup files"):
             self.assertIn(needle, text)
         self.assertNotIn("install.manifest", text)
         self.assertIn("guard", H.show_overview())
@@ -950,6 +959,16 @@ class EarlyRulesHelp(Env):
         flow = " ".join(slurp(os.path.join(ROOT, "docs", "flow", "git-flow.md")).split())
         self.assertIn("`qargi branch prune --agents [--dry-run]` is the exception to the gate", flow)
         self.assertIn("qargi branch prune --agents", slurp(os.path.join(ROOT, "skills", "qargi-flow", "SKILL.md")))
+
+    def test_the_flow_page_says_the_cut_covers_a_retry_of_the_site_step_by_the_rule_of_a_later_release(self):
+        """The help of release site refuses the retry under the cut once a later release is on the site branch; the flow page says the same, not that the token
+        always covers it."""
+        site = " ".join(C.COMMANDS["release"]["verbs"]["site"]["desc"].split())
+        self.assertIn("that retry is refused (cut-not-covering), and the site of VERSION takes its own plan", site)
+        flow = " ".join(slurp(os.path.join(ROOT, "docs", "flow", "git-flow.md")).split())
+        self.assertNotIn("the cut's token still covers it", flow)
+        self.assertIn("The cut's token covers that retry by the same rule: while no later release is on the site branch; when one is there by the time of "
+                      "the retry, `release site --plan TOKEN` is refused (`cut-not-covering`) and the site step takes its own plan", flow)
 
 
 class WindowHelp(unittest.TestCase):

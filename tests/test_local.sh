@@ -65,6 +65,45 @@ out=$(./bin/qargi local prepare --repo "$T/rs2" --base main --slug sub2 --scratc
   && ok "a submodule whose objects are not on this host is a note, nothing is fetched and the run is still made" || no "unavailable submodule: $out $(cat "$T/sub2.err")"
 [ ! -e "$S2/clone/vendor/acme-test/.git" ] && ok "and the clone's submodule is left alone" || no "submodule fetched"
 rm -rf "$S1" "$S2" "$T/c/projects/rs2proj.json"; mv "$T/rproj.bak" "$T/c/projects/rproj.json"; sed -i '/"slug":"sub[12]"/d' "$T/s/local-runs.jsonl"
+# TMP is made, its identity read and its generation token written in one step, before the repository is cloned; the lifecycle record that follows the clones
+# refuses a directory that took TMP's place in between (a lead-owned one of mode 700 got an identity and a token of its own, and both launch checks accepted it).
+# The seam: a git first on PATH that, at prepare's bare clone, moves the TMP prepare made aside and puts another directory of mode 700 at its path
+SWB=$T/swapbin; mkdir -p "$SWB" "$T/swp" "$T/swt"; REALGIT=$(command -v git)
+printf '%s\n' '#!/usr/bin/env bash' \
+  'if [ "${1:-}" = clone ] && [ "${2:-}" = -q ] && [ "${3:-}" = --bare ] && [ "${SWAP_TMP:-none}" != none ]; then' \
+  '  run=${*: -1}; run=${run%/bare.git}; tmp=$(cat "$run/tmpdir")' \
+  '  mv "$tmp" "$tmp.away" && mkdir -m 700 "$tmp"' \
+  '  [ "$SWAP_TMP" != token ] || cp -p "$tmp.away/.qargi-generation" "$tmp/"' \
+  'fi' \
+  "exec $REALGIT \"\$@\"" > "$SWB/git"; chmod 755 "$SWB/git"
+swprep() { # SWAP_TMP QARGI_RUN_TMP SLUG -> prepare through the seam; sets out, rc
+  out=$(SWAP_TMP=$1 QARGI_RUN_TMP=$2 PATH="$SWB:$PATH" ./bin/qargi local prepare --repo "$T/r" --base main --slug "$3" --scratch "$T/swp" 2>&1); rc=$?
+}
+nreg=$(wc -l < "$T/s/local-runs.jsonl"); nlc=$(find "$T/s/attempts" -mindepth 1 -maxdepth 1 -name 'qargi.*' | wc -l)
+for mode in dir token; do
+  swprep "$mode" "$T/swt" "swap-$mode"; ST=$(find "$T/swt" -mindepth 1 -maxdepth 1 -name 'qargi-run.??????' | head -1)
+  { [ "$rc" = 1 ] && grep -q '^qargi-refusal/1 ' <<<"$out" && grep -qF 'refused [prepare-tmp-replaced]' <<<"$out" && grep -q 'was replaced by another directory since prepare made it' <<<"$out" \
+    && [ "$(wc -l < "$T/s/local-runs.jsonl")" = "$nreg" ] && [ -z "$(ls -A "$T/swp")" ] \
+    && [ "$(find "$T/s/attempts" -mindepth 1 -maxdepth 1 -name 'qargi.*' | wc -l)" = "$nlc" ] \
+    && [ -n "$ST" ] && [ -d "$ST" ] && [ -d "$ST.away" ] && grep -qF "$ST is not the directory prepare made: it is left as it is" <<<"$out" && ! grep -q Traceback <<<"$out"; } \
+    && ok "a TMP replaced while prepare clones ($mode) is refused [prepare-tmp-replaced]: nothing registered, no lifecycle state, the run removed, the directory there left" \
+    || no "TMP swap during the clones ($mode, rc=$rc): $out; scratch $(ls -A "$T/swp"); tmp $(ls -A "$T/swt")"
+  rm -rf "${T:?}/swt/"* "${T:?}/swp/"*
+done
+# the TMP made on disk in the run (no usable QARGI_RUN_TMP): the run is emptied but for the directory that took RUN/tmp's place
+swprep dir "$T/no-such-tmp-parent" swap-disk; SD=$(find "$T/swp" -mindepth 1 -maxdepth 1 -name 'qargi.*' | head -1)
+{ [ "$rc" = 1 ] && grep -qF 'refused [prepare-tmp-replaced]' <<<"$out" && [ "$(wc -l < "$T/s/local-runs.jsonl")" = "$nreg" ] \
+  && [ -n "$SD" ] && [ "$(ls -A "$SD")" = tmp ] && [ -d "$SD/tmp" ] && [ -z "$(ls -A "$SD/tmp")" ]; } \
+  && ok "a RUN/tmp replaced while prepare clones is refused too: nothing registered, the run emptied but for the directory there, which is left" \
+  || no "RUN/tmp swap (rc=$rc): $out; run $(ls -A "$SD" 2>&1)"
+rm -rf "${T:?}/swp/"*
+# the same seam with nothing swapped: prepare records the TMP it made, with the token it wrote
+swprep none "$T/swt" swap-none; SN=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); STN=$(sed -n '1,/^$/s/^TMP=//p' <<<"$out")
+{ [ "$rc" = 0 ] && [ -n "$SN" ] && [ "$(jq -r .tmp.path "$T/s/attempts/${SN##*/}/work.json")" = "$STN" ] \
+  && [ "$(jq -r .tmp.generation "$T/s/attempts/${SN##*/}/work.json")" = "$(cat "$STN/.qargi-generation")" ] \
+  && [ "$(jq -r '.tmp.inode[1]' "$T/s/attempts/${SN##*/}/work.json")" = "$(stat -c %i "$STN")" ]; } \
+  && ok "an ordinary prepare records the TMP it made: its path, inode and the token in it" || no "ordinary prepare through the seam (rc=$rc): $out"
+QARGI_RUN_TMP=$T/swt ./bin/qargi local clean "$SN" --discard >/dev/null 2>&1; rm -rf "$SWB" "$T/swp" "$T/swt"
 # clean: collected output can be removed after its safety checks, without granting verification
 git init -q -b main "$T/r2" && git -C "$T/r2" -c user.name=t -c user.email=t@example.net commit -q --allow-empty -m one
 out=$(./bin/qargi local prepare --repo "$T/r2" --base main --slug c1 --scratch "$T"); C1=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); TM=$(sed -n '1,/^$/s/^TMP=//p' <<<"$out")
@@ -991,11 +1030,11 @@ out=$(./bin/qargi local clean "$G10" 2>&1); rc=$?
   && ok "and the clean that resumes it keeps nothing again: the record shows these contents were kept" || no "resumed clean, proved (rc=$rc): $out"
 # a clean that keeps again (resumed, or run again after a refusal) never copies over a file runs-kept holds already: a file of other bytes there stays, and the copy takes the
 # next free name (NAME.LABEL, NAME.LABEL.2, ...); one of the same bytes is kept already
-stopped_clean() { # RUN -> a plain clean of RUN that keeps its side files, records its intent and is stopped before it stages the run (exit 3)
+stopped_clean() { # RUN [OPTION] -> a clean of RUN (plain, or with the option: --discard) that keeps its side files, records its intent and is stopped before it stages the run (exit 3)
   local rc=0
   mkdir "$T/fakebin" || return 1
   printf '#!/usr/bin/env bash\ncase "$*" in *attempts.py\ clean-stage*) exit 1;; esac\nexec %s "$@"\n' "$(command -v python3)" > "$T/fakebin/python3"; chmod +x "$T/fakebin/python3"
-  PATH="$T/fakebin:$PATH" ./bin/qargi local clean "$1" >/dev/null 2>&1 || rc=$?
+  PATH="$T/fakebin:$PATH" ./bin/qargi local clean "$@" >/dev/null 2>&1 || rc=$?
   rm -rf "$T/fakebin"
   [ "$rc" = 3 ] && [ -f "$T/s/attempts/${1##*/}.clean.json" ]
 }
@@ -1032,6 +1071,106 @@ out=$(./bin/qargi local clean "$R3D" 2>&1); rc=$?
 { [ "$rc" != 0 ] && [ -d "$R3D" ] && grep -qF 'then clean again (--discard drops it with the run)' <<<"$out"; } \
   && ok "and that of a resumed discard, which --discard finishes, still offers it" || no "discard resume refusal (rc=$rc): $out"
 rm -f "$R3D/out/huge.bin"; ./bin/qargi local clean "$R3D" >/dev/null 2>&1
+# a clean stopped after it began to delete the saved copy and the retained copies (phase deleting) leaves their tombstones: the next clean inventories them before it
+# removes them, so a file that only the saved copy holds and that the stopped clean did not record as kept is kept, not deleted unseen
+lc_py() { # RUN STEP... -> runs the lifecycle steps under the run's lock, as a clean that is then killed leaves them (begin, stage, work, deleting, save-stage REL TEXT)
+  python3 -I - "$PWD/lib" "$@" <<'PY'
+import fcntl, os, sys
+sys.path.insert(0, sys.argv[1])
+import attempts
+store = attempts.Store(sys.argv[2])
+fd = store.open_lock()
+os.dup2(fd, 7)
+fcntl.flock(7, fcntl.LOCK_EX | fcntl.LOCK_NB)
+args = sys.argv[3:]
+while args:
+    step = args.pop(0)
+    if step == "begin":
+        store.clean_begin()
+    elif step == "stage":
+        store.clean_stage()
+    elif step == "work":
+        store.clean_work()
+    elif step == "deleting":
+        row = store.clean_pending()
+        row["phase"] = "deleting"
+        store._clean_commit(row)
+    elif step == "save-stage":   # a save of verify cut off while it copied: the owned staging holds part of OUT
+        rel, text = args.pop(0), args.pop(0)
+        stage = store.stage_product()
+        os.mkdir(stage + "/out", 0o700)
+        with open(stage + "/out/" + rel, "w") as f:
+            f.write(text)
+PY
+}
+D1=$(rvlive d1 'echo saved-only > "$r/out/proposed.diff"'); D1K=$T/s/runs-kept/${D1##*/}; D1T=$T/s/runs/.clean.${D1##*/}
+rm -f "$D1/out/proposed.diff"; lc_py "$D1" begin stage work deleting
+{ [ ! -e "$D1" ] && [ "$(cat "$D1T/out/proposed.diff")" = saved-only ] && [ "$(jq -r .phase "$T/s/attempts/${D1##*/}.clean.json")" = deleting ]; } \
+  && ok "(fixture: a cleanup stopped in phase deleting, RUN gone, the saved copy's tombstone holding a file no clean kept)" || no "fixture d1: $(ls -A "$T/s/runs" 2>&1)"
+out=$(./bin/qargi local clean "$D1" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ "$(cat "$D1K/proposed.diff")" = saved-only ] && grep -q '^kept proposed.diff.*: copied to ' <<<"$out" && grep -q '^finished interrupted cleanup of ' <<<"$out" \
+  && [ ! -e "$D1T" ] && [ ! -e "$T/s/attempts/${D1##*/}.clean.json" ]; } \
+  && ok "a clean that resumes a cleanup stopped while it deleted keeps what the tombstones still hold before it removes them" || no "resume in phase deleting (rc=$rc): $out $(find "$D1K" 2>&1)"
+# a save of verify cut off while it copied leaves the owned save.stage of the state: clean inventories its out/ before the recovery of the staging removes it
+S1=$(rvlive s1 ''); S1K=$T/s/runs-kept/${S1##*/}; S1S=$T/s/attempts/${S1##*/}/save.stage
+lc_py "$S1" save-stage proposed-staged.diff staged-only
+[ "$(cat "$S1S/out/proposed-staged.diff")" = staged-only ] && ok "(fixture: an owned save.stage holding a file nothing else holds)" || no "fixture s1: $(ls -A "$T/s/attempts/${S1##*/}" 2>&1)"
+out=$(./bin/qargi local clean "$S1" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$S1" ] && [ "$(cat "$S1K/proposed-staged.diff")" = staged-only ] \
+  && grep -qxF "kept proposed-staged.diff (copy of an interrupted save): copied to $S1K/proposed-staged.diff" <<<"$out"; } \
+  && ok "a clean keeps a file that only the staging of an interrupted save holds, before that staging is removed" || no "staged save (rc=$rc): $out $(find "$S1K" 2>&1)"
+# the same staging with a file over 64 MiB refuses a plain clean with nothing removed, the staging included
+S2=$(rvlive s2 ''); S2S=$T/s/attempts/${S2##*/}/save.stage
+lc_py "$S2" save-stage x x && truncate -s 65M "$S2S/out/huge.bin"
+out=$(./bin/qargi local clean "$S2" 2>&1); rc=$?
+{ [ "$rc" != 0 ] && [ -d "$S2" ] && [ -f "$S2S/out/huge.bin" ] && grep -qF 'huge.bin (copy of an interrupted save) is 68157440 bytes, over the 64 MiB that clean keeps: nothing was removed.' <<<"$out"; } \
+  && ok "a file over 64 MiB in the staging of an interrupted save refuses a plain clean, and the staging stays" || no "staged save, over the limit (rc=$rc): $out"
+./bin/qargi local clean "$S2" --discard >/dev/null 2>&1
+# a resume whose generations are as the intent recorded them still checks runs-kept: a kept file that was edited or removed there since is kept again (under the next free
+# name when the name holds other bytes, never over them), before the original bytes are deleted
+F1=$(rvlive f1 'echo precious > "$r/out/proposed.diff"'); F1K=$T/s/runs-kept/${F1##*/}
+stopped_clean "$F1" && [ "$(jq -c '.kept_files' "$T/s/attempts/${F1##*/}.clean.json")" = "[[\"proposed.diff\",\"$(printf 'precious\n' | sha256sum | cut -d' ' -f1)\"]]" ] \
+  && ok "a stopped clean records in its intent the names below runs-kept that hold what it kept, with their sha256" || no "kept_files of the intent: $(cat "$T/s/attempts/${F1##*/}.clean.json" 2>&1)"
+echo lead-edit > "$F1K/proposed.diff"
+out=$(./bin/qargi local clean "$F1" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$F1" ] && [ "$(cat "$F1K/proposed.diff")" = lead-edit ] && [ "$(cat "$F1K/proposed.diff.live")" = precious ] \
+  && grep -qxF "kept proposed.diff: copied to $F1K/proposed.diff.live" <<<"$out" && grep -q '^finished interrupted cleanup of ' <<<"$out"; } \
+  && ok "a resume whose generations are unchanged keeps again a kept file the lead edited since, under the next free name, and leaves the edit" || no "resume, kept file edited (rc=$rc): $out $(grep -r . "$F1K" 2>&1)"
+F2=$(rvlive f2 'echo precious > "$r/out/proposed.diff"'); F2K=$T/s/runs-kept/${F2##*/}
+stopped_clean "$F2"; rm -f "$F2K/proposed.diff"
+out=$(./bin/qargi local clean "$F2" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$F2" ] && [ "$(cat "$F2K/proposed.diff")" = precious ] && grep -qxF "kept proposed.diff: copied to $F2K/proposed.diff" <<<"$out"; } \
+  && ok "and keeps again under its name a kept file that was removed since" || no "resume, kept file removed (rc=$rc): $out $(grep -r . "$F2K" 2>&1)"
+# a cleanup begun as a discard that dropped a file over 64 MiB: when a kept file is missing and the generations are as the discard saw them, a plain resume keeps it again
+# as the discard decided (the large file is dropped with a warning), never refusing what the discard already decided on
+F3=$(rvlive f3 'echo small > "$r/out/a-small.txt"; truncate -s 65M "$r/out/b-huge.bin"'); F3K=$T/s/runs-kept/${F3##*/}
+stopped_clean "$F3" --discard && rm -f "$F3K/a-small.txt"
+out=$(./bin/qargi local clean "$F3" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$F3" ] && [ "$(cat "$F3K/a-small.txt")" = small ] && [ ! -e "$F3K/b-huge.bin" ] && grep -qF 'qargi: warning: not kept: b-huge.bin' <<<"$out"; } \
+  && ok "a plain resume of a discard whose generations are unchanged keeps again a missing kept file by the discard's decision" || no "resume of a discard, kept file removed (rc=$rc): $out"
+# a name jq cannot carry as it is: a byte that is not UTF-8 (note-\xff) and the character U+FFFD (note-\xef\xbf\xbd) are one string to jq, so the intent records no names
+# (null) rather than one name twice, and a resume after one kept copy was removed keeps both again instead of checking the other name twice
+NFF=note-$'\xff'; NFD=note-$'\xef\xbf\xbd'
+F4=$(rvlive f4 'printf same > "$r/out/$NFF"; printf same > "$r/out/$NFD"'); F4K=$T/s/runs-kept/${F4##*/}
+{ stopped_clean "$F4" && [ "$(cat "$F4K/$NFF")" = same ] && [ "$(cat "$F4K/$NFD")" = same ] && [ "$(jq -c '.kept_files' "$T/s/attempts/${F4##*/}.clean.json")" = null ]; } \
+  && ok "a stopped clean whose kept names do not come back from jq byte for byte records no names (kept_files null)" || no "kept_files of names jq cannot carry: $(cat "$T/s/attempts/${F4##*/}.clean.json" 2>&1)"
+rm -f "$F4K/$NFF"
+out=$(./bin/qargi local clean "$F4" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$F4" ] && [ "$(cat "$F4K/$NFF")" = same ] && [ "$(cat "$F4K/$NFD")" = same ] && grep -q '^finished interrupted cleanup of ' <<<"$out"; } \
+  && ok "and a resume after the copy of the name that is not UTF-8 was removed keeps it again before the run is removed" || no "resume, name jq cannot carry (rc=$rc): $out $(ls "$F4K" 2>&1)"
+# a plain resume of a discard drops again only what that discard dropped: a file it kept (in kept_files) whose copy is missing and cannot be made again (runs-kept/RUN-ID
+# cannot be written) stops the clean with nothing removed, as a plain clean does; once the copy can be made it is kept again and the large file is dropped as decided
+F5=$(rvlive f5 'echo small > "$r/out/a-small.txt"; truncate -s 65M "$r/out/b-huge.bin"'); F5K=$T/s/runs-kept/${F5##*/}
+stopped_clean "$F5" --discard && rm -f "$F5K/a-small.txt" && chmod 500 "$F5K"
+out=$(./bin/qargi local clean "$F5" 2>&1); rc=$?
+chmod 700 "$F5K"
+{ [ "$rc" != 0 ] && [ -d "$F5" ] && [ "$(cat "$F5/out/a-small.txt")" = small ] && [ -f "$F5/out/b-huge.bin" ] && [ -f "$T/s/attempts/${F5##*/}.clean.json" ] && [ ! -e "$F5K/a-small.txt" ] \
+  && grep -qF "could not keep a-small.txt in $F5K" <<<"$out" && grep -qF 'nothing was removed' <<<"$out" && ! grep -q '^finished interrupted cleanup' <<<"$out" \
+  && grep -qF "Make $F5K writable, then clean again, or clean again with --discard to drop it" <<<"$out" && ! grep -qF 'Remove a-small.txt from' <<<"$out"; } \
+  && ok "a plain resume of a discard whose kept file cannot be copied again stops with nothing removed: the run, the file and the recorded cleanup stay" || no "resume of a discard, re-copy fails (rc=$rc): $out"
+out=$(./bin/qargi local clean "$F5" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$F5" ] && [ "$(cat "$F5K/a-small.txt")" = small ] && [ ! -e "$F5K/b-huge.bin" ] && grep -qF 'qargi: warning: not kept: b-huge.bin' <<<"$out" && grep -q '^finished interrupted cleanup of ' <<<"$out"; } \
+  && ok "and with the copy possible again it keeps the file, drops the large one as the discard decided and finishes" || no "resume of a discard, re-copy possible (rc=$rc): $out"
 # a clean marks the registry's line cleaned and removes the saved copy: the run is not listed as gone afterwards
 RB2=$(rbrun rb2); SV2=$T/s/runs/$(basename "$RB2")
 ./bin/qargi local clean "$RB2" --discard >/dev/null 2>&1
