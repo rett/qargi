@@ -124,10 +124,20 @@ out=$($REL status 0.6.0 2>&1)
 grep -qx "site: built at ${P1:0:7}, not pushed (no origin remote)" <<<"$out" && ok "status: site: built at SHA, not pushed (no origin)" || no "status built: $out"
 git init -q --bare "$T/origin.git"; git -C "$R" remote add origin "$T/origin.git"; git -C "$R" push -q origin master develop 0.6.0
 out=$($REL status 0.6.0 2>&1)
-grep -qx "site: built at ${P1:0:7}, not pushed" <<<"$out" && ok "status: site: built at SHA, not pushed" || no "status not pushed: $out"
+grep -qx "site: built at ${P1:0:7}, not pushed (the push address $T/origin.git has no gh-pages)" <<<"$out" && ok "status: site: built at SHA, not pushed, naming the push address that lacks it" || no "status not pushed: $out"
 git -C "$R" push -q origin gh-pages
 out=$($REL status 0.6.0 2>&1)
 grep -qx "site: pushed" <<<"$out" && ok "status: site: pushed" || no "status pushed: $out"
+# a push that reached only one of the push addresses of origin: the fetch address has the build, a second push address does not, so the site step would still push it
+# and status does not say pushed; it names the address that lacks it
+git init -q --bare "$T/origin2.git"; git -C "$R" config --add remote.origin.pushurl "$T/origin.git"; git -C "$R" config --add remote.origin.pushurl "$T/origin2.git"
+out=$($REL status 0.6.0 2>&1)
+grep -qx "site: built at ${P1:0:7}, not pushed (the push address $T/origin2.git has no gh-pages)" <<<"$out" && ! grep -qx "site: pushed" <<<"$out" \
+  && ok "status after a push that reached one of two push addresses: not pushed, naming the address that lacks it (the fetch address has it)" || no "status, partial push: $out"
+git -C "$T/origin2.git" fetch -q "$R" "$P1:refs/heads/gh-pages"
+out=$($REL status 0.6.0 2>&1)
+grep -qx "site: pushed" <<<"$out" && ok "once every push address has it, status says pushed" || no "status, both push addresses: $out"
+git -C "$R" config --unset-all remote.origin.pushurl
 out=$($REL status 0.5.0 2>&1); grep -qx "site: not built for 0.5.0" <<<"$out" && ok "another version is not built" || no "status 0.5.0: $out"
 
 # --- release site from an older tag, with an origin: the apply pushes the site branch to origin (a plain push); the push is journaled after it is made

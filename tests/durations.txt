@@ -11,7 +11,10 @@
 178 python3 tests/test_pack_targets.py SecondaryTargets
 286 bash tests/test_flow.sh
 128 bash tests/test_fverify.sh
-251 bash tests/test_local.sh
+54 bash tests/test_local.sh clean
+56 bash tests/test_local.sh refs
+71 bash tests/test_local.sh list
+70 bash tests/test_local.sh saved
 97 bash tests/test_packs.sh
 5 bash tests/test_watch.sh
 177 bash tests/test_marshal_handoff.sh
@@ -67,7 +70,10 @@
 27 bash tests/test_release_assets.sh
 21 bash tests/test_release_after_steps.sh
 40 python3 tests/test_home.py
-205 bash tests/test_review.sh
+48 bash tests/test_review.sh apply
+41 bash tests/test_review.sh author
+62 bash tests/test_review.sh scrub
+54 bash tests/test_review.sh project
 20 bash tests/test_tier_hook.sh
 38 python3 tests/test_lead_usage.py
 56 bash tests/test_adopt.sh

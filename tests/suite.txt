@@ -121,8 +121,15 @@ fast | par | 300 | 2 | python3 tests/test_instance_id.py | lib/instance_id.py
 full | par | 800 | 188 | bash tests/test_project.sh | lib/project.sh lib/owned_refs.py
 full | par | 300 | 63 | bash tests/test_project_remove.sh | lib/project.sh lib/project_remove.py lib/project_link.py lib/suite_env.py lib/refusals.json lib/refusal.py lib/guard.py lib/commands.py lib/help.py tests/fixtures.sh tests/handseal.py
 fast | par | 300 | 4 | bash tests/test_project_profile.sh | lib/project_profile.py
-# The whole-suite verify at 77eac930 stopped it at 564 s under load: it measured 564 s while three steps ran in parallel on a slow host. The timeout is 1500 s; the budget stays at 277 s.
-full | par | 2500 | 281 | bash tests/test_local.sh | lib/local.sh lib/local_list.py lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py
+# tests/test_local.sh runs as four parts beside the pool (PART: clean, refs, list, saved; see the header of the file), the longest step when it was one: 1031 s
+# alone on this host. Each part makes its own runs from the setup and fixture lines outside its blocks. Measured alone on this host, one part at a time with a
+# scratch HOME, while another member ran tests on it (load average 4 to 9): clean 198 s, refs 203 s, list 256 s, saved 254 s. Timeouts 3x the measures, rounded up
+# to the next 100 s. The budgets share the 281 s the step had, in proportion to the measures: ceil(x * 1.1) would ask the CI jobs for more than the time limit of
+# .github/workflows/test.yml has room for (tests/test_ci.py), so they follow when the limit is raised.
+full | par | 600 | 61 | bash tests/test_local.sh clean | lib/local.sh lib/local_list.py lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py
+full | par | 700 | 63 | bash tests/test_local.sh refs | lib/local.sh lib/local_list.py lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py
+full | par | 800 | 79 | bash tests/test_local.sh list | lib/local.sh lib/local_list.py lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py
+full | par | 800 | 78 | bash tests/test_local.sh saved | lib/local.sh lib/local_list.py lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py
 full | par | 300 | 24 | bash tests/test_local_concurrency.sh | lib/local.sh lib/lib.sh
 fast | par | 300 | 2 | bash tests/test_keep_inventory.sh | lib/local.sh lib/lib.sh lib/keep_files.py
 fast | par | 300 | 2 | python3 tests/test_keep_files.py | lib/keep_files.py
@@ -166,7 +173,14 @@ full | par | 804 | 214 | bash tests/test_packs_link.sh | lib/packs*.sh lib/packs
 fast | par | 300 | 20 | bash tests/test_linker.sh | lib/linker.py
 full | par | 1038 | 313 | bash tests/test_packs_audit.sh | lib/packs*.sh lib/packs*.py
 full | par | 612 | 108 | bash tests/test_packs_claude_hostile.sh | lib/packs*.sh lib/packs*.py
-full | par | 1356 | 226 | bash tests/test_review.sh | lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py contract/contract.md
+# tests/test_review.sh runs as four parts beside each other (PART: apply, author, scrub, project; see the header of the file): it took 626 s alone on this host, the longest
+# step, made of about 150 starts of qargi local prepare, review apply and review check; each part makes its own scratch, state, repositories and runs. Measured alone on this
+# host, one part at a time with a scratch HOME, while another member ran long tests (load average 4 to 7): apply 144 s, author 124 s, scrub 186 s, project 164 s. Timeouts
+# three times the measures; the budgets share the 226 s the step had, in proportion to the measures.
+full | par | 432 | 53 | bash tests/test_review.sh apply | lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py contract/contract.md
+full | par | 372 | 46 | bash tests/test_review.sh author | lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py contract/contract.md
+full | par | 558 | 68 | bash tests/test_review.sh scrub | lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py contract/contract.md
+full | par | 492 | 60 | bash tests/test_review.sh project | lib/review.sh lib/review_check.py lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py contract/contract.md
 full | par | 306 | 61 | bash tests/test_marshal.sh | lib/marshal.sh
 full | par | 300 | 32 | bash tests/test_marshal_flow.sh | lib/marshal*.sh lib/marshal*.py
 full | par | 300 | 20 | bash tests/test_marshal_lease.sh | lib/marshal*.sh lib/marshal*.py lib/review.sh lib/local.sh lib/feature.sh

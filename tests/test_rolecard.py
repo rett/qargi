@@ -244,6 +244,15 @@ class GuardBothWays(unittest.TestCase):
     def tearDownClass(cls):
         del cls.J
 
+    def test_the_hermetic_environment_drops_the_runtime_shell_variables_of_the_caller(self):
+        """The guard judges a probe with the runtime's shell directories, below the directory a variable names when the environment sets it: a test run inside
+        a session that sets one would read the real directory. tests/hermetic.py clears them, as it clears ANTHROPIC_* and QARGI_*."""
+        names = ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SHELL", "CLAUDE_ENV_FILE", "CLAUDE_CODE_SHELL_PREFIX")
+        env = dict(os.environ, **{n: os.path.join(ROOT, "nowhere") for n in names})
+        r = run(PY + ["-c", "import sys, os; sys.path.insert(0, sys.argv[1]); import hermetic; print(' '.join(sorted(set(sys.argv[2:]) & set(os.environ))))", TESTS] + list(names),
+                env=env)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, ""), r.stderr)
+
     def fixture(self, ability, cls):
         """A run as the lead prepares it when the system has a shared-memory directory: the run directory with its record, and TMP away from it, found only through the lead's
         registry (STATE/local-runs.jsonl), as a real review-only member finds it (tmp_run in lib/guard.py). The class file says what the run is held to."""
@@ -513,7 +522,7 @@ class Prepare(Fixture):
             tmp = f.read().strip()
         card = text.partition("\nCARD:\n")[2]
         for need in ("qargi local report %s < FILE" % run_dir, "git -C %s clone %s x" % (tmp, os.path.join(run_dir, "clone")), "cp -a %s %s/x" % (os.path.join(run_dir, "clone"), tmp),
-                     "git -C %s/x am %s/NAME.patch" % (tmp, os.path.join(run_dir, "out"))):
+                     "git -C %s/x am --keep-cr %s/NAME.patch" % (tmp, os.path.join(run_dir, "out"))):
             self.assertIn(need, card)
 
     def test_the_submodule_line_is_written_with_the_block_not_appended_after_the_card(self):
