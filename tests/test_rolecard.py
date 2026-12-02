@@ -513,7 +513,7 @@ class Prepare(Fixture):
             tmp = f.read().strip()
         card = text.partition("\nCARD:\n")[2]
         for need in ("qargi local report %s < FILE" % run_dir, "git -C %s clone %s x" % (tmp, os.path.join(run_dir, "clone")), "cp -a %s %s/x" % (os.path.join(run_dir, "clone"), tmp),
-                     "git -C %s/x am %s/NAME.patch" % (tmp, os.path.join(run_dir, "out"))):
+                     "git -C %s/x am --keep-cr %s/NAME.patch" % (tmp, os.path.join(run_dir, "out"))):
             self.assertIn(need, card)
 
     def test_the_submodule_line_is_written_with_the_block_not_appended_after_the_card(self):
