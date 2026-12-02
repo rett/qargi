@@ -34,6 +34,12 @@ refusal changes nothing.
    - A member's guard refuses `project set` of both answers, as the command is the lead's. A member's own `review check` (the
      member mark that `qargi local run` sets is in its environment) does not run the scrub or make the checkout and prints
      `scrub: not run (a member's check; the lead's check runs it)`; that does not fail the check.
+   - A patch outside the SCOPE you gave `local prepare` fails `review check`. When that SCOPE was too narrow, accept the path with
+     `qargi review widen RUN --scope PATH [--scope PATH]... --why TEXT`: it appends a record (who, when, the old and the new scope,
+     the reason) to the run's line in your registry and never writes `RUN/task.md` or the member's manifest. `review check` and
+     `review apply` then accept the path and print `scope widened by WHO at WHEN: added PATHS; why: TEXT`. It only adds paths, and it
+     refuses a member, a run that is applied, closed or cleaned, a pattern, a path that would include a skills or agents directory
+     the guard protects, and an empty reason.
    - Then `qargi feature merge NAME BRANCH`, `qargi local clean RUN`, and `qargi branch prune --agents` to delete merged `agent/*`
      branches (at once, no token: see Pruning merged branches). Run `qargi local verify RUN` on every returned run before merging any of them. Verify and clean accept and name
      qargi's own moves (`develop moved by qargi feature finish`, a fetch, the parking branch fast-forwarded to develop), so a run

@@ -953,4 +953,87 @@ RC3=$(crrun crlfscrub)
 out=$($DA review check "$RC3/out" 2>&1); rc=$?
 { [ $rc = 0 ] && grep -qx 'scrub: ok' <<<"$out"; } && ok "the scrub's throw-away checkout holds the member's bytes, the CR included" || no "crlf scrub: rc=$rc $out"
 cp "$AF0" "$AF"
+# --- qargi review widen: the lead accepts paths outside the SCOPE it set at local prepare. The record is appended to the run's line of the lead's registry (who, when,
+# the old and the new scope, the reason); RUN/task.md and the member's manifest are never written; review check and review apply then accept the paths and say so.
+WIDEN=${DA%/bin/qargi}/lib/review.sh   # the script bin/qargi runs for qargi review (the verb widen is its own branch of it)
+widen() { "$WIDEN" widen "$@" 2>&1; }
+regline() { jq -c --arg r "$(readlink -f "$1")" 'select(.run == $r)' "$T/s/local-runs.jsonl"; }
+wstate() { regline "$1"; sha256sum "$1/task.md" "$1/out/manifest.json"; wc -l < "$T/s/audit.log"; }   # what a refusal must leave as it was
+printf 'Touch the names only.\n' > "$T/task-widen.txt"
+NR_ARGS=(--task-file "$T/task-widen.txt" --done true --scope internal/); RW1=$(newrun widen1); NR_ARGS=()
+out=$($DA review check "$RW1/out" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "FAIL 2 path(s) outside SCOPE (internal/): docs/a.md, man/a.1" <<<"$out"; } && ok "(widen) a series outside the SCOPE of the task block fails the check" || no "widen, check before: rc=$rc $out"
+touch "$T/s/audit.log"; w0=$(wstate "$RW1")
+refused() { # WHAT PATTERN ARGS...: the widen is refused, the output matches PATTERN, and nothing changed
+  local what=$1 pat=$2 o r; shift 2
+  o=$(widen "$@"); r=$?
+  { [ $r = 1 ] && grep -q -- "$pat" <<<"$o" && grep -q "refused \[widen-refused\]" <<<"$o" && [ "$(wstate "$RW1")" = "$w0" ]; } && ok "review widen refuses $what and changes nothing" || no "widen $what: rc=$r $o"
+}
+refused "an empty reason" "--why is empty" "$RW1" --scope docs --why "  "
+refused "a reason with a line break" "control character" "$RW1" --scope docs --why "$(printf 'a\nb')"
+refused "a pattern" "holds a pattern" "$RW1" --scope 'docs/*' --why "docs too"
+refused "an absolute path" "a path inside the repository" "$RW1" --scope /etc --why "x"
+refused "a path that climbs" "a path inside the repository" "$RW1" --scope ../x --why "x"
+refused "the whole repository" "a path inside the repository" "$RW1" --scope . --why "x"
+refused "the git directory" "git directory" "$RW1" --scope .git/hooks --why "x"
+refused "a protected location" "a location the guard protects" "$RW1" --scope docs/.claude/skills/x --why "x"
+refused "a directory that would hold a protected location" "a location the guard protects" "$RW1" --scope .claude --why "x"
+refused "a path inside the scope already" "inside the SCOPE already" "$RW1" --scope internal/a.go --why "x"
+o=$(QARGI_MEMBER_RUN=$RW1 "$WIDEN" widen "$RW1" --scope docs --why "x" 2>&1); r=$?
+{ [ $r = 1 ] && grep -q "refused \[widen-lead-only\] qargi review widen is the lead's" <<<"$o" && [ "$(wstate "$RW1")" = "$w0" ]; } && ok "review widen refuses a call with the member mark and changes nothing" || no "widen member mark: rc=$r $o"
+o=$(cd "$RW1/out" && "$WIDEN" widen "$RW1" --scope docs --why "x" 2>&1); r=$?
+{ [ $r = 1 ] && grep -q "refused \[widen-lead-only\]" <<<"$o" && [ "$(wstate "$RW1")" = "$w0" ]; } && ok "review widen refuses a call made from a directory in the run and changes nothing" || no "widen in run: rc=$r $o"
+o=$(widen "$RW1" --scope docs); r=$?; { [ $r = 2 ] && grep -q "usage: qargi review widen RUN_DIR" <<<"$o" && [ "$(wstate "$RW1")" = "$w0" ]; } && ok "review widen without --why is a usage error" || no "widen no why: rc=$r $o"
+cp -r "$RW1" "$T/scr/qargi.wnreg1"
+o=$(widen "$T/scr/qargi.wnreg1" --scope docs --why "x"); r=$?
+{ [ $r != 0 ] && grep -q "registry names no run" <<<"$o" && [ "$(wstate "$RW1")" = "$w0" ]; } && ok "review widen refuses a directory the lead's registry does not name" || no "widen unregistered: rc=$r $o"
+rm -rf "$T/scr/qargi.wnreg1"
+RW0=$(newrun widen0)
+o=$(widen "$RW0" --scope docs --why "x"); r=$?
+{ [ $r != 0 ] && grep -q "records no SCOPE" <<<"$o" && [ "$(regline "$RW0" | jq -r 'has("scope_widened")')" = false ]; } && ok "review widen refuses a run whose task block records no SCOPE" || no "widen no scope: rc=$r $o"
+# the widening: recorded with who, when, the old and the new scope and the reason; a path inside the scope already is named, not added
+out=$(QARGI_LEAD=lead-a widen "$RW1" --scope docs --scope ./man/a.1 --scope internal/a.go --why "the docs and the manual page describe the period rule"); rc=$?
+rec=$(regline "$RW1" | jq -c '.scope_widened')
+{ [ $rc = 0 ] && grep -q "widened the SCOPE of $RW1 by lead-a: added docs, man/a.1" <<<"$out" && grep -q "inside the SCOPE already, not added: internal/a.go" <<<"$out" \
+  && [ "$(jq -c '[.[] | {by, old, new, added, why}]' <<<"$rec")" = '[{"by":"lead-a","old":["internal/"],"new":["internal/","docs","man/a.1"],"added":["docs","man/a.1"],"why":"the docs and the manual page describe the period rule"}]' ] \
+  && [ -n "$(jq -r '.[0].at' <<<"$rec")" ]; } && ok "review widen records who, when, the old and the new scope and the reason in the run's registry line" || no "widen: rc=$rc $out; record: $rec"
+{ [ "$(sha256sum "$RW1/task.md" "$RW1/out/manifest.json")" = "$(sed -n '2,3p' <<<"$w0")" ] && grep -q '^SCOPE: internal/$' "$RW1/task.md"; } && ok "and writes neither the task block nor the member's manifest" || no "widen wrote the run: $(cat "$RW1/task.md")"
+tail -n 1 "$T/s/audit.log" | jq -e '.verb == "review:widen" and (.detail | contains("+docs,man/a.1")) and (.detail | contains("period rule"))' >/dev/null && ok "and leaves an audit line" || no "widen audit: $(tail -n 1 "$T/s/audit.log")"
+out=$($DA review check "$RW1/out" 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q "^scope widened by lead-a at .*: added docs, man/a.1; why: the docs and the manual page describe the period rule$" <<<"$out" && ! grep -q "outside SCOPE" <<<"$out"; } \
+  && ok "review check then passes and says the scope was widened, by whom and why" || no "widen, check after: rc=$rc $out"
+out=$(QARGI_MEMBER_RUN=$RW1 "$DA" review check "$RW1/out" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "outside SCOPE" <<<"$out" && ! grep -q "scope widened" <<<"$out"; } && ok "a member's own check does not read the lead's record" || no "widen, member check: rc=$rc $out"
+NR_ARGS=(--task-file "$T/task-widen.txt" --done true --scope internal/); RW2=$(newrun widen2); NR_ARGS=()
+out=$(QARGI_SCOPE_WIDENED='[{"by":"x","added":["docs","man"],"why":"x"}]' "$DA" review check "$RW2/out" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "outside SCOPE" <<<"$out" && ! grep -q "scope widened" <<<"$out"; } && ok "a widening in the caller's environment is not believed" || no "widen, inherited variable: rc=$rc $out"
+out=$(widen "$RW1" --scope docs/a.md --why "again"); rc=$?
+{ [ $rc != 0 ] && grep -q "inside the SCOPE already" <<<"$out" && [ "$(regline "$RW1" | jq '.scope_widened | length')" = 1 ]; } && ok "a widening run again finds the paths inside the scope and records nothing" || no "widen again: rc=$rc $out"
+out=$($DA review apply "$RW1" 2>&1); rc=$?
+{ [ $rc = 0 ] && [ "$(git -C "$A" rev-list --count "$dev..agent/widen1")" = 2 ] && grep -q "^scope widened by lead-a" <<<"$out"; } && ok "review apply takes the widened scope and says so" || no "widen apply: rc=$rc $out"
+w1=$(regline "$RW1")
+out=$(widen "$RW1" --scope README.md --why "more"); rc=$?
+{ [ $rc != 0 ] && grep -q "was applied" <<<"$out" && [ "$(regline "$RW1")" = "$w1" ]; } && ok "review widen refuses a run that was applied and changes nothing" || no "widen applied: rc=$rc $out"
+# --from-saved: the record is the registry's, so it holds for the saved copy when the run directory is gone
+NR_ARGS=(--task-file "$T/task-widen.txt" --done true --scope internal/); RW3=$(newrun widen3); NR_ARGS=(); IW3=$(basename "$RW3")
+$DA local verify "$RW3" >/dev/null 2>&1 || no "(setup) verify $RW3"
+widen "$RW3" --scope docs/a.md --scope man --why "saved copy" >/dev/null || no "(setup) widen $RW3"
+rm -rf "$RW3"
+out=$($DA review apply --from-saved "$IW3" 2>&1); rc=$?
+{ [ $rc = 0 ] && [ "$(git -C "$A" rev-list --count "$dev..agent/widen3")" = 2 ] && grep -q "^scope widened by .*: added docs/a.md, man; why: saved copy$" <<<"$out"; } && ok "review apply --from-saved takes the widened scope too" || no "widen from-saved: rc=$rc $out"
+# a closed run and a cleaned one are refused
+NR_ARGS=(--task-file "$T/task-widen.txt" --done true --scope internal/); RW4=$(newrun widen4); RW5=$(newrun widen5); NR_ARGS=()
+$DA local verify "$RW4" >/dev/null 2>&1 && $DA local close "$RW4" --applied-by-am >/dev/null 2>&1 || no "(setup) close $RW4"
+w4=$(regline "$RW4"); out=$(widen "$RW4" --scope docs --why "x"); rc=$?
+{ [ $rc != 0 ] && grep -q "is closed" <<<"$out" && [ "$(regline "$RW4")" = "$w4" ]; } && ok "review widen refuses a closed run and changes nothing" || no "widen closed: rc=$rc $out"
+$DA local clean "$RW5" --discard >/dev/null 2>&1 || no "(setup) clean $RW5"
+w5=$(regline "$RW5"); out=$(widen "$RW5" --scope docs --why "x"); rc=$?
+{ [ $rc != 0 ] && grep -q "is not a run directory" <<<"$out" && [ "$(regline "$RW5")" = "$w5" ] && [ ! -e "$RW5" ]; } && ok "review widen refuses a cleaned run and changes nothing" || no "widen cleaned: rc=$rc $out"
+# a directory that holds a protected location at the run's base is refused (last: it moves develop, which the runs above were prepared from)
+WC=$T/wclone; git clone -q "$A" "$WC"; git -C "$WC" checkout -q develop; mkdir -p "$WC/tools/.claude/skills/x"; echo s > "$WC/tools/.claude/skills/x/SKILL.md"
+git -C "$WC" add -A; git -C "$WC" -c user.name=lead -c user.email=lead@example.net commit -q -m "tools"; git -C "$A" fetch -q "$WC" develop:develop
+NR_ARGS=(--task-file "$T/task-widen.txt" --done true --scope internal/); RW6=$(newrun widen6); NR_ARGS=()
+w6=$(regline "$RW6"); out=$(widen "$RW6" --scope tools --why "x"); rc=$?
+{ [ $rc != 0 ] && grep -q "holds tools/.claude/skills/x/SKILL.md at the run's base" <<<"$out" && [ "$(regline "$RW6")" = "$w6" ]; } \
+  && ok "review widen refuses a directory that holds a protected location at the run's base" || no "widen protected holder: rc=$rc $out"
 exit $fail

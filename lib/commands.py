@@ -1856,6 +1856,7 @@ COMMANDS = {
                                 "A report whose verdict is revise (the reviewer asks for changes) is exit 1 with a plain line on standard error that names the verdict, so a script or a DONE check never takes it for a pass; "
                                 "--lead is the lead reading that verdict on purpose: it keeps exit 0 and prints the verdict line. Any other verdict word behaves as before. "
                                 "A patch, or a touched_paths entry of the manifest, outside SCOPE fails: SCOPE is the SCOPE line of RUN/task.md (beside OUT) when it records one, else the manifest's scope[]. "
+                                "In the lead's check of a run of its registry the paths qargi review widen added count as inside SCOPE, and each such record is printed (scope widened by WHO at WHEN: added PATHS; why: TEXT). "
                                 "A manifest whose done.command is not the DONE line of RUN/task.md (the check the lead set) fails, with both commands named; a manifest with no done.command warns. "
                                 "Commits dated within two minutes of each other (made in one batch at the end) warn: explain the warning in the report. "
                                 "Prints OK, WARN or FAIL lines and a summary; exit 1 when any line is FAIL (warnings alone exit 0). "
@@ -1896,6 +1897,19 @@ COMMANDS = {
                                 "again; a failing scrub (scrub: FAIL and the first lines of the output) refuses the apply and nothing is applied. The record is the lead's, in its state directory. "
                                 "A member's apply does not run the scrub (scrub: not run), as its check does not."),
                           examples=["qargi review apply ./run", "qargi feature merge search agent/fix-names", "qargi local clean ./run"]),
+            "widen": verb("Accept paths outside the SCOPE you set at local prepare: a recorded widening that review check and review apply honour", [("RUN_DIR", "dir", True)],
+                          [opt("--scope", "a path to add to the run's SCOPE: relative, written out (a file or a directory, no pattern), with no space, comma, . or .. in it (repeat for several)", "PATH"),
+                           opt("--why", "the reason, one line of at most 500 characters (required, not empty): it is recorded and printed with every check of the run", "TEXT")],
+                          desc=("For a run whose review check fails on a path outside SCOPE because the SCOPE you gave local prepare was too narrow. One record (at, by: QARGI_LEAD or "
+                                "the user name, the old and the new scope, the added paths, the reason) is appended to the run's line of the lead's registry and to the audit log; RUN_DIR/task.md "
+                                "and the member's manifest are never written. Then review check and review apply (also --from-saved) take the added paths as inside SCOPE and print one line per "
+                                "record: scope widened by WHO at WHEN: added PATHS; why: TEXT. It only adds: a path inside the scope already is named and not added, and none left to add "
+                                "is refused. Refused, with nothing changed: from a member (the guard refuses the verb; so does the verb for the member mark and from a directory in a run), "
+                                "for a directory the registry does not name, a read-only run, a run closed, cleaned, applied or with an apply started, a run whose task block records no SCOPE, "
+                                "a path with a pattern, absolute or with . or .., one that names the repository's git directory, one that would include a location the guard protects "
+                                "(a project's installed skills or agent definitions, or a directory that holds one at the run's base), and an empty --why. "
+                                "A member's own review check does not read the record: its check still fails on the path."),
+                          examples=["qargi review widen ./run --scope docs/usage.md --why 'the docs page describes the changed flag'", "qargi review check ./run/out"]),
         },
     },
     "team": {

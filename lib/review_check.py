@@ -2,7 +2,8 @@
 """Checks the structure of an agent's patch series and its context. Area-count warnings require substantive cohesion review.
 Source acceptance requires independent review of concrete changes and dependencies. Usage: review_check.py OUT [--allow-empty] [--lead]   (exit 1 on any FAIL or on a report-only run whose verdict is revise without --lead, 2 on a usage error)
 OUT is the member's output directory (RUN/out; given RUN, whose out directory exists, it checks RUN/out): it holds manifest.json and the patches in OUT/patches/*.patch, the one place `review apply` reads them from.
-SCOPE is a hard limit: the SCOPE line of RUN/task.md (beside OUT) when it records one, else the manifest's scope[]; a patch outside it fails.
+SCOPE is a hard limit: the SCOPE line of RUN/task.md (beside OUT) when it records one, with the paths the lead added with `qargi review widen` (QARGI_SCOPE_WIDENED,
+set by review.sh from the lead's registry), else the manifest's scope[]; a patch outside it fails.
 The DONE line of RUN/task.md is the check the lead set: a manifest whose done.command is another command fails (a missing done.command is a warning).
 A review run has no patches: report.md (or PREFIXreport.md) with a Findings heading and a last line `verdict: accept` or `verdict: revise`, with manifest.json beside it, is its deliverable.
 A run with no patches whose clone (RUN/clone, beside OUT) holds uncommitted changes to tracked files fails unless its manifest says BLOCKED: a change left
@@ -216,8 +217,31 @@ def in_scope(path, scope):
         elif path == s.rstrip("/") or path.startswith(s.rstrip("/") + "/"): return True
     return False
 
-# SCOPE is a hard limit: the scope of the task block when it records one, else the manifest's scope[]; no patch may touch a path outside it
-scope = task_scope(run) or [str(s) for s in (man.get("scope") if isinstance(man.get("scope"), list) else [])]
+def widened():
+    """The records of `qargi review widen` for the run: QARGI_SCOPE_WIDENED, a JSON list the lead's `review check` and `review apply` read from the lead's registry
+    line of the run and always set (empty for a run with none, so a value a caller inherited never counts); a member's check (QARGI_MEMBER_RUN) never reads it.
+    Each record adds paths to the SCOPE of the task block; a value that is not such a list is no widening."""
+    if os.environ.get("QARGI_MEMBER_RUN"):
+        return []
+    try:
+        recs = json.loads(os.environ.get("QARGI_SCOPE_WIDENED") or "[]")
+    except ValueError:
+        return []
+    if not isinstance(recs, list):
+        return []
+    return [r for r in recs if isinstance(r, dict) and isinstance(r.get("added"), list) and r["added"] and all(isinstance(p, str) and p for p in r["added"])]
+
+def clean(t):
+    return re.sub(r"[\x00-\x1f\x7f]", " ", str(t))
+
+# SCOPE is a hard limit: the scope of the task block when it records one (with the paths the lead added with `qargi review widen`), else the manifest's scope[];
+# no patch may touch a path outside it
+scope = task_scope(run)
+if scope:
+    for w in widened():
+        scope = scope + [p for p in w["added"] if p not in scope]
+        print("scope widened by %s at %s: added %s; why: %s" % (clean(w.get("by") or "?"), clean(w.get("at") or "?"), clean(", ".join(w["added"])), clean(w.get("why") or "?")))
+scope = scope or [str(s) for s in (man.get("scope") if isinstance(man.get("scope"), list) else [])]
 if scope:
     listed = man.get("touched_paths") if isinstance(man.get("touched_paths"), list) else []
     touched = {f for i in info for f in i["paths"]} | {str(t.get("path", "") if isinstance(t, dict) else t) for t in listed}
