@@ -241,7 +241,10 @@ git subcommands that change the tree or the repository. A target the shell would
 substitution) is refused when it could name a record file of the run (`> abilit?`, `> $F`, `cp x $D/ability`) or, for a command that makes or replaces
 its file, whenever a variable or a substitution builds the name; a glob that can name a protected location is refused for a write, and an extglob pattern in the
 target (@(..), *(..), +(..), ?(..), !(..)) is read as * too (extglob_readings), since bash with extglob on matches a name that starts with a dot with it. A directory that only lies above a protected location or the run
-(/tmp, $HOME) is refused as an mv destination only when something moved into it is, holds or has the name of the place (fits_beside), and always with -T. Under the read-only class the
+(/tmp, $HOME) is refused as an mv destination, or as the directory cp, install, rsync or ditto copies into, only when something moved or copied into it (each entry of
+the content a copy merges: SRC/., rsync SRC/, -T) is, holds or has the name of the place (fits_beside, copy_places), and always with mv -T and rsync --delete. A command that takes a
+directory away whole (rm, rmdir, mv, rename, find -delete, a git pathspec) takes every project's skills or agents directory below it too (holds_resource, at most HOLD_DIRS
+directories looked into in one call; more is refused). Under the read-only class the
 variables a read-only tool takes its programs and options from (PATH, GIT_*, PAGER, BASH_ENV, RIPGREP_CONFIG_PATH, LD_* ...) may not be assigned (the member runs with the ones it was given); TMPDIR is never assigned: command dispatch sets it to the run's TMP (local_run.child_env), while an in-session member has the TMPDIR it inherited, which it checks before a test that writes. A write to
 a git configuration or hook file (GIT_PLACE: ~/.gitconfig, ~/.config/git, .git/config, .git/hooks, .git/modules, .git/worktrees, config.worktree, info/attributes) in a
 command that also runs git is refused for every member.
@@ -443,7 +446,8 @@ KEY_LINKERS = {"ln", "mv"}                                  # a link to the dire
 LINK_FLAGS = re.compile(r"^-[A-Za-z]*[sl][A-Za-z]*$")       # cp -s, -l, -rs: a symbolic or hard link instead of a copy
 SHELLS = {"sh", "bash", "dash", "zsh", "ksh"}
 SHELL_C = re.compile(r"^-[A-Za-z]*c[A-Za-z]*$")
-DESTRUCTIVE = {"rm", "rmdir", "shred", "unlink", "mv"}      # these also remove a directory that holds a protected one
+DESTRUCTIVE = {"rm", "rmdir", "shred", "unlink", "mv", "rename"}   # these also remove a directory that holds a protected one (rename moves its files away)
+COPY_OVER = {"cp", "install", "rsync", "ditto"}             # a copy into a directory: over one above a protected location it can replace that location (copy_places)
 EXTRACTORS = {"tar", "unzip", "curl", "wget"}              # write where an option says: any argument that names a protected path
 FIND_ACTIONS = {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprintf", "-fls"}
 MAX_COMMAND = 262144                                         # a longer command cannot be checked in the time the hook has, so it is refused
@@ -451,6 +455,7 @@ MAX_NESTED = 40                                              # substitutions ins
 GLOB_DIRS = 4000                                             # directories looked into, in all, to expand a glob (glob_walk: the key checks, and the matches of a write glob); a pattern that needs more is refused
 GLOB_LINKS = 4000                                            # symbolic links followed, in all, on that walk (the plain entries lead nowhere else, and only these cost a path resolved)
 GLOB_ENTRIES = 100000                                        # directory entries read, in all, on that walk: the cost of a wide pattern (`/*/*/*/*/*/*` reads thousands of large directories), far above an ordinary tree
+HOLD_DIRS = 20000                                            # directories looked into, in all, below the directories a call removes, moves or copies over, to find a project's skills or agents directory in one (holds_resource); more is refused
 BUDGET = 5.0                                                 # seconds of checking before a call is refused, counted from the start of judge() and checked in every loop (tick): the hook is killed at its timeout, and a hook that times out does not block
 MAX_BRACE = 256                                              # words one brace expression may stand for; more is refused, not cut (the words past the cut would be unchecked)
 MAX_BRACE_WORK = 20000                                       # brace words, in all, that one call may expand
@@ -478,6 +483,11 @@ class TooNested(TooSlow):
 class TooBroad(TooSlow):
     """A glob in a word would need more directories looked into than GLOB_DIRS, links followed than GLOB_LINKS or entries read than GLOB_ENTRIES to be
     expanded (`cat /*/*/*/*/*/*`, glob_walk): the call is refused, not expanded. Its text says which bound the glob passed."""
+
+
+class TooDeep(TooSlow):
+    """A directory a command removes, moves or copies over holds more directories than HOLD_DIRS (in all, for one call), so the guard cannot look through it for a
+    project's skills or agents directory (holds_resource): the call is refused."""
 
 
 def tick():
@@ -2360,7 +2370,7 @@ def git_pathspec_reaches(pattern, head, glob, icase, literal=False):
     """The protected location a pathspec pattern can take, read below the real directory head of its literal head as git matches it (pathspec_tokens), None
     when it can take none, False when pathspec_tokens does not read the pattern. Checked: head itself (a pattern below a protected location takes it), every
     protected root below head by its path, the names that start like the ref journal or the registry in a state directory at or below head (journal_sibling:
-    a pattern that can match such a name takes one), and the entries of head that the walk of a write glob judges (could_protect), which find a project's skills and
+    a pattern that can match such a name takes one), and the entries of head that the walk of a removal glob judges (could_take), which find a project's skills and
     agents directories and a link to a protected location: an entry that is or leads into one by itself, else each root and each skills or agents directory
     below it. Any pattern can match a path below a directory, so a protected directory is taken by * and by *.o (they match its files); a protected file only
     by a pattern that matches it or a directory above it."""
@@ -2382,7 +2392,7 @@ def git_pathspec_reaches(pattern, head, glob, icase, literal=False):
                 rel = os.path.normpath(os.path.join(os.path.relpath(st, head), name))
                 if pathspec_takes(toks, rel, glob, icase, False, prefix=True):
                     return os.path.join(st, name)
-    for got, real in glob_walk(os.path.join(re.sub(r"([*?\[])", r"[\1]", head), "*"), keep=could_protect):
+    for got, real in glob_walk(os.path.join(re.sub(r"([*?\[])", r"[\1]", head), "*"), keep=could_take):
         tick()
         root = protected(real, True)
         if not root:
@@ -2658,7 +2668,8 @@ def glob_reaches(pattern, destructive):
     it would be), each by its real path with the predicate a path written out gets (protected: the roots, the journal's siblings, a project's skills and agents
     directories found by their components): the links among them are followed, so a symbolic link the glob matches (`l*` and a link in the clone to the runtime's
     configuration directory, or to the directory of another project that holds its skills or agents directory) leads where it points, as the link written out does. The walk is bounded by the directories it looks into and the links it
-    follows; of the plain entries the last component matches only those that can be protected are judged (could_protect)."""
+    follows; of the plain entries the last component matches only those that can be protected are judged (could_protect; for a destructive command could_take,
+    which adds the directories that hold a project's skills or agents directory)."""
     pp = [c for c in pattern.split("/") if c]
     for root in protected_roots():
         rp = [c for c in root.split("/") if c]
@@ -2667,7 +2678,7 @@ def glob_reaches(pattern, destructive):
             return root
     if not any(has_glob(c) for c in pp):
         return None
-    for got, real in glob_walk("/" + "/".join(pp), keep=could_protect, missing=True):
+    for got, real in glob_walk("/" + "/".join(pp), keep=could_take if destructive else could_protect, missing=True):
         tick()
         root = protected(real, destructive)
         if root:
@@ -2686,6 +2697,23 @@ def could_protect(real, linked=False):
         return None
     names = {c for comps in resource_dirs()[0] for c in comps}
     return True if any(p in names for p in real.split(os.sep)) else names
+
+
+class Holders:
+    """The names of the entries of a directory that could_take keeps: those of could_protect, and each directory that holds a project's skills or agents
+    directory (holds_resource), asked of a name only when the glob matches it."""
+    def __init__(self, real, names):
+        self.real, self.names = real, names
+
+    def __contains__(self, n):
+        return n in self.names or bool(holds_resource(os.path.join(self.real, n)))
+
+
+def could_take(real, linked=False):
+    """keep of glob_walk for a command that takes a directory it names away whole (rm -rf, mv, a git pathspec) or copies over it: what could_protect keeps,
+    and each plain directory that holds a project's skills or agents directory at any depth (`rm -rf TOP/p*` takes the skills directory of TOP/proj, as `rm -rf TOP/proj` does)."""
+    keep = could_protect(real, linked)
+    return keep if keep is True or keep is None else Holders(real, keep)
 
 
 def glob_pattern(word, here, view=(unmask, globform)):
@@ -3351,7 +3379,7 @@ def glob_walk(pattern, here=None, keep=None, missing=False):
                     got = follow(os.path.join(real, n))
                     if rest and not os.path.isdir(got):
                         continue
-                elif plain is None or (plain is not True and n not in plain) or not match(n):
+                elif plain is None or not match(n) or (plain is not True and n not in plain):
                     continue
                 elif rest and not e.is_dir(follow_symlinks=False):     # nothing is below a file
                     continue
@@ -3569,8 +3597,8 @@ def in_clone(full):
 @functools.cache                                     # the files do not change while one command is judged
 def protected(full, destructive=False):
     """The protected location a real path belongs to, or None. A destructive command (rm, mv) also reaches a directory
-    that holds one. A project's own skills and agents directories (.claude/skills and .claude/agents for Claude Code; resource_dirs
-    has the others) are found by their path components, wherever the project is; the repository's `skills/` directory is not
+    that holds one, at any depth below it. A project's own skills and agents directories (.claude/skills and .claude/agents for Claude Code; resource_dirs
+    has the others) are found by their path components, wherever the project is (below a directory that is taken away, by holds_resource); the repository's `skills/` directory is not
     protected, nor is anything inside the run's clone (see in_clone) unless it resolves into a named root."""
     for r in protected_roots():
         if inside(full, r) or (destructive and inside(r, full)):
@@ -3588,6 +3616,46 @@ def protected(full, destructive=False):
         # a destructive command on a directory above one of them: rm -rf .claude, with .claude/skills in it
         if destructive and any(tuple(parts[-m:]) == comps[:m] and os.path.isdir(os.path.join(full, *comps[m:])) for m in range(1, n)):
             return "/".join(comps)
+    return holds_resource(full) if destructive else None   # rm -rf PROJ, mv PROJ /tmp/x: the skills directory of PROJ goes with it
+
+
+_HOLD = [HOLD_DIRS]                                          # the directories holds_resource may still look into for this call (clear_caches)
+
+
+def holds_resource(full):
+    """The first project's skills or agents directory (resource_dirs, by its components) below the real directory full that is not in a run's clone, else None.
+    The walk does not follow a symbolic link (rm, mv and a copy over the directory take the link, not what it leads to) and does not go into the clone of a
+    run (its skills are the work product). It looks into HOLD_DIRS directories at most in one call, the directories of every path judged together: past
+    that the call is refused (TooDeep), since the directory could hold one past the bound."""
+    if not os.path.isdir(full) or os.path.islink(full):
+        return None
+    heads = {}
+    for comps in resource_dirs()[0]:
+        heads.setdefault(comps[0], []).append(comps[1:])
+    todo = [full]
+    while todo:
+        d = todo.pop()
+        _HOLD[0] -= 1
+        if _HOLD[0] < 0:
+            raise TooDeep("more than %d directories below %s" % (HOLD_DIRS, full))
+        tick()
+        try:
+            it = os.scandir(d)
+        except OSError:
+            continue
+        with it:
+            for e in it:
+                try:
+                    if not e.is_dir(follow_symlinks=False):
+                        continue
+                except OSError:
+                    continue
+                for rest in heads.get(e.name, ()):
+                    found = os.path.join(e.path, *rest)
+                    if os.path.isdir(found) and not in_clone(found):
+                        return found
+                if not (e.name == "clone" and is_run(d)):
+                    todo.append(e.path)
     return None
 
 
@@ -4562,7 +4630,7 @@ def protected_write(toks, i, here):
         for a in links:
             tick()
             for one in brace_expand(a):
-                for word in [one] + glob_words(one, here, None if away else could_protect):   # a glob source: each word the shell makes of it, judged as the source written out (h?/skills as hl/skills)
+                for word in [one] + glob_words(one, here, None if away else could_take):   # a glob source: each word the shell makes of it, judged as the source written out (h?/skills as hl/skills)
                     heres = [here] + ([beside] if not word.startswith(("/", "~")) else [])
                     root = next((r for r in (protected(resolve(h, word), True) for h in heres) if r), None)
                     if root and root not in key_dirs():          # a link to the credentials directory is the signing key's own refusal (key_read), with its own reason
@@ -4573,6 +4641,7 @@ def protected_write(toks, i, here):
         if not dest or dest.startswith("-") and dest != "-":
             continue
         for one in brace_expand(dest):                       # cp a DIR/{x,packs}/: each word it stands for
+            over = what in COPY_OVER and copy_over(prog, rest, one, here)    # a copy into (or over) the directory: judged as mv judges its destination
             why = glob_root(what, one, here)
             if why:
                 return why
@@ -4582,9 +4651,9 @@ def protected_write(toks, i, here):
             if what == "git config --file" and not in_clone(full):
                 return OwnReason("git config --file %s writes a git configuration file outside the clone (a path in GIT_CONFIG_GLOBAL or an include can make git read it); "
                                  "a member changes the configuration of its clone only" % dest)
-            root = protected(full, takes_whole(what) or what == "find -delete")
-            if root and what == "mv" and protected(full) is None and fits_beside(move_places(rest), one, full, here, lambda p: protected(p, True)):
-                continue                                     # only a directory above the protected location, and what is moved into it neither is, holds nor meets one
+            if (what == "mv" or over) and protected(full) is None and fits_beside(copy_places(prog, rest, here), one, full, here, lambda p: protected(p, True)):
+                continue                                     # only a directory above the protected location, and what is moved or copied into it neither is, holds nor meets one
+            root = protected(full, takes_whole(what) or what == "find -delete" or over)
             if root:
                 return refusal_text(what, dest, root)
     return None
@@ -4606,6 +4675,48 @@ def move_places(rest):
                 drop.add(k + 1)                                  # the value is the next word, not an operand to move
     args = operands([t for k, t in enumerate(rest) if k not in drop])
     return (dirs, args) if dirs else (args[-1:], args[:-1])
+
+
+COPY_CONTENTS = 1000                                         # the entries of a source directory whose content a copy merges (SRC/.) that are judged one by one; a larger one takes the directory's place
+
+
+def copy_places(prog, rest, here):
+    """(directories, sources) of an mv or a copy (cp, install, rsync, ditto), as move_places reads them. A source whose content a copy merges into the directory
+    (SRC/. or ., a source of rsync that ends in /, a directory ditto copies, the directory cp or install -T copies) stands for the entries it holds (copy_contents),
+    each copied under its own name. rsync with a --del option removes what the source does not hold, and a file copied with -T takes the place of the directory:
+    their source is "", which fits nowhere (fits_beside). rsync has
+    no -t DIR (its -t keeps times) and no -T DIR of that sense: its last operand is the directory. mv -T is move_places' ([], [])."""
+    args = operands(rest)
+    if prog == "rsync":
+        if any(t.startswith("--del") for t in rest):
+            return args[-1:], [""] if args[:-1] else []
+        dirs, sources = args[-1:], [a + "." if a.endswith("/") else a for a in args[:-1]]
+    elif prog == "ditto":
+        dirs, sources = args[-1:], [a.rstrip("/") + "/." if os.path.isdir(resolve(here, a)) else a for a in args[:-1]]
+    elif prog != "mv" and any(t == "--no-target-directory" or re.match(r"^-[A-Za-z]*T", t) for t in rest):
+        dirs, sources = args[-1:], [a.rstrip("/") + "/." if os.path.isdir(resolve(here, a)) else "" for a in args[:-1]]   # a file takes the directory's place
+    else:
+        dirs, sources = move_places(rest)
+    return dirs, sources if prog == "mv" else [c for a in sources for c in copy_contents(a, here)]
+
+
+def copy_contents(word, here):
+    """The sources a copy of the word stands for: the word itself, or for SRC/. and . the entries of SRC (SRC/NAME each), whose names are the ones made in the
+    directory; none when SRC is not there or cannot be read (the copy copies nothing), the word as it is (a name that fits nowhere) when SRC holds more than
+    COPY_CONTENTS entries."""
+    if os.path.basename(word) != ".":
+        return [word]
+    try:
+        names = os.listdir(resolve(here, word))
+    except OSError:
+        return []
+    return [os.path.join(word[:-1], n) for n in names] if len(names) <= COPY_CONTENTS else [word]
+
+
+def copy_over(prog, rest, one, here):
+    """True when the word one is the directory a copy (cp, install, rsync, ditto) copies into or over, not one of its sources (cp -t DIR SRC names SRC last)."""
+    dirs, sources = copy_places(prog, rest, here)
+    return bool(sources) and any(one in brace_expand(d) for d in dirs)
 
 
 def fits_beside(moves, one, full, here, taken):
@@ -4957,6 +5068,7 @@ def mcp_refusal(call):
 def clear_caches():
     """Forget what was read from the files and the environment: a call is judged from one reading of them (a hook is one call; a test judges many)."""
     _BRACE_WORK[0] = 0
+    _HOLD[0] = HOLD_DIRS
     for cache in (_RESOURCE_DIRS, _ROOTS, _KEY_DIRS, _STATE):          # read from the library, the environment and the state: a judge that outlives one call must not keep them
         cache.clear()
     for f in (line_assignments, real_dir, resolve, run_like, in_a_clone, run_dir, protected, key_named, ability_of, run_class, brace_expand, run_tmps, tmp_run, pass_writes):
@@ -4978,6 +5090,9 @@ def judge(call):
     except TooNested:
         return ("qargi guard: substitutions nested more than %d deep cannot be checked in the time the hook has, so the command is not available to an agent. "
                 "Write it in parts." % MAX_NESTED)
+    except TooDeep as e:
+        return ("qargi guard: a directory this command removes, moves or copies over holds too many directories to look through for a project's skills or agents directory (%s), "
+                "so it is not available to an agent. Remove or move its parts." % e)
     except TooBroad as e:
         return ("qargi guard: a glob in this command names too many directories to check (%s), so it is not available to an agent. "
                 "Write a narrower path." % e)

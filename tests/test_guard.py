@@ -8254,5 +8254,72 @@ class GitPathspecMatching(HookCase):
         self.assertEqual(self.not_allowed(["git -C %s clean -f -- ':(glob)*/x*'" % t, "git -C %s clean -f -- ':(glob)x*'" % st], self.clone), [])
 
 
+
+class ParentsOfProtected(HookCase):
+    """A command that takes a directory away whole (rm -rf, rmdir, mv, rename, find -delete, a git pathspec) takes every project's skills or agents directory below
+    it: protected() named a project's .claude/skills only by its components and the directory right above it (.claude), so `rm -rf PROJ` and `mv PROJ /tmp/x`
+    were allowed while `rm -rf PROJ/.claude` was refused. A copy into or over a directory above one (cp, install, rsync, ditto) is judged as mv judges its
+    destination: allowed when what is copied into it neither is, holds nor meets the place (the content a copy merges, SRC/., rsync SRC/, ditto and -T, entry
+    by entry), refused otherwise and for rsync --delete. The base is ThirdReview's run directory."""
+    tearDown, env, call, table, not_refused, not_allowed = (ThirdReview.tearDown, ThirdReview.env, ThirdReview.call, ThirdReview.table, ThirdReview.not_refused,
+                                                            ThirdReview.not_allowed)
+
+    def setUp(self):
+        ThirdReview.setUp(self)
+        for d in ("top/proj/.claude/skills/s", "top/proj/src/x", "top/deep/a/b/proj/.claude/agents", "top/plain/x", "top/holder/.claude/skills/q", "top/side/n",
+                  "scr/qargi.other/clone/.claude/skills/w", "scr/qargi.other/out", "run/clone/w/.claude/skills/z"):
+            os.makedirs(os.path.join(self.t, d))
+        for name in ("scr/qargi.other/ability", "scr/qargi.other/refs.before", "top/plain/f", "top/a"):
+            with open(os.path.join(self.t, name), "w") as f:
+                f.write("x\n")
+        self.top = os.path.join(self.t, "top")
+
+    def fill(self, cmds):
+        return [c.format(top=self.top, proj=os.path.join(self.top, "proj"), t=self.t, home=self.home) for c in cmds]
+
+    def test_a_directory_that_holds_a_projects_skills_or_agents_directory_is_not_taken_away(self):
+        bad = self.fill(("rm -rf {proj}", "rm -rf {proj}/", "rm -rf {proj}/.", "rm -r {top}/deep", "rm -rf {top}/deep/a", "rmdir {proj}", "mv {proj} /tmp/gone",
+                         "mv {top}/deep {top}/deep2", "mv -t {top}/side {proj}", "rename proj gone {proj}", "find {proj} -delete", "find {top}/deep -exec rm -rf {{}} +",
+                         "cd {top} && rm -rf proj", "rm -rf {top}/p*", "rm -rf {top}/d*/a", "mv {top}/d?ep /tmp/gone", "git -C {top}/deep rm -rq -- '*'",
+                         "git -C {top} clean -fdx -- 'd*'", "ln -s {proj} mylink"))
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        r = self.call("Bash", {"command": "rm -rf %s" % os.path.join(self.top, "deep")})
+        self.assertIn(os.path.join(self.top, "deep", "a", "b", "proj", ".claude", "agents"), r.stderr)
+        ok = self.fill(("rm -rf {proj}/src", "rm -rf {top}/plain", "rm -rf {top}/pl*", "mv {proj}/src /tmp/gone", "rm -rf {top}/side {top}/plain", "rm -rf %s/w" % self.clone,
+                        "rm -rf {t}/scr", "git -C {top}/deep rm -rq -- 'b*'", "rm -rf {top}/deep/a/b/proj/src", "mv {top}/a {proj}", "mv {top}/plain/f {top}/deep"))
+        self.assertEqual(self.not_allowed(ok), [])
+
+    def test_a_copy_into_a_directory_above_a_protected_location_is_judged_as_a_move_is(self):
+        bad = self.fill(("cp -r {top}/holder/. {proj}", "cp -rT {top}/holder {proj}", "cp -r --no-target-directory {top}/holder {proj}", "rsync -a {top}/holder/ {proj}/",
+                         "ditto {top}/holder {proj}", "cp -rt {proj} {top}/holder/.", "cp -r --target-directory={proj} {top}/holder/.", "cp -r {top}/holder/. {home}",
+                         "rsync -a {top}/holder/ {home}/", "cd {top}/holder && cp -r . {proj}", "rsync -a --delete {top}/plain/ {proj}", "rsync -a --delete-after {top}/plain/ {home}/",
+                         "install -T {top}/a {proj}", "cp -r {top}/holder {top}/deep", "cp -r {top}/holder {home}/", "cp -r {top}/holder/.claude/skills {proj}/.claude"))
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        ok = self.fill(("cp {top}/a {proj}", "cp -r {top}/plain {proj}", "rsync -a {top}/plain {proj}/", "install -m 644 {top}/a {proj}", "cp {top}/a {home}",
+                        "cp -r {top}/plain {home}/", "cp -t {top}/side {proj}/src/x", "install -d {proj}", "cp {top}/a {proj}/.claude", "cp -r {proj}/src {top}/side",
+                        "cp -r {top}/plain/. {proj}", "cp -rT {top}/plain {proj}", "rsync -a {top}/plain/ {proj}/", "ditto {top}/plain {proj}", "rsync -a {top}/plain/ {home}/",
+                        "rsync -a --delete {top}/plain/ {top}/side/", "cp -r {top}/plain/. {top}/side"))
+        self.assertEqual(self.not_allowed(ok), [])
+
+    def test_the_walk_below_a_directory_is_bounded(self):
+        """holds_resource looks into HOLD_DIRS directories in all for one call: past that the call is refused, since the directory could hold one past the bound."""
+        wide = os.path.join(self.top, "wide")
+        for k in range(40):
+            os.makedirs(os.path.join(wide, "d%02d" % k, "e"))
+        G = self.J.m
+        before = G.HOLD_DIRS
+        G.HOLD_DIRS = 50
+        try:
+            r = self.call("Bash", {"command": "rm -rf %s" % wide})
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("holds too many directories", r.stderr)
+            self.assertEqual(self.call("Bash", {"command": "rm -rf %s/d01" % wide}).returncode, 0)
+        finally:
+            G.HOLD_DIRS = before
+        self.assertEqual(self.call("Bash", {"command": "rm -rf %s" % wide}).returncode, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
