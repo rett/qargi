@@ -2260,11 +2260,26 @@ PATHSPEC_MAGIC_READ = {"top", "glob", "icase", "literal", "exclude"}   # the mag
 PATHSPEC_UNREAD = re.compile(r"[$`{}()\\-]")       # in a pathspec: a variable, a substitution, a brace, an extglob, an escape or a private character, which git_pathspec_reaches does not read
 
 
+def wild_bytes(s):
+    """s with one character for each byte of it (its UTF-8 form, a byte of a name that is not UTF-8 as that byte), as git's wildmatch reads a pathspec and a
+    path a byte at a time: ? matches one byte of é. None when s has a character that is no such byte or UTF-8 (a lone surrogate)."""
+    try:
+        return s.encode("utf-8", "surrogateescape").decode("latin-1")
+    except UnicodeEncodeError:
+        return None
+
+
+def ascii_cases(c):
+    """The character c in each case git gives it when it ignores the case: an ASCII letter in both, any other character (a byte of a name in another
+    script too) only as it is."""
+    return {c, c.lower(), c.upper()} if c.isascii() and c.isalpha() else {c}
+
+
 def pathspec_tokens(pattern, glob, literal):
     """The pattern of a pathspec below its literal head as git's wildmatch reads it, as a list of tokens, or None for a form not read here (a class with no
     end). ("lit", c) is one character, ("one",) is ?, ("class", negated, items) is [...], ("star",) is * (inside one component under :(glob)), ("any",) is a
     ** that ends the pattern after a / (any text), ("dirs",) is **/ at the start or after a / (no text, or any text that ends with a /). A token matches
-    at least what git's does: a class matches a / too, and a [:name:] in it any character."""
+    at least what git's does: a class matches a / too, and a [:name:] in it any character. A character is a byte (wild_bytes)."""
     toks, k = [], 0
     while k < len(pattern):
         c = pattern[k]
@@ -2311,7 +2326,9 @@ def pathspec_tokens(pattern, glob, literal):
 
 
 def pathspec_step(toks, states, c, glob, icase):
-    """The states of the matcher of pathspec_tokens after the character c, from the states before it (closed under the tokens that match no text)."""
+    """The states of the matcher of pathspec_tokens after the character c, from the states before it (closed under the tokens that match no text). With icase
+    a token matches c when it matches c read with its case (git without icase) or c in another case (ascii_cases), so a negated class matches c when c in
+    any case lies outside it: [!C] matches c, which git matches with the case read."""
     out = set()
     for s in states:
         if s == len(toks):
@@ -2319,13 +2336,12 @@ def pathspec_step(toks, states, c, glob, icase):
         t = toks[s]
         kind = t[0]
         if kind == "lit":
-            hit = t[1] == c or (icase and t[1].lower() == c.lower())
+            hit = t[1] == c or (icase and t[1] in ascii_cases(c))
         elif kind == "one":
             hit = not (glob and c == "/")
         elif kind == "class":
-            cs = {c, c.lower(), c.upper()} if icase else {c}
-            inside_ = any(item is None or any(item[0] <= x <= item[1] for x in cs) for item in t[2])
-            hit = inside_ != t[1] or any(item is None for item in t[2])
+            ins = [any(item is None or item[0] <= x <= item[1] for item in t[2]) for x in (ascii_cases(c) if icase else {c})]
+            hit = (not all(ins) if t[1] else any(ins)) or any(item is None for item in t[2])
         elif kind == "star":
             hit = False
             if not (glob and c == "/"):
@@ -2353,8 +2369,11 @@ def pathspec_takes(toks, rel, glob, icase, below, prefix=False):
     """True when a pathspec pattern (pathspec_tokens, read from a directory D) takes the path rel below D or something in it: the pattern matches rel, or a
     directory above it (with or without its final /: git takes a directory it matches whole), or, when below (rel is a directory, or not there), a path
     below rel (the pattern can still match after rel/). With prefix, the last component of rel is the start of a name (the journal's siblings,
-    ref-journal.jsonl.1): the pattern takes one when it can still match after it."""
+    ref-journal.jsonl.1): the pattern takes one when it can still match after it. rel is read a byte at a time (wild_bytes), as the pattern is."""
     states = pathspec_close(toks, {0})
+    rel = wild_bytes(rel)
+    if rel is None:
+        return True
     text = rel if prefix else rel + "/"
     for n, c in enumerate(text):
         if c == "/" and len(toks) in states:
@@ -2375,7 +2394,8 @@ def git_pathspec_reaches(pattern, head, glob, icase, literal=False):
     agents directories and a link to a protected location: an entry that is or leads into one by itself, else each root and each skills or agents directory
     below it. Any pattern can match a path below a directory, so a protected directory is taken by * and by *.o (they match its files); a protected file only
     by a pattern that matches it or a directory above it."""
-    toks = pathspec_tokens(pattern, glob, literal)
+    pattern = wild_bytes(pattern)
+    toks = None if pattern is None else pathspec_tokens(pattern, glob, literal)
     if toks is None:
         return False
     within = protected(head)

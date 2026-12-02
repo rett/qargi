@@ -8162,6 +8162,32 @@ class GitPathspecs(HookCase):
         self.assertEqual(self.not_allowed(["git rm -r '*'", "git rm -r .claude"]), [])
         self.assertEqual(self.not_refused(["git -C %s rm -r '*'" % self.proj, "git -C %s rm -r .claude" % self.proj]), [])
 
+    def test_a_negated_class_matches_a_character_whose_other_case_it_holds(self):
+        """The guard cannot tell whether git matches a pathspec with its case ignored, so it takes both readings: [!C] matches c (git, reading the case,
+        finds c outside the class), as [C] matches c (with the case ignored). Only ASCII letters have another case, as in git."""
+        p = self.proj
+        bad = ["git -C %s clean -fdx -- '.[!C]laude'" % p, "git -C %s clean -fdx -- '.[^C]laude/skills'" % p, "git -C %s rm -r '.[!C]laude'" % p,
+               "git -C %s restore -- '.[!C]l[!A]ude/skills'" % p, "git -C %s rm -r '.claude/[!S]kills'" % p, "git -C %s rm -r '.[!C]laude/[^S]kills/s'" % p,
+               "git -C %s clean -f -- '.[C]laude'" % p, "git -C %s rm -r '.[[:upper:]]laude'" % p]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        self.assertEqual(self.not_allowed(["git -C %s rm -r '.[!c]x*'" % p, "git -C %s rm -r 's[!R]c'" % p, "git -C %s rm -r '[!.]rc'" % p]), [])
+
+    def test_a_pathspec_is_matched_byte_by_byte(self):
+        """git's wildmatch reads a pathspec and a path a byte at a time: ? and a class match one byte, so ?? matches a directory é (two bytes in UTF-8) and ?
+        does not, while ? matches a directory named by one byte that is not UTF-8. Checked with git: `git ls-files -- '??/x'` lists é/x, `'?/x'` does not."""
+        p = self.proj
+        os.makedirs(os.path.join(p, "é", ".claude", "skills", "s"))
+        bad = ["git -C %s clean -fdx -- '??/.claude'" % p, "git -C %s rm -r -- '??/.claude/skills'" % p, "git -C %s rm -r '?[!x]/.claude'" % p,
+               "git -C %s rm -r ':(glob)??/.claude'" % p, "git -C %s rm -r '[!x]?/.claude'" % p]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        self.assertEqual(self.not_allowed(["git -C %s clean -fdx -- '?/.claude'" % p, "git -C %s rm -r ':(glob)?/.claude'" % p, "git -C %s rm -r '[!x]/.claude'" % p]), [])
+        raw = os.path.join(self.t, "raw")
+        os.makedirs(os.path.join(os.fsencode(raw), b"\xff", b".claude", b"skills"))
+        os.makedirs(os.path.join(raw, ".git"))
+        self.assertEqual(self.not_refused(["git -C %s clean -fdx -- '?/.claude'" % raw, "git -C %s rm -r ':(glob)[!x]/.claude/skills'" % raw]), [])
+
 
 class GitPathspecMatching(HookCase):
     """A pathspec is judged by what git matches with it, not by the directory its literal head names: without :(glob) a pattern is matched against the whole
