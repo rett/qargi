@@ -5,7 +5,7 @@ keys are as intended, each job's timeout is not below what the manifest's budget
 recomputed here), and tests/durations.txt balances five shards (the slowest shard plans at most 1.3 times the fastest).
 Run: python3 tests/test_ci.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import math, os, re, shutil, subprocess, tempfile, unittest
+import ast, math, os, re, shutil, subprocess, tempfile, unittest
 import unittest.mock
 
 try:
@@ -51,6 +51,67 @@ def shard_totals(*extra):
 def text(path):
     with open(path) as f:
         return f.read()
+
+
+def case_classes(source):
+    """The names of the TestCase classes of a python test file that have tests (a test_ method of their own or of a class they extend)."""
+    tree = ast.parse(source)
+    classes = {c.name: c for c in tree.body if isinstance(c, ast.ClassDef)}
+
+    def base_names(name):
+        return [b.id if isinstance(b, ast.Name) else b.attr if isinstance(b, ast.Attribute) else "" for b in classes[name].bases]
+
+    def lineage(name, seen=()):   # the class and the classes of the file it extends
+        if name not in classes or name in seen:
+            return []
+        return [name] + [a for b in base_names(name) for a in lineage(b, seen + (name,))]
+
+    def is_case(name):
+        return any(b == "TestCase" for n in lineage(name) for b in base_names(n))
+
+    def has_tests(name):
+        return any(isinstance(f, ast.FunctionDef) and f.name.startswith("test") for n in lineage(name) for f in classes[n].body)
+
+    return sorted(n for n in classes if is_case(n) and has_tests(n))
+
+
+def split_problems(manifest, read):
+    """What is wrong with the test files tests/suite.txt runs in parts. A file is run in parts when the manifest names it only with
+    arguments, never alone: a python unittest file with the names of TestCase classes (each step a group of classes), a shell file with
+    one part name (each step one part). Every class of the file that has tests, or every part its `PARTS="..."` line declares, is named by
+    exactly one step, and a step names nothing else, so a class or a part added to the file cannot be left out of the suite silently.
+    manifest: the text of tests/suite.txt; read: a function from a tests/ path to the file's text. Returns a list of messages."""
+    alone, parts = set(), {}
+    for line in manifest.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        words = line.split("|")[4].split()
+        if len(words) < 2 or words[0] not in ("python3", "bash") or not re.fullmatch(r"tests/test_[^/]+\.(py|sh)", words[1]):
+            continue
+        if len(words) == 2:
+            alone.add(words[1])
+        else:
+            parts.setdefault(words[1], []).append(words[2:])
+    problems = []
+    for path, steps in sorted(parts.items()):
+        if path in alone:
+            continue   # the whole file is a step: a step with arguments runs a selection of it again (as the fast tier's does)
+        named = [w for s in steps for w in s]
+        if path.endswith(".py"):
+            want, what = case_classes(read(path)), "class"
+        else:
+            m = re.search(r'^PARTS="([^"]*)"', read(path), re.M)
+            if not m:
+                problems.append('%s is run in parts but declares no PARTS="..." line' % path)
+                continue
+            want, what = m.group(1).split(), "part"
+            problems += ["%s: a step names %s, not one part" % (path, " ".join(s)) for s in steps if len(s) != 1]
+        for n in sorted(set(want) | set(named)):
+            if n not in want:
+                problems.append("%s: a step names %s, which is no %s of the file" % (path, n, what))
+            elif named.count(n) != 1:
+                problems.append("%s: the %s %s is named by %d steps, not exactly one" % (path, what, n, named.count(n)))
+    return problems
 
 
 class Workflow(unittest.TestCase):
@@ -542,6 +603,33 @@ class Manifest(unittest.TestCase):
             self.assertGreaterEqual(int(f[2]), SLOW * int(f[3]), "the timeout is below the slow limit: " + l)
             n += 1
         self.assertGreater(n, 100)
+
+    def test_a_file_run_in_parts_has_every_part_in_exactly_one_step(self):
+        self.assertEqual(split_problems(text(os.path.join(ROOT, "tests", "suite.txt")), lambda p: text(os.path.join(ROOT, p))), [])
+
+    def test_the_parts_check_finds_a_part_left_out_named_twice_or_unknown(self):
+        files = {
+            "tests/test_u.py": "import unittest\nclass Fixture(unittest.TestCase):\n    def setUp(self): pass\n"
+                               "class One(Fixture):\n    def test_a(self): pass\nclass Two(Fixture):\n    def test_b(self): pass\n"
+                               "class Three(One):\n    pass\n",
+            "tests/test_s.sh": 'PARTS="a b"\nPART=${1:-all}\n',
+            "tests/test_n.sh": 'PART=${1:-all}\n',
+        }
+        row = "full | par | 60 | 1 | %s\n"
+        check = lambda *cmds: split_problems("".join(row % c for c in cmds), files.__getitem__)
+        self.assertEqual(case_classes(files["tests/test_u.py"]), ["One", "Three", "Two"])   # Fixture has no test; Three inherits One's
+        self.assertEqual(check("python3 tests/test_u.py One Three", "python3 tests/test_u.py Two", "bash tests/test_s.sh a",
+                               "bash tests/test_s.sh b"), [])
+        self.assertEqual(check("python3 tests/test_u.py One Two"), ["tests/test_u.py: the class Three is named by 0 steps, not exactly one"])
+        self.assertEqual(check("python3 tests/test_u.py One Three", "python3 tests/test_u.py Two Three", "python3 tests/test_u.py Four"),
+                         ["tests/test_u.py: a step names Four, which is no class of the file",
+                          "tests/test_u.py: the class Three is named by 2 steps, not exactly one"])
+        self.assertEqual(check("bash tests/test_s.sh a"), ["tests/test_s.sh: the part b is named by 0 steps, not exactly one"])
+        self.assertEqual(check("bash tests/test_s.sh a b", "bash tests/test_s.sh c"),
+                         ["tests/test_s.sh: a step names a b, not one part", "tests/test_s.sh: a step names c, which is no part of the file"])
+        self.assertEqual(check("bash tests/test_n.sh a"), ['tests/test_n.sh is run in parts but declares no PARTS="..." line'])
+        # a file that is also a step of its own is not run in parts: a step with arguments repeats a selection of it
+        self.assertEqual(check("python3 tests/test_u.py", "python3 tests/test_u.py One", "bash tests/test_s.sh", "bash tests/test_s.sh a"), [])
 
 
 class Durations(unittest.TestCase):

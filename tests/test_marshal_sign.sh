@@ -36,8 +36,9 @@
 #   - the verification of a record gives up in well under 60 seconds when ssh-keygen hangs (the test hangs it for 60 s and allows 90).
 #   - the "member run" and the exit status 2 with "member" on stderr are the ones of test_marshal_refs.sh.
 set -u
+PARTS="main review-a review-b"   # the suite runs each part as a step of its own; tests/test_ci.py checks that tests/suite.txt names each once
 PART=${1:-all}
-case $PART in all|main|review-a|review-b) ;; *) echo "usage: tests/test_marshal_sign.sh [all|main|review-a|review-b]" >&2; exit 2;; esac
+[[ $PART =~ ^[a-z0-9-]+$ && " all $PARTS " == *" $PART "* ]] || { echo "usage: tests/test_marshal_sign.sh [all|${PARTS// /|}]" >&2; exit 2; }
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
