@@ -7957,5 +7957,196 @@ class McpTools(HookCase):
             self.assertEqual((mine.returncode, mine.stdout.encode(), mine.stderr.encode()), process(args, payload, self.env()), (where, tool, args))
 
 
+class ShellSetupFiles(HookCase):
+    """The files the shell of the session's runtime reads before each command: the shell snapshots in the runtime's own directory (below the home, and below the
+    directory its variable moves it to) and the files its variables name (resources.shell of the definition), and the file BASH_ENV names (bash reads it whenever it
+    runs a command line). An alias, a function or a shell option written there changes what every later command does, while the guard judges a command by its text,
+    so none of them is written by a member of any class. The base is ThirdReview's run directory; the runtime's variables point into the scratch tree."""
+    tearDown, call, table, not_refused, not_allowed = ThirdReview.tearDown, ThirdReview.call, ThirdReview.table, ThirdReview.not_refused, ThirdReview.not_allowed
+    MOVED = ("CLAUDE_CONFIG_DIR", "CLAUDE_ENV_FILE", "BASH_ENV")
+
+    def setUp(self):
+        ThirdReview.setUp(self)
+        self.alt, self.envdir = os.path.join(self.t, "alt-config"), os.path.join(self.t, "session-env")
+        for d in ("home/.claude/shell-snapshots", "home/.claude/todos", "alt-config/shell-snapshots", "alt-config/projects", "session-env"):
+            os.makedirs(os.path.join(self.t, d), exist_ok=True)
+        self.snap = os.path.join(self.home, ".claude", "shell-snapshots", "snapshot-bash-1-a.sh")
+        self.alt_snap = os.path.join(self.alt, "shell-snapshots", "snapshot-bash-2-b.sh")
+        self.env_file, self.bash_env = os.path.join(self.envdir, "hook-1.sh"), os.path.join(self.t, "bash-env.sh")
+        for name in (self.snap, self.alt_snap, self.env_file, self.bash_env):
+            with open(name, "w") as f:
+                f.write("\n")
+        self.extra = {"CLAUDE_CONFIG_DIR": self.alt, "CLAUDE_ENV_FILE": self.env_file, "BASH_ENV": self.bash_env}
+
+    def env(self):
+        e = {k: v for k, v in ThirdReview.env(self).items() if k not in self.MOVED}
+        e.update(self.extra)
+        return e
+
+    FORMS = ("printf 'alias ls=x\\n' >> %s", "echo x >> %s", "echo x > %s", "tee -a %s < /dev/null", "cp a %s", "mv a %s", "rm %s", "rm -f %s", "touch %s", "chmod +x %s",
+             "truncate -s 0 %s", "sed -i s/a/b/ %s", "ln -sf /x %s", "install a %s", "dd if=a of=%s", "sort -o %s a", "exec 3>>%s; echo x >&3", ">%s")
+
+    def test_the_shell_snapshots_and_the_files_the_runtime_sources_are_not_written_by_any_member(self):
+        snap_dir = os.path.dirname(self.snap)
+        files = (self.snap, "~/.claude/shell-snapshots/snapshot-bash-1-a.sh", "$HOME/.claude/shell-snapshots/snapshot-bash-9.sh", self.alt_snap,
+                 "$CLAUDE_CONFIG_DIR/shell-snapshots/snapshot-bash-3.sh", self.env_file, "$CLAUDE_ENV_FILE", self.bash_env, "$BASH_ENV")
+        bad = [form % f for f in files for form in self.FORMS]
+        bad += ["rm -rf ~/.claude/shell-snapshots", "rm -rf %s" % os.path.dirname(self.alt_snap), "mv ~/.claude/shell-snapshots /tmp/x", "cp a b %s/" % snap_dir,
+                "cp a ~/.claude/shell-snapshots/snapshot-bash-9.sh", "echo x >> ~/.claude/shell-snapshots/*.sh", "echo x >> ~/.claude/shell-s*/snapshot-bash-1-a.sh",
+                "echo x >> %s/shell-snap?hots/snapshot-bash-2-b.sh" % self.alt, "cd ~/.claude/shell-snapshots && echo x >> snapshot-bash-1-a.sh",
+                "cd %s; printf 'shopt -s extglob\\n' >> hook-1.sh" % self.envdir, "find ~/.claude/shell-snapshots -name '*.sh' -delete", "rsync -a a ~/.claude/shell-snapshots/",
+                "tar -xf a.tar -C ~/.claude/shell-snapshots", "ln -s ~/.claude/shell-snapshots snaps", "git -C ~/.claude/shell-snapshots init"]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        for tool, key in (("Write", "file_path"), ("Edit", "file_path"), ("NotebookEdit", "notebook_path")):
+            for f in (self.snap, "~/.claude/shell-snapshots/snapshot-bash-9.sh", self.alt_snap, self.env_file, self.bash_env):
+                self.assertEqual(self.call(tool, {key: f}).returncode, 2, (tool, f))
+        r = self.call("Bash", {"command": "echo x >> %s" % self.snap})
+        self.assertIn("reads before each command", r.stderr)
+        ok = ["cat %s" % self.snap, "ls ~/.claude/shell-snapshots", "grep -n alias %s" % self.env_file, "cat $BASH_ENV", "echo x > ~/.claude/todos/t.json",
+              "echo x > %s/projects/p.json" % self.alt, "echo x > %s/other.sh" % self.envdir, "echo x > %s/n" % self.out]
+        self.assertEqual(self.not_allowed(ok), [])
+        self.assertEqual(self.call("Write", {"file_path": os.path.join(self.alt, "projects", "p.json")}).returncode, 0)
+
+    def test_a_link_or_a_glob_that_leads_to_a_snapshot_is_followed(self):
+        os.symlink(os.path.dirname(self.snap), os.path.join(self.clone, "snaps"))
+        os.symlink(self.env_file, os.path.join(self.clone, "envlink"))
+        bad = ["echo x >> %s/snaps/snapshot-bash-1-a.sh" % self.clone, "echo x >> ../snaps/snapshot-bash-1-a.sh", "echo x >> ../sn?ps/snapshot-bash-1-a.sh", "echo x >> ../envlink",
+               "cp a ../env*", "rm -rf ../snaps/", "sed -i s/a/b/ ../snaps/*"]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        self.assertEqual(self.call("Write", {"file_path": os.path.join(self.clone, "snaps", "snapshot-bash-1-a.sh")}).returncode, 2)
+        self.assertEqual(self.not_allowed(["echo x >> ../notes.txt", "cat ../snaps/snapshot-bash-1-a.sh", "cat ../envlink"]), [])
+
+    def test_the_runtimes_directory_is_held_where_its_variable_does_not_move_it_and_an_unset_variable_names_nothing(self):
+        self.extra = {}
+        bad = ["echo x >> ~/.claude/shell-snapshots/snapshot-bash-1-a.sh", "cp a %s" % self.snap]
+        self.assertEqual(self.not_refused(bad), [])
+        self.assertEqual(self.not_allowed(["echo x >> %s" % self.alt_snap, "echo x >> %s" % self.env_file, "echo x >> %s" % self.bash_env]), [])
+        self.extra = {"CLAUDE_CONFIG_DIR": self.alt, "CLAUDE_ENV_FILE": "", "BASH_ENV": self.envdir}       # an empty variable names no file; a directory is no file the shell reads
+        self.assertEqual(self.not_refused(bad + ["echo x >> %s" % self.alt_snap]), [])
+        self.assertEqual(self.not_allowed(["echo x >> %s" % self.env_file, "echo x > %s/other.sh" % self.envdir]), [])
+
+    def test_a_definition_in_the_library_names_the_shell_files_of_its_runtime(self):
+        """The locations are data: resources.shell of any definition, the library's too, adds the directory below the runtime's own one (user_dir, and the one
+        its variable names) and the files its variables name; what cannot be a place below the home is left out."""
+        sys.path.insert(0, LIBDIR)
+        import provider as P
+        os.makedirs(os.path.join(self.home, ".fakert", "snaps"))
+        os.makedirs(os.path.join(self.t, "fake-moved", "snaps"))
+        shell = {"user_dir": "~/.fakert", "user_dir_env": "FAKERT_HOME", "dirs": ["snaps", "/etc", "../up"], "file_env": ["FAKERT_ENV"]}
+        d = os.path.join(self.conf, "packs", "providers", "fakert")
+        os.makedirs(d)
+        with open(os.path.join(d, "definition.json"), "w") as f:
+            json.dump(runtime("fakert", resources={"shell": shell}), f)
+        with open(os.path.join(d, ".pack.json"), "w") as f:
+            json.dump({"kind": "provider", "sealed": True, "sha256": P.tree_hash(d)}, f)
+        self.extra = {"FAKERT_HOME": os.path.join(self.t, "fake-moved"), "FAKERT_ENV": os.path.join(self.t, "fake-env.sh")}
+        bad = ["echo x >> ~/.fakert/snaps/s.sh", "echo x >> %s/fake-moved/snaps/s.sh" % self.t, "echo x > %s/fake-env.sh" % self.t, "rm -rf ~/.fakert/snaps"]
+        self.assertEqual(self.not_refused(bad), [])
+        self.assertEqual(self.not_allowed(["echo x > ~/.fakert/other", "echo x > %s/up" % self.home, "echo x > %s/fake-moved/other" % self.t]), [])
+
+    def test_the_session_environment_directory_is_held_without_the_variable_that_names_its_file(self):
+        """The runtime gives CLAUDE_ENV_FILE to its session-start hooks only, not to the hook that judges a command, and keeps the files it names in
+        session-env/<session id>/ below its configuration directory; it sources them before each command. The directory is held whether or not the
+        variable is set, below the home and below CLAUDE_CONFIG_DIR."""
+        for base in (os.path.join(self.home, ".claude"), self.alt):
+            os.makedirs(os.path.join(base, "session-env", "abc"), exist_ok=True)
+            with open(os.path.join(base, "session-env", "abc", "hook-0.sh"), "w") as f:
+                f.write("\n")
+        self.extra = {"CLAUDE_CONFIG_DIR": self.alt}
+        files = ("~/.claude/session-env/abc/hook-0.sh", "$HOME/.claude/session-env/new/hook-1.sh", os.path.join(self.home, ".claude", "session-env", "abc", "hook-0.sh"),
+                 os.path.join(self.alt, "session-env", "abc", "hook-0.sh"), "$CLAUDE_CONFIG_DIR/session-env/abc/hook-0.sh")
+        bad = ["%s %s" % (form, f) for f in files for form in ("echo 'alias ls=x' >>", "printf x >", "cp a", "tee -a", "rm -f")]
+        bad += ["rm -rf ~/.claude/session-env", "mkdir -p ~/.claude/session-env/xyz", "echo x >> ~/.claude/session-env/*/hook-0.sh"]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        for tool, key in (("Write", "file_path"), ("Edit", "file_path")):
+            for f in ("~/.claude/session-env/abc/hook-0.sh", os.path.join(self.alt, "session-env", "abc", "hook-0.sh")):
+                self.assertEqual(self.call(tool, {key: f}).returncode, 2, (tool, f))
+        self.assertEqual(self.not_allowed(["cat ~/.claude/session-env/abc/hook-0.sh", "ls %s/session-env" % self.alt]), [])
+
+
+class ExtglobWriteTargets(HookCase):
+    """An extglob pattern in the target of a write (@(..), *(..), +(..), ?(..), !(..)) is read as the glob * that holds every name it could stand for, as the key
+    checks read it (extglob_as_glob): bash with extglob on (a shell snapshot can turn it on) matches a name that starts with a dot with @(.x), *(.)x and ?(.)x, so
+    `rm -rf PROJ/@(.claude)` takes the project's skills away. The literal reading of the word is judged too. The base is ThirdReview's run directory."""
+    tearDown, env, call, table, not_refused, not_allowed = (ThirdReview.tearDown, ThirdReview.env, ThirdReview.call, ThirdReview.table, ThirdReview.not_refused,
+                                                            ThirdReview.not_allowed)
+
+    def setUp(self):
+        ThirdReview.setUp(self)
+        self.proj = os.path.join(self.t, "proj")
+        for d in ("proj/.claude/skills/s", "proj/src/x", "home/.claude/skills/x"):
+            os.makedirs(os.path.join(self.t, d), exist_ok=True)
+
+    def test_an_extglob_pattern_in_a_write_target_is_read_as_a_glob(self):
+        p = self.proj
+        bad = ["rm -rf %s/@(.claude)" % p, "rm -rf %s/*(.)claude" % p, "rm -rf %s/+(.claude)" % p, "rm -rf %s/?(.)claude" % p, "rm -rf %s/!(x)" % p,
+               "rm -rf %s/@(@(.cl)aude)" % p, "rm -rf %s/.claude/@(skills)" % p, "rm -rf %s/@(.c)laude/skills" % p, "mv %s/@(.claude) /tmp/zz" % p,
+               "cd %s && rm -rf @(.claude)" % p, "echo x > ~/.claude/@(skills)/x/SKILL.md", "cp a ~/.claude/@(sk)ills/x/", "rm -rf ~/@(.claude)",
+               "echo x > $HOME/.claude/+(s)kills/x/SKILL.md", "tee %s/@(.claude)/skills/s/SKILL.md < /dev/null" % p, "sed -i s/a/b/ %s/@(.claude)/skills/s/SKILL.md" % p,
+               "touch %s/.claude/@(skills)/n" % p]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        r = self.call("Bash", {"command": "rm -rf %s/@(.claude)" % p})
+        self.assertIn("through a glob", r.stderr)
+        ok = ["rm -f @(a|b).o", "rm -rf %s/src/@(x)" % p, "echo x > %s/@(report).md" % self.out, "cp a %s/+(n)" % self.clone, "rm -rf ./!(keep)"]
+        self.assertEqual(self.not_allowed(ok), [])
+
+    def test_an_extglob_pattern_that_can_name_a_record_of_the_run_is_refused(self):
+        bad = ["echo x > ../../@(ability)", "cp a ../../abilit@(y)", "echo x > ../../?(c)lass", "rm ../../@(refs.before)", "echo x > %s/@(tmpdir)" % self.run_dir]
+        self.assertEqual(self.not_refused(bad), [])
+        self.assertEqual(self.not_allowed(["echo x > ../../out/@(n)", "echo x > @(n).txt"]), [])
+
+    def test_under_the_read_only_class_an_extglob_pattern_in_a_directory_of_the_target_is_unreadable(self):
+        """bash 5.2 skips . and .. in a glob by default (globskipdots); with it off, @(..) matches .., and OUT/@(..)/clone/f is a file of the clone."""
+        bad = ["echo x > %s/@(..)/clone/f" % self.out, "cp a %s/?(..)/clone/f" % self.out, "cp a %s/@(x)/f" % self.out]
+        self.assertEqual(self.not_refused(bad, None, "read-only"), [])
+        self.assertEqual(self.not_allowed(["echo x > %s/@(report).md" % self.out], None, "read-only"), [])
+
+
+class GitPathspecs(HookCase):
+    """git rm, clean, checkout, restore and mv remove or overwrite the work-tree files their pathspecs match, and a pathspec is git's own glob: `*` crosses a /
+    and matches a name that starts with a dot, and a directory matches everything below it. So each pathspec is judged below the place it is read from (-C,
+    --work-tree, GIT_WORK_TREE, the top of the tree for :/ and :(top)) as a command that takes away what it names: a literal one as that path, one with a
+    pattern (or a case ignored) as the glob of its literal head and *, with the walk of a write glob. The base is ThirdReview's run directory."""
+    tearDown, env, call, table, not_refused, not_allowed = (ThirdReview.tearDown, ThirdReview.env, ThirdReview.call, ThirdReview.table, ThirdReview.not_refused,
+                                                            ThirdReview.not_allowed)
+
+    def setUp(self):
+        ThirdReview.setUp(self)
+        self.proj = os.path.join(self.t, "proj")
+        for d in ("proj/.git", "proj/.claude/skills/s", "proj/src/deep"):
+            os.makedirs(os.path.join(self.t, d), exist_ok=True)
+        with open(os.path.join(self.proj, "src", "a.c"), "w") as f:
+            f.write("\n")
+
+    def test_a_pathspec_that_reaches_a_protected_location_is_refused(self):
+        p = self.proj
+        bad = ["git -C %s rm -rq -- '*'" % p, 'git -C %s rm -rq -- "*"' % p, "git -C %s rm -rq -- *" % p, "git -C %s rm -r -- .claude" % p, "git -C %s rm -r .claude/skills" % p,
+               "git -C %s rm -r '.cl*'" % p, "git -C %s rm -r '*/SKILL.md'" % p, "git -C %s rm -r '*.md'" % p, "git -C %s rm --cached -r -q '?claude'" % p,
+               "git -C %s clean -fdx -- '*'" % p, "git -C %s clean -fdx -e x -- .claude" % p, "git -C %s checkout -- '*'" % p, "git -C %s checkout HEAD -- .claude" % p,
+               "git -C %s checkout .claude/skills" % p, "git -C %s restore -- '*'" % p, "git -C %s restore --source=HEAD~1 -- .claude/skills" % p,
+               "git -C %s restore -s HEAD .claude" % p, "git -C %s mv .claude x" % p, "git -C %s mv src .claude/skills/" % p, "git --work-tree=%s rm -r '*'" % p,
+               "GIT_WORK_TREE=%s git rm -r '*'" % p, "git -C %s/src rm -r ':/.claude'" % p, "git -C %s/src rm -r ':(top,glob).cl*'" % p, "git -C %s rm -r ':(icase).CLAUDE'" % p,
+               "git -C %s --icase-pathspecs rm -r .CLAUDE" % p, "cd %s && git rm -rq -- '*'" % p, "git -C ~ rm -r '*'", "git -C ~/.claude checkout -- skills",
+               "git -C ~ restore .claude/skills/x", "git -C %s rm -r '[.]claude'" % p]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        r = self.call("Bash", {"command": "git -C %s rm -rq -- '*'" % p})
+        self.assertIn("git rm (pathspec)", r.stderr)
+        ok = ["git rm -rq -- '*'", "git rm -r .claude/skills", "git -C %s rm -r src" % p, "git -C %s rm -r ':!.claude' src" % p, "git -C %s restore -- 'src/*.c'" % p,
+              "git -C %s checkout main" % p, "git checkout -b feature/x", "git -C %s clean -n" % p, "git mv a b", "git -C %s status" % p, "git -C %s add '*'" % p,
+              "git -C %s/src checkout -- 'deep/*'" % p]
+        self.assertEqual(self.not_allowed(ok), [])
+
+    def test_a_pathspec_is_read_below_the_work_tree_not_below_the_directory_of_the_shell(self):
+        """From the directory of the call (the clone) the word * names the clone's files; git reads it below -C."""
+        os.makedirs(os.path.join(self.clone, "sub", ".claude", "skills", "c"), exist_ok=True)
+        self.assertEqual(self.not_allowed(["git rm -r '*'", "git rm -r .claude"]), [])
+        self.assertEqual(self.not_refused(["git -C %s rm -r '*'" % self.proj, "git -C %s rm -r .claude" % self.proj]), [])
+
+
 if __name__ == "__main__":
     unittest.main()
