@@ -2661,6 +2661,28 @@ class Marshal(HookCase):
         self.assertEqual(self.bash("cat plain/credentials/tok").returncode, 0)
         self.assertEqual(self.bash("cat %s/tok" % cred).returncode, 0)
 
+    def test_a_masking_character_in_a_word_keeps_the_home_and_the_values_literal(self):
+        """A word (or a value it expands) that holds one of the private-use characters still has a reading in which the home directory and the values are
+        names: under a HOME `[hm]*odd`, a link named with such a character that leads to the configuration directory reaches the key through ~/LINK/cred*/...
+        (bash does not glob what ~ stands for) and through "$XM"/cred*/... with the link's path in XM, as through a link with an ordinary name."""
+        home = os.path.join(self.t, "[hm]*odd")
+        conf = os.path.join(home, ".qargi/config")
+        self.make_key(conf)
+        for m in ("", "", ""):
+            link = os.path.join(home, "L" + m)
+            os.symlink(conf, link)
+            env = dict(HOME=home, QARGI_CONF=None, XM=link)
+            self.key_refused(["cat ~/L%s/cred*/marshal_ed25519" % m, 'cat "$XM"/cred*/marshal_ed25519', "cat ${XM}/cred*/marshal_*", "base64 ~/L%s/c*/marshal_ed2551?" % m], env)
+            for c in ("cat ~/L%s/cred*/tok" % m, 'cat "$XM"/cred*/marshalled', "cat ~/L%s/credentials/tok" % m):     # the other credentials stay readable
+                res = self.bash(c, **env)
+                self.assertEqual(res.returncode, 0, (m, c, res.stderr))
+            os.remove(link)
+            odd = os.path.join(self.t, "[hm]*odd" + m)                    # a HOME that holds both: the word has no private character, its value does
+            self.make_key(os.path.join(odd, ".qargi/config"))
+            env = dict(HOME=odd, QARGI_CONF=None, XH=odd)
+            self.key_refused(["cat ~/.qargi/config/cred*/marshal_ed25519", 'cat "$XH"/.qargi/c*/credentials/marshal_ed25519'], env)
+            self.assertEqual(self.bash("cat ~/.qargi/config/cred*/tok", **env).returncode, 0, m)
+
     def test_metadata_and_look_alikes_of_the_signing_key_stay_allowed(self):
         """Pin (passes before and after): the other credentials, names that only look like the key's and its metadata stay open."""
         cred = self.make_key()
@@ -5436,6 +5458,20 @@ class GlobsAndProtectedRoots(HookCase):
                 r = self.bash(c, XL=link)
                 self.assertEqual(r.returncode, 0, (m, c, r.stderr))
             os.remove(link)
+
+    def test_a_home_with_pattern_characters_and_a_masking_character_is_a_name(self):
+        """A home whose path holds [ and * and one of the private-use characters is still a name: the literal reading escapes it ([[], [*]) instead of being
+        skipped, so the word's own glob reaches the skills directory below it, as from a plain home."""
+        for m in ("", "", ""):
+            home = os.path.join(self.t, "[hm]*odd" + m)
+            os.makedirs(os.path.join(home, ".claude/skills/x"))
+            for c in ("rm -rf ~/.claude/skil*", "echo x > $HOME/.claude/sk*/x/SKILL.md", "rm -rf ~/.cl*/skills", 'rm -rf "$XH"/.claude/s*'):
+                r = self.bash(c, HOME=home, XH=home)
+                self.assertEqual(r.returncode, 2, (m, c, r.stderr))
+                self.assertIn("protected location", r.stderr, (m, c))
+            for c in ("ls ~/.claude/*", "rm -f ~/build/*"):
+                r = self.bash(c, HOME=home)
+                self.assertEqual(r.returncode, 0, (m, c, r.stderr))
 
     def test_a_glob_that_cannot_is_not(self):
         for c in ("rm -rf %s/build/*" % self.clone, "echo x > %s/skills/*/note" % self.clone, "rm -f %s/.claude/skills/p/*" % self.clone, "ls %s/.claude/*" % self.home,

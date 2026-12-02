@@ -1826,11 +1826,13 @@ def out_dir(call):
 
 # A value that comes from the host (the home directory, the value of a variable) is a name, not a pattern: key_named expands a word with the pattern characters of
 # those values replaced by these private characters (they are no glob character to has_glob or to the walk of glob_paths), and puts them back as the literal
-# characters where the path is used as a path (unmask) or as `[*]`, `[?]`, `[[]` where the word goes on to a glob (globform)
+# characters where the path is used as a path (unmask) or as `[*]`, `[?]`, `[[]` where the word goes on to a glob (globform). A word that holds one of them
+# itself, or expands a value that does (a file may be named with it), cannot be masked without mixing the two up: its values are escaped instead (ESCAPED)
 MASKED = "\ue000\ue001\ue002"
 MASK = str.maketrans("*?[", MASKED)
 UNMASK = str.maketrans(MASKED, "*?[")
 GLOBFORM = {ord(m): "[" + c + "]" for m, c in zip(MASKED, "*?[")}
+ESCAPED = {ord(c): "[" + c + "]" for c in "*?["}
 
 
 def unmask(s):
@@ -1863,7 +1865,9 @@ def expand_path(p, literal=False):
     in a write and for a key by the callers; OUT is the run's out directory, see out_dir). With literal the pattern characters (* ? [) of the home directory and of the
     values are replaced by private characters (see MASKED), so that what the caller reads as a pattern is the word's own. A caller that judges a glob reads a word
     both ways and refuses when either reading names what it guards: the masked one holds a value as the name it is (a quoted "$X", a home directory or working
-    directory with [ in it), the plain one as the pattern bash makes of an unquoted $X after expanding it."""
+    directory with [ in it), the plain one as the pattern bash makes of an unquoted $X after expanding it. When the word or a value it expands holds a private
+    character itself, the literal reading escapes the pattern characters of the home directory and of the values instead (`[*]`, `[?]`, `[[]`, see ESCAPED): it is
+    then a pattern in which they stand for themselves, read as written (see private_views), and the plain reading is the name."""
     def value(m):
         name, rest = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), "")
         if name in ("PWD", "OLDPWD"):
@@ -1871,12 +1875,12 @@ def expand_path(p, literal=False):
         got = os.environ.get(name)
         if got is None and name == "OUT" and not rest and _OUT[0]:
             got = _OUT[0]
-        return m.group(0) if got is None else (got.translate(MASK) if literal else got)
-    literal = literal and not any(m in p for m in MASKED)
+        return m.group(0) if got is None else (got.translate(form) if form else got)
+    form = (ESCAPED if any(m in expand_path(p) for m in MASKED) else MASK) if literal else None
     q = os.path.expanduser(p)
-    if literal and q != p and p.startswith("~"):               # the home directory is a value too
+    if form and q != p and p.startswith("~"):                  # the home directory is a value too
         lead = p.split("/", 1)[0]
-        q = os.path.expanduser(lead).translate(MASK) + p[len(lead):]
+        q = os.path.expanduser(lead).translate(form) + p[len(lead):]
     return re.sub(r"\$(?:\{(\w+)([^{}]*)\}|(\w+))", value, q)
 
 
