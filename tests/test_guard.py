@@ -8534,5 +8534,38 @@ class DotNames(HookCase):
         self.assertEqual(self.hook(["--provider", "twin"], payload, e).returncode, 0)
 
 
+
+class LinkDirectory(HookCase):
+    """ln makes the link DIR/NAME (NAME the source's base name) with -t DIR, or when its last operand is a directory or ends in /: the guard read the link's
+    directory as the one the last operand is in, and with -t as the one of the source, so `ln -s kx/skills sub/` (sub/kx a link to ~/.claude) and
+    `ln -s -t sub kx/skills` were allowed while `ln -s kx/skills sub/mylink` was refused, and `ln -s /x/skills PROJ/.claude/` made PROJ/.claude/skills unjudged.
+    A relative source is now read from that directory too, and the link DIR/NAME is judged as a write. The base is Skills."""
+    setUp, tearDown, bash = Skills.setUp, Skills.tearDown, Skills.bash
+    call = Skills.call
+
+    def test_the_link_is_made_in_the_directory_ln_names(self):
+        w = os.path.join(self.clone, "w")
+        for d in ("kx/skills", "sub", "src/x", "cr"):
+            os.makedirs(os.path.join(w, d))
+        os.symlink(os.path.join(self.home, ".claude"), os.path.join(w, "sub", "kx"))
+        cred = os.path.join(self.conf, "credentials")
+        os.makedirs(cred)
+        with open(os.path.join(cred, "marshal_ed25519"), "w") as f:
+            f.write("k\n")
+        os.symlink(cred, os.path.join(w, "sub", "cr"))
+        p = self.proj
+        bad = ("ln -s kx/skills sub/", "ln -s kx/skills sub", "ln -s -t sub kx/skills", "ln -s --target-directory=sub kx/skills", "ln -st sub kx/skills", "ln -s -tsub kx/skills",
+               "ln -s k?/skills sub/", "ln -s src/x kx/skills sub/", "ln -s cr sub/", "ln -s -t sub cr/marshal_ed25519", "ln -s /x/skills %s/.claude/" % p,
+               "ln -s -t %s/.claude /x/skills" % p, "ln -s /x/skills %s/.claude" % p, "ln -sf /x/agents %s/.claude/" % p, "ln -s /x/skills -t %s/.claude" % p)
+        for c in bad:
+            r = self.bash(c, cwd=w)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("protected location", r.stderr, c)
+        for c in ("ln -s kx/skills mylink", "ln -s src/x sub/", "ln -s -t sub src/x", "ln -s /x/notes %s/.claude/" % p, "ln -s src/* sub/", "ln -s kx/skills newdir/",
+                  "ln -s src/x", "ln -sT src/x sub/y"):
+            r = self.bash(c, cwd=w)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
+
 if __name__ == "__main__":
     unittest.main()

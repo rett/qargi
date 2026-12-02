@@ -4782,18 +4782,23 @@ def protected_write(toks, i, here):
         for t in rest:
             cands += [(prog, c) for c in {t, t.split("=", 1)[-1], t[2:] if t.startswith("-") and not t.startswith("--") else t}]
     if prog == "ln":                                         # ln -s PROT DST; echo x > DST/x: the link is a name the guard has not seen when the write is judged
-        links = [a for a in (args if any(t in ("-t", "--target-directory") or t.startswith("--target-directory=") for t in rest) else args[:-1])]
-        beside = os.path.dirname(resolve(here, args[-1])) if args else here
-        away = beside != real_dir(here)                      # the link is made in another directory, where a word a glob makes is resolved whatever its name
+        links, homes, made = link_places(rest, args, here)
+        away = any(h != real_dir(here) for h in homes)      # the link is made in another directory, where a word a glob makes is resolved whatever its name
         for a in links:
             tick()
             for one in brace_expand(a):
                 for word in [one] + glob_words(one, here, None if away else could_take):   # a glob source: each word the shell makes of it, judged as the source written out (h?/skills as hl/skills)
-                    heres = [here] + ([beside] if not word.startswith(("/", "~")) else [])
-                    root = next((r for r in (protected(resolve(h, word), True) for h in heres) if r), None)
-                    if root and root not in key_dirs():          # a link to the credentials directory is the signing key's own refusal (key_read), with its own reason
-                        return OwnReason("ln of %s makes a link to %s (or a directory that holds it), a protected location, under a name the guard cannot follow in the same command line; "
-                                         "link to something else" % (a, root))
+                    heres = [here] + (homes if not word.startswith(("/", "~")) else [])
+                    for h in heres:
+                        root = protected(resolve(h, word), True)
+                        if root and (root not in key_dirs() or h != here):   # a link to the credentials directory read from here is the signing key's own refusal (key_read), with its own reason
+                            return OwnReason("ln of %s makes a link to %s (or a directory that holds it), a protected location, under a name the guard cannot follow in the same command line; "
+                                             "link to something else" % (a, root))
+                    name = os.path.basename(word.rstrip("/"))
+                    for d in made if name not in ("", ".", "..") else ():
+                        root = protected(os.path.join(d, name))   # the link itself: DIR/NAME, made where a skills directory would be
+                        if root:
+                            return refusal_text("ln", os.path.join(d, name), root)
     for what, dest in cands:
         tick()
         if not dest or dest.startswith("-") and dest != "-":
@@ -4815,6 +4820,31 @@ def protected_write(toks, i, here):
             if root:
                 return refusal_text(what, dest, root)
     return None
+
+
+def link_places(rest, args, here):
+    """(sources, directories, made) of ln: the words it links to, the directories the link may be made in (a relative source is read from there, as the link
+    is), and of those the ones it makes the link in under the source's own name. With -t DIR (also -tDIR, a cluster such as -st DIR, --target-directory) the
+    link is DIR/NAME; with the last operand a directory, or a word that ends in /, it is that directory and NAME, and (as for -n over a link to a directory,
+    or a name that is no directory) the directory the last operand is in; with -T, the last operand itself; with one operand, NAME where the shell is. Every
+    operand but the last, and every operand with -t, is a source."""
+    targeted = any(t in ("-t", "--target-directory") or t.startswith("--target-directory=") for t in rest)
+    dirs, sources = move_places(rest)
+    tdirs = [v for k in range(len(rest)) for v in (option_value(rest, k, ("--target-directory", "-t")), cluster_value(rest, k, "t")) if v is not None]
+    if tdirs:
+        targeted = True
+    links = list(dict.fromkeys((args if targeted else args[:-1]) + sources))
+    if not args:
+        return links, [real_dir(here)], []
+    if not tdirs and len(args) == 1 and not (dirs == [] and sources == []):
+        return args, [real_dir(here)], [real_dir(here)]   # ln -s SRC: the link is SRC's name where the shell is
+    homes, made = [os.path.dirname(resolve(here, args[-1]))], []
+    for d in tdirs or ([args[-1]] if dirs else []):
+        full = resolve(here, d)
+        if tdirs or d.endswith("/") or os.path.isdir(full):
+            homes.append(full)
+            made.append(full)
+    return links, list(dict.fromkeys(homes)), made
 
 
 def move_places(rest):
