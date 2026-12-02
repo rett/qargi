@@ -132,6 +132,16 @@ cohesion review. Shell scripts must pass
 private hostnames, addresses, usernames, home paths or credentials appear in
 the repository or its history.
 
+A change adds its changelog entry at the end of its category and never
+rewrites the entry of another change. `.gitattributes` merges `CHANGELOG.md`
+with git's union driver, so two branches that add entries at the same place
+merge without a conflict and both entries are kept. The driver also keeps
+both versions of an entry that two branches edited. No check finds that
+doubled entry unless the items are numbered (`release.changelog.numbered`,
+where `feature finish` refuses a duplicate number). The merge of a release
+into develop can also place the dated heading directly under an entry
+without the blank line before it.
+
 ## Add a runtime with no code
 
 A runtime (an agent CLI, a local model runner) is a data file; you do not change qargi to add one.

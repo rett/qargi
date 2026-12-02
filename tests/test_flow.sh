@@ -575,5 +575,67 @@ out=$($B prune --remote 2>&1); t=$(tok <<<"$out")
 grep -q "delete origin/feature/f1" <<<"$out" && grep -q "delete origin/agent/ta" <<<"$out" && ! grep -q "origin/agent/open" <<<"$out" && grep -q "delete local agent/tb" <<<"$out" && ok "--remote plans the merged branches on origin, not the unmerged one, and the local branch whose runtime worktree is gone" || no "remote plan: $out"
 out=$($B prune --remote --plan "$t" --approved "and origin" 2>&1); rc=$?
 [ $rc = 0 ] && [ -z "$(git -C "$O8" for-each-ref refs/heads/agent/ta refs/heads/feature/f1)" ] && [ -n "$(git -C "$O8" for-each-ref refs/heads/agent/open)" ] && [ -n "$(git -C "$O8" for-each-ref refs/heads/develop)" ] && ok "and deletes them there, leaving the unmerged branch and develop" || no "remote apply rc=$rc: $out"
+
+# --- CHANGELOG.md merge=union: the rule of this checkout's .gitattributes, copied into a project, where qargi merges (the temporary worktree of feature merge,
+# feature sync and release finish). Two branches that add an entry at the same place merge with both entries; an entry both sides edit is kept twice.
+R9=$T/app9; O9=$T/origin9.git; git init -q -b master "$R9"; git init -q --bare "$O9"
+grep -qx 'CHANGELOG.md merge=union' .gitattributes 2>/dev/null && ok "(setup) this checkout's .gitattributes merges CHANGELOG.md with the union driver" || no "setup: no line 'CHANGELOG.md merge=union' in .gitattributes"
+cp .gitattributes "$R9/" 2>/dev/null; echo 0.1.0 > "$R9/VERSION"
+# the entry under Fixed is written as a numbered item, so one merge shows both layouts of release.changelog.numbered
+printf '# Changelog\n\n## [Unreleased]\n\n### Added\n- an entry before the release\n\n### Fixed\n- 1. a fix\n\n## [0.1.0] - 2026-01-01\n\n- the first release\n' > "$R9/CHANGELOG.md"
+git -C "$R9" add -A && git -C "$R9" commit -q -m one && git -C "$R9" branch develop && git -C "$R9" remote add origin "$O9" && git -C "$R9" push -q origin master develop
+git -C "$R9" checkout -q -b parked
+AF9=$T/c/projects/app9.json
+jq -n --arg p "$R9" '{schema:1, project:"app9", methodology:"gitflow", repo:{url:"https://github.com/acme/app9", path:$p, long_lived:["master","develop"]}, test_command:"true"}' > "$AF9"
+export QARGI_PROJECT=app9
+cltask() { # name base awk-program: agent/NAME, cut from BASE, with one commit that rewrites CHANGELOG.md through the awk program
+  git -C "$R9" branch "agent/$1" "$2"; local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R9" worktree add -q "$w" "agent/$1"
+  awk "$3" "$w/CHANGELOG.md" > "$w/CL.new" && mv "$w/CL.new" "$w/CHANGELOG.md"; git -C "$w" commit -q -am "task $1"; git -C "$R9" worktree remove --force "$w"
+}
+add_after() { printf '{ print } $0 == "%s" { print "%s" }' "$1" "$2"; }   # the awk program that adds the line $2 after the line $1
+cl9() { git -C "$R9" show "$1:CHANGELOG.md"; }
+once() { [ "$(cl9 "$1" | grep -cxF -- "$2")" = 1 ]; }
+nomarks() { ! cl9 "$1" | grep -qE '^(<<<<<<<|=======|>>>>>>>)'; }
+$F start u1 >/dev/null 2>&1; $F start u2 >/dev/null 2>&1
+cltask ua develop "$(add_after '- an entry before the release' '- entry from ua')"
+cltask ub develop "$(add_after '- an entry before the release' '- entry from ub')"
+out=$($F merge u1 agent/ua 2>&1); rc1=$?; out=$($F merge u1 agent/ub 2>&1); rc=$?
+[ $rc1 = 0 ] && [ $rc = 0 ] && ok "feature merge: two task branches that each add an entry at the end of the same category both merge (no exit 3)" || no "union feature merge rc=$rc1/$rc: $out"
+once feature/u1 '- entry from ua' && once feature/u1 '- entry from ub' && nomarks feature/u1 && ! compgen -G "$T/s/conflicts/app9-*" >/dev/null \
+  && ok "and the feature's changelog holds each entry once, with no conflict marker and no conflict worktree" || no "union feature merge: $(cl9 feature/u1)"
+[ "$(cl9 feature/u1 | sed -n '/^### Added$/,/^$/p' | tr '\n' '|')" = "### Added|- an entry before the release|- entry from ua|- entry from ub||" ] && ok "and both stay in their category, in the order of the merges" || no "union order: $(cl9 feature/u1)"
+cltask uc develop "$(add_after '- an entry before the release' '- entry from uc')"; $F merge u2 agent/uc >/dev/null 2>&1
+$F verify u1 >/dev/null 2>&1; t=$($F finish u1 | tok); $F finish u1 --plan "$t" --approved go >/dev/null 2>&1
+out=$($F sync u2 2>&1); rc=$?
+[ $rc = 0 ] && git -C "$R9" merge-base --is-ancestor develop feature/u2 && ok "feature sync: develop's entries at the same place merge into the feature without a conflict" || no "union sync rc=$rc: $out"
+once feature/u2 '- entry from ua' && once feature/u2 '- entry from ub' && once feature/u2 '- entry from uc' && nomarks feature/u2 && ok "and the feature's changelog holds the three entries once each, with no conflict marker" || no "union sync: $(cl9 feature/u2)"
+# both sides edit the same entry: the union keeps both versions, a doubled entry that git cannot see
+$F start u3 >/dev/null 2>&1
+cltask ea develop '{ sub(/^- 1\. a fix$/, "- 1. a fix, reworded by ea") } { print }'
+cltask eb develop '{ sub(/^- 1\. a fix$/, "- 1. a fix, reworded by eb") } { print }'
+out=$($F merge u3 agent/ea 2>&1); rc1=$?; out=$($F merge u3 agent/eb 2>&1); rc=$?
+[ $rc1 = 0 ] && [ $rc = 0 ] && once feature/u3 '- 1. a fix, reworded by ea' && once feature/u3 '- 1. a fix, reworded by eb' && ! cl9 feature/u3 | grep -qx -- '- 1. a fix' && nomarks feature/u3 \
+  && ok "two edits of the same entry merge without a conflict and the changelog holds both versions" || no "union edits rc=$rc1/$rc: $(cl9 feature/u3)"
+$F verify u3 >/dev/null 2>&1; out=$($F finish u3 2>&1); rc=$?
+[ $rc = 0 ] && [ -n "$(tok <<<"$out")" ] && ok "without release.changelog.numbered nothing refuses the doubled entry: finish makes its plan (CONTRIBUTING.md: a change never rewrites another change's entry)" || no "doubled entry, plain rc=$rc: $out"
+jq '.release = {changelog: {numbered: true}}' "$AF9" > "$AF9.new" && mv "$AF9.new" "$AF9"
+out=$($F finish u3 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "feature/u3 has duplicate changelog item numbers" <<<"$out" && [ -z "$(tok <<<"$out")" ] && ok "with release.changelog.numbered the doubled item is a duplicate number, and finish refuses it" || no "doubled entry, numbered rc=$rc: $out"
+jq 'del(.release)' "$AF9" > "$AF9.new" && mv "$AF9.new" "$AF9"; git -C "$R9" branch -D feature/u3 >/dev/null 2>&1
+# a release: start inserts the dated heading under the unreleased one; develop meanwhile adds a category at the top of the unreleased section, the same
+# place, so the merge of the release back into develop met a conflict in CHANGELOG.md. With the union it merges, and the new entry stays unreleased
+$F verify u2 >/dev/null 2>&1; t=$($F finish u2 | tok); $F finish u2 --plan "$t" --approved go >/dev/null 2>&1
+$REL verify 0.2.0 >/dev/null 2>&1; rstart 0.2.0 --date 2026-01-02 >/dev/null 2>&1
+w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R9" worktree add -q --detach "$w" develop
+awk '{ print } $0 == "## [Unreleased]" { getline; print; print "### Removed"; print "- entry from develop during the release"; print "" }' "$w/CHANGELOG.md" > "$w/CL.new" && mv "$w/CL.new" "$w/CHANGELOG.md"
+git -C "$w" commit -q -am "an entry on develop during the release"; git -C "$R9" update-ref refs/heads/develop "$(git -C "$w" rev-parse HEAD)"; git -C "$R9" worktree remove --force "$w"
+t=$($REL push 0.2.0 | tok); $REL push 0.2.0 --plan "$t" --approved go >/dev/null 2>&1
+t=$($REL finish 0.2.0 | tok); out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 0 ] && git -C "$R9" merge-base --is-ancestor "0.2.0" develop && ok "release finish: the release merges back into develop although both changed the top of the unreleased section" || no "union release finish rc=$rc: $out"
+nomarks develop && once develop '## [0.2.0] - 2026-01-02' && once develop '- entry from develop during the release' && once develop '- entry from ua' && ok "and develop's changelog holds the dated heading and each entry once, with no conflict marker" || no "union release develop: $(cl9 develop)"
+cl9 develop > "$T/cl9"; sect=$(bash lib/changelog_section.sh 0.2.0 "$T/cl9")
+[ "$(sed -n '/^## \[Unreleased\]$/,/^## \[0\.2\.0\]/p' "$T/cl9" | grep -cx -- '- entry from develop during the release')" = 1 ] && ! grep -q 'during the release' <<<"$sect" && grep -qx -- '- entry from uc' <<<"$sect" \
+  && ok "and the entry made on develop during the release stays under the unreleased heading, out of the section of 0.2.0" || no "union release placement: $(cat "$T/cl9")"
+! cl9 master | grep -q 'during the release' && once master '## [0.2.0] - 2026-01-02' && ok "and master holds the release's changelog as it was cut" || no "union release master: $(cl9 master)"
 rm -rf "$T"
 exit $fail
