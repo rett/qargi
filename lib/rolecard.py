@@ -61,12 +61,12 @@ READ_ONLY = (
     ("Class read-only (a barrier, not a sandbox):", (), ()),
     ("Read anything but the lead's keys; write only OUT and TMP (tool caches are not judged).",
      ("cat {clone}/README.md", "echo x > {tmp}/note", "echo x > {out}/report.md"), ("cat ~/.qargi/config/credentials/marshal_signing", "echo x > {clone}/note")),
-    ("Do not run the whole suite, only the checks that cover what you review.", (), ()),
+    ("Do not run the whole suite, only the checks covering what you review.", (), ()),
     ("The report is OUT/report.md; if the file tool is refused, `qargi local report {run} < FILE` or `--from NAME` (it reads OUT only).",
      ("qargi local report {run} < {tmp}/report.md", "qargi local report {run} --from report.md"), ()),
-    ("To test patches, copy in TMP: `git -C {tmp} clone {clone} x` (a relative directory lands under -C: {tmp}/x), then `git -C {tmp}/x am {out}/NAME.patch`; "
+    ("To test patches, copy in TMP: `git -C {tmp} clone {clone} x` (a relative directory lands under -C: {tmp}/x), then `git -C {tmp}/x am --keep-cr {out}/NAME.patch`; "
      "or `cp -a {clone} {tmp}/x`. In the copy only push and remote changes are refused.",
-     ("git -C {tmp} clone {clone} x", "git -C {tmp}/x am {out}/NAME.patch", "cp -a {clone} {tmp}/x", "git clone {clone} {tmp}/x", "git -C {tmp}/x commit -am x",
+     ("git -C {tmp} clone {clone} x", "git -C {tmp}/x am --keep-cr {out}/NAME.patch", "cp -a {clone} {tmp}/x", "git clone {clone} {tmp}/x", "git -C {tmp}/x commit -am x",
       "git -C {tmp}/x checkout -b y", "git -C {tmp}/x stash"),
      ("git -C {tmp}/x push", "git -C {tmp}/x remote add o u")),
     ("Refused in CLONE: checkout, stash, apply, `git worktree add`, a clone or an init inside it.",
@@ -85,6 +85,7 @@ READ_ONLY = (
 
 # the lead's verbs and directories by area: the guard refuses each, whatever the class
 LEAD_REFUSED = ("qargi local verify {run}", "qargi local clean {run}", "qargi local prepare --repo x", "qargi local run {run}", "qargi review apply {run}",
+                "qargi review save {run}", "qargi review widen {run} --scope docs --why x",
                 "qargi release fix 1.0", "qargi release publish 1.0", "qargi release sign 1.0", "qargi feature finish x", "qargi marshal claim x",
                 "qargi branch prune", "qargi ref record --rewrite x", "qargi project set p gates x", "qargi skill new x", "qargi packs apply", "qargi upgrade")
 LEAD_DIRS = ("printf x > ~/.qargi/memory/x", "printf x > ~/.qargi/state/ref-journal.jsonl", "printf x > ~/.qargi/config/packs/x", "printf x > {run}/ability")
@@ -93,13 +94,13 @@ WRITE = (
     ("Class write (a barrier, not a sandbox):", (), ()),
     ("Work in CLONE; patches, report and manifest go in OUT, scratch files in TMP.",
      ("git commit -am x", "echo x > {clone}/f"), ()),
-    ("Refused: git push, gh, ssh, git remote changes; the lead's verbs (local verify, clean, prepare, run; review apply; release fix, publish, sign; "
+    ("Refused: git push, gh, ssh, git remote changes; the lead's verbs (local verify, clean, prepare, run; review apply, save, widen; release fix, publish, sign; "
      "feature, marshal, branch, ref, project, skill, packs, upgrade); the lead's directories (state, memory, packs, skills) and the run's record files.",
      (), ("git push", "gh pr list", "git remote add o u") + LEAD_REFUSED + LEAD_DIRS),
-    ("A plan you compute goes in your report with its token; never apply it.",
+    ("A computed plan goes in your report with its token; never apply it.",
      ("qargi release push 1.0", "qargi release plan 1.0"), ()),
     ("Report a refusal's [code]; do not work round it.", (), ()),
-    ("Run only the checks that cover your change; the lead runs the suite.", (), ()),
+    ("Run only the checks covering your change; the lead runs the suite.", (), ()),
     (TEXT_LINE[0], (), TEXT_LINE[2] + ("git commit -m 'x\nssh host' --allow-empty",)),
 )
 

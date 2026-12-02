@@ -1066,6 +1066,62 @@ git -C "$WP/r" reset -q --hard "$wb"
 wseries plain
 out=$(QARGI_SCOPE_WIDENED=$WREC python3 -I "$RCK" "$WP/plain/out" 2>&1); rc=$?
 [ $rc = 0 ] && ok "a plain path below the widened directory passes" || no "widen, plain path: rc=$rc $out"
+# the paths of a patch are read as git reads them: a name with a space, a tab or a character that is not ASCII (git quotes the last two), and both sides of a
+# quoted rename, are checked against SCOPE (internal/) like any other; and the protected-location check of a widened scope sees the same paths
+qpath() { # NAME RC PATTERN WHAT [WIDENED]: the series wb..HEAD of WP/r, checked, has exit status RC and (for 1) prints PATTERN; the case is reset
+  local o r f; wseries "$1"
+  if [ -n "${QENC:-}" ]; then for f in "$WP/$1"/out/patches/*.patch; do menc "$f" "$QENC"; done; fi
+  o=$(QARGI_SCOPE_WIDENED=${5:-[]} python3 -I "$RCK" "$WP/$1/out" 2>&1); r=$?
+  { [ "$r" = "$2" ] && { [ "$2" = 0 ] || grep -qF -- "$3" <<<"$o"; }; } && ok "$4" || no "$4: rc=$r $o"
+  git -C "$WP/r" reset -q --hard "$wb"
+}
+qadd() { ( cd "$WP/r" || exit 1; mkdir -p "$(dirname "$1")"; echo n > "$1"; git add -A; mk "add a file" "A file whose name git quotes or splits." "2026-10-27T10:00:00" ); }
+qmv() { ( cd "$WP/r" || exit 1; mkdir -p "$(dirname "$2")"; git mv "$1" "$2"; mk "move a file" "A rename whose names git quotes." "2026-10-27T10:00:00" ); }
+git -C "$WP/r" reset -q --hard "$wb"
+qadd ".claude/skills/x y/SKILL.md"; qpath qsp1 1 "outside SCOPE (internal/): .claude/skills/x y/SKILL.md;" "a new path with a space outside SCOPE fails"
+qadd "internal/x y.go"; qpath qsp2 0 "" "a new path with a space inside SCOPE passes"
+qadd $'docs/t\tb.md'; qpath qtab1 1 'outside SCOPE (internal/): "docs/t\tb.md";' "a new path with a tab outside SCOPE fails, the name shown quoted"
+qadd $'internal/t\tb.go'; qpath qtab2 0 "" "a new path with a tab inside SCOPE passes"
+qadd "docs/naïve.md"; qpath qna1 1 "outside SCOPE (internal/): docs/naïve.md;" "a new path that is not ASCII outside SCOPE fails"
+qadd "internal/naïve.go"; qpath qna2 0 "" "a new path that is not ASCII inside SCOPE passes"
+qmv internal/a.go "docs/é b.go"; qpath qmv1 1 "outside SCOPE (internal/): docs/é b.go;" "a quoted rename out of SCOPE fails on its new name"
+qmv tools/t.md "internal/é b.md"; qpath qmv2 1 "outside SCOPE (internal/): tools/t.md;" "a quoted rename into SCOPE fails on its old name"
+qmv internal/a.go "internal/é b.go"; qpath qmv3 0 "" "a quoted rename inside SCOPE passes"
+qadd "tools/.claude/skills/x y/SKILL.md"
+qpath qsp3 1 "lie in a location the guard protects (installed skills or agent definitions): tools/.claude/skills/x y/SKILL.md;" "a widened scope fails a protected path with a space" "$WREC"
+mkdir -p "$WP/qbad/out/patches"; cp -r "$WP/plain/out/manifest.json" "$WP/plain/out/series.md" "$WP/qbad/out/"; printf 'TASK: x\nSCOPE: internal/\n' > "$WP/qbad/task.md"
+printf 'From 0 Mon Sep 17 00:00:00 2001\nFrom: t <t@example.net>\nDate: Tue, 27 Oct 2026 10:00:00 +0000\nSubject: [PATCH] tools: a plain file\n\nA mode change whose two names differ and hold a space.\n---\ndiff --git a/tools/a b b/tools/c d\nold mode 100644\nnew mode 100755\n' \
+  > "$WP/qbad/out/patches/0001-tools-a-plain-file.patch"
+out=$(QARGI_SCOPE_WIDENED=$WREC python3 -I "$RCK" "$WP/qbad/out" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "^FAIL 0001-tools-a-plain-file.patch: the paths it touches cannot be read" <<<"$out"; } && ok "a patch whose paths cannot be read fails, inside a widened scope too" || no "unreadable paths: rc=$rc $out"
+# a patch is read as git am reads it: git mailinfo undoes a base64 or quoted-printable Content-Transfer-Encoding of the body, so the diff it hides is checked
+menc() { # FILE b64|qp: the mail FILE (git format-patch output) rewritten with its body in that encoding; qp breaks every line after three characters (dif=, f --git)
+  python3 -I - "$1" "$2" <<'PY'
+import base64, sys
+p, how = sys.argv[1], sys.argv[2]
+head, body = open(p, "rb").read().split(b"\n\n", 1)
+head = [l for l in head.split(b"\n") if not l.lower().startswith((b"mime-version:", b"content-type:", b"content-transfer-encoding:"))]
+head += [b"MIME-Version: 1.0", b"Content-Type: text/plain; charset=UTF-8", b"Content-Transfer-Encoding: " + (b"base64" if how == "b64" else b"quoted-printable")]
+if how == "b64":
+    body = base64.encodebytes(body)
+else:
+    lines = []
+    for l in body.split(b"\n"):
+        t = [chr(c) if 33 <= c <= 126 and c != 61 else "=%02X" % c for c in l]
+        lines.append("=\n".join("".join(t[k:k + 3]) for k in range(0, len(t), 3)).encode())
+    body = b"\n".join(lines)
+open(p, "wb").write(b"\n".join(head) + b"\n\n" + body)
+PY
+}
+QENC=b64; qadd ".claude/skills/x/SKILL.md"; qpath qb641 1 "outside SCOPE (internal/): .claude/skills/x/SKILL.md;" "a base64 body outside SCOPE fails"
+qadd "internal/b.go"; qpath qb642 0 "" "a base64 body inside SCOPE passes"
+QENC=qp; qadd ".claude/skills/x/SKILL.md"; qpath qqp1 1 "outside SCOPE (internal/): .claude/skills/x/SKILL.md;" "a quoted-printable body with soft line breaks outside SCOPE fails"
+qadd "internal/b.go"; qpath qqp2 0 "" "a quoted-printable body inside SCOPE passes"; QENC=
+mkdir -p "$WP/qdot/out/patches"; cp -r "$WP/plain/out/manifest.json" "$WP/plain/out/series.md" "$WP/qdot/out/"; printf 'TASK: x\nSCOPE: internal/\n' > "$WP/qdot/task.md"
+printf 'From 0 Mon Sep 17 00:00:00 2001\nFrom: t <t@example.net>\nDate: Tue, 27 Oct 2026 10:00:00 +0000\nSubject: [PATCH] tools: a plain file\n\nA path that climbs out of internal/.\n---\ndiff --git a/internal/../x b/internal/../x\nnew file mode 100644\n--- /dev/null\n+++ b/internal/../x\n@@ -0,0 +1 @@\n+x\n' \
+  > "$WP/qdot/out/patches/0001-tools-a-plain-file.patch"
+out=$(QARGI_SCOPE_WIDENED='[]' python3 -I "$RCK" "$WP/qdot/out" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "^FAIL 0001-tools-a-plain-file.patch: 1 path(s) with a .. component (internal/../x)" <<<"$out"; } && ok "a path with a .. component fails" || no "dotdot path: rc=$rc $out"
 # end to end: a run whose series adds a skill below a directory widened with qargi review widen is refused by review check and by review apply
 NR_ARGS=(--task-file "$T/task-widen.txt" --done true --scope internal/); RW7=$(newrun widen7); NR_ARGS=()
 ( cd "$RW7/clone" || exit 1; export GIT_AUTHOR_NAME=agent GIT_AUTHOR_EMAIL=agent@example.invalid GIT_COMMITTER_NAME=agent GIT_COMMITTER_EMAIL=agent@example.invalid
@@ -1078,6 +1134,16 @@ out=$($DA review check "$RW7/out" 2>&1); rc=$?
   && ok "review check of a widened run fails a skill its series adds below the widened directory" || no "widen e2e check: rc=$rc $out"
 out=$($DA review apply "$RW7" 2>&1); rc=$?
 { [ $rc != 0 ] && grep -q "lie in a location the guard protects" <<<"$out" && nobranch agent/widen7; } && ok "and review apply refuses it, making no branch" || no "widen e2e apply: rc=$rc $out"
+# end to end through bin/qargi: qargi review widen reaches the verb (not the usage of qargi review), and the check it fails before passes after
+NR_ARGS=(--task-file "$T/task-widen.txt" --done true --scope internal/); RW8=$(newrun widen8); NR_ARGS=()
+out=$($DA review check "$RW8/out" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "outside SCOPE (internal/): docs/a.md, man/a.1" <<<"$out"; } || no "(qargi review widen) check before: rc=$rc $out"
+out=$(QARGI_LEAD=lead-b "$DA" review widen "$RW8" --scope docs --scope man --why "the docs describe the rule" 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q "widened the SCOPE of $RW8 by lead-b: added docs, man" <<<"$out" && [ "$(regline "$RW8" | jq -c '.scope_widened[0].added')" = '["docs","man"]' ]; } \
+  && ok "qargi review widen runs the verb through bin/qargi and records the widening" || no "qargi review widen: rc=$rc $out"
+out=$($DA review check "$RW8/out" 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q "^scope widened by lead-b at .*: added docs, man; why: the docs describe the rule$" <<<"$out" && ! grep -q "outside SCOPE" <<<"$out"; } \
+  && ok "and qargi review check of the run passes after it" || no "qargi review widen, check after: rc=$rc $out"
 # a directory that holds a protected location at the run's base is refused (last: it moves develop, which the runs above were prepared from)
 WC=$T/wclone; git clone -q "$A" "$WC"; git -C "$WC" checkout -q develop; mkdir -p "$WC/tools/.claude/skills/x"; echo s > "$WC/tools/.claude/skills/x/SKILL.md"
 git -C "$WC" add -A; git -C "$WC" -c user.name=lead -c user.email=lead@example.net commit -q -m "tools"; git -C "$A" fetch -q "$WC" develop:develop

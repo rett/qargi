@@ -3,7 +3,7 @@
 Source acceptance requires independent review of concrete changes and dependencies. Usage: review_check.py OUT [--allow-empty] [--lead]   (exit 1 on any FAIL or on a report-only run whose verdict is revise without --lead, 2 on a usage error)
 OUT is the member's output directory (RUN/out; given RUN, whose out directory exists, it checks RUN/out): it holds manifest.json and the patches in OUT/patches/*.patch, the one place `review apply` reads them from.
 SCOPE is a hard limit: the SCOPE line of RUN/task.md (beside OUT) when it records one, with the paths the lead added with `qargi review widen` (QARGI_SCOPE_WIDENED,
-set by review.sh from the lead's registry), else the manifest's scope[]; a patch outside it fails.
+set by review.sh from the lead's registry), else the manifest's scope[]; a patch outside it fails. The paths of a patch are read as git reads them (patch_paths), and a patch whose paths cannot be read fails.
 The DONE line of RUN/task.md is the check the lead set: a manifest whose done.command is another command fails (a missing done.command is a warning).
 A review run has no patches: report.md (or PREFIXreport.md) with a Findings heading and a last line `verdict: accept` or `verdict: revise`, with manifest.json beside it, is its deliverable.
 A run with no patches whose clone (RUN/clone, beside OUT) holds uncommitted changes to tracked files fails unless its manifest says BLOCKED: a change left
@@ -171,16 +171,208 @@ try:
 except Exception as e:
     man = {}; F("manifest.json missing or unreadable (%s)" % e)
 
+# The paths a patch touches, read as git am reads them. A patch file is first split and decoded as git am does (am_parts: git mailsplit -b --keep-cr, then
+# git mailinfo -u for each message, which undoes a base64 or quoted-printable Content-Transfer-Encoding), and each extracted patch is read as git apply reads
+# it with -p1: the names of each `diff --git` header and of its extended header lines (---/+++, rename from/to, copy from/to), each name in git's C-style
+# quotes unquoted, /dev/null no path. A name with a space, a tab or a byte that is not ASCII counts like any other. git itself then lists the paths it would
+# write (git apply --numstat -z, nothing applied); a path git names that the reading has not, a message mailinfo cannot parse, or a patch git cannot read,
+# is a patch whose paths cannot be read. git runs outside any repository (in one, git apply drops the paths outside the current directory) and with no
+# configuration of the system or the user.
+_C_ESC = {ord("a"): 7, ord("b"): 8, ord("f"): 12, ord("n"): 10, ord("r"): 13, ord("t"): 9, ord("v"): 11, ord("\\"): 92, ord('"'): 34}
+_EXT = (b"old mode ", b"new mode ", b"deleted file mode ", b"new file mode ", b"copy from ", b"copy to ", b"rename old ", b"rename new ", b"rename from ",
+        b"rename to ", b"similarity index ", b"dissimilarity index ", b"index ", b"--- ", b"+++ ")
+
+def c_unquote(b):
+    """(name, rest) of the name git wrote in C-style quotes at the start of b (bytes that start with a double quote), or None when the quoting is broken."""
+    out, i = bytearray(), 1
+    while i < len(b):
+        c = b[i]
+        if c == 34:
+            return bytes(out), b[i + 1:]
+        if c == 92:
+            e = b[i + 1:i + 2]
+            if e and e[0] in _C_ESC:
+                out.append(_C_ESC[e[0]]); i += 2; continue
+            o = b[i + 1:i + 4]
+            if re.fullmatch(rb"[0-3][0-7][0-7]", o):
+                out.append(int(o, 8)); i += 4; continue
+            return None
+        out.append(c); i += 1
+    return None
+
+def strip1(name):
+    """The name without its first component (git apply -p1: a/x is x), or None when it has no such component (as git, which then cannot place it)."""
+    k = name.find(b"/")
+    return name[k + 1:] or None if k > 0 else None
+
+def header_names(rest):
+    """The names a `diff --git` header line gives (rest: what follows `diff --git `), the prefix taken off; [] when they cannot be told apart (two unquoted
+    names with a space that differ: the extended header lines then name them)."""
+    if rest.startswith(b'"'):
+        q = c_unquote(rest)
+        if not q or not q[1].startswith(b" "):
+            return []
+        first, second = q[0], q[1][1:]
+    else:
+        k = rest.rfind(b' "')                             # git quotes a name that holds a double quote, so an unquoted first name holds no ` "`
+        q = c_unquote(rest[k + 1:]) if k >= 0 else None
+        if q and q[1] == b"":
+            return [n for n in (strip1(rest[:k]), strip1(q[0])) if n]
+        for k in [m.start() for m in re.finditer(rb" ", rest)]:   # both unquoted: the one split where the two names are the same
+            if strip1(rest[:k]) and strip1(rest[:k]) == strip1(rest[k + 1:]):
+                return [strip1(rest[:k])]
+        return []
+    if second.startswith(b'"'):
+        q = c_unquote(second)
+        if not q or q[1]:
+            return []
+        second = q[0]
+    return [n for n in (strip1(first), strip1(second)) if n]
+
+def line_name(v, prefixed):
+    """The name of an extended header line (v: what follows its keyword): quoted, or unquoted up to a tab (---/+++: git ends the name there) or to the end;
+    the prefix taken off ---/+++ names. None when it cannot be read."""
+    if v.startswith(b'"'):
+        q = c_unquote(v)
+        if not q:
+            return None
+        name = q[0]
+    else:
+        name = v.split(b"\t", 1)[0] if prefixed else v
+    return strip1(name) if prefixed else (name or None)
+
+def git_dir():
+    """The empty directory git runs in (made once, removed at exit), with no repository above it."""
+    global _GIT_DIR
+    if not _GIT_DIR:
+        import atexit, shutil, tempfile
+        _GIT_DIR = tempfile.mkdtemp(prefix="review-check.")
+        atexit.register(shutil.rmtree, _GIT_DIR, True)
+    return _GIT_DIR
+
+def git(args, stdin=None):
+    """(the completed git ARGS, None) or (None, why): run in git_dir(), with no GIT_* variable of the caller, no configuration of the system or the user,
+    and the C locale."""
+    import subprocess
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_CEILING_DIRECTORIES=os.path.dirname(git_dir()), LC_ALL="C")
+    try:
+        with open(stdin, "rb") if stdin else open(os.devnull, "rb") as f:
+            return subprocess.run(["git"] + args, cwd=git_dir(), env=env, stdin=f, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120), None
+    except (OSError, subprocess.SubprocessError) as e:
+        return None, "git %s: %s" % (args[0], e)
+
+def git_error(r, what):
+    return "%s: %s" % (what, " ".join(r.stderr.decode("utf-8", "replace").split())[:200] or "exit %d" % r.returncode)
+
+def am_parts(path):
+    """(the files of the patches git am would apply from the patch file at path, None) or (None, why): split as git am splits an mbox (git mailsplit -b
+    --keep-cr, as review apply runs git am --keep-cr) and each message read by git mailinfo -u, which decodes the transfer encoding of the body."""
+    import tempfile
+    d = tempfile.mkdtemp(dir=git_dir())
+    r, why = git(["mailsplit", "-b", "--keep-cr", "-o" + d, "--", os.path.abspath(path)])
+    if why or r.returncode:
+        return None, why or git_error(r, "git mailsplit")
+    parts = []
+    for m in sorted(f for f in os.listdir(d) if f.isdigit()):
+        r, why = git(["mailinfo", "-u", os.path.join(d, m + ".msg"), os.path.join(d, m + ".patch")], stdin=os.path.join(d, m))
+        if why or r.returncode:
+            return None, why or git_error(r, "git mailinfo of message %d" % int(m))
+        parts.append(os.path.join(d, m + ".patch"))
+    return parts, None
+
+def git_names(path, empty_ok=False):
+    """(the paths git apply --numstat -z names for the patch at path, None) or (None, why); with empty_ok a patch in which git finds no diff names none."""
+    r, why = git(["apply", "--numstat", "-z", "--whitespace=nowarn", os.path.abspath(path)])
+    if why:
+        return None, why
+    if r.returncode:
+        if empty_ok and b"No valid patches in input" in r.stderr:
+            return set(), None
+        return None, git_error(r, "git apply --numstat")
+    names, toks = set(), r.stdout.split(b"\0")
+    while toks:
+        t = toks.pop(0)
+        if not t:
+            continue
+        m = re.fullmatch(rb"(?s)(?:\d+|-)\t(?:\d+|-)\t(.*)", t)
+        if not m:
+            return None, "git apply --numstat printed a line it cannot be read from"
+        if m.group(1):
+            names.add(m.group(1))
+        else:                                            # a rename or copy as two names
+            names.update(toks[:2]); del toks[:2]
+    return names, None
+_GIT_DIR = None
+
+def patch_paths(path, raw):
+    """(names, paths, None): one name per diff of the patch (its new name, the old one of a deletion) and every path it touches (both names of a rename or
+    copy), as text (bytes that are not UTF-8 kept by surrogateescape); or (None, None, why) when they cannot be read."""
+    lines, names, paths, i = raw.split(b"\n"), [], set(), 0
+    while i < len(lines):
+        if not lines[i].startswith(b"diff --git "):
+            i += 1
+            continue
+        got = header_names(lines[i][len(b"diff --git "):])
+        i += 1
+        while i < len(lines) and lines[i].startswith(_EXT):
+            h = lines[i]; i += 1
+            if h.startswith((b"--- ", b"+++ ")):
+                v = h[4:]
+                if v == b"/dev/null" or v.startswith(b"/dev/null") and v[9:10].isspace():
+                    continue
+                n = line_name(v, True)
+            elif h.startswith((b"rename ", b"copy ")):
+                n = line_name(h.split(b" ", 2)[2], False)
+            else:
+                continue
+            if n is None:
+                return None, None, "line %r" % h.decode("utf-8", "replace")[:80]
+            got.append(n)
+        if not got:
+            return None, None, "a diff names no path that can be read"
+        names.append(got[-1]); paths.update(got)
+    if not names and any(a.startswith(b"--- ") and b.startswith(b"+++ ") for a, b in zip(lines, lines[1:])):
+        return None, None, "a diff that is not in git's format"
+    if raw.strip():
+        gn, why = git_names(path, empty_ok=not names)
+        if why:
+            return None, None, why
+        if gn - paths:
+            return None, None, "git reads %s, which the check does not" % ", ".join(sorted(shown(n.decode("utf-8", "surrogateescape")) for n in gn - paths)[:4])
+    d = lambda b: b.decode("utf-8", "surrogateescape")
+    return [d(n) for n in names], {d(n) for n in paths}, None
+
+def shown(p):
+    """A path as a message prints it: in double quotes with git's escapes when it holds a control character, a double quote, a backslash or a byte that is not UTF-8."""
+    if not re.search(r'[\x00-\x1f\x7f"\\\udc80-\udcff]', p):
+        return p
+    esc = {7: "\\a", 8: "\\b", 9: "\\t", 10: "\\n", 11: "\\v", 12: "\\f", 13: "\\r", 34: '\\"', 92: "\\\\"}
+    return '"' + "".join(esc.get(ord(c)) or ("\\%03o" % (ord(c) - 0xdc00) if 0xdc80 <= ord(c) <= 0xdcff else "\\%03o" % ord(c) if ord(c) < 32 or ord(c) == 127 else c)
+                         for c in p) + '"'
+
 info = []
 for p in patches:
-    t = open(p, errors="replace").read()
+    raw = open(p, "rb").read()
+    t = raw.decode("utf-8", "replace")
     unfolded = re.sub(r"\n[ \t]+", " ", t.split("\n\n", 1)[0])   # git folds long header lines
     subj = re.search(r"(?m)^Subject: (?:\[PATCH[^\]]*\] )?(.*)$", unfolded)
     date = re.search(r"(?m)^Date: (.*)$", t)
     head, _, rest = t.partition("\n---\n")
     body = head.split("\n\n", 1)[1].strip() if "\n\n" in head else ""
-    files = re.findall(r"(?m)^diff --git a/(\S+) b/", t)
-    renamed = re.findall(r"(?m)^diff --git a/\S+ b/(\S+)$", t)   # the new name of a rename or copy is a touched path too
+    files, paths = [], set()
+    parts, why = am_parts(p)
+    for part in parts or []:
+        with open(part, "rb") as f:
+            pf, pp, why = patch_paths(part, f.read())
+        if why:
+            break
+        files += pf; paths |= pp
+    if why:
+        F("%s: the paths it touches cannot be read (%s): a patch whose paths cannot be read is never accepted" % (os.path.basename(p), why))
+    climb = sorted(x for x in paths if ".." in x.split("/"))
+    if climb:
+        F("%s: %d path(s) with a .. component (%s): git am refuses such a path, and so does this check" % (os.path.basename(p), len(climb), ", ".join(map(shown, climb[:8]))))
     changed = len(re.findall(r"(?m)^[+-](?![+-]{2} )", t))
     areas = {f.split("/")[0] for f in files}
     ts = None
@@ -188,7 +380,7 @@ for p in patches:
         try: ts = parsedate_to_datetime(date.group(1)).timestamp()
         except Exception: pass
     info.append({"name": os.path.basename(p), "subject": subj.group(1).strip() if subj else "", "body": body,
-                 "files": files, "paths": set(files) | set(renamed), "changed": changed, "areas": areas, "ts": ts})
+                 "files": files, "paths": paths, "changed": changed, "areas": areas, "ts": ts})
 
 n = len(info)
 nums = [re.match(r"(\d{4})-", i["name"]) for i in info]
@@ -263,17 +455,17 @@ if scope:
     touched = {f for i in info for f in i["paths"]} | {str(t.get("path", "") if isinstance(t, dict) else t) for t in listed}
     outside = sorted(p for p in touched if p and not in_scope(p, scope))
     if outside:
-        F("%d path(s) outside SCOPE (%s): %s; stop with BLOCKED naming the path, or list the change under noticed_not_acted_on" % (len(outside), ", ".join(scope), ", ".join(outside[:8]) + (" ..." if len(outside) > 8 else "")))
+        F("%d path(s) outside SCOPE (%s): %s; stop with BLOCKED naming the path, or list the change under noticed_not_acted_on" % (len(outside), ", ".join(scope), ", ".join(map(shown, outside[:8])) + (" ..." if len(outside) > 8 else "")))
     # a path inside SCOPE only through a widened entry (both sides of a rename, and the manifest's touched_paths, count) never lies in a location the guard protects:
     # review widen refuses such a path by its name and in the base tree, and this refuses what the series itself adds below a widened directory
     via_widen = sorted(p for p in touched if p and given_scope and in_scope(p, scope) and not in_scope(p, given_scope))
     if via_widen:
         bad, why = guarded(via_widen)
         if why:
-            F("%d path(s) inside SCOPE only through qargi review widen, and the locations the guard protects cannot be told (%s): %s" % (len(via_widen), why, ", ".join(via_widen[:8])))
+            F("%d path(s) inside SCOPE only through qargi review widen, and the locations the guard protects cannot be told (%s): %s" % (len(via_widen), why, ", ".join(map(shown, via_widen[:8]))))
         elif bad:
             F("%d path(s) inside SCOPE only through qargi review widen lie in a location the guard protects (installed skills or agent definitions): %s; a widened SCOPE never accepts them"
-              % (len(bad), ", ".join(bad[:8]) + (" ..." if len(bad) > 8 else "")))
+              % (len(bad), ", ".join(map(shown, bad[:8])) + (" ..." if len(bad) > 8 else "")))
 
 dp = done_problem(man, run) if man else None
 if dp:
