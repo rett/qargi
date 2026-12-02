@@ -385,6 +385,23 @@ out=$(cd "$T/memberrun" && $REL site 0.6.0 --plan "$st" 2>&1); rc=$?
 out=$($REL site 0.6.0 --plan "$st" 2>&1); rc=$?
 [ "$rc" = 1 ] && grep -q "does not cover site of 0.6.0\|cut-not-covering" <<<"$out" && grep -q "approved without the push of the site branch" <<<"$out" && [ "$(git -C "$R" rev-parse gh-pages)" = "$S0" ] && [ "$(sstate)" = "start:done finish:done site:pending" ] \
   && ok "site --plan CUT is refused (cut-not-covering) for a cut with no site push: nothing was committed, the site is still pending" || no "site under the cut without site_push: rc=$rc $out; $(sstate)"
+# a site of its own plan on another site branch than the cut recorded does not record the cut's site step: neither a build with no origin, nor (once an origin is added)
+# the push of that build; the cut was approved without the push, and its record names gh-pages
+CJ=$T/c/projects/cutsite.json; cp "$CJ" "$T/cutsite.json.keep"
+git -C "$R" branch docs-site gh-pages
+jq '.site.branch = "docs-site" | .repo.long_lived += ["docs-site"] | .repo.detached += ["docs-site"]' "$CJ" > "$T/x.json" && mv "$T/x.json" "$CJ"
+out=$($REL site 0.6.0 2>&1); sit=$(tok <<<"$out")
+out=$($REL site 0.6.0 --plan "$sit" --approved "build the other branch" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(git -C "$R" log -1 --format=%s docs-site)" = "Site: built from release 0.6.0" ] && [ "$(sstate)" = "start:done finish:done site:pending" ] && [ "$(jq -c '.done.site' "$T/s/release/cutsite-0.6.0.cut.json")" = null ] \
+  && grep -q "^the cut $st of 0.6.0 recorded gh-pages as its site branch, and this build was of docs-site: the site step of the cut stays pending\$" <<<"$out" && ! grep -q "is complete" <<<"$out" \
+  && ok "a site of its own plan built on another site branch with no origin does not record the cut's site step, and says so" || no "own-plan build of another branch: rc=$rc $out; $(sstate)"
+git init -q --bare "$T/cutsite-origin.git"; git -C "$R" remote add origin "$T/cutsite-origin.git"
+out=$($REL site 0.6.0 2>&1); sit=$(tok <<<"$out")
+out=$($REL site 0.6.0 --plan "$sit" --approved "push the other branch" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(git -C "$T/cutsite-origin.git" rev-parse -q --verify docs-site)" = "$(git -C "$R" rev-parse docs-site)" ] && [ "$(sstate)" = "start:done finish:done site:pending" ] \
+  && grep -q "^the cut $st of 0.6.0 recorded gh-pages as its site branch, and this push was of docs-site: the site step of the cut stays pending\$" <<<"$out" && ! grep -q "is complete" <<<"$out" \
+  && ok "nor does the push of it to an origin added since: the cut was approved without the push, and the branch is not the one it recorded" || no "own-plan push of another branch, cut without push: rc=$rc $out; $(sstate)"
+git -C "$R" remote remove origin; mv "$T/cutsite.json.keep" "$CJ"
 out=$($REL site 0.6.0 2>&1); sit=$(tok <<<"$out")
 $REL site 0.6.0 --plan "$sit" --approved "build the site by its own plan" > "$T/o" 2>&1; rc=$?
 [ "$rc" = 0 ] && [ "$(git -C "$R" rev-parse gh-pages)" != "$S0" ] && [ "$(sstate)" = "start:done finish:done site:done" ] && grep '"verb":"release:site"' "$T/s/audit.log" | grep -q '"approved":"build the site by its own plan"' && grep -q "is complete" "$T/o" \

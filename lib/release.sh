@@ -584,14 +584,27 @@ site_record_done() {
     echo "the cut $(cut_get .token) of $VER approved the push of $SITE_BR to origin, and this build pushed nothing: the site step of the cut stays pending (with origin as the cut approved it, qargi release site $VER --plan $(cut_get .token) pushes it)"
     return 0
   fi
+  [ -n "$CUT" ] || cut_site_branch_held build || return 0
   cut_done site "" "$tc"
+}
+# cut_site_branch_held WHAT -> 0 when a `release site` of its own plan may record the site step of the recorded cut for the branch it built or pushed: no cut is recorded, the cut has
+# no site step, or SITE_BR is the site branch its record names (site_branch, compared as cut_site_why compares it; a cut approved with no origin records it too). Otherwise it says
+# that the site step of the cut stays pending (WHAT: build or push) and returns 1. Under the cut, step_gate compared the branch before anything was built.
+cut_site_branch_held() {
+  local rb
+  [ -f "$CUTREC" ] && jq -e '.steps | index("site") != null' "$CUTREC" >/dev/null 2>&1 || return 0
+  rb=$(cut_get '.site_branch // empty')
+  [ "$rb" != "$SITE_BR" ] || return 0
+  echo "the cut $(cut_get .token) of $VER recorded ${rb:-no site branch} as its site branch, and this $1 was of $SITE_BR: the site step of the cut stays pending"
+  return 1
 }
 # site_push_done -> after the push of the site branch succeeded: records the site step done in the cut (cut_done). A `release site` of its own plan does so for a cut that
 # approved the push of the site branch only when it pushed the site branch that cut approved (site_branch of its record, compared as cut_site_why compares it) to the push
 # addresses that cut approved (site_dest of its record; a record without them is taken as it is); a push of another branch or elsewhere leaves the cut's site step pending and
-# says so.
+# says so. For a cut approved without the push (site_push false) the branch is compared the same way (cut_site_branch_held).
 site_push_done() {
   local rd rb
+  if [ -z "$CUT" ] && [ "$(cut_get '.site_push // false')" != true ]; then cut_site_branch_held push || return 0; fi
   if [ -z "$CUT" ] && [ "$(cut_get '.site_push // false')" = true ]; then
     rb=$(cut_get '.site_branch // empty')
     if [ "$rb" != "$SITE_BR" ]; then
