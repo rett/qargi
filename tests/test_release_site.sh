@@ -414,6 +414,19 @@ out=$($REL site 0.5.0 2>&1); t=$(tok <<<"$out")
   && ok "a push address that insteadOf rewrites again for a question is not asked: the plan pushes the build" || no "chained insteadOf, plan: $out"
 out=$($REL site 0.5.0 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(git -C "$P" rev-parse gh-pages)" = "$GK" ] && ok "and the apply pushes it to the address the push goes to" || no "chained insteadOf, apply: rc=$rc $out"
+# the reason a push address was not asked names the address of the question without its credentials, as it names the push address: a push goes to
+# https://example.invalid/leak.git (pushInsteadOf), and insteadOf would put a user and a password in the question. The tip of the site branch is a hand commit over the
+# build, so the verb prints that reason and stops; nothing is asked, built or pushed (example.invalid is never contacted)
+mkcut leak
+out=$($REL site 0.5.0 2>&1); t=$(tok <<<"$out"); $REL site 0.5.0 --plan "$t" --approved go >/dev/null 2>&1
+git -C "$R" worktree add -q "$T/leakwt" gh-pages && echo "a hand edit" >> "$T/leakwt/README.md" && git -C "$T/leakwt" commit -q -am "Site: a hand edit" && git -C "$R" worktree remove "$T/leakwt"
+GK=$(git -C "$R" rev-parse gh-pages); GO=$(git -C "$O" rev-parse gh-pages)
+[ "$(git -C "$R" log -1 --format=%s "$GK^")" = "Site: built from release 0.5.0" ] && [ "$GO" = "$(git -C "$R" rev-parse "$GK^")" ] || no "(setup) the build of 0.5.0 on origin, a hand commit over it here: $(git -C "$R" log --oneline -2 gh-pages) origin at $GO"
+git -C "$R" config "url.https://example.invalid/leak.git.pushInsteadOf" "$O"; git -C "$R" config "url.https://u:SECRET@example.invalid/.insteadOf" "https://example.invalid/"
+out=$($REL site 0.5.0 2>&1); rc=$?
+[ $rc = 1 ] && grep -qF "and origin does not have it (origin was not asked: the push address https://example.invalid/leak.git was not asked: url.*.insteadOf rewrites it once more for a question (to https://example.invalid/leak.git), which the push does not)" <<<"$out" \
+  && ! grep -q "SECRET" <<<"$out" && ! grep -rq "SECRET" "$T/s" && [ "$(git -C "$R" rev-parse gh-pages)" = "$GK" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GO" ] \
+  && ok "the address a question would go to is named without its credentials: the password of an insteadOf rule is not in the output or the state" || no "credentials of a rewritten question: rc=$rc $out; $(grep -rl SECRET "$T/s")"
 
 # a release site of its own plan does not complete the site step of a cut that approved the push of the site branch unless it made that push: approved with no origin (a
 # local-only build) it exits 0 and says the cut's step stays pending; a push to other addresses than the cut approved does not complete it either
@@ -441,6 +454,19 @@ out=$($REL site 0.6.0 --plan "$t" --approved "push it elsewhere" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(git -C "$T/cutelse-other.git" rev-parse gh-pages)" = "$(git -C "$R" rev-parse gh-pages)" ] && [ "$(cutstate)" = "start:done push:done finish:done site:pending" ] \
   && grep -q "^the cut $CT of 0.6.0 approved the push of gh-pages to origin at '$O', and this push went to '$T/cutelse-other.git': the site step of the cut stays pending" <<<"$out" \
   && ok "a release site of its own plan that pushed to other addresses than the cut approved does not record the cut's site step" || no "own-plan push elsewhere under a push cut: rc=$rc $out; $(cutstate)"
+# nor does one that pushed another site branch to the same origin: the cut approved the push of gh-pages, and site.branch is docs-site since
+mkcut cutbranch broken; cutrun
+$REL finish 0.6.0 --plan "$CT" >/dev/null 2>&1
+[ "$(cutstate)" = "start:done push:done finish:done site:pending" ] || no "(setup) the failed site build of cutbranch: $(cutstate)"
+git -C "$R" branch docs-site gh-pages
+git -C "$R" worktree add -q "$T/branchwt" docs-site && git -C "$T/branchwt" rm -q site/pages/broken.md && git -C "$T/branchwt" commit -q -m "Site: drop the broken page" && git -C "$R" worktree remove "$T/branchwt"
+jq '.site.branch = "docs-site" | .repo.long_lived += ["docs-site"] | .repo.detached += ["docs-site"]' "$T/c/projects/cutbranch.json" > "$T/x.json" && mv "$T/x.json" "$T/c/projects/cutbranch.json"
+out=$($REL site 0.6.0 2>&1); t=$(tok <<<"$out")
+out=$($REL site 0.6.0 --plan "$t" --approved "push the other branch" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(git -C "$O" rev-parse -q --verify docs-site)" = "$(git -C "$R" rev-parse docs-site)" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$G0" ] \
+  && [ "$(jq -c '.done.site' "$T/s/release/cutbranch-0.6.0.cut.json")" = null ] && [ "$(cutstate)" = "start:done push:done finish:done site:pending" ] \
+  && grep -q "^the cut $CT of 0.6.0 approved the push of gh-pages to origin, and this push was of docs-site: the site step of the cut stays pending\$" <<<"$out" && ! grep -q "is complete: every step is done" <<<"$out" \
+  && ok "a release site of its own plan that pushed another site branch than the cut approved does not record the cut's site step" || no "own-plan push of another branch under a push cut: rc=$rc $out; $(jq -c .done "$T/s/release/cutbranch-0.6.0.cut.json")"
 
 # the ref journal cannot be written (its lock is a directory here): the push is made all the same, as journaling is best effort, but the verb never says that it journaled the push
 mkcut jfail
@@ -537,6 +563,19 @@ out=$($REL site 0.5.0 2>&1); tc1=$(tok <<<"$out")
 [ -n "$tc1" ] && grep -q "^  the approval covers the push of gh-pages to origin at 'https://example.invalid/acme/tokcred.git' (the push addresses, exactly)" <<<"$out" && ! grep -q "s3cret\|someone" <<<"$out" \
   && ! grep -rq "s3cret" "$T/s/plans" && ok "the push address is bound and shown without its credentials (and with its .git)" || no "credentials of the push address: $out; $(grep -rl s3cret "$T/s/plans")"
 git -C "$R" config --unset-all remote.origin.pushurl
+# a push address that is not valid UTF-8 cannot be bound to the approval exactly (the JSON of the token and the record reads such bytes as U+FFFD, so two paths that
+# differ in them would read alike): the plan of release site and the plan of the cut refuse it before a token, and nothing is built or pushed; with the site off the cut plans
+mkcut tokbyte
+XO=$T/tokbyte-$'\xff'.git; git init -q --bare "$XO"; git -C "$R" push -q "$XO" gh-pages; git -C "$R" remote set-url origin "$XO"
+out=$($REL site 0.5.0 2>&1); rc=$?
+[ $rc = 1 ] && [ -z "$(tok <<<"$out")" ] && grep -q "a push address of origin is not valid UTF-8" <<<"$out" && [ "$(git -C "$R" rev-parse gh-pages)" = "$G0" ] && [ "$(git -C "$XO" rev-parse gh-pages)" = "$G0" ] \
+  && [ "$(leftovers)" = 0 ] && [ "$(git -C "$R" worktree list | wc -l)" = 1 ] && ok "a push address that is not valid UTF-8: the plan of release site refuses it, nothing is built or pushed" || no "release site with a push address that is not UTF-8: rc=$rc $out"
+out=$($REL plan 0.6.0 --date 2026-04-01 2>&1); rc=$?
+[ $rc = 1 ] && [ -z "$(tok <<<"$out")" ] && grep -q "a push address of origin is not valid UTF-8" <<<"$out" && [ ! -e "$T/s/release/tokbyte-0.6.0.cut.json" ] \
+  && ok "and the plan of a cut with a site step refuses it before a token" || no "cut plan with a push address that is not UTF-8: rc=$rc $out"
+jq '.site.enabled = false' "$T/c/projects/tokbyte.json" > "$T/x.json" && mv "$T/x.json" "$T/c/projects/tokbyte.json"
+out=$($REL plan 0.6.0 --date 2026-04-01 2>&1); rc=$?
+[ $rc = 0 ] && [ -n "$(tok <<<"$out")" ] && ! grep -q "UTF-8" <<<"$out" && ok "a project with no site step plans its cut with that origin as before" || no "cut plan without a site step: rc=$rc $out"
 # origin is read again right before the push, which names it: a push address changed after the gate (here when the site branch is moved) is not pushed to; the commit stays local
 mkcut reread
 git init -q --bare "$T/reread-other.git"

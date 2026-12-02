@@ -457,13 +457,18 @@ dest_spell() {
 # SD_SHOW (SD_DEST for the eye: each address quoted as the shell quotes it). They are the push addresses (git remote get-url --push --all: remote.origin.pushurl,
 # url.X.pushInsteadOf and a second remote.origin.url all count), not the fetch address, because that is where the push goes. SD_DEST is in the token of release site and of
 # the cut, kept in the record of the cut (site_dest), compared again when the step runs and read again right before the push (site_dest_held), so a site branch that is
-# pushed (or not), the branch and the destination are the ones the owner saw.
+# pushed (or not), the branch and the destination are the ones the owner saw. It dies (exit 1) when a push address is not valid UTF-8, which SD_DEST could not hold exactly.
 site_dest() {
   local u
   SD_PUSH=false SD_DEST='' SD_SHOW='' SD_RAW=()
   g remote get-url origin >/dev/null 2>&1 || return 0
   SD_PUSH=true
   mapfile -t SD_RAW < <(g remote get-url --push --all origin 2>/dev/null)
+  # jq reads bytes that are not UTF-8 as U+FFFD, so two such addresses would read alike in SD_DEST: one that does not come back as it went in is refused, before a plan or an apply
+  for u in ${SD_RAW[@]+"${SD_RAW[@]}"}; do
+    [ "$(printf '%s' "$u" | jq -Rrj .)" = "$u" ] \
+      || fail "a push address of origin is not valid UTF-8, so it cannot be bound to the approval of the site push (the plan and its token would read it as they read an address that differs from it only in those bytes): nothing was pushed. Give origin push addresses that are valid UTF-8 (git -C $REPO remote get-url --push --all origin lists them)"
+  done
   SD_DEST=$(for u in ${SD_RAW[@]+"${SD_RAW[@]}"}; do dest_spell "$u"; done | LC_ALL=C sort -u | jq -R . | jq -sc .)
   SD_SHOW=$(jq -r 'map(@sh) | join(" ")' <<<"$SD_DEST")
 }
@@ -531,7 +536,7 @@ site_status() {
 # url.X.insteadOf to the address once more, where the push does not: when that gives another address (git ls-remote --get-url, which asks nothing), the address is not
 # asked (RWHY says so) and SP is no, so the approved push is tried in place of a question put to a repository the push does not go to.
 site_remote_has() {
-  local u d name n out rc tip asked
+  local u d name n out rc tip asked to
   SP=no RWHY=''
   site_dest
   [ "$SD_PUSH" = true ] || { SP=none; return 0; }
@@ -544,7 +549,9 @@ site_remote_has() {
     asked=$(export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=$((n + 1)) "GIT_CONFIG_KEY_$n=remote.$name.url" "GIT_CONFIG_VALUE_$n=$u"
             git -C "$REPO" ls-remote --get-url "$name" 2>/dev/null </dev/null) || asked=''
     if [ "$asked" != "$u" ]; then
-      RWHY="the push address $d was not asked: url.*.insteadOf rewrites it once more for a question (to ${asked:+$(dest_spell "$asked")}${asked:-an address git did not give}), which the push does not"
+      # the address of the question is named as dest_spell spells it, never as git gives it: an insteadOf rule can put credentials in it
+      to=${asked:+$(dest_spell "$asked")}
+      RWHY="the push address $d was not asked: url.*.insteadOf rewrites it once more for a question (to ${to:-an address git did not give}), which the push does not"
       return 0
     fi
     out=$(export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=$((n + 1)) "GIT_CONFIG_KEY_$n=remote.$name.url" "GIT_CONFIG_VALUE_$n=$u"
@@ -574,11 +581,17 @@ site_record_done() {
   cut_done site "" "$tc"
 }
 # site_push_done -> after the push of the site branch succeeded: records the site step done in the cut (cut_done). A `release site` of its own plan does so for a cut that
-# approved the push of the site branch only when it pushed to the push addresses that cut approved (site_dest of its record; a record without them is taken as it is); a push
-# elsewhere leaves the cut's site step pending and says so.
+# approved the push of the site branch only when it pushed the site branch that cut approved (site_branch of its record, compared as cut_site_why compares it) to the push
+# addresses that cut approved (site_dest of its record; a record without them is taken as it is); a push of another branch or elsewhere leaves the cut's site step pending and
+# says so.
 site_push_done() {
-  local rd
+  local rd rb
   if [ -z "$CUT" ] && [ "$(cut_get '.site_push // false')" = true ]; then
+    rb=$(cut_get '.site_branch // empty')
+    if [ "$rb" != "$SITE_BR" ]; then
+      echo "the cut $(cut_get .token) of $VER approved the push of ${rb:-a site branch its record does not name} to origin, and this push was of $SITE_BR: the site step of the cut stays pending"
+      return 0
+    fi
     rd=$(jq -c 'if (.site_dest | type) == "array" then .site_dest else empty end' "$CUTREC" 2>/dev/null)
     if [ -n "$rd" ] && [ "$rd" != "$SD_DEST" ]; then
       echo "the cut $(cut_get .token) of $VER approved the push of $SITE_BR to origin at $(dest_show "$rd"), and this push went to $SD_SHOW: the site step of the cut stays pending"
