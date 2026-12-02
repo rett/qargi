@@ -8587,6 +8587,26 @@ class UnresolvedTargets(HookCase):
                         "cd build/${{X%x}} && rm -rf {top}/plain/x"))
         self.assertEqual(self.not_allowed(ok), [])
 
+    def test_a_required_variable_is_read_as_the_bare_one(self):
+        """${NAME:?msg} and ${NAME?msg} are NAME's value or no command at all (bash stops with the message), so they are read as a bare $NAME: `cd "${C:?}" &&
+        rm -rf build` with C in the environment was refused as a cd to a directory the guard cannot name. A message that holds an expansion (a substitution
+        runs when it is printed) keeps the form an operator."""
+        e = self.env
+
+        def with_vars():
+            got = e()
+            got["X"], got["C"] = "foo", os.path.join(self.top, "plain")
+            return got
+        self.env = with_vars
+        ok = self.fill(("cd \"${{C:?}}\" && rm -rf build", "cd ${{C?x}} && rm -rf build", "cd \"${{C:?C is not set}}\" && rm -rf build", "env -C ${{C:?}} rm -rf build",
+                        "rm -rf {proj}/.claude/${{X:?}}", "rm -rf {proj}/.claude/\"${{X?no X}}\"","rm -rf ${{C:?}}/x"))
+        self.assertEqual(self.not_allowed(ok), [])
+        bad = self.fill(("X=skills; rm -rf {proj}/.claude/${{X:?}}", "X=skills; rm -rf {proj}/.claude/${{X?}}", "rm -rf {proj}/.claude/${{Q:?}}", "rm -rf {proj}/.cl${{Q?x}}",
+                         "cd \"${{C:?$(echo x)}}\" && rm -rf build", "cd ${{C:?`echo x`}} && rm -rf build", "cd ${{C:?$Y}} && rm -rf build", "rm -rf {proj}/.claude/${{X:?$Y}}",
+                         "cd \"${{C%/}}\" && rm -rf build"))
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+
 
 
 class OtherRunGlobs(HookCase):

@@ -227,7 +227,7 @@ substitution, a here-string or an echo that a variable or a substitution builds,
 the script with its file tool and runs `bash FILE`. No other file is guessed to be run later.
 Where the shell is: the line is cut more than once (the substitutions cut out, left whole, and each on its own), and every cut starts in the directory of
 the call. A plain `cd DIR` at the top level (and pushd, popd, and a cd after an && whose chain is cds alone) changes the directory of what follows when DIR
-is there; a cd to a word a variable (one the environment lacks, and any expansion with an operator such as ${X#foo}), a substitution or a glob builds, with a CDPATH, or `env -C DIR` (and `builtin cd`) leaves the directory unknown (UNKNOWN_DIR),
+is there; a cd to a word a variable (one the environment lacks, and any expansion with an operator such as ${X#foo}, though not ${X:?msg}), a substitution or a glob builds, with a CDPATH, or `env -C DIR` (and `builtin cd`) leaves the directory unknown (UNKNOWN_DIR),
 and a write to a path that is not absolute is refused there; any other cd (inside ( ), a substitution, if/for/while/case, braces, a function, after || or `cmd &&`, before a pipe or &, in quoted text, a
 here-document or a comment, an option, two directories, a DIR that is not there yet) leaves the old directory among those the shell may be in, `cd -` is
 any directory the line has been in, and each command is judged from each of them (walk(); more than MAX_DIRS at once is refused).
@@ -240,8 +240,8 @@ shell is), curl and wget output, patch (where the shell is, or -d DIR), git appl
 git subcommands that change the tree or the repository. A target the shell would expand and the guard cannot read (a glob or a variable, a command
 substitution) is refused when it could name a record file of the run (`> abilit?`, `> $F`, `cp x $D/ability`) or, for a command that makes or replaces
 its file, whenever a variable or a substitution builds the name; a target with a variable the guard cannot resolve (one the environment lacks, one the line
-builds from a substitution, and any expansion with an operator, ${X%x}, ${X:-y}, ${X/a/b}, whatever the line or the environment gives X; a bare $X or ${X} the line
-assigns is read as each value the line gives it) is judged by its literal head and everything below it
+builds from a substitution, and any expansion with an operator, ${X%x}, ${X:-y}, ${X/a/b}, whatever the line or the environment gives X; a bare $X or ${X}
+the line assigns is read as each value the line gives it, and so is ${X:?msg} or ${X?msg} with no $ or backtick in msg) is judged by its literal head and everything below it
 (unresolved_root: `rm -rf PROJ/DIR/$X` takes PROJ/DIR, and the skills directory in it, when X is empty); a glob that can name a protected location is refused for a write, and an extglob pattern in the
 target (@(..), *(..), +(..), ?(..), !(..)) is read as * too (extglob_readings), since bash with extglob on matches a name that starts with a dot with it. A directory that only lies above a protected location or the run
 (/tmp, $HOME) is refused as an mv destination, or as the directory cp, install, rsync or ditto copies into, only when something moved or copied into it (each entry of
@@ -2874,8 +2874,16 @@ def glob_root(what, dest, here):
 
 def operated(m):
     """True when m, a match of VARIABLE, is an expansion with an operator: anything but a bare $NAME or ${NAME} (${X%x}, ${X#y}, ${X:0:0}, ${X/a/b}, ${X:-y},
-    ${X^^}, ${X@Q}, ${X[0]}). Its value is not the variable's, whatever the line or the environment gives the name, so it is unresolved for unresolved_root."""
-    return m.group(0).startswith("${") and m.group(0) != "${%s}" % m.group(1)
+    ${X^^}, ${X@Q}, ${X[0]}). Its value is not the variable's, whatever the line or the environment gives the name, so it is unresolved for unresolved_root
+    and moved(). ${X:?msg} and ${X?msg} are bare: they are X's value or bash runs nothing; a message that holds a $ or a backtick (an expansion, which
+    runs when bash prints it) keeps the form an operator."""
+    if not m.group(0).startswith("${"):
+        return False
+    req = REQUIRED.fullmatch(m.group(0))
+    return not (req and req.group(1) == m.group(1) and "$" not in req.group(2) and "`" not in req.group(2)) and m.group(0) != "${%s}" % m.group(1)
+
+
+REQUIRED = re.compile(r"\$\{(\w+):?\?([^{}]*)\}")                  # ${NAME:?msg}, ${NAME?msg}: the value of NAME, or bash stops with msg
 
 
 def unresolved_at(word):
