@@ -54,6 +54,8 @@
 #                                           and refuses while one fails or is pending, unless --ignore-checks gives, in the person's words, why (recorded).
 #                                           With the answer release.finish_check (a command line or a list of words, {version} replaced) the plan lists it, and once
 #                                           the plan is approved it runs in a copy of the branch before any merge, tag or push; a non-zero exit refuses, nothing moved.
+#                                           The section of VERSION in CHANGELOG.md on master and on develop is the branch's: entries of develop that the merge
+#                                           puts into it go back under the unreleased heading before the tag; any other difference refuses (finish_changelog).
 #                                           Then it prints the steps of the answer release.after_steps ({version} replaced) as "after the release: [pending]
 #                                           NAME (WHO): COMMAND" lines, never runs them, and records them as pending in STATE/release/PROJECT-VERSION.after.json
 #                                           ({schema: 2, steps: [{name, command, who, evidence_hint, state, done_at, evidence}]}) for `status`, which shows
@@ -835,6 +837,51 @@ release_finish_resume() {
   g cat-file -e "$nm^{commit}" 2>/dev/null && g cat-file -e "$ns^{commit}" 2>/dev/null || die "the merge commits of the interrupted finish are not in $REPO: nothing was changed"
   need_free master "$second"; [ -n "$KEEP" ] || need_free_wt "$BR"
   release_finish_tail
+}
+# finish_changelog TARGET MERGE TRUTH MODE -> FC_COMMIT: the merge commit MERGE into TARGET (master, or the second target) as finish uses it, held to the released section of
+# VER in the CHANGELOG.md of TRUTH (the head that is released, for master; the tagged master merge commit, for the second target): the tag's section is the truth. A merge
+# with the union driver (.gitattributes) keeps the entries both sides added at one place, and release start put the dated heading above the categories that the other side
+# still has under the unreleased heading, so an entry made there during the release lands in the released section. MODE move (develop): when the merge only adds entries
+# to the section, FC_COMMIT is a commit like MERGE (its parents, message and author) whose CHANGELOG.md has the section as TRUTH has it and those entries back under the
+# unreleased heading (release_layout.py merged-section), and a note names them. Anything else, and MODE refuse (master), stops the finish before anything is tagged,
+# pushed or moved; the merge commits stay unreferenced objects. Nothing is checked when either side has no CHANGELOG.md. A merge resolved by hand (--resolved) is held to
+# the same rule, and the refusal says where that resolution is kept (merge_step's .done file), to be removed for a resolution anew.
+finish_changelog() {
+  local target=$1 m=$2 truth=$3 mode=$4 d rc=0 out fm blob tree an ae ad lines how
+  local -a ps=()
+  FC_COMMIT=$m
+  g cat-file -e "$truth:CHANGELOG.md" 2>/dev/null && g cat-file -e "$m:CHANGELOG.md" 2>/dev/null || return 0
+  d=$(mktemp -d) || fail "could not make a temporary directory: nothing was tagged, pushed or moved"
+  g cat-file blob "$truth:CHANGELOG.md" > "$d/tag" && g cat-file blob "$m:CHANGELOG.md" > "$d/merged" || { rm -rf "$d"; fail "could not read the CHANGELOG.md of the merge into $target: nothing was tagged, pushed or moved"; }
+  out=$(python3 -I "$RL" merged-section "$d/tag" "$d/merged" "$VER" "$af" "$d/new" "$mode") || rc=$?
+  [ "$rc" != 0 ] || { rm -rf "$d"; return 0; }   # the section is the tag's
+  if [ "$rc" = 3 ]; then
+    fm=$(g ls-tree "$m" -- CHANGELOG.md | awk '{print $1}')
+    mapfile -t ps < <(g rev-list --parents -n 1 "$m" | tr ' ' '\n' | tail -n +2)
+    an=$(g log -1 --format=%an "$m") ae=$(g log -1 --format=%ae "$m") ad=$(g log -1 --format=%ad --date=raw "$m")
+    g cat-file commit "$m" | sed '1,/^$/d' > "$d/msg"
+    if blob=$(g hash-object -w --no-filters -- "$d/new") && GIT_INDEX_FILE=$d/index g read-tree "$m" && GIT_INDEX_FILE=$d/index g update-index --cacheinfo "$fm,$blob,CHANGELOG.md" \
+       && tree=$(GIT_INDEX_FILE=$d/index g write-tree) && [ "${#ps[@]}" = 2 ] \
+       && FC_COMMIT=$(GIT_AUTHOR_NAME=$an GIT_AUTHOR_EMAIL=$ae GIT_AUTHOR_DATE=$ad g commit-tree "$tree" -p "${ps[0]}" -p "${ps[1]}" -F "$d/msg"); then
+      rm -rf "$d"
+      echo "note: the merge into $target put entries of $target under the heading of $VER in CHANGELOG.md, which the tag does not have there: they are moved back under the unreleased heading, each in its category (the section of $VER is the tag's):"
+      printf '%s\n' "$out" | awk -F '\t' '$1 == "moved" { print "  " ($2 == "" ? "" : $2 ": ") $3 }'
+      return 0
+    fi
+    rm -rf "$d"; [ -z "${FC_DROP:-}" ] || rm -f -- "$FC_DROP"; fail "could not make the merge into $target with the entries moved: nothing was tagged, pushed or moved"
+  fi
+  rm -rf "$d"
+  [ -z "${FC_DROP:-}" ] || rm -f -- "$FC_DROP"   # the bookkeeping file this run wrote for the merge it gives up
+  [ "$rc" = 1 ] || fail "the CHANGELOG.md of the merge into $target could not be compared with the released section of $VER (exit $rc): nothing was tagged, pushed or moved"
+  lines=$(printf '%s\n' "$out" | awk -F '\t' '$1 == "added" { print "  added:   " $2 } $1 == "missing" { print "  missing: " $2 }' | head -n 20)
+  how=$(printf '%s\n' "$out" | awk -F '\t' '$1 == "why" { print $2; exit }')
+  if [ "$target" = master ]; then
+    fail "the merge of $BR into master gives the section of $VER in CHANGELOG.md other lines than $BR has (${how:-it differs}), so the tag would not carry the notes that were released: nothing was merged, tagged or pushed."$'\n'"$lines"$'\n'"Bring what master has into $BR, each entry under the heading where it belongs (qargi release fix $VER${HOTFIX:+ --hotfix} makes the worktree; merge master there), push it and wait for the checks, then plan the finish again"
+  fi
+  local again=''
+  [ -z "${RESOLVED:-}" ] || [ ! -f "$DA_STATE/conflicts/$PROJ-${k2:-}.done" ] \
+    || again=". The merge you resolved by hand is kept ($DA_STATE/conflicts/$PROJ-$k2.done) and is used again: remove that file to merge anew"
+  fail "the merge of tag $VER into $target gives the section of $VER in CHANGELOG.md other lines than the tag has (${how:-it differs}): nothing was merged, tagged or pushed."$'\n'"$lines"$'\n'"On $target, make the section of $VER of CHANGELOG.md what the tag will have ($BR at ${h:0:7}: git -C $REPO show ${h:0:12}:CHANGELOG.md) and put the entries of $target that are not released under the unreleased heading, commit that on $target, then plan the finish again$again"
 }
 
 # rel_valid: the release answers of the project must be valid before a verb relies on them
@@ -1742,6 +1789,7 @@ case $verb in
     remote_report "$BR"; remote_report master; remote_report "$second"
     show_incoming master "$BR"; backlog_note master "$BR"
     if [ "$KIND" = hotfix ] && g cat-file -e "$BR:CHANGELOG.md" 2>/dev/null; then echo "changelog check (built in): the CHANGELOG.md of $BR has entries under the heading of $VER (checked above; a refusal changes nothing)"; fi
+    if g cat-file -e "$BR:CHANGELOG.md" 2>/dev/null; then echo "changelog of the merges (built in, before anything is tagged or pushed): the section of $VER in CHANGELOG.md on master$([ "$second" != develop ] || echo " and on develop") is the one of $BR; $([ "$second" = develop ] && echo "entries of develop that the merge puts into it are moved back under the unreleased heading, in their categories; any other difference refuses" || echo "a difference on master refuses ($second, a release branch, is not checked)"), and a refusal changes nothing"; fi
     ! has_answer finish_check || echo "finish check (release.finish_check, run in a copy of $BR once this plan is approved, before anything is merged, tagged or pushed; a non-zero exit refuses): $(answer_text finish_check)"
     if g remote get-url origin >/dev/null 2>&1; then   # the checks of the pull request at the head being released
       pr_checks_print "$BR"
@@ -1794,9 +1842,16 @@ case $verb in
       else rm -f -- "$mfile"; fi
     fi
     if [ -z "$nm" ]; then merge_step "$m0" "refs/heads/$BR" "$k1" "Merge branch '$BR'"; nm=$MERGED; fi
+    # the tag carries the released section of the head that is released: a merge that changes it is refused before anything is recorded (finish_changelog)
+    finish_changelog master "$nm" "$h" refuse
+    FC_DROP=''; [ -f "$mfile" ] || FC_DROP=$mfile
     mkdir -p "$DA_STATE/conflicts"; printf '%s %s %s\n' "$m0" "$h" "$nm" > "$mfile"
     merge_step "$s0" "$nm" "$k2" "Merge tag '$VER' into $second" "tag $VER (the master merge commit ${nm:0:7})"
+    # develop's copy of that section is the tag's too: entries of develop the merge put into it go back under the unreleased heading (a refusal removes the file this
+    # run wrote above, FC_DROP, so it leaves nothing behind). An open release branch that takes a hotfix is not checked: its own release brings that section to develop
     ns=$MERGED
+    if [ "$second" = develop ]; then finish_changelog develop "$MERGED" "$nm" move; ns=$FC_COMMIT; fi
+    FC_DROP=''
     # the intent record comes before the tag and the push: a death after the push is finished by the next run (release_finish_resume)
     PUSHED=''; g remote get-url origin >/dev/null 2>&1 && PUSHED=1
     intent_write "$KIND-$VER" "$(jq -nc --arg verb "$KIND:finish" --arg project "$PROJ" --arg name "$VER" --argjson pushed "$([ -n "$PUSHED" ] && echo true || echo false)" \

@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- `qargi release finish` keeps the released section of `CHANGELOG.md` on develop as the tag has it: an entry develop added to a category during the release (with the union driver also one at the same place as a release fix) landed under the dated heading on the merge back, and now goes back under the unreleased heading in its category, which the finish names. A difference that is not such an entry, or one on master, refuses before anything is tagged or pushed, naming the lines, and changes nothing.
+
 ## [0.3.15] - 2026-12-02
 
 ### Changed
