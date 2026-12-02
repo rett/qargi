@@ -896,12 +896,13 @@ finish_changelog() {
   [ "$rc" = 1 ] || fail "the CHANGELOG.md of the merge into $target could not be compared with the released section of $VER (exit $rc): nothing was tagged, pushed or moved"
   lines=$(printf '%s\n' "$out" | awk -F '\t' '$1 == "added" { print "  added:   " $2 } $1 == "missing" { print "  missing: " $2 }' | head -n 20)
   how=$(printf '%s\n' "$out" | awk -F '\t' '$1 == "why" { print $2; exit }')
+  local again='' key=${k2:-}
+  [ "$target" != master ] || key=${k1:-}   # the merge into master and the one into the second target each keep their own resolution
+  [ -z "${RESOLVED:-}" ] || [ ! -f "$DA_STATE/conflicts/$PROJ-$key.done" ] \
+    || again=". The merge you resolved by hand is kept ($DA_STATE/conflicts/$PROJ-$key.done) and is used again: remove that file to merge anew"
   if [ "$target" = master ]; then
-    fail "the merge of $BR into master gives the section of $VER in CHANGELOG.md other lines than $BR has (${how:-it differs}), so the tag would not carry the notes that were released: nothing was merged, tagged or pushed."$'\n'"$lines"$'\n'"Bring what master has into $BR, each entry under the heading where it belongs (qargi release fix $VER${HOTFIX:+ --hotfix} makes the worktree; merge master there), push it and wait for the checks, then plan the finish again"
+    fail "the merge of $BR into master gives the section of $VER in CHANGELOG.md other lines than $BR has (${how:-it differs}), so the tag would not carry the notes that were released: nothing was merged, tagged or pushed."$'\n'"$lines"$'\n'"Bring what master has into $BR, each entry under the heading where it belongs (qargi release fix $VER${HOTFIX:+ --hotfix} makes the worktree; merge master there), push it and wait for the checks, then plan the finish again$again"
   fi
-  local again=''
-  [ -z "${RESOLVED:-}" ] || [ ! -f "$DA_STATE/conflicts/$PROJ-${k2:-}.done" ] \
-    || again=". The merge you resolved by hand is kept ($DA_STATE/conflicts/$PROJ-$k2.done) and is used again: remove that file to merge anew"
   fail "the merge of tag $VER into $target gives the section of $VER in CHANGELOG.md other lines than the tag has (${how:-it differs}): nothing was merged, tagged or pushed."$'\n'"$lines"$'\n'"On $target, make the section of $VER of CHANGELOG.md what the tag will have ($BR at ${h:0:7}: git -C $REPO show ${h:0:12}:CHANGELOG.md) and put the entries of $target that are not released under the unreleased heading, commit that on $target, then plan the finish again$again"
 }
 

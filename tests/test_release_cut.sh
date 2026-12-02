@@ -849,5 +849,6 @@ if [ "$rc" = 3 ] && [ -d "$cw" ]; then
   [ "$rc" = 1 ] && grep -q "the merge of release/0.2.0 into master gives the section of 0.2.0 in CHANGELOG.md other lines than release/0.2.0 has (the merge has no CHANGELOG.md" <<<"$out" \
     && [ "$before" = "$(clrefs)" ] && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && [ ! -e "$T/s/conflicts/cldelm-release-0.2.0-into-develop.master" ] \
     && ok "a resolved merge into master that drops CHANGELOG.md is refused: nothing tagged or pushed" || no "master merge without CHANGELOG.md: rc=$rc $out"
+  grep -qF "The merge you resolved by hand is kept ($cw.done)" <<<"$out" && [ -f "$cw.done" ] && ok "and the refusal names the resolution of the master merge that is kept" || no "master refusal does not name $cw.done: $out"
 else no "(setup) the merge into master of cldelm did not conflict: rc=$rc $out"; fi
 exit $fail
