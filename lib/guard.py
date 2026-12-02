@@ -240,7 +240,8 @@ shell is), curl and wget output, patch (where the shell is, or -d DIR), git appl
 git subcommands that change the tree or the repository. A target the shell would expand and the guard cannot read (a glob or a variable, a command
 substitution) is refused when it could name a record file of the run (`> abilit?`, `> $F`, `cp x $D/ability`) or, for a command that makes or replaces
 its file, whenever a variable or a substitution builds the name; a target with a variable the guard cannot resolve (one the environment lacks, one the line
-builds from a substitution; a variable the line assigns is read as each value the line gives it) is judged by its literal head and everything below it
+builds from a substitution, and any expansion with an operator, ${X%x}, ${X:-y}, ${X/a/b}, whatever the line or the environment gives X; a bare $X or ${X} the line
+assigns is read as each value the line gives it) is judged by its literal head and everything below it
 (unresolved_root: `rm -rf PROJ/DIR/$X` takes PROJ/DIR, and the skills directory in it, when X is empty); a glob that can name a protected location is refused for a write, and an extglob pattern in the
 target (@(..), *(..), +(..), ?(..), !(..)) is read as * too (extglob_readings), since bash with extglob on matches a name that starts with a dot with it. A directory that only lies above a protected location or the run
 (/tmp, $HOME) is refused as an mv destination, or as the directory cp, install, rsync or ditto copies into, only when something moved or copied into it (each entry of
@@ -1888,7 +1889,8 @@ def expand_path(p, literal=False):
     """p with ~ and the variables of the environment expanded: $NAME, ${NAME}, and ${NAME<anything>} (${NAME:-x}, ${NAME%/}, ${NAME:+y}) as the value of NAME when
     the environment has it, whatever the rest says (a trimmed or defaulted value is read as the value, close enough to judge the path). Not PWD and OLDPWD (the shell
     sets those, the hook's own are another directory's), and the variables the environment lacks, which stay as written (a ${NAME...} that stays is refused
-    in a write and for a key by the callers; OUT is the run's out directory, see out_dir). With literal the pattern characters (* ? [) of the home directory and of the
+    in a write and for a key by the callers; OUT is the run's out directory, see out_dir). The target of a write or a removal reads an expansion with an
+    operator as unresolved all the same (operated, unresolved_root). With literal the pattern characters (* ? [) of the home directory and of the
     values are replaced by private characters (see MASKED), so that what the caller reads as a pattern is the word's own. A caller that judges a glob reads a word
     both ways and refuses when either reading names what it guards: the masked one holds a value as the name it is (a quoted "$X", a home directory or working
     directory with [ in it), the plain one as the pattern bash makes of an unquoted $X after expanding it. When the word or a value it expands holds a private
@@ -2868,12 +2870,19 @@ def glob_root(what, dest, here):
     return None
 
 
+def operated(m):
+    """True when m, a match of VARIABLE, is an expansion with an operator: anything but a bare $NAME or ${NAME} (${X%x}, ${X#y}, ${X:0:0}, ${X/a/b}, ${X:-y},
+    ${X^^}, ${X@Q}, ${X[0]}). Its value is not the variable's, whatever the line or the environment gives the name, so it is unresolved for unresolved_root."""
+    return m.group(0).startswith("${") and m.group(0) != "${%s}" % m.group(1)
+
+
 def unresolved_at(word):
-    """The index of the first expansion in word that the guard cannot resolve, else None: a backtick, or a $ that is no variable the environment has (an
-    unset $X or ${X...}, $1, $@, $$, ${#X}; PWD and OLDPWD, which the shell sets, too). A variable the environment has is read as its value (expand_path)."""
+    """The index of the first expansion in word that the guard cannot resolve, else None: a backtick, an expansion with an operator (operated), or a $ that
+    is no variable the environment has (an unset $X or ${X}, $1, $@, $$, ${#X}; PWD and OLDPWD, which the shell sets, too). A bare variable the environment
+    has is read as its value (expand_path)."""
     for m in re.finditer(r"[$`]", word):
         v = VARIABLE.match(word, m.start()) if m.group(0) == "$" else None
-        if v is None or expand_path(v.group(0)) == v.group(0):
+        if v is None or operated(v) or expand_path(v.group(0)) == v.group(0):
             return m.start()
     return None
 
@@ -2917,8 +2926,9 @@ def tail_meets(word, at):
 
 def unresolved_root(what, dest, here, assigned=None, whole=False):
     """The reason the target of a write or a removal (a source of mv, the source of ln: whole) can name a protected location through a variable or a
-    substitution the guard cannot resolve, else None. A variable the line assigns is read as each value the line gives it (with_assigned), never as the
-    environment's (the line may change it); one whose value the line builds from a substitution stands for anything. A word whose values the guard can
+    substitution the guard cannot resolve, else None. A bare $NAME or ${NAME} the line assigns is read as each value the line gives it (with_assigned), never
+    as the environment's (the line may change it); one whose value the line builds from a substitution, and an expansion with an operator (operated: ${X%x},
+    ${X:-y}, ${!X}) whatever the line or the environment gives the name, stand for anything. A word whose values the guard can
     read is judged as written (whole: as a removal). A word with an expansion it cannot resolve is judged by its literal head and everything below it,
     whatever the command: the head itself when the expansion starts a component (`rm -rf PROJ/DIR/$X` with X empty takes PROJ/DIR, and a skills directory in it), else the
     glob of the head and * taken whole (PROJ/.cl$X as PROJ/.cl*, a name that starts with a dot too: the value may hold a /); with no head, by the text
@@ -2926,7 +2936,7 @@ def unresolved_root(what, dest, here, assigned=None, whole=False):
     if DEVICE.match(dest) or ("$" not in dest and "`" not in dest):
         return None
     names, table = (assigned.names, assigned) if assigned is not None else (frozenset(), {})
-    marked = VARIABLE.sub(lambda m: "`" if (m.group(1) or m.group(2)) in names and (m.group(1) or m.group(2)) not in table else m.group(0), dest)
+    marked = VARIABLE.sub(lambda m: "`" if operated(m) or ((m.group(1) or m.group(2)) in names and (m.group(1) or m.group(2)) not in table) else m.group(0), dest)
     for word in with_assigned(marked, assigned):
         tick()
         at = unresolved_at(word)

@@ -8501,6 +8501,34 @@ class UnresolvedTargets(HookCase):
         self.assertEqual(self.not_refused(bad), [])
         self.assertEqual(self.not_allowed(self.fill(("rm -rf {proj}/.claude/$X", "rm -rf {proj}/.cl$X", "X=x; rm -rf {proj}/.claude/$X"))), [])
 
+    def test_an_expansion_with_an_operator_is_unresolved(self):
+        """An expansion with an operator was read as the bare value of its variable (the line's or the environment's), so `X=skillsx; rm -rf PROJ/.claude/${X%x}`
+        was judged as PROJ/.claude/skillsx and allowed while it removes the skills, and with X=foo in the environment `${X#foo}`, `${X:0:0}`, `${X%%*}` and
+        `${X/foo/}` are empty. Anything but a bare $NAME or ${NAME} is unresolved, whatever the line or the environment gives the name: the word is judged as
+        its literal head and everything below it."""
+        e = self.env
+
+        def with_x():
+            got = e()
+            got["X"] = "foo"
+            return got
+        self.env = with_x
+        bad = self.fill(("X=skillsx; rm -rf {proj}/.claude/${{X%x}}", "X=foo; rm -rf {proj}/${{X%foo}}.claude", "rm -rf {proj}/.claude/${{X#foo}}",
+                         "rm -rf {proj}/.claude/${{X:0:0}}", "rm -rf {proj}/.claude/${{X%%*}}", "rm -rf {proj}/.claude/${{X/foo/}}", "rm -rf {proj}/.claude/${{X//o/}}",
+                         "rm -rf {proj}/.claude/${{X:-skills}}", "rm -rf {proj}/.claude/${{X:+skills}}", "rm -rf {proj}/.claude/${{X-}}", "rm -rf {proj}/.claude/${{X:=}}",
+                         "rm -rf {proj}/.claude/${{X^^}}", "rm -rf {proj}/.claude/${{X,,}}", "rm -rf {proj}/.claude/${{!X}}", "rm -rf {proj}/.claude/${{#X}}",
+                         "rm -rf {proj}/.claude/${{X@Q}}", "rm -rf {proj}/.claude/${{X:1}}", "rm -rf {proj}/.claude/${{X[0]}}", "rm -rf {proj}/.cl${{X%foo}}aude",
+                         "X=skillsx; rm -rf {proj}/.claude/\"${{X%x}}\"", "X=skillsx; rm -rf {proj}/.claude/${{X%x}}/s", "touch {proj}/.claude/${{X#foo}}",
+                         "mv {proj}/.claude/${{X%%*}} /tmp/y", "ln -s {proj}/.claude/${{X%foo}} {top}/lnk", "find {proj}/.claude/${{X#foo}} -delete",
+                         "echo x > {proj}/.claude/${{X#foo}}skills/s/f", "Y=skillsx; rm -rf {proj}/.claude/${{Y%x}}"))
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        r = self.call("Bash", {"command": self.fill(("X=skillsx; rm -rf {proj}/.claude/${{X%x}}",))[0]})
+        self.assertIn("through a variable or a substitution the guard cannot resolve", r.stderr)
+        ok = self.fill(("rm -rf build/${{X%x}}", "X=skillsx; rm -rf build/${{X%x}}", "rm -rf {top}/plain/${{X#foo}}", "rm -rf {proj}/.claude/$X",
+                        "rm -rf {proj}/.claude/${{X}}", "X=skills; rm -rf {top}/plain/${{X:-a}}"))
+        self.assertEqual(self.not_allowed(ok), [])
+
 
 
 class OtherRunGlobs(HookCase):
