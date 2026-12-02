@@ -263,22 +263,32 @@ refusal changes nothing.
    in `<state>/release/PROJECT-VERSION.cut.json`. Each step is then its own verb with `--plan TOKEN` alone: `release start`, `push`,
    `finish`, `site`; the words are the record's and are on that step's audit line, and each step prints the next. When the cut has a
    `site` step and the repository had an origin when the cut was approved (the approval records `site_push: true`, with the site branch
-   and origin's address as the ref journal spells it, which are also in the token of the plan; a cut approved without an origin, or before
+   and the push addresses of origin exactly, `site_dest`, credentials left out and `.git` kept, which are also in the token of the plan; a cut approved without an origin, or before
    this field existed, records or has none), `finish` does the site step itself, in the same command and under the
    same approval, once its own push (master, the second target and the tag) is made and final (`finish` under a cut is refused, `cut-not-covering`,
    before it merges, tags or pushes anything, when the cut's steps and the repository disagree about origin: a cut planned with no origin whose repository
    has one now, or a cut planned with an origin that has none now; the plan said what is pushed, and that no longer holds): it builds the site of the new tag, commits
    it on the site branch and pushes the site branch to origin as it stands then, with any local commits on it that origin does not have.
    Without that record, `finish` does not run the site step, ends with `next: qargi release site VERSION`, and `release site --plan TOKEN`
-   is refused (`cut-not-covering`): the site step takes its own plan and approval, which show the push. If the site step fails (the build, a missing site branch,
+   is refused (`cut-not-covering`): the site step takes its own plan and approval, which show the push. The same holds when a later release
+   is on the site branch (its `site.json`, or origin's as the last fetch or push left it, records a later version): the site of VERSION
+   would replace it, which the cut does not cover, so `finish` does not run the step, says that it takes its own plan, and the next step of
+   the cut names `qargi release site VERSION` with its own plan; the plan of the cut says so before the approval. If the site step fails (the build, a missing site branch,
    origin refusing the push), the release is not undone: `finish` says what failed, exits non-zero and names the retry,
-   `qargi release site VERSION --plan TOKEN` (the cut's token still covers it); a `finish` that was cut off after its push resumes the
-   tail and the site step under the cut's token, and the site step is not done twice: a site step that the cut has recorded as done is
+   `qargi release site VERSION --plan TOKEN`. The cut's token covers that retry by the same rule: while no later release is on the site
+   branch; when one is there by the time of the retry, `release site --plan TOKEN` is refused (`cut-not-covering`) and the site step takes
+   its own plan, as above. A `finish` that was cut off after its push resumes the tail and the site step under the cut's token, by that
+   rule too, and the site step is not done twice: a site step that the cut has recorded as done is
    refused (`cut-not-covering`, with the recorded result) when its token is used again, so the token of an older release cannot
    build and push its site on top of a later one. A cut that approved the push never records the site step done without it: with no
-   origin remote the step stays pending (refused before anything is built, or exit 1 when origin goes away after the commit). A change
-   of `site.branch` or of origin's address, or an origin added or removed, after the plan needs a new plan: `finish` and `site` refuse
-   before anything is merged, tagged, built or pushed. A step
+   origin remote the step stays pending (refused before anything is built, or exit 1 when origin goes away after the commit). The step is
+   done only when every push address of origin has the build (each is asked, not the fetch address; one that `url.*.insteadOf` would rewrite
+   once more for the question is not asked but pushed to), and a `release site` of its own plan
+   approved with no origin, or one that pushed to other addresses than the cut approved, leaves it pending and says so. A change
+   of `site.branch` or of a push address of origin (`/x/site` and `/x/site.git` are two), or an origin added or removed, after the plan needs a new plan: `finish` and `site` refuse
+   before anything is merged, tagged, built or pushed, and a record that keeps only `site_origin` (origin's address as the ref journal spells it,
+   without `.git`) and no `site_dest` does not cover the push either. The site push names origin, so origin is read again right before it: when
+   the push addresses are not the approved ones by then, nothing is pushed, the commit stays on the local site branch and the step stays pending. A step
    runs only when what the plan fixed still holds: `start` finds its own plan as it was frozen, `push` the branch where `start` left it,
    `finish` the branch where `push` left it (the head the checks ran on), master and the second target as planned and `--keep` as planned,
    `site` the tag on the commit `finish` tagged. Otherwise it is refused before anything moves, and the step
@@ -386,8 +396,8 @@ above) goes on to `release site VERSION` after its own push, under the cut's one
 tag with `lib/site.py` to check it, commits the release it built on the site branch (`site.json`; the build's `_site/` is not
 committed, because a Pages build needs it empty), behind a plan and token, and then pushes the site branch to origin (a plain
 push, no force); the plan, shown before the approval, says so and names the destination, and its token covers the push: whether the
-branch is pushed, the branch and the addresses a push to origin goes to (its push URLs, `pushInsteadOf` included, not only the fetch address), so a plan made with no origin is refused once origin exists, and one made with an origin
-once origin is gone or is another repository. With no origin nothing is pushed. If the push fails, the commit stays on the local
+branch is pushed, the branch and the addresses a push to origin goes to (its push URLs, `pushInsteadOf` included, not only the fetch address), exactly as git gives them with only their credentials left out, so a plan made with no origin is refused once origin exists, and one made with an origin
+once origin is gone or is another repository (`site` and `site.git` are two). Origin is read again right before the push, which names it; push addresses that are not the approved ones by then are not pushed to. With no origin nothing is pushed. If the push fails, the commit stays on the local
 site branch, the verb says so, prints the manual push command and exits 1, and running it again takes a new plan and approval (the token of the plan
 that was applied is stale once the commit exists) that pushes that commit (the plan says the build is there and the push is what is left) without making a
 new one. Only a push that origin rejected as non-fast-forward (or "fetch first") is called one, with the advice to fetch the site branch and rebase it onto

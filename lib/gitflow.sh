@@ -455,7 +455,7 @@ push_feature() {
   local was
   g remote get-url origin >/dev/null 2>&1 || return 0
   if [ "$PUSH_FEATURES" = when-shared ]; then remote_tip "$1"; [ "$RSTATE" = found ] || return 0; was=$RTIP; else was=$(remote_was "$1"); fi
-  if g push -q origin "refs/heads/$1:refs/heads/$1" 2>/dev/null; then journal_push "refs/heads/$1" "$was" "$(sha_of "$1")" feature:push; echo "pushed $1 to origin (branches.push_features: $PUSH_FEATURES)"
+  if g push -q --no-follow-tags origin "refs/heads/$1:refs/heads/$1" 2>/dev/null; then journal_push "refs/heads/$1" "$was" "$(sha_of "$1")" feature:push; echo "pushed $1 to origin (branches.push_features: $PUSH_FEATURES)"
   else echo "qargi: warning: could not push $1 to origin (branches.push_features: $PUSH_FEATURES); origin is unchanged" >&2; fi
 }
 # parking_follow -> one status line. After qargi moved develop: the main checkout on the parking branch, clean and with no commit

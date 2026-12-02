@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import shlex
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -67,6 +68,8 @@ def setUpModule():
 
 
 class Integration(unittest.TestCase):
+    """The fixture of the tests below, with no test of its own: tests/suite.txt runs each class that extends it as a step."""
+
     def setUp(self):
         if SCRATCH is None:
             self.skipTest(SCRATCH_NOTE)
@@ -164,6 +167,35 @@ print('fixture transcript')
     def registry_row(self):
         rows = [json.loads(line) for line in (self.state / 'local-runs.jsonl').read_text().splitlines()]
         return next(r for r in rows if r['run'] == str(self.run))
+
+    @contextlib.contextmanager
+    def locked(self):
+        fd = self.store.open_lock()
+        if fd != 7:
+            os.dup2(fd, 7)
+            os.close(fd)
+        fcntl.flock(7, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            yield
+        finally:
+            os.close(7)
+
+    def verify(self):
+        return self.cmd("local", "verify", self.run)
+
+    def dispatch(self, **kw):
+        return self.cmd("local", "run", self.run, "--again", **kw)
+
+    def commit(self):
+        self.git("commit", "-q", "--allow-empty", "-m", "lead move")
+        return self.git("rev-parse", "HEAD")
+
+    def bytes_tree(self, path):
+        return {str(p.relative_to(path)): p.read_bytes() for p in path.rglob("*") if p.is_file() and not p.is_symlink()}
+
+
+class PrepareAndVerify(Integration):
+    """Prepare, the temporary directory of a run, retry and verification, and the runs of an earlier layout."""
 
     def test_runs_are_made_where_a_member_of_the_runtime_sees_them(self):
         self.prepare()
@@ -364,30 +396,27 @@ print('fixture transcript')
         self.cmd('local', 'clean', self.run, '--discard')
         self.assertFalse(tmp.exists() or self.run.exists())
 
-    @contextlib.contextmanager
-    def locked(self):
-        fd = self.store.open_lock()
-        if fd != 7:
-            os.dup2(fd, 7)
-            os.close(fd)
-        fcntl.flock(7, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    def test_a_run_prepared_before_tmp_evidence_was_taken_at_creation_still_launches(self):
+        """A run prepared before prepare read TMP's identity in the step that makes it: initialization read the identity of the
+        directory it found (Store._work_identity) and wrote the token then. Its record has the fields a record of today has, and
+        both launch checks (the build of the plan and the one directly before the member starts) take it."""
+        self.prepare()
+        path = Path(self.store.path) / 'work.json'
+        work = json.loads(path.read_text())
+        tmp = work['tmp']['path']
+        self.assertEqual(set(work['tmp']), {'path', 'inode', 'parent', 'generation'})
+        os.unlink(os.path.join(tmp, A.TMP_TOKEN))
+        earlier = A.Store._work_identity(tmp)                    # what initialization recorded then
+        fd = os.open(tmp, os.O_RDONLY | os.O_DIRECTORY)
         try:
-            yield
+            earlier['generation'] = A.Store._stamp_generation(fd)
         finally:
-            os.close(7)
-
-    def verify(self):
-        return self.cmd("local", "verify", self.run)
-
-    def dispatch(self, **kw):
-        return self.cmd("local", "run", self.run, "--again", **kw)
-
-    def commit(self):
-        self.git("commit", "-q", "--allow-empty", "-m", "lead move")
-        return self.git("rev-parse", "HEAD")
-
-    def bytes_tree(self, path):
-        return {str(p.relative_to(path)): p.read_bytes() for p in path.rglob("*") if p.is_file() and not p.is_symlink()}
+            os.close(fd)
+        work['tmp'] = earlier
+        path.write_text(json.dumps(work))
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.cmd('local', 'run', self.run)
+        self.assertEqual(json.loads((self.run / 'dispatch.json').read_text())['outcome'], 'ok')
 
     def test_retry_strict_and_original_authority_immutable(self):
         self.prepare()
@@ -549,6 +578,10 @@ print('fixture transcript')
         self.assertIsNone(self.state_json()["attempts"][-1]["dispatch"])
         self.cmd("local", "clean", self.run)
         self.assertFalse(Path(self.store.path).exists())
+
+
+class ApplyAndSignals(Integration):
+    """Clean receipts, saved generations, apply, signals to a running attempt and a clean that resumes."""
 
     def test_local_clean_writes_the_outcome_receipt_or_exits_3_with_the_run_kept(self):
         self.prepare("review")
@@ -728,6 +761,31 @@ print('fixture transcript')
         self.assertEqual(self.git("rev-parse", "agent/example^"), self.sha)
         self.git("merge", "--no-edit", "agent/example")
         self.cmd("local", "clean", self.run)
+
+    def test_a_keep_view_a_killed_clean_left_is_ignored_by_apply_from_saved_and_clean(self):
+        # a clean killed while it kept a file under a second name leaves its .keep-view.XXXXXX (a hard link of the file) beside the OUT it
+        # copied from: in RUN, and in the saved copy. Neither stops review apply --from-saved, nor the clean that comes after, which keeps
+        # the side file and removes the view with the copy it is in.
+        self.prepare()
+        self.collect()
+        (self.run / "out/proposed.diff").write_text("proposed\n")
+        self.verify()
+        saved = self.state / "runs" / self.run.name
+        for parent in (self.run, saved):
+            view = parent / ".keep-view.Ab12Cd"
+            view.mkdir(mode=0o700)
+            os.link(parent / "out/proposed.diff", view / "proposed.diff.saved")
+        self.cmd("local", "verify", self.run)
+        shutil.rmtree(self.run)
+        self.cmd("local", "verify", "--saved", self.run.name)
+        self.cmd("review", "apply", "--from-saved", self.run.name, "--project", "demo")
+        self.assertEqual(self.git("rev-parse", "agent/example^"), self.sha)
+        self.git("merge", "--no-edit", "agent/example")
+        out = self.cmd("local", "clean", self.run)
+        kept = self.state / "runs-kept" / self.run.name
+        self.assertEqual((kept / "proposed.diff").read_text(), "proposed\n")
+        self.assertEqual(sorted(p.name for p in kept.iterdir()), ["proposed.diff"], out)
+        self.assertFalse(saved.exists())
 
     def test_replacement_during_scrub_is_scrubbed_at_apply(self):
         scrub = self.root / "scrub.py"
@@ -1045,6 +1103,10 @@ A.save_product(s, Path(s.path + '/prepared.refs').read_bytes())
                 self.assertFalse(Path(self.store.path + ".clean").exists())
                 self.assertFalse((Path(self.store.area) / self.store.clean_name).exists())
                 self.assertIn("cleaned already", self.cmd("local", "clean", self.run))
+
+
+class Cleanup(Integration):
+    """Cleanup of the temporary directory and of replaced, removed or foreign runs, and dead owners."""
 
     def test_refused_clean_preserves_tmp_run_and_retained_review_generation(self):
         self.prepare('review')

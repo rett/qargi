@@ -342,10 +342,9 @@ class Attempts(unittest.TestCase):
 
     def test_cleanup_missing_original_run_with_internal_tmp(self):
         tmp = self.run / 'tmp'
-        tmp.mkdir(mode=0o700)
         with self.locked():
             self.store.init(b'lead refs\n', epoch=10, base='feature/example', base_sha='a' * 40,
-                            tmpdir=str(tmp))
+                            tmp=self.store.make_tmp())
             self.register(tmpdir=str(tmp))
             shutil.rmtree(self.run)
             self.store.clean_begin(discard=True)
@@ -353,6 +352,101 @@ class Attempts(unittest.TestCase):
             self.register(tmpdir=str(tmp), cleaned='2026-01-01T00:00:00Z')
             self.store.clean_finish()
             self.assertIsNone(self.store.clean_pending())
+
+    def init_with(self, evidence):
+        return self.store.init(b'lead refs\n', epoch=10, base='feature/example', base_sha='a' * 40, tmp=evidence)
+
+    def test_make_tmp_reads_the_identity_and_stamps_the_token_in_the_step_that_makes_tmp(self):
+        shm = self.root / 'shm'
+        shm.mkdir()
+        with mock.patch.dict(os.environ, QARGI_RUN_TMP=str(shm)):
+            ev = self.store.make_tmp(str(shm))
+            tmp = Path(ev['path'])
+            self.assertEqual(tmp.parent, shm)
+            self.assertRegex(tmp.name, r'^qargi-run\.[A-Za-z0-9]{6}$')
+            st, pst = tmp.stat(), shm.stat()
+            self.assertEqual((ev['inode'], ev['parent']), ([st.st_dev, st.st_ino], [pst.st_dev, pst.st_ino]))
+            self.assertEqual(stat.S_IMODE(st.st_mode), 0o700)
+            self.assertEqual((tmp / A.TMP_TOKEN).read_text(), ev['generation'] + '\n')
+            self.assertEqual(os.listdir(tmp), [A.TMP_TOKEN])
+            with self.locked():
+                self.init_with(ev)
+            work = json.loads((Path(self.store.path) / 'work.json').read_text())
+            self.assertEqual(work['tmp'], ev)                         # the evidence is the record: the shape a launch reads
+            # a place prepare does not make TMP in is refused before anything is made there
+            other = self.root / 'other'
+            other.mkdir()
+            with self.assertRaisesRegex(A.Refuse, 'outside prepare locations'):
+                self.store.make_tmp(str(other))
+            self.assertEqual(list(other.iterdir()), [])
+        # RUN/tmp, the TMP on disk in the run
+        disk = self.root / 'qargi.Def456'
+        disk.mkdir(mode=0o700)
+        ev = A.Store(disk).make_tmp()
+        self.assertEqual(ev['path'], str(disk / 'tmp'))
+        self.assertEqual(stat.S_IMODE(os.stat(ev['path']).st_mode), 0o700)
+
+    def test_init_refuses_a_tmp_that_took_the_place_of_the_one_make_tmp_made(self):
+        """A lead-owned mode-700 directory put at TMP's path between make_tmp and init (while prepare clones) is refused, never adopted
+        with an identity and a token of its own; the lifecycle state is not made, and the replacement is left as it is."""
+        tmp = self.run / 'tmp'
+        away = self.run / 'tmp.away'
+        swaps = {
+            'another directory': lambda ev: (tmp.rename(away), tmp.mkdir(mode=0o700)),
+            'another directory with a copy of the token': lambda ev: (
+                tmp.rename(away), tmp.mkdir(mode=0o700), shutil.copy2(away / A.TMP_TOKEN, tmp / A.TMP_TOKEN)),
+            'a link to the prepared directory': lambda ev: (tmp.rename(away), tmp.symlink_to(away, target_is_directory=True)),
+            'nothing': lambda ev: tmp.rename(away),
+            'a rewritten token': lambda ev: (tmp / A.TMP_TOKEN).write_text('0' * 32 + '\n'),
+        }
+        for label, swap in swaps.items():
+            with self.subTest(swap=label):
+                ev = self.store.make_tmp()
+                swap(ev)
+                with self.locked():
+                    with self.assertRaises(A.TmpReplaced):
+                        self.init_with(ev)
+                self.assertFalse(os.path.lexists(self.store.path))     # nothing recorded
+                self.assertFalse(self.store.drop_tmp(ev))               # and what is at TMP now is not removed as prepare's
+                self.assertEqual(os.path.lexists(tmp), label != 'nothing')
+                if tmp.is_symlink():
+                    tmp.unlink()
+                elif tmp.exists():
+                    shutil.rmtree(tmp)
+                if away.exists():
+                    shutil.rmtree(away)
+        # the directory make_tmp made, unchanged, is recorded; drop_tmp removes it while it is that directory
+        ev = self.store.make_tmp()
+        self.assertTrue(self.store.drop_tmp(ev))
+        self.assertFalse(tmp.exists())
+        ev = self.store.make_tmp()
+        with self.locked():
+            self.init_with(ev)
+        # the earlier interface, a path adopted as found, is gone
+        with self.assertRaises(TypeError):
+            self.store.init(b'x', epoch=1, base='main', base_sha='a' * 40, tmpdir=str(tmp))
+
+    def test_cli_init_exits_3_for_a_replaced_tmp(self):
+        env = dict(os.environ)
+        cli = [sys.executable, '-I', str(ROOT / 'lib/attempts.py')]
+        made = subprocess.run(cli + ['make-tmp', str(self.run)], input='{"parent":null}', capture_output=True, text=True,
+                              env=env, timeout=30)
+        self.assertEqual(made.returncode, 0, made.stderr)
+        ev = json.loads(made.stdout)
+        tmp = Path(ev['path'])
+        tmp.rename(self.run / 'tmp.away')
+        tmp.mkdir(mode=0o700)
+        req = json.dumps(dict(refs='lead refs\n', epoch=10, base='main', base_sha='a' * 40, tmp=ev, request=None))
+        with self.locked():
+            init = subprocess.run(cli + ['init', str(self.run)], input=req, capture_output=True, text=True, env=env, timeout=30,
+                                  pass_fds=(7,))
+        self.assertEqual(init.returncode, 3, init.stderr)
+        self.assertIn('was replaced by another directory since prepare made it', init.stderr)
+        self.assertFalse(os.path.lexists(self.store.path))
+        dropped = subprocess.run(cli + ['tmp-drop', str(self.run)], input=json.dumps(ev), capture_output=True, text=True,
+                                 env=env, timeout=30)
+        self.assertEqual((dropped.returncode, dropped.stdout.strip()), (0, 'false'))
+        self.assertTrue(tmp.is_dir())
 
     def test_cleanup_failed_rm_keeps_owned_tombstone_for_retry(self):
         with self.locked():
@@ -1636,6 +1730,85 @@ if sys.argv[3] == 'member':
             self.store.clean_work()
             self.assertEqual([g["label"] for g in self.store.clean_outputs()["generations"]], ["saved"] + retained)
 
+    def test_clean_outputs_lists_the_tombstones_a_clean_stopped_while_deleting_left(self):
+        with self.locked():
+            retained = self.outputs_run()
+            self.store.clean_begin()
+            self.store.clean_stage()
+            self.store.clean_work()
+            # stopped by clean_finish after it committed phase deleting and before it removed the tombstones
+            row = self.store.clean_pending()
+            row["phase"] = "deleting"
+            self.store._clean_commit(row)
+            saved_tomb = self.state / "runs" / (".clean." + self.store.id)
+            state_tomb = Path(self.store.path + ".clean")
+            self.assertEqual([(g["label"], g["out"]) for g in self.store.clean_outputs()["generations"]],
+                             [("saved", str(saved_tomb / "out"))] + [(n, str(state_tomb / n / "out")) for n in retained])
+            # one tombstone gone (removed by the stopped clean): the other is still listed
+            shutil.rmtree(saved_tomb)
+            self.assertEqual([g["label"] for g in self.store.clean_outputs()["generations"]], retained)
+            # a directory at a tombstone's name that the intent does not own is no generation (clean_finish refuses it)
+            state_tomb.rename(state_tomb.with_name(state_tomb.name + ".moved"))
+            state_tomb.mkdir(mode=0o700)
+            (state_tomb / "a1.saved.1" / "out").mkdir(parents=True)
+            self.assertEqual(self.store.clean_outputs()["generations"], [])
+
+    def test_clean_outputs_refuses_a_tombstone_whose_identity_cannot_be_taken(self):
+        with self.locked():
+            self.outputs_run()
+            self.store.clean_begin()
+            self.store.clean_stage()
+            self.store.clean_work()
+            row = self.store.clean_pending()
+            row["phase"] = "deleting"
+            self.store._clean_commit(row)
+            saved_tomb = self.state / "runs" / (".clean." + self.store.id)
+            saved_tomb.chmod(0o755)   # not private: no identity is taken of it, so it is not known whose it is
+            try:
+                with self.assertRaises(A.Refuse):
+                    self.store.clean_outputs()
+            finally:
+                saved_tomb.chmod(0o700)
+
+    def stopped_save(self):
+        """A run whose save of verify was cut off while it copied: the owned save.stage holds part of OUT."""
+        self.outcome_run()
+        self.write(self.run / "out" / "proposed.diff", b"live\n")
+        stage = Path(self.store.stage_product())
+        self.write(stage / "out" / "only-staged.diff", b"staged\n")
+        return stage
+
+    def test_clean_outputs_lists_an_owned_staging_and_the_gate_of_clean_leaves_it(self):
+        with self.locked():
+            stage = self.stopped_save()
+            # the gate of clean (ready-clean) leaves it for clean to inventory; the other gates recover it as before
+            self.assertTrue(A.ready(self.store, closed=True))
+            self.assertTrue((stage / "out" / "only-staged.diff").is_file())
+            labels = [(g["label"], g["out"]) for g in self.store.clean_outputs()["generations"]]
+            self.assertEqual(labels[:2], [("live", str(self.run / "out")), ("staged", str(stage / "out"))])
+            # recorded as kept with its label; clean_begin then recovers the staging, and a resume finds none
+            self.store.clean_begin(kept={"staged": "c" * 64})
+            self.assertFalse(stage.exists())
+            self.assertNotIn("staged", [g["label"] for g in self.store.clean_outputs()["generations"]])
+            self.finish_clean()
+
+    def test_clean_outputs_lists_no_staging_that_is_not_owned(self):
+        with self.locked():
+            stage = self.stopped_save()
+            record = A.decode((Path(self.store.path) / "save-stage.json").read_bytes())
+            record["identity"] = "0" * 32
+            self.write(Path(self.store.path) / "save-stage.json", A.encode(record))
+            self.assertNotIn("staged", [g["label"] for g in self.store.clean_outputs()["generations"]])
+            with self.assertRaisesRegex(A.Refuse, "invalid save staging ownership"):
+                self.store.clean_begin()
+            self.assertTrue((stage / "out" / "only-staged.diff").is_file())
+
+    def test_the_ordinary_gate_still_recovers_the_staging(self):
+        with self.locked():
+            stage = self.stopped_save()
+            self.assertTrue(A.ready(self.store))
+            self.assertFalse(stage.exists())
+
     def test_cleanup_intent_carries_the_discard_decision_and_what_was_kept(self):
         kept = {"live": "a" * 64, "saved": "b" * 64}
         with self.locked():
@@ -1735,15 +1908,44 @@ if sys.argv[3] == 'member':
 
     def test_clean_discard_takes_what_was_kept_with_kept_stdin(self):
         kept = {"live": "d" * 64}
+        files = [["proposed.diff", "e" * 64], ["notes/n.txt.saved", "f" * 64]]
         with self.locked():
             self.outputs_run()
             rc, err = self.cli_clean("clean-check", str(self.run), "--kept-stdin", data=b"{}")
             self.assertEqual((rc, "attempts requires COMMAND RUN" in err), (1, True), err)
             self.assertIsNone(self.store.clean_pending())
+            # the record is {"kept", "files"}: a bare map of what was kept is no record
             rc, err = self.cli_clean("clean-discard", str(self.run), "--kept-stdin", data=A.encode(kept))
+            self.assertEqual((rc, "invalid record of what was kept" in err), (1, True), err)
+            self.assertIsNone(self.store.clean_pending())
+            rc, err = self.cli_clean("clean-discard", str(self.run), "--kept-stdin", data=A.encode(dict(kept=kept, files=files)))
             self.assertEqual(rc, 0, err)
             row = self.store.clean_pending()
-            self.assertEqual((row["discard"], row["kept"]), (True, kept))
+            self.assertEqual((row["discard"], row["kept"], row["kept_files"]), (True, kept, files))
+            self.assertEqual(self.store.clean_outputs()["kept_files"], files)
+            self.finish_clean()
+
+    def test_cleanup_intent_refuses_a_malformed_record_of_the_files_that_were_kept(self):
+        with self.locked():
+            self.outputs_run()
+            for bad in ([["../x", "a" * 64]], [["", "a" * 64]], [["a//b", "a" * 64]], [["x", "short"]], [["x"]], {"x": "a" * 64},
+                        [["x\0y", "a" * 64]], [[5, "a" * 64]]):
+                with self.subTest(bad=bad):
+                    with self.assertRaises(A.Refuse):
+                        self.store.clean_begin(kept={"live": "a" * 64}, files=bad)
+                    self.assertIsNone(self.store.clean_pending())
+            self.store.clean_begin(kept={"live": "a" * 64}, files=[])
+            self.assertEqual(self.store.clean_pending()["kept_files"], [])
+            self.finish_clean()
+
+    def test_a_list_of_kept_files_too_long_to_record_is_left_out_and_the_digests_stay(self):
+        kept = {"live": "a" * 64}
+        files = [["f%05d" % n, "b" * 64] for n in range(400)]
+        with self.locked():
+            self.outputs_run()
+            self.store.clean_begin(kept=kept, files=files)
+            row = self.store.clean_pending()
+            self.assertEqual((row["kept"], row["kept_files"]), (kept, None))
             self.finish_clean()
 
 

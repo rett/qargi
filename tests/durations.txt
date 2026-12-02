@@ -6,8 +6,10 @@
 194 bash tests/test_packs_link.sh
 185 bash tests/test_packs_render.sh
 284 bash tests/test_packs_audit.sh
-839 python3 tests/test_pack_targets.py
-220 bash tests/test_flow.sh
+264 python3 tests/test_pack_targets.py TokensAndApproval
+206 python3 tests/test_pack_targets.py Cleanup
+178 python3 tests/test_pack_targets.py SecondaryTargets
+286 bash tests/test_flow.sh
 128 bash tests/test_fverify.sh
 251 bash tests/test_local.sh
 97 bash tests/test_packs.sh
@@ -20,8 +22,14 @@
 41 python3 tests/test_startup_modules.py
 115 python3 tests/test_guard.py
 143 bash tests/test_no_default_provider.sh
-162 bash tests/test_conformance_selftest.sh
-201 bash tests/test_local_run.sh
+174 bash tests/test_conformance_selftest.sh adapters
+315 bash tests/test_conformance_selftest.sh codex
+285 bash tests/test_conformance_selftest.sh hidden
+196 bash tests/test_conformance_selftest.sh layouts
+450 bash tests/test_local_run.sh fake
+338 bash tests/test_local_run.sh codex
+280 bash tests/test_local_run.sh report
+258 bash tests/test_local_run.sh request
 55 bash tests/test_marshal.sh
 276 bash tests/test_marshal_sign.sh main
 24 bash tests/test_marshal_sign.sh review-a
@@ -150,7 +158,9 @@
 0 python3 tests/test_prose_lint.py
 12 bash tests/test_audit_lock.sh
 3 python3 tests/test_attempts.py
-177 python3 tests/test_attempt_integration.py
+159 python3 tests/test_attempt_integration.py PrepareAndVerify
+159 python3 tests/test_attempt_integration.py ApplyAndSignals
+170 python3 tests/test_attempt_integration.py Cleanup
 10 python3 tests/test_campaign_doc.py
 113 python3 tests/test_campaign_store.py
 19 python3 tests/test_campaign.py

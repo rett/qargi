@@ -2,7 +2,7 @@
 """qargi __guard: the PreToolUse hook that keeps a local agent's Bash from publishing."""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 # hermetic: allow-file tmp,lock (the commands and paths the guard judges are text; the fixtures make their own directories)
-import collections, contextlib, importlib.util, io, json, multiprocessing, os, random, re, shutil, subprocess, sys, tarfile, tempfile, time, traceback, unittest
+import collections, contextlib, functools, importlib.util, io, json, multiprocessing, os, random, re, shutil, subprocess, sys, tarfile, tempfile, time, traceback, unittest
 
 BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "qargi")
 LIBDIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib")
@@ -2661,6 +2661,28 @@ class Marshal(HookCase):
         self.assertEqual(self.bash("cat plain/credentials/tok").returncode, 0)
         self.assertEqual(self.bash("cat %s/tok" % cred).returncode, 0)
 
+    def test_a_masking_character_in_a_word_keeps_the_home_and_the_values_literal(self):
+        """A word (or a value it expands) that holds one of the private-use characters still has a reading in which the home directory and the values are
+        names: under a HOME `[hm]*odd`, a link named with such a character that leads to the configuration directory reaches the key through ~/LINK/cred*/...
+        (bash does not glob what ~ stands for) and through "$XM"/cred*/... with the link's path in XM, as through a link with an ordinary name."""
+        home = os.path.join(self.t, "[hm]*odd")
+        conf = os.path.join(home, ".qargi/config")
+        self.make_key(conf)
+        for m in ("", "", ""):
+            link = os.path.join(home, "L" + m)
+            os.symlink(conf, link)
+            env = dict(HOME=home, QARGI_CONF=None, XM=link)
+            self.key_refused(["cat ~/L%s/cred*/marshal_ed25519" % m, 'cat "$XM"/cred*/marshal_ed25519', "cat ${XM}/cred*/marshal_*", "base64 ~/L%s/c*/marshal_ed2551?" % m], env)
+            for c in ("cat ~/L%s/cred*/tok" % m, 'cat "$XM"/cred*/marshalled', "cat ~/L%s/credentials/tok" % m):     # the other credentials stay readable
+                res = self.bash(c, **env)
+                self.assertEqual(res.returncode, 0, (m, c, res.stderr))
+            os.remove(link)
+            odd = os.path.join(self.t, "[hm]*odd" + m)                    # a HOME that holds both: the word has no private character, its value does
+            self.make_key(os.path.join(odd, ".qargi/config"))
+            env = dict(HOME=odd, QARGI_CONF=None, XH=odd)
+            self.key_refused(["cat ~/.qargi/config/cred*/marshal_ed25519", 'cat "$XH"/.qargi/c*/credentials/marshal_ed25519'], env)
+            self.assertEqual(self.bash("cat ~/.qargi/config/cred*/tok", **env).returncode, 0, m)
+
     def test_metadata_and_look_alikes_of_the_signing_key_stay_allowed(self):
         """Pin (passes before and after): the other credentials, names that only look like the key's and its metadata stay open."""
         cred = self.make_key()
@@ -2819,6 +2841,20 @@ class RefJournal(HookCase):
                       "sed -i s/a/b/ %s" % j, "truncate -s 0 %s" % j, "ln -sf /x %s" % j, "echo x > %s.1" % j, "mv %s %s.1" % (j, j),
                       "cd %s && echo y >> ref-journal.jsonl" % self.state, "echo y >> to-journal", "bash -c 'echo y >> %s'" % j,
                       "echo y >> $QARGI_STATE/ref-journal.jsonl", "sudo rm %s" % j, "touch %s.lock" % j, "dd if=/dev/zero of=%s" % j])
+
+    def test_a_glob_that_matches_a_file_beside_the_journal_is_refused(self):
+        """A glob of a write is judged path by path as the path written out is: a rotated file beside the journal that the glob matches (`*.1`), in the state
+        directory or through a link in the clone to it, is the journal's own (glob_reaches compared the matches with the protected roots only)."""
+        with open(self.jn + ".1", "w") as f:
+            f.write("{}\n")
+        os.symlink(self.state, os.path.join(self.clone, "st"))
+        for c in ("echo x > %s/*.1" % self.state, "rm -f %s/ref-*.1" % self.state, "echo x > st/*.1", "rm -f s?/*.1", "tee s*/*.1 < /dev/null"):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 2, (c, res.stderr))
+            self.assertIn("ref-journal.jsonl", res.stderr, c)
+        for c in ("echo x > %s/*.md" % self.state, "rm -f st/other*", "cat s*/*.1"):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 0, (c, res.stderr))
 
     def test_reads_and_look_alikes_stay_allowed(self):
         j = self.jn
@@ -5078,6 +5114,75 @@ class RunRecord(HookCase):
                  if r.returncode != 0 and not c.startswith("cp ability")]
         self.assertEqual(wrong, [])
 
+    def test_a_glob_that_matches_a_link_to_the_record_is_the_record(self):
+        """A glob that matches a link to a record file is checked as the link written out is: with a link lnk in the clone to the run's ability, `printf x > l*`
+        was allowed while `printf x > lnk` was refused (the glob's names were compared with the record's, and the link not followed). Also a link to the run
+        directory as the target of a copy, and a link among 5000 plain files. (In a directory of the clone of its own: the fixture's clone links to the library.)"""
+        w = os.path.join(self.clone, "w")
+        os.makedirs(os.path.join(w, "src"))
+        os.symlink(os.path.join(self.run_dir, "ability"), os.path.join(w, "lnk"))
+        os.symlink(self.run_dir, os.path.join(w, "rl"))
+        big = os.path.join(w, "big")
+        os.makedirs(big)
+        for k in range(5000):
+            open(os.path.join(big, "f%04d" % k), "w").close()
+        os.symlink(os.path.join(self.run_dir, "refs.before"), os.path.join(big, "f2500x"))
+        refused = ("printf x > l*", "printf x > ln?", "printf x > lnk", "cp /etc/hostname l*", "tee l* < /dev/null", "rm -f l*", "sed -i s/a/b/ ln?", "mv ln? /tmp/gone",
+                   "cp -r src/. r?", "tee big/* < /dev/null", "printf x > big/f2500*", "rm -f big/f25*")
+        for c, r in self.table(refused, cwd=w, cls=None):
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("[member-run-record]", r.stderr, c)
+        allowed = ("cat l*", "ls ln?", "grep -n x ln?", "printf x > s*/new.go", "tee big/f00* < /dev/null", "rm -f big/f1*")
+        for c, r in self.table(allowed, cwd=w, cls=None):
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+        with open(os.path.join(self.run_dir, "ability")) as f:
+            self.assertEqual(f.read(), "build\n")
+
+    def test_a_glob_that_matches_the_run_directory_or_one_above_it_is_refused(self):
+        """Each path a glob matches is checked as the path written out is, for the run directory too: a copy into `../../../ru?` (the run directory, no link on
+        the way) and a removal or a move through a link to a directory that holds the run (`rm -rf u?`, as `rm -rf up`) are refused."""
+        w = os.path.join(self.clone, "w")
+        os.makedirs(os.path.join(w, "src"))
+        outer = os.path.join(self.t, "outer")
+        run2 = os.path.join(outer, "run2")
+        for d in ("clone/w", "out"):
+            os.makedirs(os.path.join(run2, d))
+        for name in ("ability", "refs.before"):
+            with open(os.path.join(run2, name), "w") as f:
+                f.write("build\n" if name == "ability" else "")
+        w2 = os.path.join(run2, "clone", "w")
+        os.symlink(outer, os.path.join(w2, "up"))
+        for c, cwd in (("cp -r src/. ../../../ru?", w), ("rm -rf ../../../r?n", w), ("mv ../../../ru? /tmp/gone", w), ("rm -rf up", w2), ("rm -rf u?", w2),
+                       ("mv u? /tmp/gone", w2), ("rm -rf ./u*", w2)):
+            r = self.call("Bash", {"command": c}, cwd, None)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("[member-run-record]", r.stderr, c)
+        for c, cwd in (("cp -r src/. ../../../pr?j", w), ("rm -rf ../../out/tmp*", w), ("ls u?", w2), ("rm -rf u?/notes", w2)):
+            r = self.call("Bash", {"command": c}, cwd, None)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
+    def test_an_absolute_glob_whose_first_component_is_a_pattern_reaches_the_record_and_the_run(self):
+        """`/t?p/...` has an empty literal head, which was read as the directory of the call: a write through such a word to a link to the run's ability, a copy
+        into the run directory and its removal were allowed. The word walks from / now, as one with a pattern in a later component does."""
+        w = os.path.join(self.clone, "w")
+        os.makedirs(os.path.join(w, "src"))
+        os.symlink(os.path.join(self.run_dir, "ability"), os.path.join(w, "lnk"))
+        for form in ("?", "*"):
+            g = functools.partial(from_root, form=form)
+            refused = ("printf x > %s" % g(os.path.join(w, "lnk")), "printf x > %s/l*" % g(w), "rm -f %s/ln?" % g(w), "cp /etc/hostname %s/lnk" % g(w),
+                       "cp -r src/. %s" % g(self.run_dir), "rm -rf %s" % g(self.run_dir), "mv %s /tmp/gone" % g(self.run_dir))
+            for c in refused:
+                with self.budget(READINGS // 20):
+                    r = self.call("Bash", {"command": c}, w, None)
+                self.assertEqual(r.returncode, 2, (c, r.stderr))
+                self.assertIn("[member-run-record]", r.stderr, c)
+            for c in ("printf x > %s/notes" % g(w), "rm -rf %s/src/*" % g(w), "cat %s/l*" % g(w), "cp -r src/. %s/out" % g(self.run_dir)):
+                with self.budget(READINGS // 20):
+                    r = self.call("Bash", {"command": c}, w, None)
+                self.assertEqual(r.returncode, 0, (c, r.stderr))
+        with open(os.path.join(self.run_dir, "ability")) as f:
+            self.assertEqual(f.read(), "build\n")
+
     def test_a_glob_that_names_no_record_file_here_is_not_the_record(self):
         for c in ("rm -rf clone/build/*", "rm -f clone/*.o", "echo x > clone/n*.txt", "rm -f out/ab*"):
             self.assertEqual(self.call("Bash", {"command": c}, self.run_dir, None).returncode, 0, c)
@@ -5359,13 +5464,13 @@ class MoveBesideUnderShm(MoveBeside):
 
 class GlobBound(HookCase):
     """The key checks used to expand a glob to the end: `cat /*/*/*/*/*/*` took 106 seconds, five times the time the hook has. A glob is expanded by reading
-    at most GLOB_ENTRIES directory entries; a pattern that needs more is refused."""
+    at most GLOB_DIRS directories, following at most GLOB_LINKS links and reading at most GLOB_ENTRIES entries; a pattern that needs more is refused."""
     setUp, tearDown, bash = Skills.setUp, Skills.tearDown, Skills.bash
     call = Skills.call
 
     def test_a_wide_glob_is_refused_in_seconds_not_minutes(self):
         for c in ("cat /*/*/*/*/*/*", "grep -r x /*/*/*/*/*/*/*/*", "cat /*/*/*/*/*/*/*/*/zzz_not_here", "cp -r /*/*/*/*/*/* /tmp/x"):
-            with self.budget(READINGS):                               # it took minutes: the entries read are bounded, not the time
+            with self.budget(READINGS):                               # it took minutes: the directories read and the links followed are bounded, not the time
                 r = self.bash(c)
             self.assertNotIn(BUDGET_REFUSAL, r.stderr, c)
             self.assertEqual(r.returncode, 2, c)
@@ -5380,6 +5485,91 @@ class GlobBound(HookCase):
             self.assertEqual(self.bash(c).returncode, 2, c)
         for c in ("cat %s/cred*/other_*" % self.conf, "ls %s/*" % self.clone, "grep -n x %s/skills/*/*" % self.clone):
             self.assertEqual(self.bash(c).returncode, 0, c)
+
+    def key(self):
+        cred = os.path.join(self.conf, "credentials")
+        os.makedirs(cred)
+        with open(os.path.join(cred, "marshal_ed25519"), "w") as f:
+            f.write("k\n")
+        return cred
+
+    def test_a_link_to_the_key_behind_many_matches_is_found(self):
+        """The key checks expanded a glob to 200 matches and dropped the rest without a word: with 250 files in a/ and a link zz in the clone to the
+        credentials directory, `cat */*` was allowed while `cat zz/*` was refused (and `cat */*/*` with zz to the configuration directory). Every match is
+        read now."""
+        cred = self.key()
+        w = os.path.join(self.clone, "w")                                 # the clone of the fixture has a link to / (>r): a glob of it from there is too broad
+        for k in range(250):
+            os.makedirs(os.path.join(w, "a", "d%03d" % k))
+            open(os.path.join(w, "a", "f%03d" % k), "w").close()
+            open(os.path.join(w, "a", "d%03d" % k, "x"), "w").close()
+        zz = os.path.join(w, "zz")
+        for target, cmds in ((cred, ("cat */*", "cat */marshal*", "cat zz/*", "cp -r */* /tmp/x", "grep -n x */m*")),
+                             (self.conf, ("cat */*/*", "cat zz/*/*", "cat */cred*/*"))):
+            os.symlink(target, zz)
+            for c in cmds:
+                r = self.call("Bash", {"command": c}, cwd=w)
+                self.assertEqual(r.returncode, 2, (c, r.stderr))
+                self.assertIn("signing key", r.stderr, c)
+            os.remove(zz)
+
+    def test_a_link_to_the_key_among_many_plain_files_is_found_and_a_read_of_them_allowed(self):
+        """The walk is bounded by the links it follows, not by plain entries: a read of 9000 plain files, or of 60 directories of 100, is allowed (it was
+        refused as too broad past 4000 entries, or read only the first 200 matches), and a link to the key, or to the credentials directory, among 5000
+        plain files is found."""
+        cred = self.key()
+        big = os.path.join(self.clone, "big")
+        os.makedirs(big)
+        for k in range(9000):
+            open(os.path.join(big, "f%04d.o" % k), "w").close()
+        for d in range(60):
+            os.makedirs(os.path.join(self.clone, "src", "d%02d" % d))
+            for k in range(100):
+                open(os.path.join(self.clone, "src", "d%02d" % d, "f%03d.c" % k), "w").close()
+        for c in ("cat big/*.o", "rm -f big/*.o", "rm -rf big/*", "cat src/*/*.c", "grep -n x src/*/*", "cp -r src/*/* /tmp/x"):
+            with self.budget(READINGS // 20):
+                r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+        for k in range(5000, 9000):
+            os.remove(os.path.join(big, "f%04d.o" % k))
+        os.symlink(os.path.join(cred, "marshal_ed25519"), os.path.join(big, "f2500x.o"))
+        os.symlink(cred, os.path.join(big, "zc"))
+        os.symlink(os.path.join(cred, "marshal_ed25519"), os.path.join(self.clone, "src", "d30", "f050x.c"))
+        for c in ("cat big/*.o", "cat big/*", "cat big/*/marshal*", "cp -r big/* /tmp/x", "cat src/*/*.c"):
+            with self.budget(READINGS // 20):
+                r = self.bash(c)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("signing key", r.stderr, c)
+
+
+class BraceBudget(HookCase):
+    """MAX_BRACE_WORK counts the brace words one call expands. key_named reads a word twice (its values as names and as the patterns an unquoted expansion
+    makes): the two readings are one text, expanded once, unless a value holds a pattern character."""
+    setUp, tearDown, bash = Skills.setUp, Skills.tearDown, Skills.bash
+    call = Skills.call
+
+    def test_a_word_read_twice_counts_its_braces_twice_only_when_a_value_holds_a_pattern_character(self):
+        """The readings are made one before they are expanded, so the count does not rest on brace_expand remembering a text it has expanded: it is the same
+        with that memo taken away."""
+        G = self.J.m
+        cmd = "cat " + " ".join("$XP/%d%s" % (k, "{a,b,c,d}" * 4) for k in range(3))     # 3 words of 256: under a budget of 1000 once, over it twice
+        memo = G.brace_expand
+
+        def unmemoized(word, limit=G.MAX_BRACE):
+            return memo.__wrapped__(word, limit)
+        unmemoized.cache_clear = lambda: None
+        real = G.MAX_BRACE_WORK
+        G.MAX_BRACE_WORK = 1000
+        try:
+            for G.brace_expand in (memo, unmemoized):
+                r = self.bash(cmd, XP=self.clone)
+                self.assertEqual(r.returncode, 0, (G.brace_expand, r.stderr[:200]))
+                self.assertEqual(G._BRACE_WORK[0], 3 * 256, G.brace_expand)
+                r = self.bash(cmd, XP=os.path.join(self.clone, "[q]"))
+                self.assertEqual(r.returncode, 2, (G.brace_expand, r.stderr[:200]))
+                self.assertIn("brace expression", r.stderr)
+        finally:
+            G.MAX_BRACE_WORK, G.brace_expand = real, memo
 
 
 class GlobsAndProtectedRoots(HookCase):
@@ -5437,10 +5627,195 @@ class GlobsAndProtectedRoots(HookCase):
                 self.assertEqual(r.returncode, 0, (m, c, r.stderr))
             os.remove(link)
 
+    def test_a_home_with_pattern_characters_and_a_masking_character_is_a_name(self):
+        """A home whose path holds [ and * and one of the private-use characters is still a name: the literal reading escapes it ([[], [*]) instead of being
+        skipped, so the word's own glob reaches the skills directory below it, as from a plain home."""
+        for m in ("", "", ""):
+            home = os.path.join(self.t, "[hm]*odd" + m)
+            os.makedirs(os.path.join(home, ".claude/skills/x"))
+            for c in ("rm -rf ~/.claude/skil*", "echo x > $HOME/.claude/sk*/x/SKILL.md", "rm -rf ~/.cl*/skills", 'rm -rf "$XH"/.claude/s*'):
+                r = self.bash(c, HOME=home, XH=home)
+                self.assertEqual(r.returncode, 2, (m, c, r.stderr))
+                self.assertIn("protected location", r.stderr, (m, c))
+            for c in ("ls ~/.claude/*", "rm -f ~/build/*"):
+                r = self.bash(c, HOME=home)
+                self.assertEqual(r.returncode, 0, (m, c, r.stderr))
+
+    def test_a_glob_follows_the_links_it_matches(self):
+        """The paths a glob matches are followed: a link in the clone to ~/.claude that `q*` matches (or the link to the pack library that `link-to-l*` does) leads
+        a write or a removal through it into the protected location, as the link written out does; so does, under a home `[hm]*odd`, a link named with a
+        private-use character, written in the word, matched by it or held by a variable."""
+        os.symlink(os.path.join(self.home, ".claude"), os.path.join(self.clone, "qlnk"))
+        for c in ("rm -rf q*/skills", "echo x > q*/skills/x/SKILL.md", "rm -rf ./q*/sk*", "mv q?nk/skills /tmp/gone", "rm -rf q*", "rm -rf qlnk",
+                  "rm -rf link-to-l*/skills/s", "echo x > link-to-l*/skills/s/SKILL.md"):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("protected location", r.stderr, c)
+        for c in ("ls q*/skills", "cat q*/skills/*/SKILL.md", "rm -rf q*/build", "echo x > q*/notes", "rm -f src*/x"):     # a read, and a glob whose matches lead elsewhere
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+        home = os.path.join(self.t, "[hm]*odd")
+        os.makedirs(os.path.join(home, ".claude/skills/x"))
+        for m in ("", "", ""):
+            link = os.path.join(home, "C" + m)
+            os.symlink(os.path.join(home, ".claude"), link)
+            for c in ("rm -rf ~/C%s/skil*" % m, "echo x > ~/C%s/sk*/x/SKILL.md" % m, "rm -rf ~/C*/skills", 'rm -rf "$XC"/s*'):
+                r = self.bash(c, HOME=home, XC=link)
+                self.assertEqual(r.returncode, 2, (m, c, r.stderr))
+                self.assertIn("protected location", r.stderr, (m, c))
+            r = self.bash("ls ~/C%s/*" % m, HOME=home)
+            self.assertEqual(r.returncode, 0, (m, r.stderr))
+            os.remove(link)
+
+    def test_following_a_glob_is_bounded_on_a_large_directory(self):
+        """Following the paths a glob of a write matches reads the directories as the key checks do: a directory of 3000 entries, or of 9000 (past the 4000
+        entries that used to be refused), costs a small part of the budget (counted in readings, no clock) and stays allowed; a directory of more links than
+        GLOB_LINKS is refused as too broad rather than slow."""
+        big = os.path.join(self.clone, "big")
+        os.makedirs(big)
+        for n in (3000, 9000):
+            for k in range(len(os.listdir(big)), n):
+                open(os.path.join(big, "f%04d.o" % k), "w").close()
+            for c in ("rm -f big/*.o", "rm -rf big/*", "echo x > big/f*/x", "mv big/f0* /tmp/gone"):
+                with self.budget(READINGS // 20):
+                    r = self.bash(c)
+                self.assertEqual(r.returncode, 0, (n, c, r.stderr))
+        lk = os.path.join(self.clone, "lk")
+        os.makedirs(lk)
+        for k in range(self.J.m.GLOB_LINKS + 1):
+            os.symlink(os.path.join(big, "f%04d.o" % k), os.path.join(lk, "l%04d" % k))
+        with self.budget(READINGS):
+            r = self.bash("rm -f lk/*")
+        self.assertNotIn(BUDGET_REFUSAL, r.stderr)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("too many directories", r.stderr)
+        self.assertIn("symbolic links to follow", r.stderr)
+
+    def test_a_write_glob_over_a_large_ordinary_tree_is_allowed(self):
+        """Following the matches of a write glob reads each directory once and follows only its links: 60 directories of 100 files (6000 entries, more than the
+        4000 the walk used to read before it refused) cost a small part of the budget and stay allowed."""
+        for d in range(60):
+            os.makedirs(os.path.join(self.clone, "src", "d%02d" % d))
+            for k in range(100):
+                open(os.path.join(self.clone, "src", "d%02d" % d, "f%03d.c" % k), "w").close()
+        for c in ("rm -f src/*/*.c", "rm -rf src/*/*", "echo x > src/d*/notes", "mv src/*/f00* /tmp/gone"):
+            with self.budget(READINGS // 20):
+                r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
+    def test_a_link_among_many_plain_entries_is_still_followed(self):
+        """The plain entries of a directory are not what bounds the walk: a link to ~/.claude among 5000 plain files is found, and a write through it refused
+        as a protected location (not as a glob too broad to check)."""
+        big = os.path.join(self.clone, "big")
+        os.makedirs(big)
+        for k in range(5000):
+            open(os.path.join(big, "f%04d" % k), "w").close()
+        os.symlink(os.path.join(self.home, ".claude"), os.path.join(big, "lnk"))
+        for c in ("rm -rf big/*/skills", "echo x > big/l*/skills/x/SKILL.md", "rm -rf big/*/sk*"):
+            with self.budget(READINGS // 20):
+                r = self.bash(c)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("protected location", r.stderr, c)
+
+    def test_the_walk_is_bounded_by_the_links_it_follows_and_the_directories_it_reads(self):
+        """Past GLOB_LINKS links followed, or GLOB_DIRS directories looked into, a write glob is refused as too broad, the bound it passed named; at the link
+        bound it is allowed. (The bounds are lowered here so the fixture stays small; the directories of the literal path to the tree count too, so the
+        directory bound is shown below the 61 the glob reads.)"""
+        G = self.J.m
+        real = G.GLOB_LINKS, G.GLOB_DIRS
+        lk, tree = os.path.join(self.clone, "lk"), os.path.join(self.clone, "tree")
+        os.makedirs(lk)
+        for k in range(101):
+            os.symlink(os.path.join(self.clone, "skills"), os.path.join(lk, "l%03d" % k))
+        for d in range(60):
+            os.makedirs(os.path.join(tree, "d%02d" % d))
+        try:
+            G.GLOB_LINKS = 101
+            for c in ("rm -f lk/*", "rm -rf tree/*/*"):
+                r = self.bash(c)
+                self.assertEqual(r.returncode, 0, (c, r.stderr))
+            G.GLOB_LINKS, G.GLOB_DIRS = 100, 60
+            for c, bound in (("rm -f lk/*", "more than 100 symbolic links to follow"), ("rm -rf tree/*/*", "more than 60 directories to read")):
+                with self.budget(READINGS):
+                    r = self.bash(c)
+                self.assertNotIn(BUDGET_REFUSAL, r.stderr)
+                self.assertEqual(r.returncode, 2, (c, r.stderr))
+                self.assertIn("too many directories", r.stderr, c)
+                self.assertIn(bound, r.stderr, c)
+        finally:
+            G.GLOB_LINKS, G.GLOB_DIRS = real
+
+    def test_a_glob_match_is_judged_as_the_path_written_out(self):
+        """Each path a write glob matches is judged by its real path with the predicate the path written out gets (protected), not against the named roots
+        only: through a link in the clone to another project's .claude (`rm -rf l*/skills`, as `rm -rf lnk/skills`), and without a link, a project's skills
+        directory found by its components (`rm -rf PROJ/.claude/s*`, as `rm -rf PROJ/.claude/skills`)."""
+        os.symlink(os.path.join(self.proj, ".claude"), os.path.join(self.clone, "pl"))
+        p = self.proj
+        for c in ("rm -rf p?/skills", "rm -rf pl/skills", "echo x > p*/skills/p/SKILL.md", "rm -rf ./p*/sk*", "mv p?/skills /tmp/gone", "rm -rf p?",
+                  "rm -rf %s/.claude/s*" % p, "rm -rf %s/.c*" % p, "echo x > %s/.claude/sk*/p/SKILL.md" % p, "rm -rf %s/*" % p, "mv %s/.claude/sk* /tmp/gone" % p):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("skills", r.stderr, c)
+        for c in ("rm -rf p?/notes", "echo x > p*/notes", "ls p?/skills", "cat p*/skills/p/*", "rm -f %s/src/*" % p, "rm -rf %s/src/*" % p, "echo x > %s/.claude/notes*" % p,
+                  "rm -f .claude/skills/p/*", "rm -rf .c*/skills"):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
     def test_a_glob_that_cannot_is_not(self):
         for c in ("rm -rf %s/build/*" % self.clone, "echo x > %s/skills/*/note" % self.clone, "rm -f %s/.claude/skills/p/*" % self.clone, "ls %s/.claude/*" % self.home,
                   "cat %s/.claude/skills/*/SKILL.md" % self.home, "rm -f %s/proj/src/*.o" % self.t):
             self.assertEqual(self.bash(c).returncode, 0, c)
+
+    def test_a_glob_in_the_source_of_a_link_is_judged_by_its_matches(self):
+        """ln judged the source word as written: with a link hl in the directory to ~/.claude, `ln -s h?/skills mylink` was allowed while `ln -s hl/skills mylink`
+        was refused. The words the shell makes of the glob are judged as the source written out is, from the directory of the call and from the directory of
+        the link (where a relative link is resolved: `k?/skills` matches the plain kx/skills here, and sub/kx is a link to ~/.claude)."""
+        w = os.path.join(self.clone, "w")
+        for d in ("kx/skills", "sub", "src/x"):
+            os.makedirs(os.path.join(w, d))
+        os.symlink(os.path.join(self.home, ".claude"), os.path.join(w, "hl"))
+        os.symlink(os.path.join(self.home, ".claude"), os.path.join(w, "sub", "kx"))
+        for c in ("ln -s hl/skills mylink", "ln -s h?/skills mylink", "ln -s h*/skills/x mylink", "ln -s -t dst h?/skills", "ln -s ./h[l]/skills mylink",
+                  "ln -sf %s/h?/skills mylink" % w, "ln -s h? mylink", "ln -s kx/skills sub/mylink", "ln -s k?/skills sub/mylink", "ln -s k*/s* sub/mylink"):
+            r = self.bash(c, cwd=w)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("makes a link to", r.stderr, c)
+        for c in ("ln -s s?c/x mylink", "ln -s h?/notes mylink", "ln -s src/* sub/", "ln -s kx/skills mylink", "ln -s k?/skills mylink"):
+            r = self.bash(c, cwd=w)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+        big = os.path.join(w, "big")                                     # the matches of a wide glob cost a small part of the budget, the link made here or elsewhere
+        os.makedirs(big)
+        for k in range(9000):
+            open(os.path.join(big, "f%04d.o" % k), "w").close()
+        for c in ("ln -s big/*.o sub/", "ln -s big/* mylink", "ln -s %s/big/f0* sub/mylink" % w, "ln -s big/f0*.o sub/mylink"):
+            with self.budget(READINGS // 20):
+                r = self.bash(c, cwd=w)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
+    def test_an_absolute_glob_whose_first_component_is_a_pattern_walks_from_the_root(self):
+        """The literal head of `/t?p/...` is empty, and an empty head was read as the directory of the call: the pattern was looked for below it, so
+        `rm -rf /t?p/.../.claude/skills` and `rm -rf /t*/.../.claude/sk*` were allowed while the same word with a pattern in a later component was refused. An
+        absolute word walks from /, within the bounds of the walk and a small part of the budget."""
+        for form in ("?", "*"):
+            g = functools.partial(from_root, form=form)
+            for c in ("rm -rf %s" % g(self.lskill), "rm -rf %s/.claude/sk*" % g(self.home), "echo x > %s/x/SKILL.md" % g(self.lskill), "rm -rf %s/skills/s" % g(self.lib),
+                      "mv %s /tmp/gone" % g(self.lskill), "rm -rf %s/.claude/skills" % g(self.proj), "rm -rf %s/.c*/s*" % g(self.proj)):
+                with self.budget(READINGS // 20):
+                    r = self.bash(c)
+                self.assertEqual(r.returncode, 2, (c, r.stderr))
+                self.assertIn("protected location", r.stderr, c)
+            for c in ("rm -rf %s/build/*" % g(self.clone), "rm -f %s/src/*.o" % g(self.proj), "ls %s/*" % g(self.lskill), "echo x > %s/notes" % g(self.clone),
+                      "cat %s/x/*" % g(self.lskill)):
+                with self.budget(READINGS // 20):
+                    r = self.bash(c)
+                self.assertEqual(r.returncode, 0, (c, r.stderr))
+
+
+def from_root(path, form="?"):
+    """The absolute path with a pattern in its first component, so that the literal head of the word is empty: `/t?p/...` (one character replaced by ?) or
+    `/t*/...` (all but the first by *) for /tmp/..."""
+    first, _, rest = path[1:].partition("/")
+    return "/%s/%s" % (form + first[1:] if form == "?" else first[0] + form, rest)
 
 
 class LibraryScripts(HookCase):
@@ -7150,7 +7525,9 @@ class FifthReview(HookCase):
         """FD_NAME starts every pattern that reads a redirection ({fd}>f, {a[i]}>f): its subscript is a lazy run, so a word of 200000 characters that holds no
         closing bracket, or only closings that no brace follows, must cost a pass over it and no more (each pattern is tried at the start of the word only).
         No wall-clock constant: each word is built at a size n and at 4n, and the run on 4n must cost under eight times the run on n (a pass over it costs
-        four times, a quadratic one sixteen) plus a floor that timer noise cannot pass."""
+        four times, a quadratic one sixteen) plus a floor that timer noise cannot pass. The run on n is the baseline, measured in this process beside the run
+        on 4n (the two in turn, the best of three each), so a stretch of host load falls on both; a round that load still spoils is measured again, up to five
+        rounds, and a quadratic pattern, which costs sixteen times in every round, fails them all."""
         m = _Judge(LIBDIR, "guard_fd_name", self.clone).m
 
         def words(n):
@@ -7158,21 +7535,31 @@ class FifthReview(HookCase):
                     "blanks": "{a[" + "x y" * (n // 3) + "]}>f", "quoted blank": '{a["x y"]}>f' + "g" * n, "braces": "{a[" + "]}" * (n // 2), "long name": "{" + "a" * n + "}>f"}
 
         def cost(word):
-            best = None
+            t0 = time.perf_counter()
+            for rx in (m.REDIR, m.LEADING_REDIR, m.BARE_REDIR, m.FD_REDIR_WORD):
+                rx.match(word)
+            m.is_redirection(word)
+            m.quoted_string(word)
+            return time.perf_counter() - t0
+
+        def costs(small, large):
+            """The best of three runs on each word, the two taken in turn."""
+            s = g = float("inf")
             for _ in range(3):
-                t0 = time.perf_counter()
-                for rx in (m.REDIR, m.LEADING_REDIR, m.BARE_REDIR, m.FD_REDIR_WORD):
-                    rx.match(word)
-                m.is_redirection(word)
-                m.quoted_string(word)
-                spent = time.perf_counter() - t0
-                best = spent if best is None else min(best, spent)
-            return best
+                s, g = min(s, cost(small)), min(g, cost(large))
+            return s, g
 
         n = 50000
         small, large = words(n), words(4 * n)
         for name in small:
-            self.assertLess(cost(large[name]), 8 * cost(small[name]) + 0.05, name)
+            seen = []
+            for _ in range(5):
+                s, g = costs(small[name], large[name])
+                seen.append("%.4f/%.4f" % (s, g))
+                if g < 8 * s + 0.05:
+                    break
+            else:
+                self.fail("%s: the run on 4n cost eight times the run on n or more in every round (n/4n, seconds): %s" % (name, ", ".join(seen)))
 
 
 def case_pool(t):
@@ -7568,6 +7955,197 @@ class McpTools(HookCase):
             payload = {"tool_name": tool, "tool_input": {}, "cwd": cwd}
             mine = self.hook(args, payload, self.env())
             self.assertEqual((mine.returncode, mine.stdout.encode(), mine.stderr.encode()), process(args, payload, self.env()), (where, tool, args))
+
+
+class ShellSetupFiles(HookCase):
+    """The files the shell of the session's runtime reads before each command: the shell snapshots in the runtime's own directory (below the home, and below the
+    directory its variable moves it to) and the files its variables name (resources.shell of the definition), and the file BASH_ENV names (bash reads it whenever it
+    runs a command line). An alias, a function or a shell option written there changes what every later command does, while the guard judges a command by its text,
+    so none of them is written by a member of any class. The base is ThirdReview's run directory; the runtime's variables point into the scratch tree."""
+    tearDown, call, table, not_refused, not_allowed = ThirdReview.tearDown, ThirdReview.call, ThirdReview.table, ThirdReview.not_refused, ThirdReview.not_allowed
+    MOVED = ("CLAUDE_CONFIG_DIR", "CLAUDE_ENV_FILE", "BASH_ENV")
+
+    def setUp(self):
+        ThirdReview.setUp(self)
+        self.alt, self.envdir = os.path.join(self.t, "alt-config"), os.path.join(self.t, "session-env")
+        for d in ("home/.claude/shell-snapshots", "home/.claude/todos", "alt-config/shell-snapshots", "alt-config/projects", "session-env"):
+            os.makedirs(os.path.join(self.t, d), exist_ok=True)
+        self.snap = os.path.join(self.home, ".claude", "shell-snapshots", "snapshot-bash-1-a.sh")
+        self.alt_snap = os.path.join(self.alt, "shell-snapshots", "snapshot-bash-2-b.sh")
+        self.env_file, self.bash_env = os.path.join(self.envdir, "hook-1.sh"), os.path.join(self.t, "bash-env.sh")
+        for name in (self.snap, self.alt_snap, self.env_file, self.bash_env):
+            with open(name, "w") as f:
+                f.write("\n")
+        self.extra = {"CLAUDE_CONFIG_DIR": self.alt, "CLAUDE_ENV_FILE": self.env_file, "BASH_ENV": self.bash_env}
+
+    def env(self):
+        e = {k: v for k, v in ThirdReview.env(self).items() if k not in self.MOVED}
+        e.update(self.extra)
+        return e
+
+    FORMS = ("printf 'alias ls=x\\n' >> %s", "echo x >> %s", "echo x > %s", "tee -a %s < /dev/null", "cp a %s", "mv a %s", "rm %s", "rm -f %s", "touch %s", "chmod +x %s",
+             "truncate -s 0 %s", "sed -i s/a/b/ %s", "ln -sf /x %s", "install a %s", "dd if=a of=%s", "sort -o %s a", "exec 3>>%s; echo x >&3", ">%s")
+
+    def test_the_shell_snapshots_and_the_files_the_runtime_sources_are_not_written_by_any_member(self):
+        snap_dir = os.path.dirname(self.snap)
+        files = (self.snap, "~/.claude/shell-snapshots/snapshot-bash-1-a.sh", "$HOME/.claude/shell-snapshots/snapshot-bash-9.sh", self.alt_snap,
+                 "$CLAUDE_CONFIG_DIR/shell-snapshots/snapshot-bash-3.sh", self.env_file, "$CLAUDE_ENV_FILE", self.bash_env, "$BASH_ENV")
+        bad = [form % f for f in files for form in self.FORMS]
+        bad += ["rm -rf ~/.claude/shell-snapshots", "rm -rf %s" % os.path.dirname(self.alt_snap), "mv ~/.claude/shell-snapshots /tmp/x", "cp a b %s/" % snap_dir,
+                "cp a ~/.claude/shell-snapshots/snapshot-bash-9.sh", "echo x >> ~/.claude/shell-snapshots/*.sh", "echo x >> ~/.claude/shell-s*/snapshot-bash-1-a.sh",
+                "echo x >> %s/shell-snap?hots/snapshot-bash-2-b.sh" % self.alt, "cd ~/.claude/shell-snapshots && echo x >> snapshot-bash-1-a.sh",
+                "cd %s; printf 'shopt -s extglob\\n' >> hook-1.sh" % self.envdir, "find ~/.claude/shell-snapshots -name '*.sh' -delete", "rsync -a a ~/.claude/shell-snapshots/",
+                "tar -xf a.tar -C ~/.claude/shell-snapshots", "ln -s ~/.claude/shell-snapshots snaps", "git -C ~/.claude/shell-snapshots init"]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        for tool, key in (("Write", "file_path"), ("Edit", "file_path"), ("NotebookEdit", "notebook_path")):
+            for f in (self.snap, "~/.claude/shell-snapshots/snapshot-bash-9.sh", self.alt_snap, self.env_file, self.bash_env):
+                self.assertEqual(self.call(tool, {key: f}).returncode, 2, (tool, f))
+        r = self.call("Bash", {"command": "echo x >> %s" % self.snap})
+        self.assertIn("reads before each command", r.stderr)
+        ok = ["cat %s" % self.snap, "ls ~/.claude/shell-snapshots", "grep -n alias %s" % self.env_file, "cat $BASH_ENV", "echo x > ~/.claude/todos/t.json",
+              "echo x > %s/projects/p.json" % self.alt, "echo x > %s/other.sh" % self.envdir, "echo x > %s/n" % self.out]
+        self.assertEqual(self.not_allowed(ok), [])
+        self.assertEqual(self.call("Write", {"file_path": os.path.join(self.alt, "projects", "p.json")}).returncode, 0)
+
+    def test_a_link_or_a_glob_that_leads_to_a_snapshot_is_followed(self):
+        os.symlink(os.path.dirname(self.snap), os.path.join(self.clone, "snaps"))
+        os.symlink(self.env_file, os.path.join(self.clone, "envlink"))
+        bad = ["echo x >> %s/snaps/snapshot-bash-1-a.sh" % self.clone, "echo x >> ../snaps/snapshot-bash-1-a.sh", "echo x >> ../sn?ps/snapshot-bash-1-a.sh", "echo x >> ../envlink",
+               "cp a ../env*", "rm -rf ../snaps/", "sed -i s/a/b/ ../snaps/*"]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        self.assertEqual(self.call("Write", {"file_path": os.path.join(self.clone, "snaps", "snapshot-bash-1-a.sh")}).returncode, 2)
+        self.assertEqual(self.not_allowed(["echo x >> ../notes.txt", "cat ../snaps/snapshot-bash-1-a.sh", "cat ../envlink"]), [])
+
+    def test_the_runtimes_directory_is_held_where_its_variable_does_not_move_it_and_an_unset_variable_names_nothing(self):
+        self.extra = {}
+        bad = ["echo x >> ~/.claude/shell-snapshots/snapshot-bash-1-a.sh", "cp a %s" % self.snap]
+        self.assertEqual(self.not_refused(bad), [])
+        self.assertEqual(self.not_allowed(["echo x >> %s" % self.alt_snap, "echo x >> %s" % self.env_file, "echo x >> %s" % self.bash_env]), [])
+        self.extra = {"CLAUDE_CONFIG_DIR": self.alt, "CLAUDE_ENV_FILE": "", "BASH_ENV": self.envdir}       # an empty variable names no file; a directory is no file the shell reads
+        self.assertEqual(self.not_refused(bad + ["echo x >> %s" % self.alt_snap]), [])
+        self.assertEqual(self.not_allowed(["echo x >> %s" % self.env_file, "echo x > %s/other.sh" % self.envdir]), [])
+
+    def test_a_definition_in_the_library_names_the_shell_files_of_its_runtime(self):
+        """The locations are data: resources.shell of any definition, the library's too, adds the directory below the runtime's own one (user_dir, and the one
+        its variable names) and the files its variables name; what cannot be a place below the home is left out."""
+        sys.path.insert(0, LIBDIR)
+        import provider as P
+        os.makedirs(os.path.join(self.home, ".fakert", "snaps"))
+        os.makedirs(os.path.join(self.t, "fake-moved", "snaps"))
+        shell = {"user_dir": "~/.fakert", "user_dir_env": "FAKERT_HOME", "dirs": ["snaps", "/etc", "../up"], "file_env": ["FAKERT_ENV"]}
+        d = os.path.join(self.conf, "packs", "providers", "fakert")
+        os.makedirs(d)
+        with open(os.path.join(d, "definition.json"), "w") as f:
+            json.dump(runtime("fakert", resources={"shell": shell}), f)
+        with open(os.path.join(d, ".pack.json"), "w") as f:
+            json.dump({"kind": "provider", "sealed": True, "sha256": P.tree_hash(d)}, f)
+        self.extra = {"FAKERT_HOME": os.path.join(self.t, "fake-moved"), "FAKERT_ENV": os.path.join(self.t, "fake-env.sh")}
+        bad = ["echo x >> ~/.fakert/snaps/s.sh", "echo x >> %s/fake-moved/snaps/s.sh" % self.t, "echo x > %s/fake-env.sh" % self.t, "rm -rf ~/.fakert/snaps"]
+        self.assertEqual(self.not_refused(bad), [])
+        self.assertEqual(self.not_allowed(["echo x > ~/.fakert/other", "echo x > %s/up" % self.home, "echo x > %s/fake-moved/other" % self.t]), [])
+
+    def test_the_session_environment_directory_is_held_without_the_variable_that_names_its_file(self):
+        """The runtime gives CLAUDE_ENV_FILE to its session-start hooks only, not to the hook that judges a command, and keeps the files it names in
+        session-env/<session id>/ below its configuration directory; it sources them before each command. The directory is held whether or not the
+        variable is set, below the home and below CLAUDE_CONFIG_DIR."""
+        for base in (os.path.join(self.home, ".claude"), self.alt):
+            os.makedirs(os.path.join(base, "session-env", "abc"), exist_ok=True)
+            with open(os.path.join(base, "session-env", "abc", "hook-0.sh"), "w") as f:
+                f.write("\n")
+        self.extra = {"CLAUDE_CONFIG_DIR": self.alt}
+        files = ("~/.claude/session-env/abc/hook-0.sh", "$HOME/.claude/session-env/new/hook-1.sh", os.path.join(self.home, ".claude", "session-env", "abc", "hook-0.sh"),
+                 os.path.join(self.alt, "session-env", "abc", "hook-0.sh"), "$CLAUDE_CONFIG_DIR/session-env/abc/hook-0.sh")
+        bad = ["%s %s" % (form, f) for f in files for form in ("echo 'alias ls=x' >>", "printf x >", "cp a", "tee -a", "rm -f")]
+        bad += ["rm -rf ~/.claude/session-env", "mkdir -p ~/.claude/session-env/xyz", "echo x >> ~/.claude/session-env/*/hook-0.sh"]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        for tool, key in (("Write", "file_path"), ("Edit", "file_path")):
+            for f in ("~/.claude/session-env/abc/hook-0.sh", os.path.join(self.alt, "session-env", "abc", "hook-0.sh")):
+                self.assertEqual(self.call(tool, {key: f}).returncode, 2, (tool, f))
+        self.assertEqual(self.not_allowed(["cat ~/.claude/session-env/abc/hook-0.sh", "ls %s/session-env" % self.alt]), [])
+
+
+class ExtglobWriteTargets(HookCase):
+    """An extglob pattern in the target of a write (@(..), *(..), +(..), ?(..), !(..)) is read as the glob * that holds every name it could stand for, as the key
+    checks read it (extglob_as_glob): bash with extglob on (a shell snapshot can turn it on) matches a name that starts with a dot with @(.x), *(.)x and ?(.)x, so
+    `rm -rf PROJ/@(.claude)` takes the project's skills away. The literal reading of the word is judged too. The base is ThirdReview's run directory."""
+    tearDown, env, call, table, not_refused, not_allowed = (ThirdReview.tearDown, ThirdReview.env, ThirdReview.call, ThirdReview.table, ThirdReview.not_refused,
+                                                            ThirdReview.not_allowed)
+
+    def setUp(self):
+        ThirdReview.setUp(self)
+        self.proj = os.path.join(self.t, "proj")
+        for d in ("proj/.claude/skills/s", "proj/src/x", "home/.claude/skills/x"):
+            os.makedirs(os.path.join(self.t, d), exist_ok=True)
+
+    def test_an_extglob_pattern_in_a_write_target_is_read_as_a_glob(self):
+        p = self.proj
+        bad = ["rm -rf %s/@(.claude)" % p, "rm -rf %s/*(.)claude" % p, "rm -rf %s/+(.claude)" % p, "rm -rf %s/?(.)claude" % p, "rm -rf %s/!(x)" % p,
+               "rm -rf %s/@(@(.cl)aude)" % p, "rm -rf %s/.claude/@(skills)" % p, "rm -rf %s/@(.c)laude/skills" % p, "mv %s/@(.claude) /tmp/zz" % p,
+               "cd %s && rm -rf @(.claude)" % p, "echo x > ~/.claude/@(skills)/x/SKILL.md", "cp a ~/.claude/@(sk)ills/x/", "rm -rf ~/@(.claude)",
+               "echo x > $HOME/.claude/+(s)kills/x/SKILL.md", "tee %s/@(.claude)/skills/s/SKILL.md < /dev/null" % p, "sed -i s/a/b/ %s/@(.claude)/skills/s/SKILL.md" % p,
+               "touch %s/.claude/@(skills)/n" % p]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        r = self.call("Bash", {"command": "rm -rf %s/@(.claude)" % p})
+        self.assertIn("through a glob", r.stderr)
+        ok = ["rm -f @(a|b).o", "rm -rf %s/src/@(x)" % p, "echo x > %s/@(report).md" % self.out, "cp a %s/+(n)" % self.clone, "rm -rf ./!(keep)"]
+        self.assertEqual(self.not_allowed(ok), [])
+
+    def test_an_extglob_pattern_that_can_name_a_record_of_the_run_is_refused(self):
+        bad = ["echo x > ../../@(ability)", "cp a ../../abilit@(y)", "echo x > ../../?(c)lass", "rm ../../@(refs.before)", "echo x > %s/@(tmpdir)" % self.run_dir]
+        self.assertEqual(self.not_refused(bad), [])
+        self.assertEqual(self.not_allowed(["echo x > ../../out/@(n)", "echo x > @(n).txt"]), [])
+
+    def test_under_the_read_only_class_an_extglob_pattern_in_a_directory_of_the_target_is_unreadable(self):
+        """bash 5.2 skips . and .. in a glob by default (globskipdots); with it off, @(..) matches .., and OUT/@(..)/clone/f is a file of the clone."""
+        bad = ["echo x > %s/@(..)/clone/f" % self.out, "cp a %s/?(..)/clone/f" % self.out, "cp a %s/@(x)/f" % self.out]
+        self.assertEqual(self.not_refused(bad, None, "read-only"), [])
+        self.assertEqual(self.not_allowed(["echo x > %s/@(report).md" % self.out], None, "read-only"), [])
+
+
+class GitPathspecs(HookCase):
+    """git rm, clean, checkout, restore and mv remove or overwrite the work-tree files their pathspecs match, and a pathspec is git's own glob: `*` crosses a /
+    and matches a name that starts with a dot, and a directory matches everything below it. So each pathspec is judged below the place it is read from (-C,
+    --work-tree, GIT_WORK_TREE, the top of the tree for :/ and :(top)) as a command that takes away what it names: a literal one as that path, one with a
+    pattern (or a case ignored) as the glob of its literal head and *, with the walk of a write glob. The base is ThirdReview's run directory."""
+    tearDown, env, call, table, not_refused, not_allowed = (ThirdReview.tearDown, ThirdReview.env, ThirdReview.call, ThirdReview.table, ThirdReview.not_refused,
+                                                            ThirdReview.not_allowed)
+
+    def setUp(self):
+        ThirdReview.setUp(self)
+        self.proj = os.path.join(self.t, "proj")
+        for d in ("proj/.git", "proj/.claude/skills/s", "proj/src/deep"):
+            os.makedirs(os.path.join(self.t, d), exist_ok=True)
+        with open(os.path.join(self.proj, "src", "a.c"), "w") as f:
+            f.write("\n")
+
+    def test_a_pathspec_that_reaches_a_protected_location_is_refused(self):
+        p = self.proj
+        bad = ["git -C %s rm -rq -- '*'" % p, 'git -C %s rm -rq -- "*"' % p, "git -C %s rm -rq -- *" % p, "git -C %s rm -r -- .claude" % p, "git -C %s rm -r .claude/skills" % p,
+               "git -C %s rm -r '.cl*'" % p, "git -C %s rm -r '*/SKILL.md'" % p, "git -C %s rm -r '*.md'" % p, "git -C %s rm --cached -r -q '?claude'" % p,
+               "git -C %s clean -fdx -- '*'" % p, "git -C %s clean -fdx -e x -- .claude" % p, "git -C %s checkout -- '*'" % p, "git -C %s checkout HEAD -- .claude" % p,
+               "git -C %s checkout .claude/skills" % p, "git -C %s restore -- '*'" % p, "git -C %s restore --source=HEAD~1 -- .claude/skills" % p,
+               "git -C %s restore -s HEAD .claude" % p, "git -C %s mv .claude x" % p, "git -C %s mv src .claude/skills/" % p, "git --work-tree=%s rm -r '*'" % p,
+               "GIT_WORK_TREE=%s git rm -r '*'" % p, "git -C %s/src rm -r ':/.claude'" % p, "git -C %s/src rm -r ':(top,glob).cl*'" % p, "git -C %s rm -r ':(icase).CLAUDE'" % p,
+               "git -C %s --icase-pathspecs rm -r .CLAUDE" % p, "cd %s && git rm -rq -- '*'" % p, "git -C ~ rm -r '*'", "git -C ~/.claude checkout -- skills",
+               "git -C ~ restore .claude/skills/x", "git -C %s rm -r '[.]claude'" % p]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        r = self.call("Bash", {"command": "git -C %s rm -rq -- '*'" % p})
+        self.assertIn("git rm (pathspec)", r.stderr)
+        ok = ["git rm -rq -- '*'", "git rm -r .claude/skills", "git -C %s rm -r src" % p, "git -C %s rm -r ':!.claude' src" % p, "git -C %s restore -- 'src/*.c'" % p,
+              "git -C %s checkout main" % p, "git checkout -b feature/x", "git -C %s clean -n" % p, "git mv a b", "git -C %s status" % p, "git -C %s add '*'" % p,
+              "git -C %s/src checkout -- 'deep/*'" % p]
+        self.assertEqual(self.not_allowed(ok), [])
+
+    def test_a_pathspec_is_read_below_the_work_tree_not_below_the_directory_of_the_shell(self):
+        """From the directory of the call (the clone) the word * names the clone's files; git reads it below -C."""
+        os.makedirs(os.path.join(self.clone, "sub", ".claude", "skills", "c"), exist_ok=True)
+        self.assertEqual(self.not_allowed(["git rm -r '*'", "git rm -r .claude"]), [])
+        self.assertEqual(self.not_refused(["git -C %s rm -r '*'" % self.proj, "git -C %s rm -r .claude" % self.proj]), [])
 
 
 if __name__ == "__main__":

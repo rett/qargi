@@ -71,15 +71,17 @@ Skills: only a person, through qargi's own skills, changes a skill, so the guard
     its skills, tools and members from: what `packs apply --target RUNTIME` makes), the providers/ directory of the state, the memory tiers (<root>/memory and
     ~/.qargi/memory), ~/.config/anthropic, the lead's own git configuration (~/.gitconfig, ~/.config/git, ~/.git: `git config --global|--system`, `--file` outside
     the clone and `git init` of the home directory included) and the lead's session files (lead_files: ~/.claude/settings.json, settings.local.json, CLAUDE.md,
-    commands/, hooks/, ~/.claude.json, the shell startup files such as ~/.bashrc, ~/.ssh/config and authorized_keys), for every member whatever its class. Inside the clone, found from the nearest `qargi local
+    commands/, hooks/, ~/.claude.json, the shell startup files such as ~/.bashrc, ~/.ssh/config and authorized_keys), and the files the shell of the session's runtime
+    reads before each command (shell_setup_roots: the directories resources.shell of a definition names below the runtime's own directory and below the one its
+    variable moves it to, the files its variables name, and the file BASH_ENV names), for every member whatever its class. Inside the clone, found from the nearest `qargi local
     prepare` run directory, a project directory such as .claude/skills is the work product and stays writable; the path is resolved first, so a
     symbolic link in the clone that leads to a protected root is still denied. Edit, Write and
     NotebookEdit are decided by the resolved path (symbolic links followed). A Bash command is decided by a heuristic:
     a command that names a protected path as the destination of a write construct: a redirection (also `>file`
     without a space), tee, cp, mv, rm, ln, install, rsync, touch, mkdir, chmod, chown, truncate, shred, patch,
     `sed|perl -i`, `awk -i inplace`, ex, vi, vim, ed, rename, sqlite3, setfacl, mkfifo, `dd of=`, a git command that changes the tree or the repository (`--work-tree` and GIT_WORK_TREE
-    name the place as -C does, `--git-dir` and GIT_DIR the repository of every git write, GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY and GIT_COMMON_DIR the same when given in front of the command; `export|declare|typeset|readonly|local` of GIT_DIR, GIT_WORK_TREE and those three is refused, as the guard reads one command at a time; a top-level `--bare` the directory it is read in, for `git init` with no DIR, or whenever an option it does not know may have taken the DIR), find with -delete or -exec (rooted above a protected directory too when it removes), the command after find -exec|-execdir|-ok|-okdir
-    and parallel (a command of its own), ln of a protected location or a directory above one, and any argument of
+    name the place as -C does, `--git-dir` and GIT_DIR the repository of every git write, GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY and GIT_COMMON_DIR the same when given in front of the command; `export|declare|typeset|readonly|local` of GIT_DIR, GIT_WORK_TREE and those three is refused, as the guard reads one command at a time; a top-level `--bare` the directory it is read in, for `git init` with no DIR, or whenever an option it does not know may have taken the DIR; the pathspecs of git rm, clean, checkout, restore and mv below the work tree, as a removal of what they match: git_pathspec_targets), find with -delete or -exec (rooted above a protected directory too when it removes), the command after find -exec|-execdir|-ok|-okdir
+    and parallel (a command of its own), ln of a protected location or a directory above one (a glob source by each word it makes), and any argument of
     tar, unzip, curl or wget. `~`, $HOME, $QARGI_CONF, ${NAME:-x} and ${NAME%/} (by the value of NAME when the environment has it, else a write through it is
     refused) and cd are followed (a brace word is judged as the words it stands for; $OUT is the run's out
     directory when nothing in the command could set it; a cd only as the next paragraph says). What an agent edits in its own clone, the
@@ -230,14 +232,15 @@ and a write to a path that is not absolute is refused there; any other cd (insid
 here-document or a comment, an option, two directories, a DIR that is not there yet) leaves the old directory among those the shell may be in, `cd -` is
 any directory the line has been in, and each command is judged from each of them (walk(); more than MAX_DIRS at once is refused).
 A NUL byte, a command over 262144 characters, checks that take over BUDGET seconds (read inside the loops over words, targets, braces and project words, not
-once per segment), a brace word that stands for more than MAX_BRACE words (or MAX_BRACE_WORK in all) and a glob that needs more than GLOB_ENTRIES directory
-entries read are refused, since a hook that times out does not block.
+once per segment), a brace word that stands for more than MAX_BRACE words (or MAX_BRACE_WORK in all) and a glob that needs more than GLOB_DIRS directories
+looked into, GLOB_LINKS links followed or GLOB_ENTRIES directory entries read to be expanded (glob_walk) are refused, since a hook that times out does not block.
 Write targets (write_targets()): a redirection (> >> >| <> &> >&FILE, N-prefixed, stuck to its word or not, alone or in front of the program), tee, cp mv ln
 install rsync ditto (every operand of mv: the sources are removed; -t DIR, also in a cluster: -rt DIR), tar and unzip extraction (below -C / -d, else where the
 shell is), curl and wget output, patch (where the shell is, or -d DIR), git apply --directory, clone, init and worktree add DIR, dd of=, sort -o|--output, uniq INPUT OUTPUT, sed|perl -i, git --output=FILE, format-patch -o, archive -o, bundle create, and the
 git subcommands that change the tree or the repository. A target the shell would expand and the guard cannot read (a glob or a variable, a command
 substitution) is refused when it could name a record file of the run (`> abilit?`, `> $F`, `cp x $D/ability`) or, for a command that makes or replaces
-its file, whenever a variable or a substitution builds the name; a glob that can name a protected location is refused for a write. A directory that only lies above a protected location or the run
+its file, whenever a variable or a substitution builds the name; a glob that can name a protected location is refused for a write, and an extglob pattern in the
+target (@(..), *(..), +(..), ?(..), !(..)) is read as * too (extglob_readings), since bash with extglob on matches a name that starts with a dot with it. A directory that only lies above a protected location or the run
 (/tmp, $HOME) is refused as an mv destination only when something moved into it is, holds or has the name of the place (fits_beside), and always with -T. Under the read-only class the
 variables a read-only tool takes its programs and options from (PATH, GIT_*, PAGER, BASH_ENV, RIPGREP_CONFIG_PATH, LD_* ...) may not be assigned (the member runs with the ones it was given); TMPDIR is never assigned: command dispatch sets it to the run's TMP (local_run.child_env), while an in-session member has the TMPDIR it inherited, which it checks before a test that writes. A write to
 a git configuration or hook file (GIT_PLACE: ~/.gitconfig, ~/.config/git, .git/config, .git/hooks, .git/modules, .git/worktrees, config.worktree, info/attributes) in a
@@ -445,7 +448,9 @@ EXTRACTORS = {"tar", "unzip", "curl", "wget"}              # write where an opti
 FIND_ACTIONS = {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprintf", "-fls"}
 MAX_COMMAND = 262144                                         # a longer command cannot be checked in the time the hook has, so it is refused
 MAX_NESTED = 40                                              # substitutions inside substitutions, at most; the texts of nested ones hold each other, so the cost grows with the square of the depth
-GLOB_ENTRIES = 4000                                          # directory entries read, in all, to expand the globs of one word (the key checks); a pattern that needs more is refused
+GLOB_DIRS = 4000                                             # directories looked into, in all, to expand a glob (glob_walk: the key checks, and the matches of a write glob); a pattern that needs more is refused
+GLOB_LINKS = 4000                                            # symbolic links followed, in all, on that walk (the plain entries lead nowhere else, and only these cost a path resolved)
+GLOB_ENTRIES = 100000                                        # directory entries read, in all, on that walk: the cost of a wide pattern (`/*/*/*/*/*/*` reads thousands of large directories), far above an ordinary tree
 BUDGET = 5.0                                                 # seconds of checking before a call is refused, counted from the start of judge() and checked in every loop (tick): the hook is killed at its timeout, and a hook that times out does not block
 MAX_BRACE = 256                                              # words one brace expression may stand for; more is refused, not cut (the words past the cut would be unchecked)
 MAX_BRACE_WORK = 20000                                       # brace words, in all, that one call may expand
@@ -471,7 +476,8 @@ class TooNested(TooSlow):
 
 
 class TooBroad(TooSlow):
-    """A glob in a word would need more directory entries read than GLOB_ENTRIES to be expanded (`cat /*/*/*/*/*/*`): the call is refused, not expanded."""
+    """A glob in a word would need more directories looked into than GLOB_DIRS, links followed than GLOB_LINKS or entries read than GLOB_ENTRIES to be
+    expanded (`cat /*/*/*/*/*/*`, glob_walk): the call is refused, not expanded. Its text says which bound the glob passed."""
 
 
 def tick():
@@ -1825,12 +1831,14 @@ def out_dir(call):
 
 
 # A value that comes from the host (the home directory, the value of a variable) is a name, not a pattern: key_named expands a word with the pattern characters of
-# those values replaced by these private characters (they are no glob character to has_glob or to the walk of glob_paths), and puts them back as the literal
-# characters where the path is used as a path (unmask) or as `[*]`, `[?]`, `[[]` where the word goes on to a glob (globform)
+# those values replaced by these private characters (they are no glob character to has_glob or to the walk of glob_walk), and puts them back as the literal
+# characters where the path is used as a path (unmask) or as `[*]`, `[?]`, `[[]` where the word goes on to a glob (globform). A word that holds one of them
+# itself, or expands a value that does (a file may be named with it), cannot be masked without mixing the two up: its values are escaped instead (ESCAPED)
 MASKED = "\ue000\ue001\ue002"
 MASK = str.maketrans("*?[", MASKED)
 UNMASK = str.maketrans(MASKED, "*?[")
 GLOBFORM = {ord(m): "[" + c + "]" for m, c in zip(MASKED, "*?[")}
+ESCAPED = {ord(c): "[" + c + "]" for c in "*?["}
 
 
 def unmask(s):
@@ -1863,7 +1871,9 @@ def expand_path(p, literal=False):
     in a write and for a key by the callers; OUT is the run's out directory, see out_dir). With literal the pattern characters (* ? [) of the home directory and of the
     values are replaced by private characters (see MASKED), so that what the caller reads as a pattern is the word's own. A caller that judges a glob reads a word
     both ways and refuses when either reading names what it guards: the masked one holds a value as the name it is (a quoted "$X", a home directory or working
-    directory with [ in it), the plain one as the pattern bash makes of an unquoted $X after expanding it."""
+    directory with [ in it), the plain one as the pattern bash makes of an unquoted $X after expanding it. When the word or a value it expands holds a private
+    character itself, the literal reading escapes the pattern characters of the home directory and of the values instead (`[*]`, `[?]`, `[[]`, see ESCAPED): it is
+    then a pattern in which they stand for themselves, read as written (see private_views), and the plain reading is the name."""
     def value(m):
         name, rest = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), "")
         if name in ("PWD", "OLDPWD"):
@@ -1871,12 +1881,12 @@ def expand_path(p, literal=False):
         got = os.environ.get(name)
         if got is None and name == "OUT" and not rest and _OUT[0]:
             got = _OUT[0]
-        return m.group(0) if got is None else (got.translate(MASK) if literal else got)
-    literal = literal and not any(m in p for m in MASKED)
+        return m.group(0) if got is None else (got.translate(form) if form else got)
+    form = (ESCAPED if any(m in expand_path(p) for m in MASKED) else MASK) if literal else None
     q = os.path.expanduser(p)
-    if literal and q != p and p.startswith("~"):               # the home directory is a value too
+    if form and q != p and p.startswith("~"):                  # the home directory is a value too
         lead = p.split("/", 1)[0]
-        q = os.path.expanduser(lead).translate(MASK) + p[len(lead):]
+        q = os.path.expanduser(lead).translate(form) + p[len(lead):]
     return re.sub(r"\$(?:\{(\w+)([^{}]*)\}|(\w+))", value, q)
 
 
@@ -2171,6 +2181,76 @@ def git_mutates(sub, args):
     return False
 
 
+GIT_PATHSPEC_SUBS = {"rm": (), "clean": ("-e", "--exclude"), "checkout": ("-b", "-B", "--orphan", "--conflict", "--pathspec-from-file"),
+                     "restore": ("-s", "--source", "--conflict", "--pathspec-from-file"), "mv": ()}   # the git subcommands that remove or overwrite the work-tree files their pathspecs match, with their options that take the next word
+PATHSPEC = "(pathspec)"                                       # ends the name of a write by a pathspec (git rm (pathspec)): it takes away everything the pathspec matches, as rm -r does (takes_whole)
+PATHSPEC_MAGIC = re.compile(r"^:(?:\(([^)]*)\)|([/!^]*):?)")     # :(top,glob)path, :/path, :!path, :/!:path: the magic before the path
+
+
+def takes_whole(what):
+    """True when the write `what` takes away a directory it names with everything in it (rm, mv ..., and a git pathspec, which matches every file below a directory)."""
+    return what.split()[0] in DESTRUCTIVE or what.endswith(PATHSPEC)
+
+
+def git_top(path):
+    """The top of the work tree that holds the directory path (the nearest directory at or above its real path with a .git in it), else path."""
+    d = os.path.realpath(path)
+    while True:
+        if os.path.lexists(os.path.join(d, ".git")):
+            return d
+        if d == os.path.dirname(d):
+            return path
+        d = os.path.dirname(d)
+
+
+def git_pathspec_targets(toks, i, here):
+    """[(what, word)]: what each pathspec of git rm, clean, checkout, restore and mv can reach, as a word read from the directory here. A pathspec is git's own
+    glob: * and ? match a / too and a name that starts with a dot, and a directory matches every file below it, so each is judged as a command that takes away
+    what it names (takes_whole): a literal pathspec as its path, one with a pattern character (or read with its case ignored: :(icase), --icase-pathspecs,
+    GIT_ICASE_PATHSPECS) as the glob of its literal head and *, which the walk of a write glob reads. It is read below the directory git runs in (-C) and below
+    each work tree (--work-tree, GIT_WORK_TREE), and a pathspec of the top of the tree (:/, :(top)) also below the top of the tree that holds that directory.
+    An excluding pathspec (:!, :^, :(exclude)) names nothing that is taken away. Every word that is no option counts (a branch of checkout too: it is then judged
+    as a path, which names nothing protected)."""
+    if i >= len(toks) or os.path.basename(toks[i]) != "git":
+        return []
+    rest = without_redirections(toks[i + 1:])
+    opts, k = git_global(rest)
+    sub = rest[k] if k < len(rest) else ""
+    if sub not in GIT_PATHSPEC_SUBS:
+        return []
+    chdir = git_chdir(opts)
+    trees = [v for n, v in opts if n == "--work-tree" and v] + [t.split("=", 1)[1] for t in toks[:i] if t.startswith("GIT_WORK_TREE=")]
+    bases = list(dict.fromkeys([chdir] + [git_under(chdir, t) for t in trees] + trees))
+    icase = any(n == "--icase-pathspecs" for n, _ in opts) or any(t.startswith("GIT_ICASE_PATHSPECS=") and t != "GIT_ICASE_PATHSPECS=0" for t in toks[:i])
+    specs, args, n = [], rest[k + 1:], 0
+    while n < len(args):
+        a = args[n]
+        n += 1
+        if a == "--":
+            specs += args[n:]
+            break
+        if a.startswith("-") and a != "-":
+            if a in GIT_PATHSPEC_SUBS[sub]:
+                n += 1                                        # the value of -b NAME, --source TREE, -e PATTERN
+            continue
+        specs.append(a)
+    out = []
+    for spec in specs:
+        tick()
+        m = PATHSPEC_MAGIC.match(spec)
+        magic = ([w.strip() for w in m.group(1).split(",")] if m.group(1) is not None else [{"/": "top", "!": "exclude", "^": "exclude"}[c] for c in m.group(2)]) if m else []
+        body = spec[m.end():] if m else spec
+        if "exclude" in magic:
+            continue
+        if icase or "icase" in magic or has_glob(body):
+            comps = body.split("/")
+            n = next(j for j, c in enumerate(comps + ["*"]) if has_glob(c) or ((icase or "icase" in magic) and c.lower() != c.upper()) or c == "*")
+            body = "/".join(comps[:n] + ["*"])
+        places = bases + ([git_top(resolve(here, chdir or "."))] if "top" in magic else [])
+        out += [("git %s %s" % (sub, PATHSPEC), git_under(b, body) if body else (b or ".")) for b in dict.fromkeys(places)]
+    return out
+
+
 CONFIG_READS = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--get-color", "--get-colorbool", "--list", "-l", "--show-origin", "--show-scope", "--name-only"}   # git config options that only read
 
 
@@ -2346,16 +2426,40 @@ def env_names(toks, i):
 
 
 def glob_reaches(pattern, destructive):
-    """The protected root a glob pattern (an absolute path with the symbolic links of its literal head followed) can name or take in, else None: component by
-    component, a root's name is matched against the pattern's. A pattern that names a directory above a root counts for a command that removes or moves a
-    directory whole (destructive)."""
+    """The protected location a glob pattern (an absolute path with the symbolic links of its literal head followed) can name or take in, else None: component
+    by component, a root's name is matched against the pattern's. A pattern that names a directory above a root counts for a command that removes or moves a
+    directory whole (destructive). The paths the glob matches are judged too (glob_walk, to the end of the pattern, a name that is not there taken as the path
+    it would be), each by its real path with the predicate a path written out gets (protected: the roots, the journal's siblings, a project's skills and agents
+    directories found by their components): the links among them are followed, so a symbolic link the glob matches (`l*` and a link in the clone to the runtime's
+    configuration directory, or to the directory of another project that holds its skills or agents directory) leads where it points, as the link written out does. The walk is bounded by the directories it looks into and the links it
+    follows; of the plain entries the last component matches only those that can be protected are judged (could_protect)."""
     pp = [c for c in pattern.split("/") if c]
     for root in protected_roots():
         rp = [c for c in root.split("/") if c]
         n = min(len(pp), len(rp))
         if all(fnmatch.fnmatchcase(rp[k], pp[k]) for k in range(n)) and (len(pp) >= len(rp) or destructive):
             return root
+    if not any(has_glob(c) for c in pp):
+        return None
+    for got, real in glob_walk("/" + "/".join(pp), keep=could_protect, missing=True):
+        tick()
+        root = protected(real, destructive)
+        if root:
+            return root
     return None
+
+
+def could_protect(real, linked=False):
+    """keep of glob_walk for the write checks: which plain entries of the real directory real protected() can name (True for all, a set of names, None for
+    none). All, when the directory lies in or above a protected root, is a state directory (the journal's siblings) or has a name of a project's skills or
+    agents directory among its components; else, outside a run's clone, the entries named like one of those components (the first component of a project's
+    skills directory, which `rm -rf proj/*` takes away with the skills in it); else none."""
+    if any(inside(real, r) or inside(r, real) for r in protected_roots()) or real in state_dirs():
+        return True
+    if in_clone(os.path.join(real, "x")):
+        return None
+    names = {c for comps in resource_dirs()[0] for c in comps}
+    return True if any(p in names for p in real.split(os.sep)) else names
 
 
 def glob_pattern(word, here, view=(unmask, globform)):
@@ -2363,21 +2467,27 @@ def glob_pattern(word, here, view=(unmask, globform)):
     call is made in and of the values in the word, escaped: they are names), the rest as written. The word is expanded with literal=True (see MASKED); view is
     how its private characters are read back (see private_views)."""
     name, pattern = view
-    first = UNKNOWN.search(word).start()
-    head = word[:first].rpartition("/")[0]
-    lit = name(head)
-    real = os.path.realpath(os.path.join(here, lit) if lit else here) if not lit.startswith("/") else os.path.realpath(lit or "/")
+    head = word[:UNKNOWN.search(word).start()].rpartition("/")[0]
+    real = glob_head(word, here, name)[1]
     return os.path.join(re.sub(r"([*?\[])", r"[\1]", real), pattern(word[len(head):].lstrip("/")))
 
 
-def unreadable_target(what, dest, here):
+def glob_head(word, here, name=unmask):
+    """(the literal head of a word that has a glob, the components before the one with its first pattern character, read with name; its real path). An
+    absolute word is read from / whatever its head: the head of `/t?p/x` is empty, and it is the root, not the directory of the call."""
+    lit = name(word[:UNKNOWN.search(word).start()].rpartition("/")[0])
+    return lit, os.path.realpath(lit or "/") if word.startswith("/") else os.path.realpath(os.path.join(here, lit) if lit else here)
+
+
+def unreadable_target(what, dest, here, whole=True):
     """The reason a file that a command writes or takes away cannot be read from its name, or None. The shell expands a variable, a substitution, a
     brace and a glob, and the guard does not, so a name that holds one is judged by what it could be (a variable the environment has is expanded first):
     a command that makes or replaces its file (OVERWRITES) is refused when a variable or a substitution builds the file name; any command is refused when the
-    name is a record file of the run (RUN_CONTROL) in a directory the guard cannot read, or a glob that matches one (`> abilit?`)."""
+    name is a record file of the run (RUN_CONTROL) in a directory the guard cannot read, or a glob that matches one (`> abilit?`), by its name or by the path
+    a link it matches leads to (glob_record; whole: the word is the target of a write, which may not be the run directory either)."""
     if DEVICE.match(dest):
         return None
-    for cand in brace_expand(dest):
+    for cand in (r for b in brace_expand(dest) for r in extglob_readings(b)):
         c = expand_path(cand)
         if not UNKNOWN.search(c):
             continue
@@ -2397,6 +2507,31 @@ def unreadable_target(what, dest, here):
         if hit:
             return coded(OwnReason("%s on %s could name %s, a record of the run (the coordinator wrote it), through a glob, a variable or a substitution the guard cannot read; "
                                    "write the path out" % (what, dest, hit[0])), "member-run-record")
+        why = glob_record(cand, here, whole, what.split()[0] in DESTRUCTIVE)
+        if why:
+            return why
+    return None
+
+
+def glob_record(word, here, whole, destructive=False):
+    """The refusal of a glob word one of whose matches is a record of a run, the run directory or one that holds it, else None: each path the glob matches is
+    read as its real path (glob_walk, the links among the matches followed: `> l*` with a link lnk in the clone to the run's ability) and checked as the path
+    written out is (control_refusal; for the target of a write, whole, run_dir_refusal; for a command that removes or moves it, destructive, run_refusal). The
+    plain entries the last component matches are checked in a run directory, in the run directory of the call or a directory above it (`cp -r src/. ../ru?`),
+    and below a link; elsewhere they are no record and hold no run, and their names are the ones unreadable_target compared with the record's."""
+    run = run_dir(here)
+
+    def keep(d, linked):
+        return True if linked or is_run(d) or (run and inside(run, d)) else None
+    views = private_views(word)
+    for c in dict.fromkeys((expand_path(word, True), expand_path(word, False))):      # each reading of the word (see expand_path)
+        if UNKNOWN.search(c) and "$" not in c and "`" not in c:
+            for view in views:
+                for got, real in glob_walk(glob_pattern(c, here, view), keep=keep, missing=True):
+                    tick()
+                    why = control_refusal(real) or (run_dir_refusal(real) if whole else None) or (run_refusal(real, here) if destructive else None)
+                    if why:
+                        return why
     return None
 
 
@@ -2404,15 +2539,31 @@ def glob_root(what, dest, here):
     """The reason a glob in the file a command writes or takes away can name a protected location (skills, the pack library, credentials ...), or None."""
     if DEVICE.match(dest):
         return None
-    for cand in brace_expand(dest):
+    for cand in (r for b in brace_expand(dest) for r in extglob_readings(b)):
         views = private_views(cand)
         for c in dict.fromkeys((expand_path(cand, True), expand_path(cand, False))):      # each reading of the word (see expand_path)
             if UNKNOWN.search(c) and "$" not in c and "`" not in c:
                 for view in views:
-                    root = glob_reaches(glob_pattern(c, here, view), what in DESTRUCTIVE)
+                    root = glob_reaches(glob_pattern(c, here, view), takes_whole(what))
                     if root:
                         return OwnReason("%s on %s could take in %s, a protected location (skills, the pack library, credentials), through a glob; write the path out" % (what, dest, root))
     return None
+
+
+def glob_words(word, here, keep=None):
+    """The words the shell makes of a glob word: each path it matches from the directory here (glob_walk with keep, every entry for None), written as the
+    shell writes it, the word's own literal head and the names matched after it; [] for a word with no glob (or one a variable or a substitution builds). A
+    glob that matches nothing stays the word as written, which the caller judges anyway. ln makes a link to such a word, read from the directory of the link too."""
+    out = []
+    for c, views in ((c, private_views(w)) for w in extglob_readings(word) for c in dict.fromkeys((expand_path(w, True), expand_path(w, False)))):   # each reading of the word (see expand_path, extglob_readings)
+        if UNKNOWN.search(c) and "$" not in c and "`" not in c:
+            for view in views:
+                lit, real = glob_head(c, here, view[0])
+                before = lit + "/" if lit else "/" if c.startswith("/") else ""
+                for got, _ in glob_walk(glob_pattern(c, here, view), keep=keep):
+                    tick()
+                    out.append(before + got[len(real):].lstrip("/"))
+    return out
 
 
 def unknown_dir_refusal(toks, i):
@@ -2491,7 +2642,7 @@ def review_segment(toks, i, here, text=""):
             why = unreadable_target(what, dest, here)
             if why:
                 return why
-            if ro and not DEVICE.match(dest) and UNKNOWN.search(expand_path(dest) if what in ("git clone", "git init") else expand_path(dest).rpartition("/")[0]):   # a clone or an init makes the whole name: its last word too
+            if ro and not DEVICE.match(dest) and UNKNOWN.search(extglob_as_glob(expand_path(dest) if what in ("git clone", "git init") else expand_path(dest).rpartition("/")[0])):   # a clone or an init makes the whole name: its last word too
                 return coded(OwnReason("under the read-only class %s writes through a directory name that a variable, a substitution or a glob builds (%s), which the guard cannot read "
                                        "to tell the clone from OUT; write the path out" % (what, dest)), "ro-write-outside")
             full = resolve(here, dest)
@@ -2515,7 +2666,7 @@ def review_segment(toks, i, here, text=""):
         if prog == "find" and not any(t in FIND_ACTIONS for t in rest):
             files = []
         for a in files[:200]:
-            why = unreadable_target(prog + " (operand)", a, here) or control_refusal(resolve(here, a))
+            why = unreadable_target(prog + " (operand)", a, here, False) or control_refusal(resolve(here, a))
             if why:
                 return why
             if prog in DESTRUCTIVE | {"find"}:
@@ -2544,10 +2695,12 @@ CLAUDE_RESOURCE_DIRS = ((".claude", "skills"), (".claude", "agents")), ("~/.clau
 
 
 def resource_dirs():
-    """(project, user): the skills and agents directories that the resources of every provider definition name (the shipped ones and the
+    """(project, user, shell): the skills and agents directories that the resources of every provider definition name (the shipped ones and the
     library's, every surface), and those of Claude Code. project: tuples of path components (".claude/skills" is (".claude", "skills")),
     found anywhere in a path; user: real directories below the home. A path that cannot be one (absolute, with .., a user path not below
-    ~/) is left out. Read once per call of the hook. A definition that does not load (unreadable, a name clash, a name that disagrees with
+    ~/) is left out. shell: what resources.shell of each definition says of the files the runtime's shell reads before each command, as
+    (its directory below the home or None, the variable that moves it or None, the directories below it, the variables that name a file); see
+    shell_setup_roots. Read once per call of the hook. A definition that does not load (unreadable, a name clash, a name that disagrees with
     its directory) leaves directories the guard cannot know, so a call that needs the roots (one that writes, or reads a protected place) is refused
     with a message naming the definitions and the cause (Unreadable); a call that needs no roots (ls, git status) is not asked."""
     if not _RESOURCE_DIRS:
@@ -2555,7 +2708,7 @@ def resource_dirs():
         home = os.path.expanduser("~")
         project = [tuple(c) for c in CLAUDE_RESOURCE_DIRS[0]]
         user = [os.path.join(home, u[2:]) for u in CLAUDE_RESOURCE_DIRS[1]]
-        skipped = []
+        skipped, shell = [], []
         for name in provider.names():
             try:
                 defs = list(provider.definitions_unsealed(name).values())   # unsealed or changed packs too: what they name stays protected
@@ -2573,11 +2726,58 @@ def resource_dirs():
                         project.append(comps)
                     if isinstance(u, str) and u.startswith("~/") and len(u) > 2 and os.path.join(home, u[2:]) not in user:
                         user.append(os.path.join(home, u[2:]))
+                sh = res.get("shell") if isinstance(res, dict) else None
+                if isinstance(sh, dict):
+                    shell.append(shell_spec(sh, home))
         if skipped:
             raise Unreadable("provider definitions that do not load: %s; the guard cannot tell which skills and agents directories they name, so it cannot tell whether this call "
                              "reaches one; refusing the call until the library is fixed (qargi provider check NAME, or remove the definition)" % "; ".join(skipped))
-        _RESOURCE_DIRS.append((project, user))
+        _RESOURCE_DIRS.append((project, user, shell))
     return _RESOURCE_DIRS[0]
+
+
+ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+SHELL_FILE_ENV = ("BASH_ENV",)                               # bash reads the file this names before it runs a command line (a non-interactive shell: the one a runtime starts for each command)
+
+
+def shell_spec(sh, home):
+    """(the runtime's directory below the home or None, the variable that moves it or None, the directories below it, the variables that name a file) of a
+    resources.shell: what cannot be one is left out (a user_dir not below ~/, a directory that is absolute or climbs with .., a name that is no variable)."""
+    u, env, dirs, files = sh.get("user_dir"), sh.get("user_dir_env"), sh.get("dirs"), sh.get("file_env")
+    base = os.path.join(home, u[2:]) if isinstance(u, str) and u.startswith("~/") and len(u) > 2 and ".." not in u.split("/") else None
+    env = env if isinstance(env, str) and ENV_NAME.fullmatch(env) else None
+    keep = []
+    for d in dirs if isinstance(dirs, list) else ():
+        comps = tuple(c for c in os.path.normpath(d).split("/") if c not in ("", ".")) if isinstance(d, str) and d else ()
+        if comps and not d.startswith(("/", "~")) and ".." not in comps:
+            keep.append("/".join(comps))
+    names = tuple(n for n in (files if isinstance(files, list) else ()) if isinstance(n, str) and ENV_NAME.fullmatch(n))
+    return base, env, tuple(keep), names
+
+
+def shell_env_names():
+    """The variables the shell setup files are found by (shell_setup_roots): those the definitions name, and SHELL_FILE_ENV."""
+    return tuple(n for base, env, dirs, files in resource_dirs()[2] for n in ((env,) if env else ()) + files) + SHELL_FILE_ENV
+
+
+def shell_setup_roots():
+    """The files the shell of a runtime's session reads before each command (real paths): each directory of a definition's resources.shell below the
+    runtime's own directory (user_dir, below the home) and below the directory the variable user_dir_env names when the environment sets it (both:
+    the hook's environment is the member's, and the lead's runtime may keep its own elsewhere), each file a variable of file_env names, and the file
+    BASH_ENV names (SHELL_FILE_ENV). A variable that is unset or empty names nothing, and neither does one that names a directory (no shell reads a
+    directory as a file of commands); a relative value is read from the directory of the hook. An alias, a function or a shell option written to one of
+    them changes what every later command does, while the guard judges a command by its text."""
+    out = set()
+
+    def named(n):
+        v = os.environ.get(n) if n else None
+        return os.path.abspath(os.path.expanduser(v)) if v else None
+    for base, env, dirs, files in resource_dirs()[2]:
+        bases = [b for b in (base, named(env)) if b]
+        out.update(os.path.join(b, d) for b in bases for d in dirs)
+        out.update(f for f in map(named, files) if f and not os.path.isdir(f))
+    out.update(f for f in map(named, SHELL_FILE_ENV) if f and not os.path.isdir(f))
+    return {os.path.realpath(p) for p in out}
 
 
 _ROOTS = {}
@@ -2586,7 +2786,7 @@ _ROOTS = {}
 def protected_roots():
     """The locations whose content is a skill, the library of them, a credential or the install record (real paths). Worked out once per
     environment (a command of thousands of segments asks for every one)."""
-    key = tuple(os.environ.get(k) for k in ("HOME", "QARGI_CONF", "QARGI_HOME", "QARGI_STATE", "XDG_CONFIG_HOME"))
+    key = tuple(os.environ.get(k) for k in ("HOME", "QARGI_CONF", "QARGI_HOME", "QARGI_STATE", "XDG_CONFIG_HOME") + shell_env_names())
     if key not in _ROOTS:
         _ROOTS[key] = _protected_roots()
     return _ROOTS[key]
@@ -2624,6 +2824,7 @@ def _protected_roots():
     roots.update(resume_roots(P, home))
     roots.update(journal_roots(P, home))
     roots.update(memory_roots(P, home))
+    roots.update(shell_setup_roots())
     roots.update(lead_roots(home) | lead_files(home))
     lead = lead_files(home)                                   # the skills, the library and the like first: a refusal names the most specific reason
     return sorted(r for r in {os.path.realpath(r) for r in roots} if r not in lead) + sorted(lead)
@@ -2636,7 +2837,8 @@ LEAD_FILES = (".claude/settings.json", ".claude/settings.local.json", ".claude/C
 def lead_files(home=None):
     """The lead's own session settings (~/.claude/settings.json, CLAUDE.md, commands/, hooks/, ~/.claude.json) and the files its shell and ssh read at start
     (~/.bashrc ... ~/.ssh/config): a hook, a command or a program set there runs in the lead's session (real paths). The skills and agents directories are
-    the provider definitions' own (resource_dirs); the rest of ~/.claude (projects, todos ...) is the runtime's working space and stays open."""
+    the provider definitions' own (resource_dirs); the rest of ~/.claude (projects, todos ...) is the runtime's working space and stays open, apart from
+    the files its shell reads before each command that the definitions name (shell_setup_roots)."""
     home = home or os.path.expanduser("~")
     return {os.path.realpath(os.path.join(home, f)) for f in LEAD_FILES}
 
@@ -2791,6 +2993,10 @@ def refusal_text(what, dest, root):
                              % (what, dest, root, MARSHAL_NOTE))
     if root in switch_roots():
         return MarshalReason("%s on %s would change %s, the marshal's per-project switch of the shared-refs backend; %s" % (what, dest, root, MARSHAL_NOTE))
+    if root in shell_setup_roots():
+        return OwnReason("%s on %s would change %s, a file that the shell of the session's runtime reads before each command (an alias, a function or a shell option set there "
+                         "changes what every later command does, while the guard judges a command by its text); a member does not change it, propose the change in your report"
+                         % (what, dest, root))
     if root in lead_files():
         return OwnReason("%s on %s would change %s, a setting or startup file of the lead's own session (a hook, a command or a program set there runs in the lead's session); "
                          "a member does not change it, propose the change in your report" % (what, dest, root))
@@ -2834,6 +3040,12 @@ def below_key_dir(full):
     return any(full == d and has_key_file(d) for d in key_dirs())
 
 
+def near_key(real, linked=False):
+    """keep of glob_walk for the key checks: every plain entry of a credentials directory or of a directory above one (one of them can be the key, the directory
+    that holds it or one above it), none elsewhere (a plain entry there is no key and holds none; a link there is followed)."""
+    return True if any(inside(d, real) for d in key_dirs()) else None
+
+
 def has_key_file(d):
     try:
         return any(n.startswith(KEY_PREFIX) for n in os.listdir(d))
@@ -2841,38 +3053,87 @@ def has_key_file(d):
         return False
 
 
-def glob_paths(pattern, here=None, limit=200):
-    """The paths a glob pattern names (at most limit), found by reading directories component by component: at most GLOB_ENTRIES entries in all
-    (TooBroad when the pattern needs more, so `/*/*/*/*/*/*` costs a refusal and not minutes), the time budget watched on the way. Names that start with a
-    dot are matched too, which is more than the shell does by default. A pattern that does not start with a / is read from the directory here, which is a literal
-    path: only the components of the pattern are matched, never the ones of here (a directory named `[sq]*odd` is not a pattern for itself)."""
-    left, found = [GLOB_ENTRIES], []
+def glob_walk(pattern, here=None, keep=None, missing=False):
+    """The paths a glob pattern names, as (the path, its real path), found by reading each directory the pattern needs once (os.scandir). The real path is
+    carried down the walk: an entry that is no symbolic link is the real path of its directory and its name, so only the links are followed (os.path.realpath),
+    one in the last component as one in a directory component, and every link the pattern matches is returned. keep says which plain entries the last component
+    matches are returned: keep(R, linked), for the real path R of the directory they are in and whether a link was followed on the way to it, is True (all), a set
+    of names (those), or None (none: the caller judges them otherwise, such as by the names the pattern shows when no link was followed). What bounds the walk
+    is what costs: past GLOB_DIRS directories looked into (each one read, and each one a literal name is looked up in) or GLOB_LINKS links followed the pattern
+    is refused (TooBroad, so `/*/*/*/*/*/*` costs a refusal and not minutes); a plain entry costs only its reading, bounded by GLOB_ENTRIES in all, a cost bound
+    far above an ordinary tree, and the time budget is watched on the way. With missing, a literal name that is not there ends the walk with the path it would
+    be (the file a write makes). Names that start with a dot are matched too, which is more than the shell does by default. A pattern that does
+    not start with a / is read from the directory here, which is a literal path: only the components of the pattern are matched, never the ones of here (a
+    directory named `[sq]*odd` is not a pattern for itself). A . or .. component is the directory or its parent, as the kernel reads it after a link before it."""
+    dirs, links, scanned, found = [GLOB_DIRS], [GLOB_LINKS], [GLOB_ENTRIES], []
+    keep = keep or (lambda real, linked: True)
 
-    def walk(base, parts):
-        if len(found) >= limit:
-            return
+    def looked():
+        dirs[0] -= 1
+        if dirs[0] < 0:
+            raise TooBroad("more than %d directories to read" % GLOB_DIRS)
         tick()
+
+    def follow(p):
+        links[0] -= 1
+        if links[0] < 0:
+            raise TooBroad("more than %d symbolic links to follow" % GLOB_LINKS)
+        tick()
+        return os.path.realpath(p)
+
+    def walk(base, real, parts, linked=False):
         if not parts:
-            if os.path.lexists(base):
-                found.append(base)
+            found.append((base, real))
             return
         head, rest = parts[0], parts[1:]
-        if not re.search(r"[*?\[]", head):
-            nxt = os.path.join(base, head)
-            if not rest or os.path.isdir(nxt):
-                walk(nxt, rest)
+        if not has_glob(head):
+            if head in (".", ".."):
+                walk(os.path.join(base, head), real if head == "." else os.path.dirname(real), rest, linked)
+                return
+            looked()
+            full = os.path.join(real, head)
+            try:
+                mode = os.lstat(full).st_mode
+            except OSError:
+                if missing:
+                    found.append((os.path.join(base, head, *rest), os.path.normpath(os.path.join(full, *rest))))
+                return
+            link = stat.S_ISLNK(mode)
+            got = follow(full) if link else full
+            if not rest or (os.path.isdir(got) if link else stat.S_ISDIR(mode)):
+                walk(os.path.join(base, head), got, rest, linked or link)
             return
+        looked()
+        match = re.compile(fnmatch.translate(head)).match
         try:
-            names = sorted(os.listdir(base))
+            it = os.scandir(real)
         except OSError:
             return
-        left[0] -= len(names)
-        if left[0] < 0:
-            raise TooBroad()
-        for n in names:
-            if fnmatch.fnmatchcase(n, head):
-                walk(os.path.join(base, n), rest)
-    walk("/" if here is None or pattern.startswith("/") else here, [c for c in pattern.split("/") if c])
+        plain = True if rest else keep(real, linked)         # in a directory component every plain directory it matches is gone into
+        with it:
+            for e in it:
+                scanned[0] -= 1
+                if scanned[0] < 0:
+                    raise TooBroad("more than %d directory entries to read" % GLOB_ENTRIES)
+                if not scanned[0] % 256:
+                    tick()
+                n = e.name
+                link = e.is_symlink()
+                if link:                                     # the only entries that can lead elsewhere
+                    if not match(n):
+                        continue
+                    got = follow(os.path.join(real, n))
+                    if rest and not os.path.isdir(got):
+                        continue
+                elif plain is None or (plain is not True and n not in plain) or not match(n):
+                    continue
+                elif rest and not e.is_dir(follow_symlinks=False):     # nothing is below a file
+                    continue
+                else:
+                    got = os.path.join(real, n)
+                walk(os.path.join(base, n), got, rest, linked or link)
+    start = "/" if here is None or pattern.startswith("/") else here
+    walk(start, real_dir(start) if start.startswith("/") else os.path.realpath(start), [c for c in pattern.split("/") if c])
     return found
 
 
@@ -2927,6 +3188,14 @@ def extglob_as_glob(b):
     return b
 
 
+def extglob_readings(word):
+    """The readings of a word that a command writes or takes away: as written, and, when it holds an extglob pattern, with each one read as * (extglob_as_glob),
+    a glob that holds every name the pattern could stand for. bash with extglob on (a line or a shell snapshot can turn it on) matches a name that starts with
+    a dot with @(.x), *(.)x and ?(.)x, and the guard's glob matches such names too, so `rm -rf PROJ/@(.x)` is read as `rm -rf PROJ/*`."""
+    g = extglob_as_glob(word)
+    return (word,) if g == word else (word, g)
+
+
 def unresolved_directory(b):
     """True when the final component of the word b starts with the key's name prefix and an earlier component holds a variable, a command substitution or a backtick:
     the directory it names is not known (`$X/marshal_x`, `$(cmd)/marshal_x`, `d=$(cmd); $d/marshal_x`), so it could be a credentials directory. Variables the
@@ -2956,9 +3225,10 @@ def key_named(word, here, recursive, assigned=None):
         if not c or c.startswith("-"):
             continue
         followed = bool(assigned) and with_assigned(c, assigned) != [c]     # a variable of the line stands in c: the values it gives are candidates themselves, and are judged as the real path
-        readings = dict.fromkeys(b for lit in (True, False) for b in brace_expand(expand_path(c, lit)))
+        texts = dict.fromkeys(expand_path(c, lit) for lit in (True, False))     # one text when no value holds a pattern character: its braces count once (MAX_BRACE_WORK)
+        readings = dict.fromkeys(b for e in texts for b in brace_expand(e))
         views = private_views(c)
-        for b in readings:                                    # each reading of the word (see expand_path): the values as names (MASKED, has_glob and glob_paths see the word's own pattern only) and as the patterns an unquoted expansion makes
+        for b in readings:                                    # each reading of the word (see expand_path): the values as names (MASKED, has_glob and glob_walk see the word's own pattern only) and as the patterns an unquoted expansion makes
             shown = views[-1][0](b)                           # the word as the member wrote it: a private character of its own stays as written
             if not followed and unresolved_directory(b):
                 return shown                                  # $X/marshal_x, $(cmd)/marshal_x, DIR/../$X/marshal_x: a name that starts with marshal_ after a directory the guard cannot name
@@ -2967,7 +3237,7 @@ def key_named(word, here, recursive, assigned=None):
                 head = b[:m.start()].rpartition("/")[0]
                 for name, pattern in views:
                     if has_glob(head):                      # cred*/${X:-ma}rshal_x: the directory part is a glob; any directory it matches could be the credentials directory
-                        dirs = [os.path.realpath(x) for x in glob_paths(pattern(head), here)]
+                        dirs = [real for _, real in glob_walk(pattern(head), here, near_key)]
                     else:
                         dirs = [resolve(here, name(head) + "/" if head or b.startswith("/") else ".")]
                     if any(below_key_dir(x) for x in dirs):
@@ -2981,8 +3251,8 @@ def key_named(word, here, recursive, assigned=None):
             for name, pattern in views:
                 if any(d + os.sep + KEY_PREFIX in name(plain) for d in key_dirs()):     # a path inside text, e.g. python -c "open('...')"
                     return shown
-                paths = glob_paths(pattern(b), here) if has_glob(b) else []
-                for full in [resolve(here, name(b))] + [os.path.realpath(x) for x in paths]:
+                paths = [real for _, real in glob_walk(pattern(b), here, near_key)] if has_glob(b) else []      # every link it matches, and the plain entries near the key
+                for full in [resolve(here, name(b))] + paths:
                     if is_key(full) or (recursive == "tree" and holds_key(full)) or (recursive == "below" and below_key_dir(full)):
                         return shown
     return None
@@ -4053,6 +4323,7 @@ def protected_write(toks, i, here):
     if prog == "find" and any(t in FIND_ACTIONS for t in rest):
         removes = "-delete" in rest or any(os.path.basename(t) in DESTRUCTIVE for t in rest)        # find -delete and -exec rm walk the tree below the path and remove it
         cands += [("find -delete" if removes else "find", t) for t in rest if not t.startswith("-") and t not in ("(", "!")][:8]
+    cands += git_pathspec_targets(toks, i, here)
     if prog == "tar":
         cands += [(prog, a) for a in tar_targets(rest)]
     elif prog in EXTRACTORS:
@@ -4061,14 +4332,16 @@ def protected_write(toks, i, here):
     if prog == "ln":                                         # ln -s PROT DST; echo x > DST/x: the link is a name the guard has not seen when the write is judged
         links = [a for a in (args if any(t in ("-t", "--target-directory") or t.startswith("--target-directory=") for t in rest) else args[:-1])]
         beside = os.path.dirname(resolve(here, args[-1])) if args else here
+        away = beside != real_dir(here)                      # the link is made in another directory, where a word a glob makes is resolved whatever its name
         for a in links:
             tick()
             for one in brace_expand(a):
-                heres = [here] + ([beside] if not one.startswith(("/", "~")) else [])
-                root = next((r for r in (protected(resolve(h, one), True) for h in heres) if r), None)
-                if root and root not in key_dirs():              # a link to the credentials directory is the signing key's own refusal (key_read), with its own reason
-                    return OwnReason("ln of %s makes a link to %s (or a directory that holds it), a protected location, under a name the guard cannot follow in the same command line; "
-                                     "link to something else" % (a, root))
+                for word in [one] + glob_words(one, here, None if away else could_protect):   # a glob source: each word the shell makes of it, judged as the source written out (h?/skills as hl/skills)
+                    heres = [here] + ([beside] if not word.startswith(("/", "~")) else [])
+                    root = next((r for r in (protected(resolve(h, word), True) for h in heres) if r), None)
+                    if root and root not in key_dirs():          # a link to the credentials directory is the signing key's own refusal (key_read), with its own reason
+                        return OwnReason("ln of %s makes a link to %s (or a directory that holds it), a protected location, under a name the guard cannot follow in the same command line; "
+                                         "link to something else" % (a, root))
     for what, dest in cands:
         tick()
         if not dest or dest.startswith("-") and dest != "-":
@@ -4083,7 +4356,7 @@ def protected_write(toks, i, here):
             if what == "git config --file" and not in_clone(full):
                 return OwnReason("git config --file %s writes a git configuration file outside the clone (a path in GIT_CONFIG_GLOBAL or an include can make git read it); "
                                  "a member changes the configuration of its clone only" % dest)
-            root = protected(full, what.split()[0] in DESTRUCTIVE or what == "find -delete")
+            root = protected(full, takes_whole(what) or what == "find -delete")
             if root and what == "mv" and protected(full) is None and fits_beside(move_places(rest), one, full, here, lambda p: protected(p, True)):
                 continue                                     # only a directory above the protected location, and what is moved into it neither is, holds nor meets one
             if root:
@@ -4118,7 +4391,7 @@ def fits_beside(moves, one, full, here, taken):
         return False
     for s in sources:
         name = os.path.basename(s.rstrip("/"))
-        if name in ("", ".", "..") or re.search(r"[$`*?\[{~\\]", name) or taken(resolve(here, s)) or taken(os.path.join(full, name)):
+        if name in ("", ".", "..") or re.search(r"[$`*?\[{~\\]", name) or extglob_as_glob(name) != name or taken(resolve(here, s)) or taken(os.path.join(full, name)):
             return False
     return True
 
@@ -4479,9 +4752,9 @@ def judge(call):
     except TooNested:
         return ("qargi guard: substitutions nested more than %d deep cannot be checked in the time the hook has, so the command is not available to an agent. "
                 "Write it in parts." % MAX_NESTED)
-    except TooBroad:
-        return ("qargi guard: a glob in this command names too many directories to check (more than %d entries to read), so it is not available to an agent. "
-                "Write a narrower path." % GLOB_ENTRIES)
+    except TooBroad as e:
+        return ("qargi guard: a glob in this command names too many directories to check (%s), so it is not available to an agent. "
+                "Write a narrower path." % e)
     except TooManyBraces:
         return ("qargi guard: a brace expression in this command stands for more than %d words (or the braces of the command for more than %d), which cannot be checked one by one "
                 "in the time the hook has, so it is not available to an agent. Write the paths out or run it in parts." % (MAX_BRACE, MAX_BRACE_WORK))

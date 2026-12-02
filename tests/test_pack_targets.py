@@ -26,6 +26,8 @@ def put(path, value):
 
 
 class Targets(unittest.TestCase):
+    """The fixture of the tests below, with no test of its own: tests/suite.txt runs each class that extends it as a step."""
+
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="targets."))
         self.addCleanup(shutil.rmtree, self.tmp)
@@ -124,6 +126,46 @@ class Targets(unittest.TestCase):
         path.mkdir(parents=True, exist_ok=True)
         (path / "SKILL.md").write_text("---\nname: outside\ndescription: Outside guidance.\n---\nRead carefully.\n")
         return path
+
+    @contextlib.contextmanager
+    def cleanup_fixture(self, rt, rel=None):
+        """Restore each scenario even when a subtest fails, so refusals cannot cascade into fixture errors."""
+        record = self.conf / "packs" / "skills" / "shared" / ".pack.json"
+        approved = record.read_bytes()
+        try:
+            yield
+        finally:
+            record.write_bytes(approved)
+            directory = self.conf / "packs" / "providers" / rt
+            if directory.exists():
+                shutil.rmtree(directory)
+            self.runtime(rt, "." + rt)
+            dest = self.repo / (rel or ("." + rt + "/skills"))
+            for path in (dest, dest.with_name("skills.qargi-backup")):
+                if path.is_symlink():
+                    path.unlink()
+                elif path.exists():
+                    shutil.rmtree(path)
+
+    def extension(self, name="addon", **updates):
+        doc = {"schema": 2, "kind": "extension", "extension": name, "description": "Shared skills extension",
+               "extends": self.base["family"], "surface": "local", "provides": ["skills"],
+               "adds": {"capabilities": {"skills": {"value": "yes", "note": "fixture"}},
+                        "resources": {"skills": copy.deepcopy(self.base["resources"]["skills"]),
+                                      "settings": copy.deepcopy(self.base["resources"]["settings"])}}}
+        doc["adds"]["resources"]["skills"].update(project_dir=".extended/skills", user_dir="~/.extended/skills")
+        doc["adds"]["resources"]["settings"]["files"] = [{"scope": s, "path": p} for s, p in
+              (("project", ".extended/settings.json"), ("project-local", ".extended/settings.local.json"),
+               ("user", "~/.extended/settings.json"))]
+        doc.update(updates)
+        directory = self.conf / "packs" / "providers" / name
+        put(directory / "definition.json", doc)
+        put(directory / ".pack.json", {"sealed": True, "sha256": P.tree_hash(str(directory))})
+        return directory
+
+
+class TokensAndApproval(Targets):
+    """Owned teardown, revocation, the tokens of accept and revoke, and the approvals tools and skills need."""
 
     def test_owned_teardown_after_drift_and_corruption(self):
         for rt in ("first", "second"):
@@ -330,25 +372,9 @@ class Targets(unittest.TestCase):
                     skill.write_text(content)
                     record.write_bytes(original)
 
-    @contextlib.contextmanager
-    def cleanup_fixture(self, rt, rel=None):
-        """Restore each scenario even when a subtest fails, so refusals cannot cascade into fixture errors."""
-        record = self.conf / "packs" / "skills" / "shared" / ".pack.json"
-        approved = record.read_bytes()
-        try:
-            yield
-        finally:
-            record.write_bytes(approved)
-            directory = self.conf / "packs" / "providers" / rt
-            if directory.exists():
-                shutil.rmtree(directory)
-            self.runtime(rt, "." + rt)
-            dest = self.repo / (rel or ("." + rt + "/skills"))
-            for path in (dest, dest.with_name("skills.qargi-backup")):
-                if path.is_symlink():
-                    path.unlink()
-                elif path.exists():
-                    shutil.rmtree(path)
+
+class Cleanup(Targets):
+    """Cleanup and unlink after a runtime loses its verification, support or render target."""
 
     def test_cleanup_after_skills_verification_or_support_loss(self):
         for route in ("default", "secondary", "combined"):
@@ -598,21 +624,9 @@ class Targets(unittest.TestCase):
                 self.assertFalse(dest.is_symlink())
                 self.assertEqual((dest / "keep.txt").read_text(), "extension owner content")
 
-    def extension(self, name="addon", **updates):
-        doc = {"schema": 2, "kind": "extension", "extension": name, "description": "Shared skills extension",
-               "extends": self.base["family"], "surface": "local", "provides": ["skills"],
-               "adds": {"capabilities": {"skills": {"value": "yes", "note": "fixture"}},
-                        "resources": {"skills": copy.deepcopy(self.base["resources"]["skills"]),
-                                      "settings": copy.deepcopy(self.base["resources"]["settings"])}}}
-        doc["adds"]["resources"]["skills"].update(project_dir=".extended/skills", user_dir="~/.extended/skills")
-        doc["adds"]["resources"]["settings"]["files"] = [{"scope": s, "path": p} for s, p in
-              (("project", ".extended/settings.json"), ("project-local", ".extended/settings.local.json"),
-               ("user", "~/.extended/settings.json"))]
-        doc.update(updates)
-        directory = self.conf / "packs" / "providers" / name
-        put(directory / "definition.json", doc)
-        put(directory / ".pack.json", {"sealed": True, "sha256": P.tree_hash(str(directory))})
-        return directory
+
+class SecondaryTargets(Targets):
+    """Side-by-side runtimes: secondary targets, extensions, acceptance, metadata and link collisions."""
 
     def test_secondary_extension_context_and_qualification(self):
         for rt in ("first", "second"):
