@@ -33,6 +33,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi release finish` under a cut with a site step no longer runs that step, nor names a retry with the cut's token that is refused, when a later release is on the site branch: it releases, says that the site of VERSION takes its own plan and approval, and exits 0, and the cut's next step (in `release plan` and `release status`) is `qargi release site VERSION` with its own plan. The plan of the cut says so before the approval.
 - The plan of `qargi release site` no longer says that it replaces the site of a later release and that the push puts it on origin when only origin's site branch, as the last fetch or push left it, records that release and the local site branch lacks its commit: it says that the push is then not a fast-forward, so origin refuses it and keeps that site. The token is unchanged.
 - The push of `qargi release push`, the atomic push of `release finish`, its deletion of the release branch on origin and the push of a feature branch (`branches.push_features`) pass `--no-follow-tags`, so with `push.followTags` set they no longer take along annotated tags that their plans did not show; `finish` still pushes the tag of the release, which it names.
+- `docs/flow/git-flow.md` no longer says that the cut's token always covers the retry of a failed site step: it covers it while no later release is on the site branch, and otherwise the site step takes its own plan, as the help of `qargi release site` says.
 
 ## [0.3.14] - 2026-12-01
 

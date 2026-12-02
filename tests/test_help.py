@@ -952,6 +952,16 @@ class EarlyRulesHelp(Env):
         self.assertIn("`qargi branch prune --agents [--dry-run]` is the exception to the gate", flow)
         self.assertIn("qargi branch prune --agents", slurp(os.path.join(ROOT, "skills", "qargi-flow", "SKILL.md")))
 
+    def test_the_flow_page_says_the_cut_covers_a_retry_of_the_site_step_by_the_rule_of_a_later_release(self):
+        """The help of release site refuses the retry under the cut once a later release is on the site branch; the flow page says the same, not that the token
+        always covers it."""
+        site = " ".join(C.COMMANDS["release"]["verbs"]["site"]["desc"].split())
+        self.assertIn("that retry is refused (cut-not-covering), and the site of VERSION takes its own plan", site)
+        flow = " ".join(slurp(os.path.join(ROOT, "docs", "flow", "git-flow.md")).split())
+        self.assertNotIn("the cut's token still covers it", flow)
+        self.assertIn("The cut's token covers that retry by the same rule: while no later release is on the site branch; when one is there by the time of "
+                      "the retry, `release site --plan TOKEN` is refused (`cut-not-covering`) and the site step takes its own plan", flow)
+
 
 class WindowHelp(unittest.TestCase):
     def test_a_window_from_the_model_that_the_tokens_exceed_counts_as_assumed_in_the_help_the_man_page_and_the_flow_page(self):
