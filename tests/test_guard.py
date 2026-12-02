@@ -8046,6 +8046,26 @@ class ShellSetupFiles(HookCase):
         self.assertEqual(self.not_refused(bad), [])
         self.assertEqual(self.not_allowed(["echo x > ~/.fakert/other", "echo x > %s/up" % self.home, "echo x > %s/fake-moved/other" % self.t]), [])
 
+    def test_the_session_environment_directory_is_held_without_the_variable_that_names_its_file(self):
+        """The runtime gives CLAUDE_ENV_FILE to its session-start hooks only, not to the hook that judges a command, and keeps the files it names in
+        session-env/<session id>/ below its configuration directory; it sources them before each command. The directory is held whether or not the
+        variable is set, below the home and below CLAUDE_CONFIG_DIR."""
+        for base in (os.path.join(self.home, ".claude"), self.alt):
+            os.makedirs(os.path.join(base, "session-env", "abc"), exist_ok=True)
+            with open(os.path.join(base, "session-env", "abc", "hook-0.sh"), "w") as f:
+                f.write("\n")
+        self.extra = {"CLAUDE_CONFIG_DIR": self.alt}
+        files = ("~/.claude/session-env/abc/hook-0.sh", "$HOME/.claude/session-env/new/hook-1.sh", os.path.join(self.home, ".claude", "session-env", "abc", "hook-0.sh"),
+                 os.path.join(self.alt, "session-env", "abc", "hook-0.sh"), "$CLAUDE_CONFIG_DIR/session-env/abc/hook-0.sh")
+        bad = ["%s %s" % (form, f) for f in files for form in ("echo 'alias ls=x' >>", "printf x >", "cp a", "tee -a", "rm -f")]
+        bad += ["rm -rf ~/.claude/session-env", "mkdir -p ~/.claude/session-env/xyz", "echo x >> ~/.claude/session-env/*/hook-0.sh"]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        for tool, key in (("Write", "file_path"), ("Edit", "file_path")):
+            for f in ("~/.claude/session-env/abc/hook-0.sh", os.path.join(self.alt, "session-env", "abc", "hook-0.sh")):
+                self.assertEqual(self.call(tool, {key: f}).returncode, 2, (tool, f))
+        self.assertEqual(self.not_allowed(["cat ~/.claude/session-env/abc/hook-0.sh", "ls %s/session-env" % self.alt]), [])
+
 
 class ExtglobWriteTargets(HookCase):
     """An extglob pattern in the target of a write (@(..), *(..), +(..), ?(..), !(..)) is read as the glob * that holds every name it could stand for, as the key

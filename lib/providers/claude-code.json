@@ -108,7 +108,7 @@
     "shell": {
       "user_dir": "~/.claude",
       "user_dir_env": "CLAUDE_CONFIG_DIR",
-      "dirs": ["shell-snapshots"],
+      "dirs": ["shell-snapshots", "session-env"],
       "file_env": ["CLAUDE_ENV_FILE"]
     },
     "memory": {
