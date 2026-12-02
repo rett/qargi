@@ -810,4 +810,45 @@ cledit release/0.2.0 "$(after '- a fix' '- a release fix')"; cledit master "$(af
 t=$($REL finish 0.2.0 | tok); before=$(clsnap); out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
 [ "$rc" = 1 ] && grep -q "the merge of release/0.2.0 into master gives the section of 0.2.0 in CHANGELOG.md other lines than release/0.2.0 has" <<<"$out" && grep -q "^  added:   - only on master$" <<<"$out" \
   && [ "$before" = "$(clsnap)" ] && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && ok "master's merge would change the section the tag carries: finish refuses, nothing changed" || no "master side: rc=$rc $out"
+# blank lines are notes too: master removes the blank line between two categories, which the merge carries into the released section; the tag would not carry it
+clsetup clblank
+cledit release/0.2.0 "$(after '- a fix' '- a release fix')"; cledit master '!(prev == "- a thing" && $0 == "") { print } { prev = $0 }'; rpush
+t=$($REL finish 0.2.0 | tok); before=$(clsnap); out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q "the merge of release/0.2.0 into master gives the section of 0.2.0 in CHANGELOG.md other lines than release/0.2.0 has (the merge changes the blank lines" <<<"$out" \
+  && [ "$before" = "$(clsnap)" ] && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && ok "a blank line master's merge removes from the section refuses the finish, nothing changed" || no "master blank line: rc=$rc $out"
+# develop adds an entry of two paragraphs where the release adds one: it goes back under the unreleased heading whole
+clsetup clpara
+cledit release/0.2.0 "$(after '- a fix' '- a release fix')"; cledit develop '{ print } $0 == "- a fix" { print "- a develop fix"; print ""; print "  its second paragraph" }'; rpush
+t=$($REL finish 0.2.0 | tok); out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(sect develop)" = "$(sect 0.2.0)" ] && [ "$(unrel develop)" = "## [Unreleased]||### Fixed|- a develop fix||  its second paragraph||## [0.2.0] - 2026-03-04|" ] \
+  && grep -q "^  ### Fixed: - a develop fix$" <<<"$out" && ok "an entry of develop of two paragraphs is moved whole, and the section on develop is the tag's" || no "two-paragraph develop entry: rc=$rc $out; develop: $(git -C "$R" show develop:CHANGELOG.md)"
+# a merge resolved by hand that drops CHANGELOG.md (a delete/modify conflict where the deletion is kept) while the release branch has the notes refuses as any other
+# difference, before anything is tagged or pushed, and names the resolution that is kept; run again it refuses the same way
+cldrop() { local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "$1"; git -C "$w" rm -q CHANGELOG.md; git -C "$w" commit -q -m "no changelog on $1"; git -C "$R" worktree remove --force "$w"; }
+clrefs() { { git -C "$R" for-each-ref refs/heads refs/tags; git -C "$O" for-each-ref; ls -A "$T/s/finish-intent" 2>/dev/null; } | md5sum; }
+clsetup cldel
+cledit release/0.2.0 "$(after '- a fix' '- a release fix')"; cldrop develop; rpush
+t=$($REL finish 0.2.0 | tok); out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
+cw=$T/s/conflicts/cldel-release-0.2.0-into-develop
+if [ "$rc" = 3 ] && [ -d "$cw" ]; then
+  git -C "$cw" rm -q CHANGELOG.md >/dev/null 2>&1; git -C "$cw" commit -q --no-edit
+  before=$(clrefs); out=$($REL finish 0.2.0 --resolved --plan "$t" --approved go 2>&1); rc=$?
+  [ "$rc" = 1 ] && grep -q "the merge of tag 0.2.0 into develop gives the section of 0.2.0 in CHANGELOG.md other lines than the tag has (the merge has no CHANGELOG.md" <<<"$out" \
+    && grep -qF "The merge you resolved by hand is kept ($cw.done)" <<<"$out" && [ -f "$cw.done" ] && [ "$before" = "$(clrefs)" ] && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null \
+    && ok "a resolved merge into develop that drops CHANGELOG.md is refused: nothing tagged or pushed, and the kept resolution is named" || no "develop merge without CHANGELOG.md: rc=$rc $out"
+  out=$($REL finish 0.2.0 --resolved --plan "$t" --approved go 2>&1); rc=$?
+  [ "$rc" = 1 ] && grep -q "(the merge has no CHANGELOG.md" <<<"$out" && [ "$before" = "$(clrefs)" ] && ok "and run again it refuses the same way" || no "develop merge without CHANGELOG.md, again: rc=$rc $out"
+else no "(setup) the merge into develop of cldel did not conflict: rc=$rc $out"; fi
+clsetup cldelm
+cledit release/0.2.0 "$(after '- a fix' '- a release fix')"; cldrop master; rpush
+t=$($REL finish 0.2.0 | tok); out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
+cw=$T/s/conflicts/cldelm-release-0.2.0-into-master
+if [ "$rc" = 3 ] && [ -d "$cw" ]; then
+  git -C "$cw" rm -q CHANGELOG.md >/dev/null 2>&1; git -C "$cw" commit -q --no-edit
+  before=$(clrefs); out=$($REL finish 0.2.0 --resolved --plan "$t" --approved go 2>&1); rc=$?
+  [ "$rc" = 1 ] && grep -q "the merge of release/0.2.0 into master gives the section of 0.2.0 in CHANGELOG.md other lines than release/0.2.0 has (the merge has no CHANGELOG.md" <<<"$out" \
+    && [ "$before" = "$(clrefs)" ] && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && [ ! -e "$T/s/conflicts/cldelm-release-0.2.0-into-develop.master" ] \
+    && ok "a resolved merge into master that drops CHANGELOG.md is refused: nothing tagged or pushed" || no "master merge without CHANGELOG.md: rc=$rc $out"
+  grep -qF "The merge you resolved by hand is kept ($cw.done)" <<<"$out" && [ -f "$cw.done" ] && ok "and the refusal names the resolution of the master merge that is kept" || no "master refusal does not name $cw.done: $out"
+else no "(setup) the merge into master of cldelm did not conflict: rc=$rc $out"; fi
 exit $fail
