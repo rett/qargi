@@ -80,7 +80,7 @@ Skills: only a person, through qargi's own skills, changes a skill, so the guard
     a command that names a protected path as the destination of a write construct: a redirection (also `>file`
     without a space), tee, cp, mv, rm, ln, install, rsync, touch, mkdir, chmod, chown, truncate, shred, patch,
     `sed|perl -i`, `awk -i inplace`, ex, vi, vim, ed, rename, sqlite3, setfacl, mkfifo, `dd of=`, a git command that changes the tree or the repository (`--work-tree` and GIT_WORK_TREE
-    name the place as -C does, `--git-dir` and GIT_DIR the repository of every git write, GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY and GIT_COMMON_DIR the same when given in front of the command; `export|declare|typeset|readonly|local` of GIT_DIR, GIT_WORK_TREE and those three is refused, as the guard reads one command at a time; a top-level `--bare` the directory it is read in, for `git init` with no DIR, or whenever an option it does not know may have taken the DIR), find with -delete or -exec (rooted above a protected directory too when it removes), the command after find -exec|-execdir|-ok|-okdir
+    name the place as -C does, `--git-dir` and GIT_DIR the repository of every git write, GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY and GIT_COMMON_DIR the same when given in front of the command; `export|declare|typeset|readonly|local` of GIT_DIR, GIT_WORK_TREE and those three is refused, as the guard reads one command at a time; a top-level `--bare` the directory it is read in, for `git init` with no DIR, or whenever an option it does not know may have taken the DIR; the pathspecs of git rm, clean, checkout, restore and mv below the work tree, as a removal of what they match: git_pathspec_targets), find with -delete or -exec (rooted above a protected directory too when it removes), the command after find -exec|-execdir|-ok|-okdir
     and parallel (a command of its own), ln of a protected location or a directory above one (a glob source by each word it makes), and any argument of
     tar, unzip, curl or wget. `~`, $HOME, $QARGI_CONF, ${NAME:-x} and ${NAME%/} (by the value of NAME when the environment has it, else a write through it is
     refused) and cd are followed (a brace word is judged as the words it stands for; $OUT is the run's out
@@ -2181,6 +2181,76 @@ def git_mutates(sub, args):
     return False
 
 
+GIT_PATHSPEC_SUBS = {"rm": (), "clean": ("-e", "--exclude"), "checkout": ("-b", "-B", "--orphan", "--conflict", "--pathspec-from-file"),
+                     "restore": ("-s", "--source", "--conflict", "--pathspec-from-file"), "mv": ()}   # the git subcommands that remove or overwrite the work-tree files their pathspecs match, with their options that take the next word
+PATHSPEC = "(pathspec)"                                       # ends the name of a write by a pathspec (git rm (pathspec)): it takes away everything the pathspec matches, as rm -r does (takes_whole)
+PATHSPEC_MAGIC = re.compile(r"^:(?:\(([^)]*)\)|([/!^]*):?)")     # :(top,glob)path, :/path, :!path, :/!:path: the magic before the path
+
+
+def takes_whole(what):
+    """True when the write `what` takes away a directory it names with everything in it (rm, mv ..., and a git pathspec, which matches every file below a directory)."""
+    return what.split()[0] in DESTRUCTIVE or what.endswith(PATHSPEC)
+
+
+def git_top(path):
+    """The top of the work tree that holds the directory path (the nearest directory at or above its real path with a .git in it), else path."""
+    d = os.path.realpath(path)
+    while True:
+        if os.path.lexists(os.path.join(d, ".git")):
+            return d
+        if d == os.path.dirname(d):
+            return path
+        d = os.path.dirname(d)
+
+
+def git_pathspec_targets(toks, i, here):
+    """[(what, word)]: what each pathspec of git rm, clean, checkout, restore and mv can reach, as a word read from the directory here. A pathspec is git's own
+    glob: * and ? match a / too and a name that starts with a dot, and a directory matches every file below it, so each is judged as a command that takes away
+    what it names (takes_whole): a literal pathspec as its path, one with a pattern character (or read with its case ignored: :(icase), --icase-pathspecs,
+    GIT_ICASE_PATHSPECS) as the glob of its literal head and *, which the walk of a write glob reads. It is read below the directory git runs in (-C) and below
+    each work tree (--work-tree, GIT_WORK_TREE), and a pathspec of the top of the tree (:/, :(top)) also below the top of the tree that holds that directory.
+    An excluding pathspec (:!, :^, :(exclude)) names nothing that is taken away. Every word that is no option counts (a branch of checkout too: it is then judged
+    as a path, which names nothing protected)."""
+    if i >= len(toks) or os.path.basename(toks[i]) != "git":
+        return []
+    rest = without_redirections(toks[i + 1:])
+    opts, k = git_global(rest)
+    sub = rest[k] if k < len(rest) else ""
+    if sub not in GIT_PATHSPEC_SUBS:
+        return []
+    chdir = git_chdir(opts)
+    trees = [v for n, v in opts if n == "--work-tree" and v] + [t.split("=", 1)[1] for t in toks[:i] if t.startswith("GIT_WORK_TREE=")]
+    bases = list(dict.fromkeys([chdir] + [git_under(chdir, t) for t in trees] + trees))
+    icase = any(n == "--icase-pathspecs" for n, _ in opts) or any(t.startswith("GIT_ICASE_PATHSPECS=") and t != "GIT_ICASE_PATHSPECS=0" for t in toks[:i])
+    specs, args, n = [], rest[k + 1:], 0
+    while n < len(args):
+        a = args[n]
+        n += 1
+        if a == "--":
+            specs += args[n:]
+            break
+        if a.startswith("-") and a != "-":
+            if a in GIT_PATHSPEC_SUBS[sub]:
+                n += 1                                        # the value of -b NAME, --source TREE, -e PATTERN
+            continue
+        specs.append(a)
+    out = []
+    for spec in specs:
+        tick()
+        m = PATHSPEC_MAGIC.match(spec)
+        magic = ([w.strip() for w in m.group(1).split(",")] if m.group(1) is not None else [{"/": "top", "!": "exclude", "^": "exclude"}[c] for c in m.group(2)]) if m else []
+        body = spec[m.end():] if m else spec
+        if "exclude" in magic:
+            continue
+        if icase or "icase" in magic or has_glob(body):
+            comps = body.split("/")
+            n = next(j for j, c in enumerate(comps + ["*"]) if has_glob(c) or ((icase or "icase" in magic) and c.lower() != c.upper()) or c == "*")
+            body = "/".join(comps[:n] + ["*"])
+        places = bases + ([git_top(resolve(here, chdir or "."))] if "top" in magic else [])
+        out += [("git %s %s" % (sub, PATHSPEC), git_under(b, body) if body else (b or ".")) for b in dict.fromkeys(places)]
+    return out
+
+
 CONFIG_READS = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--get-color", "--get-colorbool", "--list", "-l", "--show-origin", "--show-scope", "--name-only"}   # git config options that only read
 
 
@@ -2474,7 +2544,7 @@ def glob_root(what, dest, here):
         for c in dict.fromkeys((expand_path(cand, True), expand_path(cand, False))):      # each reading of the word (see expand_path)
             if UNKNOWN.search(c) and "$" not in c and "`" not in c:
                 for view in views:
-                    root = glob_reaches(glob_pattern(c, here, view), what in DESTRUCTIVE)
+                    root = glob_reaches(glob_pattern(c, here, view), takes_whole(what))
                     if root:
                         return OwnReason("%s on %s could take in %s, a protected location (skills, the pack library, credentials), through a glob; write the path out" % (what, dest, root))
     return None
@@ -4253,6 +4323,7 @@ def protected_write(toks, i, here):
     if prog == "find" and any(t in FIND_ACTIONS for t in rest):
         removes = "-delete" in rest or any(os.path.basename(t) in DESTRUCTIVE for t in rest)        # find -delete and -exec rm walk the tree below the path and remove it
         cands += [("find -delete" if removes else "find", t) for t in rest if not t.startswith("-") and t not in ("(", "!")][:8]
+    cands += git_pathspec_targets(toks, i, here)
     if prog == "tar":
         cands += [(prog, a) for a in tar_targets(rest)]
     elif prog in EXTRACTORS:
@@ -4285,7 +4356,7 @@ def protected_write(toks, i, here):
             if what == "git config --file" and not in_clone(full):
                 return OwnReason("git config --file %s writes a git configuration file outside the clone (a path in GIT_CONFIG_GLOBAL or an include can make git read it); "
                                  "a member changes the configuration of its clone only" % dest)
-            root = protected(full, what.split()[0] in DESTRUCTIVE or what == "find -delete")
+            root = protected(full, takes_whole(what) or what == "find -delete")
             if root and what == "mv" and protected(full) is None and fits_beside(move_places(rest), one, full, here, lambda p: protected(p, True)):
                 continue                                     # only a directory above the protected location, and what is moved into it neither is, holds nor meets one
             if root:

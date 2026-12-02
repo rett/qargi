@@ -8086,5 +8086,47 @@ class ExtglobWriteTargets(HookCase):
         self.assertEqual(self.not_allowed(["echo x > %s/@(report).md" % self.out], None, "read-only"), [])
 
 
+class GitPathspecs(HookCase):
+    """git rm, clean, checkout, restore and mv remove or overwrite the work-tree files their pathspecs match, and a pathspec is git's own glob: `*` crosses a /
+    and matches a name that starts with a dot, and a directory matches everything below it. So each pathspec is judged below the place it is read from (-C,
+    --work-tree, GIT_WORK_TREE, the top of the tree for :/ and :(top)) as a command that takes away what it names: a literal one as that path, one with a
+    pattern (or a case ignored) as the glob of its literal head and *, with the walk of a write glob. The base is ThirdReview's run directory."""
+    tearDown, env, call, table, not_refused, not_allowed = (ThirdReview.tearDown, ThirdReview.env, ThirdReview.call, ThirdReview.table, ThirdReview.not_refused,
+                                                            ThirdReview.not_allowed)
+
+    def setUp(self):
+        ThirdReview.setUp(self)
+        self.proj = os.path.join(self.t, "proj")
+        for d in ("proj/.git", "proj/.claude/skills/s", "proj/src/deep"):
+            os.makedirs(os.path.join(self.t, d), exist_ok=True)
+        with open(os.path.join(self.proj, "src", "a.c"), "w") as f:
+            f.write("\n")
+
+    def test_a_pathspec_that_reaches_a_protected_location_is_refused(self):
+        p = self.proj
+        bad = ["git -C %s rm -rq -- '*'" % p, 'git -C %s rm -rq -- "*"' % p, "git -C %s rm -rq -- *" % p, "git -C %s rm -r -- .claude" % p, "git -C %s rm -r .claude/skills" % p,
+               "git -C %s rm -r '.cl*'" % p, "git -C %s rm -r '*/SKILL.md'" % p, "git -C %s rm -r '*.md'" % p, "git -C %s rm --cached -r -q '?claude'" % p,
+               "git -C %s clean -fdx -- '*'" % p, "git -C %s clean -fdx -e x -- .claude" % p, "git -C %s checkout -- '*'" % p, "git -C %s checkout HEAD -- .claude" % p,
+               "git -C %s checkout .claude/skills" % p, "git -C %s restore -- '*'" % p, "git -C %s restore --source=HEAD~1 -- .claude/skills" % p,
+               "git -C %s restore -s HEAD .claude" % p, "git -C %s mv .claude x" % p, "git -C %s mv src .claude/skills/" % p, "git --work-tree=%s rm -r '*'" % p,
+               "GIT_WORK_TREE=%s git rm -r '*'" % p, "git -C %s/src rm -r ':/.claude'" % p, "git -C %s/src rm -r ':(top,glob).cl*'" % p, "git -C %s rm -r ':(icase).CLAUDE'" % p,
+               "git -C %s --icase-pathspecs rm -r .CLAUDE" % p, "cd %s && git rm -rq -- '*'" % p, "git -C ~ rm -r '*'", "git -C ~/.claude checkout -- skills",
+               "git -C ~ restore .claude/skills/x", "git -C %s rm -r '[.]claude'" % p]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        r = self.call("Bash", {"command": "git -C %s rm -rq -- '*'" % p})
+        self.assertIn("git rm (pathspec)", r.stderr)
+        ok = ["git rm -rq -- '*'", "git rm -r .claude/skills", "git -C %s rm -r src" % p, "git -C %s rm -r ':!.claude' src" % p, "git -C %s restore -- 'src/*.c'" % p,
+              "git -C %s checkout main" % p, "git checkout -b feature/x", "git -C %s clean -n" % p, "git mv a b", "git -C %s status" % p, "git -C %s add '*'" % p,
+              "git -C %s/src checkout -- 'deep/*'" % p]
+        self.assertEqual(self.not_allowed(ok), [])
+
+    def test_a_pathspec_is_read_below_the_work_tree_not_below_the_directory_of_the_shell(self):
+        """From the directory of the call (the clone) the word * names the clone's files; git reads it below -C."""
+        os.makedirs(os.path.join(self.clone, "sub", ".claude", "skills", "c"), exist_ok=True)
+        self.assertEqual(self.not_allowed(["git rm -r '*'", "git rm -r .claude"]), [])
+        self.assertEqual(self.not_refused(["git -C %s rm -r '*'" % self.proj, "git -C %s rm -r .claude" % self.proj]), [])
+
+
 if __name__ == "__main__":
     unittest.main()
