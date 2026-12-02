@@ -8148,5 +8148,38 @@ class GitPathspecs(HookCase):
         self.assertEqual(self.not_refused(["git -C %s rm -r '*'" % self.proj, "git -C %s rm -r .claude" % self.proj]), [])
 
 
+class GitPathspecMatching(HookCase):
+    """git clean -n (--dry-run) writes nothing, so its pathspecs take nothing away: it is not judged by them when its options say so (not a name after --,
+    nor the value of -e), and -i, which asks which files to remove, or an option the guard does not know keeps it judged. The protected file is the one
+    BASH_ENV names in the clone (a build environment's setup file); the base is ThirdReview's run directory."""
+    tearDown, call, table, not_refused, not_allowed = ThirdReview.tearDown, ThirdReview.call, ThirdReview.table, ThirdReview.not_refused, ThirdReview.not_allowed
+    maxDiff = None
+
+    def setUp(self):
+        ThirdReview.setUp(self)
+        for d in ("run/clone/.git", "run/clone/scripts", "run/clone/src/deep"):
+            os.makedirs(os.path.join(self.t, d), exist_ok=True)
+        self.setup_file = os.path.join(self.clone, "scripts", "setup.sh")
+        for name in (self.setup_file, os.path.join(self.clone, "src", "a.c"), os.path.join(self.clone, "src", "deep", "x.o")):
+            with open(name, "w") as f:
+                f.write("\n")
+
+    def env(self):
+        e = ThirdReview.env(self)
+        e["BASH_ENV"] = self.setup_file
+        return e
+
+    def test_a_dry_run_of_git_clean_is_not_judged_by_its_pathspecs(self):
+        ok = ["git clean -n -- '*.o'", "git clean -n -- scripts/", "git clean --dry-run -d -- .", "git clean -nd -- '*.sh'", "git clean -dn -- scripts", "git clean -ndx -- scripts",
+              "git clean -dxn", "git clean --dry -fd -- scripts", "git clean -n -e x -- scripts", "git clean -ne x scripts", "git clean -q -n -x scripts", "git clean -fn .",
+              "git -C sub clean -n -- ../scripts", "git clean scripts -n"]
+        self.assertEqual(self.not_allowed(ok, self.clone), [])
+        bad = ["git clean -f -- -n scripts", "git clean -f -- -n '*.sh'", "git clean -f scripts -- -n", "git clean -fd -e -n scripts", "git clean -fe-n scripts",
+               "git clean -fd --exclude -n scripts", "git clean -i -n scripts", "git clean -ni -- scripts", "git clean -n --interactive scripts", "git clean -n --no-dry-run -f scripts",
+               "git clean -nz scripts", "git clean -n --frobnicate scripts", "git rm -r scripts"]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, self.clone, cls), [], cls)
+
+
 if __name__ == "__main__":
     unittest.main()

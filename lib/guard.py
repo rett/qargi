@@ -2203,6 +2203,48 @@ def git_top(path):
         d = os.path.dirname(d)
 
 
+GIT_CLEAN_LETTERS = set("dfinqxX")                            # the one-letter options of git clean (-e, which takes a value, apart)
+GIT_CLEAN_LONG = ("--dry-run", "--exclude", "--force", "--interactive", "--quiet")   # and its long ones, which git takes by any prefix that names one alone
+
+
+def git_clean_dry_run(args):
+    """True when the options of `git clean ARGS` (the words after the subcommand) make it a dry run that removes nothing: -n or --dry-run (alone or among
+    other letters, -nd, -dxn), not taken back by a later --no-dry-run. Only the options before -- count: a name after it (`git clean -f -- -n`) is a pathspec,
+    and so is the value of -e or --exclude (`git clean -f -e -n`). -i or --interactive asks which files to remove, and an option the guard does not know may
+    take the next word or change what -n does: either makes it no dry run."""
+    dry, n = False, 0
+    while n < len(args):
+        a = args[n]
+        n += 1
+        if a == "--":
+            break
+        if not a.startswith("-") or a == "-":
+            continue
+        if a.startswith("--"):
+            name, eq, _ = a.partition("=")
+            neg = name.startswith("--no-")
+            base = "--" + name[5:] if neg else name
+            known = [o for o in GIT_CLEAN_LONG if o.startswith(base)] if len(base) > 2 else []
+            if len(known) != 1 and base not in GIT_CLEAN_LONG:
+                return False
+            opt = base if base in GIT_CLEAN_LONG else known[0]
+            if opt == "--interactive" and not neg:
+                return False
+            if opt == "--dry-run":
+                dry = not neg
+            elif opt == "--exclude" and not eq and not neg:
+                n += 1                                          # --exclude PATTERN: the pattern is the next word
+            continue
+        for k, letter in enumerate(a[1:], 1):
+            if letter == "e":
+                n += 0 if a[k + 1:] else 1                      # -ePATTERN, -fe PATTERN: the rest of the word, or the next word, is the pattern
+                break
+            if letter not in GIT_CLEAN_LETTERS or letter == "i":
+                return False
+            dry = dry or letter == "n"
+    return dry
+
+
 def git_pathspec_targets(toks, i, here):
     """[(what, word)]: what each pathspec of git rm, clean, checkout, restore and mv can reach, as a word read from the directory here. A pathspec is git's own
     glob: * and ? match a / too and a name that starts with a dot, and a directory matches every file below it, so each is judged as a command that takes away
@@ -2210,13 +2252,13 @@ def git_pathspec_targets(toks, i, here):
     GIT_ICASE_PATHSPECS) as the glob of its literal head and *, which the walk of a write glob reads. It is read below the directory git runs in (-C) and below
     each work tree (--work-tree, GIT_WORK_TREE), and a pathspec of the top of the tree (:/, :(top)) also below the top of the tree that holds that directory.
     An excluding pathspec (:!, :^, :(exclude)) names nothing that is taken away. Every word that is no option counts (a branch of checkout too: it is then judged
-    as a path, which names nothing protected)."""
+    as a path, which names nothing protected). A dry run of git clean (git_clean_dry_run) removes nothing and has none."""
     if i >= len(toks) or os.path.basename(toks[i]) != "git":
         return []
     rest = without_redirections(toks[i + 1:])
     opts, k = git_global(rest)
     sub = rest[k] if k < len(rest) else ""
-    if sub not in GIT_PATHSPEC_SUBS:
+    if sub not in GIT_PATHSPEC_SUBS or (sub == "clean" and git_clean_dry_run(rest[k + 1:])):
         return []
     chdir = git_chdir(opts)
     trees = [v for n, v in opts if n == "--work-tree" and v] + [t.split("=", 1)[1] for t in toks[:i] if t.startswith("GIT_WORK_TREE=")]

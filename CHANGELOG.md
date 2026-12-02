@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- The member guard no longer judges the pathspecs of a dry run of `git clean` (`-n`, `--dry-run`, also among other letters as in `-nd`), which removes nothing: `git clean -n -- '*.o'` was refused in a clone whose `BASH_ENV` file is in it. Only the options count, so `git clean -f -- -n` and `git clean -f -e -n` stay judged, and so does `-i`.
+
 ## [0.3.15] - 2026-12-02
 
 ### Changed
