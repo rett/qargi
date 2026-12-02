@@ -8162,6 +8162,55 @@ class GitPathspecs(HookCase):
         self.assertEqual(self.not_allowed(["git rm -r '*'", "git rm -r .claude"]), [])
         self.assertEqual(self.not_refused(["git -C %s rm -r '*'" % self.proj, "git -C %s rm -r .claude" % self.proj]), [])
 
+    def test_a_negated_class_matches_a_character_whose_other_case_it_holds(self):
+        """The guard cannot tell whether git matches a pathspec with its case ignored, so it takes both readings: [!C] matches c (git, reading the case,
+        finds c outside the class), as [C] matches c (with the case ignored). Only ASCII letters have another case, as in git."""
+        p = self.proj
+        bad = ["git -C %s clean -fdx -- '.[!C]laude'" % p, "git -C %s clean -fdx -- '.[^C]laude/skills'" % p, "git -C %s rm -r '.[!C]laude'" % p,
+               "git -C %s restore -- '.[!C]l[!A]ude/skills'" % p, "git -C %s rm -r '.claude/[!S]kills'" % p, "git -C %s rm -r '.[!C]laude/[^S]kills/s'" % p,
+               "git -C %s clean -f -- '.[C]laude'" % p, "git -C %s rm -r '.[[:upper:]]laude'" % p]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        self.assertEqual(self.not_allowed(["git -C %s rm -r '.[!c]x*'" % p, "git -C %s rm -r 's[!R]c'" % p, "git -C %s rm -r '[!.]rc'" % p]), [])
+
+    def test_a_pathspec_is_matched_byte_by_byte(self):
+        """git's wildmatch reads a pathspec and a path a byte at a time: ? and a class match one byte, so ?? matches a directory é (two bytes in UTF-8) and ?
+        does not, while ? matches a directory named by one byte that is not UTF-8. Checked with git: `git ls-files -- '??/x'` lists é/x, `'?/x'` does not."""
+        p = self.proj
+        os.makedirs(os.path.join(p, "é", ".claude", "skills", "s"))
+        bad = ["git -C %s clean -fdx -- '??/.claude'" % p, "git -C %s rm -r -- '??/.claude/skills'" % p, "git -C %s rm -r '?[!x]/.claude'" % p,
+               "git -C %s rm -r ':(glob)??/.claude'" % p, "git -C %s rm -r '[!x]?/.claude'" % p]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        self.assertEqual(self.not_allowed(["git -C %s clean -fdx -- '?/.claude'" % p, "git -C %s rm -r ':(glob)?/.claude'" % p, "git -C %s rm -r '[!x]/.claude'" % p]), [])
+        raw = os.path.join(self.t, "raw")
+        os.makedirs(os.path.join(os.fsencode(raw), b"\xff", b".claude", b"skills"))
+        os.makedirs(os.path.join(raw, ".git"))
+        self.assertEqual(self.not_refused(["git -C %s clean -fdx -- '?/.claude'" % raw, "git -C %s rm -r ':(glob)[!x]/.claude/skills'" % raw]), [])
+
+    def test_a_pattern_also_names_the_path_it_spells(self):
+        """git matches a pathspec with a pattern character first as the path it spells, also under :(glob) and with the case ignored: p[1] names the
+        directory p[1] as well as p1. Checked with git: `git ls-files -- 'q[1]/k/f'` lists q[1]/k/f."""
+        w = os.path.join(self.t, "w")
+        os.makedirs(os.path.join(w, "p[1]", ".claude", "skills", "s"))
+        os.makedirs(os.path.join(w, ".git"))
+        bad = ["git -C %s rm -r 'p[1]'" % w, "git -C %s clean -fdx -- 'p[1]/.claude'" % w, "git -C %s rm -r ':(glob)p[1]/.claude/skills'" % w,
+               "git -C %s rm -r 'P[1]'" % w, "git -C %s restore -- 'p[1]/.claude/skills/s'" % w]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        self.assertEqual(self.not_allowed(["git -C %s rm -r 'p[2]'" % w, "git -C %s rm -r 'x[1]'" % w]), [])
+
+    def test_a_class_by_name_ends_at_the_first_bracket(self):
+        """git reads [: in a class up to the first ]: a class by name when :] ends it, else the [ is a member, so [[:p]:]] is the class {[, :, p} and then
+        :]], which names p:]]. Checked with git: `git ls-files -- '[[:p]:]]/k/f'` lists p:]]/k/f."""
+        v = os.path.join(self.t, "v")
+        os.makedirs(os.path.join(v, "p:]]", ".claude", "skills", "s"))
+        os.makedirs(os.path.join(v, ".git"))
+        bad = ["git -C %s rm -r '[[:p]:]]/.claude/skills'" % v, "git -C %s clean -fdx -- ':(glob)[[:p]:]]/.claude'" % v, "git -C %s rm -r '[[:p]:]]'" % v]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        self.assertEqual(self.not_allowed(["git -C %s rm -r '[[:x]:]]/.claude/skills'" % v, "git -C %s rm -r ':(glob)[[:alpha:]]x'" % v]), [])
+
 
 class GitPathspecMatching(HookCase):
     """A pathspec is judged by what git matches with it, not by the directory its literal head names: without :(glob) a pattern is matched against the whole
@@ -8215,6 +8264,16 @@ class GitPathspecMatching(HookCase):
                "git rm -r 'scripts[/]setup.sh'", "git rm -r ':(glob)**/s*/'", "git rm -r ':(icase,glob)SCR*'"]
         for cls in (None, "read-only"):
             self.assertEqual(self.not_refused(bad, self.clone, cls), [], cls)
+
+    def test_under_glob_a_double_star_right_after_the_literal_start_is_at_the_start(self):
+        """Under :(glob) git compares the text before the first pattern character as a string and matches the rest of the pattern against the rest of the
+        path, so a ** right after that text is at the start of what it reads: :(glob)scripts/set**/up.sh matches scripts/setup.sh (**/ there matches no
+        directory). Checked with git ls-files. Without :(glob) the pattern does not match it."""
+        bad = ["git rm ':(glob)scripts/set**/up.sh'", "git clean -f -- ':(glob)scripts/setup.sh**/'", "git rm ':(glob)scr**/ipts/setup.sh'",
+               "git restore -- ':(icase,glob)SCRIPTS/SET**/UP.SH'", "git rm ':(glob)scripts/setup.sh**'"]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, self.clone, cls), [], cls)
+        self.assertEqual(self.not_allowed(["git rm ':(glob)src/a**/x.c'", "git rm ':(glob)s?c/**/x.o'"], self.clone), [])
 
     def test_a_pattern_below_a_protected_directory_is_refused_though_it_matches_nothing_there_yet(self):
         """git checkout and git restore write the files of the index or of a commit that a pattern matches, also where the work tree has none yet."""
