@@ -385,6 +385,23 @@ out=$(cd "$T/memberrun" && $REL site 0.6.0 --plan "$st" 2>&1); rc=$?
 out=$($REL site 0.6.0 --plan "$st" 2>&1); rc=$?
 [ "$rc" = 1 ] && grep -q "does not cover site of 0.6.0\|cut-not-covering" <<<"$out" && grep -q "approved without the push of the site branch" <<<"$out" && [ "$(git -C "$R" rev-parse gh-pages)" = "$S0" ] && [ "$(sstate)" = "start:done finish:done site:pending" ] \
   && ok "site --plan CUT is refused (cut-not-covering) for a cut with no site push: nothing was committed, the site is still pending" || no "site under the cut without site_push: rc=$rc $out; $(sstate)"
+# a site of its own plan on another site branch than the cut recorded does not record the cut's site step: neither a build with no origin, nor (once an origin is added)
+# the push of that build; the cut was approved without the push, and its record names gh-pages
+CJ=$T/c/projects/cutsite.json; cp "$CJ" "$T/cutsite.json.keep"
+git -C "$R" branch docs-site gh-pages
+jq '.site.branch = "docs-site" | .repo.long_lived += ["docs-site"] | .repo.detached += ["docs-site"]' "$CJ" > "$T/x.json" && mv "$T/x.json" "$CJ"
+out=$($REL site 0.6.0 2>&1); sit=$(tok <<<"$out")
+out=$($REL site 0.6.0 --plan "$sit" --approved "build the other branch" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(git -C "$R" log -1 --format=%s docs-site)" = "Site: built from release 0.6.0" ] && [ "$(sstate)" = "start:done finish:done site:pending" ] && [ "$(jq -c '.done.site' "$T/s/release/cutsite-0.6.0.cut.json")" = null ] \
+  && grep -q "^the cut $st of 0.6.0 recorded gh-pages as its site branch, and this build was of docs-site: the site step of the cut stays pending\$" <<<"$out" && ! grep -q "is complete" <<<"$out" \
+  && ok "a site of its own plan built on another site branch with no origin does not record the cut's site step, and says so" || no "own-plan build of another branch: rc=$rc $out; $(sstate)"
+git init -q --bare "$T/cutsite-origin.git"; git -C "$R" remote add origin "$T/cutsite-origin.git"
+out=$($REL site 0.6.0 2>&1); sit=$(tok <<<"$out")
+out=$($REL site 0.6.0 --plan "$sit" --approved "push the other branch" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(git -C "$T/cutsite-origin.git" rev-parse -q --verify docs-site)" = "$(git -C "$R" rev-parse docs-site)" ] && [ "$(sstate)" = "start:done finish:done site:pending" ] \
+  && grep -q "^the cut $st of 0.6.0 recorded gh-pages as its site branch, and this push was of docs-site: the site step of the cut stays pending\$" <<<"$out" && ! grep -q "is complete" <<<"$out" \
+  && ok "nor does the push of it to an origin added since: the cut was approved without the push, and the branch is not the one it recorded" || no "own-plan push of another branch, cut without push: rc=$rc $out; $(sstate)"
+git -C "$R" remote remove origin; mv "$T/cutsite.json.keep" "$CJ"
 out=$($REL site 0.6.0 2>&1); sit=$(tok <<<"$out")
 $REL site 0.6.0 --plan "$sit" --approved "build the site by its own plan" > "$T/o" 2>&1; rc=$?
 [ "$rc" = 0 ] && [ "$(git -C "$R" rev-parse gh-pages)" != "$S0" ] && [ "$(sstate)" = "start:done finish:done site:done" ] && grep '"verb":"release:site"' "$T/s/audit.log" | grep -q '"approved":"build the site by its own plan"' && grep -q "is complete" "$T/o" \
@@ -728,4 +745,69 @@ out=$(QARGI_LEAD=lead-m $REL plan 0.2.0 --date 2026-03-04 --plan "$mt" --approve
 rm -f "$T/s/marshal/instance.json"
 out=$(QARGI_LEAD=lead-n $REL plan 0.2.0 --date 2026-03-04 --plan "$mt" --approved "ship it" 2>&1); rc=$?
 [ "$rc" = 0 ] && ok "with the instance file removed the approval goes on" || no "SPEC approval after the owner removed the instance file: rc=$rc $out"
+
+# --- the changelog of the merges of finish: release start puts the dated heading above the categories develop still has under the unreleased heading, and the
+# union driver keeps the entries both sides add at one place, so an entry develop makes during the release lands under the dated heading on develop. The section of
+# the version on develop and master is the tag's: develop's entries go back under the unreleased heading, anything else refuses with nothing changed
+clsetup() { # NAME: a repository with origin whose master and develop have .gitattributes (CHANGELOG.md merge=union) and a Fixed category; release 0.2.0 started
+  mk "$1" with-origin
+  local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" develop
+  echo 'CHANGELOG.md merge=union' > "$w/.gitattributes"
+  printf '# Changelog\n\n## [Unreleased]\n\n### Added\n- a thing\n\n### Fixed\n- a fix\n' > "$w/CHANGELOG.md"
+  git -C "$w" add -A && git -C "$w" commit -q -m "a Fixed category"; git -C "$R" worktree remove --force "$w"
+  git -C "$R" update-ref refs/heads/master develop; git -C "$R" push -q origin master develop
+  $REL verify 0.2.0 >/dev/null 2>&1; rstart 0.2.0 --date 2026-03-04 >/dev/null 2>&1 || no "(setup) start $1"
+}
+cledit() { # BRANCH AWK: one commit on BRANCH that rewrites CHANGELOG.md through the awk program
+  local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "$1"
+  awk "$2" "$w/CHANGELOG.md" > "$w/CL.new" && mv "$w/CL.new" "$w/CHANGELOG.md"; git -C "$w" commit -q -am "changelog on $1"; git -C "$R" worktree remove --force "$w"
+}
+after() { printf '{ print } $0 == "%s" { print "%s" }' "$1" "$2"; }   # the awk program that adds the line $2 after the line $1
+rpush() { local t; t=$($REL push 0.2.0 | tok); $REL push 0.2.0 --plan "$t" --approved go >/dev/null 2>&1 || no "(setup) push of $QARGI_PROJECT"; }
+sect() { git -C "$R" show "$1:CHANGELOG.md" > "$T/cl.sect"; bash "$LIBD/changelog_section.sh" 0.2.0 "$T/cl.sect"; }   # the section of 0.2.0 at REF
+unrel() { git -C "$R" show "$1:CHANGELOG.md" | sed -n '/^## \[Unreleased\]$/,/^## \[0\.2\.0\]/p' | tr '\n' '|'; }   # the unreleased section at REF, one line
+# the local branches and tags, origin, the bookkeeping files of the merges and the intent records (the fetch of the apply moves the remote-tracking refs before any check)
+clsnap() { { git -C "$R" for-each-ref refs/heads refs/tags; git -C "$O" for-each-ref; ls -A "$T/s/conflicts" "$T/s/finish-intent" 2>/dev/null; } | md5sum; }
+# the same place: develop appends at the end of Fixed, the release fix comes after the same bullet
+clsetup clmove
+cledit release/0.2.0 "$(after '- a fix' '- a release fix')"; cledit develop "$(after '- a fix' '- a develop fix')"; s0=$(git -C "$R" rev-parse develop); rpush
+t=$($REL finish 0.2.0 | tok); out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(sect develop)" = "$(sect 0.2.0)" ] && [ "$(sect 0.2.0 | tr '\n' '|')" = "### Added|- a thing||### Fixed|- a fix|- a release fix|" ] && [ "$(sect master)" = "$(sect 0.2.0)" ] \
+  && ok "finish: develop appends at the end of Fixed and the release fix after the same bullet: the section of 0.2.0 on develop and master is the tag's" || no "same-place entries: rc=$rc $out; develop: $(git -C "$R" show develop:CHANGELOG.md)"
+[ "$(unrel develop)" = "## [Unreleased]||### Fixed|- a develop fix||## [0.2.0] - 2026-03-04|" ] && [ "$(git -C "$R" show develop:CHANGELOG.md | grep -cx -- '- a develop fix')" = 1 ] \
+  && grep -q "^note: the merge into develop put entries of develop under the heading of 0.2.0" <<<"$out" && grep -q "^  ### Fixed: - a develop fix$" <<<"$out" \
+  && ok "and the develop entry is under the unreleased heading, in its category, once; finish names it" || no "the develop entry: $(unrel develop) $out"
+[ "$(git -C "$R" rev-list --parents -n 1 develop | cut -d' ' -f2-)" = "$s0 $(git -C "$R" rev-parse '0.2.0^{commit}')" ] && [ "$(git -C "$O" rev-parse develop)" = "$(git -C "$R" rev-parse develop)" ] \
+  && [ "$(git -C "$R" log -1 --format=%s develop)" = "Merge tag '0.2.0' into develop" ] && ok "develop is the merge of the tag, as before, and origin has it" || no "the develop merge: $(git -C "$R" log -1 --format='%P %s' develop)"
+# a release whose merge leaves the section as it is: nothing moves, and develop's changelog is the tag's
+clsetup clsame
+cledit release/0.2.0 "$(after '- a fix' '- a release fix')"; rpush
+t=$($REL finish 0.2.0 | tok); out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
+[ "$rc" = 0 ] && ! grep -q "^note: the merge into develop put entries" <<<"$out" && [ "$(git -C "$R" show develop:CHANGELOG.md)" = "$(git -C "$R" show 0.2.0:CHANGELOG.md)" ] \
+  && ok "a release with no entry of develop in the section: finish moves nothing and develop's changelog is the tag's" || no "no such case: rc=$rc $out"
+# a finish cut off after its push, resumed: the moved entries are pushed with it, and the resume changes nothing more
+clsetup clres
+cledit release/0.2.0 "$(after '- a fix' '- a release fix')"; cledit develop "$(after '- a fix' '- a develop fix')"; rpush
+t=$($REL finish 0.2.0 | tok); out=$(PATH=$T/shim:$PATH PUSH_LIE=1 $REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
+irec=$T/s/finish-intent/clres-release-0.2.0.json; ns=$(jq -r '.refs[1].new' "$irec" 2>/dev/null)
+[ "$rc" != 0 ] && [ -f "$irec" ] && [ "$(git -C "$O" rev-parse develop)" = "$ns" ] && [ "$(git -C "$O" show develop:CHANGELOG.md | sed -n '/^## \[Unreleased\]$/,/^## \[0\.2\.0\]/p' | tr '\n' '|')" = "## [Unreleased]||### Fixed|- a develop fix||## [0.2.0] - 2026-03-04|" ] \
+  && ok "a finish cut off after its push: origin's develop has the entry under the unreleased heading" || no "cut-off finish: rc=$rc $out"
+t=$($REL finish 0.2.0 | tok); out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -q "was cut off" <<<"$out" && ! grep -q "^note: the merge into develop put entries" <<<"$out" && [ "$(git -C "$R" rev-parse develop)" = "$ns" ] && [ ! -e "$irec" ] && [ "$(sect develop)" = "$(sect 0.2.0)" ] \
+  && ok "the resumed finish moves develop to the merge the push made and changes nothing more" || no "resumed finish: rc=$rc $out"
+# develop removes an entry the release carries: that cannot be moved, so finish refuses before anything is tagged or pushed, and again the same way
+clsetup clref
+cledit release/0.2.0 "$(after '- a fix' '- a release fix')"; cledit develop '$0 != "- a thing" { print }'; rpush
+t=$($REL finish 0.2.0 | tok); before=$(clsnap); out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q "the merge of tag 0.2.0 into develop gives the section of 0.2.0 in CHANGELOG.md other lines than the tag has" <<<"$out" && grep -q "^  missing: - a thing$" <<<"$out" \
+  && grep -q "then plan the finish again" <<<"$out" && [ "$before" = "$(clsnap)" ] && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null \
+  && ok "develop removed an entry of the release: finish refuses, names the line and the remedy; no ref, tag, record or bookkeeping file changed" || no "refused merge: rc=$rc $out"
+out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q "^  missing: - a thing$" <<<"$out" && [ "$before" = "$(clsnap)" ] && ok "and run again it refuses the same way, with nothing changed" || no "refused again: rc=$rc $out"
+# the master side: master has an entry the release lacks, which the merge puts into the section: finish refuses, nothing changed
+clsetup clmaster
+cledit release/0.2.0 "$(after '- a fix' '- a release fix')"; cledit master "$(after '- a thing' '- only on master')"; rpush
+t=$($REL finish 0.2.0 | tok); before=$(clsnap); out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q "the merge of release/0.2.0 into master gives the section of 0.2.0 in CHANGELOG.md other lines than release/0.2.0 has" <<<"$out" && grep -q "^  added:   - only on master$" <<<"$out" \
+  && [ "$before" = "$(clsnap)" ] && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && ok "master's merge would change the section the tag carries: finish refuses, nothing changed" || no "master side: rc=$rc $out"
 exit $fail

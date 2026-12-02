@@ -223,7 +223,14 @@ refusal changes nothing.
    anything moves: the finish plan and the `release plan` cut plan list it, and once the plan is approved `release finish` runs it
    in a copy of the branch, before any merge, tag or push. A non-zero exit refuses with the tail of its output and nothing moved
    (no ref here or on origin, no tag, no record). It is off unless set, and a member may not set it (`project set` refuses every
-   `release.*` answer). To fix a failed check, `qargi release
+   `release.*` answer). The section of the version in `CHANGELOG.md` is the one the release branch has, on master and on develop
+   alike (an open release branch that takes a hotfix is not checked): `release start` puts the dated heading above the categories that develop still has under the unreleased heading, so an entry
+   develop adds to one of them during the release (with the union driver also one at the same place as a release fix) lands under the
+   dated heading on the merge back. Before anything is tagged or pushed, `release finish` compares that section in its merges with the
+   release branch's: entries that only develop's merge adds go back under the unreleased heading, each at the end of its category (made
+   at the end of the unreleased section when it is not there), in their order, in the merge commit itself, and the finish names them;
+   any other difference (a line changed or removed, text that is not an entry, a difference on master) refuses with the lines and the
+   remedy, and nothing is merged, tagged, pushed or recorded; a merge resolved by hand (`--resolved`) is held to the same rule. To fix a failed check, `qargi release
    fix VERSION` makes a worktree on the release branch and `release fix VERSION --push` pushes the fix to the open
    pull request; `release fix VERSION --record` journals the commits first and asks nothing (item 6).
    Pushing the tag publishes the GitHub release through the workflow; for a tag that predates it,
@@ -292,7 +299,9 @@ refusal changes nothing.
    origin remote the step stays pending (refused before anything is built, or exit 1 when origin goes away after the commit). The step is
    done only when every push address of origin has the build (each is asked, not the fetch address; one that `url.*.insteadOf` would rewrite
    once more for the question is not asked but pushed to), and a `release site` of its own plan
-   approved with no origin, or one that pushed to other addresses than the cut approved, leaves it pending and says so. A change
+   approved with no origin, or one that pushed to other addresses than the cut approved, leaves it pending and says so. So does a
+   `release site` of its own plan that built or pushed another site branch than the one the cut's record names (`site_branch`), for a cut
+   approved without the push of the site branch too. A change
    of `site.branch` or of a push address of origin (`/x/site` and `/x/site.git` are two), or an origin added or removed, after the plan needs a new plan: `finish` and `site` refuse
    before anything is merged, tagged, built or pushed, and a record that keeps only `site_origin` (origin's address as the ref journal spells it,
    without `.git`) and no `site_dest` does not cover the push either. The site push names origin, so origin is read again right before it: when
@@ -409,7 +418,10 @@ once origin is gone or is another repository (`site` and `site.git` are two). Or
 site branch, the verb says so, prints the manual push command and exits 1, and running it again takes a new plan and approval (the token of the plan
 that was applied is stale once the commit exists) that pushes that commit (the plan says the build is there and the push is what is left) without making a
 new one. Only a push that origin rejected as non-fast-forward (or "fetch first") is called one, with the advice to fetch the site branch and rebase it onto
-origin's; a refusal of another kind, a hook of origin for instance, is shown as it is. `release status VERSION` says whether the site of that version is built and pushed.
+origin's; a refusal of another kind, a hook of origin for instance, is shown as it is. `release status VERSION` says whether the site of that version is built and pushed;
+pushed means what the site step means by it: every push address of origin has the build, each asked live, not the fetch address, so after a push that reached only some of
+them the line says `not pushed` and names the address that lacks it; when an address cannot be asked the build is not called pushed either and the
+line says why (`origin not checked: ...`), where it went by the last fetch before.
 With an origin, `release site` journals its push once it has made it (the ref journal, verb `release:site`, from what origin had, asked live, to the commit it pushed, with origin's address), as every verb that pushes does, because the push moves a ref of origin that a run prepared earlier knew, and the verify of such a run then does not fail with "refs changed". A run prepared before the push, or while it was made, has the line from its own start on and verifies after the push. A push that fails is not journaled: no line is written for it, so nothing in the journal explains a move that was not made. A plain push that origin rejected as non-fast-forward cannot explain a later forced update to the commit it tried to push, and a push of that commit made by hand is not journaled either: run `release site` again, which pushes the commit it made (the plan says the build is there and the push is what is left) and journals the push once it has succeeded. The journal reader takes no line from before the start of a run, and the chain of lines it follows starts at the value in the run's own snapshot, so a line from B to C made before the run does not explain a move from A to C that the run saw start at A. If the journal cannot be written (a full disk), the verb says that the push could not be journaled, and does not say that it was. The same holds if qargi is killed between the push and the journal line: the push stands and the journal has no line for it, so `qargi local verify` refuses a run prepared before it (`ref of origin moved ... not in the lead's ref journal`). Prepare that run again (`qargi local prepare`): its snapshot then has the new value. Running `release site` again does not write the line (origin has the commit already: "nothing to commit"), and `qargi ref note origin/gh-pages` cannot chain the old run from a branch that origin already had, because its line starts at absent. A commit other than the one `release site` made, or a push of the site branch made without `release site`, is not explained by that line. `qargi ref note origin/gh-pages` records a first push of a site branch that origin did not have (the line starts at absent) and each later push of it after your own earlier note, along a fast-forward; a site branch origin already had when the run was prepared is explained only by the line of `release site`, so build and push the site with the verb.
 
 Two optional fields of `site.json` add a line to the footer of every page, the 404 page included. `copyright` is one line of plain text (at most 200
