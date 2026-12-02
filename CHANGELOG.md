@@ -8,6 +8,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - A copy that `<state>/runs-kept/<run id>/` holds already, which `qargi local clean` keeps in place of copying it again (`kept PATH: already in DEST`), is now made durable as a new copy is: the file, its directory and the parent of each directory on its way are synced, since a clean killed after the rename of its copy and before the sync of its directory left the name. A sync that fails stops a plain clean with nothing removed, as a failed copy does.
+- The check of a run's refs (`qargi local verify`) and the rewrite hint of `qargi local clean` no longer take a line of the ref journal for a repository whose path differs only in a byte that is not UTF-8: jq read that byte as U+FFFD, so the line of a repository named with that character explained a change of the other, or gave it the hint. A repository path, origin URL key or ref name that jq does not give back byte for byte is now explained by no line (the change is named as one no verb made) and gets no hint.
 
 ## [0.3.15] - 2026-12-02
 

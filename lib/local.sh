@@ -238,16 +238,22 @@ merged_prefetch() {
   done
 }
 
+# jq_exact TEXT -> 0 when jq gives TEXT back byte for byte. jq reads a byte that is not UTF-8 as U+FFFD, so a path or a name with such a byte and one that holds that
+# character compare equal in a jq expression (and the journal, written by jq, holds the second): a reader of the journal compares only a TEXT that passes, as
+# lib/merged.py compares the bytes
+jq_exact() { [ "$(jq -jn --arg t "$1" '$t' 2>/dev/null; echo x)" = "${1}x" ]; }
+
 # rewrite_hint REPO BRANCH -> nothing, or the sentence that names the fix when the lead rewrote the applied branch by hand: BRANCH is at a commit other than the
 # tip of its review:apply line in the lead's ref journal (the tip merged_tip tests), the two commits have the same tree (what qargi ref record --rewrite
 # records), and no rewrite of the journaled tip is recorded yet. The branch and the tips are checked before they reach git or the terminal: BRANCH is the
-# first word of the member's applied file, the journal is the lead's.
+# first word of the member's applied file, the journal is the lead's. A repository path or a branch that jq does not give back byte for byte gets no hint (jq_exact).
 rewrite_hint() {
   local jt cur rp qb
   [ -n "${1:-}" ] && [ -n "${2:-}" ] && [ -f "$DA_STATE/ref-journal.jsonl" ] || return 0
   git check-ref-format "refs/heads/$2" 2>/dev/null || return 0
   case $2 in agent/?*) ;; *) return 0;; esac   # the one kind of branch qargi ref record --rewrite moves
   rp=$(readlink -f -- "$1" 2>/dev/null) || rp=$1
+  jq_exact "$rp" && jq_exact "$2" || return 0
   jt=$(jq -Rr --arg r "$rp" --arg b "refs/heads/$2" 'fromjson? | select(type == "object" and .verb == "review:apply" and .repo == $r and .ref == $b and (has("remote") | not) and (.new | type) == "string") | .new' \
     "$DA_STATE/ref-journal.jsonl" 2>/dev/null | tail -n 1)
   [[ $jt =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || return 0
@@ -288,6 +294,7 @@ journal_warn_bad() {
 # git, not the verb's, and the reader of verify is told which is which.
 # A line of the journal that is not JSON (a write that was cut off, an edit by hand) is skipped and the others are read: the one line explains nothing,
 # and compare (the caller) says once that there is one (journal_warn_bad).
+# A repository path, URL key or ref name that jq does not give back byte for byte (jq_exact) is explained by no line: the change is named, as one no verb made.
 # Trusted only as far as the state directory is (the guard keeps an agent from writing it; same-user code could).
 journal_steps() {
   local f=$DA_STATE/ref-journal.jsonl rp='' out
@@ -295,6 +302,7 @@ journal_steps() {
   [ -f "$f" ] && [ -n "${JSTART:-}" ] || return 1
   [ -z "${CREPO:-}" ] || { rp=$(readlink -f "$CREPO" 2>/dev/null) || rp=$CREPO; }
   [ -n "$rp" ] || [ -n "${CURLK:-}" ] || return 1
+  jq_exact "$rp" && jq_exact "${CURLK:-}" && jq_exact "$2" || return 1
   out=$(jq -nRre --arg r "$rp" --arg u "${CURLK:-}" --arg side "$1" --arg n "$2" --arg o "$3" --arg w "$4" --arg g "$git_why" --argjson s "$JSTART" '
     def mine: if $side == "remote" then .remote == "origin" and (($r != "" and .repo == $r) or ($u != "" and .url == $u))
               else (has("remote") | not) and $r != "" and .repo == $r end;
