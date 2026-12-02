@@ -31,10 +31,13 @@ out=$(unit 'kept_entries "$1" /dev/full; rc=$?; printf "rc=%s\n%s\n" "$rc" "$KE_
 # keep_side_files with every list it makes going to /dev/full, the file it then reads left empty (what a write cut off by a full disk leaves)
 WRAP='eval "orig_$(declare -f kept_entries)"; kept_entries() { local r=0; orig_kept_entries "$1" /dev/full || r=$?; : > "$2"; return "$r"; }'
 out=$(unit "$WRAP"'; keep_side_files "$1" "" live "$2"; echo "returned $?"' "$RUN" "$OUT" 2>&1); rc=$?
-{ [ "$rc" = 1 ] && ! grep -q '^returned' <<<"$out" && grep -qF "could not inspect everything in $OUT, so what it holds cannot be kept: nothing was removed." <<<"$out" \
-  && grep -qF "$OUT: the list of its files could not be written to /dev/full" <<<"$out" && [ "$(cat "$OUT/proposed.diff")" = precious ] && [ ! -e "$T/s/runs-kept" ]; } \
+{ [ "$rc" = 1 ] && ! grep -q '^returned' <<<"$out" && grep -qF "$OUT: the list of its files could not be written to /dev/full" <<<"$out" && [ "$(cat "$OUT/proposed.diff")" = precious ] && [ ! -e "$T/s/runs-kept" ]; } \
   && ok "a plain clean whose inventory cannot be written refuses, naming it, with nothing kept and nothing removed: an empty list is no inventory" \
   || no "keep_side_files, unwritable list (rc=$rc): $out"
+# its header names the fix of that cause, the state directory, and not one for what cannot be read: nothing in OUT is unreadable
+{ grep -qF "could not list everything in $OUT in $T/s, so what it holds cannot be kept: nothing was removed. Make room in $T/s (or make it writable), then clean again" <<<"$out" \
+  && ! grep -qF 'Fix what cannot be read' <<<"$out"; } \
+  && ok "the refusal of a list that could not be written names the state directory to fix, not what cannot be read" || no "keep_side_files, unwritable list, header (rc=$rc): $out"
 out=$(unit "$WRAP"'; keep_side_files "$1" 1 live "$2"; echo "returned $? kept $KEPT_JSON"' "$RUN" "$OUT" 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -qx 'returned 0 kept {}' <<<"$out" && grep -qF "qargi: warning: could not inspect $OUT: the list of its files could not be written to /dev/full" <<<"$out"; } \
   && ok "and --discard warns and records no digest for that generation, so a resume does not take it as kept" || no "keep_side_files --discard, unwritable list (rc=$rc): $out"
@@ -43,7 +46,8 @@ out=$(unit "$WRAP"'; keep_side_files "$1" 1 live "$2"; echo "returned $? kept $K
 chmod 000 "$OUT/proposed.diff"
 out=$(unit 'keep_side_files "$1" "" live "$2"; echo "returned $?"' "$RUN" "$OUT" 2>&1); rc=$?
 chmod 644 "$OUT/proposed.diff"
-{ [ "$rc" = 1 ] && grep -qF "could not inspect everything in $OUT" <<<"$out" && grep -q '^proposed.diff: cannot be read' <<<"$out" \
+{ [ "$rc" = 1 ] && grep -qF "could not inspect everything in $OUT, so what it holds cannot be kept: nothing was removed. Fix what cannot be read, or move the files out" <<<"$out" \
+  && grep -q '^proposed.diff: cannot be read' <<<"$out" \
   && [ "$(cat "$OUT/proposed.diff")" = precious ] && [ ! -e "$T/s/runs-kept" ]; } \
   && ok "a file that cannot be read fails its generation: a plain clean refuses, naming the file, with nothing kept and nothing removed" || no "keep_side_files, read failure (rc=$rc): $out"
 

@@ -367,17 +367,17 @@ gen_tag() { case $1 in live) ;; saved) printf ' (saved copy)';; *) printf ' (ret
 kept_sha() { printf '%s\0' "$1" | python3 -I "$(dirname "$0")/keep_files.py" sha "$KEEP_LIMIT" "$DA_STATE" "$id" 2>/dev/null || echo -; }
 # kept_entries OUT FILE: write to FILE the list of lib/keep_files.py inventory of the generation OUT: one record, `REL NUL size NUL sha NUL`, for each file of it that clean
 # keeps (sha is - for one over KEEP_LIMIT bytes, of which no more than KEEP_LIMIT + 1 are read), then the end of the list (`NUL count NUL end NUL`). Returns 0 when the
-# generation was inspected whole; 1 otherwise, with a line for each thing that could not be inspected in KE_ERRS (the records of what could be are in FILE all the same;
-# the list could not be written when there was no room). A reader of FILE takes it as whole only when it reads the end of the list: a list cut short,
+# generation was inspected whole; 1 otherwise, with a line for each thing that could not be inspected in KE_ERRS (the records of what could be are in FILE all the same),
+# and KE_WRITE set when it is the list that could not be written (no room). A reader of FILE takes it as whole only when it reads the end of the list: a list cut short,
 # or a read of it that fails part way, is no inventory, so an empty generation is one whose list ends at once. The digest of a generation, kept in the cleanup intent, is
 # the sha256 of FILE: it changes when a file is added, removed, grown or changed.
 kept_entries() {
   local out=$1 file=$2 rc=0
-  KE_ERRS=''
-  : 2>/dev/null > "$file" || { KE_ERRS="$out: no file could be made to list it in"; return 1; }
+  KE_ERRS='' KE_WRITE=''
+  : 2>/dev/null > "$file" || { KE_ERRS="$out: no file could be made to list it in"; KE_WRITE=1; return 1; }
   KE_ERRS=$(python3 -I "$(dirname "$0")/keep_files.py" inventory "$KEEP_LIMIT" "$out" 2>&1 >"$file" </dev/null) || rc=$?
   if [ "$rc" = 3 ]; then
-    KE_ERRS=$(grep -v '^the list could not be written' <<<"$KE_ERRS")
+    KE_WRITE=1; KE_ERRS=$(grep -v '^the list could not be written' <<<"$KE_ERRS")
     KE_ERRS+="${KE_ERRS:+$'\n'}$out: the list of its files could not be written to $file (no room, or the state directory cannot be written)"
   elif [ "$rc" != 0 ] && [ -z "$KE_ERRS" ]; then KE_ERRS="$out: the inventory of it failed"
   fi
@@ -395,7 +395,7 @@ KEPT_JSON='{}'
 keep_side_files() {
   local run=$1 discard=${2:-} id dest sz why nm tag nk=0 i g n ng lab out rel sha dst dn what multi='' kw=''
   local lines=() gens=() cr=() cn=() ct=() cs=() cd=() ca=() rg=() rrel=() rsz=() rhash=() kd=()
-  local errs='' sofar='' res view kj='{}' ent crc ck cand k whole fin
+  local errs='' sofar='' res view kj='{}' ent crc ck cand k whole fin rerr='' werr=''
   local -A names=() firsts=() used=() had=() big=()
   shift 2
   id=${run##*/}; dest=$DA_STATE/runs-kept/$id
@@ -417,11 +417,12 @@ keep_side_files() {
       if [ -z "$rel" ]; then [ "$sz" = "$n" ] && [ "$sha" = end ] && fin=1; break; fi
       rg+=("$g"); rrel+=("$rel"); rsz+=("$sz"); rhash+=("$sha"); names["k:$rel"]=1; n=$((n + 1))
     done < "$kw/$g"
-    if [ -n "$whole" ] && [ -z "$fin" ]; then whole=''; KE_ERRS="$out: the list of its files could not be read back from $DA_STATE"; fi
+    if [ -n "$whole" ] && [ -z "$fin" ]; then whole=''; KE_ERRS="$out: the list of its files could not be read back from $DA_STATE"; KE_WRITE=1; fi
     if [ -n "$whole" ] && ent=$(sha256sum < "$kw/$g"); then
       kd[g]=${ent%% *}
     else
-      [ -n "$KE_ERRS" ] || { KE_ERRS="$out: the list of its files could not be read"; }
+      [ -n "$KE_ERRS" ] || { KE_ERRS="$out: the list of its files could not be read"; KE_WRITE=1; }
+      if [ -n "$KE_WRITE" ]; then werr=1; else rerr=1; fi
       while IFS= read -r why; do [ -n "$why" ] || continue; [ "$lab" = live ] || why="$lab: $why"; errs+="${errs:+$'\n'}$why"; done <<<"$KE_ERRS"
     fi
   done
@@ -430,7 +431,14 @@ keep_side_files() {
     n=$(printf '%s\n' "$errs" | grep -c .)
     if [ -z "$discard" ]; then
       rm -rf -- "$kw"
-      fail "could not inspect everything in $what, so what it holds cannot be kept: nothing was removed. Fix what cannot be read, or move the files out of the run, then clean again$(discard_hint '--discard drops the run on purpose'). Not inspected:
+      # the fix the header names is that of the cause: what cannot be read in the output, a list that the state directory could not take, or both
+      if [ -z "$rerr" ]; then
+        fail "could not list everything in $what in $DA_STATE, so what it holds cannot be kept: nothing was removed. Make room in $DA_STATE (or make it writable), then clean again$(discard_hint '--discard drops the run on purpose'). Not listed:
+$errs"
+      fi
+      why="Fix what cannot be read, or move the files out of the run"
+      [ -z "$werr" ] || why="Fix what cannot be read and make room in $DA_STATE (or make it writable)"
+      fail "could not inspect everything in $what, so what it holds cannot be kept: nothing was removed. $why, then clean again$(discard_hint '--discard drops the run on purpose'). Not inspected:
 $errs"
     fi
     while IFS= read -r why; do echo "qargi: warning: could not inspect $why; whatever it holds is dropped with $run on purpose" >&2; done <<<"$errs"
