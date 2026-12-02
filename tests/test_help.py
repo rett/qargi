@@ -192,6 +192,14 @@ class Render(unittest.TestCase):
         self.assertIn("a record that could not list the kept names (a name not valid UTF-8, or too many) counts every file as kept", flat)
         self.assertNotIn("by the decision the record carries", flat)
 
+    def test_release_status_help_says_every_push_address_is_asked_for_the_site(self):
+        """The site line of release status asks every push address of origin (site_remote_has), not the live origin's fetch address, and names the one
+        that lacks the build; the help (and so the manual page) says so."""
+        flat = " ".join(H.show_command("release", "status").split())
+        self.assertIn("It is pushed only when every push address of origin has it, each asked live (git ls-remote, as the site step asks them), never the fetch address", flat)
+        self.assertIn("WHY names the push address that lacks it, or says 'origin not checked' and why when an address cannot be asked, or 'no origin remote'", flat)
+        self.assertNotIn("whether the live origin has it", flat)
+
     def test_every_command_and_verb_renders_within_the_width(self):
         for cmd in C.COMMANDS:
             txt = H.show_command(cmd)
