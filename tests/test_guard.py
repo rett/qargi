@@ -8211,6 +8211,35 @@ class GitPathspecs(HookCase):
             self.assertEqual(self.not_refused(bad, None, cls), [], cls)
         self.assertEqual(self.not_allowed(["git -C %s rm -r '[[:x]:]]/.claude/skills'" % v, "git -C %s rm -r ':(glob)[[:alpha:]]x'" % v]), [])
 
+    def test_a_backslash_in_a_pathspec_makes_the_next_character_literal(self):
+        """git's wildmatch reads a backslash in a pathspec as an escape, so '.claude/sk\\ills/x/SKILL.md' names .claude/skills/x/SKILL.md: git 2.56 removes it
+        with git rm and overwrites .claude/skills/x/S with git checkout. Such a pathspec has no pattern character and was judged as the literal path it spells,
+        which names nothing. It is read as git reads it now, in a class too ([\\s], [\\a-\\z]) and before a / (**\\/ under :(glob)), and a pathspec of a form the
+        reading does not follow (a parenthesis, a . component), a literal one too, is judged as the glob of its literal head, which matches a dot name."""
+        p = self.proj
+        bad = ["git -C %s rm -- '.claude/sk\\ills/x/SKILL.md'" % p, "git -C %s checkout -- '.claude/sk\\ills/x/S'" % p, "git -C %s rm -r '\\.claude'" % p,
+               "git -C %s restore -- '.cl\\aude/skills'" % p, "git -C %s rm -r '.claude/[\\s]kills'" % p, "git -C %s rm -r '.claude/[\\a-\\z]kills'" % p,
+               "git -C %s rm -r ':(glob).claude/sk\\ills/**'" % p, "git -C %s rm -r ':(glob)**\\/SKILL.md'" % p, "git -C %s clean -fdx -- '\\.\\c\\l\\a\\u\\d\\e'" % p,
+               "git -C %s rm -r 'src/\\../.claude'" % p, "git -C %s rm -r '.CLAUDE/SKILLS/(x)'" % p, "git -C %s/src rm -r '../.claude/sk\\ills'" % p]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        ok = ["git -C %s rm -r '.claude/sk\\ills2'" % p, "git -C %s rm -r '.claude/skills\\'" % p, "git -C %s rm -- 'src/a\\*b.o'" % p, "git -C %s rm -- 'src/a\\.c'" % p,
+              "git -C %s rm -r 'src/\\deep'" % p, "git -C %s rm -r '\\*'" % p, "git -C %s rm -r src/a.c" % p, "git -C %s checkout -- 'src/*.c'" % p]
+        self.assertEqual(self.not_allowed(ok), [])
+
+    def test_a_projects_directory_a_pathspec_reaches_with_its_case_ignored_is_judged_by_its_path(self):
+        """git_pathspec_reaches found a project's .claude/skills for .CLAUDE, read with its case ignored (core.ignorecase, GIT_ICASE_PATHSPECS), but gave it
+        back as the components protected() names it by, a relative word that was then read from the directory of the shell (the clone), where it names
+        nothing: `git -C PROJ rm -r .CLAUDE` was allowed. It gives the path now; the pathspecs written in the case of the directory stay refused."""
+        p = self.proj
+        bad = ["git -C %s rm -r .CLAUDE" % p, "git -C %s checkout -- .CLAUDE/SKILLS" % p, "git -C %s/.claude rm -r SKILLS" % p, "git -C %s restore -- .Claude/Skills/s" % p,
+               "git -C %s rm -r .claude" % p, "git -C %s checkout -- .claude/skills" % p, "git -C %s/.claude rm -r skills" % p, "git -C %s/.claude/skills rm -r S" % p]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        r = self.call("Bash", {"command": "git -C %s rm -r .CLAUDE" % p})
+        self.assertIn(os.path.join(p, ".claude"), r.stderr)
+        self.assertEqual(self.not_allowed(["git -C %s rm -r SRC" % p, "git -C %s checkout -- Src/A.c" % p, "git -C %s/.claude rm -r OTHER" % p]), [])
+
 
 class GitPathspecMatching(HookCase):
     """A pathspec is judged by what git matches with it, not by the directory its literal head names: without :(glob) a pattern is matched against the whole
@@ -8262,6 +8291,18 @@ class GitPathspecMatching(HookCase):
                "git checkout HEAD -- '*.sh'", "git mv scripts x", "git clean -f -- '*.o' scripts", "git rm -r '*p.sh'", "git rm -r '*/*'", "git rm -r ':(glob)*/*'",
                "git rm -r '[!x]*'", "git rm -r 'scripts?setup.sh'", "git rm -r ':(glob)**'", "git rm -r ':(glob)scr*/set*'", "git rm -r '[[:alpha:]]cripts'",
                "git rm -r 'scripts[/]setup.sh'", "git rm -r ':(glob)**/s*/'", "git rm -r ':(icase,glob)SCR*'"]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, self.clone, cls), [], cls)
+
+    def test_a_backslash_in_a_pathspec_is_read_as_git_reads_it(self):
+        """A backslash makes the next character literal: src/a\\*b.o names src/a*b.o (and the file named src/a\\*b.o), never scripts/setup.sh, and s\\* names s*
+        alone, while scripts/set\\up.sh names the protected file. A backslash that ends a pattern matches nothing in git. Checked with git rm -n. A directory a
+        pattern matches (scr\\ipts) is taken whole, as for any pattern."""
+        ok = ["git rm -- 'src/a\\*b.o'", "git rm -r 'src/\\deep'", "git rm -- '\\*'", "git clean -f -- 's\\*'", "git rm -- 'scripts/setup.sh\\'", "git rm -- src/a.c",
+              "git checkout -- src/a.c", "git restore -- 'src/*.c'"]
+        self.assertEqual(self.not_allowed(ok, self.clone), [])
+        bad = ["git rm -- 'scripts/set\\up.sh'", "git rm -r 'scr\\ipts'", "git rm -- 'scripts\\/setup.sh'", "git clean -f -- '*\\.sh'", "git rm -- ':(glob)scripts/s\\et*'",
+               "git checkout -- 's[\\c]ripts'", "git rm -- ':(glob)**\\/setup.sh'"]
         for cls in (None, "read-only"):
             self.assertEqual(self.not_refused(bad, self.clone, cls), [], cls)
 
@@ -8393,6 +8434,72 @@ class ParentsOfProtected(HookCase):
         finally:
             G.HOLD_DIRS = before
         self.assertEqual(self.call("Bash", {"command": "rm -rf %s" % wide}).returncode, 0)
+
+    def test_a_directory_the_walk_below_cannot_read_is_refused(self):
+        """holds_resource skipped a directory it could not read (scandir or is_dir failing), as if nothing were below it, so `mv PROJ /tmp/x` took the skills
+        of PROJ along when a directory of mode 000 lay between PROJ and its .claude/skills (a rename reads nothing of what it moves). A walk that cannot be
+        completed is refused as one past HOLD_DIRS is, with the directory it could not read."""
+        if os.geteuid() == 0:
+            self.skipTest("root reads a directory of mode 000")
+        locked, shut = os.path.join(self.top, "locked"), os.path.join(self.top, "shut")
+        os.makedirs(os.path.join(locked, "mid", ".claude", "skills", "s"))
+        os.makedirs(os.path.join(shut, ".claude", "agents"))
+        os.makedirs(os.path.join(self.top, "open", "x"))
+        mid, dot = os.path.join(locked, "mid"), os.path.join(shut, ".claude")
+        os.chmod(mid, 0)
+        os.chmod(dot, 0)
+        try:
+            bad = self.fill(("mv {top}/locked /tmp/gone", "rm -rf {top}/locked", "mv {top}/shut {top}/elsewhere", "rm -rf {top}/shut", "git -C {top}/locked rm -rq -- '*'",
+                             "rm -rf {top}/l*", "find {top}/locked -delete"))
+            for cls in (None, "read-only"):
+                self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+            r = self.call("Bash", {"command": "mv %s /tmp/gone" % locked})
+            self.assertIn("holds a directory the guard cannot read (%s: " % mid, r.stderr)
+            self.assertEqual(self.not_allowed(self.fill(("rm -rf {top}/open", "mv {top}/open {top}/moved", "rm -rf {top}/o*"))), [])
+        finally:
+            os.chmod(mid, 0o755)
+            os.chmod(dot, 0o755)
+
+
+class UnresolvedTargets(HookCase):
+    """The write check read a variable the environment lacks as the text $X: `rm -rf PROJ/.claude/$X` was judged as a file named $X inside .claude and
+    allowed, though with X empty it removes PROJ/.claude with the skills in it, and `rm -rf PROJ/.cl$X` the same with X=aude. A target with an expansion
+    the guard cannot resolve is judged by its literal head and everything below it, whatever the command (rm, rmdir, touch, find -delete, a source of mv,
+    a redirection or a copy into a directory below it, the source of ln, git -C), and with no head by the names after it. A variable the line assigns is
+    read as each value the line gives it, never as the environment's; one the line builds from a substitution as unknown. A head that holds nothing
+    protected stays allowed. The base is ParentsOfProtected's tree."""
+    setUp, tearDown, env, call, table, not_refused, not_allowed, fill = (ParentsOfProtected.setUp, ThirdReview.tearDown, ThirdReview.env, ThirdReview.call,
+                                                                         ThirdReview.table, ThirdReview.not_refused, ThirdReview.not_allowed, ParentsOfProtected.fill)
+
+    def test_a_target_built_from_an_unresolved_variable_is_judged_by_its_literal_head(self):
+        bad = self.fill(("rm -rf {proj}/.claude/$X", "rm -rf {proj}/.cl$X", "rm -rf {proj}/$X", "rm -rf {proj}/.claude/${{X:-}}", "rm -rf {proj}/.claude/${{X}}",
+                         "rmdir {proj}/.claude/$X", "find {proj}/.claude/$X -delete", "touch {proj}/.claude/$X", "mv {proj}/.claude/$X/a /tmp/y",
+                         "echo x > {proj}/.claude/$X/f", "tee {proj}/.claude/$X/f < /dev/null", "cp -r {top}/plain {proj}/.claude/$X/", "install {top}/a {proj}/.claude/$X/f",
+                         "rsync -a {top}/plain/ {proj}/.claude/$X/", "ln -s {proj}/.claude/$X {top}/lnk", "rm -rf {top}/p$X", "rm -rf {top}/deep/$X/b",
+                         "X=skills; rm -rf {proj}/.claude/$X", "d=.claude; rm -rf {proj}/$d", "X=$(echo s); rm -rf {proj}/.claude/$X", "rm -rf \"$X\"/.claude/skills",
+                         "rm -rf $X/.claude", "git -C {proj}/.claude/$X rm -r a", "chmod -R 0 {proj}/.claude/$X"))
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        r = self.call("Bash", {"command": self.fill(("rm -rf {proj}/.claude/$X",))[0]})
+        self.assertIn("through a variable or a substitution the guard cannot resolve", r.stderr)
+        ok = self.fill(("rm -rf {top}/plain/$X", "rm -rf build/$X", "mkdir -p {top}/side/$X", "d=build; rm -rf {proj}/$d", "for d in a b; do rm -rf {proj}/src/$d; done",
+                        "T=$(mktemp -d); mkdir $T/h; rm -rf $T", "rm -rf \"$T\"/build", "rm -rf {proj}/src/$X/y", "touch {top}/side/$X.txt"))
+        self.assertEqual(self.not_allowed(ok), [])
+
+    def test_a_variable_the_line_assigns_is_not_read_from_the_environment(self):
+        """With X=harmless in the environment the guard reads {proj}/.claude/$X as {proj}/.claude/harmless, which holds nothing; a line that sets X itself
+        runs rm with the line's value."""
+        e = self.env
+
+        def with_x():
+            got = e()
+            got["X"] = "harmless"
+            return got
+        self.env = with_x
+        bad = self.fill(("X=skills; rm -rf {proj}/.claude/$X", "X=$(echo skills); rm -rf {proj}/.claude/$X", "for X in a skills; do rm -rf {proj}/.claude/$X; done",
+                         "export X=''; rm -rf {proj}/.claude/$X"))
+        self.assertEqual(self.not_refused(bad), [])
+        self.assertEqual(self.not_allowed(self.fill(("rm -rf {proj}/.claude/$X", "rm -rf {proj}/.cl$X", "X=x; rm -rf {proj}/.claude/$X"))), [])
 
 
 
