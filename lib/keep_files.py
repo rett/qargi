@@ -1,19 +1,31 @@
 #!/usr/bin/env python3
 """The two operations behind `qargi local clean`'s keeping of side files (keep_side_files in lib/local.sh).
 
-  keep_files.py inventory OUT
+  keep_files.py inventory LIMIT OUT
       Walks OUT without following a link and writes, to standard output, one record for each regular file that is not part
       of the standard set (patches/, manifest.json, series.md, log.txt, run.bundle, report.md, report.md.previous, transcript,
-      transcript.err): its size in decimal, a NUL, its path relative to OUT, a NUL, in byte order of the path. Exit 0 when
-      the walk was complete. Exit 1 when something could not be inspected (a directory that cannot be read, a size that
-      cannot be taken): one line for each is written to standard error, and the records found are still written. Links,
-      FIFOs and sockets are no files of the member's work and are not listed.
+      transcript.err): its path relative to OUT, a NUL, its size in decimal, a NUL, the sha256 of its bytes in hex, a NUL, in
+      byte order of the path; then the end of the list, an empty path, the number of records and `end`, each followed by a
+      NUL, so that a list cut short is told from a whole one. The bytes are read from the descriptor the size is taken from,
+      opened without following a link and without waiting on a FIFO that took the file's place, and never more than LIMIT + 1
+      of them: a file that holds more than LIMIT bytes (when it is listed, or once it is read) has `-` for its sha256 and the
+      bytes found for its size. Exit 0 when the walk was complete. Exit 1 when something could not be inspected (a directory
+      that cannot be read, a size that cannot be taken, a file that cannot be read to its end or is no longer a regular file):
+      one line for each is written to standard error, and the records found are still written. Exit 3 when the list could not
+      be written to standard output (no room): a line says so. Links, FIFOs and sockets are no files of the member's work and
+      are not listed.
+
+  keep_files.py sha LIMIT STATE ID
+      Reads paths, each followed by a NUL, from standard input and writes, for each, one line to standard output: the sha256
+      in hex of STATE/runs-kept/ID/PATH, or `-` when that is not a regular file that can be read whole within LIMIT bytes. No
+      link is followed below STATE (runs-kept, ID, each directory of PATH and the file itself are opened with O_NOFOLLOW) and
+      no FIFO is waited on. Exit 0 once every line is written.
 
   keep_files.py copy LIMIT STATE ID OUT REL
       Copies OUT/REL to STATE/runs-kept/ID/REL. Every directory below STATE is opened from the descriptor of its parent
       with O_NOFOLLOW (a directory that is missing is made, mode 700; one that is a link, or no directory, is refused),
       as is the source. The bytes go to a fresh file in STATE/runs-kept/ID (mode 600, O_EXCL), at most LIMIT of them (a
-      file that grows past it while it is read is refused), and a rename publishes the file only when the copy is
+      file that grows past it while it is read is refused, and no more than LIMIT + 1 bytes of it are read), and a rename publishes the file only when the copy is
       complete: a copy that fails leaves no temporary file, and an earlier copy of the same name is neither truncated nor
       removed. The file is synced before the rename, its directory after it, and the parent of each directory the copy
       makes after it is made, so a copy that returned 0 survives a crash. A destination name that is a link or a
@@ -23,6 +35,7 @@
 Standard library only; start it as `python3 -I`.
 """
 import errno
+import hashlib
 import os
 import stat
 import sys
@@ -31,6 +44,9 @@ STANDARD = {b"manifest.json", b"series.md", b"log.txt", b"run.bundle", b"report.
 MAX_DEPTH = 200
 CHUNK = 1 << 20
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY | os.O_CLOEXEC
 
 
 class Refused(Exception):
@@ -71,7 +87,37 @@ def open_dir(parent_fd, name, path):
         raise
 
 
-def inventory(out):
+def file_digest(fd, name, limit):
+    """(size, sha256 hex) of the regular file `name` in the directory fd, read from one descriptor opened without following a link or
+    waiting on a FIFO, never more than limit + 1 bytes of it; the sha256 is `-` for a file that holds more than limit bytes (it is not read
+    when its size says so). Refused when it is no longer a regular file."""
+    f = os.open(name, FILE_FLAGS, dir_fd=fd)
+    try:
+        st = os.fstat(f)
+        if not stat.S_ISREG(st.st_mode):
+            raise Refused("is no longer a regular file")
+        if st.st_size > limit:
+            return st.st_size, "-"
+        h, total = hashlib.sha256(), 0
+        while True:
+            chunk = os.read(f, min(CHUNK, limit + 1 - total))
+            if not chunk:
+                return total, h.hexdigest()
+            total += len(chunk)
+            if total > limit:
+                return max(total, os.fstat(f).st_size), "-"
+            h.update(chunk)
+    finally:
+        os.close(f)
+
+
+def write_all(fd, data):
+    view = memoryview(data)
+    while view:
+        view = view[os.write(fd, view):]
+
+
+def inventory(limit, out):
     found, errors = [], []
 
     def walk(fd, prefix, depth):
@@ -106,7 +152,15 @@ def inventory(out):
             elif stat.S_ISREG(st.st_mode):
                 if rel in STANDARD:
                     continue
-                found.append((rel, st.st_size))
+                try:
+                    size, sha = file_digest(fd, name, limit)
+                except OSError as e:
+                    errors.append("%s: cannot be read (%s)" % (show(rel), why(e)))
+                    continue
+                except Refused as e:
+                    errors.append("%s: %s" % (show(rel), e))
+                    continue
+                found.append((rel, size, sha))
 
     try:
         fd = os.open(out, DIR_FLAGS)
@@ -119,13 +173,44 @@ def inventory(out):
         finally:
             os.close(fd)
     found.sort()
-    w = sys.stdout.buffer
-    for rel, size in found:
-        w.write(b"%d\0" % size + rel + b"\0")
-    w.flush()
+    data = b"".join(rel + b"\0%d\0" % size + sha.encode() + b"\0" for rel, size, sha in found) + b"\0%d\0end\0" % len(found)
     for line in errors:
         print(line, file=sys.stderr)
+    try:
+        write_all(1, data)   # unbuffered: a list that cannot be written is said here, never again by a flush at exit
+    except OSError as e:
+        print("the list could not be written (%s)" % why(e), file=sys.stderr)
+        return 3
     return 1 if errors else 0
+
+
+def kept_digests(limit, state, rid, names):
+    """The sha256 (hex) of each STATE/runs-kept/ID/NAME, or `-` (see the sha command)."""
+    shas = []
+    try:
+        top = os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    except OSError:
+        return ["-"] * len(names)
+    try:
+        for rel in names:
+            parts = rel.split(b"/")
+            opened, sha = [], "-"
+            try:
+                if rid not in ("", ".", "..") and "/" not in rid and not any(p in (b"", b".", b"..") for p in parts):
+                    d = top
+                    for p in [b"runs-kept", os.fsencode(rid)] + parts[:-1]:
+                        d = os.open(p, DIR_FLAGS, dir_fd=d)
+                        opened.append(d)
+                    _, sha = file_digest(d, parts[-1], limit)
+            except (OSError, Refused):
+                sha = "-"
+            finally:
+                for fd in opened:
+                    os.close(fd)
+            shas.append(sha)
+    finally:
+        os.close(top)
+    return shas
 
 
 def make_dir(parent_fd, name, path):
@@ -196,7 +281,7 @@ def copy(limit, state, rid, out, rel):
             raise Refused("no temporary file could be made in %s" % show(os.path.join(state, "runs-kept", rid)))
         total = 0
         while True:
-            chunk = os.read(src, CHUNK)
+            chunk = os.read(src, min(CHUNK, limit + 1 - total))
             if not chunk:
                 break
             total += len(chunk)
@@ -234,11 +319,15 @@ def copy(limit, state, rid, out, rel):
 
 def main(argv):
     try:
-        if len(argv) == 3 and argv[1] == "inventory":
-            return inventory(argv[2])
+        if len(argv) == 4 and argv[1] == "inventory":
+            return inventory(int(argv[2]), argv[3])
+        if len(argv) == 5 and argv[1] == "sha":
+            names = [n for n in sys.stdin.buffer.read().split(b"\0")[:-1]]
+            write_all(1, "".join(sha + "\n" for sha in kept_digests(int(argv[2]), argv[3], argv[4], names)).encode())
+            return 0
         if len(argv) == 7 and argv[1] == "copy":
             return copy(int(argv[2]), argv[3], argv[4], argv[5], os.fsencode(argv[6]))
-        print("usage: keep_files.py inventory OUT | copy LIMIT STATE ID OUT REL", file=sys.stderr)
+        print("usage: keep_files.py inventory LIMIT OUT | sha LIMIT STATE ID | copy LIMIT STATE ID OUT REL", file=sys.stderr)
         return 2
     except Refused as e:
         print(e, file=sys.stderr)

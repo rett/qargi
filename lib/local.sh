@@ -362,37 +362,26 @@ kept_dirs_plain() {
 }
 # gen_tag LABEL: how a message names the generation a file is of, when the files of several are listed (nothing for the live OUT)
 gen_tag() { case $1 in live) ;; saved) printf ' (saved copy)';; *) printf ' (retained copy %s)' "$1";; esac; }
-# file_sha OUT REL: the sha256 (hex) of the regular file OUT/REL, of no more than its first KEEP_LIMIT + 1 bytes; a link is no file and a file that cannot be read is a failure,
-# a read that fails part way included (pipefail: the status of head counts, not only that of sha256sum)
-file_sha() {
-  local f=$1/$2 s
-  { [ -f "$f" ] && [ ! -L "$f" ] && [ -r "$f" ]; } || return 1
-  s=$(set -o pipefail; head -c $((KEEP_LIMIT + 1)) -- "$f" 2>/dev/null | sha256sum) || return 1
-  printf '%s\n' "${s%% *}"
-}
-# kept_entries OUT FILE: write to FILE one record, `REL NUL size NUL sha NUL`, for each file of the generation OUT that clean keeps (sha is - for one over KEEP_LIMIT bytes, which
-# is not read), in the order of lib/keep_files.py inventory. Returns 0 when the generation was inspected whole; 1 otherwise, with a line for each thing that could not be
-# inspected in KE_ERRS (the records of what could be are in FILE all the same). A record that cannot be written to FILE (no room) and an inventory that cannot be read back
-# fail it too: a list cut short is no inventory, so an empty FILE shows an empty generation only when this returned 0. The digest of a generation, kept in the cleanup
-# intent, is the sha256 of FILE: it changes when a file is added, removed, grown or changed.
+# kept_sha REL: the sha256 (hex) of $DA_STATE/runs-kept/<run id>/REL (the run id is $id of the caller), read by lib/keep_files.py sha without following a link or
+# waiting on a FIFO, or - when it is no regular file that can be read whole within KEEP_LIMIT bytes
+kept_sha() { printf '%s\0' "$1" | python3 -I "$(dirname "$0")/keep_files.py" sha "$KEEP_LIMIT" "$DA_STATE" "$id" 2>/dev/null || echo -; }
+# kept_entries OUT FILE: write to FILE the list of lib/keep_files.py inventory of the generation OUT: one record, `REL NUL size NUL sha NUL`, for each file of it that clean
+# keeps (sha is - for one over KEEP_LIMIT bytes, of which no more than KEEP_LIMIT + 1 are read), then the end of the list (`NUL count NUL end NUL`). Returns 0 when the
+# generation was inspected whole; 1 otherwise, with a line for each thing that could not be inspected in KE_ERRS (the records of what could be are in FILE all the same;
+# the list could not be written when there was no room). A reader of FILE takes it as whole only when it reads the end of the list: a list cut short,
+# or a read of it that fails part way, is no inventory, so an empty generation is one whose list ends at once. The digest of a generation, kept in the cleanup intent, is
+# the sha256 of FILE: it changes when a file is added, removed, grown or changed.
 kept_entries() {
-  local out=$1 file=$2 inv rc=0 sz rel sha
+  local out=$1 file=$2 rc=0
   KE_ERRS=''
-  : > "$file" || { KE_ERRS="$out: no file could be made to list it in"; return 1; }
-  inv=$(mktemp "$DA_STATE/.keep-inventory.XXXXXX" 2>/dev/null) || { KE_ERRS="$out: no private file could be made in $DA_STATE to list it in"; return 1; }
-  KE_ERRS=$(python3 -I "$(dirname "$0")/keep_files.py" inventory "$out" 2>&1 >"$inv" </dev/null) || rc=$?
-  [ "$rc" = 0 ] || [ -n "$KE_ERRS" ] || KE_ERRS="$out: the inventory of it failed"
-  while IFS= read -r -d '' sz && IFS= read -r -d '' rel; do
-    if [ "$sz" -gt "$KEEP_LIMIT" ]; then sha=-
-    elif ! sha=$(file_sha "$out" "$rel"); then
-      KE_ERRS+="${KE_ERRS:+$'\n'}$(printf '%q' "$rel"): cannot be read"; rc=1; continue
-    fi
-    if ! printf '%s\0%s\0%s\0' "$rel" "$sz" "$sha" 2>/dev/null >> "$file"; then
-      KE_ERRS+="${KE_ERRS:+$'\n'}$out: the list of its files could not be written to $file (no room, or the state directory cannot be written)"; rc=1; break
-    fi
-  done < "$inv" || { KE_ERRS+="${KE_ERRS:+$'\n'}$out: its inventory could not be read back from $inv"; rc=1; }
-  rm -f -- "$inv"
-  return "$rc"
+  : 2>/dev/null > "$file" || { KE_ERRS="$out: no file could be made to list it in"; return 1; }
+  KE_ERRS=$(python3 -I "$(dirname "$0")/keep_files.py" inventory "$KEEP_LIMIT" "$out" 2>&1 >"$file" </dev/null) || rc=$?
+  if [ "$rc" = 3 ]; then
+    KE_ERRS=$(grep -v '^the list could not be written' <<<"$KE_ERRS")
+    KE_ERRS+="${KE_ERRS:+$'\n'}$out: the list of its files could not be written to $file (no room, or the state directory cannot be written)"
+  elif [ "$rc" != 0 ] && [ -z "$KE_ERRS" ]; then KE_ERRS="$out: the inventory of it failed"
+  fi
+  [ "$rc" = 0 ]
 }
 # gen_digest OUT: the digest of what clean keeps of the generation OUT now (see kept_entries); fails when it cannot be inspected whole
 gen_digest() {
@@ -406,7 +395,7 @@ KEPT_JSON='{}'
 keep_side_files() {
   local run=$1 discard=${2:-} id dest sz why nm tag nk=0 i g n ng lab out rel sha dst dn what multi='' kw=''
   local lines=() gens=() cr=() cn=() ct=() cs=() cd=() ca=() rg=() rrel=() rsz=() rhash=() kd=()
-  local errs='' sofar='' res view kj='{}' ent crc ck cand k
+  local errs='' sofar='' res view kj='{}' ent crc ck cand k whole fin
   local -A names=() firsts=() used=() had=() big=()
   shift 2
   id=${run##*/}; dest=$DA_STATE/runs-kept/$id
@@ -421,15 +410,20 @@ keep_side_files() {
   # the files to keep, by the name they have in OUT (a name with a control character is shown in the form printf %q gives it), from inventories that were made whole or not at all
   for ((g = 0; g < ng; g++)); do
     lab=${gens[2 * g]}; out=${gens[2 * g + 1]}
-    if kept_entries "$out" "$kw/$g" && ent=$(sha256sum < "$kw/$g"); then
+    whole=1; kept_entries "$out" "$kw/$g" || whole=''
+    # the list is read back to its end: a read that stops before the end of the list (cut short, or a read that failed part way) fails the generation
+    n=0; fin=''
+    while IFS= read -r -d '' rel && IFS= read -r -d '' sz && IFS= read -r -d '' sha; do
+      if [ -z "$rel" ]; then [ "$sz" = "$n" ] && [ "$sha" = end ] && fin=1; break; fi
+      rg+=("$g"); rrel+=("$rel"); rsz+=("$sz"); rhash+=("$sha"); names["k:$rel"]=1; n=$((n + 1))
+    done < "$kw/$g"
+    if [ -n "$whole" ] && [ -z "$fin" ]; then whole=''; KE_ERRS="$out: the list of its files could not be read back from $DA_STATE"; fi
+    if [ -n "$whole" ] && ent=$(sha256sum < "$kw/$g"); then
       kd[g]=${ent%% *}
     else
-      [ -n "$KE_ERRS" ] || KE_ERRS="$out: the list of its files could not be read"
+      [ -n "$KE_ERRS" ] || { KE_ERRS="$out: the list of its files could not be read"; }
       while IFS= read -r why; do [ -n "$why" ] || continue; [ "$lab" = live ] || why="$lab: $why"; errs+="${errs:+$'\n'}$why"; done <<<"$KE_ERRS"
     fi
-    while IFS= read -r -d '' rel && IFS= read -r -d '' sz && IFS= read -r -d '' sha; do
-      rg+=("$g"); rrel+=("$rel"); rsz+=("$sz"); rhash+=("$sha"); names["k:$rel"]=1
-    done < "$kw/$g"
   done
   if [ -n "$errs" ]; then
     errs=$(printf '%s\n' "$errs" | LC_ALL=C tr -d '\000-\011\013-\037\177' | head -n 10)
@@ -474,7 +468,7 @@ $errs"
     if kept_dirs_plain "$dest" "$dst"; then
       while [ -e "$dest/$cand" ] || [ -L "$dest/$cand" ]; do
         if [ -f "$dest/$cand" ] && [ ! -L "$dest/$cand" ]; then
-          [ "$(file_sha "$dest" "$cand")" != "$sha" ] || { ck=1; break; }
+          [ "$(kept_sha "$cand")" != "$sha" ] || { ck=1; break; }
         elif [ "$cand" = "$dst" ]; then break
         fi
         while :; do
