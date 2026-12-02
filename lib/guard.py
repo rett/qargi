@@ -2353,12 +2353,13 @@ def env_names(toks, i):
 
 
 def glob_reaches(pattern, destructive):
-    """The protected root a glob pattern (an absolute path with the symbolic links of its literal head followed) can name or take in, else None: component by
-    component, a root's name is matched against the pattern's. A pattern that names a directory above a root counts for a command that removes or moves a
-    directory whole (destructive). The paths the glob matches are followed too (glob_walk, to the end of the pattern, a name that is not there taken as the
-    path it would be): the links among them are followed, so a symbolic link the glob matches (`l*` and a link in the clone to ~/.claude) leads where it points,
-    as the link written out does, and the walk is bounded by the directories it looks into and the links it follows, not by their plain entries (a plain entry
-    the last component matches is one of the names compared above, and is not returned)."""
+    """The protected location a glob pattern (an absolute path with the symbolic links of its literal head followed) can name or take in, else None: component
+    by component, a root's name is matched against the pattern's. A pattern that names a directory above a root counts for a command that removes or moves a
+    directory whole (destructive). The paths the glob matches are judged too (glob_walk, to the end of the pattern, a name that is not there taken as the path
+    it would be), each by its real path with the predicate a path written out gets (protected: the roots, the journal's siblings, a project's skills and agents
+    directories found by their components): the links among them are followed, so a symbolic link the glob matches (`l*` and a link in the clone to ~/.claude,
+    or to another project's .claude) leads where it points, as the link written out does. The walk is bounded by the directories it looks into and the links it
+    follows; of the plain entries the last component matches only those that can be protected are judged (could_protect)."""
     pp = [c for c in pattern.split("/") if c]
     for root in protected_roots():
         rp = [c for c in root.split("/") if c]
@@ -2367,14 +2368,25 @@ def glob_reaches(pattern, destructive):
             return root
     if not any(has_glob(c) for c in pp):
         return None
-    for got, real in glob_walk("/" + "/".join(pp), keep=lambda d, linked: True if linked else None, missing=True):
+    for got, real in glob_walk("/" + "/".join(pp), keep=could_protect, missing=True):
         tick()
-        if real == os.path.normpath(got):                    # no link on the way: its names matched the pattern's, which the roots were compared with above
-            continue
-        for root in protected_roots():
-            if inside(real, root) or (destructive and inside(root, real)):
-                return root
+        root = protected(real, destructive)
+        if root:
+            return root
     return None
+
+
+def could_protect(real, linked=False):
+    """keep of glob_walk for the write checks: which plain entries of the real directory real protected() can name (True for all, a set of names, None for
+    none). All, when the directory lies in or above a protected root, is a state directory (the journal's siblings) or has a name of a project's skills or
+    agents directory among its components; else, outside a run's clone, the entries named like one of those components (`.claude`, which `rm -rf proj/*`
+    takes away with the skills in it); else none."""
+    if any(inside(real, r) or inside(r, real) for r in protected_roots()) or real in state_dirs():
+        return True
+    if in_clone(os.path.join(real, "x")):
+        return None
+    names = {c for comps in resource_dirs()[0] for c in comps}
+    return True if any(p in names for p in real.split(os.sep)) else names
 
 
 def glob_pattern(word, here, view=(unmask, globform)):

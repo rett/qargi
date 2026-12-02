@@ -2842,6 +2842,20 @@ class RefJournal(HookCase):
                       "cd %s && echo y >> ref-journal.jsonl" % self.state, "echo y >> to-journal", "bash -c 'echo y >> %s'" % j,
                       "echo y >> $QARGI_STATE/ref-journal.jsonl", "sudo rm %s" % j, "touch %s.lock" % j, "dd if=/dev/zero of=%s" % j])
 
+    def test_a_glob_that_matches_a_file_beside_the_journal_is_refused(self):
+        """A glob of a write is judged path by path as the path written out is: a rotated file beside the journal that the glob matches (`*.1`), in the state
+        directory or through a link in the clone to it, is the journal's own (glob_reaches compared the matches with the protected roots only)."""
+        with open(self.jn + ".1", "w") as f:
+            f.write("{}\n")
+        os.symlink(self.state, os.path.join(self.clone, "st"))
+        for c in ("echo x > %s/*.1" % self.state, "rm -f %s/ref-*.1" % self.state, "echo x > st/*.1", "rm -f s?/*.1", "tee s*/*.1 < /dev/null"):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 2, (c, res.stderr))
+            self.assertIn("ref-journal.jsonl", res.stderr, c)
+        for c in ("echo x > %s/*.md" % self.state, "rm -f st/other*", "cat s*/*.1"):
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 0, (c, res.stderr))
+
     def test_reads_and_look_alikes_stay_allowed(self):
         j = self.jn
         for c in ("cat %s" % j, "grep -n agent %s" % j, "jq -c . %s" % j, "tail -n 5 %s" % j, "cp %s %s/run/out/j.jsonl" % (j, self.t),
@@ -5661,6 +5675,22 @@ class GlobsAndProtectedRoots(HookCase):
                 self.assertIn(bound, r.stderr, c)
         finally:
             G.GLOB_LINKS, G.GLOB_DIRS = real
+
+    def test_a_glob_match_is_judged_as_the_path_written_out(self):
+        """Each path a write glob matches is judged by its real path with the predicate the path written out gets (protected), not against the named roots
+        only: through a link in the clone to another project's .claude (`rm -rf l*/skills`, as `rm -rf lnk/skills`), and without a link, a project's skills
+        directory found by its components (`rm -rf PROJ/.claude/s*`, as `rm -rf PROJ/.claude/skills`)."""
+        os.symlink(os.path.join(self.proj, ".claude"), os.path.join(self.clone, "pl"))
+        p = self.proj
+        for c in ("rm -rf p?/skills", "rm -rf pl/skills", "echo x > p*/skills/p/SKILL.md", "rm -rf ./p*/sk*", "mv p?/skills /tmp/gone", "rm -rf p?",
+                  "rm -rf %s/.claude/s*" % p, "rm -rf %s/.c*" % p, "echo x > %s/.claude/sk*/p/SKILL.md" % p, "rm -rf %s/*" % p, "mv %s/.claude/sk* /tmp/gone" % p):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("skills", r.stderr, c)
+        for c in ("rm -rf p?/notes", "echo x > p*/notes", "ls p?/skills", "cat p*/skills/p/*", "rm -f %s/src/*" % p, "rm -rf %s/src/*" % p, "echo x > %s/.claude/notes*" % p,
+                  "rm -f .claude/skills/p/*", "rm -rf .c*/skills"):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_a_glob_that_cannot_is_not(self):
         for c in ("rm -rf %s/build/*" % self.clone, "echo x > %s/skills/*/note" % self.clone, "rm -f %s/.claude/skills/p/*" % self.clone, "ls %s/.claude/*" % self.home,
