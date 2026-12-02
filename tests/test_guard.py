@@ -7261,7 +7261,9 @@ class FifthReview(HookCase):
         """FD_NAME starts every pattern that reads a redirection ({fd}>f, {a[i]}>f): its subscript is a lazy run, so a word of 200000 characters that holds no
         closing bracket, or only closings that no brace follows, must cost a pass over it and no more (each pattern is tried at the start of the word only).
         No wall-clock constant: each word is built at a size n and at 4n, and the run on 4n must cost under eight times the run on n (a pass over it costs
-        four times, a quadratic one sixteen) plus a floor that timer noise cannot pass."""
+        four times, a quadratic one sixteen) plus a floor that timer noise cannot pass. The run on n is the baseline, measured in this process beside the run
+        on 4n (the two in turn, the best of three each), so a stretch of host load falls on both; a round that load still spoils is measured again, up to five
+        rounds, and a quadratic pattern, which costs sixteen times in every round, fails them all."""
         m = _Judge(LIBDIR, "guard_fd_name", self.clone).m
 
         def words(n):
@@ -7269,21 +7271,31 @@ class FifthReview(HookCase):
                     "blanks": "{a[" + "x y" * (n // 3) + "]}>f", "quoted blank": '{a["x y"]}>f' + "g" * n, "braces": "{a[" + "]}" * (n // 2), "long name": "{" + "a" * n + "}>f"}
 
         def cost(word):
-            best = None
+            t0 = time.perf_counter()
+            for rx in (m.REDIR, m.LEADING_REDIR, m.BARE_REDIR, m.FD_REDIR_WORD):
+                rx.match(word)
+            m.is_redirection(word)
+            m.quoted_string(word)
+            return time.perf_counter() - t0
+
+        def costs(small, large):
+            """The best of three runs on each word, the two taken in turn."""
+            s = g = float("inf")
             for _ in range(3):
-                t0 = time.perf_counter()
-                for rx in (m.REDIR, m.LEADING_REDIR, m.BARE_REDIR, m.FD_REDIR_WORD):
-                    rx.match(word)
-                m.is_redirection(word)
-                m.quoted_string(word)
-                spent = time.perf_counter() - t0
-                best = spent if best is None else min(best, spent)
-            return best
+                s, g = min(s, cost(small)), min(g, cost(large))
+            return s, g
 
         n = 50000
         small, large = words(n), words(4 * n)
         for name in small:
-            self.assertLess(cost(large[name]), 8 * cost(small[name]) + 0.05, name)
+            seen = []
+            for _ in range(5):
+                s, g = costs(small[name], large[name])
+                seen.append("%.4f/%.4f" % (s, g))
+                if g < 8 * s + 0.05:
+                    break
+            else:
+                self.fail("%s: the run on 4n cost eight times the run on n or more in every round (n/4n, seconds): %s" % (name, ", ".join(seen)))
 
 
 def case_pool(t):
