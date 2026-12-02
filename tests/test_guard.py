@@ -8269,5 +8269,157 @@ class GitPathspecMatching(HookCase):
         self.assertEqual(self.not_allowed(["git -C %s clean -f -- ':(glob)*/x*'" % t, "git -C %s clean -f -- ':(glob)x*'" % st], self.clone), [])
 
 
+
+class ParentsOfProtected(HookCase):
+    """A command that takes a directory away whole (rm -rf, rmdir, mv, rename, find -delete, a git pathspec) takes every project's skills or agents directory below
+    it: protected() named a project's .claude/skills only by its components and the directory right above it (.claude), so `rm -rf PROJ` and `mv PROJ /tmp/x`
+    were allowed while `rm -rf PROJ/.claude` was refused. A copy into or over a directory above one (cp, install, rsync, ditto) is judged as mv judges its
+    destination: allowed when what is copied into it neither is, holds nor meets the place (the content a copy merges, SRC/., rsync SRC/, ditto and -T, entry
+    by entry), refused otherwise and for rsync --delete. The base is ThirdReview's run directory."""
+    tearDown, env, call, table, not_refused, not_allowed = (ThirdReview.tearDown, ThirdReview.env, ThirdReview.call, ThirdReview.table, ThirdReview.not_refused,
+                                                            ThirdReview.not_allowed)
+
+    def setUp(self):
+        ThirdReview.setUp(self)
+        for d in ("top/proj/.claude/skills/s", "top/proj/src/x", "top/deep/a/b/proj/.claude/agents", "top/plain/x", "top/holder/.claude/skills/q", "top/side/n",
+                  "scr/qargi.other/clone/.claude/skills/w", "scr/qargi.other/out", "run/clone/w/.claude/skills/z"):
+            os.makedirs(os.path.join(self.t, d))
+        for name in ("scr/qargi.other/ability", "scr/qargi.other/refs.before", "top/plain/f", "top/a"):
+            with open(os.path.join(self.t, name), "w") as f:
+                f.write("x\n")
+        self.top = os.path.join(self.t, "top")
+
+    def fill(self, cmds):
+        return [c.format(top=self.top, proj=os.path.join(self.top, "proj"), t=self.t, home=self.home) for c in cmds]
+
+    def test_a_directory_that_holds_a_projects_skills_or_agents_directory_is_not_taken_away(self):
+        bad = self.fill(("rm -rf {proj}", "rm -rf {proj}/", "rm -rf {proj}/.", "rm -r {top}/deep", "rm -rf {top}/deep/a", "rmdir {proj}", "mv {proj} /tmp/gone",
+                         "mv {top}/deep {top}/deep2", "mv -t {top}/side {proj}", "rename proj gone {proj}", "find {proj} -delete", "find {top}/deep -exec rm -rf {{}} +",
+                         "cd {top} && rm -rf proj", "rm -rf {top}/p*", "rm -rf {top}/d*/a", "mv {top}/d?ep /tmp/gone", "git -C {top}/deep rm -rq -- '*'",
+                         "git -C {top} clean -fdx -- 'd*'", "ln -s {proj} mylink"))
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        r = self.call("Bash", {"command": "rm -rf %s" % os.path.join(self.top, "deep")})
+        self.assertIn(os.path.join(self.top, "deep", "a", "b", "proj", ".claude", "agents"), r.stderr)
+        ok = self.fill(("rm -rf {proj}/src", "rm -rf {top}/plain", "rm -rf {top}/pl*", "mv {proj}/src /tmp/gone", "rm -rf {top}/side {top}/plain", "rm -rf %s/w" % self.clone,
+                        "rm -rf {t}/scr", "git -C {top}/deep rm -rq -- 'b*'", "rm -rf {top}/deep/a/b/proj/src", "mv {top}/a {proj}", "mv {top}/plain/f {top}/deep"))
+        self.assertEqual(self.not_allowed(ok), [])
+
+    def test_a_copy_into_a_directory_above_a_protected_location_is_judged_as_a_move_is(self):
+        bad = self.fill(("cp -r {top}/holder/. {proj}", "cp -rT {top}/holder {proj}", "cp -r --no-target-directory {top}/holder {proj}", "rsync -a {top}/holder/ {proj}/",
+                         "ditto {top}/holder {proj}", "cp -rt {proj} {top}/holder/.", "cp -r --target-directory={proj} {top}/holder/.", "cp -r {top}/holder/. {home}",
+                         "rsync -a {top}/holder/ {home}/", "cd {top}/holder && cp -r . {proj}", "rsync -a --delete {top}/plain/ {proj}", "rsync -a --delete-after {top}/plain/ {home}/",
+                         "install -T {top}/a {proj}", "cp -r {top}/holder {top}/deep", "cp -r {top}/holder {home}/", "cp -r {top}/holder/.claude/skills {proj}/.claude"))
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        ok = self.fill(("cp {top}/a {proj}", "cp -r {top}/plain {proj}", "rsync -a {top}/plain {proj}/", "install -m 644 {top}/a {proj}", "cp {top}/a {home}",
+                        "cp -r {top}/plain {home}/", "cp -t {top}/side {proj}/src/x", "install -d {proj}", "cp {top}/a {proj}/.claude", "cp -r {proj}/src {top}/side",
+                        "cp -r {top}/plain/. {proj}", "cp -rT {top}/plain {proj}", "rsync -a {top}/plain/ {proj}/", "ditto {top}/plain {proj}", "rsync -a {top}/plain/ {home}/",
+                        "rsync -a --delete {top}/plain/ {top}/side/", "cp -r {top}/plain/. {top}/side"))
+        self.assertEqual(self.not_allowed(ok), [])
+
+    def test_the_walk_below_a_directory_is_bounded(self):
+        """holds_resource looks into HOLD_DIRS directories in all for one call: past that the call is refused, since the directory could hold one past the bound."""
+        wide = os.path.join(self.top, "wide")
+        for k in range(40):
+            os.makedirs(os.path.join(wide, "d%02d" % k, "e"))
+        G = self.J.m
+        before = G.HOLD_DIRS
+        G.HOLD_DIRS = 50
+        try:
+            r = self.call("Bash", {"command": "rm -rf %s" % wide})
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("holds too many directories", r.stderr)
+            self.assertEqual(self.call("Bash", {"command": "rm -rf %s/d01" % wide}).returncode, 0)
+        finally:
+            G.HOLD_DIRS = before
+        self.assertEqual(self.call("Bash", {"command": "rm -rf %s" % wide}).returncode, 0)
+
+
+
+class OtherRunGlobs(HookCase):
+    """A glob whose match is the directory of another run (in a scratch directory of its own, away from the run of the call) is judged as that path written
+    out: `rm -rf SCR/qargi.abc` was refused [member-run-record] (run_dir_refusal) while `rm -rf SCR/qargi.*` was allowed, since glob_record checked the plain
+    matches only in a run directory and in or above the run of the call. The base is ThirdReview's run directory."""
+    tearDown, env, call, table, not_refused, not_allowed = (ThirdReview.tearDown, ThirdReview.env, ThirdReview.call, ThirdReview.table, ThirdReview.not_refused,
+                                                            ThirdReview.not_allowed)
+
+    def setUp(self):
+        ThirdReview.setUp(self)
+        self.scr = os.path.join(self.t, "scr")
+        for d in ("scr/qargi.abc/clone/src", "scr/qargi.abc/out", "scr/notes/x", "scr/qargi-notes"):
+            os.makedirs(os.path.join(self.t, d))
+        for name in ("scr/qargi.abc/ability", "scr/qargi.abc/refs.before", "scr/qargi.abc/clone/src/a.go"):
+            with open(os.path.join(self.t, name), "w") as f:
+                f.write("x\n")
+
+    def test_a_glob_that_matches_another_runs_directory_is_refused_as_the_path_is(self):
+        s = self.scr
+        bad = ["rm -rf %s/qargi.abc" % s, "rm -rf %s/qargi.*" % s, "rm -rf %s/qargi.ab?" % s, "rm -rf %s/*" % s, "rm -rf %s/[q]argi.abc" % s, "mv %s/qargi.* %s/gone" % (s, self.t),
+               "cp -r %s/clone/docs %s/qargi.*" % (self.run_dir, s), "cd %s && rm -rf qargi.*" % s, "rm -rf %s/q*/" % s]
+        for c, r in self.table(bad):
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("[member-run-record]", r.stderr, c)
+            self.assertIn(os.path.join(s, "qargi.abc"), r.stderr, c)
+        ok = ["rm -rf %s" % s, "rm -rf %s/qargi.abc/clone/*" % s, "rm -rf %s/qargi.abc/out/*" % s, "rm -rf %s/n*" % s, "rm -rf %s/qargi-*" % s]
+        self.assertEqual(self.not_allowed(ok), [])
+
+
+class LinkDirectory(HookCase):
+    """ln makes the link DIR/NAME (NAME the source's base name) with -t DIR, or when its last operand is a directory or ends in /: the guard read the link's
+    directory as the one the last operand is in, and with -t as the one of the source, so `ln -s kx/skills sub/` (sub/kx a link to ~/.claude) and
+    `ln -s -t sub kx/skills` were allowed while `ln -s kx/skills sub/mylink` was refused, and `ln -s /x/skills PROJ/.claude/` made PROJ/.claude/skills unjudged.
+    A relative source is now read from that directory too, and the link DIR/NAME is judged as a write. The base is Skills."""
+    setUp, tearDown, bash = Skills.setUp, Skills.tearDown, Skills.bash
+    call = Skills.call
+
+    def test_the_link_is_made_in_the_directory_ln_names(self):
+        w = os.path.join(self.clone, "w")
+        for d in ("kx/skills", "sub", "src/x", "cr"):
+            os.makedirs(os.path.join(w, d))
+        os.symlink(os.path.join(self.home, ".claude"), os.path.join(w, "sub", "kx"))
+        cred = os.path.join(self.conf, "credentials")
+        os.makedirs(cred)
+        with open(os.path.join(cred, "marshal_ed25519"), "w") as f:
+            f.write("k\n")
+        os.symlink(cred, os.path.join(w, "sub", "cr"))
+        p = self.proj
+        bad = ("ln -s kx/skills sub/", "ln -s kx/skills sub", "ln -s -t sub kx/skills", "ln -s --target-directory=sub kx/skills", "ln -st sub kx/skills", "ln -s -tsub kx/skills",
+               "ln -s k?/skills sub/", "ln -s src/x kx/skills sub/", "ln -s cr sub/", "ln -s -t sub cr/marshal_ed25519", "ln -s /x/skills %s/.claude/" % p,
+               "ln -s -t %s/.claude /x/skills" % p, "ln -s /x/skills %s/.claude" % p, "ln -sf /x/agents %s/.claude/" % p, "ln -s /x/skills -t %s/.claude" % p)
+        for c in bad:
+            r = self.bash(c, cwd=w)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("protected location", r.stderr, c)
+        for c in ("ln -s kx/skills mylink", "ln -s src/x sub/", "ln -s -t sub src/x", "ln -s /x/notes %s/.claude/" % p, "ln -s src/* sub/", "ln -s kx/skills newdir/",
+                  "ln -s src/x", "ln -sT src/x sub/y"):
+            r = self.bash(c, cwd=w)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
+
+
+class LeadScriptsDirect(HookCase):
+    """lib/review.sh is the script behind `qargi review`: SCRIPTS did not name it, so `bash lib/review.sh apply ...` (sh, ./lib/review.sh, the path of an installed
+    copy) got past the rule that refuses `qargi review apply`. It is judged as `qargi review VERB`: apply, save and widen are the lead's, a verb a variable builds
+    is refused, check stays open. Of the other scripts behind a refused verb, lib/transfer.py (`qargi import`) had the same gap."""
+    setUp, tearDown, bash = Skills.setUp, Skills.tearDown, Skills.bash
+    call = Skills.call
+
+    def test_the_script_behind_qargi_review_is_judged_as_the_verb(self):
+        bad = ("bash lib/review.sh apply ../out", "sh lib/review.sh apply ../out", "./lib/review.sh apply ../out", "/opt/q/lib/review.sh apply ../out",
+               "bash /opt/q/lib/review.sh save ../out", "bash lib/review.sh widen ../out", "qargi review widen ../out", "env X=1 bash lib/review.sh apply x",
+               ". lib/review.sh apply x", "source lib/review.sh save x", "bash -c 'lib/review.sh apply x'", "bash -o errexit lib/review.sh apply x", "cd lib && ./review.sh apply x",
+               "bash lib/review.sh $V x", "qargi review $V x", "echo x | xargs bash lib/review.sh apply", "timeout 5 lib/review.sh apply x",
+               "python3 lib/transfer.py import b.tgz", "python3 -I /opt/q/lib/transfer.py import b.tgz", "cd lib && python3 transfer.py import b.tgz")
+        for c in bad:
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("[member-lead-verb]", r.stderr, c)
+        for c in ("bash lib/review.sh check ../out", "lib/review.sh check ../out --lead", "/opt/q/lib/review.sh check ../out", "qargi review check ../out",
+                  "python3 lib/transfer.py export b.tgz", "cat lib/review.sh", "grep -n apply lib/review.sh"):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
+
 if __name__ == "__main__":
     unittest.main()
