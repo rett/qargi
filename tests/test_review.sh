@@ -308,9 +308,12 @@ snap14=$(sed -n 's/.*could not update the snapshot \(.*\)\/refs\.before (it is l
   && ok "an apply whose new snapshot fails while it is made leaves the snapshot as it was, no temporary file, and a record that says built" \
   || no "snapshot fails: rc=$rc $out; snapshot: $(cmp "$T/snap14.before" "${snap14:-/nonexistent}/refs.before" 2>&1); left: $(find "$T/s" -maxdepth 1 -name 'apply-rec.*')"
 out=$($DA review apply "$R14" 2>&1); rc=$?
-{ [ $rc = 0 ] && grep -q "finishing it" <<<"$out" && grep -q "^local refs/heads/agent/snapfail $(git -C "$A" rev-parse agent/snapfail)$" "$snap14/refs.before" \
-  && [ "$(grep -c '^local ' "$snap14/refs.before")" = "$(( $(grep -c '^local ' "$T/snap14.before") + 1 ))" ] && [ "$(jq -r .status "$T/s/apply/$id14.json")" = "done" ]; } \
-  && ok "and the re-run finishes it: the snapshot gains the branch and keeps every other line" || no "snapshot re-run: rc=$rc $out; $(cat "$snap14/refs.before" 2>&1)"
+# the re-run finishes from the record, before it selects the saved copy: the snapshot it writes is the one of the run directory
+{ [ $rc = 0 ] && grep -q "finishing it" <<<"$out" && grep -q "^local refs/heads/agent/snapfail $(git -C "$A" rev-parse agent/snapfail)$" "$R14/refs.before" \
+  && [ "$(grep -vc '^local refs/heads/agent/snapfail ' "$R14/refs.before")" = "$(wc -l < "$T/snap14.before")" ] \
+  && [ "$(grep -v '^local refs/heads/agent/snapfail ' "$R14/refs.before" | sort)" = "$(sort "$T/snap14.before")" ] \
+  && [ "$(jq -r .status "$T/s/apply/$id14.json")" = "done" ] && $DA local verify "$R14" >/dev/null 2>&1; } \
+  && ok "and the re-run finishes it: the snapshot gains the branch and keeps every other line, and local verify accepts the run" || no "snapshot re-run: rc=$rc $out; $(cat "$R14/refs.before" 2>&1)"
 # (4) two applies of one run: the second is refused while the first is under way and touches nothing (it used to remove the first one's worktree and branch);
 # the first finishes. The first is held inside, right after its branch and worktree were made, by the shim.
 R12=$(newrun conc); id12=${R12##*/}; rec12=$T/s/apply/$id12.json
