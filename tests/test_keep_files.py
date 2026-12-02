@@ -59,14 +59,33 @@ class Copy(unittest.TestCase):
                        (kept, "the parent of sub, and the directory the temporary name left"), (kept / "sub", "the directory the copy is published in")):
             self.assertIn(self.ident(d), synced, "%s is synced: %s" % (d, why))
 
-    def test_a_copy_into_directories_that_are_there_syncs_the_directory_it_is_published_in(self):
-        self.assertEqual(self.copy_synced(b"sub/a.txt")[0], 0)
-        rc, synced = self.copy_synced(b"b.txt")
+    def test_a_copy_into_directories_that_are_there_syncs_them_and_their_parents(self):
+        # runs-kept/ID made by a copy that was killed before it synced their parents: the next copy syncs them, since it cannot tell
         kept = self.state / "runs-kept" / RID
+        kept.mkdir(parents=True, mode=0o700)
+        rc, synced = self.copy_synced(b"b.txt")
         self.assertEqual(rc, 0)
         self.assertEqual((kept / "b.txt").read_bytes(), b"other\n")
-        self.assertIn(self.ident(kept), synced)
-        self.assertNotIn(self.ident(self.state), synced, "a directory that was there is not made again, so its parent is not synced")
+        for d in (self.state, self.state / "runs-kept", kept):
+            self.assertIn(self.ident(d), synced, "%s is synced although the copy did not make what is in it" % d)
+
+    def test_a_directory_sync_the_file_system_does_not_do_is_a_warning(self):
+        import errno
+        real = os.fsync
+        for code in (errno.EINVAL, errno.ENOTSUP):
+            with self.subTest(errno=errno.errorcode[code]):
+                def refuse_directory(fd):
+                    if stat.S_ISDIR(os.fstat(fd).st_mode):
+                        raise OSError(code, os.strerror(code))
+                    real(fd)
+
+                err = io.StringIO()
+                with mock.patch.object(K.os, "fsync", side_effect=refuse_directory), mock.patch("sys.stderr", err):
+                    rc = K.main(["keep_files.py", "copy", str(1 << 20), str(self.state), RID, str(self.out), "sub/a.txt"])
+                self.assertEqual(rc, 0, err.getvalue())
+                self.assertEqual((self.state / "runs-kept" / RID / "sub" / "a.txt").read_bytes(), b"precious\n")
+                self.assertIn("warning: %s was not synced: its file system does not sync a directory (%s)"
+                              % (self.state / "runs-kept" / RID / "sub", os.strerror(code)), err.getvalue())
 
     def test_a_directory_sync_that_fails_fails_the_copy(self):
         real = os.fsync

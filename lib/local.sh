@@ -396,7 +396,7 @@ keep_side_files() {
   local run=$1 discard=${2:-} id dest sz why nm tag nk=0 i g n ng lab out rel sha dst dn what multi='' kw=''
   local lines=() gens=() cr=() cn=() ct=() cs=() cd=() ca=() rg=() rrel=() rsz=() rhash=() kd=()
   local errs='' sofar='' res view kj='{}' ent crc ck cand k whole fin rerr='' werr=''
-  local -A names=() firsts=() used=() had=() big=()
+  local -A names=() firsts=() used=() had=() big=() warned=()
   shift 2
   id=${run##*/}; dest=$DA_STATE/runs-kept/$id
   KEPT_JSON='{}'
@@ -522,6 +522,11 @@ $errs"
       [ -z "$discard" ] || { echo "qargi: warning: $why; $run is dropped on purpose$sofar" >&2; continue; }
       fail "$why: nothing was removed. Remove ${cn[i]} from ${cs[i]} or move it out of the run, then clean again$(discard_hint '--discard drops it with the run')$sofar"
     fi
+    # a copy that was made says what it could not make durable (a directory sync the file system does not do): each warning once
+    while IFS= read -r why; do
+      why=$(printf '%s' "$why" | LC_ALL=C tr -d '\000-\037\177')
+      case $why in warning:*) [ -n "${warned["k:$why"]+x}" ] || { warned["k:$why"]=1; echo "qargi: $why" >&2; };; esac
+    done <<<"$res"
     lines+=("kept ${cn[i]}${ct[i]}: copied to $dn"); nk=$((nk + 1))
   done
   # what was kept is what the generations hold now: a file that was added, grown or changed while it was copied is not kept

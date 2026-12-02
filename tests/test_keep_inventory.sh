@@ -81,6 +81,15 @@ out=$(timeout 30 bash -c "$(declare -f unit); T='$T'; for r in f l p dl/outside 
   && ok "kept_sha hashes a kept file, and gives - for a link, a FIFO, a path through a link and a missing name" || no "kept_sha (rc=$rc): $out"
 rm -rf "$T/s/runs-kept" "$T/outside"
 
+# a warning of a copy that was made (a directory sync the file system does not do) reaches the lead, once, and the copy is kept
+mkdir "$T/pybin"; printf '#!/usr/bin/env bash\nrc=0; %s "$@" || rc=$?\ncase "$*" in *keep_files.py\\ copy*) echo "warning: D was not synced: its file system does not sync a directory (Invalid argument)" >&2;; esac\nexit "$rc"\n' "$(command -v python3)" > "$T/pybin/python3"; chmod +x "$T/pybin/python3"
+echo two > "$OUT/two.txt"
+out=$(PATH="$T/pybin:$PATH" unit 'keep_side_files "$1" "" live "$2"; echo "returned $?"' "$RUN" "$OUT" 2>&1); rc=$?
+rm -rf "${T:?}/pybin" "$T/s/runs-kept"; rm -f "$OUT/two.txt"
+{ [ "$rc" = 0 ] && grep -qx 'returned 0' <<<"$out" && [ "$(grep -cxF 'qargi: warning: D was not synced: its file system does not sync a directory (Invalid argument)' <<<"$out")" = 1 ] \
+  && grep -q '^kept two.txt: copied to ' <<<"$out"; } \
+  && ok "the warning of a copy that was made is shown to the lead, once, and the files are kept" || no "copy warning (rc=$rc): $out"
+
 # the same functions with nothing in the way keep the file
 out=$(unit 'keep_side_files "$1" "" live "$2"; echo "returned $?"' "$RUN" "$OUT" 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -qx 'returned 0' <<<"$out" && [ "$(cat "$T/s/runs-kept/qargi.abcdef/proposed.diff")" = precious ]; } \

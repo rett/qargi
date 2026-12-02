@@ -27,10 +27,12 @@
       as is the source. The bytes go to a fresh file in STATE/runs-kept/ID (mode 600, O_EXCL), at most LIMIT of them (a
       file that grows past it while it is read is refused, and no more than LIMIT + 1 bytes of it are read), and a rename publishes the file only when the copy is
       complete: a copy that fails leaves no temporary file, and an earlier copy of the same name is neither truncated nor
-      removed. The file is synced before the rename, its directory after it, and the parent of each directory the copy
-      makes after it is made, so a copy that returned 0 survives a crash. A destination name that is a link or a
-      directory is refused, never followed or replaced. Exit 0 on success, 1 with the reason on standard error (a sync
-      that fails included).
+      removed. The file is synced before the rename, its directory after it, and the parent of each directory below STATE
+      on its way, whether the copy made it or found it (one that is there may have been made by a copy that was killed
+      before its sync), so a copy that returned 0 survives a crash. A directory sync that the file system does not do
+      (EINVAL, ENOTSUP) is a `warning:` line on standard error and the copy goes on; any other failure of a sync fails
+      it. A destination name that is a link or a directory is refused, never followed or replaced. Exit 0 on success
+      (with the warnings, if any, on standard error), 1 with the reason on standard error.
 
 Standard library only; start it as `python3 -I`.
 """
@@ -213,14 +215,29 @@ def kept_digests(limit, state, rid, names):
     return shas
 
 
+# a directory sync that the file system does not do (it answers that the call is invalid or not supported for a directory) is a warning; any other failure
+# of it (an input/output error) fails the copy, whose result would not survive a crash
+NO_DIR_SYNC = (errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP)
+
+
+def sync_dir(fd, path):
+    """Sync the directory fd (named path in a message), by the policy of NO_DIR_SYNC."""
+    try:
+        os.fsync(fd)
+    except OSError as e:
+        if e.errno not in NO_DIR_SYNC:
+            raise
+        print("warning: %s was not synced: its file system does not sync a directory (%s)" % (show(path), why(e)), file=sys.stderr)
+
+
 def make_dir(parent_fd, name, path):
-    """The directory `name` in parent_fd, made (mode 700) when it is missing; a directory it makes is durable: the parent is synced."""
+    """The directory `name` in parent_fd, made (mode 700) when it is missing, and durable: the parent is synced whether this made it or found it,
+    since one that is there may have been made by a copy that was killed before its sync."""
     try:
         os.mkdir(name, 0o700, dir_fd=parent_fd)
     except FileExistsError:
         pass
-    else:
-        os.fsync(parent_fd)
+    sync_dir(parent_fd, os.path.dirname(path))
     return open_dir(parent_fd, name, path)
 
 
@@ -298,9 +315,9 @@ def copy(limit, state, rid, out, rel):
         os.rename(tmp_name, final, src_dir_fd=idd, dst_dir_fd=dd)
         tmp_name = None
         # the published name is durable once its directory is synced (and the directory the temporary name left, when it is another)
-        os.fsync(dd)
+        sync_dir(dd, base)
         if idd != dd:
-            os.fsync(idd)
+            sync_dir(idd, os.path.join(state, "runs-kept", rid))
     finally:
         if tmp_fd is not None:
             os.close(tmp_fd)
