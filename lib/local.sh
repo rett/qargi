@@ -363,8 +363,8 @@ KEEP_LIMIT=$((64 * 1024 * 1024))
 KEEP_PLAIN=''
 discard_hint() { [ -n "$KEEP_PLAIN" ] || printf ' (%s)' "$1"; }
 # KEEP_HELD: set, for keep_side_files, by a plain resume that keeps again by the decision of a cleanup begun as a discard, to what its intent records as kept (kept_files: a
-# list of [DEST, sha256], or null when it records no names). A file the discard kept is kept by the plain rules: a copy of it that cannot be made again, or a generation
-# that cannot be listed again, stops the clean with nothing removed; only what the discard dropped is dropped again.
+# list of [DEST, sha256], or null when it records no names). A file the discard kept is kept by the plain rules: a copy of it that cannot be made again, a generation
+# that cannot be listed again, or one that changes while its files are kept, stops the clean with nothing removed; only what the discard dropped is dropped again.
 KEEP_HELD=''
 # kept_held REL LABEL SHA: succeeds when KEEP_HELD says the file REL of the generation LABEL with the bytes SHA was kept: a recorded name that is REL, REL.LABEL or
 # REL.LABEL.N (the names a copy takes) holds those bytes. A list of no names (null), or one that cannot be read, holds every file
@@ -565,12 +565,13 @@ $errs"
     if [ -n "${ca[i]}" ]; then lines+=("kept ${cn[i]}${ct[i]}: already in $dn"); else lines+=("kept ${cn[i]}${ct[i]}: copied to $dn"); fi
     kf+=("${cd[i]}" "${ch[i]}"); nk=$((nk + 1))
   done
-  # what was kept is what the generations hold now: a file that was added, grown or changed while it was copied is not kept
+  # what was kept is what the generations hold now: a file that was added, grown or changed while it was copied is not kept. Under KEEP_HELD (a plain resume that keeps
+  # by the decision of a discard) the change stops the clean as it stops a plain one: what was added or changed was never seen by that discard
   for ((g = 0; g < ng; g++)); do
     [ -n "${kd[g]:-}" ] || continue
     if [ "$(gen_digest "${gens[2 * g + 1]}")" != "${kd[g]}" ]; then
       why="${gens[2 * g + 1]} changed while its files were being kept"
-      [ -z "$discard" ] || { echo "qargi: warning: $why; $run is dropped on purpose" >&2; kj=$(jq -c --arg l "${gens[2 * g]}" 'del(.[$l])' <<<"$kj"); continue; }
+      [ -z "$discard" ] || [ -n "$KEEP_HELD" ] || { echo "qargi: warning: $why; $run is dropped on purpose" >&2; kj=$(jq -c --arg l "${gens[2 * g]}" 'del(.[$l])' <<<"$kj"); continue; }
       fail "$why: nothing was removed. Clean again once nothing writes to the run"
     fi
   done

@@ -114,6 +114,17 @@ rm -rf "$T/kept-real"
 out=$(unit "$WRAP"'; KEEP_HELD=$3; keep_side_files "$1" 1 live "$2"; echo "returned $?"' "$RUN" "$OUT" "[[\"proposed.diff\",\"$PSHA\"]]" 2>&1); rc=$?
 { [ "$rc" = 1 ] && ! grep -q '^returned' <<<"$out" && grep -qF "could not list everything in $OUT in $T/s" <<<"$out" && [ ! -e "$T/s/runs-kept" ]; } \
   && ok "and so does a generation that cannot be listed again" || no "held, unwritable list (rc=$rc): $out"
+# and so does a generation that changes while its files are kept (a copy that adds a file to OUT as it returns): what was added was never seen by that discard
+mkdir "$T/pybin"; printf '#!/usr/bin/env bash\nrc=0; %s "$@" || rc=$?\ncase "$*" in *keep_files.py\\ copy\\ *) echo late > "$LATE";; esac\nexit "$rc"\n' "$(command -v python3)" > "$T/pybin/python3"
+chmod +x "$T/pybin/python3"
+out=$(LATE=$OUT/late.diff PATH="$T/pybin:$PATH" unit 'KEEP_HELD=$3; keep_side_files "$1" 1 live "$2"; echo "returned $?"' "$RUN" "$OUT" "[[\"proposed.diff\",\"$PSHA\"]]" 2>&1); rc=$?
+{ [ "$rc" = 1 ] && ! grep -q '^returned' <<<"$out" && grep -qF "$OUT changed while its files were being kept: nothing was removed" <<<"$out" && [ "$(cat "$OUT/late.diff")" = late ]; } \
+  && ok "and so does a generation that changes while its files are kept" || no "held, changed while kept (rc=$rc): $out"
+rm -rf "$T/s/runs-kept"; rm -f "$OUT/late.diff"
+out=$(LATE=$OUT/late.diff PATH="$T/pybin:$PATH" unit 'keep_side_files "$1" 1 live "$2"; echo "returned $? kept $KEPT_JSON"' "$RUN" "$OUT" 2>&1); rc=$?
+rm -rf "${T:?}/pybin" "$T/s/runs-kept"; rm -f "$OUT/late.diff"
+{ [ "$rc" = 0 ] && grep -qx 'returned 0 kept {}' <<<"$out" && grep -qF "qargi: warning: $OUT changed while its files were being kept; $RUN is dropped on purpose" <<<"$out"; } \
+  && ok "a discard of its own warns of it and records no digest for that generation" || no "discard, changed while kept (rc=$rc): $out"
 
 # a copy that runs-kept holds already (a clean killed after the rename of its copy and before the sync of its directory left the name) is made durable as a copy is:
 # keep_files.py sync runs on it, and a sync that fails is a copy that failed (a plain clean stops with nothing removed, --discard warns)
