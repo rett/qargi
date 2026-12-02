@@ -134,6 +134,8 @@ compares them with that page.
 | [`runtime-signin-expiring`](#runtime-signin-expiring) | state | 1 | live | A member run starts only when its private copy of the sign-in outlasts the run |
 | [`lane-busy`](#lane-busy) | state | 1 | live | A member run that asked for a bounded wait starts only when the lane of its sign-in is free by then |
 | [`clean-plain-resume-discard`](#clean-plain-resume-discard) | state | 1 | live | A cleanup that began as a plain clean is finished as a plain clean |
+| [`widen-lead-only`](#widen-lead-only) | state | 1 | live | Only the lead widens the SCOPE of a run |
+| [`widen-refused`](#widen-refused) | state | 1 | live | A widened SCOPE adds plain paths, with a reason, to a run that is not taken in yet |
 | [`prepare-tmp-replaced`](#prepare-tmp-replaced) | state | 1 | live | A run is recorded with the TMP that prepare made for it |
 | [`suite-queue-busy`](#suite-queue-busy) | suite-queue | 1 | live | A whole-suite run that was given a bound on its wait for the suite queue is refused when the bound runs out |
 | [`verify-env-invalid`](#verify-env-invalid) | verify-environment | 1 | live | The verify.environment answer is a valid declaration |
@@ -974,6 +976,24 @@ compares them with that page.
 - Fields: `run` (path).
 - Message: `the cleanup of {run} began as a plain clean and is finished as one, so --discard is refused; nothing was removed`
 - Next, for a lead: run qargi local clean {run} without --discard; a file it refuses (one over 64 MiB, say) is moved out of the directory it names first
+
+### widen-lead-only
+
+- Rule: Only the lead widens the SCOPE of a run.
+- Why: a widened SCOPE lets review check and review apply take in paths the lead did not hand out; a member that could widen its own SCOPE would set its own limit.
+- Exit 1, live.
+- Fields: `verb` (verb).
+- Message: `qargi review widen is the lead's, and this call is a member's (the member mark is set, or it is made from a directory in a run: its clone, OUT or TMP); nothing was changed`
+- Next, for a lead: run it as the lead from a directory outside the run; a member reports the path it needs (BLOCKED, naming the path) and the lead decides
+
+### widen-refused
+
+- Rule: A widened SCOPE adds plain paths, with a reason, to a run that is not taken in yet.
+- Why: the record is the lead's account of why a path outside the SCOPE handed to the member was accepted: it only adds, it names each path written out, it never reaches the installed skills or agent definitions the guard protects, and a run already applied, closed or cleaned has nothing left to accept.
+- Exit 1, live.
+- Fields: `verb` (verb), `run` (path), `reason` (enum:read-only,taken-in,no-scope,path,nothing-to-add,no-reason).
+- Message: `qargi review widen refuses {run} ({reason}); nothing was changed`
+- Next, for a lead: the line above says what was refused; give each path written out (a file or a directory, relative, no pattern), a one-line reason with --why, and a run of yours that review apply has not taken in
 
 ### prepare-tmp-replaced
 

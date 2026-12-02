@@ -1856,11 +1856,12 @@ COMMANDS = {
                                 "A report whose verdict is revise (the reviewer asks for changes) is exit 1 with a plain line on standard error that names the verdict, so a script or a DONE check never takes it for a pass; "
                                 "--lead is the lead reading that verdict on purpose: it keeps exit 0 and prints the verdict line. Any other verdict word behaves as before. "
                                 "A patch, or a touched_paths entry of the manifest, outside SCOPE fails: SCOPE is the SCOPE line of RUN/task.md (beside OUT) when it records one, else the manifest's scope[]. "
+                                "In the lead's check of a run of its registry the paths qargi review widen added count as inside SCOPE, and each such record is printed (scope widened by WHO at WHEN: added PATHS; why: TEXT); a path inside SCOPE only through such a path fails when it lies in a location the guard protects (a project's installed skills or agent definitions). "
                                 "A manifest whose done.command is not the DONE line of RUN/task.md (the check the lead set) fails, with both commands named; a manifest with no done.command warns. "
                                 "Commits dated within two minutes of each other (made in one batch at the end) warn: explain the warning in the report. "
                                 "Prints OK, WARN or FAIL lines and a summary; exit 1 when any line is FAIL (warnings alone exit 0). "
                                 "When the run is in the lead's registry and the project declared a take-in scrub, a series that passes is then scrubbed: the answer review.scrub (a command line or a list of words) "
-                                "runs in a throw-away checkout of the applied series (the run's base commit, then every patch with git am), with the range in QARGI_SCRUB_BASE and QARGI_SCRUB_TIP, and the answer "
+                                "runs in a throw-away checkout of the applied series (the run's base commit, then every patch with git am --keep-cr), with the range in QARGI_SCRUB_BASE and QARGI_SCRUB_TIP, and the answer "
                                 "review.trailer_policy reject fails any commit whose message has a Co-Authored-By or Generated-with trailer (none, the default, checks nothing). One more line says scrub: ok, or "
                                 "scrub: FAIL and the first lines of the output (scrub: not run when the series check failed), and a failing scrub exits 1. The checkout is a shared clone, so no branch, tag or worktree entry "
                                 "is made in the repository. Both answers are the run's own copy taken by local prepare; with neither set nothing changes. A member's guard refuses setting them, and a member's own check (the member mark that local run sets is in its environment) does not run the scrub: it says scrub: not run (a member's check; the lead's check runs it) and does not fail.")),
@@ -1882,7 +1883,7 @@ COMMANDS = {
                                 "a directory the registry does not name is refused by the registry's message when no project can be had from --project or from here. "
                                 "Refuses a run applied already or closed (local close --applied-by-am), and unless review check passes for RUN_DIR/out (warnings allowed) and local verify accepts the run (a refs-changed result "
                                 "prints the diff). Creates the branch at the commit the run's base branch had when the run was prepared and applies every patch "
-                                "of out/patches in order with git am, in a temporary worktree of the project's repository: your checkout is never touched and no "
+                                "of out/patches in order with git am --keep-cr (a line that ends in CRLF keeps its CR, so every file is the member's byte for byte), in a temporary worktree of the project's repository: your checkout is never touched and no "
                                 "other ref changes. The committer is the one the repository has configured, else the author of the patches. "
                                 "The author of every applied commit is reset to the lead's: the answer git.author ('Name <email>'), else the repository's user.name and user.email "
                                 "(with neither, the member's author stays and the output says so); the answer review.keep_author true keeps the member's author instead. The date "
@@ -1896,6 +1897,21 @@ COMMANDS = {
                                 "again; a failing scrub (scrub: FAIL and the first lines of the output) refuses the apply and nothing is applied. The record is the lead's, in its state directory. "
                                 "A member's apply does not run the scrub (scrub: not run), as its check does not."),
                           examples=["qargi review apply ./run", "qargi feature merge search agent/fix-names", "qargi local clean ./run"]),
+            "widen": verb("Accept paths outside the SCOPE you set at local prepare: a recorded widening that review check and review apply honour", [("RUN_DIR", "dir", True)],
+                          [opt("--scope", "a path to add to the run's SCOPE: relative, written out (a file or a directory, no pattern), with no space or comma, and no . or .. component (repeat for several)", "PATH"),
+                           opt("--why", "the reason, one line of at most 500 characters (required, not empty): it is recorded and printed with every check of the run", "TEXT")],
+                          desc=("For a run whose review check fails on a path outside SCOPE because the SCOPE you gave local prepare was too narrow. One record (at, by: QARGI_LEAD or "
+                                "the user name, the old and the new scope, the added paths, the reason) is appended to the run's line of the lead's registry and to the audit log; RUN_DIR/task.md "
+                                "and the member's manifest are never written. Then review check and review apply (also --from-saved) take the added paths as inside SCOPE and print one line per "
+                                "record: scope widened by WHO at WHEN: added PATHS; why: TEXT. It only adds: a path inside the scope already is named and not added, and none left to add "
+                                "is refused. Refused, with nothing changed: from a member (the guard refuses the verb; so does the verb for the member mark and from a directory in a run), "
+                                "for a directory the registry does not name, a read-only run, a run closed, cleaned, applied or with an apply started, a run whose task block records no SCOPE, "
+                                "a path with a pattern, absolute or with a . or .. component, one with a .git component, one that is inside a location the guard protects (a project's installed skills "
+                                "or agent definitions), names one or the directory above one by name, or holds one in the run's base tree, and an empty --why. A directory that is "
+                                "accepted can still not take a new protected location: review check fails a path of the series (either side of a rename, or a touched_paths entry) that is "
+                                "inside SCOPE only through a widened path and lies in a location the guard protects. "
+                                "A member's own review check does not read the record: its check still fails on the path."),
+                          examples=["qargi review widen ./run --scope docs/usage.md --why 'the docs page describes the changed flag'", "qargi review check ./run/out"]),
         },
     },
     "team": {

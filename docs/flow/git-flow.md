@@ -12,6 +12,7 @@ refusal changes nothing.
    - Per task: `qargi review check RUN/out` and `qargi review apply RUN`. The apply puts the series on `agent/<slug>`; the author
      of each commit is reset to yours: the answer `git.author`, a string `Name <email>`, else the repository's `user.name` and
      `user.email`. `review.keep_author` `true` keeps the member's. The member's author is recorded in the ref journal and the audit log.
+     The patches go in with `git am --keep-cr`, so a line that ends in CRLF keeps its CR and every file is the member's, byte for byte.
    - A project can declare a take-in scrub. `qargi review check` runs it after the series check passes, and `qargi review apply`
      runs it again before it applies anything, unless a passing check recorded the same series. The record, in your state directory,
      holds a hash of the patches and of the declared scrub. When it matches, apply prints
@@ -19,7 +20,7 @@ refusal changes nothing.
      scrub again; a failing scrub refuses the apply with nothing applied.
    - The scrub is set by two answers. `review.scrub` names a command (one command line, or a list of words), run with the lead's
      rights in a throw-away checkout of the applied series (`BASE..tip`, the commit the run's base branch had when it was prepared,
-     then the patches with `git am`), with the range in `QARGI_SCRUB_BASE` and `QARGI_SCRUB_TIP`. `review.trailer_policy` is `none`
+     then the patches with `git am --keep-cr`), with the range in `QARGI_SCRUB_BASE` and `QARGI_SCRUB_TIP`. `review.trailer_policy` is `none`
      (default) or `reject`, which fails any commit whose message carries a `Co-Authored-By` or `Generated with` style trailer.
      `review.reject_trailers` adds trailer keys to those two under `reject` (a list such as `["Signed-off-by", "Change-Id", "X-*"]`:
      letters, digits and hyphens, `*` for any run of them; a list while the policy is not `reject` is refused when it is set). A
@@ -33,6 +34,13 @@ refusal changes nothing.
    - A member's guard refuses `project set` of both answers, as the command is the lead's. A member's own `review check` (the
      member mark that `qargi local run` sets is in its environment) does not run the scrub or make the checkout and prints
      `scrub: not run (a member's check; the lead's check runs it)`; that does not fail the check.
+   - A patch outside the SCOPE you gave `local prepare` fails `review check`. When that SCOPE was too narrow, accept the path with
+     `qargi review widen RUN --scope PATH [--scope PATH]... --why TEXT`: it appends a record (who, when, the old and the new scope,
+     the reason) to the run's line in your registry and never writes `RUN/task.md` or the member's manifest. `review check` and
+     `review apply` then accept the path and print `scope widened by WHO at WHEN: added PATHS; why: TEXT`. It only adds paths, and it
+     refuses a member, a run that is applied, closed or cleaned, a pattern, a path inside, naming or (by name or in the run's base
+     tree) holding a skills or agents directory the guard protects, and an empty reason. `review check` fails a path of the series
+     that is inside SCOPE only through a widened path and lies in such a directory, so a widened directory never takes a new one.
    - Then `qargi feature merge NAME BRANCH`, `qargi local clean RUN`, and `qargi branch prune --agents` to delete merged `agent/*`
      branches (at once, no token: see Pruning merged branches). Run `qargi local verify RUN` on every returned run before merging any of them. Verify and clean accept and name
      qargi's own moves (`develop moved by qargi feature finish`, a fetch, the parking branch fast-forwarded to develop), so a run

@@ -1250,6 +1250,21 @@ class Skills(HookCase):
             r = self.bash(c)
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
+    def test_refuses_review_widen_to_a_member(self):
+        """qargi review widen records in the lead's registry that the lead accepts paths outside a run's SCOPE: the lead's, declared in LEAD_VERBS like review apply,
+        so a member cannot widen its own scope. Reading the reviews (review check) and talking about it stays allowed."""
+        for form in ("qargi review widen %s", "/opt/q/bin/qargi review widen %s", "sudo qargi review widen %s", "bash -c 'qargi review widen %s'", "env FOO=1 qargi review widen %s",
+                     "cd src && qargi review widen %s", "echo $(qargi review widen %s)", "true && qargi review widen %s", "eval 'qargi review widen %s'",
+                     "qargi 'review' 'widen' %s", "xargs qargi review widen %s"):
+            for tail in ("/tmp/r --scope docs --why x", "/tmp/r --scope lib/a.sh --scope b --why 'the lead set it too narrowly'"):
+                c = form % tail
+                r = self.bash(c)
+                self.assertEqual(r.returncode, 2, c)
+                self.assertIn("qargi review widen is the lead's", r.stderr, c)
+        for c in ("echo qargi review widen", "grep -n 'review widen' lib/commands.py", "qargi review check /tmp/r"):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
     def test_refuses_provider_accept_to_a_member(self):
         for form in ("qargi provider accept claude --surface cloud --no-barrier --asked x", "/opt/q/bin/qargi provider accept claude --surface local --no-barrier",
                      "sudo qargi provider accept nobarrier", "bash -c 'qargi provider accept claude --surface cloud'", "env FOO=1 qargi provider accept x",

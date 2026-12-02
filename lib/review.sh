@@ -12,6 +12,8 @@
 #       directory still exists (apply that), and once applied (the saved copy records it, as RUN/applied does).
 #   review.sh save RUN [--force]                              the final message of a read-only run (standard input) stored as RUN/out/report.md, with a minimal
 #       manifest.json when OUT has none; the lead's, for a member whose file tool was refused. No overwrite of a report without --force.
+#   review.sh widen RUN_DIR --scope PATH [--scope PATH]... --why TEXT   the lead accepts paths outside the run's SCOPE: a record in its registry line
+#       (scope_widened) that check and apply honour and print; task.md and the member's manifest are never written.
 #
 # The project of apply is the run's, from the lead's registry (the one local prepare recorded), whatever the current directory or QARGI_PROJECT says; --project must
 # agree with it (a mismatch is refused), and a run that records no project needs --project. check and save, like local verify and clean, look no project up.
@@ -74,8 +76,8 @@ scrub_trailer_hit() {
 scrub_first_lines() {
   printf '%s\n' "$1" | LC_ALL=C tr -d '\000-\010\013-\037\177' | sed -e '/^[[:space:]]*$/d' | head -n 3 | awk 'NR > 1 {printf " | "} {printf "%s", $0}' | cut -c1-300
 }
-# scrub_run RUN OUT [FILES] -> prints the one verdict line and returns 0 (ok) or 1 (FAIL). The series (OUT/patches, applied with git am on the commit the run's base
-# branch had at prepare, as review apply applies it) is made in a throw-away shared clone of the run's repository (the registry's, never the run directory's):
+# scrub_run RUN OUT [FILES] -> prints the one verdict line and returns 0 (ok) or 1 (FAIL). The series (OUT/patches, applied with git am --keep-cr on the commit the run's
+# base branch had at prepare, as review apply applies it) is made in a throw-away shared clone of the run's repository (the registry's, never the run directory's):
 # no worktree entry, branch or tag is made in the repository itself, so no temporary ref is left behind. The policy is checked on the applied commits first;
 # then the command runs in the clone, checked out at the tip, with QARGI_SCRUB_BASE and QARGI_SCRUB_TIP set to the range. FILES is where the run's refs.before and
 # bare.git are (default RUN; the saved copy for a run applied with --from-saved, whose directory is gone).
@@ -103,8 +105,9 @@ scrub_in() {
     echo "scrub: FAIL could not make a temporary checkout of ${sha:0:12}"; return 1
   fi
   for p in "${patches[@]}"; do
-    # the lead's hooks and signing do not run on a throw-away commit; the committer is a fixed one (the author is the patch's)
-    if ! git -C "$tmp/t" -c core.hooksPath=/dev/null -c commit.gpgsign=false -c user.name=qargi-scrub -c user.email=scrub@localhost am -q --3way "$p" >/dev/null 2>&1; then
+    # the lead's hooks and signing do not run on a throw-away commit; the committer is a fixed one (the author is the patch's). --keep-cr: the scrub sees the
+    # bytes the member committed (without it git am drops the CR of a line that ends in CRLF)
+    if ! git -C "$tmp/t" -c core.hooksPath=/dev/null -c commit.gpgsign=false -c user.name=qargi-scrub -c user.email=scrub@localhost am -q --3way --keep-cr "$p" >/dev/null 2>&1; then
       echo "scrub: FAIL $(basename "$p") does not apply on ${sha:0:12}"; return 1
     fi
   done
@@ -144,6 +147,9 @@ scrub_ok_clear() { rm -f -- "$(scrub_ok_file "$1")"; }
 scrub_ok_has() { # RUN OUT -> 0 when the record names this series
   local f; f=$(scrub_ok_file "$1"); [ -f "$f" ] && [ ! -L "$f" ] && [ "$(head -n 1 -- "$f" 2>/dev/null)" = "$(scrub_series_hash "$2")" ]
 }
+# widened_of RUN -> the records `qargi review widen` appended to the lead's registry line of RUN (scope_widened), as a compact JSON list; [] when there are none.
+# review check and review apply give it to review_check.py as QARGI_SCOPE_WIDENED: the paths it adds to the SCOPE of the task block are accepted, and each record is printed.
+widened_of() { local w; w=$(reg_json "$1" 'if (.scope_widened | type) == "array" then .scope_widened else [] end'); printf '%s\n' "${w:-[]}"; }
 
 verb=${1:-}; shift || true
 if [ "$verb" = check ]; then
@@ -161,6 +167,7 @@ if [ "$verb" = check ]; then
     esac
   done
   MCALL=''; ! member_call || MCALL=1
+  CLASS_RUN=''   # set below only for the lead's check of a run of its registry: an inherited value never names the run whose records are read
   if [ -z "$MCALL" ] && [ -n "$SRUN" ] && [ -f "$SRUN/refs.before" ] && [ -f "$SRUN/ability" ]; then
     reg_load
     CLASS_RUN=$SRUN
@@ -189,7 +196,9 @@ if [ "$verb" = check ]; then
   # review_check.py through a file of the state, the rest from the registry's line of the run. Evidence only: the exit status below is the check's.
   HFACTS=''
   if [ -z "$MCALL" ] && [ -n "${CLASS_RUN:-}" ]; then HFACTS=$(mktemp "$DA_STATE/.review-facts.XXXXXX" 2>/dev/null) || HFACTS=''; fi
-  rc=0; QARGI_REVIEW_FACTS=$HFACTS python3 -I "$(dirname "$0")/review_check.py" "$@" || rc=$?
+  # the paths `qargi review widen` added to the SCOPE of a run of the lead's registry, from its registry line only (always set: an inherited value never counts)
+  WIDENED=''; if [ -z "$MCALL" ] && [ -n "${CLASS_RUN:-}" ]; then WIDENED=$(widened_of "$CLASS_RUN"); fi
+  rc=0; QARGI_REVIEW_FACTS=$HFACTS QARGI_SCOPE_WIDENED=$WIDENED python3 -I "$(dirname "$0")/review_check.py" "$@" || rc=$?
   if [ -n "$HFACTS" ]; then
     if [ -s "$HFACTS" ]; then
       hproj=$(reg_get "$CLASS_RUN" project)
@@ -269,6 +278,158 @@ if [ "$verb" = save ]; then
   echo "next: qargi review check $SOUT --lead"
   exit 0
 fi
+if [ "$verb" = widen ]; then
+  # qargi review widen RUN_DIR --scope PATH [--scope PATH]... --why TEXT: the lead accepts paths outside the SCOPE it set at local prepare. One record (at, by, lead, old,
+  # new, added, why) is appended to scope_widened in the run's line of the lead's registry, under the registry's lock; RUN/task.md and the member's manifest are never
+  # written. review check and review apply then accept the added paths and print who widened the scope, when and why. It only adds paths (a path inside the scope already
+  # is not added, and none left is a refusal), and refuses a member, a run that is not the lead's, read-only, closed, cleaned or applied (or being applied), a run whose
+  # task block records no SCOPE, a path that is not a plain relative path, holds a pattern or reaches a protected location of the guard (a project's skills or agents
+  # directory, or a directory that holds one at the run's base), and an empty reason. A refusal changes nothing. What the series itself adds below a widened path in
+  # such a location is failed by review_check.py.
+  WRUN='' WWHY='' WHY_SET='' WADD=()
+  WUSE='usage: qargi review widen RUN_DIR --scope PATH [--scope PATH]... --why TEXT'
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --scope) need_val "$1" $#; WADD+=("$2"); shift 2;;
+      --why) need_val "$1" $#; WWHY=$2; WHY_SET=1; shift 2;;
+      -*) usage_die "unknown option $1 ($WUSE)";;
+      *) [ -z "$WRUN" ] || usage_die "unexpected argument $1 ($WUSE)"; WRUN=$1; shift;;
+    esac
+  done
+  [ -n "${WRUN%/}" ] && [ ${#WADD[@]} -gt 0 ] && [ -n "$WHY_SET" ] || usage_die "$WUSE"
+  # the lead's: the guard refuses the verb to a member, and so does the verb itself, for the member mark and for a call made from a directory in a run
+  if [ -n "${QARGI_MEMBER_RUN:-}" ] || member_call; then refuse widen-lead-only verb="review widen"; fi
+  WRUN=${WRUN%/}
+  [ -d "$WRUN" ] && [ ! -L "$WRUN" ] || fail "$WRUN is not a run directory (a link, or no such directory): nothing was changed"
+  RUN=$(readlink -f -- "$WRUN") || fail "no such run directory: $WRUN"
+  { [ -f "$RUN/refs.before" ] && [ -f "$RUN/ability" ] && case ${RUN##*/} in qargi.??????) true;; *) false;; esac; } \
+    || fail "$RUN is not a run prepared by qargi local prepare: nothing was changed"
+  reg_load; reg_has "$RUN" || fail "the lead's registry names no run $RUN (a directory a member made is not one): nothing was changed"
+  actor_run_check "review widen" "$RUN" || exit $?
+  # wrefuse REASON TEXT: the refusal of this widening, TEXT first (what exactly was refused), then the rule (lib/refusals.json widen-refused)
+  wrefuse() { echo "qargi: $2" >&2; refuse widen-refused verb="review widen" run="$RUN" reason="$1"; }
+  [[ $WWHY =~ [^[:space:]] ]] || wrefuse no-reason "--why is empty: say why the scope is widened (it is recorded and printed with every check of the run)"
+  [[ $WWHY != *[[:cntrl:]]* ]] || wrefuse no-reason "--why holds a control character (a line break, a tab): give the reason as one line"
+  [ "${#WWHY}" -le 500 ] || wrefuse no-reason "--why is longer than 500 characters: give the reason in short"
+  [ -z "$(reg_get "$RUN" cleaned)" ] || wrefuse taken-in "$RUN was cleaned: nothing of it is taken in any more"
+  [ -z "$(reg_get "$RUN" closed)" ] || wrefuse taken-in "$RUN is closed ($(reg_get "$RUN" closed_by)): its patches were taken in already"
+  RCLASS=$(run_class "$RUN") || exit 3
+  [ "$RCLASS" != read-only ] || wrefuse read-only "$RUN is a read-only run: its product is a report, which has no paths to limit"
+  # one lead verb on a run at a time: an apply holds this lock from before its check to its record, so the scope cannot change under it
+  lc_lock "$RUN" || exit 3
+  wid=${RUN##*/}
+  for f in "$DA_STATE/apply/$wid.json" "$RUN/applied" "$DA_STATE/runs/$wid/applied"; do
+    if [ -e "$f" ] || [ -L "$f" ]; then wrefuse taken-in "$RUN was applied, or an apply of it was started ($f): its series is taken in already"; fi
+  done
+  reg_load; [ -z "$(reg_get "$RUN" cleaned)$(reg_get "$RUN" closed)" ] || wrefuse taken-in "$RUN was closed or cleaned meanwhile"
+  # the run's base commit and the lead's repository (the registry's, never the run directory's): a directory that holds a protected location there is refused too
+  wrepo=$(reg_get "$RUN" repo) wsha=''
+  if [ -n "$wrepo" ]; then
+    if [ "$(reg_json "$RUN" 'has("lifecycle")')" = true ]; then wsha=$(lc_base_sha "$RUN") || exit 3
+    else wsha=$(awk -v b="refs/heads/$(reg_get "$RUN" base)" '$1=="local" && $2==b {print $3}' "$RUN/refs.before" 2>/dev/null | head -n 1); fi
+    [ -n "$wsha" ] || fail "cannot tell the base commit of $RUN, so cannot tell what the paths hold: nothing was changed"
+  fi
+  wold=$(widened_of "$RUN")
+  # the scope as it is (the SCOPE line of RUN/task.md, read as review_check.py reads it, and the paths earlier records added) and the paths given, checked
+  wcalc=$(python3 -I - "$(dirname "$0")" "$RUN/task.md" "$wold" "$wrepo" "$wsha" "${WADD[@]}" 7>&- <<'PY'
+import json, os, re, subprocess, sys
+lib, task, recs, repo, sha, given = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6:]
+sys.path.insert(0, lib)
+def stop(m, code=1):                    # 1: a failure; 3: a path refused, 4: no SCOPE, 5: nothing to add (the reason of widen-refused)
+    print("qargi: " + m, file=sys.stderr); sys.exit(code)
+try:
+    text = open(task, errors="replace").read()
+except OSError:
+    stop("%s cannot be read: the run's task block records no SCOPE to widen" % task, 4)
+m = re.search(r"(?m)^[ \t]*(?:[-*][ \t]+)?SCOPE:[ \t]*(.*)$", text)          # as review_check.py task_scope reads it
+scope = [p for p in re.split(r"[,\s]+", m.group(1)) if p] if m else []
+if scope in ([], ["none"]):
+    stop("the task block of the run records no SCOPE (review check then takes the member's own scope[]): there is nothing to widen", 4)
+for r in json.loads(recs or "[]"):
+    scope += [p for p in (r.get("added") or []) if isinstance(p, str) and p not in scope]
+def in_scope(path, sc):                                                      # as review_check.py in_scope
+    import fnmatch
+    for s in sc:
+        s = s[2:] if s.startswith("./") else s
+        if any(c in s for c in "*?["):
+            if fnmatch.fnmatchcase(path, s): return True
+        elif path == s.rstrip("/") or path.startswith(s.rstrip("/") + "/"): return True
+    return False
+import guard
+try:
+    held = [tuple(c) for c in guard.resource_dirs()[0]]
+except Exception as e:
+    stop("cannot tell the protected locations of the guard (%s)" % (" ".join(str(e).split())[:200] or type(e).__name__))
+def reaches(comps, above=True):
+    """the protected location a path of these components is in or names, or (above) would hold by its name (the first component of one), or None"""
+    for c in held:
+        n = len(c)
+        if any(tuple(comps[k:k + n]) == c for k in range(len(comps) - n + 1)) or above and any(tuple(comps[-k:]) == c[:k] for k in range(1, min(n, len(comps)) + 1)):
+            return "/".join(c)
+    return None
+files = []
+if repo:
+    p = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "-z", "--name-only", sha], capture_output=True)
+    if p.returncode:
+        stop("cannot read the tree of the base commit %s in %s" % (sha[:12], repo))
+    files = [f.decode("utf-8", "surrogateescape") for f in p.stdout.split(b"\0") if f]
+added, inside = [], []
+for g in given:
+    p = g[2:] if g.startswith("./") else g
+    p = p.rstrip("/")
+    comps = p.split("/")
+    if not p or g.startswith("/") or re.search(r"[\s,\x00-\x1f\x7f]", g) or any(c in ("", ".", "..") for c in comps):
+        stop("--scope '%s': a path inside the repository, relative, with no space, comma, control character, empty, . or .. component in it" % g, 3)
+    if any(c in g for c in "*?["):
+        stop("--scope '%s' holds a pattern: write each path out (a file or a directory)" % g, 3)
+    if ".git" in comps:
+        stop("--scope '%s' names the repository's own git directory" % g, 3)
+    r = reaches(comps)
+    if r:
+        stop("--scope '%s' would include %s, a location the guard protects (installed skills or agent definitions): it is never widened to" % (g, r), 3)
+    for f in files:
+        if f == p or f.startswith(p + "/"):
+            if reaches(f.split("/"), above=False):
+                stop("--scope '%s' holds %s at the run's base, a location the guard protects (installed skills or agent definitions): it is never widened to" % (g, f), 3)
+    if in_scope(p, scope) or p in added:
+        inside.append(p)
+    else:
+        added.append(p)
+if not added:
+    stop("every path given is inside the SCOPE already (%s): nothing to widen" % ", ".join(scope), 5)
+print(json.dumps({"old": scope, "new": scope + added, "added": added, "inside": inside}))
+PY
+  ) || { wrc=$?; case $wrc in 3) wrefuse path "the path above is refused";; 4) wrefuse no-scope "the run's task block records no SCOPE";; 5) wrefuse nothing-to-add "no path is left to add";; *) fail "nothing was changed";; esac; }
+  wby=${QARGI_LEAD:-$(id -un 2>/dev/null || echo unknown)}
+  wrec=$(jq -c --arg at "$(now)" --arg by "$wby" --arg user "$(id -un 2>/dev/null || echo unknown)" --arg why "$WWHY" \
+    '{at:$at, by:$by, user:$user, old:.old, new:.new, added:.added, why:$why}' <<<"$wcalc") || fail "could not make the record: nothing was changed"
+  # appended to the run's line (every line of the run, as reg_mark marks them) under the registry's lock, written to a new file and renamed over the registry
+  wreg=$DA_STATE/local-runs.jsonl
+  ( umask 077; flock 9 || exit 1
+    tmp=$(mktemp "$wreg.tmp.XXXXXX") || exit 1; n=0
+    while IFS= read -r line || [ -n "$line" ]; do
+      case $line in
+        *"$wid"*)
+          r=$(jq -r 'if type == "object" and (.run | type) == "string" then .run else empty end' <<<"$line" 2>/dev/null) || r=''
+          if [ -n "$r" ] && [ "$(readlink -m -- "$r" 2>/dev/null)" = "$RUN" ]; then
+            line=$(jq -c --argjson w "$wrec" '.scope_widened = ((if (.scope_widened | type) == "array" then .scope_widened else [] end) + [$w])' <<<"$line") || { rm -f -- "$tmp"; exit 1; }
+            n=$((n + 1))
+          fi;;
+      esac
+      printf '%s\n' "$line"
+    done < "$wreg" > "$tmp"
+    [ "$n" -gt 0 ] && chmod 600 "$tmp" && mv -f -- "$tmp" "$wreg" || { rm -f -- "$tmp"; exit 1; }
+  ) 9> "$wreg.lock" || fail "could not record the widened scope in $wreg: nothing was changed"
+  audit_log "review:widen" "$RUN +$(jq -r '.added | join(",")' <<<"$wrec"): $WWHY"
+  echo "widened the SCOPE of $RUN by $wby: added $(jq -r '.added | join(", ")' <<<"$wrec")"
+  echo "  old: $(jq -r '.old | join(", ")' <<<"$wrec")"
+  echo "  new: $(jq -r '.new | join(", ")' <<<"$wrec")"
+  echo "  why: $WWHY"
+  [ "$(jq -r '.inside | length' <<<"$wcalc")" = 0 ] || echo "  inside the SCOPE already, not added: $(jq -r '.inside | join(", ")' <<<"$wcalc")"
+  echo "recorded in the lead's registry; $RUN/task.md and the member's manifest are unchanged"
+  echo "next: qargi review check $RUN/out"
+  exit 0
+fi
 # pick_author: AUTH_MODE (reset | keep), AUTH ("Name <email>") and AUTH_SRC (where it comes from, or why the member's author stays) from the run's answers.
 # review.keep_author true keeps the member's author; else git.author, else the repository's user.name/user.email; with none of them the member's stays.
 # Both answers are checked as `project validate` checks them: a hand-edited file that breaks them is refused before anything is applied.
@@ -298,14 +459,14 @@ pick_author() {
   fi
   AUTH_SRC='no answer git.author and no user.name and user.email in the repository'
 }
-# apply_series WT PATCH...: git am of each patch in the worktree, in order; with AUTH_MODE=reset every applied commit then has its author set to AUTH
-# (the date stays, the committer is what git am used). MEMBERS gets the distinct authors the patches carried. On failure FAIL is the patch and
-# FAILMSG says what failed (a patch that does not apply is aborted, so the worktree is left clean).
+# apply_series WT PATCH...: git am --keep-cr of each patch in the worktree, in order (without --keep-cr git am drops the CR of a line that ends in CRLF, and the
+# file is no longer the member's); with AUTH_MODE=reset every applied commit then has its author set to AUTH (the date stays, the committer is what git am used).
+# MEMBERS gets the distinct authors the patches carried. On failure FAIL is the patch and FAILMSG says what failed (a patch that does not apply is aborted, so the worktree is left clean).
 apply_series() {
   local wt=$1 p m; shift
   MEMBERS='' failmsg=''
   for p in "$@"; do
-    if ! git -C "$wt" am -q --3way "$p" >/dev/null 2>&1; then fail=$p; failmsg="$(basename "$p") does not apply on $sha"; git -C "$wt" am --abort >/dev/null 2>&1 || true; return 0; fi
+    if ! git -C "$wt" am -q --3way --keep-cr "$p" >/dev/null 2>&1; then fail=$p; failmsg="$(basename "$p") does not apply on $sha"; git -C "$wt" am --abort >/dev/null 2>&1 || true; return 0; fi
     m=$(git -C "$wt" log -1 --format='%an <%ae>')
     case "; $MEMBERS;" in *"; $m;"*) ;; *) MEMBERS=${MEMBERS:+$MEMBERS; }$m;; esac
     if [ "$AUTH_MODE" = reset ] && [ "$m" != "$AUTH" ]; then
@@ -499,7 +660,8 @@ case $verb in
     [ ! -L "$SRC/applied" ] && { [ ! -e "$SRC/applied" ] || [ -f "$SRC/applied" ]; } || die "$SRC/applied is a link or not a plain file: a member put it there (look at the run; nothing was applied)"
     [ ! -f "$SRC/applied" ] || die "this run was applied already ($(cut -d' ' -f1 "$SRC/applied")): qargi feature merge, then qargi local clean $RUN"
     reg_load; [ -z "$(reg_get "$RUN" closed)" ] || die "this run was closed ($(reg_get "$RUN" closed_by)): its patches were applied by hand. qargi local clean $RUN removes it; nothing was applied"
-    python3 -I "$lib/review_check.py" "$SRC/out" || die "review check refuses $SRC/out: nothing was applied"
+    WIDENED=$(widened_of "$RUN")   # the paths qargi review widen added to the run's SCOPE (the lead's registry line), [] for none
+    QARGI_SCOPE_WIDENED=$WIDENED python3 -I "$lib/review_check.py" "$SRC/out" || die "review check refuses $SRC/out: nothing was applied"
     if [ -n "$SAVED" ]; then "$lib/local.sh" verify --saved "$SAVED" || die "local verify refuses the saved copy $SAVED: nothing was applied"
     else "$lib/local.sh" verify "$RUN" || die "local verify refuses $RUN: nothing was applied"; fi
     if [ "$LC_SCHEMA" = true ]; then
@@ -507,7 +669,7 @@ case $verb in
       # This is the lead-owned copy selected by private authority above. The
       # public/member check already guarded the live input; its marker names
       # that run, not this private copy.
-      env -u QARGI_MEMBER_RUN python3 -I "$lib/review_check.py" "$SRC/out" || die "review check refuses the accepted saved output"
+      env -u QARGI_MEMBER_RUN QARGI_SCOPE_WIDENED="$WIDENED" python3 -I "$lib/review_check.py" "$SRC/out" || die "review check refuses the accepted saved output"
     fi
     # the repository, the slug and the base are the lead's registry's (looked up by real path, so ./run and run/ are the same run), never the run directory's own files
     reg_load
@@ -582,5 +744,5 @@ case $verb in
     json_update "$amark" '.status = "built" | .tip = $t | .auth_line = $a | .npatch = ($n | tonumber)' --arg t "$tip" --arg a "$AUTH_LINE" --arg n "${#patches[@]}"
     npatch=${#patches[@]}
     apply_record;;
-  *) usage_die "usage: qargi review check OUT [--allow-empty] [--lead] | qargi review save RUN [--force] < MESSAGE | qargi review apply RUN_DIR|--from-saved ID [--branch BRANCH] [--project P]";;
+  *) usage_die "usage: qargi review check OUT [--allow-empty] [--lead] | qargi review save RUN [--force] < MESSAGE | qargi review apply RUN_DIR|--from-saved ID [--branch BRANCH] [--project P] | qargi review widen RUN_DIR --scope PATH [--scope PATH]... --why TEXT";;
 esac
