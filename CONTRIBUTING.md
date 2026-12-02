@@ -64,6 +64,12 @@ tenth; it is re-recorded from the last whole-suite run) and the `covers` globs o
 steps whose `covers` match the files it changed (or whose command names a changed file), so a `full` step without `covers` is
 checked only in the whole run.
 
+A long file can run as several steps beside each other: a unittest file as one step per group of its TestCase classes
+(`python3 tests/test_x.py ClassA ClassB`), a shell file as one step per part it declares in a `PARTS="..."` line and takes as its first
+argument (`bash tests/test_x.sh PART`; without one it runs every part). Every name in an `if part NAME` block of such a file is in
+`PARTS` (its `part` helper stops the test on any other name). `tests/test_ci.py` fails when such a file has a class or a part that no
+step names, or that two steps name, or selects a part `PARTS` does not declare, so a class or a part added to it needs its step.
+
 CI (`.github/workflows/test.yml`) runs the fast tier and the covered steps on a pull request into a branch other than master (the
 label `full-suite` on the pull request runs the whole suite), and the whole suite in five shards on a push to develop, on a pull
 request into master and on a manual run; there is no scheduled run. The time limit of a job is computed from the budgets, as the

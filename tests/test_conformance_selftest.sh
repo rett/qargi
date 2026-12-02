@@ -5,8 +5,18 @@
 # write class's writable .git). Case 15 checks prepare's original-root plain-path refusal, diagnostics and parent snapshots;
 # runtime covers the symlink real-path branch only (not runtime plain paths or prepare real paths).
 # every successfully prepared command fixture retains its private request and marker.
-# Run: tests/test_conformance_selftest.sh
+# Run: tests/test_conformance_selftest.sh [PART]
 set -u
+# PART picks what runs: the suite runs the four parts as four steps beside each other (tests/suite.txt; tests/test_ci.py checks that it
+# names each once). adapters: the redirect probe, the validator, the three shipped runtimes, the faults of the broken fixture and of the
+# claude-platform adapter; codex: the faulty copies of codex, of local run and of its stub, and codex with an undated claim; hidden: case 15
+# with TMP not shown, under a scratch path with pattern characters and with a stray TMP in the hidden place; layouts: inline models, an
+# installed layout, a null adapter, the usage errors and a polluted environment. Every part runs the setup and checks that the run changed
+# no tracked file; without PART, all of them in order.
+PARTS="adapters codex hidden layouts"
+PART=${1:-all}
+[[ $PART =~ ^[a-z0-9-]+$ && " all $PARTS " == *" $PART "* ]] || { echo "usage: tests/test_conformance_selftest.sh [all|${PARTS// /|}]" >&2; exit 2; }
+part() { [[ " $PARTS " == *" $1 "* ]] || { echo "unknown part $1 (PARTS: $PARTS)" >&2; exit 2; }; [ "$PART" = all ] || [ "$PART" = "$1" ]; }   # a name not in PARTS stops the test
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
@@ -19,6 +29,7 @@ ROOT=$PWD
 BROKEN=tests/providers/broken
 tree_before=$(git status --porcelain --untracked-files=no tests lib 2>/dev/null; git diff tests lib 2>/dev/null | cksum)
 
+if part adapters; then
 # Probe the actual redirect helper in isolation; the registry-reader stand-in
 # supplies a trusted TMP distinct from the poisoned member mirror. No runtime is
 # started here. Unknown labels and failed operations must stop before OUT moves.
@@ -59,9 +70,12 @@ echo '{"error":"x"}' | $V resolve error >/dev/null && ok "validator accepts an e
 echo '{"surface":"local","class":"write","tool_call":{"tool":"Bash"}}' | $V barrier-check request >/dev/null && no "validator accepts a tool call with neither command nor path" || ok "validator wants a command or a path in a tool call"
 echo '{}' | $V nosuchverb response >/dev/null && no "validator accepts an unknown verb" || ok "validator refuses a verb the schema does not have"
 
+fi
+
 # the harness on the real adapter and on the fixture without a fault; the faults run side by side. The fixture is two runtimes of schema 2,
 # broken-local (the barrier and the member definition) and broken-cloud (the session verbs); each fault runs on the runtime that has the case.
 conf() { bash tests/conformance.sh "$@"; }
+if part adapters; then
 for rt in claude-code claude-platform codex; do
   conf "$rt" > "$T/$rt.out" 2>&1; rc=$?
   { [ $rc = 0 ] && ! grep -q '^FAIL' "$T/$rt.out"; } && ok "$rt passes" || { no "$rt does not pass: rc=$rc"; sed 's/^/     /' "$T/$rt.out"; }
@@ -116,6 +130,9 @@ for f in body override; do
   { [ $rc = 1 ] && grep -Eq '^FAIL +\[10\] ' "$T/m.$f.out" && [ "$(grep -E '^FAIL +\[' "$T/m.$f.out" | grep -Evc '^FAIL +\[(1|10)\] ')" = 0 ]; } && ok "a copy of the claude-platform adapter with the '$f' fault fails case 10" || { no "the '$f' fault is not caught by case 10 only: rc=$rc"; sed 's/^/     /' "$T/m.$f.out"; }
 done
 
+fi
+
+if part codex; then
 # the command cases 11 to 14 on faulty copies of the codex definition, of qargi local run (the tool tree copied, codex.json changed by a jq filter) and of its stub:
 # each fault fails exactly the cases it names, with the line that says why
 declare -A CXF=(
@@ -180,6 +197,9 @@ conf codex --tool "$T/cx.undated" > "$T/cx.undated.out" 2>&1; rc=$?
   && grep -Eq '^ok +\[14\] .*runs: write read-only;' "$T/cx.undated.out"; } \
   && ok "codex with an undated barrier claim: both classes still run in cases 12 and 14" || { no "codex undated: rc=$rc"; sed 's/^/     /' "$T/cx.undated.out"; }
 
+fi
+
+if part hidden; then
 # a copy of codex whose write class does not show TMP (shown.write is the clone and OUT): prepare still makes the run's TMP on disk, as RUN/tmp, when only TMP lies in the hidden
 # place, so case 15 expects the run to go on (TMP=RUN/tmp printed, one note, nothing made in the hidden place) and not a refusal; it failed when it expected one
 mkdir -p "$T/cx.notmp"; cp -R lib agents "$T/cx.notmp/"
@@ -209,6 +229,9 @@ for odd in plain "[sq]*odd"; do
     && ok "case 15 sees a stray qargi-run.* in the hidden place under a scratch path '$odd'" || { no "case 15 misses a stray TMP in the hidden place under '$odd': rc=$rc"; sed 's/^/     /' "$T/cx.stray.out"; }
 done
 
+fi
+
+if part layouts; then
 # a schema 2 definition whose models are inline (no catalog) is read the same way, and the effort rule is tried on its own models
 mkdir -p "$T/inline"; cp -R lib agents "$T/inline/"
 jq --slurpfile c lib/providers/catalogs/claude.json '.models = {pattern: $c[0].pattern, tiers: $c[0].tiers, effort: $c[0].effort}' \
@@ -244,6 +267,7 @@ TMPDIR=$T/tmp QARGI_CONF=/nonexistent QARGI_STATE=/nonexistent QARGI_TRANSPORT=/
   && TMPDIR=$T/tmp QARGI_CONF=/nonexistent QARGI_STATE=/nonexistent QARGI_TRANSPORT=/bin/false ANTHROPIC_API_KEY=x conf claude-code >/dev/null 2>&1 \
   && TMPDIR=$T/tmp QARGI_CONF=/nonexistent QARGI_STATE=/nonexistent QARGI_TRANSPORT=/bin/false OPENAI_API_KEY=x conf codex >/dev/null 2>&1 && ok "a polluted caller environment does not change the result" || no "pollution changed the result"
 [ -z "$(ls -A "$T/tmp")" ] && ok "the harness removes its temporary files" || no "temporary files left behind: $(ls "$T/tmp")"
+fi
 cd "$ROOT" || exit 1
 tree_after=$(git status --porcelain --untracked-files=no tests lib 2>/dev/null; git diff tests lib 2>/dev/null | cksum)
 [ "$tree_before" = "$tree_after" ] && ok "the run changes no tracked file" || no "a tracked file changed"

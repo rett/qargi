@@ -67,6 +67,8 @@ def setUpModule():
 
 
 class Integration(unittest.TestCase):
+    """The fixture of the tests below, with no test of its own: tests/suite.txt runs each class that extends it as a step."""
+
     def setUp(self):
         if SCRATCH is None:
             self.skipTest(SCRATCH_NOTE)
@@ -164,6 +166,35 @@ print('fixture transcript')
     def registry_row(self):
         rows = [json.loads(line) for line in (self.state / 'local-runs.jsonl').read_text().splitlines()]
         return next(r for r in rows if r['run'] == str(self.run))
+
+    @contextlib.contextmanager
+    def locked(self):
+        fd = self.store.open_lock()
+        if fd != 7:
+            os.dup2(fd, 7)
+            os.close(fd)
+        fcntl.flock(7, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            yield
+        finally:
+            os.close(7)
+
+    def verify(self):
+        return self.cmd("local", "verify", self.run)
+
+    def dispatch(self, **kw):
+        return self.cmd("local", "run", self.run, "--again", **kw)
+
+    def commit(self):
+        self.git("commit", "-q", "--allow-empty", "-m", "lead move")
+        return self.git("rev-parse", "HEAD")
+
+    def bytes_tree(self, path):
+        return {str(p.relative_to(path)): p.read_bytes() for p in path.rglob("*") if p.is_file() and not p.is_symlink()}
+
+
+class PrepareAndVerify(Integration):
+    """Prepare, the temporary directory of a run, retry and verification, and the runs of an earlier layout."""
 
     def test_runs_are_made_where_a_member_of_the_runtime_sees_them(self):
         self.prepare()
@@ -364,31 +395,6 @@ print('fixture transcript')
         self.cmd('local', 'clean', self.run, '--discard')
         self.assertFalse(tmp.exists() or self.run.exists())
 
-    @contextlib.contextmanager
-    def locked(self):
-        fd = self.store.open_lock()
-        if fd != 7:
-            os.dup2(fd, 7)
-            os.close(fd)
-        fcntl.flock(7, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        try:
-            yield
-        finally:
-            os.close(7)
-
-    def verify(self):
-        return self.cmd("local", "verify", self.run)
-
-    def dispatch(self, **kw):
-        return self.cmd("local", "run", self.run, "--again", **kw)
-
-    def commit(self):
-        self.git("commit", "-q", "--allow-empty", "-m", "lead move")
-        return self.git("rev-parse", "HEAD")
-
-    def bytes_tree(self, path):
-        return {str(p.relative_to(path)): p.read_bytes() for p in path.rglob("*") if p.is_file() and not p.is_symlink()}
-
     def test_retry_strict_and_original_authority_immutable(self):
         self.prepare()
         original = self.state_json()["prepared"]
@@ -549,6 +555,10 @@ print('fixture transcript')
         self.assertIsNone(self.state_json()["attempts"][-1]["dispatch"])
         self.cmd("local", "clean", self.run)
         self.assertFalse(Path(self.store.path).exists())
+
+
+class ApplyAndSignals(Integration):
+    """Clean receipts, saved generations, apply, signals to a running attempt and a clean that resumes."""
 
     def test_local_clean_writes_the_outcome_receipt_or_exits_3_with_the_run_kept(self):
         self.prepare("review")
@@ -1070,6 +1080,10 @@ A.save_product(s, Path(s.path + '/prepared.refs').read_bytes())
                 self.assertFalse(Path(self.store.path + ".clean").exists())
                 self.assertFalse((Path(self.store.area) / self.store.clean_name).exists())
                 self.assertIn("cleaned already", self.cmd("local", "clean", self.run))
+
+
+class Cleanup(Integration):
+    """Cleanup of the temporary directory and of replaced, removed or foreign runs, and dead owners."""
 
     def test_refused_clean_preserves_tmp_run_and_retained_review_generation(self):
         self.prepare('review')

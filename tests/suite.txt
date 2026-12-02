@@ -33,9 +33,16 @@ fast | par | 600 | 250 | bash tests/test_runtime_run.sh | lib/local.sh lib/revie
 fast | par | 300 | 20 | bash tests/conformance.sh claude-code
 fast | par | 300 | 8 | bash tests/conformance.sh claude-platform
 fast | par | 300 | 5 | bash tests/conformance.sh codex | lib/conformance/run.sh lib/conformance/cases.py lib/local_run.py lib/providers/codex.json lib/local.sh lib/lib.sh lib/attempts.py
-# The selftest runs fault cases concurrently, so it runs alone after the pool.
-# The whole run timed out the selftest at 432s; separate reruns on an idle machine passed in 380s (this feature) and 388s (develop), so its limit is raised for headroom; budget unchanged.
-full | serial | 900 | 179 | bash tests/test_conformance_selftest.sh
+# The selftest runs as four parts beside the pool (PART: adapters, codex, hidden, layouts; see the header of the file). It ran alone after the pool since its whole run
+# timed out at 432 s under contention, not because it needs the machine: each part works in its own scratch, the fault cases it runs side by side (at most 13 at once)
+# share nothing with another step, and every part checks that it changed no tracked file. Measured alone on this host, one part at a time with a scratch HOME, while
+# other members worked on it (load average 5 to 11): adapters 174 s, codex 315 s, hidden 285 s, layouts 196 s (the whole file 380 s on an idle machine, 750 s alone
+# after a whole run at -j 6). Timeouts at least 2.5x the time under load (the whole file took 2068 s at load 20 to 30, about twice its parts). The budgets share the 179 s the step had, in proportion to the measures: ceil(x * 1.1) would add
+# about 890 s, more than the time limit of the CI jobs (.github/workflows/test.yml, checked by tests/test_ci.py) has room for until the workflow follows.
+full | par | 1000 | 33 | bash tests/test_conformance_selftest.sh adapters
+full | par | 1700 | 59 | bash tests/test_conformance_selftest.sh codex
+full | par | 1500 | 53 | bash tests/test_conformance_selftest.sh hidden
+full | par | 1100 | 37 | bash tests/test_conformance_selftest.sh layouts
 full | par | 300 | 43 | python3 tests/test_tierplan.py | lib/tierplan.py
 fast | par | 300 | 22 | bash tests/test_tier_hook.sh
 full | par | 300 | 17 | bash tests/test_tier_packet.sh
@@ -119,15 +126,23 @@ fast | par | 300 | 2 | python3 tests/test_keep_files.py | lib/keep_files.py
 # Local list and clean over many runs (the work done once for all of them, the legacy run's one line, clean --applied --legacy): 50 checks over eight synthetic runs measured 24 s in a member run (not the reference machine); recorded 24 s, budget ceil(24 * 1.10) = 27 s.
 full | par | 300 | 75 | bash tests/test_local_bulk.sh | lib/local.sh lib/local_list.py lib/lib.sh lib/merged.py lib/legacy_runs.py lib/commands.py tests/test_local_bulk.sh
 fast | par | 60 | 4 | python3 tests/test_attempts.py | lib/attempts.py lib/local_run.py lib/prepared_request.py lib/lib.sh lib/paths.py lib/procenv.py bin/qargi tests/attempt_fixture.py
-# Measured by a member on this host (not the reference machine): 590 s alone, with TMPDIR on disk. A whole run beside other steps took 790 s (as the lead saw it), too near the old timeout of 900 s, so the timeout is raised to 1200 s. The budget stays at 195 s: the time limit of the CI jobs (.github/workflows/test.yml, checked by tests/test_ci.py) has no room for a larger one until the workflow follows.
-full | par | 1200 | 195 | python3 tests/test_attempt_integration.py | lib/attempts.py lib/local.sh lib/local_run.py lib/lib.sh lib/review.sh lib/lead_usage.py lib/marshal.sh tests/attempt_fixture.py tests/dummy_signin.py
-# Checkpoint1 e77c682: local_run exceeded 975s without assertion failures; the unchanged-tree
-# reduced-concurrency reproduction passed all cases in 748.49s. Serial scheduling mitigates contention
-# with a longer serial tail; it is neither a root-cause finding nor a universal performance guarantee.
-# Measured alone on the reference machine (this host, scratch HOME and TMPDIR under /var/tmp because codex refuses a scratch under /dev): 1173 s, all cases passing, since the codex sign-in lock and swap cases were added.
-# The whole run stopped it at 975 s, so the timeout is 2x the measure rounded up (2400 s). The budget stays at 222 s (the rule would give ceil(1173 * 1.10) = 1291 s): with it the CI jobs
-# would ask for 72 min of the 65-minute limit (tests/test_ci.py), so it follows when the limit is raised.
-full | serial | 2400 | 222 | bash tests/test_local_run.sh | lib/local*.sh lib/local*.py lib/prepared_request.py lib/procenv.py lib/review_check.py lib/lib.sh tests/inspection_cases.py tests/prepared_request_cases.py tests/attempt_fixture.py
+# tests/test_attempt_integration.py runs as three steps, one per class (its 55 cases are independent: each makes its own repository, state and runs in setUp). Measured
+# alone on this host, one class at a time with a scratch HOME, while other members worked on it (load average 4 to 6): PrepareAndVerify 159 s, ApplyAndSignals 159 s,
+# Cleanup 170 s (the whole file took 590 s alone and 790 s in a whole run before). Timeouts 1200 s, as the whole file had (PrepareAndVerify took 420 s at load 16 to 18). The budgets share the 195 s the step had, in
+# proportion to the measures: the time limit of the CI jobs (.github/workflows/test.yml, checked by tests/test_ci.py) has no room for ceil(x * 1.1) until the workflow follows.
+full | par | 1200 | 64 | python3 tests/test_attempt_integration.py PrepareAndVerify | lib/attempts.py lib/local.sh lib/local_run.py lib/lib.sh lib/review.sh lib/lead_usage.py lib/marshal.sh tests/attempt_fixture.py tests/dummy_signin.py
+full | par | 1200 | 64 | python3 tests/test_attempt_integration.py ApplyAndSignals | lib/attempts.py lib/local.sh lib/local_run.py lib/lib.sh lib/review.sh lib/lead_usage.py lib/marshal.sh tests/attempt_fixture.py tests/dummy_signin.py
+full | par | 1200 | 69 | python3 tests/test_attempt_integration.py Cleanup | lib/attempts.py lib/local.sh lib/local_run.py lib/lib.sh lib/review.sh lib/lead_usage.py lib/marshal.sh tests/attempt_fixture.py tests/dummy_signin.py
+# tests/test_local_run.sh runs as four parts beside the pool (PART: fake, codex, report, request; see the header of the file). It ran alone after the pool since a whole
+# run stopped it at 975 s (it took 1173 s alone): its length, about 250 starts of qargi local prepare, run, verify and review check of a few seconds each and the
+# prepared-request cases, not a need for the machine; each part makes its own scratch, home, repositories and runs. Measured alone on this host, one part at a time
+# with a scratch HOME, while other members worked on it: fake 450 s (load average 8 to 9), codex 338 s (11 to 18), report 280 s (8 to 11), request 258 s (6 to 8).
+# Timeouts at least 2.5x the time under load (fake took 873 s at load 18 to 31). The budgets share the 222 s the step had, in proportion to the measures: ceil(x * 1.1) would ask the CI jobs for more than the
+# time limit of .github/workflows/test.yml has room for (tests/test_ci.py), so they follow when the limit is raised.
+full | par | 2200 | 76 | bash tests/test_local_run.sh fake | lib/local*.sh lib/local*.py lib/prepared_request.py lib/procenv.py lib/review_check.py lib/lib.sh tests/inspection_cases.py tests/prepared_request_cases.py tests/attempt_fixture.py
+full | par | 1300 | 57 | bash tests/test_local_run.sh codex | lib/local*.sh lib/local*.py lib/prepared_request.py lib/procenv.py lib/review_check.py lib/lib.sh tests/inspection_cases.py tests/prepared_request_cases.py tests/attempt_fixture.py
+full | par | 1400 | 47 | bash tests/test_local_run.sh report | lib/local*.sh lib/local*.py lib/prepared_request.py lib/procenv.py lib/review_check.py lib/lib.sh tests/inspection_cases.py tests/prepared_request_cases.py tests/attempt_fixture.py
+full | par | 1300 | 44 | bash tests/test_local_run.sh request | lib/local*.sh lib/local*.py lib/prepared_request.py lib/procenv.py lib/review_check.py lib/lib.sh tests/inspection_cases.py tests/prepared_request_cases.py tests/attempt_fixture.py
 # A private copy of the members' sign-in (dispatch.home.link[].private), its automatic refresh, the lane lock of a plain link (it outlives a killed runner, a replaced file is noticed), the holder line, --wait and local list --lanes: 94 cases, about 100 local prepare and run starts; 345 s alone on this host (not the reference machine) before the review rework of the lane, 410 s after it with a little load beside it, so the budget (380 s, unchanged here) is re-recorded from the next whole run; the timeout 1200 s.
 full | par | 1200 | 382 | bash tests/test_signin_copy.sh | lib/local*.sh lib/local*.py lib/lane.py lib/provider.py lib/providers/* lib/refusals.json lib/refusal.py tests/fixtures.sh tests/attempt_fixture.py
 full | par | 300 | 37 | bash tests/test_taskblock.sh | lib/local.sh lib/done_words.py lib/review_check.py roles/*/ROLE.md tests/golden/taskblock-*.md
@@ -138,9 +153,12 @@ full | par | 300 | 3 | python3 tests/test_skill_frontmatter.py | packs/skills/*/
 fast | par | 300 | 9 | python3 tests/test_packs_check.py | lib/packs*.sh lib/packs*.py lib/conformance/review.py
 fast | par | 300 | 3 | python3 tests/test_packs_mcp.py | lib/packs_mcp.py lib/packs_check.py lib/packs.sh lib/providers/claude-code.json
 full | par | 882 | 204 | bash tests/test_packs_render.sh | lib/packs*.sh lib/packs*.py
-# Target duration 839s aggregates the earlier 23-case run, its separately timed added case and the four lead regressions.
-# Final combined 28-case timing is recorded independently in the lead gate receipt.
-full | par | 2200 | 923 | python3 tests/test_pack_targets.py | lib/provider.py lib/packs.sh lib/packs_render.py lib/packs_link.py lib/packs_audit.py lib/packs_compat.py lib/packs_check.py lib/packs_mcp.py lib/linker.py lib/paths.py lib/project_link.py lib/commands.py lib/providers/claude-code.json
+# tests/test_pack_targets.py runs as three steps, one per class (its 28 cases are independent: each makes its own fixture in setUp). Measured alone on this host,
+# one class at a time with a scratch HOME, while other members worked on it (load average 5 to 8): TokensAndApproval 264 s, Cleanup 206 s, SecondaryTargets 178 s
+# (the whole file 714 s the same way at load 1 to 11). Budgets ceil(x * 1.1); timeouts at least 2.5x twice the measure (the time under heavy load).
+full | par | 1400 | 291 | python3 tests/test_pack_targets.py TokensAndApproval | lib/provider.py lib/packs.sh lib/packs_render.py lib/packs_link.py lib/packs_audit.py lib/packs_compat.py lib/packs_check.py lib/packs_mcp.py lib/linker.py lib/paths.py lib/project_link.py lib/commands.py lib/providers/claude-code.json
+full | par | 1100 | 227 | python3 tests/test_pack_targets.py Cleanup | lib/provider.py lib/packs.sh lib/packs_render.py lib/packs_link.py lib/packs_audit.py lib/packs_compat.py lib/packs_check.py lib/packs_mcp.py lib/linker.py lib/paths.py lib/project_link.py lib/commands.py lib/providers/claude-code.json
+full | par | 900 | 196 | python3 tests/test_pack_targets.py SecondaryTargets | lib/provider.py lib/packs.sh lib/packs_render.py lib/packs_link.py lib/packs_audit.py lib/packs_compat.py lib/packs_check.py lib/packs_mcp.py lib/linker.py lib/paths.py lib/project_link.py lib/commands.py lib/providers/claude-code.json
 full | par | 804 | 214 | bash tests/test_packs_link.sh | lib/packs*.sh lib/packs*.py
 fast | par | 300 | 20 | bash tests/test_linker.sh | lib/linker.py
 full | par | 1038 | 313 | bash tests/test_packs_audit.sh | lib/packs*.sh lib/packs*.py
