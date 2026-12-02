@@ -467,7 +467,7 @@ site_dest() {
   # jq reads bytes that are not UTF-8 as U+FFFD, so two such addresses would read alike in SD_DEST: one that does not come back as it went in is refused, before a plan or an apply
   for u in ${SD_RAW[@]+"${SD_RAW[@]}"}; do
     [ "$(printf '%s' "$u" | jq -Rrj .)" = "$u" ] \
-      || die "a push address of origin is not valid UTF-8, so it cannot be bound to the approval of the site push (the plan and its token would read it as they read an address that differs from it only in those bytes): nothing was pushed. Give origin push addresses that are valid UTF-8 (git -C $REPO remote get-url --push --all origin lists them)"
+      || fail "a push address of origin is not valid UTF-8, so it cannot be bound to the approval of the site push (the plan and its token would read it as they read an address that differs from it only in those bytes): nothing was pushed. Give origin push addresses that are valid UTF-8 (git -C $REPO remote get-url --push --all origin lists them)"
   done
   SD_DEST=$(for u in ${SD_RAW[@]+"${SD_RAW[@]}"}; do dest_spell "$u"; done | LC_ALL=C sort -u | jq -R . | jq -sc .)
   SD_SHOW=$(jq -r 'map(@sh) | join(" ")' <<<"$SD_DEST")
