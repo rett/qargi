@@ -5114,6 +5114,30 @@ class RunRecord(HookCase):
                  if r.returncode != 0 and not c.startswith("cp ability")]
         self.assertEqual(wrong, [])
 
+    def test_a_glob_that_matches_a_link_to_the_record_is_the_record(self):
+        """A glob that matches a link to a record file is checked as the link written out is: with a link lnk in the clone to the run's ability, `printf x > l*`
+        was allowed while `printf x > lnk` was refused (the glob's names were compared with the record's, and the link not followed). Also a link to the run
+        directory as the target of a copy, and a link among 5000 plain files. (In a directory of the clone of its own: the fixture's clone links to the library.)"""
+        w = os.path.join(self.clone, "w")
+        os.makedirs(os.path.join(w, "src"))
+        os.symlink(os.path.join(self.run_dir, "ability"), os.path.join(w, "lnk"))
+        os.symlink(self.run_dir, os.path.join(w, "rl"))
+        big = os.path.join(w, "big")
+        os.makedirs(big)
+        for k in range(5000):
+            open(os.path.join(big, "f%04d" % k), "w").close()
+        os.symlink(os.path.join(self.run_dir, "refs.before"), os.path.join(big, "f2500x"))
+        refused = ("printf x > l*", "printf x > ln?", "printf x > lnk", "cp /etc/hostname l*", "tee l* < /dev/null", "rm -f l*", "sed -i s/a/b/ ln?", "mv ln? /tmp/gone",
+                   "cp -r src/. r?", "tee big/* < /dev/null", "printf x > big/f2500*", "rm -f big/f25*")
+        for c, r in self.table(refused, cwd=w, cls=None):
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("[member-run-record]", r.stderr, c)
+        allowed = ("cat l*", "ls ln?", "grep -n x ln?", "printf x > s*/new.go", "tee big/f00* < /dev/null", "rm -f big/f1*")
+        for c, r in self.table(allowed, cwd=w, cls=None):
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+        with open(os.path.join(self.run_dir, "ability")) as f:
+            self.assertEqual(f.read(), "build\n")
+
     def test_a_glob_that_names_no_record_file_here_is_not_the_record(self):
         for c in ("rm -rf clone/build/*", "rm -f clone/*.o", "echo x > clone/n*.txt", "rm -f out/ab*"):
             self.assertEqual(self.call("Bash", {"command": c}, self.run_dir, None).returncode, 0, c)

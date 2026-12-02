@@ -2401,11 +2401,12 @@ def glob_pattern(word, here, view=(unmask, globform)):
     return os.path.join(re.sub(r"([*?\[])", r"[\1]", real), pattern(word[len(head):].lstrip("/")))
 
 
-def unreadable_target(what, dest, here):
+def unreadable_target(what, dest, here, whole=True):
     """The reason a file that a command writes or takes away cannot be read from its name, or None. The shell expands a variable, a substitution, a
     brace and a glob, and the guard does not, so a name that holds one is judged by what it could be (a variable the environment has is expanded first):
     a command that makes or replaces its file (OVERWRITES) is refused when a variable or a substitution builds the file name; any command is refused when the
-    name is a record file of the run (RUN_CONTROL) in a directory the guard cannot read, or a glob that matches one (`> abilit?`)."""
+    name is a record file of the run (RUN_CONTROL) in a directory the guard cannot read, or a glob that matches one (`> abilit?`), by its name or by the path
+    a link it matches leads to (glob_record; whole: the word is the target of a write, which may not be the run directory either)."""
     if DEVICE.match(dest):
         return None
     for cand in brace_expand(dest):
@@ -2428,6 +2429,26 @@ def unreadable_target(what, dest, here):
         if hit:
             return coded(OwnReason("%s on %s could name %s, a record of the run (the coordinator wrote it), through a glob, a variable or a substitution the guard cannot read; "
                                    "write the path out" % (what, dest, hit[0])), "member-run-record")
+        why = glob_record(cand, here, whole)
+        if why:
+            return why
+    return None
+
+
+def glob_record(word, here, whole):
+    """The refusal of a glob word one of whose matches is a record of a run, else None: each path the glob matches is read as its real path (glob_walk, the links
+    among the matches followed: `> l*` with a link lnk in the clone to the run's ability) and checked as the path written out is (control_refusal, and for the
+    target of a write, whole, run_dir_refusal). The plain entries the last component matches are checked in a run directory or below a link; elsewhere their
+    names are the ones unreadable_target compared with the record's."""
+    views = private_views(word)
+    for c in dict.fromkeys((expand_path(word, True), expand_path(word, False))):      # each reading of the word (see expand_path)
+        if UNKNOWN.search(c) and "$" not in c and "`" not in c:
+            for view in views:
+                for got, real in glob_walk(glob_pattern(c, here, view), keep=lambda d, linked: True if linked or is_run(d) else None, missing=True):
+                    tick()
+                    why = control_refusal(real) or (run_dir_refusal(real) if whole else None)
+                    if why:
+                        return why
     return None
 
 
@@ -2546,7 +2567,7 @@ def review_segment(toks, i, here, text=""):
         if prog == "find" and not any(t in FIND_ACTIONS for t in rest):
             files = []
         for a in files[:200]:
-            why = unreadable_target(prog + " (operand)", a, here) or control_refusal(resolve(here, a))
+            why = unreadable_target(prog + " (operand)", a, here, False) or control_refusal(resolve(here, a))
             if why:
                 return why
             if prog in DESTRUCTIVE | {"find"}:
