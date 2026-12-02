@@ -11,10 +11,10 @@ cd "$(dirname "$0")/.." || exit 1
 T=$(mktemp -d); trap 'rm -rf "$T" "$HERMETIC"' EXIT; fail=0
 # the functions under test, taken from the script itself; they run in a bash whose $0 is lib/local.sh, so that they find lib/keep_files.py
 { sed -n '/^fail() {/p' lib/lib.sh
-  sed -n '/^KEEP_LIMIT=/p; /^KEEP_PLAIN=/p; /^discard_hint() {/p; /^gen_tag() {/p; /^KEPT_JSON=/p' lib/local.sh
-  sed -n '/^kept_sha() {.*}$/p; /^kept_dirs_plain() {/,/^}/p; /^kept_entries() {/,/^}/p; /^gen_digest() {/,/^}/p; /^keep_side_files() {/,/^}/p' lib/local.sh
+  sed -n '/^KEEP_LIMIT=/p; /^KEEP_PLAIN=/p; /^KEEP_HELD=/p; /^discard_hint() {/p; /^gen_tag() {/p; /^KEPT_JSON=/p' lib/local.sh
+  sed -n '/^kept_sha() {.*}$/p; /^kept_dirs_plain() {/,/^}/p; /^kept_held() {/,/^}/p; /^kept_entries() {/,/^}/p; /^gen_digest() {/,/^}/p; /^keep_side_files() {/,/^}/p' lib/local.sh
 } > "$T/fns.sh"
-for f in fail discard_hint gen_tag kept_dirs_plain kept_sha kept_entries gen_digest keep_side_files; do
+for f in fail discard_hint gen_tag kept_held kept_dirs_plain kept_sha kept_entries gen_digest keep_side_files; do
   grep -q "^$f() {" "$T/fns.sh" || no "lib/local.sh (or lib/lib.sh) has no function $f to test"
 done
 # unit CODE ARG...: runs CODE with the functions loaded and ARG... as its $1..., DA_STATE=$T/s, under set -u as lib/lib.sh sets it, in a bash whose
@@ -89,6 +89,30 @@ rm -rf "${T:?}/pybin" "$T/s/runs-kept"; rm -f "$OUT/two.txt"
 { [ "$rc" = 0 ] && grep -qx 'returned 0' <<<"$out" && [ "$(grep -cxF 'qargi: warning: D was not synced: its file system does not sync a directory (Invalid argument)' <<<"$out")" = 1 ] \
   && grep -q '^kept two.txt: copied to ' <<<"$out"; } \
   && ok "the warning of a copy that was made is shown to the lead, once, and the files are kept" || no "copy warning (rc=$rc): $out"
+
+# keeping again by the decision of a discard (a plain resume of one, KEEP_HELD = the kept_files of its intent): a file the discard kept is kept by the plain rules, so a copy
+# of it that cannot be made, a runs-kept that is a link and a generation that cannot be listed stop with nothing removed; a file it did not keep is dropped again
+PSHA=$(sha256sum < "$OUT/proposed.diff" | cut -d' ' -f1)
+mkdir -p "$T/s/runs-kept/qargi.abcdef"; chmod 500 "$T/s/runs-kept/qargi.abcdef"
+out=$(unit 'KEEP_HELD=$3; keep_side_files "$1" 1 live "$2"; echo "returned $?"' "$RUN" "$OUT" "[[\"proposed.diff\",\"$PSHA\"]]" 2>&1); rc=$?
+{ [ "$rc" = 1 ] && ! grep -q '^returned' <<<"$out" && grep -qF "could not keep proposed.diff in $T/s/runs-kept/qargi.abcdef" <<<"$out" && grep -qF 'nothing was removed' <<<"$out"; } \
+  && ok "kept again by a discard's decision, a file the discard kept whose copy cannot be made stops the clean with nothing removed" || no "held copy failure (rc=$rc): $out"
+out=$(unit 'KEEP_HELD=null; keep_side_files "$1" 1 live "$2"; echo "returned $?"' "$RUN" "$OUT" 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -qF "could not keep proposed.diff in" <<<"$out"; } \
+  && ok "and so does any file when the intent records no names (null)" || no "held copy failure, null (rc=$rc): $out"
+out=$(unit 'KEEP_HELD=$3; keep_side_files "$1" 1 live "$2"; echo "returned $?"' "$RUN" "$OUT" "[[\"other.diff\",\"$PSHA\"],[\"proposed.diff\",\"0\"]]" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -qx 'returned 0' <<<"$out" && grep -qF "qargi: warning: could not keep proposed.diff in $T/s/runs-kept/qargi.abcdef" <<<"$out"; } \
+  && ok "a file the discard did not keep (no recorded name of it with its bytes) is dropped again with a warning" || no "unheld copy failure (rc=$rc): $out"
+chmod 700 "$T/s/runs-kept/qargi.abcdef"; rm -rf "$T/s/runs-kept"
+mkdir -p "$T/kept-real"; ln -s "$T/kept-real" "$T/s/runs-kept"
+out=$(unit 'KEEP_HELD=$3; keep_side_files "$1" 1 live "$2"; echo "returned $?"' "$RUN" "$OUT" "[[\"proposed.diff\",\"$PSHA\"]]" 2>&1); rc=$?
+rm -f "$T/s/runs-kept"
+{ [ "$rc" = 1 ] && grep -qF "$T/s/runs-kept is a link, so nothing can be kept in it: nothing was removed" <<<"$out" && [ -z "$(ls -A "$T/kept-real")" ]; } \
+  && ok "a runs-kept that is a link stops it too when a file the discard kept is to be kept again" || no "held, runs-kept link (rc=$rc): $out"
+rm -rf "$T/kept-real"
+out=$(unit "$WRAP"'; KEEP_HELD=$3; keep_side_files "$1" 1 live "$2"; echo "returned $?"' "$RUN" "$OUT" "[[\"proposed.diff\",\"$PSHA\"]]" 2>&1); rc=$?
+{ [ "$rc" = 1 ] && ! grep -q '^returned' <<<"$out" && grep -qF "could not list everything in $OUT in $T/s" <<<"$out" && [ ! -e "$T/s/runs-kept" ]; } \
+  && ok "and so does a generation that cannot be listed again" || no "held, unwritable list (rc=$rc): $out"
 
 # the same functions with nothing in the way keep the file
 out=$(unit 'keep_side_files "$1" "" live "$2"; echo "returned $?"' "$RUN" "$OUT" 2>&1); rc=$?

@@ -353,6 +353,22 @@ KEEP_LIMIT=$((64 * 1024 * 1024))
 # where --discard is refused
 KEEP_PLAIN=''
 discard_hint() { [ -n "$KEEP_PLAIN" ] || printf ' (%s)' "$1"; }
+# KEEP_HELD: set, for keep_side_files, by a plain resume that keeps again by the decision of a cleanup begun as a discard, to what its intent records as kept (kept_files: a
+# list of [DEST, sha256], or null when it records no names). A file the discard kept is kept by the plain rules: a copy of it that cannot be made again, or a generation
+# that cannot be listed again, stops the clean with nothing removed; only what the discard dropped is dropped again.
+KEEP_HELD=''
+# kept_held REL LABEL SHA: succeeds when KEEP_HELD says the file REL of the generation LABEL with the bytes SHA was kept: a recorded name that is REL, REL.LABEL or
+# REL.LABEL.N (the names a copy takes) holds those bytes. A list of no names (null), or one that cannot be read, holds every file
+kept_held() {
+  local d s
+  [ -n "$KEEP_HELD" ] || return 1
+  jq -e 'type == "array" and all(.[]; type == "array" and length == 2 and all(.[]; type == "string"))' <<<"$KEEP_HELD" >/dev/null 2>&1 || return 0
+  while IFS= read -r -d '' d && IFS= read -r -d '' s; do
+    [ "$s" = "$3" ] || continue
+    case $d in "$1" | "$1.$2" | "$1.$2".*) return 0 ;; esac
+  done < <(jq -j '.[] | .[0], "\u0000", .[1], "\u0000"' <<<"$KEEP_HELD" 2>/dev/null)
+  return 1
+}
 # kept_dirs_plain DEST REL: succeeds when neither runs-kept, nor DEST, nor a directory of REL below DEST is a link, so that what is there can be read without following one
 kept_dirs_plain() {
   local d=$1 r=$2
@@ -397,8 +413,8 @@ KEPT_JSON='{}'
 KEPT_FILES='[]'
 keep_side_files() {
   local run=$1 discard=${2:-} id dest sz why nm tag nk=0 i g n ng lab out rel sha dst dn what multi='' kw=''
-  local lines=() gens=() cr=() cn=() ct=() cs=() cd=() ca=() ch=() kf=() rg=() rrel=() rsz=() rhash=() kd=()
-  local errs='' sofar='' res view kj='{}' ent crc ck cand k whole fin rerr='' werr=''
+  local lines=() gens=() cr=() cn=() ct=() cs=() cd=() ca=() ch=() cgl=() kf=() rg=() rrel=() rsz=() rhash=() kd=()
+  local errs='' sofar='' res view kj='{}' ent crc ck cand k whole fin rerr='' werr='' held=''
   local -A names=() firsts=() used=() had=() big=() warned=()
   shift 2
   id=${run##*/}; dest=$DA_STATE/runs-kept/$id
@@ -432,7 +448,7 @@ keep_side_files() {
   if [ -n "$errs" ]; then
     errs=$(printf '%s\n' "$errs" | LC_ALL=C tr -d '\000-\011\013-\037\177' | head -n 10)
     n=$(printf '%s\n' "$errs" | grep -c .)
-    if [ -z "$discard" ]; then
+    if [ -z "$discard" ] || [ -n "$KEEP_HELD" ]; then   # a generation that holds a file a discard kept is no less to keep for being unlisted now
       rm -rf -- "$kw"
       # the fix the header names is that of the cause: what cannot be read in the output, a list that the state directory could not take, or both
       if [ -z "$rerr" ]; then
@@ -490,7 +506,7 @@ $errs"
     fi
     dst=$cand
     firsts["k:$rel"]=1; used["k:$dst"]=1; had["k:$sha $rel"]=1
-    cr+=("$rel"); cn+=("$nm"); ct+=("$tag"); cs+=("$out"); cd+=("$dst"); ca+=("$ck"); ch+=("$sha")
+    cr+=("$rel"); cn+=("$nm"); ct+=("$tag"); cs+=("$out"); cd+=("$dst"); ca+=("$ck"); ch+=("$sha"); cgl+=("$lab")
   done
   for ((g = 0; g < ng; g++)); do [ -z "${kd[g]:-}" ] || kj=$(jq -c --arg l "${gens[2 * g]}" --arg d "${kd[g]}" '. + {($l): $d}' <<<"$kj") || kj='{}'; done
   rm -rf -- "$kw"
@@ -500,7 +516,8 @@ $errs"
   if [ -L "$DA_STATE/runs-kept" ]; then why="$DA_STATE/runs-kept is a link, so nothing can be kept in it"
   elif [ -L "$dest" ]; then why="$dest is a link, so nothing can be kept in it"; fi
   if [ -n "$why" ]; then
-    [ -z "$discard" ] || { echo "qargi: warning: $why; $run is dropped on purpose" >&2; return 0; }
+    held=''; for i in "${!cr[@]}"; do [ -n "${ca[i]}" ] || ! kept_held "${cr[i]}" "${cgl[i]}" "${ch[i]}" || { held=1; break; }; done
+    [ -z "$discard" ] || [ -n "$held" ] || { echo "qargi: warning: $why; $run is dropped on purpose" >&2; return 0; }
     fail "$why: nothing was removed. Remove the link, or move the files out of OUT, then clean again$(discard_hint '--discard drops them with the run')"
   fi
   for i in "${!cr[@]}"; do
@@ -522,7 +539,7 @@ $errs"
       res=$(printf '%s' "$res" | LC_ALL=C tr -d '\000-\037\177')
       why="could not keep ${cn[i]}${ct[i]} in $dest (${res:-no room, or the state directory cannot be written})"
       [ "$nk" = 0 ] || sofar="; the files copied so far are in $dest"
-      [ -z "$discard" ] || { echo "qargi: warning: $why; $run is dropped on purpose$sofar" >&2; continue; }
+      [ -z "$discard" ] || kept_held "${cr[i]}" "${cgl[i]}" "${ch[i]}" || { echo "qargi: warning: $why; $run is dropped on purpose$sofar" >&2; continue; }
       fail "$why: nothing was removed. Remove ${cn[i]} from ${cs[i]} or move it out of the run, then clean again$(discard_hint '--discard drops it with the run')$sofar"
     fi
     # a copy that was made says what it could not make durable (a directory sync the file system does not do): each warning once
@@ -542,8 +559,14 @@ $errs"
     fi
   done
   KEPT_JSON=$kj
-  # a name that is not text jq can keep is recorded in another form: the check of a resume then finds no such file and keeps again, which copies over nothing
-  [ "${#kf[@]}" = 0 ] || KEPT_FILES=$(printf '%s\0' "${kf[@]}" | jq -Rsc 'split("\u0000")[:-1] | [range(0; length; 2) as $i | [.[$i], .[$i + 1]]]') || KEPT_FILES=null
+  # the names are recorded only when jq gives them back byte for byte: jq reads a byte that is not UTF-8 as U+FFFD, so such a name and one that holds that character would be
+  # one name in the list, and a resume would check one of them twice. A list that does not come back whole is not recorded (null): the check of a resume then proves nothing
+  # and keeps again, which copies over nothing
+  if [ "${#kf[@]}" != 0 ]; then
+    KEPT_FILES=null
+    [ "$(printf '%s\0' "${kf[@]}" | jq -Rsj . 2>/dev/null | sha256sum)" != "$(printf '%s\0' "${kf[@]}" | sha256sum)" ] \
+      || KEPT_FILES=$(printf '%s\0' "${kf[@]}" | jq -Rsc 'split("\u0000")[:-1] | [range(0; length; 2) as $i | [.[$i], .[$i + 1]]]') || KEPT_FILES=null
+  fi
   [ "${#lines[@]}" = 0 ] || printf '%s\n' "${lines[@]}"   # every name in them is plain or in the printf %q form: no control character
   [ "$nk" = 0 ] || echo "delete $dest when you no longer need these files (qargi never removes it)"
   return 0
@@ -1811,11 +1834,15 @@ WRAP
         [ "$RDISCARD" != false ] || KEEP_PLAIN=1   # its refusals do not offer --discard
         # the generations hold what was kept of them, and runs-kept still holds what was kept there: nothing is kept again. When the generations are as the intent
         # saw them but a kept file was edited or removed in runs-kept since, what is missing is kept again (under the next free name, never over the lead's edit), by
-        # the decision the intent recorded, which saw exactly these contents; anything else is kept again by this command's decision
+        # the decision the intent recorded, which saw exactly these contents; anything else is kept again by this command's decision. A plain resume that keeps again by
+        # the decision of a discard drops only what that discard dropped: a file it kept (KEEP_HELD) is kept by the plain rules, so a copy of it that cannot be made again
+        # stops the clean with nothing removed
         if kept_proved; then
           if ! kept_files_proved; then
-            kdec=$DISCARD; [ "$RDISCARD" != true ] || kdec=1
+            kdec=$DISCARD
+            if [ "$RDISCARD" = true ] && [ -z "$DISCARD" ]; then kdec=1; KEEP_HELD=${RKFILES:-null}; fi
             keep_side_files "$RUN" "$kdec" ${RGENS[@]+"${RGENS[@]}"}
+            KEEP_HELD=''
           fi
         else
           keep_side_files "$RUN" "$DISCARD" ${RGENS[@]+"${RGENS[@]}"}
