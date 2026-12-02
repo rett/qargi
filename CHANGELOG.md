@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- The member guard reads a backslash in a pathspec of `git rm`, `clean`, `checkout`, `restore` and `mv` as git does, as an escape of the next character: `git -C PROJ rm -- '.claude/sk\ills/x/SKILL.md'` was judged as the path it spells and allowed, while git removes `.claude/skills/x/SKILL.md`. A pathspec of a form the guard does not read, a plain path too, is now judged as the glob of its literal head, which matches a name that starts with a dot and everything below it.
+
 ## [0.3.16] - 2026-12-02
 
 ### Fixed

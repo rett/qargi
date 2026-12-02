@@ -8211,6 +8211,22 @@ class GitPathspecs(HookCase):
             self.assertEqual(self.not_refused(bad, None, cls), [], cls)
         self.assertEqual(self.not_allowed(["git -C %s rm -r '[[:x]:]]/.claude/skills'" % v, "git -C %s rm -r ':(glob)[[:alpha:]]x'" % v]), [])
 
+    def test_a_backslash_in_a_pathspec_makes_the_next_character_literal(self):
+        """git's wildmatch reads a backslash in a pathspec as an escape, so '.claude/sk\\ills/x/SKILL.md' names .claude/skills/x/SKILL.md: git 2.56 removes it
+        with git rm and overwrites .claude/skills/x/S with git checkout. Such a pathspec has no pattern character and was judged as the literal path it spells,
+        which names nothing. It is read as git reads it now, in a class too ([\\s], [\\a-\\z]) and before a / (**\\/ under :(glob)), and a pathspec of a form the
+        reading does not follow (a parenthesis, a . component), a literal one too, is judged as the glob of its literal head, which matches a dot name."""
+        p = self.proj
+        bad = ["git -C %s rm -- '.claude/sk\\ills/x/SKILL.md'" % p, "git -C %s checkout -- '.claude/sk\\ills/x/S'" % p, "git -C %s rm -r '\\.claude'" % p,
+               "git -C %s restore -- '.cl\\aude/skills'" % p, "git -C %s rm -r '.claude/[\\s]kills'" % p, "git -C %s rm -r '.claude/[\\a-\\z]kills'" % p,
+               "git -C %s rm -r ':(glob).claude/sk\\ills/**'" % p, "git -C %s rm -r ':(glob)**\\/SKILL.md'" % p, "git -C %s clean -fdx -- '\\.\\c\\l\\a\\u\\d\\e'" % p,
+               "git -C %s rm -r 'src/\\../.claude'" % p, "git -C %s rm -r '.CLAUDE/SKILLS/(x)'" % p, "git -C %s/src rm -r '../.claude/sk\\ills'" % p]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        ok = ["git -C %s rm -r '.claude/sk\\ills2'" % p, "git -C %s rm -r '.claude/skills\\'" % p, "git -C %s rm -- 'src/a\\*b.o'" % p, "git -C %s rm -- 'src/a\\.c'" % p,
+              "git -C %s rm -r 'src/\\deep'" % p, "git -C %s rm -r '\\*'" % p, "git -C %s rm -r src/a.c" % p, "git -C %s checkout -- 'src/*.c'" % p]
+        self.assertEqual(self.not_allowed(ok), [])
+
 
 class GitPathspecMatching(HookCase):
     """A pathspec is judged by what git matches with it, not by the directory its literal head names: without :(glob) a pattern is matched against the whole
@@ -8262,6 +8278,18 @@ class GitPathspecMatching(HookCase):
                "git checkout HEAD -- '*.sh'", "git mv scripts x", "git clean -f -- '*.o' scripts", "git rm -r '*p.sh'", "git rm -r '*/*'", "git rm -r ':(glob)*/*'",
                "git rm -r '[!x]*'", "git rm -r 'scripts?setup.sh'", "git rm -r ':(glob)**'", "git rm -r ':(glob)scr*/set*'", "git rm -r '[[:alpha:]]cripts'",
                "git rm -r 'scripts[/]setup.sh'", "git rm -r ':(glob)**/s*/'", "git rm -r ':(icase,glob)SCR*'"]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, self.clone, cls), [], cls)
+
+    def test_a_backslash_in_a_pathspec_is_read_as_git_reads_it(self):
+        """A backslash makes the next character literal: src/a\\*b.o names src/a*b.o (and the file named src/a\\*b.o), never scripts/setup.sh, and s\\* names s*
+        alone, while scripts/set\\up.sh names the protected file. A backslash that ends a pattern matches nothing in git. Checked with git rm -n. A directory a
+        pattern matches (scr\\ipts) is taken whole, as for any pattern."""
+        ok = ["git rm -- 'src/a\\*b.o'", "git rm -r 'src/\\deep'", "git rm -- '\\*'", "git clean -f -- 's\\*'", "git rm -- 'scripts/setup.sh\\'", "git rm -- src/a.c",
+              "git checkout -- src/a.c", "git restore -- 'src/*.c'"]
+        self.assertEqual(self.not_allowed(ok, self.clone), [])
+        bad = ["git rm -- 'scripts/set\\up.sh'", "git rm -r 'scr\\ipts'", "git rm -- 'scripts\\/setup.sh'", "git clean -f -- '*\\.sh'", "git rm -- ':(glob)scripts/s\\et*'",
+               "git checkout -- 's[\\c]ripts'", "git rm -- ':(glob)**\\/setup.sh'"]
         for cls in (None, "read-only"):
             self.assertEqual(self.not_refused(bad, self.clone, cls), [], cls)
 

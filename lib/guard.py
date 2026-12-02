@@ -2257,7 +2257,8 @@ def git_clean_dry_run(args):
 
 
 PATHSPEC_MAGIC_READ = {"top", "glob", "icase", "literal", "exclude"}   # the magic words git_pathspec_targets reads; another (attr:..., prefix:...) keeps the pathspec judged as the glob of its literal head
-PATHSPEC_UNREAD = re.compile(r"[$`{}()\\-]")       # in a pathspec: a variable, a substitution, a brace, an extglob, an escape or a private character, which git_pathspec_reaches does not read
+PATHSPEC_UNREAD = re.compile(r"[$`{}()-]")       # in a pathspec: a variable, a substitution, a brace, an extglob or a private character, which git_pathspec_reaches does not read
+PATHSPEC_ESCAPE = re.compile(r"\\(.)", re.S)                 # in a pathspec: a backslash and the character it makes literal (git's wildmatch)
 
 
 def wild_bytes(s):
@@ -2280,12 +2281,16 @@ def pathspec_tokens(pattern, glob, literal):
     end). ("lit", c) is one character, ("one",) is ?, ("class", negated, items) is [...], ("star",) is * (inside one component under :(glob)), ("any",) is a
     ** that ends the pattern after a / (any text), ("dirs",) is **/ at the start or after a / (no text, or any text that ends with a /). Under :(glob) git
     compares the text before the first pattern character as a string and matches the rest of the pattern against the rest of the path, so a ** right after
-    that text is at the start too (set**/up.sh matches setup.sh). A token matches at least what git's does: a class matches a / too, and a [:name:] in it
-    any character. A character is a byte (wild_bytes)."""
+    that text is at the start too (set**/up.sh matches setup.sh). A backslash makes the next character literal, in a class too (\\* is *, [\\]] is ]), and
+    a ** right before \\/ crosses directories, as git reads them; a backslash that ends the pattern is read as itself (git matches nothing with it). A token
+    matches at least what git's does: a class matches a / too, and a [:name:] in it any character. A character is a byte (wild_bytes)."""
     toks, k = [], 0
     while k < len(pattern):
         c = pattern[k]
-        if literal or c not in "*?[":
+        if not literal and c == "\\" and k + 1 < len(pattern):
+            toks.append(("lit", pattern[k + 1]))
+            k += 2
+        elif literal or c not in "*?[":
             toks.append(("lit", c))
             k += 1
         elif c == "?":
@@ -2299,6 +2304,8 @@ def pathspec_tokens(pattern, glob, literal):
             if j - k > 1 and start and (j == len(pattern) or pattern[j] == "/"):
                 toks.append(("any",) if j == len(pattern) else ("dirs",))
                 j += 0 if j == len(pattern) else 1
+            elif j - k > 1 and start and pattern.startswith("\\/", j):
+                toks.append(("any",))                           # **\/: git crosses directories with it, then matches the / itself
             else:
                 toks.append(("star",))
             k = j
@@ -2308,6 +2315,7 @@ def pathspec_tokens(pattern, glob, literal):
             j += 1 if negated else 0
             items, first = [], True
             while j < len(pattern) and (first or pattern[j] != "]"):
+                first = False
                 if pattern.startswith("[:", j):
                     end = pattern.find("]", j + 2)              # git ends [: at the first ], a name when :] ends it, else the [ is a member
                     if end < 0:
@@ -2318,13 +2326,20 @@ def pathspec_tokens(pattern, glob, literal):
                     else:
                         items.append(("[", "["))
                         j += 1
-                elif j + 2 < len(pattern) and pattern[j + 1] == "-" and pattern[j + 2] != "]":
-                    items.append((pattern[j], pattern[j + 2]))
-                    j += 3
-                else:
-                    items.append((pattern[j], pattern[j]))
-                    j += 1
-                first = False
+                    continue
+                low, j = pattern[j], j + 1                      # a member: one character, or the one a backslash makes literal
+                if low == "\\":
+                    if j >= len(pattern):
+                        return None
+                    low, j = pattern[j], j + 1
+                high = low
+                if j + 1 < len(pattern) and pattern[j] == "-" and pattern[j + 1] != "]":
+                    high, j = pattern[j + 1], j + 2             # a range from that member to the next one, escaped or not
+                    if high == "\\":
+                        if j >= len(pattern):
+                            return None
+                        high, j = pattern[j], j + 1
+                items.append((low, high))
             if j >= len(pattern):
                 return None
             toks.append(("class", negated, items))
@@ -2448,11 +2463,12 @@ def git_pathspec_reaches(pattern, head, glob, icase, literal=False):
 def git_pathspec_targets(toks, i, here):
     """[(what, word)]: what each pathspec of git rm, clean, checkout, restore and mv can reach, as a word read from the directory here. A pathspec is judged
     as a command that takes away what it names (takes_whole), as git matches it: a literal one (also :(literal), whose pattern characters are then names)
-    as its path, with everything below it; one with a pattern character (or read with its case ignored: :(icase), --icase-pathspecs, GIT_ICASE_PATHSPECS)
-    by git_pathspec_reaches, which reads the pattern below its literal head as git's wildmatch does (* and ? match a / too, and under :(glob) ** does), and
-    is then the glob of its literal head and * (and the location it reaches) when it can take a protected location, else nothing. Every pathspec is matched
-    with its case ignored (GIT_ICASE_PATHSPECS from the environment or an export, and core.ignorecase, are not read here), a literal one too. A pattern with a magic
-    word, a character or a form that is not read there is judged as that glob, as before. It is read below the directory git runs in (-C) and below each
+    as its path, with everything below it; one with a pattern character or a backslash (or read with its case ignored: :(icase), --icase-pathspecs,
+    GIT_ICASE_PATHSPECS) by git_pathspec_reaches, which reads the pattern below its literal head as git's wildmatch does (* and ? match a / too, and under
+    :(glob) ** does; \\ makes the next character literal), and is then the glob of its literal head and * (and the location it reaches) when it can take a
+    protected location, else nothing. Every pathspec is matched with its case ignored (GIT_ICASE_PATHSPECS from the environment or an export, and
+    core.ignorecase, are not read here), a literal one too. A pathspec with a magic word, a character or a form that is not read there, a literal one too,
+    is judged as that glob, which matches a name that starts with a dot and takes every path below what it matches. It is read below the directory git runs in (-C) and below each
     work tree (--work-tree, GIT_WORK_TREE), and a pathspec of the top of the tree (:/, :(top)) also below the top of the tree that holds that directory. An
     excluding pathspec (:!, :^, :(exclude)) names nothing that is taken away, but excluding ones alone, and git clean with no pathspec, take the directory
     git runs in (.). Every word that is no option counts (a branch of checkout too: it is then judged as a path, which names nothing protected). A dry run
@@ -2494,22 +2510,26 @@ def git_pathspec_targets(toks, i, here):
             continue
         ci, lit, known = icase or "icase" in magic, "literal" in magic, set(magic) <= PATHSPEC_MAGIC_READ
         places = bases + ([git_top(resolve(here, chdir or "."))] if "top" in magic else [])
-        plain = not (ci or has_glob(body))                    # a literal path: judged as its path, and below as one read with its case ignored
+        plain = not (ci or has_glob(body) or ("\\" in body and not lit))   # a literal path: judged as its path, and below as one read with its case ignored
         if plain:
             out += [(what, git_under(b, body) if body else (b or ".")) for b in dict.fromkeys(places)]
             if body.lower() == body.upper():
                 continue
         # A pathspec is matched with its case ignored whatever the line says: GIT_ICASE_PATHSPECS may come from the environment or an earlier export, and
         # core.ignorecase from the configuration, neither of which the guard reads. GIT_GLOB_PATHSPECS, GIT_NOGLOB_PATHSPECS and GIT_LITERAL_PATHSPECS
-        # only make git match less than the default reading does. So the literal head ends before the first component with a letter.
+        # only make git match less than the default reading does. So the literal head ends before the first component with a letter (or an escape).
         comps = body.split("/")
-        n = next(j for j, c in enumerate(comps + ["*"]) if has_glob(c) or c.lower() != c.upper() or c == "*")
+        n = next(j for j, c in enumerate(comps + ["*"]) if has_glob(c) or "\\" in c or c.lower() != c.upper() or c == "*")
         head, tail = "/".join(comps[:n]) or ("/" if body.startswith("/") else ""), "/".join(comps[n:])
-        readable = known and not PATHSPEC_UNREAD.search(body) and not any(c in (".", "..") or (not c and j < len(comps) - 1) for j, c in enumerate(comps[n:], n))
+        names = [c if lit else PATHSPEC_ESCAPE.sub(r"\1", c) for c in comps]   # each component as the name it spells (\. is .)
+        readable = known and not PATHSPEC_UNREAD.search(body) and not any(c in (".", "..") or (not c and j < len(comps) - 1) for j, c in enumerate(names[n:], n))
         for b in dict.fromkeys(places):
-            glob_word = git_under(b, "/".join(comps[:n] + ["*"]))   # the glob of the literal head and *: every path below the head
+            glob_word = git_under(b, "/".join(comps[:n] + ["*"]))   # the glob of the literal head and *: every path below the head, a name with a dot first too
             head_word = git_under(b, head) if head else (b or ".")
-            if not readable or not tail or UNKNOWN.search(head_word) or PATHSPEC_UNREAD.search(head_word):
+            if not readable:
+                out.append((what, glob_word))                       # a form not read here, a literal path too (git matches it with its case ignored)
+                continue
+            if not tail or UNKNOWN.search(head_word) or PATHSPEC_UNREAD.search(head_word) or "\\" in head_word:
                 out += [] if plain else [(what, glob_word)]          # a literal path is judged as its path above
                 continue
             root = git_pathspec_reaches(tail, resolve(here, head_word), "glob" in magic, True, lit)
