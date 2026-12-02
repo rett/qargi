@@ -5473,6 +5473,51 @@ class GlobsAndProtectedRoots(HookCase):
                 r = self.bash(c, HOME=home)
                 self.assertEqual(r.returncode, 0, (m, c, r.stderr))
 
+    def test_a_glob_follows_the_links_it_matches(self):
+        """The paths a glob matches are followed: a link in the clone to ~/.claude that `q*` matches (or the link to the pack library that `link-to-l*` does) leads
+        a write or a removal through it into the protected location, as the link written out does; so does, under a home `[hm]*odd`, a link named with a
+        private-use character, written in the word, matched by it or held by a variable."""
+        os.symlink(os.path.join(self.home, ".claude"), os.path.join(self.clone, "qlnk"))
+        for c in ("rm -rf q*/skills", "echo x > q*/skills/x/SKILL.md", "rm -rf ./q*/sk*", "mv q?nk/skills /tmp/gone", "rm -rf q*", "rm -rf qlnk",
+                  "rm -rf link-to-l*/skills/s", "echo x > link-to-l*/skills/s/SKILL.md"):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("protected location", r.stderr, c)
+        for c in ("ls q*/skills", "cat q*/skills/*/SKILL.md", "rm -rf q*/build", "echo x > q*/notes", "rm -f src*/x"):     # a read, and a glob whose matches lead elsewhere
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+        home = os.path.join(self.t, "[hm]*odd")
+        os.makedirs(os.path.join(home, ".claude/skills/x"))
+        for m in ("", "", ""):
+            link = os.path.join(home, "C" + m)
+            os.symlink(os.path.join(home, ".claude"), link)
+            for c in ("rm -rf ~/C%s/skil*" % m, "echo x > ~/C%s/sk*/x/SKILL.md" % m, "rm -rf ~/C*/skills", 'rm -rf "$XC"/s*'):
+                r = self.bash(c, HOME=home, XC=link)
+                self.assertEqual(r.returncode, 2, (m, c, r.stderr))
+                self.assertIn("protected location", r.stderr, (m, c))
+            r = self.bash("ls ~/C%s/*" % m, HOME=home)
+            self.assertEqual(r.returncode, 0, (m, r.stderr))
+            os.remove(link)
+
+    def test_following_a_glob_is_bounded_on_a_large_directory(self):
+        """Following the paths a glob of a write matches reads the directories as the key checks do: a directory of 3000 entries costs a small part of the budget
+        (counted in readings, no clock) and stays allowed, and one past GLOB_ENTRIES is refused as too broad rather than slow."""
+        big = os.path.join(self.clone, "big")
+        os.makedirs(big)
+        for k in range(3000):
+            open(os.path.join(big, "f%04d.o" % k), "w").close()
+        for c in ("rm -f big/*.o", "rm -rf big/*", "echo x > big/f*/x", "mv big/f0* /tmp/gone"):
+            with self.budget(READINGS // 20):
+                r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+        for k in range(3000, 4200):
+            open(os.path.join(big, "f%04d.o" % k), "w").close()
+        with self.budget(READINGS):
+            r = self.bash("rm -f big/*.o")
+        self.assertNotIn(BUDGET_REFUSAL, r.stderr)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("too many directories", r.stderr)
+
     def test_a_glob_that_cannot_is_not(self):
         for c in ("rm -rf %s/build/*" % self.clone, "echo x > %s/skills/*/note" % self.clone, "rm -f %s/.claude/skills/p/*" % self.clone, "ls %s/.claude/*" % self.home,
                   "cat %s/.claude/skills/*/SKILL.md" % self.home, "rm -f %s/proj/src/*.o" % self.t):

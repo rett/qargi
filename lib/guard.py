@@ -2352,13 +2352,33 @@ def env_names(toks, i):
 def glob_reaches(pattern, destructive):
     """The protected root a glob pattern (an absolute path with the symbolic links of its literal head followed) can name or take in, else None: component by
     component, a root's name is matched against the pattern's. A pattern that names a directory above a root counts for a command that removes or moves a
-    directory whole (destructive)."""
+    directory whole (destructive). The paths the glob matches are followed too: up to its last component with a pattern character the pattern is expanded (with
+    the bound of glob_paths: TooBroad past GLOB_ENTRIES entries), and each path it matches, with the rest of the pattern after it, is read as its real path, so a
+    symbolic link the glob matches (`l*` and a link in the clone to ~/.claude) leads where it points, as the link written out does."""
     pp = [c for c in pattern.split("/") if c]
     for root in protected_roots():
         rp = [c for c in root.split("/") if c]
         n = min(len(pp), len(rp))
         if all(fnmatch.fnmatchcase(rp[k], pp[k]) for k in range(n)) and (len(pp) >= len(rp) or destructive):
             return root
+    last = max((k for k, c in enumerate(pp) if has_glob(c)), default=-1)
+    if last < 0:
+        return None
+    rest = pp[last + 1:]
+    for got in glob_paths("/" + "/".join(pp[:last + 1]), limit=GLOB_ENTRIES):      # every match is an entry read, so the limit cuts none
+        tick()
+        full = os.path.join(real_dir(os.path.dirname(got)), os.path.basename(got))  # the directories of the matches are few and resolved once each
+        if rest:
+            if not os.path.isdir(full):                      # nothing is below a file
+                continue
+            real = os.path.realpath(os.path.join(full, *rest))
+        else:
+            real = os.path.realpath(full) if os.path.islink(full) else full
+        if real == os.path.join(got, *rest):                 # no link on the way: its names matched the pattern's, which the roots were compared with above
+            continue
+        for root in protected_roots():
+            if inside(real, root) or (destructive and inside(root, real)):
+                return root
     return None
 
 
