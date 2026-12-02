@@ -1,6 +1,17 @@
 #!/usr/bin/env bash
-# The local never-push barrier on a throwaway repository and remote. Run: tests/test_local.sh
+# The local never-push barrier on a throwaway repository and remote. Run: tests/test_local.sh [PART]
 set -u
+# PART picks what runs: the suite runs the four parts as four steps beside each other (tests/suite.txt; tests/test_ci.py checks that it
+# names each once). clean: prepare, the never-push check of verify, submodules, the TMP of a run and local clean with the files it keeps;
+# refs: the lead-side moves verify accepts, refs/qargi/, --discard, a recorded TMP that is a link or another run's, and the registry as the
+# source of a run's repository; list: local list, clean --applied, --stale and --orphans, the render warning of prepare, --profile, the
+# coordinator label and the ref journal's byte-for-byte paths; saved: the saved copy a verify makes, a run whose directory is gone and the
+# cleanups that resume. Every part runs the setup and the fixture lines outside the `if part` blocks (the repositories r2 and r6 and the
+# helpers more than one part uses) and makes its own runs; without PART, all of them in order.
+PARTS="clean refs list saved"
+PART=${1:-all}
+[[ $PART =~ ^[a-z0-9-]+$ && " all $PARTS " == *" $PART "* ]] || { echo "usage: tests/test_local.sh [all|${PARTS// /|}]" >&2; exit 2; }
+part() { [[ " $PARTS " == *" $1 "* ]] || { echo "unknown part $1 (PARTS: $PARTS)" >&2; exit 2; }; [ "$PART" = all ] || [ "$PART" = "$1" ]; }   # a name not in PARTS stops the test
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
@@ -14,7 +25,6 @@ git init -q --bare "$T/remote.git" && git -C "$T/r" remote add origin "$T/remote
 # a read-only role (or a profile) is looked up through the repository's project, and its models.provider (there is no default provider)
 mkdir -p "$T/c/projects"
 jq -n --arg p "$T/r" '{schema:1,project:"rproj",repo:{url:"https://github.com/example/rproj",path:$p,long_lived:["main"]},roles:{build:{base:"main",push:{mode:"none"}}},models:{provider:{local:"claude-code",cloud:"claude-platform"}},memory:{},budget_cents:500}' > "$T/c/projects/rproj.json"
-eval "$(./bin/qargi local prepare --repo "$T/r" --base main --slug demo --scratch "$T" | sed '/^$/,$d' | sed 's/^/export /')"
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
 # A lead-created apply fixture accompanies the compatibility mirror.
@@ -23,6 +33,8 @@ record_applied() { # RUN BRANCH TIP
   jq -nc --arg run "$1" --arg branch "$2" --arg tip "$3" \
     '{schema:1,run:$run,branch:$branch,tip:$tip,status:"done"}' > "$T/s/apply/${1##*/}.json"
 }
+if part clean; then
+eval "$(./bin/qargi local prepare --repo "$T/r" --base main --slug demo --scratch "$T" | sed '/^$/,$d' | sed 's/^/export /')"
 [ "$($GIT -C "$CLONE" branch --show-current)" = agent/demo ] && ok "clone is on agent/demo" || no "branch"
 echo x > "$CLONE/f"; $GIT -C "$CLONE" add f && $GIT -C "$CLONE" commit -q -m work && ok "commit through the wrapper"
 [ "$($GIT -C "$CLONE" log -1 --format=%an)" = qargi ] && ok "author is qargi" || no "author"
@@ -104,8 +116,10 @@ swprep none "$T/swt" swap-none; SN=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); STN=$
   && [ "$(jq -r '.tmp.inode[1]' "$T/s/attempts/${SN##*/}/work.json")" = "$(stat -c %i "$STN")" ]; } \
   && ok "an ordinary prepare records the TMP it made: its path, inode and the token in it" || no "ordinary prepare through the seam (rc=$rc): $out"
 QARGI_RUN_TMP=$T/swt ./bin/qargi local clean "$SN" --discard >/dev/null 2>&1; rm -rf "$SWB" "$T/swp" "$T/swt"
+fi
 # clean: collected output can be removed after its safety checks, without granting verification
 git init -q -b main "$T/r2" && git -C "$T/r2" -c user.name=t -c user.email=t@example.net commit -q --allow-empty -m one
+if part clean; then
 out=$(./bin/qargi local prepare --repo "$T/r2" --base main --slug c1 --scratch "$T"); C1=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); TM=$(sed -n '1,/^$/s/^TMP=//p' <<<"$out")
 [ -d "$TM" ] && [ "$(cat "$C1/tmpdir")" = "$TM" ] && ok "prepare makes a private temporary directory and prints it as TMP" || no "TMP: $out"
 case $TM in "$T"/qargi-run.*) ok "it is under QARGI_RUN_TMP (tmpfs by default)";; "$C1"/tmp) ok "it is inside the run when there is no tmpfs";; *) no "TMP place $TM";; esac
@@ -121,7 +135,9 @@ echo '{}' > "$C2/out/p--manifest.json"; touch "$TM2/leftover"
 ./bin/qargi local clean "$C2" >/dev/null 2>&1 && [ ! -e "$C2" ] && [ ! -e "$TM2" ] && ok "clean removes the run and its temporary directory" || no "clean: $C2 $TM2"
 [ -d "$TM" ] && ok "another run's temporary directory is untouched" || no "touched another run's tmp"
 # the registry (one line per run) records the clean: the line stays, marked cleaned, so a cleaned run is never listed as an open task
+fi
 regline() { jq -c --arg r "$1" 'select(.run == $r)' "$T/s/local-runs.jsonl"; }
+if part clean; then
 [ "$(regline "$C2" | wc -l)" = 1 ] && [ -n "$(regline "$C2" | jq -r '.cleaned // ""')" ] && [ "$(regline "$C2" | jq -r '.verified // ""')" = "" ] \
   && ok "clean marks the run cleaned without granting verification, still one line per run" || no "registry after clean: $(regline "$C2")"
 [ "$(stat -c %a "$T/s/local-runs.jsonl")" = 600 ] && ok "the registry keeps mode 600 after the mark" || no "registry mode $(stat -c %a "$T/s/local-runs.jsonl")"
@@ -330,12 +346,16 @@ out=$(./bin/qargi local prepare --repo "$T/r2" --base main --slug lk2 --scratch 
 LKD=$T/s/apply/$(basename "$CLK").json.run; mkdir -p "$LKD"; kill "$LKP"; wait "$LKP" 2>/dev/null; printf '%s %s\n' "$LKP" "${LKA[19]}" > "$LKD/pid"
 out=$(./bin/qargi local clean "$CLK" 2>&1); rcl=$?
 { [ $rcl = 0 ] && [ ! -e "$CLK" ] && [ ! -e "$LKD" ]; } && ok "a stale lock (its process is dead) does not block clean, and clean removes it" || no "stale apply lock (rc=$rcl): $out"
+fi
 # lead-side moves: strict until a verify has passed, then fast-forwards and new branches are accepted
 LC="git -c user.name=t -c user.email=t@example.net"
+if part refs; then
 git init -q -b main "$T/r3" && $LC -C "$T/r3" commit -q --allow-empty -m one && git -C "$T/r3" branch develop && git -C "$T/r3" checkout -q develop
+fi
 mk() { ./bin/qargi local prepare --repo "$T/r3" --base develop --slug "$1" --scratch "$T"; }
 runof() { sed -n '1,/^$/s/^RUN=//p'; }
 rc() { ./bin/qargi local verify "$1" >/dev/null 2>&1; echo $?; }
+if part refs; then
 out=$(mk p1); P1=$(runof <<<"$out")
 grep -q '^TASK-BLOCK PATHS$' <<<"$out" && ok "prepare prints the TASK-BLOCK PATHS block" || no "no block: $out"
 blk=$(sed '1,/^TASK-BLOCK PATHS$/d' <<<"$out")
@@ -433,9 +453,13 @@ mkdir "$T/qargi.zzzzzz"; touch "$T/qargi.zzzzzz/keep"
 ./bin/qargi local clean "$T/qargi.zzzzzz" --discard >/dev/null 2>&1 && no "--discard cleaned a lookalike directory" || ok "and one that is named like a run but has no refs.before"
 [ -d "$T/c" ] && [ -f "$T/qargi.zzzzzz/keep" ] && ok "and removes nothing" || no "a refused --discard removed something"
 rm -rf "$T/qargi.zzzzzz"
+fi
+if part clean; then   # C1 and TM are runs of the clean part, whose refs changed with the commit `moved` of r2
 err=$(./bin/qargi local clean "$C1" --discard 2>&1 >/dev/null); rcd=$?
 [ $rcd = 0 ] && [ ! -e "$C1" ] && [ ! -e "$TM" ] && grep -q 'warning: the refs of the repository changed' <<<"$err" && grep -q 'branch moved' <<<"$err" \
   && ok "--discard removes a run whose refs changed, with its temporary directory, and prints the verify outcome as a warning" || no "discard after changed refs (rc=$rcd): $err"
+fi
+if part refs; then
 # a recorded temporary directory outside /dev/shm and QARGI_RUN_TMP is not removed
 out=$(./bin/qargi local prepare --repo "$T/r2" --base main --slug c6 --scratch "$T"); C6=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); TM6=$(sed -n '1,/^$/s/^TMP=//p' <<<"$out")
 settmp() { # RUN PATH: change the registry claim (private prepare ownership must still agree)
@@ -450,7 +474,9 @@ rm -rf "$TM6" "$T/elsewhere"
 # a recorded temporary directory is never followed: a link to another directory (also written with a trailing slash, which makes rm -rf empty what the
 # link leads to), a link inside its path, and a run directory that is itself a link all leave that other directory as it was
 VIC=$T/victim; mkdir -p "$VIC/sub"; echo keep > "$VIC/sub/precious"
+fi
 mkc() { ./bin/qargi local prepare --repo "$T/r2" --base main --slug "$1" --scratch "$T" | sed -n '1,/^$/s/^\(RUN\|TMP\)=//p' | paste -sd' '; }
+if part refs; then
 read -r CU _ <<<"$(mkc unknown-git)"; echo '{}' > "$CU/out/manifest.json"
 printf 'corrupt head\n' > "$CU/clone/.git/HEAD"
 out=$(./bin/qargi local verify "$CU" 2>&1); rc=$?
@@ -582,8 +608,10 @@ out=$(./bin/qargi local list --scratch "$T"); outr=$(./bin/qargi local list)
 { ! LC_ALL=C grep -q "$(printf '[\001-\010\013-\037\177]')" <<<"$out" && ! LC_ALL=C grep -q "$(printf '[\001-\010\013-\037\177]')" <<<"$outr" && grep -q 'bui\]0;pwnld' <<<"$out" && grep -q 's\[2Jlug' <<<"$outr"; } \
   && ok "list prints the files of a run without control or escape bytes (also the slug the registry holds)" || no "list printed raw bytes: $(cat -v <<<"$out" | grep ls-ctl)"
 rm -rf "$CZ" "$TZ"
+fi
 # list and clean --applied: the runs of one scratch directory
 git init -q -b main "$T/r6" && $LC -C "$T/r6" commit -q --allow-empty -m one
+if part list; then
 mkdir -p "$T/ls" "$T/ls2"
 lrun() { # slug scratch -> the run directory, with one commit in its clone, a manifest and a passing verify
   local o r g c
@@ -843,7 +871,9 @@ out=$($Q local prepare --repo "$T/r" --base main --slug pf2 --scratch "$T" --rol
 out=$($Q local prepare --repo "$T/r" --base main --slug pf3 --scratch "$T" --role build 2>&1); P3=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
 grep -qx 'PROFILE=build' <<<"$out" && ! grep -q '^MODEL=' <<<"$out" && [ ! -e "$P3/profile" ] && [ "$(jq -r 'select(.slug=="pf3") | .profile' "$T/s/local-runs.jsonl")" = build ] \
   && ok "without --profile: PROFILE=<role> and nothing else changes" || no "no profile: $out"
+fi
 
+if part saved; then
 # --- runs that survive a reboot
 # a --scratch on a tmpfs is warned about (the risk and a disk directory); one that is not, is not
 git init -q -b main "$T/r7" && $LC -C "$T/r7" commit -q --allow-empty -m one
@@ -1197,7 +1227,9 @@ rm -rf "$T/rb"
 out=$(./bin/qargi local list --scratch "$T/rb" 2>&1); rcl=$?
 [ $rcl = 0 ] && grep -q "$RB4  directory gone" <<<"$out" && ok "a scratch directory that is gone itself is still listed from the registry" || no "list of a gone scratch (rc=$rcl): $out"
 ./bin/qargi local clean "$RB4" --discard >/dev/null 2>&1
+fi
 
+if part list; then
 # clean --orphans: only owned fixtures, with $T as the default parent and $OS as the override.
 # An old default-parent sentinel would be eligible if the override were ignored. Observe default
 # entries only during override actions: earlier/later tests legitimately prepare and clean in $T.
@@ -1391,7 +1423,9 @@ done
 out=$(QARGI_ACTOR=lead-x:coord:alpha ./bin/qargi local verify --mine 2>&1); rcm=$?
 [ $rcm = 2 ] && grep -qF '<lead-id>:coord:<feature>:<n>' <<<"$out" && ok "verify --mine with a malformed label is a usage error that shows the form" || no "mine malformed rc=$rcm: $out"
 ./bin/qargi local clean "$A1" --discard >/dev/null 2>&1; ./bin/qargi local clean "$B1" --discard >/dev/null 2>&1; ./bin/qargi local clean "$N1" --discard >/dev/null 2>&1; ./bin/qargi local clean "$M1" --discard >/dev/null 2>&1
+fi
 
+if part list; then
 # the readers of the ref journal compare a repository path byte for byte: jq reads a byte that is not UTF-8 as U+FFFD, so the journal line of a repository whose name
 # holds U+FFFD matched the repository whose name holds the byte ff in its place. rewrite_hint and journal_steps, taken from lib/local.sh, on two such repositories
 sed -n '/^jq_exact() {.*}$/p; /^rewrite_hint() {/,/^}/p; /^journal_steps() {/,/^}/p' lib/local.sh > "$T/jfns.sh"
@@ -1425,4 +1459,5 @@ dn2='a file the record lists as kept is kept again or the plain resume stops wit
 { [[ $hc == *"${hn// /}"* ]] && [[ $dm == *"${dn1// /}"* ]] && [[ $dm == *"${dn2// /}"* ]] && [[ $dm != *bythedecisionoftherecord* ]]; } \
   && ok "the help of local clean and the members page say that a record with no kept names (kept_files null) keeps every file again, and no longer say 'by the decision of the record'" \
   || no "local clean help or members page on a resume: $(grep -o 'Whenitcouldnotlistthem.\{0,80\}' <<<"$hc")"
+fi
 exit $fail
