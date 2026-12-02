@@ -2393,25 +2393,30 @@ def git_pathspec_reaches(pattern, head, glob, icase, literal=False):
     a pattern that can match such a name takes one), and the entries of head that the walk of a removal glob judges (could_take), which find a project's skills and
     agents directories and a link to a protected location: an entry that is or leads into one by itself, else each root and each skills or agents directory
     below it. Any pattern can match a path below a directory, so a protected directory is taken by * and by *.o (they match its files); a protected file only
-    by a pattern that matches it or a directory above it."""
+    by a pattern that matches it or a directory above it. git also matches a pattern as the literal name it spells (a[b] names a[b] as well as ab), so
+    each path is tried with both readings."""
     pattern = wild_bytes(pattern)
     toks = None if pattern is None else pathspec_tokens(pattern, glob, literal)
     if toks is None:
         return False
+    readings = [toks] if literal else [toks, pathspec_tokens(pattern, glob, True)]
+
+    def takes(rel, below, prefix=False):
+        return any(pathspec_takes(t, rel, glob, icase, below, prefix) for t in readings)
     within = protected(head)
     if within:
         return within
     roots = protected_roots()
     for r in roots:
         tick()
-        if inside(r, head) and pathspec_takes(toks, os.path.relpath(r, head), glob, icase, not os.path.isfile(r)):
+        if inside(r, head) and takes(os.path.relpath(r, head), not os.path.isfile(r)):
             return r
     for st in state_dirs():                                   # the files beside the ref journal and the registry named like them (journal_sibling)
         tick()
         if inside(st, head):
             for name in (JOURNAL, REGISTRY):
                 rel = os.path.normpath(os.path.join(os.path.relpath(st, head), name))
-                if pathspec_takes(toks, rel, glob, icase, False, prefix=True):
+                if takes(rel, False, prefix=True):
                     return os.path.join(st, name)
     for got, real in glob_walk(os.path.join(re.sub(r"([*?\[])", r"[\1]", head), "*"), keep=could_take):
         tick()
@@ -2428,7 +2433,7 @@ def git_pathspec_reaches(pattern, head, glob, icase, literal=False):
                       if tuple(parts[-m:]) == comps[:m] and os.path.isdir(os.path.join(real, *comps[m:]))]
             cands = cands or [(name, real)]
         for rel, path in cands:
-            if pathspec_takes(toks, rel, glob, icase, not os.path.isfile(path)):
+            if takes(rel, not os.path.isfile(path)):
                 return root
     return None
 

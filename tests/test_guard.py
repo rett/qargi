@@ -8188,6 +8188,18 @@ class GitPathspecs(HookCase):
         os.makedirs(os.path.join(raw, ".git"))
         self.assertEqual(self.not_refused(["git -C %s clean -fdx -- '?/.claude'" % raw, "git -C %s rm -r ':(glob)[!x]/.claude/skills'" % raw]), [])
 
+    def test_a_pattern_also_names_the_path_it_spells(self):
+        """git matches a pathspec with a pattern character first as the path it spells, also under :(glob) and with the case ignored: p[1] names the
+        directory p[1] as well as p1. Checked with git: `git ls-files -- 'q[1]/k/f'` lists q[1]/k/f."""
+        w = os.path.join(self.t, "w")
+        os.makedirs(os.path.join(w, "p[1]", ".claude", "skills", "s"))
+        os.makedirs(os.path.join(w, ".git"))
+        bad = ["git -C %s rm -r 'p[1]'" % w, "git -C %s clean -fdx -- 'p[1]/.claude'" % w, "git -C %s rm -r ':(glob)p[1]/.claude/skills'" % w,
+               "git -C %s rm -r 'P[1]'" % w, "git -C %s restore -- 'p[1]/.claude/skills/s'" % w]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        self.assertEqual(self.not_allowed(["git -C %s rm -r 'p[2]'" % w, "git -C %s rm -r 'x[1]'" % w]), [])
+
 
 class GitPathspecMatching(HookCase):
     """A pathspec is judged by what git matches with it, not by the directory its literal head names: without :(glob) a pattern is matched against the whole
