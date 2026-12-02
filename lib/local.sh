@@ -390,16 +390,19 @@ gen_digest() {
   if kept_entries "$1" "$f" && d=$(sha256sum < "$f"); then rm -f -- "$f"; printf '%s\n' "${d%% *}"
   else rm -f -- "$f"; return 1; fi
 }
-# KEPT_JSON is set by keep_side_files to {generation label: digest} for each generation it inspected whole and copied from: what a cleanup intent records as kept
+# KEPT_JSON is set by keep_side_files to {generation label: digest} for each generation it inspected whole and copied from: what a cleanup intent records as kept;
+# KEPT_FILES to [[DEST, sha256], ...], each name below runs-kept/<run id> that holds a file it kept (copied there, or found there with the same bytes) and the sha256 of those
+# bytes: what a resume checks is still there
 KEPT_JSON='{}'
+KEPT_FILES='[]'
 keep_side_files() {
   local run=$1 discard=${2:-} id dest sz why nm tag nk=0 i g n ng lab out rel sha dst dn what multi='' kw=''
-  local lines=() gens=() cr=() cn=() ct=() cs=() cd=() ca=() rg=() rrel=() rsz=() rhash=() kd=()
+  local lines=() gens=() cr=() cn=() ct=() cs=() cd=() ca=() ch=() kf=() rg=() rrel=() rsz=() rhash=() kd=()
   local errs='' sofar='' res view kj='{}' ent crc ck cand k whole fin rerr='' werr=''
   local -A names=() firsts=() used=() had=() big=() warned=()
   shift 2
   id=${run##*/}; dest=$DA_STATE/runs-kept/$id
-  KEPT_JSON='{}'
+  KEPT_JSON='{}' KEPT_FILES='[]'
   case $id in qargi.??????) ;; *) return 0;; esac
   while [ $# -ge 2 ]; do [ ! -d "$2" ] || [ -L "$2" ] || gens+=("$1" "$2"); shift 2; done
   ng=$(( ${#gens[@]} / 2 ))
@@ -487,7 +490,7 @@ $errs"
     fi
     dst=$cand
     firsts["k:$rel"]=1; used["k:$dst"]=1; had["k:$sha $rel"]=1
-    cr+=("$rel"); cn+=("$nm"); ct+=("$tag"); cs+=("$out"); cd+=("$dst"); ca+=("$ck")
+    cr+=("$rel"); cn+=("$nm"); ct+=("$tag"); cs+=("$out"); cd+=("$dst"); ca+=("$ck"); ch+=("$sha")
   done
   for ((g = 0; g < ng; g++)); do [ -z "${kd[g]:-}" ] || kj=$(jq -c --arg l "${gens[2 * g]}" --arg d "${kd[g]}" '. + {($l): $d}' <<<"$kj") || kj='{}'; done
   rm -rf -- "$kw"
@@ -503,7 +506,7 @@ $errs"
   for i in "${!cr[@]}"; do
     crc=0; view=''
     dn=${cd[i]}; [ "$(printf '%s' "$dn" | LC_ALL=C tr -d '\000-\037\177')" = "$dn" ] && dn=$dest/$dn || dn=$(printf '%q' "$dest/$dn")
-    if [ -n "${ca[i]}" ]; then lines+=("kept ${cn[i]}${ct[i]}: already in $dn"); nk=$((nk + 1)); continue; fi
+    if [ -n "${ca[i]}" ]; then lines+=("kept ${cn[i]}${ct[i]}: already in $dn"); kf+=("${cd[i]}" "${ch[i]}"); nk=$((nk + 1)); continue; fi
     if [ "${cd[i]}" = "${cr[i]}" ]; then
       res=$(umask 077; python3 -I "$(dirname "$0")/keep_files.py" copy "$KEEP_LIMIT" "$DA_STATE" "$id" "${cs[i]}" "${cr[i]}" 2>&1 </dev/null) || crc=$?
     else
@@ -527,7 +530,7 @@ $errs"
       why=$(printf '%s' "$why" | LC_ALL=C tr -d '\000-\037\177')
       case $why in warning:*) [ -n "${warned["k:$why"]+x}" ] || { warned["k:$why"]=1; echo "qargi: $why" >&2; };; esac
     done <<<"$res"
-    lines+=("kept ${cn[i]}${ct[i]}: copied to $dn"); nk=$((nk + 1))
+    lines+=("kept ${cn[i]}${ct[i]}: copied to $dn"); kf+=("${cd[i]}" "${ch[i]}"); nk=$((nk + 1))
   done
   # what was kept is what the generations hold now: a file that was added, grown or changed while it was copied is not kept
   for ((g = 0; g < ng; g++)); do
@@ -539,13 +542,23 @@ $errs"
     fi
   done
   KEPT_JSON=$kj
+  # a name that is not text jq can keep is recorded in another form: the check of a resume then finds no such file and keeps again, which copies over nothing
+  [ "${#kf[@]}" = 0 ] || KEPT_FILES=$(printf '%s\0' "${kf[@]}" | jq -Rsc 'split("\u0000")[:-1] | [range(0; length; 2) as $i | [.[$i], .[$i + 1]]]') || KEPT_FILES=null
   [ "${#lines[@]}" = 0 ] || printf '%s\n' "${lines[@]}"   # every name in them is plain or in the printf %q form: no control character
   [ "$nk" = 0 ] || echo "delete $dest when you no longer need these files (qargi never removes it)"
   return 0
 }
+# kept_doc: what a cleanup intent records of what keep_side_files kept, for clean-begin --kept-stdin: {"kept": KEPT_JSON, "files": KEPT_FILES}; the list of files is left out
+# (null) when it is too long to be recorded, and a resume then keeps again
+kept_doc() {
+  local d
+  d=$(jq -nc --argjson k "$KEPT_JSON" --argjson f "${KEPT_FILES:-null}" '{kept: $k, files: $f}' 2>/dev/null) && [ "${#d}" -le 16384 ] \
+    || d=$(jq -nc --argjson k "$KEPT_JSON" '{kept: $k, files: null}')
+  printf '%s\n' "$d"
+}
 # kept_proved: succeeds when the cleanup intent (RKEPT, from run_generations) says that what every generation in RGENS holds now is what was kept of it: the digest it
 # recorded is the digest of the generation as it is. An intent that records none (a version before side files were kept), a file added, grown, changed or removed since, and a
-# generation that cannot be inspected whole prove nothing.
+# generation that cannot be inspected whole prove nothing. It says nothing of runs-kept: kept_files_proved does.
 kept_proved() {
   local k want
   for ((k = 0; k < ${#RGENS[@]}; k += 2)); do
@@ -554,15 +567,25 @@ kept_proved() {
   done
   return 0
 }
+# kept_files_proved: succeeds when every name the cleanup intent records as kept (RKFILES, from run_generations) still holds, below runs-kept/<run id>, the bytes that
+# were kept there (read without following a link by lib/keep_files.py sha). A kept file the lead edited or removed since, a link in its place, and an intent that records
+# no names (one made before they were recorded, or with a list too long to record) prove nothing.
+kept_files_proved() {
+  local want have id=${RUN##*/}
+  [ "${RKFILES:-null}" != null ] || return 1
+  want=$(jq -r '.[] | .[1]' <<<"$RKFILES") || return 1
+  have=$(jq -j '.[] | .[0], "\u0000"' <<<"$RKFILES" | python3 -I "$(dirname "$0")/keep_files.py" sha "$KEEP_LIMIT" "$DA_STATE" "$id") || return 1
+  [ "$have" = "$want" ]
+}
 # run_generations RUN: sets RGENS to the LABEL OUT pairs of every generation of the output of RUN that cleaning it deletes and that is still there (the live OUT, the saved copy of
 # verify, the retained copies of earlier attempts; the copy of an interrupted save), live first. A lifecycle run's list is the lifecycle's (it knows where cleanup has moved what, and which are still to be
 # deleted); a legacy run has the live OUT and the saved copy.
 run_generations() {
   local run=$1 j l o sv
-  RGENS=() RDISCARD=null RKEPT=null
+  RGENS=() RDISCARD=null RKEPT=null RKFILES=null
   if [ "$LC_SCHEMA" = true ]; then
     j=$(lc clean-outputs "$run") || return 1
-    RDISCARD=$(jq -r '.discard' <<<"$j"); RKEPT=$(jq -c '.kept' <<<"$j")
+    RDISCARD=$(jq -r '.discard' <<<"$j"); RKEPT=$(jq -c '.kept' <<<"$j"); RKFILES=$(jq -c '.kept_files' <<<"$j")
     while IFS= read -r -d '' l && IFS= read -r -d '' o; do RGENS+=("$l" "$o"); done < <(jq -j '.generations[] | .label, "\u0000", .out, "\u0000"' <<<"$j")
   else
     [ ! -d "$run/out" ] || [ -L "$run/out" ] || RGENS+=(live "$run/out")
@@ -1765,7 +1788,17 @@ WRAP
           refuse clean-plain-resume-discard run="$RUN"
         fi
         [ "$RDISCARD" != false ] || KEEP_PLAIN=1   # its refusals do not offer --discard
-        kept_proved || keep_side_files "$RUN" "$DISCARD" ${RGENS[@]+"${RGENS[@]}"}
+        # the generations hold what was kept of them, and runs-kept still holds what was kept there: nothing is kept again. When the generations are as the intent
+        # saw them but a kept file was edited or removed in runs-kept since, what is missing is kept again (under the next free name, never over the lead's edit), by
+        # the decision the intent recorded, which saw exactly these contents; anything else is kept again by this command's decision
+        if kept_proved; then
+          if ! kept_files_proved; then
+            kdec=$DISCARD; [ "$RDISCARD" != true ] || kdec=1
+            keep_side_files "$RUN" "$kdec" ${RGENS[@]+"${RGENS[@]}"}
+          fi
+        else
+          keep_side_files "$RUN" "$DISCARD" ${RGENS[@]+"${RGENS[@]}"}
+        fi
         lc clean-stage "$RUN" >/dev/null || exit 3
         lc clean-work "$RUN" >/dev/null || exit 3
         scrub_ok_drop "$RUN"
@@ -1836,7 +1869,7 @@ WRAP
       keep_side_files "$RUN" "$DISCARD" ${RGENS[@]+"${RGENS[@]}"}
       if [ "$LC_SCHEMA" = true ]; then
         clean_verb=clean-begin; [ -z "$DISCARD" ] || clean_verb=clean-discard
-        lc "$clean_verb" "$RUN" --kept-stdin <<<"$KEPT_JSON" >/dev/null && lc clean-stage "$RUN" >/dev/null || exit 3
+        lc "$clean_verb" "$RUN" --kept-stdin <<<"$(kept_doc)" >/dev/null && lc clean-stage "$RUN" >/dev/null || exit 3
       else
         [ -z "$sv" ] || rm -rf --one-file-system -- "$sv"
       fi
@@ -1915,7 +1948,7 @@ WRAP
     keep_side_files "$RUN" "$DISCARD" ${RGENS[@]+"${RGENS[@]}"}
     if [ "$LC_SCHEMA" = true ]; then
       clean_verb=clean-begin; [ -z "$DISCARD" ] || clean_verb=clean-discard
-      lc "$clean_verb" "$RUN" --kept-stdin <<<"$KEPT_JSON" >/dev/null && lc clean-stage "$RUN" >/dev/null || exit 3
+      lc "$clean_verb" "$RUN" --kept-stdin <<<"$(kept_doc)" >/dev/null && lc clean-stage "$RUN" >/dev/null || exit 3
     fi
     if [ "$LC_SCHEMA" = true ]; then lc clean-work "$RUN" >/dev/null || exit 3
     else

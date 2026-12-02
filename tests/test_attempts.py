@@ -1814,15 +1814,44 @@ if sys.argv[3] == 'member':
 
     def test_clean_discard_takes_what_was_kept_with_kept_stdin(self):
         kept = {"live": "d" * 64}
+        files = [["proposed.diff", "e" * 64], ["notes/n.txt.saved", "f" * 64]]
         with self.locked():
             self.outputs_run()
             rc, err = self.cli_clean("clean-check", str(self.run), "--kept-stdin", data=b"{}")
             self.assertEqual((rc, "attempts requires COMMAND RUN" in err), (1, True), err)
             self.assertIsNone(self.store.clean_pending())
+            # the record is {"kept", "files"}: a bare map of what was kept is no record
             rc, err = self.cli_clean("clean-discard", str(self.run), "--kept-stdin", data=A.encode(kept))
+            self.assertEqual((rc, "invalid record of what was kept" in err), (1, True), err)
+            self.assertIsNone(self.store.clean_pending())
+            rc, err = self.cli_clean("clean-discard", str(self.run), "--kept-stdin", data=A.encode(dict(kept=kept, files=files)))
             self.assertEqual(rc, 0, err)
             row = self.store.clean_pending()
-            self.assertEqual((row["discard"], row["kept"]), (True, kept))
+            self.assertEqual((row["discard"], row["kept"], row["kept_files"]), (True, kept, files))
+            self.assertEqual(self.store.clean_outputs()["kept_files"], files)
+            self.finish_clean()
+
+    def test_cleanup_intent_refuses_a_malformed_record_of_the_files_that_were_kept(self):
+        with self.locked():
+            self.outputs_run()
+            for bad in ([["../x", "a" * 64]], [["", "a" * 64]], [["a//b", "a" * 64]], [["x", "short"]], [["x"]], {"x": "a" * 64},
+                        [["x\0y", "a" * 64]], [[5, "a" * 64]]):
+                with self.subTest(bad=bad):
+                    with self.assertRaises(A.Refuse):
+                        self.store.clean_begin(kept={"live": "a" * 64}, files=bad)
+                    self.assertIsNone(self.store.clean_pending())
+            self.store.clean_begin(kept={"live": "a" * 64}, files=[])
+            self.assertEqual(self.store.clean_pending()["kept_files"], [])
+            self.finish_clean()
+
+    def test_a_list_of_kept_files_too_long_to_record_is_left_out_and_the_digests_stay(self):
+        kept = {"live": "a" * 64}
+        files = [["f%05d" % n, "b" * 64] for n in range(400)]
+        with self.locked():
+            self.outputs_run()
+            self.store.clean_begin(kept=kept, files=files)
+            row = self.store.clean_pending()
+            self.assertEqual((row["kept"], row["kept_files"]), (kept, None))
             self.finish_clean()
 
 

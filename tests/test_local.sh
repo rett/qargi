@@ -991,11 +991,11 @@ out=$(./bin/qargi local clean "$G10" 2>&1); rc=$?
   && ok "and the clean that resumes it keeps nothing again: the record shows these contents were kept" || no "resumed clean, proved (rc=$rc): $out"
 # a clean that keeps again (resumed, or run again after a refusal) never copies over a file runs-kept holds already: a file of other bytes there stays, and the copy takes the
 # next free name (NAME.LABEL, NAME.LABEL.2, ...); one of the same bytes is kept already
-stopped_clean() { # RUN -> a plain clean of RUN that keeps its side files, records its intent and is stopped before it stages the run (exit 3)
+stopped_clean() { # RUN [OPTION] -> a clean of RUN (plain, or with the option: --discard) that keeps its side files, records its intent and is stopped before it stages the run (exit 3)
   local rc=0
   mkdir "$T/fakebin" || return 1
   printf '#!/usr/bin/env bash\ncase "$*" in *attempts.py\ clean-stage*) exit 1;; esac\nexec %s "$@"\n' "$(command -v python3)" > "$T/fakebin/python3"; chmod +x "$T/fakebin/python3"
-  PATH="$T/fakebin:$PATH" ./bin/qargi local clean "$1" >/dev/null 2>&1 || rc=$?
+  PATH="$T/fakebin:$PATH" ./bin/qargi local clean "$@" >/dev/null 2>&1 || rc=$?
   rm -rf "$T/fakebin"
   [ "$rc" = 3 ] && [ -f "$T/s/attempts/${1##*/}.clean.json" ]
 }
@@ -1087,6 +1087,28 @@ out=$(./bin/qargi local clean "$S2" 2>&1); rc=$?
 { [ "$rc" != 0 ] && [ -d "$S2" ] && [ -f "$S2S/out/huge.bin" ] && grep -qF 'huge.bin (copy of an interrupted save) is 68157440 bytes, over the 64 MiB that clean keeps: nothing was removed.' <<<"$out"; } \
   && ok "a file over 64 MiB in the staging of an interrupted save refuses a plain clean, and the staging stays" || no "staged save, over the limit (rc=$rc): $out"
 ./bin/qargi local clean "$S2" --discard >/dev/null 2>&1
+# a resume whose generations are as the intent recorded them still checks runs-kept: a kept file that was edited or removed there since is kept again (under the next free
+# name when the name holds other bytes, never over them), before the original bytes are deleted
+F1=$(rvlive f1 'echo precious > "$r/out/proposed.diff"'); F1K=$T/s/runs-kept/${F1##*/}
+stopped_clean "$F1" && [ "$(jq -c '.kept_files' "$T/s/attempts/${F1##*/}.clean.json")" = "[[\"proposed.diff\",\"$(printf 'precious\n' | sha256sum | cut -d' ' -f1)\"]]" ] \
+  && ok "a stopped clean records in its intent the names below runs-kept that hold what it kept, with their sha256" || no "kept_files of the intent: $(cat "$T/s/attempts/${F1##*/}.clean.json" 2>&1)"
+echo lead-edit > "$F1K/proposed.diff"
+out=$(./bin/qargi local clean "$F1" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$F1" ] && [ "$(cat "$F1K/proposed.diff")" = lead-edit ] && [ "$(cat "$F1K/proposed.diff.live")" = precious ] \
+  && grep -qxF "kept proposed.diff: copied to $F1K/proposed.diff.live" <<<"$out" && grep -q '^finished interrupted cleanup of ' <<<"$out"; } \
+  && ok "a resume whose generations are unchanged keeps again a kept file the lead edited since, under the next free name, and leaves the edit" || no "resume, kept file edited (rc=$rc): $out $(grep -r . "$F1K" 2>&1)"
+F2=$(rvlive f2 'echo precious > "$r/out/proposed.diff"'); F2K=$T/s/runs-kept/${F2##*/}
+stopped_clean "$F2"; rm -f "$F2K/proposed.diff"
+out=$(./bin/qargi local clean "$F2" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$F2" ] && [ "$(cat "$F2K/proposed.diff")" = precious ] && grep -qxF "kept proposed.diff: copied to $F2K/proposed.diff" <<<"$out"; } \
+  && ok "and keeps again under its name a kept file that was removed since" || no "resume, kept file removed (rc=$rc): $out $(grep -r . "$F2K" 2>&1)"
+# a cleanup begun as a discard that dropped a file over 64 MiB: when a kept file is missing and the generations are as the discard saw them, a plain resume keeps it again
+# as the discard decided (the large file is dropped with a warning), never refusing what the discard already decided on
+F3=$(rvlive f3 'echo small > "$r/out/a-small.txt"; truncate -s 65M "$r/out/b-huge.bin"'); F3K=$T/s/runs-kept/${F3##*/}
+stopped_clean "$F3" --discard && rm -f "$F3K/a-small.txt"
+out=$(./bin/qargi local clean "$F3" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$F3" ] && [ "$(cat "$F3K/a-small.txt")" = small ] && [ ! -e "$F3K/b-huge.bin" ] && grep -qF 'qargi: warning: not kept: b-huge.bin' <<<"$out"; } \
+  && ok "a plain resume of a discard whose generations are unchanged keeps again a missing kept file by the discard's decision" || no "resume of a discard, kept file removed (rc=$rc): $out"
 # a clean marks the registry's line cleaned and removes the saved copy: the run is not listed as gone afterwards
 RB2=$(rbrun rb2); SV2=$T/s/runs/$(basename "$RB2")
 ./bin/qargi local clean "$RB2" --discard >/dev/null 2>&1

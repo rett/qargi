@@ -73,10 +73,13 @@ earlier attempts (a<n>.saved.<k>), each where cleanup has put it (with an intent
 intent owns, at its name or at its tombstone; the saved copy and the retained copies from their tombstones until
 clean_finish has removed them, in phase deleting too). local clean keeps the side
 files of all of them before it records its intent, and the intent carries what it did: clean-begin RUN --kept-stdin and
-clean-discard RUN --kept-stdin take {label: digest} on standard input (the digest local.sh takes of what a generation held
-of the files it kept; no input is none; without --kept-stdin nothing is read and none is recorded) and record it as kept, with the decision to discard or not as discard. A clean that finds an intent keeps again
-whatever the digests do not show was kept: a plain one is never finished as a discard, and a discard is finished as one
-only when the command that resumes it says so too. An intent that predates these two fields has neither (discard null,
+clean-discard RUN --kept-stdin take {"kept": {label: digest}, "files": [[name, sha256], ...]} on standard input (the
+digest local.sh takes of what a generation held of the files it kept, and each name below runs-kept/ID that holds a file it
+kept with the sha256 of its bytes, or null; no input is none; without --kept-stdin nothing is read and none is recorded)
+and record them as kept and kept_files, with the decision to discard or not as discard. A clean that finds an intent
+keeps again whatever the digests do not show was kept: a plain one is never finished as a discard, and a discard is
+finished as one only when the command that resumes it says so too. When the digests show it all, a kept file that is no
+longer in runs-kept as kept_files records it is kept again, by the decision of the intent. An intent that predates these two fields has neither (discard null,
 kept null): everything is kept again, by the decision of the command that resumes it.
 Errors exit 1 with qargi: diagnostics; successful JSON goes to stdout.
 
@@ -221,6 +224,15 @@ def kept_map(value):
     need(value is None or (type(value) is dict and all(
         type(k) is str and KEPT_LABEL.fullmatch(k) and type(v) is str and KEPT_DIGEST.fullmatch(v) for k, v in value.items())),
         "invalid record of what was kept")
+    return value
+
+
+def kept_files(value):
+    """A record of the names below runs-kept/<run id> that hold what clean kept ([[name, sha256], ...]), or None; anything else is refused."""
+    need(value is None or (type(value) is list and all(
+        type(e) is list and len(e) == 2 and type(e[0]) is str and type(e[1]) is str and KEPT_DIGEST.fullmatch(e[1])
+        and 0 < len(e[0]) <= 4096 and "\0" not in e[0] and not any(p in ("", ".", "..") for p in e[0].split("/")) for e in value)),
+        "invalid record of the files that were kept")
     return value
 
 
@@ -996,10 +1008,13 @@ class Store:
                 row = decode(read_at(fd, self.clean_name, 32768, 0o600))
             except FileNotFoundError:
                 return None
-            shape(row, "run identity state saved phase work" + (" discard kept" if type(row) is dict and "discard" in row else ""))
+            shape(row, "run identity state saved phase work" + (" discard kept" if type(row) is dict and "discard" in row else "")
+                  + (" kept_files" if type(row) is dict and "kept_files" in row else ""))
             if "discard" in row:
                 need(row["discard"] is None or type(row["discard"]) is bool, "invalid cleanup discard decision")
                 kept_map(row["kept"])
+            if "kept_files" in row:
+                kept_files(row["kept_files"])
             need(row["run"] == self.run and isinstance(row["identity"], str)
                  and re.fullmatch(r"[0-9a-f]{32}", row["identity"])
                  and row["phase"] in ("intent", "staged", "deleting"), "invalid cleanup record")
@@ -1209,11 +1224,14 @@ class Store:
         row = self.clean_pending()
         return dict(pending=row is not None, discard=row.get("discard") if row is not None else None,
                     kept=row.get("kept") if row is not None else None,
+                    kept_files=row.get("kept_files") if row is not None else None,
                     generations=[dict(label=label, out=out) for label, out in self.output_generations(row)])
 
-    def clean_begin(self, discard=False, kept=None):
-        """Record the intent to clean, with the decision to discard or not and what local clean kept of each generation (kept_map)."""
+    def clean_begin(self, discard=False, kept=None, files=None):
+        """Record the intent to clean, with the decision to discard or not, what local clean kept of each generation (kept_map) and the names
+        below runs-kept that hold it (kept_files)."""
         kept = kept_map(kept)
+        files = kept_files(files)
         record, work = self.clean_check(discard)
         self.recover_stage()
         saved = self.root + "/runs/" + self.id
@@ -1227,9 +1245,11 @@ class Store:
              "unowned cleanup tombstone; preserve it for investigation")
         row = dict(run=self.run, identity=record["prepared"]["identity"],
                    state=self._dir_identity(self.path), saved=saved_id, phase="intent", work=work,
-                   discard=bool(discard), kept=kept)
+                   discard=bool(discard), kept=kept, kept_files=files)
         if len(encode(row)) > 24576:
-            row["kept"] = None   # too long to be read back: a resumed clean keeps again, which is safe
+            row["kept_files"] = None   # too long to be read back: a resumed clean keeps again, which is safe
+        if len(encode(row)) > 24576:
+            row["kept"] = None
         # Last step before the intent: a refusal here leaves the run untouched,
         # and a resumed clean starts after the intent, so it never comes back.
         self._receipt(record, discard)
@@ -1930,12 +1950,15 @@ def main(argv=None):
         elif cmd in ("clean-check", "clean-check-discard"):
             result = store.clean_check(discard=cmd == "clean-check-discard")
         elif cmd in ("clean-begin", "clean-discard"):
-            kept = None
+            kept = files = None
             if len(argv) == 3:
                 data = sys.stdin.buffer.read(MAX_RECORD + 1)
                 need(len(data) <= MAX_RECORD, "oversized record of what was kept")
-                kept = decode(data) if data.strip() else None
-            result = store.clean_begin(discard=cmd == "clean-discard", kept=kept)
+                if data.strip():
+                    doc = decode(data)
+                    need(type(doc) is dict and set(doc) == {"kept", "files"}, "invalid record of what was kept")
+                    kept, files = doc["kept"], doc["files"]
+            result = store.clean_begin(discard=cmd == "clean-discard", kept=kept, files=files)
         elif cmd in ("clean-pending", "clean-stage", "clean-work", "clean-finish", "clean-outputs", "legacy-check"):
             result = getattr(store, cmd.replace("-", "_"))()
         elif cmd == "saved-copy":
