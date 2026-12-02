@@ -8564,6 +8564,29 @@ class UnresolvedTargets(HookCase):
                         "rm -rf {proj}/.claude/${{X}}", "X=skills; rm -rf {top}/plain/${{X:-a}}"))
         self.assertEqual(self.not_allowed(ok), [])
 
+    def test_a_directory_named_with_an_operator_is_unknown(self):
+        """A cd, pushd or env -C to a word with an expansion with an operator went to the bare value of its variable, so with X=foo in the environment
+        `cd PROJ/.claude/${X#foo} && rm -rf skills` was judged in PROJ/.claude/foo and allowed while it runs in PROJ/.claude. Such a directory is unknown,
+        as one a variable the environment lacks names is: a relative write there is refused (unknown_dir_refusal), also below build, as for `cd build/$Q`."""
+        e = self.env
+
+        def with_x():
+            got = e()
+            got["X"] = "foo"
+            return got
+        self.env = with_x
+        bad = self.fill(("cd {proj}/.claude/${{X#foo}} && rm -rf skills", "cd {proj}/.claude/${{X%foo}} && rm -rf skills", "X=skillsx; cd {proj}/.claude/${{X%x}} && rm -rf s",
+                         "pushd {proj}/.claude/${{X:0:0}} && rm -rf skills", "cd {proj}/${{X/foo/.claude}} && rm -rf skills", "env -C {proj}/.claude/${{X#foo}} rm -rf skills",
+                         "env --chdir={proj}/.claude/${{X#foo}} rm -rf skills", "cd {proj}/.claude/${{X^^}} && touch skills/s/f", "cd build/${{X%x}} && rm -rf out",
+                         "cd build/$Q && rm -rf out"))
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        r = self.call("Bash", {"command": self.fill(("cd {proj}/.claude/${{X#foo}} && rm -rf skills",))[0]})
+        self.assertIn("writes below a directory that a variable, a substitution or a glob built in a cd", r.stderr)
+        ok = self.fill(("cd build/$X && rm -rf out", "cd build/${{X}} && rm -rf out", "cd {top}/plain && rm -rf x", "cd {proj}/.claude/${{X#foo}} && ls",
+                        "cd build/${{X%x}} && rm -rf {top}/plain/x"))
+        self.assertEqual(self.not_allowed(ok), [])
+
 
 
 class OtherRunGlobs(HookCase):
