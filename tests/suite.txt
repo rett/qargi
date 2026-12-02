@@ -101,7 +101,8 @@ full | par | 600 | 260 | bash tests/test_release_fix_record.sh | lib/release*.sh
 full | par | 300 | 116 | bash tests/test_dry_run.sh | lib/feature.sh lib/branch.sh lib/release*.sh lib/gitflow.sh lib/refusal.py lib/refusals.json lib/marshal_store.py lib/lead_usage.py lib/merged.py
 full | par | 300 | 24 | bash tests/test_release_after_steps.sh | lib/release*.sh lib/release*.py
 full | par | 300 | 30 | bash tests/test_release_assets.sh | lib/release*.sh lib/release*.py
-full | par | 300 | 41 | bash tests/test_release_site.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
+# The whole-suite run at 66b0c75e stopped it at its 300s limit after the site cases of release 0.3.14 were added; alone on an idle machine it passed in 318s (122s in a whole run before them): budget ceil(318 * 1.1) = 350s, the timeout 900s for the contention of a whole run.
+full | par | 900 | 350 | bash tests/test_release_site.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
 full | par | 300 | 44 | python3 tests/test_home.py | install.sh lib/install_record.py lib/guard.py
 full | par | 300 | 64 | bash tests/test_install.sh | install.sh bin/qargi lib/install_record.py lib/guard.py lib/provider.py
 full | par | 300 | 59 | bash tests/test_install_runtimes.sh | install.sh lib/install_record.py

@@ -55,7 +55,7 @@
 19 python3 tests/test_tiers.py
 29 bash tests/test_marshal_flow.sh
 27 bash tests/test_release_publish.sh
-37 bash tests/test_release_site.sh
+318 bash tests/test_release_site.sh
 27 bash tests/test_release_assets.sh
 21 bash tests/test_release_after_steps.sh
 40 python3 tests/test_home.py
