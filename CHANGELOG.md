@@ -40,6 +40,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A `qargi release site` of its own plan no longer completes the site step of a cut that approved the push of one site branch when it pushed another: with `site.branch` changed since the cut, the push is made and the cut's site step stays pending, which the verb says.
 - A stopped `qargi local clean` records no kept names (`kept_files` null) when one of them does not come back from jq byte for byte, so its resume keeps everything again. A name with a byte that is not UTF-8 and one that holds U+FFFD were recorded as one name, and a resume after the first kept copy was removed checked the second twice and deleted the original unkept.
 - A plain `qargi local clean` that resumes a cleanup begun as `--discard` and keeps a missing kept file again by that discard's decision now stops with nothing removed when it cannot copy again a file the record lists as kept (in `kept_files`, or any file when it lists none), when runs-kept is a link, or when a generation cannot be listed again; it only warned and deleted the original. A file that discard dropped is still dropped, and a resume with `--discard` still drops what it cannot keep.
+- When that resume stops because it cannot copy again a file the discard kept, its message says to make `<state>/runs-kept/<run id>` writable or to clean again with `--discard`, where it said to remove the file from the run, which can be its only copy. The help of `local clean` and the manual page say what such a resume keeps and drops.
 
 ## [0.3.14] - 2026-12-01
 

@@ -184,6 +184,14 @@ class Render(unittest.TestCase):
         flat = " ".join(H.show_command("local", "clean").split())
         self.assertIn("Prepare records RUN and TMP directory identities and writes a generation token in TMP (.qargi-generation) that a launch checks", flat)
 
+    def test_local_clean_help_says_a_plain_resume_of_a_discard_keeps_what_it_kept(self):
+        """A plain resume of a cleanup begun with --discard keeps again what the record lists as kept or stops; the help (and so the manual page) says so."""
+        flat = " ".join(H.show_command("local", "clean").split())
+        self.assertIn("a file the record lists as kept is kept again or the clean stops with nothing removed (resume with --discard to drop it)", flat)
+        self.assertIn("a file the discard dropped still goes", flat)
+        self.assertIn("a record that could not list the kept names (a name not valid UTF-8, or too many) counts every file as kept", flat)
+        self.assertNotIn("by the decision the record carries", flat)
+
     def test_every_command_and_verb_renders_within_the_width(self):
         for cmd in C.COMMANDS:
             txt = H.show_command(cmd)

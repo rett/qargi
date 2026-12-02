@@ -1165,7 +1165,8 @@ stopped_clean "$F5" --discard && rm -f "$F5K/a-small.txt" && chmod 500 "$F5K"
 out=$(./bin/qargi local clean "$F5" 2>&1); rc=$?
 chmod 700 "$F5K"
 { [ "$rc" != 0 ] && [ -d "$F5" ] && [ "$(cat "$F5/out/a-small.txt")" = small ] && [ -f "$F5/out/b-huge.bin" ] && [ -f "$T/s/attempts/${F5##*/}.clean.json" ] && [ ! -e "$F5K/a-small.txt" ] \
-  && grep -qF "could not keep a-small.txt in $F5K" <<<"$out" && grep -qF 'nothing was removed' <<<"$out" && ! grep -q '^finished interrupted cleanup' <<<"$out"; } \
+  && grep -qF "could not keep a-small.txt in $F5K" <<<"$out" && grep -qF 'nothing was removed' <<<"$out" && ! grep -q '^finished interrupted cleanup' <<<"$out" \
+  && grep -qF "Make $F5K writable, then clean again, or clean again with --discard to drop it" <<<"$out" && ! grep -qF 'Remove a-small.txt from' <<<"$out"; } \
   && ok "a plain resume of a discard whose kept file cannot be copied again stops with nothing removed: the run, the file and the recorded cleanup stay" || no "resume of a discard, re-copy fails (rc=$rc): $out"
 out=$(./bin/qargi local clean "$F5" 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ ! -e "$F5" ] && [ "$(cat "$F5K/a-small.txt")" = small ] && [ ! -e "$F5K/b-huge.bin" ] && grep -qF 'qargi: warning: not kept: b-huge.bin' <<<"$out" && grep -q '^finished interrupted cleanup of ' <<<"$out"; } \

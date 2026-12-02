@@ -95,10 +95,11 @@ rm -rf "${T:?}/pybin" "$T/s/runs-kept"; rm -f "$OUT/two.txt"
 PSHA=$(sha256sum < "$OUT/proposed.diff" | cut -d' ' -f1)
 mkdir -p "$T/s/runs-kept/qargi.abcdef"; chmod 500 "$T/s/runs-kept/qargi.abcdef"
 out=$(unit 'KEEP_HELD=$3; keep_side_files "$1" 1 live "$2"; echo "returned $?"' "$RUN" "$OUT" "[[\"proposed.diff\",\"$PSHA\"]]" 2>&1); rc=$?
-{ [ "$rc" = 1 ] && ! grep -q '^returned' <<<"$out" && grep -qF "could not keep proposed.diff in $T/s/runs-kept/qargi.abcdef" <<<"$out" && grep -qF 'nothing was removed' <<<"$out"; } \
-  && ok "kept again by a discard's decision, a file the discard kept whose copy cannot be made stops the clean with nothing removed" || no "held copy failure (rc=$rc): $out"
+{ [ "$rc" = 1 ] && ! grep -q '^returned' <<<"$out" && grep -qF "could not keep proposed.diff in $T/s/runs-kept/qargi.abcdef" <<<"$out" && grep -qF 'nothing was removed' <<<"$out" \
+  && grep -qF "Make $T/s/runs-kept/qargi.abcdef writable, then clean again, or clean again with --discard to drop it" <<<"$out" && ! grep -qF 'Remove proposed.diff from' <<<"$out"; } \
+  && ok "kept again by a discard's decision, a file the discard kept whose copy cannot be made stops the clean with nothing removed, offering runs-kept or --discard" || no "held copy failure (rc=$rc): $out"
 out=$(unit 'KEEP_HELD=null; keep_side_files "$1" 1 live "$2"; echo "returned $?"' "$RUN" "$OUT" 2>&1); rc=$?
-{ [ "$rc" = 1 ] && grep -qF "could not keep proposed.diff in" <<<"$out"; } \
+{ [ "$rc" = 1 ] && grep -qF "could not keep proposed.diff in" <<<"$out" && grep -qF 'or clean again with --discard to drop it' <<<"$out"; } \
   && ok "and so does any file when the intent records no names (null)" || no "held copy failure, null (rc=$rc): $out"
 out=$(unit 'KEEP_HELD=$3; keep_side_files "$1" 1 live "$2"; echo "returned $?"' "$RUN" "$OUT" "[[\"other.diff\",\"$PSHA\"],[\"proposed.diff\",\"0\"]]" 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -qx 'returned 0' <<<"$out" && grep -qF "qargi: warning: could not keep proposed.diff in $T/s/runs-kept/qargi.abcdef" <<<"$out"; } \

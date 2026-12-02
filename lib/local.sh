@@ -539,7 +539,11 @@ $errs"
       res=$(printf '%s' "$res" | LC_ALL=C tr -d '\000-\037\177')
       why="could not keep ${cn[i]}${ct[i]} in $dest (${res:-no room, or the state directory cannot be written})"
       [ "$nk" = 0 ] || sofar="; the files copied so far are in $dest"
-      [ -z "$discard" ] || kept_held "${cr[i]}" "${cgl[i]}" "${ch[i]}" || { echo "qargi: warning: $why; $run is dropped on purpose$sofar" >&2; continue; }
+      if [ -n "$discard" ]; then
+        kept_held "${cr[i]}" "${cgl[i]}" "${ch[i]}" || { echo "qargi: warning: $why; $run is dropped on purpose$sofar" >&2; continue; }
+        # a file the discard kept: the one in the run can be its only copy, so the fix is the kept directory, or a resume that drops it on purpose
+        fail "$why: nothing was removed. Make $dest writable, then clean again, or clean again with --discard to drop it$sofar"
+      fi
       fail "$why: nothing was removed. Remove ${cn[i]} from ${cs[i]} or move it out of the run, then clean again$(discard_hint '--discard drops it with the run')$sofar"
     fi
     # a copy that was made says what it could not make durable (a directory sync the file system does not do): each warning once
