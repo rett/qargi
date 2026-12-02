@@ -278,14 +278,16 @@ if [ "$verb" = save ]; then
   echo "next: qargi review check $SOUT --lead"
   exit 0
 fi
+# url_same URL -> the URL without a trailing / and .git, as two URLs of one repository are compared (widen and review apply)
+url_same() { local u=${1%/}; u=${u%.git}; printf '%s' "${u%/}"; }
 if [ "$verb" = widen ]; then
   # qargi review widen RUN_DIR --scope PATH [--scope PATH]... --why TEXT: the lead accepts paths outside the SCOPE it set at local prepare. One record (at, by, lead, old,
   # new, added, why) is appended to scope_widened in the run's line of the lead's registry, under the registry's lock; RUN/task.md and the member's manifest are never
   # written. review check and review apply then accept the added paths and print who widened the scope, when and why. It only adds paths (a path inside the scope already
   # is not added, and none left is a refusal), and refuses a member, a run that is not the lead's, read-only, closed, cleaned or applied (or being applied), a run whose
   # task block records no SCOPE, a path that is not a plain relative path, holds a pattern or reaches a protected location of the guard (a project's skills or agents
-  # directory, or a directory that holds one at the run's base), and an empty reason. A refusal changes nothing. What the series itself adds below a widened path in
-  # such a location is failed by review_check.py.
+  # directory, or a directory that holds one at the run's base), a run whose base tree cannot be read, and an empty reason. A refusal changes nothing. What the
+  # series itself adds below a widened path in such a location is failed by review_check.py.
   WRUN='' WWHY='' WHY_SET='' WADD=()
   WUSE='usage: qargi review widen RUN_DIR --scope PATH [--scope PATH]... --why TEXT'
   while [ $# -gt 0 ]; do
@@ -322,13 +324,26 @@ if [ "$verb" = widen ]; then
     if [ -e "$f" ] || [ -L "$f" ]; then wrefuse taken-in "$RUN was applied, or an apply of it was started ($f): its series is taken in already"; fi
   done
   reg_load; [ -z "$(reg_get "$RUN" cleaned)$(reg_get "$RUN" closed)" ] || wrefuse taken-in "$RUN was closed or cleaned meanwhile"
-  # the run's base commit and the lead's repository (the registry's, never the run directory's): a directory that holds a protected location there is refused too
-  wrepo=$(reg_get "$RUN" repo) wsha=''
-  if [ -n "$wrepo" ]; then
-    if [ "$(reg_json "$RUN" 'has("lifecycle")')" = true ]; then wsha=$(lc_base_sha "$RUN") || exit 3
-    else wsha=$(awk -v b="refs/heads/$(reg_get "$RUN" base)" '$1=="local" && $2==b {print $3}' "$RUN/refs.before" 2>/dev/null | head -n 1); fi
-    [ -n "$wsha" ] || fail "cannot tell the base commit of $RUN, so cannot tell what the paths hold: nothing was changed"
+  # the run's base commit and the lead's repository (the registry's, never the run directory's): a directory that holds a protected location there is refused too.
+  # A run made from a repository URL records no local path: its base is read in the repository (repo.path) of the project the registry names for the run, when
+  # that project's repo.url is the run's URL (as review apply takes such a run). A base tree that cannot be read is a refusal: nothing is widened unseen.
+  wrepo=$(reg_get "$RUN" repo) wurl=$(reg_get "$RUN" url) wsha='' wside=local
+  if [ -z "$wrepo" ]; then
+    [ -n "$wurl" ] || fail "the lead's registry names no repository for $RUN, so its base tree cannot be read: nothing was changed"
+    wside=remote   # the snapshot of a run of a URL holds the URL's refs (remote lines)
+    wpj=$(run_project "$RUN") wpf=''
+    valid_project "$wpj" && wpf=$DA_CONF/projects/$wpj.json && [ -f "$wpf" ] \
+      || fail "$RUN was made from the repository URL $wurl and the lead's registry names no stored project for it, so its base tree cannot be read: nothing was changed"
+    whave=$(jq -r '.repo.url // ""' "$wpf" 2>/dev/null) || whave=''
+    [ -n "$whave" ] && [ "$(url_same "$whave")" = "$(url_same "$wurl")" ] \
+      || fail "$RUN was made from the repository URL $wurl, not from the repository of $wpj (${whave:-no repository URL is recorded for it}), so its base tree cannot be read: nothing was changed"
+    wrepo=$(jq -r '.repo.path // ""' "$wpf" 2>/dev/null) || wrepo=''; wrepo=${wrepo/#\~/$HOME}
+    [ -n "$wrepo" ] && { [ -d "$wrepo/.git" ] || [ -f "$wrepo/.git" ]; } \
+      || fail "the answers of $wpj name no local repository (repo.path) to read the base tree of $RUN in: nothing was changed"
   fi
+  if [ "$(reg_json "$RUN" 'has("lifecycle")')" = true ]; then wsha=$(lc_base_sha "$RUN") || exit 3
+  else wsha=$(awk -v s="$wside" -v b="refs/heads/$(reg_get "$RUN" base)" '$1==s && $2==b {print $3}' "$RUN/refs.before" 2>/dev/null | head -n 1); fi
+  [ -n "$wsha" ] || fail "cannot tell the base commit of $RUN, so cannot tell what the paths hold: nothing was changed"
   wold=$(widened_of "$RUN")
   # the scope as it is (the SCOPE line of RUN/task.md, read as review_check.py reads it, and the paths earlier records added) and the paths given, checked
   wcalc=$(python3 -I - "$(dirname "$0")" "$RUN/task.md" "$wold" "$wrepo" "$wsha" "${WADD[@]}" 7>&- <<'PY'
@@ -367,12 +382,12 @@ def reaches(comps, above=True):
         if any(tuple(comps[k:k + n]) == c for k in range(len(comps) - n + 1)) or above and any(tuple(comps[-k:]) == c[:k] for k in range(1, min(n, len(comps)) + 1)):
             return "/".join(c)
     return None
-files = []
-if repo:
-    p = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "-z", "--name-only", sha], capture_output=True)
-    if p.returncode:
-        stop("cannot read the tree of the base commit %s in %s" % (sha[:12], repo))
-    files = [f.decode("utf-8", "surrogateescape") for f in p.stdout.split(b"\0") if f]
+if not repo or not sha:
+    stop("no repository or base commit to read the run's base tree in")
+p = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "-z", "--name-only", sha], capture_output=True)
+if p.returncode:
+    stop("cannot read the tree of the base commit %s in %s, so cannot tell what the paths hold" % (sha[:12], repo))
+files = [f.decode("utf-8", "surrogateescape") for f in p.stdout.split(b"\0") if f]
 added, inside = [], []
 for g in given:
     p = g[2:] if g.startswith("./") else g
@@ -528,7 +543,6 @@ run_repo_refusal() {
   fi
   return 0
 }
-url_same() { local u=${1%/}; u=${u%.git}; printf '%s' "${u%/}"; }
 # The repository of the run against the selected project's, before anything of the apply is read or resumed (an earlier apply of the run included): a run made from
 # a URL is taken to a project only when the URL is the project's own, whether the project came from the registry or from --project.
 if [ "$verb" = apply ] && [ -n "${PRUN:-}" ] && reg_has "$PRUN"; then

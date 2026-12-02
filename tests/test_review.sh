@@ -1250,5 +1250,33 @@ NR_ARGS=(--task-file "$T/task-widen.txt" --done true --scope internal/); RW6=$(n
 w6=$(regline "$RW6"); out=$(widen "$RW6" --scope tools --why "x"); rc=$?
 { [ $rc != 0 ] && grep -q "holds tools/.claude/skills/x/SKILL.md at the run's base" <<<"$out" && [ "$(regline "$RW6")" = "$w6" ]; } \
   && ok "review widen refuses a directory that holds a protected location at the run's base" || no "widen protected holder: rc=$rc $out"
+# a run of a repository URL records no local path: its base tree is read in the repository of its project (the one whose repo.url is the run's URL), and
+# a base tree that cannot be read there is a refusal that changes nothing. No network: git rewrites the URL to the lead's repository (url.insteadOf).
+WURL=https://example.invalid/app.git; GCFGW=$T/gitcfg-widen; GCFGW0=$GIT_CONFIG_GLOBAL
+git config --file "$GCFGW" "url.file://$A.insteadOf" "$WURL"; export GIT_CONFIG_GLOBAL=$GCFGW
+wans() { setans '.models = {provider: {local: "claude-code", cloud: "claude-platform"}} | .repo.url = "'"$1"'"'"${2:+ | .repo.path = \"$2\"}"; }
+wans "$WURL"
+NR_SRC=(--repo-url "$WURL"); NR_ARGS=(--task-file "$T/task-widen.txt" --done true --scope internal/); RWU=$(newrun widenurl); RWU2=$(newrun widenurl2); NR_SRC=(--repo "$A"); NR_ARGS=()
+{ [ -z "$(regline "$RWU" | jq -r '.repo // empty')" ] && [ "$(regline "$RWU" | jq -r '.url')" = "$WURL" ] && [ "$(regline "$RWU" | jq -r '.project')" = app ]; } \
+  || no "(setup) $RWU is not a run of the URL of app: $(regline "$RWU")"
+w0=$(wstate "$RWU"); out=$(widen "$RWU" --scope tools --why "x"); rc=$?
+{ [ $rc = 1 ] && grep -q "holds tools/.claude/skills/x/SKILL.md at the run's base" <<<"$out" && [ "$(wstate "$RWU")" = "$w0" ]; } \
+  && ok "review widen reads the base tree of a run of a URL in its project's repository and refuses a directory that holds a protected location there" \
+  || no "widen url protected holder: rc=$rc $out"
+out=$(widen "$RWU" --scope docs --why "the docs describe the rule"); rc=$?
+{ [ $rc = 0 ] && [ "$(regline "$RWU" | jq -c '.scope_widened[0].added')" = '["docs"]' ]; } && ok "and widens it to a directory that holds none" || no "widen url plain: rc=$rc $out"
+wans https://example.invalid/other.git
+w0=$(wstate "$RWU2"); out=$(widen "$RWU2" --scope docs --why "x"); rc=$?
+{ [ $rc = 1 ] && grep -q "not from the repository of app (https://example.invalid/other.git), so its base tree cannot be read: nothing was changed" <<<"$out" && [ "$(wstate "$RWU2")" = "$w0" ]; } \
+  && ok "review widen refuses a run of a URL whose project has another repository URL, and changes nothing" || no "widen url other: rc=$rc $out"
+git init -q -b master "$T/wempty"; wans "$WURL" "$T/wempty"
+out=$(widen "$RWU2" --scope docs --why "x"); rc=$?
+{ [ $rc = 1 ] && grep -q "cannot read the tree of the base commit" <<<"$out" && [ "$(wstate "$RWU2")" = "$w0" ]; } \
+  && ok "review widen refuses a run of a URL whose base commit is not in its project's repository, and changes nothing" || no "widen url unreadable: rc=$rc $out"
+regset "$RWU2" '.project = ""'; wans "$WURL"; w0=$(wstate "$RWU2")
+out=$(widen "$RWU2" --scope docs --why "x"); rc=$?
+{ [ $rc = 1 ] && grep -q "names no stored project for it, so its base tree cannot be read: nothing was changed" <<<"$out" && [ "$(wstate "$RWU2")" = "$w0" ]; } \
+  && ok "review widen refuses a run of a URL that records no project, and changes nothing" || no "widen url no project: rc=$rc $out"
+cp "$AF0" "$AF"; export GIT_CONFIG_GLOBAL=$GCFGW0
 fi
 exit $fail
