@@ -143,8 +143,9 @@ class Sync(unittest.TestCase):
         ignore = {"--help"}
         # (script, flag) pairs that a script hands to another program and does not parse itself: doctor.py asks systemd-run `--version`, which is
         # an argument of systemd-run and no flag of `qargi doctor`; rolecard.py looks for the flag --plan in the command description to list the verbs that
-        # take a plan on the lead's card, and parses none of it
-        passed_on = {("doctor.py", "--version"), ("rolecard.py", "--plan")}
+        # take a plan on the lead's card, and parses none of it; review_check.py runs git mailsplit `--keep-cr` and git apply `--numstat` to read a
+        # patch as git am does, arguments of git and no flags of `qargi review check`
+        passed_on = {("doctor.py", "--version"), ("rolecard.py", "--plan"), ("review_check.py", "--keep-cr"), ("review_check.py", "--numstat")}
         for s, documented in by_script.items():
             src = slurp(os.path.join(LIB, s))
             found = set()
