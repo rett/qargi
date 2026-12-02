@@ -729,6 +729,31 @@ print('fixture transcript')
         self.git("merge", "--no-edit", "agent/example")
         self.cmd("local", "clean", self.run)
 
+    def test_a_keep_view_a_killed_clean_left_is_ignored_by_apply_from_saved_and_clean(self):
+        # a clean killed while it kept a file under a second name leaves its .keep-view.XXXXXX (a hard link of the file) beside the OUT it
+        # copied from: in RUN, and in the saved copy. Neither stops review apply --from-saved, nor the clean that comes after, which keeps
+        # the side file and removes the view with the copy it is in.
+        self.prepare()
+        self.collect()
+        (self.run / "out/proposed.diff").write_text("proposed\n")
+        self.verify()
+        saved = self.state / "runs" / self.run.name
+        for parent in (self.run, saved):
+            view = parent / ".keep-view.Ab12Cd"
+            view.mkdir(mode=0o700)
+            os.link(parent / "out/proposed.diff", view / "proposed.diff.saved")
+        self.cmd("local", "verify", self.run)
+        shutil.rmtree(self.run)
+        self.cmd("local", "verify", "--saved", self.run.name)
+        self.cmd("review", "apply", "--from-saved", self.run.name, "--project", "demo")
+        self.assertEqual(self.git("rev-parse", "agent/example^"), self.sha)
+        self.git("merge", "--no-edit", "agent/example")
+        out = self.cmd("local", "clean", self.run)
+        kept = self.state / "runs-kept" / self.run.name
+        self.assertEqual((kept / "proposed.diff").read_text(), "proposed\n")
+        self.assertEqual(sorted(p.name for p in kept.iterdir()), ["proposed.diff"], out)
+        self.assertFalse(saved.exists())
+
     def test_replacement_during_scrub_is_scrubbed_at_apply(self):
         scrub = self.root / "scrub.py"
         self.answers["review"]["scrub"] = "python3 " + shlex.quote(str(scrub))
