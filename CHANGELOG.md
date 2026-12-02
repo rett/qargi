@@ -8,6 +8,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 - `.gitattributes` merges `CHANGELOG.md` with git's union driver, so two branches that add entries at the same place no longer stop `qargi feature merge`, `feature sync` or the merge of `release finish` into develop with a conflict (exit 3). An entry that both branches edited is kept in both versions; CONTRIBUTING.md asks a change to add its entry at the end of its category and never rewrite another change's entry.
+- The topic `qargi help guard` (and the manual page) says that the member guard holds the lead's shell setup files beside its git configuration and session files.
 
 ### Fixed
 - The member guard no longer refuses as too broad a write glob over a large ordinary tree (`rm -f src/*/*.c` over 60 directories of 100 files): following the matches of a write glob reads each directory once and follows only the symbolic links among them, so it is bounded by the directories it looks into and the links it follows (4000 each) and by 100000 directory entries read in all (a cost bound; it was 4000), and a link among thousands of plain files is still followed. The refusal names the bound the glob passed.
