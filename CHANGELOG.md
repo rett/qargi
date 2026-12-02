@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- `qargi local verify`, `local clean` and `local close` now rewrite the lead's registry of runs (`local-runs.jsonl`) only as a whole: the new file is written through its own descriptor with every write, its close and its size checked, and renamed only when complete. A full file system or a file size limit no longer renames a partial file over the registry, which erased the records of other runs; the registry stays as it was and no temporary file is left.
+
 ## [0.3.16] - 2026-12-02
 
 ### Fixed
