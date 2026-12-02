@@ -66,9 +66,12 @@ lock-open is a shell-only handshake: prints /proc/PID/fd/N of a safely opened
 regular lock, then waits for one input byte so bash can duplicate that inode.
 lock-match checks fd identity; lock-check proves the inherited exclusive lock.
 clean-outputs (read-only, under the lock) names every generation of the run's output that cleanup deletes and that is
-still there, as {"pending", "discard", "kept", "generations": [{"label", "out"}]}: the live RUN/out (live), the saved copy
-of verify (saved) and the retained copies of earlier attempts (a<n>.saved.<k>), each where cleanup has put it (with an
-intent, RUN only while it is the directory the intent owns, at its name or at its tombstone). local clean keeps the side
+still there, as {"pending", "discard", "kept", "generations": [{"label", "out"}]}: the live RUN/out (live), the copy of
+a save of verify that was cut off while it copied (staged: the owned save.stage/out, which the gate of clean, ready-clean,
+leaves for clean to inventory and clean_begin recovers), the saved copy of verify (saved) and the retained copies of
+earlier attempts (a<n>.saved.<k>), each where cleanup has put it (with an intent, RUN only while it is the directory the
+intent owns, at its name or at its tombstone; the saved copy and the retained copies from their tombstones until
+clean_finish has removed them, in phase deleting too). local clean keeps the side
 files of all of them before it records its intent, and the intent carries what it did: clean-begin RUN --kept-stdin and
 clean-discard RUN --kept-stdin take {label: digest} on standard input (the digest local.sh takes of what a generation held
 of the files it kept; no input is none; without --kept-stdin nothing is read and none is recorded) and record it as kept, with the decision to discard or not as discard. A clean that finds an intent keeps again
@@ -162,7 +165,7 @@ MAX_SAVED = 32
 MAX_VERIFICATIONS = 32
 MAX_EPOCH = 253402300799
 MAX_RECEIPT = 16 * 1024
-KEPT_LABEL = re.compile(r"live|saved|a[0-9]{1,3}\.saved\.[0-9]{1,3}")
+KEPT_LABEL = re.compile(r"live|staged|saved|a[0-9]{1,3}\.saved\.[0-9]{1,3}")
 KEPT_DIGEST = re.compile(r"[0-9a-f]{64}")
 MAX_RECEIPT_ATTEMPTS = 64
 MAX_MANIFEST = 1024 * 1024
@@ -854,7 +857,9 @@ class Store:
         a["saved"].append(target)
         self._commit(record)
 
-    def reconcile(self):
+    def reconcile(self, stage=True):
+        """stage=False leaves an interrupted save's staging (save.stage) where it is: clean inventories what it holds first, and clean_begin
+        recovers it."""
         self.require_lock()
         self.authority(True)
         record = self.show()
@@ -866,7 +871,8 @@ class Store:
             need(not group_alive(d["member"]["pid"]), "member process group is busy")
             d.update(ended=now(), outcome="lost")
             self._commit(record)
-        self.recover_stage()
+        if stage:
+            self.recover_stage()
         self._recover_retained(record)
         self._retain(record)
         return record
@@ -1100,13 +1106,19 @@ class Store:
     def output_generations(self, row=None):
         """[(label, OUT directory)] of every generation of the run's output that cleanup deletes and that is still there.
 
-        The live RUN/out (label live), the saved copy that verify made (saved) and the copies of earlier attempts that were
-        retained (a<n>.saved.<k>), in that order, each where cleanup has put it. With a recorded intent the saved copy and
-        the state may have moved to their tombstones, and RUN is the directory the intent owns, where cleanup has put it:
-        RUN itself while it is the recorded directory, or its tombstone once clean_work has moved it there; a replacement at
+        The live RUN/out (label live), the copy of a save of verify that was cut off while it copied (staged: the owned
+        save.stage/out of the state, which clean_begin removes when it recovers the staging), the saved copy that verify
+        made (saved) and the copies of earlier attempts that were retained (a<n>.saved.<k>), in that order, each where
+        cleanup has put it. With a recorded intent there is no staging (clean_begin recovered it), the saved copy and the
+        state may have moved to their tombstones, and RUN is the directory the intent owns, where cleanup has put it: RUN
+        itself while it is the recorded directory, or its tombstone once clean_work has moved it there; a replacement at
         either name is no generation (clean_work never deletes it). Once the saved copy and the state are being deleted
-        (phase deleting) only RUN could be listed. A path that is a link is no generation. Nothing here refuses: what is not
-        owned is not listed, and clean_work refuses or preserves it.
+        (phase deleting) they are listed from their tombstones while those are there and are the directories the intent
+        owns: clean_finish removes them only after it committed that phase, so a clean stopped there leaves them. A path
+        that is a link is no generation. What is not owned is not listed, and clean_begin, clean_work and clean_finish
+        refuse or preserve it. A tombstone of phase deleting, or the staging, that is there but cannot be examined (its
+        identity or its record cannot be read) is an error, as a state directory that cannot be listed is: clean stops
+        before it deletes what it has not seen.
         """
         gens = []
 
@@ -1134,7 +1146,16 @@ class Store:
                             and [parent.st_dev, parent.st_ino] == item["parent"]):
                         add("live", path + "/out")
                         break
+        if row is None:
+            self._staged_generation(add)
         if row is not None and row["phase"] == "deleting":
+            # the tombstones that clean_finish has yet to remove, when they are still the directories the intent owns
+            saved_tomb, state_tomb = self.root + "/runs/.clean." + self.id, self.path + ".clean"
+            if row["saved"] is not None and os.path.lexists(saved_tomb) and not os.path.islink(saved_tomb) \
+                    and self._dir_identity(saved_tomb) == row["saved"]:
+                add("saved", saved_tomb + "/out")
+            if os.path.lexists(state_tomb) and not os.path.islink(state_tomb) and self._dir_identity(state_tomb) == row["state"]:
+                self._retained_generations(state_tomb, add)
             return gens
         for base in (self.root + "/runs/" + self.id, self.root + "/runs/.clean." + self.id):
             if os.path.lexists(base):
@@ -1144,12 +1165,38 @@ class Store:
         for base in (self.path, self.path + ".clean"):
             if os.path.lexists(base):
                 if not os.path.islink(base):
-                    found = [(int(m[1]), int(m[2]), name) for name in os.listdir(base)
-                             if (m := re.fullmatch(r"a([0-9]{1,3})\.saved\.([0-9]{1,3})", name))]
-                    for _, _, name in sorted(found):
-                        add(name, base + "/" + name + "/out")
+                    self._retained_generations(base, add)
                 break
         return gens
+
+    @staticmethod
+    def _retained_generations(base, add):
+        """add(label, out) for each retained copy a<n>.saved.<k> in the state directory base, in the order of their attempts and copies."""
+        found = [(int(m[1]), int(m[2]), name) for name in os.listdir(base)
+                 if (m := re.fullmatch(r"a([0-9]{1,3})\.saved\.([0-9]{1,3})", name))]
+        for _, _, name in sorted(found):
+            add(name, base + "/" + name + "/out")
+
+    def _staged_generation(self, add):
+        """add("staged", save.stage/out) when the state holds the staging of a save that was cut off and save-stage.json shows it is this
+        run's own (the prepared identity, the device and inode of the directory): what recover_stage would remove. Staging that is not
+        owned is not listed: recover_stage refuses it, with nothing removed."""
+        try:
+            fd = directory(self.path)
+        except FileNotFoundError:
+            return
+        try:
+            try:
+                stage = decode(read_at(fd, "save-stage.json", 4096, 0o600))
+                st = os.stat("save.stage", dir_fd=fd, follow_symlinks=False)
+            except FileNotFoundError:
+                return
+            if (type(stage) is dict and set(stage) == {"identity", "device", "inode"}
+                    and stage["identity"] == self.show()["prepared"]["identity"]
+                    and stat.S_ISDIR(st.st_mode) and (st.st_dev, st.st_ino) == (stage["device"], stage["inode"])):
+                add("staged", self.path + "/save.stage/out")
+        finally:
+            os.close(fd)
 
     def clean_outputs(self):
         """Read-only: what local clean needs to keep the side files of what cleanup deletes and is still to delete.
@@ -1600,7 +1647,8 @@ def ready(store, *, closed=False):
     if closed and (row.get("closed") or row.get("cleaned")):
         store._quiescent(store.show()["attempts"][-1])
     else:
-        store.reconcile()
+        # the gate of clean (and close) leaves an interrupted save's staging for clean to inventory before clean_begin recovers it
+        store.reconcile(stage=not closed)
     return True
 
 

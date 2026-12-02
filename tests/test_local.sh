@@ -1032,6 +1032,61 @@ out=$(./bin/qargi local clean "$R3D" 2>&1); rc=$?
 { [ "$rc" != 0 ] && [ -d "$R3D" ] && grep -qF 'then clean again (--discard drops it with the run)' <<<"$out"; } \
   && ok "and that of a resumed discard, which --discard finishes, still offers it" || no "discard resume refusal (rc=$rc): $out"
 rm -f "$R3D/out/huge.bin"; ./bin/qargi local clean "$R3D" >/dev/null 2>&1
+# a clean stopped after it began to delete the saved copy and the retained copies (phase deleting) leaves their tombstones: the next clean inventories them before it
+# removes them, so a file that only the saved copy holds and that the stopped clean did not record as kept is kept, not deleted unseen
+lc_py() { # RUN STEP... -> runs the lifecycle steps under the run's lock, as a clean that is then killed leaves them (begin, stage, work, deleting, save-stage REL TEXT)
+  python3 -I - "$PWD/lib" "$@" <<'PY'
+import fcntl, os, sys
+sys.path.insert(0, sys.argv[1])
+import attempts
+store = attempts.Store(sys.argv[2])
+fd = store.open_lock()
+os.dup2(fd, 7)
+fcntl.flock(7, fcntl.LOCK_EX | fcntl.LOCK_NB)
+args = sys.argv[3:]
+while args:
+    step = args.pop(0)
+    if step == "begin":
+        store.clean_begin()
+    elif step == "stage":
+        store.clean_stage()
+    elif step == "work":
+        store.clean_work()
+    elif step == "deleting":
+        row = store.clean_pending()
+        row["phase"] = "deleting"
+        store._clean_commit(row)
+    elif step == "save-stage":   # a save of verify cut off while it copied: the owned staging holds part of OUT
+        rel, text = args.pop(0), args.pop(0)
+        stage = store.stage_product()
+        os.mkdir(stage + "/out", 0o700)
+        with open(stage + "/out/" + rel, "w") as f:
+            f.write(text)
+PY
+}
+D1=$(rvlive d1 'echo saved-only > "$r/out/proposed.diff"'); D1K=$T/s/runs-kept/${D1##*/}; D1T=$T/s/runs/.clean.${D1##*/}
+rm -f "$D1/out/proposed.diff"; lc_py "$D1" begin stage work deleting
+{ [ ! -e "$D1" ] && [ "$(cat "$D1T/out/proposed.diff")" = saved-only ] && [ "$(jq -r .phase "$T/s/attempts/${D1##*/}.clean.json")" = deleting ]; } \
+  && ok "(fixture: a cleanup stopped in phase deleting, RUN gone, the saved copy's tombstone holding a file no clean kept)" || no "fixture d1: $(ls -A "$T/s/runs" 2>&1)"
+out=$(./bin/qargi local clean "$D1" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ "$(cat "$D1K/proposed.diff")" = saved-only ] && grep -q '^kept proposed.diff.*: copied to ' <<<"$out" && grep -q '^finished interrupted cleanup of ' <<<"$out" \
+  && [ ! -e "$D1T" ] && [ ! -e "$T/s/attempts/${D1##*/}.clean.json" ]; } \
+  && ok "a clean that resumes a cleanup stopped while it deleted keeps what the tombstones still hold before it removes them" || no "resume in phase deleting (rc=$rc): $out $(find "$D1K" 2>&1)"
+# a save of verify cut off while it copied leaves the owned save.stage of the state: clean inventories its out/ before the recovery of the staging removes it
+S1=$(rvlive s1 ''); S1K=$T/s/runs-kept/${S1##*/}; S1S=$T/s/attempts/${S1##*/}/save.stage
+lc_py "$S1" save-stage proposed-staged.diff staged-only
+[ "$(cat "$S1S/out/proposed-staged.diff")" = staged-only ] && ok "(fixture: an owned save.stage holding a file nothing else holds)" || no "fixture s1: $(ls -A "$T/s/attempts/${S1##*/}" 2>&1)"
+out=$(./bin/qargi local clean "$S1" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$S1" ] && [ "$(cat "$S1K/proposed-staged.diff")" = staged-only ] \
+  && grep -qxF "kept proposed-staged.diff (copy of an interrupted save): copied to $S1K/proposed-staged.diff" <<<"$out"; } \
+  && ok "a clean keeps a file that only the staging of an interrupted save holds, before that staging is removed" || no "staged save (rc=$rc): $out $(find "$S1K" 2>&1)"
+# the same staging with a file over 64 MiB refuses a plain clean with nothing removed, the staging included
+S2=$(rvlive s2 ''); S2S=$T/s/attempts/${S2##*/}/save.stage
+lc_py "$S2" save-stage x x && truncate -s 65M "$S2S/out/huge.bin"
+out=$(./bin/qargi local clean "$S2" 2>&1); rc=$?
+{ [ "$rc" != 0 ] && [ -d "$S2" ] && [ -f "$S2S/out/huge.bin" ] && grep -qF 'huge.bin (copy of an interrupted save) is 68157440 bytes, over the 64 MiB that clean keeps: nothing was removed.' <<<"$out"; } \
+  && ok "a file over 64 MiB in the staging of an interrupted save refuses a plain clean, and the staging stays" || no "staged save, over the limit (rc=$rc): $out"
+./bin/qargi local clean "$S2" --discard >/dev/null 2>&1
 # a clean marks the registry's line cleaned and removes the saved copy: the run is not listed as gone afterwards
 RB2=$(rbrun rb2); SV2=$T/s/runs/$(basename "$RB2")
 ./bin/qargi local clean "$RB2" --discard >/dev/null 2>&1

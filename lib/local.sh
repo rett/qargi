@@ -335,8 +335,8 @@ saved_of() { local d=$DA_STATE/runs/${1##*/}; case ${1##*/} in qargi.??????) ;; 
 # manifest.json, series.md, log.txt, run.bundle, report.md, report.md.previous (the lead's set-aside of an earlier report), transcript, transcript.err) to
 # $DA_STATE/runs-kept/<run id>/, at the path it had in OUT (a member's proposed-*.diff, notes, a copy of a file it changed: what the lead may still need), and print one
 # line for each, naming where it went, once every copy has been made. Each LABEL OUT pair is a generation of the output that clean deletes (run_generations names them):
-# the live RUN/out (label live), the saved copy that verify made ($DA_STATE/runs/<run id>/out, label saved) and the copies of earlier attempts that the lifecycle retained
-# (label a<n>.saved.<k>). A file that only a saved generation holds (the live copy was removed or cut short after verify, which does not refresh the saved copy) is kept
+# the live RUN/out (label live), the copy of a save of verify that was cut off while it copied ($DA_STATE/attempts/<run id>/save.stage/out, label staged), the saved copy
+# that verify made ($DA_STATE/runs/<run id>/out, label saved) and the copies of earlier attempts that the lifecycle retained (label a<n>.saved.<k>). A file that only a saved generation holds (the live copy was removed or cut short after verify, which does not refresh the saved copy) is kept
 # like one of the live OUT; a name that has the same bytes in several generations is kept once; one that has other bytes in a later generation is kept again under the name
 # and a dot and the label of that generation, and when that name is itself a file the clean stops: one generation is never copied over another. A link is not copied (a
 # link is no file of the member's work and is never followed). The inventory of each generation and the copies are done by lib/keep_files.py. The inventory must be
@@ -361,7 +361,7 @@ kept_dirs_plain() {
   return 0
 }
 # gen_tag LABEL: how a message names the generation a file is of, when the files of several are listed (nothing for the live OUT)
-gen_tag() { case $1 in live) ;; saved) printf ' (saved copy)';; *) printf ' (retained copy %s)' "$1";; esac; }
+gen_tag() { case $1 in live) ;; staged) printf ' (copy of an interrupted save)';; saved) printf ' (saved copy)';; *) printf ' (retained copy %s)' "$1";; esac; }
 # kept_sha REL: the sha256 (hex) of $DA_STATE/runs-kept/<run id>/REL (the run id is $id of the caller), read by lib/keep_files.py sha without following a link or
 # waiting on a FIFO, or - when it is no regular file that can be read whole within KEEP_LIMIT bytes
 kept_sha() { printf '%s\0' "$1" | python3 -I "$(dirname "$0")/keep_files.py" sha "$KEEP_LIMIT" "$DA_STATE" "$id" 2>/dev/null || echo -; }
@@ -555,7 +555,7 @@ kept_proved() {
   return 0
 }
 # run_generations RUN: sets RGENS to the LABEL OUT pairs of every generation of the output of RUN that cleaning it deletes and that is still there (the live OUT, the saved copy of
-# verify, the retained copies of earlier attempts), live first. A lifecycle run's list is the lifecycle's (it knows where cleanup has moved what, and which are still to be
+# verify, the retained copies of earlier attempts; the copy of an interrupted save), live first. A lifecycle run's list is the lifecycle's (it knows where cleanup has moved what, and which are still to be
 # deleted); a legacy run has the live OUT and the saved copy.
 run_generations() {
   local run=$1 j l o sv
