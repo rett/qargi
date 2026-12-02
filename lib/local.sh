@@ -367,14 +367,15 @@ discard_hint() { [ -n "$KEEP_PLAIN" ] || printf ' (%s)' "$1"; }
 # that cannot be listed again, or one that changes while its files are kept, stops the clean with nothing removed; only what the discard dropped is dropped again.
 KEEP_HELD=''
 # kept_held REL LABEL SHA: succeeds when KEEP_HELD says the file REL of the generation LABEL with the bytes SHA was kept: a recorded name that is REL, REL.LABEL or
-# REL.LABEL.N (the names a copy takes) holds those bytes. A list of no names (null), or one that cannot be read, holds every file
+# REL.LABEL.N, N a number from 2 on (the names a copy takes, and no other name that starts so) holds those bytes. A list of no names (null), or one that cannot be read,
+# holds every file
 kept_held() {
   local d s
   [ -n "$KEEP_HELD" ] || return 1
   jq -e 'type == "array" and all(.[]; type == "array" and length == 2 and all(.[]; type == "string"))' <<<"$KEEP_HELD" >/dev/null 2>&1 || return 0
   while IFS= read -r -d '' d && IFS= read -r -d '' s; do
     [ "$s" = "$3" ] || continue
-    case $d in "$1" | "$1.$2" | "$1.$2".*) return 0 ;; esac
+    case $d in "$1" | "$1.$2") return 0 ;; "$1.$2".*) [[ ${d#"$1.$2".} =~ ^([2-9]|[1-9][0-9]+)$ ]] && return 0 ;; esac
   done < <(jq -j '.[] | .[0], "\u0000", .[1], "\u0000"' <<<"$KEEP_HELD" 2>/dev/null)
   return 1
 }

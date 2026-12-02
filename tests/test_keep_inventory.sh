@@ -114,6 +114,11 @@ rm -rf "$T/kept-real"
 out=$(unit "$WRAP"'; KEEP_HELD=$3; keep_side_files "$1" 1 live "$2"; echo "returned $?"' "$RUN" "$OUT" "[[\"proposed.diff\",\"$PSHA\"]]" 2>&1); rc=$?
 { [ "$rc" = 1 ] && ! grep -q '^returned' <<<"$out" && grep -qF "could not list everything in $OUT in $T/s" <<<"$out" && [ ! -e "$T/s/runs-kept" ]; } \
   && ok "and so does a generation that cannot be listed again" || no "held, unwritable list (rc=$rc): $out"
+# kept_held matches a recorded name only in the forms a copy takes: REL, REL.LABEL and REL.LABEL.N with N from 2 on; not another file that starts so
+HL=$(jq -nc --arg s "$PSHA" '["p.diff", "q.diff.live", "r.diff.live.2", "s.diff.live.12", "t.diff.live.x", "u.diff.live.1", "v.diff.live.02", "w.diff.live.2.bak"] | map([., $s])')
+out=$(unit 'KEEP_HELD=$1; for r in p q r s t u v w; do kept_held "$r.diff" live "$2" && echo "$r held"; done; kept_held p.diff live 0 && echo "p other bytes held"' "$HL" "$PSHA" 2>&1)
+[ "$out" = $'p held\nq held\nr held\ns held' ] && ok "kept_held takes REL, REL.LABEL and REL.LABEL.N (N from 2) with the same bytes as held, and no other name that starts so" \
+  || no "kept_held forms: $out"
 # and so does a generation that changes while its files are kept (a copy that adds a file to OUT as it returns): what was added was never seen by that discard
 mkdir "$T/pybin"; printf '#!/usr/bin/env bash\nrc=0; %s "$@" || rc=$?\ncase "$*" in *keep_files.py\\ copy\\ *) echo late > "$LATE";; esac\nexit "$rc"\n' "$(command -v python3)" > "$T/pybin/python3"
 chmod +x "$T/pybin/python3"
