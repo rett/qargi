@@ -2430,8 +2430,8 @@ def glob_reaches(pattern, destructive):
     by component, a root's name is matched against the pattern's. A pattern that names a directory above a root counts for a command that removes or moves a
     directory whole (destructive). The paths the glob matches are judged too (glob_walk, to the end of the pattern, a name that is not there taken as the path
     it would be), each by its real path with the predicate a path written out gets (protected: the roots, the journal's siblings, a project's skills and agents
-    directories found by their components): the links among them are followed, so a symbolic link the glob matches (`l*` and a link in the clone to ~/.claude,
-    or to another project's .claude) leads where it points, as the link written out does. The walk is bounded by the directories it looks into and the links it
+    directories found by their components): the links among them are followed, so a symbolic link the glob matches (`l*` and a link in the clone to the runtime's
+    configuration directory, or to the directory of another project that holds its skills or agents directory) leads where it points, as the link written out does. The walk is bounded by the directories it looks into and the links it
     follows; of the plain entries the last component matches only those that can be protected are judged (could_protect)."""
     pp = [c for c in pattern.split("/") if c]
     for root in protected_roots():
@@ -2452,8 +2452,8 @@ def glob_reaches(pattern, destructive):
 def could_protect(real, linked=False):
     """keep of glob_walk for the write checks: which plain entries of the real directory real protected() can name (True for all, a set of names, None for
     none). All, when the directory lies in or above a protected root, is a state directory (the journal's siblings) or has a name of a project's skills or
-    agents directory among its components; else, outside a run's clone, the entries named like one of those components (`.claude`, which `rm -rf proj/*`
-    takes away with the skills in it); else none."""
+    agents directory among its components; else, outside a run's clone, the entries named like one of those components (the first component of a project's
+    skills directory, which `rm -rf proj/*` takes away with the skills in it); else none."""
     if any(inside(real, r) or inside(r, real) for r in protected_roots()) or real in state_dirs():
         return True
     if in_clone(os.path.join(real, "x")):
