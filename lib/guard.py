@@ -240,9 +240,7 @@ shell is), curl and wget output, patch (where the shell is, or -d DIR), git appl
 git subcommands that change the tree or the repository. A target the shell would expand and the guard cannot read (a glob or a variable, a command
 substitution) is refused when it could name a record file of the run (`> abilit?`, `> $F`, `cp x $D/ability`) or, for a command that makes or replaces
 its file, whenever a variable or a substitution builds the name; a glob that can name a protected location is refused for a write, and an extglob pattern in the
-target (@(..), *(..), +(..), ?(..), !(..)) is read as * too (extglob_readings), since bash with extglob on matches a name that starts with a dot with it. A name that starts with a dot is matched by a pattern
-component that does not start with one only where the shell may (dot_names_matched): not in bash with its defaults, as the guard tells from resources.shell of the
-runtime's definition, the hook's environment, the snapshots and session files its shell reads and the line; in doubt it is, and a git pathspec always is. A directory that only lies above a protected location or the run
+target (@(..), *(..), +(..), ?(..), !(..)) is read as * too (extglob_readings), since bash with extglob on matches a name that starts with a dot with it. A directory that only lies above a protected location or the run
 (/tmp, $HOME) is refused as an mv destination, or as the directory cp, install, rsync or ditto copies into, only when something moved or copied into it (each entry of
 the content a copy merges: SRC/., rsync SRC/, -T) is, holds or has the name of the place (fits_beside, copy_places), and always with mv -T and rsync --delete. A command that takes a
 directory away whole (rm, rmdir, mv, rename, find -delete, a git pathspec) takes every project's skills or agents directory below it too (holds_resource, at most HOLD_DIRS
@@ -2664,7 +2662,7 @@ def env_names(toks, i):
     return [re.sub(r"\[.*", "", n) for n in names]
 
 
-def glob_reaches(pattern, destructive, shell=True):
+def glob_reaches(pattern, destructive):
     """The protected location a glob pattern (an absolute path with the symbolic links of its literal head followed) can name or take in, else None: component
     by component, a root's name is matched against the pattern's. A pattern that names a directory above a root counts for a command that removes or moves a
     directory whole (destructive). The paths the glob matches are judged too (glob_walk, to the end of the pattern, a name that is not there taken as the path
@@ -2672,8 +2670,7 @@ def glob_reaches(pattern, destructive, shell=True):
     directories found by their components): the links among them are followed, so a symbolic link the glob matches (`l*` and a link in the clone to the runtime's
     configuration directory, or to the directory of another project that holds its skills or agents directory) leads where it points, as the link written out does. The walk is bounded by the directories it looks into and the links it
     follows; of the plain entries the last component matches only those that can be protected are judged (could_protect; for a destructive command could_take,
-    which adds the directories that hold a project's skills or agents directory). shell: the pattern is a word of the shell, whose glob matches a dot name as
-    glob_walk says; a git pathspec (not shell) matches one with any component."""
+    which adds the directories that hold a project's skills or agents directory)."""
     pp = [c for c in pattern.split("/") if c]
     for root in protected_roots():
         rp = [c for c in root.split("/") if c]
@@ -2682,7 +2679,7 @@ def glob_reaches(pattern, destructive, shell=True):
             return root
     if not any(has_glob(c) for c in pp):
         return None
-    for got, real in glob_walk("/" + "/".join(pp), keep=could_take if destructive else could_protect, missing=True, shell=shell):
+    for got, real in glob_walk("/" + "/".join(pp), keep=could_take if destructive else could_protect, missing=True):
         tick()
         root = protected(real, destructive)
         if root:
@@ -2786,7 +2783,7 @@ def glob_record(word, here, whole, destructive=False):
     for c in dict.fromkeys((expand_path(word, True), expand_path(word, False))):      # each reading of the word (see expand_path)
         if UNKNOWN.search(c) and "$" not in c and "`" not in c:
             for view in views:
-                for got, real in glob_walk(glob_pattern(c, here, view), keep=keep, missing=True, shell=True):
+                for got, real in glob_walk(glob_pattern(c, here, view), keep=keep, missing=True):
                     tick()
                     why = control_refusal(real) or (run_dir_refusal(real) if whole else None) or (run_refusal(real, here) if destructive else None)
                     if why:
@@ -2803,7 +2800,7 @@ def glob_root(what, dest, here):
         for c in dict.fromkeys((expand_path(cand, True), expand_path(cand, False))):      # each reading of the word (see expand_path)
             if UNKNOWN.search(c) and "$" not in c and "`" not in c:
                 for view in views:
-                    root = glob_reaches(glob_pattern(c, here, view), takes_whole(what), not what.endswith(PATHSPEC))   # git matches a dot name with *
+                    root = glob_reaches(glob_pattern(c, here, view), takes_whole(what))
                     if root:
                         return OwnReason("%s on %s could take in %s, a protected location (skills, the pack library, credentials), through a glob; write the path out" % (what, dest, root))
     return None
@@ -2819,7 +2816,7 @@ def glob_words(word, here, keep=None):
             for view in views:
                 lit, real = glob_head(c, here, view[0])
                 before = lit + "/" if lit else "/" if c.startswith("/") else ""
-                for got, _ in glob_walk(glob_pattern(c, here, view), keep=keep, shell=True):
+                for got, _ in glob_walk(glob_pattern(c, here, view), keep=keep):
                     tick()
                     out.append(before + got[len(real):].lstrip("/"))
     return out
@@ -3312,157 +3309,7 @@ def has_key_file(d):
         return False
 
 
-# Names that start with a dot. Bash with its defaults matches such a name only by a pattern component that starts with a dot itself (`.c*`, `.*`; not `*`,
-# `?name` or `[.]name`); dotglob, or a GLOBIGNORE with a value, makes any component match it, and extglob and nocaseglob add patterns the guard reads
-# otherwise. glob_walk matches a dot name by any component unless the guard can tell that the shell of the call is bash with its defaults and that the line
-# cannot change them (dot_names_matched): in doubt it matches more. What the runtime's shell is and reads comes from resources.shell of the definition whose
-# hook protocol judges the call (program_env, prefix_env, file_env, snapshot); a definition that does not say is doubt.
-DOT_SWITCHES = re.compile(r"dotglob|GLOBIGNORE|extglob|nocaseglob|shopt|BASHOPTS|BASH_ENV|rcfile|init-file|setopt|globdots|GLOB_DOTS|\(\(|\[\[|"
-                          r"(?<![\w-])printf(?![\w-])[^;&|\n]*\s-v|"
-                          r"(?<![\w-])(?:ENV=|(?:eval|source|enable|declare|typeset|local|readonly|export|read|mapfile|readarray|getopts|let|"
-                          r"zsh|ksh|ksh93|mksh|pdksh|csh|tcsh|fish|yash|busybox|emulate)(?![\w-]))")   # what can turn dot matching on, or run what does
-PLAIN_VARIABLE = re.compile(r"\$(?:\{\w+\}|\w+|[@*#?$!-])")   # $NAME, ${NAME}, $1, $@: a value, which runs nothing and sets nothing outside an arithmetic context
-GLOB_SWITCH = re.compile(r"dotglob|GLOBIGNORE|extglob|nocaseglob")          # in a file the shell reads before each command: what changes how a glob matches
-SHOPT_OFF = re.compile(r"^\s*shopt\s+-u(?:\s+[A-Za-z_]+)+\s*$")          # shopt -u dotglob extglob: options turned off, as bash has them by default
-GLOB_ENV = ("GLOBIGNORE", "BASH_ENV", "ENV")                                 # in the hook's environment: a GLOBIGNORE, or a file the shell reads first
-GLOB_OPTIONS = {"dotglob", "extglob", "nocaseglob"}                         # in BASHOPTS, which bash turns on when it starts
-SHELL_FILES = 256                                                            # files read, at most, in the directories the runtime's shell reads before each command (more: doubt)
-SHELL_FILE_SIZE = 4 << 20                                                    # bytes of one such file, at most (more: doubt)
-_DOT_LINE = [None]                                           # the command line of the shell call judged (judge sets it; None for any other call)
-_PROVIDER = [None]                                           # the provider --provider names in the hook command (None: none, the hook data built in)
-_HOOK = [None]                                               # the hook protocol data main reads the call with (None: judge called without main)
-_DOTS = {}                                                   # dot_names_matched, once per call (clear_caches)
-
-
-def dot_names_matched():
-    """True unless the shell call judged runs in bash with its defaults as far as the guard can tell, where a pattern component that does not start with a
-    dot matches no name that starts with one: its line cannot turn dot matching on (dot_switches) and the hook's environment and the files the runtime's shell
-    reads say bash with its defaults (bash_defaults). Anything else is doubt."""
-    if "v" not in _DOTS:
-        _DOTS["v"] = _DOT_LINE[0] is None or dot_switches(_DOT_LINE[0]) or not bash_defaults()
-    return _DOTS["v"]
-
-
-def hook_shell():
-    """resources.shell of the local definition whose hook protocol judges the call: the one --provider names, else the one whose barrier.hook is the data main
-    read the call with (the data built in), when exactly one is; None when there is none or it cannot be read."""
-    provider = _provider()
-    try:
-        if _PROVIDER[0]:
-            docs = [provider.definition(_PROVIDER[0], "local")]
-        else:
-            docs = []
-            for n in provider.names():
-                tick()
-                try:
-                    d = provider.definition(n, "local")
-                except Exception:
-                    continue
-                if _HOOK[0] is not None and isinstance(d.get("barrier"), dict) and d["barrier"].get("hook") == _HOOK[0]:
-                    docs.append(d)
-    except Exception:
-        return None
-    res = docs[0].get("resources") if len(docs) == 1 else None
-    sh = res.get("shell") if isinstance(res, dict) else None
-    return sh if isinstance(sh, dict) else None
-
-
-def env_list(v):
-    """A list of variable names of resources.shell, or None when v is not one."""
-    return v if isinstance(v, list) and all(isinstance(n, str) and ENV_NAME.fullmatch(n) for n in v) else None
-
-
-def bash_defaults():
-    """True when the runtime's shell is bash with dot matching off for the call, as resources.shell of its definition (hook_shell) lets the guard tell: the
-    first variable of program_env that is set names bash; no variable of prefix_env (a command each shell command runs through) or file_env (a file the shell
-    reads) is in the hook's environment, nor GLOBIGNORE, BASH_ENV or ENV, nor dotglob, extglob or nocaseglob in BASHOPTS; below the runtime's directory (the one
-    user_dir_env names when set, else user_dir) the snapshot directory holds a snapshot of bash (snapshot: dir, and name with {shell}), and none of the files
-    the shell reads (those snapshots and every file of the other directories of dirs) names dotglob, GLOBIGNORE, extglob or nocaseglob other than to turn
-    them off (shell_file_clean). Anything else is False."""
-    sh = hook_shell()
-    if not sh:
-        return False
-    progs, wraps, files, snap, dirs = (env_list(sh.get("program_env")), env_list(sh.get("prefix_env")), env_list(sh.get("file_env") or []), sh.get("snapshot"),
-                                       shell_spec(sh, os.path.expanduser("~"))[2])
-    if not progs or wraps is None or files is None or not isinstance(snap, dict):
-        return False
-    sdir, sname = snap.get("dir"), snap.get("name")
-    if sdir not in dirs or not isinstance(sname, str) or "{shell}" not in sname or "/" in sname:
-        return False
-    shell = next((os.environ[n] for n in progs if os.environ.get(n)), "")
-    if os.path.basename(shell) != "bash" or any(n in os.environ for n in GLOB_ENV + tuple(wraps) + tuple(files)):
-        return False
-    if GLOB_OPTIONS & set(os.environ.get("BASHOPTS", "").split(":")):
-        return False
-    base, env = shell_spec(sh, os.path.expanduser("~"))[:2]
-    base = os.path.abspath(os.path.expanduser(os.environ[env])) if env and os.environ.get(env) else base
-    if not base:
-        return False
-    prefix = sname.replace("{shell}", "bash")
-    read = [0]
-
-    def clean(path):
-        read[0] += 1
-        tick()
-        return read[0] <= SHELL_FILES and shell_file_clean(path)
-    try:
-        snaps = [n for n in os.listdir(os.path.join(base, sdir)) if n.startswith(prefix)]
-        if not snaps or not all(clean(os.path.join(base, sdir, n)) for n in snaps):
-            return False
-        for d in dirs:
-            if d == sdir or not os.path.isdir(os.path.join(base, d)):
-                continue
-            failed = []
-            for top, subs, names in os.walk(os.path.join(base, d), onerror=failed.append):
-                if not all(clean(os.path.join(top, n)) for n in names):
-                    return False
-            if failed:
-                return False
-    except OSError:
-        return False
-    return True
-
-
-def shell_file_clean(path):
-    """True when a file the shell reads before each command (a snapshot, a session environment file) names none of dotglob, GLOBIGNORE, extglob and nocaseglob,
-    read line by line with its quotes and backslashes taken out, other than in a shopt -u that turns options off; False also when it cannot be read or is
-    larger than SHELL_FILE_SIZE."""
-    try:
-        if os.path.getsize(path) > SHELL_FILE_SIZE:
-            return False
-        with open(path, errors="replace") as f:
-            for n, line in enumerate(f):
-                if not n % 256:
-                    tick()
-                text = re.sub(r"[\"'\\]", "", line)
-                if GLOB_SWITCH.search(text) and not SHOPT_OFF.match(text):
-                    return False
-    except OSError:
-        return False
-    return True
-
-
-def dot_switches(line):
-    """True when the command line can turn dot matching on, or the guard cannot tell that it cannot: read with its quotes and backslashes taken out, it names
-    dotglob, GLOBIGNORE, extglob, nocaseglob, shopt or another way to an option or a variable (DOT_SWITCHES: a builtin that sets a variable by a name, eval,
-    source, a shell other than bash, an arithmetic context); it holds a brace expansion, an ANSI-C string, a substitution, an expansion with an operator or an
-    extglob pattern (they build words the text does not show); it holds a variable and a bracket (an array subscript is an arithmetic context); or a command is
-    `.` or has a name a variable builds."""
-    if "$'" in line or '$"' in line:
-        return True
-    text = re.sub(r"[\"'\\]", "", line)
-    rest = PLAIN_VARIABLE.sub("", text)
-    if (DOT_SWITCHES.search(text) or "$" in rest or "`" in rest or ("{" in rest and ("," in rest or ".." in rest)) or (rest != text and "[" in text)
-            or re.search(r"[?*+@!]\(", text)):
-        return True
-    for seg in segments(line):
-        toks, i = parsed(seg)
-        if i < len(toks) and (toks[i] == "." or "$" in toks[i] or "`" in toks[i]):
-            return True
-    return False
-
-
-def glob_walk(pattern, here=None, keep=None, missing=False, shell=False):
+def glob_walk(pattern, here=None, keep=None, missing=False):
     """The paths a glob pattern names, as (the path, its real path), found by reading each directory the pattern needs once (os.scandir). The real path is
     carried down the walk: an entry that is no symbolic link is the real path of its directory and its name, so only the links are followed (os.path.realpath),
     one in the last component as one in a directory component, and every link the pattern matches is returned. keep says which plain entries the last component
@@ -3471,8 +3318,7 @@ def glob_walk(pattern, here=None, keep=None, missing=False, shell=False):
     is what costs: past GLOB_DIRS directories looked into (each one read, and each one a literal name is looked up in) or GLOB_LINKS links followed the pattern
     is refused (TooBroad, so `/*/*/*/*/*/*` costs a refusal and not minutes); a plain entry costs only its reading, bounded by GLOB_ENTRIES in all, a cost bound
     far above an ordinary tree, and the time budget is watched on the way. With missing, a literal name that is not there ends the walk with the path it would
-    be (the file a write makes). A name that starts with a dot is matched by a component that starts with a dot, and by any other unless the pattern is a word of
-    the shell (shell) that the shell matches as bash with its defaults does (dot_names_matched): a git pathspec matches dot names with `*`. A pattern that does
+    be (the file a write makes). Names that start with a dot are matched too, which is more than the shell does by default. A pattern that does
     not start with a / is read from the directory here, which is a literal path: only the components of the pattern are matched, never the ones of here (a
     directory named `[sq]*odd` is not a pattern for itself). A . or .. component is the directory or its parent, as the kernel reads it after a link before it."""
     dirs, links, scanned, found = [GLOB_DIRS], [GLOB_LINKS], [GLOB_ENTRIES], []
@@ -3520,7 +3366,6 @@ def glob_walk(pattern, here=None, keep=None, missing=False, shell=False):
         except OSError:
             return
         plain = True if rest else keep(real, linked)         # in a directory component every plain directory it matches is gone into
-        undotted = shell and not head.startswith(".")       # a component that starts with a dot matches a dot name in any shell
         with it:
             for e in it:
                 scanned[0] -= 1
@@ -3529,8 +3374,6 @@ def glob_walk(pattern, here=None, keep=None, missing=False, shell=False):
                 if not scanned[0] % 256:
                     tick()
                 n = e.name
-                if undotted and n.startswith(".") and not dot_names_matched():
-                    continue                                 # `*` in bash with its defaults
                 link = e.is_symlink()
                 if link:                                     # the only entries that can lead elsewhere
                     if not match(n):
@@ -3650,7 +3493,7 @@ def key_named(word, here, recursive, assigned=None):
                 head = b[:m.start()].rpartition("/")[0]
                 for name, pattern in views:
                     if has_glob(head):                      # cred*/${X:-ma}rshal_x: the directory part is a glob; any directory it matches could be the credentials directory
-                        dirs = [real for _, real in glob_walk(pattern(head), here, near_key, shell=True)]
+                        dirs = [real for _, real in glob_walk(pattern(head), here, near_key)]
                     else:
                         dirs = [resolve(here, name(head) + "/" if head or b.startswith("/") else ".")]
                     if any(below_key_dir(x) for x in dirs):
@@ -3664,7 +3507,7 @@ def key_named(word, here, recursive, assigned=None):
             for name, pattern in views:
                 if any(d + os.sep + KEY_PREFIX in name(plain) for d in key_dirs()):     # a path inside text, e.g. python -c "open('...')"
                     return shown
-                paths = [real for _, real in glob_walk(pattern(b), here, near_key, shell=True)] if has_glob(b) else []      # every link it matches, and the plain entries near the key
+                paths = [real for _, real in glob_walk(pattern(b), here, near_key)] if has_glob(b) else []      # every link it matches, and the plain entries near the key
                 for full in [resolve(here, name(b))] + paths:
                     if is_key(full) or (recursive == "tree" and holds_key(full)) or (recursive == "below" and below_key_dir(full)):
                         return shown
@@ -5260,7 +5103,7 @@ def clear_caches():
     """Forget what was read from the files and the environment: a call is judged from one reading of them (a hook is one call; a test judges many)."""
     _BRACE_WORK[0] = 0
     _HOLD[0] = HOLD_DIRS
-    for cache in (_RESOURCE_DIRS, _ROOTS, _KEY_DIRS, _STATE, _DOTS):          # read from the library, the environment and the state: a judge that outlives one call must not keep them
+    for cache in (_RESOURCE_DIRS, _ROOTS, _KEY_DIRS, _STATE):          # read from the library, the environment and the state: a judge that outlives one call must not keep them
         cache.clear()
     for f in (line_assignments, real_dir, resolve, run_like, in_a_clone, run_dir, protected, key_named, ability_of, run_class, brace_expand, run_tmps, tmp_run, pass_writes):
         f.cache_clear()
@@ -5275,7 +5118,6 @@ def judge(call):
                 "Write the text to a file with the Write tool, or run it in parts." % MAX_COMMAND)
     clear_caches()
     _DEADLINE[0] = _CLOCK[0]() + BUDGET
-    _DOT_LINE[0] = (call.command or "") if call.kind == "shell" else None
     try:
         _OUT[0] = out_dir(call)
         return decide_call(call)
@@ -5302,7 +5144,7 @@ def judge(call):
         return ("qargi guard: checking this command took longer than %d seconds, so it is not available to an agent. "
                 "Run it in smaller parts." % BUDGET)
     finally:
-        _DEADLINE[0] = _OUT[0] = _DOT_LINE[0] = None
+        _DEADLINE[0] = _OUT[0] = None
 
 
 QUOTED = re.compile(r"[\"']|<<")
@@ -5355,7 +5197,7 @@ def main():
     global CLASS
     hook = CLAUDE_HOOK
     _MCP[0] = DEFAULT_MCP
-    name = _PROVIDER[0] = read_provider(sys.argv[1:])
+    name = read_provider(sys.argv[1:])
     if name is not None:                                  # the provider's protocol; one that cannot be read refuses (in the plain way: there is no other)
         try:
             if not name:
@@ -5366,7 +5208,6 @@ def main():
             print("qargi guard: cannot use the hook protocol of provider %s (%s); refusing every call until the hook command or the definition is fixed." % (name or "?", e),
                   file=sys.stderr)
             return 2
-    _HOOK[0] = hook
     cls = read_class(sys.argv[1:])
     if cls not in CLASSES:
         return refuse(hook, "qargi guard: unknown class %r in the hook command; refusing every call until the member is refreshed." % cls)

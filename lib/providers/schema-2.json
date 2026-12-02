@@ -470,25 +470,14 @@
       }
     },
     "res_shell": {
-      "description": "the files the shell of the runtime's session reads before each command (a snapshot of the user's shell, an environment file): an alias, a function or a shell option written there changes what every later command does, so the member guard refuses a member's write to them (and to the file BASH_ENV names). user_dir is the runtime's own directory below the home (~/...), user_dir_env the variable that moves it (when the environment sets it both are held), dirs the directories below it whose files the shell reads (relative, no ..), file_env the variables that name such a file. A value that cannot be one of these is left out. program_env, prefix_env and snapshot let the guard tell that a command runs in bash with its defaults, where a glob component that does not start with a dot matches no name that starts with one (`rm -rf PROJ/*` leaves PROJ/.claude): program_env the variables, in order, whose first one set names the shell program, prefix_env the variables that name a command each shell command runs through (set, the guard cannot tell), snapshot where the snapshots of the user's shell are that each command starts from (dir: one of dirs; name: the start of their file names, {shell} the shell's base name). A definition without them leaves the guard matching dot names with any component.",
+      "description": "the files the shell of the runtime's session reads before each command (a snapshot of the user's shell, an environment file): an alias, a function or a shell option written there changes what every later command does, so the member guard refuses a member's write to them (and to the file BASH_ENV names). user_dir is the runtime's own directory below the home (~/...), user_dir_env the variable that moves it (when the environment sets it both are held), dirs the directories below it whose files the shell reads (relative, no ..), file_env the variables that name such a file. A value that cannot be one of these is left out.",
       "type": ["object", "null"],
       "additionalProperties": false,
       "properties": {
         "user_dir": {"type": ["string", "null"], "pattern": "^~/[^/]"},
         "user_dir_env": {"type": ["string", "null"], "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
         "dirs": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
-        "file_env": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"}},
-        "program_env": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"}},
-        "prefix_env": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"}},
-        "snapshot": {
-          "type": ["object", "null"],
-          "additionalProperties": false,
-          "required": ["dir", "name"],
-          "properties": {
-            "dir": {"type": "string", "minLength": 1},
-            "name": {"type": "string", "pattern": "^[^/]*\\{shell\\}[^/]*$"}
-          }
-        }
+        "file_env": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"}}
       }
     }
   }

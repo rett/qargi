@@ -109,10 +109,7 @@
       "user_dir": "~/.claude",
       "user_dir_env": "CLAUDE_CONFIG_DIR",
       "dirs": ["shell-snapshots", "session-env"],
-      "file_env": ["CLAUDE_ENV_FILE"],
-      "program_env": ["CLAUDE_CODE_SHELL", "SHELL"],
-      "prefix_env": ["CLAUDE_CODE_SHELL_PREFIX"],
-      "snapshot": {"dir": "shell-snapshots", "name": "snapshot-{shell}-"}
+      "file_env": ["CLAUDE_ENV_FILE"]
     },
     "memory": {
       "user_dir": "~/.claude/projects/{checkout_key}/memory",
