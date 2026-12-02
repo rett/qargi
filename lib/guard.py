@@ -231,7 +231,8 @@ here-document or a comment, an option, two directories, a DIR that is not there 
 any directory the line has been in, and each command is judged from each of them (walk(); more than MAX_DIRS at once is refused).
 A NUL byte, a command over 262144 characters, checks that take over BUDGET seconds (read inside the loops over words, targets, braces and project words, not
 once per segment), a brace word that stands for more than MAX_BRACE words (or MAX_BRACE_WORK in all) and a glob that needs more than GLOB_ENTRIES directory
-entries read are refused, since a hook that times out does not block.
+entries read (the key checks), or more than GLOB_DIRS directories read or GLOB_LINKS links followed (the matches of a write glob, glob_walk) are refused,
+since a hook that times out does not block.
 Write targets (write_targets()): a redirection (> >> >| <> &> >&FILE, N-prefixed, stuck to its word or not, alone or in front of the program), tee, cp mv ln
 install rsync ditto (every operand of mv: the sources are removed; -t DIR, also in a cluster: -rt DIR), tar and unzip extraction (below -C / -d, else where the
 shell is), curl and wget output, patch (where the shell is, or -d DIR), git apply --directory, clone, init and worktree add DIR, dd of=, sort -o|--output, uniq INPUT OUTPUT, sed|perl -i, git --output=FILE, format-patch -o, archive -o, bundle create, and the
@@ -446,6 +447,8 @@ FIND_ACTIONS = {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fp
 MAX_COMMAND = 262144                                         # a longer command cannot be checked in the time the hook has, so it is refused
 MAX_NESTED = 40                                              # substitutions inside substitutions, at most; the texts of nested ones hold each other, so the cost grows with the square of the depth
 GLOB_ENTRIES = 4000                                          # directory entries read, in all, to expand the globs of one word (the key checks); a pattern that needs more is refused
+GLOB_DIRS = 4000                                             # directories read, in all, to follow the paths a glob of a write matches (glob_walk); a pattern that needs more is refused
+GLOB_LINKS = 4000                                            # symbolic links followed, in all, on that walk; its plain entries are not counted (they lead nowhere else)
 BUDGET = 5.0                                                 # seconds of checking before a call is refused, counted from the start of judge() and checked in every loop (tick): the hook is killed at its timeout, and a hook that times out does not block
 MAX_BRACE = 256                                              # words one brace expression may stand for; more is refused, not cut (the words past the cut would be unchecked)
 MAX_BRACE_WORK = 20000                                       # brace words, in all, that one call may expand
@@ -471,7 +474,8 @@ class TooNested(TooSlow):
 
 
 class TooBroad(TooSlow):
-    """A glob in a word would need more directory entries read than GLOB_ENTRIES to be expanded (`cat /*/*/*/*/*/*`): the call is refused, not expanded."""
+    """A glob in a word would need more directory entries read than GLOB_ENTRIES to be expanded (`cat /*/*/*/*/*/*`), or more directories read than GLOB_DIRS
+    or links followed than GLOB_LINKS to be followed (glob_walk): the call is refused, not expanded. Its text says which bound the glob passed."""
 
 
 def tick():
@@ -2349,12 +2353,25 @@ def env_names(toks, i):
     return [re.sub(r"\[.*", "", n) for n in names]
 
 
+def real_below(real, rest):
+    """The real path of the names rest below the real directory real: a name that is a link is followed, . and .. are the directory and its parent, and from
+    the first name that is not there the rest is taken as written (one lstat a name, where os.path.realpath of the whole path would read every directory above)."""
+    for c in rest:
+        if c == "..":
+            real = os.path.dirname(real)
+        elif c != ".":
+            q = os.path.join(real, c)
+            real = os.path.realpath(q) if os.path.islink(q) else q
+    return real
+
+
 def glob_reaches(pattern, destructive):
     """The protected root a glob pattern (an absolute path with the symbolic links of its literal head followed) can name or take in, else None: component by
     component, a root's name is matched against the pattern's. A pattern that names a directory above a root counts for a command that removes or moves a
-    directory whole (destructive). The paths the glob matches are followed too: up to its last component with a pattern character the pattern is expanded (with
-    the bound of glob_paths: TooBroad past GLOB_ENTRIES entries), and each path it matches, with the rest of the pattern after it, is read as its real path, so a
-    symbolic link the glob matches (`l*` and a link in the clone to ~/.claude) leads where it points, as the link written out does."""
+    directory whole (destructive). The paths the glob matches are followed too: up to its last component with a pattern character the pattern is expanded
+    (glob_walk, which follows the links among the matches and is bounded by the directories it reads and the links it follows, not by their plain entries), and
+    each path it matches, with the rest of the pattern after it, is read as its real path, so a symbolic link the glob matches (`l*` and a link in the clone to
+    ~/.claude) leads where it points, as the link written out does."""
     pp = [c for c in pattern.split("/") if c]
     for root in protected_roots():
         rp = [c for c in root.split("/") if c]
@@ -2365,15 +2382,14 @@ def glob_reaches(pattern, destructive):
     if last < 0:
         return None
     rest = pp[last + 1:]
-    for got in glob_paths("/" + "/".join(pp[:last + 1]), limit=GLOB_ENTRIES):      # every match is an entry read, so the limit cuts none
+    for got, full in glob_walk("/" + "/".join(pp[:last + 1])):
         tick()
-        full = os.path.join(real_dir(os.path.dirname(got)), os.path.basename(got))  # the directories of the matches are few and resolved once each
         if rest:
             if not os.path.isdir(full):                      # nothing is below a file
                 continue
-            real = os.path.realpath(os.path.join(full, *rest))
+            real = real_below(full, rest)
         else:
-            real = os.path.realpath(full) if os.path.islink(full) else full
+            real = full
         if real == os.path.join(got, *rest):                 # no link on the way: its names matched the pattern's, which the roots were compared with above
             continue
         for root in protected_roots():
@@ -2892,11 +2908,77 @@ def glob_paths(pattern, here=None, limit=200):
             return
         left[0] -= len(names)
         if left[0] < 0:
-            raise TooBroad()
+            raise TooBroad("more than %d entries to read" % GLOB_ENTRIES)
         for n in names:
             if fnmatch.fnmatchcase(n, head):
                 walk(os.path.join(base, n), rest)
     walk("/" if here is None or pattern.startswith("/") else here, [c for c in pattern.split("/") if c])
+    return found
+
+
+def glob_walk(pattern, here=None):
+    """Every path a glob pattern names, as (the path, its real path), found by reading each directory the pattern needs once (os.scandir). The real path is
+    carried down the walk: an entry that is no symbolic link is the real path of its directory and its name, so only the links are followed (os.path.realpath),
+    one in the last component as one in a directory component. What bounds the walk is what costs: past GLOB_DIRS directories read or GLOB_LINKS links followed
+    the pattern is refused (TooBroad, so `/*/*/*/*/*/*` costs a refusal and not minutes); the plain entries of a directory are not counted, and the time budget is
+    watched on the way. Names that start with a dot are matched too, which is more than the shell does by default. A pattern that does not start with a / is read
+    from the directory here, which is a literal path: only the components of the pattern are matched, never the ones of here (a directory named `[sq]*odd` is not
+    a pattern for itself). A . or .. component is the directory or its parent, as the kernel reads it after a link before it."""
+    dirs, links, found = [GLOB_DIRS], [GLOB_LINKS], []
+
+    def follow(p):
+        links[0] -= 1
+        if links[0] < 0:
+            raise TooBroad("more than %d symbolic links to follow" % GLOB_LINKS)
+        tick()
+        return os.path.realpath(p)
+
+    def walk(base, real, parts):
+        if not parts:
+            found.append((base, real))
+            return
+        head, rest = parts[0], parts[1:]
+        if not has_glob(head):
+            if head in (".", ".."):
+                walk(os.path.join(base, head), real if head == "." else os.path.dirname(real), rest)
+                return
+            full = os.path.join(real, head)
+            try:
+                mode = os.lstat(full).st_mode
+            except OSError:
+                return
+            link = stat.S_ISLNK(mode)
+            got = follow(full) if link else full
+            if not rest or (os.path.isdir(got) if link else stat.S_ISDIR(mode)):
+                walk(os.path.join(base, head), got, rest)
+            return
+        dirs[0] -= 1
+        if dirs[0] < 0:
+            raise TooBroad("more than %d directories to read" % GLOB_DIRS)
+        tick()
+        match = re.compile(fnmatch.translate(head)).match
+        try:
+            with os.scandir(real) as it:
+                entries = list(it)
+        except OSError:
+            return
+        for k, e in enumerate(entries):
+            if not k % 256:
+                tick()
+            n = e.name
+            if not match(n):
+                continue
+            if e.is_symlink():                               # the only entries that can lead elsewhere
+                got = follow(os.path.join(real, n))
+                if rest and not os.path.isdir(got):
+                    continue
+            elif rest and not e.is_dir(follow_symlinks=False):     # nothing is below a file
+                continue
+            else:
+                got = os.path.join(real, n)
+            walk(os.path.join(base, n), got, rest)
+    start = "/" if here is None or pattern.startswith("/") else here
+    walk(start, real_dir(start) if start.startswith("/") else os.path.realpath(start), [c for c in pattern.split("/") if c])
     return found
 
 
@@ -4504,9 +4586,9 @@ def judge(call):
     except TooNested:
         return ("qargi guard: substitutions nested more than %d deep cannot be checked in the time the hook has, so the command is not available to an agent. "
                 "Write it in parts." % MAX_NESTED)
-    except TooBroad:
-        return ("qargi guard: a glob in this command names too many directories to check (more than %d entries to read), so it is not available to an agent. "
-                "Write a narrower path." % GLOB_ENTRIES)
+    except TooBroad as e:
+        return ("qargi guard: a glob in this command names too many directories to check (%s), so it is not available to an agent. "
+                "Write a narrower path." % e)
     except TooManyBraces:
         return ("qargi guard: a brace expression in this command stands for more than %d words (or the braces of the command for more than %d), which cannot be checked one by one "
                 "in the time the hook has, so it is not available to an agent. Write the paths out or run it in parts." % (MAX_BRACE, MAX_BRACE_WORK))

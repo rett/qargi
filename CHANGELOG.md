@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- The member guard no longer refuses as too broad a write glob over a large ordinary tree (`rm -f src/*/*.c` over 60 directories of 100 files): following the matches of a write glob reads each directory once and follows only the symbolic links among them, so it is bounded by the directories it reads and the links it follows (4000 each), not by their plain entries, and a link among thousands of plain files is still followed. The refusal names the bound the glob passed.
+
 ## [0.3.14] - 2026-12-01
 
 ### Added

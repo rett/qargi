@@ -5548,6 +5548,59 @@ class GlobsAndProtectedRoots(HookCase):
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn("too many directories", r.stderr)
 
+    def test_a_write_glob_over_a_large_ordinary_tree_is_allowed(self):
+        """Following the matches of a write glob reads each directory once and follows only its links: 60 directories of 100 files (6000 entries, more than the
+        4000 the walk used to read before it refused) cost a small part of the budget and stay allowed."""
+        for d in range(60):
+            os.makedirs(os.path.join(self.clone, "src", "d%02d" % d))
+            for k in range(100):
+                open(os.path.join(self.clone, "src", "d%02d" % d, "f%03d.c" % k), "w").close()
+        for c in ("rm -f src/*/*.c", "rm -rf src/*/*", "echo x > src/d*/notes", "mv src/*/f00* /tmp/gone"):
+            with self.budget(READINGS // 20):
+                r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
+    def test_a_link_among_many_plain_entries_is_still_followed(self):
+        """The plain entries of a directory are not what bounds the walk: a link to ~/.claude among 5000 plain files is found, and a write through it refused
+        as a protected location (not as a glob too broad to check)."""
+        big = os.path.join(self.clone, "big")
+        os.makedirs(big)
+        for k in range(5000):
+            open(os.path.join(big, "f%04d" % k), "w").close()
+        os.symlink(os.path.join(self.home, ".claude"), os.path.join(big, "lnk"))
+        for c in ("rm -rf big/*/skills", "echo x > big/l*/skills/x/SKILL.md", "rm -rf big/*/sk*"):
+            with self.budget(READINGS // 20):
+                r = self.bash(c)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("protected location", r.stderr, c)
+
+    def test_the_walk_is_bounded_by_the_links_it_follows_and_the_directories_it_reads(self):
+        """Past GLOB_LINKS links followed, or GLOB_DIRS directories read, a write glob is refused as too broad, the bound it passed named; at the bound it is
+        allowed. (The bounds are lowered here so the fixture stays small.)"""
+        G = self.J.m
+        real = G.GLOB_LINKS, G.GLOB_DIRS
+        lk, tree = os.path.join(self.clone, "lk"), os.path.join(self.clone, "tree")
+        os.makedirs(lk)
+        for k in range(101):
+            os.symlink(os.path.join(self.clone, "skills"), os.path.join(lk, "l%03d" % k))
+        for d in range(60):
+            os.makedirs(os.path.join(tree, "d%02d" % d))
+        try:
+            G.GLOB_LINKS, G.GLOB_DIRS = 101, 61
+            for c in ("rm -f lk/*", "rm -rf tree/*/*"):
+                r = self.bash(c)
+                self.assertEqual(r.returncode, 0, (c, r.stderr))
+            G.GLOB_LINKS, G.GLOB_DIRS = 100, 60
+            for c, bound in (("rm -f lk/*", "more than 100 symbolic links to follow"), ("rm -rf tree/*/*", "more than 60 directories to read")):
+                with self.budget(READINGS):
+                    r = self.bash(c)
+                self.assertNotIn(BUDGET_REFUSAL, r.stderr)
+                self.assertEqual(r.returncode, 2, (c, r.stderr))
+                self.assertIn("too many directories", r.stderr, c)
+                self.assertIn(bound, r.stderr, c)
+        finally:
+            G.GLOB_LINKS, G.GLOB_DIRS = real
+
     def test_a_glob_that_cannot_is_not(self):
         for c in ("rm -rf %s/build/*" % self.clone, "echo x > %s/skills/*/note" % self.clone, "rm -f %s/.claude/skills/p/*" % self.clone, "ls %s/.claude/*" % self.home,
                   "cat %s/.claude/skills/*/SKILL.md" % self.home, "rm -f %s/proj/src/*.o" % self.t):
