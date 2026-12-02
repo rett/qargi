@@ -19,7 +19,7 @@ def frontmatter(path):
 
 class Frontmatter(unittest.TestCase):
     def test_every_skill_has_a_frontmatter_a_strict_reader_accepts(self):
-        files = sorted(glob.glob(os.path.join(ROOT, "packs", "skills", "*", "SKILL.md")) + glob.glob(os.path.join(ROOT, "skills", "*", "SKILL.md")))
+        files = sorted(glob.glob(os.path.join(glob.escape(ROOT), "packs", "skills", "*", "SKILL.md")) + glob.glob(os.path.join(glob.escape(ROOT), "skills", "*", "SKILL.md")))
         self.assertTrue(files)
         for f in files:
             keys = {}

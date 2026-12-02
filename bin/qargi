@@ -72,7 +72,7 @@ case $area:${1:-} in
 esac
 # The preamble, one python process (lib/help.py preamble): a dev run says so on stderr, once per command (lib/paths.py);
 # what the current directory implies is filled in (a missing PROJECT, a role used as an instance; lib/help.py resolve);
-# and the project's cloud binding is read (qargi cloud). It prints project, profile, workspace id and the resolved
+# and the project's cloud binding is read (qargi cloud; not for qargi review apply, which is local and takes its project from the run). It prints project, profile, workspace id and the resolved
 # arguments, NUL-separated; nothing when resolve refused (its message is on stderr). help.py is imported, not run as a
 # script, so its compiled form is reused (python compiles a script on every run, a cache only an imported module gets).
 mapfile -d '' -t _pre < <(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import help; sys.exit(help.main(["preamble"] + sys.argv[2:]))' "$lib" "$area" "$@")

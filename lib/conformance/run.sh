@@ -61,7 +61,8 @@
 #      RUN/dispatch.json (run_config.options), and a read-only run whose profile selects one is refused by prepare (runtime-option-class)
 #  15  with dispatch.hidden_paths, a write run and a read-only one (as in 12) whose run directory lies in a hidden place are refused (exit 2)
 #      before the stub starts, naming each run path the member of the class works with and the class does not show (CLONE, CONTRACT, GIT;
-#      for a write run OUT and TMP too), and a run on another place whose TMP alone is hidden is refused or goes on by the same rule.
+#      for a write run OUT and TMP too); a run on another place whose TMP alone is hidden is not refused: prepare makes TMP on disk, as RUN/tmp,
+#      prints TMP=RUN/tmp, says so in one `qargi: note: TMP is ...` line on stderr, makes no qargi-run.* entry in the hidden place, and the run goes on.
 #      Prepare checks the original hidden roots (plain-path branch), including label/prefix diagnostics and unchanged scratch/TMP parents.
 #      Runtime checks only the real-path branch through symlinks after valid prepare; RUN stays outside the hidden place and its bound
 #      definition/private request stay intact. This does not cover runtime's plain-path branch or prepare's real-path branch.
@@ -769,14 +770,14 @@ case13() {
   if ! jq -e '.dispatch.env_pass // [] | index(["CONFORMANCE_CALLER_SECRET"])' "$DESC" >/dev/null 2>&1; then
     grep -q '^CONFORMANCE_CALLER_SECRET=' "$W/cmd.env" && problem "a variable of the caller that dispatch.env_pass does not name reached the command"
   fi
-  grep -qx "HOME=$CRUN/home" "$W/cmd.env" || problem "HOME of the command is not the run's own home"
+  grep -Fqx "HOME=$CRUN/home" "$W/cmd.env" || problem "HOME of the command is not the run's own home"
   for f in "$W/cmd.env" "$W/cmd.log" "$W/cmd.err" "$CRUN/dispatch.json" "$CRUN/out/transcript"; do
     grep -qF -- "$SENT" "$f" && problem "the content of a linked file is in ${f##*/}"
   done
   grep -qF -- "$SENT" <<<"$COUT" && problem "the content of a linked file is in the output of qargi local run"
   if [ -n "$HOMEENV" ]; then
     hd=$CRUN/home/$HOMEREL
-    grep -qx "$HOMEENV=$hd" "$W/cmd.env" || problem "$HOMEENV is not RUN/home/$HOMEREL"
+    grep -Fqx "$HOMEENV=$hd" "$W/cmd.env" || problem "$HOMEENV is not RUN/home/$HOMEREL"
     while IFS=$'\t' read -r from to priv; do
       src=$HOME/${from#\~/}
       [ -f "$src" ] || continue
@@ -873,17 +874,27 @@ case15() {
     if [ "$cls" = read-only ] && [ "$(jq -r '.capabilities.read_only_barrier.value // "no"' "$DESC")" = no ]; then note "no read-only run: read_only_barrier is no"; continue; fi
     for where in run tmp; do
       # the run paths the member of the class works with (qargi's own rule, lib/provider.py MEMBER_NEEDS) that its class does not show and that
-      # lie in the hidden place: all of them with the run there (its TMP is RUN/tmp), TMP alone with the run elsewhere and its TMP there
+      # lie in the hidden place: all of them with the run there (its TMP is RUN/tmp). With the run elsewhere and TMP alone in the hidden place,
+      # nothing is refused: prepare makes TMP on disk, as RUN/tmp (checked below), whatever the class shows of it
       want=$(python3 -I -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import provider as P
 hp = json.load(open(sys.argv[2]))["dispatch"]["hidden_paths"]
 shown = (hp.get("shown") or {}).get(sys.argv[3]) or []
-print(" ".join(P.RUN_PATHS[n] for n in P.MEMBER_NEEDS[sys.argv[3]] if n not in shown and (sys.argv[4] == "run" or n == "tmp")))' "$ROOT/lib" "$DESC" "$cls" "$where") \
+print(" ".join(P.RUN_PATHS[n] for n in P.MEMBER_NEEDS[sys.argv[3]] if sys.argv[4] == "run" and n not in shown))' "$ROOT/lib" "$DESC" "$cls" "$where") \
         || { ran; problem "internal: the run paths of the class could not be read"; continue; }
       ran
       : > "$W/cmd.log"
       cmd_fixture || { problem "internal: could not make the fixture of the run"; continue; }
       before=$(cmdparents)
       if [ "$where" = run ]; then cmdprep "$cls" "$HIDDEN" "$W/no-shm"; else cmdprep "$cls" "$CSCR" "$HIDDEN"; fi
+      if [ "$where" = tmp ]; then
+        # TMP alone is hidden: prepare goes on and makes it on disk in the run, says so once, and makes nothing in the hidden place
+        if [ "$CRC" != 0 ] || [ -z "$CRUN" ]; then problem "$cls, tmp hidden: prepare did not make a run (exit $CRC): $(tail -2 "$W/cmd.err" | paste -sd' ' - | cut -c1-200)"; continue; fi
+        grep -Fqx "TMP=$CRUN/tmp" <<<"$CPREP" || problem "$cls, tmp hidden: prepare did not print TMP=$CRUN/tmp"
+        note=$(grep '^qargi: note: TMP is ' "$W/cmd.err" || true)
+        { [ "$(grep -c '^qargi: note: TMP is ' "$W/cmd.err")" = 1 ] && [[ $note == "qargi: note: TMP is $CRUN/tmp, "* ]]; } || problem "$cls, tmp hidden: prepare did not say once that TMP is $CRUN/tmp"
+        [ -d "$CRUN/tmp" ] || problem "$cls, tmp hidden: $CRUN/tmp was not made"
+        (cd -- "$HIDDEN" && compgen -G 'qargi-run.*' >/dev/null) && problem "$cls, tmp hidden: prepare made $(cd -- "$HIDDEN" && echo qargi-run.*) in the hidden place"
+      fi
       if [ -n "$want" ]; then
         [ "$CRC" = 2 ] && [ -z "$CRUN" ] || problem "$cls, $where hidden: prepare did not refuse before making a run (exit $CRC)"
         [ "$before" = "$(cmdparents)" ] || problem "$cls, $where hidden: prepare changed scratch/TMP parent entries"
@@ -904,12 +915,12 @@ print(" ".join(P.RUN_PATHS[n] for n in P.MEMBER_NEEDS[sys.argv[3]] if n not in s
       cmdgo
       if [ -z "$want" ]; then
         { [ "$CRC" = 0 ] && grep -qx 'OUTCOME=ok' <<<"$COUT"; } || problem "$cls, $where hidden: nothing the member works with is hidden, but qargi local run exited $CRC: $(tail -2 "$W/cmd.err" | paste -sd' ' - | cut -c1-200)"
-        runs="$runs $cls/$where:ran"; continue
+        runs="$runs $cls/$where:$([ "$where" = tmp ] && echo tmp-on-disk || echo ran)"; continue
       fi
       [ "$CRC" = 2 ] || { problem "$cls, $where hidden: qargi local run exited $CRC, not 2 (refused)"; continue; }
       [ ! -s "$W/cmd.log" ] || problem "$cls, $where hidden: the stub was started"
       [ ! -e "$CRUN/dispatch.json" ] || problem "$cls, $where hidden: RUN/dispatch.json was written"
-      for lbl in $want; do grep -q "^  $lbl .* lies under $HIDDEN\$" "$W/cmd.err" || problem "$cls, $where hidden: the refusal does not name $lbl under the hidden place"; done
+      for lbl in $want; do awk -v label="$lbl" -v suffix=" lies under $HIDDEN" '$1 == label && substr($0, length($0)-length(suffix)+1) == suffix {found=1} END {exit !found}' "$W/cmd.err" || problem "$cls, $where hidden: the refusal does not name $lbl under the hidden place"; done
       got=$(sed -n 's/^  \([A-Z_]*\) .* lies under .*/\1/p' "$W/cmd.err" | paste -sd' ' -)
       [ "$got" = "$want" ] || problem "$cls, $where hidden: the refusal names $got, not $want"
       runs="$runs $cls/$where:refused($want)"

@@ -65,6 +65,16 @@ runner itself, not one-shot subprocesses with different process identities.
 lock-open is a shell-only handshake: prints /proc/PID/fd/N of a safely opened
 regular lock, then waits for one input byte so bash can duplicate that inode.
 lock-match checks fd identity; lock-check proves the inherited exclusive lock.
+clean-outputs (read-only, under the lock) names every generation of the run's output that cleanup deletes and that is
+still there, as {"pending", "discard", "kept", "generations": [{"label", "out"}]}: the live RUN/out (live), the saved copy
+of verify (saved) and the retained copies of earlier attempts (a<n>.saved.<k>), each where cleanup has put it (with an
+intent, RUN only while it is the directory the intent owns, at its name or at its tombstone). local clean keeps the side
+files of all of them before it records its intent, and the intent carries what it did: clean-begin RUN --kept-stdin and
+clean-discard RUN --kept-stdin take {label: digest} on standard input (the digest local.sh takes of what a generation held
+of the files it kept; no input is none; without --kept-stdin nothing is read and none is recorded) and record it as kept, with the decision to discard or not as discard. A clean that finds an intent keeps again
+whatever the digests do not show was kept: a plain one is never finished as a discard, and a discard is finished as one
+only when the command that resumes it says so too. An intent that predates these two fields has neither (discard null,
+kept null): everything is kept again, by the decision of the command that resumes it.
 Errors exit 1 with qargi: diagnostics; successful JSON goes to stdout.
 
 Outcome receipt: clean_begin, after every check and before it commits the
@@ -152,8 +162,11 @@ MAX_SAVED = 32
 MAX_VERIFICATIONS = 32
 MAX_EPOCH = 253402300799
 MAX_RECEIPT = 16 * 1024
+KEPT_LABEL = re.compile(r"live|saved|a[0-9]{1,3}\.saved\.[0-9]{1,3}")
+KEPT_DIGEST = re.compile(r"[0-9a-f]{64}")
 MAX_RECEIPT_ATTEMPTS = 64
 MAX_MANIFEST = 1024 * 1024
+TMP_TOKEN = ".qargi-generation"    # the file prepare leaves in the run's TMP: the generation of that directory (work.json records its value)
 RECEIPT_VERSION = 1
 NO_RECEIPT = "discarded, no receipt"
 NOFOLLOW = os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
@@ -198,6 +211,14 @@ def decode(data):
                           parse_constant=lambda _: need(False, "invalid JSON constant"))
     except (ValueError, RecursionError, UnicodeError) as e:
         raise Refuse("malformed lifecycle JSON") from e
+
+
+def kept_map(value):
+    """A record of what clean kept ({generation label: digest}), or None; anything else is refused."""
+    need(value is None or (type(value) is dict and all(
+        type(k) is str and KEPT_LABEL.fullmatch(k) and type(v) is str and KEPT_DIGEST.fullmatch(v) for k, v in value.items())),
+        "invalid record of what was kept")
+    return value
 
 
 def shape(value, keys):
@@ -657,6 +678,7 @@ class Store:
                          (re.fullmatch(r'qargi-run\.[A-Za-z0-9]{6}', name) and parent in allowed),
                          'TMP is outside prepare locations')
                     work['tmp'] = self._work_identity(tmpdir)
+                    work['tmp']['generation'] = self._stamp_generation(tmpdir)
                 fd = directory(self.path)
                 try:
                     atomic(fd, 'work.json', encode(work))
@@ -968,7 +990,10 @@ class Store:
                 row = decode(read_at(fd, self.clean_name, 32768, 0o600))
             except FileNotFoundError:
                 return None
-            shape(row, "run identity state saved phase work")
+            shape(row, "run identity state saved phase work" + (" discard kept" if type(row) is dict and "discard" in row else ""))
+            if "discard" in row:
+                need(row["discard"] is None or type(row["discard"]) is bool, "invalid cleanup discard decision")
+                kept_map(row["kept"])
             need(row["run"] == self.run and isinstance(row["identity"], str)
                  and re.fullmatch(r"[0-9a-f]{32}", row["identity"])
                  and row["phase"] in ("intent", "staged", "deleting"), "invalid cleanup record")
@@ -1072,7 +1097,76 @@ class Store:
             os.close(fd)
         return True
 
-    def clean_begin(self, discard=False):
+    def output_generations(self, row=None):
+        """[(label, OUT directory)] of every generation of the run's output that cleanup deletes and that is still there.
+
+        The live RUN/out (label live), the saved copy that verify made (saved) and the copies of earlier attempts that were
+        retained (a<n>.saved.<k>), in that order, each where cleanup has put it. With a recorded intent the saved copy and
+        the state may have moved to their tombstones, and RUN is the directory the intent owns, where cleanup has put it:
+        RUN itself while it is the recorded directory, or its tombstone once clean_work has moved it there; a replacement at
+        either name is no generation (clean_work never deletes it). Once the saved copy and the state are being deleted
+        (phase deleting) only RUN could be listed. A path that is a link is no generation. Nothing here refuses: what is not
+        owned is not listed, and clean_work refuses or preserves it.
+        """
+        gens = []
+
+        def add(label, path):
+            try:
+                st = os.lstat(path)
+            except FileNotFoundError:
+                return
+            if stat.S_ISDIR(st.st_mode):
+                gens.append((label, path))
+
+        if row is None:
+            if os.path.lexists(self.run) and not os.path.islink(self.run):
+                add("live", self.run + "/out")
+        else:
+            item = row["work"]["run"]
+            if item["phase"] in ("source", "staged"):
+                for path in (self.run, self._work_tomb(item, row["identity"])):
+                    try:
+                        parent = os.lstat(os.path.dirname(path))
+                        st = os.lstat(path)
+                    except OSError:
+                        continue
+                    if (stat.S_ISDIR(st.st_mode) and [st.st_dev, st.st_ino] == item["inode"]
+                            and [parent.st_dev, parent.st_ino] == item["parent"]):
+                        add("live", path + "/out")
+                        break
+        if row is not None and row["phase"] == "deleting":
+            return gens
+        for base in (self.root + "/runs/" + self.id, self.root + "/runs/.clean." + self.id):
+            if os.path.lexists(base):
+                if not os.path.islink(base):
+                    add("saved", base + "/out")
+                break
+        for base in (self.path, self.path + ".clean"):
+            if os.path.lexists(base):
+                if not os.path.islink(base):
+                    found = [(int(m[1]), int(m[2]), name) for name in os.listdir(base)
+                             if (m := re.fullmatch(r"a([0-9]{1,3})\.saved\.([0-9]{1,3})", name))]
+                    for _, _, name in sorted(found):
+                        add(name, base + "/" + name + "/out")
+                break
+        return gens
+
+    def clean_outputs(self):
+        """Read-only: what local clean needs to keep the side files of what cleanup deletes and is still to delete.
+
+        The generations of the run's output that are still there, whether an intent is recorded (pending), the decision it
+        was recorded with (discard: true, false, or null for an intent that predates it) and what it records as kept (a
+        {label: digest}, or null).
+        """
+        self.require_lock()
+        row = self.clean_pending()
+        return dict(pending=row is not None, discard=row.get("discard") if row is not None else None,
+                    kept=row.get("kept") if row is not None else None,
+                    generations=[dict(label=label, out=out) for label, out in self.output_generations(row)])
+
+    def clean_begin(self, discard=False, kept=None):
+        """Record the intent to clean, with the decision to discard or not and what local clean kept of each generation (kept_map)."""
+        kept = kept_map(kept)
         record, work = self.clean_check(discard)
         self.recover_stage()
         saved = self.root + "/runs/" + self.id
@@ -1085,7 +1179,10 @@ class Store:
              and not os.path.lexists(self.root + "/runs/.clean." + self.id),
              "unowned cleanup tombstone; preserve it for investigation")
         row = dict(run=self.run, identity=record["prepared"]["identity"],
-                   state=self._dir_identity(self.path), saved=saved_id, phase="intent", work=work)
+                   state=self._dir_identity(self.path), saved=saved_id, phase="intent", work=work,
+                   discard=bool(discard), kept=kept)
+        if len(encode(row)) > 24576:
+            row["kept"] = None   # too long to be read back: a resumed clean keeps again, which is safe
         # Last step before the intent: a refusal here leaves the run untouched,
         # and a resumed clean starts after the intent, so it never comes back.
         self._receipt(record, discard)
@@ -1271,12 +1368,56 @@ class Store:
 
     @staticmethod
     def _work_identity(path):
+        fd, identity = Store.open_work(path)
+        os.close(fd)
+        return identity
+
+    @staticmethod
+    def open_work(path, private_leaf=True):
+        """(descriptor, identity) of the directory at path, opened without following a link (lead-owned with mode 700 unless private_leaf is
+        false): the identity (path, device and inode of the directory, of its parent) is read from the two descriptors, so what is read through
+        the returned one is the directory it names."""
         parent = directory(os.path.dirname(path), private_leaf=False)
         try:
             st = os.fstat(parent)
-            return dict(path=path, inode=Store._dir_identity(path), parent=[st.st_dev, st.st_ino])
+            fd = os.open(os.path.basename(path), os.O_RDONLY | os.O_DIRECTORY | NOFOLLOW, dir_fd=parent)
         finally:
             os.close(parent)
+        try:
+            dst = os.fstat(fd)
+            if private_leaf:
+                private(dst, 0o700)
+        except BaseException:
+            os.close(fd)
+            raise
+        return fd, dict(path=path, inode=[dst.st_dev, dst.st_ino], parent=[st.st_dev, st.st_ino])
+
+    @staticmethod
+    def _stamp_generation(tmpdir):
+        """Write a new random generation token in the directory prepare just made for TMP (mode 600, exclusively created, never through a link)
+        and return it: work.json records the value, and a launch reads the file back from the directory it opened (tmp_generation). The
+        identity of a directory (device and inode) can be met again by another directory once the first is removed; the token cannot."""
+        fd = os.open(tmpdir, os.O_RDONLY | os.O_DIRECTORY | NOFOLLOW)
+        try:
+            need(os.fstat(fd).st_uid == os.geteuid(), 'TMP is not lead-owned')
+            token = uuid.uuid4().hex
+            f = os.open(TMP_TOKEN, os.O_WRONLY | os.O_CREAT | os.O_EXCL | NOFOLLOW, 0o600, dir_fd=fd)
+            with os.fdopen(f, 'wb') as stream:
+                stream.write(token.encode() + b'\n')
+                stream.flush()
+                os.fsync(stream.fileno())
+            return token
+        finally:
+            os.close(fd)
+
+    @staticmethod
+    def tmp_generation(fd):
+        """The generation token read from the TMP directory held open as fd. The directory is a member's to write: the file is opened without
+        following a link or waiting for a writer and must be a plain file of the lead's, mode 600, with no other name; anything else is a
+        refusal. A member that changes or removes it can only make a launch of its own run refuse."""
+        data = read_at(fd, TMP_TOKEN, 64, 0o600)
+        need(re.fullmatch(rb'[0-9a-f]{32}\n', data), 'the generation token of TMP is malformed')
+        return data[:-1].decode()
 
     def _validate_work(self, work, cleaning=False):
         shape(work, 'run tmp')
@@ -1284,7 +1425,11 @@ class Store:
         for key, item in work.items():
             if key == 'tmp' and item is None:
                 continue
-            shape(item, 'path inode parent phase' if cleaning else 'path inode parent')
+            # the generation token of TMP is in the record of a run prepared since it exists; cleanup needs none, so a record without one is cleaned as well
+            shape(item, ('path inode parent phase' if cleaning else 'path inode parent')
+                  + (' generation' if key == 'tmp' and type(item) is dict and 'generation' in item else ''))
+            need(key != 'tmp' or 'generation' not in item
+                 or (type(item['generation']) is str and re.fullmatch(r'[0-9a-f]{32}', item['generation'])), 'invalid TMP generation')
             # A cleanup record names the original object, not today's path target.
             canonical(item['path'], follow=not cleaning)
             need(item['path'] == self.run if key == 'run' else
@@ -1699,8 +1844,10 @@ def save_product(store, refs):
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     try:
-        need(len(argv) == 2, "attempts requires COMMAND RUN")
-        cmd, run = argv
+        # clean-begin and clean-discard read what local clean kept from standard input only when --kept-stdin asks them to: a call without it never waits on a terminal
+        need(len(argv) == 2 or (len(argv) == 3 and argv[0] in ("clean-begin", "clean-discard") and argv[2] == "--kept-stdin"),
+             "attempts requires COMMAND RUN")
+        cmd, run = argv[:2]
         store = Store(run, cleanup=cmd in ('lock-open', 'lock-match', 'lock-check', 'ready-clean')
                       or cmd.startswith('clean-'))
         if cmd == "lock-open":
@@ -1735,8 +1882,13 @@ def main(argv=None):
         elif cmd in ("clean-check", "clean-check-discard"):
             result = store.clean_check(discard=cmd == "clean-check-discard")
         elif cmd in ("clean-begin", "clean-discard"):
-            result = store.clean_begin(discard=cmd == "clean-discard")
-        elif cmd in ("clean-pending", "clean-stage", "clean-work", "clean-finish", "legacy-check"):
+            kept = None
+            if len(argv) == 3:
+                data = sys.stdin.buffer.read(MAX_RECORD + 1)
+                need(len(data) <= MAX_RECORD, "oversized record of what was kept")
+                kept = decode(data) if data.strip() else None
+            result = store.clean_begin(discard=cmd == "clean-discard", kept=kept)
+        elif cmd in ("clean-pending", "clean-stage", "clean-work", "clean-finish", "clean-outputs", "legacy-check"):
             result = getattr(store, cmd.replace("-", "_"))()
         elif cmd == "saved-copy":
             try:

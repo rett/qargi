@@ -213,6 +213,80 @@ out=$(FAKE_MODE="sleep" timeout 600 $DA local run "$RUN" --again --timeout 1 2>&
 kid=$(cat "$OUT/child.pid" 2>/dev/null)
 if [ -n "$kid" ] && ! kill -0 "$kid" 2>/dev/null; then ok "the whole process group was killed"; else no "a child of the timed-out run is still alive (pid '${kid:-none}')"; [ -z "$kid" ] || kill -KILL "$kid" 2>/dev/null; fi
 
+# --- the run's TMP at a launch is the directory prepare made: a replaced, linked, missing or changed one is refused before a runtime is handed it ---
+tmp_refused() { # LABEL PATTERN -> a dry run and a real run of RUN are refused for the TMP; no attempt is recorded and no transcript is made
+  local label=$1 pat=$2 o r
+  o=$(timeout 120 $DA local run "$RUN" --dry-run 2>&1); r=$?
+  { [ "$r" = 2 ] && grep -q "$pat" <<<"$o" && ! grep -q '^COMMAND=' <<<"$o" && ! grep -q Traceback <<<"$o"; } && ok "$label: a dry run is refused for the TMP" || no "$label dry: rc=$r $o"
+  o=$(timeout 120 $DA local run "$RUN" 2>&1); r=$?
+  { [ "$r" = 2 ] && grep -q "$pat" <<<"$o" && [ ! -e "$RUN/dispatch.json" ] && [ ! -e "$OUT/transcript" ] && ! grep -q Traceback <<<"$o"; } \
+    && ok "$label: the run is refused, no attempt is recorded and no transcript is made" || no "$label run: rc=$r $o $(ls "$RUN" "$OUT")"
+}
+prep "$T/r" tp0; task
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -q '^OUTCOME=ok' <<<"$out" && [ "$(jq -r .outcome "$RUN/dispatch.json")" = ok ]; } && ok "an ordinary run still starts: its TMP is the directory prepare made" || no "ordinary tmp run: rc=$rc $out"
+prep "$T/r" tp1; task; AWAY=$TMP.away
+mv "$TMP" "$AWAY"; mkdir -m 700 "$TMP"
+tmp_refused "a TMP replaced by another directory" 'replaced by another directory'
+rmdir "$TMP"; mv "$AWAY" "$TMP"
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -q '^OUTCOME=ok' <<<"$out"; } && ok "and with the prepared directory back in place the same run starts" || no "tmp put back: rc=$rc $out"
+prep "$T/r" tp2; task; AWAY=$TMP.away
+mv "$TMP" "$AWAY"; ln -s "$AWAY" "$TMP"
+tmp_refused "a TMP replaced by a link" 'a link'
+rm -f "$TMP"; mv "$AWAY" "$TMP"
+prep "$T/r" tp3; task; AWAY=$TMP.away
+mv "$TMP" "$AWAY"
+tmp_refused "a missing TMP" 'is missing'
+mv "$AWAY" "$TMP"
+prep "$T/r" tp4; task; AWAY=$TMP.away
+chmod 755 "$TMP"
+tmp_refused "a TMP of another mode" 'mode 755'
+chmod 700 "$TMP"
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -q '^OUTCOME=ok' <<<"$out"; } && ok "and with the mode back the run starts" || no "tmp mode back: rc=$rc $out"
+# --again is a new launch: a TMP replaced after the first attempt is refused for it, and the first attempt's record is kept
+mv "$TMP" "$AWAY"; mkdir -m 700 "$TMP"
+out=$($DA local run "$RUN" --again 2>&1); rc=$?
+{ [ "$rc" = 2 ] && grep -q 'replaced by another directory' <<<"$out" && [ "$(jq -r .outcome "$RUN/dispatch.json")" = ok ] && ! grep -q Traceback <<<"$out"; } \
+  && ok "--again: a TMP replaced after the first attempt is refused, and the first attempt's record is kept" || no "again tmp: rc=$rc $out"
+rmdir "$TMP"; mv "$AWAY" "$TMP"
+# the generation of the directory: prepare leaves a random token in TMP (mode 600) and records its value privately; a launch reads the file back from the directory
+# it opened. A directory that has the inode of the prepared one (a filesystem can recycle it) has no token of prepare's, so none of these starts a runtime;
+# what a member does to the file only makes its own run refuse
+GEN=.qargi-generation
+prep "$T/r" tp5; task
+[ -f "$TMP/$GEN" ] && [ "$(stat -c %a "$TMP/$GEN")" = 600 ] && [ "$(wc -c < "$TMP/$GEN")" = 33 ] && ok "prepare leaves a generation token in TMP: a file of mode 600, 32 hex digits" || no "token file: $(ls -la "$TMP")"
+cp -p "$TMP/$GEN" "$T/gen.keep"
+rm -f "$TMP/$GEN"
+tmp_refused "a TMP whose generation token is gone" 'no usable generation token'
+printf '%s\n' 00000000000000000000000000000000 > "$TMP/$GEN"
+tmp_refused "a TMP whose generation token was rewritten" 'is not the generation prepare made'
+rm -f "$TMP/$GEN"; mkfifo "$TMP/$GEN"
+tmp_refused "a TMP whose generation token is a pipe (no wait for a writer)" 'no usable generation token'
+rm -f "$TMP/$GEN"; ln -s "$T/gen.keep" "$TMP/$GEN"
+tmp_refused "a TMP whose generation token is a link to a file that holds the right value" 'no usable generation token'
+rm -f "$TMP/$GEN"; cp -p "$T/gen.keep" "$TMP/$GEN"; chmod 644 "$TMP/$GEN"
+tmp_refused "a TMP whose generation token has mode 644" 'no usable generation token'
+chmod 600 "$TMP/$GEN"
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -q '^OUTCOME=ok' <<<"$out"; } && ok "and with the token as prepare made it the same run starts" || no "token back: rc=$rc $out"
+prep "$T/r" tp6; task; AWAY=$TMP.away
+mv "$TMP" "$AWAY"; mkdir -m 700 "$TMP"; cp -p "$AWAY/$GEN" "$TMP/$GEN"
+tmp_refused "a TMP replaced by a directory that holds a copy of the token" 'replaced by another directory'
+rm -rf "$TMP"; mv "$AWAY" "$TMP"
+
+# --- a real launch needs the run's lifecycle record: with the lead's registry row gone it starts nothing -------------------------------
+prep "$T/r" tp7; task
+cat "$T/s/local-runs.jsonl" > "$T/runs.keep"
+jq -c --arg r "$RUN" 'select(.run != $r)' "$T/runs.keep" > "$T/runs.new"; cat "$T/runs.new" > "$T/s/local-runs.jsonl"
+out=$(timeout 120 $DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 2 ] && [ ! -e "$RUN/dispatch.json" ] && [ ! -e "$OUT/transcript" ] && ! grep -q Traceback <<<"$out"; } \
+  && ok "a real run whose registry row is gone is refused (exit 2) and starts nothing" || no "no registry row: rc=$rc $out $(ls "$RUN" "$OUT")"
+cat "$T/runs.keep" > "$T/s/local-runs.jsonl"; rm -f "$T/runs.new" "$T/runs.keep"
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -q '^OUTCOME=ok' <<<"$out"; } && ok "and with the row back the same run starts" || no "row back: rc=$rc $out"
+
 # --- the prompt as an argument, or as a file ----------------------------------------------------------------------------------------
 setprov fakearg; prep "$T/r" w3; task
 out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
@@ -399,15 +473,30 @@ out=$($DA local prepare --repo "$T/r" --base main --slug hd2 --scratch "$HID" 2>
 out=$($DA local prepare --repo "$T/r" --base main --slug hd3 --scratch "$T/lnk" --role review 2>&1); rc=$?
 { [ "$rc" = 2 ] && grep -qF "CONTRACT $HID/qargi.XXXXXX/contract lies under $HID" <<<"$out" && [ -z "$(ls -A "$HID")" ]; } \
   && ok "a --scratch that is a link into the hidden place is refused by its real path" || no "hidden link scratch: rc=$rc $out"
-out=$(QARGI_RUN_TMP=$T/lnk $DA local prepare --repo "$T/r" --base main --slug hd4 --scratch "$T/ok" 2>&1); rc=$?
-{ [ "$rc" = 0 ] && grep -q "^TMP=$HID/qargi-run\." <<<"$out"; } && ok "a write run outside with its TMP in the hidden place is prepared: TMP names the canonical parent" || no "hidden tmp, write: rc=$rc $out"
-out=$(QARGI_RUN_TMP=$T/lnk $DA local prepare --repo "$T/r" --base main --slug hd5 --scratch "$T/ok" --role review 2>&1); rc=$?
-[ "$rc" = 0 ] && ok "and so is a read-only one: a read-only member writes no TMP" || no "hidden tmp, read-only: rc=$rc $out"
-setprov fakehidtmp; n0=$(ls "$T/ok" | wc -l)
-out=$(QARGI_RUN_TMP=$T/lnk $DA local prepare --repo "$T/r" --base main --slug hd6 --scratch "$T/ok" 2>&1); rc=$?
-{ [ "$rc" = 2 ] && grep -qF "TMP $T/lnk/qargi-run.XXXXXX (its real path $HID/qargi-run.XXXXXX) lies under $HID" <<<"$out" \
-  && grep -q 'set QARGI_RUN_TMP to a directory on another filesystem' <<<"$out" && ! grep -q -- '--scratch on another' <<<"$out" && [ "$(ls "$T/ok" | wc -l)" = "$n0" ]; } \
-  && ok "a write run whose sandbox does not show TMP is refused when TMP is hidden, by its real path, with the QARGI_RUN_TMP fix" || no "hidden tmp, not shown: rc=$rc $out"
+# the place TMP would be made in is hidden by the runtime's sandbox (QARGI_RUN_TMP here, /dev/shm for the shipped codex): TMP is made on disk, in the run,
+# whatever the class and whatever the class shows, with the same mode, one line says so, and clean removes it
+for slug in hd4:write:fakehid hd5:read-only:fakehid hd6:write:fakehidtmp; do
+  IFS=: read -r sl cl rtn <<<"$slug"; setprov "$rtn"; ra=(); [ "$cl" = write ] || ra=(--role review)
+  out=$(QARGI_RUN_TMP=$T/lnk $DA local prepare --repo "$T/r" --base main --slug "$sl" --scratch "$T/ok" ${ra[@]+"${ra[@]}"} 2>"$T/err"); rc=$?
+  hrun=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); htmp=$(sed -n '1,/^$/s/^TMP=//p' <<<"$out")
+  { [ "$rc" = 0 ] && [ -n "$hrun" ] && [ "$htmp" = "$hrun/tmp" ] && [ -d "$htmp" ] && [ ! -L "$htmp" ] && [ "$(stat -c %a "$htmp")" = 700 ] && [ "$(cat "$hrun/tmpdir")" = "$htmp" ] \
+    && [ -z "$(ls -A "$HID")" ] && [ "$(grep -c '^qargi: note: TMP is' "$T/err")" = 1 ] \
+    && grep -qF "qargi: note: TMP is $htmp, on disk in the run and not under $T/lnk: the sandbox of $rtn hides $HID from the member (dispatch.hidden_paths)" "$T/err"; } \
+    && ok "hidden TMP place, $cl run of $rtn: TMP is made on disk in the run (mode 700), nothing in the hidden place, and one line says so" || no "hidden tmp $sl: rc=$rc [$out] $(cat "$T/err")"
+  $DA local clean "$hrun" --discard >/dev/null 2>&1; rc=$?
+  { [ "$rc" = 0 ] && [ ! -e "$hrun" ] && [ ! -e "$htmp" ]; } && ok "and clean removes that TMP with the run" || no "hidden tmp $sl clean: rc=$rc $(ls -A "$hrun" 2>&1)"
+done
+# a runtime that does not hide the place keeps TMP there: the same QARGI_RUN_TMP, a runtime with no hidden paths and one that hides another place
+mk fakehidother "$(jq --arg h "$HID/other" '.provider = "fakehidother" | .dispatch.hidden_paths = {prefixes: [$h], note: "the sandbox hides another place"}' "$LIB/fakecmd/definition.json")"
+for rtn in fakecmd fakehidother; do
+  setprov "$rtn"
+  out=$(QARGI_RUN_TMP=$T/lnk $DA local prepare --repo "$T/r" --base main --slug "hn$rtn" --scratch "$T/ok" 2>"$T/err"); rc=$?
+  hrun=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
+  { [ "$rc" = 0 ] && grep -q "^TMP=$HID/qargi-run\.[A-Za-z0-9]\{6\}\$" <<<"$out" && ! grep -q 'qargi: note: TMP is' "$T/err"; } \
+    && ok "a runtime ($rtn) that does not hide the place keeps TMP in it, with no line about disk" || no "unhidden tmp $rtn: rc=$rc [$out] $(cat "$T/err")"
+  $DA local clean "$hrun" --discard >/dev/null 2>&1
+  [ ! -e "$HID/$(basename "$(sed -n '1,/^$/s/^TMP=//p' <<<"$out")")" ] && ok "and clean removes it" || no "unhidden tmp $rtn clean: $(ls -A "$HID")"
+done
 # Historical records still ask hidden-path questions after a runtime change.
 # Current records refuse that drift earlier (prepared_request_cases.py).
 setprov fakecmd
@@ -424,6 +513,29 @@ out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
 prep "$T/r" hd10 review; task
 out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q '^ARGV=' <<<"$out"; } && ok "a read-only run of the same runtime outside the hidden place goes on" || no "hidden ro outside: rc=$rc $out"
+# a TMP that was moved into the hidden place and left as a link is refused for the hidden place it names (it is no longer the directory prepare made either, but the
+# refusal that says where the member would not see it comes first, as case 15 of the conformance suite expects); one linked to a place that is not hidden is refused
+# as a replaced TMP
+setprov fakehidtmp
+prep "$T/r" hd11; task; AWAY=$HID/tmp.moved
+mv "$TMP" "$AWAY"; ln -s "$AWAY" "$TMP"
+out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
+{ [ "$rc" = 2 ] && grep -qF "TMP $TMP (its real path $AWAY) lies under $HID" <<<"$out" && ! grep -q '^ARGV=' <<<"$out" && ! grep -q Traceback <<<"$out"; } \
+  && ok "hidden paths: a TMP that is a link into the hidden place is refused naming the TMP (dry run)" || no "hidden tmp link, dry: rc=$rc $out"
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 2 ] && grep -qF "TMP $TMP (its real path $AWAY) lies under $HID" <<<"$out" && [ ! -e "$RUN/dispatch.json" ] && [ ! -e "$OUT/transcript" ]; } \
+  && ok "and a real run starts nothing" || no "hidden tmp link, run: rc=$rc $out"
+rm -f "$TMP"; mv "$AWAY" "$TMP"
+out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -q '^ARGV=' <<<"$out"; } && ok "and with the directory back the run goes on" || no "hidden tmp back: rc=$rc $out"
+AWAY=$T/tmp.moved.elsewhere; mv "$TMP" "$AWAY"; ln -s "$AWAY" "$TMP"
+out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
+{ [ "$rc" = 2 ] && grep -q 'a link' <<<"$out" && ! grep -q 'lies under' <<<"$out"; } \
+  && ok "a TMP that is a link to a place that is not hidden is refused as a replaced TMP" || no "tmp link elsewhere: rc=$rc $out"
+out=$($DA local run "$RUN" 2>&1); rc=$?
+{ [ "$rc" = 2 ] && grep -q 'a link' <<<"$out" && ! grep -q 'lies under' <<<"$out" && [ ! -e "$RUN/dispatch.json" ] && [ ! -e "$OUT/transcript" ] && ! grep -q Traceback <<<"$out"; } \
+  && ok "and a real run with that link starts nothing and records no attempt" || no "tmp link elsewhere, run: rc=$rc $out $(ls "$RUN" "$OUT")"
+rm -f "$TMP"; mv "$AWAY" "$TMP"
 setprov fakecmd
 
 # --- the shipped codex runtime: the argv of each class comes from its data alone (a fake codex on PATH; nothing reaches the vendor) ----------
@@ -463,7 +575,7 @@ want=$(jq -nc --arg c "$CLONE" '["codex","exec","--json","--ephemeral","--ignore
   && grep -q '^NOTE=codex has only a partial read-only barrier on local' <<<"$out"; } \
   && ok "codex, read-only: the read-only sandbox, no write group (no writable directory, the clone's .git included) and the partial barrier's note" || no "codex ro argv: rc=$rc [$(arg0 <<<"$out")] want [$want] $out"
 # its sandbox hides /dev (here CXHID, the copy's place for it): a review run there would see neither its clone nor its contract, and a build run
-# no contract; a run outside with only its TMP there (as prepare puts TMP on /dev/shm) is a run that works
+# no contract; a run outside whose TMP would lie there (as prepare puts TMP on /dev/shm) has its TMP on disk instead
 mkdir -p "$CXHID"
 out=$($DA local prepare --repo "$T/r" --base main --slug cxh1 --scratch "$CXHID" --role review 2>&1); rc=$?
 { [ "$rc" = 2 ] && grep -qF "this read-only run of codex" <<<"$out" && grep -qF "CLONE $CXHID/qargi.XXXXXX/clone lies under $CXHID" <<<"$out" \
@@ -474,7 +586,8 @@ out=$($DA local prepare --repo "$T/r" --base main --slug cxh2 --scratch "$CXHID"
   && ok "codex: and a build run there, whose clone, OUT and TMP the sandbox binds in but whose contract it hides" || no "codex hidden write: rc=$rc $out"
 for r in build review; do
   out=$(QARGI_RUN_TMP=$CXHID $DA local prepare --repo "$T/r" --base main --slug "cxh3$r" --scratch "$T" --role "$r" 2>&1); rc=$?
-  [ "$rc" = 0 ] && ok "codex: a $r run on disk with its TMP in the hidden place is prepared" || no "codex hidden tmp $r: rc=$rc $out"
+  { [ "$rc" = 0 ] && grep -q '^TMP=.*/qargi[.][A-Za-z0-9]*/[t]mp$' <<<"$out" && ! grep -q "^TMP=$CXHID" <<<"$out" && grep -qF 'qargi: note: TMP is ' <<<"$out" && grep -qF "the sandbox of codex hides $CXHID from the member" <<<"$out"; } \
+    && ok "codex: a $r run whose TMP place is hidden gets its TMP on disk in the run" || no "codex hidden tmp $r: rc=$rc $out"
 done
 # a copy with the barrier's date removed (in the library, with no record either): the claim counts as none, so the review role needs the acceptance
 mk codexundated "$(jq '.provider = "codexundated" | del(.resources.contract_addenda) | .capabilities.read_only_barrier.verified_on = null' "$CX")"

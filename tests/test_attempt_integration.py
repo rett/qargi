@@ -331,6 +331,39 @@ print('fixture transcript')
                         alias.unlink()
                         alias.symlink_to(parent, target_is_directory=True)
 
+    def test_prepare_stamps_the_generation_of_tmp_and_clean_needs_no_token(self):
+        seen = set()
+        for role in ('build', 'review'):
+            with self.subTest(role=role):
+                run = self.prepare(role)
+                work = json.loads((Path(A.Store(run).path) / 'work.json').read_text())
+                tmp = Path(work['tmp']['path'])
+                token = tmp / '.qargi-generation'
+                self.assertRegex(work['tmp']['generation'], r'^[0-9a-f]{32}$')
+                self.assertEqual(token.read_text(), work['tmp']['generation'] + '\n')
+                self.assertEqual((token.stat().st_mode & 0o7777, token.stat().st_uid), (0o600, os.geteuid()))
+                self.assertNotIn('generation', work['run'])             # the run directory has none
+                fd = os.open(tmp, os.O_RDONLY | os.O_DIRECTORY)
+                self.addCleanup(os.close, fd)
+                self.assertEqual(A.Store.tmp_generation(fd), work['tmp']['generation'])
+                seen.add(work['tmp']['generation'])                      # a new value for each directory
+                self.cmd('local', 'clean', run, '--discard')
+                self.assertFalse(tmp.exists() or run.exists())
+        self.assertEqual(len(seen), 2)
+        # cleanup reads no token: a record without one is cleaned, and one with a malformed value is refused as a corrupt record
+        self.prepare()
+        path = Path(self.store.path) / 'work.json'
+        work = json.loads(path.read_text())
+        tmp = Path(work['tmp']['path'])
+        work['tmp']['generation'] = 'not a token'
+        path.write_text(json.dumps(work))
+        self.cmd('local', 'clean', self.run, '--discard', ok=False)
+        self.assertTrue(tmp.exists() and self.run.exists())
+        del work['tmp']['generation']
+        path.write_text(json.dumps(work))
+        self.cmd('local', 'clean', self.run, '--discard')
+        self.assertFalse(tmp.exists() or self.run.exists())
+
     @contextlib.contextmanager
     def locked(self):
         fd = self.store.open_lock()
@@ -1043,6 +1076,46 @@ A.save_product(s, Path(s.path + '/prepared.refs').read_bytes())
         self.cmd('local', 'clean', self.run, '--discard')
         self.assertFalse(tmp.exists())
         self.assertFalse(self.run.exists())
+
+    def test_clean_keeps_the_side_files_of_every_retained_generation_it_deletes(self):
+        self.prepare('review')
+        (self.run / 'out/report.md').write_text('# Findings\nNo findings.\nverdict: accept\n')
+        (self.run / 'out/only-retained.diff').write_text('retained bytes')
+        (self.run / 'out/both.diff').write_text('both bytes')
+        self.verify()
+        with self.locked():
+            self.store.prepare_save()   # the verified copy is retained as a1.saved.1: the state holds it, runs/ID is gone
+        retained = Path(self.store.path) / 'a1.saved.1/out'
+        self.assertTrue((retained / 'only-retained.diff').is_file())
+        (self.run / 'out/only-retained.diff').unlink()
+        (self.run / 'out/both.diff').write_text('other bytes')
+        out = self.cmd('local', 'clean', self.run, '--discard')
+        kept = self.state / 'runs-kept' / self.run.name
+        self.assertEqual((kept / 'only-retained.diff').read_text(), 'retained bytes')
+        self.assertEqual((kept / 'both.diff').read_text(), 'other bytes')
+        self.assertEqual((kept / 'both.diff.a1.saved.1').read_text(), 'both bytes')
+        self.assertIn('kept only-retained.diff (retained copy a1.saved.1): copied to %s' % (kept / 'only-retained.diff'), out)
+        self.assertFalse(retained.exists() or self.run.exists())
+
+    def test_resumed_clean_keeps_the_side_files_of_the_run_it_moved_aside(self):
+        # A clean stopped after it moved RUN to its tombstone: the resume keeps what that OUT holds (a file written after verify, which
+        # the saved copy does not hold) before it deletes it, and a replacement made at RUN's name since is neither kept nor removed.
+        self.prepare('review')
+        (self.run / 'out/report.md').write_text('# Findings\nNo findings.\nverdict: accept\n')
+        self.verify()
+        (self.run / 'out/late.diff').write_text('late bytes')
+        source, tomb = self.interrupted_work_cleanup('run', 'rename')
+        self.assertEqual((tomb / 'out/late.diff').read_text(), 'late bytes')
+        source.mkdir(mode=0o700)
+        (source / 'out').mkdir()
+        (source / 'out/foreign.diff').write_text('not this run')
+        out = self.cmd('local', 'clean', self.run, '--discard')
+        kept = self.state / 'runs-kept' / self.run.name
+        self.assertIn('finished interrupted cleanup', out)
+        self.assertEqual((kept / 'late.diff').read_text(), 'late bytes')
+        self.assertFalse((kept / 'foreign.diff').exists())
+        self.assertFalse(tomb.exists())
+        self.assertEqual((source / 'out/foreign.diff').read_text(), 'not this run')
 
     def test_interrupted_clean_uses_owned_tmp_never_member_named_directory(self):
         self.prepare()

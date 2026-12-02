@@ -157,6 +157,19 @@ class Scan(Trees, unittest.TestCase):
         self.assertEqual(found, [("unmatched", ".github/workflows/a.yml", "extra", "Extra job"), ("unknown", ".github/workflows/a.yml", "m", "")])
         self.assertEqual(bad, 1)
 
+    def test_a_tree_whose_path_holds_pattern_characters_is_read_as_a_literal_path(self):
+        # glob.glob(os.path.join(tree, ...)) took the "[sq]*odd" of the path for a pattern: no workflow was found and the scan said nothing
+        top = tempfile.mkdtemp(dir=os.environ["TMPDIR"])
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", top]))
+        d = os.path.join(top, "[sq]*odd")
+        os.makedirs(os.path.join(d, ".github", "workflows"))
+        with open(os.path.join(d, ".github", "workflows", "a.yml"), "w") as f:
+            f.write("jobs:\n  extra:\n    name: Extra job\n")
+        with open(os.path.join(d, ".github", "workflows", "b.yaml"), "w") as f:
+            f.write("jobs:\n  more:\n    name: More\n")
+        found, bad = gates.scan([G("Unit")], d)
+        self.assertEqual(found, [("unmatched", ".github/workflows/a.yml", "extra", "Extra job"), ("unmatched", ".github/workflows/b.yaml", "more", "More")])
+
     def test_id_matches_when_the_name_is_unreadable(self):
         d = self.tree({"a.yaml": "jobs:\n  test:\n    name: ${{ x }}\n"})
         self.assertEqual(gates.scan([G("test")], d), ([], 0))
@@ -408,7 +421,7 @@ class ActorVerbTable(unittest.TestCase):
         # and lane.py, which reads it only to name the holder in the lane record and the waiters' files, for display: the holder check compares pid and start token, never the label
         import glob
         users = []
-        for f in glob.glob(os.path.join(ROOT, "lib", "*")):
+        for f in glob.glob(os.path.join(glob.escape(ROOT), "lib", "*")):
             if os.path.isfile(f):
                 with open(f, errors="replace") as h:
                     if "QARGI_ACTOR" in h.read():

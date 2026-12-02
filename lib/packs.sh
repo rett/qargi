@@ -204,7 +204,8 @@ review() { # kind path [compat-json [tool-list-json]]: the declaration is the th
     # the owner's policy for every pack: only text (no binary, archive, special file or symbolic link, no NUL byte, invalid UTF-8, control or
     # bidi character in a file or its name); the failures come escaped, from the same rules as the provider packs (conformance/review.py)
     pol=$(python3 -I "$REVIEWPY" policy "$p" 2>&1) || { echo "$pol"; rc=1; }
-    n=$(find "$p" -type f ! -path "$p/.pack.json" | wc -l); size=$(find "$p" -type f ! -path "$p/.pack.json" -exec cat {} + | wc -c)
+    # the pack is entered, so that its own path (which may hold [, * or ?) is no part of the pattern the record is left out by
+    n=$(cd -- "$p" && find . -type f ! -path ./.pack.json | wc -l); size=$(cd -- "$p" && find . -type f ! -path ./.pack.json -exec cat {} + | wc -c)
     # the top-level .pack.json is qargi's own record of a library pack and no part of the skill; one deeper is skill content that nothing
     # reads as a record (it would pass for an approval), so it is a finding, and it counts in the content hash like any file
     local nested; nested=$(cd "$p" && find . -mindepth 2 -name .pack.json | sed 's#^\./#  #' | sort)

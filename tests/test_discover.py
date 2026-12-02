@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """qargi discover: search, recommend, show and install; offline (fake curl, a test catalog, scripted terminal answers)."""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import json, os, shutil, subprocess, tempfile, unittest
+import json, os, shutil, subprocess, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "bin", "qargi")
@@ -343,6 +343,30 @@ class ShippedCatalog(unittest.TestCase):
             if t["kind"] == "package":
                 self.assertTrue(t["install"]["packages"] and all(isinstance(x, str) and x for x in t["install"]["packages"]), t["id"])
                 self.assertTrue(set(t["stack"]) <= self.STACKS | {"actions"}, t["id"])
+
+
+class LiteralPaths(unittest.TestCase):
+    """A path that holds pattern characters ("[sq]*odd") is a literal path in every glob of discover: the stack of the repository, the projects and the
+    library are found under it, as under a plain one (glob.glob took the path for a pattern and found nothing, without a word)."""
+
+    def test_stack_projects_and_library_under_a_pattern_path(self):
+        top = tempfile.mkdtemp(dir=os.environ["TMPDIR"])
+        self.addCleanup(lambda: shutil.rmtree(top, ignore_errors=True))
+        odd = os.path.join(top, "[sq]*odd")
+        repo, conf = os.path.join(odd, "repo"), os.path.join(odd, "conf")
+        for d in (os.path.join(repo, "sub"), os.path.join(conf, "projects"), os.path.join(conf, "packs", "skills", "demo"), os.path.join(conf, "packs", "tools")):
+            os.makedirs(d)
+        for f in (os.path.join(repo, "sub", "x.sh"), os.path.join(repo, "sub", "y.bats"), os.path.join(conf, "projects", "alpha.json"), os.path.join(conf, "packs", "tools", "t.json")):
+            open(f, "w").close()
+        code = ("import json, sys; sys.path.insert(0, sys.argv[1]); import discover as D\n"
+                "print(json.dumps([D.detect_stack({'repo': {'path': sys.argv[2]}}), D.project_names(), [e['id'] for e in D.library_entries()]]))")
+        e = dict(os.environ, QARGI_CONF=conf)
+        r = subprocess.run([sys.executable, "-I", "-c", code, os.path.join(ROOT, "lib"), repo], capture_output=True, text=True, env=e)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        stack, projects, library = json.loads(r.stdout)
+        self.assertEqual(sorted(stack), ["bats", "shell"])
+        self.assertEqual(projects, ["alpha"])
+        self.assertEqual(library, ["library:skill:demo", "library:tool:t"])
 
 
 if __name__ == "__main__":

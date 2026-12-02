@@ -34,7 +34,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
-CEILING = {"write": 135, "read-only": 215, "lead": 220}      # words, the card's own text with each path counted as one word (both member cards carry the line on text the guard reads as a command)
+CEILING = {"write": 135, "read-only": 226, "lead": 220}      # words, the card's own text with each path counted as one word (both member cards carry the line on text the guard reads as a command)
 LEAD_CHARS = 1600                                            # the session-start hook's room for the lead card
 NAME_RE = re.compile(r"[a-z][a-z0-9-]{0,40}")
 STATES = ("STALE", "DRIFT")                                  # the member states the lead card tells of (MISSING is `agent list`'s own line)
@@ -75,7 +75,7 @@ READ_ONLY = (
       "git init {clone}/y", "git -C {clone} init sub")),
     ("Read BASE with `git show BASE_SHA:PATH` and `git diff BASE_SHA`.", ("git show abc123:PATH", "git diff abc123"), ()),
     ("Assign no variable that picks a program or options (PATH, HOME, TMPDIR, GIT_*, LD_*, BASH_*, PYTHONPATH, NODE_OPTIONS, ...; see `qargi help guard`). "
-     "TMPDIR is TMP, where Go tests write. A target platform (GOOS, GOARCH) and `systemd-run` in TMP are allowed.",
+     "Never assign TMPDIR. Command dispatch sets it to TMP; in-session, check the inherited TMPDIR before a test that writes. A target platform (GOOS, GOARCH) and `systemd-run` in TMP are allowed.",
      ("GOOS=linux go build ./...", "GOARCH=arm64 go test ./...", "cd {tmp}/x && systemd-run --user --scope make test"),
      ("PATH=/x ls", "export HOME=/x", "TMPDIR={tmp} go test ./...", "GIT_DIR=x git log", "LD_PRELOAD=x ls", "BASH_ENV=x ls", "PYTHONPATH=src python3 -m pytest",
       "env PYTHONPATH=src pytest", "NODE_OPTIONS=--x npm test", "NODE_PATH=x npm test")),
