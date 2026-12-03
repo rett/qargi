@@ -186,6 +186,8 @@ scrub_in() {
       cpid=$!
       mapfile -d '' -t cmd <&"$cfd"; exec {cfd}<&-
       wait "$cpid" || { echo "scrub: FAIL could not read review.scrub"; return 1; }
+      # run by a fixed executable, the words its arguments: env takes a first word with a '=' in it for an assignment, runs nothing and exits 0
+      cmd=(bash -c 'exec -- "$@"' _ "${cmd[@]}")
     else
       text=$(jq -r '.' <<<"$SCRUB_CMD" 2>/dev/null) || { echo "scrub: FAIL could not read review.scrub"; return 1; }
       cmd=(bash -c "$text")

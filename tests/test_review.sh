@@ -893,6 +893,11 @@ for lm in "longmsg1@review.trailer_policy is reject" "longmsg2@review.reject_tra
   { [ "$(stat -c %s "$T/${lm%%@*}")" -gt 65536 ] && grep -q "^2006:.*"$'\t'"${lm#*@}\$" <<<"$out" && grep -qx 'rc=0' <<<"$out"; } \
     && ok "the trailer policy finds '${lm#*@}' after a message longer than a pipe, with 80 KiB of keys, under the file size limit" || no "long message ${lm%%@*}: $out"
 done
+# a list command is run as its words by a fixed executable: a first word with a '=' in it was taken by env for an assignment, nothing ran and the scrub passed
+setans '.review.scrub = ["./scrub=release"]'; R49=$(newrun listeq)
+out=$($DA review check "$R49/out" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q '^scrub: FAIL ' <<<"$out" && ! grep -q '^scrub: ok' <<<"$out"; } && ok "a list command whose first word holds '=' runs (and fails, as it is missing)" || no "list '=' word: rc=$rc $out"
+$DA local clean "$R49" --discard >/dev/null 2>&1 || rm -rf "$R49"
 # the record of a passing scrub names only a series it read whole: a find over the patches that fails while it is hashed leaves no record
 setans '.review.scrub = "exit 0"'; R49=$(newrun hashfind)
 out=$(PATH="$T/failshim:$PATH" FAIL_FIND=" . -maxdepth 1" $DA review check "$R49/out" 2>&1); rc=$?
