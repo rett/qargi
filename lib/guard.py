@@ -220,9 +220,9 @@ start a lead-only verb (qargi or one of its scripts, also behind sudo, env, a sh
 QARGI_INSTANCE, QARGI_NESTED, QARGI_MEMBER_RUN; marshal_; $'..') stay, and with an unquoted delimiter so do the lines the outer shell expands (a substitution, ${..}, a backslash); a body that a shell reads
 (`bash <<E`) or a pipe carries on is read whole. As the plain split never sees such a name whole, a word that still holds a ; | & or newline after quote removal and resolves into a protected
 location (or names the signing key) is refused as a path (separator_path_refusal). The second narrowing is for a lead verb alone (member-lead-verb): a line
-refused for one is read once more as text (mask_text) when every command of it is one of those, cd, printf without -v or python with -c or - (or no script); its
-single-quoted strings (a backtick and $( in them too), its double-quoted strings and heredoc bodies with no substitution in them are data, and with python in the
-line only the strings and the bodies python is given (none when the line names a way to start a process: os.system, subprocess, exec ...). The line is allowed when that reading finds no lead verb and the first one finds no other refusal. A $( ), <( ), >( ) or backtick substitution, also
+refused for one is read once more as text (mask_text) when every command of it is one of those, cd or printf without -v (never an interpreter such as python:
+it can start a process or write a file from its text); its single-quoted strings (a backtick and $( in them too), its double-quoted strings and heredoc bodies
+with no substitution in them are data. The line is allowed when that reading finds no lead verb and the first one finds no other refusal. A $( ), <( ), >( ) or backtick substitution, also
 inside double quotes, is a command of its own (the line is cut at it, and the text inside it is cut again on its own, so `cat <<<"$(qargi upgrade) x"` is read);
 a line continuation is read both ways; `>|` is a redirection and is not cut; the keywords and groupings that a command follows (if, then, do, !, {, (, case
 patterns, function definitions) and redirections written before it are skipped; an unbalanced quote falls back on the words with the quotes taken off.
@@ -1388,26 +1388,7 @@ def message_words(ws, at):
 TEXT_BAIL = re.compile(r"[\0\r\x0b\x0c]")                    # mask_text: a control character, read nowhere as text
 TEXT_EXPANDS = re.compile(r"`|\$[\[({]")                    # mask_text: a substitution, ${..} or $[..] in an unquoted word, a double-quoted string or an unquoted heredoc body
 TEXT_CUT = re.compile(r"[;|&\n`()]")                         # mask_text: what the plain split cuts a line at, blanked in a quoted string that is data
-DATA_RUNNER = re.compile(r"python(?:3(?:\.\d+)?)?\Z")
-DATA_RUNNER_FLAGS = re.compile(r"-[bBdEiIOqsSuvx]+\Z")
-STARTS_PROCESS = re.compile(r"\b(?:system|popen\d?|spawn\w*|exec\w*|fork\w*|Popen|check_call|check_output|getoutput|getstatusoutput|startfile|__import__|eval|compile)\s*\(|"
-                            r"\b(?:subprocess|pty|importlib|ctypes|multiprocessing|asyncio)\b")   # what in a python program may start a process: a line with python and one of these is no text
 TEXT_PLACES = ("cd", "pushd", "popd")                        # they change the directory and run nothing
-
-
-def data_runner(ws):
-    """True when the command with the words ws (mask_scan's) is python given its program as a -c string, on its standard input (-) or with no script: what it
-    is given is python code or its data, no command of the shell. Options it is given are flags only (-I, -B, -u ...); -m, -W, -X and a script are not read."""
-    if not ws or not DATA_RUNNER.match(ws[0]):
-        return False
-    for k, w in enumerate(ws[1:], 1):
-        if w == "-c":
-            return k + 1 < len(ws)
-        if w == "-":
-            return True
-        if not DATA_RUNNER_FLAGS.match(w):
-            return False
-    return True
 
 
 def printf_data(ws):
@@ -1417,9 +1398,10 @@ def printf_data(ws):
 
 
 def text_command(ws):
-    """True when the command with the words ws runs nothing of the text it is given as a shell command (mask_text): an inert command (INERT, git
-    commit|log|...), a filter (FILTERS), cd, printf with a format (printf_data), python given its program as a string or on its input (data_runner)."""
-    return bool(ws) and (inert_command(ws) or ws[0] in FILTERS or ws[0] in TEXT_PLACES or printf_data(ws) or data_runner(ws))
+    """True when the command with the words ws runs nothing of the text it is given (mask_text): an inert command (INERT, git commit|log|...), a filter
+    (FILTERS), cd, printf with a format (printf_data). No interpreter is one: python, perl or node can start a process or write a file from their text in
+    more ways than a list of names can hold (an alias of os.system, getattr, posix_spawn, a line continuation, open(..., "w"))."""
+    return bool(ws) and (inert_command(ws) or ws[0] in FILTERS or ws[0] in TEXT_PLACES or printf_data(ws))
 
 
 def mask_text(command):
@@ -1428,9 +1410,7 @@ def mask_text(command):
     escapes in a double-quoted one, $'..' or $"..", a substitution, ${..} or $[..] outside a single-quoted string (in a word, a double-quoted string or an unquoted
     heredoc body: the shell runs or expands it), a quote or heredoc never closed and a control character give the command back as it is. A single-quoted
     string is data whole, its backticks and $( too; the ; | & newline ( ) and backticks of the quoted strings become blanks, and the heredoc bodies are cut
-    out. A python command (data_runner) may run a file the line writes, so in a line with one only the strings and the bodies it is given itself are data,
-    and only a body that it does not pipe on; a line with python in it that names a way to start a process (STARTS_PROCESS: os.system, subprocess, popen,
-    exec, eval ...) is given back as it is, since python could run the text as a command."""
+    out."""
     return mask_scan(command, True, text=True)
 
 
@@ -1450,9 +1430,7 @@ def mask_scan(command, strict, held=False, text=False):
     n, pos, count = len(command), 0, 0
     words, cur, spans, pending, docs = [], [], [], [], []      # docs: the heredocs of the command being read, pending: those of the line, waiting for its newline
     redir = False                                               # the word being read holds a < or >
-    quotes = []                                                 # (start, end) of the quoted strings that hold a separator; for text, [start, end, the command is a data_runner]
-    held_from = 0                                               # text: the first entry of quotes that belongs to the command being read
-    runners = 0                                                 # text: the data_runner commands of the line
+    quotes = []                                                 # (start, end) of the quoted strings that hold a separator (for text, a substitution too)
     stood = 0                                                   # the stand-ins found as the message of a git commit
 
     def runs(ws):
@@ -1466,16 +1444,6 @@ def mask_scan(command, strict, held=False, text=False):
                 return True
             stood += len(at)
         return bool(ws) and not inert_command(ws) and not (strict and ws[0] in FILTERS) and (strict or runs_something(ws))
-
-    def owned(ws):
-        """text: mark the quoted strings of the command that just ended with whether it is a data_runner, and count it."""
-        nonlocal held_from, runners
-        runner = data_runner(ws)
-        runners += runner
-        for q in quotes[held_from:]:
-            q[2] = runner
-        held_from = len(quotes)
-        return runner
 
     def end_word():
         nonlocal redir
@@ -1503,7 +1471,7 @@ def mask_scan(command, strict, held=False, text=False):
                 if words and words[0] == "tee":
                     return fail                             # a file tee writes: the plain split reads it, and separator_path_refusal the name
                 if strict and not target:
-                    quotes.append([end, j, False] if text else (end, j))
+                    quotes.append((end, j))
             cur.append(("\x01\x03" if t == '"' and re.search(r"[$`]", command[end:j]) else "\x01") + ("-" if text and command[end:end + 1] == "-" else ""))     # \x03: a double-quoted string that the shell expands ($VAR, $@); for text, - after \x01: one that starts with -
             end = j + 1
         elif t == "<<<":
@@ -1533,11 +1501,7 @@ def mask_scan(command, strict, held=False, text=False):
             inert = inert_command(words)
             if runs(words):
                 return fail
-            if text:                                            # what receives a body: a data_runner that does not pipe it on, or another text_command
-                kind = "runner" if owned(words) and t != "|" else "text"
-                pending += [d + (kind,) for d in docs]
-            else:
-                pending += [d + (inert and t != "|",) for d in docs]     # the receiver of a body: a command that only prints or writes, and does not pipe it on
+            pending += [d + (inert and t != "|",) for d in docs]     # the receiver of a body: a command that only prints or writes, and does not pipe it on
             docs, words = [], []
             if t == "\n" and pending:
                 s = end
@@ -1573,13 +1537,7 @@ def mask_scan(command, strict, held=False, text=False):
     end_word()
     if pending or docs or runs(words) or stood != command.count(HELD):
         return fail
-    if text:
-        owned(words)
-        if runners and STARTS_PROCESS.search(command):
-            return fail                                     # python that may start a process (os.system, subprocess, exec ...) could run the text as a command
-        cuts = sorted([(a, b, None) for a, b, mine in quotes if mine or not runners] + [(a, b, "") for a, b, _, kind in spans if kind == "runner" or not runners],
-                      key=lambda c: c[:2])
-    elif strict:
+    if strict:
         cuts = sorted([(a, b, None) for a, b in quotes] + [(a, b, "") for a, b, _, _ in spans], key=lambda c: c[:2])
     else:
         cuts = [(a, b, readable_lines(command[a:b], quoted)) for a, b, quoted, receiver in spans if receiver]
@@ -5650,7 +5608,7 @@ def judge(call):
 QUOTED = re.compile(r"[\"']|<<")
 TEXT_HINT = (" The guard cuts a command at every ; && || | and newline, inside quotes and heredocs too (not when every command of the line is echo, cat, tee, grep "
              "or git commit|log|status|diff|show|add, possibly with head, tail, wc, true or false, and no comment, escaping backslash or substitution; a commit message in a quoted heredoc, "
-             "git commit -m \"$(cat <<'EOF' ... EOF)\", is text too; a qargi verb is text also beside cd, printf without -v and python -c or python -, "
+             "git commit -m \"$(cat <<'EOF' ... EOF)\", is text too; a qargi verb is text also beside cd and printf without -v, "
              "and in a single-quoted string or a heredoc body in which nothing expands): if the verb is only text (a commit message, a note), "
              "write the text to a file with your file tool and commit with git commit -F FILE.")
 

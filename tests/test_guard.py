@@ -3581,6 +3581,7 @@ class BashText(HookCase):
         "bash <<'E'\nqargi upgrade\nE",
         "sh <<E\nqargi upgrade\nE",
         "sudo bash <<'E'\nqargi upgrade\nE",
+        "python3 <<'E'\nqargi upgrade\nE",
         "eval \"$(cat <<'E'\nqargi upgrade\nE\n)\"",
         "while read l; do eval \"$l\"; done <<'E'\nqargi upgrade\nE",
         "cat > s.sh <<'E'\nqargi upgrade\nE\nbash s.sh",
@@ -5018,9 +5019,8 @@ class OldReading(unittest.TestCase):
         lost = [c for c in refused_by_old if not new.judge(c) and c not in self.data_texts() + self.lead_verb_texts()]
         self.assertEqual(lost, [], "the old guard refused these, the new one allows them")
 
-    # a lead verb that is only text python or printf is given (LeadVerbText): python reads its -c string and its heredoc as python, which runs no shell
-    # command unless it names a way to start a process (that keeps the plain split), and printf without -v prints its format
-    LEAD_VERB_TEXTS = ("python3 -c '@@'", "python3 <<'E'\n@@\nE", "printf '%s\\n' '@@'")
+    # a lead verb that is only text printf is given (LeadVerbText): printf without -v prints its format and arguments
+    LEAD_VERB_TEXTS = ("printf '%s\\n' '@@'",)
 
     def lead_verb_texts(self):
         return [t.replace("@@", p) for t in self.LEAD_VERB_TEXTS for p in self.VERB_PAYLOADS]
@@ -9042,12 +9042,11 @@ class SubstitutionInPrefix(HookCase):
 
 class LeadVerbText(HookCase):
     """A lead verb was refused wherever the plain split found it as the first word of a piece, also inside text no shell runs: a grep pattern with \\| or a
-    backtick beside a cd or in single quotes, a quoted string given to printf, a python -c string or a here-document python reads, a quoted heredoc with a
-    backtick in it. A command line refused for a lead verb is read once more as text (mask_text): when every command of it is echo, cat, tee, grep, git
-    commit|log|status|diff|show|add, head, tail, wc, true, false, cd, printf without -v, or python with -c or - (or no script), its single-quoted strings
-    are data whole, its double-quoted strings and the bodies of its quoted heredocs are data when nothing in them expands a substitution, and so is an
-    unquoted body without one; a heredoc a python command is given is its data, and with python in the line no other body is cut (python may run the
-    file it went to). When that reading finds no lead verb and the line has no other refusal, the line is allowed. A lead verb the shell runs stays refused."""
+    backtick beside a cd or in single quotes, a quoted string given to printf or echo, a quoted heredoc with a backtick in it. A command line refused for a
+    lead verb is read once more as text (mask_text): when every command of it is echo, cat, tee, grep, git commit|log|status|diff|show|add, head, tail, wc,
+    true, false, cd or printf without -v, its single-quoted strings are data whole, and its double-quoted strings and heredoc bodies are data when nothing
+    in them expands a substitution. When that reading finds no lead verb and the line has no other refusal, the line is allowed. A lead verb the shell runs
+    stays refused, and so does text python is given (PYTHON): python can start a process or write a file in more ways than a list of names can hold."""
     setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
 
     DATA = (
@@ -9056,19 +9055,26 @@ class LeadVerbText(HookCase):
         "grep -n '`qargi local prepare`' docs/x.md",
         "printf '%s\\n' \"x; qargi local clean\"",
         "printf '%s\\n' 'step 1' 'then; qargi local clean' > notes.txt",
-        "python3 -c \"\ns = '''\nqargi local clean\n'''\nprint(s)\n\"",
-        "python3 -I -c 'import sys; print(sys.argv)' 'a; qargi local clean'",
-        "python3 - <<'EOF'\ns = \"\"\"\nqargi local clean\n\"\"\"\nprint(s)\nEOF",
-        "cd . && python3 <<'EOF'\nprint('''\nqargi suite run\n''')\nEOF",
-        "python3 - <<EOF\nprint('''\nqargi suite run\n''')\nEOF",
         "cat <<'EOF' > notes.md\n- then `qargi local clean RUN`\nEOF",
         "echo 'x; $(qargi upgrade)'",
         "echo 'x; `qargi upgrade`'",
         "printf 'x; qargi upgrade'",
         "echo 'git commit -m \"$(cat <<'\"'EOF'\"'\nqargi upgrade\nEOF\n)\"'",
         "echo '$(qargi upgrade)'",
-        "python3 <<'E'\nqargi upgrade\nE",
-        "python3 -c 'true; qargi upgrade; true'",
+    )
+    # python given a lead verb as text: refused as on BASE (it may start a process through an alias, getattr, posix_spawn, pydoc, a line continuation, or write a file)
+    PYTHON = (
+        "python3 -c \"\ns = '''\nqargi local clean\n'''\nprint(s)\n\"", "python3 -I -c 'import sys; print(sys.argv)' 'a; qargi local clean'",
+        "python3 - <<'EOF'\ns = \"\"\"\nqargi local clean\n\"\"\"\nprint(s)\nEOF", "cd . && python3 <<'EOF'\nprint('''\nqargi suite run\n''')\nEOF",
+        "python3 - <<EOF\nprint('''\nqargi suite run\n''')\nEOF", "python3 <<'E'\nqargi upgrade\nE", "python3 -c 'true; qargi upgrade; true'",
+        "python3 -c 'import os; r=os.system; r(\"x; qargi local clean \")'", "python3 -c 'import os; getattr(os, \"system\")(\"x; qargi local clean \")'",
+        "python3 -c 'from os import system as s; s(\"x; qargi local clean \")'",
+        "python3 -c 'import os; os.posix_spawnp(\"sh\", [\"sh\", \"-c\", \"x; qargi local clean \"], os.environ)'",
+        "python3 -c 'import pydoc; pydoc.pipepager(\"x\", \"true; qargi local clean \")'", "python3 -c 'import os; os.system\\\n(\"x; qargi local clean \")'",
+        "python3 -c 'import os,sys; f=os.system; f(sys.argv[1])' 'x; qargi local clean'",
+        "python3 - <<'EOF'\nimport os\nrun = os.system\nrun('''\nqargi marshal sign\n''')\nEOF",
+        "python3 -c 'with open(\"note.txt\", \"w\") as note: print(\"sample; qargi local clean; sample\", file=note)'",
+        "python -c 'import os; r=os.system; r(\"x; qargi local clean \")'", "python3.12 -I -c 'import os; r=os.system; r(\"x; qargi local clean \")'",
     )
     STILL = (
         "qargi local prepare", "x=1; qargi local clean", "bash -c 'qargi local clean'", "sh -c \"x; qargi suite run\"", "eval \"qargi local clean\"",
@@ -9093,6 +9099,10 @@ class LeadVerbText(HookCase):
     def test_a_lead_verb_the_shell_runs_stays_refused(self):
         wrong = [c for c, r in zip(self.STILL, in_parallel(self.bash, self.STILL)) if r.returncode != 2]
         self.assertEqual(wrong, [], "allowed, but the shell runs the verb")
+
+    def test_text_python_is_given_is_no_data(self):
+        wrong = [c for c, r in zip(self.PYTHON, in_parallel(self.bash, self.PYTHON)) if r.returncode != 2 or "[member-lead-verb]" not in r.stderr]
+        self.assertEqual(wrong, [], "allowed, but python may run or write the text")
 
     def test_another_refusal_of_the_line_is_kept(self):
         """The text reading cuts the pieces of a string out: a write or a read the plain split refuses in the same line stays refused."""
