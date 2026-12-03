@@ -363,7 +363,7 @@ KEEP_LIMIT=$((64 * 1024 * 1024))
 KEEP_PLAIN=''
 discard_hint() { [ -n "$KEEP_PLAIN" ] || printf ' (%s)' "$1"; }
 # KEEP_HELD: set, for keep_side_files, by a plain resume that keeps again by the decision of a cleanup begun as a discard, to what its intent records as kept (kept_files: a
-# list of [DEST, sha256], or null when it records no names). A file the discard kept is kept by the plain rules: a copy of it that cannot be made again, a generation
+# list of [DEST, sha256]; an intent that records no names is resumed by the plain rules instead). A file the discard kept is kept by the plain rules: a copy of it that cannot be made again, a generation
 # that cannot be listed again, or one that changes while its files are kept, stops the clean with nothing removed; only what the discard dropped is dropped again.
 KEEP_HELD=''
 # kept_held REL LABEL SHA: succeeds when KEEP_HELD says the file REL of the generation LABEL with the bytes SHA was kept: a recorded name that is REL, REL.LABEL or
@@ -1854,11 +1854,15 @@ WRAP
         # saw them but a kept file was edited or removed in runs-kept since, what is missing is kept again (under the next free name, never over the lead's edit), by
         # the decision the intent recorded, which saw exactly these contents; anything else is kept again by this command's decision. A plain resume that keeps again by
         # the decision of a discard drops only what that discard dropped: a file it kept (KEEP_HELD) is kept by the plain rules, so a copy of it that cannot be made again
-        # stops the clean with nothing removed
+        # stops the clean with nothing removed. An intent that lists no kept names (kept_files null) counts every file as kept: its plain resume keeps by the plain
+        # rules, so a file over the limit stops it too (only a list can say what the discard dropped)
         if kept_proved; then
           if ! kept_files_proved; then
             kdec=$DISCARD
-            if [ "$RDISCARD" = true ] && [ -z "$DISCARD" ]; then kdec=1; KEEP_HELD=${RKFILES:-null}; fi
+            if [ "$RDISCARD" = true ] && [ -z "$DISCARD" ] \
+              && jq -e 'type == "array" and all(.[]; type == "array" and length == 2 and all(.[]; type == "string"))' <<<"${RKFILES:-null}" >/dev/null 2>&1; then
+              kdec=1; KEEP_HELD=$RKFILES
+            fi
             keep_side_files "$RUN" "$kdec" ${RGENS[@]+"${RGENS[@]}"}
             KEEP_HELD=''
           fi
