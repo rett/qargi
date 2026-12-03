@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- `qargi review apply` stages the new `refs.before` of a run in the lock directory of the apply (`apply/RUN-ID.json.run` in the lead's state) instead of loose in `apply/`: the staged file that an apply killed with SIGKILL leaves is removed by the next apply of the run or by `qargi local clean` of it, where it stayed for good.
+
 ## [0.3.17] - 2026-12-02
 
 ### Fixed

@@ -370,13 +370,47 @@ out=$(SNAP_STAGE="$T/stage15" BASH_ENV="$T/snap-read.sh" $DA review apply "$R15"
   && cmp -s "$T/snap15.want" "$R15/refs.before" && [ "$(jq -r .status "$T/s/apply/$id15.json")" = "done" ]; } \
   && ok "the retry publishes the complete snapshot byte for byte" || no "incomplete snapshot on retry: rc=$rc $out"
 stage15=$(cat "$T/stage15.path")
-[[ ${stage15%/*} = "$T/s/apply" && ${stage15##*/} = refs.before.tmp.* ]] && [ -z "$(find "$R15" "$T/s" "$T/s/apply" -maxdepth 1 -name 'refs.before.tmp.*')" ] \
+[[ ${stage15%/*} = "$T/s/apply/$id15.json.run" && ${stage15##*/} = refs.before.tmp.* ]] && [ -z "$(find "$R15" "$T/s" -name 'refs.before.tmp.*')" ] \
   && [ "$(cat "$T/stage15.inode")" = "$(stat -c '%d:%i' "$R15/refs.before")" ] && [ "$(stat -c %a "$R15/refs.before")" = 600 ] \
-  && ok "the retry stages the snapshot beside the apply record and moves it into the run" || no "snapshot staged at $stage15 for $R15/refs.before"
+  && ok "the retry stages the snapshot in the lock directory of the apply and moves it into the run" || no "snapshot staged at $stage15 for $R15/refs.before"
 out=$(jq -n --arg cwd "$R15/clone" --arg f "$stage15" '{cwd:$cwd, tool_name:"Write", tool_input:{file_path:$f}}' | $DA __guard 2>&1); rc=$?
 [ $rc = 2 ] && grep -qF "finish-intent/ and apply/" <<<"$out" \
   && ok "the member guard refuses a write to the snapshot staging name" || no "snapshot staging write: rc=$rc $out"
 git -C "$A" for-each-ref --format='delete %(refname)' refs/bulk | git -C "$A" update-ref --stdin || no "(teardown) the bulk refs"
+# (3d) an apply killed with SIGKILL while it stages the new snapshot (its whole process group, so no trap runs) leaves the staged file in its own lock directory in
+# the lead's state, never in the run or loose in apply/; the next apply of the run (which takes the dead lock over) or local clean of it removes the file
+cat > "$T/snap-kill.sh" <<'S'
+sort() {
+  if [ "${FUNCNAME[1]:-}" = snap_branch ] && [ -n "${SNAP_KILL:-}" ]; then
+    readlink /proc/self/fd/8 > "$SNAP_KILL"
+    kill -KILL 0
+  fi
+  command sort "$@"
+}
+S
+snapkill() { # RUN SLUG: the apply of RUN killed at the snapshot; prints where it staged the new snapshot
+  rm -f "$T/kill-$2"
+  SNAP_KILL=$T/kill-$2 BASH_ENV=$T/snap-kill.sh setsid -w "$DA" review apply "$1" >/dev/null 2>&1
+  cat "$T/kill-$2" 2>/dev/null
+}
+R16=$(newrun snapkill); id16=${R16##*/}
+stage16=$(snapkill "$R16" snapkill)
+{ [ "${stage16%/*}" = "$T/s/apply/$id16.json.run" ] && [ -f "$stage16" ] && [ "$(stat -c %a "$stage16")" = 600 ] && [ "$(jq -r .status "$T/s/apply/$id16.json")" = built ] \
+  && [ -z "$(find "$R16" "$T/s/apply" -maxdepth 1 -name 'refs.before.tmp.*')" ]; } \
+  && ok "an apply killed while it stages the snapshot leaves the staged file in its lock directory in the lead's state, mode 600, and a record that says built" \
+  || no "killed at the snapshot: staged at '$stage16'; record: $(jq -r .status "$T/s/apply/$id16.json" 2>&1); $(find "$T/s" "$R16" -name 'refs.before.tmp.*')"
+out=$(jq -n --arg cwd "$R16/clone" --arg f "${stage16:-$T/s/apply/$id16.json.run/refs.before.tmp.x}" '{cwd:$cwd, tool_name:"Write", tool_input:{file_path:$f}}' | $DA __guard 2>&1); rc=$?
+[ $rc = 2 ] && grep -qF "finish-intent/ and apply/" <<<"$out" && ok "the member guard refuses a write to the staged file a killed apply left" || no "killed staging write: rc=$rc $out"
+out=$($DA review apply "$R16" 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q "finishing it" <<<"$out" && [ "$(jq -r .status "$T/s/apply/$id16.json")" = "done" ] && [ -n "$stage16" ] && [ ! -e "$stage16" ] \
+  && [ -z "$(find "$T/s" "$R16" -name 'refs.before.tmp.*')" ] && grep -q "^local refs/heads/agent/snapkill " "$R16/refs.before"; } \
+  && ok "the next apply of the run takes the dead lock over, removes the staged file with it and finishes" || no "apply after the kill: rc=$rc $out; left: $(find "$T/s" "$R16" -name 'refs.before.tmp.*')"
+R17=$(newrun snapkill2); id17=${R17##*/}
+stage17=$(snapkill "$R17" snapkill2)
+[ -f "$stage17" ] || no "(setup) the killed apply of $R17 staged no file: '$stage17'"
+out=$($DA local clean "$R17" --discard 2>&1); rc=$?
+{ [ $rc = 0 ] && [ ! -e "$R17" ] && [ ! -e "$T/s/apply/$id17.json" ] && [ -n "$stage17" ] && [ ! -e "$stage17" ] && [ -z "$(find "$T/s" -name 'refs.before.tmp.*')" ]; } \
+  && ok "local clean of a run whose apply was killed while it staged the snapshot removes the staged file" || no "clean after the kill: rc=$rc $out; left: $(find "$T/s" -name 'refs.before.tmp.*')"
 # (4) two applies of one run: the second is refused while the first is under way and touches nothing (it used to remove the first one's worktree and branch);
 # the first finishes. The first is held inside, right after its branch and worktree were made, by the shim.
 R12=$(newrun conc); id12=${R12##*/}; rec12=$T/s/apply/$id12.json

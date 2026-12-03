@@ -582,10 +582,12 @@ apply_record() {
     printf '%s %s %s\n' "$BRANCH" "$tip" "$(now)" > "$rec" && mv -T -- "$rec" "$SRC/applied" || { rm -f "$rec"; die "could not write $SRC/applied ($BRANCH was made at ${tip:0:12})"; }
     apply_mark run_file
   fi
-  # the branch is a change `local verify` would report: record it in the snapshot the run is compared against
+  # the branch is a change `local verify` would report: record it in the snapshot the run is compared against. The new snapshot is staged in the apply's own lock
+  # directory (apply/RUN-ID.json.run, held from pid_lock to the end of the verb, in the lead's state where the guard refuses a member's write): a staged file that an
+  # apply killed with SIGKILL leaves is removed with that lock, by the next apply of the run (which takes the lock over) or by `local clean` of it
   if ! apply_marked snapshot; then
     if grep -q '^local ' "$SRC/refs.before"; then
-      file_rewrite "$SRC/refs.before" "$DA_STATE/apply" snap_branch "$SRC/refs.before" "$BRANCH" "$tip" \
+      file_rewrite "$SRC/refs.before" "$amark.run" snap_branch "$SRC/refs.before" "$BRANCH" "$tip" \
         || die "could not update the snapshot $SRC/refs.before: $BRANCH was made at ${tip:0:12}; run qargi review apply again to finish it"
     else
       [ "$?" -eq 1 ] || fail "could not read $SRC/refs.before. Run qargi review apply again to finish it"
