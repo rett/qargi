@@ -34,7 +34,7 @@ Answers, under `release` in the project's answers file (every one optional; the 
   release_layout.py fragments                          reads file names (NUL separated, git ls-tree -r -z --name-only) on standard input and prints the changelog fragments: any but README* and .gitkeep (exit 1 when none)
   release_layout.py section-empty FILE VER AF          exit 0 when the released section of VER has notes (a line that is neither blank nor a heading), 1 when it is empty, 2 when there is no such section
   release_layout.py merged-section TAG MERGED VER AF OUT MODE  compare the released section of VER in the changelog MERGED (a merge of `release finish`) with the
-                               one in TAG (the changelog of the commit that is tagged): exit 0 when they are the same byte for byte, or when TAG has none. When MERGED
+                               one in TAG (the changelog of the commit that is tagged): exit 0 when they are the same byte for byte, 4 (and a `why` line) when TAG has none. When MERGED
                                only adds entries to it (taken out with the blank lines inside them and beside them, what is left is TAG's section byte for byte),
                                MODE move writes MERGED to OUT with the section as TAG has it and those entries under the unreleased heading, each at the end of its
                                category (made at the end of the unreleased section when it is not there), in their order; it prints `moved<TAB>CATEGORY<TAB>ENTRY` for each
@@ -336,7 +336,9 @@ def cmd_merged_section(argv):
     t = open(merged_path, encoding="utf-8", errors="surrogateescape", newline="").read()
     ts = released_span(tag, rel, ver)
     if ts is None:
-        return 0
+        # nothing to hold the merge to: the caller refuses (a merge that dropped the file or the entries would pass unseen)
+        print("why\tthe tagged changelog has no released section of %s" % ver)
+        return 4
     ms = released_span(t, rel, ver)
     if ms is None:
         print("why\tthe merge has no released section of %s, which the tagged changelog has" % ver)

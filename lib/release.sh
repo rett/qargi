@@ -865,7 +865,8 @@ fc_fail() { fc_clean; fail "$1"; }
 # still has under the unreleased heading, so an entry made there during the release lands in the released section. MODE move (develop): when the merge only adds entries
 # to the section, FC_COMMIT is a commit like MERGE (its parents, message and author) whose CHANGELOG.md has the section as TRUTH has it and those entries back under the
 # unreleased heading (release_layout.py merged-section), and a note names them. Anything else, and MODE refuse (master), stops the finish before anything is tagged,
-# pushed or moved; the merge commits stay unreferenced objects. Nothing is checked when TRUTH has no CHANGELOG.md. A MERGE without one (a delete/modify conflict resolved
+# pushed or moved; the merge commits stay unreferenced objects. Nothing is checked when TRUTH has no CHANGELOG.md; a TRUTH whose CHANGELOG.md has no released section
+# of VER refuses (finish refuses such a release branch before its plan, and the hotfix check below its own). A MERGE without one (a delete/modify conflict resolved
 # by keeping the deletion) is read as an empty changelog, so it is refused when TRUTH has the released section. A merge resolved by hand (--resolved) is held to
 # the same rule, and the refusal says where that resolution is kept (merge_step's .done file), to be removed for a resolution anew. Every refusal, the early ones (no
 # temporary directory, a CHANGELOG.md that cannot be read) too, removes the temporary directory and FC_DROP, the bookkeeping file this run wrote for the merge it gives up (fc_fail).
@@ -897,6 +898,7 @@ finish_changelog() {
     fc_fail "could not make the merge into $target with the entries moved: nothing was tagged, pushed or moved"
   fi
   fc_clean
+  [ "$rc" != 4 ] || fail "the CHANGELOG.md of ${truth:0:7}, the truth of the merge into $target, has no released section of $VER, so the merge cannot be held to it: nothing was tagged, pushed or moved"
   [ "$rc" = 1 ] || fail "the CHANGELOG.md of the merge into $target could not be compared with the released section of $VER (exit $rc): nothing was tagged, pushed or moved"
   lines=$(printf '%s\n' "$out" | awk -F '\t' '$1 == "added" { print "  added:   " $2 } $1 == "missing" { print "  missing: " $2 }' | head -n 20)
   how=$(printf '%s\n' "$out" | awk -F '\t' '$1 == "why" { print $2; exit }')
@@ -1762,6 +1764,12 @@ case $verb in
     elif g cat-file -e "$BR:CHANGELOG.md" 2>/dev/null; then   # no version file: the changelog's heading is where the version is written
       g show "$BR:CHANGELOG.md" > "$ftmp/changelog"
       python3 -I "$RL" has-section "$ftmp/changelog" "$VER" "$af" || { rm -rf "$ftmp"; die "release.version_file is none and the CHANGELOG.md of $BR has no released section for $VER (release.changelog.released)"; }
+    fi
+    # the merges into master and develop are held to the released section of the branch (finish_changelog): a release branch whose CHANGELOG.md lacks it (the first commit
+    # of the branch, release start, dates it) would have nothing to hold them to, so a merge that drops the file or the unreleased entries would pass. A hotfix is checked below
+    if [ "$VFILE" != none ] && [ "$KIND" = release ] && g cat-file -e "$BR:CHANGELOG.md" 2>/dev/null; then
+      g show "$BR:CHANGELOG.md" > "$ftmp/changelog"
+      python3 -I "$RL" has-section "$ftmp/changelog" "$VER" "$af" || { rm -rf "$ftmp"; die "the CHANGELOG.md of $BR has no released section for $VER (release.changelog.released; release start dates it in the first commit of the branch), so the changelog of the merges into master and develop cannot be held to it: nothing was changed. Restore the dated section with the notes of $VER on $BR (qargi release fix $VER makes the worktree), commit, push, then plan the finish again"; }
     fi
     # a hotfix brings its own changelog entries (start may have added the heading empty): the section of the version must hold some, whatever the layout.
     # A normal release was checked at start; a branch with no CHANGELOG.md is not checked

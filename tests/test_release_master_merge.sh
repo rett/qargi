@@ -182,4 +182,16 @@ out=$(FAIL_TAG_MERGE_READ=1 $REL finish 0.5.0 --plan "$t" --approved go 2>&1); r
   && ok "a changelog of the develop merge that cannot be read refuses the finish, moves nothing and leaves no bookkeeping file" || no "early changelog failure: rc=$rc $out; $(ls "$T/s/conflicts" 2>&1)"
 out=$($REL finish 0.5.0 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(rev "$R" develop^2)" = "$(rev "$R" "refs/tags/0.5.0^{commit}")" ] && [ ! -e "$mf" ] && ok "the same plan applies once the read works" || no "finish after the early failure: rc=$rc $out"
+
+# --- a release branch whose CHANGELOG.md lacks its own dated section (start made it; here a commit removed it) has nothing to hold the merges to: the finish is refused
+# before its plan, and nothing moves
+commit_on develop dev-060.txt; $REL verify 0.6.0 >/dev/null 2>&1; rstart 0.6.0 --date 2026-01-06 --allow-empty-notes
+w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" release/0.6.0
+grep -vx '## \[0\.6\.0\] - 2026-01-06' "$w/CHANGELOG.md" > "$w/CL.new" && mv "$w/CL.new" "$w/CHANGELOG.md"
+git -C "$w" commit -q -am "drop the dated section"; git -C "$R" worktree remove --force "$w"; rpush 0.6.0
+m0=$(rev "$R" master); d0=$(rev "$R" develop); h0=$(rev "$R" release/0.6.0)
+out=$($REL finish 0.6.0 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "the CHANGELOG.md of release/0.6.0 has no released section for 0.6.0 (release.changelog.released; release start dates it in the first commit of the branch)" <<<"$out" && [ -z "$(tok <<<"$out")" ] \
+  && [ "$(rev "$R" master)" = "$m0" ] && [ "$(rev "$R" develop)" = "$d0" ] && [ "$(rev "$R" release/0.6.0)" = "$h0" ] && [ "$(rev "$R" refs/tags/0.6.0)" = none ] \
+  && ok "a release branch whose CHANGELOG.md has no dated section of its version is refused before the finish plan, and nothing moves" || no "release branch without its section: rc=$rc $out"
 exit $fail

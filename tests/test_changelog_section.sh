@@ -109,6 +109,13 @@ out=$(ms "$T/both.md" move); rc=$?
 awk '{ print } $0 == "- a thing" { print "" }' "$T/tag.md" > "$T/extrablank.md"
 out=$(ms "$T/extrablank.md" move); rc=$?
 [ $rc = 1 ] && [ ! -e "$T/new.md" ] && ok "merged-section move: a blank line added with no entry is refused" || no "added blank line: rc=$rc $out"
+# a tagged changelog with no released section of the version holds the merge to nothing: exit 4 and a why line, in either mode, and nothing is written
+sed '/^## \[0\.2\.0\]/d' "$T/tag.md" > "$T/nosection.md"
+for mode in refuse move; do
+  rm -f "$T/new.md"; out=$(python3 -I "$L" merged-section "$T/nosection.md" "$T/same.md" 0.2.0 "$T/af.json" "$T/new.md" $mode); rc=$?
+  [ $rc = 4 ] && grep -q "^why	the tagged changelog has no released section of 0.2.0$" <<<"$out" && [ ! -e "$T/new.md" ] \
+    && ok "merged-section $mode: a tagged changelog without the released section exits 4 (nothing to hold the merge to)" || no "tag without the section, $mode: rc=$rc $out"
+done
 # a section that ends the file with no line ending, and an entry appended after its last line: the line ending that line gains is the separator of the entry and
 # goes with it; a line ending gained with no entry after it is a change of the section
 python3 -I - "$PWD/lib" <<'P' && ok "gives_back: the line ending an unterminated last line gains goes with the entry appended after it, and only with one" || no "gives_back at an unterminated end"

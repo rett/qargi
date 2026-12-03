@@ -8,6 +8,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - `qargi release finish` removes the bookkeeping file of its second merge (`<state>/conflicts/PROJECT-KIND-VERSION-into-BRANCH.master`) on every refusal of its changelog check: one that failed early (no temporary directory, a `CHANGELOG.md` it could not read) left the file behind.
+- `qargi release finish` refuses a release branch whose `CHANGELOG.md` has no dated section of its version, before its plan and with nothing changed: the changelog of the merges was then compared with nothing, so a merge into develop that dropped the file or the unreleased entries passed.
 
 ## [0.3.17] - 2026-12-02
 

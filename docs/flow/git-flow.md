@@ -235,7 +235,8 @@ refusal changes nothing.
    in their order, in the merge commit itself, and the finish names them, when taking them out with the blank lines beside them gives
    back the release branch's section exactly; any other difference (a line changed or removed, a blank line added or removed, text that
    is not an entry, any difference on master) refuses with the lines and the remedy, and nothing is merged, tagged, pushed or recorded; a merge resolved by hand (`--resolved`) is held to the same rule, and a merge that drops `CHANGELOG.md` while the release branch
-   has the section is refused too. To fix a failed check, `qargi release
+   has the section is refused too. A release branch with a `CHANGELOG.md` that has no dated section of its version (`release start`
+   writes it in the first commit of the branch) is refused before the finish plan, as it leaves nothing to hold the merges to. To fix a failed check, `qargi release
    fix VERSION` makes a worktree on the release branch and `release fix VERSION --push` pushes the fix to the open
    pull request; `release fix VERSION --record` journals the commits first and asks nothing (item 6).
    Pushing the tag publishes the GitHub release through the workflow; for a tag that predates it,
