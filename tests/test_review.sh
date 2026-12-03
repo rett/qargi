@@ -287,6 +287,96 @@ PATH=$T/shim:$PATH DIE_AFTER="log --reverse" DIE_FLAG=$T/die-3 $DA review apply 
 git -C "$A" update-ref refs/heads/agent/moved "$dev"
 out=$($DA review apply "$R9" 2>&1); rc=$?
 [ $rc != 0 ] && grep -q "built agent/moved at" <<<"$out" && grep -q "is at" <<<"$out" && [ ! -e "$R9/applied" ] && ok "a branch that is not where the record says it was built is refused, precisely" || no "moved: rc=$rc $out"
+# (3b) the new snapshot of an apply that fails while it is made (a sort shim fails on the line of the new branch, as a write that fails would) is never
+# renamed over the one the run is compared against: the snapshot stays as it was, no temporary file is left, the record says built, and a re-run finishes it
+mkdir -p "$T/sortshim"; REALSORT=$(command -v sort)
+printf '#!/usr/bin/env bash\nREALSORT=%q\n' "$REALSORT" > "$T/sortshim/sort"
+cat >> "$T/sortshim/sort" <<'S'
+if [ -n "${SORT_FAIL:-}" ] && [ $# = 0 ]; then
+  in=$(cat; echo x); in=${in%x}
+  case $in in "local refs/heads/$SORT_FAIL "*|*$'\n'"local refs/heads/$SORT_FAIL "*) exit 2;; esac
+  printf '%s' "$in" | "$REALSORT"; exit
+fi
+exec "$REALSORT" "$@"
+S
+chmod +x "$T/sortshim/sort"
+R14=$(newrun snapfail); id14=${R14##*/}; cp "$R14/refs.before" "$T/snap14.before"
+out=$(PATH=$T/sortshim:$PATH SORT_FAIL=agent/snapfail $DA review apply "$R14" 2>&1); rc=$?
+snap14=$(sed -n 's/.*could not update the snapshot \(.*\)\/refs\.before: .*/\1/p' <<<"$out" | head -n 1)
+{ [ $rc != 0 ] && [ -n "$snap14" ] && cmp -s "$T/snap14.before" "$snap14/refs.before" && [ -z "$(find "$snap14" "$T/s" "$T/s/apply" -maxdepth 1 -name 'refs.before.tmp.*')" ] \
+  && [ -z "$(find "$T/s" -maxdepth 1 -name 'apply-rec.*')" ] \
+  && [ "$(jq -r .status "$T/s/apply/$id14.json")" = built ]; } \
+  && ok "an apply whose new snapshot fails while it is made leaves the snapshot as it was, no temporary file, and a record that says built" \
+  || no "snapshot fails: rc=$rc $out; snapshot: $(cmp "$T/snap14.before" "${snap14:-/nonexistent}/refs.before" 2>&1); left: $(find "$T/s" -maxdepth 1 -name 'apply-rec.*')"
+# Resume the built apply with a read error before grep can find the first local ref.
+mkdir "$T/grepshim"
+cat > "$T/grepshim/grep" <<'S'
+#!/usr/bin/env bash
+if [[ $# = 3 && $1 = -q && $2 = '^local ' && $3 = "$FAIL_SNAPSHOT" ]]; then exit 2; fi
+exec "$REAL_GREP" "$@"
+S
+chmod +x "$T/grepshim/grep"
+sha256sum "$R14/refs.before" "$T/s/apply/$id14.json" "$T/s/ref-journal.jsonl" "$T/s/audit.log" > "$T/built14.sums"
+tip14=$(git -C "$A" rev-parse agent/snapfail)
+realgrep=$(command -v grep)
+out=$(PATH=$T/grepshim:$PATH REAL_GREP=$realgrep FAIL_SNAPSHOT=$R14/refs.before $DA review apply "$R14" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -qF "could not read $R14/refs.before" <<<"$out" && sha256sum --check --status "$T/built14.sums" \
+  && [ "$(git -C "$A" rev-parse agent/snapfail)" = "$tip14" ]; } \
+  && ok "a snapshot read error preserves the built record, branch, snapshot, journal and audit log for retry" || no "snapshot read error: rc=$rc $out"
+out=$($DA review apply "$R14" 2>&1); rc=$?
+# the re-run finishes from the record, before it selects the saved copy: the snapshot it writes is the one of the run directory
+{ [ $rc = 0 ] && grep -q "finishing it" <<<"$out" && grep -q "^local refs/heads/agent/snapfail $(git -C "$A" rev-parse agent/snapfail)$" "$R14/refs.before" \
+  && [ "$(grep -vc '^local refs/heads/agent/snapfail ' "$R14/refs.before")" = "$(wc -l < "$T/snap14.before")" ] \
+  && [ "$(grep -v '^local refs/heads/agent/snapfail ' "$R14/refs.before" | sort)" = "$(sort "$T/snap14.before")" ] \
+  && [ "$(jq -r .status "$T/s/apply/$id14.json")" = "done" ] && $DA local verify "$R14" >/dev/null 2>&1; } \
+  && ok "and the re-run finishes it: the snapshot gains the branch and keeps every other line, and local verify accepts the run" || no "snapshot re-run: rc=$rc $out; $(cat "$R14/refs.before" 2>&1)"
+# (3c) the local lines exceed the file size limit. The snapshot stays as it was, the record stays built, and a retry finishes it.
+pad=$(printf 'x%.0s' {1..40}); bulk=$(for i in $(seq 1000); do printf 'create refs/bulk/%s-%04d %s\n' "$pad" "$i" "$dev"; done)
+git -C "$A" update-ref --stdin <<<"$bulk" || no "(setup) the bulk refs"
+R15=$(newrun snapspool); id15=${R15##*/}
+PATH=$T/sortshim:$PATH SORT_FAIL=agent/snapspool $DA review apply "$R15" >/dev/null 2>&1   # stopped at the snapshot: the record says built
+cp "$R15/refs.before" "$T/snap15.before"
+{ [ "$(grep '^local ' "$T/snap15.before" | wc -c)" -gt 70000 ] && [ "$(jq -r .status "$T/s/apply/$id15.json")" = built ]; } || no "(setup) $R15: no large snapshot, or no record at built"
+out=$( (trap '' XFSZ; ulimit -f 16; $DA review apply "$R15") 2>&1); rc=$?
+{ [ $rc != 0 ] && grep -qF "could not update the snapshot $R15/refs.before:" <<<"$out" && cmp -s "$T/snap15.before" "$R15/refs.before" \
+  && [ -z "$(find "$R15" "$T/s" "$T/s/apply" -maxdepth 1 -name 'refs.before.tmp.*')" ] \
+  && [ -z "$(find "$T/s" -maxdepth 1 -name 'apply-rec.*')" ] && [ "$(jq -r .status "$T/s/apply/$id15.json")" = built ]; } \
+  && ok "an apply that hits the snapshot size limit keeps the snapshot and the built record and removes the temporary file" \
+  || no "snapshot size limit: rc=$rc $out; snapshot: $(cmp "$T/snap15.before" "$R15/refs.before" 2>&1); $(grep -c '^local ' "$R15/refs.before") local lines; record: $(jq -r .status "$T/s/apply/$id15.json")"
+# A read of a spool can fail after its first line. Neither group of checked
+# snapshot lines may be shortened on the retry.
+cat > "$T/snap-read.sh" <<'S'
+read() {
+  if [ "${FUNCNAME[1]:-}" = snap_branch ]; then
+    [ -z "${snap_read_once:-}" ] || return 1
+    snap_read_once=1
+  fi
+  builtin read "$@"
+}
+sort() {
+  if [ "${FUNCNAME[1]:-}" = snap_branch ]; then
+    readlink /proc/self/fd/8 > "$SNAP_STAGE.path"
+    stat -Lc '%d:%i' /proc/self/fd/8 > "$SNAP_STAGE.inode"
+  fi
+  command sort "$@"
+}
+S
+tip15=$(git -C "$A" rev-parse agent/snapspool)
+{ { grep '^local ' "$T/snap15.before"; printf 'local refs/heads/agent/snapspool %s\n' "$tip15"; } | sort
+  grep -v '^local ' "$T/snap15.before"
+} > "$T/snap15.want"
+out=$(SNAP_STAGE="$T/stage15" BASH_ENV="$T/snap-read.sh" $DA review apply "$R15" 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q "^local refs/heads/agent/snapspool $(git -C "$A" rev-parse agent/snapspool)$" "$R15/refs.before" \
+  && cmp -s "$T/snap15.want" "$R15/refs.before" && [ "$(jq -r .status "$T/s/apply/$id15.json")" = "done" ]; } \
+  && ok "the retry publishes the complete snapshot byte for byte" || no "incomplete snapshot on retry: rc=$rc $out"
+stage15=$(cat "$T/stage15.path")
+[[ ${stage15%/*} = "$T/s/apply" && ${stage15##*/} = refs.before.tmp.* ]] && [ -z "$(find "$R15" "$T/s" "$T/s/apply" -maxdepth 1 -name 'refs.before.tmp.*')" ] \
+  && [ "$(cat "$T/stage15.inode")" = "$(stat -c '%d:%i' "$R15/refs.before")" ] && [ "$(stat -c %a "$R15/refs.before")" = 600 ] \
+  && ok "the retry stages the snapshot beside the apply record and moves it into the run" || no "snapshot staged at $stage15 for $R15/refs.before"
+out=$(jq -n --arg cwd "$R15/clone" --arg f "$stage15" '{cwd:$cwd, tool_name:"Write", tool_input:{file_path:$f}}' | $DA __guard 2>&1); rc=$?
+[ $rc = 2 ] && grep -qF "finish-intent/ and apply/" <<<"$out" \
+  && ok "the member guard refuses a write to the snapshot staging name" || no "snapshot staging write: rc=$rc $out"
+git -C "$A" for-each-ref --format='delete %(refname)' refs/bulk | git -C "$A" update-ref --stdin || no "(teardown) the bulk refs"
 # (4) two applies of one run: the second is refused while the first is under way and touches nothing (it used to remove the first one's worktree and branch);
 # the first finishes. The first is held inside, right after its branch and worktree were made, by the shim.
 R12=$(newrun conc); id12=${R12##*/}; rec12=$T/s/apply/$id12.json
@@ -908,9 +998,11 @@ ansurl "$URLA"
 NR_SRC=(--repo-url "$URLA")
 RU1=$(newrun urlrun); [ -f "$RU1/repo.url" ] && [ ! -e "$RU1/repo.path" ] && [ -z "$(jq -r 'select(.run == "'"$RU1"'") | .repo // empty' "$T/s/local-runs.jsonl")" ] || no "(setup) $RU1 is not a run of a URL"
 [ "$(jq -r 'select(.run == "'"$RU1"'") | .project' "$T/s/local-runs.jsonl")" = app ] || no "(setup) the registry names no project for the run of the URL"
+cp "$RU1/refs.before" "$T/url.before"
 out=$(elsewhere review apply "$RU1"); rc=$?
-{ [ $rc = 0 ] && [ "$(git -C "$A" rev-list --count "$dev..agent/urlrun")" = 2 ]; } \
-  && ok "a run of a URL is applied to the project whose repository URL it is" || no "url run: rc=$rc $out"
+{ [ $rc = 0 ] && [ "$(git -C "$A" rev-list --count "$dev..agent/urlrun")" = 2 ] \
+  && cmp -s "$T/url.before" "$T/s/runs/${RU1##*/}/refs.before" && [ "$(jq -r .status "$T/s/apply/${RU1##*/}.json")" = "done" ]; } \
+  && ok "a run of a URL is applied to its project and keeps its remote-only snapshot" || no "url run: rc=$rc $out"
 # the URL is written with a slash the project's does not have, or without the .git: the same repository
 RU2=$(newrun urlsame); ansurl "${URLA%.git}/"
 out=$(elsewhere review apply "$RU2"); rc=$?
@@ -1031,10 +1123,33 @@ o=$(widen "$RW0" --scope docs --why "x"); r=$?
 cp "$T/s/local-runs.jsonl" "$T/wreg.before"; w0=$(wstate "$RW1")
 o=$(trap '' XFSZ; ulimit -f 1; widen "$RW1" --scope docs --why "x"); r=$?
 { [ $r = 1 ] && grep -q "could not record the widened scope in $T/s/local-runs.jsonl: nothing was changed" <<<"$o" && cmp -s "$T/wreg.before" "$T/s/local-runs.jsonl" \
-  && [ -z "$(find "$T/s" -maxdepth 1 -name 'local-runs.jsonl.tmp.*')" ] && [ "$(wstate "$RW1")" = "$w0" ]; } \
+  && [ -z "$(find "$T/s" -maxdepth 1 -name 'local-runs.jsonl.tmp*')" ] && [ "$(wstate "$RW1")" = "$w0" ]; } \
   && ok "review widen whose rewrite of the registry fails leaves the registry, the run and the audit log as they were and no temporary file" \
-  || no "widen, failed write: rc=$r $o; registry: $(cmp "$T/wreg.before" "$T/s/local-runs.jsonl" 2>&1); left: $(find "$T/s" -maxdepth 1 -name 'local-runs.jsonl.tmp.*')"
-rm -f "$T/wreg.before"
+  || no "widen, failed write: rc=$r $o; registry: $(cmp "$T/wreg.before" "$T/s/local-runs.jsonl" 2>&1); left: $(find "$T/s" -maxdepth 1 -name 'local-runs.jsonl.tmp*')"
+# the signal of the limit not ignored: the writer it ends leaves no temporary file either
+o=$(ulimit -c 0; ulimit -f 1; widen "$RW1" --scope docs --why "x"); r=$?
+{ [ $r = 1 ] && grep -q "could not record the widened scope" <<<"$o" && cmp -s "$T/wreg.before" "$T/s/local-runs.jsonl" \
+  && [ -z "$(find "$T/s" -maxdepth 1 -name 'local-runs.jsonl.tmp*')" ] && [ "$(wstate "$RW1")" = "$w0" ]; } \
+  && ok "and so does one whose writer the signal of the file size limit ends" \
+  || no "widen, write ended by SIGXFSZ: rc=$r $o; registry: $(cmp "$T/wreg.before" "$T/s/local-runs.jsonl" 2>&1); left: $(find "$T/s" -maxdepth 1 -name 'local-runs.jsonl.tmp*')"
+rm -f "$T/wreg.before" "$T"/s/local-runs.jsonl.tmp*
+# a read of the registry that fails midway (a cat shim gives the lines up to the run's and then fails, as a read error of the file system would end it) is never
+# taken for its end: the rewrite of the prefix is not renamed over the registry, which keeps the lines of the runs after it, and no temporary file is left
+mkdir -p "$T/catshim"; REALCAT=$(command -v cat)
+printf '#!/usr/bin/env bash\nREALCAT=%q\n' "$REALCAT" > "$T/catshim/cat"
+cat >> "$T/catshim/cat" <<'S'
+if [ -n "${CAT_FAIL_FILE:-}" ] && [ "${!#}" = "$CAT_FAIL_FILE" ]; then awk -v p="$CAT_FAIL_AT" '{ print } index($0, p) { exit }' "$CAT_FAIL_FILE"; exit 1; fi
+exec "$REALCAT" "$@"
+S
+chmod +x "$T/catshim/cat"
+[ "$(grep -n -F "\"run\":\"$(readlink -f "$RW1")\"" "$T/s/local-runs.jsonl" | cut -d: -f1)" -lt "$(wc -l < "$T/s/local-runs.jsonl")" ] || no "(setup) the line of $RW1 is the registry's last"
+cp "$T/s/local-runs.jsonl" "$T/wreg.before"; w0=$(wstate "$RW1")
+o=$(PATH=$T/catshim:$PATH CAT_FAIL_FILE=$T/s/local-runs.jsonl CAT_FAIL_AT="$(readlink -f "$RW1")" widen "$RW1" --scope docs --why "x"); r=$?
+{ [ $r = 1 ] && grep -q "could not record the widened scope in $T/s/local-runs.jsonl: nothing was changed" <<<"$o" && cmp -s "$T/wreg.before" "$T/s/local-runs.jsonl" \
+  && [ -z "$(find "$T/s" -maxdepth 1 -name 'local-runs.jsonl.tmp*')" ] && [ "$(wstate "$RW1")" = "$w0" ]; } \
+  && ok "review widen whose read of the registry fails midway leaves the registry byte for byte, the run and the audit log as they were and no temporary file" \
+  || no "widen, failed read: rc=$r $o; registry: $(cmp "$T/wreg.before" "$T/s/local-runs.jsonl" 2>&1); left: $(find "$T/s" -maxdepth 1 -name 'local-runs.jsonl.tmp*')"
+rm -f "$T/wreg.before" "$T"/s/local-runs.jsonl.tmp*
 # the widening: recorded with who, when, the old and the new scope and the reason; a path inside the scope already is named, not added
 out=$(QARGI_LEAD=lead-a widen "$RW1" --scope docs --scope ./man/a.1 --scope internal/a.go --why "the docs and the manual page describe the period rule"); rc=$?
 rec=$(regline "$RW1" | jq -c '.scope_widened')
@@ -1055,6 +1170,15 @@ wwhy=$'the na\xc3\xafve rule, in a reason of more bytes than characters'   # the
 out=$(widen "$RW2" --scope docs --why "$wwhy"); rc=$?
 { [ $rc = 0 ] && [ "$(regline "$RW2" | jq -r '.scope_widened[0].why')" = "$wwhy" ] && [ -z "$(find "$T/s" -maxdepth 1 -name 'local-runs.jsonl.tmp.*')" ]; } \
   && ok "review widen records a reason with characters of more than one byte" || no "widen, multibyte reason: rc=$rc $out"
+# the audit line cannot be written after the registry took the record (a directory where the audit log is): the widening stays recorded, and the verb says so on
+# standard error with the record, then ends with 1
+wa0=$(grep -c review:widen "$T/s/audit.log"); mv "$T/s/audit.log" "$T/audit.keep"; mkdir "$T/s/audit.log"
+out=$(widen "$RW2" --scope README.md --why "the audit log is gone"); rc=$?
+rmdir "$T/s/audit.log"; mv "$T/audit.keep" "$T/s/audit.log"
+wr2=$(regline "$RW2" | jq -c '.scope_widened[1]')
+{ [ $rc = 1 ] && [ "$(jq -r '.added[0]' <<<"$wr2")" = README.md ] && grep -qF "stays recorded (review check and review apply honour it), but its audit line could not be written to $T/s/audit.log; the record: $wr2" <<<"$out" \
+  && grep -q "widened the SCOPE of $RW2" <<<"$out" && [ "$(grep -c review:widen "$T/s/audit.log")" = "$wa0" ]; } \
+  && ok "review widen whose audit line cannot be written says the widening stays recorded, with the record, and ends with 1" || no "widen, audit fails: rc=$rc $out; $wr2"
 out=$(widen "$RW1" --scope docs/a.md --why "again"); rc=$?
 { [ $rc != 0 ] && grep -q "inside the SCOPE already" <<<"$out" && [ "$(regline "$RW1" | jq '.scope_widened | length')" = 1 ]; } && ok "a widening run again finds the paths inside the scope and records nothing" || no "widen again: rc=$rc $out"
 out=$($DA review apply "$RW1" 2>&1); rc=$?
@@ -1220,5 +1344,33 @@ NR_ARGS=(--task-file "$T/task-widen.txt" --done true --scope internal/); RW6=$(n
 w6=$(regline "$RW6"); out=$(widen "$RW6" --scope tools --why "x"); rc=$?
 { [ $rc != 0 ] && grep -q "holds tools/.claude/skills/x/SKILL.md at the run's base" <<<"$out" && [ "$(regline "$RW6")" = "$w6" ]; } \
   && ok "review widen refuses a directory that holds a protected location at the run's base" || no "widen protected holder: rc=$rc $out"
+# a run of a repository URL records no local path: its base tree is read in the repository of its project (the one whose repo.url is the run's URL), and
+# a base tree that cannot be read there is a refusal that changes nothing. No network: git rewrites the URL to the lead's repository (url.insteadOf).
+WURL=https://example.invalid/app.git; GCFGW=$T/gitcfg-widen; GCFGW0=$GIT_CONFIG_GLOBAL
+git config --file "$GCFGW" "url.file://$A.insteadOf" "$WURL"; export GIT_CONFIG_GLOBAL=$GCFGW
+wans() { setans '.models = {provider: {local: "claude-code", cloud: "claude-platform"}} | .repo.url = "'"$1"'"'"${2:+ | .repo.path = \"$2\"}"; }
+wans "$WURL"
+NR_SRC=(--repo-url "$WURL"); NR_ARGS=(--task-file "$T/task-widen.txt" --done true --scope internal/); RWU=$(newrun widenurl); RWU2=$(newrun widenurl2); NR_SRC=(--repo "$A"); NR_ARGS=()
+{ [ -z "$(regline "$RWU" | jq -r '.repo // empty')" ] && [ "$(regline "$RWU" | jq -r '.url')" = "$WURL" ] && [ "$(regline "$RWU" | jq -r '.project')" = app ]; } \
+  || no "(setup) $RWU is not a run of the URL of app: $(regline "$RWU")"
+w0=$(wstate "$RWU"); out=$(widen "$RWU" --scope tools --why "x"); rc=$?
+{ [ $rc = 1 ] && grep -q "holds tools/.claude/skills/x/SKILL.md at the run's base" <<<"$out" && [ "$(wstate "$RWU")" = "$w0" ]; } \
+  && ok "review widen reads the base tree of a run of a URL in its project's repository and refuses a directory that holds a protected location there" \
+  || no "widen url protected holder: rc=$rc $out"
+out=$(widen "$RWU" --scope docs --why "the docs describe the rule"); rc=$?
+{ [ $rc = 0 ] && [ "$(regline "$RWU" | jq -c '.scope_widened[0].added')" = '["docs"]' ]; } && ok "and widens it to a directory that holds none" || no "widen url plain: rc=$rc $out"
+wans https://example.invalid/other.git
+w0=$(wstate "$RWU2"); out=$(widen "$RWU2" --scope docs --why "x"); rc=$?
+{ [ $rc = 1 ] && grep -q "not from the repository of app (https://example.invalid/other.git), so its base tree cannot be read: nothing was changed" <<<"$out" && [ "$(wstate "$RWU2")" = "$w0" ]; } \
+  && ok "review widen refuses a run of a URL whose project has another repository URL, and changes nothing" || no "widen url other: rc=$rc $out"
+git init -q -b master "$T/wempty"; wans "$WURL" "$T/wempty"
+out=$(widen "$RWU2" --scope docs --why "x"); rc=$?
+{ [ $rc = 1 ] && grep -q "cannot read the tree of the base commit" <<<"$out" && [ "$(wstate "$RWU2")" = "$w0" ]; } \
+  && ok "review widen refuses a run of a URL whose base commit is not in its project's repository, and changes nothing" || no "widen url unreadable: rc=$rc $out"
+regset "$RWU2" '.project = ""'; wans "$WURL"; w0=$(wstate "$RWU2")
+out=$(widen "$RWU2" --scope docs --why "x"); rc=$?
+{ [ $rc = 1 ] && grep -q "names no stored project for it, so its base tree cannot be read: nothing was changed" <<<"$out" && [ "$(wstate "$RWU2")" = "$w0" ]; } \
+  && ok "review widen refuses a run of a URL that records no project, and changes nothing" || no "widen url no project: rc=$rc $out"
+cp "$AF0" "$AF"; export GIT_CONFIG_GLOBAL=$GCFGW0
 fi
 exit $fail

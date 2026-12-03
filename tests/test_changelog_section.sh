@@ -63,6 +63,90 @@ bash $S 1.2.0 "$T/c.md" "$H" >/dev/null 2>&1; [ $? = 1 ] && ok "a heading the te
 out=$(bash $S 1.2.0 "$T/c.md" '## [{version}] - {date}'); [ "$(tail -1 <<<"$out")" = "- the old thing" ] && ok "the Keep a Changelog template reads a Keep a Changelog file" || no "kac template: $out"
 out=$(bash $S 1.2.0 "$T/t.md" '# {version} ({date})' 2>&1); [ $? = 1 ] && ok "a template of another level does not match" || no "level: $out"
 grep -q "tags:" .github/workflows/release.yml && grep -q "verify-tag" .github/workflows/release.yml && grep -q "is-ancestor" .github/workflows/release.yml && ok "the workflow runs on tags, verifies the tag and checks master" || no "workflow shape"
+# lib/release_layout.py merged-section, the check of release finish: on master the released section of the merge is the tag's byte for byte, blank lines included;
+# on develop the entries the merge adds are moved, with the blank lines inside them and beside them, when what is left is the tag's section exactly
+L=lib/release_layout.py; echo '{}' > "$T/af.json"
+cat > "$T/tag.md" <<'MD'
+# Changelog
+
+## [Unreleased]
+
+## [0.2.0] - 2026-03-04
+
+### Added
+- a thing
+
+  its second paragraph
+
+### Fixed
+- a fix
+
+## [0.1.0] - 2026-01-01
+- first
+MD
+ms() { rm -f "$T/new.md"; python3 -I "$L" merged-section "$T/tag.md" "$1" 0.2.0 "$T/af.json" "$T/new.md" "$2"; }
+cp "$T/tag.md" "$T/same.md"
+for mode in refuse move; do out=$(ms "$T/same.md" $mode); rc=$?; [ $rc = 0 ] && [ -z "$out" ] && ok "merged-section $mode: the same section is accepted" || no "same section $mode: rc=$rc $out"; done
+awk '!(prev == "- a thing" && $0 == "") { print } { prev = $0 }' "$T/tag.md" > "$T/noblank.md"
+for mode in refuse move; do
+  out=$(ms "$T/noblank.md" $mode); rc=$?
+  [ $rc = 1 ] && grep -q "^why	.*blank lines" <<<"$out" && [ ! -e "$T/new.md" ] && ok "merged-section $mode: a blank line removed between two paragraphs of the section is refused" || no "removed blank line, $mode: rc=$rc $out"
+done
+awk '{ print } $0 == "- a fix" { print "- a develop fix"; print ""; print "  its own second paragraph" }' "$T/tag.md" > "$T/twopara.md"
+out=$(ms "$T/twopara.md" move); rc=$?
+want=$(printf '## [Unreleased]\n\n### Fixed\n- a develop fix\n\n  its own second paragraph\n\n## [0.2.0] - 2026-03-04')
+[ $rc = 3 ] && [ "$out" = "$(printf 'moved\t### Fixed\t- a develop fix')" ] && [ "$(sed -n '/^## \[Unreleased\]/,/^## \[0\.2\.0\]/p' "$T/new.md")" = "$want" ] \
+  && cmp -s <(sed -n '/^## \[0\.2\.0\]/,$p' "$T/new.md") <(sed -n '/^## \[0\.2\.0\]/,$p' "$T/tag.md") \
+  && ok "merged-section move: an added entry of two paragraphs goes under the unreleased heading whole, and the section is the tag's" || no "two-paragraph entry: rc=$rc $out; $(cat "$T/new.md" 2>&1)"
+out=$(ms "$T/twopara.md" refuse); rc=$?
+[ $rc = 1 ] && grep -q "^added	- a develop fix$" <<<"$out" && ok "merged-section refuse: the same entry on master is refused" || no "two-paragraph entry, refuse: rc=$rc $out"
+awk '{ print } $0 == "- a fix" { print ""; print "- a loose fix" }' "$T/tag.md" > "$T/loose.md"
+out=$(ms "$T/loose.md" move); rc=$?
+[ $rc = 3 ] && cmp -s <(sed -n '/^## \[0\.2\.0\]/,$p' "$T/new.md") <(sed -n '/^## \[0\.2\.0\]/,$p' "$T/tag.md") && ok "merged-section move: an added entry with a blank line before it takes that separator along" || no "loose entry: rc=$rc $out"
+awk '!(prev == "- a thing" && $0 == "") { print } { prev = $0 } $0 == "- a fix" { print "- a develop fix" }' "$T/tag.md" > "$T/both.md"
+out=$(ms "$T/both.md" move); rc=$?
+[ $rc = 1 ] && grep -q "^why	" <<<"$out" && [ ! -e "$T/new.md" ] && ok "merged-section move: an added entry beside a blank line removed elsewhere in the section is refused" || no "entry and a removed blank line: rc=$rc $out"
+awk '{ print } $0 == "- a thing" { print "" }' "$T/tag.md" > "$T/extrablank.md"
+out=$(ms "$T/extrablank.md" move); rc=$?
+[ $rc = 1 ] && [ ! -e "$T/new.md" ] && ok "merged-section move: a blank line added with no entry is refused" || no "added blank line: rc=$rc $out"
+# a section that ends the file with no line ending, and an entry appended after its last line: the line ending that line gains is the separator of the entry and
+# goes with it; a line ending gained with no entry after it is a change of the section
+python3 -I - "$PWD/lib" <<'P' && ok "gives_back: the line ending an unterminated last line gains goes with the entry appended after it, and only with one" || no "gives_back at an unterminated end"
+import sys
+sys.path.insert(0, sys.argv[1])
+from release_layout import gives_back as g
+for sep in ("\n", "\r\n"):
+    tag = ["- existing\n", "  "]
+    assert g(tag, ["- existing\n", "  " + sep, "- new" + sep], {2})
+    assert not g(tag, ["- existing\n", " " + sep, "- new" + sep], {2})
+    assert not g(tag, ["- existing\n", "- new" + sep, "  " + sep], {1})
+sys.exit(0 if g(["- existing"], ["- existing\n", "- new entry\n"], {1}) and g(["- existing"], ["- existing\n", "\n", "- new entry\n"], {2})
+         and not g(["- existing"], ["- existing\n"], set()) and not g(["- existing"], ["- existing\n", "- new entry\n"], set())
+         and not g(["- existing"], ["- existing \n", "- new entry\n"], {1}) else 1)
+P
+sed '/^## \[0\.1\.0\]/,$d' "$T/tag.md" > "$T/eof.md"; printf '%s' "$(cat "$T/eof.md")" > "$T/tageof.md"   # 0.2.0 ends the file, its last line with no line ending
+cp "$T/tageof.md" "$T/eofadd.md"; printf '\n- a develop fix\n' >> "$T/eofadd.md"
+mse() { rm -f "$T/new.md"; python3 -I "$L" merged-section "$T/tageof.md" "$1" 0.2.0 "$T/af.json" "$T/new.md" "$2"; }
+out=$(mse "$T/eofadd.md" move); rc=$?
+[ $rc = 3 ] && [ "$out" = "$(printf 'moved\t### Fixed\t- a develop fix')" ] && cmp -s <(sed -n '/^## \[0\.2\.0\]/,$p' "$T/new.md") <(sed -n '/^## \[0\.2\.0\]/,$p' "$T/tageof.md") \
+  && [ "$(tail -c 7 "$T/new.md")" = "- a fix" ] && [ "$(sed -n '/^## \[Unreleased\]/,/^## \[0\.2\.0\]/p' "$T/new.md")" = "$(printf '## [Unreleased]\n\n### Fixed\n- a develop fix\n\n## [0.2.0] - 2026-03-04')" ] \
+  && ok "merged-section move: an entry appended after a last line with no line ending goes under the unreleased heading, and the section is the tag's byte for byte" \
+  || no "entry at an unterminated end: rc=$rc $out; $(cat "$T/new.md" 2>&1)"
+out=$(mse "$T/eofadd.md" refuse); rc=$?
+[ $rc = 1 ] && grep -q "^added	- a develop fix$" <<<"$out" && [ ! -e "$T/new.md" ] && ok "merged-section refuse: the same entry on master is refused" || no "entry at an unterminated end, refuse: rc=$rc $out"
+cp "$T/tageof.md" "$T/eofnl.md"; printf '\n' >> "$T/eofnl.md"
+out=$(mse "$T/eofnl.md" move); rc=$?
+[ $rc = 1 ] && [ ! -e "$T/new.md" ] && ok "merged-section move: a line ending added to the last line with no entry is refused" || no "line ending added at the end: rc=$rc $out"
+cp "$T/tageof.md" "$T/heading-only.md"; printf '\n### Added\n' >> "$T/heading-only.md"
+sed '/^- a thing$/a- another thing' "$T/heading-only.md" > "$T/earlier-entry.md"
+for input in heading-only earlier-entry; do
+  out=$(mse "$T/$input.md" move); rc=$?
+  [ "$rc" = 1 ] && [ ! -e "$T/new.md" ] && ok "merged-section refuses a trailing heading without an appended entry ($input)" || no "discarded a heading ($input): rc=$rc $out"
+done
+cp "$T/heading-only.md" "$T/heading-entry.md"; printf '%s\n' '- appended' >> "$T/heading-entry.md"
+out=$(mse "$T/heading-entry.md" move); rc=$?
+[ "$rc" = 3 ] && [ "$out" = "$(printf 'moved\t### Added\t- appended')" ] && cmp -s <(sed -n '/^## \[0\.2\.0\]/,$p' "$T/new.md") <(sed -n '/^## \[0\.2\.0\]/,$p' "$T/tageof.md") \
+  && ok "a trailing category with an entry moves that entry and preserves the dated section" || no "appended entry under a new heading: rc=$rc $out"
 # the Unreleased section of the real changelog: a blank line stands before a header, never between two entries
 blank=$(awk '/^## /{u = ($0 ~ /^## \[Unreleased\]/)} u && prev == "" && /^- /{print NR} {prev = $0}' CHANGELOG.md)
 [ -z "$blank" ] && ok "CHANGELOG.md [Unreleased] has no blank line before an entry" || no "CHANGELOG.md [Unreleased]: a blank line before the entry at line $blank"

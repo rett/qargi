@@ -34,11 +34,12 @@ Answers, under `release` in the project's answers file (every one optional; the 
   release_layout.py fragments                          reads file names (NUL separated, git ls-tree -r -z --name-only) on standard input and prints the changelog fragments: any but README* and .gitkeep (exit 1 when none)
   release_layout.py section-empty FILE VER AF          exit 0 when the released section of VER has notes (a line that is neither blank nor a heading), 1 when it is empty, 2 when there is no such section
   release_layout.py merged-section TAG MERGED VER AF OUT MODE  compare the released section of VER in the changelog MERGED (a merge of `release finish`) with the
-                               one in TAG (the changelog of the commit that is tagged): exit 0 when they are the same, or when TAG has none. When MERGED only adds entries
-                               to it, MODE move writes MERGED to OUT with the section as TAG has it and those entries under the unreleased heading, each at the end of its
+                               one in TAG (the changelog of the commit that is tagged): exit 0 when they are the same byte for byte, or when TAG has none. When MERGED
+                               only adds entries to it (taken out with the blank lines inside them and beside them, what is left is TAG's section byte for byte),
+                               MODE move writes MERGED to OUT with the section as TAG has it and those entries under the unreleased heading, each at the end of its
                                category (made at the end of the unreleased section when it is not there), in their order; it prints `moved<TAB>CATEGORY<TAB>ENTRY` for each
-                               and exits 3. Otherwise (MODE refuse, or a difference that is not entries added) it prints `added<TAB>LINE`, `missing<TAB>LINE` and
-                               `why<TAB>TEXT` lines and exits 1
+                               and exits 3. Otherwise (MODE refuse and any difference, a blank line or a line ending too, or a difference that is not entries added) it
+                               prints `added<TAB>LINE`, `missing<TAB>LINE` and `why<TAB>TEXT` lines and exits 1
   release_layout.py outside PATH...                    reads file names (NUL separated, as git diff -z prints them) on standard input and prints each one that is
                                neither one of the PATHs nor under one (a path is matched whole, a directory by prefix); exit 1 when there is one. A rename lists both of its names
 """
@@ -267,7 +268,7 @@ def bare(line):
 def added_lines(tag_lines, lines):
     """The indexes in lines of the lines that tag_lines lacks, when the others are tag_lines in order (None when a line of tag_lines is missing
     or changed): each line of the tag is matched with the first line that is the same, as git's union keeps the lines of both sides in order.
-    Blank lines are not compared: a merge that only moves one changes no notes."""
+    Blank lines are not matched here: gives_back holds them to the tag's."""
     a = [bare(x) for x in tag_lines if bare(x).strip()]
     i, added = 0, []
     for j, x in enumerate(lines):
@@ -278,6 +279,53 @@ def added_lines(tag_lines, lines):
         else:
             added.append(j)
     return added if i == len(a) else None
+
+
+def gaps_of(lines, removed=()):
+    """Indexes of retained nonblank lines and the blank lines in each gap, with whether a removed line stood in that gap."""
+    full, gaps = [], [([], False)]
+    for j, x in enumerate(lines):
+        if j in removed:
+            gaps[-1] = (gaps[-1][0], True)
+        elif not bare(x).strip():
+            gaps[-1][0].append(j)
+        else:
+            full.append(j)
+            gaps.append(([], False))
+    return full, gaps
+
+
+def gives_back(tag_lines, lines, removed):
+    """True when lines without the lines at the indexes in removed are tag_lines byte for byte, blank lines and line endings included, but for the gaps where a
+    removed line stood: there the blank lines may be more than the tag's (the separator of an entry goes with it), and the tag's are what is left of them. The
+    last line of the tag may have no line ending (the section ends the file): when only removed and blank lines follow it, the line ending it has in lines
+    is the separator of an entry appended at that end, and goes with the entry."""
+    tf, tg = gaps_of(tag_lines)
+    mf, mg = gaps_of(lines, removed)
+    # A removed category heading or continuation cannot account for a new line ending at the tag's EOF.
+    last_entry = max((j for j in removed if BULLET_RE.match(lines[j])), default=-1)
+    eof = len(tag_lines) - 1
+
+    def matches(tag_part, merged_part):
+        if len(tag_part) != len(merged_part):
+            return False
+        for i, j in zip(tag_part, merged_part):
+            original = tag_lines[i]
+            if original == lines[j]:
+                continue
+            if i == eof and j < last_entry and not original.endswith(("\r", "\n")) and lines[j] in (original + "\n", original + "\r\n"):
+                continue
+            return False
+        return True
+
+    if not matches(tf, mf):
+        return False
+    for (b, _), (c, near) in zip(tg, mg):
+        if matches(b, c):
+            continue
+        if not (near and len(c) > len(b) and (matches(b, c[:len(b)]) or matches(b, c[len(c) - len(b):]))):
+            return False
+    return True
 
 
 def cmd_merged_section(argv):
@@ -311,22 +359,23 @@ def cmd_merged_section(argv):
                 print("added\t%s" % x)
         print("why\tthe merge changes or removes lines of the released section, and only entries it adds can be moved")
         return 1
-    if not added:
-        return 0   # the same notes; the merge is left as it is
     # the added lines read in their place: a category heading that was added sets the category of the entries after it (else the category is the last heading of
-    # the section above them); an entry is a bullet with the indented lines that follow it; a blank line goes with them. Anything else (text that is no entry, a
-    # line added inside an entry the tag has) cannot be moved exactly.
+    # the section above them); an entry is a bullet with the indented lines that follow it and the blank lines between them (an entry of more than one paragraph).
+    # Anything else (text that is no entry, a line added inside an entry the tag has) cannot be moved exactly. What is left once the added lines are taken out must
+    # be the tag's section byte for byte: blank lines count (one between two paragraphs is part of the notes), but for the separators beside an added entry
     add = set(added)
+    gone = set(added)   # the indexes that the entries take with them
     cats, entries, odd = [], {}, []
-    cat, cur = None, None   # the category (its heading line; None above the first) and the entry being read when it is an added one
+    cat, cur, gap = None, None, []   # the category (its heading line; None above the first), the entry being read when it is an added one, the blank lines since
     for j, line in enumerate(lines):
         b = bare(line)
+        if not b.strip():
+            gap.append(j)
+            continue
         is_cat = re.match(r"#{%d,6} " % (level(rel) + 1), b) is not None
         if j not in add:
             cat = b if is_cat else cat
             cur = None
-        elif not b.strip():
-            continue
         elif is_cat:
             cat, cur = b, None
         elif BULLET_RE.match(b):
@@ -336,15 +385,25 @@ def cmd_merged_section(argv):
                 entries[cat] = []
             entries[cat].append(cur)
         elif b[:1] in (" ", "\t") and cur is not None:
+            cur.extend(lines[k] for k in gap)
+            gone.update(gap)
             cur.append(line)
         else:
             odd.append(b)
-    if odd or mode != "move":
+        gap = []
+    exact = tag[ts[0]:ts[1]] == t[ms[0]:ms[1]] and gives_back(tag_lines, lines, gone)
+    if odd or mode != "move" or not exact:
         for j in added:
-            if bare(lines[j]).strip():
-                print("added\t%s" % bare(lines[j]))
-        print("why\t%s" % ("the merge adds lines to the released section that are not entries, or adds them inside an entry the tag has, so they cannot be moved exactly"
-                           if odd else "the merge adds entries to the released section"))
+            print("added\t%s" % bare(lines[j]))
+        if odd:
+            why = "the merge adds lines to the released section that are not entries, or adds them inside an entry the tag has, so they cannot be moved exactly"
+        elif not added:
+            why = "the merge changes the blank lines or line endings of the released section"
+        elif exact:
+            why = "the merge adds entries to the released section"
+        else:
+            why = "the merge adds entries to the released section and changes its blank lines or line endings besides, so taking the entries out does not give back the tag's"
+        print("why\t%s" % why)
         return 1
     u = find_unreleased(t, unrel)
     if not u:
