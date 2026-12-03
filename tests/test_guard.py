@@ -8654,6 +8654,24 @@ class UnresolvedTargets(HookCase):
         self.assertEqual(self.not_allowed(ok), [])
         self.assertEqual(self.not_allowed(["rm -rf $U", "read X; rm -rf $X", "rm -rf \"$U\""], self.clone), [])
 
+    def test_a_line_that_sources_a_file_makes_its_names_unknown(self):
+        """A file a line sources (`.`, `source`) may set any variable, so with X=foo in the environment `. ./f; rm -rf PROJ/.claude/$X` was judged as
+        PROJ/.claude/foo and allowed while the file may set X to skills. On a line that sources a file every name is unknown."""
+        e = self.env
+
+        def with_x():
+            got = e()
+            got["X"] = "foo"
+            return got
+        self.env = with_x
+        bad = self.fill((". ./f; rm -rf {proj}/.claude/$X", "source ./f; rm -rf {proj}/.claude/$X", ". ./f && rm -rf {proj}/.claude/${{X}}", "X=foo; . ./f; rm -rf {proj}/.claude/$X",
+                         ". ./f; cd {proj}/.claude/$X && rm -rf skills", "source f; echo x > {proj}/.claude/$X/s/f", "builtin source f; rm -rf {proj}/.claude/$X",
+                         "true && . f; rm -rf {proj}/.claude/$X"))
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        ok = self.fill((". ./f; rm -rf build/$X", ". ./f; rm -rf {top}/plain/$X", "rm -rf {proj}/.claude/$X", ". ./f; echo $X", "X=build; rm -rf $X; echo ."))
+        self.assertEqual(self.not_allowed(ok), [])
+
 
 
 class OtherRunGlobs(HookCase):

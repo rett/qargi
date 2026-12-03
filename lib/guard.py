@@ -194,7 +194,8 @@ with p unknown: only the names after it are judged, tail_meets), a read of a pat
 start with marshal_ or the variable is the whole word; a name the line gives more than 32 values, a loop over more words than that, is unknown in the same way; a name produced by a command substitution, cat $(echo ...), or by an echo piped to xargs).
 A name the line assigns in plain words is taken for those values only as far as the line's own text goes: read, printf -v, a nameref, declare -l, select and word splitting can change it, which is why a cd through it
 leaves the directory unknown. A name read, mapfile, readarray, getopts, select, printf -v, a nameref (declare -n) or a for with no `in` sets on the line is unknown
-on that line (set_unread), not the environment's: a write target or a cd through it is judged as one through a variable the guard cannot resolve.
+on that line (set_unread), not the environment's: a write target or a cd through it is judged as one through a variable the guard cannot resolve. On a line
+that sources a file (`.`, `source`) every name is unknown in the same way (Assigned.sourced).
 The guard is best-effort and cannot resolve every shell construct.
 Reading a Bash command (passes(), segments()): a word quoted $'...' (ANSI-C) or $"..." is read as the plain string it stands for (ansi_c); then the plain, conservative split. The line is cut at every ; && || | & and newline whatever the quotes, a comment
 or a heredoc body, so a refused verb is found wherever a command could start, and it is refused as text too: `git commit -m "Docs; qargi packs seed" && make` is
@@ -1446,10 +1447,21 @@ class Assigned(dict):
     """The plain assignments of one command line: name -> the values the line gives it (in any order: a name assigned twice has both). It is an argument of the
     cached checks, so it is hashed by identity; line_assignments() returns the same object for the same text. loops: the names that only a `for` sets (the
     walk of directories does not follow them: a cd in a loop runs again from the directory the last turn left). names: every name the line assigns, also
-    one it leaves out of the table (a value it cannot read), whose value in the environment is then no value it has."""
+    one it leaves out of the table (a value it cannot read), whose value in the environment is then no value it has. sourced: the line sources a file (`.`,
+    `source`), which may set any name, so no name has the environment's value or the table's (unknown, see unknown_name)."""
     __hash__ = object.__hash__
     loops = frozenset()
     names = frozenset()
+    sourced = False
+
+
+def unknown_name(m, assigned):
+    """True when the name of m, a match of VARIABLE, has a value on the line that the guard cannot read: the line sources a file, or it assigns the name
+    a value it does not know (Assigned.names, out of the table: read X, d=$(cmd))."""
+    if assigned is None:
+        return False
+    name = m.group(1) or m.group(2)
+    return getattr(assigned, "sourced", False) or (name in getattr(assigned, "names", ()) and name not in assigned)
 
 
 ASSIGN_WORD = re.compile(r"([A-Za-z_]\w*)(\+?)=(.*)\Z", re.S)
@@ -1549,6 +1561,8 @@ def line_assignments(command):
             if prog == "for" and len(toks) > i + 2 and toks[i + 2] == "in" and re.fullmatch(r"[A-Za-z_]\w*", toks[i + 1]):
                 for t in toks[i + 3:]:
                     add(toks[i + 1], False, t, True)
+            if prog in SOURCES:
+                table.sourced = True                          # . FILE, source FILE: the file may set any name
             for name in set_unread(toks, i):                  # read X, mapfile X, printf -v X, for X (no in), declare -n X=Y: a value from input or by name
                 plain.add(name)
                 opaque.add(name)
@@ -1562,9 +1576,9 @@ def line_assignments(command):
 
 def join_assignments(outer, inner):
     """The assignments of an outer line and of the text it hands to eval or a shell (which sees them when they are exported, and the guard does not tell)."""
-    if not outer and not getattr(outer, "names", None):
+    if not outer and not getattr(outer, "names", None) and not getattr(outer, "sourced", False):
         return inner
-    if not inner and not getattr(inner, "names", None):
+    if not inner and not getattr(inner, "names", None) and not getattr(inner, "sourced", False):
         return outer
     both, many = Assigned(), set()
     for t in (outer, inner):
@@ -1575,6 +1589,7 @@ def join_assignments(outer, inner):
     for k in many:
         del both[k]
     both.names = getattr(outer, "names", frozenset()) | getattr(inner, "names", frozenset())
+    both.sourced = getattr(outer, "sourced", False) or getattr(inner, "sourced", False)
     return both
 
 
@@ -1590,7 +1605,7 @@ def moved(dirs, args, certain, visited, cdpath=False, assigned=None):
     targets = with_assigned(target, assigned, assigned.loops if assigned else ())
     unknown = (any(UNKNOWN.search(expand_path(t)) for t in targets) or cdpath or targets != [target]      # a value the line gave is a guess (read, printf -v, declare -n, select or word splitting can change it), so the unknown directory stays
                or any(operated(m) for m in VARIABLE.finditer(target))                    # ${X#foo}, ${X%x}: not the value of X, whatever the environment gives it
-               or any((m.group(1) or m.group(2)) in getattr(assigned, "names", ()) and (m.group(1) or m.group(2)) not in assigned for m in VARIABLE.finditer(target)))   # read X, d=$(cmd): a value the line gives it that the guard cannot read, not the environment's
+               or any(unknown_name(m, assigned) for m in VARIABLE.finditer(target)))     # read X, d=$(cmd), . FILE: a value the line gives it that the guard cannot read, not the environment's
     certain = certain and len(ops) <= 1 and not target.startswith("-") and not unknown and len(targets) == 1
     new = [UNKNOWN_DIR] if unknown else []                    # the shell is in a directory the guard cannot name: relative writes are refused there (unknown_dir_refusal)
     for d in dirs:
@@ -2973,8 +2988,7 @@ def unresolved_root(what, dest, here, assigned=None, whole=False):
     since the value may be absolute. `rm -rf build/$X` stays allowed: build holds nothing protected, and so does `rm -rf $X` in a run's clone."""
     if DEVICE.match(dest) or ("$" not in dest and "`" not in dest):
         return None
-    names, table = (assigned.names, assigned) if assigned is not None else (frozenset(), {})
-    marked = VARIABLE.sub(lambda m: "`" if operated(m) or ((m.group(1) or m.group(2)) in names and (m.group(1) or m.group(2)) not in table) else m.group(0), dest)
+    marked = VARIABLE.sub(lambda m: "`" if operated(m) or unknown_name(m, assigned) else m.group(0), dest)
     for word in with_assigned(marked, assigned):
         tick()
         at = unresolved_at(word)
