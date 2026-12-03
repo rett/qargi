@@ -15,6 +15,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A read of the lead's registry of runs (`local-runs.jsonl`) that fails ends the verb with nothing changed: it was taken for a registry with no run in it.
 - `qargi review check` fails a `*.patch` in `OUT/patches` whose name starts with a dot or that is not a regular file (a link, a directory), so the check and `qargi review apply` read the same series: the check passed over a hidden patch that apply then applied, and read a linked one that apply passed over.
 - The lead's registry of runs is read whole when it is larger than a pipe's capacity and a file cannot be written (a full file system, the file size limit): its rows went through a temporary file, and a write of it that failed left no run read.
+- A `review.scrub` given as a list of words runs as that list, each word its own argument: the words were joined into one, so the command never ran, and when the joined word held a `=` the scrub passed.
 
 ## [0.3.17] - 2026-12-02
 
