@@ -311,7 +311,9 @@ refusal changes nothing.
    once more for the question is not asked but pushed to), and a `release site` of its own plan
    approved with no origin, or one that pushed to other addresses than the cut approved, leaves it pending and says so. So does a
    `release site` of its own plan that built or pushed another site branch than the one the cut's record names (`site_branch`), for a cut
-   approved without the push of the site branch too. A change
+   approved without the push of the site branch too, and one that pushed to other push addresses than the record names (`site_dest`)
+   exactly: a record that names none (a cut approved with no origin, or one that kept only `site_origin`) is completed only by a build
+   with no origin. A change
    of `site.branch` or of a push address of origin (`/x/site` and `/x/site.git` are two), or an origin added or removed, after the plan needs a new plan: `finish` and `site` refuse
    before anything is merged, tagged, built or pushed, and a record that keeps only `site_origin` (origin's address as the ref journal spells it,
    without `.git`) and no `site_dest` does not cover the push either. The site push names origin, so origin is read again right before it: when

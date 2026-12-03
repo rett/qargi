@@ -477,6 +477,32 @@ out=$($REL site 0.6.0 --plan "$t" --approved "push the other branch" 2>&1); rc=$
   && [ "$(jq -c '.done.site' "$T/s/release/cutbranch-0.6.0.cut.json")" = null ] && [ "$(cutstate)" = "start:done push:done finish:done site:pending" ] \
   && grep -q "^the cut $CT of 0.6.0 approved the push of gh-pages to origin, and this push was of docs-site: the site step of the cut stays pending\$" <<<"$out" && ! grep -q "is complete: every step is done" <<<"$out" \
   && ok "a release site of its own plan that pushed another site branch than the cut approved does not record the cut's site step" || no "own-plan push of another branch under a push cut: rc=$rc $out; $(jq -c .done "$T/s/release/cutbranch-0.6.0.cut.json")"
+# the push addresses are compared exactly too: a cut that approved the push of the site branch and whose record names no push addresses (it kept only site_origin, the
+# address without .git) is not completed by a push of its own plan to origin, which goes where the record does not say
+mkcut cutnodest broken; cutrun
+$REL finish 0.6.0 --plan "$CT" >/dev/null 2>&1
+[ "$(cutstate)" = "start:done push:done finish:done site:pending" ] || no "(setup) the failed site build of cutnodest: $(cutstate)"
+git -C "$R" worktree add -q "$T/nodestwt" gh-pages && git -C "$T/nodestwt" rm -q site/pages/broken.md && git -C "$T/nodestwt" commit -q -m "Site: drop the broken page" && git -C "$R" worktree remove "$T/nodestwt"
+CRN=$T/s/release/cutnodest-0.6.0.cut.json; jq --arg o "${O%.git}" 'del(.site_dest) | .site_origin = $o' "$CRN" > "$T/x.json" && mv "$T/x.json" "$CRN"
+out=$($REL site 0.6.0 2>&1); t=$(tok <<<"$out")
+out=$($REL site 0.6.0 --plan "$t" --approved "push the site" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$(git -C "$R" rev-parse gh-pages)" ] && [ "$(jq -c '.done.site' "$CRN")" = null ] && [ "$(cutstate)" = "start:done push:done finish:done site:pending" ] \
+  && grep -q "^the cut $CT of 0.6.0 approved the push of gh-pages to origin, and its record does not name the push addresses that approval covered (site_dest), so this push to '$O' does not complete it: the site step of the cut stays pending\$" <<<"$out" \
+  && ok "a release site of its own plan does not record the site step of a cut whose record names no push addresses, and says so" || no "own-plan push for a record without site_dest: rc=$rc $out; $(cutstate)"
+# a cut approved with no origin (site_push false, no push addresses) is not completed by a push of its own plan to an origin added since: the record names no push addresses,
+# and this push went to some (a build with no origin, which matches the record, completes it: tests/test_release_cut.sh)
+mkcut cutnoorigin; git -C "$R" remote remove origin
+CPLAN=$($REL plan 0.6.0 --date 2026-04-01 2>&1); CT=$(tok <<<"$CPLAN")
+$REL plan 0.6.0 --date 2026-04-01 --plan "$CT" --approved "a local site" >/dev/null 2>&1
+$REL start 0.6.0 --plan "$CT" >/dev/null 2>&1; $REL verify 0.6.0 >/dev/null 2>&1; $REL finish 0.6.0 --plan "$CT" >/dev/null 2>&1
+CRL=$T/s/release/cutnoorigin-0.6.0.cut.json
+[ "$(cutstate)" = "start:done finish:done site:pending" ] && [ "$(jq -c '[.site_push, .site_branch, .site_dest]' "$CRL")" = '[false,"gh-pages",null]' ] || no "(setup) the cut of cutnoorigin with no origin: $(cutstate) $(cat "$CRL")"
+git -C "$R" remote add origin "$O"
+out=$($REL site 0.6.0 2>&1); t=$(tok <<<"$out")
+out=$($REL site 0.6.0 --plan "$t" --approved "push the site" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$(git -C "$R" rev-parse gh-pages)" ] && [ "$(jq -c '.done.site' "$CRL")" = null ] && [ "$(cutstate)" = "start:done finish:done site:pending" ] \
+  && grep -q "^the cut $CT of 0.6.0 was approved with no origin (its record names no push addresses), and this push went to '$O': the site step of the cut stays pending\$" <<<"$out" \
+  && ok "a release site of its own plan that pushed to origin does not record the site step of a cut approved with no origin, and says so" || no "own-plan push for a cut with no origin: rc=$rc $out; $(cutstate)"
 
 # the ref journal cannot be written (its lock is a directory here): the push is made all the same, as journaling is best effort, but the verb never says that it journaled the push
 mkcut jfail
