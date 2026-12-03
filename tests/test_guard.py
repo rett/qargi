@@ -8587,45 +8587,23 @@ class UnresolvedTargets(HookCase):
                         "cd build/${{X%x}} && rm -rf {top}/plain/x"))
         self.assertEqual(self.not_allowed(ok), [])
 
-    def test_a_required_variable_is_read_as_the_bare_one(self):
-        """${NAME:?msg} and ${NAME?msg} are NAME's value or no command at all (bash stops with the message), so they are read as a bare $NAME: `cd "${C:?}" &&
-        rm -rf build` with C in the environment was refused as a cd to a directory the guard cannot name. A message that holds an expansion (a substitution
-        runs when it is printed) keeps the form an operator."""
+    def test_a_required_variable_is_an_operator_too(self):
+        """${NAME:?msg} and ${NAME?msg} were read as the bare variable for a while, but the guard reads a word with its quotes, backslashes and spaces taken
+        out, so it cannot tell where bash ends the message: with C=.claude, S=src and Y=bar in the environment `rm -rf PROJ/${C:?'}${Y'}` (bash: PROJ/.claude)
+        was read as PROJ/.claudebar. The form is an operator like every other: unresolved, judged by its literal head."""
         e = self.env
 
         def with_vars():
             got = e()
-            got["X"], got["C"] = "foo", os.path.join(self.top, "plain")
+            got["X"], got["C"], got["S"], got["Y"], got["CLONE"] = "foo", ".claude", "src", "bar", os.path.join(self.top, "plain")
             return got
         self.env = with_vars
-        ok = self.fill(("cd \"${{C:?}}\" && rm -rf build", "cd ${{C?x}} && rm -rf build", "cd \"${{C:?C is not set}}\" && rm -rf build", "env -C ${{C:?}} rm -rf build",
-                        "rm -rf {proj}/.claude/${{X:?}}", "rm -rf {proj}/.claude/\"${{X?no X}}\"","rm -rf ${{C:?}}/x"))
-        self.assertEqual(self.not_allowed(ok), [])
-        bad = self.fill(("X=skills; rm -rf {proj}/.claude/${{X:?}}", "X=skills; rm -rf {proj}/.claude/${{X?}}", "rm -rf {proj}/.claude/${{Q:?}}", "rm -rf {proj}/.cl${{Q?x}}",
-                         "cd \"${{C:?$(echo x)}}\" && rm -rf build", "cd ${{C:?`echo x`}} && rm -rf build", "cd ${{C:?$Y}} && rm -rf build", "rm -rf {proj}/.claude/${{X:?$Y}}",
-                         "cd \"${{C%/}}\" && rm -rf build"))
+        bad = self.fill(("rm -rf {proj}/${{C:?'}}${{Y'}}", "W=x; rm -rf {proj}/${{C:?\\}}'${{W'}}", "rm -rf {proj}/${{S:?a\\}} b}}/../.claude",
+                         "rm -rf {proj}/${{S:?\\}}/x}}/../.claude", "mv {proj}/${{S:?\\}}/x}}/../.claude /tmp/y", "rm -rf {proj}/${{S:?'}}'/x}}/../.claude",
+                         "X=skills; rm -rf {proj}/.claude/${{X:?}}", "rm -rf {proj}/.claude/${{X?no}}", "cd \"${{CLONE:?}}\" && rm -rf build"))
         for cls in (None, "read-only"):
             self.assertEqual(self.not_refused(bad, None, cls), [], cls)
-
-    def test_a_required_variable_is_bare_only_with_a_plain_message(self):
-        """The bare reading of ${NAME:?msg} took the message up to the first }, though bash reads an escaped \\} as part of it: with S=src in the environment
-        `rm -rf PROJ/${S:?\\}/x}/../.claude` was judged as PROJ/src/x}/../.claude and allowed, while bash removes PROJ/src/../.claude. The form is bare only
-        when the message holds letters, digits, spaces and _ . , - : / alone; anything else keeps it an operator."""
-        e = self.env
-
-        def with_vars():
-            got = e()
-            got["X"], got["S"], got["C"] = "foo", "src", os.path.join(self.top, "plain")
-            return got
-        self.env = with_vars
-        bad = self.fill(("rm -rf {proj}/${{S:?\\}}/x}}/../.claude", "mv {proj}/${{S:?\\}}/x}}/../.claude /tmp/y", "rm -rf {proj}/${{S?\\}}/x}}/../.claude",
-                         "rm -rf {proj}/${{S:?'}}'/x}}/../.claude", "rm -rf {proj}/${{S:?\"}}\"/x}}/../.claude", "rm -rf {proj}/.claude/${{X:?*}}",
-                         "rm -rf {proj}/.claude/${{X:?a;b}}", "cd {proj}/${{S:?\\}}/x}}/.. && rm -rf .claude", "rm -rf {proj}/.claude/${{X:?[a]}}"))
-        for cls in (None, "read-only"):
-            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
-        ok = self.fill(("cd \"${{C:?}}\" && rm -rf build", "cd ${{C?x}} && rm -rf build", "cd \"${{C:?C is not set}}\" && rm -rf build", "env -C ${{C:?}} rm -rf build",
-                        "rm -rf {proj}/.claude/${{X:?}}", "rm -rf {proj}/.claude/\"${{X?no X}}\"", "rm -rf ${{C:?}}/x", "cd \"${{C:?set C, e.g. /a/b_c-1.2: a dir}}\" && rm -rf build"))
-        self.assertEqual(self.not_allowed(ok), [])
+        self.assertEqual(self.not_allowed(self.fill(("rm -rf {top}/plain/${{X:?}}", "rm -rf \"${{CLONE:?}}\"/build"))), [])
 
     def test_a_name_the_line_sets_from_input_or_by_name_is_unknown(self):
         """A name the line gives a value the guard cannot read (read, mapfile, readarray, getopts, select, printf -v, a nameref, a for over a substituted list
