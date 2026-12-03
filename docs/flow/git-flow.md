@@ -230,7 +230,7 @@ refusal changes nothing.
    alike, and on the open release branch that takes a hotfix, where any difference refuses: `release start` puts the dated heading above the categories that develop still has under the unreleased heading, so an entry
    develop adds to one of them during the release (with the union driver also one at the same place as a release fix) lands under the
    dated heading on the merge back. Before anything is tagged or pushed, `release finish` compares that section in its merges with the
-   release branch's, byte for byte: entries that only develop's merge adds (an entry of more than one paragraph with its blank lines) go
+   release branch's, byte for byte (a heading inside a fenced code block is an example: it neither starts nor ends a section): entries that only develop's merge adds (an entry of more than one paragraph with its blank lines) go
    back under the unreleased heading, each at the end of its category (made at the end of the unreleased section when it is not there),
    in their order, in the merge commit itself, and the finish names them, when taking them out with the blank lines beside them gives
    back the release branch's section exactly; any other difference (a line changed or removed, a blank line added or removed, text that

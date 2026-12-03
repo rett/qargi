@@ -177,17 +177,30 @@ def find_unreleased(text, template):
     return re.search(r"^" + heading_re(template) + r"[^\n]*(?:\n|\Z)", text, flags)
 
 
+LINE_RE = re.compile(r"[^\n]*\n|[^\n]+\Z")   # a line with its line ending, as `^...$` with re.M reads the text
+
+
+def is_fence(line):
+    """A line that opens or closes a fenced code block (one that starts with ```, after spaces): the headings inside one are examples, not headings."""
+    return line.lstrip(" ").startswith("```")
+
+
 def section_end(rest, lvl):
-    """The index in rest of the next heading of the level of the unreleased heading or above, or the end."""
-    n = re.search(r"^#{1,%d} " % lvl, rest, re.M)
-    return n.start() if n else len(rest)
+    """The index in rest (the text after a heading outside a fenced code block) of the next heading of level lvl or above outside a fenced code block, or the end."""
+    fenced = False
+    for m in LINE_RE.finditer(rest):
+        if is_fence(m.group(0)):
+            fenced = not fenced
+        elif not fenced and re.match(r"#{1,%d} " % lvl, m.group(0)):
+            return m.start()
+    return len(rest)
 
 
 def headings_of_level(t, lvl):
     """(offset, line) of each heading of exactly level lvl, in order, leaving out the lines inside a fenced code block (a line that starts with ```)."""
     out, pos, fenced = [], 0, False
     for line in t.splitlines(True):
-        if line.lstrip(" ").startswith("```"):
+        if is_fence(line):
             fenced = not fenced
         elif not fenced and line.startswith("#" * lvl + " "):
             out.append((pos, line.rstrip("\r\n")))
@@ -246,19 +259,24 @@ def cmd_section_empty(argv):
     path, ver, af = argv[:3]
     _, rel = templates(load_release(af))
     t = sys.stdin.buffer.read().decode("utf-8", "replace") if path == "-" else open(path, encoding="utf-8", errors="replace").read()
-    m = re.search(r"^" + heading_re(rel, ver) + r"[^\n]*(?:\n|\Z)", t, re.M)
-    if not m:
+    span = released_span(t, rel, ver)
+    if span is None:
         return 2
-    body = t[m.end():][:section_end(t[m.end():], level(rel))]
+    body = t[span[1]:span[2]]
     return 0 if [l for l in body.split("\n") if l.strip() and not l.startswith("#")] else 1
 
 
 def released_span(t, rel, ver):
-    """(start of the heading, end of the heading line, end of the section) of the released section of ver in t, or None."""
-    m = re.search(r"^" + heading_re(rel, ver) + r"[^\n]*(?:\n|\Z)", t, re.M)
-    if not m:
-        return None
-    return m.start(), m.end(), m.end() + section_end(t[m.end():], level(rel))
+    """(start of the heading, end of the heading line, end of the section) of the released section of ver in t, or None. The heading and the end of the
+    section are looked for outside fenced code blocks (a heading in an example is neither), and the offsets are those of t itself, line endings included."""
+    pat = re.compile(heading_re(rel, ver))
+    fenced = False
+    for m in LINE_RE.finditer(t):
+        if is_fence(m.group(0)):
+            fenced = not fenced
+        elif not fenced and pat.match(m.group(0)):
+            return m.start(), m.end(), m.end() + section_end(t[m.end():], level(rel))
+    return None
 
 
 def bare(line):
@@ -476,7 +494,7 @@ def cmd_has_section(argv):
     path, ver, af = argv[:3]
     _, rel = templates(load_release(af))
     t = open(path, encoding="utf-8").read()
-    return 0 if re.search(r"^" + heading_re(rel, ver), t, re.M) else 1
+    return 0 if released_span(t, rel, ver) is not None else 1
 
 
 def has_version(text, ver):

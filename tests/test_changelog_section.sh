@@ -116,6 +116,17 @@ for mode in refuse move; do
   [ $rc = 4 ] && grep -q "^why	the tagged changelog has no released section of 0.2.0$" <<<"$out" && [ ! -e "$T/new.md" ] \
     && ok "merged-section $mode: a tagged changelog without the released section exits 4 (nothing to hold the merge to)" || no "tag without the section, $mode: rc=$rc $out"
 done
+# a heading inside a fenced code block is an example, not a heading: the released section goes on past it, so an entry after the example that the merge drops is
+# missing (it was not seen); and a version heading that is only in an example is no released section (has-section 1, section-empty 2)
+printf '# Changelog\n\n## [Unreleased]\n\n## [0.2.0] - 2026-03-04\n\n### Added\n- a thing, with an example:\n\n```\n## Example\n```\n\n- Fixed data loss\n\n## [0.1.0] - 2026-01-01\n- first\n' > "$T/fenced.md"
+grep -vx -- '- Fixed data loss' "$T/fenced.md" > "$T/fenced-lost.md"
+rm -f "$T/new.md"; out=$(python3 -I "$L" merged-section "$T/fenced.md" "$T/fenced-lost.md" 0.2.0 "$T/af.json" "$T/new.md" refuse); rc=$?
+[ $rc = 1 ] && grep -q "^missing	- Fixed data loss$" <<<"$out" && ok "merged-section: a heading in a fenced example does not end the released section, so an entry after it that the merge drops is refused" || no "fenced heading in the section: rc=$rc $out"
+printf '# Changelog\n\n## [Unreleased]\n\n- an entry, with an example of a release heading:\n\n```\n## [0.2.0] - 2026-03-04\n- not released\n```\n\n## [0.1.0] - 2026-01-01\n- first\n' > "$T/fenced-only.md"
+python3 -I "$L" has-section "$T/fenced-only.md" 0.2.0 "$T/af.json"; rc1=$?
+python3 -I "$L" section-empty "$T/fenced-only.md" 0.2.0 "$T/af.json"; rc2=$?
+python3 -I "$L" has-section "$T/fenced.md" 0.2.0 "$T/af.json"; rc3=$?
+[ $rc1 = 1 ] && [ $rc2 = 2 ] && [ $rc3 = 0 ] && ok "has-section and section-empty: a version heading only in a fenced example is no released section" || no "fenced-only heading: has-section $rc1 section-empty $rc2 (real section $rc3)"
 # a section that ends the file with no line ending, and an entry appended after its last line: the line ending that line gains is the separator of the entry and
 # goes with it; a line ending gained with no entry after it is a change of the section
 python3 -I - "$PWD/lib" <<'P' && ok "gives_back: the line ending an unterminated last line gains goes with the entry appended after it, and only with one" || no "gives_back at an unterminated end"
