@@ -257,6 +257,14 @@ out=$($DA review check "$T/hidonly" 2>&1); rc=$?
 cp -r "$T/good" "$T/linkpatch"; p3=$(ls "$T/linkpatch/patches/"0003-*.patch); mv "$p3" "$T/linkpatch/0003.keep"; ln -s "$T/linkpatch/0003.keep" "$p3"
 out=$($DA review check "$T/linkpatch" 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q "^FAIL ${p3##*/} in OUT/patches is not a regular file" <<<"$out"; } && ok "the check refuses a *.patch that is a link, which apply passes over" || no "linked patch: rc=$rc $out"
+# OUT/patches itself is read without following a link (find, which the scrub and apply use, lists no patch below a starting point that is a link), and a
+# patches that is no directory is a finding, never a run with no patches
+mkdir -p "$T/linkdir"; cp "$T/good/manifest.json" "$T/good/series.md" "$T/linkdir/"; ln -s "$T/good/patches" "$T/linkdir/patches"
+out=$($DA review check "$T/linkdir" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q '^FAIL .*/patches is a link' <<<"$out"; } && ok "the check refuses an OUT/patches that is a link" || no "linked patches directory: rc=$rc $out"
+mkdir -p "$T/filedir"; cp "$T/good/manifest.json" "$T/good/series.md" "$T/filedir/"; echo x > "$T/filedir/patches"
+out=$($DA review check "$T/filedir" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q '^FAIL .*/patches is not a directory' <<<"$out"; } && ok "and one that is not a directory" || no "patches file: rc=$rc $out"
 R19=$(newrun hiddenpatch)
 git clone -q "$A" "$T/hp" && git -C "$T/hp" checkout -q --detach "$dev" && echo x > "$T/hp/extra.txt" && git -C "$T/hp" add extra.txt \
   && git -C "$T/hp" -c user.name=agent -c user.email=agent@example.invalid commit -q -m "extra: a file the check never read" -m "Added outside the series." \

@@ -119,32 +119,47 @@ def patch_inventory(out):
     """The patch files of OUT/patches, sorted, read as `review apply` reads them (find -maxdepth 1 -name '*.patch' -type f: every regular file whose name ends
     in .patch, one whose name starts with a dot included). The check takes the same set: an entry named *.patch that starts with a dot (which a glob passes over
     and apply takes) or that is no regular file (a link, a directory: one apply passes over) fails, so check and apply see one series. A directory that cannot
-    be read fails too: a read that failed is never a series with no patch."""
+    be read fails too: a read that failed is never a series with no patch. OUT/patches is opened without following a link (find, which the scrub and apply
+    use, lists nothing below a starting point that is a link) and listed through that descriptor: a link there, or a patches that is no directory, fails;
+    only a patches that does not exist is a run with no patches."""
     d = os.path.join(out, "patches")
     try:
-        names = os.listdir(d)
-    except (FileNotFoundError, NotADirectoryError):
+        fd = os.open(d, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
         return []
     except OSError as e:
-        F("%s cannot be read (%s): its patches cannot be listed" % (d, e.strerror or e))
+        if os.path.islink(d):
+            F("%s is a link: review apply and the scrub list no patch below it, so check and apply would see different series" % d)
+        elif os.path.lexists(d) and not os.path.isdir(d):
+            F("%s is not a directory: the patches go in OUT/patches/*.patch" % d)
+        else:
+            F("%s cannot be read (%s): its patches cannot be listed" % (d, e.strerror or e))
         return []
     found = []
-    for name in sorted(names):
-        if not name.endswith(".patch"):
-            continue
-        path = os.path.join(d, name)
-        if name.startswith("."):
-            F("%s: a hidden patch file (its name starts with a dot) in OUT/patches, which review apply would apply with the others: name each patch as git format-patch does, or remove it" % name)
-            continue
+    try:
         try:
-            regular = stat.S_ISREG(os.lstat(path).st_mode)
+            names = os.listdir(fd)
         except OSError as e:
-            F("%s cannot be read (%s)" % (path, e.strerror or e))
-            continue
-        if not regular:
-            F("%s in OUT/patches is not a regular file (a link or a directory), which review apply passes over: check and apply would see different series" % name)
-            continue
-        found.append(path)
+            F("%s cannot be read (%s): its patches cannot be listed" % (d, e.strerror or e))
+            return []
+        for name in sorted(names):
+            if not name.endswith(".patch"):
+                continue
+            path = os.path.join(d, name)
+            if name.startswith("."):
+                F("%s: a hidden patch file (its name starts with a dot) in OUT/patches, which review apply would apply with the others: name each patch as git format-patch does, or remove it" % name)
+                continue
+            try:
+                regular = stat.S_ISREG(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode)
+            except OSError as e:
+                F("%s cannot be read (%s)" % (path, e.strerror or e))
+                continue
+            if not regular:
+                F("%s in OUT/patches is not a regular file (a link or a directory), which review apply passes over: check and apply would see different series" % name)
+                continue
+            found.append(path)
+    finally:
+        os.close(fd)
     return found
 
 patches = patch_inventory(run)
