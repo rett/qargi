@@ -8607,6 +8607,26 @@ class UnresolvedTargets(HookCase):
         for cls in (None, "read-only"):
             self.assertEqual(self.not_refused(bad, None, cls), [], cls)
 
+    def test_a_required_variable_is_bare_only_with_a_plain_message(self):
+        """The bare reading of ${NAME:?msg} took the message up to the first }, though bash reads an escaped \\} as part of it: with S=src in the environment
+        `rm -rf PROJ/${S:?\\}/x}/../.claude` was judged as PROJ/src/x}/../.claude and allowed, while bash removes PROJ/src/../.claude. The form is bare only
+        when the message holds letters, digits, spaces and _ . , - : / alone; anything else keeps it an operator."""
+        e = self.env
+
+        def with_vars():
+            got = e()
+            got["X"], got["S"], got["C"] = "foo", "src", os.path.join(self.top, "plain")
+            return got
+        self.env = with_vars
+        bad = self.fill(("rm -rf {proj}/${{S:?\\}}/x}}/../.claude", "mv {proj}/${{S:?\\}}/x}}/../.claude /tmp/y", "rm -rf {proj}/${{S?\\}}/x}}/../.claude",
+                         "rm -rf {proj}/${{S:?'}}'/x}}/../.claude", "rm -rf {proj}/${{S:?\"}}\"/x}}/../.claude", "rm -rf {proj}/.claude/${{X:?*}}",
+                         "rm -rf {proj}/.claude/${{X:?a;b}}", "cd {proj}/${{S:?\\}}/x}}/.. && rm -rf .claude", "rm -rf {proj}/.claude/${{X:?[a]}}"))
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        ok = self.fill(("cd \"${{C:?}}\" && rm -rf build", "cd ${{C?x}} && rm -rf build", "cd \"${{C:?C is not set}}\" && rm -rf build", "env -C ${{C:?}} rm -rf build",
+                        "rm -rf {proj}/.claude/${{X:?}}", "rm -rf {proj}/.claude/\"${{X?no X}}\"", "rm -rf ${{C:?}}/x", "cd \"${{C:?set C, e.g. /a/b_c-1.2: a dir}}\" && rm -rf build"))
+        self.assertEqual(self.not_allowed(ok), [])
+
 
 
 class OtherRunGlobs(HookCase):

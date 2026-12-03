@@ -241,7 +241,7 @@ git subcommands that change the tree or the repository. A target the shell would
 substitution) is refused when it could name a record file of the run (`> abilit?`, `> $F`, `cp x $D/ability`) or, for a command that makes or replaces
 its file, whenever a variable or a substitution builds the name; a target with a variable the guard cannot resolve (one the environment lacks, one the line
 builds from a substitution, and any expansion with an operator, ${X%x}, ${X:-y}, ${X/a/b}, whatever the line or the environment gives X; a bare $X or ${X}
-the line assigns is read as each value the line gives it, and so is ${X:?msg} or ${X?msg} with no $ or backtick in msg) is judged by its literal head and everything below it
+the line assigns is read as each value the line gives it, and so is ${X:?msg} or ${X?msg} whose msg holds letters, digits, spaces and _ . , - : / alone, with no } after it in the word) is judged by its literal head and everything below it
 (unresolved_root: `rm -rf PROJ/DIR/$X` takes PROJ/DIR, and the skills directory in it, when X is empty); a glob that can name a protected location is refused for a write, and an extglob pattern in the
 target (@(..), *(..), +(..), ?(..), !(..)) is read as * too (extglob_readings), since bash with extglob on matches a name that starts with a dot with it. A directory that only lies above a protected location or the run
 (/tmp, $HOME) is refused as an mv destination, or as the directory cp, install, rsync or ditto copies into, only when something moved or copied into it (each entry of
@@ -2875,15 +2875,19 @@ def glob_root(what, dest, here):
 def operated(m):
     """True when m, a match of VARIABLE, is an expansion with an operator: anything but a bare $NAME or ${NAME} (${X%x}, ${X#y}, ${X:0:0}, ${X/a/b}, ${X:-y},
     ${X^^}, ${X@Q}, ${X[0]}). Its value is not the variable's, whatever the line or the environment gives the name, so it is unresolved for unresolved_root
-    and moved(). ${X:?msg} and ${X?msg} are bare: they are X's value or bash runs nothing; a message that holds a $ or a backtick (an expansion, which
-    runs when bash prints it) keeps the form an operator."""
+    and moved(). ${X:?msg} and ${X?msg} are bare: they are X's value or bash runs nothing, when msg holds letters, digits, spaces and _ . , - : / alone
+    (REQUIRED), and no } is left in the word after it but those of other expansions. Anything else keeps the form an operator: an expansion runs when
+    bash prints the message, and a quoted or escaped } (`${S:?\\}/x}`, `${S:?'}'/x}`) is part of the message for bash, while the word the guard reads has
+    its quotes and backslashes taken out (`${S:?}/x}`): a later } is where bash ends the expansion."""
     if not m.group(0).startswith("${"):
         return False
     req = REQUIRED.fullmatch(m.group(0))
-    return not (req and req.group(1) == m.group(1) and "$" not in req.group(2) and "`" not in req.group(2)) and m.group(0) != "${%s}" % m.group(1)
+    if req and req.group(1) == m.group(1) and "}" not in VARIABLE.sub("", m.string[m.end():]):
+        return False
+    return m.group(0) != "${%s}" % m.group(1)
 
 
-REQUIRED = re.compile(r"\$\{(\w+):?\?([^{}]*)\}")                  # ${NAME:?msg}, ${NAME?msg}: the value of NAME, or bash stops with msg
+REQUIRED = re.compile(r"\$\{(\w+):?\?[A-Za-z0-9 _.,:/-]*\}")       # ${NAME:?msg}, ${NAME?msg} with a plain message: the value of NAME, or bash stops with msg
 
 
 def unresolved_at(word):

@@ -15,6 +15,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The member guard no longer refuses a removal, move or copy over a directory because a directory below it went away while it looked for a project's skills or agents directory (a cleanup beside the call): it said it could not read the directory. One that is gone is skipped; one it cannot read is still refused.
 - The member guard takes a `cd`, `pushd` or `env -C` to a word with an expansion with an operator (`cd PROJ/.claude/${X#foo}`) as a change to a directory it cannot name, so a relative write after it is refused, as after `cd DIR/$X` with `X` unset: it went to the bare value of `X`, so with `X=foo` in the environment `cd PROJ/.claude/${X#foo} && rm -rf skills` was allowed. A cd through any operator form is refused this way, also `cd build/${X%x} && rm -rf out`.
 - The member guard reads `${X:?msg}` and `${X?msg}` as a bare `$X` (bash gives the value of `X` or runs nothing), so `cd "${CLONE:?}" && rm -rf build` stays allowed and `X=skills; rm -rf PROJ/.claude/${X:?}` is refused as with `$X`; a message that holds a `$` or a backtick keeps the form an operator.
+- The member guard reads `${X:?msg}` and `${X?msg}` as a bare `$X` only when the message holds letters, digits, spaces and `_ . , - : /` alone and no `}` follows in the word: with `S=src` in the environment `rm -rf PROJ/${S:?\}/x}/../.claude` was allowed, though bash takes the escaped `}` into the message and removes `PROJ/.claude`.
 
 ## [0.3.16] - 2026-12-02
 
