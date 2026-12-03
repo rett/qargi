@@ -308,6 +308,21 @@ snap14=$(sed -n 's/.*could not update the snapshot \(.*\)\/refs\.before: .*/\1/p
   && [ "$(jq -r .status "$T/s/apply/$id14.json")" = built ]; } \
   && ok "an apply whose new snapshot fails while it is made leaves the snapshot as it was, no temporary file, and a record that says built" \
   || no "snapshot fails: rc=$rc $out; snapshot: $(cmp "$T/snap14.before" "${snap14:-/nonexistent}/refs.before" 2>&1); left: $(find "$T/s" -maxdepth 1 -name 'apply-rec.*')"
+# Resume the built apply with a read error before grep can find the first local ref.
+mkdir "$T/grepshim"
+cat > "$T/grepshim/grep" <<'S'
+#!/usr/bin/env bash
+if [[ $# = 3 && $1 = -q && $2 = '^local ' && $3 = "$FAIL_SNAPSHOT" ]]; then exit 2; fi
+exec "$REAL_GREP" "$@"
+S
+chmod +x "$T/grepshim/grep"
+sha256sum "$R14/refs.before" "$T/s/apply/$id14.json" "$T/s/ref-journal.jsonl" "$T/s/audit.log" > "$T/built14.sums"
+tip14=$(git -C "$A" rev-parse agent/snapfail)
+realgrep=$(command -v grep)
+out=$(PATH=$T/grepshim:$PATH REAL_GREP=$realgrep FAIL_SNAPSHOT=$R14/refs.before $DA review apply "$R14" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -qF "could not read $R14/refs.before" <<<"$out" && sha256sum --check --status "$T/built14.sums" \
+  && [ "$(git -C "$A" rev-parse agent/snapfail)" = "$tip14" ]; } \
+  && ok "a snapshot read error preserves the built record, branch, snapshot, journal and audit log for retry" || no "snapshot read error: rc=$rc $out"
 out=$($DA review apply "$R14" 2>&1); rc=$?
 # the re-run finishes from the record, before it selects the saved copy: the snapshot it writes is the one of the run directory
 { [ $rc = 0 ] && grep -q "finishing it" <<<"$out" && grep -q "^local refs/heads/agent/snapfail $(git -C "$A" rev-parse agent/snapfail)$" "$R14/refs.before" \
@@ -979,9 +994,11 @@ ansurl "$URLA"
 NR_SRC=(--repo-url "$URLA")
 RU1=$(newrun urlrun); [ -f "$RU1/repo.url" ] && [ ! -e "$RU1/repo.path" ] && [ -z "$(jq -r 'select(.run == "'"$RU1"'") | .repo // empty' "$T/s/local-runs.jsonl")" ] || no "(setup) $RU1 is not a run of a URL"
 [ "$(jq -r 'select(.run == "'"$RU1"'") | .project' "$T/s/local-runs.jsonl")" = app ] || no "(setup) the registry names no project for the run of the URL"
+cp "$RU1/refs.before" "$T/url.before"
 out=$(elsewhere review apply "$RU1"); rc=$?
-{ [ $rc = 0 ] && [ "$(git -C "$A" rev-list --count "$dev..agent/urlrun")" = 2 ]; } \
-  && ok "a run of a URL is applied to the project whose repository URL it is" || no "url run: rc=$rc $out"
+{ [ $rc = 0 ] && [ "$(git -C "$A" rev-list --count "$dev..agent/urlrun")" = 2 ] \
+  && cmp -s "$T/url.before" "$T/s/runs/${RU1##*/}/refs.before" && [ "$(jq -r .status "$T/s/apply/${RU1##*/}.json")" = "done" ]; } \
+  && ok "a run of a URL is applied to its project and keeps its remote-only snapshot" || no "url run: rc=$rc $out"
 # the URL is written with a slash the project's does not have, or without the .git: the same repository
 RU2=$(newrun urlsame); ansurl "${URLA%.git}/"
 out=$(elsewhere review apply "$RU2"); rc=$?

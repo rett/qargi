@@ -31,6 +31,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi release finish` refuses a develop merge that adds a line ending to the tag’s last line and appends only a category heading after it. An actual appended entry is required to move that separator, even when develop added an entry earlier in the section.
 - `qargi review apply` writes and checks the replacement for `refs.before` in the lead's state directory, then publishes it with `mv`. When the run is on a different filesystem, `mv` copies the file and an interruption during that copy can leave an incomplete snapshot.
 - A registry or `refs.before` rewrite interrupted by a handled HUP, INT, TERM, PIPE or XFSZ during staging-file creation now removes the file it created before exiting.
+- If `qargi review apply` encounters a read error looking for the first local ref in `refs.before`, it leaves the snapshot step pending and the apply record at `built` for a retry. A snapshot with no local ref still completes the step without a rewrite.
 
 ## [0.3.16] - 2026-12-02
 

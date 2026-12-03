@@ -587,6 +587,8 @@ apply_record() {
     if grep -q '^local ' "$SRC/refs.before"; then
       file_rewrite "$SRC/refs.before" "$DA_STATE" snap_branch "$SRC/refs.before" "$BRANCH" "$tip" \
         || die "could not update the snapshot $SRC/refs.before: $BRANCH was made at ${tip:0:12}; run qargi review apply again to finish it"
+    else
+      [ "$?" -eq 1 ] || fail "could not read $SRC/refs.before. Run qargi review apply again to finish it"
     fi
     apply_mark snapshot
   fi
