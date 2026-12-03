@@ -8306,6 +8306,17 @@ class GitPathspecMatching(HookCase):
         for cls in (None, "read-only"):
             self.assertEqual(self.not_refused(bad, self.clone, cls), [], cls)
 
+    def test_a_descending_range_in_a_class_is_judged_as_the_glob_of_its_literal_head(self):
+        """git matches the first member of a range by itself before it reads the range, so a range that descends still matches that member: [p-a] and
+        [p-\\a] match p, and with an escaped end [s-\\-] matches s. The guard kept only the range, which holds no character, so it found that
+        scripts/setu[p-\\a].sh takes nothing while git rm removes scripts/setup.sh. A descending range is a form the guard does not read: the pathspec is
+        judged as the glob of its literal head. Checked with git ls-files, escaped or not, with --icase-pathspecs too."""
+        bad = ["git rm -- 'scripts/setu[p-\\a].sh'", "git rm -- 'scripts/setu[p-a].sh'", "git clean -f -- 'scripts/[s-\\-]etup.sh'", "git rm -- ':(glob)scripts/setu[p-\\a].sh'",
+               "git checkout -- 'scripts/setu[xp-\\a].sh'", "git restore -- 'scripts/setu[p-\\]].sh'"]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, self.clone, cls), [], cls)
+        self.assertEqual(self.not_allowed(["git rm -- 'src/[a-\\c].c'", "git rm -- 'src/[\\a-c].c'"], self.clone), [])
+
     def test_under_glob_a_double_star_right_after_the_literal_start_is_at_the_start(self):
         """Under :(glob) git compares the text before the first pattern character as a string and matches the rest of the pattern against the rest of the
         path, so a ** right after that text is at the start of what it reads: :(glob)scripts/set**/up.sh matches scripts/setup.sh (**/ there matches no

@@ -2341,7 +2341,7 @@ def ascii_cases(c):
 
 def pathspec_tokens(pattern, glob, literal):
     """The pattern of a pathspec below its literal head as git's wildmatch reads it, as a list of tokens, or None for a form not read here (a class with no
-    end). ("lit", c) is one character, ("one",) is ?, ("class", negated, items) is [...], ("star",) is * (inside one component under :(glob)), ("any",) is a
+    end, a range that descends, which git still matches by its first member). ("lit", c) is one character, ("one",) is ?, ("class", negated, items) is [...], ("star",) is * (inside one component under :(glob)), ("any",) is a
     ** that ends the pattern after a / (any text), ("dirs",) is **/ at the start or after a / (no text, or any text that ends with a /). Under :(glob) git
     compares the text before the first pattern character as a string and matches the rest of the pattern against the rest of the path, so a ** right after
     that text is at the start too (set**/up.sh matches setup.sh). A backslash makes the next character literal, in a class too (\\* is *, [\\]] is ]), and
@@ -2402,6 +2402,8 @@ def pathspec_tokens(pattern, glob, literal):
                         if j >= len(pattern):
                             return None
                         high, j = pattern[j], j + 1
+                    if high < low:
+                        return None                             # a descending range: git still matches its first member ([p-a] matches p)
                 items.append((low, high))
             if j >= len(pattern):
                 return None
