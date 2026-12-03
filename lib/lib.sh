@@ -296,9 +296,10 @@ reg_json() {
 file_rewrite() {
   local f=$1 stage_dir=$2 candidate flags=$-; shift 2
   ( umask 077
-    _fw_tmp='' _fw_size=0
+    _fw_tmp='' _fw_size=0 _fw_interrupted=0
     trap '[ -z "$_fw_tmp" ] || rm -f -- "$_fw_tmp"' EXIT
-    trap 'exit 1' HUP INT TERM PIPE XFSZ
+    # Defer exit until cleanup owns the new name. A failed open must leave an occupied name alone.
+    trap '_fw_interrupted=1' HUP INT TERM PIPE XFSZ
     # Create and open the staging file in one noclobber redirection.
     candidate=$(mktemp -u -- "$stage_dir/${f##*/}.tmp.XXXXXXXXXX") || exit 1
     set -C
@@ -306,6 +307,8 @@ file_rewrite() {
     [[ $flags == *C* ]] || set +C
     [ -f /dev/fd/8 ] && [ ! -L "$candidate" ] && [ "$candidate" -ef /dev/fd/8 ] || exit 1
     _fw_tmp=$candidate
+    trap 'exit 1' HUP INT TERM PIPE XFSZ
+    [ "$_fw_interrupted" = 0 ] || exit 1
     chmod 600 /dev/fd/8 || exit 1
     "$@" || exit 1
     [ ! -L "$_fw_tmp" ] && [ "$_fw_tmp" -ef /dev/fd/8 ] || exit 1

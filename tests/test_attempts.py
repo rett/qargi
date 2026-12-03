@@ -975,6 +975,43 @@ class Attempts(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(registry.read_bytes().endswith(b'{ "run": "/other/qargi.Zzz999", "x": 1 }\nmalformed\n'))
 
+    def test_registry_rewrite_interrupted_after_exclusive_create(self):
+        self.register(verified="old")
+        registry = self.state / "local-runs.jsonl"
+        before = registry.read_bytes()
+        # DEBUG runs before the next command after the exclusive open, while fd 8 owns
+        # the file and the EXIT trap has no name yet. Signal the rewrite subshell itself.
+        r = self.shell("""
+            interrupt_after_open() {
+                if [[ -z ${_fw_tmp:-} && -n ${candidate:-} && $candidate -ef /dev/fd/8 ]]; then
+                    trap - DEBUG
+                    echo 'interrupting open staging file' >&2
+                    kill -TERM "$BASHPID"
+                fi
+            }
+            set -T
+            trap interrupt_after_open DEBUG
+            reg_del "$1" verified
+        """, self.run)
+        self.assertIn("interrupting open staging file", r.stderr)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(registry.read_bytes(), before)
+        self.assertEqual(list(self.state.glob("local-runs.jsonl.tmp.*")), [])
+        r = self.shell('reg_del "$1" verified', self.run)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("verified", json.loads(registry.read_bytes()))
+
+    def test_registry_rewrite_preserves_an_existing_staging_file(self):
+        self.register(verified="old")
+        registry = self.state / "local-runs.jsonl"
+        before = registry.read_bytes()
+        occupied = self.state / "local-runs.jsonl.tmp.occupied"
+        self.write(occupied, b"already here")
+        r = self.shell('mktemp() { echo "$DA_STATE/local-runs.jsonl.tmp.occupied"; }; reg_del "$1" verified', self.run)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(occupied.read_bytes(), b"already here")
+        self.assertEqual(registry.read_bytes(), before)
+
     def test_registry_rewrites_rename_only_a_whole_file(self):
         """reg_del, reg_edit and reg_mark write a whole new registry or none: a write that fails (the file size limit here, as a full file system would),
         with the signal of the limit ignored or not, leaves the registry as it was, byte for byte, and no temporary file; the lines of other runs survive
