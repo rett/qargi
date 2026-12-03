@@ -195,13 +195,21 @@ scrub_in() {
   fi
   echo "scrub: ok"
 }
-# The verdict of a passing scrub is recorded for the series it passed. scrub_series_hash OUT -> the sha256 of the names and contents of OUT/patches/*.patch in order,
-# then of the declared scrub (SCRUB_CMD, SCRUB_TRAILERS and SCRUB_EXTRA, so a changed command or trailer list is never taken as passed). The record is the lead's, in its state directory (the run
-# directory is a member's to write, and the saved copy of a run has none): scrub_ok/RUN-ID holds that hash. `review check` writes it when the scrub passes and removes
-# it when the scrub or the check fails; `review apply` skips the scrub when the record names the series it is about to apply, and runs it otherwise.
+# The verdict of a passing scrub is recorded for the series it passed. scrub_series_hash OUT -> the sha256 of a version line (qargi-scrub-record/2: a record an
+# earlier qargi wrote, under a decoding of the scrub since fixed, never matches), the names and contents of OUT/patches/*.patch in order, then of the declared
+# scrub (SCRUB_CMD, SCRUB_TRAILERS and SCRUB_EXTRA, so a changed command or trailer list is never taken as passed); returns 1 when the patches cannot be listed
+# and hashed whole (find, sort, xargs and sha256sum checked under pipefail), so no record names, and no apply matches, a series read in part. The record is the
+# lead's, in its state directory (the run directory is a member's to write, and the saved copy of a run has none): scrub_ok/RUN-ID holds that hash. `review check`
+# writes it when the scrub passes and removes it when the scrub or the check fails; `review apply` skips the scrub when the record names the series it is about
+# to apply, and runs it otherwise (a hash that cannot be made matches nothing).
 scrub_series_hash() {
-  { ( cd "$1/patches" 2>/dev/null && find . -maxdepth 1 -name '*.patch' -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum ); printf '%s\n%s\n%s\n' "$SCRUB_CMD" "$SCRUB_TRAILERS" "$SCRUB_EXTRA"; } \
-    | sha256sum | cut -d' ' -f1
+  local h
+  h=$(set -o pipefail
+      { printf 'qargi-scrub-record/2\n'
+        ( cd "$1/patches" && find . -maxdepth 1 -name '*.patch' -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum ) || exit 1
+        printf '%s\n%s\n%s\n' "$SCRUB_CMD" "$SCRUB_TRAILERS" "$SCRUB_EXTRA"; } | sha256sum | cut -d' ' -f1) || return 1
+  [[ $h =~ ^[0-9a-f]{64}$ ]] || return 1
+  printf '%s\n' "$h"
 }
 scrub_ok_file() { printf '%s/scrub_ok/%s' "$DA_STATE" "${1##*/}"; }
 scrub_ok_set() { # RUN OUT
@@ -211,7 +219,9 @@ scrub_ok_set() { # RUN OUT
 }
 scrub_ok_clear() { rm -f -- "$(scrub_ok_file "$1")"; }
 scrub_ok_has() { # RUN OUT -> 0 when the record names this series
-  local f; f=$(scrub_ok_file "$1"); [ -f "$f" ] && [ ! -L "$f" ] && [ "$(head -n 1 -- "$f" 2>/dev/null)" = "$(scrub_series_hash "$2")" ]
+  local f h; f=$(scrub_ok_file "$1"); [ -f "$f" ] && [ ! -L "$f" ] || return 1
+  h=$(scrub_series_hash "$2") || return 1
+  [ "$(head -n 1 -- "$f" 2>/dev/null)" = "$h" ]
 }
 # widened_of RUN -> the records `qargi review widen` appended to the lead's registry line of RUN (scope_widened), as a compact JSON list; [] when there are none.
 # review check and review apply give it to review_check.py as QARGI_SCOPE_WIDENED: the paths it adds to the SCOPE of the task block are accepted, and each record is printed.

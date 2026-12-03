@@ -893,6 +893,11 @@ for lm in "longmsg1@review.trailer_policy is reject" "longmsg2@review.reject_tra
   { [ "$(stat -c %s "$T/${lm%%@*}")" -gt 65536 ] && grep -q "^2006:.*"$'\t'"${lm#*@}\$" <<<"$out" && grep -qx 'rc=0' <<<"$out"; } \
     && ok "the trailer policy finds '${lm#*@}' after a message longer than a pipe, with 80 KiB of keys, under the file size limit" || no "long message ${lm%%@*}: $out"
 done
+# the record of a passing scrub names only a series it read whole: a find over the patches that fails while it is hashed leaves no record
+setans '.review.scrub = "exit 0"'; R49=$(newrun hashfind)
+out=$(PATH="$T/failshim:$PATH" FAIL_FIND=" . -maxdepth 1" $DA review check "$R49/out" 2>&1); rc=$?
+[ ! -e "$T/s/scrub_ok/${R49##*/}" ] && ok "a scrub whose series cannot be hashed whole leaves no record of a pass" || no "hash find: rc=$rc $out; record: $(cat "$T/s/scrub_ok/${R49##*/}" 2>&1)"
+$DA local clean "$R49" --discard >/dev/null 2>&1 || rm -rf "$R49"
 setans '.review.trailer_policy = "none"'
 # a report-only run (no patches) is not scrubbed
 setans '.review.scrub = "exit 1"'; mkdir -p "$T/rep2"; printf '# Findings\n\nnone\n\n# Checked\n\nnothing\n\nverdict: accept\n' > "$T/rep2/report.md"; printf '{"status":"DONE","commits":[]}\n' > "$T/rep2/manifest.json"
@@ -983,6 +988,22 @@ sed -i 's/^+b$/+poison/' "$R54"/out/patches/0001-*.patch
 out=$($DA review apply "$R54" 2>&1); rc=$?
 { [ $rc != 0 ] && grep -q '^scrub: FAIL' <<<"$out" && [ "$(runs)" = 2 ] && [ "$(heads)" = "$h1" ] && [ ! -e "$R54/applied" ]; } \
   && ok "a series changed after a passing check into one the scrub refuses: apply refuses, nothing changed" || no "apply poison: rc=$rc runs=$(runs) $out"
+# the record of a passing check is versioned: one an earlier qargi wrote (its digest had no version line, and its scrub was decoded in a way since fixed) never
+# lets an apply skip the scrub. A run with no lifecycle record (the only kind whose apply takes a record), the record written as that qargi wrote it, and a
+# scrub that now refuses (a file it looks for exists): apply runs the scrub and refuses
+FLAG=$T/scrub-flag; rm -f "$FLAG"
+setans '.review.scrub = "echo ran >> '"$CNT"'; test ! -e '"$FLAG"'"'; : > "$CNT"
+R54L=$(newrun applyrecord); id54=${R54L##*/}
+jq -c --arg r "$(readlink -f "$R54L")" 'if .run == $r then del(.lifecycle) else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"
+scmd=$(jq -c --arg r "$(readlink -f "$R54L")" 'select(.run == $r) | .answers.review.scrub' "$T/s/local-runs.jsonl")
+mkdir -p "$T/s/scrub_ok"
+{ ( cd "$R54L/out/patches" && find . -maxdepth 1 -name '*.patch' -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum ); printf '%s\n%s\n%s\n' "$scmd" none '[]'; } \
+  | sha256sum | cut -d' ' -f1 > "$T/s/scrub_ok/$id54"
+: > "$FLAG"; h1=$(heads)
+out=$($DA review apply "$R54L" 2>&1); rc=$?
+{ [ $rc != 0 ] && grep -q '^scrub: FAIL' <<<"$out" && ! grep -q 'scrub: skipped' <<<"$out" && [ "$(heads)" = "$h1" ] && [ ! -e "$R54L/applied" ]; } \
+  && ok "a scrub record an earlier qargi wrote never lets apply skip the scrub: it runs and refuses" || no "apply with an earlier record: rc=$rc $out"
+rm -f "$FLAG"; $DA local clean "$R54L" --discard >/dev/null 2>&1 || rm -rf "$R54L"
 # a member's apply never runs the lead's scrub
 : > "$CNT"; R55=$(newrun applymember)
 out=$(QARGI_MEMBER_RUN=$R55 $DA review apply "$R55" 2>&1); rc=$?

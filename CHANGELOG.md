@@ -18,6 +18,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A `review.scrub` given as a list of words runs as that list, each word its own argument: the words were joined into one, so the command never ran, and when the joined word held a `=` the scrub passed.
 - The trailer policy of the take-in scrub reads a commit message, the list of the commits and the keys of `review.reject_trailers` whole when they are longer than a pipe and no temporary file can be made, and fails on a message it cannot read: such a message went through a temporary file whose failed write read as a message with no trailer.
 - `qargi review check` fails an `OUT/patches` that is a link or not a directory: it read the patches through a link below which `qargi review apply` and the scrub list nothing, and took a `patches` that is a file for a run with no patches.
+- The record of a passing take-in scrub is versioned and names only a series hashed whole: a record an earlier version wrote, or one made while the patches could not be listed, could let `qargi review apply` of a run without a lifecycle record skip the scrub.
 
 ## [0.3.17] - 2026-12-02
 
