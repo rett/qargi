@@ -10,6 +10,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi review apply` stages the new `refs.before` of a run in the lock directory of the apply (`apply/RUN-ID.json.run` in the lead's state) instead of loose in `apply/`: the staged file that an apply killed with SIGKILL leaves is removed by the next apply of the run or by `qargi local clean` of it, where it stayed for good.
 - `qargi review check` and `qargi review widen` count a call as a member's when the TMP directories in the lead's registry of runs cannot be read: a read that failed took the call for the lead's, so the check ran the scrub and the other lead-only steps and widen went on.
 - The trailer policy of the take-in scrub fails when the list of the commits of the series, the message of a commit or the keys of `review.reject_trailers` cannot be read: a read that failed part way passed the commits and keys it had not read.
+- The take-in scrub fails when `review.scrub` or `review.trailer_policy` of the run cannot be read: a read that failed passed the run unscrubbed, or ran the part of the command that was read.
 
 ## [0.3.17] - 2026-12-02
 

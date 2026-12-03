@@ -48,14 +48,18 @@ member_call() {
 # scrub_declared RUN -> 0 when the lead's registry holds, for the run, a take-in scrub (review.scrub) or a trailer policy (review.trailer_policy reject).
 # The answers are the copy `local prepare` took into the registry, never the stored project's file; a run with no copy has none.
 # SCRUB_CMD gets the command (a JSON string or list of words), SCRUB_TRAILERS the policy, SCRUB_EXTRA the trailer keys review.reject_trailers adds to the
-# built-in two (a JSON list of strings; they count only under the policy reject).
+# built-in two (a JSON list of strings; they count only under the policy reject). Each read is checked: one that fails declares a scrub that fails (SCRUB_ERR
+# says which read, and scrub_in fails on it before anything else), never a run with no scrub.
 scrub_declared() {
-  local a
-  SCRUB_CMD='' SCRUB_TRAILERS=none SCRUB_EXTRA='[]'
+  local a rr
+  SCRUB_CMD='' SCRUB_TRAILERS=none SCRUB_EXTRA='[]' SCRUB_ERR=''
   reg_load; reg_has "$1" || return 1
-  a=$(reg_json "$1" 'if (.answers | type) == "object" then .answers else empty end'); [ -n "$a" ] || return 1
-  SCRUB_CMD=$(jq -c '(.review? // {}) | objects | .scrub // empty' <<<"$a" 2>/dev/null) || SCRUB_CMD=''
-  SCRUB_TRAILERS=$(jq -r '(.review? // {}) | objects | .trailer_policy // "none"' <<<"$a" 2>/dev/null) || SCRUB_TRAILERS=none
+  reg_rp rr "$1" || return 1
+  a=$(jq -c 'if (.answers | type) == "object" then .answers else empty end' <<<"${LRUNS[$rr]}" 2>/dev/null) \
+    || { SCRUB_ERR="could not read the answers of the run in the lead's registry"; return 0; }
+  [ -n "$a" ] || return 1
+  SCRUB_CMD=$(jq -c '(.review? // {}) | objects | .scrub // empty' <<<"$a" 2>/dev/null) || { SCRUB_ERR="could not read review.scrub of the run"; return 0; }
+  SCRUB_TRAILERS=$(jq -r '(.review? // {}) | objects | .trailer_policy // "none"' <<<"$a" 2>/dev/null) || { SCRUB_ERR="could not read review.trailer_policy of the run"; return 0; }
   SCRUB_EXTRA=$(jq -c '(.review? // {}) | objects | .reject_trailers // [] | if type == "array" then . else ["?"] end' <<<"$a" 2>/dev/null) || SCRUB_EXTRA='["?"]'
   [ -n "$SCRUB_CMD" ] || [ "$SCRUB_TRAILERS" = reject ]
 }
@@ -96,6 +100,7 @@ scrub_run() {
 scrub_in() {
   local run=$1 out=$2 tmp=$3 files=$4 repo base sha tip c hit why text rc=0 p revs msg
   local -a patches=() cmd
+  [ -z "${SCRUB_ERR:-}" ] || { echo "scrub: FAIL $SCRUB_ERR"; return 1; }
   repo=$(reg_get "$run" repo); base=$(reg_get "$run" base)
   [ -n "$repo" ] || { echo "scrub: FAIL the registry names no local repository for the run"; return 1; }
   if [ "$(reg_json "$run" 'has("lifecycle")')" = true ]; then
@@ -132,8 +137,18 @@ scrub_in() {
     done <<<"$revs"
   fi
   if [ -n "$SCRUB_CMD" ]; then
-    if [ "$(jq -r 'type' <<<"$SCRUB_CMD")" = array ]; then mapfile -d '' -t cmd < <(jq -j '.[], "\u0000"' <<<"$SCRUB_CMD")
-    else cmd=(bash -c "$(jq -r '.' <<<"$SCRUB_CMD")"); fi
+    # the command is read whole, each read checked, before it runs: a read that fails is a failed scrub, never a shorter or an empty command that passes
+    local ctype cfd cpid
+    ctype=$(jq -r 'type' <<<"$SCRUB_CMD" 2>/dev/null) || { echo "scrub: FAIL could not read review.scrub"; return 1; }
+    if [ "$ctype" = array ]; then
+      exec {cfd}< <(jq -j '.[], "\u0000"' <<<"$SCRUB_CMD" 2>/dev/null) || { echo "scrub: FAIL could not read review.scrub"; return 1; }
+      cpid=$!
+      mapfile -d '' -t cmd <&"$cfd"; exec {cfd}<&-
+      wait "$cpid" || { echo "scrub: FAIL could not read review.scrub"; return 1; }
+    else
+      text=$(jq -r '.' <<<"$SCRUB_CMD" 2>/dev/null) || { echo "scrub: FAIL could not read review.scrub"; return 1; }
+      cmd=(bash -c "$text")
+    fi
     text=$(run_clean "$tmp/t" env QARGI_SCRUB_BASE="$sha" QARGI_SCRUB_TIP="$tip" "${cmd[@]}" </dev/null 2>&1) || rc=$?
     if [ "$rc" != 0 ]; then text=$(scrub_first_lines "$text"); echo "scrub: FAIL ${text:-exit $rc, no output}"; return 1; fi
   fi
@@ -740,7 +755,7 @@ case $verb in
     # the lead runs, so the lead's apply made from a directory in a run (member_call) still runs it; the guard refuses a member `review apply`.
     if scrub_declared "$RUN"; then
       if [ -n "${QARGI_MEMBER_RUN:-}" ]; then echo "scrub: not run (a member's apply; the lead's apply runs it)"
-      elif [ "$LC_SCHEMA" != true ] && scrub_ok_has "$RUN" "$AP"; then echo "scrub: skipped (review check passed it for this series)"
+      elif [ "$LC_SCHEMA" != true ] && [ -z "$SCRUB_ERR" ] && scrub_ok_has "$RUN" "$AP"; then echo "scrub: skipped (review check passed it for this series)"
       else
         text=$(scrub_run "$RUN" "$AP" "$SRC") || { echo "$text"; die "the declared scrub refuses the series: nothing was applied"; }
         echo "$text"

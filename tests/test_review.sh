@@ -802,6 +802,17 @@ for fk in 'GIT@rev-list --reverse@could not list the commits of the series' 'GIT
     && ok "a $fwant that fails part way fails the trailer policy, and leaves no pass recorded" || no "trailer read $fwant: rc=$rc $out"
   $DA local clean "$R49" --discard >/dev/null 2>&1 || rm -rf "$R49"
 done
+# the declared scrub is read whole: a read of review.scrub that fails is a scrub that fails, never no scrub (the run was passed unscrubbed) and never the part
+# of the command that was read (its first line ran alone, and passed)
+MK2=$T/scrub-ran2
+for fk in '.scrub // empty@could not read review.scrub of the run' ' -r . @could not read review.scrub'; do
+  rm -f "$MK2"; jq --arg c "echo first; touch $MK2"$'\n'"exit 7" '.review.scrub = $c' "$AF0" > "$AF.new" && mv "$AF.new" "$AF"
+  R49=$(newrun readscrub)
+  out=$(PATH="$T/failshim:$PATH" FAIL_JQ="${fk%%@*}" $DA review check "$R49/out" 2>&1); rc=$?
+  { [ $rc = 1 ] && [ "$(scrubs "$out")" = 1 ] && grep -qx "scrub: FAIL ${fk#*@}" <<<"$out" && [ ! -e "$MK2" ] && [ ! -e "$T/s/scrub_ok/${R49##*/}" ]; } \
+    && ok "a read of review.scrub ('${fk%%@*}') that fails fails the scrub, and nothing of the command runs" || no "scrub read '${fk%%@*}': rc=$rc $out"
+  $DA local clean "$R49" --discard >/dev/null 2>&1 || rm -rf "$R49"
+done
 setans '.review.trailer_policy = "none"'
 # a report-only run (no patches) is not scrubbed
 setans '.review.scrub = "exit 1"'; mkdir -p "$T/rep2"; printf '# Findings\n\nnone\n\n# Checked\n\nnothing\n\nverdict: accept\n' > "$T/rep2/report.md"; printf '{"status":"DONE","commits":[]}\n' > "$T/rep2/manifest.json"
