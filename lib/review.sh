@@ -24,26 +24,34 @@ if [ "${1:-}" = check ] && [ -n "${QARGI_MEMBER_RUN:-}" ]; then export DA_NOSETU
 . "$(dirname "$0")/lib.sh"
 git() { command git "$@" 7>&-; }
 
-# member_call -> 0 when this call is a member's, 1 when it is the lead's. A member started by `qargi local run` carries QARGI_MEMBER_RUN; one that works in the lead's
-# own session (no local run) does not, so the call also counts as a member's when its current directory is in a run `qargi local prepare` made (the clone, OUT or the
-# run directory: marshal_refs.in_member_run) or in the TMP the lead's registry names for a run. A test that cannot be made counts as a member's: the lead-only effects
-# of a check (the lease, the history, the scrub) are skipped, never done on a doubt.
+# member_call -> 0 when this call is a member's, 1 when it is the lead's, 2 when that cannot be told. A member started by `qargi local run` carries QARGI_MEMBER_RUN;
+# one that works in the lead's own session (no local run) does not, so the call also counts as a member's when its current directory is in a run `qargi local prepare`
+# made (the clone, OUT or the run directory: marshal_refs.in_member_run) or in the TMP the lead's registry names for a run. A test that cannot be made (a read of the
+# registry, a TMP that cannot be resolved, a test that does not run) is 2, which the caller refuses (member_call_refuse): never the lead's on a doubt, and never a
+# member's check passed on a read that failed.
 member_call() {
   local mrc=0 here t tmps
+  local -a tl=()
   [ -z "${QARGI_MEMBER_RUN:-}" ] || return 0
   python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 1)' "$(dirname "$0")" 2>/dev/null || mrc=$?
-  [ "$mrc" = 1 ] || return 0
-  here=$(pwd -P 2>/dev/null) || return 0
+  case $mrc in 0) return 0;; 1) ;; *) return 2;; esac
+  here=$(pwd -P 2>/dev/null) || return 2
   [ -f "$DA_STATE/local-runs.jsonl" ] || return 1
-  # the TMPs of the registry, read whole first: a read that fails is a test that cannot be made (a member's), never a registry with no TMP in it
-  tmps=$(jq -Rr 'fromjson? | select(type == "object") | .tmpdir | strings | select(startswith("/"))' "$DA_STATE/local-runs.jsonl" 2>/dev/null) || return 0
-  while IFS= read -r t; do
-    [ -n "$t" ] || continue
-    t=$(readlink -m -- "$t" 2>/dev/null) && [ -n "$t" ] || continue
+  # the TMPs of the registry, read whole first and split in memory (a here-string longer than a pipe goes through a temporary file, whose write can fail and
+  # leave no TMP to compare): a read that fails is a test that cannot be made, never a registry with no TMP in it
+  tmps=$(jq -Rr 'fromjson? | select(type == "object") | .tmpdir | strings | select(startswith("/"))' "$DA_STATE/local-runs.jsonl" 2>/dev/null) || return 2
+  local IFS=$'\n' -
+  set -f
+  # shellcheck disable=SC2206  # the split is the point: a line break is the only separator (IFS) and no pattern is expanded (set -f)
+  tl=($tmps)
+  for t in ${tl[@]+"${tl[@]}"}; do
+    t=$(readlink -m -- "$t" 2>/dev/null) && [ -n "$t" ] || return 2
     case $here in "$t"|"$t"/*) return 0;; esac
-  done <<<"$tmps"
+  done
   return 1
 }
+# member_call_refuse VERB: the refusal of a call member_call cannot classify (status 2); nothing was done
+member_call_refuse() { fail "$1: cannot tell whether this call is a member's or the lead's (the lead's registry of runs or its TMP directories cannot be read): nothing was done"; }
 
 # scrub_declared RUN -> 0 when the lead's registry holds, for the run, a take-in scrub (review.scrub) or a trailer policy (review.trailer_policy reject).
 # The answers are the copy `local prepare` took into the registry, never the stored project's file; a run with no copy has none.
@@ -205,7 +213,8 @@ if [ "$verb" = check ]; then
       break;;
     esac
   done
-  MCALL=''; ! member_call || MCALL=1
+  MCALL=''; mcrc=0; member_call || mcrc=$?
+  case $mcrc in 0) MCALL=1;; 1) ;; *) member_call_refuse "review check";; esac
   CLASS_RUN=''   # set below only for the lead's check of a run of its registry: an inherited value never names the run whose records are read
   if [ -z "$MCALL" ] && [ -n "$SRUN" ] && [ -f "$SRUN/refs.before" ] && [ -f "$SRUN/ability" ]; then
     reg_load
@@ -339,7 +348,9 @@ if [ "$verb" = widen ]; then
   done
   [ -n "${WRUN%/}" ] && [ ${#WADD[@]} -gt 0 ] && [ -n "$WHY_SET" ] || usage_die "$WUSE"
   # the lead's: the guard refuses the verb to a member, and so does the verb itself, for the member mark and for a call made from a directory in a run
-  if [ -n "${QARGI_MEMBER_RUN:-}" ] || member_call; then refuse widen-lead-only verb="review widen"; fi
+  [ -z "${QARGI_MEMBER_RUN:-}" ] || refuse widen-lead-only verb="review widen"
+  mcrc=0; member_call || mcrc=$?
+  case $mcrc in 0) refuse widen-lead-only verb="review widen";; 1) ;; *) member_call_refuse "review widen";; esac
   WRUN=${WRUN%/}
   [ -d "$WRUN" ] && [ ! -L "$WRUN" ] || fail "$WRUN is not a run directory (a link, or no such directory): nothing was changed"
   RUN=$(readlink -f -- "$WRUN") || fail "no such run directory: $WRUN"

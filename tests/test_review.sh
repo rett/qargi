@@ -212,10 +212,10 @@ setans() { jq "$1" "$AF0" > "$AF.new" && mv "$AF.new" "$AF"; }   # the stored an
 rorun() { $DA local prepare --repo "$A" --base develop --slug "$1" --scratch "$T/scr" --role review | sed -n 's/^RUN=//p'; }   # a read-only run (review)
 MSG=$T/message.md; printf '# Findings\n\nnone: if n > 0 the line is fine\n\ngit push is only text here\n\nverdict: accept\n' > "$MSG"   # the final message of a read-only run
 dev=$(git -C "$A" rev-parse develop); h0=$(heads)
-# A read that fails part way: the stub of TOOL (git, find, jq), first on PATH, runs the real one and, when its arguments hold FAIL_<TOOL>, passes on only the first
+# A read that fails part way: the stub of TOOL (git, find, jq, readlink), first on PATH, runs the real one and, when its arguments hold FAIL_<TOOL>, passes on only the first
 # record of what it printed (sorted, NUL-separated, for find) and exits 3, as a read cut off by an I/O error would. A verb must refuse, never take the part for the whole.
 mkdir -p "$T/failshim"
-for tool in git find jq; do
+for tool in git find jq readlink; do
   { printf '#!/usr/bin/env bash\nreal=%q\ntool=%q\nwant=${FAIL_%s:-}\n' "$(command -v "$tool")" "$tool" "${tool^^}"
     cat <<'S'
 if [ -n "$want" ] && [[ " $* " == *"$want"* ]]; then
@@ -903,15 +903,27 @@ out=$(QARGI_MEMBER_RUN=$R42 $DA review check "$R42/out" 2>&1); rc=$?
   && ok "and neither does a member's check make the checkout for a trailer policy" || no "member check, policy: rc=$rc $out"
 out=$($DA review check "$R42/out" 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q '^scrub: FAIL' <<<"$out" && [ -e "$MK" ]; } && ok "the lead's check of the same run does run the scrub" || no "lead check: rc=$rc $out"
-# whether the call is a member's: a read of the TMPs of the registry that fails is a test that cannot be made, so the call counts as a member's (no lead-only
-# effect, no scrub), never as one made outside every TMP
+# whether the call is a member's: a read of the TMPs of the registry that fails (jq), or a TMP that cannot be resolved (readlink), is a test that cannot be made:
+# the call is refused, with no scrub and no lead-only effect, never taken for the lead's (nor passed as a member's)
 rm -f "$MK"; R42J=$(newrun memberjq)
 out=$(PATH="$T/failshim:$PATH" FAIL_JQ=.tmpdir $DA review check "$R42J/out" 2>&1); rc=$?
-{ [ $rc = 0 ] && grep -qx "scrub: not run (a member's structural check; the lead's check runs it)" <<<"$out" && [ ! -e "$MK" ]; } \
-  && ok "a call whose read of the registry's TMPs fails counts as a member's: no scrub and no lead-only effect" || no "member_call read failure: rc=$rc $out"
+{ [ $rc != 0 ] && grep -q "cannot tell whether this call is a member's" <<<"$out" && ! grep -q '^scrub: ok' <<<"$out" && [ ! -e "$MK" ]; } \
+  && ok "a check whose read of the registry's TMPs fails is refused: no scrub and no lead-only effect" || no "member_call read failure: rc=$rc $out"
 out=$(PATH="$T/failshim:$PATH" FAIL_JQ=.tmpdir $DA review widen "$R42J" --scope extra --why "a read that fails" 2>&1); rc=$?
-{ [ $rc = 1 ] && grep -q "refused \[widen-lead-only\]" <<<"$out" && [ "$(jq -c --arg r "$(readlink -f "$R42J")" 'select(.run == $r) | .scope_widened // []' "$T/s/local-runs.jsonl")" = '[]' ]; } \
+{ [ $rc = 1 ] && grep -q "cannot tell whether this call is a member's" <<<"$out" && [ "$(jq -c --arg r "$(readlink -f "$R42J")" 'select(.run == $r) | .scope_widened // []' "$T/s/local-runs.jsonl")" = '[]' ]; } \
   && ok "and review widen refuses such a call, with nothing recorded" || no "widen on a failed read: rc=$rc $out"
+tmpd=$(jq -r --arg r "$(readlink -f "$R42J")" 'select(.run == $r) | .tmpdir' "$T/s/local-runs.jsonl"); mkdir -p "$tmpd"
+out=$(cd "$tmpd" && PATH="$T/failshim:$PATH" FAIL_READLINK="-m -- $tmpd" $DA review check "$R42J/out" 2>&1); rc=$?
+{ [ $rc != 0 ] && grep -q "cannot tell whether this call is a member's" <<<"$out" && [ ! -e "$MK" ]; } \
+  && ok "a check made in a TMP of the registry that cannot be resolved is refused, never taken for the lead's" || no "member_call readlink failure: rc=$rc $out"
+# the TMPs are split in memory: a here-string as long as a registry's TMPs of more than a pipe's capacity went through a temporary file, which the file size
+# limit fails, and no TMP was compared (the call made in the last one was taken for the lead's)
+mkdir -p "$T/bigtmp/s"; pad=$(printf 'y%.0s' {1..200})
+jq -nc --arg t "$T/bigtmp/t" --arg pad "$pad" 'range(400) | {run: ("/nonexistent/qargi.mc" + tostring), tmpdir: ($t + tostring + "/" + $pad)}' > "$T/bigtmp/s/local-runs.jsonl"
+mkdir -p "$T/bigtmp/t399/$pad"
+out=$(cd "$T/bigtmp/t399/$pad" && QARGI_STATE=$T/bigtmp/s DA_NOSETUP=1 bash -c 'trap "" XFSZ; ulimit -f 1; . "${0%/*}/lib.sh"; eval "$(sed -n "/^member_call() {/,/^}/p" "$0")"; member_call; echo "member_call=$?"' "${DA%/bin/qargi}/lib/review.sh" 2>&1); rc=$?
+{ [ "$(stat -c %s "$T/bigtmp/s/local-runs.jsonl")" -gt 65536 ] && grep -qx 'member_call=0' <<<"$out"; } \
+  && ok "a call made in a TMP of a registry larger than a pipe is a member's under the file size limit" || no "member_call large registry: rc=$rc $out"
 # --- review apply re-runs the declared scrub unless a passing `review check` recorded the same series; a failing scrub refuses before anything is made
 CNT=$T/scrub-count; : > "$CNT"; runs() { wc -l < "$CNT" | tr -d ' '; }
 setans '.review.scrub = "echo ran >> '"$CNT"'; echo stray debug line; exit 3"'
