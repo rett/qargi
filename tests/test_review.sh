@@ -1068,6 +1068,23 @@ o=$(ulimit -c 0; ulimit -f 1; widen "$RW1" --scope docs --why "x"); r=$?
   && ok "and so does one whose writer the signal of the file size limit ends" \
   || no "widen, write ended by SIGXFSZ: rc=$r $o; registry: $(cmp "$T/wreg.before" "$T/s/local-runs.jsonl" 2>&1); left: $(find "$T/s" -maxdepth 1 -name 'local-runs.jsonl.tmp*')"
 rm -f "$T/wreg.before" "$T"/s/local-runs.jsonl.tmp*
+# a read of the registry that fails midway (a cat shim gives the lines up to the run's and then fails, as a read error of the file system would end it) is never
+# taken for its end: the rewrite of the prefix is not renamed over the registry, which keeps the lines of the runs after it, and no temporary file is left
+mkdir -p "$T/catshim"; REALCAT=$(command -v cat)
+printf '#!/usr/bin/env bash\nREALCAT=%q\n' "$REALCAT" > "$T/catshim/cat"
+cat >> "$T/catshim/cat" <<'S'
+if [ -n "${CAT_FAIL_FILE:-}" ] && [ "${!#}" = "$CAT_FAIL_FILE" ]; then awk -v p="$CAT_FAIL_AT" '{ print } index($0, p) { exit }' "$CAT_FAIL_FILE"; exit 1; fi
+exec "$REALCAT" "$@"
+S
+chmod +x "$T/catshim/cat"
+[ "$(grep -n -F "\"run\":\"$(readlink -f "$RW1")\"" "$T/s/local-runs.jsonl" | cut -d: -f1)" -lt "$(wc -l < "$T/s/local-runs.jsonl")" ] || no "(setup) the line of $RW1 is the registry's last"
+cp "$T/s/local-runs.jsonl" "$T/wreg.before"; w0=$(wstate "$RW1")
+o=$(PATH=$T/catshim:$PATH CAT_FAIL_FILE=$T/s/local-runs.jsonl CAT_FAIL_AT="$(readlink -f "$RW1")" widen "$RW1" --scope docs --why "x"); r=$?
+{ [ $r = 1 ] && grep -q "could not record the widened scope in $T/s/local-runs.jsonl: nothing was changed" <<<"$o" && cmp -s "$T/wreg.before" "$T/s/local-runs.jsonl" \
+  && [ -z "$(find "$T/s" -maxdepth 1 -name 'local-runs.jsonl.tmp*')" ] && [ "$(wstate "$RW1")" = "$w0" ]; } \
+  && ok "review widen whose read of the registry fails midway leaves the registry byte for byte, the run and the audit log as they were and no temporary file" \
+  || no "widen, failed read: rc=$r $o; registry: $(cmp "$T/wreg.before" "$T/s/local-runs.jsonl" 2>&1); left: $(find "$T/s" -maxdepth 1 -name 'local-runs.jsonl.tmp*')"
+rm -f "$T/wreg.before" "$T"/s/local-runs.jsonl.tmp*
 # the widening: recorded with who, when, the old and the new scope and the reason; a path inside the scope already is named, not added
 out=$(QARGI_LEAD=lead-a widen "$RW1" --scope docs --scope ./man/a.1 --scope internal/a.go --why "the docs and the manual page describe the period rule"); rc=$?
 rec=$(regline "$RW1" | jq -c '.scope_widened')

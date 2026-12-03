@@ -314,21 +314,28 @@ file_rewrite() {
 }
 fw_line() { local LC_ALL=C; printf '%s\n' "$1" >&8 || exit 1; _fw_size=$((_fw_size + ${#1} + 1)); }   # LC_ALL=C: ${#1} counts bytes
 # reg_rewrite [--hit] FN [ARGS...] -> the lead's registry rewritten under its lock (file_rewrite): FN ARGS... is called for each line with `line` set to it, and
-# the line written is `line` as FN leaves it, none when FN sets drop=1; FN sets hit=1 on a line it changed. A non-zero status of FN, or with --hit no line hit,
-# leaves the registry as it was (non-zero). The caller sees that the registry exists: a missing one is a failure here.
+# the line written is `line` as FN leaves it, none when FN sets drop=1; FN sets hit=1 on a line it changed. A non-zero status of FN, a read of the registry
+# that fails, or with --hit no line hit, leaves the registry as it was (non-zero). The caller sees that the registry exists: a missing one is a failure here.
 reg_rewrite() {
   local f=$DA_STATE/local-runs.jsonl
   ( flock 9 || exit 1; file_rewrite "$f" _reg_lines "$f" "$@" ) 9> "$f.lock"
 }
 _reg_lines() { # FILE [--hit] FN [ARGS...]
-  local f=$1 need=0 hits=0 line drop hit; shift
+  local f=$1 need=0 hits=0 line drop hit in rd rc=0; shift
   if [ "$1" = --hit ]; then need=1; shift; fi
+  # read takes a read error for the end of the file, so the lines come from cat, whose status is checked once they are read: a registry read only in part is
+  # never written back as the whole of it
+  exec {in}< <(cat -- "$f") || return 1
+  rd=$!
   while IFS= read -r line || [ -n "$line" ]; do
     drop=0 hit=0
-    "$@" || return 1
+    "$@" || { rc=1; break; }
     hits=$((hits + hit))
     [ "$drop" = 1 ] || fw_line "$line"
-  done < "$f" || return 1
+  done <&"$in" || rc=1
+  exec {in}<&-
+  wait "$rd" || rc=1
+  [ "$rc" = 0 ] || return 1
   [ "$need" = 0 ] || [ "$hits" -gt 0 ]
 }
 # _reg_run_of -> the run a registry line names (a string), or nothing (a line that is no JSON object, or has no run)
