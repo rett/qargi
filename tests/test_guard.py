@@ -8794,6 +8794,33 @@ class UnresolvedTargets(HookCase):
         self.assertEqual(self.not_allowed(ok), [])
         self.assertEqual(self.not_allowed(["rm -rf $U", "rm -rf build/$X", "rm -rf w/src/$X"], self.clone), [])
 
+    def test_a_name_set_from_a_substitution_is_unknown_as_a_whole_target(self):
+        """A name the line sets from a command substitution, or in any form the guard cannot read, is unknown, and a write target that is only that name is
+        judged at the directory the shell is in: `X=$(echo PROJ); rm -rf $X` from a directory that holds PROJ, and `X=$(echo skills); cd PROJ/.claude && rm -rf $X`,
+        are refused, in each form of the assignment, of the target and of the command."""
+        e = self.env
+
+        def with_x():
+            got = e()
+            got["X"] = "harmless"
+            return got
+        self.env = with_x
+        sets = ("X=$(echo skills)", "X=`echo skills`", "X=\"$(echo skills)\"", "export X=$(echo skills)", "declare X=$(echo skills)", "local X=$(echo skills)",
+                "readonly X=$(echo skills)", "X=$(<f)", "X=${{Y:-skills}}", "X=$Y", "X=s$(echo kills)", "{{ X=$(echo skills); }}", "X=$(echo skills) || true",
+                "X=a; X+=$(echo b)", "read X", ". ./f")
+        targets = ("rm -rf $X", "rm -rf \"$X\"", "rm -rf ${{X}}", "rm -rf ./$X", "rm -rf $X/", "rm -rf -- $X", "mv $X /tmp/y", "find $X -delete", "touch $X",
+                   "echo x > $X", "cp -r a $X", "ln -sf /x $X", "chmod -R 0 $X", "rsync -a --delete a/ $X", "git rm -r $X")
+        bad = [s + "; cd {proj}/.claude && " + t for s in sets for t in targets[:1]] + ["X=$(echo skills); cd {proj}/.claude && " + t for t in targets]
+        bad += ["cd {proj}/.claude && X=$(echo skills) && rm -rf $X", "if X=$(echo skills); then cd {proj}/.claude && rm -rf $X; fi",
+                "X=$(echo skills); pushd {proj}/.claude && rm -rf $X", "X=$(echo skills); (cd {proj}/.claude && rm -rf $X)", "cd {proj} && X=$(echo .claude); rm -rf $X",
+                "cd {proj}/.claude/skills/s && X=$(echo f); rm -rf $X"]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(self.fill(bad), None, cls), [], cls)
+        top = self.fill(("X=$(echo proj); rm -rf $X", "X=$(echo {proj}); rm -rf $X", "X=$(echo {proj}); mv $X /tmp/y", "X=`echo proj`; rm -rf \"$X\""))
+        self.assertEqual(self.not_refused(top, self.top), [])
+        ok = self.fill(("X=$(echo build); rm -rf $X", "T=$(mktemp -d); rm -rf $T", "X=$(echo a); cd {top}/plain && rm -rf $X"))
+        self.assertEqual(self.not_allowed(ok), [])
+
     def test_a_line_that_sources_a_file_makes_its_names_unknown(self):
         """A file a line sources (`.`, `source`) may set any variable, so with X=foo in the environment `. ./f; rm -rf PROJ/.claude/$X` was judged as
         PROJ/.claude/foo and allowed while the file may set X to skills. On a line that sources a file every name is unknown."""
