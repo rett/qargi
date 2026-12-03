@@ -3930,8 +3930,8 @@ class TrimmedExpansions(HookCase):
                       G.join_assignments(G.line_assignments("read work"), G.line_assignments("work=fixture"))):
                 out.append(("work" in t, G.unknown_name(G.VARIABLE.match("$work"), t), G.with_assigned("$work", t.reads)))
             return out
-        for known, unknown, reads in self.J.run(check):
-            self.assertFalse(known)
+        for n, (known, unknown, reads) in enumerate(self.J.run(check)):
+            self.assertEqual(known, n >= 2, n)                  # a join keeps the plain value of one line as a candidate for a write (and the name unknown)
             self.assertTrue(unknown)
             self.assertIn("fixture", reads)
         bad = ["work=%s; cat $work/marshal_ed25519; read work", "cat $work/marshal_ed25519; work=%s; read -r work", "read work < f; work=%s; cat $work/marshal_ed25519",
@@ -8698,6 +8698,28 @@ class UnresolvedTargets(HookCase):
         for cls in (None, "read-only"):
             self.assertEqual(self.not_refused(bad, None, cls), [], cls)
         self.assertEqual(self.not_allowed(self.fill(("X=build; bash -c 'rm -rf {proj}/$X'", "X=build; bash -c 'read X; rm -rf {top}/plain/$X'"))), [])
+
+    def test_a_name_one_joined_line_gives_a_value_and_the_other_makes_unknown_is_judged_both_ways(self):
+        """join_assignments took a name that either line makes unknown as unknown in both and dropped the plain value the other line gives it, so
+        `X=$(echo a); bash -c 'X=PROJ/.claude/skills; rm -rf "$X"'` was judged as a removal through a variable the guard cannot resolve, from the run's clone,
+        and allowed, while the string removes the skills. The joined name keeps that value as a candidate for a write and stays unknown, and a write is
+        refused when either reading refuses it."""
+        def check():
+            G = self.J.m
+            out = []
+            for outer, inner in (("X=fixture", "read X"), ("read X", "X=fixture"), ("X=$(cmd)", "X=fixture"), ("X=fixture", "X=$(cmd)")):
+                j = G.join_assignments(G.line_assignments(outer), G.line_assignments(inner))
+                out.append((G.with_assigned("$X", j), G.unknown_name(G.VARIABLE.match("$X"), j)))
+            return out
+        for values, unknown in self.J.run(check):
+            self.assertIn("fixture", values)
+            self.assertTrue(unknown)
+        bad = self.fill(("X=$(echo a); bash -c 'X={proj}/.claude/skills; rm -rf \"$X\"'", "X=$(echo a); eval 'X={proj}/.claude/skills; rm -rf \"$X\"'",
+                         "read X; bash -c 'X={proj}/.claude/skills; rm -rf $X'", "X=$(echo a); bash -c 'X={proj}/.claude; rm -rf $X/skills'",
+                         "X=$(echo a); bash -c 'X={proj}/.claude/skills; touch $X/f'"))
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, self.clone, cls), [], cls)
+        self.assertEqual(self.not_allowed(self.fill(("X=$(echo a); bash -c 'X={top}/plain; rm -rf $X'", "X=$(echo a); bash -c 'X=build; rm -rf $X'")), self.clone), [])
 
     def test_a_word_that_is_an_unresolved_expansion_is_judged_from_the_directory(self):
         """A target that starts with an expansion the guard cannot resolve and has no literal head was judged by the names after it alone, so with nothing

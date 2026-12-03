@@ -1453,22 +1453,25 @@ class Assigned(dict):
     `source`), which may set any name, so no name has the environment's value or the table's (unknown, see unknown_name). reads: for the read of the
     signing key (key_named), every value the line gives a name in plain words, also one that the line makes unknown for a write and a cd (read X after X=DIR,
     X=$(cmd) after X=DIR): the line's order is not followed, so a read before the one that makes it unknown takes such a value. fresh: the names
-    that hold a directory mktemp -d has just made, with the directories mktemp makes it in (fresh_names); only for the line itself, never a joined one."""
+    that hold a directory mktemp -d has just made, with the directories mktemp makes it in (fresh_names); only for the line itself, never a joined one.
+    unknown: the names of a joined line (join_assignments) that keep the values one line gives them in the table and are unknown all the same, since the
+    other line makes them so: a write through one is judged both ways (unresolved_root)."""
     __hash__ = object.__hash__
     loops = frozenset()
     names = frozenset()
     sourced = False
     reads = types.MappingProxyType({})
     fresh = types.MappingProxyType({})
+    unknown = frozenset()
 
 
 def unknown_name(m, assigned):
     """True when the name of m, a match of VARIABLE, has a value on the line that the guard cannot read: the line sources a file, or it assigns the name
-    a value it does not know (Assigned.names, out of the table: read X, d=$(cmd))."""
+    a value it does not know (Assigned.names, out of the table: read X, d=$(cmd); or Assigned.unknown, a joined line)."""
     if assigned is None:
         return False
     name = m.group(1) or m.group(2)
-    return getattr(assigned, "sourced", False) or (name in getattr(assigned, "names", ()) and name not in assigned)
+    return getattr(assigned, "sourced", False) or (name in getattr(assigned, "names", ()) and name not in assigned) or name in getattr(assigned, "unknown", ())
 
 
 ASSIGN_WORD = re.compile(r"([A-Za-z_]\w*)(\+?)=(.*)\Z", re.S)
@@ -1697,26 +1700,27 @@ def without_fresh(assigned):
     if not getattr(assigned, "fresh", None):
         return assigned
     copy = Assigned(assigned)
-    copy.loops, copy.names, copy.sourced, copy.reads = assigned.loops, assigned.names, assigned.sourced, assigned.reads
+    copy.loops, copy.names, copy.sourced, copy.reads, copy.unknown = assigned.loops, assigned.names, assigned.sourced, assigned.reads, assigned.unknown
     return copy
 
 
 def join_assignments(outer, inner):
     """The assignments of an outer line and of the text it hands to eval or a shell (which sees them when they are exported, and the guard does not tell). A name
-    either line makes unknown (unknown_name: read X, d=$(cmd)) is unknown in both, and the values either gives it stay in reads for the key."""
+    either line makes unknown (unknown_name: read X, d=$(cmd)) is unknown in both (Assigned.unknown), and the values the other gives it stay in the table
+    for a write and a cd, and in reads for the key."""
     if outer is None:
         return inner                                          # the line itself
     if not outer and not getattr(outer, "names", None) and not getattr(outer, "sourced", False):
         return without_fresh(inner)
     if not inner and not getattr(inner, "names", None) and not getattr(inner, "sourced", False):
         return without_fresh(outer)
-    both, many, reads, crowded = Assigned(), set(), {}, set()
+    both, many, reads, crowded, unknown = Assigned(), set(), {}, set(), set()
     for t in (outer, inner):
         for k, v in t.items():
             both[k] = tuple(dict.fromkeys(both.get(k, ()) + v))
             if len(both[k]) > MAX_VALUES:
                 many.add(k)                                   # more values than the cap: the name is unknown, as in line_assignments
-        many |= {k for k in getattr(t, "names", ()) if k not in t}     # unknown on either line, whatever the other gives it
+        unknown |= {k for k in getattr(t, "names", ()) if k not in t} | getattr(t, "unknown", frozenset())     # unknown on either line, whatever the other gives it
         for k, v in getattr(t, "reads", {}).items():
             reads[k] = tuple(dict.fromkeys(reads.get(k, ()) + v))
             if len(reads[k]) > MAX_VALUES:
@@ -1728,6 +1732,7 @@ def join_assignments(outer, inner):
     both.names = getattr(outer, "names", frozenset()) | getattr(inner, "names", frozenset())
     both.sourced = getattr(outer, "sourced", False) or getattr(inner, "sourced", False)
     both.reads = types.MappingProxyType(reads)
+    both.unknown = frozenset(k for k in unknown if k in both)     # one with no value left is unknown by names already
     return both
 
 
@@ -3164,11 +3169,15 @@ def unresolved_root(what, dest, here, assigned=None, whole=False):
     directory the shell is in and everything below it when that directory is known (`cd PROJ/DIR && rm -rf $X`), and by the text after it (tail_meets),
     since the value may be absolute. `rm -rf build/$X` stays allowed: build holds nothing protected, and so does `rm -rf $X` in a run's clone. A mkdir
     below a name of the line that holds a directory mktemp -d has just made (fresh_below) is judged by the text after it only where it reaches the
-    protected location itself (tail_meets with reach), and as the path the text names when the name is empty."""
+    protected location itself (tail_meets with reach), and as the path the text names when the name is empty. A name a joined line makes unknown while
+    the other gives it a value (Assigned.unknown) is judged both as unknown and as each value: the word is refused when either reading refuses it."""
     if DEVICE.match(dest) or ("$" not in dest and "`" not in dest):
         return None
-    marked = VARIABLE.sub(lambda m: "`" if operated(m) or unknown_name(m, assigned) else m.group(0), dest)
-    for word in with_assigned(marked, assigned):
+    held = getattr(assigned, "unknown", frozenset())
+    marks = [VARIABLE.sub(lambda m: "`" if operated(m) or unknown_name(m, assigned) else m.group(0), dest)]
+    if any((m.group(1) or m.group(2)) in held for m in VARIABLE.finditer(dest)):
+        marks.append(VARIABLE.sub(lambda m: "`" if operated(m) or (unknown_name(m, assigned) and (m.group(1) or m.group(2)) not in held) else m.group(0), dest))
+    for word in (w for marked in dict.fromkeys(marks) for w in with_assigned(marked, assigned)):
         tick()
         at = unresolved_at(word)
         if at is None:
