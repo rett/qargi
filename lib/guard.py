@@ -3110,7 +3110,7 @@ def tail_meets(word, at, reach=False):
     at the start of word can name, at any place, or None: the expansion may stand for any directory, so `$X/DIR` can take a project's skills directory
     below DIR and `$X/skills` the user's. The text up to the first / ends a name (`$X.d` ends with .d), and so does the text after each later expansion
     (`$X/$Y/home` is judged by home too); a name before an expansion in the same component is no whole name and is left out. A `..` leaves a directory the
-    guard cannot name, so only the names after the last one count (`$X/../home` as home), and a `.` is no name. With reach (mkdir below a fresh directory,
+    guard cannot name: keep any protected location already reached and judge the names after it anew (`$X/../home` as home). A `.` is no name. With reach (mkdir below a fresh directory,
     fresh_below) a directory above the location is not enough: the text must name the location itself or a place below it."""
     v = VARIABLE.match(word, at) if word[at] == "$" else None
     texts, pos = [], v.end() if v else at + 1
@@ -3122,6 +3122,18 @@ def tail_meets(word, at, reach=False):
         m = EXPANSION_CHAR.search(word, pos)
     texts.append(word[pos:])
     places = [(r, tuple(c for c in r.split("/") if c)) for r in protected_roots()] + [("/".join(c), c) for c in resource_dirs()[0]]
+
+    def matches_root(seq, reach):
+        if not seq or all(p in (".", "..") for p, _ in seq):
+            return None
+        for name, where in places:
+            for k in range(len(where)):
+                if reach and k + len(seq) < len(where):
+                    continue                                  # the text ends at a directory above the location
+                if all(where[k + j].endswith(p) if partial else fnmatch.fnmatchcase(where[k + j], p) for j, (p, partial) in enumerate(seq) if k + j < len(where)):
+                    return name
+        return None
+
     for n, text in enumerate(texts):
         parts = text.split("/")
         if n < len(texts) - 1:
@@ -3129,17 +3141,15 @@ def tail_meets(word, at, reach=False):
         seq = [(parts[0], True)] if parts and parts[0] else []
         for p in parts[1:]:
             if p == "..":
+                matched = matches_root(seq, reach=True)
+                if matched:
+                    return matched
                 seq = []                                      # the directory above one the guard cannot name is one it cannot name either
             elif p and p != ".":
                 seq.append((p, False))
-        if not seq or all(p in (".", "..") for p, _ in seq):
-            continue
-        for name, where in places:
-            for k in range(len(where)):
-                if reach and k + len(seq) < len(where):
-                    continue                                  # the text ends at a directory above the location
-                if all(where[k + j].endswith(p) if partial else fnmatch.fnmatchcase(where[k + j], p) for j, (p, partial) in enumerate(seq) if k + j < len(where)):
-                    return name
+        matched = matches_root(seq, reach)
+        if matched:
+            return matched
     return None
 
 

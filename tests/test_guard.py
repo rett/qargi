@@ -3,6 +3,7 @@
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 # hermetic: allow-file tmp,lock (the commands and paths the guard judges are text; the fixtures make their own directories)
 import collections, contextlib, functools, importlib.util, io, json, multiprocessing, os, random, re, shutil, subprocess, sys, tarfile, tempfile, time, traceback, unittest
+from unittest.mock import patch
 
 BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "qargi")
 LIBDIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib")
@@ -8594,6 +8595,18 @@ class UnresolvedTargets(HookCase):
     protected stays allowed. The base is ParentsOfProtected's tree."""
     setUp, tearDown, env, call, table, not_refused, not_allowed, fill = (ParentsOfProtected.setUp, ThirdReview.tearDown, ThirdReview.env, ThirdReview.call,
                                                                          ThirdReview.table, ThirdReview.not_refused, ThirdReview.not_allowed, ParentsOfProtected.fill)
+
+    def test_parent_component_preserves_a_protected_match_on_either_side(self):
+        root = os.path.join(self.t, "sample", "marked")
+        with patch.object(self.J.m, "protected_roots", return_value=(root,)):
+            for verb in ("touch", "rm -rf"):
+                for path in ("$U/sample/marked/child/../result", "$U/ordinary/../sample/marked"):
+                    with self.subTest(verb=verb, path=path):
+                        r = self.call("Bash", {"command": verb + " " + path}, self.clone)
+                        self.assertEqual(r.returncode, 2)
+                        self.assertIn(root, r.stderr)
+            ok = ["rm -rf build/../out", "mkdir -p a/../b", "touch $U/sample/../result"]
+            self.assertEqual(self.not_allowed(ok, self.clone), [])
 
     def test_a_target_built_from_an_unresolved_variable_is_judged_by_its_literal_head(self):
         bad = self.fill(("rm -rf {proj}/.claude/$X", "rm -rf {proj}/.cl$X", "rm -rf {proj}/$X", "rm -rf {proj}/.claude/${{X:-}}", "rm -rf {proj}/.claude/${{X}}",
