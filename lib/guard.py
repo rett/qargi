@@ -1531,13 +1531,13 @@ FRESH_SEPARATOR = re.compile(r"\s*(?:;|&&|\n)\s*")
 
 
 def mktemp_places(args):
-    """The directories `mktemp ARGS` makes its directory in (a word as written; "" for the default, TMPDIR or /tmp), or None when ARGS do not make a directory
-    (no -d or --directory, -u or --dry-run, an option the guard does not know, a template of other than letters, digits and . , + - _, more than one template)."""
+    """The possible parents of the new directory (words as written, "" for TMPDIR or /tmp), or None for options or templates the guard cannot use.
+    Mixing an option that selects the default parent with an explicit parent is ineligible: with -t an inherited TMPDIR takes precedence over -p."""
     try:
         words = shlex.split(args)
     except ValueError:
         return None
-    made, places, templates, default, k = False, [], [], False, 0
+    made, places, templates, k = False, [], [], 0
     while k < len(words):
         w, k = words[k], k + 1
         if w == "--":
@@ -1558,7 +1558,7 @@ def mktemp_places(args):
                 if ch == "d":
                     made = True
                 elif ch == "t":
-                    default = True
+                    places.append("")
                 elif ch == "p":
                     val = w[j:] or (words[k] if k < len(words) else None)
                     if val is None:
@@ -1572,7 +1572,9 @@ def mktemp_places(args):
             templates.append(w)
     if not made or len(templates) > 1 or not all(re.fullmatch(r"[\w.,+-]+", t) for t in templates):
         return None
-    return tuple(places) or (("",) if default or not templates else (".",))
+    if "" in places and any(places):
+        return None
+    return tuple(places) or ((".",) if templates else ("",))
 
 
 def system_program(name):

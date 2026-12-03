@@ -4896,6 +4896,16 @@ class Segments(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
+    def test_mktemp_with_both_default_and_explicit_parents_is_ineligible(self):
+        for args in ("-dt -p work", "-dpwork -t", "--tmpdir=work -dt",
+                     "-d --tmpdir -p work", "-dpwork --tmpdir=", "-dp '' -p work"):
+            with self.subTest(args=args):
+                self.assertIsNone(self.G.mktemp_places(args))
+        for args, places in (("-dt", ("",)), ("-d --tmpdir", ("",)), ("-dp work", ("work",)),
+                             ("-d --tmpdir=work", ("work",)), ("-d sample.XXXXXX", (".",))):
+            with self.subTest(args=args):
+                self.assertEqual(self.G.mktemp_places(args), places)
+
     def test_only_unconditional_mktemp_assignments_are_fresh(self):
         assignment = "d=$(mktemp -d)"
         for separator in (" && ", " &&\n", " || "):
