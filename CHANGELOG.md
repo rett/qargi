@@ -14,6 +14,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi review check` (its scrub) and `qargi review apply` refuse when the list of the patches in `OUT/patches` cannot be read whole: a `find` that failed part way scrubbed or applied the patches it had listed alone.
 - A read of the lead's registry of runs (`local-runs.jsonl`) that fails ends the verb with nothing changed: it was taken for a registry with no run in it.
 - `qargi review check` fails a `*.patch` in `OUT/patches` whose name starts with a dot or that is not a regular file (a link, a directory), so the check and `qargi review apply` read the same series: the check passed over a hidden patch that apply then applied, and read a linked one that apply passed over.
+- The lead's registry of runs is read whole when it is larger than a pipe's capacity and a file cannot be written (a full file system, the file size limit): its rows went through a temporary file, and a write of it that failed left no run read.
 
 ## [0.3.17] - 2026-12-02
 

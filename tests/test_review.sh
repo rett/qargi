@@ -466,6 +466,13 @@ out=$(DA_NOSETUP=1 bash -c '. "$1"; reg_load; echo "read ${#LRUNS[@]} run(s)"' _
 out=$(PATH="$T/failshim:$PATH" FAIL_JQ='fromjson? | select(type == "object" and (.run | type) == "string"' DA_NOSETUP=1 bash -c '. "$1"; reg_load; echo "read ${#LRUNS[@]} run(s)"' _ "$LIBSH" 2>&1); rc=$?
 { [ $rc = 1 ] && grep -qF "could not read the lead's registry of runs $T/s/local-runs.jsonl: nothing was changed" <<<"$out" && ! grep -q '^read [0-9]' <<<"$out"; } \
   && ok "a read of the registry that fails part way ends the verb, never reads as fewer runs" || no "reg_load read failure: rc=$rc $out"
+# and its rows are split in memory: a here-string as long as a registry of more than a pipe's capacity goes through a temporary file, which the file size limit
+# (as a full file system) fails, and no row at all was read
+mkdir -p "$T/bigstate"
+jq -nc --arg t "$T/scr/qargi.big" --arg pad "$(printf 'x%.0s' {1..400})" 'range(200) | {run: ($t + tostring), pad: $pad}' > "$T/bigstate/local-runs.jsonl"
+out=$(QARGI_STATE=$T/bigstate DA_NOSETUP=1 bash -c 'trap "" XFSZ; ulimit -f 1; . "$1"; reg_load; echo "read ${#LRUNS[@]} run(s)"' _ "$LIBSH" 2>&1); rc=$?
+{ [ $rc = 0 ] && [ "$(stat -c %s "$T/bigstate/local-runs.jsonl")" -gt 65536 ] && grep -qx 'read 200 run(s)' <<<"$out"; } \
+  && ok "a registry larger than a pipe is read whole under the file size limit" || no "reg_load of a large registry under the size limit: rc=$rc $out"
 # (4) two applies of one run: the second is refused while the first is under way and touches nothing (it used to remove the first one's worktree and branch);
 # the first finishes. The first is held inside, right after its branch and worktree were made, by the shim.
 R12=$(newrun conc); id12=${R12##*/}; rec12=$T/s/apply/$id12.json
