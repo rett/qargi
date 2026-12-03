@@ -195,7 +195,9 @@ start with marshal_ or the variable is the whole word; a name the line gives mor
 A name the line assigns in plain words is taken for those values only as far as the line's own text goes: read, printf -v, a nameref, declare -l, select and word splitting can change it, which is why a cd through it
 leaves the directory unknown. A name read, mapfile, readarray, getopts, select, printf -v, a nameref (declare -n) or a for with no `in` sets on the line is unknown
 on that line (set_unread), not the environment's: a write target or a cd through it is judged as one through a variable the guard cannot resolve. On a line
-that sources a file (`.`, `source`) every name is unknown in the same way (Assigned.sourced).
+that sources a file (`.`, `source`) every name is unknown in the same way (Assigned.sourced). For the read of the signing key such a name stands for every
+value the line gives it in plain words (Assigned.reads) and for a directory the guard cannot name; a string handed to a shell or to eval is read with the
+names and the values of the line around it.
 The guard is best-effort and cannot resolve every shell construct.
 Reading a Bash command (passes(), segments()): a word quoted $'...' (ANSI-C) or $"..." is read as the plain string it stands for (ansi_c); then the plain, conservative split. The line is cut at every ; && || | & and newline whatever the quotes, a comment
 or a heredoc body, so a refused verb is found wherever a command could start, and it is refused as text too: `git commit -m "Docs; qargi packs seed" && make` is
@@ -275,7 +277,7 @@ valid UTF-8 or is not JSON is refused (exit 2): the call cannot be read. Known l
 JSON is a non-blocking error for the runtime and the action goes ahead, so agents/member.md sets `onFailure: "block"` and a `timeout` (a runtime that does not
 enforce `onFailure` lets such a failure through), and the frontmatter hooks of a project-level agent file run only after the workspace is trusted: until then the
 member runs without this guard."""
-import collections, fnmatch, functools, json, os, re, shlex, stat, sys, time
+import collections, fnmatch, functools, json, os, re, shlex, stat, sys, time, types
 
 SEPARATOR = re.compile(r"(&&|\|\||;|\||\n|(?<![<>&])&(?![>&]))")           # the separators, kept (re.split hands them back between the pieces); no \s* around them: a long run of blanks made that quadratic
 NOCLOBBER_SEPARATOR = re.compile(r"(&&|\|\||;|(?<!>)\||\n|(?<![<>&])&(?![>&]))")
@@ -1448,20 +1450,26 @@ class Assigned(dict):
     cached checks, so it is hashed by identity; line_assignments() returns the same object for the same text. loops: the names that only a `for` sets (the
     walk of directories does not follow them: a cd in a loop runs again from the directory the last turn left). names: every name the line assigns, also
     one it leaves out of the table (a value it cannot read), whose value in the environment is then no value it has. sourced: the line sources a file (`.`,
-    `source`), which may set any name, so no name has the environment's value or the table's (unknown, see unknown_name)."""
+    `source`), which may set any name, so no name has the environment's value or the table's (unknown, see unknown_name). reads: for the read of the
+    signing key (key_named), every value the line gives a name in plain words, also one that the line makes unknown for a write and a cd (read X after X=DIR,
+    X=$(cmd) after X=DIR): the line's order is not followed, so a read before the one that makes it unknown takes such a value.
+    unknown: the names of a joined line (join_assignments) that keep the values one line gives them in the table and are unknown all the same, since the
+    other line makes them so: a write through one is judged both ways (unresolved_root)."""
     __hash__ = object.__hash__
     loops = frozenset()
     names = frozenset()
     sourced = False
+    reads = types.MappingProxyType({})
+    unknown = frozenset()
 
 
 def unknown_name(m, assigned):
     """True when the name of m, a match of VARIABLE, has a value on the line that the guard cannot read: the line sources a file, or it assigns the name
-    a value it does not know (Assigned.names, out of the table: read X, d=$(cmd))."""
+    a value it does not know (Assigned.names, out of the table: read X, d=$(cmd); or Assigned.unknown, a joined line)."""
     if assigned is None:
         return False
     name = m.group(1) or m.group(2)
-    return getattr(assigned, "sourced", False) or (name in getattr(assigned, "names", ()) and name not in assigned)
+    return getattr(assigned, "sourced", False) or (name in getattr(assigned, "names", ()) and name not in assigned) or name in getattr(assigned, "unknown", ())
 
 
 ASSIGN_WORD = re.compile(r"([A-Za-z_]\w*)(\+?)=(.*)\Z", re.S)
@@ -1519,7 +1527,8 @@ def line_assignments(command):
     """The variables a command line sets in plain words, for the checks that read a name through a variable: NAME=VALUE in front of a command or after export, declare,
     typeset, local and readonly, NAME+=VALUE, and the variable of `for NAME in WORDS`. A value that holds a substitution or is an array is left out (the name stays
     unresolved, and key_named refuses a path it is placed in), and so is a name the line sets from input or by name (set_unread: read, mapfile, printf -v,
-    declare -n ...), which stays in names and out of the table. The order is not followed: a name used before the line assigns it still stands for the value, which
+    declare -n ...), which stays in names and out of the table; every value the line gives a name in plain words stays in reads all the same, for the read of
+    the key (Assigned.reads). The order is not followed: a name used before the line assigns it still stands for the value, which
     refuses a little more and misses nothing.
     The values are resolved once, in the order of the line: the table holds, for each name, the values it stands for with the names in them already replaced, so a chain
     (`x2=$x1/b; x3=$x2/b ...`) costs one step per assignment and not one per link behind it. A name has at most MAX_VALUES values (a name the line gives more, a loop over
@@ -1527,22 +1536,34 @@ def line_assignments(command):
     other names is at most MAX_VALUE_LEN long (a literal text is any length); a line that goes past the length is refused (TooManyValues) and not cut. A name an earlier line of the chain has not
     set when its value is read stays as written (`a=$b/x; b=DIR`), which key_named does not resolve: it refuses it before a name that starts with marshal_."""
     table, looped, plain, opaque = Assigned(), set(), set(), set()
+    reads, crowded = {}, set()                                # Assigned.reads, and the names given more than MAX_VALUES values there
+
+    def values(tab, name, plus, value):
+        vals = with_assigned(value, tab)
+        cur = tab.get(name, ())
+        if plus and cur:
+            vals = [c + v for c in cur for v in vals]         # an append goes on from the values the line gave, and the earlier values stay too, so the count still doubles at each append (2, 4, 8, 16, 32 after 1 to 5; the sixth passes the cap and the name is unknown)
+        if "$" in value and any(len(v) > MAX_VALUE_LEN for v in vals):      # a literal text is any length; a value built from others grows with each step of a chain
+            raise TooManyValues()
+        return tuple(dict.fromkeys(cur + tuple(vals)))
 
     def add(name, plus, value, loop=False):
         (looped if loop else plain).add(name)
+        substituted = value.startswith("(") or "$(" in value or "`" in value or "<(" in value or ">(" in value
+        if not substituted and name not in crowded:           # for the read of the key: every value in plain words, whatever makes the name unknown for a write
+            got = values(reads, name, plus, value)
+            if len(got) > MAX_VALUES:
+                crowded.add(name)
+                reads.pop(name, None)
+            else:
+                reads[name] = got
         if name in opaque:
             return                                            # a name that is unresolved stays so (its other values are not taken for it)
-        if value.startswith("(") or "$(" in value or "`" in value or "<(" in value or ">(" in value:
+        if substituted:
             opaque.add(name)                                  # the cut of the line without its substitutions reads `d=$(cmd)` as `d=`: a value the guard cannot know, not an empty one
             table.pop(name, None)
             return
-        vals = with_assigned(value, table)
-        cur = table.get(name, ())
-        if plus and cur:
-            vals = [c + v for c in cur for v in vals]         # an append goes on from the values the line gave, and the earlier values stay too, so the count still doubles at each append (2, 4, 8, 16, 32 after 1 to 5; the sixth passes the cap and the name is unknown)
-        merged = tuple(dict.fromkeys(cur + tuple(vals)))
-        if "$" in value and any(len(v) > MAX_VALUE_LEN for v in vals):      # a literal text is any length; a value built from others grows with each step of a chain
-            raise TooManyValues()
+        merged = values(table, name, plus, value)
         if len(merged) > MAX_VALUES:                          # past the cap the name is unknown from then on, as a variable the guard cannot read is (a loop over many words, a name set many times)
             opaque.add(name)
             table.pop(name, None)
@@ -1566,30 +1587,42 @@ def line_assignments(command):
             for name in set_unread(toks, i):                  # read X, mapfile X, printf -v X, for X (no in), declare -n X=Y: a value from input or by name
                 plain.add(name)
                 opaque.add(name)
-                table.pop(name, None)
+                table.pop(name, None)                         # unknown for a write and a cd; its values stay in reads for the key
     for name in opaque:                                       # a name any assignment gives a value it cannot read stays unresolved (d=src; d=$(cmd); cat $d/marshal_x)
         table.pop(name, None)
     table.loops = frozenset(looped - plain)
     table.names = frozenset(looped | plain)
+    table.reads = types.MappingProxyType(reads)
     return table
 
 
 def join_assignments(outer, inner):
-    """The assignments of an outer line and of the text it hands to eval or a shell (which sees them when they are exported, and the guard does not tell)."""
+    """The assignments of an outer line and of the text it hands to eval or a shell (which sees them when they are exported, and the guard does not tell). A name
+    either line makes unknown (unknown_name: read X, d=$(cmd)) is unknown in both (Assigned.unknown), and the values the other gives it stay in the table
+    for a write and a cd, and in reads for the key."""
     if not outer and not getattr(outer, "names", None) and not getattr(outer, "sourced", False):
         return inner
     if not inner and not getattr(inner, "names", None) and not getattr(inner, "sourced", False):
         return outer
-    both, many = Assigned(), set()
+    both, many, reads, crowded, unknown = Assigned(), set(), {}, set(), set()
     for t in (outer, inner):
         for k, v in t.items():
             both[k] = tuple(dict.fromkeys(both.get(k, ()) + v))
             if len(both[k]) > MAX_VALUES:
                 many.add(k)                                   # more values than the cap: the name is unknown, as in line_assignments
+        unknown |= {k for k in getattr(t, "names", ()) if k not in t} | getattr(t, "unknown", frozenset())     # unknown on either line, whatever the other gives it
+        for k, v in getattr(t, "reads", {}).items():
+            reads[k] = tuple(dict.fromkeys(reads.get(k, ()) + v))
+            if len(reads[k]) > MAX_VALUES:
+                crowded.add(k)
     for k in many:
-        del both[k]
+        both.pop(k, None)
+    for k in crowded:
+        del reads[k]
     both.names = getattr(outer, "names", frozenset()) | getattr(inner, "names", frozenset())
     both.sourced = getattr(outer, "sourced", False) or getattr(inner, "sourced", False)
+    both.reads = types.MappingProxyType(reads)
+    both.unknown = frozenset(k for k in unknown if k in both)     # one with no value left is unknown by names already
     return both
 
 
@@ -2341,7 +2374,7 @@ def ascii_cases(c):
 
 def pathspec_tokens(pattern, glob, literal):
     """The pattern of a pathspec below its literal head as git's wildmatch reads it, as a list of tokens, or None for a form not read here (a class with no
-    end). ("lit", c) is one character, ("one",) is ?, ("class", negated, items) is [...], ("star",) is * (inside one component under :(glob)), ("any",) is a
+    end, a range that descends, which git still matches by its first member). ("lit", c) is one character, ("one",) is ?, ("class", negated, items) is [...], ("star",) is * (inside one component under :(glob)), ("any",) is a
     ** that ends the pattern after a / (any text), ("dirs",) is **/ at the start or after a / (no text, or any text that ends with a /). Under :(glob) git
     compares the text before the first pattern character as a string and matches the rest of the pattern against the rest of the path, so a ** right after
     that text is at the start too (set**/up.sh matches setup.sh). A backslash makes the next character literal, in a class too (\\* is *, [\\]] is ]), and
@@ -2402,6 +2435,8 @@ def pathspec_tokens(pattern, glob, literal):
                         if j >= len(pattern):
                             return None
                         high, j = pattern[j], j + 1
+                    if high < low:
+                        return None                             # a descending range: git still matches its first member ([p-a] matches p)
                 items.append((low, high))
             if j >= len(pattern):
                 return None
@@ -2953,26 +2988,53 @@ def whole_reach(word, here):
     return None
 
 
+EXPANSION_CHAR = re.compile(r"[$`]")
+
+
 def tail_meets(word, at):
     """The protected location (a root, or a project's skills or agents directory by its components) that the literal text after the unresolved expansion
     at the start of word can name, at any place, or None: the expansion may stand for any directory, so `$X/DIR` can take a project's skills directory
-    below DIR and `$X/skills` the user's. The text up to the first / ends a name (`$X.d` ends with .d); a later expansion ends the text."""
+    below DIR and `$X/skills` the user's. The text up to the first / ends a name (`$X.d` ends with .d), and so does the text after each later expansion
+    (`$X/$Y/home` is judged by home too); a name before an expansion in the same component is no whole name and is left out. A `..` leaves a directory the
+    guard cannot name: keep any protected location already reached and judge the names after it anew (`$X/../home` as home). A `.` is no name."""
     v = VARIABLE.match(word, at) if word[at] == "$" else None
-    rest = word[v.end() if v else at + 1:]
-    parts = rest.split("/")
-    seq = [(parts[0], True)] if parts[0] else []
-    for p in parts[1:]:
-        if "$" in p or "`" in p:
-            break
-        if p:
-            seq.append((p, False))
-    if not seq or all(p in (".", "..") for p, _ in seq):
-        return None
+    texts, pos = [], v.end() if v else at + 1
+    m = EXPANSION_CHAR.search(word, pos)
+    while m:                                                  # the literal texts between the later expansions, each after a directory the guard cannot name
+        texts.append(word[pos:m.start()])
+        e = VARIABLE.match(word, m.start()) if m.group(0) == "$" else None
+        pos = e.end() if e else m.start() + 1
+        m = EXPANSION_CHAR.search(word, pos)
+    texts.append(word[pos:])
     places = [(r, tuple(c for c in r.split("/") if c)) for r in protected_roots()] + [("/".join(c), c) for c in resource_dirs()[0]]
-    for name, where in places:
-        for k in range(len(where)):
-            if all(where[k + j].endswith(p) if partial else fnmatch.fnmatchcase(where[k + j], p) for j, (p, partial) in enumerate(seq) if k + j < len(where)):
-                return name
+
+    def matches_root(seq, reach):
+        if not seq or all(p in (".", "..") for p, _ in seq):
+            return None
+        for name, where in places:
+            for k in range(len(where)):
+                if reach and k + len(seq) < len(where):
+                    continue                                  # the text ends at a directory above the location
+                if all(where[k + j].endswith(p) if partial else fnmatch.fnmatchcase(where[k + j], p) for j, (p, partial) in enumerate(seq) if k + j < len(where)):
+                    return name
+        return None
+
+    for n, text in enumerate(texts):
+        parts = text.split("/")
+        if n < len(texts) - 1:
+            parts = parts[:-1]                                # the name an expansion goes on (`.cl$Y`) is no whole name
+        seq = [(parts[0], True)] if parts and parts[0] else []
+        for p in parts[1:]:
+            if p == "..":
+                matched = matches_root(seq, reach=True)
+                if matched:
+                    return matched
+                seq = []                                      # the directory above one the guard cannot name is one it cannot name either
+            elif p and p != ".":
+                seq.append((p, False))
+        matched = matches_root(seq, reach=False)
+        if matched:
+            return matched
     return None
 
 
@@ -2985,11 +3047,15 @@ def unresolved_root(what, dest, here, assigned=None, whole=False):
     whatever the command: the head itself when the expansion starts a component (`rm -rf PROJ/DIR/$X` with X empty takes PROJ/DIR, and a skills directory in it), else the
     glob of the head and * taken whole (PROJ/.cl$X as PROJ/.cl*, a name that starts with a dot too: the value may hold a /); with no head, as the
     directory the shell is in and everything below it when that directory is known (`cd PROJ/DIR && rm -rf $X`), and by the text after it (tail_meets),
-    since the value may be absolute. `rm -rf build/$X` stays allowed: build holds nothing protected, and so does `rm -rf $X` in a run's clone."""
+    since the value may be absolute. `rm -rf build/$X` stays allowed: build holds nothing protected, and so does `rm -rf $X` in a run's clone. A name a joined line makes unknown while
+    the other gives it a value (Assigned.unknown) is judged both as unknown and as each value: the word is refused when either reading refuses it."""
     if DEVICE.match(dest) or ("$" not in dest and "`" not in dest):
         return None
-    marked = VARIABLE.sub(lambda m: "`" if operated(m) or unknown_name(m, assigned) else m.group(0), dest)
-    for word in with_assigned(marked, assigned):
+    held = getattr(assigned, "unknown", frozenset())
+    marks = [VARIABLE.sub(lambda m: "`" if operated(m) or unknown_name(m, assigned) else m.group(0), dest)]
+    if any((m.group(1) or m.group(2)) in held for m in VARIABLE.finditer(dest)):
+        marks.append(VARIABLE.sub(lambda m: "`" if operated(m) or (unknown_name(m, assigned) and (m.group(1) or m.group(2)) not in held) else m.group(0), dest))
+    for word in (w for marked in dict.fromkeys(marks) for w in with_assigned(marked, assigned)):
         tick()
         at = unresolved_at(word)
         if at is None:
@@ -3007,8 +3073,9 @@ def unresolved_root(what, dest, here, assigned=None, whole=False):
             continue
         head = word[:at]
         if not head:                                              # the value may be a name in the directory the shell is in, or absolute
-            root = (whole_reach(".", here) if here != UNKNOWN_DIR else None) or tail_meets(word, at)
-            head = "the directory the shell is in" if root and here != UNKNOWN_DIR and not tail_meets(word, at) else ""
+            meets = tail_meets(word, at)
+            root = (whole_reach(".", here) if here != UNKNOWN_DIR else None) or meets
+            head = "the directory the shell is in" if root and here != UNKNOWN_DIR and not meets else ""
         elif head.endswith("/"):
             root = whole_reach(head.rstrip("/") or "/", here)
         else:
@@ -3688,17 +3755,23 @@ def key_named(word, here, recursive, assigned=None):
         inner = c.strip("()")
         if inner != c:
             cands |= {inner, re.sub(r"^\[[^\]]*\]=", "", inner), inner.rsplit("=", 1)[-1]}
-    if assigned:                                             # d=CRED; cat $d/marshal_x: the word is read as each value the line gives the variable too
-        cands |= {v for c in cands for v in with_assigned(c, assigned)}
+    reads = getattr(assigned, "reads", None) or {}
+    if assigned or reads:                                    # d=CRED; cat $d/marshal_x: the word is read as each value the line gives the variable too, also one it makes unknown (Assigned.reads)
+        cands |= {v for c in cands for t in (assigned, reads) for v in with_assigned(c, t)}
+    unsure = set()                                           # read d; cat $d/marshal_x: a name the line makes unknown is not the environment's, it could name any directory
+    if assigned is not None:                                 # $d as $-d, ${d} as ${-d}: a word no environment expands, judged as a variable that is not set
+        unsure = {VARIABLE.sub(lambda m: re.sub(r"^\$\{?", r"\g<0>-", m.group(0)) if unknown_name(m, assigned) else m.group(0), c) for c in cands} - cands
+        cands |= unsure
     for c in cands:
         if not c or c.startswith("-"):
             continue
-        followed = bool(assigned) and with_assigned(c, assigned) != [c]     # a variable of the line stands in c: the values it gives are candidates themselves, and are judged as the real path
+        followed = ((with_assigned(c, assigned) != [c] or with_assigned(c, reads) != [c])      # a variable of the line stands in c: the values it gives are candidates themselves, and are judged as the real path
+                    and not any(unknown_name(m, assigned) for m in VARIABLE.finditer(c)))      # unless the line makes it unknown too (read d, d=$(cmd), . FILE)
         texts = dict.fromkeys(expand_path(c, lit) for lit in (True, False))     # one text when no value holds a pattern character: its braces count once (MAX_BRACE_WORK)
         readings = dict.fromkeys(b for e in texts for b in brace_expand(e))
         views = private_views(c)
         for b in readings:                                    # each reading of the word (see expand_path): the values as names (MASKED, has_glob and glob_walk see the word's own pattern only) and as the patterns an unquoted expansion makes
-            shown = views[-1][0](b)                           # the word as the member wrote it: a private character of its own stays as written
+            shown = word if c in unsure else views[-1][0](b)  # the word as the member wrote it: a private character of its own stays as written, a name made unknown too
             if not followed and unresolved_directory(b):
                 return shown                                  # $X/marshal_x, $(cmd)/marshal_x, DIR/../$X/marshal_x: a name that starts with marshal_ after a directory the guard cannot name
             m = UNREAD.search(b)

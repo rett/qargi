@@ -3,6 +3,7 @@
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 # hermetic: allow-file tmp,lock (the commands and paths the guard judges are text; the fixtures make their own directories)
 import collections, contextlib, functools, importlib.util, io, json, multiprocessing, os, random, re, shutil, subprocess, sys, tarfile, tempfile, time, traceback, unittest
+from unittest.mock import patch
 
 BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "qargi")
 LIBDIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib")
@@ -3910,6 +3911,64 @@ class TrimmedExpansions(HookCase):
             r = self.bash(c)
             self.assertEqual(r.returncode, 2, c)
             self.assertIn("signing key", r.stderr, c)
+
+    def test_a_name_the_line_also_sets_from_input_keeps_its_values_for_the_key(self):
+        """A name the line sets from input or by name (read, mapfile, printf -v, a for with no `in`) is unknown for a write and a cd, but the values the line
+        gives it in plain words were dropped with it: with work=DIR in the environment, `work=CRED; cat $work/marshal_ed25519; read work` was judged as a read
+        of DIR/marshal_ed25519 and allowed, while the cat runs before the read and opens the key. Every value the line gives a name stays a candidate for the
+        read of the key, also in a string handed to a shell or to eval, whatever makes the name unknown; for a write the name stays unknown. Such a name, and
+        every name on a line that sources a file, is not the environment's for the key either: `read work; cat $work/marshal_ed25519` was judged as a read
+        of DIR/marshal_ed25519; it now names a directory the guard cannot name, as an unset variable does."""
+        cred = self.credentials()
+        plain = os.path.join(self.t, "plain")
+        os.makedirs(plain)
+
+        def check():
+            G = self.J.m
+            out = []
+            for t in (G.line_assignments("work=fixture; read work"), G.line_assignments("read work; work=fixture"),
+                      G.join_assignments(G.line_assignments("work=fixture"), G.line_assignments("read work")),
+                      G.join_assignments(G.line_assignments("read work"), G.line_assignments("work=fixture"))):
+                out.append(("work" in t, G.unknown_name(G.VARIABLE.match("$work"), t), G.with_assigned("$work", t.reads)))
+            return out
+        for n, (known, unknown, reads) in enumerate(self.J.run(check)):
+            self.assertEqual(known, n >= 2, n)                  # a join keeps the plain value of one line as a candidate for a write (and the name unknown)
+            self.assertTrue(unknown)
+            self.assertIn("fixture", reads)
+        bad = ["work=%s; cat $work/marshal_ed25519; read work", "cat $work/marshal_ed25519; work=%s; read -r work", "read work < f; work=%s; cat $work/marshal_ed25519",
+               "work=%s; cp -r $work /tmp/o; mapfile work < f", "work=%s; cat $work/m*; printf -v work x", "work=%s; read work; bash -c 'cat $work/marshal_ed25519'",
+               "work=%s; read work; eval 'cat $work/marshal_ed25519'", "work=%s; bash -c 'read work; cat $work/marshal_ed25519'", "work=%s; for work; do cat $work/marshal_ed25519; done",
+               "work=x; work+=%s; read work; cat ${work#x}/marshal_ed25519", "work=%s; read work; d=$work/marshal_ed25519; cat $d", "work=other; read work; cat $work/marshal_ed25519",
+               "read work; cat $work/marshal_ed25519", ". ./f; cat $work/marshal_ed25519", "read work; cat ${work}/m*"]
+        for c in bad:
+            r = self.bash(c.replace("%s", cred), work=plain)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("signing key", r.stderr, c)
+        for c in ("work=%s; read work; cat $work/other.token", "work=build; read work; cat $work/notes.txt", "read work; cat $work/notes.txt", "work=%s; read work; echo $work",
+                  ". ./f; cat $work/notes.txt"):
+            r = self.bash(c.replace("%s", cred), work=plain)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
+    def test_a_name_given_more_than_32_values_is_unknown_for_the_key_too(self):
+        """The values a line gives a name in plain words count for the read of the key up to MAX_VALUES (32), as in the table for a write: a name given more
+        is out of both and unknown, so a read through it is refused as one through a directory the guard cannot name, whichever value is the credentials
+        directory."""
+        def check():
+            G = self.J.m
+            out = []
+            for n in (G.MAX_VALUES, G.MAX_VALUES + 1):
+                t = G.line_assignments("for work in %s; do :; done; read work" % " ".join("v%d" % k for k in range(n)))
+                out.append((n, "work" in t.reads, G.unknown_name(G.VARIABLE.match("$work"), t)))
+            return out
+        self.assertEqual(self.J.run(check), [(32, True, True), (33, False, True)])
+        cred = self.credentials()
+        plain = os.path.join(self.t, "plain")
+        os.makedirs(plain)
+        for n in (31, 32):
+            c = "for work in %s %s; do cat $work/marshal_ed25519; done" % (" ".join("v%d" % k for k in range(n)), cred)
+            r = self.bash(c, work=plain)
+            self.assertEqual(r.returncode, 2, (n, r.stderr))
+            self.assertIn("signing key", r.stderr, n)
 
     def test_a_word_the_guard_cannot_read_is_not_said_to_read_the_key(self):
         """A variable, a substitution or an extglob pattern after a path in the credentials directory is refused because the guard cannot tell what it names: the reason
@@ -8306,6 +8365,17 @@ class GitPathspecMatching(HookCase):
         for cls in (None, "read-only"):
             self.assertEqual(self.not_refused(bad, self.clone, cls), [], cls)
 
+    def test_a_descending_range_in_a_class_is_judged_as_the_glob_of_its_literal_head(self):
+        """git matches the first member of a range by itself before it reads the range, so a range that descends still matches that member: [p-a] and
+        [p-\\a] match p, and with an escaped end [s-\\-] matches s. The guard kept only the range, which holds no character, so it found that
+        scripts/setu[p-\\a].sh takes nothing while git rm removes scripts/setup.sh. A descending range is a form the guard does not read: the pathspec is
+        judged as the glob of its literal head. Checked with git ls-files, escaped or not, with --icase-pathspecs too."""
+        bad = ["git rm -- 'scripts/setu[p-\\a].sh'", "git rm -- 'scripts/setu[p-a].sh'", "git clean -f -- 'scripts/[s-\\-]etup.sh'", "git rm -- ':(glob)scripts/setu[p-\\a].sh'",
+               "git checkout -- 'scripts/setu[xp-\\a].sh'", "git restore -- 'scripts/setu[p-\\]].sh'"]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, self.clone, cls), [], cls)
+        self.assertEqual(self.not_allowed(["git rm -- 'src/[a-\\c].c'", "git rm -- 'src/[\\a-c].c'"], self.clone), [])
+
     def test_under_glob_a_double_star_right_after_the_literal_start_is_at_the_start(self):
         """Under :(glob) git compares the text before the first pattern character as a string and matches the rest of the pattern against the rest of the
         path, so a ** right after that text is at the start of what it reads: :(glob)scripts/set**/up.sh matches scripts/setup.sh (**/ there matches no
@@ -8506,6 +8576,18 @@ class UnresolvedTargets(HookCase):
     setUp, tearDown, env, call, table, not_refused, not_allowed, fill = (ParentsOfProtected.setUp, ThirdReview.tearDown, ThirdReview.env, ThirdReview.call,
                                                                          ThirdReview.table, ThirdReview.not_refused, ThirdReview.not_allowed, ParentsOfProtected.fill)
 
+    def test_parent_component_preserves_a_protected_match_on_either_side(self):
+        root = os.path.join(self.t, "sample", "marked")
+        with patch.object(self.J.m, "protected_roots", return_value=(root,)):
+            for verb in ("touch", "rm -rf"):
+                for path in ("$U/sample/marked/child/../result", "$U/ordinary/../sample/marked"):
+                    with self.subTest(verb=verb, path=path):
+                        r = self.call("Bash", {"command": verb + " " + path}, self.clone)
+                        self.assertEqual(r.returncode, 2)
+                        self.assertIn(root, r.stderr)
+            ok = ["rm -rf build/../out", "mkdir -p a/../b", "touch $U/sample/../result"]
+            self.assertEqual(self.not_allowed(ok, self.clone), [])
+
     def test_a_target_built_from_an_unresolved_variable_is_judged_by_its_literal_head(self):
         bad = self.fill(("rm -rf {proj}/.claude/$X", "rm -rf {proj}/.cl$X", "rm -rf {proj}/$X", "rm -rf {proj}/.claude/${{X:-}}", "rm -rf {proj}/.claude/${{X}}",
                          "rmdir {proj}/.claude/$X", "find {proj}/.claude/$X -delete", "touch {proj}/.claude/$X", "mv {proj}/.claude/$X/a /tmp/y",
@@ -8633,6 +8715,46 @@ class UnresolvedTargets(HookCase):
                         "printf '%s\\n' a; rm -rf {proj}/.claude/$X"))
         self.assertEqual(self.not_allowed(ok), [])
 
+    def test_a_name_a_nested_line_sets_from_input_is_unknown_with_the_outer_line(self):
+        """The assignments of a line and of the string it hands to a shell or to eval are read together; a name the string sets from input took the value of the
+        outer line there, so `X=build; bash -c 'read X; rm -rf PROJ/.claude/$X'` was judged as PROJ/.claude/build and allowed. A name either line makes unknown
+        is unknown in both."""
+        e = self.env
+
+        def with_x():
+            got = e()
+            got["X"] = "foo"
+            return got
+        self.env = with_x
+        bad = self.fill(("X=build; bash -c 'read X; rm -rf {proj}/.claude/$X'", "X=build; eval 'read X; rm -rf {proj}/.claude/$X'",
+                         "X=build; bash -c 'mapfile X < f; rm -rf {proj}/.claude/$X'", "X=build; sh -c 'printf -v X %s s; rm -rf {proj}/.claude/$X'",
+                         "read X; bash -c 'X=build; rm -rf {proj}/.claude/$X'", "X=build; bash -c 'read X; cd {proj}/.claude/$X && rm -rf skills'"))
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        self.assertEqual(self.not_allowed(self.fill(("X=build; bash -c 'rm -rf {proj}/$X'", "X=build; bash -c 'read X; rm -rf {top}/plain/$X'"))), [])
+
+    def test_a_name_one_joined_line_gives_a_value_and_the_other_makes_unknown_is_judged_both_ways(self):
+        """join_assignments took a name that either line makes unknown as unknown in both and dropped the plain value the other line gives it, so
+        `X=$(echo a); bash -c 'X=PROJ/.claude/skills; rm -rf "$X"'` was judged as a removal through a variable the guard cannot resolve, from the run's clone,
+        and allowed, while the string removes the skills. The joined name keeps that value as a candidate for a write and stays unknown, and a write is
+        refused when either reading refuses it."""
+        def check():
+            G = self.J.m
+            out = []
+            for outer, inner in (("X=fixture", "read X"), ("read X", "X=fixture"), ("X=$(cmd)", "X=fixture"), ("X=fixture", "X=$(cmd)")):
+                j = G.join_assignments(G.line_assignments(outer), G.line_assignments(inner))
+                out.append((G.with_assigned("$X", j), G.unknown_name(G.VARIABLE.match("$X"), j)))
+            return out
+        for values, unknown in self.J.run(check):
+            self.assertIn("fixture", values)
+            self.assertTrue(unknown)
+        bad = self.fill(("X=$(echo a); bash -c 'X={proj}/.claude/skills; rm -rf \"$X\"'", "X=$(echo a); eval 'X={proj}/.claude/skills; rm -rf \"$X\"'",
+                         "read X; bash -c 'X={proj}/.claude/skills; rm -rf $X'", "X=$(echo a); bash -c 'X={proj}/.claude; rm -rf $X/skills'",
+                         "X=$(echo a); bash -c 'X={proj}/.claude/skills; touch $X/f'"))
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, self.clone, cls), [], cls)
+        self.assertEqual(self.not_allowed(self.fill(("X=$(echo a); bash -c 'X={top}/plain; rm -rf $X'", "X=$(echo a); bash -c 'X=build; rm -rf $X'")), self.clone), [])
+
     def test_a_word_that_is_an_unresolved_expansion_is_judged_from_the_directory(self):
         """A target that starts with an expansion the guard cannot resolve and has no literal head was judged by the names after it alone, so with nothing
         after it (`rm -rf $U`) it named nothing: `cd PROJ/.claude && rm -rf $U` and `read X; cd PROJ/.claude && rm -rf $X` were allowed, while the value
@@ -8671,6 +8793,53 @@ class UnresolvedTargets(HookCase):
             self.assertEqual(self.not_refused(bad, None, cls), [], cls)
         ok = self.fill((". ./f; rm -rf build/$X", ". ./f; rm -rf {top}/plain/$X", "rm -rf {proj}/.claude/$X", ". ./f; echo $X", "X=build; rm -rf $X; echo ."))
         self.assertEqual(self.not_allowed(ok), [])
+
+    def test_mktemp_parent_options_leave_the_mkdir_target_unresolved(self):
+        tmp = os.path.join(self.run_dir, "tmp")
+        os.mkdir(tmp)
+        env = dict(self.env(), TMP=tmp, OTHER=tmp, EMPTY="", TMPDIR=os.path.join(self.conf, "credentials"))
+
+        def check(args, prefix=""):
+            command = prefix + 'scratch=$(mktemp -d %s); mkdir -p "$scratch/home"' % args
+            with self.subTest(command=command, tmp=env.get("TMP"), tmpdir=env["TMPDIR"]):
+                result = self.hook([], {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": self.clone}, env)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("through a variable or a substitution the guard cannot resolve", result.stderr)
+
+        for args in ('-p "$TMP"', '--tmpdir="${TMP}"', '-p work', '-p "~"', '-t -p work',
+                     '-p work -t', '-p work -p "$EMPTY"', '--tmpdir="$EMPTY"', '-p work --tmpdir=other',
+                     '-tt', '-p "$TMP" -p "$TMP"', '-p "$OTHER"', '-p $TMP', "-p '$TMP'", '-p "$TMP/work"'):
+            check(args)
+        for prefix in ('TMP=$(mktemp -d); ', 'mkdir work && ', 'mkdir work || '):
+            check('-p "$TMP"', prefix)
+        for value in (self.clone, ""):
+            env["TMP"] = value
+            check('-p "$TMP"')
+        del env["TMP"]
+        check('-p "$TMP"')
+        env["TMPDIR"] = tmp
+        check('-p "$TMP"')
+
+    def test_mkdir_through_an_unresolved_parent_is_judged_by_its_tail(self):
+        ok = ['mkdir -p "$U/home/sub"', 'scratch=$(mktemp --directory --tmpdir="$TMP"); mkdir -p "$scratch/home/sub"']
+        self.assertEqual(self.not_allowed(ok, self.clone), [])
+        bad = ['d=$(mktemp -d); mkdir -p "$d/home" "$d/work"', 's="$(mktemp -d)" && mkdir "$s/home"',
+               's=$(mktemp -dp "$TMP"); mkdir -p "$s"/home',
+               'mkdir "$U/home"', 'mkdir -p "$U/home"', "mkdir -p $U/.claude", 's=$(mktemp -d); s=$X; mkdir -p "$s/home"',
+               's=$(mktemp -d); mkdir -p "$s/../home"', 's=$(mktemp -d); mkdir -p "$s/$Y/home"', 'mkdir -p "$X/.gitconfig"', 'mkdir -p "$U/../home"',
+               'mkdir -p "$U/$Y/home"', 'mkdir -p "$U/./.claude/skills"', 'mkdir -p "$U/$Y.claude/skills"',
+               'mkdir -p "$s/home"; s=$(mktemp -d)', 's=$(mktemp -d); read s; mkdir -p "$s/home"', 's=$(mktemp -d); unset s; mkdir -p "$s/home"',
+               's=$(mktemp -d -u); mkdir -p "$s/home"', 's=$(mktemp --dry-run -d); mkdir -p "$s/home"', 's=$(mktemp); mkdir -p "$s/home"',
+               's=$(mktemp -d) | true; mkdir -p "$s/home"', '(s=$(mktemp -d)); mkdir -p "$s/home"', 'false && s=$(mktemp -d); mkdir -p "$s/home"',
+               's=$(mktemp -d); eval "mkdir -p \\"\\$s/home\\""', 's=$(mktemp -d); bash -c \'mkdir -p "$s/home"\'', 'mktemp() {{ echo /x; }}; s=$(mktemp -d); mkdir -p "$s/home"',
+               's=$(mktemp -d); let s=0; mkdir -p "$s/home"', 's=$(mktemp -d); s=$(mktemp -d); mkdir -p "$s/home"', 's=$(mktemp -d "$U/x.XXX"); mkdir -p "$s/home"',
+               's=$(mktemp -d -p "$U/x"); mkdir -p "$s/home"', 's=$(mktemp -d -p {proj}/.claude/skills); mkdir -p "$s/home"', 's=$(mktemp -d); mkdir -p "$s/h*/home"',
+               'mkdir -p "$U/.gitconfig"', 'scratch=$(mktemp -d -p "$TMP"); mkdir -p "$scratch/.gitconfig"', "mkdir -p $U/home/.gitconfig", 'mkdir -p "$U/.claude/skills"',
+               "mkdir -p $U/.claude/skills/new", 'mkdir "$U/.claude/agents/x"', 'mkdir -p "${{U}}.gitconfig"', 'rm -rf "$U/home"',
+               's=$(mktemp -d); mkdir -p "$s/.claude/skills/x"', 'scratch=$(mktemp -d -p "$TMP"); rm -rf "$scratch/home"', 'mv a "$U/home"', 'cp -r a "$U/home"',
+               'rsync -a --delete a/ "$U/home"']
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(self.fill(bad), self.clone, cls), [], cls)
 
 
 
