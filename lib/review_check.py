@@ -9,7 +9,7 @@ The DONE line of RUN/task.md is the check the lead set: a manifest whose done.co
 A review run has no patches: report.md (or PREFIXreport.md) with a Findings heading and a last line `verdict: accept` or `verdict: revise`, with manifest.json beside it, is its deliverable.
 A run with no patches whose clone (RUN/clone, beside OUT) holds uncommitted changes to tracked files fails unless its manifest says BLOCKED: a change left
 uncommitted is a refusal, never a finished task (untracked files are a warning). The clone is read with lib/local_run.py worktree_changes."""
-import fnmatch, glob, hashlib, json, os, re, sys
+import fnmatch, glob, hashlib, json, os, re, stat, sys
 from email.utils import parsedate_to_datetime
 
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
@@ -115,7 +115,39 @@ def uncommitted(out, status):
     if ch[1]:
         W("%s holds %d untracked file(s) no commit has (%s) and OUT holds no patches" % (clone, len(ch[1]), names(ch[1])))
 
-patches = sorted(glob.glob(os.path.join(glob.escape(run), "patches", "*.patch")))
+def patch_inventory(out):
+    """The patch files of OUT/patches, sorted, read as `review apply` reads them (find -maxdepth 1 -name '*.patch' -type f: every regular file whose name ends
+    in .patch, one whose name starts with a dot included). The check takes the same set: an entry named *.patch that starts with a dot (which a glob passes over
+    and apply takes) or that is no regular file (a link, a directory: one apply passes over) fails, so check and apply see one series. A directory that cannot
+    be read fails too: a read that failed is never a series with no patch."""
+    d = os.path.join(out, "patches")
+    try:
+        names = os.listdir(d)
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+    except OSError as e:
+        F("%s cannot be read (%s): its patches cannot be listed" % (d, e.strerror or e))
+        return []
+    found = []
+    for name in sorted(names):
+        if not name.endswith(".patch"):
+            continue
+        path = os.path.join(d, name)
+        if name.startswith("."):
+            F("%s: a hidden patch file (its name starts with a dot) in OUT/patches, which review apply would apply with the others: name each patch as git format-patch does, or remove it" % name)
+            continue
+        try:
+            regular = stat.S_ISREG(os.lstat(path).st_mode)
+        except OSError as e:
+            F("%s cannot be read (%s)" % (path, e.strerror or e))
+            continue
+        if not regular:
+            F("%s in OUT/patches is not a regular file (a link or a directory), which review apply passes over: check and apply would see different series" % name)
+            continue
+        found.append(path)
+    return found
+
+patches = patch_inventory(run)
 if not patches:
     # a review run returns a report, not patches
     # the report is report.md, or PREFIXreport.md when the task block gave an OUT_PREFIX (a team run: review--report.md)
@@ -160,6 +192,8 @@ if not patches:
         print("OK no commits (status %s)%s" % (m0.get("status"), ": " + m0["blocked_reason"] if m0.get("blocked_reason") else ""))
         if warns or notes: print("\n".join(warns + notes))
         sys.exit(0)
+    if fails:
+        print("\n".join(fails))
     print("FAIL no patches found in %s, and no report.md (or PREFIXreport.md) with a Findings section" % run)
     # a read-only member runs this as its DONE before its final message exists, so a report that is only in that message is not in OUT yet
     print("If you are a read-only member and your report is not stored yet, this is not a failed review, the check has no report to read yet.\n"

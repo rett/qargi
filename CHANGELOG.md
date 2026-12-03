@@ -13,6 +13,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The take-in scrub fails when `review.scrub` or `review.trailer_policy` of the run cannot be read: a read that failed passed the run unscrubbed, or ran the part of the command that was read.
 - `qargi review check` (its scrub) and `qargi review apply` refuse when the list of the patches in `OUT/patches` cannot be read whole: a `find` that failed part way scrubbed or applied the patches it had listed alone.
 - A read of the lead's registry of runs (`local-runs.jsonl`) that fails ends the verb with nothing changed: it was taken for a registry with no run in it.
+- `qargi review check` fails a `*.patch` in `OUT/patches` whose name starts with a dot or that is not a regular file (a link, a directory), so the check and `qargi review apply` read the same series: the check passed over a hidden patch that apply then applied, and read a linked one that apply passed over.
 
 ## [0.3.17] - 2026-12-02
 

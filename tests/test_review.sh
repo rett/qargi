@@ -245,6 +245,27 @@ cp "$R1/applied" "$T/applied.keep"; rm -f "$R1/applied"
 out=$($DA review apply "$R1" 2>&1); rc=$?
 [ $rc != 0 ] && grep -q "applied already" <<<"$out" && ok "a run whose applied file a member removed is still refused as applied" || no "removed applied file: rc=$rc $out"
 cp "$T/applied.keep" "$R1/applied"
+# one inventory of the patches: a *.patch in OUT/patches whose name starts with a dot (which a glob passes over and apply takes) or that is no regular file (which
+# the check read through and apply passes over) fails the check, so check and apply read one series
+cp -r "$T/good" "$T/hidden"; cp "$T/hidden/patches/"0001-*.patch "$T/hidden/patches/.0001-copy.patch"
+out=$($DA review check "$T/hidden" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q '^FAIL \.0001-copy\.patch: a hidden patch file (its name starts with a dot) in OUT/patches' <<<"$out"; } \
+  && ok "the check refuses a hidden *.patch in OUT/patches, which apply would take" || no "hidden patch: rc=$rc $out"
+mkdir -p "$T/hidonly/patches"; cp "$T/good/manifest.json" "$T/hidonly/"; cp "$T/good/patches/"0001-*.patch "$T/hidonly/patches/.0001-only.patch"
+out=$($DA review check "$T/hidonly" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q '^FAIL \.0001-only\.patch: a hidden patch file' <<<"$out"; } && ok "and says so when the hidden one is the only patch" || no "hidden only: rc=$rc $out"
+cp -r "$T/good" "$T/linkpatch"; p3=$(ls "$T/linkpatch/patches/"0003-*.patch); mv "$p3" "$T/linkpatch/0003.keep"; ln -s "$T/linkpatch/0003.keep" "$p3"
+out=$($DA review check "$T/linkpatch" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "^FAIL ${p3##*/} in OUT/patches is not a regular file" <<<"$out"; } && ok "the check refuses a *.patch that is a link, which apply passes over" || no "linked patch: rc=$rc $out"
+R19=$(newrun hiddenpatch)
+git clone -q "$A" "$T/hp" && git -C "$T/hp" checkout -q --detach "$dev" && echo x > "$T/hp/extra.txt" && git -C "$T/hp" add extra.txt \
+  && git -C "$T/hp" -c user.name=agent -c user.email=agent@example.invalid commit -q -m "extra: a file the check never read" -m "Added outside the series." \
+  && git -C "$T/hp" format-patch -q -1 --stdout > "$R19/out/patches/.0000-extra.patch" || no "(setup) the hidden patch of $R19"
+out=$($DA review apply "$R19" 2>&1); rc=$?
+{ [ $rc != 0 ] && grep -q "review check refuses .*: nothing was applied" <<<"$out" && grep -q 'hidden patch file' <<<"$out" && ! git -C "$A" rev-parse -q --verify agent/hiddenpatch >/dev/null; } \
+  && ok "review apply of a run with a hidden patch is refused, and the patch the check never read is not applied" || no "apply hidden: rc=$rc $out"
+git -C "$A" branch -D agent/hiddenpatch >/dev/null 2>&1
+$DA local clean "$R19" --discard >/dev/null 2>&1 || rm -rf "$R19"
 
 # a death in the middle of an apply is recoverable: a git shim kills the verb right after the Nth matching git call
 mkdir -p "$T/shim"; REALGIT=$(command -v git)
