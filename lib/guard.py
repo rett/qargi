@@ -248,7 +248,8 @@ its file, whenever a variable or a substitution builds the name; a target with a
 builds from a substitution, and any expansion with an operator, ${X%x}, ${X:-y}, ${X/a/b}, whatever the line or the environment gives X; a bare $X or ${X} the line
 assigns is read as each value the line gives it) is judged by its literal head and everything below it
 (unresolved_root: `rm -rf PROJ/DIR/$X` takes PROJ/DIR, and the skills directory in it, when X is empty), and with no head by the directory the shell is in, when
-the guard knows it, and by the names after it; a glob that can name a protected location is refused for a write, and an extglob pattern in the
+the guard knows it, and by the names after it; since the value may hold `..`, the directory it starts in and each one above it, up to the one that
+holds the home directory, refuse it too when a project's skills or agents directory is right in one or a protected root lies below one (climb_reach); a glob that can name a protected location is refused for a write, and an extglob pattern in the
 target (@(..), *(..), +(..), ?(..), !(..)) is read as * too (extglob_readings), since bash with extglob on matches a name that starts with a dot with it. A directory that only lies above a protected location or the run
 (/tmp, $HOME) is refused as an mv destination, or as the directory cp, install, rsync or ditto copies into, only when something moved or copied into it (each entry of
 the content a copy merges: SRC/., rsync SRC/, -T) is, holds or has the name of the place (fits_beside, copy_places), and always with mv -T and rsync --delete. A command that takes a
@@ -3047,7 +3048,9 @@ def unresolved_root(what, dest, here, assigned=None, whole=False):
     whatever the command: the head itself when the expansion starts a component (`rm -rf PROJ/DIR/$X` with X empty takes PROJ/DIR, and a skills directory in it), else the
     glob of the head and * taken whole (PROJ/.cl$X as PROJ/.cl*, a name that starts with a dot too: the value may hold a /); with no head, as the
     directory the shell is in and everything below it when that directory is known (`cd PROJ/DIR && rm -rf $X`), and by the text after it (tail_meets),
-    since the value may be absolute. `rm -rf build/$X` stays allowed: build holds nothing protected, and so does `rm -rf $X` in a run's clone. A name a joined line makes unknown while
+    since the value may be absolute. The value may also hold `..`: the directory it starts in (the head's, or the one the shell is in) and those above it
+    are judged by the protected locations they hold by name (climb_reach: `rm -rf PROJ/src/$X` with X=../SKILLS, SKILLS the project's skills directory). `rm -rf build/$X` stays allowed:
+    build and the directories above it hold nothing protected, and so does `rm -rf $X` in a run's clone. A name a joined line makes unknown while
     the other gives it a value (Assigned.unknown) is judged both as unknown and as each value: the word is refused when either reading refuses it."""
     if DEVICE.match(dest) or ("$" not in dest and "`" not in dest):
         return None
@@ -3083,6 +3086,39 @@ def unresolved_root(what, dest, here, assigned=None, whole=False):
         if root:
             return OwnReason("%s on %s could take in %s, a protected location (skills, the pack library, credentials), through a variable or a substitution the guard "
                              "cannot resolve, read as %s and everything below it; write the path out" % (what, dest, root, head or "any directory"))
+        lit = word[:at]                                           # the directory the value starts in: the head's, or the one the shell is in
+        if here == UNKNOWN_DIR and not expand_path(lit).startswith("/"):
+            continue
+        start = resolve(here, (lit.rstrip("/") or "/") if lit.endswith("/") else os.path.dirname(lit) or ".") if lit else here
+        climbed = climb_reach(start)
+        if climbed:
+            return OwnReason("%s on %s could reach %s, a protected location (skills, the pack library, credentials), through a variable or a substitution the guard cannot "
+                             "resolve: its value may climb with .. from %s to %s, which holds it; write the path out" % (what, dest, climbed[1], start, climbed[0]))
+    return None
+
+
+def climb_reach(start):
+    """(a directory, the protected location it holds) for the first of the real directory start and the directories above it that holds one by name, else None:
+    the value of an expansion the guard cannot resolve may hold `..` and leave the directory it starts in (`rm -rf PROJ/src/$X` with X=../SKILLS, SKILLS the project's skills directory). A
+    directory holds a protected location by name when a project's skills or agents directory (resource_dirs, by its components) is right in it and not in a run's
+    clone, or when a protected root lies below it; nothing deeper is looked for (holds_resource walks the directory the word names itself). The climb stops below
+    the directory that is or holds the home directory: every path below the home has it above, and the home holds the user's own skills, so going on would refuse
+    every such word (`rm -rf build/$X` in a run's clone stays allowed)."""
+    home = os.path.realpath(os.path.expanduser("~"))
+    d = start
+    while not inside(home, d):
+        tick()
+        for r in protected_roots():
+            if inside(r, d):
+                return d, r
+        for comps in resource_dirs()[0]:
+            found = os.path.join(d, *comps)
+            if os.path.isdir(found) and not in_clone(found):
+                return d, found
+        up = os.path.dirname(d)
+        if up == d:
+            break
+        d = up
     return None
 
 

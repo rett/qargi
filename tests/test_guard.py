@@ -8600,7 +8600,7 @@ class UnresolvedTargets(HookCase):
         r = self.call("Bash", {"command": self.fill(("rm -rf {proj}/.claude/$X",))[0]})
         self.assertIn("through a variable or a substitution the guard cannot resolve", r.stderr)
         ok = self.fill(("rm -rf {top}/plain/$X", "rm -rf build/$X", "mkdir -p {top}/side/$X", "d=build; rm -rf {proj}/$d", "for d in a b; do rm -rf {proj}/src/$d; done",
-                        "T=$(mktemp -d); mkdir $T/h; rm -rf $T", "rm -rf \"$T\"/build", "rm -rf {proj}/src/$X/y", "touch {top}/side/$X.txt"))
+                        "T=$(mktemp -d); mkdir $T/h; rm -rf $T", "rm -rf \"$T\"/build", "touch {top}/side/$X.txt"))
         self.assertEqual(self.not_allowed(ok), [])
 
     def test_a_variable_the_line_assigns_is_not_read_from_the_environment(self):
@@ -8772,9 +8772,27 @@ class UnresolvedTargets(HookCase):
                          "cd {proj}/.claude && mv $U /tmp/y", "cd {proj}/.claude && find $U -delete"))
         for cls in (None, "read-only"):
             self.assertEqual(self.not_refused(bad, None, cls), [], cls)
-        ok = self.fill(("rm -rf $U", "cd {top}/plain && rm -rf $U", "cd {proj}/.claude && rm -rf $X", "cd {proj}/src && rm -rf $U", "rm -rf $U/build", "cd $D && rm -rf $U"))
+        ok = self.fill(("rm -rf $U", "cd {top}/plain && rm -rf $U", "cd {proj}/.claude && rm -rf $X", "rm -rf $U/build", "cd $D && rm -rf $U"))
         self.assertEqual(self.not_allowed(ok), [])
         self.assertEqual(self.not_allowed(["rm -rf $U", "read X; rm -rf $X", "rm -rf \"$U\""], self.clone), [])
+
+    def test_a_value_may_climb_out_of_its_head_with_dotdot(self):
+        """A value the guard cannot resolve may hold `..`, so `rm -rf PROJ/src/$X` takes PROJ/.claude/skills with X=../.claude/skills, while the head PROJ/src
+        holds nothing protected: it was allowed. The directory the value starts in and each directory above it, up to the one that holds the home directory,
+        are judged too: one that holds a protected location (a project's skills or agents directory right in it, or a protected root below it) refuses the
+        word. With no head the directory the shell is in is where the value starts. A head whose directories hold nothing protected stays allowed."""
+        bad = self.fill(("rm -rf {proj}/src/$X", "rm -rf {proj}/src/$X/y", "rm -rf {proj}/src/a$X", "rm -rf {proj}/src/x/deeper/$X", "touch {proj}/src/$X.txt",
+                         "mkdir -p {proj}/src/$X", "echo x > {proj}/src/$X/f", "mv {proj}/src/$X /tmp/y", "rm -rf {proj}/src/${{X%x}}", "cd {proj}/src && rm -rf $X",
+                         "cd {proj}/src/x && rm -rf $U", "X=$(echo ../.claude/skills); cd {proj}/src && rm -rf $X", "rm -rf {t}/conf/other/$X",
+                         "rm -rf {home}/.claude/projects/$X", "rm -rf {top}/deep/a/b/proj/src/$X"))
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        r = self.call("Bash", {"command": self.fill(("rm -rf {proj}/src/$X",))[0]})
+        self.assertIn("may climb with ..", r.stderr)
+        ok = self.fill(("rm -rf {top}/plain/$X", "mkdir -p {top}/side/$X", "touch {top}/side/$X.txt", "rm -rf build/$X", "rm -rf $U", "cd {top}/plain && rm -rf $U",
+                        "rm -rf {t}/run/clone/w/src/$X", "rm -rf /tmp/qargi-guard-none/$X"))
+        self.assertEqual(self.not_allowed(ok), [])
+        self.assertEqual(self.not_allowed(["rm -rf $U", "rm -rf build/$X", "rm -rf w/src/$X"], self.clone), [])
 
     def test_a_line_that_sources_a_file_makes_its_names_unknown(self):
         """A file a line sources (`.`, `source`) may set any variable, so with X=foo in the environment `. ./f; rm -rf PROJ/.claude/$X` was judged as
