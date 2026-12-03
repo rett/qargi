@@ -603,14 +603,13 @@ apply_record() {
   echo "  qargi local clean $RUN${SAVED:+   (its directory is gone: once the work is merged, clean drops its record and the saved copy)}"
 }
 # snap_branch SNAPSHOT BRANCH TIP (a file_rewrite FN): the lines of the snapshot with refs/heads/BRANCH at TIP, its line made or replaced (the name compared
-# whole, never as a pattern): the local lines sorted, then the others as they were. Every step is checked: a here-string of more than a pipe holds is spooled by
-# bash to a file, and a spool that fails (a full file system) fails its loop before it reads a line, which must fail the rewrite, never leave those lines out
+# whole, never as a pattern): the local lines sorted, then the others as they were. Write each checked group with its embedded line feeds intact.
 snap_branch() {
-  local l loc rest
+  local loc rest
   loc=$(set -o pipefail; { awk -v p="local refs/heads/$2 " 'index($0, "local ") == 1 && index($0, p) != 1' "$1" && printf 'local refs/heads/%s %s\n' "$2" "$3"; } | sort) \
     && rest=$(awk 'index($0, "local ") != 1' "$1") || return 1
-  while IFS= read -r l; do fw_line "$l"; done <<<"$loc" || return 1
-  [ -z "$rest" ] || while IFS= read -r l; do fw_line "$l"; done <<<"$rest" || return 1
+  fw_line "$loc"
+  [ -z "$rest" ] || fw_line "$rest"
 }
 # apply_resume -> a marker of this run exists (amark): done, refuse; built, finish it; started, remove what it left and go on (the caller then applies the series again)
 apply_resume() {

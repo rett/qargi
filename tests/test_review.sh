@@ -314,8 +314,7 @@ out=$($DA review apply "$R14" 2>&1); rc=$?
   && [ "$(grep -v '^local refs/heads/agent/snapfail ' "$R14/refs.before" | sort)" = "$(sort "$T/snap14.before")" ] \
   && [ "$(jq -r .status "$T/s/apply/$id14.json")" = "done" ] && $DA local verify "$R14" >/dev/null 2>&1; } \
   && ok "and the re-run finishes it: the snapshot gains the branch and keeps every other line, and local verify accepts the run" || no "snapshot re-run: rc=$rc $out; $(cat "$R14/refs.before" 2>&1)"
-# (3c) the local lines of the new snapshot are more than a pipe holds, so bash spools them to a file for the loop that writes them, and that file cannot be written
-# (a file size limit with its signal ignored, as a full file system): the snapshot is never renamed without them, the record stays built, and a re-run finishes it
+# (3c) the local lines exceed the file size limit. The snapshot stays as it was, the record stays built, and a retry finishes it.
 pad=$(printf 'x%.0s' {1..40}); bulk=$(for i in $(seq 1000); do printf 'create refs/bulk/%s-%04d %s\n' "$pad" "$i" "$dev"; done)
 git -C "$A" update-ref --stdin <<<"$bulk" || no "(setup) the bulk refs"
 R15=$(newrun snapspool); id15=${R15##*/}
@@ -325,12 +324,27 @@ cp "$R15/refs.before" "$T/snap15.before"
 out=$( (trap '' XFSZ; ulimit -f 16; $DA review apply "$R15") 2>&1); rc=$?
 { [ $rc != 0 ] && grep -q "could not update the snapshot $R15/refs.before (it is left as it was)" <<<"$out" && cmp -s "$T/snap15.before" "$R15/refs.before" \
   && [ -z "$(find "$T/s" -maxdepth 1 -name 'apply-rec.*')" ] && [ "$(jq -r .status "$T/s/apply/$id15.json")" = built ]; } \
-  && ok "an apply whose spool of the snapshot's local lines fails leaves the snapshot as it was, no temporary file, and a record that says built" \
-  || no "snapshot spool fails: rc=$rc $out; snapshot: $(cmp "$T/snap15.before" "$R15/refs.before" 2>&1); $(grep -c '^local ' "$R15/refs.before") local lines; record: $(jq -r .status "$T/s/apply/$id15.json")"
-out=$($DA review apply "$R15" 2>&1); rc=$?
+  && ok "an apply that hits the snapshot size limit keeps the snapshot and the built record and removes the temporary file" \
+  || no "snapshot size limit: rc=$rc $out; snapshot: $(cmp "$T/snap15.before" "$R15/refs.before" 2>&1); $(grep -c '^local ' "$R15/refs.before") local lines; record: $(jq -r .status "$T/s/apply/$id15.json")"
+# A read of a spool can fail after its first line. Neither group of checked
+# snapshot lines may be shortened on the retry.
+cat > "$T/snap-read.sh" <<'S'
+read() {
+  if [ "${FUNCNAME[1]:-}" = snap_branch ]; then
+    [ -z "${snap_read_once:-}" ] || return 1
+    snap_read_once=1
+  fi
+  builtin read "$@"
+}
+S
+tip15=$(git -C "$A" rev-parse agent/snapspool)
+{ { grep '^local ' "$T/snap15.before"; printf 'local refs/heads/agent/snapspool %s\n' "$tip15"; } | sort
+  grep -v '^local ' "$T/snap15.before"
+} > "$T/snap15.want"
+out=$(BASH_ENV="$T/snap-read.sh" $DA review apply "$R15" 2>&1); rc=$?
 { [ $rc = 0 ] && grep -q "^local refs/heads/agent/snapspool $(git -C "$A" rev-parse agent/snapspool)$" "$R15/refs.before" \
-  && [ "$(grep -v '^local refs/heads/agent/snapspool ' "$R15/refs.before" | sort)" = "$(sort "$T/snap15.before")" ] && [ "$(jq -r .status "$T/s/apply/$id15.json")" = "done" ]; } \
-  && ok "and the re-run finishes it with every line of the snapshot kept" || no "snapshot spool re-run: rc=$rc $out"
+  && cmp -s "$T/snap15.want" "$R15/refs.before" && [ "$(jq -r .status "$T/s/apply/$id15.json")" = "done" ]; } \
+  && ok "the retry publishes the complete snapshot byte for byte" || no "incomplete snapshot on retry: rc=$rc $out"
 git -C "$A" for-each-ref --format='delete %(refname)' refs/bulk | git -C "$A" update-ref --stdin || no "(teardown) the bulk refs"
 # (4) two applies of one run: the second is refused while the first is under way and touches nothing (it used to remove the first one's worktree and branch);
 # the first finishes. The first is held inside, right after its branch and worktree were made, by the shim.
