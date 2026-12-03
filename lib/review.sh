@@ -576,8 +576,7 @@ apply_record() {
   g log --reverse --format='  %h %s' "$sha..$tip"
   echo "$AUTH_LINE"
   scrub_ok_clear "$RUN"
-  # The run directory is a member's to write: what is recorded there is written in the lead's state directory and renamed into place (mv -T replaces a link
-  # that stands in the name, it never writes through it).
+  # Stage the applied marker in the lead's state directory. mv -T replaces a link in the destination name.
   if ! apply_marked run_file; then
     rec=$(mktemp "$DA_STATE/apply-rec.XXXXXX") || die "could not record the application in $SRC: $BRANCH was made at ${tip:0:12}; write 'agent/... TIP NOW' to $SRC/applied by hand"
     printf '%s %s %s\n' "$BRANCH" "$tip" "$(now)" > "$rec" && mv -T -- "$rec" "$SRC/applied" || { rm -f "$rec"; die "could not write $SRC/applied ($BRANCH was made at ${tip:0:12})"; }
@@ -586,8 +585,10 @@ apply_record() {
   # the branch is a change `local verify` would report: record it in the snapshot the run is compared against
   if ! apply_marked snapshot; then
     if grep -q '^local ' "$SRC/refs.before"; then
-      file_rewrite --tmp "$DA_STATE/apply-rec" "$SRC/refs.before" snap_branch "$SRC/refs.before" "$BRANCH" "$tip" \
-        || die "could not update the snapshot $SRC/refs.before (it is left as it was): $BRANCH was made at ${tip:0:12}; run qargi review apply again to finish it"
+      file_rewrite "$SRC/refs.before" "$DA_STATE/apply" snap_branch "$SRC/refs.before" "$BRANCH" "$tip" \
+        || die "could not update the snapshot $SRC/refs.before: $BRANCH was made at ${tip:0:12}; run qargi review apply again to finish it"
+    else
+      [ "$?" -eq 1 ] || fail "could not read $SRC/refs.before. Run qargi review apply again to finish it"
     fi
     apply_mark snapshot
   fi
@@ -603,13 +604,13 @@ apply_record() {
   echo "  qargi local clean $RUN${SAVED:+   (its directory is gone: once the work is merged, clean drops its record and the saved copy)}"
 }
 # snap_branch SNAPSHOT BRANCH TIP (a file_rewrite FN): the lines of the snapshot with refs/heads/BRANCH at TIP, its line made or replaced (the name compared
-# whole, never as a pattern): the local lines sorted, then the others as they were
+# whole, never as a pattern): the local lines sorted, then the others as they were. Write each checked group with its embedded line feeds intact.
 snap_branch() {
-  local l loc rest
+  local loc rest
   loc=$(set -o pipefail; { awk -v p="local refs/heads/$2 " 'index($0, "local ") == 1 && index($0, p) != 1' "$1" && printf 'local refs/heads/%s %s\n' "$2" "$3"; } | sort) \
     && rest=$(awk 'index($0, "local ") != 1' "$1") || return 1
-  while IFS= read -r l; do fw_line "$l"; done <<<"$loc"
-  [ -z "$rest" ] || while IFS= read -r l; do fw_line "$l"; done <<<"$rest"
+  fw_line "$loc"
+  [ -z "$rest" ] || fw_line "$rest"
 }
 # apply_resume -> a marker of this run exists (amark): done, refuse; built, finish it; started, remove what it left and go on (the caller then applies the series again)
 apply_resume() {

@@ -282,28 +282,48 @@ def added_lines(tag_lines, lines):
 
 
 def gaps_of(lines, removed=()):
-    """(the lines that are not blank, the blank lines of each gap around them with whether a line at an index in removed stood in that gap): one gap more than lines."""
+    """Indexes of retained nonblank lines and the blank lines in each gap, with whether a removed line stood in that gap."""
     full, gaps = [], [([], False)]
     for j, x in enumerate(lines):
         if j in removed:
             gaps[-1] = (gaps[-1][0], True)
         elif not bare(x).strip():
-            gaps[-1][0].append(x)
+            gaps[-1][0].append(j)
         else:
-            full.append(x)
+            full.append(j)
             gaps.append(([], False))
     return full, gaps
 
 
 def gives_back(tag_lines, lines, removed):
     """True when lines without the lines at the indexes in removed are tag_lines byte for byte, blank lines and line endings included, but for the gaps where a
-    removed line stood: there the blank lines may be more than the tag's (the separator of an entry goes with it), and the tag's are what is left of them."""
+    removed line stood: there the blank lines may be more than the tag's (the separator of an entry goes with it), and the tag's are what is left of them. The
+    last line of the tag may have no line ending (the section ends the file): when only removed and blank lines follow it, the line ending it has in lines
+    is the separator of an entry appended at that end, and goes with the entry."""
     tf, tg = gaps_of(tag_lines)
     mf, mg = gaps_of(lines, removed)
-    if tf != mf:
+    # A removed category heading or continuation cannot account for a new line ending at the tag's EOF.
+    last_entry = max((j for j in removed if BULLET_RE.match(lines[j])), default=-1)
+    eof = len(tag_lines) - 1
+
+    def matches(tag_part, merged_part):
+        if len(tag_part) != len(merged_part):
+            return False
+        for i, j in zip(tag_part, merged_part):
+            original = tag_lines[i]
+            if original == lines[j]:
+                continue
+            if i == eof and j < last_entry and not original.endswith(("\r", "\n")) and lines[j] in (original + "\n", original + "\r\n"):
+                continue
+            return False
+        return True
+
+    if not matches(tf, mf):
         return False
     for (b, _), (c, near) in zip(tg, mg):
-        if c != b and not (near and len(c) > len(b) and (c[:len(b)] == b or c[len(c) - len(b):] == b)):
+        if matches(b, c):
+            continue
+        if not (near and len(c) > len(b) and (matches(b, c[:len(b)]) or matches(b, c[len(c) - len(b):]))):
             return False
     return True
 

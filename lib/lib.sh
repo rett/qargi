@@ -290,45 +290,58 @@ reg_json() {
   [ -n "${LRUNS[$rr]+x}" ] || return 0
   jq -c "$2" <<<"${LRUNS[$rr]}" 2>/dev/null || true
 }
-# file_rewrite [--tmp PREFIX] FILE FN [ARGS...] -> FILE replaced (mode 600) by the lines FN ARGS... writes with fw_line, and by nothing else; non-zero and FILE
-# left as it was on any failure. In a subshell: the new file is made by mktemp (PREFIX.XXXXXX, PREFIX FILE.tmp by default: beside FILE; give one in a directory
-# of the lead's own for a FILE in a directory a member can write) and written through a descriptor of its own (8). Every write is checked, FN's status too, the
-# descriptor is closed and the file is checked to hold every byte written (a full file system, a file size limit), and only then is it renamed over FILE (mv -T:
-# a link in the name is replaced, never written through). On a failure, or a signal, the new file is removed. FN runs in the subshell: what it sets is lost.
-# fw_line TEXT: one line of the new file (TEXT and a line feed); a write that fails ends the rewrite.
+# file_rewrite FILE STAGE_DIR FN [ARGS...] -> replace FILE with the bytes FN writes with fw_line, mode 600.
+# STAGE_DIR is controlled by the lead. mv copies the checked file when FILE is on another filesystem.
+# fw_line TEXT writes TEXT and one line feed. A failed write ends the rewrite.
 file_rewrite() {
-  local pre=''
-  if [ "${1:-}" = --tmp ]; then pre=$2; shift 2; fi
-  local f=$1; shift
+  local f=$1 stage_dir=$2 candidate flags=$-; shift 2
   ( umask 077
-    _fw_tmp='' _fw_size=0
+    _fw_tmp='' _fw_size=0 _fw_interrupted=0
     trap '[ -z "$_fw_tmp" ] || rm -f -- "$_fw_tmp"' EXIT
+    # Defer exit until cleanup owns the new name. A failed open must leave an occupied name alone.
+    trap '_fw_interrupted=1' HUP INT TERM PIPE XFSZ
+    # Create and open the staging file in one noclobber redirection.
+    candidate=$(mktemp -u -- "$stage_dir/${f##*/}.tmp.XXXXXXXXXX") || exit 1
+    set -C
+    exec 8> "$candidate" || exit 1
+    [[ $flags == *C* ]] || set +C
+    [ -f /dev/fd/8 ] && [ ! -L "$candidate" ] && [ "$candidate" -ef /dev/fd/8 ] || exit 1
+    _fw_tmp=$candidate
     trap 'exit 1' HUP INT TERM PIPE XFSZ
-    _fw_tmp=$(mktemp "${pre:-$f.tmp}.XXXXXX") || exit 1
-    exec 8> "$_fw_tmp" || exit 1
+    [ "$_fw_interrupted" = 0 ] || exit 1
+    chmod 600 /dev/fd/8 || exit 1
     "$@" || exit 1
+    [ ! -L "$_fw_tmp" ] && [ "$_fw_tmp" -ef /dev/fd/8 ] || exit 1
     exec 8>&- || exit 1
-    [ "$(stat -c %s -- "$_fw_tmp")" = "$_fw_size" ] && chmod 600 -- "$_fw_tmp" && mv -fT -- "$_fw_tmp" "$f" || exit 1
+    [ "$(stat -c %s -- "$_fw_tmp")" = "$_fw_size" ] || exit 1
+    mv -fT -- "$_fw_tmp" "$f" || exit 1
     _fw_tmp=''
   )
 }
 fw_line() { local LC_ALL=C; printf '%s\n' "$1" >&8 || exit 1; _fw_size=$((_fw_size + ${#1} + 1)); }   # LC_ALL=C: ${#1} counts bytes
 # reg_rewrite [--hit] FN [ARGS...] -> the lead's registry rewritten under its lock (file_rewrite): FN ARGS... is called for each line with `line` set to it, and
-# the line written is `line` as FN leaves it, none when FN sets drop=1; FN sets hit=1 on a line it changed. A non-zero status of FN, or with --hit no line hit,
-# leaves the registry as it was (non-zero). The caller sees that the registry exists: a missing one is a failure here.
+# the line written is `line` as FN leaves it, none when FN sets drop=1; FN sets hit=1 on a line it changed. A non-zero status of FN, a read of the registry
+# that fails, or with --hit no line hit, leaves the registry as it was (non-zero). The caller sees that the registry exists: a missing one is a failure here.
 reg_rewrite() {
   local f=$DA_STATE/local-runs.jsonl
-  ( flock 9 || exit 1; file_rewrite "$f" _reg_lines "$f" "$@" ) 9> "$f.lock"
+  ( flock 9 || exit 1; file_rewrite "$f" "$DA_STATE" _reg_lines "$f" "$@" ) 9> "$f.lock"
 }
 _reg_lines() { # FILE [--hit] FN [ARGS...]
-  local f=$1 need=0 hits=0 line drop hit; shift
+  local f=$1 need=0 hits=0 line drop hit in rd rc=0; shift
   if [ "$1" = --hit ]; then need=1; shift; fi
+  # read takes a read error for the end of the file, so the lines come from cat, whose status is checked once they are read: a registry read only in part is
+  # never written back as the whole of it
+  exec {in}< <(cat -- "$f") || return 1
+  rd=$!
   while IFS= read -r line || [ -n "$line" ]; do
     drop=0 hit=0
-    "$@" || return 1
+    "$@" || { rc=1; break; }
     hits=$((hits + hit))
     [ "$drop" = 1 ] || fw_line "$line"
-  done < "$f" || return 1
+  done <&"$in" || rc=1
+  exec {in}<&-
+  wait "$rd" || rc=1
+  [ "$rc" = 0 ] || return 1
   [ "$need" = 0 ] || [ "$hits" -gt 0 ]
 }
 # _reg_run_of -> the run a registry line names (a string), or nothing (a line that is no JSON object, or has no run)

@@ -749,11 +749,14 @@ out=$(QARGI_LEAD=lead-n $REL plan 0.2.0 --date 2026-03-04 --plan "$mt" --approve
 # --- the changelog of the merges of finish: release start puts the dated heading above the categories develop still has under the unreleased heading, and the
 # union driver keeps the entries both sides add at one place, so an entry develop makes during the release lands under the dated heading on develop. The section of
 # the version on develop and master is the tag's: develop's entries go back under the unreleased heading, anything else refuses with nothing changed
-clsetup() { # NAME: a repository with origin whose master and develop have .gitattributes (CHANGELOG.md merge=union) and a Fixed category; release 0.2.0 started
+clsetup() { # NAME [noeol|spaces]: a repository with origin whose master and develop have .gitattributes (CHANGELOG.md merge=union) and a Fixed category; release 0.2.0
+  # started. noeol ends at the last bullet; spaces adds an unterminated line of two spaces.
   mk "$1" with-origin
   local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" develop
   echo 'CHANGELOG.md merge=union' > "$w/.gitattributes"
   printf '# Changelog\n\n## [Unreleased]\n\n### Added\n- a thing\n\n### Fixed\n- a fix\n' > "$w/CHANGELOG.md"
+  [ "${2:-}" != noeol ] || truncate -s -1 "$w/CHANGELOG.md"
+  [ "${2:-}" != spaces ] || printf '  ' >> "$w/CHANGELOG.md"
   git -C "$w" add -A && git -C "$w" commit -q -m "a Fixed category"; git -C "$R" worktree remove --force "$w"
   git -C "$R" update-ref refs/heads/master develop; git -C "$R" push -q origin master develop
   $REL verify 0.2.0 >/dev/null 2>&1; rstart 0.2.0 --date 2026-03-04 >/dev/null 2>&1 || no "(setup) start $1"
@@ -822,6 +825,29 @@ cledit release/0.2.0 "$(after '- a fix' '- a release fix')"; cledit develop '{ p
 t=$($REL finish 0.2.0 | tok); out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$(sect develop)" = "$(sect 0.2.0)" ] && [ "$(unrel develop)" = "## [Unreleased]||### Fixed|- a develop fix||  its second paragraph||## [0.2.0] - 2026-03-04|" ] \
   && grep -q "^  ### Fixed: - a develop fix$" <<<"$out" && ok "an entry of develop of two paragraphs is moved whole, and the section on develop is the tag's" || no "two-paragraph develop entry: rc=$rc $out; develop: $(git -C "$R" show develop:CHANGELOG.md)"
+# the section ends the file and its last line has no line ending; develop appends an entry after it, which gives that line its line ending: the line ending is the
+# separator of the entry and goes back with it, and the section on develop and master is the tag's byte for byte
+clsetup cleof noeol
+cledit develop "$(after '- a fix' '- a develop fix')"; rpush
+clbytes() { git -C "$R" show "$1:CHANGELOG.md" | sed -n '/^## \[0\.2\.0\]/,$p'; }   # the section of 0.2.0 at REF, to the end of the file, its bytes as they are
+t=$($REL finish 0.2.0 | tok); out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(git -C "$R" show 0.2.0:CHANGELOG.md | tail -c 8 | od -An -c | tr -d ' ')" = '\n-afix' ] && cmp -s <(clbytes develop) <(clbytes 0.2.0) && cmp -s <(clbytes master) <(clbytes 0.2.0) \
+  && [ "$(unrel develop)" = "## [Unreleased]||### Fixed|- a develop fix||## [0.2.0] - 2026-03-04|" ] && grep -q "^  ### Fixed: - a develop fix$" <<<"$out" \
+  && ok "an entry develop appends after a last line with no line ending goes back with its separator, and the section on develop and master is the tag's" || no "entry at an unterminated end: rc=$rc $out; develop: $(git -C "$R" show develop:CHANGELOG.md | od -c | tail -n 4)"
+clsetup clspaces spaces
+cledit develop '{ print } END { print "- a develop fix" }'; rpush
+t=$($REL finish 0.2.0 | tok); out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
+[ "$rc" = 0 ] && cmp -s <(clbytes 0.2.0 | tail -c 3) <(printf '\n  ') && cmp -s <(clbytes develop) <(clbytes 0.2.0) && cmp -s <(clbytes master) <(clbytes 0.2.0) \
+  && [ "$(unrel develop)" = "## [Unreleased]||### Fixed|- a develop fix||## [0.2.0] - 2026-03-04|" ] \
+  && ok "finish moves the entry and keeps the two unterminated spaces on develop and master" || no "entry after trailing spaces: rc=$rc $out"
+clsetup clheading noeol
+cledit develop '{ print } END { print "### Added" }'; rpush
+t=$($REL finish 0.2.0 | tok); before=$(clsnap)
+for attempt in 1 2; do
+  out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
+  [ "$rc" = 1 ] && grep -q '^  added:   ### Added$' <<<"$out" && [ "$(clsnap)" = "$before" ] \
+    && ok "finish refuses the appended heading and preserves refs and bookkeeping (attempt $attempt)" || no "appended heading: rc=$rc $out"
+done
 # a merge resolved by hand that drops CHANGELOG.md (a delete/modify conflict where the deletion is kept) while the release branch has the notes refuses as any other
 # difference, before anything is tagged or pushed, and names the resolution that is kept; run again it refuses the same way
 cldrop() { local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "$1"; git -C "$w" rm -q CHANGELOG.md; git -C "$w" commit -q -m "no changelog on $1"; git -C "$R" worktree remove --force "$w"; }
