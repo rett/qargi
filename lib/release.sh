@@ -590,17 +590,18 @@ site_record_done() {
     echo "the cut $(cut_get .token) of $VER approved the push of $SITE_BR to origin, and this build pushed nothing: the site step of the cut stays pending (with origin as the cut approved it, qargi release site $VER --plan $(cut_get .token) pushes it)"
     return 0
   fi
-  [ -n "$CUT" ] || cut_site_held build || return 0
+  [ -n "$CUT" ] || cut_site_held build '' || return 0   # the build made no push: its destination is none
   cut_done site "" "$tc"
 }
-# cut_site_held WHAT -> 0 when a `release site` of its own plan may record the site step of the recorded cut for the build or the push it made (WHAT: build or push): the cut has a
-# site step, and its record names exactly the site branch this run built (site_branch is SITE_BR, compared as cut_site_why compares it) and exactly the push addresses it pushed
-# to (site_dest is SD_DEST, read again here: none, for a record without site_dest, only when the repository has no origin). So a record without site_dest (a cut approved with
-# no origin, or one that kept only site_origin) is not completed by a push to origin, and a cut that approved the push of the site branch is not completed by a push elsewhere.
+# cut_site_held WHAT DEST -> 0 when a `release site` of its own plan may record the site step of the recorded cut for the build or the push it made (WHAT: build or push): the cut
+# has a site step, and its record names exactly the site branch this run built (site_branch is SITE_BR, compared as cut_site_why compares it) and exactly the push addresses of
+# the operation that completed (DEST, spelled as SD_DEST is: the destination checked right before the push, or none for a build that pushed nothing). Origin is not read
+# again: it may have changed since the push. So a record without site_dest (a cut approved with no origin, or one that kept only site_origin) is not completed by a push to
+# origin, and a cut that approved the push of the site branch is not completed by a push elsewhere.
 # Otherwise it says that the site step of the cut stays pending and returns 1; with no cut recorded, or a cut without a site step, it returns 1 and says nothing (there is no step
 # to record). Under the cut, step_gate (cut_site_why) compared both before anything was built, and site_dest_held right before the push.
 cut_site_held() {
-  local rb rd sp tk
+  local rb rd sp tk dest=$2 show
   [ -f "$CUTREC" ] && jq -e '.steps | index("site") != null' "$CUTREC" >/dev/null 2>&1 || return 1
   sp=$(cut_get '.site_push // false') tk=$(cut_get .token)
   rb=$(cut_get '.site_branch // empty')
@@ -610,24 +611,25 @@ cut_site_held() {
     return 1
   fi
   rd=$(jq -c 'if (.site_dest | type) == "array" then .site_dest else empty end' "$CUTREC" 2>/dev/null)
-  site_dest
-  [ "$rd" != "$SD_DEST" ] || return 0
-  if [ -n "$rd" ] && [ -n "$SD_DEST" ]; then
-    echo "the cut $tk of $VER approved the push of $SITE_BR to origin at $(dest_show "$rd"), and this push went to $SD_SHOW: the site step of the cut stays pending"
+  [ "$rd" != "$dest" ] || return 0
+  show=$(dest_show "$dest")
+  if [ -n "$rd" ] && [ -n "$dest" ]; then
+    echo "the cut $tk of $VER approved the push of $SITE_BR to origin at $(dest_show "$rd"), and this push went to $show: the site step of the cut stays pending"
   elif [ -n "$rd" ]; then
     echo "the cut $tk of $VER recorded the push of $SITE_BR to origin at $(dest_show "$rd"), and this $1 pushed nothing (the repository has no origin remote): the site step of the cut stays pending"
   elif [ "$sp" = true ]; then
-    echo "the cut $tk of $VER approved the push of $SITE_BR to origin, and its record does not name the push addresses that approval covered (site_dest), so this push to $SD_SHOW does not complete it: the site step of the cut stays pending"
+    echo "the cut $tk of $VER approved the push of $SITE_BR to origin, and its record does not name the push addresses that approval covered (site_dest), so this push to $show does not complete it: the site step of the cut stays pending"
   else
-    echo "the cut $tk of $VER was approved with no origin (its record names no push addresses), and this push went to $SD_SHOW: the site step of the cut stays pending"
+    echo "the cut $tk of $VER was approved with no origin (its record names no push addresses), and this push went to $show: the site step of the cut stays pending"
   fi
   return 1
 }
-# site_push_done -> after the push of the site branch succeeded: records the site step done in the cut (cut_done). Under the cut the gate compared what the cut approved before
+# site_push_done DEST -> after the push of the site branch to DEST (the push addresses checked right before it, as SD_DEST spells them) succeeded: records the site step
+# done in the cut (cut_done). Under the cut the gate compared what the cut approved before
 # anything was built; a `release site` of its own plan records it only when it pushed the site branch the cut's record names to the push addresses it names, exactly (cut_site_held):
 # a push of another branch, to other addresses, or for a record that names none, leaves the cut's site step pending and says so.
 site_push_done() {
-  [ -n "$CUT" ] || cut_site_held push || return 0
+  [ -n "$CUT" ] || cut_site_held push "$1" || return 0
   cut_done site "" "$tc"
 }
 # release_site_run -> `release site` whole: the checks, the plan (and its token), and with the approval the commit on the site branch, the push
@@ -750,7 +752,7 @@ release_site_run() {
     else
       echo "the push of $SITE_BR to origin could not be journaled (see above): a run prepared before the push will not verify and must be prepared again"
     fi
-    site_push_done
+    site_push_done "$bdest"   # the destination site_dest_held held the push to, right before it: origin is not read again
     return 0
   fi
   echo "qargi: the push of $SITE_BR to origin failed:" >&2

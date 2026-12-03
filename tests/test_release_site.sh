@@ -504,6 +504,21 @@ out=$($REL site 0.6.0 --plan "$t" --approved "push the site" 2>&1); rc=$?
   && grep -q "^the cut $CT of 0.6.0 was approved with no origin (its record names no push addresses), and this push went to '$O': the site step of the cut stays pending\$" <<<"$out" \
   && ok "a release site of its own plan that pushed to origin does not record the site step of a cut approved with no origin, and says so" || no "own-plan push for a cut with no origin: rc=$rc $out; $(cutstate)"
 
+# the credit is held to the destination of the push that was made, not to origin read again after it: a push of its own plan to another bare repository, with origin
+# set back to the address the cut approved right after the push (a git in front of the real one does it), does not complete the cut, which approved only that address
+mkcut cutback broken; cutrun
+$REL finish 0.6.0 --plan "$CT" >/dev/null 2>&1
+git -C "$R" worktree add -q "$T/backwt" gh-pages && git -C "$T/backwt" rm -q site/pages/broken.md && git -C "$T/backwt" commit -q -m "Site: drop the broken page" && git -C "$R" worktree remove "$T/backwt"
+git init -q --bare "$T/cutback-other.git"; git -C "$R" remote set-url origin "$T/cutback-other.git"
+mkdir -p "$T/shim3"
+printf '#!/usr/bin/env bash\n"%s" "$@"; rc=$?\ncase " $* " in *" push --no-follow-tags -q origin "*) [ "$rc" != 0 ] || "%s" -C "%s" remote set-url origin "%s";; esac\nexit $rc\n' "$RG" "$RG" "$R" "$O" > "$T/shim3/git"; chmod +x "$T/shim3/git"
+out=$($REL site 0.6.0 2>&1); t=$(tok <<<"$out")
+out=$(PATH=$T/shim3:$PATH $REL site 0.6.0 --plan "$t" --approved "push it elsewhere" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(git -C "$T/cutback-other.git" rev-parse gh-pages)" = "$(git -C "$R" rev-parse gh-pages)" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$G0" ] && [ "$(git -C "$R" remote get-url origin)" = "$O" ] \
+  && [ "$(cutstate)" = "start:done push:done finish:done site:pending" ] \
+  && grep -q "^the cut $CT of 0.6.0 approved the push of gh-pages to origin at '$O', and this push went to '$T/cutback-other.git': the site step of the cut stays pending" <<<"$out" \
+  && ok "a push to another address is not credited when origin is set back to the approved address after it: the credit takes the destination of the push" || no "origin set back after the push: rc=$rc $out; $(cutstate)"
+
 # the ref journal cannot be written (its lock is a directory here): the push is made all the same, as journaling is best effort, but the verb never says that it journaled the push
 mkcut jfail
 out=$($REL site 0.5.0 2>&1); t=$(tok <<<"$out")
