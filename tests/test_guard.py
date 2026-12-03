@@ -4897,9 +4897,10 @@ class Segments(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def test_mktemp_with_both_default_and_explicit_parents_is_ineligible(self):
+    def test_mktemp_with_multiple_parent_selectors_is_ineligible(self):
         for args in ("-dt -p work", "-dpwork -t", "--tmpdir=work -dt",
-                     "-d --tmpdir -p work", "-dpwork --tmpdir=", "-dp '' -p work"):
+                     "-d --tmpdir -p work", "-dpwork --tmpdir=", "-dp '' -p work",
+                     "-dp work --tmpdir=work", "-dt --tmpdir", "-dtt"):
             with self.subTest(args=args):
                 self.assertIsNone(self.G.mktemp_places(args))
         for args, places in (("-dt", ("",)), ("-d --tmpdir", ("",)), ("-dp work", ("work",)),
@@ -8814,6 +8815,31 @@ class UnresolvedTargets(HookCase):
         ok = self.fill((". ./f; rm -rf build/$X", ". ./f; rm -rf {top}/plain/$X", "rm -rf {proj}/.claude/$X", ". ./f; echo $X", "X=build; rm -rf $X; echo ."))
         self.assertEqual(self.not_allowed(ok), [])
 
+    def test_mktemp_parent_selectors_for_a_fresh_mkdir(self):
+        tmp = os.path.join(self.run_dir, "tmp")
+        os.mkdir(tmp)
+        env = dict(self.env(), TMP=tmp, OTHER=tmp, EMPTY="", TMPDIR=os.path.join(self.conf, "credentials"))
+
+        def check(args, expected, prefix=""):
+            command = prefix + 'scratch=$(mktemp -d %s); mkdir -p "$scratch/home"' % args
+            with self.subTest(command=command, tmp=env.get("TMP"), tmpdir=env["TMPDIR"]):
+                result = self.hook([], {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": self.clone}, env)
+                self.assertEqual(result.returncode, expected, result.stderr)
+
+        for args in ('-p work -p "$EMPTY"', '--tmpdir="$EMPTY"', '-p work --tmpdir=other',
+                     '-tt', '-p "$TMP" -p "$TMP"', '-p "$OTHER"', '-p $TMP', "-p '$TMP'", '-p "$TMP/work"'):
+            check(args, 2)
+        for args in ('-p "$TMP"', '--tmpdir="${TMP}"', '-p work'):
+            check(args, 0)
+        check('-p "$TMP"', 2, prefix='TMP=$(mktemp -d); ')
+        for value in (self.clone, ""):
+            env["TMP"] = value
+            check('-p "$TMP"', 2)
+        del env["TMP"]
+        check('-p "$TMP"', 2)
+        env["TMPDIR"] = tmp  # dispatch supplies TMPDIR even when the shell has no TMP
+        check('-p "$TMP"', 0)
+
     def test_mkdir_below_a_fresh_mktemp_directory_is_judged_by_what_it_reaches_and_every_other_unresolved_one_by_any_directory_above(self):
         """mkdir through an expansion the guard cannot resolve was judged by what the names after it reach for any expansion, so `mkdir "$U/home"` with U
         unknown was allowed, while U can be a directory in a protected location and home a name below it. Only a name that the line itself sets from
@@ -8824,6 +8850,8 @@ class UnresolvedTargets(HookCase):
         e = self.env
         scratch = os.path.join(self.t, "scratch")
         os.makedirs(scratch, exist_ok=True)
+        with open(os.path.join(self.state, "local-runs.jsonl"), "w") as f:
+            f.write(json.dumps({"run": self.run_dir, "tmpdir": scratch}) + "\n")
 
         def with_tmp():
             got = e()

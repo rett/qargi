@@ -1532,7 +1532,7 @@ FRESH_SEPARATOR = re.compile(r"\s*(?:;|&&|\n)\s*")
 
 def mktemp_places(args):
     """The possible parents of the new directory (words as written, "" for TMPDIR or /tmp), or None for options or templates the guard cannot use.
-    Mixing an option that selects the default parent with an explicit parent is ineligible: with -t an inherited TMPDIR takes precedence over -p."""
+    Only one parent selector is eligible. Its only supported expansion is the double-quoted TMP of the run (checked in fresh_below)."""
     try:
         words = shlex.split(args)
     except ValueError:
@@ -1572,8 +1572,15 @@ def mktemp_places(args):
             templates.append(w)
     if not made or len(templates) > 1 or not all(re.fullmatch(r"[\w.,+-]+", t) for t in templates):
         return None
-    if "" in places and any(places):
+    if len(places) > 1:
         return None
+    if places and "$" in places[0]:
+        if places[0] not in ("$TMP", "${TMP}"):
+            return None
+        # shlex.split removed the quotes. Check the original word, including an attached option if present.
+        quoted_tmp = r'(?:--tmpdir=|-[dq]*p)?"\$(?:TMP|\{TMP\})"'
+        if not any(re.fullmatch(quoted_tmp, w) for w in re.findall(FRESH_WORD, args)):
+            return None
     return tuple(places) or ((".",) if templates else ("",))
 
 
@@ -3163,12 +3170,18 @@ def fresh_below(dest, here, assigned):
     fresh = getattr(assigned, "fresh", None) or {}
     if not m or (m.group(1) or m.group(2)) not in fresh or ".." in m.group(3).split("/"):
         return None
-    for place in fresh[m.group(1) or m.group(2)]:
-        if VARIABLE.fullmatch(place) and expand_path(place) == place:
-            place = ""                                        # -p "$TMP" with TMP not set: mktemp's default
-        place = expand_path(place) if place else os.environ.get("TMPDIR") or "/tmp"
-        if UNKNOWN.search(place) or re.search(r"\s", place) or (here == UNKNOWN_DIR and not place.startswith("/")) or protected(os.path.join(resolve(here, place), "x")):
+    selector, = fresh[m.group(1) or m.group(2)]
+    uses_tmp = "$" in selector  # mktemp_places allows only the quoted TMP expansion
+    place = os.environ.get("TMP") if uses_tmp else expand_path(selector)
+    if not place and "TMPDIR" in assigned.names:
+        return None
+    place = place or os.environ.get("TMPDIR") or "/tmp"
+    if uses_tmp:
+        run = run_dir(here)
+        if "TMP" in assigned.names or not run or place not in run_tmps(run):
             return None
+    if UNKNOWN.search(place) or re.search(r"\s", place) or (here == UNKNOWN_DIR and not place.startswith("/")) or protected(os.path.join(resolve(here, place), "x")):
+        return None
     return m.group(3)
 
 
