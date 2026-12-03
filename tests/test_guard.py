@@ -8738,20 +8738,40 @@ class UnresolvedTargets(HookCase):
         ok = self.fill((". ./f; rm -rf build/$X", ". ./f; rm -rf {top}/plain/$X", "rm -rf {proj}/.claude/$X", ". ./f; echo $X", "X=build; rm -rf $X; echo ."))
         self.assertEqual(self.not_allowed(ok), [])
 
-    def test_mkdir_through_an_unresolved_expansion_is_refused_only_where_the_names_after_it_reach_a_protected_location(self):
-        """The names after an expansion the guard cannot resolve were matched against any run of the components of a protected location, a directory above
-        it too, so `scratch=$(mktemp -d -p "$TMP"); mkdir -p "$scratch/home"` was refused in a write clone: home is a directory above the protected
-        ~/.gitconfig. mkdir makes a directory where there is none and never changes one that is there, so it cannot take a protected location by making a
-        directory above it: for mkdir the names after the expansion must reach the protected location itself or a place below it. A command that takes a
-        directory whole (rm, mv, a copy onto it, rsync --delete) is still judged by any directory above one."""
-        ok = ['scratch=$(mktemp -d -p "$TMP"); mkdir -p "$scratch/home"', 'mkdir -p "$U/home"', "mkdir -p $U/home/sub", 'mkdir "$U/home"', "mkdir -p $U/.claude",
-              'd=$(mktemp -d); mkdir -p "$d/home" "$d/work"']
+    def test_mkdir_below_a_fresh_mktemp_directory_is_judged_by_what_it_reaches_and_every_other_unresolved_one_by_any_directory_above(self):
+        """mkdir through an expansion the guard cannot resolve was judged by what the names after it reach for any expansion, so `mkdir "$U/home"` with U
+        unknown was allowed, while U can be a directory in a protected location and home a name below it. Only a name that the line itself sets from
+        `$(mktemp -d ...)` before the mkdir, on a line of such assignments and mkdirs alone, is a fresh directory with nothing below it: there the names after
+        it must reach the protected location itself (`mkdir -p "$scratch/.gitconfig"` stays refused). Anything else is judged by any directory above a
+        protected location, as before: the expansion may stand for any directory. A `..` and a later expansion leave a directory the guard cannot name too,
+        so the names after them are judged the same way."""
+        e = self.env
+        scratch = os.path.join(self.t, "scratch")
+        os.makedirs(scratch, exist_ok=True)
+
+        def with_tmp():
+            got = e()
+            got["TMP"] = scratch
+            return got
+        self.env = with_tmp
+        ok = ['scratch=$(mktemp -d -p "$TMP"); mkdir -p "$scratch/home"', 'd=$(mktemp -d); mkdir -p "$d/home" "$d/work"', 's="$(mktemp -d)" && mkdir "$s/home"',
+              'scratch=$(mktemp --directory --tmpdir="$TMP"); mkdir -p "$scratch/home/sub"', 's=$(mktemp -dp "$TMP"); mkdir -p "$s"/home']
         self.assertEqual(self.not_allowed(ok, self.clone), [])
-        bad = ['mkdir -p "$U/.gitconfig"', 'scratch=$(mktemp -d -p "$TMP"); mkdir -p "$scratch/.gitconfig"', "mkdir -p $U/home/.gitconfig", 'mkdir -p "$U/.claude/skills"',
-               "mkdir -p $U/.claude/skills/new", 'mkdir "$U/.claude/agents/x"', 'mkdir -p "${U}.gitconfig"', 'rm -rf "$U/home"',
-               'scratch=$(mktemp -d -p "$TMP"); rm -rf "$scratch/home"', 'mv a "$U/home"', 'cp -r a "$U/home"', 'rsync -a --delete a/ "$U/home"']
+        bad = ['mkdir "$U/home"', 'mkdir -p "$U/home"', "mkdir -p $U/.claude", 's=$(mktemp -d); s=$X; mkdir -p "$s/home"',
+               's=$(mktemp -d); mkdir -p "$s/../home"', 's=$(mktemp -d); mkdir -p "$s/$Y/home"', 'mkdir -p "$X/.gitconfig"', 'mkdir -p "$U/../home"',
+               'mkdir -p "$U/$Y/home"', 'mkdir -p "$U/./.claude/skills"', 'mkdir -p "$U/$Y.claude/skills"',
+               'mkdir -p "$s/home"; s=$(mktemp -d)', 's=$(mktemp -d); read s; mkdir -p "$s/home"', 's=$(mktemp -d); unset s; mkdir -p "$s/home"',
+               's=$(mktemp -d -u); mkdir -p "$s/home"', 's=$(mktemp --dry-run -d); mkdir -p "$s/home"', 's=$(mktemp); mkdir -p "$s/home"',
+               's=$(mktemp -d) | true; mkdir -p "$s/home"', '(s=$(mktemp -d)); mkdir -p "$s/home"', 'false && s=$(mktemp -d); mkdir -p "$s/home"',
+               's=$(mktemp -d); eval "mkdir -p \\"\\$s/home\\""', 's=$(mktemp -d); bash -c \'mkdir -p "$s/home"\'', 'mktemp() {{ echo /x; }}; s=$(mktemp -d); mkdir -p "$s/home"',
+               's=$(mktemp -d); let s=0; mkdir -p "$s/home"', 's=$(mktemp -d); s=$(mktemp -d); mkdir -p "$s/home"', 's=$(mktemp -d "$U/x.XXX"); mkdir -p "$s/home"',
+               's=$(mktemp -d -p "$U/x"); mkdir -p "$s/home"', 's=$(mktemp -d -p {proj}/.claude/skills); mkdir -p "$s/home"', 's=$(mktemp -d); mkdir -p "$s/h*/home"',
+               'mkdir -p "$U/.gitconfig"', 'scratch=$(mktemp -d -p "$TMP"); mkdir -p "$scratch/.gitconfig"', "mkdir -p $U/home/.gitconfig", 'mkdir -p "$U/.claude/skills"',
+               "mkdir -p $U/.claude/skills/new", 'mkdir "$U/.claude/agents/x"', 'mkdir -p "${{U}}.gitconfig"', 'rm -rf "$U/home"',
+               's=$(mktemp -d); mkdir -p "$s/.claude/skills/x"', 'scratch=$(mktemp -d -p "$TMP"); rm -rf "$scratch/home"', 'mv a "$U/home"', 'cp -r a "$U/home"',
+               'rsync -a --delete a/ "$U/home"']
         for cls in (None, "read-only"):
-            self.assertEqual(self.not_refused(bad, self.clone, cls), [], cls)
+            self.assertEqual(self.not_refused(self.fill(bad), self.clone, cls), [], cls)
 
 
 

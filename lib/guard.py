@@ -1452,12 +1452,14 @@ class Assigned(dict):
     one it leaves out of the table (a value it cannot read), whose value in the environment is then no value it has. sourced: the line sources a file (`.`,
     `source`), which may set any name, so no name has the environment's value or the table's (unknown, see unknown_name). reads: for the read of the
     signing key (key_named), every value the line gives a name in plain words, also one that the line makes unknown for a write and a cd (read X after X=DIR,
-    X=$(cmd) after X=DIR): the line's order is not followed, so a read before the one that makes it unknown takes such a value."""
+    X=$(cmd) after X=DIR): the line's order is not followed, so a read before the one that makes it unknown takes such a value. fresh: the names
+    that hold a directory mktemp -d has just made, with the directories mktemp makes it in (fresh_names); only for the line itself, never a joined one."""
     __hash__ = object.__hash__
     loops = frozenset()
     names = frozenset()
     sourced = False
     reads = types.MappingProxyType({})
+    fresh = types.MappingProxyType({})
 
 
 def unknown_name(m, assigned):
@@ -1517,6 +1519,101 @@ def with_assigned(word, assigned, skip=()):
         if len(out) > MAX_BRACE:
             raise TooManyValues()
     return [o + word[pos:] for o in out]
+
+
+FRESH_NAME = r"\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})"
+FRESH_WORD = r"""(?:[^\s;&|<>()`\\'"$*?\[\]{}!#~]|%s|'[^'*?\[\]{}]*'|"(?:[^"`\\$!*?\[\]{}]|%s)*")+""" % (FRESH_NAME, FRESH_NAME)
+FRESH_STEP = re.compile(r"""([A-Za-z_]\w*)=("?)\$\(\s*mktemp((?:\s+%s)*)\s*\)\2|mkdir((?:\s+%s)+)""" % (FRESH_WORD, FRESH_WORD))
+FRESH_SEPARATOR = re.compile(r"\s*(?:;|&&|\n)\s*")
+
+
+def mktemp_places(args):
+    """The directories `mktemp ARGS` makes its directory in (a word as written; "" for the default, TMPDIR or /tmp), or None when ARGS do not make a directory
+    (no -d or --directory, -u or --dry-run, an option the guard does not know, a template of other than letters, digits and . , + - _, more than one template)."""
+    try:
+        words = shlex.split(args)
+    except ValueError:
+        return None
+    made, places, templates, default, k = False, [], [], False, 0
+    while k < len(words):
+        w, k = words[k], k + 1
+        if w == "--":
+            templates += words[k:]
+            break
+        if w.startswith("--"):
+            name, eq, val = w[2:].partition("=")
+            if name == "directory" and not eq:
+                made = True
+            elif name == "tmpdir":
+                places.append(val)
+            elif name == "suffix" and eq and re.fullmatch(r"[\w.,+-]*", val):
+                pass
+            elif name != "quiet" or eq:
+                return None
+        elif w.startswith("-") and len(w) > 1:
+            for j, ch in enumerate(w[1:], 2):
+                if ch == "d":
+                    made = True
+                elif ch == "t":
+                    default = True
+                elif ch == "p":
+                    val = w[j:] or (words[k] if k < len(words) else None)
+                    if val is None:
+                        return None
+                    k += 0 if w[j:] else 1
+                    places.append(val)
+                    break
+                elif ch != "q":
+                    return None
+        else:
+            templates.append(w)
+    if not made or len(templates) > 1 or not all(re.fullmatch(r"[\w.,+-]+", t) for t in templates):
+        return None
+    return tuple(places) or (("",) if default or not templates else (".",))
+
+
+def system_program(name):
+    """True when the program the PATH gives for name is a file the member can change neither by itself nor by its directory."""
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        f = os.path.join(d or ".", name)
+        if os.path.isfile(f) and os.access(f, os.X_OK):
+            real = os.path.realpath(f)
+            return d.startswith("/") and not any(os.access(x, os.W_OK) for x in (f, d, real, os.path.dirname(real)))
+    return False
+
+
+def fresh_names(command):
+    """The names that hold a directory mktemp -d has just made when a mkdir of the line runs, each with the directories mktemp makes it in (mktemp_places):
+    only on a line that is nothing but NAME=$(mktemp -d ...) and mkdir commands of plain words (no glob, no other substitution, no operator), joined by ; && or a
+    newline, where the name is set once, before every mkdir that names it. Such a line has no command that could give the name another value (read, let, eval,
+    a function, a subshell), so a mkdir below it makes names in a directory that holds nothing yet. A mktemp that fails leaves the name empty (fresh_below
+    judges that too); a mktemp that is not the system's (an exported function, a mktemp on the PATH the member can write) makes no fresh directory."""
+    none = types.MappingProxyType({})
+    text, steps, pos = command.strip().rstrip(";").rstrip(), [], 0
+    while True:
+        m = FRESH_STEP.match(text, pos)
+        if not m:
+            return none
+        steps.append(m)
+        if m.end() == len(text):
+            break
+        sep = FRESH_SEPARATOR.match(text, m.end())
+        if not sep or sep.end() == m.end():
+            return none
+        pos = sep.end()
+    if any(k.startswith("BASH_FUNC_") for k in os.environ) or not system_program("mktemp"):
+        return none
+    fresh, seen, used = {}, set(), set()
+    for m in steps:
+        if m.group(1):
+            name, places = m.group(1), mktemp_places(m.group(3))
+            if name in seen or places is None:
+                used.add(name)                                # set twice, or not to a directory mktemp makes
+            seen.add(name)
+            fresh[name] = places
+        else:
+            used |= {n.strip("${}") for n in re.findall(FRESH_NAME, m.group(4))} - seen     # named before the line sets it: the environment's value
+    return types.MappingProxyType({n: p for n, p in fresh.items() if n not in used})
 
 
 @functools.lru_cache(maxsize=64)
@@ -1590,16 +1687,29 @@ def line_assignments(command):
     table.loops = frozenset(looped - plain)
     table.names = frozenset(looped | plain)
     table.reads = types.MappingProxyType(reads)
+    table.fresh = fresh_names(command)
     return table
+
+
+def without_fresh(assigned):
+    """assigned with no fresh names (Assigned.fresh): a string handed to a shell or to eval, or the line around it, can be given a mktemp of another line
+    (an exported function, a variable the shell has), so no name is fresh there."""
+    if not getattr(assigned, "fresh", None):
+        return assigned
+    copy = Assigned(assigned)
+    copy.loops, copy.names, copy.sourced, copy.reads = assigned.loops, assigned.names, assigned.sourced, assigned.reads
+    return copy
 
 
 def join_assignments(outer, inner):
     """The assignments of an outer line and of the text it hands to eval or a shell (which sees them when they are exported, and the guard does not tell). A name
     either line makes unknown (unknown_name: read X, d=$(cmd)) is unknown in both, and the values either gives it stay in reads for the key."""
+    if outer is None:
+        return inner                                          # the line itself
     if not outer and not getattr(outer, "names", None) and not getattr(outer, "sourced", False):
-        return inner
+        return without_fresh(inner)
     if not inner and not getattr(inner, "names", None) and not getattr(inner, "sourced", False):
-        return outer
+        return without_fresh(outer)
     both, many, reads, crowded = Assigned(), set(), {}, set()
     for t in (outer, inner):
         for k, v in t.items():
@@ -2983,30 +3093,64 @@ def whole_reach(word, here):
     return None
 
 
+EXPANSION_CHAR = re.compile(r"[$`]")
+
+
 def tail_meets(word, at, reach=False):
     """The protected location (a root, or a project's skills or agents directory by its components) that the literal text after the unresolved expansion
     at the start of word can name, at any place, or None: the expansion may stand for any directory, so `$X/DIR` can take a project's skills directory
-    below DIR and `$X/skills` the user's. The text up to the first / ends a name (`$X.d` ends with .d); a later expansion ends the text. With reach (mkdir,
-    which never changes a directory that is there) a directory above the location is not enough: the text must name the location itself or a place below it."""
+    below DIR and `$X/skills` the user's. The text up to the first / ends a name (`$X.d` ends with .d), and so does the text after each later expansion
+    (`$X/$Y/home` is judged by home too); a name before an expansion in the same component is no whole name and is left out. A `..` leaves a directory the
+    guard cannot name, so only the names after the last one count (`$X/../home` as home), and a `.` is no name. With reach (mkdir below a fresh directory,
+    fresh_below) a directory above the location is not enough: the text must name the location itself or a place below it."""
     v = VARIABLE.match(word, at) if word[at] == "$" else None
-    rest = word[v.end() if v else at + 1:]
-    parts = rest.split("/")
-    seq = [(parts[0], True)] if parts[0] else []
-    for p in parts[1:]:
-        if "$" in p or "`" in p:
-            break
-        if p:
-            seq.append((p, False))
-    if not seq or all(p in (".", "..") for p, _ in seq):
-        return None
+    texts, pos = [], v.end() if v else at + 1
+    m = EXPANSION_CHAR.search(word, pos)
+    while m:                                                  # the literal texts between the later expansions, each after a directory the guard cannot name
+        texts.append(word[pos:m.start()])
+        e = VARIABLE.match(word, m.start()) if m.group(0) == "$" else None
+        pos = e.end() if e else m.start() + 1
+        m = EXPANSION_CHAR.search(word, pos)
+    texts.append(word[pos:])
     places = [(r, tuple(c for c in r.split("/") if c)) for r in protected_roots()] + [("/".join(c), c) for c in resource_dirs()[0]]
-    for name, where in places:
-        for k in range(len(where)):
-            if reach and k + len(seq) < len(where):
-                continue                                          # the text ends at a directory above the location
-            if all(where[k + j].endswith(p) if partial else fnmatch.fnmatchcase(where[k + j], p) for j, (p, partial) in enumerate(seq) if k + j < len(where)):
-                return name
+    for n, text in enumerate(texts):
+        parts = text.split("/")
+        if n < len(texts) - 1:
+            parts = parts[:-1]                                # the name an expansion goes on (`.cl$Y`) is no whole name
+        seq = [(parts[0], True)] if parts and parts[0] else []
+        for p in parts[1:]:
+            if p == "..":
+                seq = []                                      # the directory above one the guard cannot name is one it cannot name either
+            elif p and p != ".":
+                seq.append((p, False))
+        if not seq or all(p in (".", "..") for p, _ in seq):
+            continue
+        for name, where in places:
+            for k in range(len(where)):
+                if reach and k + len(seq) < len(where):
+                    continue                                  # the text ends at a directory above the location
+                if all(where[k + j].endswith(p) if partial else fnmatch.fnmatchcase(where[k + j], p) for j, (p, partial) in enumerate(seq) if k + j < len(where)):
+                    return name
     return None
+
+
+FRESH_TARGET = re.compile(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))((?:/[^/$`*?\[\]{}()!\\]*)+)")
+
+
+def fresh_below(dest, here, assigned):
+    """The names after the first one in dest (from its /) when dest is a fresh name of the line (Assigned.fresh: a directory mktemp -d has just made, in a
+    place that is no protected location) followed by plain names with no `..`, else None: mkdir makes these below a directory that holds nothing yet."""
+    m = FRESH_TARGET.fullmatch(dest)
+    fresh = getattr(assigned, "fresh", None) or {}
+    if not m or (m.group(1) or m.group(2)) not in fresh or ".." in m.group(3).split("/"):
+        return None
+    for place in fresh[m.group(1) or m.group(2)]:
+        if VARIABLE.fullmatch(place) and expand_path(place) == place:
+            place = ""                                        # -p "$TMP" with TMP not set: mktemp's default
+        place = expand_path(place) if place else os.environ.get("TMPDIR") or "/tmp"
+        if UNKNOWN.search(place) or re.search(r"\s", place) or (here == UNKNOWN_DIR and not place.startswith("/")) or protected(os.path.join(resolve(here, place), "x")):
+            return None
+    return m.group(3)
 
 
 def unresolved_root(what, dest, here, assigned=None, whole=False):
@@ -3018,7 +3162,9 @@ def unresolved_root(what, dest, here, assigned=None, whole=False):
     whatever the command: the head itself when the expansion starts a component (`rm -rf PROJ/DIR/$X` with X empty takes PROJ/DIR, and a skills directory in it), else the
     glob of the head and * taken whole (PROJ/.cl$X as PROJ/.cl*, a name that starts with a dot too: the value may hold a /); with no head, as the
     directory the shell is in and everything below it when that directory is known (`cd PROJ/DIR && rm -rf $X`), and by the text after it (tail_meets),
-    since the value may be absolute. `rm -rf build/$X` stays allowed: build holds nothing protected, and so does `rm -rf $X` in a run's clone."""
+    since the value may be absolute. `rm -rf build/$X` stays allowed: build holds nothing protected, and so does `rm -rf $X` in a run's clone. A mkdir
+    below a name of the line that holds a directory mktemp -d has just made (fresh_below) is judged by the text after it only where it reaches the
+    protected location itself (tail_meets with reach), and as the path the text names when the name is empty."""
     if DEVICE.match(dest) or ("$" not in dest and "`" not in dest):
         return None
     marked = VARIABLE.sub(lambda m: "`" if operated(m) or unknown_name(m, assigned) else m.group(0), dest)
@@ -3040,7 +3186,8 @@ def unresolved_root(what, dest, here, assigned=None, whole=False):
             continue
         head = word[:at]
         if not head:                                              # the value may be a name in the directory the shell is in, or absolute
-            meets = tail_meets(word, at, what == "mkdir")          # mkdir cannot take a location by making a directory above it
+            fresh = fresh_below(dest, here, assigned) if what == "mkdir" else None      # a mkdir below a directory mktemp -d has just made cannot take a location by making one above it
+            meets = tail_meets(word, at, bool(fresh)) or (protected(resolve(here, fresh)) if fresh else None)     # with the name empty (mktemp failed) the rest is the path
             root = (whole_reach(".", here) if here != UNKNOWN_DIR else None) or meets
             head = "the directory the shell is in" if root and here != UNKNOWN_DIR and not meets else ""
         elif head.endswith("/"):
