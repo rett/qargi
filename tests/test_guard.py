@@ -3911,6 +3911,43 @@ class TrimmedExpansions(HookCase):
             self.assertEqual(r.returncode, 2, c)
             self.assertIn("signing key", r.stderr, c)
 
+    def test_a_name_the_line_also_sets_from_input_keeps_its_values_for_the_key(self):
+        """A name the line sets from input or by name (read, mapfile, printf -v, a for with no `in`) is unknown for a write and a cd, but the values the line
+        gives it in plain words were dropped with it: with work=DIR in the environment, `work=CRED; cat $work/marshal_ed25519; read work` was judged as a read
+        of DIR/marshal_ed25519 and allowed, while the cat runs before the read and opens the key. Every value the line gives a name stays a candidate for the
+        read of the key, also in a string handed to a shell or to eval, whatever makes the name unknown; for a write the name stays unknown. Such a name, and
+        every name on a line that sources a file, is not the environment's for the key either: `read work; cat $work/marshal_ed25519` was judged as a read
+        of DIR/marshal_ed25519; it now names a directory the guard cannot name, as an unset variable does."""
+        cred = self.credentials()
+        plain = os.path.join(self.t, "plain")
+        os.makedirs(plain)
+
+        def check():
+            G = self.J.m
+            out = []
+            for t in (G.line_assignments("work=fixture; read work"), G.line_assignments("read work; work=fixture"),
+                      G.join_assignments(G.line_assignments("work=fixture"), G.line_assignments("read work")),
+                      G.join_assignments(G.line_assignments("read work"), G.line_assignments("work=fixture"))):
+                out.append(("work" in t, G.unknown_name(G.VARIABLE.match("$work"), t), G.with_assigned("$work", t.reads)))
+            return out
+        for known, unknown, reads in self.J.run(check):
+            self.assertFalse(known)
+            self.assertTrue(unknown)
+            self.assertIn("fixture", reads)
+        bad = ["work=%s; cat $work/marshal_ed25519; read work", "cat $work/marshal_ed25519; work=%s; read -r work", "read work < f; work=%s; cat $work/marshal_ed25519",
+               "work=%s; cp -r $work /tmp/o; mapfile work < f", "work=%s; cat $work/m*; printf -v work x", "work=%s; read work; bash -c 'cat $work/marshal_ed25519'",
+               "work=%s; read work; eval 'cat $work/marshal_ed25519'", "work=%s; bash -c 'read work; cat $work/marshal_ed25519'", "work=%s; for work; do cat $work/marshal_ed25519; done",
+               "work=x; work+=%s; read work; cat ${work#x}/marshal_ed25519", "work=%s; read work; d=$work/marshal_ed25519; cat $d", "work=other; read work; cat $work/marshal_ed25519",
+               "read work; cat $work/marshal_ed25519", ". ./f; cat $work/marshal_ed25519", "read work; cat ${work}/m*"]
+        for c in bad:
+            r = self.bash(c.replace("%s", cred), work=plain)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("signing key", r.stderr, c)
+        for c in ("work=%s; read work; cat $work/other.token", "work=build; read work; cat $work/notes.txt", "read work; cat $work/notes.txt", "work=%s; read work; echo $work",
+                  ". ./f; cat $work/notes.txt"):
+            r = self.bash(c.replace("%s", cred), work=plain)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
     def test_a_word_the_guard_cannot_read_is_not_said_to_read_the_key(self):
         """A variable, a substitution or an extglob pattern after a path in the credentials directory is refused because the guard cannot tell what it names: the reason
         says so and how to write the command (a literal name), not that the command would read the key. A glob or a plain name that does reach the key says it would."""
@@ -8643,6 +8680,24 @@ class UnresolvedTargets(HookCase):
                         "mapfile -t L < f; rm -rf build", "X=skills; read Y; rm -rf {top}/plain/$X", "for X in a b; do rm -rf {top}/plain/$X; done",
                         "printf '%s\\n' a; rm -rf {proj}/.claude/$X"))
         self.assertEqual(self.not_allowed(ok), [])
+
+    def test_a_name_a_nested_line_sets_from_input_is_unknown_with_the_outer_line(self):
+        """The assignments of a line and of the string it hands to a shell or to eval are read together; a name the string sets from input took the value of the
+        outer line there, so `X=build; bash -c 'read X; rm -rf PROJ/.claude/$X'` was judged as PROJ/.claude/build and allowed. A name either line makes unknown
+        is unknown in both."""
+        e = self.env
+
+        def with_x():
+            got = e()
+            got["X"] = "foo"
+            return got
+        self.env = with_x
+        bad = self.fill(("X=build; bash -c 'read X; rm -rf {proj}/.claude/$X'", "X=build; eval 'read X; rm -rf {proj}/.claude/$X'",
+                         "X=build; bash -c 'mapfile X < f; rm -rf {proj}/.claude/$X'", "X=build; sh -c 'printf -v X %s s; rm -rf {proj}/.claude/$X'",
+                         "read X; bash -c 'X=build; rm -rf {proj}/.claude/$X'", "X=build; bash -c 'read X; cd {proj}/.claude/$X && rm -rf skills'"))
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        self.assertEqual(self.not_allowed(self.fill(("X=build; bash -c 'rm -rf {proj}/$X'", "X=build; bash -c 'read X; rm -rf {top}/plain/$X'"))), [])
 
     def test_a_word_that_is_an_unresolved_expansion_is_judged_from_the_directory(self):
         """A target that starts with an expansion the guard cannot resolve and has no literal head was judged by the names after it alone, so with nothing
