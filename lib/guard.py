@@ -2984,7 +2984,7 @@ def unresolved_root(what, dest, here, assigned=None, whole=False):
     read is judged as written (whole: as a removal). A word with an expansion it cannot resolve is judged by its literal head and everything below it,
     whatever the command: the head itself when the expansion starts a component (`rm -rf PROJ/DIR/$X` with X empty takes PROJ/DIR, and a skills directory in it), else the
     glob of the head and * taken whole (PROJ/.cl$X as PROJ/.cl*, a name that starts with a dot too: the value may hold a /); with no head, as the
-    directory the shell is in and everything below it when that directory is known (`cd PROJ/.claude && rm -rf $X`), and by the text after it (tail_meets),
+    directory the shell is in and everything below it when that directory is known (`cd PROJ/DIR && rm -rf $X`), and by the text after it (tail_meets),
     since the value may be absolute. `rm -rf build/$X` stays allowed: build holds nothing protected, and so does `rm -rf $X` in a run's clone."""
     if DEVICE.match(dest) or ("$" not in dest and "`" not in dest):
         return None
