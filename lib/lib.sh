@@ -290,33 +290,91 @@ reg_json() {
   [ -n "${LRUNS[$rr]+x}" ] || return 0
   jq -c "$2" <<<"${LRUNS[$rr]}" 2>/dev/null || true
 }
+# file_rewrite FILE STAGE_DIR FN [ARGS...] -> replace FILE with the bytes FN writes with fw_line, mode 600.
+# STAGE_DIR is controlled by the lead. mv copies the checked file when FILE is on another filesystem.
+# fw_line TEXT writes TEXT and one line feed. A failed write ends the rewrite.
+file_rewrite() {
+  local f=$1 stage_dir=$2 candidate flags=$-; shift 2
+  ( umask 077
+    _fw_tmp='' _fw_size=0 _fw_interrupted=0
+    trap '[ -z "$_fw_tmp" ] || rm -f -- "$_fw_tmp"' EXIT
+    # Defer exit until cleanup owns the new name. A failed open must leave an occupied name alone.
+    trap '_fw_interrupted=1' HUP INT TERM PIPE XFSZ
+    # Create and open the staging file in one noclobber redirection.
+    candidate=$(mktemp -u -- "$stage_dir/${f##*/}.tmp.XXXXXXXXXX") || exit 1
+    set -C
+    exec 8> "$candidate" || exit 1
+    [[ $flags == *C* ]] || set +C
+    [ -f /dev/fd/8 ] && [ ! -L "$candidate" ] && [ "$candidate" -ef /dev/fd/8 ] || exit 1
+    _fw_tmp=$candidate
+    trap 'exit 1' HUP INT TERM PIPE XFSZ
+    [ "$_fw_interrupted" = 0 ] || exit 1
+    chmod 600 /dev/fd/8 || exit 1
+    "$@" || exit 1
+    [ ! -L "$_fw_tmp" ] && [ "$_fw_tmp" -ef /dev/fd/8 ] || exit 1
+    exec 8>&- || exit 1
+    [ "$(stat -c %s -- "$_fw_tmp")" = "$_fw_size" ] || exit 1
+    mv -fT -- "$_fw_tmp" "$f" || exit 1
+    _fw_tmp=''
+  )
+}
+fw_line() { local LC_ALL=C; printf '%s\n' "$1" >&8 || exit 1; _fw_size=$((_fw_size + ${#1} + 1)); }   # LC_ALL=C: ${#1} counts bytes
+# reg_rewrite [--hit] FN [ARGS...] -> the lead's registry rewritten under its lock (file_rewrite): FN ARGS... is called for each line with `line` set to it, and
+# the line written is `line` as FN leaves it, none when FN sets drop=1; FN sets hit=1 on a line it changed. A non-zero status of FN, a read of the registry
+# that fails, or with --hit no line hit, leaves the registry as it was (non-zero). The caller sees that the registry exists: a missing one is a failure here.
+reg_rewrite() {
+  local f=$DA_STATE/local-runs.jsonl
+  ( flock 9 || exit 1; file_rewrite "$f" "$DA_STATE" _reg_lines "$f" "$@" ) 9> "$f.lock"
+}
+_reg_lines() { # FILE [--hit] FN [ARGS...]
+  local f=$1 need=0 hits=0 line drop hit in rd rc=0; shift
+  if [ "$1" = --hit ]; then need=1; shift; fi
+  # read takes a read error for the end of the file, so the lines come from cat, whose status is checked once they are read: a registry read only in part is
+  # never written back as the whole of it
+  exec {in}< <(cat -- "$f") || return 1
+  rd=$!
+  while IFS= read -r line || [ -n "$line" ]; do
+    drop=0 hit=0
+    "$@" || { rc=1; break; }
+    hits=$((hits + hit))
+    [ "$drop" = 1 ] || fw_line "$line"
+  done <&"$in" || rc=1
+  exec {in}<&-
+  wait "$rd" || rc=1
+  [ "$rc" = 0 ] || return 1
+  [ "$need" = 0 ] || [ "$hits" -gt 0 ]
+}
+# _reg_run_of -> the run a registry line names (a string), or nothing (a line that is no JSON object, or has no run)
+_reg_run_of() { jq -r 'if type == "object" and (.run | type) == "string" then .run else empty end' <<<"$line" 2>/dev/null || true; }
 reg_mark() {
   local f=$DA_STATE/local-runs.jsonl rr
   rr=$(readlink -f -- "$1" 2>/dev/null) || rr=$1
   [ -f "$f" ] || return 0
-  ( flock 9 && umask 077 && jq -c --arg r "$rr" --arg g "$1" --arg k "$2" --arg v "$3" \
-      'if type == "object" and ((.run | type) == "string") and (.run == $r or .run == $g) then .[$k] = $v else . end' "$f" > "$f.tmp" \
-      && chmod 600 "$f.tmp" && mv "$f.tmp" "$f"
-  ) 9> "$f.lock" 2>/dev/null || true
+  reg_rewrite _reg_mark_line "$rr" "$1" "$2" "$3" 2>/dev/null || true
+}
+_reg_mark_line() { # RR GIVEN KEY VALUE: the line whose run is RR or GIVEN gets KEY = VALUE
+  local r
+  # a line with neither path in it (and no escape that could spell one) is not the run's: no process for it
+  if [[ $line != *\\* && $1$2 != *[\"\\[:cntrl:]]* && $line != *"$1"* && $line != *"$2"* ]]; then return 0; fi
+  r=$(_reg_run_of)
+  [ -n "$r" ] && { [ "$r" = "$1" ] || [ "$r" = "$2" ]; } || return 0
+  line=$(jq -c --arg k "$3" --arg v "$4" '.[$k] = $v' <<<"$line") && hit=1
 }
 # reg_del RUN KEY: delete a display mirror under the SAME stable registry lock
 # as prepare/reg_mark/reg_edit. Unlike reg_mark, report failure so a lifecycle
 # caller can warn/reconcile. Reload LRUNS after a successful edit. Never decide
 # attempt authority from a mirror; attempts.py owns that commit.
 reg_del() {
-  local f=$DA_STATE/local-runs.jsonl rr tmp
+  local f=$DA_STATE/local-runs.jsonl rr
   rr=$(readlink -m -- "$1" 2>/dev/null) || return 1
   [ -f "$f" ] || { reg_load; return 0; }
-  ( umask 077; flock 9 || exit 1
-    tmp=$(mktemp "$f.tmp.XXXXXX") || exit 1
-    while IFS= read -r line || [ -n "$line" ]; do
-      r=$(jq -r 'if type == "object" and (.run | type) == "string" then .run else empty end' <<<"$line" 2>/dev/null) || r=''
-      if [ -n "$r" ] && [ "$(readlink -m -- "$r" 2>/dev/null)" = "$rr" ]; then
-        line=$(jq -c --arg k "$2" 'del(.[$k])' <<<"$line") || exit 1
-      fi
-      printf '%s\n' "$line"
-    done < "$f" > "$tmp" && chmod 600 "$tmp" && mv -f -- "$tmp" "$f" || { rm -f -- "$tmp"; exit 1; }
-  ) 9> "$f.lock" && reg_load
+  reg_rewrite _reg_del_line "$rr" "$2" && reg_load
+}
+_reg_del_line() { # RR KEY: the line whose run resolves to RR loses KEY
+  local r
+  r=$(_reg_run_of)
+  [ -n "$r" ] && [ "$(readlink -m -- "$r" 2>/dev/null)" = "$1" ] || return 0
+  line=$(jq -c --arg k "$2" 'del(.[$k])' <<<"$line") && hit=1
 }
 
 # lc_lock RUN: nonblocking lifecycle lock on fd 7. Reuses the inherited open
@@ -375,26 +433,24 @@ reg_id() {
   [ "$n" = 1 ] && printf '%s\n' "$hit"
 }
 reg_edit() {
-  local f=$DA_STATE/local-runs.jsonl rr tmp match
+  local f=$DA_STATE/local-runs.jsonl rr
   [ -f "$f" ] || return 0
   # Lifecycle cleanup has already bound the exact prepared name under its lock.
   # Resolving a replacement symlink here could edit a different run's row too.
   if [ "${3:-}" = exact ]; then rr=$1
   else rr=$(readlink -m -- "$1" 2>/dev/null) || return 1; fi
-  ( umask 077; flock 9 || exit 1
-    tmp=$(mktemp "$f.tmp.XXXXXX") || exit 1
-    # a line is the run's when its run, resolved as far as it exists, is the same path; any other line, a malformed one too, is kept as it is
-    while IFS= read -r line || [ -n "$line" ]; do
-      r=$(jq -r 'if type == "object" and (.run | type) == "string" then .run else empty end' <<<"$line" 2>/dev/null) || r=''
-      match=$r
-      if [ "${3:-}" != exact ] && [ -n "$r" ]; then match=$(readlink -m -- "$r" 2>/dev/null) || match=''; fi
-      if [ -n "$r" ] && [ "$match" = "$rr" ]; then
-        [ "$2" = drop ] && continue
-        line=$(jq -c --arg t "$(now)" '.cleaned = $t' <<<"$line")
-      fi
-      printf '%s\n' "$line"
-    done < "$f" > "$tmp" && chmod 600 "$tmp" && mv -f -- "$tmp" "$f" || { rm -f "$tmp"; exit 1; }
-  ) 9> "$f.lock"
+  reg_rewrite _reg_edit_line "$rr" "$2" "${3:-}" "$(now)"
+}
+# a line is the run's when its run, resolved as far as it exists (as it is written: exact), is the same path; any other line, a malformed one too, is kept as it is
+_reg_edit_line() { # RR drop|cleaned [exact] TIME
+  local r match
+  r=$(_reg_run_of); match=$r
+  [ -n "$r" ] || return 0
+  if [ "$3" != exact ]; then match=$(readlink -m -- "$r" 2>/dev/null) || match=''; fi
+  [ "$match" = "$1" ] || return 0
+  hit=1
+  if [ "$2" = drop ]; then drop=1; return 0; fi
+  line=$(jq -c --arg t "$4" '.cleaned = $t' <<<"$line")
 }
 # run_record RUN -> 0 and sets RUN_REPO, RUN_URL, RUN_CRED and RUN_ANS from the registry (reg_load first); 1 with the reason on stderr when the registry does not
 # name the run, names no repository for it, or the run directory's own repo.path, repo.url or cred.path (which a member can write) differ from it or are not

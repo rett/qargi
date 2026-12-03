@@ -188,12 +188,17 @@ Residual for marshal handoff: xargs in front of it is refused (its arguments com
 guard does not parse (a shell loop that reads a file, `parallel`, a script written earlier) are not seen; the redirect form `... < args` into a
 loop is accepted as residual, and `qargi local verify` and the lead's review of the output are what catch a note written by a member.
 Not covered: code that writes or reads a file itself (python -c, perl -e, node -e, a script written earlier and run) unless it
-names the key by its full path, a glob that expands to a protected path (for a write), a write to a path built from a variable (`p=DIR; echo x > $p/f`: the plain
-assignments of the line are followed for the reads of the key and for a change of directory, not for the target of a write), a read of a path built from a variable the guard cannot see
+names the key by its full path, a glob that expands to a protected path (for a write), a write to a path that starts with a variable the guard cannot resolve (`echo x > $p/f`
+with p unknown: only the names after it are judged, tail_meets), a read of a path built from a variable the guard cannot see
 (a variable the line does not assign in plain words and the hook's environment lacks, or one set from a command substitution, d=$(...), when the name after it does not
 start with marshal_ or the variable is the whole word; a name the line gives more than 32 values, a loop over more words than that, is unknown in the same way; a name produced by a command substitution, cat $(echo ...), or by an echo piped to xargs).
 A name the line assigns in plain words is taken for those values only as far as the line's own text goes: read, printf -v, a nameref, declare -l, select and word splitting can change it, which is why a cd through it
-leaves the directory unknown. The guard is best-effort and cannot resolve every shell construct.
+leaves the directory unknown. A name read, mapfile, readarray, getopts, select, printf -v, a nameref (declare -n) or a for with no `in` sets on the line is unknown
+on that line (set_unread), not the environment's: a write target or a cd through it is judged as one through a variable the guard cannot resolve. On a line
+that sources a file (`.`, `source`) every name is unknown in the same way (Assigned.sourced). For the read of the signing key such a name stands for every
+value the line gives it in plain words (Assigned.reads) and for a directory the guard cannot name; a string handed to a shell or to eval is read with the
+names and the values of the line around it.
+The guard is best-effort and cannot resolve every shell construct.
 Reading a Bash command (passes(), segments()): a word quoted $'...' (ANSI-C) or $"..." is read as the plain string it stands for (ansi_c); then the plain, conservative split. The line is cut at every ; && || | & and newline whatever the quotes, a comment
 or a heredoc body, so a refused verb is found wherever a command could start, and it is refused as text too: `git commit -m "Docs; qargi packs seed" && make` is
 refused, and a member writes a message to a file with its file tool and commits with `git commit -F FILE`. The one narrowing (mask_data(), for the verbs that change
@@ -227,7 +232,7 @@ substitution, a here-string or an echo that a variable or a substitution builds,
 the script with its file tool and runs `bash FILE`. No other file is guessed to be run later.
 Where the shell is: the line is cut more than once (the substitutions cut out, left whole, and each on its own), and every cut starts in the directory of
 the call. A plain `cd DIR` at the top level (and pushd, popd, and a cd after an && whose chain is cds alone) changes the directory of what follows when DIR
-is there; a cd to a word a variable, a substitution or a glob builds, with a CDPATH, or `env -C DIR` (and `builtin cd`) leaves the directory unknown (UNKNOWN_DIR),
+is there; a cd to a word a variable (one the environment lacks, and any expansion with an operator such as ${X#foo}), a substitution or a glob builds, with a CDPATH, or `env -C DIR` (and `builtin cd`) leaves the directory unknown (UNKNOWN_DIR),
 and a write to a path that is not absolute is refused there; any other cd (inside ( ), a substitution, if/for/while/case, braces, a function, after || or `cmd &&`, before a pipe or &, in quoted text, a
 here-document or a comment, an option, two directories, a DIR that is not there yet) leaves the old directory among those the shell may be in, `cd -` is
 any directory the line has been in, and each command is judged from each of them (walk(); more than MAX_DIRS at once is refused).
@@ -239,12 +244,16 @@ install rsync ditto (every operand of mv: the sources are removed; -t DIR, also 
 shell is), curl and wget output, patch (where the shell is, or -d DIR), git apply --directory, clone, init and worktree add DIR, dd of=, sort -o|--output, uniq INPUT OUTPUT, sed|perl -i, git --output=FILE, format-patch -o, archive -o, bundle create, and the
 git subcommands that change the tree or the repository. A target the shell would expand and the guard cannot read (a glob or a variable, a command
 substitution) is refused when it could name a record file of the run (`> abilit?`, `> $F`, `cp x $D/ability`) or, for a command that makes or replaces
-its file, whenever a variable or a substitution builds the name; a glob that can name a protected location is refused for a write, and an extglob pattern in the
+its file, whenever a variable or a substitution builds the name; a target with a variable the guard cannot resolve (one the environment lacks, one the line
+builds from a substitution, and any expansion with an operator, ${X%x}, ${X:-y}, ${X/a/b}, whatever the line or the environment gives X; a bare $X or ${X} the line
+assigns is read as each value the line gives it) is judged by its literal head and everything below it
+(unresolved_root: `rm -rf PROJ/DIR/$X` takes PROJ/DIR, and the skills directory in it, when X is empty), and with no head by the directory the shell is in, when
+the guard knows it, and by the names after it; a glob that can name a protected location is refused for a write, and an extglob pattern in the
 target (@(..), *(..), +(..), ?(..), !(..)) is read as * too (extglob_readings), since bash with extglob on matches a name that starts with a dot with it. A directory that only lies above a protected location or the run
 (/tmp, $HOME) is refused as an mv destination, or as the directory cp, install, rsync or ditto copies into, only when something moved or copied into it (each entry of
 the content a copy merges: SRC/., rsync SRC/, -T) is, holds or has the name of the place (fits_beside, copy_places), and always with mv -T and rsync --delete. A command that takes a
 directory away whole (rm, rmdir, mv, rename, find -delete, a git pathspec) takes every project's skills or agents directory below it too (holds_resource, at most HOLD_DIRS
-directories looked into in one call; more is refused). Under the read-only class the
+directories looked into in one call; more is refused, and so is a directory below it that cannot be read). Under the read-only class the
 variables a read-only tool takes its programs and options from (PATH, GIT_*, PAGER, BASH_ENV, RIPGREP_CONFIG_PATH, LD_* ...) may not be assigned (the member runs with the ones it was given); TMPDIR is never assigned: command dispatch sets it to the run's TMP (local_run.child_env), while an in-session member has the TMPDIR it inherited, which it checks before a test that writes. A write to
 a git configuration or hook file (GIT_PLACE: ~/.gitconfig, ~/.config/git, .git/config, .git/hooks, .git/modules, .git/worktrees, config.worktree, info/attributes) in a
 command that also runs git is refused for every member.
@@ -268,7 +277,7 @@ valid UTF-8 or is not JSON is refused (exit 2): the call cannot be read. Known l
 JSON is a non-blocking error for the runtime and the action goes ahead, so agents/member.md sets `onFailure: "block"` and a `timeout` (a runtime that does not
 enforce `onFailure` lets such a failure through), and the frontmatter hooks of a project-level agent file run only after the workspace is trusted: until then the
 member runs without this guard."""
-import collections, fnmatch, functools, json, os, re, shlex, stat, sys, time
+import collections, fnmatch, functools, json, os, re, shlex, stat, sys, time, types
 
 SEPARATOR = re.compile(r"(&&|\|\||;|\||\n|(?<![<>&])&(?![>&]))")           # the separators, kept (re.split hands them back between the pieces); no \s* around them: a long run of blanks made that quadratic
 NOCLOBBER_SEPARATOR = re.compile(r"(&&|\|\||;|(?<!>)\||\n|(?<![<>&])&(?![>&]))")
@@ -487,8 +496,11 @@ class TooBroad(TooSlow):
 
 
 class TooDeep(TooSlow):
-    """A directory a command removes, moves or copies over holds more directories than HOLD_DIRS (in all, for one call), so the guard cannot look through it for a
-    project's skills or agents directory (holds_resource): the call is refused."""
+    """A directory a command removes, moves or copies over holds more directories than HOLD_DIRS (in all, for one call), or one the guard cannot read
+    (unreadable), so the guard cannot look through it for a project's skills or agents directory (holds_resource): the call is refused."""
+    def __init__(self, text, unreadable=False):
+        super().__init__(text)
+        self.unreadable = unreadable
 
 
 def tick():
@@ -1436,14 +1448,59 @@ class TooManyDirs(TooSlow):
 class Assigned(dict):
     """The plain assignments of one command line: name -> the values the line gives it (in any order: a name assigned twice has both). It is an argument of the
     cached checks, so it is hashed by identity; line_assignments() returns the same object for the same text. loops: the names that only a `for` sets (the
-    walk of directories does not follow them: a cd in a loop runs again from the directory the last turn left)."""
+    walk of directories does not follow them: a cd in a loop runs again from the directory the last turn left). names: every name the line assigns, also
+    one it leaves out of the table (a value it cannot read), whose value in the environment is then no value it has. sourced: the line sources a file (`.`,
+    `source`), which may set any name, so no name has the environment's value or the table's (unknown, see unknown_name). reads: for the read of the
+    signing key (key_named), every value the line gives a name in plain words, also one that the line makes unknown for a write and a cd (read X after X=DIR,
+    X=$(cmd) after X=DIR): the line's order is not followed, so a read before the one that makes it unknown takes such a value.
+    unknown: the names of a joined line (join_assignments) that keep the values one line gives them in the table and are unknown all the same, since the
+    other line makes them so: a write through one is judged both ways (unresolved_root)."""
     __hash__ = object.__hash__
     loops = frozenset()
+    names = frozenset()
+    sourced = False
+    reads = types.MappingProxyType({})
+    unknown = frozenset()
+
+
+def unknown_name(m, assigned):
+    """True when the name of m, a match of VARIABLE, has a value on the line that the guard cannot read: the line sources a file, or it assigns the name
+    a value it does not know (Assigned.names, out of the table: read X, d=$(cmd); or Assigned.unknown, a joined line)."""
+    if assigned is None:
+        return False
+    name = m.group(1) or m.group(2)
+    return getattr(assigned, "sourced", False) or (name in getattr(assigned, "names", ()) and name not in assigned) or name in getattr(assigned, "unknown", ())
 
 
 ASSIGN_WORD = re.compile(r"([A-Za-z_]\w*)(\+?)=(.*)\Z", re.S)
 VARIABLE = re.compile(r"\$(?:\{(\w+)[^{}]*\}|(\w+))")
 ASSIGN_BUILTINS = ("export", "declare", "typeset", "local", "readonly")
+NAME_WORD = re.compile(r"[A-Za-z_]\w*\Z")
+
+
+def set_unread(toks, i):
+    """The names the command at toks[i] gives a value the guard cannot read, from its input or by name: every name among the words of read (REPLY with
+    none), mapfile and readarray (and MAPFILE), getopts (and OPTARG, OPTIND), the name of select and of a for with no `in` (the arguments), the name after
+    printf -v, and every name a declare, typeset, local, export or readonly with -n makes a reference to another. A word that is the value of an option
+    (a delimiter, a prompt) is taken for a name when it reads as one: the guard then refuses a little more."""
+    prog = os.path.basename(toks[i]) if i < len(toks) else ""
+    args = list(toks[i + 1:])
+    names = [t for t in args if NAME_WORD.match(t)]
+    if prog == "read":
+        return names or ["REPLY"]
+    if prog in ("mapfile", "readarray"):
+        return names + ["MAPFILE"]
+    if prog == "getopts":
+        return names + ["OPTARG", "OPTIND"]
+    if prog == "select":
+        return names[:1]
+    if prog == "for":
+        return args[:1] if args and NAME_WORD.match(args[0]) and (len(args) < 2 or args[1] != "in") else []
+    if prog == "printf":
+        return [args[k + 1] if t == "-v" else t[2:] for k, t in enumerate(args) if (t == "-v" and k + 1 < len(args)) or (t.startswith("-v") and len(t) > 2)]
+    if prog in ASSIGN_BUILTINS and any(t.startswith("-") and "n" in t[1:] for t in args):
+        return [m.group(1) for m in map(ASSIGN_WORD.match, args) if m] + names
+    return []
 MAX_VALUES = 32                                              # the values the line gives one name, at most (a name it gives more is unknown from then on, as a variable the guard cannot read is)
 MAX_VALUE_LEN = 16384                                        # the length of a value built from other variables, at most (no path is longer than 4096): a chain of assignments that builds on the one before then costs a bounded text at each step, so the whole line costs time in proportion to its length
 
@@ -1469,7 +1526,9 @@ def with_assigned(word, assigned, skip=()):
 def line_assignments(command):
     """The variables a command line sets in plain words, for the checks that read a name through a variable: NAME=VALUE in front of a command or after export, declare,
     typeset, local and readonly, NAME+=VALUE, and the variable of `for NAME in WORDS`. A value that holds a substitution or is an array is left out (the name stays
-    unresolved, and key_named refuses a path it is placed in). The order is not followed: a name used before the line assigns it still stands for the value, which
+    unresolved, and key_named refuses a path it is placed in), and so is a name the line sets from input or by name (set_unread: read, mapfile, printf -v,
+    declare -n ...), which stays in names and out of the table; every value the line gives a name in plain words stays in reads all the same, for the read of
+    the key (Assigned.reads). The order is not followed: a name used before the line assigns it still stands for the value, which
     refuses a little more and misses nothing.
     The values are resolved once, in the order of the line: the table holds, for each name, the values it stands for with the names in them already replaced, so a chain
     (`x2=$x1/b; x3=$x2/b ...`) costs one step per assignment and not one per link behind it. A name has at most MAX_VALUES values (a name the line gives more, a loop over
@@ -1477,22 +1536,34 @@ def line_assignments(command):
     other names is at most MAX_VALUE_LEN long (a literal text is any length); a line that goes past the length is refused (TooManyValues) and not cut. A name an earlier line of the chain has not
     set when its value is read stays as written (`a=$b/x; b=DIR`), which key_named does not resolve: it refuses it before a name that starts with marshal_."""
     table, looped, plain, opaque = Assigned(), set(), set(), set()
+    reads, crowded = {}, set()                                # Assigned.reads, and the names given more than MAX_VALUES values there
+
+    def values(tab, name, plus, value):
+        vals = with_assigned(value, tab)
+        cur = tab.get(name, ())
+        if plus and cur:
+            vals = [c + v for c in cur for v in vals]         # an append goes on from the values the line gave, and the earlier values stay too, so the count still doubles at each append (2, 4, 8, 16, 32 after 1 to 5; the sixth passes the cap and the name is unknown)
+        if "$" in value and any(len(v) > MAX_VALUE_LEN for v in vals):      # a literal text is any length; a value built from others grows with each step of a chain
+            raise TooManyValues()
+        return tuple(dict.fromkeys(cur + tuple(vals)))
 
     def add(name, plus, value, loop=False):
         (looped if loop else plain).add(name)
+        substituted = value.startswith("(") or "$(" in value or "`" in value or "<(" in value or ">(" in value
+        if not substituted and name not in crowded:           # for the read of the key: every value in plain words, whatever makes the name unknown for a write
+            got = values(reads, name, plus, value)
+            if len(got) > MAX_VALUES:
+                crowded.add(name)
+                reads.pop(name, None)
+            else:
+                reads[name] = got
         if name in opaque:
             return                                            # a name that is unresolved stays so (its other values are not taken for it)
-        if value.startswith("(") or "$(" in value or "`" in value or "<(" in value or ">(" in value:
+        if substituted:
             opaque.add(name)                                  # the cut of the line without its substitutions reads `d=$(cmd)` as `d=`: a value the guard cannot know, not an empty one
             table.pop(name, None)
             return
-        vals = with_assigned(value, table)
-        cur = table.get(name, ())
-        if plus and cur:
-            vals = [c + v for c in cur for v in vals]         # an append goes on from the values the line gave, and the earlier values stay too, so the count still doubles at each append (2, 4, 8, 16, 32 after 1 to 5; the sixth passes the cap and the name is unknown)
-        merged = tuple(dict.fromkeys(cur + tuple(vals)))
-        if "$" in value and any(len(v) > MAX_VALUE_LEN for v in vals):      # a literal text is any length; a value built from others grows with each step of a chain
-            raise TooManyValues()
+        merged = values(table, name, plus, value)
         if len(merged) > MAX_VALUES:                          # past the cap the name is unknown from then on, as a variable the guard cannot read is (a loop over many words, a name set many times)
             opaque.add(name)
             table.pop(name, None)
@@ -1511,39 +1582,63 @@ def line_assignments(command):
             if prog == "for" and len(toks) > i + 2 and toks[i + 2] == "in" and re.fullmatch(r"[A-Za-z_]\w*", toks[i + 1]):
                 for t in toks[i + 3:]:
                     add(toks[i + 1], False, t, True)
+            if prog in SOURCES:
+                table.sourced = True                          # . FILE, source FILE: the file may set any name
+            for name in set_unread(toks, i):                  # read X, mapfile X, printf -v X, for X (no in), declare -n X=Y: a value from input or by name
+                plain.add(name)
+                opaque.add(name)
+                table.pop(name, None)                         # unknown for a write and a cd; its values stay in reads for the key
     for name in opaque:                                       # a name any assignment gives a value it cannot read stays unresolved (d=src; d=$(cmd); cat $d/marshal_x)
         table.pop(name, None)
     table.loops = frozenset(looped - plain)
+    table.names = frozenset(looped | plain)
+    table.reads = types.MappingProxyType(reads)
     return table
 
 
 def join_assignments(outer, inner):
-    """The assignments of an outer line and of the text it hands to eval or a shell (which sees them when they are exported, and the guard does not tell)."""
-    if not outer:
+    """The assignments of an outer line and of the text it hands to eval or a shell (which sees them when they are exported, and the guard does not tell). A name
+    either line makes unknown (unknown_name: read X, d=$(cmd)) is unknown in both (Assigned.unknown), and the values the other gives it stay in the table
+    for a write and a cd, and in reads for the key."""
+    if not outer and not getattr(outer, "names", None) and not getattr(outer, "sourced", False):
         return inner
-    if not inner:
+    if not inner and not getattr(inner, "names", None) and not getattr(inner, "sourced", False):
         return outer
-    both, many = Assigned(), set()
+    both, many, reads, crowded, unknown = Assigned(), set(), {}, set(), set()
     for t in (outer, inner):
         for k, v in t.items():
             both[k] = tuple(dict.fromkeys(both.get(k, ()) + v))
             if len(both[k]) > MAX_VALUES:
                 many.add(k)                                   # more values than the cap: the name is unknown, as in line_assignments
+        unknown |= {k for k in getattr(t, "names", ()) if k not in t} | getattr(t, "unknown", frozenset())     # unknown on either line, whatever the other gives it
+        for k, v in getattr(t, "reads", {}).items():
+            reads[k] = tuple(dict.fromkeys(reads.get(k, ()) + v))
+            if len(reads[k]) > MAX_VALUES:
+                crowded.add(k)
     for k in many:
-        del both[k]
+        both.pop(k, None)
+    for k in crowded:
+        del reads[k]
+    both.names = getattr(outer, "names", frozenset()) | getattr(inner, "names", frozenset())
+    both.sourced = getattr(outer, "sourced", False) or getattr(inner, "sourced", False)
+    both.reads = types.MappingProxyType(reads)
+    both.unknown = frozenset(k for k in unknown if k in both)     # one with no value left is unknown by names already
     return both
 
 
 def moved(dirs, args, certain, visited, cdpath=False, assigned=None):
     """The directories the shell may be in after `cd ARGS` from any of dirs. certain: the cd is a plain command of the top level, so it changes the
     directory when the directory is there (a directory that is not there yet may be made by a command before it: both are kept). Anything else keeps
-    the directory it was in as well. `cd -` is any directory the line has been in. assigned: the variables the line sets (a `cd $d` goes to each value, and the directory stays unknown too: bash may give the name another value or split it)."""
+    the directory it was in as well. `cd -` is any directory the line has been in. assigned: the variables the line sets (a `cd $d` goes to each value, and the directory stays unknown too: bash may give the name another value or split it).
+    A target with an expansion with an operator (operated: `cd DIR/${X#foo}`, `env -C DIR/${X%x}`) leaves the directory unknown too, whatever the line or the environment gives X."""
     ops = [t for t in args if t not in CD_FLAGS]
     if ops == ["-"]:
         return list(dict.fromkeys(dirs + visited))
     target = ops[0] if ops else "~"
     targets = with_assigned(target, assigned, assigned.loops if assigned else ())
-    unknown = any(UNKNOWN.search(expand_path(t)) for t in targets) or cdpath or targets != [target]      # a value the line gave is a guess (read, printf -v, declare -n, select or word splitting can change it), so the unknown directory stays
+    unknown = (any(UNKNOWN.search(expand_path(t)) for t in targets) or cdpath or targets != [target]      # a value the line gave is a guess (read, printf -v, declare -n, select or word splitting can change it), so the unknown directory stays
+               or any(operated(m) for m in VARIABLE.finditer(target))                    # ${X#foo}, ${X%x}: not the value of X, whatever the environment gives it
+               or any(unknown_name(m, assigned) for m in VARIABLE.finditer(target)))     # read X, d=$(cmd), . FILE: a value the line gives it that the guard cannot read, not the environment's
     certain = certain and len(ops) <= 1 and not target.startswith("-") and not unknown and len(targets) == 1
     new = [UNKNOWN_DIR] if unknown else []                    # the shell is in a directory the guard cannot name: relative writes are refused there (unknown_dir_refusal)
     for d in dirs:
@@ -1879,7 +1974,8 @@ def expand_path(p, literal=False):
     """p with ~ and the variables of the environment expanded: $NAME, ${NAME}, and ${NAME<anything>} (${NAME:-x}, ${NAME%/}, ${NAME:+y}) as the value of NAME when
     the environment has it, whatever the rest says (a trimmed or defaulted value is read as the value, close enough to judge the path). Not PWD and OLDPWD (the shell
     sets those, the hook's own are another directory's), and the variables the environment lacks, which stay as written (a ${NAME...} that stays is refused
-    in a write and for a key by the callers; OUT is the run's out directory, see out_dir). With literal the pattern characters (* ? [) of the home directory and of the
+    in a write and for a key by the callers; OUT is the run's out directory, see out_dir). The target of a write or a removal reads an expansion with an
+    operator as unresolved all the same (operated, unresolved_root). With literal the pattern characters (* ? [) of the home directory and of the
     values are replaced by private characters (see MASKED), so that what the caller reads as a pattern is the word's own. A caller that judges a glob reads a word
     both ways and refuses when either reading names what it guards: the masked one holds a value as the name it is (a quoted "$X", a home directory or working
     directory with [ in it), the plain one as the pattern bash makes of an unquoted $X after expanding it. When the word or a value it expands holds a private
@@ -2257,7 +2353,8 @@ def git_clean_dry_run(args):
 
 
 PATHSPEC_MAGIC_READ = {"top", "glob", "icase", "literal", "exclude"}   # the magic words git_pathspec_targets reads; another (attr:..., prefix:...) keeps the pathspec judged as the glob of its literal head
-PATHSPEC_UNREAD = re.compile(r"[$`{}()\\-]")       # in a pathspec: a variable, a substitution, a brace, an extglob, an escape or a private character, which git_pathspec_reaches does not read
+PATHSPEC_UNREAD = re.compile(r"[$`{}()-]")       # in a pathspec: a variable, a substitution, a brace, an extglob or a private character, which git_pathspec_reaches does not read
+PATHSPEC_ESCAPE = re.compile(r"\\(.)", re.S)                 # in a pathspec: a backslash and the character it makes literal (git's wildmatch)
 
 
 def wild_bytes(s):
@@ -2277,15 +2374,19 @@ def ascii_cases(c):
 
 def pathspec_tokens(pattern, glob, literal):
     """The pattern of a pathspec below its literal head as git's wildmatch reads it, as a list of tokens, or None for a form not read here (a class with no
-    end). ("lit", c) is one character, ("one",) is ?, ("class", negated, items) is [...], ("star",) is * (inside one component under :(glob)), ("any",) is a
+    end, a range that descends, which git still matches by its first member). ("lit", c) is one character, ("one",) is ?, ("class", negated, items) is [...], ("star",) is * (inside one component under :(glob)), ("any",) is a
     ** that ends the pattern after a / (any text), ("dirs",) is **/ at the start or after a / (no text, or any text that ends with a /). Under :(glob) git
     compares the text before the first pattern character as a string and matches the rest of the pattern against the rest of the path, so a ** right after
-    that text is at the start too (set**/up.sh matches setup.sh). A token matches at least what git's does: a class matches a / too, and a [:name:] in it
-    any character. A character is a byte (wild_bytes)."""
+    that text is at the start too (set**/up.sh matches setup.sh). A backslash makes the next character literal, in a class too (\\* is *, [\\]] is ]), and
+    a ** right before \\/ crosses directories, as git reads them; a backslash that ends the pattern is read as itself (git matches nothing with it). A token
+    matches at least what git's does: a class matches a / too, and a [:name:] in it any character. A character is a byte (wild_bytes)."""
     toks, k = [], 0
     while k < len(pattern):
         c = pattern[k]
-        if literal or c not in "*?[":
+        if not literal and c == "\\" and k + 1 < len(pattern):
+            toks.append(("lit", pattern[k + 1]))
+            k += 2
+        elif literal or c not in "*?[":
             toks.append(("lit", c))
             k += 1
         elif c == "?":
@@ -2299,6 +2400,8 @@ def pathspec_tokens(pattern, glob, literal):
             if j - k > 1 and start and (j == len(pattern) or pattern[j] == "/"):
                 toks.append(("any",) if j == len(pattern) else ("dirs",))
                 j += 0 if j == len(pattern) else 1
+            elif j - k > 1 and start and pattern.startswith("\\/", j):
+                toks.append(("any",))                           # **\/: git crosses directories with it, then matches the / itself
             else:
                 toks.append(("star",))
             k = j
@@ -2308,6 +2411,7 @@ def pathspec_tokens(pattern, glob, literal):
             j += 1 if negated else 0
             items, first = [], True
             while j < len(pattern) and (first or pattern[j] != "]"):
+                first = False
                 if pattern.startswith("[:", j):
                     end = pattern.find("]", j + 2)              # git ends [: at the first ], a name when :] ends it, else the [ is a member
                     if end < 0:
@@ -2318,13 +2422,22 @@ def pathspec_tokens(pattern, glob, literal):
                     else:
                         items.append(("[", "["))
                         j += 1
-                elif j + 2 < len(pattern) and pattern[j + 1] == "-" and pattern[j + 2] != "]":
-                    items.append((pattern[j], pattern[j + 2]))
-                    j += 3
-                else:
-                    items.append((pattern[j], pattern[j]))
-                    j += 1
-                first = False
+                    continue
+                low, j = pattern[j], j + 1                      # a member: one character, or the one a backslash makes literal
+                if low == "\\":
+                    if j >= len(pattern):
+                        return None
+                    low, j = pattern[j], j + 1
+                high = low
+                if j + 1 < len(pattern) and pattern[j] == "-" and pattern[j + 1] != "]":
+                    high, j = pattern[j + 1], j + 2             # a range from that member to the next one, escaped or not
+                    if high == "\\":
+                        if j >= len(pattern):
+                            return None
+                        high, j = pattern[j], j + 1
+                    if high < low:
+                        return None                             # a descending range: git still matches its first member ([p-a] matches p)
+                items.append((low, high))
             if j >= len(pattern):
                 return None
             toks.append(("class", negated, items))
@@ -2401,7 +2514,8 @@ def git_pathspec_reaches(pattern, head, glob, icase, literal=False):
     agents directories and a link to a protected location: an entry that is or leads into one by itself, else each root and each skills or agents directory
     below it. Any pattern can match a path below a directory, so a protected directory is taken by * and by *.o (they match its files); a protected file only
     by a pattern that matches it or a directory above it. git also matches a pattern as the literal name it spells (a[b] names a[b] as well as ab), so
-    each path is tried with both readings."""
+    each path is tried with both readings. The location is an absolute path: a project's skills or agents directory, which protected() names by its
+    components, is given as head or as the path below head the pattern takes."""
     pattern = wild_bytes(pattern)
     toks = None if pattern is None else pathspec_tokens(pattern, glob, literal)
     if toks is None:
@@ -2412,7 +2526,7 @@ def git_pathspec_reaches(pattern, head, glob, icase, literal=False):
         return any(pathspec_takes(t, rel, glob, icase, below, prefix) for t in readings)
     within = protected(head)
     if within:
-        return within
+        return within if os.path.isabs(within) else head   # a project's skills or agents directory is named by its components: give the caller a path
     roots = protected_roots()
     for r in roots:
         tick()
@@ -2441,18 +2555,19 @@ def git_pathspec_reaches(pattern, head, glob, icase, literal=False):
             cands = cands or [(name, real)]
         for rel, path in cands:
             if takes(rel, not os.path.isfile(path)):
-                return root
+                return root if os.path.isabs(root) else path    # the caller resolves a word against the shell's directory: a relative name would name nothing there
     return None
 
 
 def git_pathspec_targets(toks, i, here):
     """[(what, word)]: what each pathspec of git rm, clean, checkout, restore and mv can reach, as a word read from the directory here. A pathspec is judged
     as a command that takes away what it names (takes_whole), as git matches it: a literal one (also :(literal), whose pattern characters are then names)
-    as its path, with everything below it; one with a pattern character (or read with its case ignored: :(icase), --icase-pathspecs, GIT_ICASE_PATHSPECS)
-    by git_pathspec_reaches, which reads the pattern below its literal head as git's wildmatch does (* and ? match a / too, and under :(glob) ** does), and
-    is then the glob of its literal head and * (and the location it reaches) when it can take a protected location, else nothing. Every pathspec is matched
-    with its case ignored (GIT_ICASE_PATHSPECS from the environment or an export, and core.ignorecase, are not read here), a literal one too. A pattern with a magic
-    word, a character or a form that is not read there is judged as that glob, as before. It is read below the directory git runs in (-C) and below each
+    as its path, with everything below it; one with a pattern character or a backslash (or read with its case ignored: :(icase), --icase-pathspecs,
+    GIT_ICASE_PATHSPECS) by git_pathspec_reaches, which reads the pattern below its literal head as git's wildmatch does (* and ? match a / too, and under
+    :(glob) ** does; \\ makes the next character literal), and is then the glob of its literal head and * (and the location it reaches) when it can take a
+    protected location, else nothing. Every pathspec is matched with its case ignored (GIT_ICASE_PATHSPECS from the environment or an export, and
+    core.ignorecase, are not read here), a literal one too. A pathspec with a magic word, a character or a form that is not read there, a literal one too,
+    is judged as that glob, which matches a name that starts with a dot and takes every path below what it matches. It is read below the directory git runs in (-C) and below each
     work tree (--work-tree, GIT_WORK_TREE), and a pathspec of the top of the tree (:/, :(top)) also below the top of the tree that holds that directory. An
     excluding pathspec (:!, :^, :(exclude)) names nothing that is taken away, but excluding ones alone, and git clean with no pathspec, take the directory
     git runs in (.). Every word that is no option counts (a branch of checkout too: it is then judged as a path, which names nothing protected). A dry run
@@ -2494,22 +2609,26 @@ def git_pathspec_targets(toks, i, here):
             continue
         ci, lit, known = icase or "icase" in magic, "literal" in magic, set(magic) <= PATHSPEC_MAGIC_READ
         places = bases + ([git_top(resolve(here, chdir or "."))] if "top" in magic else [])
-        plain = not (ci or has_glob(body))                    # a literal path: judged as its path, and below as one read with its case ignored
+        plain = not (ci or has_glob(body) or ("\\" in body and not lit))   # a literal path: judged as its path, and below as one read with its case ignored
         if plain:
             out += [(what, git_under(b, body) if body else (b or ".")) for b in dict.fromkeys(places)]
             if body.lower() == body.upper():
                 continue
         # A pathspec is matched with its case ignored whatever the line says: GIT_ICASE_PATHSPECS may come from the environment or an earlier export, and
         # core.ignorecase from the configuration, neither of which the guard reads. GIT_GLOB_PATHSPECS, GIT_NOGLOB_PATHSPECS and GIT_LITERAL_PATHSPECS
-        # only make git match less than the default reading does. So the literal head ends before the first component with a letter.
+        # only make git match less than the default reading does. So the literal head ends before the first component with a letter (or an escape).
         comps = body.split("/")
-        n = next(j for j, c in enumerate(comps + ["*"]) if has_glob(c) or c.lower() != c.upper() or c == "*")
+        n = next(j for j, c in enumerate(comps + ["*"]) if has_glob(c) or "\\" in c or c.lower() != c.upper() or c == "*")
         head, tail = "/".join(comps[:n]) or ("/" if body.startswith("/") else ""), "/".join(comps[n:])
-        readable = known and not PATHSPEC_UNREAD.search(body) and not any(c in (".", "..") or (not c and j < len(comps) - 1) for j, c in enumerate(comps[n:], n))
+        names = [c if lit else PATHSPEC_ESCAPE.sub(r"\1", c) for c in comps]   # each component as the name it spells (\. is .)
+        readable = known and not PATHSPEC_UNREAD.search(body) and not any(c in (".", "..") or (not c and j < len(comps) - 1) for j, c in enumerate(names[n:], n))
         for b in dict.fromkeys(places):
-            glob_word = git_under(b, "/".join(comps[:n] + ["*"]))   # the glob of the literal head and *: every path below the head
+            glob_word = git_under(b, "/".join(comps[:n] + ["*"]))   # the glob of the literal head and *: every path below the head, a name with a dot first too
             head_word = git_under(b, head) if head else (b or ".")
-            if not readable or not tail or UNKNOWN.search(head_word) or PATHSPEC_UNREAD.search(head_word):
+            if not readable:
+                out.append((what, glob_word))                       # a form not read here, a literal path too (git matches it with its case ignored)
+                continue
+            if not tail or UNKNOWN.search(head_word) or PATHSPEC_UNREAD.search(head_word) or "\\" in head_word:
                 out += [] if plain else [(what, glob_word)]          # a literal path is judged as its path above
                 continue
             root = git_pathspec_reaches(tail, resolve(here, head_word), "glob" in magic, True, lit)
@@ -2835,6 +2954,135 @@ def glob_root(what, dest, here):
                     root = glob_reaches(glob_pattern(c, here, view), takes_whole(what))
                     if root:
                         return OwnReason("%s on %s could take in %s, a protected location (skills, the pack library, credentials), through a glob; write the path out" % (what, dest, root))
+    return None
+
+
+def operated(m):
+    """True when m, a match of VARIABLE, is an expansion with an operator: anything but a bare $NAME or ${NAME} (${X%x}, ${X#y}, ${X:0:0}, ${X/a/b}, ${X:-y},
+    ${X^^}, ${X@Q}, ${X[0]}). Its value is not the variable's, whatever the line or the environment gives the name, so it is unresolved for unresolved_root."""
+    return m.group(0).startswith("${") and m.group(0) != "${%s}" % m.group(1)
+
+
+def unresolved_at(word):
+    """The index of the first expansion in word that the guard cannot resolve, else None: a backtick, an expansion with an operator (operated), or a $ that
+    is no variable the environment has (an unset $X or ${X}, $1, $@, $$, ${#X}; PWD and OLDPWD, which the shell sets, too). A bare variable the environment
+    has is read as its value (expand_path)."""
+    for m in re.finditer(r"[$`]", word):
+        v = VARIABLE.match(word, m.start()) if m.group(0) == "$" else None
+        if v is None or operated(v) or expand_path(v.group(0)) == v.group(0):
+            return m.start()
+    return None
+
+
+def whole_reach(word, here):
+    """The protected location that a word with no unresolved expansion names or holds, read as a removal of what it names and everything below it (a glob
+    as each match taken whole, glob_reaches), else None."""
+    if not UNKNOWN.search(expand_path(word)):
+        return protected(resolve(here, word), True)
+    for c in dict.fromkeys((expand_path(word, True), expand_path(word, False))):
+        if UNKNOWN.search(c):
+            for view in private_views(word):
+                root = glob_reaches(glob_pattern(c, here, view), True)
+                if root:
+                    return root
+    return None
+
+
+EXPANSION_CHAR = re.compile(r"[$`]")
+
+
+def tail_meets(word, at):
+    """The protected location (a root, or a project's skills or agents directory by its components) that the literal text after the unresolved expansion
+    at the start of word can name, at any place, or None: the expansion may stand for any directory, so `$X/DIR` can take a project's skills directory
+    below DIR and `$X/skills` the user's. The text up to the first / ends a name (`$X.d` ends with .d), and so does the text after each later expansion
+    (`$X/$Y/home` is judged by home too); a name before an expansion in the same component is no whole name and is left out. A `..` leaves a directory the
+    guard cannot name: keep any protected location already reached and judge the names after it anew (`$X/../home` as home). A `.` is no name."""
+    v = VARIABLE.match(word, at) if word[at] == "$" else None
+    texts, pos = [], v.end() if v else at + 1
+    m = EXPANSION_CHAR.search(word, pos)
+    while m:                                                  # the literal texts between the later expansions, each after a directory the guard cannot name
+        texts.append(word[pos:m.start()])
+        e = VARIABLE.match(word, m.start()) if m.group(0) == "$" else None
+        pos = e.end() if e else m.start() + 1
+        m = EXPANSION_CHAR.search(word, pos)
+    texts.append(word[pos:])
+    places = [(r, tuple(c for c in r.split("/") if c)) for r in protected_roots()] + [("/".join(c), c) for c in resource_dirs()[0]]
+
+    def matches_root(seq, reach):
+        if not seq or all(p in (".", "..") for p, _ in seq):
+            return None
+        for name, where in places:
+            for k in range(len(where)):
+                if reach and k + len(seq) < len(where):
+                    continue                                  # the text ends at a directory above the location
+                if all(where[k + j].endswith(p) if partial else fnmatch.fnmatchcase(where[k + j], p) for j, (p, partial) in enumerate(seq) if k + j < len(where)):
+                    return name
+        return None
+
+    for n, text in enumerate(texts):
+        parts = text.split("/")
+        if n < len(texts) - 1:
+            parts = parts[:-1]                                # the name an expansion goes on (`.cl$Y`) is no whole name
+        seq = [(parts[0], True)] if parts and parts[0] else []
+        for p in parts[1:]:
+            if p == "..":
+                matched = matches_root(seq, reach=True)
+                if matched:
+                    return matched
+                seq = []                                      # the directory above one the guard cannot name is one it cannot name either
+            elif p and p != ".":
+                seq.append((p, False))
+        matched = matches_root(seq, reach=False)
+        if matched:
+            return matched
+    return None
+
+
+def unresolved_root(what, dest, here, assigned=None, whole=False):
+    """The reason the target of a write or a removal (a source of mv, the source of ln: whole) can name a protected location through a variable or a
+    substitution the guard cannot resolve, else None. A bare $NAME or ${NAME} the line assigns is read as each value the line gives it (with_assigned), never
+    as the environment's (the line may change it); one whose value the line builds from a substitution, and an expansion with an operator (operated: ${X%x},
+    ${X:-y}, ${!X}) whatever the line or the environment gives the name, stand for anything. A word whose values the guard can
+    read is judged as written (whole: as a removal). A word with an expansion it cannot resolve is judged by its literal head and everything below it,
+    whatever the command: the head itself when the expansion starts a component (`rm -rf PROJ/DIR/$X` with X empty takes PROJ/DIR, and a skills directory in it), else the
+    glob of the head and * taken whole (PROJ/.cl$X as PROJ/.cl*, a name that starts with a dot too: the value may hold a /); with no head, as the
+    directory the shell is in and everything below it when that directory is known (`cd PROJ/DIR && rm -rf $X`), and by the text after it (tail_meets),
+    since the value may be absolute. `rm -rf build/$X` stays allowed: build holds nothing protected, and so does `rm -rf $X` in a run's clone. A name a joined line makes unknown while
+    the other gives it a value (Assigned.unknown) is judged both as unknown and as each value: the word is refused when either reading refuses it."""
+    if DEVICE.match(dest) or ("$" not in dest and "`" not in dest):
+        return None
+    held = getattr(assigned, "unknown", frozenset())
+    marks = [VARIABLE.sub(lambda m: "`" if operated(m) or unknown_name(m, assigned) else m.group(0), dest)]
+    if any((m.group(1) or m.group(2)) in held for m in VARIABLE.finditer(dest)):
+        marks.append(VARIABLE.sub(lambda m: "`" if operated(m) or (unknown_name(m, assigned) and (m.group(1) or m.group(2)) not in held) else m.group(0), dest))
+    for word in (w for marked in dict.fromkeys(marks) for w in with_assigned(marked, assigned)):
+        tick()
+        at = unresolved_at(word)
+        if at is None:
+            if word != dest:                                      # a value of the line: the word as written was judged with the environment's
+                if whole or takes_whole(what):
+                    root = whole_reach(word, here)
+                else:
+                    why = glob_root(what, word, here)
+                    if why:
+                        return why
+                    root = protected(resolve(here, word))
+                if root:
+                    return OwnReason("%s on %s would change %s, a protected location (skills, the pack library, credentials), with a value the line gives a variable; "
+                                     "write the path out" % (what, dest, root))
+            continue
+        head = word[:at]
+        if not head:                                              # the value may be a name in the directory the shell is in, or absolute
+            meets = tail_meets(word, at)
+            root = (whole_reach(".", here) if here != UNKNOWN_DIR else None) or meets
+            head = "the directory the shell is in" if root and here != UNKNOWN_DIR and not meets else ""
+        elif head.endswith("/"):
+            root = whole_reach(head.rstrip("/") or "/", here)
+        else:
+            root = whole_reach(head + "*", here)
+        if root:
+            return OwnReason("%s on %s could take in %s, a protected location (skills, the pack library, credentials), through a variable or a substitution the guard "
+                             "cannot resolve, read as %s and everything below it; write the path out" % (what, dest, root, head or "any directory"))
     return None
 
 
@@ -3507,17 +3755,23 @@ def key_named(word, here, recursive, assigned=None):
         inner = c.strip("()")
         if inner != c:
             cands |= {inner, re.sub(r"^\[[^\]]*\]=", "", inner), inner.rsplit("=", 1)[-1]}
-    if assigned:                                             # d=CRED; cat $d/marshal_x: the word is read as each value the line gives the variable too
-        cands |= {v for c in cands for v in with_assigned(c, assigned)}
+    reads = getattr(assigned, "reads", None) or {}
+    if assigned or reads:                                    # d=CRED; cat $d/marshal_x: the word is read as each value the line gives the variable too, also one it makes unknown (Assigned.reads)
+        cands |= {v for c in cands for t in (assigned, reads) for v in with_assigned(c, t)}
+    unsure = set()                                           # read d; cat $d/marshal_x: a name the line makes unknown is not the environment's, it could name any directory
+    if assigned is not None:                                 # $d as $-d, ${d} as ${-d}: a word no environment expands, judged as a variable that is not set
+        unsure = {VARIABLE.sub(lambda m: re.sub(r"^\$\{?", r"\g<0>-", m.group(0)) if unknown_name(m, assigned) else m.group(0), c) for c in cands} - cands
+        cands |= unsure
     for c in cands:
         if not c or c.startswith("-"):
             continue
-        followed = bool(assigned) and with_assigned(c, assigned) != [c]     # a variable of the line stands in c: the values it gives are candidates themselves, and are judged as the real path
+        followed = ((with_assigned(c, assigned) != [c] or with_assigned(c, reads) != [c])      # a variable of the line stands in c: the values it gives are candidates themselves, and are judged as the real path
+                    and not any(unknown_name(m, assigned) for m in VARIABLE.finditer(c)))      # unless the line makes it unknown too (read d, d=$(cmd), . FILE)
         texts = dict.fromkeys(expand_path(c, lit) for lit in (True, False))     # one text when no value holds a pattern character: its braces count once (MAX_BRACE_WORK)
         readings = dict.fromkeys(b for e in texts for b in brace_expand(e))
         views = private_views(c)
         for b in readings:                                    # each reading of the word (see expand_path): the values as names (MASKED, has_glob and glob_walk see the word's own pattern only) and as the patterns an unquoted expansion makes
-            shown = views[-1][0](b)                           # the word as the member wrote it: a private character of its own stays as written
+            shown = word if c in unsure else views[-1][0](b)  # the word as the member wrote it: a private character of its own stays as written, a name made unknown too
             if not followed and unresolved_directory(b):
                 return shown                                  # $X/marshal_x, $(cmd)/marshal_x, DIR/../$X/marshal_x: a name that starts with marshal_ after a directory the guard cannot name
             m = UNREAD.search(b)
@@ -3660,7 +3914,9 @@ def holds_resource(full):
     """The first project's skills or agents directory (resource_dirs, by its components) below the real directory full that is not in a run's clone, else None.
     The walk does not follow a symbolic link (rm, mv and a copy over the directory take the link, not what it leads to) and does not go into the clone of a
     run (its skills are the work product). It looks into HOLD_DIRS directories at most in one call, the directories of every path judged together: past
-    that the call is refused (TooDeep), since the directory could hold one past the bound."""
+    that the call is refused (TooDeep), since the directory could hold one past the bound. A directory below it that cannot be read (a mode of 000: the
+    walk is not complete) is refused the same way, since it could hold one: a rename takes it along without reading it. One that is gone when the walk
+    looks into it (FileNotFoundError: removed since it was listed) holds nothing any more and is skipped; every other error is refused."""
     if not os.path.isdir(full) or os.path.islink(full):
         return None
     heads = {}
@@ -3674,22 +3930,20 @@ def holds_resource(full):
             raise TooDeep("more than %d directories below %s" % (HOLD_DIRS, full))
         tick()
         try:
-            it = os.scandir(d)
-        except OSError:
-            continue
-        with it:
-            for e in it:
-                try:
+            with os.scandir(d) as it:
+                for e in it:
                     if not e.is_dir(follow_symlinks=False):
                         continue
-                except OSError:
-                    continue
-                for rest in heads.get(e.name, ()):
-                    found = os.path.join(e.path, *rest)
-                    if os.path.isdir(found) and not in_clone(found):
-                        return found
-                if not (e.name == "clone" and is_run(d)):
-                    todo.append(e.path)
+                    for rest in heads.get(e.name, ()):
+                        found = os.path.join(e.path, *rest)
+                        if os.path.isdir(found) and not in_clone(found):
+                            return found
+                    if not (e.name == "clone" and is_run(d)):
+                        todo.append(e.path)
+        except FileNotFoundError:
+            continue                                          # gone since it was listed (a cleanup beside the call): it holds nothing any more
+        except OSError as err:
+            raise TooDeep("%s: %s" % (d, err.strerror or err), unreadable=True)
     return None
 
 
@@ -3821,7 +4075,7 @@ def bash_skill_refusal(command, here, depth, outer=None):
                 why = bash_skill_refusal(alt, [at], depth + 1, assigned)
                 if why:
                     return why
-            why = protected_write(toks, i, at) or key_read(toks, i, at, assigned)       # redirections alone, or in front of a program, write and read too
+            why = protected_write(toks, i, at, assigned) or key_read(toks, i, at, assigned)       # redirections alone, or in front of a program, write and read too
             if why:
                 return why
     return unreadable_project_verb(command)
@@ -4640,9 +4894,9 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip):
     return None
 
 
-def protected_write(toks, i, here):
+def protected_write(toks, i, here, assigned=None):
     """The reason a segment writes under a protected location, or None (the heuristic the docstring describes). i is past the last word when the segment
-    is redirections alone."""
+    is redirections alone. assigned: the variables the line sets (a target built from one is judged by unresolved_root)."""
     prog, rest = (os.path.basename(toks[i]), toks[i + 1:]) if i < len(toks) else ("", [])
     xargs = any(os.path.basename(t) == "xargs" for t in toks[:i])
     args = operands(rest, xargs)
@@ -4665,6 +4919,9 @@ def protected_write(toks, i, here):
         for a in links:
             tick()
             for one in brace_expand(a):
+                why = unresolved_root("ln", one, here, assigned, True)   # a link to what a variable names: judged as that directory taken whole
+                if why:
+                    return why
                 for word in [one] + glob_words(one, here, None if away else could_take):   # a glob source: each word the shell makes of it, judged as the source written out (h?/skills as hl/skills)
                     heres = [here] + (homes if not word.startswith(("/", "~")) else [])
                     for h in heres:
@@ -4683,7 +4940,7 @@ def protected_write(toks, i, here):
             continue
         for one in brace_expand(dest):                       # cp a DIR/{x,packs}/: each word it stands for
             over = what in COPY_OVER and copy_over(prog, rest, one, here)    # a copy into (or over) the directory: judged as mv judges its destination
-            why = glob_root(what, one, here)
+            why = glob_root(what, one, here) or unresolved_root(what, one, here, assigned)
             if why:
                 return why
             full = resolve(here, one)
@@ -5157,6 +5414,9 @@ def judge(call):
         return ("qargi guard: substitutions nested more than %d deep cannot be checked in the time the hook has, so the command is not available to an agent. "
                 "Write it in parts." % MAX_NESTED)
     except TooDeep as e:
+        if e.unreadable:
+            return ("qargi guard: a directory this command removes, moves or copies over holds a directory the guard cannot read (%s), which could hold a project's skills or "
+                    "agents directory, so it is not available to an agent. Make that directory readable, or remove or move the other parts." % e)
         return ("qargi guard: a directory this command removes, moves or copies over holds too many directories to look through for a project's skills or agents directory (%s), "
                 "so it is not available to an agent. Remove or move its parts." % e)
     except TooBroad as e:

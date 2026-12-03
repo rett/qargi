@@ -278,14 +278,16 @@ if [ "$verb" = save ]; then
   echo "next: qargi review check $SOUT --lead"
   exit 0
 fi
+# url_same URL -> the URL without a trailing / and .git, as two URLs of one repository are compared (widen and review apply)
+url_same() { local u=${1%/}; u=${u%.git}; printf '%s' "${u%/}"; }
 if [ "$verb" = widen ]; then
   # qargi review widen RUN_DIR --scope PATH [--scope PATH]... --why TEXT: the lead accepts paths outside the SCOPE it set at local prepare. One record (at, by, lead, old,
   # new, added, why) is appended to scope_widened in the run's line of the lead's registry, under the registry's lock; RUN/task.md and the member's manifest are never
   # written. review check and review apply then accept the added paths and print who widened the scope, when and why. It only adds paths (a path inside the scope already
   # is not added, and none left is a refusal), and refuses a member, a run that is not the lead's, read-only, closed, cleaned or applied (or being applied), a run whose
   # task block records no SCOPE, a path that is not a plain relative path, holds a pattern or reaches a protected location of the guard (a project's skills or agents
-  # directory, or a directory that holds one at the run's base), and an empty reason. A refusal changes nothing. What the series itself adds below a widened path in
-  # such a location is failed by review_check.py.
+  # directory, or a directory that holds one at the run's base), a run whose base tree cannot be read, and an empty reason. A refusal changes nothing. What the
+  # series itself adds below a widened path in such a location is failed by review_check.py.
   WRUN='' WWHY='' WHY_SET='' WADD=()
   WUSE='usage: qargi review widen RUN_DIR --scope PATH [--scope PATH]... --why TEXT'
   while [ $# -gt 0 ]; do
@@ -322,13 +324,26 @@ if [ "$verb" = widen ]; then
     if [ -e "$f" ] || [ -L "$f" ]; then wrefuse taken-in "$RUN was applied, or an apply of it was started ($f): its series is taken in already"; fi
   done
   reg_load; [ -z "$(reg_get "$RUN" cleaned)$(reg_get "$RUN" closed)" ] || wrefuse taken-in "$RUN was closed or cleaned meanwhile"
-  # the run's base commit and the lead's repository (the registry's, never the run directory's): a directory that holds a protected location there is refused too
-  wrepo=$(reg_get "$RUN" repo) wsha=''
-  if [ -n "$wrepo" ]; then
-    if [ "$(reg_json "$RUN" 'has("lifecycle")')" = true ]; then wsha=$(lc_base_sha "$RUN") || exit 3
-    else wsha=$(awk -v b="refs/heads/$(reg_get "$RUN" base)" '$1=="local" && $2==b {print $3}' "$RUN/refs.before" 2>/dev/null | head -n 1); fi
-    [ -n "$wsha" ] || fail "cannot tell the base commit of $RUN, so cannot tell what the paths hold: nothing was changed"
+  # the run's base commit and the lead's repository (the registry's, never the run directory's): a directory that holds a protected location there is refused too.
+  # A run made from a repository URL records no local path: its base is read in the repository (repo.path) of the project the registry names for the run, when
+  # that project's repo.url is the run's URL (as review apply takes such a run). A base tree that cannot be read is a refusal: nothing is widened unseen.
+  wrepo=$(reg_get "$RUN" repo) wurl=$(reg_get "$RUN" url) wsha='' wside=local
+  if [ -z "$wrepo" ]; then
+    [ -n "$wurl" ] || fail "the lead's registry names no repository for $RUN, so its base tree cannot be read: nothing was changed"
+    wside=remote   # the snapshot of a run of a URL holds the URL's refs (remote lines)
+    wpj=$(run_project "$RUN") wpf=''
+    valid_project "$wpj" && wpf=$DA_CONF/projects/$wpj.json && [ -f "$wpf" ] \
+      || fail "$RUN was made from the repository URL $wurl and the lead's registry names no stored project for it, so its base tree cannot be read: nothing was changed"
+    whave=$(jq -r '.repo.url // ""' "$wpf" 2>/dev/null) || whave=''
+    [ -n "$whave" ] && [ "$(url_same "$whave")" = "$(url_same "$wurl")" ] \
+      || fail "$RUN was made from the repository URL $wurl, not from the repository of $wpj (${whave:-no repository URL is recorded for it}), so its base tree cannot be read: nothing was changed"
+    wrepo=$(jq -r '.repo.path // ""' "$wpf" 2>/dev/null) || wrepo=''; wrepo=${wrepo/#\~/$HOME}
+    [ -n "$wrepo" ] && { [ -d "$wrepo/.git" ] || [ -f "$wrepo/.git" ]; } \
+      || fail "the answers of $wpj name no local repository (repo.path) to read the base tree of $RUN in: nothing was changed"
   fi
+  if [ "$(reg_json "$RUN" 'has("lifecycle")')" = true ]; then wsha=$(lc_base_sha "$RUN") || exit 3
+  else wsha=$(awk -v s="$wside" -v b="refs/heads/$(reg_get "$RUN" base)" '$1==s && $2==b {print $3}' "$RUN/refs.before" 2>/dev/null | head -n 1); fi
+  [ -n "$wsha" ] || fail "cannot tell the base commit of $RUN, so cannot tell what the paths hold: nothing was changed"
   wold=$(widened_of "$RUN")
   # the scope as it is (the SCOPE line of RUN/task.md, read as review_check.py reads it, and the paths earlier records added) and the paths given, checked
   wcalc=$(python3 -I - "$(dirname "$0")" "$RUN/task.md" "$wold" "$wrepo" "$wsha" "${WADD[@]}" 7>&- <<'PY'
@@ -367,12 +382,12 @@ def reaches(comps, above=True):
         if any(tuple(comps[k:k + n]) == c for k in range(len(comps) - n + 1)) or above and any(tuple(comps[-k:]) == c[:k] for k in range(1, min(n, len(comps)) + 1)):
             return "/".join(c)
     return None
-files = []
-if repo:
-    p = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "-z", "--name-only", sha], capture_output=True)
-    if p.returncode:
-        stop("cannot read the tree of the base commit %s in %s" % (sha[:12], repo))
-    files = [f.decode("utf-8", "surrogateescape") for f in p.stdout.split(b"\0") if f]
+if not repo or not sha:
+    stop("no repository or base commit to read the run's base tree in")
+p = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "-z", "--name-only", sha], capture_output=True)
+if p.returncode:
+    stop("cannot read the tree of the base commit %s in %s, so cannot tell what the paths hold" % (sha[:12], repo))
+files = [f.decode("utf-8", "surrogateescape") for f in p.stdout.split(b"\0") if f]
 added, inside = [], []
 for g in given:
     p = g[2:] if g.startswith("./") else g
@@ -403,33 +418,23 @@ PY
   wby=${QARGI_LEAD:-$(id -un 2>/dev/null || echo unknown)}
   wrec=$(jq -c --arg at "$(now)" --arg by "$wby" --arg user "$(id -un 2>/dev/null || echo unknown)" --arg why "$WWHY" \
     '{at:$at, by:$by, user:$user, old:.old, new:.new, added:.added, why:$why}' <<<"$wcalc") || fail "could not make the record: nothing was changed"
-  # appended to the run's line (every line of the run, as reg_mark marks them) under the registry's lock, written to a new file and renamed over the registry.
-  # Only a whole new file is renamed: every write and the loop are checked, and the file closed is checked to hold every byte written (a full file system,
-  # a size limit); on any failure, or a signal, the new file is removed and the registry and the audit log are left as they were.
+  # appended to the run's line (every line of the run, as reg_mark marks them) under the registry's lock: reg_rewrite (lib.sh) renames only a whole new file over
+  # the registry; on any failure, or a signal, the registry and the audit log are left as they were.
   wreg=$DA_STATE/local-runs.jsonl
-  ( umask 077; flock 9 || exit 1
-    LC_ALL=C   # ${#line} counts bytes
-    tmp=''; trap '[ -z "$tmp" ] || rm -f -- "$tmp"' EXIT
-    tmp=$(mktemp "$wreg.tmp.XXXXXX") || exit 1; n=0 size=0
-    exec 8> "$tmp" || exit 1
-    while IFS= read -r line || [ -n "$line" ]; do
-      hit=0
-      case $line in
-        *"$wid"*)
-          r=$(jq -r 'if type == "object" and (.run | type) == "string" then .run else empty end' <<<"$line" 2>/dev/null) || r=''
-          if [ -n "$r" ] && [ "$(readlink -m -- "$r" 2>/dev/null)" = "$RUN" ]; then
-            line=$(jq -c --argjson w "$wrec" '.scope_widened = ((if (.scope_widened | type) == "array" then .scope_widened else [] end) + [$w])' <<<"$line") || exit 1
-            hit=1
-          fi;;
-      esac
-      printf '%s\n' "$line" >&8 || exit 1
-      n=$((n + hit)) size=$((size + ${#line} + 1))
-    done < "$wreg" || exit 1
-    exec 8>&- || exit 1
-    [ "$n" -gt 0 ] && [ "$(stat -c %s -- "$tmp")" = "$size" ] && chmod 600 "$tmp" && mv -f -- "$tmp" "$wreg" || exit 1
-    tmp=''
-  ) 9> "$wreg.lock" || fail "could not record the widened scope in $wreg: nothing was changed"
-  audit_log "review:widen" "$RUN +$(jq -r '.added | join(",")' <<<"$wrec"): $WWHY"
+  widen_line() { # RUN ID RECORD: the line whose run resolves to RUN gets RECORD appended to its scope_widened
+    local r
+    case $line in *"$2"*) ;; *) return 0;; esac
+    r=$(_reg_run_of)
+    [ -n "$r" ] && [ "$(readlink -m -- "$r" 2>/dev/null)" = "$1" ] || return 0
+    line=$(jq -c --argjson w "$3" '.scope_widened = ((if (.scope_widened | type) == "array" then .scope_widened else [] end) + [$w])' <<<"$line") && hit=1
+  }
+  [ -f "$wreg" ] && reg_rewrite --hit widen_line "$RUN" "$wid" "$wrec" || fail "could not record the widened scope in $wreg: nothing was changed"
+  # the widening is recorded from here on: an audit line that cannot be written is said, with the record, and the verb ends with 1 after its report
+  wst=0
+  if ! ( audit_log "review:widen" "$RUN +$(jq -r '.added | join(",")' <<<"$wrec"): $WWHY" ); then
+    echo "qargi: the widening is recorded in $wreg and stays recorded (review check and review apply honour it), but its audit line could not be written to $DA_STATE/audit.log; the record: $wrec" >&2
+    wst=1
+  fi
   echo "widened the SCOPE of $RUN by $wby: added $(jq -r '.added | join(", ")' <<<"$wrec")"
   echo "  old: $(jq -r '.old | join(", ")' <<<"$wrec")"
   echo "  new: $(jq -r '.new | join(", ")' <<<"$wrec")"
@@ -437,7 +442,7 @@ PY
   [ "$(jq -r '.inside | length' <<<"$wcalc")" = 0 ] || echo "  inside the SCOPE already, not added: $(jq -r '.inside | join(", ")' <<<"$wcalc")"
   echo "recorded in the lead's registry; $RUN/task.md and the member's manifest are unchanged"
   echo "next: qargi review check $RUN/out"
-  exit 0
+  exit "$wst"
 fi
 # pick_author: AUTH_MODE (reset | keep), AUTH ("Name <email>") and AUTH_SRC (where it comes from, or why the member's author stays) from the run's answers.
 # review.keep_author true keeps the member's author; else git.author, else the repository's user.name/user.email; with none of them the member's stays.
@@ -543,7 +548,6 @@ run_repo_refusal() {
   fi
   return 0
 }
-url_same() { local u=${1%/}; u=${u%.git}; printf '%s' "${u%/}"; }
 # The repository of the run against the selected project's, before anything of the apply is read or resumed (an earlier apply of the run included): a run made from
 # a URL is taken to a project only when the URL is the project's own, whether the project came from the registry or from --project.
 if [ "$verb" = apply ] && [ -n "${PRUN:-}" ] && reg_has "$PRUN"; then
@@ -572,8 +576,7 @@ apply_record() {
   g log --reverse --format='  %h %s' "$sha..$tip"
   echo "$AUTH_LINE"
   scrub_ok_clear "$RUN"
-  # The run directory is a member's to write: what is recorded there is written in the lead's state directory and renamed into place (mv -T replaces a link
-  # that stands in the name, it never writes through it).
+  # Stage the applied marker in the lead's state directory. mv -T replaces a link in the destination name.
   if ! apply_marked run_file; then
     rec=$(mktemp "$DA_STATE/apply-rec.XXXXXX") || die "could not record the application in $SRC: $BRANCH was made at ${tip:0:12}; write 'agent/... TIP NOW' to $SRC/applied by hand"
     printf '%s %s %s\n' "$BRANCH" "$tip" "$(now)" > "$rec" && mv -T -- "$rec" "$SRC/applied" || { rm -f "$rec"; die "could not write $SRC/applied ($BRANCH was made at ${tip:0:12})"; }
@@ -582,9 +585,10 @@ apply_record() {
   # the branch is a change `local verify` would report: record it in the snapshot the run is compared against
   if ! apply_marked snapshot; then
     if grep -q '^local ' "$SRC/refs.before"; then
-      rec=$(mktemp "$DA_STATE/apply-rec.XXXXXX") || die "could not record the branch in the snapshot of $SRC"
-      { { grep '^local ' "$SRC/refs.before" | grep -v "^local refs/heads/$BRANCH " || true; echo "local refs/heads/$BRANCH $tip"; } | sort; grep -v '^local ' "$SRC/refs.before" || true; } > "$rec" \
-        && mv -T -- "$rec" "$SRC/refs.before" || { rm -f "$rec"; die "could not update the snapshot $SRC/refs.before"; }
+      file_rewrite "$SRC/refs.before" "$DA_STATE/apply" snap_branch "$SRC/refs.before" "$BRANCH" "$tip" \
+        || die "could not update the snapshot $SRC/refs.before: $BRANCH was made at ${tip:0:12}; run qargi review apply again to finish it"
+    else
+      [ "$?" -eq 1 ] || fail "could not read $SRC/refs.before. Run qargi review apply again to finish it"
     fi
     apply_mark snapshot
   fi
@@ -598,6 +602,15 @@ apply_record() {
   echo "next:"
   echo "  qargi feature merge NAME $BRANCH    (NAME: the feature this task belongs to)"
   echo "  qargi local clean $RUN${SAVED:+   (its directory is gone: once the work is merged, clean drops its record and the saved copy)}"
+}
+# snap_branch SNAPSHOT BRANCH TIP (a file_rewrite FN): the lines of the snapshot with refs/heads/BRANCH at TIP, its line made or replaced (the name compared
+# whole, never as a pattern): the local lines sorted, then the others as they were. Write each checked group with its embedded line feeds intact.
+snap_branch() {
+  local loc rest
+  loc=$(set -o pipefail; { awk -v p="local refs/heads/$2 " 'index($0, "local ") == 1 && index($0, p) != 1' "$1" && printf 'local refs/heads/%s %s\n' "$2" "$3"; } | sort) \
+    && rest=$(awk 'index($0, "local ") != 1' "$1") || return 1
+  fw_line "$loc"
+  [ -z "$rest" ] || fw_line "$rest"
 }
 # apply_resume -> a marker of this run exists (amark): done, refuse; built, finish it; started, remove what it left and go on (the caller then applies the series again)
 apply_resume() {
