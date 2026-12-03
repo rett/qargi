@@ -4,19 +4,14 @@
  "goal": "0.3.17: backslash-escape guard hole, advisor 0.3.16 findings 3-6, checked registry rewrites",
  "plan": "",
  "note": "handoff back: /home/rett/.cache/qargi-runs/t317/handoff-back.md",
- "status": "active",
- "lead": {
-  "id": "d58d54383df2ace617bc21e9ee9b73f8",
-  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
-  "since": "2026-12-03T01:30:27Z",
-  "worktree": "2cdb56d93550c225"
- },
+ "status": "finished",
+ "lead": null,
  "renewed_at": "2026-12-03T04:56:39Z",
- "finished_at": null,
+ "finished_at": "2026-12-03T05:10:33Z",
  "updated_by": "d58d54383df2ace617bc21e9ee9b73f8",
  "record": 2,
- "rev": 20,
- "updated_at": "2026-12-03T04:56:39Z",
+ "rev": 21,
+ "updated_at": "2026-12-03T05:10:33Z",
  "feature": "release-0317",
  "project": "qargi"
 }
