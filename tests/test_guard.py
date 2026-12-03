@@ -8812,6 +8812,17 @@ class UnresolvedTargets(HookCase):
         self.assertEqual(self.not_allowed(ok), [])
         self.assertEqual(self.not_allowed(["rm -rf $U", "rm -rf build/$X", "rm -rf w/src/$X"], self.clone), [])
 
+    def test_build_in_a_clone_is_refused_when_a_directory_above_it_holds_a_protected_root(self):
+        """`rm -rf build/$X` in a run's clone stays allowed only while none of the directories checked above build holds a protected location: with a
+        protected root beside the clone, below a directory above it that does not hold the home directory, the value may climb there (a review's fixture)."""
+        root = os.path.realpath(os.path.join(self.run_dir, "side", "packs"))
+        os.makedirs(root)
+        with patch.object(self.J.m, "protected_roots", return_value=(root,)):
+            r = self.call("Bash", {"command": "rm -rf build/$X"}, self.clone)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("may climb with ..", r.stderr)
+            self.assertIn(root, r.stderr)
+
     def test_a_name_set_from_a_substitution_is_unknown_as_a_whole_target(self):
         """A name the line sets from a command substitution, or in any form the guard cannot read, is unknown, and a write target that is only that name is
         judged at the directory the shell is in: `X=$(echo PROJ); rm -rf $X` from a directory that holds PROJ, and `X=$(echo skills); cd PROJ/.claude && rm -rf $X`,
