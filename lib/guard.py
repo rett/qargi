@@ -1148,7 +1148,8 @@ def passes(command):
                 out.append(("inner", pieces("\n".join(extra), top=False)))
         if SUBST.search(form):                               # and the line cut with its substitutions whole: a word a substitution builds stays in the command it belongs to
             out.append(("main", pieces(form, whole=True)))
-            for held in dict.fromkeys((subst_held(form), subst_held(form, True))):    # and with each substitution one word: `X=$(echo a) rm ...` runs rm, not `a)`
+        if HELD_START.search(form):                          # and with each substitution (a ${..}, $[..] or array with a blank) one word: `X=$(echo a) rm ...` runs rm, not `a)`
+            for held in dict.fromkeys((subst_held(form), subst_held(form, True))):
                 if held != form:
                     out.append(("main", pieces(held, whole=True)))
         for inner in substitutions(form):
@@ -1159,10 +1160,17 @@ def passes(command):
 SUBST_WORD = "`"                                            # what subst_held puts for a substitution: a lone backtick, which no environment and no assignment gives a value (a $NAME could be one), so a word it is in is one the guard cannot read (unresolved_at, UNREAD); one character, no longer than any substitution
 
 
-def subst_close(text, j, quoted):
-    """The index of the ) that closes the substitution whose ( is at j, or len(text). quoted: a quoted string inside it is skipped (a ( or ) in it is text;
-    a $( in a double-quoted one is followed in); else every ( and ) counts, as substitutions() reads them."""
-    depth, n = 0, len(text)
+HELD_START = re.compile(r"\$[({\[]|`|[<>]\(|=\(|\w\[")              # passes: a text subst_held may change
+SUBSCRIPT_START = re.compile(r"(?:^|[\s;&|(`])[A-Za-z_]\w*\Z")      # subst_held: the name before the [ of a subscript assigned in a word (NAME[..]=)
+ARRAY_START = re.compile(r"(?:^|[\s;&|(`])[A-Za-z_]\w*\+?=\Z")      # subst_held: the text before the ( of an array assigned in a word (NAME=(, NAME+=()
+HELD_WORD = re.compile(r"[\s;&|()<>'\"`]")                     # subst_held: what makes a ${..}, $[..] or array word more than one word for the plain split
+
+
+def subst_close(text, j, quoted, pair="()"):
+    """The index of the ) that closes the substitution whose ( is at j, or len(text); pair: the brackets counted, () or the {} of ${..} and the [] of $[..].
+    quoted: a quoted string inside it is skipped (a bracket in it is text; a $( in a double-quoted one is followed in); else every bracket counts, as
+    substitutions() reads them."""
+    depth, n, step = 0, len(text), {pair[0]: 1, pair[1]: -1}
     while j < n:
         c = text[j]
         if c == "\\":
@@ -1182,7 +1190,7 @@ def subst_close(text, j, quoted):
                 j += 1
             j += 1
             continue
-        depth += {"(": 1, ")": -1}.get(c, 0)
+        depth += step.get(c, 0)
         if depth == 0:
             return j
         j += 1
@@ -1193,8 +1201,10 @@ def subst_held(text, quoted=False):
     """text with each outermost $( ), <( ), >( ) and backtick substitution replaced by SUBST_WORD, one word with no blank or separator in it. The other cuts
     split a substitution with a blank or a separator in it into words and pieces, so the program after an assignment from one (`X=$(echo a) rm -rf DIR`,
     `env X=$(a; b) PROGRAM`) was read as `a)` or `b)`; here it is the program, judged as any command, and the substitution's own text is read on its own
-    (substitutions). quoted: the quoted strings inside a $( ) are read as the shell reads them (`$(echo "(")`); passes() reads both ways. A substitution
-    that is never closed is left as it is from its start."""
+    (substitutions). A ${..}, a $[..] and the ( ) of an array assigned in a word (NAME=(..), NAME+=(..)) are one word for bash too, and one with a blank,
+    a separator, a bracket or a quote in it is held the same way (`X=${Y:-a b} rm`, `X=$[1 + 2] VERB`, `X=(a b) VERB`), and so is the subscript of an
+    assignment word (`a[1 + 1]=x VERB`: bash reads it as one word, says it is no valid name, and runs VERB). quoted: the quoted strings inside
+    them are read as the shell reads them (`$(echo "(")`); passes() reads both ways. One that is never closed is left as it is from its start."""
     out, i, n = [], 0, len(text)
     while i < n:
         c = text[i]
@@ -1219,6 +1229,24 @@ def subst_held(text, quoted=False):
                 out.append(text[i:])
                 break
             out.append(SUBST_WORD)
+            i = j + 1
+            tick()
+            continue
+        if c == "[" and SUBSCRIPT_START.search(text, max(0, i - 256), i):     # NAME[1 + 1]=x: bash reads the subscript with its blanks as one assignment word
+            j = subst_close(text, i, quoted, "[]")
+            if j < n and (text[j + 1:j + 2] == "=" or text[j + 1:j + 3] == "+=") and HELD_WORD.search(text, i, j + 1):
+                out.append(SUBST_WORD)
+                i = j + 1
+                tick()
+                continue
+        array = c == "(" and ARRAY_START.search(text, max(0, i - 256), i)
+        if array or (c == "$" and text[i + 1:i + 2] in ("{", "[")):
+            k = i if array else i + 1
+            j = subst_close(text, k, quoted, "()" if array else text[k] + ("}" if text[k] == "{" else "]"))
+            if j >= n:
+                out.append(text[i:])
+                break
+            out.append(SUBST_WORD if HELD_WORD.search(text, i, j + 1) else text[i:j + 1])
             i = j + 1
             tick()
             continue

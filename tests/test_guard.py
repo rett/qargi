@@ -9050,6 +9050,22 @@ class SubstitutionInPrefix(HookCase):
                         "X=$(date +%s) python3 tests/x.py", "echo \"$(git status --short | wc -l)\" files"))
         self.assertEqual(self.not_allowed(ok), [])
 
+    def test_the_command_after_an_expansion_or_an_array_with_a_blank_is_judged(self):
+        """A parameter expansion, an arithmetic $[..] or an array literal with a blank or a separator in it is one word for bash too, and it hid the
+        program after a prefix assignment as a substitution did: `X=${Y:-a b} rm -rf DIR`, `X=$[1 + 2] VERB` and `X=(a b) VERB` ran the command while
+        the guard read `b}`, `+` or `b)` as the program. Such a word is one word the guard cannot read in the held reading too."""
+        bad = self.fill(("X=${{Y:-a b}} rm -rf {proj}/.claude/skills", "X=${{Y:-a b}} qargi local clean", "X=$[1 + 2] qargi local clean",
+                         "X=$[1 + 2] rm -rf {proj}/.claude/skills", "X=(a b) rm -rf {proj}/.claude/skills", "X=(a b) qargi local clean",
+                         "X+=(a b) qargi local clean", "X=${{Y:-a b}} git push", "X=(a b) git push", "X=${{Y/a/b c}} rm -rf {proj}/.claude/skills",
+                         "X=${{Y:-${{Z:-a b}}}} rm -rf {proj}/.claude/skills", "X=${{Y:-a;b}} rm -rf {proj}/.claude/skills", "env X=${{Y:-a b}} rm -rf {proj}/.claude/skills",
+                         "X=(a b) Y=${{Z:-c d}} rm -rf {proj}/.claude/skills", "X=( a 'b c' ) rm -rf {proj}/.claude/skills", "X=${{Y:-\"a b\"}} rm -rf {proj}/.claude/skills",
+                         "a[1 + 1]=x rm -rf {proj}/.claude/skills", "X=$[1 + $[2 * 3]] rm -rf {proj}/.claude/skills"))
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        ok = self.fill(("X=${{Y:-a b}} ls", "X=(a b)", "X=${{Y:-a b}}", "echo ${{Y:-a b}}", "X=(a b); echo \"${{X[@]}}\"", "X=$[1 + 2] rm -rf build",
+                        "echo \"${{HOME}}\" x", "rm -rf build/${{X}}"))
+        self.assertEqual(self.not_allowed(ok), [])
+
     def test_the_word_for_a_substitution_reads_no_variable(self):
         """The reading of commit 7 put $Q_ for a substitution, a name an environment (or the line) can set: with Q_ naming a protected file in the
         environment `touch $(printf note)` was refused, and with Q_=build `X=$(echo a) rm -rf PROJ/.claude/$(echo skills)` read that word as build. The
