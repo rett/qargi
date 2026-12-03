@@ -8460,6 +8460,41 @@ class ParentsOfProtected(HookCase):
             os.chmod(mid, 0o755)
             os.chmod(dot, 0o755)
 
+    def test_a_directory_that_goes_away_during_the_walk_is_skipped(self):
+        """A directory the walk listed and that is gone when it looks into it (a cleanup beside the call removed it) holds nothing any more: the walk refused
+        the call as one it could not read. It is skipped now; a directory that is still there and cannot be read (here one that became a file) stays refused.
+        The race is made without timing: os.scandir removes the directory, or puts a file in its place, right before it lists it."""
+        real, pending = os.scandir, {}
+
+        def racing(path=".", *rest):
+            act = pending.pop(path, None) if isinstance(path, str) else None
+            if act:
+                act(path)
+            return real(path, *rest)
+
+        def swap(p):
+            os.rmdir(p)
+            open(p, "w").close()
+        os.scandir = racing
+        try:
+            for name, act in (("gone", os.rmdir), ("swapped", swap)):
+                for c in ("rm -rf {top}/%s" % name, "mv {top}/%s {top}/moved" % name):
+                    sub = os.path.join(self.top, name, "a", "sub")
+                    shutil.rmtree(os.path.join(self.top, name), ignore_errors=True)
+                    shutil.rmtree(os.path.join(self.top, "moved"), ignore_errors=True)
+                    os.makedirs(sub)
+                    pending.clear()
+                    pending[sub] = act
+                    r = self.call("Bash", {"command": self.fill((c,))[0]})
+                    self.assertNotIn(sub, pending, (c, "the walk did not reach it"))
+                    if name == "gone":
+                        self.assertEqual(r.returncode, 0, (c, r.stderr))
+                    else:
+                        self.assertEqual(r.returncode, 2, (c, r.stderr))
+                        self.assertIn("holds a directory the guard cannot read (%s: " % sub, r.stderr)
+        finally:
+            os.scandir = real
+
 
 class UnresolvedTargets(HookCase):
     """The write check read a variable the environment lacks as the text $X: `rm -rf PROJ/.claude/$X` was judged as a file named $X inside .claude and
@@ -8500,6 +8535,142 @@ class UnresolvedTargets(HookCase):
                          "export X=''; rm -rf {proj}/.claude/$X"))
         self.assertEqual(self.not_refused(bad), [])
         self.assertEqual(self.not_allowed(self.fill(("rm -rf {proj}/.claude/$X", "rm -rf {proj}/.cl$X", "X=x; rm -rf {proj}/.claude/$X"))), [])
+
+    def test_an_expansion_with_an_operator_is_unresolved(self):
+        """An expansion with an operator was read as the bare value of its variable (the line's or the environment's), so `X=skillsx; rm -rf PROJ/.claude/${X%x}`
+        was judged as PROJ/.claude/skillsx and allowed while it removes the skills, and with X=foo in the environment `${X#foo}`, `${X:0:0}`, `${X%%*}` and
+        `${X/foo/}` are empty. Anything but a bare $NAME or ${NAME} is unresolved, whatever the line or the environment gives the name: the word is judged as
+        its literal head and everything below it."""
+        e = self.env
+
+        def with_x():
+            got = e()
+            got["X"] = "foo"
+            return got
+        self.env = with_x
+        bad = self.fill(("X=skillsx; rm -rf {proj}/.claude/${{X%x}}", "X=foo; rm -rf {proj}/${{X%foo}}.claude", "rm -rf {proj}/.claude/${{X#foo}}",
+                         "rm -rf {proj}/.claude/${{X:0:0}}", "rm -rf {proj}/.claude/${{X%%*}}", "rm -rf {proj}/.claude/${{X/foo/}}", "rm -rf {proj}/.claude/${{X//o/}}",
+                         "rm -rf {proj}/.claude/${{X:-skills}}", "rm -rf {proj}/.claude/${{X:+skills}}", "rm -rf {proj}/.claude/${{X-}}", "rm -rf {proj}/.claude/${{X:=}}",
+                         "rm -rf {proj}/.claude/${{X^^}}", "rm -rf {proj}/.claude/${{X,,}}", "rm -rf {proj}/.claude/${{!X}}", "rm -rf {proj}/.claude/${{#X}}",
+                         "rm -rf {proj}/.claude/${{X@Q}}", "rm -rf {proj}/.claude/${{X:1}}", "rm -rf {proj}/.claude/${{X[0]}}", "rm -rf {proj}/.cl${{X%foo}}aude",
+                         "X=skillsx; rm -rf {proj}/.claude/\"${{X%x}}\"", "X=skillsx; rm -rf {proj}/.claude/${{X%x}}/s", "touch {proj}/.claude/${{X#foo}}",
+                         "mv {proj}/.claude/${{X%%*}} /tmp/y", "ln -s {proj}/.claude/${{X%foo}} {top}/lnk", "find {proj}/.claude/${{X#foo}} -delete",
+                         "echo x > {proj}/.claude/${{X#foo}}skills/s/f", "Y=skillsx; rm -rf {proj}/.claude/${{Y%x}}"))
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        r = self.call("Bash", {"command": self.fill(("X=skillsx; rm -rf {proj}/.claude/${{X%x}}",))[0]})
+        self.assertIn("through a variable or a substitution the guard cannot resolve", r.stderr)
+        ok = self.fill(("rm -rf build/${{X%x}}", "X=skillsx; rm -rf build/${{X%x}}", "rm -rf {top}/plain/${{X#foo}}", "rm -rf {proj}/.claude/$X",
+                        "rm -rf {proj}/.claude/${{X}}", "X=skills; rm -rf {top}/plain/${{X:-a}}"))
+        self.assertEqual(self.not_allowed(ok), [])
+
+    def test_a_directory_named_with_an_operator_is_unknown(self):
+        """A cd, pushd or env -C to a word with an expansion with an operator went to the bare value of its variable, so with X=foo in the environment
+        `cd PROJ/.claude/${X#foo} && rm -rf skills` was judged in PROJ/.claude/foo and allowed while it runs in PROJ/.claude. Such a directory is unknown,
+        as one a variable the environment lacks names is: a relative write there is refused (unknown_dir_refusal), also below build, as for `cd build/$Q`."""
+        e = self.env
+
+        def with_x():
+            got = e()
+            got["X"] = "foo"
+            return got
+        self.env = with_x
+        bad = self.fill(("cd {proj}/.claude/${{X#foo}} && rm -rf skills", "cd {proj}/.claude/${{X%foo}} && rm -rf skills", "X=skillsx; cd {proj}/.claude/${{X%x}} && rm -rf s",
+                         "pushd {proj}/.claude/${{X:0:0}} && rm -rf skills", "cd {proj}/${{X/foo/.claude}} && rm -rf skills", "env -C {proj}/.claude/${{X#foo}} rm -rf skills",
+                         "env --chdir={proj}/.claude/${{X#foo}} rm -rf skills", "cd {proj}/.claude/${{X^^}} && touch skills/s/f", "cd build/${{X%x}} && rm -rf out",
+                         "cd build/$Q && rm -rf out"))
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        r = self.call("Bash", {"command": self.fill(("cd {proj}/.claude/${{X#foo}} && rm -rf skills",))[0]})
+        self.assertIn("writes below a directory that a variable, a substitution or a glob built in a cd", r.stderr)
+        ok = self.fill(("cd build/$X && rm -rf out", "cd build/${{X}} && rm -rf out", "cd {top}/plain && rm -rf x", "cd {proj}/.claude/${{X#foo}} && ls",
+                        "cd build/${{X%x}} && rm -rf {top}/plain/x"))
+        self.assertEqual(self.not_allowed(ok), [])
+
+    def test_a_required_variable_is_an_operator_too(self):
+        """${NAME:?msg} and ${NAME?msg} were read as the bare variable for a while, but the guard reads a word with its quotes, backslashes and spaces taken
+        out, so it cannot tell where bash ends the message: with C=.claude, S=src and Y=bar in the environment `rm -rf PROJ/${C:?'}${Y'}` (bash: PROJ/.claude)
+        was read as PROJ/.claudebar. The form is an operator like every other: unresolved, judged by its literal head."""
+        e = self.env
+
+        def with_vars():
+            got = e()
+            got["X"], got["C"], got["S"], got["Y"], got["CLONE"] = "foo", ".claude", "src", "bar", os.path.join(self.top, "plain")
+            return got
+        self.env = with_vars
+        bad = self.fill(("rm -rf {proj}/${{C:?'}}${{Y'}}", "W=x; rm -rf {proj}/${{C:?\\}}'${{W'}}", "rm -rf {proj}/${{S:?a\\}} b}}/../.claude",
+                         "rm -rf {proj}/${{S:?\\}}/x}}/../.claude", "mv {proj}/${{S:?\\}}/x}}/../.claude /tmp/y", "rm -rf {proj}/${{S:?'}}'/x}}/../.claude",
+                         "X=skills; rm -rf {proj}/.claude/${{X:?}}", "rm -rf {proj}/.claude/${{X?no}}", "cd \"${{CLONE:?}}\" && rm -rf build"))
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        self.assertEqual(self.not_allowed(self.fill(("rm -rf {top}/plain/${{X:?}}", "rm -rf \"${{CLONE:?}}\"/build"))), [])
+
+    def test_a_name_the_line_sets_from_input_or_by_name_is_unknown(self):
+        """A name the line gives a value the guard cannot read (read, mapfile, readarray, getopts, select, printf -v, a nameref, a for over a substituted list
+        or over the arguments) was read from the environment, so with X=foo there `read X; rm -rf PROJ/.claude/$X` was judged as PROJ/.claude/foo and
+        allowed, while bash removes what the input names, PROJ/.claude/skills or, for an empty line, PROJ/.claude. Such a name is unknown on that line."""
+        e = self.env
+
+        def with_x():
+            got = e()
+            got["X"], got["REPLY"], got["MAPFILE"] = "foo", "foo", "foo"
+            return got
+        self.env = with_x
+        bad = self.fill(("read X; rm -rf {proj}/.claude/$X", "read -r X; rm -rf {proj}/.claude/$X", "IFS= read -r X; rm -rf {proj}/.claude/$X",
+                         "read -p 'name: ' X; rm -rf {proj}/.claude/$X", "read -r -t 5 A X; rm -rf {proj}/.claude/$X", "read; rm -rf {proj}/.claude/$REPLY",
+                         "read -a X; rm -rf {proj}/.claude/${{X}}", "read -ra X; rm -rf {proj}/.claude/$X", "mapfile -t X < f; rm -rf {proj}/.claude/$X",
+                         "readarray X < f; rm -rf {proj}/.claude/$X", "mapfile < f; rm -rf {proj}/.claude/$MAPFILE", "getopts ab X; rm -rf {proj}/.claude/$X",
+                         "printf -v X %s skills; rm -rf {proj}/.claude/$X", "printf -vX %s skills; rm -rf {proj}/.claude/$X",
+                         "declare X=$(echo skills); rm -rf {proj}/.claude/$X", "typeset X=$(echo skills); rm -rf {proj}/.claude/$X",
+                         "local X=$(echo skills); rm -rf {proj}/.claude/$X", "export X=$(echo skills); rm -rf {proj}/.claude/$X", "declare -n X=Q; rm -rf {proj}/.claude/$X",
+                         "for X in $(echo skills); do rm -rf {proj}/.claude/$X; done", "for X in `echo skills`; do rm -rf {proj}/.claude/$X; done",
+                         "for X; do rm -rf {proj}/.claude/$X; done", "select X in a skills; do rm -rf {proj}/.claude/$X; done",
+                         "while read X; do rm -rf {proj}/.claude/$X; done < f", "read X; cd {proj}/.claude/$X && rm -rf skills", "read X; echo x > {proj}/.claude/$X/s/f"))
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        ok = self.fill(("X=build; rm -rf $X", "rm -rf {proj}/.claude/$X", "read X; rm -rf build/$X", "read X; echo $X", "printf -v X %s a; rm -rf {top}/plain/$X",
+                        "mapfile -t L < f; rm -rf build", "X=skills; read Y; rm -rf {top}/plain/$X", "for X in a b; do rm -rf {top}/plain/$X; done",
+                        "printf '%s\\n' a; rm -rf {proj}/.claude/$X"))
+        self.assertEqual(self.not_allowed(ok), [])
+
+    def test_a_word_that_is_an_unresolved_expansion_is_judged_from_the_directory(self):
+        """A target that starts with an expansion the guard cannot resolve and has no literal head was judged by the names after it alone, so with nothing
+        after it (`rm -rf $U`) it named nothing: `cd PROJ/.claude && rm -rf $U` and `read X; cd PROJ/.claude && rm -rf $X` were allowed, while the value
+        may be skills. When the directory the shell is in is known, such a word is judged as that directory and everything below
+        it (it may also be absolute: the names after it are judged as before); when the directory is unknown the judgement is the one it was."""
+        e = self.env
+
+        def with_x():
+            got = e()
+            got["X"] = "foo"
+            return got
+        self.env = with_x
+        bad = self.fill(("read X; cd {proj}/.claude && rm -rf $X", "cd {proj}/.claude && rm -rf $U", "cd {proj}/.claude && rm -rf \"$U\"", "cd {proj} && rm -rf $U",
+                         "cd {top} && rm -rf $U", "cd {proj}/.claude && rm -rf ${{X%x}}", "X=$(echo skills); cd {proj}/.claude && rm -rf $X", "cd {proj}/.claude; rm -rf $U",
+                         "cd {proj}/.claude && mv $U /tmp/y", "cd {proj}/.claude && find $U -delete"))
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        ok = self.fill(("rm -rf $U", "cd {top}/plain && rm -rf $U", "cd {proj}/.claude && rm -rf $X", "cd {proj}/src && rm -rf $U", "rm -rf $U/build", "cd $D && rm -rf $U"))
+        self.assertEqual(self.not_allowed(ok), [])
+        self.assertEqual(self.not_allowed(["rm -rf $U", "read X; rm -rf $X", "rm -rf \"$U\""], self.clone), [])
+
+    def test_a_line_that_sources_a_file_makes_its_names_unknown(self):
+        """A file a line sources (`.`, `source`) may set any variable, so with X=foo in the environment `. ./f; rm -rf PROJ/.claude/$X` was judged as
+        PROJ/.claude/foo and allowed while the file may set X to skills. On a line that sources a file every name is unknown."""
+        e = self.env
+
+        def with_x():
+            got = e()
+            got["X"] = "foo"
+            return got
+        self.env = with_x
+        bad = self.fill((". ./f; rm -rf {proj}/.claude/$X", "source ./f; rm -rf {proj}/.claude/$X", ". ./f && rm -rf {proj}/.claude/${{X}}", "X=foo; . ./f; rm -rf {proj}/.claude/$X",
+                         ". ./f; cd {proj}/.claude/$X && rm -rf skills", "source f; echo x > {proj}/.claude/$X/s/f", "builtin source f; rm -rf {proj}/.claude/$X",
+                         "true && . f; rm -rf {proj}/.claude/$X"))
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        ok = self.fill((". ./f; rm -rf build/$X", ". ./f; rm -rf {top}/plain/$X", "rm -rf {proj}/.claude/$X", ". ./f; echo $X", "X=build; rm -rf $X; echo ."))
+        self.assertEqual(self.not_allowed(ok), [])
 
 
 
