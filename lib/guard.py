@@ -220,8 +220,8 @@ start a lead-only verb (qargi or one of its scripts, also behind sudo, env, a sh
 QARGI_INSTANCE, QARGI_NESTED, QARGI_MEMBER_RUN; marshal_; $'..') stay, and with an unquoted delimiter so do the lines the outer shell expands (a substitution, ${..}, a backslash); a body that a shell reads
 (`bash <<E`) or a pipe carries on is read whole. As the plain split never sees such a name whole, a word that still holds a ; | & or newline after quote removal and resolves into a protected
 location (or names the signing key) is refused as a path (separator_path_refusal). The second narrowing is for a lead verb alone (member-lead-verb): a line
-refused for one is read once more as text (mask_text) when every command of it is one of those, cd or printf without -v (never an interpreter such as python:
-it can start a process or write a file from its text); its single-quoted strings (a backtick and $( in them too), its double-quoted strings and heredoc bodies
+refused for one is read once more as text (mask_text) when every command of it is echo, cat, tee, grep, head, tail, wc, true, false, cd or printf without -v
+(never git, which writes the repository it finds and runs its hooks, nor an interpreter such as python: it can start a process or write a file from its text); its single-quoted strings (a backtick and $( in them too), its double-quoted strings and heredoc bodies
 with no substitution in them are data. The line is allowed when that reading finds no lead verb and the first one finds no other refusal. A $( ), <( ), >( ) or backtick substitution, also
 inside double quotes, is a command of its own (the line is cut at it, and the text inside it is cut again on its own, so `cat <<<"$(qargi upgrade) x"` is read);
 a line continuation is read both ways; `>|` is a redirection and is not cut; the keywords and groupings that a command follows (if, then, do, !, {, (, case
@@ -1426,10 +1426,12 @@ def printf_data(ws):
 
 
 def text_command(ws):
-    """True when the command with the words ws runs nothing of the text it is given (mask_text): an inert command (INERT, git commit|log|...), a filter
-    (FILTERS), cd, printf with a format (printf_data). No interpreter is one: python, perl or node can start a process or write a file from their text in
-    more ways than a list of names can hold (an alias of os.system, getattr, posix_spawn, a line continuation, open(..., "w"))."""
-    return bool(ws) and (inert_command(ws) or ws[0] in FILTERS or ws[0] in TEXT_PLACES or printf_data(ws))
+    """True when the command with the words ws runs nothing of the text it is given and writes nowhere but where its words say (mask_text): echo, cat,
+    tee, grep (INERT; tee's files and every redirection are judged by the plain reading), a filter (FILTERS), cd, printf with a format (printf_data).
+    git is none: it writes the repository it finds above the directory (~/.git too) and runs its hooks, places the guard does not judge from its words.
+    No interpreter is one either: python, perl or node can start a process or write a file from their text in more ways than a list of names can hold (an
+    alias of os.system, getattr, posix_spawn, a line continuation, open(..., "w"))."""
+    return bool(ws) and (ws[0] in INERT or ws[0] in FILTERS or ws[0] in TEXT_PLACES or printf_data(ws))
 
 
 def mask_text(command):
@@ -5636,8 +5638,8 @@ def judge(call):
 QUOTED = re.compile(r"[\"']|<<")
 TEXT_HINT = (" The guard cuts a command at every ; && || | and newline, inside quotes and heredocs too (not when every command of the line is echo, cat, tee, grep "
              "or git commit|log|status|diff|show|add, possibly with head, tail, wc, true or false, and no comment, escaping backslash or substitution; a commit message in a quoted heredoc, "
-             "git commit -m \"$(cat <<'EOF' ... EOF)\", is text too; a qargi verb is text also beside cd and printf without -v, "
-             "and in a single-quoted string or a heredoc body in which nothing expands): if the verb is only text (a commit message, a note), "
+             "git commit -m \"$(cat <<'EOF' ... EOF)\", is text too; a qargi verb is text also when every command of the line is echo, cat, tee, grep, head, tail, wc, true, "
+             "false, cd or printf without -v, in a single-quoted string or a heredoc body in which nothing expands): if the verb is only text (a commit message, a note), "
              "write the text to a file with your file tool and commit with git commit -F FILE.")
 
 

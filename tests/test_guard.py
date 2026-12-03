@@ -9087,8 +9087,8 @@ class SubstitutionInPrefix(HookCase):
 class LeadVerbText(HookCase):
     """A lead verb was refused wherever the plain split found it as the first word of a piece, also inside text no shell runs: a grep pattern with \\| or a
     backtick beside a cd or in single quotes, a quoted string given to printf or echo, a quoted heredoc with a backtick in it. A command line refused for a
-    lead verb is read once more as text (mask_text): when every command of it is echo, cat, tee, grep, git commit|log|status|diff|show|add, head, tail, wc,
-    true, false, cd or printf without -v, its single-quoted strings are data whole, and its double-quoted strings and heredoc bodies are data when nothing
+    lead verb is read once more as text (mask_text): when every command of it is echo, cat, tee, grep, head, tail, wc, true, false, cd or printf without
+    -v (never git, GIT: it writes the repository it finds and runs its hooks), its single-quoted strings are data whole, and its double-quoted strings and heredoc bodies are data when nothing
     in them expands a substitution. When that reading finds no lead verb and the line has no other refusal, the line is allowed. A lead verb the shell runs
     stays refused, and so does text python is given (PYTHON): python can start a process or write a file in more ways than a list of names can hold."""
     setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
@@ -9143,6 +9143,14 @@ class LeadVerbText(HookCase):
     def test_a_lead_verb_the_shell_runs_stays_refused(self):
         wrong = [c for c, r in zip(self.STILL, in_parallel(self.bash, self.STILL)) if r.returncode != 2]
         self.assertEqual(wrong, [], "allowed, but the shell runs the verb")
+
+    # git can write where the guard does not look (the repository it finds above the directory, ~/.git; a hook it runs): its text stays refused as on BASE
+    GIT = ("git commit -m 'Document `qargi local clean`'", "git commit -am 'x `qargi upgrade`'", "git log --grep '`qargi local clean`' --oneline",
+           "cd . && git commit -m 'a\nqargi local clean'", "cd . && git commit -m 'a; qargi local prepare'", "git commit -m 'a' -m 'b `qargi suite run`' | head")
+
+    def test_text_git_is_given_is_no_data(self):
+        wrong = [c for c, r in zip(self.GIT, in_parallel(self.bash, self.GIT)) if r.returncode != 2 or "[member-lead-verb]" not in r.stderr]
+        self.assertEqual(wrong, [], "allowed, but git may write the text where the guard does not look")
 
     def test_text_python_is_given_is_no_data(self):
         wrong = [c for c, r in zip(self.PYTHON, in_parallel(self.bash, self.PYTHON)) if r.returncode != 2 or "[member-lead-verb]" not in r.stderr]
