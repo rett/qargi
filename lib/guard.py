@@ -2983,10 +2983,11 @@ def whole_reach(word, here):
     return None
 
 
-def tail_meets(word, at):
+def tail_meets(word, at, reach=False):
     """The protected location (a root, or a project's skills or agents directory by its components) that the literal text after the unresolved expansion
     at the start of word can name, at any place, or None: the expansion may stand for any directory, so `$X/DIR` can take a project's skills directory
-    below DIR and `$X/skills` the user's. The text up to the first / ends a name (`$X.d` ends with .d); a later expansion ends the text."""
+    below DIR and `$X/skills` the user's. The text up to the first / ends a name (`$X.d` ends with .d); a later expansion ends the text. With reach (mkdir,
+    which never changes a directory that is there) a directory above the location is not enough: the text must name the location itself or a place below it."""
     v = VARIABLE.match(word, at) if word[at] == "$" else None
     rest = word[v.end() if v else at + 1:]
     parts = rest.split("/")
@@ -3001,6 +3002,8 @@ def tail_meets(word, at):
     places = [(r, tuple(c for c in r.split("/") if c)) for r in protected_roots()] + [("/".join(c), c) for c in resource_dirs()[0]]
     for name, where in places:
         for k in range(len(where)):
+            if reach and k + len(seq) < len(where):
+                continue                                          # the text ends at a directory above the location
             if all(where[k + j].endswith(p) if partial else fnmatch.fnmatchcase(where[k + j], p) for j, (p, partial) in enumerate(seq) if k + j < len(where)):
                 return name
     return None
@@ -3037,8 +3040,9 @@ def unresolved_root(what, dest, here, assigned=None, whole=False):
             continue
         head = word[:at]
         if not head:                                              # the value may be a name in the directory the shell is in, or absolute
-            root = (whole_reach(".", here) if here != UNKNOWN_DIR else None) or tail_meets(word, at)
-            head = "the directory the shell is in" if root and here != UNKNOWN_DIR and not tail_meets(word, at) else ""
+            meets = tail_meets(word, at, what == "mkdir")          # mkdir cannot take a location by making a directory above it
+            root = (whole_reach(".", here) if here != UNKNOWN_DIR else None) or meets
+            head = "the directory the shell is in" if root and here != UNKNOWN_DIR and not meets else ""
         elif head.endswith("/"):
             root = whole_reach(head.rstrip("/") or "/", here)
         else:

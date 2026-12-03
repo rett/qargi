@@ -8738,6 +8738,21 @@ class UnresolvedTargets(HookCase):
         ok = self.fill((". ./f; rm -rf build/$X", ". ./f; rm -rf {top}/plain/$X", "rm -rf {proj}/.claude/$X", ". ./f; echo $X", "X=build; rm -rf $X; echo ."))
         self.assertEqual(self.not_allowed(ok), [])
 
+    def test_mkdir_through_an_unresolved_expansion_is_refused_only_where_the_names_after_it_reach_a_protected_location(self):
+        """The names after an expansion the guard cannot resolve were matched against any run of the components of a protected location, a directory above
+        it too, so `scratch=$(mktemp -d -p "$TMP"); mkdir -p "$scratch/home"` was refused in a write clone: home is a directory above the protected
+        ~/.gitconfig. mkdir makes a directory where there is none and never changes one that is there, so it cannot take a protected location by making a
+        directory above it: for mkdir the names after the expansion must reach the protected location itself or a place below it. A command that takes a
+        directory whole (rm, mv, a copy onto it, rsync --delete) is still judged by any directory above one."""
+        ok = ['scratch=$(mktemp -d -p "$TMP"); mkdir -p "$scratch/home"', 'mkdir -p "$U/home"', "mkdir -p $U/home/sub", 'mkdir "$U/home"', "mkdir -p $U/.claude",
+              'd=$(mktemp -d); mkdir -p "$d/home" "$d/work"']
+        self.assertEqual(self.not_allowed(ok, self.clone), [])
+        bad = ['mkdir -p "$U/.gitconfig"', 'scratch=$(mktemp -d -p "$TMP"); mkdir -p "$scratch/.gitconfig"', "mkdir -p $U/home/.gitconfig", 'mkdir -p "$U/.claude/skills"',
+               "mkdir -p $U/.claude/skills/new", 'mkdir "$U/.claude/agents/x"', 'mkdir -p "${U}.gitconfig"', 'rm -rf "$U/home"',
+               'scratch=$(mktemp -d -p "$TMP"); rm -rf "$scratch/home"', 'mv a "$U/home"', 'cp -r a "$U/home"', 'rsync -a --delete a/ "$U/home"']
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, self.clone, cls), [], cls)
+
 
 
 class OtherRunGlobs(HookCase):
