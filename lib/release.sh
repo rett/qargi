@@ -624,6 +624,12 @@ cut_site_held() {
   fi
   return 1
 }
+# cut_site_recordable -> 0 when a `release site` of its own plan that finds the site branch the build of VER already, in a repository with no origin, may record the
+# site step of the recorded cut without building or pushing anything (mode record): the step is pending, and the cut, approved with no origin (site_push not true), names this
+# site branch and no push addresses. It is the retry of a run of its own plan that built the site and stopped before it recorded the step. Read-only.
+cut_site_recordable() {
+  [ -f "$CUTREC" ] && jq -e --arg b "$SITE_BR" '(.steps | index("site") != null) and (.done.site == null) and ((.site_push // false) != true) and (.site_branch == $b) and ((.site_dest | type) != "array")' "$CUTREC" >/dev/null 2>&1
+}
 # site_push_done DEST -> after the push of the site branch to DEST (the push addresses checked right before it, as SD_DEST spells them) succeeded: records the site step
 # done in the cut (cut_done). Under the cut the gate compared what the cut approved before
 # anything was built; a `release site` of its own plan records it only when it pushed the site branch the cut's record names to the push addresses it names, exactly (cut_site_held):
@@ -674,6 +680,7 @@ release_site_run() {
       echo "qargi: the site.json on $SITE_BR (at ${s0:0:7}) records release $VER already, but the tip is not the build commit ('$SITE_SUBJECT $VER'), and origin does not have it${RWHY:+ (origin was not asked: $RWHY)}: nothing was committed or pushed, and the site step is not done. Push $SITE_BR by hand (git -C $REPO push origin $SITE_BR), or put the build commit at its tip" >&2
       exit 1
     elif [ "$SP" = no ]; then mode=push
+    elif [ -z "$CUT" ] && [ "$SP" = none ] && cut_site_recordable; then mode=record   # the build is there and the cut's step is pending: its plan records it
     else
       echo "the site on $SITE_BR (at ${s0:0:7}) is already the build of $VER: nothing to commit"
       if [ -n "$CUT" ]; then step_gate site ''; site_record_done; fi
@@ -698,7 +705,9 @@ release_site_run() {
   else
     echo "a later release, $SL_CUR, is on origin's site branch as the last fetch or push left it ($SITE_CONF on $SL_AT records it), and the local $SITE_BR does not have that commit: the site of $VER is built on the local $SITE_BR only (nothing is pushed)"
   fi
-  if [ "$mode" = push ]; then
+  if [ "$mode" = record ]; then
+    echo "the site on $SITE_BR (at ${s0:0:7}) is already the build of $VER and the repository has no origin remote: nothing is built, committed or pushed; the approval records the site step of the cut $(cut_get .token) of $VER done, which names $SITE_BR and no push addresses"
+  elif [ "$mode" = push ]; then
     echo "the site on $SITE_BR (at ${s0:0:7}) is already the build of $VER, and origin does not have it: nothing is committed; $SITE_BR is pushed to origin (a plain push, no force; the push is journaled after it is made)"
   else
     echo "commit it on $SITE_BR: $SITE_CONF records release $VER; the build only checks the site, _site/ is not committed (and one an earlier build committed is removed)"
@@ -712,6 +721,13 @@ release_site_run() {
   if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi release site $VER --plan $tok --approved \"...\")"; exit 0; fi
   step_gate site "$tok"
   bpush=$SD_PUSH bdest=$SD_DEST   # what the gate held to: the token's (the record's under the cut, which cut_site_why compared)
+  if [ "$mode" = record ]; then   # nothing moves: origin is still absent, and the step of the cut is recorded for the build that is on the branch
+    site_dest_held "$bpush" "$bdest" "$s0"
+    audit_log "release:site" "$PROJ $VER $SITE_BR ${s0:0:12} (recorded)"
+    echo "the site of $VER is on $SITE_BR at ${s0:0:7} already: nothing was built, committed or pushed"
+    site_record_done
+    return 0
+  fi
   if [ "$mode" = push ]; then new=$s0; audit_log "release:site" "$PROJ $VER $SITE_BR ${new:0:12} (pushed again)"
   else
     wcommit -m "$SITE_SUBJECT $VER" -m "Built by qargi release site from tag $VER (${tc:0:12}) with the hand pages of $SITE_BR at ${s0:0:12}: $SITE_CONF records release $VER; _site/ is not committed."

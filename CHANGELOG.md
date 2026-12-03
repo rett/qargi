@@ -14,6 +14,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi release finish` removes the `.master` file it wrote for its second merge also when that merge fails without a conflict (a hook that refuses it, say): the file was left behind; a conflict (exit 3) keeps it for `--resolved`.
 - `qargi release finish` reads the released section of `CHANGELOG.md` past a heading inside a fenced code block (an example), and no longer takes a version heading that is only in such an example for the section: an entry after an example heading that a merge dropped was not compared, and a missing section was found in the example.
 - A `qargi release site` of its own plan compares the push addresses of the cut's record with those its push went to, as checked right before the push: it read origin again after the push, so a push to another repository was credited when origin was set back to the approved address meanwhile.
+- A `qargi release site` of its own plan run again after one that built the site with no origin and stopped before it recorded the cut's site step now plans to record that step only (nothing is built, committed or pushed) when the cut was approved with no origin for that site branch; it said "nothing to commit" and the step stayed pending.
 
 ## [0.3.17] - 2026-12-02
 
