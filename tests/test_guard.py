@@ -4897,27 +4897,6 @@ class Segments(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def test_mktemp_with_multiple_parent_selectors_is_ineligible(self):
-        for args in ("-dt -p work", "-dpwork -t", "--tmpdir=work -dt",
-                     "-d --tmpdir -p work", "-dpwork --tmpdir=", "-dp '' -p work",
-                     "-dp work --tmpdir=work", "-dt --tmpdir", "-dtt"):
-            with self.subTest(args=args):
-                self.assertIsNone(self.G.mktemp_places(args))
-        for args, places in (("-dt", ("",)), ("-d --tmpdir", ("",)), ("-dp work", ("work",)),
-                             ("-d --tmpdir=work", ("work",)), ("-d sample.XXXXXX", (".",))):
-            with self.subTest(args=args):
-                self.assertEqual(self.G.mktemp_places(args), places)
-
-    def test_only_unconditional_mktemp_assignments_are_fresh(self):
-        assignment = "d=$(mktemp -d)"
-        for separator in (" && ", " &&\n", " || "):
-            with self.subTest(separator=separator):
-                self.assertNotIn("d", self.G.fresh_names("mkdir build" + separator + assignment + "; mkdir output"))
-        for separator in ("; ", "\n"):
-            with self.subTest(separator=separator):
-                names = self.G.fresh_names("first=$(mktemp -d)" + separator + assignment + " && mkdir output")
-                self.assertEqual(set(names), {"first", "d"})
-
     def test_the_line_is_cut_at_every_separator_whatever_the_quotes(self):
         G = self.G
         texts = [t.strip() for t in G.segments('git commit -m "a; qargi upgrade" && ls | wc & sleep 1\nls')]
@@ -8815,53 +8794,38 @@ class UnresolvedTargets(HookCase):
         ok = self.fill((". ./f; rm -rf build/$X", ". ./f; rm -rf {top}/plain/$X", "rm -rf {proj}/.claude/$X", ". ./f; echo $X", "X=build; rm -rf $X; echo ."))
         self.assertEqual(self.not_allowed(ok), [])
 
-    def test_mktemp_parent_selectors_for_a_fresh_mkdir(self):
+    def test_mktemp_parent_options_leave_the_mkdir_target_unresolved(self):
         tmp = os.path.join(self.run_dir, "tmp")
         os.mkdir(tmp)
         env = dict(self.env(), TMP=tmp, OTHER=tmp, EMPTY="", TMPDIR=os.path.join(self.conf, "credentials"))
 
-        def check(args, expected, prefix=""):
+        def check(args, prefix=""):
             command = prefix + 'scratch=$(mktemp -d %s); mkdir -p "$scratch/home"' % args
             with self.subTest(command=command, tmp=env.get("TMP"), tmpdir=env["TMPDIR"]):
                 result = self.hook([], {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": self.clone}, env)
-                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("through a variable or a substitution the guard cannot resolve", result.stderr)
 
-        for args in ('-p work -p "$EMPTY"', '--tmpdir="$EMPTY"', '-p work --tmpdir=other',
+        for args in ('-p "$TMP"', '--tmpdir="${TMP}"', '-p work', '-p "~"', '-t -p work',
+                     '-p work -t', '-p work -p "$EMPTY"', '--tmpdir="$EMPTY"', '-p work --tmpdir=other',
                      '-tt', '-p "$TMP" -p "$TMP"', '-p "$OTHER"', '-p $TMP', "-p '$TMP'", '-p "$TMP/work"'):
-            check(args, 2)
-        for args in ('-p "$TMP"', '--tmpdir="${TMP}"', '-p work'):
-            check(args, 0)
-        check('-p "$TMP"', 2, prefix='TMP=$(mktemp -d); ')
+            check(args)
+        for prefix in ('TMP=$(mktemp -d); ', 'mkdir work && ', 'mkdir work || '):
+            check('-p "$TMP"', prefix)
         for value in (self.clone, ""):
             env["TMP"] = value
-            check('-p "$TMP"', 2)
+            check('-p "$TMP"')
         del env["TMP"]
-        check('-p "$TMP"', 2)
-        env["TMPDIR"] = tmp  # dispatch supplies TMPDIR even when the shell has no TMP
-        check('-p "$TMP"', 0)
+        check('-p "$TMP"')
+        env["TMPDIR"] = tmp
+        check('-p "$TMP"')
 
-    def test_mkdir_below_a_fresh_mktemp_directory_is_judged_by_what_it_reaches_and_every_other_unresolved_one_by_any_directory_above(self):
-        """mkdir through an expansion the guard cannot resolve was judged by what the names after it reach for any expansion, so `mkdir "$U/home"` with U
-        unknown was allowed, while U can be a directory in a protected location and home a name below it. Only a name that the line itself sets from
-        `$(mktemp -d ...)` before the mkdir, on a line of such assignments and mkdirs alone, is a fresh directory with nothing below it: there the names after
-        it must reach the protected location itself (`mkdir -p "$scratch/.gitconfig"` stays refused). Anything else is judged by any directory above a
-        protected location, as before: the expansion may stand for any directory. A `..` and a later expansion leave a directory the guard cannot name too,
-        so the names after them are judged the same way."""
-        e = self.env
-        scratch = os.path.join(self.t, "scratch")
-        os.makedirs(scratch, exist_ok=True)
-        with open(os.path.join(self.state, "local-runs.jsonl"), "w") as f:
-            f.write(json.dumps({"run": self.run_dir, "tmpdir": scratch}) + "\n")
-
-        def with_tmp():
-            got = e()
-            got["TMP"] = scratch
-            return got
-        self.env = with_tmp
-        ok = ['scratch=$(mktemp -d -p "$TMP"); mkdir -p "$scratch/home"', 'd=$(mktemp -d); mkdir -p "$d/home" "$d/work"', 's="$(mktemp -d)" && mkdir "$s/home"',
-              'scratch=$(mktemp --directory --tmpdir="$TMP"); mkdir -p "$scratch/home/sub"', 's=$(mktemp -dp "$TMP"); mkdir -p "$s"/home']
+    def test_mkdir_through_an_unresolved_parent_is_judged_by_its_tail(self):
+        ok = ['mkdir -p "$U/home/sub"', 'scratch=$(mktemp --directory --tmpdir="$TMP"); mkdir -p "$scratch/home/sub"']
         self.assertEqual(self.not_allowed(ok, self.clone), [])
-        bad = ['mkdir "$U/home"', 'mkdir -p "$U/home"', "mkdir -p $U/.claude", 's=$(mktemp -d); s=$X; mkdir -p "$s/home"',
+        bad = ['d=$(mktemp -d); mkdir -p "$d/home" "$d/work"', 's="$(mktemp -d)" && mkdir "$s/home"',
+               's=$(mktemp -dp "$TMP"); mkdir -p "$s"/home',
+               'mkdir "$U/home"', 'mkdir -p "$U/home"', "mkdir -p $U/.claude", 's=$(mktemp -d); s=$X; mkdir -p "$s/home"',
                's=$(mktemp -d); mkdir -p "$s/../home"', 's=$(mktemp -d); mkdir -p "$s/$Y/home"', 'mkdir -p "$X/.gitconfig"', 'mkdir -p "$U/../home"',
                'mkdir -p "$U/$Y/home"', 'mkdir -p "$U/./.claude/skills"', 'mkdir -p "$U/$Y.claude/skills"',
                'mkdir -p "$s/home"; s=$(mktemp -d)', 's=$(mktemp -d); read s; mkdir -p "$s/home"', 's=$(mktemp -d); unset s; mkdir -p "$s/home"',
