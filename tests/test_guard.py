@@ -8588,6 +8588,21 @@ class UnresolvedTargets(HookCase):
             ok = ["rm -rf build/../out", "mkdir -p a/../b", "touch $U/sample/../result"]
             self.assertEqual(self.not_allowed(ok, self.clone), [])
 
+    def test_a_dollar_sign_in_a_protected_name_is_kept_after_an_expansion(self):
+        """tail_meets cuts the text after an unresolved expansion at each later $ or backtick, and left out the name before it as no whole name, so with a
+        protected directory named a$b, `touch "$U"'/a$b/f'` (the $b quoted: a plain character) was judged by f alone and allowed. The text is read once more
+        with every later $ and backtick a plain character, so a protected name that holds one is met as it is written; an expansion that only builds a name
+        (`$U/h$Y`) is not read as one."""
+        root = os.path.join(self.t, "sample", "a$b")
+        os.makedirs(root)
+        with patch.object(self.J.m, "protected_roots", return_value=(root,)):
+            for command in ("touch \"$U\"'/a$b/f'", "mkdir -p \"$U\"'/a$b'", "rm -rf \"$U\"'/a$b'", "echo x > \"$U\"'/a$b/f'", "touch \"$U\"'/x/../a$b/f'"):
+                with self.subTest(command=command):
+                    r = self.call("Bash", {"command": command}, self.clone)
+                    self.assertEqual(r.returncode, 2, r.stderr)
+                    self.assertIn(root, r.stderr)
+            self.assertEqual(self.not_allowed(["touch $U/h$Y", "mkdir -p \"$U/a$Y\"", "touch \"$U\"'/a$c/f'"], self.clone), [])
+
     def test_a_target_built_from_an_unresolved_variable_is_judged_by_its_literal_head(self):
         bad = self.fill(("rm -rf {proj}/.claude/$X", "rm -rf {proj}/.cl$X", "rm -rf {proj}/$X", "rm -rf {proj}/.claude/${{X:-}}", "rm -rf {proj}/.claude/${{X}}",
                          "rmdir {proj}/.claude/$X", "find {proj}/.claude/$X -delete", "touch {proj}/.claude/$X", "mv {proj}/.claude/$X/a /tmp/y",

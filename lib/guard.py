@@ -2997,7 +2997,9 @@ def tail_meets(word, at):
     at the start of word can name, at any place, or None: the expansion may stand for any directory, so `$X/DIR` can take a project's skills directory
     below DIR and `$X/skills` the user's. The text up to the first / ends a name (`$X.d` ends with .d), and so does the text after each later expansion
     (`$X/$Y/home` is judged by home too); a name before an expansion in the same component is no whole name and is left out. A `..` leaves a directory the
-    guard cannot name: keep any protected location already reached and judge the names after it anew (`$X/../home` as home). A `.` is no name."""
+    guard cannot name: keep any protected location already reached and judge the names after it anew (`$X/../home` as home). A `.` is no name. The text
+    is also read whole, every later $ and backtick a plain character, since the shell keeps a quoted one: a protected directory named `a$b` is met by
+    `"$X"'/a$b/f'`, while a later expansion that only builds a name (`$X/h$Y`) is never read as a whole name of its own."""
     v = VARIABLE.match(word, at) if word[at] == "$" else None
     texts, pos = [], v.end() if v else at + 1
     m = EXPANSION_CHAR.search(word, pos)
@@ -3020,22 +3022,26 @@ def tail_meets(word, at):
                     return name
         return None
 
-    for n, text in enumerate(texts):
-        parts = text.split("/")
-        if n < len(texts) - 1:
-            parts = parts[:-1]                                # the name an expansion goes on (`.cl$Y`) is no whole name
-        seq = [(parts[0], True)] if parts and parts[0] else []
-        for p in parts[1:]:
-            if p == "..":
-                matched = matches_root(seq, reach=True)
-                if matched:
-                    return matched
-                seq = []                                      # the directory above one the guard cannot name is one it cannot name either
-            elif p and p != ".":
-                seq.append((p, False))
-        matched = matches_root(seq, reach=False)
-        if matched:
-            return matched
+    readings = [texts]
+    if len(texts) > 1:                                        # and read once with every later $ and backtick a plain character: a quoted one is (a protected `a$b`)
+        readings.append([word[v.end() if v else at + 1:]])
+    for reading in readings:
+        for n, text in enumerate(reading):
+            parts = text.split("/")
+            if n < len(reading) - 1:
+                parts = parts[:-1]                            # the name an expansion goes on (`.cl$Y`) is no whole name
+            seq = [(parts[0], True)] if parts and parts[0] else []
+            for p in parts[1:]:
+                if p == "..":
+                    matched = matches_root(seq, reach=True)
+                    if matched:
+                        return matched
+                    seq = []                                  # the directory above one the guard cannot name is one it cannot name either
+                elif p and p != ".":
+                    seq.append((p, False))
+            matched = matches_root(seq, reach=False)
+            if matched:
+                return matched
     return None
 
 

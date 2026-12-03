@@ -8,6 +8,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - The member guard judges a write or removal target with a variable it cannot resolve by the directories above its head too, since the value may hold `..`: `rm -rf PROJ/src/$X` and `cd PROJ/src && rm -rf $X` were allowed, while with `X=../.claude/skills` they remove the project's skills. The directory the value starts in and each one above it, up to the one that holds the home directory, refuse the word when a project's skills or agents directory is right in it or a protected root lies below it; `rm -rf build/$X` in a run's clone stays allowed.
+- The member guard reads the text after an unresolved expansion at the start of a target once more with every later `$` and backtick as a plain character: with a protected directory whose name holds a `$` (`a$b`), `touch "$U"'/a$b/f'` was judged by `f` alone and allowed.
 
 ## [0.3.17] - 2026-12-02
 
