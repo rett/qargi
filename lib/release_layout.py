@@ -297,9 +297,13 @@ def gaps_of(lines, removed=()):
 
 def gives_back(tag_lines, lines, removed):
     """True when lines without the lines at the indexes in removed are tag_lines byte for byte, blank lines and line endings included, but for the gaps where a
-    removed line stood: there the blank lines may be more than the tag's (the separator of an entry goes with it), and the tag's are what is left of them."""
+    removed line stood: there the blank lines may be more than the tag's (the separator of an entry goes with it), and the tag's are what is left of them. The
+    last line of the tag may have no line ending (the section ends the file): when only removed and blank lines follow it, the line ending it has in lines
+    is the separator of an entry appended at that end, and goes with the entry."""
     tf, tg = gaps_of(tag_lines)
     mf, mg = gaps_of(lines, removed)
+    if tf and len(mf) == len(tf) and bare(tf[-1]) == tf[-1] and mg[-1][1] and mf[-1] in (tf[-1] + "\n", tf[-1] + "\r\n"):
+        mf = mf[:-1] + [tf[-1]]
     if tf != mf:
         return False
     for (b, _), (c, near) in zip(tg, mg):
