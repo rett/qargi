@@ -137,6 +137,16 @@ out=$(mse "$T/eofadd.md" refuse); rc=$?
 cp "$T/tageof.md" "$T/eofnl.md"; printf '\n' >> "$T/eofnl.md"
 out=$(mse "$T/eofnl.md" move); rc=$?
 [ $rc = 1 ] && [ ! -e "$T/new.md" ] && ok "merged-section move: a line ending added to the last line with no entry is refused" || no "line ending added at the end: rc=$rc $out"
+cp "$T/tageof.md" "$T/heading-only.md"; printf '\n### Added\n' >> "$T/heading-only.md"
+sed '/^- a thing$/a- another thing' "$T/heading-only.md" > "$T/earlier-entry.md"
+for input in heading-only earlier-entry; do
+  out=$(mse "$T/$input.md" move); rc=$?
+  [ "$rc" = 1 ] && [ ! -e "$T/new.md" ] && ok "merged-section refuses a trailing heading without an appended entry ($input)" || no "discarded a heading ($input): rc=$rc $out"
+done
+cp "$T/heading-only.md" "$T/heading-entry.md"; printf '%s\n' '- appended' >> "$T/heading-entry.md"
+out=$(mse "$T/heading-entry.md" move); rc=$?
+[ "$rc" = 3 ] && [ "$out" = "$(printf 'moved\t### Added\t- appended')" ] && cmp -s <(sed -n '/^## \[0\.2\.0\]/,$p' "$T/new.md") <(sed -n '/^## \[0\.2\.0\]/,$p' "$T/tageof.md") \
+  && ok "a trailing category with an entry moves that entry and preserves the dated section" || no "appended entry under a new heading: rc=$rc $out"
 # the Unreleased section of the real changelog: a blank line stands before a header, never between two entries
 blank=$(awk '/^## /{u = ($0 ~ /^## \[Unreleased\]/)} u && prev == "" && /^- /{print NR} {prev = $0}' CHANGELOG.md)
 [ -z "$blank" ] && ok "CHANGELOG.md [Unreleased] has no blank line before an entry" || no "CHANGELOG.md [Unreleased]: a blank line before the entry at line $blank"

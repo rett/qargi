@@ -840,6 +840,14 @@ t=$($REL finish 0.2.0 | tok); out=$($REL finish 0.2.0 --plan "$t" --approved go 
 [ "$rc" = 0 ] && cmp -s <(clbytes 0.2.0 | tail -c 3) <(printf '\n  ') && cmp -s <(clbytes develop) <(clbytes 0.2.0) && cmp -s <(clbytes master) <(clbytes 0.2.0) \
   && [ "$(unrel develop)" = "## [Unreleased]||### Fixed|- a develop fix||## [0.2.0] - 2026-03-04|" ] \
   && ok "finish moves the entry and keeps the two unterminated spaces on develop and master" || no "entry after trailing spaces: rc=$rc $out"
+clsetup clheading noeol
+cledit develop '{ print } END { print "### Added" }'; rpush
+t=$($REL finish 0.2.0 | tok); before=$(clsnap)
+for attempt in 1 2; do
+  out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
+  [ "$rc" = 1 ] && grep -q '^  added:   ### Added$' <<<"$out" && [ "$(clsnap)" = "$before" ] \
+    && ok "finish refuses the appended heading and preserves refs and bookkeeping (attempt $attempt)" || no "appended heading: rc=$rc $out"
+done
 # a merge resolved by hand that drops CHANGELOG.md (a delete/modify conflict where the deletion is kept) while the release branch has the notes refuses as any other
 # difference, before anything is tagged or pushed, and names the resolution that is kept; run again it refuses the same way
 cldrop() { local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "$1"; git -C "$w" rm -q CHANGELOG.md; git -C "$w" commit -q -m "no changelog on $1"; git -C "$R" worktree remove --force "$w"; }

@@ -29,6 +29,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi review apply` writes the sorted local refs and the remaining snapshot lines directly from each command’s checked output. A read error while rereading either group could previously publish only part of `refs.before`.
 - `qargi review apply` stages `refs.before` in the snapshot’s own directory and renames it into place. An interruption during publication can no longer leave a partial copy when `--scratch` and the lead’s state are on different filesystems.
 - `qargi release finish` can move a develop entry appended after an unterminated line of whitespace. The dated section keeps every space or tab on that line, and the LF or CRLF before the new entry goes with the entry.
+- `qargi release finish` refuses a develop merge that adds a line ending to the tag’s last line and appends only a category heading after it. An actual appended entry is required to move that separator, even when develop added an entry earlier in the section.
 
 ## [0.3.16] - 2026-12-02
 

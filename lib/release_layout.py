@@ -302,7 +302,8 @@ def gives_back(tag_lines, lines, removed):
     is the separator of an entry appended at that end, and goes with the entry."""
     tf, tg = gaps_of(tag_lines)
     mf, mg = gaps_of(lines, removed)
-    last_removed = max(removed, default=-1)
+    # A removed category heading or continuation cannot account for a new line ending at the tag's EOF.
+    last_entry = max((j for j in removed if BULLET_RE.match(lines[j])), default=-1)
     eof = len(tag_lines) - 1
 
     def matches(tag_part, merged_part):
@@ -312,7 +313,7 @@ def gives_back(tag_lines, lines, removed):
             original = tag_lines[i]
             if original == lines[j]:
                 continue
-            if i == eof and j < last_removed and not original.endswith(("\r", "\n")) and lines[j] in (original + "\n", original + "\r\n"):
+            if i == eof and j < last_entry and not original.endswith(("\r", "\n")) and lines[j] in (original + "\n", original + "\r\n"):
                 continue
             return False
         return True
