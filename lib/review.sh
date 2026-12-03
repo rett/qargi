@@ -576,8 +576,7 @@ apply_record() {
   g log --reverse --format='  %h %s' "$sha..$tip"
   echo "$AUTH_LINE"
   scrub_ok_clear "$RUN"
-  # The run directory is a member's to write: what is recorded there is written in the lead's state directory and renamed into place (mv -T replaces a link
-  # that stands in the name, it never writes through it).
+  # Stage the applied marker in the lead's state directory. mv -T replaces a link in the destination name.
   if ! apply_marked run_file; then
     rec=$(mktemp "$DA_STATE/apply-rec.XXXXXX") || die "could not record the application in $SRC: $BRANCH was made at ${tip:0:12}; write 'agent/... TIP NOW' to $SRC/applied by hand"
     printf '%s %s %s\n' "$BRANCH" "$tip" "$(now)" > "$rec" && mv -T -- "$rec" "$SRC/applied" || { rm -f "$rec"; die "could not write $SRC/applied ($BRANCH was made at ${tip:0:12})"; }
@@ -586,7 +585,7 @@ apply_record() {
   # the branch is a change `local verify` would report: record it in the snapshot the run is compared against
   if ! apply_marked snapshot; then
     if grep -q '^local ' "$SRC/refs.before"; then
-      file_rewrite --tmp "$DA_STATE/apply-rec" "$SRC/refs.before" snap_branch "$SRC/refs.before" "$BRANCH" "$tip" \
+      file_rewrite "$SRC/refs.before" snap_branch "$SRC/refs.before" "$BRANCH" "$tip" \
         || die "could not update the snapshot $SRC/refs.before (it is left as it was): $BRANCH was made at ${tip:0:12}; run qargi review apply again to finish it"
     fi
     apply_mark snapshot

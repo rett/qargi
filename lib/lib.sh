@@ -290,25 +290,29 @@ reg_json() {
   [ -n "${LRUNS[$rr]+x}" ] || return 0
   jq -c "$2" <<<"${LRUNS[$rr]}" 2>/dev/null || true
 }
-# file_rewrite [--tmp PREFIX] FILE FN [ARGS...] -> FILE replaced (mode 600) by the lines FN ARGS... writes with fw_line, and by nothing else; non-zero and FILE
-# left as it was on any failure. In a subshell: the new file is made by mktemp (PREFIX.XXXXXX, PREFIX FILE.tmp by default: beside FILE; give one in a directory
-# of the lead's own for a FILE in a directory a member can write) and written through a descriptor of its own (8). Every write is checked, FN's status too, the
-# descriptor is closed and the file is checked to hold every byte written (a full file system, a file size limit), and only then is it renamed over FILE (mv -T:
-# a link in the name is replaced, never written through). On a failure, or a signal, the new file is removed. FN runs in the subshell: what it sets is lost.
-# fw_line TEXT: one line of the new file (TEXT and a line feed); a write that fails ends the rewrite.
+# file_rewrite FILE FN [ARGS...] -> replace FILE with the bytes FN writes with fw_line, mode 600.
+# Stage beside FILE so the checked bytes can be renamed into place even when a run has its own scratch mount.
+# fw_line TEXT writes TEXT and one line feed. A failed write ends the rewrite.
 file_rewrite() {
-  local pre=''
-  if [ "${1:-}" = --tmp ]; then pre=$2; shift 2; fi
-  local f=$1; shift
+  local f=$1 candidate flags=$-; shift
   ( umask 077
     _fw_tmp='' _fw_size=0
     trap '[ -z "$_fw_tmp" ] || rm -f -- "$_fw_tmp"' EXIT
     trap 'exit 1' HUP INT TERM PIPE XFSZ
-    _fw_tmp=$(mktemp "${pre:-$f.tmp}.XXXXXX") || exit 1
-    exec 8> "$_fw_tmp" || exit 1
+    # The run directory can be writable by a member. Choose a name, then create and open it
+    # in one noclobber redirection. Only write to the regular file that redirection opened.
+    candidate=$(mktemp -u -- "$f.tmp.XXXXXXXXXX") || exit 1
+    set -C
+    exec 8> "$candidate" || exit 1
+    [[ $flags == *C* ]] || set +C
+    [ -f /dev/fd/8 ] && [ ! -L "$candidate" ] && [ "$candidate" -ef /dev/fd/8 ] || exit 1
+    _fw_tmp=$candidate
+    chmod 600 /dev/fd/8 || exit 1
     "$@" || exit 1
+    [ ! -L "$_fw_tmp" ] && [ "$_fw_tmp" -ef /dev/fd/8 ] || exit 1
     exec 8>&- || exit 1
-    [ "$(stat -c %s -- "$_fw_tmp")" = "$_fw_size" ] && chmod 600 -- "$_fw_tmp" && mv -fT -- "$_fw_tmp" "$f" || exit 1
+    [ "$(stat -c %s -- "$_fw_tmp")" = "$_fw_size" ] || exit 1
+    python3 -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$_fw_tmp" "$f" || exit 1
     _fw_tmp=''
   )
 }

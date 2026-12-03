@@ -27,6 +27,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The member guard judges a target that is an expansion it cannot resolve with nothing before it (`rm -rf $X`, `rm -rf "$U"`) as the directory the shell is in and everything below it, when it knows that directory: `cd PROJ/.claude && rm -rf $U` with `U` unset and `read X; cd PROJ/.claude && rm -rf $X` were allowed. In a run's clone, or after a cd the guard cannot follow, it is judged as before.
 - The member guard takes every variable as unknown on a line that sources a file (`.`, `source`), which may set any of them: with `X=foo` in the environment `. ./f; rm -rf PROJ/.claude/$X` was allowed. A target whose head holds nothing protected (`. ./f; rm -rf build/$X`) stays allowed.
 - `qargi review apply` writes the sorted local refs and the remaining snapshot lines directly from each command’s checked output. A read error while rereading either group could previously publish only part of `refs.before`.
+- `qargi review apply` stages `refs.before` in the snapshot’s own directory and renames it into place. An interruption during publication can no longer leave a partial copy when `--scratch` and the lead’s state are on different filesystems.
 
 ## [0.3.16] - 2026-12-02
 
