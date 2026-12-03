@@ -115,6 +115,11 @@ python3 -I - "$PWD/lib" <<'P' && ok "gives_back: the line ending an unterminated
 import sys
 sys.path.insert(0, sys.argv[1])
 from release_layout import gives_back as g
+for sep in ("\n", "\r\n"):
+    tag = ["- existing\n", "  "]
+    assert g(tag, ["- existing\n", "  " + sep, "- new" + sep], {2})
+    assert not g(tag, ["- existing\n", " " + sep, "- new" + sep], {2})
+    assert not g(tag, ["- existing\n", "- new" + sep, "  " + sep], {1})
 sys.exit(0 if g(["- existing"], ["- existing\n", "- new entry\n"], {1}) and g(["- existing"], ["- existing\n", "\n", "- new entry\n"], {2})
          and not g(["- existing"], ["- existing\n"], set()) and not g(["- existing"], ["- existing\n", "- new entry\n"], set())
          and not g(["- existing"], ["- existing \n", "- new entry\n"], {1}) else 1)

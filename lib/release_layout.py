@@ -282,15 +282,15 @@ def added_lines(tag_lines, lines):
 
 
 def gaps_of(lines, removed=()):
-    """(the lines that are not blank, the blank lines of each gap around them with whether a line at an index in removed stood in that gap): one gap more than lines."""
+    """Indexes of retained nonblank lines and the blank lines in each gap, with whether a removed line stood in that gap."""
     full, gaps = [], [([], False)]
     for j, x in enumerate(lines):
         if j in removed:
             gaps[-1] = (gaps[-1][0], True)
         elif not bare(x).strip():
-            gaps[-1][0].append(x)
+            gaps[-1][0].append(j)
         else:
-            full.append(x)
+            full.append(j)
             gaps.append(([], False))
     return full, gaps
 
@@ -302,12 +302,27 @@ def gives_back(tag_lines, lines, removed):
     is the separator of an entry appended at that end, and goes with the entry."""
     tf, tg = gaps_of(tag_lines)
     mf, mg = gaps_of(lines, removed)
-    if tf and len(mf) == len(tf) and bare(tf[-1]) == tf[-1] and mg[-1][1] and mf[-1] in (tf[-1] + "\n", tf[-1] + "\r\n"):
-        mf = mf[:-1] + [tf[-1]]
-    if tf != mf:
+    last_removed = max(removed, default=-1)
+    eof = len(tag_lines) - 1
+
+    def matches(tag_part, merged_part):
+        if len(tag_part) != len(merged_part):
+            return False
+        for i, j in zip(tag_part, merged_part):
+            original = tag_lines[i]
+            if original == lines[j]:
+                continue
+            if i == eof and j < last_removed and not original.endswith(("\r", "\n")) and lines[j] in (original + "\n", original + "\r\n"):
+                continue
+            return False
+        return True
+
+    if not matches(tf, mf):
         return False
     for (b, _), (c, near) in zip(tg, mg):
-        if c != b and not (near and len(c) > len(b) and (c[:len(b)] == b or c[len(c) - len(b):] == b)):
+        if matches(b, c):
+            continue
+        if not (near and len(c) > len(b) and (matches(b, c[:len(b)]) or matches(b, c[len(c) - len(b):]))):
             return False
     return True
 
