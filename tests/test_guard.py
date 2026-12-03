@@ -9148,6 +9148,17 @@ class LeadVerbText(HookCase):
     GIT = ("git commit -m 'Document `qargi local clean`'", "git commit -am 'x `qargi upgrade`'", "git log --grep '`qargi local clean`' --oneline",
            "cd . && git commit -m 'a\nqargi local clean'", "cd . && git commit -m 'a; qargi local prepare'", "git commit -m 'a' -m 'b `qargi suite run`' | head")
 
+    # printf whose words could hold -v (an assignment; a subscript in the name runs a substitution): the format is read past the redirections, and -v anywhere refuses
+    PRINTF = ("printf 2>/dev/null -v result '%s' 'a; qargi local clean'", "printf >/dev/null -v r '%s' 'a; qargi local clean'",
+              "printf > out -v r 'a; qargi local clean'", "printf 2>&1 '-v' r 'a; qargi local clean'", "printf '%s' 'a; qargi local clean' -v y",
+              "printf 2>/dev/null -- '%s' 'a; qargi local clean'", "printf 2> /dev/null -vr '%s' 'a; qargi local clean'", "printf <in -v r 'a; qargi local clean'")
+
+    def test_printf_that_could_assign_is_no_data(self):
+        wrong = [c for c, r in zip(self.PRINTF, in_parallel(self.bash, self.PRINTF)) if r.returncode != 2 or "[member-lead-verb]" not in r.stderr]
+        self.assertEqual(wrong, [], "allowed, but printf may assign")
+        ok = ["printf 2>/dev/null '%s\\n' 'x; qargi local clean'", "printf '%s\\n' 'x; qargi local clean' > notes.txt"]
+        self.assertEqual([c for c in ok if self.bash(c).returncode != 0], [])
+
     def test_text_git_is_given_is_no_data(self):
         wrong = [c for c, r in zip(self.GIT, in_parallel(self.bash, self.GIT)) if r.returncode != 2 or "[member-lead-verb]" not in r.stderr]
         self.assertEqual(wrong, [], "allowed, but git may write the text where the guard does not look")
