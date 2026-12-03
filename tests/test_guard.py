@@ -8633,6 +8633,27 @@ class UnresolvedTargets(HookCase):
                         "printf '%s\\n' a; rm -rf {proj}/.claude/$X"))
         self.assertEqual(self.not_allowed(ok), [])
 
+    def test_a_word_that_is_an_unresolved_expansion_is_judged_from_the_directory(self):
+        """A target that starts with an expansion the guard cannot resolve and has no literal head was judged by the names after it alone, so with nothing
+        after it (`rm -rf $U`) it named nothing: `cd PROJ/.claude && rm -rf $U` and `read X; cd PROJ/.claude && rm -rf $X` were allowed, while the value
+        may be skills. When the directory the shell is in is known, such a word is judged as that directory and everything below
+        it (it may also be absolute: the names after it are judged as before); when the directory is unknown the judgement is the one it was."""
+        e = self.env
+
+        def with_x():
+            got = e()
+            got["X"] = "foo"
+            return got
+        self.env = with_x
+        bad = self.fill(("read X; cd {proj}/.claude && rm -rf $X", "cd {proj}/.claude && rm -rf $U", "cd {proj}/.claude && rm -rf \"$U\"", "cd {proj} && rm -rf $U",
+                         "cd {top} && rm -rf $U", "cd {proj}/.claude && rm -rf ${{X%x}}", "X=$(echo skills); cd {proj}/.claude && rm -rf $X", "cd {proj}/.claude; rm -rf $U",
+                         "cd {proj}/.claude && mv $U /tmp/y", "cd {proj}/.claude && find $U -delete"))
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        ok = self.fill(("rm -rf $U", "cd {top}/plain && rm -rf $U", "cd {proj}/.claude && rm -rf $X", "cd {proj}/src && rm -rf $U", "rm -rf $U/build", "cd $D && rm -rf $U"))
+        self.assertEqual(self.not_allowed(ok), [])
+        self.assertEqual(self.not_allowed(["rm -rf $U", "read X; rm -rf $X", "rm -rf \"$U\""], self.clone), [])
+
 
 
 class OtherRunGlobs(HookCase):

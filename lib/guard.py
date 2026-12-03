@@ -244,7 +244,8 @@ substitution) is refused when it could name a record file of the run (`> abilit?
 its file, whenever a variable or a substitution builds the name; a target with a variable the guard cannot resolve (one the environment lacks, one the line
 builds from a substitution, and any expansion with an operator, ${X%x}, ${X:-y}, ${X/a/b}, whatever the line or the environment gives X; a bare $X or ${X} the line
 assigns is read as each value the line gives it) is judged by its literal head and everything below it
-(unresolved_root: `rm -rf PROJ/DIR/$X` takes PROJ/DIR, and the skills directory in it, when X is empty); a glob that can name a protected location is refused for a write, and an extglob pattern in the
+(unresolved_root: `rm -rf PROJ/DIR/$X` takes PROJ/DIR, and the skills directory in it, when X is empty), and with no head by the directory the shell is in, when
+the guard knows it, and by the names after it; a glob that can name a protected location is refused for a write, and an extglob pattern in the
 target (@(..), *(..), +(..), ?(..), !(..)) is read as * too (extglob_readings), since bash with extglob on matches a name that starts with a dot with it. A directory that only lies above a protected location or the run
 (/tmp, $HOME) is refused as an mv destination, or as the directory cp, install, rsync or ditto copies into, only when something moved or copied into it (each entry of
 the content a copy merges: SRC/., rsync SRC/, -T) is, holds or has the name of the place (fits_beside, copy_places), and always with mv -T and rsync --delete. A command that takes a
@@ -2967,8 +2968,9 @@ def unresolved_root(what, dest, here, assigned=None, whole=False):
     ${X:-y}, ${!X}) whatever the line or the environment gives the name, stand for anything. A word whose values the guard can
     read is judged as written (whole: as a removal). A word with an expansion it cannot resolve is judged by its literal head and everything below it,
     whatever the command: the head itself when the expansion starts a component (`rm -rf PROJ/DIR/$X` with X empty takes PROJ/DIR, and a skills directory in it), else the
-    glob of the head and * taken whole (PROJ/.cl$X as PROJ/.cl*, a name that starts with a dot too: the value may hold a /); with no head, by the text
-    after it (tail_meets). `rm -rf build/$X` stays allowed: build holds nothing protected."""
+    glob of the head and * taken whole (PROJ/.cl$X as PROJ/.cl*, a name that starts with a dot too: the value may hold a /); with no head, as the
+    directory the shell is in and everything below it when that directory is known (`cd PROJ/.claude && rm -rf $X`), and by the text after it (tail_meets),
+    since the value may be absolute. `rm -rf build/$X` stays allowed: build holds nothing protected, and so does `rm -rf $X` in a run's clone."""
     if DEVICE.match(dest) or ("$" not in dest and "`" not in dest):
         return None
     names, table = (assigned.names, assigned) if assigned is not None else (frozenset(), {})
@@ -2990,8 +2992,9 @@ def unresolved_root(what, dest, here, assigned=None, whole=False):
                                      "write the path out" % (what, dest, root))
             continue
         head = word[:at]
-        if not head:
-            root = tail_meets(word, at)
+        if not head:                                              # the value may be a name in the directory the shell is in, or absolute
+            root = (whole_reach(".", here) if here != UNKNOWN_DIR else None) or tail_meets(word, at)
+            head = "the directory the shell is in" if root and here != UNKNOWN_DIR and not tail_meets(word, at) else ""
         elif head.endswith("/"):
             root = whole_reach(head.rstrip("/") or "/", here)
         else:
