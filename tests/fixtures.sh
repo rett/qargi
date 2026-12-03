@@ -37,6 +37,21 @@ wait_until() {
 
 # --- repositories
 # make_repo DIR: a repository with one commit on master (VERSION 0.1.0) and a develop branch at it.
+# keep_hotfix_section DIR VER: the resolution of CHANGELOG.md that docs/flow/git-flow.md gives for the merge of a hotfix into an open release branch, in the worktree DIR
+# where that merge is in progress: the release branch's file (HEAD) with the section of the hotfix's version VER as the master merge commit (MERGE_HEAD) has it, byte for
+# byte, put above the sections the release branch has below its own (before its third heading of the level of the released ones). It writes the file; the test commits it.
+keep_hotfix_section() {
+  python3 -I -c '
+import re, subprocess, sys
+d, v = sys.argv[1], sys.argv[2]
+show = lambda rev: subprocess.run(["git", "-C", d, "show", rev + ":CHANGELOG.md"], check=True, capture_output=True, text=True).stdout
+theirs, ours = show("MERGE_HEAD"), show("HEAD")
+m = re.search(r"^## \[" + re.escape(v) + r"\].*?(?=^## |\Z)", theirs, re.M | re.S)
+hs = [x.start() for x in re.finditer(r"^## ", ours, re.M)]
+at = hs[2] if len(hs) > 2 else len(ours)
+open(d + "/CHANGELOG.md", "w").write(ours[:at] + m.group(0) + ours[at:])
+' "$1" "$2"
+}
 make_repo() {
   git init -q -b master "$1" && echo 0.1.0 > "$1/VERSION" \
     && git -C "$1" add -A && git -C "$1" commit -q -m one && git -C "$1" branch develop

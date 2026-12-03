@@ -227,7 +227,7 @@ refusal changes nothing.
    in a copy of the branch, before any merge, tag or push. A non-zero exit refuses with the tail of its output and nothing moved
    (no ref here or on origin, no tag, no record). It is off unless set, and a member may not set it (`project set` refuses every
    `release.*` answer). The section of the version in `CHANGELOG.md` is the one the release branch has, on master and on develop
-   alike (an open release branch that takes a hotfix is not checked): `release start` puts the dated heading above the categories that develop still has under the unreleased heading, so an entry
+   alike, and on the open release branch that takes a hotfix, where any difference refuses: `release start` puts the dated heading above the categories that develop still has under the unreleased heading, so an entry
    develop adds to one of them during the release (with the union driver also one at the same place as a release fix) lands under the
    dated heading on the merge back. Before anything is tagged or pushed, `release finish` compares that section in its merges with the
    release branch's, byte for byte: entries that only develop's merge adds (an entry of more than one paragraph with its blank lines) go
@@ -272,7 +272,11 @@ refusal changes nothing.
    pending steps; the owner's read `waits for the owner: run COMMAND`. The record is kept across sessions.
 5. A hotfix is the same with `--hotfix`: `qargi release start VERSION --hotfix` (from master), then
    `release push` and `release finish --hotfix` (master is merged and tagged as above; the tagged master commit is then merged
-   into the open release branch instead of develop, if there is one). `release.preflight` does not run at the start of a hotfix: it is cut
+   into the open release branch instead of develop, if there is one). That merge keeps the hotfix's section of `CHANGELOG.md` as the tag has
+   it, byte for byte, or the finish is refused with nothing moved: when it conflicts, resolve `CHANGELOG.md` as the release branch's file
+   with the section of the hotfix's version from the master merge commit (`git show MERGE_HEAD:CHANGELOG.md` in the worktree) put
+   above the sections below the release's own, not as the release branch's file alone (`git checkout --ours`), which drops it; a
+   resolution that was refused is kept, and removing its `.done` file lets the next run merge anew. `release.preflight` does not run at the start of a hotfix: it is cut
    from master, which cannot have the content the hotfix brings; the plan of `release start --hotfix` says so, and `release push` runs
    the preflight in a copy of the branch before anything is pushed, so the fix must be committed first. The optional answer
    `release.hotfix_preflight` (a command line or a list of words, `{version}` replaced) is what `release push` runs for a hotfix

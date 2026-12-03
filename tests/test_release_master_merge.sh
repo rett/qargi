@@ -149,8 +149,23 @@ mh=$(git -C "$cp" rev-parse MERGE_HEAD 2>/dev/null || echo none)
 $REL finish 0.3.2 --hotfix --plan "$t" --approved go >/dev/null 2>&1 && no "a rerun without --resolved went through" || ok "a rerun without --resolved is refused"
 [ -d "$cp" ] && [ "$(git -C "$cp" rev-parse MERGE_HEAD)" = "$mh" ] && ok "and the waiting merge is kept" || no "waiting merge lost"
 git -C "$cp" diff --name-only --diff-filter=U | grep -qx VERSION && ok "the conflicted file is named (VERSION)" || no "conflicted: $(git -C "$cp" status --short)"
+# a resolution that takes the release branch's CHANGELOG.md drops the section of the hotfix: the merge into the release branch is held to the tag's section as the
+# merge into develop is, so it is refused with nothing moved, and the resolution and the master merge commit are kept for a resolution anew
 echo 0.4.0 > "$cp/VERSION"; git -C "$cp" checkout -q --ours CHANGELOG.md 2>/dev/null; git -C "$cp" add -A; git -C "$cp" commit -q --no-edit
+out=$($REL finish 0.3.2 --hotfix --resolved --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "the merge of tag 0.3.2 into release/0.4.0 gives the section of 0.3.2 in CHANGELOG.md other lines than the tag has" <<<"$out" && grep -q "remove that file to merge anew" <<<"$out" \
+  && [ "$(rev "$R" master)" = "$m0" ] && [ "$(rev "$R" release/0.4.0)" = "$r0" ] && [ "$(rev "$R" refs/tags/0.3.2)" = none ] && [ "$(rev "$O" refs/heads/release/0.4.0)" = "$r0" ] \
+  && [ -f "$cp.done" ] && [ "$(cut -d' ' -f3 "$cp.master")" = "$mh" ] \
+  && ok "a resolution that drops the hotfix's changelog section from the release branch is refused, nothing moved, the master merge commit kept" || no "dropped hotfix section: rc=$rc $out"
+# the documented resolution: anew, the release branch's file with the hotfix's section as the master merge commit has it
+rm -f "$cp.done"
+out=$($REL finish 0.3.2 --hotfix --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 3 ] && [ -d "$cp" ] && [ "$(git -C "$cp" rev-parse MERGE_HEAD)" = "$mh" ] || no "the merge made anew: rc=$rc $out"
+echo 0.4.0 > "$cp/VERSION"; keep_hotfix_section "$cp" 0.3.2; git -C "$cp" add -A; git -C "$cp" commit -q --no-edit
 out=$($REL finish 0.3.2 --hotfix --resolved --plan "$t" --approved go 2>&1); rc=$?; tg=$(rev "$R" "refs/tags/0.3.2^{commit}")
+cmp -s <(git -C "$R" show release/0.4.0:CHANGELOG.md | sed -n '/^## \[0\.3\.2\]/,/^## \[0\.3\.1\]/p') <(git -C "$R" show master:CHANGELOG.md | sed -n '/^## \[0\.3\.2\]/,/^## \[0\.3\.1\]/p') \
+  && git -C "$R" show release/0.4.0:CHANGELOG.md | grep -q '^## \[0\.4\.0\]' && git -C "$R" show release/0.4.0:CHANGELOG.md | grep -qx -- '- the fix' \
+  && ok "the release branch keeps the hotfix's section as the tag has it, beside its own" || no "release branch changelog: $(git -C "$R" show release/0.4.0:CHANGELOG.md)"
 [ $rc = 0 ] && [ "$tg" = "$mh" ] && [ "$(rev "$R" master)" = "$mh" ] && [ "$(rev "$R" release/0.4.0^1)" = "$r0" ] && [ "$(rev "$R" release/0.4.0^2)" = "$mh" ] && [ "$(rev "$R" develop)" = "$d0" ] \
   && ok "resolved, the release branch is the merge of the tagged master commit and develop did not move" || no "resolved rc=$rc: $out"
 [ "$(rev "$R" release/0.4.0)" = "$(rev "$O" refs/heads/release/0.4.0)" ] && [ "$(rev "$R" master)" = "$(rev "$O" refs/heads/master)" ] && [ ! -d "$cp" ] && [ ! -e "$cp.master" ] && [ ! -e "$cp.done" ] \
