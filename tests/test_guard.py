@@ -3581,7 +3581,6 @@ class BashText(HookCase):
         "bash <<'E'\nqargi upgrade\nE",
         "sh <<E\nqargi upgrade\nE",
         "sudo bash <<'E'\nqargi upgrade\nE",
-        "python3 <<'E'\nqargi upgrade\nE",
         "eval \"$(cat <<'E'\nqargi upgrade\nE\n)\"",
         "while read l; do eval \"$l\"; done <<'E'\nqargi upgrade\nE",
         "cat > s.sh <<'E'\nqargi upgrade\nE\nbash s.sh",
@@ -3655,7 +3654,6 @@ class BashText(HookCase):
         "echo 'run it; qargi upgrade later' | sh",
         "cat > notes.txt <<'E2'\nqargi provider enable x\nE2\nbash notes.txt",
         "cat <<'E' | tee notes.txt\nqargi upgrade\nE\n./notes.txt",
-        "echo '$(qargi upgrade)'",
         'git commit -m "x; $(qargi upgrade)"',
         "echo 'run it; qargi upgrade later' # a comment",
         "echo 'run it; qargi upgrade later",
@@ -5017,8 +5015,15 @@ class OldReading(unittest.TestCase):
         self.assertGreaterEqual(len(corpus), 300)
         refused_by_old = [c for c in corpus if old.judge(c)]
         self.assertGreaterEqual(len(refused_by_old), 300, "the corpus must be mostly commands the old guard refused")
-        lost = [c for c in refused_by_old if not new.judge(c) and c not in self.data_texts()]
+        lost = [c for c in refused_by_old if not new.judge(c) and c not in self.data_texts() + self.lead_verb_texts()]
         self.assertEqual(lost, [], "the old guard refused these, the new one allows them")
+
+    # a lead verb that is only text python or printf is given (LeadVerbText): python reads its -c string and its heredoc as python, which runs no shell
+    # command unless it names a way to start a process (that keeps the plain split), and printf without -v prints its format
+    LEAD_VERB_TEXTS = ("python3 -c '@@'", "python3 <<'E'\n@@\nE", "printf '%s\\n' '@@'")
+
+    def lead_verb_texts(self):
+        return [t.replace("@@", p) for t in self.LEAD_VERB_TEXTS for p in self.VERB_PAYLOADS]
 
     # a verb in the text of an echo, a commit message or a heredoc is data now (TextIsData): the only commands the new guard lets through that the old refused
     VERB_PAYLOADS = ("qargi upgrade", "true; qargi upgrade; true", "qargi packs seed")
@@ -9032,6 +9037,9 @@ class LeadVerbText(HookCase):
         "echo 'x; `qargi upgrade`'",
         "printf 'x; qargi upgrade'",
         "echo 'git commit -m \"$(cat <<'\"'EOF'\"'\nqargi upgrade\nEOF\n)\"'",
+        "echo '$(qargi upgrade)'",
+        "python3 <<'E'\nqargi upgrade\nE",
+        "python3 -c 'true; qargi upgrade; true'",
     )
     STILL = (
         "qargi local prepare", "x=1; qargi local clean", "bash -c 'qargi local clean'", "sh -c \"x; qargi suite run\"", "eval \"qargi local clean\"",
@@ -9045,6 +9053,8 @@ class LeadVerbText(HookCase):
         "grep x f; qargi local prepare", "python3 -c 'x' 'a; b'\nqargi local clean", "python3 -c 'x\nqargi local clean' # c", "xargs qargi local clean < f",
         "sudo python3 -c 'x\nqargi local clean'", "env python3 -c 'x\nqargi local clean'", "X=1 python3 -c 'x\nqargi local clean'",
         "cat <<'EOF' | python3 -\nprint('''\nqargi local clean\n''')\nEOF", "cd $(qargi local clean)", "python3 -c 'x' <<'EOF'\nx\nEOF\nqargi local clean",
+        "python3 -c \"import os; os.system('true; qargi upgrade; true')\"", "python3 - <<'EOF'\nimport subprocess\nsubprocess.run('x; qargi local clean ', shell=True)\nEOF",
+        "python3 -c 'import os; os.execvp(\"sh\", [\"sh\", \"-c\", \"x; qargi local clean \"])'", "python3 -c 'import os; os.popen(\"x; qargi local clean\")'",
     )
 
     def test_a_lead_verb_in_text_no_shell_runs_is_data(self):

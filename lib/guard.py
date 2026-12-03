@@ -222,7 +222,7 @@ QARGI_INSTANCE, QARGI_NESTED, QARGI_MEMBER_RUN; marshal_; $'..') stay, and with 
 location (or names the signing key) is refused as a path (separator_path_refusal). The second narrowing is for a lead verb alone (member-lead-verb): a line
 refused for one is read once more as text (mask_text) when every command of it is one of those, cd, printf without -v or python with -c or - (or no script); its
 single-quoted strings (a backtick and $( in them too), its double-quoted strings and heredoc bodies with no substitution in them are data, and with python in the
-line only the strings and the bodies python is given. The line is allowed when that reading finds no lead verb and the first one finds no other refusal. A $( ), <( ), >( ) or backtick substitution, also
+line only the strings and the bodies python is given (none when the line names a way to start a process: os.system, subprocess, exec ...). The line is allowed when that reading finds no lead verb and the first one finds no other refusal. A $( ), <( ), >( ) or backtick substitution, also
 inside double quotes, is a command of its own (the line is cut at it, and the text inside it is cut again on its own, so `cat <<<"$(qargi upgrade) x"` is read);
 a line continuation is read both ways; `>|` is a redirection and is not cut; the keywords and groupings that a command follows (if, then, do, !, {, (, case
 patterns, function definitions) and redirections written before it are skipped; an unbalanced quote falls back on the words with the quotes taken off.
@@ -1315,6 +1315,8 @@ TEXT_EXPANDS = re.compile(r"`|\$[\[({]")                    # mask_text: a subst
 TEXT_CUT = re.compile(r"[;|&\n`()]")                         # mask_text: what the plain split cuts a line at, blanked in a quoted string that is data
 DATA_RUNNER = re.compile(r"python(?:3(?:\.\d+)?)?\Z")
 DATA_RUNNER_FLAGS = re.compile(r"-[bBdEiIOqsSuvx]+\Z")
+STARTS_PROCESS = re.compile(r"\b(?:system|popen\d?|spawn\w*|exec\w*|fork\w*|Popen|check_call|check_output|getoutput|getstatusoutput|startfile|__import__|eval|compile)\s*\(|"
+                            r"\b(?:subprocess|pty|importlib|ctypes|multiprocessing|asyncio)\b")   # what in a python program may start a process: a line with python and one of these is no text
 TEXT_PLACES = ("cd", "pushd", "popd")                        # they change the directory and run nothing
 
 
@@ -1352,7 +1354,8 @@ def mask_text(command):
     heredoc body: the shell runs or expands it), a quote or heredoc never closed and a control character give the command back as it is. A single-quoted
     string is data whole, its backticks and $( too; the ; | & newline ( ) and backticks of the quoted strings become blanks, and the heredoc bodies are cut
     out. A python command (data_runner) may run a file the line writes, so in a line with one only the strings and the bodies it is given itself are data,
-    and only a body that it does not pipe on."""
+    and only a body that it does not pipe on; a line with python in it that names a way to start a process (STARTS_PROCESS: os.system, subprocess, popen,
+    exec, eval ...) is given back as it is, since python could run the text as a command."""
     return mask_scan(command, True, text=True)
 
 
@@ -1497,6 +1500,8 @@ def mask_scan(command, strict, held=False, text=False):
         return fail
     if text:
         owned(words)
+        if runners and STARTS_PROCESS.search(command):
+            return fail                                     # python that may start a process (os.system, subprocess, exec ...) could run the text as a command
         cuts = sorted([(a, b, None) for a, b, mine in quotes if mine or not runners] + [(a, b, "") for a, b, _, kind in spans if kind == "runner" or not runners],
                       key=lambda c: c[:2])
     elif strict:
