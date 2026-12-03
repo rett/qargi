@@ -302,8 +302,8 @@ S
 chmod +x "$T/sortshim/sort"
 R14=$(newrun snapfail); id14=${R14##*/}; cp "$R14/refs.before" "$T/snap14.before"
 out=$(PATH=$T/sortshim:$PATH SORT_FAIL=agent/snapfail $DA review apply "$R14" 2>&1); rc=$?
-snap14=$(sed -n 's/.*could not update the snapshot \(.*\)\/refs\.before (it is left as it was).*/\1/p' <<<"$out" | head -n 1)
-{ [ $rc != 0 ] && [ -n "$snap14" ] && cmp -s "$T/snap14.before" "$snap14/refs.before" && [ -z "$(find "$snap14" -maxdepth 1 -name 'refs.before.tmp.*')" ] \
+snap14=$(sed -n 's/.*could not update the snapshot \(.*\)\/refs\.before: .*/\1/p' <<<"$out" | head -n 1)
+{ [ $rc != 0 ] && [ -n "$snap14" ] && cmp -s "$T/snap14.before" "$snap14/refs.before" && [ -z "$(find "$snap14" "$T/s" -maxdepth 1 -name 'refs.before.tmp.*')" ] \
   && [ -z "$(find "$T/s" -maxdepth 1 -name 'apply-rec.*')" ] \
   && [ "$(jq -r .status "$T/s/apply/$id14.json")" = built ]; } \
   && ok "an apply whose new snapshot fails while it is made leaves the snapshot as it was, no temporary file, and a record that says built" \
@@ -323,8 +323,8 @@ PATH=$T/sortshim:$PATH SORT_FAIL=agent/snapspool $DA review apply "$R15" >/dev/n
 cp "$R15/refs.before" "$T/snap15.before"
 { [ "$(grep '^local ' "$T/snap15.before" | wc -c)" -gt 70000 ] && [ "$(jq -r .status "$T/s/apply/$id15.json")" = built ]; } || no "(setup) $R15: no large snapshot, or no record at built"
 out=$( (trap '' XFSZ; ulimit -f 16; $DA review apply "$R15") 2>&1); rc=$?
-{ [ $rc != 0 ] && grep -q "could not update the snapshot $R15/refs.before (it is left as it was)" <<<"$out" && cmp -s "$T/snap15.before" "$R15/refs.before" \
-  && [ -z "$(find "$R15" -maxdepth 1 -name 'refs.before.tmp.*')" ] \
+{ [ $rc != 0 ] && grep -qF "could not update the snapshot $R15/refs.before:" <<<"$out" && cmp -s "$T/snap15.before" "$R15/refs.before" \
+  && [ -z "$(find "$R15" "$T/s" -maxdepth 1 -name 'refs.before.tmp.*')" ] \
   && [ -z "$(find "$T/s" -maxdepth 1 -name 'apply-rec.*')" ] && [ "$(jq -r .status "$T/s/apply/$id15.json")" = built ]; } \
   && ok "an apply that hits the snapshot size limit keeps the snapshot and the built record and removes the temporary file" \
   || no "snapshot size limit: rc=$rc $out; snapshot: $(cmp "$T/snap15.before" "$R15/refs.before" 2>&1); $(grep -c '^local ' "$R15/refs.before") local lines; record: $(jq -r .status "$T/s/apply/$id15.json")"
@@ -355,8 +355,8 @@ out=$(SNAP_STAGE="$T/stage15" BASH_ENV="$T/snap-read.sh" $DA review apply "$R15"
   && cmp -s "$T/snap15.want" "$R15/refs.before" && [ "$(jq -r .status "$T/s/apply/$id15.json")" = "done" ]; } \
   && ok "the retry publishes the complete snapshot byte for byte" || no "incomplete snapshot on retry: rc=$rc $out"
 stage15=$(cat "$T/stage15.path")
-[ "${stage15%/*}" = "$R15" ] && [ "$(cat "$T/stage15.inode")" = "$(stat -c '%d:%i' "$R15/refs.before")" ] && [ "$(stat -c %a "$R15/refs.before")" = 600 ] \
-  && ok "the retry renames the staged inode from the snapshot directory" || no "snapshot staged at $stage15 for $R15/refs.before"
+[ "${stage15%/*}" = "$T/s" ] && [ "$(cat "$T/stage15.inode")" = "$(stat -c '%d:%i' "$R15/refs.before")" ] && [ "$(stat -c %a "$R15/refs.before")" = 600 ] \
+  && ok "the retry stages the snapshot only in lead state and moves it into the run" || no "snapshot staged at $stage15 for $R15/refs.before"
 git -C "$A" for-each-ref --format='delete %(refname)' refs/bulk | git -C "$A" update-ref --stdin || no "(teardown) the bulk refs"
 # (4) two applies of one run: the second is refused while the first is under way and touches nothing (it used to remove the first one's worktree and branch);
 # the first finishes. The first is held inside, right after its branch and worktree were made, by the shim.

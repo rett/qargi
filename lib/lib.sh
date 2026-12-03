@@ -290,18 +290,17 @@ reg_json() {
   [ -n "${LRUNS[$rr]+x}" ] || return 0
   jq -c "$2" <<<"${LRUNS[$rr]}" 2>/dev/null || true
 }
-# file_rewrite FILE FN [ARGS...] -> replace FILE with the bytes FN writes with fw_line, mode 600.
-# Stage beside FILE so the checked bytes can be renamed into place even when a run has its own scratch mount.
+# file_rewrite FILE STAGE_DIR FN [ARGS...] -> replace FILE with the bytes FN writes with fw_line, mode 600.
+# STAGE_DIR is controlled by the lead. mv copies the checked file when FILE is on another filesystem.
 # fw_line TEXT writes TEXT and one line feed. A failed write ends the rewrite.
 file_rewrite() {
-  local f=$1 candidate flags=$-; shift
+  local f=$1 stage_dir=$2 candidate flags=$-; shift 2
   ( umask 077
     _fw_tmp='' _fw_size=0
     trap '[ -z "$_fw_tmp" ] || rm -f -- "$_fw_tmp"' EXIT
     trap 'exit 1' HUP INT TERM PIPE XFSZ
-    # The run directory can be writable by a member. Choose a name, then create and open it
-    # in one noclobber redirection. Only write to the regular file that redirection opened.
-    candidate=$(mktemp -u -- "$f.tmp.XXXXXXXXXX") || exit 1
+    # Create and open the staging file in one noclobber redirection.
+    candidate=$(mktemp -u -- "$stage_dir/${f##*/}.tmp.XXXXXXXXXX") || exit 1
     set -C
     exec 8> "$candidate" || exit 1
     [[ $flags == *C* ]] || set +C
@@ -312,7 +311,7 @@ file_rewrite() {
     [ ! -L "$_fw_tmp" ] && [ "$_fw_tmp" -ef /dev/fd/8 ] || exit 1
     exec 8>&- || exit 1
     [ "$(stat -c %s -- "$_fw_tmp")" = "$_fw_size" ] || exit 1
-    python3 -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$_fw_tmp" "$f" || exit 1
+    mv -fT -- "$_fw_tmp" "$f" || exit 1
     _fw_tmp=''
   )
 }
@@ -322,7 +321,7 @@ fw_line() { local LC_ALL=C; printf '%s\n' "$1" >&8 || exit 1; _fw_size=$((_fw_si
 # that fails, or with --hit no line hit, leaves the registry as it was (non-zero). The caller sees that the registry exists: a missing one is a failure here.
 reg_rewrite() {
   local f=$DA_STATE/local-runs.jsonl
-  ( flock 9 || exit 1; file_rewrite "$f" _reg_lines "$f" "$@" ) 9> "$f.lock"
+  ( flock 9 || exit 1; file_rewrite "$f" "$DA_STATE" _reg_lines "$f" "$@" ) 9> "$f.lock"
 }
 _reg_lines() { # FILE [--hit] FN [ARGS...]
   local f=$1 need=0 hits=0 line drop hit in rd rc=0; shift
