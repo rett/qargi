@@ -9011,6 +9011,35 @@ class ParameterSubscripts(HookCase):
         self.assertEqual(self.not_refused(bad), [])
 
 
+class SubstitutionInPrefix(HookCase):
+    """A command substitution with a blank in a word before the program hid the program: `X=$(echo a) rm -rf PROJ/.claude/skills` was cut into `X=$(echo`, `a)` and
+    the rest, so the program read was `a)`, and the cut at the substitution read `echo a) rm ...` as an echo; the line was allowed, and so were a lead verb and a push
+    after such an assignment. The line is also read with each substitution as one word the guard cannot read, so the command after the assignments is judged as
+    any command."""
+    tearDown, env, call, not_refused, not_allowed, table, fill = (ThirdReview.tearDown, ThirdReview.env, ThirdReview.call, ThirdReview.not_refused,
+                                                                  ThirdReview.not_allowed, ThirdReview.table, ParentsOfProtected.fill)
+
+    def setUp(self):
+        ParentsOfProtected.setUp(self)
+
+    def test_the_command_after_an_assignment_from_a_substitution_is_judged(self):
+        bad = self.fill(("X=$(echo a) rm -rf {proj}/.claude/skills", "X=$(echo a) Y=$(echo b c) rm -rf {proj}/.claude/skills",
+                         "X=$(echo \"a b\" $(echo c d)) rm -rf {proj}/.claude/skills", "X=$( echo a ) rm -rf {proj}/.claude/skills",
+                         "X=\"$(echo a)\" Y=1 rm -rf {proj}/.claude/skills", "X=`echo a b` rm -rf {proj}/.claude/skills", "env X=$(echo a) rm -rf {proj}/.claude/skills",
+                         "env X=`echo a b` rm -rf {proj}/.claude/skills", "sudo X=$(echo a) rm -rf {proj}/.claude/skills", "X=$(echo a; echo b) rm -rf {proj}/.claude/skills",
+                         "X=$(cd /tmp && echo a) rm -rf {proj}/.claude/skills", "X=$((1 + 2)) rm -rf {proj}/.claude/skills", "X=$(echo a b) touch {proj}/.claude/skills/s/f",
+                         "cd {proj}/.claude && X=$(echo a b) rm -rf skills", "X=$(echo a b) bash -c 'rm -rf {proj}/.claude/skills'", "X=$(echo a) qargi local clean",
+                         "X=$(echo a b) qargi suite run", "X=$(echo a) git push", "X=$(echo a b) git push origin x", "X=<(echo a) rm -rf {proj}/.claude/skills",
+                         "X=$(echo a b) cat {t}/conf/credentials/marshal_ed25519", "X=$(echo a b) Y=$(echo c) env rm -rf {proj}/.claude/skills",
+                         "X=$(echo \"(\") rm -rf {proj}/.claude/skills", "X=$(echo ')') rm -rf {proj}/.claude/skills", "X=$(echo a \\) b) rm -rf {proj}/.claude/skills",
+                         "X=$(printf '%s' \"$(echo a b)\") rm -rf {proj}/.claude/skills", "X=$(echo a b) timeout 5 rm -rf {proj}/.claude/skills"))
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        ok = self.fill(("X=$(echo a b) ls", "X=$(echo a b)", "X=$(echo a) Y=1", "X=$(echo a b) rm -rf build", "T=$(mktemp -d); mkdir $T/h; rm -rf $T",
+                        "X=$(date +%s) python3 tests/x.py", "echo \"$(git status --short | wc -l)\" files"))
+        self.assertEqual(self.not_allowed(ok), [])
+
+
 class LeadVerbText(HookCase):
     """A lead verb was refused wherever the plain split found it as the first word of a piece, also inside text no shell runs: a grep pattern with \\| or a
     backtick beside a cd or in single quotes, a quoted string given to printf, a python -c string or a here-document python reads, a quoted heredoc with a

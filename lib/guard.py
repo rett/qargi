@@ -1135,7 +1135,8 @@ def passes(command):
     """The cuts of a Bash command line, read once per command (the checks of one call all ask): [(kind, pieces)], kind "main" for a cut of the whole line
     (every one starts in the directory the call does) and "inner" for the text of a substitution cut on its own (it runs wherever the line was). The line
     is cut at every ; && || | & and newline whatever the quotes, a comment or a heredoc body; a $( ), <( ), >( ) or backtick substitution is cut off as a
-    command of its own, and the text inside each is also cut on its own; the cut with the substitutions left whole is read too (`git $(true) push`); a line
+    command of its own, and the text inside each is also cut on its own; the cut with the substitutions left whole is read too (`git $(true) push`), and
+    the cut with each substitution one word (subst_held: `X=$(echo a) rm ...` runs rm); a line
     continuation is read both ways, joined (the shell joins the lines) and as the newline it is in a comment."""
     out = []
     for form in ((command.replace("\\\n", ""), command) if "\\\n" in command else (command,)):
@@ -1147,9 +1148,83 @@ def passes(command):
                 out.append(("inner", pieces("\n".join(extra), top=False)))
         if SUBST.search(form):                               # and the line cut with its substitutions whole: a word a substitution builds stays in the command it belongs to
             out.append(("main", pieces(form, whole=True)))
+            for held in dict.fromkeys((subst_held(form), subst_held(form, True))):    # and with each substitution one word: `X=$(echo a) rm ...` runs rm, not `a)`
+                if held != form:
+                    out.append(("main", pieces(held, whole=True)))
         for inner in substitutions(form):
             out.append(("inner", pieces(inner, top=False)))
     return tuple(out)
+
+
+SUBST_WORD = "$Q_"                                          # what subst_held puts for a substitution: a variable no environment sets, so a word it is in is one the guard cannot read (short: no longer than the shortest substitution)
+
+
+def subst_close(text, j, quoted):
+    """The index of the ) that closes the substitution whose ( is at j, or len(text). quoted: a quoted string inside it is skipped (a ( or ) in it is text;
+    a $( in a double-quoted one is followed in); else every ( and ) counts, as substitutions() reads them."""
+    depth, n = 0, len(text)
+    while j < n:
+        c = text[j]
+        if c == "\\":
+            j += 2
+            continue
+        if quoted and c == "'":
+            k = text.find("'", j + 1)
+            j = n if k < 0 else k + 1
+            continue
+        if quoted and c == '"':
+            j += 1
+            while j < n and text[j] != '"':
+                if text[j] == "\\":
+                    j += 1
+                elif text[j] == "$" and text[j + 1:j + 2] == "(":
+                    j = subst_close(text, j + 1, True)
+                j += 1
+            j += 1
+            continue
+        depth += {"(": 1, ")": -1}.get(c, 0)
+        if depth == 0:
+            return j
+        j += 1
+    return n
+
+
+def subst_held(text, quoted=False):
+    """text with each outermost $( ), <( ), >( ) and backtick substitution replaced by SUBST_WORD, one word with no blank or separator in it. The other cuts
+    split a substitution with a blank or a separator in it into words and pieces, so the program after an assignment from one (`X=$(echo a) rm -rf DIR`,
+    `env X=$(a; b) PROGRAM`) was read as `a)` or `b)`; here it is the program, judged as any command, and the substitution's own text is read on its own
+    (substitutions). quoted: the quoted strings inside a $( ) are read as the shell reads them (`$(echo "(")`); passes() reads both ways. A substitution
+    that is never closed is left as it is from its start."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == "\\":
+            out.append(text[i:i + 2])
+            i += 2
+            continue
+        if c == "`":
+            j = i + 1
+            while j < n and text[j] != "`":
+                j += 2 if text[j] == "\\" else 1
+            if j >= n:
+                out.append(text[i:])
+                break
+            out.append(SUBST_WORD)
+            i = j + 1
+            tick()
+            continue
+        if c in "$<>" and text[i + 1:i + 2] == "(":
+            j = subst_close(text, i + 1, quoted)
+            if j >= n:
+                out.append(text[i:])
+                break
+            out.append(SUBST_WORD)
+            i = j + 1
+            tick()
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
 
 
 @functools.lru_cache(maxsize=64)
