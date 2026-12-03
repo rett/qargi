@@ -201,7 +201,7 @@ names and the values of the line around it.
 The guard is best-effort and cannot resolve every shell construct.
 Reading a Bash command (passes(), segments()): a word quoted $'...' (ANSI-C) or $"..." is read as the plain string it stands for (ansi_c); then the plain, conservative split. The line is cut at every ; && || | & and newline whatever the quotes, a comment
 or a heredoc body, so a refused verb is found wherever a command could start, and it is refused as text too: `git commit -m "Docs; qargi packs seed" && make` is
-refused, and a member writes a message to a file with its file tool and commits with `git commit -F FILE`. The one narrowing (mask_data(), for the verbs that change
+refused, and a member writes a message to a file with its file tool and commits with `git commit -F FILE`. The first narrowing (mask_data(), for the verbs that change
 a skill or the marshal; push, gh and ssh are read in the whole text): when EVERY command of the line is echo, cat, tee, grep or git commit|log|status|diff|show|add
 (they print, write or search the text and run nothing from it; not printf, whose -v assigns a variable; head, tail, wc, true and false may stand in the line too, they only cut, count or answer),
 the ; | & and newlines inside a quoted string are blanks and a heredoc body is cut out, so
@@ -219,7 +219,10 @@ keeps the plain split (the file could be run there). The lines of such a body th
 start a lead-only verb (qargi or one of its scripts, also behind sudo, env, a shell, a keyword, a redirection or a continuation; the word project; QARGI_LEAD,
 QARGI_INSTANCE, QARGI_NESTED, QARGI_MEMBER_RUN; marshal_; $'..') stay, and with an unquoted delimiter so do the lines the outer shell expands (a substitution, ${..}, a backslash); a body that a shell reads
 (`bash <<E`) or a pipe carries on is read whole. As the plain split never sees such a name whole, a word that still holds a ; | & or newline after quote removal and resolves into a protected
-location (or names the signing key) is refused as a path (separator_path_refusal). A $( ), <( ), >( ) or backtick substitution, also
+location (or names the signing key) is refused as a path (separator_path_refusal). The second narrowing is for a lead verb alone (member-lead-verb): a line
+refused for one is read once more as text (mask_text) when every command of it is one of those, cd, printf without -v or python with -c or - (or no script); its
+single-quoted strings (a backtick and $( in them too), its double-quoted strings and heredoc bodies with no substitution in them are data, and with python in the
+line only the strings and the bodies python is given. The line is allowed when that reading finds no lead verb and the first one finds no other refusal. A $( ), <( ), >( ) or backtick substitution, also
 inside double quotes, is a command of its own (the line is cut at it, and the text inside it is cut again on its own, so `cat <<<"$(qargi upgrade) x"` is read);
 a line continuation is read both ways; `>|` is a redirection and is not cut; the keywords and groupings that a command follows (if, then, do, !, {, (, case
 patterns, function definitions) and redirections written before it are skipped; an unbalanced quote falls back on the words with the quotes taken off.
@@ -1307,31 +1310,94 @@ def message_words(ws, at):
     return taken == set(at) and all(ws[j] == HELD for j in at)
 
 
-def mask_scan(command, strict, held=False):
+TEXT_BAIL = re.compile(r"[\0\r\x0b\x0c]")                    # mask_text: a control character, read nowhere as text
+TEXT_EXPANDS = re.compile(r"`|\$[\[({]")                    # mask_text: a substitution, ${..} or $[..] in an unquoted word, a double-quoted string or an unquoted heredoc body
+TEXT_CUT = re.compile(r"[;|&\n`()]")                         # mask_text: what the plain split cuts a line at, blanked in a quoted string that is data
+DATA_RUNNER = re.compile(r"python(?:3(?:\.\d+)?)?\Z")
+DATA_RUNNER_FLAGS = re.compile(r"-[bBdEiIOqsSuvx]+\Z")
+TEXT_PLACES = ("cd", "pushd", "popd")                        # they change the directory and run nothing
+
+
+def data_runner(ws):
+    """True when the command with the words ws (mask_scan's) is python given its program as a -c string, on its standard input (-) or with no script: what it
+    is given is python code or its data, no command of the shell. Options it is given are flags only (-I, -B, -u ...); -m, -W, -X and a script are not read."""
+    if not ws or not DATA_RUNNER.match(ws[0]):
+        return False
+    for k, w in enumerate(ws[1:], 1):
+        if w == "-c":
+            return k + 1 < len(ws)
+        if w == "-":
+            return True
+        if not DATA_RUNNER_FLAGS.match(w):
+            return False
+    return True
+
+
+def printf_data(ws):
+    """True when the command with the words ws (mask_scan's, a quoted string that starts with - marked \\x01-) is printf with a format that is no option and no
+    expansion: printf -v NAME assigns, and a subscript in NAME runs a substitution, so a first word that is or could be an option is not read as text."""
+    return len(ws) > 1 and ws[0] == "printf" and not re.search(r"[$\x03]", ws[1]) and not ws[1].replace("\x01", "").startswith("-") and ws[1] != ""
+
+
+def text_command(ws):
+    """True when the command with the words ws runs nothing of the text it is given as a shell command (mask_text): an inert command (INERT, git
+    commit|log|...), a filter (FILTERS), cd, printf with a format (printf_data), python given its program as a string or on its input (data_runner)."""
+    return bool(ws) and (inert_command(ws) or ws[0] in FILTERS or ws[0] in TEXT_PLACES or printf_data(ws) or data_runner(ws))
+
+
+def mask_text(command):
+    """The command with the text no shell runs made harmless to the plain split, or the command itself: the second reading of a line refused for a lead verb
+    (skill_refusal), for that verb only. Every command of the line must be one text_command allows; a comment, a backslash outside a quoted string or one that
+    escapes in a double-quoted one, $'..' or $"..", a substitution, ${..} or $[..] outside a single-quoted string (in a word, a double-quoted string or an unquoted
+    heredoc body: the shell runs or expands it), a quote or heredoc never closed and a control character give the command back as it is. A single-quoted
+    string is data whole, its backticks and $( too; the ; | & newline ( ) and backticks of the quoted strings become blanks, and the heredoc bodies are cut
+    out. A python command (data_runner) may run a file the line writes, so in a line with one only the strings and the bodies it is given itself are data,
+    and only a body that it does not pipe on."""
+    return mask_scan(command, True, text=True)
+
+
+def mask_scan(command, strict, held=False, text=False):
     """mask_data's reading of the command, strict (every command of the line is inert, so quotes and every body are data) or not (only the bodies that an inert
     command receives are cut, and only their lines that cannot be a lead-only verb). held: the command has HELD in it for each commit message that a quoted heredoc
     holds (held_messages): each must be the whole word after the -m of a git commit, outside any quote, and the answer is None, not the command, for a line that is
-    read as it is."""
+    read as it is. text: mask_text's reading (strict too)."""
     fail = None if held else command
     if strict and "<<" in command and "\\" in command:
         return fail                                         # bash takes the delimiter of <<\D as D, and the scan below as \D: where the body ends would differ, and lines in between be cut out unread
-    if strict and (MASK_BAIL_STRICT.search(command) or not (held or QUOTED.search(command))):
+    if text:
+        if TEXT_BAIL.search(command) or not QUOTED.search(command):
+            return command
+    elif strict and (MASK_BAIL_STRICT.search(command) or not (held or QUOTED.search(command))):
         return fail if MASK_BAIL_STRICT.search(command) else command
     n, pos, count = len(command), 0, 0
     words, cur, spans, pending, docs = [], [], [], [], []      # docs: the heredocs of the command being read, pending: those of the line, waiting for its newline
     redir = False                                               # the word being read holds a < or >
-    quotes = []                                                 # (start, end) of the quoted strings that hold a separator
+    quotes = []                                                 # (start, end) of the quoted strings that hold a separator; for text, [start, end, the command is a data_runner]
+    held_from = 0                                               # text: the first entry of quotes that belongs to the command being read
+    runners = 0                                                 # text: the data_runner commands of the line
     stood = 0                                                   # the stand-ins found as the message of a git commit
 
     def runs(ws):
         """True when the command with the words ws could run something from the text of the line."""
         nonlocal stood
+        if text:
+            return bool(ws) and not text_command(ws)
         if any(HELD in w for w in ws):
             at = [k for k, w in enumerate(ws) if HELD in w]
             if ws[:2] != ["git", "commit"] or not message_words(ws, at):
                 return True
             stood += len(at)
         return bool(ws) and not inert_command(ws) and not (strict and ws[0] in FILTERS) and (strict or runs_something(ws))
+
+    def owned(ws):
+        """text: mark the quoted strings of the command that just ended with whether it is a data_runner, and count it."""
+        nonlocal held_from, runners
+        runner = data_runner(ws)
+        runners += runner
+        for q in quotes[held_from:]:
+            q[2] = runner
+        held_from = len(quotes)
+        return runner
 
     def end_word():
         nonlocal redir
@@ -1352,13 +1418,15 @@ def mask_scan(command, strict, held=False):
                 return fail                                 # never closed
             if strict and t == '"' and ESCAPED_IN_QUOTES.search(command, end, j + 1):
                 return fail                                 # a backslash that escapes in a double-quoted string (it may escape the quote that was taken for its end)
+            if text and ((t == '"' and TEXT_EXPANDS.search(command, end, j)) or command[pos - 1:pos] == "$"):
+                return fail                                 # a substitution the shell runs in a double-quoted string, or $'..' and $"..", which spell other text
             target = redir or (not cur and bool(words) and bool(REDIRECT_END.search(words[-1])))   # a file a redirection names
-            if MASK_SEPARATORS.search(command, end, j):
+            if (TEXT_CUT if text else MASK_SEPARATORS).search(command, end, j):
                 if words and words[0] == "tee":
                     return fail                             # a file tee writes: the plain split reads it, and separator_path_refusal the name
                 if strict and not target:
-                    quotes.append((end, j))
-            cur.append("\x01\x03" if t == '"' and re.search(r"[$`]", command[end:j]) else "\x01")     # \x03: a double-quoted string that the shell expands ($VAR, $@)
+                    quotes.append([end, j, False] if text else (end, j))
+            cur.append(("\x01\x03" if t == '"' and re.search(r"[$`]", command[end:j]) else "\x01") + ("-" if text and command[end:end + 1] == "-" else ""))     # \x03: a double-quoted string that the shell expands ($VAR, $@); for text, - after \x01: one that starts with -
             end = j + 1
         elif t == "<<<":
             end_word()
@@ -1387,7 +1455,11 @@ def mask_scan(command, strict, held=False):
             inert = inert_command(words)
             if runs(words):
                 return fail
-            pending += [d + (inert and t != "|",) for d in docs]     # the receiver of a body: a command that only prints or writes, and does not pipe it on
+            if text:                                            # what receives a body: a data_runner that does not pipe it on, or another text_command
+                kind = "runner" if owned(words) and t != "|" else "text"
+                pending += [d + (kind,) for d in docs]
+            else:
+                pending += [d + (inert and t != "|",) for d in docs]     # the receiver of a body: a command that only prints or writes, and does not pipe it on
             docs, words = [], []
             if t == "\n" and pending:
                 s = end
@@ -1404,6 +1476,8 @@ def mask_scan(command, strict, held=False):
                         count += 1
                         if not count & 255:
                             tick()
+                    if text and not quoted and EXPANDED_LINE.search(command, body, s):
+                        return fail                         # a body the shell expands: a substitution in it runs
                     spans.append((body, s, quoted, receiver))
                     s = n if nl < 0 else nl + 1
                 pending = []
@@ -1413,13 +1487,19 @@ def mask_scan(command, strict, held=False):
         else:
             if strict and "\\" in t:
                 return fail                                 # a backslash outside a quoted string escapes the next character, a quote or a separator too
+            if text and TEXT_EXPANDS.search(t):
+                return fail                                 # a substitution, ${..} or $[..] in a word
             cur.append(t)
             redir = redir or "<" in t or ">" in t
         pos = end
     end_word()
     if pending or docs or runs(words) or stood != command.count(HELD):
         return fail
-    if strict:
+    if text:
+        owned(words)
+        cuts = sorted([(a, b, None) for a, b, mine in quotes if mine or not runners] + [(a, b, "") for a, b, _, kind in spans if kind == "runner" or not runners],
+                      key=lambda c: c[:2])
+    elif strict:
         cuts = sorted([(a, b, None) for a, b in quotes] + [(a, b, "") for a, b, _, _ in spans], key=lambda c: c[:2])
     else:
         cuts = [(a, b, readable_lines(command[a:b], quoted)) for a, b, quoted, receiver in spans if receiver]
@@ -1428,7 +1508,7 @@ def mask_scan(command, strict, held=False):
     out, last = [], 0
     for a, b, keep in cuts:
         out.append(command[last:a])
-        out.append(MASK_SEPARATORS.sub(" ", command[a:b]) if keep is None else keep)
+        out.append((TEXT_CUT if text else MASK_SEPARATORS).sub(" ", command[a:b]) if keep is None else keep)
         last = b
     out.append(command[last:])
     text = "".join(out)
@@ -4000,7 +4080,13 @@ def skill_refusal(call):
         return key_refusal_text(call.name, fp) if full and (is_key(full) or (call.kind == "search" and below_key_dir(full))) else None
     if call.kind != "shell":
         return None
-    return bash_skill_refusal(mask_data(call.command), call.cwd, 0) or separator_path_refusal(call.command, call.cwd)
+    masked = mask_data(call.command)
+    why = bash_skill_refusal(masked, call.cwd, 0)
+    if getattr(why, "code", None) == "member-lead-verb":     # a lead verb: read the line once more as text (mask_text), for that verb alone
+        text = mask_text(call.command)
+        if text not in (call.command, masked) and bash_skill_refusal(masked, call.cwd, 0, verbs=False) is None and bash_skill_refusal(text, call.cwd, 0) is None:
+            why = None
+    return why or separator_path_refusal(call.command, call.cwd)
 
 
 SEPARATOR_WORD = re.compile(r"[;|&\n]")
@@ -4054,7 +4140,7 @@ def lead_refusal(toks, i):
     return None
 
 
-def bash_skill_refusal(command, here, depth, outer=None):
+def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
     joined = ansi_c(command.replace("\\\n", ""))        # a line continuation joins the lines (segments() does the same, and reads an escaped backslash right)
     if word_then_subst(HANDOFF_SUBST, joined):
         return MarshalReason("qargi marshal handoff with a command substitution in its arguments could be given --write, which writes a file and is not available to an agent; %s"
@@ -4085,13 +4171,13 @@ def bash_skill_refusal(command, here, depth, outer=None):
                     return why
                 continue
             if i < len(toks) and prog not in ("cd", "pushd", "popd"):
-                why = skill_verb(prog, rest, via_xargs=any(os.path.basename(t) == "xargs" for t in toks[:i]), here=at, exe=toks[i])
+                why = skill_verb(prog, rest, via_xargs=any(os.path.basename(t) == "xargs" for t in toks[:i]), here=at, exe=toks[i]) if verbs else None
                 if why:
                     return why
                 inner = shell_string(prog, rest) if depth < 3 else None
                 if inner is not None:
                     inner += " ; " + " ; ".join(p.text for p in ps[n + 1:n + 201]).replace('"', " ").replace("'", " ")      # a `;` inside the quoted string split it: read the pieces that follow as part of it
-                    why = bash_skill_refusal(inner, [at], depth + 1, assigned)
+                    why = bash_skill_refusal(inner, [at], depth + 1, assigned, verbs)
                     if why:
                         return why
                 if prog in SHELLS or prog in SOURCES:            # its program on its standard input, or in a file this line writes: read again what the line shows of it
@@ -4099,7 +4185,7 @@ def bash_skill_refusal(command, here, depth, outer=None):
                     if unread or (fed and depth >= 3):
                         return fed_refusal(prog, unread or "a program nested more than three shells deep")
                     for text in fed:
-                        why = bash_skill_refusal(as_program(text), [at], depth + 1, assigned)
+                        why = bash_skill_refusal(as_program(text), [at], depth + 1, assigned, verbs)
                         if why:
                             return why
             readings = wrapper_readings(seg)
@@ -4114,7 +4200,7 @@ def bash_skill_refusal(command, here, depth, outer=None):
                                      % (toks[(unread or valued)[0]], "which the guard cannot read (it may take the next word as its value, which changes what the program is)"
                                         if unread else "whose value the guard cannot read (it reads as a redirection, so the value may be that word or a later one, "
                                         "which changes what the program is)"))
-                why = bash_skill_refusal(alt, [at], depth + 1, assigned)
+                why = bash_skill_refusal(alt, [at], depth + 1, assigned, verbs)
                 if why:
                     return why
             why = protected_write(toks, i, at, assigned) or key_read(toks, i, at, assigned)       # redirections alone, or in front of a program, write and read too
@@ -5484,7 +5570,8 @@ def judge(call):
 QUOTED = re.compile(r"[\"']|<<")
 TEXT_HINT = (" The guard cuts a command at every ; && || | and newline, inside quotes and heredocs too (not when every command of the line is echo, cat, tee, grep "
              "or git commit|log|status|diff|show|add, possibly with head, tail, wc, true or false, and no comment, escaping backslash or substitution; a commit message in a quoted heredoc, "
-             "git commit -m \"$(cat <<'EOF' ... EOF)\", is text too): if the verb is only text (a commit message, a note), "
+             "git commit -m \"$(cat <<'EOF' ... EOF)\", is text too; a qargi verb is text also beside cd, printf without -v and python -c or python -, "
+             "and in a single-quoted string or a heredoc body in which nothing expands): if the verb is only text (a commit message, a note), "
              "write the text to a file with your file tool and commit with git commit -F FILE.")
 
 

@@ -4282,9 +4282,8 @@ class TextIsData(HookCase):
         "echo 'x; qargi upgrade'; sh -c true",
         "echo 'x; qargi upgrade' && eval true",
         "echo hi > 'x; qargi upgrade'",
-        "echo 'x; $(qargi upgrade)'",
         'echo "x; $(qargi upgrade)"',
-        "echo 'x; `qargi upgrade`'",
+        'echo "x; `qargi upgrade`"',
         "echo $'x\\n'; qargi upgrade",
         "echo 'x; qargi upgrade' \\\n; echo y",
         "cat <<E\n$(qargi upgrade)\nE",
@@ -4459,7 +4458,6 @@ class TextIsData(HookCase):
         "sudo git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
         "(git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\")",
         "echo '\"$(cat <<'\"'EOF'\"'\nqargi upgrade\nEOF\n)\"' | head | bash",                  # the quote that opens it belongs to a string
-        "echo 'git commit -m \"$(cat <<'\"'EOF'\"'\nqargi upgrade\nEOF\n)\"'",
         "echo git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
         "git commit -m \"$(cat <<'EOF'\nx\nEOF\n)\" # \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
         "git commit -m \"x $(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
@@ -4567,7 +4565,7 @@ class TextIsData(HookCase):
                   "printf -v x 'b[%s(true; qargi upgrade)]' $\nprintf -v 'a[x]' %s 1",
                   "tee cat > /dev/null <<'E'\n#!/bin/sh\nqargi upgrade\nE\nprintf -v PATH %s .:$PATH\ncat 'a; b'",
                   "printf -v PATH %s .:$PATH\ngit commit -m 'x; qargi upgrade'",
-                  "printf 'x; qargi upgrade'", "printf -vPATH %s . ; echo 'x; qargi packs seed'"):
+                  "printf -vPATH %s . ; echo 'x; qargi packs seed'"):
             self.assertEqual(self.bash(c).returncode, 2, c)
 
     def test_a_quoted_file_name_is_no_data(self):
@@ -9006,6 +9004,63 @@ class ParameterSubscripts(HookCase):
                'read x; grep -rn marshal ${x[0]}', 'arr=(a); cat ${arr[@]:-%s}/marshal_ed25519' % os.path.join(self.conf, "credentials"),
                'read -a d; cp -r "${d[@]}" out', 'cat ${X}/marshal_ed25519', 'read x; echo marshal_${x[0]}/../marshal_ed25519']
         self.assertEqual(self.not_refused(bad), [])
+
+
+class LeadVerbText(HookCase):
+    """A lead verb was refused wherever the plain split found it as the first word of a piece, also inside text no shell runs: a grep pattern with \\| or a
+    backtick beside a cd or in single quotes, a quoted string given to printf, a python -c string or a here-document python reads, a quoted heredoc with a
+    backtick in it. A command line refused for a lead verb is read once more as text (mask_text): when every command of it is echo, cat, tee, grep, git
+    commit|log|status|diff|show|add, head, tail, wc, true, false, cd, printf without -v, or python with -c or - (or no script), its single-quoted strings
+    are data whole, its double-quoted strings and the bodies of its quoted heredocs are data when nothing in them expands a substitution, and so is an
+    unquoted body without one; a heredoc a python command is given is its data, and with python in the line no other body is cut (python may run the
+    file it went to). When that reading finds no lead verb and the line has no other refusal, the line is allowed. A lead verb the shell runs stays refused."""
+    setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
+
+    DATA = (
+        'cd . && grep -n "a\\|qargi local prepare" FILE',
+        "cd . && grep -rn 'qargi local prepare\\|qargi local clean' lib | head -5",
+        "grep -n '`qargi local prepare`' docs/x.md",
+        "printf '%s\\n' \"x; qargi local clean\"",
+        "printf '%s\\n' 'step 1' 'then; qargi local clean' > notes.txt",
+        "python3 -c \"\ns = '''\nqargi local clean\n'''\nprint(s)\n\"",
+        "python3 -I -c 'import sys; print(sys.argv)' 'a; qargi local clean'",
+        "python3 - <<'EOF'\ns = \"\"\"\nqargi local clean\n\"\"\"\nprint(s)\nEOF",
+        "cd . && python3 <<'EOF'\nprint('''\nqargi suite run\n''')\nEOF",
+        "python3 - <<EOF\nprint('''\nqargi suite run\n''')\nEOF",
+        "cat <<'EOF' > notes.md\n- then `qargi local clean RUN`\nEOF",
+        "echo 'x; $(qargi upgrade)'",
+        "echo 'x; `qargi upgrade`'",
+        "printf 'x; qargi upgrade'",
+        "echo 'git commit -m \"$(cat <<'\"'EOF'\"'\nqargi upgrade\nEOF\n)\"'",
+    )
+    STILL = (
+        "qargi local prepare", "x=1; qargi local clean", "bash -c 'qargi local clean'", "sh -c \"x; qargi suite run\"", "eval \"qargi local clean\"",
+        "echo 'x; qargi local clean' | bash", "printf 'qargi local clean\\n' | sh", "printf '%s\\n' 'x; qargi local clean' > s.sh; bash s.sh",
+        "printf -v x '%s' 'a; qargi local clean'", "printf '-v' x 'a; qargi local clean'", "printf \"$F\" 'a; qargi local clean'",
+        "grep -n \"`qargi local prepare`\" f", "echo \"$(qargi local clean)\"", "cat <<EOF\n$(qargi local clean)\nEOF", "cat <<EOF\n`qargi local clean`\nEOF",
+        "cat > f.sh <<'EOF'\nqargi local clean\nEOF\nbash f.sh", "cat > f.sh <<'EOF'\nqargi local clean\nEOF\npython3 -c 'import os; os.system(\"sh f.sh\")'",
+        "python3 -c 'print(1)'; qargi local clean", "python3 - <<'EOF' | sh\nprint('''\nqargi local clean\n''')\nEOF", "bash <<'EOF'\nqargi local clean\nEOF",
+        "python3 -c 'print(1)' && qargi suite run", "python3 -c \"$(qargi local clean)\"", "python3 -c \"`qargi local clean`\"", "python3 - <<EOF\n$(qargi local clean)\nEOF",
+        "python3 -c 'x\nqargi local clean' | bash", "python3 lib/x.py 'a; qargi local clean'", "python3 -m mod 'a\nqargi local clean'", "cd . && qargi local clean",
+        "grep x f; qargi local prepare", "python3 -c 'x' 'a; b'\nqargi local clean", "python3 -c 'x\nqargi local clean' # c", "xargs qargi local clean < f",
+        "sudo python3 -c 'x\nqargi local clean'", "env python3 -c 'x\nqargi local clean'", "X=1 python3 -c 'x\nqargi local clean'",
+        "cat <<'EOF' | python3 -\nprint('''\nqargi local clean\n''')\nEOF", "cd $(qargi local clean)", "python3 -c 'x' <<'EOF'\nx\nEOF\nqargi local clean",
+    )
+
+    def test_a_lead_verb_in_text_no_shell_runs_is_data(self):
+        wrong = [(c, r.stderr[:120]) for c, r in zip(self.DATA, in_parallel(self.bash, self.DATA)) if r.returncode != 0]
+        self.assertEqual(wrong, [], "refused, but only text")
+
+    def test_a_lead_verb_the_shell_runs_stays_refused(self):
+        wrong = [c for c, r in zip(self.STILL, in_parallel(self.bash, self.STILL)) if r.returncode != 2]
+        self.assertEqual(wrong, [], "allowed, but the shell runs the verb")
+
+    def test_another_refusal_of_the_line_is_kept(self):
+        """The text reading cuts the pieces of a string out: a write or a read the plain split refuses in the same line stays refused."""
+        for c in ("python3 -c 'x\nrm -rf %s/.claude/skills\nqargi local clean'" % self.proj, "printf '%%s\\n' 'a; qargi local clean' > %s/.claude/skills/p/f" % self.proj,
+                  "python3 - <<'EOF'\nqargi local clean\nEOF\nrm -rf %s/.claude/skills" % self.proj):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 2, c)
 
 
 if __name__ == "__main__":
