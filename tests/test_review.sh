@@ -437,6 +437,14 @@ for fw in '/out/patches -maxdepth 1@could not list the patches of' "apply-in.@co
   git -C "$A" branch -D agent/readfind >/dev/null 2>&1
   $DA local clean "$R18" --discard >/dev/null 2>&1 || rm -rf "$R18"
 done
+# (3f) the lead's registry is read whole: a read of it that fails ends the verb that asked (reg_load), never reads as a registry with no run in it (a run not
+# found, not closed, with no scrub declared)
+LIBSH=${DA%/bin/qargi}/lib/lib.sh
+out=$(DA_NOSETUP=1 bash -c '. "$1"; reg_load; echo "read ${#LRUNS[@]} run(s)"' _ "$LIBSH" 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q '^read [1-9][0-9]* run(s)$' <<<"$out"; } && ok "(setup) reg_load reads the runs of the registry" || no "reg_load: rc=$rc $out"
+out=$(PATH="$T/failshim:$PATH" FAIL_JQ='fromjson? | select(type == "object" and (.run | type) == "string"' DA_NOSETUP=1 bash -c '. "$1"; reg_load; echo "read ${#LRUNS[@]} run(s)"' _ "$LIBSH" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -qF "could not read the lead's registry of runs $T/s/local-runs.jsonl: nothing was changed" <<<"$out" && ! grep -q '^read [0-9]' <<<"$out"; } \
+  && ok "a read of the registry that fails part way ends the verb, never reads as fewer runs" || no "reg_load read failure: rc=$rc $out"
 # (4) two applies of one run: the second is refused while the first is under way and touches nothing (it used to remove the first one's worktree and branch);
 # the first finishes. The first is held inside, right after its branch and worktree were made, by the shim.
 R12=$(newrun conc); id12=${R12##*/}; rec12=$T/s/apply/$id12.json

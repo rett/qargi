@@ -193,7 +193,9 @@ reg_load() {
   # of a run are read with one jq the first time one of them is asked for (_reg_fill).
   prog='fromjson? | select(type == "object" and (.run | type) == "string" and (.run | length) > 0) | [.run, tojson]'
   [ -z "${REG_BULK:-}" ] || prog+=" + ($_REG_FIELDS)"
-  r=$(jq -Rr "$prog | @tsv" "$f" 2>/dev/null) || r=''   # a command substitution and a here-string: mapfile reads a pipe a byte at a time, three times slower
+  # a command substitution and a here-string: mapfile reads a pipe a byte at a time, three times slower. A read that fails ends the verb: a registry that
+  # cannot be read is never taken for one with no run in it (a run not found, a run not closed, no scrub declared), and nothing is changed on such a read.
+  r=$(jq -Rr "$prog | @tsv" "$f" 2>/dev/null) || fail "could not read the lead's registry of runs $f: nothing was changed"
   [ -n "$r" ] || return 0
   mapfile -t ROWS <<<"$r"
   for i in "${!ROWS[@]}"; do

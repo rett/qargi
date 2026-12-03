@@ -12,6 +12,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The trailer policy of the take-in scrub fails when the list of the commits of the series, the message of a commit or the keys of `review.reject_trailers` cannot be read: a read that failed part way passed the commits and keys it had not read.
 - The take-in scrub fails when `review.scrub` or `review.trailer_policy` of the run cannot be read: a read that failed passed the run unscrubbed, or ran the part of the command that was read.
 - `qargi review check` (its scrub) and `qargi review apply` refuse when the list of the patches in `OUT/patches` cannot be read whole: a `find` that failed part way scrubbed or applied the patches it had listed alone.
+- A read of the lead's registry of runs (`local-runs.jsonl`) that fails ends the verb with nothing changed: it was taken for a registry with no run in it.
 
 ## [0.3.17] - 2026-12-02
 
