@@ -3742,7 +3742,7 @@ def brace_expand(word, limit=MAX_BRACE):
 
 
 TRIMMED = re.compile(r"\$\{\w+(?:%%?|##?)[^{}]*\}")       # ${NAME%PATTERN}, ${NAME%%PATTERN}, ${NAME#PATTERN}, ${NAME##PATTERN}: a part of the variable's own value
-PARAM_HEAD = re.compile(r"\$\{[!#]?(?:\w+|[@*#?!$-])(?:\[[^\]]*\])?(?::?[-+=?])?")   # the start of a parameter expansion: ${NAME}, ${NAME[@]}, ${PIPESTATUS[0]}, ${!NAME[@]}, ${#NAME[@]}, ${NAME:-, ${NAME[@]+, ${NAME:?; its subscript and operator are no glob
+PARAM_HEAD = re.compile(r"\$\{[!#]?(?:-?\w+|[@*#?!$-])(?:\[[^\]]*\])?(?::?[-+=?])?")   # the start of a parameter expansion: ${NAME}, ${NAME[@]}, ${PIPESTATUS[0]}, ${!NAME[@]}, ${#NAME[@]}, ${NAME:-, ${NAME[@]+, ${NAME:?, and ${-NAME[@]} (key_named's mark of a name the line makes unknown); its subscript and operator are no glob
 
 
 UNREAD = re.compile(r"[$`]|[?*+@!]\(")                    # in a word: a variable, a substitution (both forms) or an extglob pattern, which makes a name the guard does not know

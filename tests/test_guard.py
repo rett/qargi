@@ -8987,5 +8987,26 @@ class LeadScriptsDirect(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
 
+class ParameterSubscripts(HookCase):
+    """key_named reads a name the line makes unknown (read, mapfile, an array or a substitution assigned on the line, a sourced file) as ${-NAME...}, a word
+    no environment expands; PARAM_HEAD, which tells a parameter's subscript and operator from a glob, did not read that mark, so the [0] or [@] of
+    ${PIPESTATUS[0]}, ${arr[@]} and ${arr[@]+...} was read as a glob that could reach the signing key: `arr=(a b); for x in "${arr[@]}"; do ...; done`
+    near the word marshal was refused. A subscript of such a name is no glob; a word that could name the key stays refused."""
+    setUp, tearDown, env, call, not_refused, not_allowed, table = (ThirdReview.setUp, ThirdReview.tearDown, ThirdReview.env, ThirdReview.call,
+                                                                   ThirdReview.not_refused, ThirdReview.not_allowed, ThirdReview.table)
+
+    def test_a_subscript_of_a_name_the_line_makes_unknown_is_no_glob(self):
+        ok = ['arr=(a b); for x in "${arr[@]}"; do python3 tests/test_marshal.py "$x"; done', 'arr=(a b); echo "${arr[@]}" marshal',
+              'arr=(a b); echo ${arr[@]+"${arr[@]}"} marshal', 'arr=(marshal sign); for x in "${arr[@]}"; do python3 "tests/test_$x.py"; done',
+              '. ./env.sh; python3 tests/test_marshal.py | tail -1; echo "${PIPESTATUS[0]}"', 'read -a arr; for x in "${arr[@]}"; do echo "$x"; done; grep -c marshal log',
+              'mapfile -t arr < f; for x in "${arr[@]}"; do echo marshal "$x"; done', 'x=$(cmd); echo ${x[0]} marshal', 'read -a t; echo "${t[*]}" "${#t[@]}" marshal']
+        self.assertEqual(self.not_allowed(ok), [])
+        bad = ['read x; cat %s/${x[0]}' % os.path.join(self.conf, "credentials"), 'read x; cat %s/${x}' % os.path.join(self.conf, "credentials"),
+               'arr=(a); for x in "${arr[@]}"; do cat %s/$x; done' % os.path.join(self.conf, "credentials"), 'read d; cat ${d}/marshal_ed25519',
+               'read x; grep -rn marshal ${x[0]}', 'arr=(a); cat ${arr[@]:-%s}/marshal_ed25519' % os.path.join(self.conf, "credentials"),
+               'read -a d; cp -r "${d[@]}" out', 'cat ${X}/marshal_ed25519', 'read x; echo marshal_${x[0]}/../marshal_ed25519']
+        self.assertEqual(self.not_refused(bad), [])
+
+
 if __name__ == "__main__":
     unittest.main()
