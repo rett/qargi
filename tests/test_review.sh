@@ -791,6 +791,17 @@ R48=$(newrun rejprep2); addtrailer "$R48" 'X-Note: later'
 out=$($DA review check "$R48/out" 2>&1); rc=$?
 { [ $rc = 0 ] && grep -qx 'scrub: ok' <<<"$out" && [ "$(jq -c --arg r "$(readlink -f "$R48")" 'select(.run == $r) | .answers.review.reject_trailers' "$T/s/local-runs.jsonl")" = '["Change-Id"]' ]; } \
   && ok "a run prepared after the answer changed takes the new list" || no "second prepared run: rc=$rc $out"
+# a read of the trailer policy that fails part way (the stub passes on the first record only and exits 3) fails the scrub: the list of the commits of the series,
+# the message of a commit and the keys of review.reject_trailers. The second commit carries a trailer the list names; it was passed when only the part was read
+setans '.review.trailer_policy = "reject" | .review.reject_trailers = ["Change-Id", "Signed-off-by"]'
+for fk in 'GIT@rev-list --reverse@could not list the commits of the series' 'GIT@log -1 --format=%B@could not read the message of' 'JQ@.[]? | tostring@could not read review.reject_trailers'; do
+  IFS=@ read -r ftool fwant fsay <<<"$fk"
+  R49=$(newrun readtrail); addtrailer "$R49" 'Signed-off-by: A <a@example.net>'
+  out=$(env PATH="$T/failshim:$PATH" "FAIL_$ftool=$fwant" $DA review check "$R49/out" 2>&1); rc=$?
+  { [ $rc = 1 ] && [ "$(scrubs "$out")" = 1 ] && grep -q "^scrub: FAIL $fsay" <<<"$out" && [ ! -e "$T/s/scrub_ok/${R49##*/}" ]; } \
+    && ok "a $fwant that fails part way fails the trailer policy, and leaves no pass recorded" || no "trailer read $fwant: rc=$rc $out"
+  $DA local clean "$R49" --discard >/dev/null 2>&1 || rm -rf "$R49"
+done
 setans '.review.trailer_policy = "none"'
 # a report-only run (no patches) is not scrubbed
 setans '.review.scrub = "exit 1"'; mkdir -p "$T/rep2"; printf '# Findings\n\nnone\n\n# Checked\n\nnothing\n\nverdict: accept\n' > "$T/rep2/report.md"; printf '{"status":"DONE","commits":[]}\n' > "$T/rep2/manifest.json"

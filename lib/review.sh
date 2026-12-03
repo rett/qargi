@@ -62,17 +62,19 @@ scrub_declared() {
 # scrub_trailer_hit MESSAGE -> prints "LINE:TEXT<TAB>WHY" for the first line of the commit message that the trailer policy rejects (the built-in two: a co-author
 # and a generated-with trailer; then each key of review.reject_trailers, a trailer key of letters, digits and hyphens where * stands for any run of them), the
 # line counted from the first line of the message; prints nothing when none is. A key that is no such thing is not guessed at: it is a hit that says so.
+# Returns 1 when the keys cannot be read: a read that failed never means a list with no key.
 scrub_trailer_hit() {
-  local hit k ere
+  local hit k ere keys
   hit=$(grep -inE -m1 '^[^[:alnum:]]*(co-authored-by[[:space:]]*:|generated[ -](with|by)([^[:alnum:]]|$))' <<<"$1" || true)
   if [ -n "$hit" ]; then printf '%s\treview.trailer_policy is reject\n' "$hit"; return 0; fi
+  keys=$(jq -r '.[]? | tostring' <<<"$SCRUB_EXTRA" 2>/dev/null) || return 1
   while IFS= read -r k; do
     [ -n "$k" ] || continue
     if ! [[ $k =~ ^[A-Za-z0-9*-]+$ ]]; then printf '1:%s\treview.reject_trailers has an entry that is no trailer key\n' "$k"; return 0; fi
     ere=${k//\*/[A-Za-z0-9-]*}
     hit=$(grep -inE -m1 "^[^[:alnum:]]*($ere)[[:space:]]*:" <<<"$1" || true)
     if [ -n "$hit" ]; then printf '%s\treview.reject_trailers names %s\n' "$hit" "$k"; return 0; fi
-  done < <(jq -r '.[]? | tostring' <<<"$SCRUB_EXTRA" 2>/dev/null)
+  done <<<"$keys"
   return 0
 }
 # scrub_first_lines TEXT -> the first three non-empty lines of TEXT on one line, joined with ' | ', control characters dropped, at most 300 characters
@@ -92,7 +94,7 @@ scrub_run() {
   return "$rc"
 }
 scrub_in() {
-  local run=$1 out=$2 tmp=$3 files=$4 repo base sha tip c hit why text rc=0 p
+  local run=$1 out=$2 tmp=$3 files=$4 repo base sha tip c hit why text rc=0 p revs msg
   local -a patches=() cmd
   repo=$(reg_get "$run" repo); base=$(reg_get "$run" base)
   [ -n "$repo" ] || { echo "scrub: FAIL the registry names no local repository for the run"; return 1; }
@@ -114,15 +116,20 @@ scrub_in() {
       echo "scrub: FAIL $(basename "$p") does not apply on ${sha:0:12}"; return 1
     fi
   done
-  tip=$(git -C "$tmp/t" rev-parse HEAD)
+  tip=$(git -C "$tmp/t" rev-parse --verify -q HEAD) || { echo "scrub: FAIL could not read the tip of the applied series"; return 1; }
   if [ "$SCRUB_TRAILERS" = reject ]; then
+    # the commits are listed whole, and each message is read, before a verdict: a list or a message that cannot be read fails the scrub, never passes as empty
+    revs=$(git -C "$tmp/t" rev-list --reverse "$sha..$tip") \
+      || { echo "scrub: FAIL could not list the commits of the series (${sha:0:12}..${tip:0:12}) for the trailer policy"; return 1; }
     while IFS= read -r c; do
-      hit=$(scrub_trailer_hit "$(git -C "$tmp/t" log -1 --format=%B "$c")")
+      [ -n "$c" ] || continue
+      msg=$(git -C "$tmp/t" log -1 --format=%B "$c") || { echo "scrub: FAIL could not read the message of ${c:0:12} for the trailer policy"; return 1; }
+      hit=$(scrub_trailer_hit "$msg") || { echo "scrub: FAIL could not read review.reject_trailers for the trailer policy"; return 1; }
       if [ -n "$hit" ]; then
         why=${hit#*$'\t'}; hit=${hit%%$'\t'*}
         echo "scrub: FAIL $why: ${c:0:12} line ${hit%%:*} of its message carries \"$(scrub_first_lines "${hit#*:}")\""; return 1
       fi
-    done < <(git -C "$tmp/t" rev-list --reverse "$sha..$tip")
+    done <<<"$revs"
   fi
   if [ -n "$SCRUB_CMD" ]; then
     if [ "$(jq -r 'type' <<<"$SCRUB_CMD")" = array ]; then mapfile -d '' -t cmd < <(jq -j '.[], "\u0000"' <<<"$SCRUB_CMD")
