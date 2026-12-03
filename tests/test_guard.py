@@ -3948,6 +3948,27 @@ class TrimmedExpansions(HookCase):
             r = self.bash(c.replace("%s", cred), work=plain)
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
+    def test_a_name_given_more_than_32_values_is_unknown_for_the_key_too(self):
+        """The values a line gives a name in plain words count for the read of the key up to MAX_VALUES (32), as in the table for a write: a name given more
+        is out of both and unknown, so a read through it is refused as one through a directory the guard cannot name, whichever value is the credentials
+        directory."""
+        def check():
+            G = self.J.m
+            out = []
+            for n in (G.MAX_VALUES, G.MAX_VALUES + 1):
+                t = G.line_assignments("for work in %s; do :; done; read work" % " ".join("v%d" % k for k in range(n)))
+                out.append((n, "work" in t.reads, G.unknown_name(G.VARIABLE.match("$work"), t)))
+            return out
+        self.assertEqual(self.J.run(check), [(32, True, True), (33, False, True)])
+        cred = self.credentials()
+        plain = os.path.join(self.t, "plain")
+        os.makedirs(plain)
+        for n in (31, 32):
+            c = "for work in %s %s; do cat $work/marshal_ed25519; done" % (" ".join("v%d" % k for k in range(n)), cred)
+            r = self.bash(c, work=plain)
+            self.assertEqual(r.returncode, 2, (n, r.stderr))
+            self.assertIn("signing key", r.stderr, n)
+
     def test_a_word_the_guard_cannot_read_is_not_said_to_read_the_key(self):
         """A variable, a substitution or an extglob pattern after a path in the credentials directory is refused because the guard cannot tell what it names: the reason
         says so and how to write the command (a literal name), not that the command would read the key. A glob or a plain name that does reach the key says it would."""
