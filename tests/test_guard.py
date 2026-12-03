@@ -9039,6 +9039,23 @@ class SubstitutionInPrefix(HookCase):
                         "X=$(date +%s) python3 tests/x.py", "echo \"$(git status --short | wc -l)\" files"))
         self.assertEqual(self.not_allowed(ok), [])
 
+    def test_the_word_for_a_substitution_reads_no_variable(self):
+        """The reading of commit 7 put $Q_ for a substitution, a name an environment (or the line) can set: with Q_ naming a protected file in the
+        environment `touch $(printf note)` was refused, and with Q_=build `X=$(echo a) rm -rf PROJ/.claude/$(echo skills)` read that word as build. The
+        word for a substitution is a marker no environment and no assignment gives a value."""
+        e = self.env
+        for value in (self.targets["packs"], "build", self.top):
+            def with_q(v=value):
+                got = e()
+                got["Q_"] = v
+                return got
+            self.env = with_q
+            with self.subTest(value=value):
+                self.assertEqual(self.not_allowed(["touch $(printf note)", "X=$(echo a b) ls"], self.clone), [])
+                self.assertEqual(self.not_refused(self.fill(("X=$(echo a) rm -rf {proj}/.claude/skills", "Q_=build; X=$(echo a b) rm -rf {proj}/.claude/skills"))), [])
+        self.env = e
+        self.assertNotIn("$", self.J.run(lambda: self.J.m.subst_held("X=$(echo a) rm")))
+
 
 class LeadVerbText(HookCase):
     """A lead verb was refused wherever the plain split found it as the first word of a piece, also inside text no shell runs: a grep pattern with \\| or a

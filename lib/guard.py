@@ -1156,7 +1156,7 @@ def passes(command):
     return tuple(out)
 
 
-SUBST_WORD = "$Q_"                                          # what subst_held puts for a substitution: a variable no environment sets, so a word it is in is one the guard cannot read (short: no longer than the shortest substitution)
+SUBST_WORD = "`"                                            # what subst_held puts for a substitution: a lone backtick, which no environment and no assignment gives a value (a $NAME could be one), so a word it is in is one the guard cannot read (unresolved_at, UNREAD); one character, no longer than any substitution
 
 
 def subst_close(text, j, quoted):
