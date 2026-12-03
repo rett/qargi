@@ -1,0 +1,22 @@
+{
+ "purpose": "qargi 0.3.18: guard unresolved-value holes and false positives, checked reads and staging in review/lib, Python registry writers, release changelog/site checks",
+ "started": "2026-12-03T15:50:52Z",
+ "goal": "qargi 0.3.18: guard unresolved-value holes and false positives, checked reads and staging in review/lib, Python registry writers, release changelog/site checks",
+ "plan": "",
+ "note": "",
+ "status": "active",
+ "lead": {
+  "id": "d58d54383df2ace617bc21e9ee9b73f8",
+  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
+  "since": "2026-12-03T15:50:52Z",
+  "worktree": "2cdb56d93550c225"
+ },
+ "renewed_at": "2026-12-03T15:50:52Z",
+ "finished_at": null,
+ "updated_by": "d58d54383df2ace617bc21e9ee9b73f8",
+ "record": 2,
+ "rev": 1,
+ "updated_at": "2026-12-03T15:50:52Z",
+ "feature": "release-0318",
+ "project": "qargi"
+}
