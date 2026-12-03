@@ -1772,15 +1772,6 @@ case $verb in
     ftmp=$(mktemp -d "$DA_STATE/.release-chk.XXXXXX")
     if [ "$VFILE" != none ]; then
       if [ -f "$REPO/$VFILE" ] || g cat-file -e "$BR:$VFILE" 2>/dev/null; then g show "$BR:$VFILE" 2>/dev/null | grep -qx "$VER" || { rm -rf "$ftmp"; die "$BR does not carry $VFILE $VER"; }; fi
-    elif g cat-file -e "$BR:CHANGELOG.md" 2>/dev/null; then   # no version file: the changelog's heading is where the version is written
-      g show "$BR:CHANGELOG.md" > "$ftmp/changelog"
-      python3 -I "$RL" has-section "$ftmp/changelog" "$VER" "$af" || { rm -rf "$ftmp"; die "release.version_file is none and the CHANGELOG.md of $BR has no released section for $VER (release.changelog.released)"; }
-    fi
-    # the merges into master and develop are held to the released section of the branch (finish_changelog): a release branch whose CHANGELOG.md lacks it (the first commit
-    # of the branch, release start, dates it) would have nothing to hold them to, so a merge that drops the file or the unreleased entries would pass. A hotfix is checked below
-    if [ "$VFILE" != none ] && [ "$KIND" = release ] && g cat-file -e "$BR:CHANGELOG.md" 2>/dev/null; then
-      g show "$BR:CHANGELOG.md" > "$ftmp/changelog"
-      python3 -I "$RL" has-section "$ftmp/changelog" "$VER" "$af" || { rm -rf "$ftmp"; die "the CHANGELOG.md of $BR has no released section for $VER (release.changelog.released; release start dates it in the first commit of the branch), so the changelog of the merges into master and develop cannot be held to it: nothing was changed. Restore the dated section with the notes of $VER on $BR (qargi release fix $VER makes the worktree), commit, push, then plan the finish again"; }
     fi
     # a hotfix brings its own changelog entries (start may have added the heading empty): the section of the version must hold some, whatever the layout.
     # A normal release was checked at start; a branch with no CHANGELOG.md is not checked
@@ -1794,6 +1785,16 @@ case $verb in
       fi
     fi
     fragments_check "$h"   # with release.changelog.fragments: none may be left at the head, and the released section must have notes
+    # the released section of the changelog: with no version file the changelog's heading is where the version is written; for a release the merges into master and develop
+    # are held to it (finish_changelog), and a release branch whose CHANGELOG.md lacks it (the first commit of the branch, release start, dates it) would have nothing to
+    # hold them to, so a merge that drops the file or the unreleased entries would pass. A hotfix with a version file was checked above; with the changelog fragments answer
+    # fragments_check refused a missing section with its own code
+    if { [ "$VFILE" = none ] || [ "$KIND" = release ]; } && g cat-file -e "$BR:CHANGELOG.md" 2>/dev/null; then
+      g show "$BR:CHANGELOG.md" > "$ftmp/changelog"
+      if [ "$VFILE" = none ]; then nosec="release.version_file is none and the CHANGELOG.md of $BR has no released section for $VER (release.changelog.released)"
+      else nosec="the CHANGELOG.md of $BR has no released section for $VER (release.changelog.released; release start dates it in the first commit of the branch), so the changelog of the merges into master and develop cannot be held to it: nothing was changed. Restore the dated section with the notes of $VER on $BR (qargi release fix $VER makes the worktree), commit, push, then plan the finish again"; fi
+      python3 -I "$RL" has-section "$ftmp/changelog" "$VER" "$af" || { rm -rf "$ftmp"; die "$nosec"; }
+    fi
     # a manual page that leaves with an empty .TH date or version (a regenerated page that lost what `start` set) is not released
     emptyth=''
     while IFS= read -r mp; do
