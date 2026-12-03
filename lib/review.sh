@@ -768,6 +768,9 @@ case $verb in
     reg_load; [ -z "$(reg_get "$RUN" closed)" ] || die "this run was closed ($(reg_get "$RUN" closed_by)): its patches were applied by hand. qargi local clean $RUN removes it; nothing was applied"
     WIDENED=$(widened_of "$RUN")   # the paths qargi review widen added to the run's SCOPE (the lead's registry line), [] for none
     QARGI_SCOPE_WIDENED=$WIDENED python3 -I "$lib/review_check.py" "$SRC/out" || die "review check refuses $SRC/out: nothing was applied"
+    # the product's patches are listed, the listing checked, before local verify saves it and marks the run verified (RUN/verified, the registry): a listing that
+    # fails refuses here, and the run stays as it was
+    patch_list PRESRC "$SRC/out/patches" 2>/dev/null || fail "could not list the patches of $SRC/out/patches: nothing was applied"
     if [ -n "$SAVED" ]; then "$lib/local.sh" verify --saved "$SAVED" || die "local verify refuses the saved copy $SAVED: nothing was applied"
     else "$lib/local.sh" verify "$RUN" || die "local verify refuses $RUN: nothing was applied"; fi
     if [ "$LC_SCHEMA" = true ]; then

@@ -463,6 +463,13 @@ for fw in '/out/patches -maxdepth 1@could not list the patches of' "apply-in.@co
   { [ $rc = 1 ] && grep -qF "${fw#*@}" <<<"$out" && grep -q 'nothing was applied' <<<"$out" && ! git -C "$A" rev-parse -q --verify agent/readfind >/dev/null \
     && [ ! -e "$T/s/apply/$id18.json" ] && [ ! -e "$R18/applied" ] && [ -z "$(find "$T/s" -maxdepth 1 -name "apply-*.$id18.*")" ]; } \
     && ok "a find over ${fw%%@*} that fails part way refuses the apply and changes nothing" || no "apply find ${fw%%@*}: rc=$rc $out"
+  # the run's own patches are listed before local verify: a refusal there leaves the run unverified (no RUN/verified, no saved copy, no mark in the registry)
+  if [ "${fw%%@*}" = '/out/patches -maxdepth 1' ]; then
+    { [ ! -e "$R18/verified" ] && [ ! -e "$T/s/runs/$id18" ] \
+      && [ "$(jq -r --arg r "$(readlink -f "$R18")" 'select(.run == $r) | has("verified")' "$T/s/local-runs.jsonl")" = false ]; } \
+      && ok "and the run stays unverified: no RUN/verified, no saved copy, no verified mark in the registry" \
+      || no "verified state after a refused listing: $(ls "$R18" 2>&1 | tr '\n' ' '); saved: $(ls -d "$T/s/runs/$id18" 2>&1); row: $(jq -c --arg r "$(readlink -f "$R18")" 'select(.run == $r) | .verified' "$T/s/local-runs.jsonl")"
+  fi
   git -C "$A" branch -D agent/readfind >/dev/null 2>&1
   $DA local clean "$R18" --discard >/dev/null 2>&1 || rm -rf "$R18"
 done

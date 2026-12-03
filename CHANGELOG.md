@@ -20,6 +20,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi review check` fails an `OUT/patches` that is a link or not a directory: it read the patches through a link below which `qargi review apply` and the scrub list nothing, and took a `patches` that is a file for a run with no patches.
 - The record of a passing take-in scrub is versioned and names only a series hashed whole: a record an earlier version wrote, or one made while the patches could not be listed, could let `qargi review apply` of a run without a lifecycle record skip the scrub.
 - A `review.scrub` list runs through a fixed executable with its words as arguments: a first word with a `=` in it (`./scrub=release`) was taken for an environment assignment, nothing ran and the scrub passed.
+- `qargi review apply` lists the patches of the run before `qargi local verify` marks it verified: a listing that failed refused the apply but left the run verified (`RUN/verified`, the saved copy, the mark in the registry).
 
 ## [0.3.17] - 2026-12-02
 
