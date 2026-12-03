@@ -1588,30 +1588,32 @@ def system_program(name):
 def fresh_names(command):
     """The names that hold a directory mktemp -d has just made when a mkdir of the line runs, each with the directories mktemp makes it in (mktemp_places):
     only on a line that is nothing but NAME=$(mktemp -d ...) and mkdir commands of plain words (no glob, no other substitution, no operator), joined by ; && or a
-    newline, where the name is set once, before every mkdir that names it. Such a line has no command that could give the name another value (read, let, eval,
+    newline, where the name is set once, unconditionally, before every mkdir that names it. Such a line has no command that could give the name another value (read, let, eval,
     a function, a subshell), so a mkdir below it makes names in a directory that holds nothing yet. A mktemp that fails leaves the name empty (fresh_below
     judges that too); a mktemp that is not the system's (an exported function, a mktemp on the PATH the member can write) makes no fresh directory."""
     none = types.MappingProxyType({})
     text, steps, pos = command.strip().rstrip(";").rstrip(), [], 0
+    conditional = False
     while True:
         m = FRESH_STEP.match(text, pos)
         if not m:
             return none
-        steps.append(m)
+        steps.append((m, conditional))
         if m.end() == len(text):
             break
         sep = FRESH_SEPARATOR.match(text, m.end())
         if not sep or sep.end() == m.end():
             return none
         pos = sep.end()
+        conditional = sep.group().strip() == "&&"
     if any(k.startswith("BASH_FUNC_") for k in os.environ) or not system_program("mktemp"):
         return none
     fresh, seen, used = {}, set(), set()
-    for m in steps:
+    for m, conditional in steps:
         if m.group(1):
             name, places = m.group(1), mktemp_places(m.group(3))
-            if name in seen or places is None:
-                used.add(name)                                # set twice, or not to a directory mktemp makes
+            if conditional or name in seen or places is None:
+                used.add(name)
             seen.add(name)
             fresh[name] = places
         else:

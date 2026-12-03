@@ -28,6 +28,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The member guard takes every variable as unknown on a line that sources a file (`.`, `source`), which may set any of them: with `X=foo` in the environment `. ./f; rm -rf PROJ/.claude/$X` was allowed. A target whose head holds nothing protected (`. ./f; rm -rf build/$X`) stays allowed.
 - The member guard judges a pathspec of `git rm`, `clean`, `checkout`, `restore` and `mv` whose class holds a range that descends (`[p-a]`, `[E-\A]`) as the glob of its literal head: git still matches the first member of such a range, so `git rm -- 'READM[E-\A].md'` removes `README.md`, while the guard read the range as one that matches nothing and found that the pathspec took nothing.
 - The member guard judges a read through a name that the line sets from input or by name (`read`, `mapfile`, `printf -v` ...), or through any name on a line that sources a file, as a read through a directory it cannot name, not through the value the environment gives the name: with `work=DIR` in the environment `read work; cat $work/marshal_ed25519` was judged as a read of `DIR/marshal_ed25519` and allowed.
+- The member guard applies the fresh-directory exception to `mkdir` only when the shell reaches the `mktemp` assignment unconditionally. An assignment after `&&` may be skipped, and a line containing the `||` operator is also ineligible.
 
 ## [0.3.16] - 2026-12-02
 

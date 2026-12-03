@@ -4896,6 +4896,16 @@ class Segments(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
+    def test_only_unconditional_mktemp_assignments_are_fresh(self):
+        assignment = "d=$(mktemp -d)"
+        for separator in (" && ", " &&\n", " || "):
+            with self.subTest(separator=separator):
+                self.assertNotIn("d", self.G.fresh_names("mkdir build" + separator + assignment + "; mkdir output"))
+        for separator in ("; ", "\n"):
+            with self.subTest(separator=separator):
+                names = self.G.fresh_names("first=$(mktemp -d)" + separator + assignment + " && mkdir output")
+                self.assertEqual(set(names), {"first", "d"})
+
     def test_the_line_is_cut_at_every_separator_whatever_the_quotes(self):
         G = self.G
         texts = [t.strip() for t in G.segments('git commit -m "a; qargi upgrade" && ls | wc & sleep 1\nls')]
