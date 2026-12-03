@@ -29,16 +29,19 @@ git() { command git "$@" 7>&-; }
 # run directory: marshal_refs.in_member_run) or in the TMP the lead's registry names for a run. A test that cannot be made counts as a member's: the lead-only effects
 # of a check (the lease, the history, the scrub) are skipped, never done on a doubt.
 member_call() {
-  local mrc=0 here t
+  local mrc=0 here t tmps
   [ -z "${QARGI_MEMBER_RUN:-}" ] || return 0
   python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 1)' "$(dirname "$0")" 2>/dev/null || mrc=$?
   [ "$mrc" = 1 ] || return 0
   here=$(pwd -P 2>/dev/null) || return 0
   [ -f "$DA_STATE/local-runs.jsonl" ] || return 1
+  # the TMPs of the registry, read whole first: a read that fails is a test that cannot be made (a member's), never a registry with no TMP in it
+  tmps=$(jq -Rr 'fromjson? | select(type == "object") | .tmpdir | strings | select(startswith("/"))' "$DA_STATE/local-runs.jsonl" 2>/dev/null) || return 0
   while IFS= read -r t; do
+    [ -n "$t" ] || continue
     t=$(readlink -m -- "$t" 2>/dev/null) && [ -n "$t" ] || continue
     case $here in "$t"|"$t"/*) return 0;; esac
-  done < <(jq -Rr 'fromjson? | select(type == "object") | .tmpdir | strings | select(startswith("/"))' "$DA_STATE/local-runs.jsonl" 2>/dev/null)
+  done <<<"$tmps"
   return 1
 }
 
