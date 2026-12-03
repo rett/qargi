@@ -193,7 +193,9 @@ with p unknown: only the names after it are judged, tail_meets), a read of a pat
 (a variable the line does not assign in plain words and the hook's environment lacks, or one set from a command substitution, d=$(...), when the name after it does not
 start with marshal_ or the variable is the whole word; a name the line gives more than 32 values, a loop over more words than that, is unknown in the same way; a name produced by a command substitution, cat $(echo ...), or by an echo piped to xargs).
 A name the line assigns in plain words is taken for those values only as far as the line's own text goes: read, printf -v, a nameref, declare -l, select and word splitting can change it, which is why a cd through it
-leaves the directory unknown. The guard is best-effort and cannot resolve every shell construct.
+leaves the directory unknown. A name read, mapfile, readarray, getopts, select, printf -v, a nameref (declare -n) or a for with no `in` sets on the line is unknown
+on that line (set_unread), not the environment's: a write target or a cd through it is judged as one through a variable the guard cannot resolve.
+The guard is best-effort and cannot resolve every shell construct.
 Reading a Bash command (passes(), segments()): a word quoted $'...' (ANSI-C) or $"..." is read as the plain string it stands for (ansi_c); then the plain, conservative split. The line is cut at every ; && || | & and newline whatever the quotes, a comment
 or a heredoc body, so a refused verb is found wherever a command could start, and it is refused as text too: `git commit -m "Docs; qargi packs seed" && make` is
 refused, and a member writes a message to a file with its file tool and commits with `git commit -F FILE`. The one narrowing (mask_data(), for the verbs that change
@@ -1452,6 +1454,32 @@ class Assigned(dict):
 ASSIGN_WORD = re.compile(r"([A-Za-z_]\w*)(\+?)=(.*)\Z", re.S)
 VARIABLE = re.compile(r"\$(?:\{(\w+)[^{}]*\}|(\w+))")
 ASSIGN_BUILTINS = ("export", "declare", "typeset", "local", "readonly")
+NAME_WORD = re.compile(r"[A-Za-z_]\w*\Z")
+
+
+def set_unread(toks, i):
+    """The names the command at toks[i] gives a value the guard cannot read, from its input or by name: every name among the words of read (REPLY with
+    none), mapfile and readarray (and MAPFILE), getopts (and OPTARG, OPTIND), the name of select and of a for with no `in` (the arguments), the name after
+    printf -v, and every name a declare, typeset, local, export or readonly with -n makes a reference to another. A word that is the value of an option
+    (a delimiter, a prompt) is taken for a name when it reads as one: the guard then refuses a little more."""
+    prog = os.path.basename(toks[i]) if i < len(toks) else ""
+    args = list(toks[i + 1:])
+    names = [t for t in args if NAME_WORD.match(t)]
+    if prog == "read":
+        return names or ["REPLY"]
+    if prog in ("mapfile", "readarray"):
+        return names + ["MAPFILE"]
+    if prog == "getopts":
+        return names + ["OPTARG", "OPTIND"]
+    if prog == "select":
+        return names[:1]
+    if prog == "for":
+        return args[:1] if args and NAME_WORD.match(args[0]) and (len(args) < 2 or args[1] != "in") else []
+    if prog == "printf":
+        return [args[k + 1] if t == "-v" else t[2:] for k, t in enumerate(args) if (t == "-v" and k + 1 < len(args)) or (t.startswith("-v") and len(t) > 2)]
+    if prog in ASSIGN_BUILTINS and any(t.startswith("-") and "n" in t[1:] for t in args):
+        return [m.group(1) for m in map(ASSIGN_WORD.match, args) if m] + names
+    return []
 MAX_VALUES = 32                                              # the values the line gives one name, at most (a name it gives more is unknown from then on, as a variable the guard cannot read is)
 MAX_VALUE_LEN = 16384                                        # the length of a value built from other variables, at most (no path is longer than 4096): a chain of assignments that builds on the one before then costs a bounded text at each step, so the whole line costs time in proportion to its length
 
@@ -1477,7 +1505,8 @@ def with_assigned(word, assigned, skip=()):
 def line_assignments(command):
     """The variables a command line sets in plain words, for the checks that read a name through a variable: NAME=VALUE in front of a command or after export, declare,
     typeset, local and readonly, NAME+=VALUE, and the variable of `for NAME in WORDS`. A value that holds a substitution or is an array is left out (the name stays
-    unresolved, and key_named refuses a path it is placed in). The order is not followed: a name used before the line assigns it still stands for the value, which
+    unresolved, and key_named refuses a path it is placed in), and so is a name the line sets from input or by name (set_unread: read, mapfile, printf -v,
+    declare -n ...), which stays in names and out of the table. The order is not followed: a name used before the line assigns it still stands for the value, which
     refuses a little more and misses nothing.
     The values are resolved once, in the order of the line: the table holds, for each name, the values it stands for with the names in them already replaced, so a chain
     (`x2=$x1/b; x3=$x2/b ...`) costs one step per assignment and not one per link behind it. A name has at most MAX_VALUES values (a name the line gives more, a loop over
@@ -1519,6 +1548,10 @@ def line_assignments(command):
             if prog == "for" and len(toks) > i + 2 and toks[i + 2] == "in" and re.fullmatch(r"[A-Za-z_]\w*", toks[i + 1]):
                 for t in toks[i + 3:]:
                     add(toks[i + 1], False, t, True)
+            for name in set_unread(toks, i):                  # read X, mapfile X, printf -v X, for X (no in), declare -n X=Y: a value from input or by name
+                plain.add(name)
+                opaque.add(name)
+                table.pop(name, None)
     for name in opaque:                                       # a name any assignment gives a value it cannot read stays unresolved (d=src; d=$(cmd); cat $d/marshal_x)
         table.pop(name, None)
     table.loops = frozenset(looped - plain)
@@ -1555,7 +1588,8 @@ def moved(dirs, args, certain, visited, cdpath=False, assigned=None):
     target = ops[0] if ops else "~"
     targets = with_assigned(target, assigned, assigned.loops if assigned else ())
     unknown = (any(UNKNOWN.search(expand_path(t)) for t in targets) or cdpath or targets != [target]      # a value the line gave is a guess (read, printf -v, declare -n, select or word splitting can change it), so the unknown directory stays
-               or any(operated(m) for m in VARIABLE.finditer(target)))                   # ${X#foo}, ${X%x}: not the value of X, whatever the environment gives it
+               or any(operated(m) for m in VARIABLE.finditer(target))                    # ${X#foo}, ${X%x}: not the value of X, whatever the environment gives it
+               or any((m.group(1) or m.group(2)) in getattr(assigned, "names", ()) and (m.group(1) or m.group(2)) not in assigned for m in VARIABLE.finditer(target)))   # read X, d=$(cmd): a value the line gives it that the guard cannot read, not the environment's
     certain = certain and len(ops) <= 1 and not target.startswith("-") and not unknown and len(targets) == 1
     new = [UNKNOWN_DIR] if unknown else []                    # the shell is in a directory the guard cannot name: relative writes are refused there (unknown_dir_refusal)
     for d in dirs:

@@ -8627,6 +8627,34 @@ class UnresolvedTargets(HookCase):
                         "rm -rf {proj}/.claude/${{X:?}}", "rm -rf {proj}/.claude/\"${{X?no X}}\"", "rm -rf ${{C:?}}/x", "cd \"${{C:?set C, e.g. /a/b_c-1.2: a dir}}\" && rm -rf build"))
         self.assertEqual(self.not_allowed(ok), [])
 
+    def test_a_name_the_line_sets_from_input_or_by_name_is_unknown(self):
+        """A name the line gives a value the guard cannot read (read, mapfile, readarray, getopts, select, printf -v, a nameref, a for over a substituted list
+        or over the arguments) was read from the environment, so with X=foo there `read X; rm -rf PROJ/.claude/$X` was judged as PROJ/.claude/foo and
+        allowed, while bash removes what the input names, PROJ/.claude/skills or, for an empty line, PROJ/.claude. Such a name is unknown on that line."""
+        e = self.env
+
+        def with_x():
+            got = e()
+            got["X"], got["REPLY"], got["MAPFILE"] = "foo", "foo", "foo"
+            return got
+        self.env = with_x
+        bad = self.fill(("read X; rm -rf {proj}/.claude/$X", "read -r X; rm -rf {proj}/.claude/$X", "IFS= read -r X; rm -rf {proj}/.claude/$X",
+                         "read -p 'name: ' X; rm -rf {proj}/.claude/$X", "read -r -t 5 A X; rm -rf {proj}/.claude/$X", "read; rm -rf {proj}/.claude/$REPLY",
+                         "read -a X; rm -rf {proj}/.claude/${{X}}", "read -ra X; rm -rf {proj}/.claude/$X", "mapfile -t X < f; rm -rf {proj}/.claude/$X",
+                         "readarray X < f; rm -rf {proj}/.claude/$X", "mapfile < f; rm -rf {proj}/.claude/$MAPFILE", "getopts ab X; rm -rf {proj}/.claude/$X",
+                         "printf -v X %s skills; rm -rf {proj}/.claude/$X", "printf -vX %s skills; rm -rf {proj}/.claude/$X",
+                         "declare X=$(echo skills); rm -rf {proj}/.claude/$X", "typeset X=$(echo skills); rm -rf {proj}/.claude/$X",
+                         "local X=$(echo skills); rm -rf {proj}/.claude/$X", "export X=$(echo skills); rm -rf {proj}/.claude/$X", "declare -n X=Q; rm -rf {proj}/.claude/$X",
+                         "for X in $(echo skills); do rm -rf {proj}/.claude/$X; done", "for X in `echo skills`; do rm -rf {proj}/.claude/$X; done",
+                         "for X; do rm -rf {proj}/.claude/$X; done", "select X in a skills; do rm -rf {proj}/.claude/$X; done",
+                         "while read X; do rm -rf {proj}/.claude/$X; done < f", "read X; cd {proj}/.claude/$X && rm -rf skills", "read X; echo x > {proj}/.claude/$X/s/f"))
+        for cls in (None, "read-only"):
+            self.assertEqual(self.not_refused(bad, None, cls), [], cls)
+        ok = self.fill(("X=build; rm -rf $X", "rm -rf {proj}/.claude/$X", "read X; rm -rf build/$X", "read X; echo $X", "printf -v X %s a; rm -rf {top}/plain/$X",
+                        "mapfile -t L < f; rm -rf build", "X=skills; read Y; rm -rf {top}/plain/$X", "for X in a b; do rm -rf {top}/plain/$X; done",
+                        "printf '%s\\n' a; rm -rf {proj}/.claude/$X"))
+        self.assertEqual(self.not_allowed(ok), [])
+
 
 
 class OtherRunGlobs(HookCase):
