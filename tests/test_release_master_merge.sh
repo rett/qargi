@@ -22,7 +22,8 @@ echo "\$*" >> "$T/gh.log"
 case "\$*" in *"pr create"*) echo https://example.net/acme/app/pull/1;; esac
 G
 # a git that kills its parent (the verb's shell) right after the real git ran, once per flag file, when the call contains $DIE_AFTER; with FAIL_TAG_MERGE_READ set it
-# fails the read of CHANGELOG.md from a commit titled "Merge tag ..." (the second merge of release finish) without running it
+# fails the read of CHANGELOG.md from a commit titled "Merge tag ..." (the second merge of release finish) without running it; with FAIL_TAG_MERGE set it fails that
+# merge itself without a conflict (as a hook that refuses it would), without running it
 REALGIT=$(command -v git); export REALGIT
 cat > "$T/bin/git" <<'S'
 #!/usr/bin/env bash
@@ -30,6 +31,9 @@ if [ -n "${FAIL_TAG_MERGE_READ:-}" ] && [ "${1:-}" = -C ] && [ "${3:-}" = cat-fi
   case ${5:-} in *:CHANGELOG.md)
     case $("$REALGIT" -C "$2" log -1 --format=%s "${5%:CHANGELOG.md}" 2>/dev/null) in "Merge tag '"*) echo "fatal: the test refuses this read" >&2; exit 1;; esac;;
   esac
+fi
+if [ -n "${FAIL_TAG_MERGE:-}" ]; then
+  for a in "$@"; do case $a in "Merge tag '"*) echo "error: the test refuses this merge" >&2; exit 1;; esac; done
 fi
 "$REALGIT" "$@"; rc=$?
 if [ -n "${DIE_AFTER:-}" ] && [ ! -e "${DIE_FLAG:-/nonexistent}" ]; then
@@ -197,6 +201,18 @@ out=$(FAIL_TAG_MERGE_READ=1 $REL finish 0.5.0 --plan "$t" --approved go 2>&1); r
   && ok "a changelog of the develop merge that cannot be read refuses the finish, moves nothing and leaves no bookkeeping file" || no "early changelog failure: rc=$rc $out; $(ls "$T/s/conflicts" 2>&1)"
 out=$($REL finish 0.5.0 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(rev "$R" develop^2)" = "$(rev "$R" "refs/tags/0.5.0^{commit}")" ] && [ ! -e "$mf" ] && ok "the same plan applies once the read works" || no "finish after the early failure: rc=$rc $out"
+
+# --- the second merge fails without a conflict (as when a hook refuses the merge of the tag, after the master merge was made): the finish is refused, nothing
+# moves, and the bookkeeping file this run wrote for the master merge commit is removed with it (only a conflict, exit 3, keeps it for --resolved)
+commit_on develop dev-051.txt; $REL verify 0.5.1 >/dev/null 2>&1; rstart 0.5.1 --date 2026-01-05 --allow-empty-notes && rpush 0.5.1
+m0=$(rev "$R" master); d0=$(rev "$R" develop); mf=$T/s/conflicts/app-release-0.5.1-into-develop.master
+t=$($REL finish 0.5.1 | tok)
+out=$(FAIL_TAG_MERGE=1 $REL finish 0.5.1 --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "failed without a conflict" <<<"$out" && [ ! -e "$mf" ] && [ ! -d "${mf%.master}" ] \
+  && [ "$(rev "$R" master)" = "$m0" ] && [ "$(rev "$R" develop)" = "$d0" ] && [ "$(rev "$R" refs/tags/0.5.1)" = none ] \
+  && ok "a second merge that fails without a conflict refuses the finish, moves nothing and leaves no bookkeeping file" || no "second merge failure: rc=$rc $out; $(ls "$T/s/conflicts" 2>&1)"
+out=$($REL finish 0.5.1 --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(rev "$R" develop^2)" = "$(rev "$R" "refs/tags/0.5.1^{commit}")" ] && [ ! -e "$mf" ] && ok "the same plan applies once the merge works" || no "finish after the merge failure: rc=$rc $out"
 
 # --- a release branch whose CHANGELOG.md lacks its own dated section (start made it; here a commit removed it) has nothing to hold the merges to: the finish is refused
 # before its plan, and nothing moves

@@ -11,6 +11,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi release finish` refuses a release branch whose `CHANGELOG.md` has no dated section of its version, before its plan and with nothing changed: the changelog of the merges was then compared with nothing, so a merge into develop that dropped the file or the unreleased entries passed.
 - `qargi release finish --hotfix` with a release branch open holds the hotfix's section of `CHANGELOG.md` in its merge into that branch to the tag's byte for byte, as the merge into develop is held: a resolution that took the release branch's file (`git checkout --ours`) dropped the section unseen and is now refused with nothing moved. `docs/flow/git-flow.md` says how to resolve that conflict.
 - A `qargi release site` of its own plan records the site step of a release cut done only when the site branch and the push addresses it built and pushed to are exactly the ones the cut's record names: a push to origin completed a cut whose record names no push addresses (approved with no origin, or keeping only `site_origin`); such a push now leaves the step pending and says so. A cut without a site step gets no site record.
+- `qargi release finish` removes the `.master` file it wrote for its second merge also when that merge fails without a conflict (a hook that refuses it, say): the file was left behind; a conflict (exit 3) keeps it for `--resolved`.
 
 ## [0.3.17] - 2026-12-02
 

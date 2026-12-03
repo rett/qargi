@@ -202,8 +202,12 @@ ci_scan() {
 GH=${QARGI_GH:-gh}   # the gh this script talks to (through ghq, lib/gitflow.sh); tests put a stub here
 repo_slug() { jq -r '.repo.url' "$af" | sed 's|^https://[^/]*/||; s|\.git$||'; }
 notes='' SITESRC='' ftmp=''   # the temporary file of `publish`, the extracted tag of `site`, the scratch directory of the checks of `finish`
+FC_DROP=''   # the .master file `finish` wrote in this run for the merge into the second target, while that merge may still fail (finish_changelog)
 rel_exit() {   # the one EXIT handler: what gitflow.sh cleans up (the worktree of bump_worktree too), the temporary files, and in a dry run the last line
   local rc=$?
+  # a finish that ends with a failure while the .master file is this run's (the second merge failed without a conflict, say) removes it; a conflict (exit 3) keeps it
+  # for the run with --resolved, and a file an earlier run wrote is never this run's
+  if [ "$rc" != 0 ] && [ "$rc" != 3 ] && [ -n "$FC_DROP" ]; then rm -f -- "$FC_DROP"; fi
   [ -z "$notes" ] || rm -f "$notes"; [ -z "$SITESRC" ] || rm -rf "$SITESRC"; [ -z "$ftmp" ] || rm -rf "$ftmp"
   [ "$PSF" = /dev/null ] || rm -f "$PSF"; [ -z "$DRYTMP" ] || rm -rf "$DRYTMP"
   bump_cleanup; on_exit

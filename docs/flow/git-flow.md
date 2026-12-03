@@ -378,7 +378,8 @@ naming a worktree with the merge in progress: resolve and commit there, then run
 with `--resolved`. The second merge of `release finish` takes the master merge commit that carries the tag, so its conflict message
 names the tag (`merging tag VERSION (the master merge commit abc1234) conflicts`); that commit is kept in a `.master` file beside the
 worktree and a run with `--resolved` uses it only when it is a merge of exactly the current master and the release branch head
-(any other file is removed and the merge made anew).
+(any other file is removed and the merge made anew). A finish that fails otherwise (the second merge fails without a conflict, or its
+changelog check refuses) removes the file it wrote; one an earlier run wrote stays.
 
 ## A dry run before asking the owner
 
