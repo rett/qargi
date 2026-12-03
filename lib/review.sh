@@ -154,7 +154,8 @@ scrub_in() {
     local ctype cfd cpid
     ctype=$(jq -r 'type' <<<"$SCRUB_CMD" 2>/dev/null) || { echo "scrub: FAIL could not read review.scrub"; return 1; }
     if [ "$ctype" = array ]; then
-      exec {cfd}< <(jq -j '.[], "\u0000"' <<<"$SCRUB_CMD" 2>/dev/null) || { echo "scrub: FAIL could not read review.scrub"; return 1; }
+      # each word ends in its own NUL (.[] | (., NUL)): '.[], NUL' printed the words joined into one, ended by one NUL
+      exec {cfd}< <(jq -j '.[] | (., "\u0000")' <<<"$SCRUB_CMD" 2>/dev/null) || { echo "scrub: FAIL could not read review.scrub"; return 1; }
       cpid=$!
       mapfile -d '' -t cmd <&"$cfd"; exec {cfd}<&-
       wait "$cpid" || { echo "scrub: FAIL could not read review.scrub"; return 1; }

@@ -766,9 +766,17 @@ setans '.review.scrub = "exit 4"'; R34=$(newrun scrubsilent)
 out=$($DA review check "$R34/out" 2>&1); rc=$?
 { [ $rc = 1 ] && grep -qx 'scrub: FAIL exit 4, no output' <<<"$out"; } && ok "a failing scrub with no output still says why" || no "silent scrub: rc=$rc $out"
 # a list of words is run without a shell; the range is in the environment
-setans '.review.scrub = ["sh", "-c", "test -n \"$QARGI_SCRUB_BASE\" && test -n \"$QARGI_SCRUB_TIP\" && test \"$0\" = \"a b\"", "a b"]'; R35=$(newrun scrublist)
+# (each word its own argument: the command must leave its mark, since words joined into one that holds a '=' were taken by env for an assignment, nothing
+# ran and the scrub passed; and a list command that fails must fail the scrub)
+MK3=$T/scrub-list-ran; rm -f "$MK3"
+jq --arg m "$MK3" '.review.scrub = ["sh", "-c", "test -n \"$QARGI_SCRUB_BASE\" && test -n \"$QARGI_SCRUB_TIP\" && test \"$0\" = \"a b\" && touch \"$1\"", "a b", $m]' "$AF0" > "$AF.new" && mv "$AF.new" "$AF"
+R35=$(newrun scrublist)
 out=$($DA review check "$R35/out" 2>&1); rc=$?
-{ [ $rc = 0 ] && grep -qx 'scrub: ok' <<<"$out"; } && ok "review.scrub as a list of words runs too" || no "scrub list: rc=$rc $out"
+{ [ $rc = 0 ] && grep -qx 'scrub: ok' <<<"$out" && [ -e "$MK3" ]; } && ok "review.scrub as a list of words runs too, each word its own argument" || no "scrub list: rc=$rc $out; ran: $([ -e "$MK3" ] && echo yes || echo no)"
+setans '.review.scrub = ["sh", "-c", "test a = b"]'; R35F=$(newrun scrublistfail)
+out=$($DA review check "$R35F/out" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -qx 'scrub: FAIL exit 1, no output' <<<"$out"; } && ok "and a list command that fails fails the scrub" || no "scrub list fail: rc=$rc $out"
+$DA local clean "$R35F" --discard >/dev/null 2>&1 || rm -rf "$R35F"
 # a series that fails the check is not scrubbed, and the line says so
 setans '.review.scrub = "exit 0"'; R36=$(newrun scrubskip); rm -f "$R36/out/manifest.json"
 out=$($DA review check "$R36/out" 2>&1); rc=$?
