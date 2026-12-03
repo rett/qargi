@@ -426,6 +426,17 @@ stage17=$(snapkill "$R17" snapkill2)
 out=$($DA local clean "$R17" --discard 2>&1); rc=$?
 { [ $rc = 0 ] && [ ! -e "$R17" ] && [ ! -e "$T/s/apply/$id17.json" ] && [ -n "$stage17" ] && [ ! -e "$stage17" ] && [ -z "$(find "$T/s" -name 'refs.before.tmp.*')" ]; } \
   && ok "local clean of a run whose apply was killed while it staged the snapshot removes the staged file" || no "clean after the kill: rc=$rc $out; left: $(find "$T/s" -name 'refs.before.tmp.*')"
+# (3e) the patches are listed whole: a find that fails part way (the stub passes on the first patch only and exits 3), over the run's patches or over the copy
+# the apply made of them, refuses the apply with no branch, record or copy made; it applied the first patch alone
+for fw in '/out/patches -maxdepth 1@could not list the patches of' "apply-in.@could not list the copied patches in"; do
+  R18=$(newrun readfind); id18=${R18##*/}
+  out=$(PATH="$T/failshim:$PATH" FAIL_FIND="${fw%%@*}" $DA review apply "$R18" 2>&1); rc=$?
+  { [ $rc = 1 ] && grep -qF "${fw#*@}" <<<"$out" && grep -q 'nothing was applied' <<<"$out" && ! git -C "$A" rev-parse -q --verify agent/readfind >/dev/null \
+    && [ ! -e "$T/s/apply/$id18.json" ] && [ ! -e "$R18/applied" ] && [ -z "$(find "$T/s" -maxdepth 1 -name "apply-*.$id18.*")" ]; } \
+    && ok "a find over ${fw%%@*} that fails part way refuses the apply and changes nothing" || no "apply find ${fw%%@*}: rc=$rc $out"
+  git -C "$A" branch -D agent/readfind >/dev/null 2>&1
+  $DA local clean "$R18" --discard >/dev/null 2>&1 || rm -rf "$R18"
+done
 # (4) two applies of one run: the second is refused while the first is under way and touches nothing (it used to remove the first one's worktree and branch);
 # the first finishes. The first is held inside, right after its branch and worktree were made, by the shim.
 R12=$(newrun conc); id12=${R12##*/}; rec12=$T/s/apply/$id12.json
@@ -802,6 +813,12 @@ for fk in 'GIT@rev-list --reverse@could not list the commits of the series' 'GIT
     && ok "a $fwant that fails part way fails the trailer policy, and leaves no pass recorded" || no "trailer read $fwant: rc=$rc $out"
   $DA local clean "$R49" --discard >/dev/null 2>&1 || rm -rf "$R49"
 done
+# and so does a list of the patches the scrub applies that fails part way: it scrubbed the first patch alone
+R49=$(newrun readpatches); addtrailer "$R49" 'Signed-off-by: A <a@example.net>'
+out=$(PATH="$T/failshim:$PATH" FAIL_FIND="/out/patches -maxdepth 1" $DA review check "$R49/out" 2>&1); rc=$?
+{ [ $rc = 1 ] && [ "$(scrubs "$out")" = 1 ] && grep -q "^scrub: FAIL could not list the patches of .*/out/patches$" <<<"$out" && [ ! -e "$T/s/scrub_ok/${R49##*/}" ]; } \
+  && ok "a find over the patches that fails part way fails the scrub" || no "scrub find: rc=$rc $out"
+$DA local clean "$R49" --discard >/dev/null 2>&1 || rm -rf "$R49"
 # the declared scrub is read whole: a read of review.scrub that fails is a scrub that fails, never no scrub (the run was passed unscrubbed) and never the part
 # of the command that was read (its first line ran alone, and passed)
 MK2=$T/scrub-ran2

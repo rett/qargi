@@ -81,6 +81,19 @@ scrub_trailer_hit() {
   done <<<"$keys"
   return 0
 }
+# patch_list VAR DIR -> VAR holds the regular files *.patch directly in DIR, sorted (find -print0 | sort -z, a name with a space or a line break in it stays one
+# name); returns 1 when find or sort fails: a list read in part, or not at all, is never taken for the whole (the caller refuses, with nothing changed)
+patch_list() {
+  local -n _pl=$1
+  local _p _fd _pid _rc=0
+  _pl=()
+  exec {_fd}< <(set -o pipefail; find "$2" -maxdepth 1 -name '*.patch' -type f -print0 | sort -z) || return 1
+  _pid=$!
+  while IFS= read -r -d '' _p; do _pl+=("$_p"); done <&"$_fd"
+  exec {_fd}<&-
+  wait "$_pid" || _rc=1
+  return "$_rc"
+}
 # scrub_first_lines TEXT -> the first three non-empty lines of TEXT on one line, joined with ' | ', control characters dropped, at most 300 characters
 scrub_first_lines() {
   printf '%s\n' "$1" | LC_ALL=C tr -d '\000-\010\013-\037\177' | sed -e '/^[[:space:]]*$/d' | head -n 3 | awk 'NR > 1 {printf " | "} {printf "%s", $0}' | cut -c1-300
@@ -110,7 +123,7 @@ scrub_in() {
   [ -n "$sha" ] || sha=$(git -C "$files/bare.git" rev-parse -q --verify "refs/heads/$base" 2>/dev/null || true)
   fi
   if [ -z "$sha" ] || ! git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null; then echo "scrub: FAIL cannot tell the run's base commit (branch '$base')"; return 1; fi
-  while IFS= read -r -d '' p; do patches+=("$p"); done < <(find "$out/patches" -maxdepth 1 -name '*.patch' -type f -print0 2>/dev/null | sort -z)
+  patch_list patches "$out/patches" 2>/dev/null || { echo "scrub: FAIL could not list the patches of $out/patches"; return 1; }
   if ! { git clone -q --shared --no-checkout -- "$repo" "$tmp/t" && git -C "$tmp/t" -c advice.detachedHead=false checkout -q --detach "$sha"; } >/dev/null 2>&1; then
     echo "scrub: FAIL could not make a temporary checkout of ${sha:0:12}"; return 1
   fi
@@ -743,11 +756,11 @@ case $verb in
     AP=$(mktemp -d "$DA_STATE/apply-in.$appid.XXXXXX") || die "could not make a temporary directory in $DA_STATE for the patches"
     trap 'on_exit; [ -z "${AP:-}" ] || rm -rf -- "$AP"' EXIT
     mkdir "$AP/patches" || die "could not make a directory for the patches in $AP"
+    # Each list is read whole and its status checked: a find or sort that fails is a refusal, never a series of fewer patches.
+    patch_list SRCP "$SRC/out/patches" 2>/dev/null || fail "could not list the patches of $SRC/out/patches: nothing was applied"
     n=0
-    while IFS= read -r -d '' p; do cp -P -- "$p" "$AP/patches/" 2>/dev/null || die "could not copy $p: nothing was applied"; n=$((n + 1)); done \
-      < <(find "$SRC/out/patches" -maxdepth 1 -name '*.patch' -type f -print0 2>/dev/null | sort -z)
-    patches=()
-    while IFS= read -r -d '' p; do patches+=("$p"); done < <(find "$AP/patches" -maxdepth 1 -name '*.patch' -type f -print0 | sort -z)
+    for p in "${SRCP[@]}"; do cp -P -- "$p" "$AP/patches/" 2>/dev/null || die "could not copy $p: nothing was applied"; n=$((n + 1)); done
+    patch_list patches "$AP/patches" || fail "could not list the copied patches in $AP/patches: nothing was applied"
     [ ${#patches[@]} -gt 0 ] || die "$SRC/out/patches holds no patches: nothing to apply"
     [ ${#patches[@]} = "$n" ] || die "a patch of $SRC/out/patches changed while it was copied (not a regular file): nothing was applied"
     # The declared take-in scrub (review.scrub, review.trailer_policy) is the lead's: it runs here, before anything is made, unless a passing `review check` recorded
