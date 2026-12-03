@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- A plain `qargi local clean` that resumes a cleanup begun as `--discard` whose record lists no kept names (`kept_files` null) keeps every file by the plain rules, as its help says: a file over 64 MiB was dropped with a warning when the generations were unchanged, and now stops the clean with nothing removed (a resume with `--discard` drops it on purpose).
+
 ## [0.3.17] - 2026-12-02
 
 ### Fixed
