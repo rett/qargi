@@ -21,10 +21,16 @@ cat > "$T/bin/gh" <<G
 echo "\$*" >> "$T/gh.log"
 case "\$*" in *"pr create"*) echo https://example.net/acme/app/pull/1;; esac
 G
-# a git that kills its parent (the verb's shell) right after the real git ran, once per flag file, when the call contains $DIE_AFTER
+# a git that kills its parent (the verb's shell) right after the real git ran, once per flag file, when the call contains $DIE_AFTER; with FAIL_TAG_MERGE_READ set it
+# fails the read of CHANGELOG.md from a commit titled "Merge tag ..." (the second merge of release finish) without running it
 REALGIT=$(command -v git); export REALGIT
 cat > "$T/bin/git" <<'S'
 #!/usr/bin/env bash
+if [ -n "${FAIL_TAG_MERGE_READ:-}" ] && [ "${1:-}" = -C ] && [ "${3:-}" = cat-file ] && [ "${4:-}" = blob ]; then
+  case ${5:-} in *:CHANGELOG.md)
+    case $("$REALGIT" -C "$2" log -1 --format=%s "${5%:CHANGELOG.md}" 2>/dev/null) in "Merge tag '"*) echo "fatal: the test refuses this read" >&2; exit 1;; esac;;
+  esac
+fi
 "$REALGIT" "$@"; rc=$?
 if [ -n "${DIE_AFTER:-}" ] && [ ! -e "${DIE_FLAG:-/nonexistent}" ]; then
   case " $* " in *"$DIE_AFTER"*) : > "$DIE_FLAG"; kill -9 "$PPID";; esac
@@ -165,4 +171,15 @@ t=$($REL finish 0.4.1 --hotfix | tok)
 out=$($REL finish 0.4.1 --hotfix --plan "$t" --approved go 2>&1); rc=$?; tg=$(rev "$R" "refs/tags/0.4.1^{commit}")
 [ $rc = 0 ] && [ "$tg" != "$bogus" ] && [ "$(git -C "$R" rev-list --parents -n 1 "$tg")" = "$tg $m0 $hh" ] && [ "$(rev "$R" master)" = "$tg" ] && [ "$(rev "$R" develop^2)" = "$tg" ] && [ ! -e "$mf" ] \
   && ok "a file naming a commit that is not a merge of this master and this branch head is not used: the tag is on a new merge of them, and the file is gone" || no "bogus bookkeeping: rc=$rc tag=$tg: $out"
+
+# --- a check of the changelog of the develop merge that fails early (its CHANGELOG.md cannot be read) removes the bookkeeping file this run wrote: nothing is left, nothing moved
+commit_on develop dev-050.txt; $REL verify 0.5.0 >/dev/null 2>&1; rstart 0.5.0 --date 2026-01-05 --allow-empty-notes && rpush 0.5.0
+m0=$(rev "$R" master); d0=$(rev "$R" develop); mf=$T/s/conflicts/app-release-0.5.0-into-develop.master
+t=$($REL finish 0.5.0 | tok)
+out=$(FAIL_TAG_MERGE_READ=1 $REL finish 0.5.0 --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "could not read the CHANGELOG.md of the merge into develop: nothing was tagged, pushed or moved" <<<"$out" && [ ! -e "$mf" ] \
+  && [ "$(rev "$R" master)" = "$m0" ] && [ "$(rev "$R" develop)" = "$d0" ] && [ "$(rev "$R" refs/tags/0.5.0)" = none ] && [ "$(rev "$O" refs/heads/master)" = "$m0" ] \
+  && ok "a changelog of the develop merge that cannot be read refuses the finish, moves nothing and leaves no bookkeeping file" || no "early changelog failure: rc=$rc $out; $(ls "$T/s/conflicts" 2>&1)"
+out=$($REL finish 0.5.0 --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(rev "$R" develop^2)" = "$(rev "$R" "refs/tags/0.5.0^{commit}")" ] && [ ! -e "$mf" ] && ok "the same plan applies once the read works" || no "finish after the early failure: rc=$rc $out"
 exit $fail

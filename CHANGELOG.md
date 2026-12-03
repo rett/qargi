@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- `qargi release finish` removes the bookkeeping file of its second merge (`<state>/conflicts/PROJECT-KIND-VERSION-into-BRANCH.master`) on every refusal of its changelog check: one that failed early (no temporary directory, a `CHANGELOG.md` it could not read) left the file behind.
+
 ## [0.3.17] - 2026-12-02
 
 ### Fixed

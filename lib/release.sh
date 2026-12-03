@@ -855,6 +855,10 @@ release_finish_resume() {
   need_free master "$second"; [ -n "$KEEP" ] || need_free_wt "$BR"
   release_finish_tail
 }
+# fc_clean -> removes the temporary directory of finish_changelog (d, when it was made) and FC_DROP, the bookkeeping file (the .master file) this run wrote for the merge it
+# gives up; fc_fail MESSAGE -> the same, then fail MESSAGE. finish_changelog ends through them on every refusal
+fc_clean() { [ -z "${d:-}" ] || rm -rf -- "$d"; [ -z "${FC_DROP:-}" ] || rm -f -- "$FC_DROP"; }
+fc_fail() { fc_clean; fail "$1"; }
 # finish_changelog TARGET MERGE TRUTH MODE -> FC_COMMIT: the merge commit MERGE into TARGET (master, or the second target) as finish uses it, held to the released section of
 # VER in the CHANGELOG.md of TRUTH (the head that is released, for master; the tagged master merge commit, for the second target): the tag's section is the truth. A merge
 # with the union driver (.gitattributes) keeps the entries both sides added at one place, and release start put the dated heading above the categories that the other side
@@ -863,16 +867,17 @@ release_finish_resume() {
 # unreleased heading (release_layout.py merged-section), and a note names them. Anything else, and MODE refuse (master), stops the finish before anything is tagged,
 # pushed or moved; the merge commits stay unreferenced objects. Nothing is checked when TRUTH has no CHANGELOG.md. A MERGE without one (a delete/modify conflict resolved
 # by keeping the deletion) is read as an empty changelog, so it is refused when TRUTH has the released section. A merge resolved by hand (--resolved) is held to
-# the same rule, and the refusal says where that resolution is kept (merge_step's .done file), to be removed for a resolution anew.
+# the same rule, and the refusal says where that resolution is kept (merge_step's .done file), to be removed for a resolution anew. Every refusal, the early ones (no
+# temporary directory, a CHANGELOG.md that cannot be read) too, removes the temporary directory and FC_DROP, the bookkeeping file this run wrote for the merge it gives up (fc_fail).
 finish_changelog() {
-  local target=$1 m=$2 truth=$3 mode=$4 d rc=0 out fm blob tree an ae ad lines how nofile=''
+  local target=$1 m=$2 truth=$3 mode=$4 d='' rc=0 out fm blob tree an ae ad lines how nofile=''
   local -a ps=()
   FC_COMMIT=$m
   g cat-file -e "$truth:CHANGELOG.md" 2>/dev/null || return 0
   g cat-file -e "$m:CHANGELOG.md" 2>/dev/null || nofile=1
-  d=$(mktemp -d) || fail "could not make a temporary directory: nothing was tagged, pushed or moved"
+  d=$(mktemp -d) || fc_fail "could not make a temporary directory: nothing was tagged, pushed or moved"
   if [ -n "$nofile" ]; then : > "$d/merged"; else g cat-file blob "$m:CHANGELOG.md" > "$d/merged"; fi \
-    && g cat-file blob "$truth:CHANGELOG.md" > "$d/tag" || { rm -rf "$d"; fail "could not read the CHANGELOG.md of the merge into $target: nothing was tagged, pushed or moved"; }
+    && g cat-file blob "$truth:CHANGELOG.md" > "$d/tag" || fc_fail "could not read the CHANGELOG.md of the merge into $target: nothing was tagged, pushed or moved"
   out=$(python3 -I "$RL" merged-section "$d/tag" "$d/merged" "$VER" "$af" "$d/new" "$mode") || rc=$?
   [ -z "$nofile" ] || out=$'why\tthe merge has no CHANGELOG.md'$'\n'"$out"   # the reason of the refusal, before the one of the empty file
   [ "$rc" != 0 ] || { rm -rf "$d"; return 0; }   # the section is the tag's
@@ -889,10 +894,9 @@ finish_changelog() {
       printf '%s\n' "$out" | awk -F '\t' '$1 == "moved" { print "  " ($2 == "" ? "" : $2 ": ") $3 }'
       return 0
     fi
-    rm -rf "$d"; [ -z "${FC_DROP:-}" ] || rm -f -- "$FC_DROP"; fail "could not make the merge into $target with the entries moved: nothing was tagged, pushed or moved"
+    fc_fail "could not make the merge into $target with the entries moved: nothing was tagged, pushed or moved"
   fi
-  rm -rf "$d"
-  [ -z "${FC_DROP:-}" ] || rm -f -- "$FC_DROP"   # the bookkeeping file this run wrote for the merge it gives up
+  fc_clean
   [ "$rc" = 1 ] || fail "the CHANGELOG.md of the merge into $target could not be compared with the released section of $VER (exit $rc): nothing was tagged, pushed or moved"
   lines=$(printf '%s\n' "$out" | awk -F '\t' '$1 == "added" { print "  added:   " $2 } $1 == "missing" { print "  missing: " $2 }' | head -n 20)
   how=$(printf '%s\n' "$out" | awk -F '\t' '$1 == "why" { print $2; exit }')
@@ -1865,8 +1869,9 @@ case $verb in
     fi
     if [ -z "$nm" ]; then merge_step "$m0" "refs/heads/$BR" "$k1" "Merge branch '$BR'"; nm=$MERGED; fi
     # the tag carries the released section of the head that is released: a merge that changes it is refused before anything is recorded (finish_changelog)
+    FC_DROP=''   # no bookkeeping file of this run yet: a refusal of the master merge removes nothing
     finish_changelog master "$nm" "$h" refuse
-    FC_DROP=''; [ -f "$mfile" ] || FC_DROP=$mfile
+    [ -f "$mfile" ] || FC_DROP=$mfile
     mkdir -p "$DA_STATE/conflicts"; printf '%s %s %s\n' "$m0" "$h" "$nm" > "$mfile"
     merge_step "$s0" "$nm" "$k2" "Merge tag '$VER' into $second" "tag $VER (the master merge commit ${nm:0:7})"
     # develop's copy of that section is the tag's too: entries of develop the merge put into it go back under the unreleased heading (a refusal removes the file this
