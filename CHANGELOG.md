@@ -16,6 +16,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi review check` fails a `*.patch` in `OUT/patches` whose name starts with a dot or that is not a regular file (a link, a directory), so the check and `qargi review apply` read the same series: the check passed over a hidden patch that apply then applied, and read a linked one that apply passed over.
 - The lead's registry of runs is read whole when it is larger than a pipe's capacity and a file cannot be written (a full file system, the file size limit): its rows went through a temporary file, and a write of it that failed left no run read.
 - A `review.scrub` given as a list of words runs as that list, each word its own argument: the words were joined into one, so the command never ran, and when the joined word held a `=` the scrub passed.
+- The trailer policy of the take-in scrub reads a commit message, the list of the commits and the keys of `review.reject_trailers` whole when they are longer than a pipe and no temporary file can be made, and fails on a message it cannot read: such a message went through a temporary file whose failed write read as a message with no trailer.
 
 ## [0.3.17] - 2026-12-02
 

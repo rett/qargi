@@ -71,22 +71,29 @@ scrub_declared() {
   SCRUB_EXTRA=$(jq -c '(.review? // {}) | objects | .reject_trailers // [] | if type == "array" then . else ["?"] end' <<<"$a" 2>/dev/null) || SCRUB_EXTRA='["?"]'
   [ -n "$SCRUB_CMD" ] || [ "$SCRUB_TRAILERS" = reject ]
 }
-# scrub_trailer_hit MESSAGE -> prints "LINE:TEXT<TAB>WHY" for the first line of the commit message that the trailer policy rejects (the built-in two: a co-author
-# and a generated-with trailer; then each key of review.reject_trailers, a trailer key of letters, digits and hyphens where * stands for any run of them), the
-# line counted from the first line of the message; prints nothing when none is. A key that is no such thing is not guessed at: it is a hit that says so.
-# Returns 1 when the keys cannot be read: a read that failed never means a list with no key.
+# scrub_trailer_hit FILE -> prints "LINE:TEXT<TAB>WHY" for the first line of the commit message in FILE that the trailer policy rejects (the built-in two: a
+# co-author and a generated-with trailer; then each key of review.reject_trailers, a trailer key of letters, digits and hyphens where * stands for any run of them),
+# the line counted from the first line of the message; prints nothing when none is. A key that is no such thing is not guessed at: it is a hit that says so.
+# Returns 1 when the message cannot be read, 2 when the keys cannot be read: grep reads the file (a here-string longer than a pipe goes through a temporary file,
+# whose write can fail), its status 1 alone is "no match" and any other is a read that failed; jq reads the keys from a pipe, its status checked, and they are
+# split in memory. A read that failed never means no trailer.
 scrub_trailer_hit() {
-  local hit k ere keys
-  hit=$(grep -inE -m1 '^[^[:alnum:]]*(co-authored-by[[:space:]]*:|generated[ -](with|by)([^[:alnum:]]|$))' <<<"$1" || true)
-  if [ -n "$hit" ]; then printf '%s\treview.trailer_policy is reject\n' "$hit"; return 0; fi
-  keys=$(jq -r '.[]? | tostring' <<<"$SCRUB_EXTRA" 2>/dev/null) || return 1
-  while IFS= read -r k; do
-    [ -n "$k" ] || continue
+  local hit k ere keys grc
+  local -a kl=()
+  [ -f "$1" ] && [ -r "$1" ] || return 1
+  grc=0; hit=$(grep -inE -m1 '^[^[:alnum:]]*(co-authored-by[[:space:]]*:|generated[ -](with|by)([^[:alnum:]]|$))' -- "$1") || grc=$?
+  case $grc in 0) printf '%s\treview.trailer_policy is reject\n' "$hit"; return 0;; 1) ;; *) return 1;; esac
+  keys=$(set -o pipefail; printf '%s\n' "$SCRUB_EXTRA" | jq -r '.[]? | tostring' 2>/dev/null) || return 2
+  local IFS=$'\n' -
+  set -f
+  # shellcheck disable=SC2206  # the split is the point: a line break is the only separator (IFS) and no pattern is expanded (set -f)
+  kl=($keys)
+  for k in ${kl[@]+"${kl[@]}"}; do
     if ! [[ $k =~ ^[A-Za-z0-9*-]+$ ]]; then printf '1:%s\treview.reject_trailers has an entry that is no trailer key\n' "$k"; return 0; fi
     ere=${k//\*/[A-Za-z0-9-]*}
-    hit=$(grep -inE -m1 "^[^[:alnum:]]*($ere)[[:space:]]*:" <<<"$1" || true)
-    if [ -n "$hit" ]; then printf '%s\treview.reject_trailers names %s\n' "$hit" "$k"; return 0; fi
-  done <<<"$keys"
+    grc=0; hit=$(grep -inE -m1 "^[^[:alnum:]]*($ere)[[:space:]]*:" -- "$1") || grc=$?
+    case $grc in 0) printf '%s\treview.reject_trailers names %s\n' "$hit" "$k"; return 0;; 1) ;; *) return 1;; esac
+  done
   return 0
 }
 # patch_list VAR DIR -> VAR holds the regular files *.patch directly in DIR, sorted (find -print0 | sort -z, a name with a space or a line break in it stays one
@@ -147,15 +154,27 @@ scrub_in() {
     # the commits are listed whole, and each message is read, before a verdict: a list or a message that cannot be read fails the scrub, never passes as empty
     revs=$(git -C "$tmp/t" rev-list --reverse "$sha..$tip") \
       || { echo "scrub: FAIL could not list the commits of the series (${sha:0:12}..${tip:0:12}) for the trailer policy"; return 1; }
-    while IFS= read -r c; do
-      [ -n "$c" ] || continue
-      msg=$(git -C "$tmp/t" log -1 --format=%B "$c") || { echo "scrub: FAIL could not read the message of ${c:0:12} for the trailer policy"; return 1; }
-      hit=$(scrub_trailer_hit "$msg") || { echo "scrub: FAIL could not read review.reject_trailers for the trailer policy"; return 1; }
+    local -a rl=()
+    local hrc
+    local IFS=$'\n' -
+    set -f
+    # shellcheck disable=SC2206  # the split is the point, in memory: a line break is the only separator (IFS) and no pattern is expanded (set -f)
+    rl=($revs)
+    set +f; IFS=$' \t\n'
+    for c in ${rl[@]+"${rl[@]}"}; do
+      # the message goes to a file of the lead's (the scrub's directory), its write checked, and grep reads that file
+      git -C "$tmp/t" log -1 --format=%B "$c" > "$tmp/message" || { echo "scrub: FAIL could not read the message of ${c:0:12} for the trailer policy"; return 1; }
+      hrc=0; hit=$(scrub_trailer_hit "$tmp/message") || hrc=$?
+      case $hrc in
+        0) ;;
+        2) echo "scrub: FAIL could not read review.reject_trailers for the trailer policy"; return 1;;
+        *) echo "scrub: FAIL could not read the message of ${c:0:12} for the trailer policy"; return 1;;
+      esac
       if [ -n "$hit" ]; then
         why=${hit#*$'\t'}; hit=${hit%%$'\t'*}
         echo "scrub: FAIL $why: ${c:0:12} line ${hit%%:*} of its message carries \"$(scrub_first_lines "${hit#*:}")\""; return 1
       fi
-    done <<<"$revs"
+    done
   fi
   if [ -n "$SCRUB_CMD" ]; then
     # the command is read whole, each read checked, before it runs: a read that fails is a failed scrub, never a shorter or an empty command that passes

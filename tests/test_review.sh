@@ -874,6 +874,17 @@ for fk in '.scrub // empty@could not read review.scrub of the run' ' -r . @could
     && ok "a read of review.scrub ('${fk%%@*}') that fails fails the scrub, and nothing of the command runs" || no "scrub read '${fk%%@*}': rc=$rc $out"
   $DA local clean "$R49" --discard >/dev/null 2>&1 || rm -rf "$R49"
 done
+# the trailer policy reads a message and a key list longer than a pipe whole when no file can be written (the file size limit here, as a full file system): a
+# here-string that long goes through a temporary file, and one that could not be written read as an empty message (grep's error hidden) or as no key, and the
+# trailer passed. scrub_trailer_hit is run alone on a message file of more than 64 KiB, with 20 keys of 4000 characters before the one that matches
+{ printf 'subject\n\nbody\n\n'; for i in $(seq 2000); do printf 'filler line %04d of a long message body\n' "$i"; done; printf '\nCo-Authored-By: Someone <someone@example.net>\n'; } > "$T/longmsg1"
+{ printf 'subject\n\nbody\n\n'; for i in $(seq 2000); do printf 'filler line %04d of a long message body\n' "$i"; done; printf '\nSigned-off-by: A <a@example.net>\n'; } > "$T/longmsg2"
+longkeys=$(jq -nc --arg k "$(printf 'K%.0s' {1..4000})" '[range(20) | $k + tostring] + ["Signed-off-by"]')
+for lm in "longmsg1@review.trailer_policy is reject" "longmsg2@review.reject_trailers names Signed-off-by"; do
+  out=$(SCRUB_EXTRA=$longkeys bash -c 'trap "" XFSZ; ulimit -f 1; eval "$(sed -n "/^scrub_trailer_hit() {/,/^}/p" "$0")"; scrub_trailer_hit "$1"; echo "rc=$?"' "${DA%/bin/qargi}/lib/review.sh" "$T/${lm%%@*}" 2>&1)
+  { [ "$(stat -c %s "$T/${lm%%@*}")" -gt 65536 ] && grep -q "^2006:.*"$'\t'"${lm#*@}\$" <<<"$out" && grep -qx 'rc=0' <<<"$out"; } \
+    && ok "the trailer policy finds '${lm#*@}' after a message longer than a pipe, with 80 KiB of keys, under the file size limit" || no "long message ${lm%%@*}: $out"
+done
 setans '.review.trailer_policy = "none"'
 # a report-only run (no patches) is not scrubbed
 setans '.review.scrub = "exit 1"'; mkdir -p "$T/rep2"; printf '# Findings\n\nnone\n\n# Checked\n\nnothing\n\nverdict: accept\n' > "$T/rep2/report.md"; printf '{"status":"DONE","commits":[]}\n' > "$T/rep2/manifest.json"
