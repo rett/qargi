@@ -230,7 +230,8 @@ A string handed to a shell (sh -c STRING, eval STRING) is read again, with the s
 a shell (handed_strings): split --filter, tar --to-command, -I, --use-compress-program and --checkpoint-action=exec=, script, su, runuser and flock -c, nc -c|-e,
 trap's command, make SHELL=, socat EXEC: and SYSTEM:, git rebase --exec, difftool --extcmd, filter-branch --*-filter, submodule foreach and bisect run, PAGER,
 EDITOR, VISUAL, MANPAGER, LESSOPEN and LESSCLOSE assigned in front of a program, the words watch (without -x), parallel and sem join, and a program word with a
-blank (sudo -s 'CMD'); such a string that a variable the guard cannot resolve or a substitution builds is refused, a sh -c or eval one too. A terminal
+blank (sudo -s 'CMD'); such a string is read with the values the line gives its variables, and one that a command substitution builds is refused, a
+sh -c or eval one too. A terminal
 multiplexer that runs or types a command (tmux but its listing subcommands, screen but -ls, dtach, abduco, byobu, zellij), a scheduler (at, batch, crontab
 but -l) and an editor given commands on its command line (vim -c, --cmd, +CMD, -S, -s, -e; ex) are refused (session_refusal). So is the program a shell (sh, bash, dash, zsh, ksh; source
 and . of /dev/stdin, /dev/fd/0, /proc/self/fd/0 or -) takes from its standard input (sh -s, sh - or no file, the words xargs brings, -I included) or from a file a
@@ -765,9 +766,10 @@ def blocked(command, depth=0):
         if why:
             return why
         for text, readable, _ in handed_strings(seg) if depth < 3 else ():    # a command line an option, a wrapper or a variable hands a shell (split --filter, watch ...)
-            why = blocked(as_program(text), depth + 1) if readable else None
-            if why:
-                return why
+            for t in with_assigned(text, line_assignments(command)) if readable else ():   # with the values the line gives its variables
+                why = blocked(as_program(t), depth + 1)
+                if why:
+                    return why
         readings = wrapper_readings(seg) if depth < 3 else []
         if len(readings) > MAX_READINGS:                        # bounded as bash_skill_refusal bounds them: a reading past the bound could hold the push
             return ("a command whose wrapper options can be read in more than %d ways (options the guard cannot read, values that read as redirections) "
@@ -4511,14 +4513,15 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
                     return why
                 for text, readable, what in handed_strings(seg):   # split --filter, tar --to-command, watch, flock -c, trap, git rebase --exec ...: read as sh -c reads its string
                     if not readable:
-                        return OwnReason("%s hands a shell a command line that a variable or a substitution builds (%s), which the guard cannot read, so it is not "
-                                         "available to an agent; write the command out" % (what, text))
+                        return OwnReason("%s hands a shell a command line that a command substitution builds (%s), which the guard cannot read, so it is not "
+                                         "available to an agent; write the command out, or single-quote it so that the substitution runs inside the string" % (what, text))
                     if depth >= 3:
                         return OwnReason("%s hands a shell a command line more than three shells deep, which the guard does not read, so it is not available to an "
                                          "agent; write the command out" % what)
-                    why = bash_skill_refusal(as_program(text), [at], depth + 1, assigned, verbs)
-                    if why:
-                        return why
+                    for t in with_assigned(text, assigned):         # the values the line gives its variables put in; a name it does not give stays a word the rules read as unknown
+                        why = bash_skill_refusal(as_program(t), [at], depth + 1, assigned, verbs)
+                        if why:
+                            return why
                 if prog in SHELLS or prog in SOURCES:            # its program on its standard input, or in a file this line writes: read again what the line shows of it
                     fed, unread = program_fed(ps, n, at)
                     if unread or (fed and depth >= 3):
@@ -4715,9 +4718,10 @@ def handed_strings(seg):
     """[(text, readable, what)]: the command lines the segment hands a shell beside sh -c and eval (shell_string): the values of STRING_OPTIONS of a wrapper
     or of the program, git rebase --exec, difftool --extcmd, filter-branch --*-filter, submodule foreach and bisect run, trap's command, make's SHELL=,
     socat's EXEC: and SYSTEM: addresses, PAGER, EDITOR and the like (STRING_ENV) assigned in front of a program, the words after a joining wrapper (JOINERS:
-    watch without -x, parallel and sem up to :::) and a program word with a blank in it (sudo -s 'CMD', parallel 'CMD'). readable is False when the outer
-    shell builds the text (a variable it cannot resolve or a substitution, outside single quotes): what it runs cannot be read. The words are the shell's
-    (lex), the program is found past assignments and wrappers (skip_wrappers)."""
+    watch without -x, parallel and sem up to :::) and a program word with a blank in it (sudo -s 'CMD', parallel 'CMD'), and the string of sh -c and eval
+    when the outer shell expands it. readable is False when a command substitution the outer shell runs builds the text: what it holds cannot be read. A
+    variable is no such case: the callers put in the values the line gives it (with_assigned), and a name it does not give stays a word the rules read as
+    unknown, as in any command. The words are the shell's (lex), the program is found past assignments and wrappers (skip_wrappers)."""
     words = list(lex(seg))
     names = [w for w, _ in words]
     if not names:
@@ -4726,7 +4730,7 @@ def handed_strings(seg):
     out = []
 
     def add(text, x, what):
-        readable = not x or unresolved_at(text) is None
+        readable = not (x and ("$(" in text or "`" in text))     # a substitution the outer shell runs builds it; a variable is put in or stays an unknown word
         out.append((text, readable, what))
     for k in range(min(i + 1, len(names))):
         name = os.path.basename(names[k])
@@ -4755,10 +4759,10 @@ def handed_strings(seg):
     if i >= len(names):
         return out
     prog, rest = os.path.basename(names[i]), words[i + 1:]
-    if prog in SHELLS or prog == "eval":                     # sh -c STRING and eval are read by shell_string; here only a string the outer shell builds counts (unreadable)
+    if prog in SHELLS or prog == "eval":                     # sh -c STRING and eval are read by shell_string; here a string the outer shell expands, read with the values the line gives
         given = rest if prog == "eval" else next((rest[j + 1:j + 2] for j, (t, _) in enumerate(rest) if SHELL_C.match(t)), [])
-        if given and any(x and unresolved_at(t) is not None for t, x in given):
-            out.append((" ".join(t for t, _ in given), False, prog if prog == "eval" else prog + " -c"))
+        if given and any(x for _, x in given):
+            add(" ".join(t for t, _ in given), True, prog if prog == "eval" else prog + " -c")
     elif prog == "trap":
         args = [w for w in rest if w[0] != "--"]
         if len(args) > 1 and args[0][0] not in ("", "-") and args[0][0] not in ("-p", "-l"):

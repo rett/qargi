@@ -8362,9 +8362,16 @@ class HandedStrings(HookCase):
             "GIT_SSH_COMMAND='qargi upgrade' git fetch")
     WRITES = ("split --filter='cat > PROJ/x' f", "watch 'echo x > PROJ/x'", "flock /tmp/l -c 'rm -rf PROJ'", "tar -xf a.tar --to-command='cat > PROJ/x'",
               "script -c 'tee PROJ/x' /dev/null", "git rebase --exec 'cp a PROJ/x' HEAD~1", "trap 'rm -rf PROJ' EXIT", "ionice -c 3 rm -rf PROJ")
-    UNREAD = ("split --filter=\"$CMD\" f", "flock /tmp/l -c \"$CMD\"", "tar -xf a.tar --to-command=\"$(cat f)\"", "watch \"$CMD\"", "script -c \"$CMD\" /dev/null",
-              "su -c `cat f`", "git rebase -x \"$CMD\" HEAD~1", "trap \"$CMD\" EXIT", "PAGER=$CMD git log", "parallel \"$CMD\" ::: a",
-              "sh -c \"$CMD\"", "bash -c \"$(cat f)\"", "eval \"$CMD\"", "eval $CMD")
+    UNREAD = ("split --filter=\"$(cat f)\" f", "flock /tmp/l -c \"$(cat f)\"", "tar -xf a.tar --to-command=\"$(cat f)\"", "watch \"$(cat f)\"",
+              "script -c \"`cat f`\" /dev/null", "su -c `cat f`", "git rebase -x \"$(cat f)\" HEAD~1", "trap \"$(cat f)\" EXIT", "PAGER=$(cat f) git log",
+              "parallel \"$(cat f)\" ::: a", "bash -c \"$(cat f)\"", "eval \"$(pyenv init -)\"", "eval `cat f`")
+    # the values the line gives a variable are read in the string; a name it does not give stays an unknown word, judged as the plain command would be
+    VALUED = ("CMD='qargi upgrade'; sh -c \"$CMD\"", "CMD='qargi upgrade'; eval \"$CMD\"", "CMD='qargi upgrade'; split --filter=\"$CMD\" f",
+              "CMD='qargi upgrade'; trap \"$CMD\" EXIT", "V=upgrade; watch \"qargi $V\"", "D=PROJ; trap \"rm -rf $D\" EXIT", "D=PROJ; flock /tmp/l -c \"rm -rf $D\"",
+              "D=PROJ; sh -c \"rm -rf $D\"")
+    MEMBER = ("T=$(mktemp -d -p /dev/shm); trap \"rm -rf $T\" EXIT", "X=1; bash -c \"echo $X\"", "bash -c \"cd $PWD/tests && ls\"",
+              "for f in tests/*.sh; do sh -c \"bash -n $f\"; done", "d=$(mktemp -d); trap \"rm -rf '$d'\" EXIT; make -C \"$d\" test", "bash -c \"echo $1\" _ x",
+              "CMD='make test'; sh -c \"$CMD\"", "CMD='make test'; eval \"$CMD\"")
     OTHER = ("tmux new -d 'make test'", "tmux send-keys -t lead 'qargi upgrade' Enter", "tmux", "tmux -c 'make'", "screen -dm make test", "dtach -n /tmp/s make",
              "abduco -n s make", "at now", "batch", "crontab f", "crontab -", "vim -c '!qargi upgrade' f", "vim +'!make' f", "nvim --cmd 'q' f", "ex -s f")
     ALLOWED = ("split --filter='gzip > $FILE.gz' f", "split -l 10 f part_", "tar -I zstd -xf a.tar", "tar --use-compress-program=zstd -cf a.tar.zst src",
@@ -8391,8 +8398,17 @@ class HandedStrings(HookCase):
         wrong = [(c, r.stderr[:120]) for c, r in self.table(self.WRITES) if r.returncode != 2 or "protected location" not in r.stderr]
         self.assertEqual(wrong, [])
 
-    def test_a_handed_string_the_guard_cannot_read_is_refused(self):
-        wrong = [(c, r.stderr[:120]) for c, r in self.table(self.UNREAD) if r.returncode != 2 or "cannot read" not in r.stderr]
+    def test_a_handed_string_a_substitution_builds_is_refused(self):
+        wrong = [(c, r.stderr[:120]) for c, r in self.table(self.UNREAD) if r.returncode != 2 or "substitution" not in r.stderr]
+        self.assertEqual(wrong, [])
+
+    def test_a_handed_string_is_read_with_the_values_the_line_gives_its_variables(self):
+        """A string the outer shell builds from variables is judged as a command line: the values the line gives are put in (a lead verb or a skill reached
+        through them is refused for what it is), a name the line does not give stays an unknown word as in any command. It was refused whatever it held, so
+        ordinary work was refused: a trap that removes a temporary directory, `bash -c "echo $X"`, a loop that checks each script."""
+        wrong = [(c, r.stderr[:120]) for c, r in self.table(self.VALUED) if r.returncode != 2 or not ("qargi upgrade" in r.stderr or "protected location" in r.stderr)]
+        self.assertEqual(wrong, [])
+        wrong = [(c, r.stderr[:160]) for c, r in self.table(self.MEMBER) if r.returncode != 0]
         self.assertEqual(wrong, [])
 
     def test_terminal_sessions_schedulers_and_editor_commands_are_refused(self):
