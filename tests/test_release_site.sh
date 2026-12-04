@@ -608,36 +608,13 @@ $REL finish 0.6.0 --plan "$CT" >/dev/null 2>&1
 git -C "$R" worktree add -q "$T/backwt" gh-pages && git -C "$T/backwt" rm -q site/pages/broken.md && git -C "$T/backwt" commit -q -m "Site: drop the broken page" && git -C "$R" worktree remove "$T/backwt"
 git init -q --bare "$T/cutback-other.git"; git -C "$R" remote set-url origin "$T/cutback-other.git"
 mkdir -p "$T/shim3"
-printf '#!/usr/bin/env bash\n"%s" "$@"; rc=$?\ncase " $* " in *" push --no-follow-tags -q "*) [ "$rc" != 0 ] || "%s" -C "%s" remote set-url origin "%s";; esac\nexit $rc\n' "$RG" "$RG" "$R" "$O" > "$T/shim3/git"; chmod +x "$T/shim3/git"
+printf '#!/usr/bin/env bash\n"%s" "$@"; rc=$?\ncase " $* " in *" push --no-follow-tags -q origin "*) [ "$rc" != 0 ] || "%s" -C "%s" remote set-url origin "%s";; esac\nexit $rc\n' "$RG" "$RG" "$R" "$O" > "$T/shim3/git"; chmod +x "$T/shim3/git"
 out=$($REL site 0.6.0 2>&1); t=$(tok <<<"$out")
 out=$(PATH=$T/shim3:$PATH $REL site 0.6.0 --plan "$t" --approved "push it elsewhere" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(git -C "$T/cutback-other.git" rev-parse gh-pages)" = "$(git -C "$R" rev-parse gh-pages)" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$G0" ] && [ "$(git -C "$R" remote get-url origin)" = "$O" ] \
   && [ "$(cutstate)" = "start:done push:done finish:done site:pending" ] \
   && grep -q "^the cut $CT of 0.6.0 approved the push of gh-pages to origin at '$O', and this push went to '$T/cutback-other.git': the site step of the cut stays pending" <<<"$out" \
   && ok "a push to another address is not credited when origin is set back to the approved address after it: the credit takes the destination of the push" || no "origin set back after the push: rc=$rc $out; $(cutstate)"
-
-# the push goes to the addresses checked right before it, not to the name origin: another process that sets origin to another repository between the check and the
-# push (a git in front of the real one does it when the site push starts) does not send the build there, and the step is credited for the push to the checked address
-mkcut cutswap; cutrun
-git init -q --bare "$T/cutswap-other.git"; mkdir -p "$T/shim7"; rm -f "$T/swap.flag"
-printf '#!/usr/bin/env bash\ncase " $* " in *" push --no-follow-tags -q "*) [ -e "%s" ] || { : > "%s"; "%s" -C "%s" remote set-url origin "%s"; };; esac\nexec "%s" "$@"\n' \
-  "$T/swap.flag" "$T/swap.flag" "$RG" "$R" "$T/cutswap-other.git" "$RG" > "$T/shim7/git"; chmod +x "$T/shim7/git"
-out=$(PATH=$T/shim7:$PATH $REL finish 0.6.0 --plan "$CT" 2>&1); rc=$?
-GK=$(git -C "$R" rev-parse gh-pages)
-[ $rc = 0 ] && [ -e "$T/swap.flag" ] && [ "$(git -C "$R" remote get-url origin)" = "$T/cutswap-other.git" ] && [ "$GK" != "$G0" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GK" ] \
-  && [ -z "$(git -C "$T/cutswap-other.git" for-each-ref)" ] && [ "$(cutstate)" = "start:done push:done finish:done site:done" ] \
-  && ok "origin changed between the check of the push addresses and the push: the build goes to the checked address, nothing to the new origin, and that push is credited" \
-  || no "origin changed before the site push: rc=$rc $out; $(cutstate); origin $(git -C "$O" rev-parse gh-pages) other $(git -C "$T/cutswap-other.git" for-each-ref)"
-# a push address that a url.*.pushInsteadOf rule of the repository would rewrite once more (its prefix is the whole address) cannot be pushed to as it was checked:
-# nothing is pushed, to it or to where the rule points, and the verb says so
-mkcut pushtie
-Q=$T/pushtie-q.git; Z=$T/pushtie-z.git; git init -q --bare "$Q"; git init -q --bare "$Z"
-git -C "$R" config "url.$Q.pushInsteadOf" "$O"; git -C "$R" config "url.$Z.pushInsteadOf" "$Q"
-out=$($REL site 0.5.0 2>&1); t=$(tok <<<"$out")
-out=$($REL site 0.5.0 --plan "$t" --approved go 2>&1); rc=$?
-[ $rc = 1 ] && [ -z "$(git -C "$Q" for-each-ref)" ] && [ -z "$(git -C "$Z" for-each-ref)" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$G0" ] \
-  && grep -qF "the push address $Q would be rewritten once more (a url.*.pushInsteadOf rule of the repository has the whole address as its prefix), so it cannot be pushed to as it was checked: nothing was pushed" <<<"$out" \
-  && ok "a push address that a pushInsteadOf rule would rewrite once more: nothing is pushed, and the verb says why" || no "push address rewritten once more: rc=$rc $out"
 
 # a build of its own plan that pushed nothing never completes a cut that approved the push of the site branch, also when origin is back by the time the step is
 # recorded: here the record keeps only site_origin (no push addresses), origin is removed for the build, and a git in front of the real one adds it again right

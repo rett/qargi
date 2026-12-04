@@ -330,10 +330,8 @@ refusal changes nothing.
    step pending (`plan-stale`, `site-head`), and no run moves it while the record is written. A change
    of `site.branch` or of a push address of origin (`/x/site` and `/x/site.git` are two), or an origin added or removed, after the plan needs a new plan: `finish` and `site` refuse
    before anything is merged, tagged, built or pushed, and a record that keeps only `site_origin` (origin's address as the ref journal spells it,
-   without `.git`) and no `site_dest` does not cover the push either. Origin's push addresses are read again right before the site push: when
-   they are not the approved ones by then, nothing is pushed, the commit stays on the local site branch and the step stays pending. The push then goes to
-   exactly those addresses, each in turn, not to the name origin, so a change of origin after that check does not send the build elsewhere, and the step is
-   done only when every one of them took it. A step
+   without `.git`) and no `site_dest` does not cover the push either. The site push names origin, so origin is read again right before it: when
+   the push addresses are not the approved ones by then, nothing is pushed, the commit stays on the local site branch and the step stays pending. A step
    runs only when what the plan fixed still holds: `start` finds its own plan as it was frozen, `push` the branch where `start` left it,
    `finish` the branch where `push` left it (the head the checks ran on), master and the second target as planned and `--keep` as planned,
    `site` the tag on the commit `finish` tagged. Otherwise it is refused before anything moves, and the step
@@ -443,7 +441,7 @@ tag with `lib/site.py` to check it, commits the release it built on the site bra
 committed, because a Pages build needs it empty), behind a plan and token, and then pushes the site branch to origin (a plain
 push, no force); the plan, shown before the approval, says so and names the destination, and its token covers the push: whether the
 branch is pushed, the branch and the addresses a push to origin goes to (its push URLs, `pushInsteadOf` included, not only the fetch address), exactly as git gives them with only their credentials left out, so a plan made with no origin is refused once origin exists, and one made with an origin
-once origin is gone or is another repository (`site` and `site.git` are two). Origin's push addresses are read again right before the push, and the push goes to exactly those addresses, not to the name origin (so origin changed after that check does not redirect it); push addresses that are not the approved ones by then are not pushed to. With no origin nothing is pushed. If the push fails, the commit stays on the local
+once origin is gone or is another repository (`site` and `site.git` are two). Origin is read again right before the push, which names it; push addresses that are not the approved ones by then are not pushed to. With no origin nothing is pushed. If the push fails, the commit stays on the local
 site branch, the verb says so, prints the manual push command and exits 1, and running it again takes a new plan and approval (the token of the plan
 that was applied is stale once the commit exists) that pushes that commit (the plan says the build is there and the push is what is left) without making a
 new one. Only a push that origin rejected as non-fast-forward (or "fetch first") is called one, with the advice to fetch the site branch and rebase it onto

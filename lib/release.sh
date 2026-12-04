@@ -102,7 +102,7 @@
 #                                           the hand pages). Only when site.enabled is true. The source is the tag's tree (git archive), the generator is
 #                                           lib/site.py; the work is done in a temporary worktree of the site branch, which moves by update-ref only after
 #                                           the commit, so no working tree is touched. The commit sets "release" in the site.json; the build checks the site and its output (_site/) is not committed, a Pages build of the branch needing _site/ empty.
-#                                           With an origin it then pushes the site branch to origin (a plain push, no force, to exactly the push addresses of origin read right before it) and, once the push has succeeded, journals it (verb release:site, from what origin had to the new commit),
+#                                           With an origin it then pushes the site branch to origin (a plain push, no force) and, once the push has succeeded, journals it (verb release:site, from what origin had to the new commit),
 #                                           so a run prepared before the push still verifies; a push that fails is not journaled, leaves the commit on the local site branch, says so and prints the manual push command,
 #                                           and running the verb again pushes it (a site branch that is the build of VERSION already but is not on origin is pushed, not skipped). Without an origin nothing is pushed.
 #                                           Refused in a member run and when QARGI_NESTED is set. Under the approved cut that has a site step and whose record says site_push (a cut planned with an origin), `finish` does this step itself after its own push, under the cut's approval; for a cut without site_push `finish` ends with the next line and `site --plan CUT` is refused:
@@ -481,8 +481,8 @@ site_dest() {
 }
 # dest_show JSON -> a destination kept as SD_DEST is (a JSON array of addresses), for the eye as SD_SHOW is; the text itself when it is not such an array
 dest_show() { jq -r 'if type == "array" then map(@sh) | join(" ") else tostring end' <<<"$1" 2>/dev/null || printf '%s\n' "$1"; }
-# site_dest_held BOUND_PUSH BOUND_DEST NEW: origin is read again right before the push of the site branch (and before the question to origin that precedes it), and the
-# push goes to the push addresses read then (SD_RAW, site_push_to): when origin is gone, or a push to it goes to other addresses than the approval covered (SD_PUSH and SD_DEST of the gate), nothing is pushed, the commit NEW
+# site_dest_held BOUND_PUSH BOUND_DEST NEW: the push of the site branch goes to origin by its name, so origin is read again right before it (and before the question to origin
+# that precedes it): when origin is gone, or a push to it goes to other addresses than the approval covered (SD_PUSH and SD_DEST of the gate), nothing is pushed, the commit NEW
 # stays on the local site branch, the verb says so and exits 1 (the site step stays pending). Returns 0 when origin is as approved.
 site_dest_held() {
   site_dest
@@ -497,51 +497,6 @@ site_dest_held() {
   if [ -n "$CUT" ]; then echo "the site commit ${3:0:7} is on the local $SITE_BR: with origin as the cut approved it, run qargi release site $VER --plan $PLAN_ARG again (it pushes that commit)" >&2
   else echo "the site commit ${3:0:7} is on the local $SITE_BR: run qargi release site $VER again for a plan of the push to origin as it is now, and its own approval" >&2; fi
   exit 1
-}
-# site_at U ARGS -> git -C REPO ARGS in a subshell whose environment alone (GIT_CONFIG_COUNT, set with export, a builtin) defines the remote qargi-site-PID: its address is U,
-# and url.U.pushInsteadOf U makes U its push address as it stands, so no url.*.insteadOf or pushInsteadOf rule of the repository rewrites it once more (git gives the push
-# addresses of origin already rewritten, and applies the rules again to an address given to it). Its fetch refspecs are origin's (SITE_FETCH), so a push to it moves the
-# remote-tracking refs a push to origin moves. U, which may hold credentials, is in no process's argument list.
-SITE_FETCH=()
-site_at() {
-  local u=$1 n f; shift
-  (
-    n=${GIT_CONFIG_COUNT:-0}; [[ $n =~ ^[0-9]+$ ]] || n=0
-    export "GIT_CONFIG_KEY_$n=remote.qargi-site-$$.url" "GIT_CONFIG_VALUE_$n=$u"; n=$((n + 1))
-    export "GIT_CONFIG_KEY_$n=url.$u.pushInsteadOf" "GIT_CONFIG_VALUE_$n=$u"; n=$((n + 1))
-    for f in ${SITE_FETCH[@]+"${SITE_FETCH[@]}"}; do export "GIT_CONFIG_KEY_$n=remote.qargi-site-$$.fetch" "GIT_CONFIG_VALUE_$n=$f"; n=$((n + 1)); done
-    export GIT_CONFIG_COUNT=$n GIT_TERMINAL_PROMPT=0
-    git -C "$REPO" "$@"
-  )
-}
-# site_push_to NEW -> pushes NEW to refs/heads/SITE_BR (a plain push, no force, no tags) at each push address site_dest_held has just checked (SD_RAW), each through
-# site_at, not to origin by its name: another process that changes origin after the check cannot send the build elsewhere. Every address is checked first to take the push
-# as it stands (a url.*.pushInsteadOf rule of the repository whose prefix is that whole address would win over the rule of site_at), and when one does not, nothing is
-# pushed. Then every address is pushed to, a failure at one not stopping the others (as git push origin does). PUSH_OUT: what git said, each
-# address spelled by dest_spell (no credentials); PUSH_BAD: the addresses that do not have the build, spelled so and quoted. 0 only when every address took it.
-site_push_to() {
-  local u d out rc kv
-  PUSH_OUT='' PUSH_BAD=''
-  [ "${#SD_RAW[@]}" -gt 0 ] || { PUSH_OUT="origin has no push address: nothing was pushed"; return 1; }
-  mapfile -t SITE_FETCH < <(g config --get-all remote.origin.fetch 2>/dev/null)
-  # the rule site_at adds wins over every rule of the repository but one whose prefix is the whole address (git takes the first of two as long): such a rule refuses
-  while IFS= read -r -d '' kv; do
-    for u in "${SD_RAW[@]}"; do
-      [ "${kv#*$'\n'}" = "$u" ] || continue
-      d=$(dest_spell "$u")
-      PUSH_OUT="the push address $d would be rewritten once more (a url.*.pushInsteadOf rule of the repository has the whole address as its prefix), so it cannot be pushed to as it was checked: nothing was pushed"
-      PUSH_BAD=$(jq -rn --arg d "$d" '$d | @sh')
-      return 1
-    done
-  done < <(g config -z --get-regexp '^url\..*\.pushinsteadof$' 2>/dev/null)
-  for u in "${SD_RAW[@]}"; do
-    d=$(dest_spell "$u")
-    out=$(site_at "$u" push --no-follow-tags -q "qargi-site-$$" "$1:refs/heads/$SITE_BR" 2>&1 </dev/null) && rc=0 || rc=$?
-    out=${out//"$u"/"$d"}
-    [ -z "$out" ] || PUSH_OUT+=${PUSH_OUT:+$'\n'}$out
-    [ "$rc" = 0 ] || PUSH_BAD+=${PUSH_BAD:+ }$(jq -rn --arg d "$d" '$d | @sh')
-  done
-  [ -z "$PUSH_BAD" ]
 }
 # site_later -> SL_CUR (the release that site.json records on the site branch, or on origin's site branch as the last fetch or push left it, when that is a version later than VER
 # by version order; else empty) and SL_AT (where: the branch, or origin/BRANCH). The site of VER built on that branch would replace the site of the later release. Read-only; origin
@@ -893,10 +848,8 @@ release_site_run() {
     return 0
   fi
   [ "$mode" = push ] || echo "built the site of $VER on $SITE_BR at ${new:0:7}"
-  # right before the push (the question to origin above took time): the push goes to the addresses read here (SD_RAW), not to origin by its name, so origin changed
-  # after this check cannot send it elsewhere
-  site_dest_held "$bpush" "$bdest" "$new"
-  if site_push_to "$new"; then pout=$PUSH_OUT
+  site_dest_held "$bpush" "$bdest" "$new"   # right before the push, which names origin: the question to origin above took time
+  if pout=$(GIT_TERMINAL_PROMPT=0 g push --no-follow-tags -q origin "$new:refs/heads/$SITE_BR" 2>&1 </dev/null); then
     echo "pushed $SITE_BR (${new:0:7}) to origin"
     jok=0; journal_push "refs/heads/$SITE_BR" "$srb0" "$new" "release:site" strict && jok=1   # the result of the append itself: a journal that could not be written is not claimed
     if [ "$jok" = 1 ]; then
@@ -908,13 +861,11 @@ release_site_run() {
     else
       echo "the push of $SITE_BR to origin could not be journaled (see above): a run prepared before the push will not verify and must be prepared again"
     fi
-    site_push_done "$bdest"   # the destination site_dest_held checked and site_push_to pushed to, every address of it: origin is not read again
+    site_push_done "$bdest"   # the destination site_dest_held held the push to, right before it: origin is not read again
     return 0
   fi
-  pout=$PUSH_OUT
   echo "qargi: the push of $SITE_BR to origin failed:" >&2
   printf '%s\n' "$pout" | tail -n 8 | sed 's/^/  | /' >&2
-  [ -z "$PUSH_BAD" ] || echo "the push addresses that do not have it: $PUSH_BAD" >&2
   case $pout in *"non-fast-forward"*|*"fetch first"*) echo "origin has commits on $SITE_BR that this one lacks: git -C $REPO fetch origin $SITE_BR, rebase $SITE_BR onto origin/$SITE_BR, then run this again" >&2;; esac
   if [ -n "$CUT" ]; then echo "the site commit ${new:0:7} is on the local $SITE_BR: run qargi release site $VER --plan $PLAN_ARG again (it pushes that commit and journals the push)" >&2
   else echo "the site commit ${new:0:7} is on the local $SITE_BR: run qargi release site $VER again (it pushes that commit and journals the push; it plans the remaining push anew and takes its own approval, the token of the plan just applied is stale, the site branch has the commit now)" >&2; fi
