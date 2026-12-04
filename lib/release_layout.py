@@ -272,14 +272,47 @@ def in_containers(s, cs):
     return s
 
 
+def continued(s, cs):
+    """(k, rest): how many of the open containers cs (as open_containers gives them, the outermost first) the line s goes on in, and the text of the line inside
+    those k. A block quote goes on in a line with its marker, a list item in a blank line or one indented at least as far as its text."""
+    k = 0
+    for c in cs:
+        if c is None:
+            q = QUOTE_RE.match(s)
+            if not q:
+                break
+            s = s[q.end():]
+        elif not s.strip(" \t"):
+            s = ""
+        elif s.startswith(" " * c):
+            s = s[c:]
+        else:
+            break
+        k += 1
+    return k, s
+
+
+HEADING_RE = re.compile(r" {0,3}#{1,6}(?:[ \t]|\Z)")   # an ATX heading
+BREAK_RE = re.compile(r" {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*\Z")   # a thematic break
+
+
+def starts_block(s):
+    """Whether the text s starts a block of its own (a heading, a thematic break, a fence, a block quote, a list item), so it is no lazy line of a paragraph."""
+    return bool(HEADING_RE.match(s) or BREAK_RE.match(s) or FENCE_RE.match(s) or QUOTE_RE.match(s) or ITEM_RE.match(s))
+
+
 def lines_outside_fences(t):
     """The lines of t (matches of LINE_RE, so the offsets are t's own) that are outside fenced code blocks, as CommonMark reads them: a fence opens with three or
     more backticks or tildes after at most three spaces (a backtick fence whose rest holds a backtick is no fence) and closes with a line of the same character, at
     least as many, after at most three spaces and with nothing but spaces after them; one that is not closed runs to the end. The fence lines themselves are left
-    out too. A line indented four spaces or more is indented code, never a fence. A fence on a line that starts with list-item or block-quote markers (open_containers)
-    is a fence of those containers: its lines are read inside them (in_containers), so its closer is indented to the item's text or follows the quote's marker, and
-    a line that leaves a container ends the fence with it and is read again as a line of its own."""
+    out too. A line indented four spaces or more is indented code, never a fence. The list items and block quotes a line opens (open_containers) stay open over the
+    lines that go on in them (continued: a blank line or one indented to the item's text, a line with the quote's marker) and over a lazy line of a paragraph in them
+    (one that starts no block of its own); a line that does neither closes them. A fence opened inside open containers, on the line that opens them or on a later
+    one, is a fence of those containers: its lines are read inside them (in_containers), so its closer is indented relative to the item's text or follows the
+    quote's marker, and a line that leaves a container ends the fence with it and is read again as a line of its own."""
     fence = None   # (character, length, containers) of the open fence
+    held = []      # the containers open after the lines before, the outermost first
+    para = False   # the line before is text of a paragraph, which a lazy line goes on
     for m in LINE_RE.finditer(t):
         line = m.group(0).rstrip("\r\n")
         if fence is not None:
@@ -291,11 +324,21 @@ def lines_outside_fences(t):
                 if f and f.group(1)[0] == fence[0] and len(f.group(1)) >= fence[1] and not f.group(2).strip(" \t"):
                     fence = None
                 continue
-        cs, s = open_containers(line)
+        k, s = continued(line, held)
+        if k < len(held):
+            if para and s.strip(" \t") and not starts_block(s):
+                yield m   # a lazy line: the paragraph and its containers go on
+                continue
+            held = held[:k]
+        cs, s = open_containers(s)
+        held = held + cs
         f = FENCE_RE.match(s)
         if f and not (f.group(1)[0] == "`" and "`" in f.group(2)):
-            fence = (f.group(1)[0], len(f.group(1)), cs)
+            fence = (f.group(1)[0], len(f.group(1)), held)
+            para = False
             continue
+        code = len(s) - len(s.lstrip(" ")) >= 4 and not (para and not cs)   # indented code, unless it goes on the paragraph of the line before
+        para = bool(s.strip(" \t")) and not code and not HEADING_RE.match(s) and not BREAK_RE.match(s)
         yield m
 
 

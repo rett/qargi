@@ -254,6 +254,39 @@ t = open(sys.argv[2], encoding="utf-8").read()
 m = R.find_unreleased(t, R.DEFAULT_UNRELEASED)
 sys.exit(0 if m and m.start() == t.index("\n## [Unreleased]\n\n### Added\n- the real") + 1 and m.group(0) == "## [Unreleased]\n" else 1)
 P
+# a list item goes on past its first line (a line indented to its text, a blank line, a lazy line of its paragraph), and a fence opened on such a line is the
+# item's: its closer is read inside the item, so one indented a space more than the opener (CommonMark allows it) closes it and the heading after it is found; a
+# line that leaves the item (a heading, a line at the margin after a blank line) ends the item, and a fence there is the top level's again
+python3 -IB - "$PWD/lib" <<'P' && ok "find_unreleased: a fence on a continuation line of a list item is read inside the item, and the heading after it is found at its own offset" || no "find_unreleased with fences on continuation lines"
+import re, sys; sys.path.insert(0, sys.argv[1]); import release_layout as R
+text = "1. Example\n\n   ```text\n   sample\n    ```\n\n## [Unreleased]\n\n- Entry\n"
+m = R.find_unreleased(text, R.DEFAULT_UNRELEASED)
+bad = [] if m and m.group(0) == "## [Unreleased]\n" else [(text, m)]
+cases = [   # (text, which of the lines that start with the heading is the real one)
+    ("1. Example\ncontinued on a lazy line\n   ```\n   sample\n    ```\n\n## [Unreleased]\n- Entry\n", 0),
+    ("- a\n\n  1. b\n\n     ~~~\n     sample\n      ~~~\n\n## [Unreleased]\n- Entry\n", 0),
+    ("- a\n\n  more of a\n\n  ```\n  sample\n   ```\n## [Unreleased]\n- Entry\n", 0),
+    ("1. Example\n\n   ```\n   sample\n## [Unreleased]\n- Entry\n", 0),
+    ("> a quote\n>\n> ```\n> sample\n>  ```\n\n## [Unreleased]\n- Entry\n", 0),
+    ("- a\n\n      ```\n## [Unreleased]\n```\n", 0),
+    ("1. Example\n\n```\n## [Unreleased]\n    ```\n```\n\n## [Unreleased]\n- Entry\n", 1),
+    ("- Entry\n## [Older]\n   ```\n## [Unreleased]\n```\n\n## [Unreleased]\n- Entry\n", 1),
+]
+# the fences in containers that released_span reads, with the unreleased heading in place of the dated one
+for t in ["- ~~~sh\n  echo hello\n  ~~~\n\n## X\n- notes\n", "- ```sh\n  echo hello\n  ```\n\n## X\n- notes\n", "1. ~~~\n   ## [Unreleased]\n   ~~~\n\n## X\n- notes\n",
+          "* ````\n  ```\n  ````\n\n## X\n- notes\n", "- a\n  - ~~~\n    x\n\n    ~~~\n## X\n- notes\n", "> ~~~\n> ## [Unreleased]\n> ~~~\n\n## X\n- notes\n",
+          "> - ~~~\n>   x\n>   ~~~\n\n## X\n- notes\n", "- ~~~\n  x\n## X\n- notes\n", "> ~~~\n> x\n\n## X\n- notes\n", "- ~~~sh\r\n  echo hello\r\n  ~~~\r\n\r\n## X\r\n- notes\r\n",
+          "~~~\n## [Unreleased]\n~~~\n````\n```\n## [Unreleased]\n```\n````\n    ```\n## X\n- notes\n"]:
+    cases.append((t.replace("## X", "## [Unreleased]"), t.count("\n## [Unreleased]") + t.startswith("## [Unreleased]")))
+for t, n in cases:
+    m = R.find_unreleased(t, R.DEFAULT_UNRELEASED)
+    want = [x.start() for x in re.finditer(r"(?m)^## \[Unreleased\]", t)][n]
+    if not m or m.start() != want:
+        bad.append((t, m and m.start()))
+for t, s in bad:
+    print("  wrong heading %r for %r" % (s, t))
+sys.exit(1 if bad else 0)
+P
 # a rewrite in place is whole or not at all: under a file size limit (RLIMIT_FSIZE, ulimit -f 1: 1 KiB) that the new text passes, the changelog of a release, the
 # heading a hotfix adds and the .TH line of a manual page leave the file as it was, byte for byte, exit non-zero and leave no temporary file beside it
 F=$T/fsz; mkdir -p "$F"
