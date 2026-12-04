@@ -16,6 +16,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The member guard refuses the Write, Edit and NotebookEdit tools a path that is an existing regular file with more than one name (a hard link), as it refuses a redirection into one: through a second name of a skill's file they changed that file.
 - The member guard reads an option that hands a shell a command line also when it is abbreviated (`split --f=CMD`, `script --c=CMD`, `su --c=CMD`), reads `chrt` with no priority (`chrt -o CMD`), and reads a wrapper's options only up to its program: `flock build/cc.lock cc -c "$src" -o x.o` was refused for the compiler's `-c`.
 - The member guard refuses `link`, `cp -l`, `cp -s`, `cp --link`, `cp -al` and `rsync --link-dest` to a protected location as it refuses `ln`: `cp --link PROJ/.claude/skills/p/SKILL.md notes.txt && printf x >> notes.txt` wrote the skill's file through a name made in the same line.
+- The member guard judges the files a wrapper writes itself (`strace -o`, `ltrace -o`, `time -o`, `valgrind --log-file`, `xvfb-run -e`, `fakeroot -s`, `flock`'s lock file) and `script`'s typescript and logs as write targets, and reads the words behind a wrapper it learned in this release for the signing key as it did before: `stdbuf -oL stat KEY` is refused again.
 
 ## [0.3.18] - 2026-12-03
 

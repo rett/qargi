@@ -8444,6 +8444,30 @@ class HandedStrings(HookCase):
         wrong = [(c, r.stderr[:120]) for c, r in self.table(self.OTHER) if r.returncode != 2]
         self.assertEqual(wrong, [])
 
+    def test_the_files_a_wrapper_writes_are_write_targets_and_its_words_are_read_for_the_key(self):
+        """A wrapper's own options can name a file it writes (strace -o, ltrace -o, valgrind --log-file, xvfb-run -e and -f, fakeroot -s, time -o), flock
+        makes its lock file and script its typescript: they were no write targets, so `strace -o PROJ/x true` wrote into a skill. And a command behind a
+        wrapper the series added was read by its own program only, so `stdbuf -oL stat KEY` (BASE refused it: stdbuf was the program, and every word was
+        read for the key) was allowed: the words are read both ways now."""
+        cred = os.path.join(self.conf, "credentials")
+        os.makedirs(cred)
+        with open(os.path.join(cred, "marshal_ed25519"), "w") as f:
+            f.write("k\n")
+        key = os.path.join(cred, "marshal_ed25519")
+        writes = ("strace -o PROJ/x true", "strace --output=PROJ/x true", "ltrace -o PROJ/x true", "valgrind --log-file=PROJ/x true", "xvfb-run -e PROJ/x make",
+                  "xvfb-run --error-file PROJ/x make", "fakeroot -s PROJ/x true", "time -o PROJ/x true", "script PROJ/x", "script -q -c true PROJ/x",
+                  "script -O PROJ/x -c true", "flock PROJ/x true", "flock -w 5 PROJ/x true")
+        wrong = [(c, r.stderr[:120]) for c, r in self.table(writes) if r.returncode != 2 or "protected location" not in r.stderr]
+        self.assertEqual(wrong, [])
+        keys = ["stdbuf -oL stat %s" % key, "ionice -c 3 ls -l %s" % key, "strace -o out stat %s" % key, "chrt -o stat %s" % key, "taskset 1 test -e %s" % key]
+        wrong = [(c, r.stderr[:120]) for c, r in self.table(keys) if r.returncode != 2 or "signing key" not in r.stderr]
+        self.assertEqual(wrong, [])
+        os.makedirs(os.path.join(self.clone, "build"), exist_ok=True)
+        ok = ("strace -o build/trace.log true", "xvfb-run -e build/xvfb.log make test", "script -q -c 'make test' build/log.txt", "flock build/l make",
+              "time -o build/t true", "stdbuf -oL stat README.md", "valgrind --log-file=build/v.log ./a.out")
+        wrong = [(c, r.stderr[:120]) for c, r in self.table(ok) if r.returncode != 0]
+        self.assertEqual(wrong, [])
+
     def test_ordinary_uses_stay_allowed(self):
         wrong = [(c, r.stderr[:160]) for c, r in self.table(self.ALLOWED) if r.returncode != 0]
         self.assertEqual(wrong, [])

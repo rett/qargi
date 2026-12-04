@@ -253,7 +253,8 @@ looked into, GLOB_LINKS links followed or GLOB_ENTRIES directory entries read to
 A glob pattern is matched in time linear in its length (glob_matcher: a [ that nothing closes is a plain [, and a pattern longer than any name matches none), and
 the budget is read before each pattern is compiled.
 Write targets (write_targets()): a redirection (> >> >| <> &> >&FILE, N-prefixed, stuck to its word or not, alone or in front of the program), tee, cp mv ln
-install rsync ditto (every operand of mv: the sources are removed; -t DIR, also in a cluster: -rt DIR), tar and unzip extraction (below -C / -d, else where the
+install rsync ditto (every operand of mv: the sources are removed; -t DIR, also in a cluster: -rt DIR), the files a wrapper writes (strace, ltrace and time -o,
+valgrind --log-file, xvfb-run -e and -f, fakeroot -s, flock's lock file) and script's typescript and logs, tar and unzip extraction (below -C / -d, else where the
 shell is), curl and wget output, patch (where the shell is, or -d DIR), git apply --directory, clone, init and worktree add DIR, dd of=, sort -o|--output, uniq INPUT OUTPUT, split and csplit (their files, as the glob PREFIX*: the
 prefix x or xx where the shell is when none is given, csplit -b FORMAT with each conversion a *), sed|perl -i, git --output=FILE, format-patch -o, archive -o, bundle create, and the
 git subcommands that change the tree or the repository. A target that is an existing regular file with more than one name (a hard link), or the file a cp
@@ -317,6 +318,7 @@ WRAP = {"sudo", "env", "command", "builtin", "exec", "nohup", "time", "timeout",
         "flock", "chroot", "unbuffer", "runuser", "systemd-run", "busybox", "watch", "doas", "pkexec", "fakeroot", "setpriv", "unshare", "nsenter", "prlimit",
         "numactl", "cgexec", "strace", "ltrace", "valgrind", "xvfb-run", "dbus-run-session", "torsocks", "proxychains", "proxychains4", "catchsegv", "nocache",
         "chronic", "firejail"}
+KEY_WHOLE = WRAP - {"sudo", "env", "command", "builtin", "exec", "nohup", "time", "timeout", "setsid", "xargs", "nice", "parallel"}   # wrappers whose words the key check also reads as their own arguments (its options can name a file; `stdbuf -oL stat KEY` was refused when stdbuf was the program)
 WRAP_POSITIONAL = {"timeout", "flock", "chroot", "chrt", "taskset"}   # a word before the program that is no option: timeout's duration, flock's lock file, chroot's root, chrt's priority (when it is a number), taskset's mask
 # The options of the wrappers (WRAP), per wrapper: (the options that take a value, in the next word or stuck to them: -u root, -uroot, --user=root;
 # the options that take none; the options whose value, when there is one, is only ever stuck to them: xargs -i{}, sudo --preserve-env=LIST). An option
@@ -2391,6 +2393,7 @@ def write_targets(toks, i):
             dest = attached_dest(t)
         if dest is not None and dest != "/dev/null":
             targets.append(("a redirection", dest))
+    targets += wrapper_writes(toks, i)
     if i < len(toks):
         prog, rest = os.path.basename(toks[i]), toks[i + 1:]
         args = operands(rest, any(os.path.basename(t) == "xargs" for t in toks[:i]))
@@ -2427,6 +2430,8 @@ def write_targets(toks, i):
             targets += [(prog, t[3:]) for t in rest if t.startswith("of=")]
         elif prog in SPLITTERS:
             targets += split_targets(prog, rest)
+        elif prog == "script":
+            targets += script_targets(rest)
         elif prog == "sort":
             targets += [("sort -o", v) for v in (option_value(rest, k, ("--output", "-o")) for k in range(len(rest))) if v is not None]
         elif prog == "uniq" and len(args) > 1:
@@ -2551,6 +2556,68 @@ def split_targets(prog, rest):
     if not known:
         prefixes += ops + (["x"] if prog == "split" else [])
     return [(prog, p + suffix) for p in dict.fromkeys(prefixes)]
+
+
+WRAPPER_OUTPUTS = {"strace": ("-o", "--output"), "ltrace": ("-o", "--output"), "valgrind": ("--log-file", "--xml-file"), "time": ("-o", "--output"),
+                   "xvfb-run": ("-e", "--error-file", "-f", "--auth-file"), "fakeroot": ("-s",)}   # the options of a wrapper that name a file it writes
+
+
+def wrapper_writes(toks, i):
+    """(what, file) of the files the wrappers in front of the program write themselves: WRAPPER_OUTPUTS, and flock's lock file (which it makes). A wrapper's
+    own words end at the program."""
+    out = []
+    for k in range(min(i, len(toks))):
+        w = os.path.basename(toks[k])
+        if assignment(toks[k]):
+            continue
+        own = toks[k + 1:i]
+        if w in WRAPPER_OUTPUTS:
+            out += [(w + " " + toks[k + 1 + n].split("=")[0], v) for n in range(len(own)) for v in [option_value(own, n, WRAPPER_OUTPUTS[w])] if v is not None]
+        elif w == "flock":
+            n = 0
+            while n < len(own) and own[n].startswith("-") and own[n] != "-":
+                n += 2 if own[n] in ("-w", "--timeout", "--wait", "-E", "--conflict-exit-code") else 1
+            if n < len(own) and not own[n].isdigit():
+                out.append(("flock", own[n]))
+    return out
+
+
+def script_targets(rest):
+    """(what, file) of the files script writes: its typescript (the operand, else `typescript` where the shell is) and the logs of -O, -B, -T and -t=FILE."""
+    out, ops, k = [], [], 0
+    while k < len(rest):
+        t = rest[k]
+        k += 1
+        if t == "--":
+            ops += rest[k:]
+            break
+        if t.startswith("--"):
+            name, eq, value = t.partition("=")
+            full = next((o for o in ("--command", "--echo", "--log-in", "--log-out", "--log-io", "--log-timing", "--logging-format") if o.startswith(name) and len(name) > 2), None)
+            if full and not eq:
+                value = rest[k] if k < len(rest) else ""
+                k += 1
+            if full in ("--log-out", "--log-io", "--log-timing"):
+                out.append(("script " + full, value))
+            elif name.startswith("--timing") and eq:
+                out.append(("script --timing", value))
+            continue
+        if t.startswith("-") and len(t) > 1:
+            for j, c in enumerate(t[1:], 1):
+                if c in "cEIOBTm":
+                    value = t[j + 1:] or (rest[k] if k < len(rest) else "")
+                    if not t[j + 1:]:
+                        k += 1
+                    if c in "OBT":
+                        out.append(("script -" + c, value))
+                    break
+                if c == "t":
+                    if t[j + 1:].startswith("="):
+                        out.append(("script -t", t[j + 2:]))
+                    break
+            continue
+        ops.append(t)
+    return out + [("script", o) for o in (ops[:1] or ["typescript"])]
 
 
 def git_chdir(opts):
@@ -4551,6 +4618,9 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
                 if why:
                     return why
             why = protected_write(toks, i, at, assigned) or key_read(toks, i, at, assigned)       # redirections alone, or in front of a program, write and read too
+            w = next((k for k in range(min(i, len(toks))) if os.path.basename(toks[k]) in KEY_WHOLE and not assignment(toks[k])), None)
+            if not why and w is not None:
+                why = key_read(toks, w, at, assigned)            # and with the wrapper as the program: its words read for the key as they were before it was a wrapper
             if why:
                 return why
     return unreadable_project_verb(command)
@@ -5613,7 +5683,7 @@ def protected_write(toks, i, here, assigned=None):
 
 
 NAME_ONLY = {"rm", "rmdir", "unlink", "rename", "mv", "ln", "mkdir", "mkfifo", "sed -i", "perl -i", "awk -i inplace", "patch", "tar", "unzip", "find -delete",
-             "install"}   # they remove or replace a name, or make a new file (install removes the destination first): no other name of the file changes
+             "install", "flock"}   # they remove or replace a name, or make a new file (install removes the destination first): no other name of the file changes
 
 
 def hard_linked(what, dest, full, here, rest):
