@@ -597,7 +597,7 @@ site_record_done() {
 # has a site step, and its record names exactly the site branch this run built (site_branch is SITE_BR, compared as cut_site_why compares it) and exactly the push addresses of
 # the operation that completed (DEST, spelled as SD_DEST is: the destination checked right before the push, or none for a build that pushed nothing). Origin is not read
 # again: it may have changed since the push. So a record without site_dest (a cut approved with no origin, or one that kept only site_origin) is not completed by a push to
-# origin, and a cut that approved the push of the site branch is not completed by a push elsewhere.
+# origin, a cut that approved the push of the site branch is not completed by a push elsewhere, and never by a build that pushed nothing.
 # Otherwise it says that the site step of the cut stays pending and returns 1; with no cut recorded, or a cut without a site step, it returns 1 and says nothing (there is no step
 # to record). Under the cut, step_gate (cut_site_why) compared both before anything was built, and site_dest_held right before the push.
 cut_site_held() {
@@ -611,6 +611,12 @@ cut_site_held() {
     return 1
   fi
   rd=$(jq -c 'if (.site_dest | type) == "array" then .site_dest else empty end' "$CUTREC" 2>/dev/null)
+  # the completed operation decides: a build that pushed nothing never completes a cut that approved the push, whatever origin is now (site_record_done asked
+  # origin after the build, and origin may have come back in between)
+  if [ "$1" = build ] && [ "$sp" = true ]; then
+    echo "the cut $tk of $VER approved the push of $SITE_BR to origin, and this build pushed nothing: the site step of the cut stays pending"
+    return 1
+  fi
   [ "$rd" != "$dest" ] || return 0
   show=$(dest_show "$dest")
   if [ -n "$rd" ] && [ -n "$dest" ]; then

@@ -519,6 +519,24 @@ out=$(PATH=$T/shim3:$PATH $REL site 0.6.0 --plan "$t" --approved "push it elsewh
   && grep -q "^the cut $CT of 0.6.0 approved the push of gh-pages to origin at '$O', and this push went to '$T/cutback-other.git': the site step of the cut stays pending" <<<"$out" \
   && ok "a push to another address is not credited when origin is set back to the approved address after it: the credit takes the destination of the push" || no "origin set back after the push: rc=$rc $out; $(cutstate)"
 
+# a build of its own plan that pushed nothing never completes a cut that approved the push of the site branch, also when origin is back by the time the step is
+# recorded: here the record keeps only site_origin (no push addresses), origin is removed for the build, and a git in front of the real one adds it again right
+# before site_record_done asks for it (its third question for origin's address after the site branch moved)
+mkcut cutlocalpush broken; cutrun
+$REL finish 0.6.0 --plan "$CT" >/dev/null 2>&1
+git -C "$R" worktree add -q "$T/lpwt" gh-pages && git -C "$T/lpwt" rm -q site/pages/broken.md && git -C "$T/lpwt" commit -q -m "Site: drop the broken page" && git -C "$R" worktree remove "$T/lpwt"
+CRP=$T/s/release/cutlocalpush-0.6.0.cut.json; jq --arg o "${O%.git}" 'del(.site_dest) | .site_origin = $o' "$CRP" > "$T/x.json" && mv "$T/x.json" "$CRP"
+git -C "$R" remote remove origin
+mkdir -p "$T/shim4"; rm -f "$T/lp.flag" "$T/lp.count"
+printf '#!/usr/bin/env bash\ncase " $* " in *" update-ref refs/heads/gh-pages "*) : > "%s";; esac\nif [ -f "%s" ]; then case " $* " in *" remote get-url origin"*) n=$(( $(cat "%s" 2>/dev/null || echo 0) + 1 )); echo "$n" > "%s"; [ "$n" != 3 ] || "%s" -C "%s" remote add origin "%s";; esac; fi\nexec "%s" "$@"\n' \
+  "$T/lp.flag" "$T/lp.flag" "$T/lp.count" "$T/lp.count" "$RG" "$R" "$O" "$RG" > "$T/shim4/git"; chmod +x "$T/shim4/git"
+out=$($REL site 0.6.0 2>&1); t=$(tok <<<"$out")
+out=$(PATH=$T/shim4:$PATH $REL site 0.6.0 --plan "$t" --approved "a local build" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(git -C "$R" log -1 --format=%s gh-pages)" = "Site: built from release 0.6.0" ] && [ "$(git -C "$R" remote get-url origin 2>/dev/null)" = "$O" ] \
+  && [ "$(jq -c '.done.site' "$CRP")" = null ] && [ "$(cutstate)" = "start:done push:done finish:done site:pending" ] \
+  && grep -q "^the cut $CT of 0.6.0 approved the push of gh-pages to origin, and this build pushed nothing: the site step of the cut stays pending" <<<"$out" \
+  && ok "a build that pushed nothing does not complete a cut that approved the push, though origin is back when the step would be recorded" || no "local build under a push cut, origin back: rc=$rc $out; $(cutstate); count $(cat "$T/lp.count" 2>/dev/null)"
+
 # the ref journal cannot be written (its lock is a directory here): the push is made all the same, as journaling is best effort, but the verb never says that it journaled the push
 mkcut jfail
 out=$($REL site 0.5.0 2>&1); t=$(tok <<<"$out")

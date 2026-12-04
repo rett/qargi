@@ -16,6 +16,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A `qargi release site` of its own plan compares the push addresses of the cut's record with those its push went to, as checked right before the push: it read origin again after the push, so a push to another repository was credited when origin was set back to the approved address meanwhile.
 - A `qargi release site` of its own plan run again after one that built the site with no origin and stopped before it recorded the cut's site step now plans to record that step only (nothing is built, committed or pushed) when the cut was approved with no origin for that site branch; it said "nothing to commit" and the step stayed pending.
 - `qargi release finish` reads fenced code blocks in `CHANGELOG.md` as CommonMark does: a tilde fence, or a fence of four backticks holding a line of three, hid nothing, so a heading in its example ended the released section and an entry after it that a merge dropped passed; a line of backticks indented four spaces, which is code, hid the dated heading after it.
+- A `qargi release site` of its own plan that built the site and pushed nothing never records the site step of a cut that approved the push of the site branch: with origin back by the time the step was recorded, a record without push addresses was completed by that build.
 
 ## [0.3.17] - 2026-12-02
 
