@@ -221,6 +221,67 @@ cp "$T/heading-only.md" "$T/heading-entry.md"; printf '%s\n' '- appended' >> "$T
 out=$(mse "$T/heading-entry.md" move); rc=$?
 [ "$rc" = 3 ] && [ "$out" = "$(printf 'moved\t### Added\t- appended')" ] && cmp -s <(sed -n '/^## \[0\.2\.0\]/,$p' "$T/new.md") <(sed -n '/^## \[0\.2\.0\]/,$p' "$T/tageof.md") \
   && ok "a trailing category with an entry moves that entry and preserves the dated section" || no "appended entry under a new heading: rc=$rc $out"
+# the unreleased heading is looked for outside fenced code, as the released one is: an `## [Unreleased]` in a fenced example above the real heading is not the one
+# the release renames, and the example is left as it is
+cat > "$T/fenced-unrel.md" <<'MD'
+# Changelog
+
+An entry goes under the heading of the changes to come:
+
+```markdown
+## [Unreleased]
+
+### Added
+- an example
+```
+
+## [Unreleased]
+
+### Added
+- the real change
+
+## [0.1.0] - 2026-01-01
+- first
+MD
+awk '{print} /^## \[Unreleased\]$/ && seen++ {print ""; print "## [0.2.0] - 2026-03-04"}' "$T/fenced-unrel.md" > "$T/fenced-unrel.want"
+cp "$T/fenced-unrel.md" "$T/fu.md"
+out=$(python3 -IB "$L" changelog "$T/fu.md" 0.2.0 2026-03-04 "" "$T/af.json" 2>&1); rc=$?
+[ $rc = 0 ] && cmp -s "$T/fu.md" "$T/fenced-unrel.want" && ok "changelog: an unreleased heading in a fenced example above the real one is not renamed; the real one gets the released section" \
+  || no "fenced unreleased heading: rc=$rc $out; $(diff "$T/fenced-unrel.want" "$T/fu.md")"
+python3 -IB - "$PWD/lib" "$T/fenced-unrel.md" <<'P' && ok "find_unreleased: the heading in a fenced example is skipped, the offset is the real heading's" || no "find_unreleased with a fenced example"
+import sys; sys.path.insert(0, sys.argv[1]); import release_layout as R
+t = open(sys.argv[2], encoding="utf-8").read()
+m = R.find_unreleased(t, R.DEFAULT_UNRELEASED)
+sys.exit(0 if m and m.start() == t.index("\n## [Unreleased]\n\n### Added\n- the real") + 1 and m.group(0) == "## [Unreleased]\n" else 1)
+P
+# a rewrite in place is whole or not at all: under a file size limit (RLIMIT_FSIZE, ulimit -f 1: 1 KiB) that the new text passes, the changelog of a release, the
+# heading a hotfix adds and the .TH line of a manual page leave the file as it was, byte for byte, exit non-zero and leave no temporary file beside it
+F=$T/fsz; mkdir -p "$F"
+{ cat "$T/fenced-unrel.md"; for i in $(seq 1 120); do echo "- an older entry, number $i"; done; } > "$F/big.md"
+{ echo '# Changes'; echo; echo '## 0.1.0 (2026-01-01)'; for i in $(seq 1 120); do echo "- an older entry, number $i"; done; } > "$F/hot.md"
+echo '{"release": {"changelog": {"unreleased": "## {version} (unreleased)", "released": "## {version} ({date})"}}}' > "$F/af-hot.json"
+{ echo '.TH QARGI 1 "2026-01-01" "qargi 0.1.0" "User Commands"'; for i in $(seq 1 120); do echo "a line of the page, number $i"; done; } > "$F/page.1"
+chmod 640 "$F/page.1"
+for f in big.md hot.md page.1; do cp -p "$F/$f" "$T/$f.orig"; done
+fsz() { ( ulimit -f 1; exec python3 -IB "$L" "$@" ) 2>&1; }
+out=$(fsz changelog "$F/big.md" 0.2.0 2026-03-04 "" "$T/af.json"); rc=$?
+[ $rc != 0 ] && cmp -s "$F/big.md" "$T/big.md.orig" && grep -q "could not write .*big.md" <<<"$out" && ok "changelog under a file size limit: the file is as it was, and the verb says it could not write it" || no "changelog under RLIMIT_FSIZE: rc=$rc $out; $(wc -c < "$F/big.md") bytes"
+out=$(fsz changelog "$F/hot.md" 0.2.0 2026-03-04 "" "$F/af-hot.json" hotfix); rc=$?
+[ $rc != 0 ] && cmp -s "$F/hot.md" "$T/hot.md.orig" && ok "changelog of a hotfix that adds the heading, under a file size limit: the file is as it was" || no "hotfix heading under RLIMIT_FSIZE: rc=$rc $out; $(wc -c < "$F/hot.md") bytes"
+out=$(fsz manpage "$F/page.1" page.1 0.2.0 2026-03-04 0.1.0); rc=$?
+[ $rc != 0 ] && cmp -s "$F/page.1" "$T/page.1.orig" && ok "manpage under a file size limit: the page is as it was" || no "manpage under RLIMIT_FSIZE: rc=$rc $out; $(wc -c < "$F/page.1") bytes"
+[ "$(find "$F" -mindepth 1 | wc -l)" = 4 ] && ok "no temporary file is left beside a rewrite that failed" || no "left in $F: $(ls -A "$F")"
+python3 -IB "$L" manpage "$F/page.1" page.1 0.2.0 2026-03-04 0.1.0 && [ "$(head -1 "$F/page.1")" = '.TH QARGI 1 "2026-03-04" "qargi 0.2.0" "User Commands"' ] && [ "$(stat -c %a "$F/page.1")" = 640 ] \
+  && [ "$(find "$F" -mindepth 1 | wc -l)" = 4 ] && ok "without the limit the rewrite is made, keeps the file's mode and leaves no temporary file" || no "manpage rewrite: $(head -1 "$F/page.1") mode $(stat -c %a "$F/page.1"); $(ls -A "$F")"
+# a file the user may not write is refused as open(path, "w") refused it, though its directory is writable (a rename into it would replace the file): a read-only
+# changelog, and a link to one, are left as they were, and nothing is left beside them
+RO=$T/ro; mkdir -p "$RO"; cp "$T/fenced-unrel.md" "$RO/target.md"; chmod 444 "$RO/target.md"; ln -s target.md "$RO/CHANGELOG.md"
+for f in target.md CHANGELOG.md; do
+  if [ "$(id -u)" = 0 ]; then ok "read-only $f: not run as root (root writes a mode 444 file)"; continue; fi
+  out=$(python3 -IB "$L" changelog "$RO/$f" 0.2.0 2026-03-04 "" "$T/af.json" 2>&1); rc=$?
+  [ $rc != 0 ] && cmp -s "$RO/target.md" "$T/fenced-unrel.md" && [ "$(stat -c %a "$RO/target.md")" = 444 ] && [ -L "$RO/CHANGELOG.md" ] && [ "$(find "$RO" -mindepth 1 | wc -l)" = 2 ] \
+    && grep -q "could not write .*$f" <<<"$out" && ok "changelog: a read-only $f is refused and left as it was" || no "read-only $f: rc=$rc $out; mode $(stat -c %a "$RO/target.md"); $(ls -A "$RO")"
+done
 # the Unreleased section of the real changelog: a blank line stands before a header, never between two entries
 blank=$(awk '/^## /{u = ($0 ~ /^## \[Unreleased\]/)} u && prev == "" && /^- /{print NR} {prev = $0}' CHANGELOG.md)
 [ -z "$blank" ] && ok "CHANGELOG.md [Unreleased] has no blank line before an entry" || no "CHANGELOG.md [Unreleased]: a blank line before the entry at line $blank"

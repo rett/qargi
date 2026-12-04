@@ -46,7 +46,9 @@ Answers, under `release` in the project's answers file (every one optional; the 
 import json
 import os
 import re
+import stat
 import sys
+import tempfile
 
 DEFAULT_UNRELEASED = "## [Unreleased]"
 DEFAULT_RELEASED = "## [{version}] - {date}"
@@ -171,10 +173,56 @@ def level(template):
     return len(re.match(r"#+", template).group(0))
 
 
+def write_whole(path, text, **kw):
+    """Write text to path whole or not at all (kw: the arguments of open for the text, encoding, errors, newline): a temporary file in the same directory takes
+    it, is flushed, synced and closed with its errors checked, gets the mode path has, and is then renamed over path (os.replace, which follows no link, so a
+    path that is a link is written where it points). A write that fails (a full disk, a file size limit) leaves path as it was and no temporary file, and ends
+    the command with exit 1 and the reason. Never open(path, "w"): it empties the file before the write that can fail. A file that exists is opened for writing
+    first, without truncating it: one the user may not write is refused as open(path, "w") refused it, though the rename into its directory would replace it."""
+    real = os.path.realpath(path)
+    d, base = os.path.split(real)
+    tmp = None
+    try:
+        try:
+            target = os.open(real, os.O_WRONLY)
+        except FileNotFoundError:   # a new file gets the mode open would give it
+            um = os.umask(0)
+            os.umask(um)
+            mode = 0o666 & ~um
+        else:
+            try:
+                mode = stat.S_IMODE(os.fstat(target).st_mode)
+            finally:
+                os.close(target)
+        fd, tmp = tempfile.mkstemp(prefix="." + base + ".", suffix=".tmp", dir=d)
+        with os.fdopen(fd, "w", **kw) as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, real)
+        tmp = None
+    except OSError as e:
+        sys.exit("qargi: could not write %s (%s): it is as it was" % (path, e.strerror or e))
+    finally:
+        if tmp is not None:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
 def find_unreleased(text, template):
-    """The match of the unreleased heading line, or None. The default heading is found as it was written; a custom one case-insensitively."""
+    """The match of the unreleased heading line, or None. The default heading is found as it was written; a custom one case-insensitively. It is looked for
+    outside fenced code blocks (lines_outside_fences, as released_span looks), so a heading in an example above the real one is not taken for it; the offsets
+    are those of text itself."""
     flags = re.M if template == DEFAULT_UNRELEASED else re.M | re.I
-    return re.search(r"^" + heading_re(template) + r"[^\n]*(?:\n|\Z)", text, flags)
+    pat = re.compile(r"^" + heading_re(template) + r"[^\n]*(?:\n|\Z)", flags)
+    for line in lines_outside_fences(text):
+        m = pat.match(text, line.start())
+        if m:
+            return m
+    return None
 
 
 LINE_RE = re.compile(r"[^\n]*\n|[^\n]+\Z")   # a line with its line ending, as `^...$` with re.M reads the text
@@ -288,7 +336,7 @@ def cmd_changelog(argv):
         # a hotfix is cut from master; only a project whose unreleased heading carries {version} renames it at a release, so only there master has none (any other
         # layout that lacks it is refused below, as a release is). The branch
         # brings the items: the heading is added empty, and `release finish` refuses until the branch has entries under it
-        open(path, "w", encoding="utf-8", newline="").write(add_released_heading(t, released, level(unrel), rel, nl))
+        write_whole(path, add_released_heading(t, released, level(unrel), rel, nl), encoding="utf-8", newline="")
         print("heading-added")
         return 0
     if not m:
@@ -306,7 +354,7 @@ def cmd_changelog(argv):
         new = t[:m.start()] + released + eol + t[m.end():]
     else:
         new = t[:m.start()] + head + nl + nl + released + eol + t[m.end():]
-    open(path, "w", encoding="utf-8", newline="").write(new)
+    write_whole(path, new, encoding="utf-8", newline="")
     return 0
 
 
@@ -522,8 +570,7 @@ def cmd_merged_section(argv):
     if s3 is None or t3[s3[1]:s3[2]] != tag[ts[1]:ts[2]]:
         print("why\tthe entries could not be moved so that the released section is the tagged one")
         return 1
-    with open(out_path, "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
-        f.write(t3)
+    write_whole(out_path, t3, encoding="utf-8", errors="surrogateescape", newline="")
     for c in cats:
         for e in entries[c]:
             print("moved\t%s\t%s" % (c or "", bare(e[0])))
@@ -623,7 +670,7 @@ def cmd_manpage(argv):
     tok[3] = '"%s"' % date
     tok[4] = '"%s"' % src
     lines[i] = " ".join(tok)
-    open(path, "w", encoding="utf-8").write("\n".join(lines))
+    write_whole(path, "\n".join(lines), encoding="utf-8")
     if date_of(lines[i]) != date or ver not in src:     # whatever the line looked like, a page that leaves here carries both
         refuse(name, "its date or version could not be set")
     return 0
