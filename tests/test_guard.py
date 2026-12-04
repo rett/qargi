@@ -5630,8 +5630,34 @@ class GlobBound(HookCase):
         alpha = "ab[]!-*?^\\&~|z"
         for _ in range(20000):
             pattern = "".join(rng.choice(alpha) for _ in range(rng.randint(0, 12)))
+            if "[^" in pattern:
+                continue                                      # bash's negation, which fnmatch reads as a ^ (test_bash_bracket_syntax)
             regex, _ = G.glob_translate(pattern)
             self.assertEqual(regex.replace("\\Z", "\\z"), real.translate(pattern).replace("\\Z", "\\z"), pattern)
+
+    def test_bash_bracket_syntax_is_read(self):
+        """bash reads [^...] as [!...] and knows POSIX classes ([[:lower:]]) and equivalence and collating forms ([[=s=]], [[.s.]]) in a bracket; fnmatch
+        reads none of them, so `rm -rf ~/.claude/[[:lower:]]kills` was judged as matching no name and allowed. The guard reads them: a class by its
+        characters (with every character past ASCII, as a locale may count it), an equivalence or collating form, and any negated bracket that holds a
+        form, as any character. A name either reading matches is matched (fnmatch's reading was BASE's: nothing it matched is dropped), so `[^a]` still
+        matches `a`, as fnmatch's set of ^ and a does."""
+        G = self.J.m
+        for name, pattern, hit in (("skills", "[[:lower:]]kills", True), ("Skills", "[[:lower:]]kills", False), ("skills", "[^a]kills", True),
+                                   ("akills", "[^a]kills", True), ("bkills", "[^a]kills", True), ("skills", "skill[[:alpha:]]", True), ("skill5", "skill[[:digit:]]", True),
+                                   ("skillx", "skill[[:digit:]]", False), ("skills", "[[=s=]]kills", True), ("skills", "[[.s.]]kills", True),
+                                   ("skills", "[![:digit:]]kills", True), ("a]", "a[[:punct:]]", True), ("ab", "a[[:upper:][:digit:]b]", True),
+                                   ("x", "[[:nonsense:]]", True), ("é", "[[:lower:]]", True), ("-", "[[:alpha:]-]", True), ("[a", "[[:alpha:]", True), ("[", "[[:alpha:]", True)):
+            self.assertEqual(G.glob_match(name, pattern), hit, (name, pattern))
+        for c in ("rm -rf ~/.claude/[[:lower:]]kills", "echo x > ~/.claude/skil[^a]s/x/a", "rm -rf ~/.claude/skill[[:alpha:]]", "rm -rf ~/.claude/[[=s=]]kills",
+                  "rm -rf ~/.claude/[[.s.]]kills", "rm -rf ~/.claude/[![:digit:]]kills", "rm -rf ~/[[:punct:]]claude"):
+            self.assertEqual(self.bash(c).returncode, 2, c)
+        for c in ("rm -rf build/[[:digit:]]*", "ls src/[^.]*", "cat %s/[[:alpha:]]*" % self.clone):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+        G.glob_matcher.cache_clear()
+        for p in ("[" + "[:a" * 50000 + "]", "[" + "[=" * 50000, "[[:alpha:]" * 20000 + "]", "[[=" * 30000 + "=]"):    # each [: [= [. looks for its end once: linear
+            with self.budget(READINGS):
+                G.glob_translate(p, True)
 
     def test_a_link_to_the_key_behind_many_matches_is_found(self):
         """The key checks expanded a glob to 200 matches and dropped the rest without a word: with 250 files in a/ and a link zz in the clone to the

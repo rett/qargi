@@ -252,7 +252,8 @@ A NUL byte, a command over 262144 characters, checks that take over BUDGET secon
 once per segment), a brace word that stands for more than MAX_BRACE words (or MAX_BRACE_WORK in all) and a glob that needs more than GLOB_DIRS directories
 looked into, GLOB_LINKS links followed or GLOB_ENTRIES directory entries read to be expanded (glob_walk) are refused, since a hook that times out does not block.
 A glob pattern is matched in time linear in its length (glob_matcher, glob_translate: a [ that nothing closes is a plain [, a class is translated by the
-guard itself, and a pattern longer than any name matches none), and
+guard itself, bash's [^...], [[:class:]], [[=c=]] and [[.c.]] read as bash reads them (bash_bracket, never narrower), and a pattern longer than any name
+matches none), and
 the budget is read before each pattern is compiled.
 Write targets (write_targets()): a redirection (> >> >| <> &> >&FILE, N-prefixed, stuck to its word or not, alone or in front of the program), tee, cp mv ln
 install rsync ditto (every operand of mv: the sources are removed; -t DIR, also in a cluster: -rt DIR), the files a wrapper writes (strace, ltrace and time -o,
@@ -4248,14 +4249,86 @@ def glob_class(body):
     return "[%s]" % stuff
 
 
-def glob_translate(pattern):
+POSIX_CLASSES = {"alpha": "a-zA-Z", "upper": "A-Z", "lower": "a-z", "alnum": "0-9a-zA-Z", "digit": "0-9", "xdigit": "0-9A-Fa-f", "space": r"\s", "blank": r" \t",
+                 "punct": "!-/:-@\\[-`{-~", "graph": "!-~", "print": " -~", "cntrl": r"\x00-\x1f\x7f", "word": r"\w"}
+WIDE_CLASSES = {"alpha", "upper", "lower", "alnum", "space", "blank", "punct", "graph", "print", "cntrl", "word"}   # a locale may count characters past ASCII in them
+
+
+def bash_bracket(pattern, i, ends):
+    """bash's reading of the bracket at pattern[i] (glob_translate with bash): (its regular expression, the index of its closing ]) when bash reads it
+    otherwise than fnmatch, ("\\[", i) when bash finds no closing ] (a plain [), else None (fnmatch's reading is bash's). bash reads [^...] as [!...], and
+    inside a bracket [:NAME:] as a POSIX class, [=c=] as the characters equivalent to c and [.c.] as a collating element, in none of which a ] closes the
+    bracket. A class is read by its characters, those past ASCII added for the classes a locale may widen (WIDE_CLASSES); an equivalence or collating
+    form, a class bash does not know, and a negated bracket holding any form are read as any character, so that the match is never narrower than
+    bash's. ends: the end of each :] =] .] searched for, by the position the
+    search started from or -1 when none is left (a failed search is never repeated, so a run of [: costs its length), and the places a scan that found
+    no closing ] walked (a later scan that reaches one of them finds none either)."""
+    n, j = len(pattern), i + 1
+    neg = j < n and pattern[j] in "!^"
+    if neg:
+        j += 1
+    caret = neg and pattern[i + 1] == "^"
+    start = j
+    if j < n and pattern[j] == "]":
+        j += 1
+    forms, walked, dead = False, [], ends.setdefault("dead", set())
+    while j < n and pattern[j] != "]":
+        if j in dead:                                        # a scan that found no end went on from here: this one would not find one either
+            j = n
+            break
+        walked.append(j)
+        if pattern[j] == "[" and pattern[j + 1:j + 2] in (":", "=", "."):
+            term = pattern[j + 1] + "]"
+            e = ends.get(term)
+            if e is None or e[0] > j + 2 or -1 < e[1] < j + 2:  # not searched from here, or found before here: search on
+                e = ends[term] = (j + 2, pattern.find(term, j + 2))
+            if e[1] >= 0:
+                forms = True
+                j = e[1] + 2
+                continue
+        j += 1
+    if j >= n:
+        dead.update(walked)                                  # each place is walked by one scan that finds no end, so a run of unclosed brackets costs its length
+        return r"\[", i                                      # no ] closes it: a plain [
+    if not (forms or caret):
+        return None                                          # nothing bash reads differently: fnmatch's reading
+    if not forms:
+        return glob_class("!" + pattern[start:j]), j
+    body, items, k, unsure = pattern[start:j], [], 0, False
+    while k < len(body):
+        if body[k] == "[" and body[k + 1:k + 2] in (":", "=", "."):
+            term = body[k + 1] + "]"
+            e = body.find(term, k + 2)
+            if e >= 0:
+                name = body[k + 2:e]
+                if body[k + 1] == ":" and name in POSIX_CLASSES and not neg:
+                    items.append(POSIX_CLASSES[name] + ("\x80-\U0010ffff" if name in WIDE_CLASSES else ""))
+                else:
+                    unsure = True
+                k = e + 2
+                continue
+        if k + 2 < len(body) and body[k + 1] == "-" and not (body[k + 2] == "[" and body[k + 3:k + 4] in (":", "=", ".")):
+            if body[k] <= body[k + 2]:
+                items.append(re.escape(body[k]) + "-" + re.escape(body[k + 2]))
+            k += 3
+            continue
+        items.append(re.escape(body[k]))
+        k += 1
+    if unsure or neg:
+        return ".", j
+    return ("[%s]" % "".join(items) if items else "(?!)"), j
+
+
+def glob_translate(pattern, bash=False):
     """(the regular expression of a glob pattern, as fnmatch.translate writes it; the fewest characters a name it matches has), in time linear in the pattern.
     fnmatch.translate looks for the ] of every [ to the end of the pattern, so a word of brackets that nothing closes (`a[a[a[...`) cost the square of its
     length, and it merges the empty ranges of a class at a cost of the square of the class (glob_class). Here a [ that no ] closes is a plain [ (as for
     fnmatch and the shell), a class is translated by glob_class, a run of * is one *, and the stars are joined as fnmatch joins them (an atomic group for
-    each star with the fixed text after it, so no match backtracks)."""
+    each star with the fixed text after it, so no match backtracks). bash: bash's reading of the brackets instead (bash_bracket: [^...], POSIX classes,
+    equivalence and collating forms), which glob_matcher matches beside fnmatch's."""
     parts, stars, i, n, least = [], [], 0, len(pattern), 0
     last = pattern.rfind("]")
+    ends = {}                                                # bash_bracket: where each :] =] .] is found after a position (a failed search is not repeated)
     while i < n:
         c = pattern[i]
         if c == "*":
@@ -4267,17 +4340,22 @@ def glob_translate(pattern):
         if c == "?":
             parts.append(".")
         elif c == "[":
-            j = i + 1
-            if j < n and pattern[j] == "!":
-                j += 1
-            if j < n and pattern[j] == "]":
-                j += 1
-            if last < j:                                     # no ] after it closes it: a plain [
-                parts.append(r"\[")
+            read = bash_bracket(pattern, i, ends) if bash else None
+            if read:                                         # [^...], [[:class:]], [[=c=]], [[.c.]]: bash's syntax, which fnmatch does not know
+                regex, i = read
+                parts.append(regex)
             else:
-                e = pattern.find("]", j)
-                parts.append(glob_class(pattern[i + 1:e]))
-                i = e
+                j = i + 1
+                if j < n and pattern[j] == "!":
+                    j += 1
+                if j < n and pattern[j] == "]":
+                    j += 1
+                if last < j:                                 # no ] after it closes it: a plain [
+                    parts.append(r"\[")
+                else:
+                    e = pattern.find("]", j)
+                    parts.append(glob_class(pattern[i + 1:e]))
+                    i = e
         else:
             k = i
             while k < n and pattern[k] not in "*?[":
@@ -4299,14 +4377,21 @@ def glob_translate(pattern):
 
 @functools.lru_cache(maxsize=1024)
 def glob_matcher(pattern):
-    """The match function of a glob pattern for one name, as fnmatch.fnmatchcase reads the pattern, or None when no name matches it (it needs more characters
-    than NAME_MAX). Its translation costs the length of the pattern (glob_translate), and the budget is read before each pattern is compiled; a pattern is
-    compiled once (the walk, the protected roots and the records of the run ask about the same ones)."""
+    """The match function of a glob pattern for one name, true for a name fnmatch.fnmatchcase matches and for one bash matches (its [^...], POSIX classes,
+    equivalence and collating forms: glob_translate with bash), or None when no name matches it (it needs more characters than NAME_MAX). Its translation
+    costs the length of the pattern (glob_translate), and the budget is read before each pattern is compiled; a pattern is compiled once (the walk, the
+    protected roots and the records of the run ask about the same ones)."""
     tick()
-    regex, least = glob_translate(pattern)
-    if least > NAME_MAX:
+    readings = [glob_translate(pattern)]
+    if "[" in pattern and any(c in pattern for c in "^:=."):
+        tick()
+        readings.append(glob_translate(pattern, True))
+    found = [re.compile(regex).match for regex, least in dict.fromkeys(readings) if least <= NAME_MAX]
+    if not found:
         return None
-    return re.compile(regex).match
+    if len(found) == 1:
+        return found[0]
+    return lambda name: found[0](name) or found[1](name)
 
 
 def glob_match(name, pattern):
