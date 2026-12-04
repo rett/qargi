@@ -4882,7 +4882,7 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
         return "qargi project set with a command substitution in its arguments takes a path the guard cannot read, which could be a models answer, and is not available to an agent"
     if word_then_subst(AUDIT_SUBST, joined):
         return "qargi skill accept (packs_audit.py with a command substitution in its arguments could be `store`) changes a skill and is not available to an agent"
-    seen, unread = set(), None                           # the (text, directory) pairs judged; the refusal of a program text the guard cannot read (program_strings),
+    seen, unread_text = set(), None                      # the (text, directory) pairs judged; the refusal of a program text the guard cannot read (program_strings),
                                                          # given when nothing else in the line is refused (a lead verb the line holds is the better reason)
     assigned = join_assignments(outer, line_assignments(command))     # the variables the line sets (and the line that handed it this text)
     for n, ps, seg, dirs in walk(command, here, assigned):
@@ -4919,7 +4919,7 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
                     return why
                 for text, readable, what in handed_strings(seg) + program_strings(command, seg):   # split --filter, tar --to-command, watch, flock -c, trap, git rebase --exec ...: read as sh -c reads its string
                     if readable is None:                     # a program text that runs or writes what the guard cannot read: refused after the rest of the line
-                        unread = unread or OwnReason("%s runs a command or writes a file that the guard cannot read (%s), so it is not available to an agent; "
+                        unread_text = unread_text or OwnReason("%s runs a command or writes a file that the guard cannot read (%s), so it is not available to an agent; "
                                                      "write the command or the path out in the program, or write the program to a file with your file tool and "
                                                      "run that file" % (what, text))
                         continue
@@ -4962,7 +4962,7 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
                 why = key_read(toks, w, at, assigned)            # and with the wrapper as the program: its words read for the key as they were before it was a wrapper
             if why:
                 return why
-    return unreadable_project_verb(command) or unread
+    return unreadable_project_verb(command) or unread_text
 
 
 @functools.cache

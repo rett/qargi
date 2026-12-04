@@ -21,6 +21,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The member guard reads python's `importlib`, `ctypes`, `runpy`, `pickle` and `marshal` by the call a program makes: `importlib.metadata.version(...)` and `pickle.dumps(...)` are allowed again, while `importlib.import_module`, also imported under another name, and `pickle.loads` are refused as code the program loads.
 - The member guard judges a command a perl, ruby, python or awk program writes into (awk's `print | CMD`, perl's `open` of `|-` or `|CMD`, python's `os.popen(CMD, "w")` and `subprocess` with `input=` or `stdin=`, ruby's `IO.popen(CMD, "w")` and `Open3`) as fed by a program the guard cannot read: a shell there is refused, as `echo TEXT | sh` is, where `awk 'BEGIN{print "git push" | "sh"}'` was allowed; `print | "sort -u"` stays allowed.
 - The member guard refuses `parallel` with more than 256 combinations of the values of its sources and `xargs -I` into a shell's `-c` string with more than 200 lines of input, where it read the first 200 lines only, or read more than 64 combinations as one unknown value, and ran the rest unread.
+- The member guard keeps the refusal of a program text it cannot read when a shell runs later in the same line: `perl -e 'system($ARGV[0])' x; sh y.sh` was allowed, as the check of the shell dropped it.
 
 ## [0.3.19] - 2026-12-04
 
