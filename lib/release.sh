@@ -205,6 +205,7 @@ ci_scan() {
 GH=${QARGI_GH:-gh}   # the gh this script talks to (through ghq, lib/gitflow.sh); tests put a stub here
 repo_slug() { jq -r '.repo.url' "$af" | sed 's|^https://[^/]*/||; s|\.git$||'; }
 notes='' SITESRC='' ftmp=''   # the temporary file of `publish`, the extracted tag of `site`, the scratch directory of the checks of `finish`
+PJ_SKIP=''   # the refs whose push `finish` made but whose report did not name the values in full: no journal line is written for them (push_seen)
 PDEST=''   # the push addresses of origin that the plan of `finish` covered (SD_DEST; empty: no origin; -: the record of an interrupted finish does not name them)
 FC_DROP=''   # the .master file `finish` wrote in this run for the merge into the second target, while that merge may still fail (finish_changelog)
 rel_exit() {   # the one EXIT handler: what gitflow.sh cleans up (the worktree of bump_worktree too), the temporary files, and in a dry run the last line
@@ -501,6 +502,42 @@ site_dest_held() {
   if [ -n "$CUT" ]; then echo "the site commit ${3:0:7} is on the local $SITE_BR: with origin as the cut approved it, run qargi release site $VER --plan $PLAN_ARG again (it pushes that commit)" >&2
   else echo "the site commit ${3:0:7} is on the local $SITE_BR: run qargi release site $VER again for a plan of the push to origin as it is now, and its own approval" >&2; fi
   exit 1
+}
+# push_seen OUT REF OLD NEW -> 0 with PS_OLD and PS_NEW set to what the push whose --porcelain output is OUT reported for REF (its line "FLAG<TAB>FROM:TO<TAB>SUMMARY"
+# whose TO is REF), as full object names: the old value from the summary (OLD..NEW, or OLD...NEW for a forced update; none for a ref the push created) and the new
+# value from FROM, the object the caller pushed, named in full (none for a deletion, whose old value is the caller's OLD: the report names none). An abbreviation
+# of the report is OLD or NEW in full when it is their prefix, else the object of this repository it names. 1, with PS_WHY, when the report has no line for REF,
+# says REF was not updated (rejected, or up to date), or names a value that cannot be told in full: the caller then journals nothing for REF, and a run prepared
+# before the push is refused by verify (the safe side), never explained by a value the push did not report. The journal line of a push is what the push itself
+# reported, not origin read again after it, nor a value read before it (origin may have moved in between).
+push_seen() {
+  local line flag spec sum from to a b
+  PS_OLD='' PS_NEW='' PS_WHY="the push reported nothing for $2"
+  while IFS= read -r line; do
+    case $line in *$'\t'*$'\t'*) ;; *) continue;; esac
+    flag=${line%%$'\t'*} spec=${line#*$'\t'}; sum=${spec#*$'\t'} spec=${spec%%$'\t'*}
+    to=${spec##*:} from=${spec%:*}
+    [ "$to" = "$2" ] || continue
+    case $flag in
+      ' '|+) sum=${sum%% *}; a=${sum%%..*} b=${sum##*..}
+             PS_OLD=$(push_full "$a" "$3") PS_NEW=$(push_full "$b" "$4")
+             if [[ $from =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] && [[ $from == "$b"* ]]; then PS_NEW=$from; fi;;
+      '*') [[ $from =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] && PS_NEW=$from;;
+      -) PS_OLD=$3
+         [ -n "$PS_OLD" ] || { PS_WHY="the push deleted $2 and named no old value"; return 1; }
+         PS_WHY=''; return 0;;
+      *) PS_WHY="the push did not update $2 (${sum:-no summary})"; return 1;;
+    esac
+    if [ -z "$PS_NEW" ] || { [ "$flag" != '*' ] && [ -z "$PS_OLD" ]; }; then PS_WHY="the push reported $2 as '$sum', which does not name its objects in full here"; return 1; fi
+    PS_WHY=''; return 0
+  done <<<"$1"
+  return 1
+}
+# push_full ABBREV FULL -> FULL when ABBREV is its prefix, else the object of this repository that ABBREV names, else nothing
+push_full() {
+  [ -n "$1" ] || return 0
+  if [ -n "$2" ] && [[ $2 == "$1"* ]]; then printf '%s\n' "$2"; return 0; fi
+  g rev-parse -q --verify "$1^{object}" 2>/dev/null || true
 }
 # push_dest_held BOUND WHAT -> 0 when a push to origin goes where the plan of the verb showed it (BOUND: SD_DEST as site_dest spelled it for the token, or as the cut
 # recorded it; empty when the repository had no origin). The push of release push, of finish and the deletion of the released branch go to origin by its name, so origin
@@ -856,7 +893,7 @@ release_site_run() {
     audit_log "release:site" "$PROJ $VER $SITE_BR ${new:0:12}"
   fi
   # The push of the site branch moves a ref of origin that a run prepared earlier knew, and its line in the ref journal is made after the push has succeeded, as the lines of every
-  # verb that pushes are (journal_push): from what origin had (asked live; the remote-tracking ref when origin does not answer) to the commit pushed, with the verb. A run prepared
+  # verb that pushes are (journal_push): from what origin had to the commit pushed, both as the push itself reported them (push_seen), with the verb. A run prepared
   # before the push, or while it was made, has the line from its own start on and verifies once it is made. A push that fails leaves no line, so nothing in the journal explains a move
   # that was not made (a plain push that origin rejected cannot explain a later forced update), and one made by hand is recorded with qargi ref note.
   site_dest_held "$bpush" "$bdest" "$new"
@@ -882,17 +919,19 @@ release_site_run() {
   fi
   [ "$mode" = push ] || echo "built the site of $VER on $SITE_BR at ${new:0:7}"
   site_dest_held "$bpush" "$bdest" "$new"   # right before the push, which names origin: the question to origin above took time
-  if pout=$(GIT_TERMINAL_PROMPT=0 g push --no-follow-tags -q origin "$new:refs/heads/$SITE_BR" 2>&1 </dev/null); then
+  if pout=$(GIT_TERMINAL_PROMPT=0 g push --porcelain --no-progress --no-follow-tags origin "$new:refs/heads/$SITE_BR" 2>&1 </dev/null); then
     echo "pushed $SITE_BR (${new:0:7}) to origin"
-    jok=0; journal_push "refs/heads/$SITE_BR" "$srb0" "$new" "release:site" strict && jok=1   # the result of the append itself: a journal that could not be written is not claimed
-    if [ "$jok" = 1 ]; then
-      if [ "$RSTATE" = unchecked ]; then   # the line starts at the remote-tracking ref, which may be older than origin's branch: it explains a push from there only
-        echo "journaled the push of $SITE_BR to origin (${srb0:+${srb0:0:7} to }${new:0:7}) from the remote-tracking ref: origin was not asked ($RWHY), so a run prepared before the push verifies only when origin had that value"
-      else
-        echo "journaled the push of $SITE_BR to origin (${srb0:+${srb0:0:7} to }${new:0:7}), so a run prepared before it still verifies"
-      fi
+    # the line starts where the push itself reported origin's branch (push_seen), not at the value asked before it: origin may have moved in between
+    jok=0
+    if ! push_seen "$pout" "refs/heads/$SITE_BR" "$srb0" "$new"; then
+      echo "the push of $SITE_BR to origin is not journaled ($PS_WHY): a run prepared before the push will not verify and must be prepared again"
     else
-      echo "the push of $SITE_BR to origin could not be journaled (see above): a run prepared before the push will not verify and must be prepared again"
+      journal_push "refs/heads/$SITE_BR" "$PS_OLD" "$PS_NEW" "release:site" strict && jok=1   # the result of the append itself: a journal that could not be written is not claimed
+      if [ "$jok" = 1 ]; then
+        echo "journaled the push of $SITE_BR to origin (${PS_OLD:+${PS_OLD:0:7} to }${PS_NEW:0:7}, as the push reported it), so a run prepared before it still verifies"
+      else
+        echo "the push of $SITE_BR to origin could not be journaled (see above): a run prepared before the push will not verify and must be prepared again"
+      fi
     fi
     site_push_done "$bdest"   # the destination site_dest_held held the push to, right before it: origin is not read again
     return 0
@@ -928,9 +967,9 @@ release_finish_tail() {
   local key=$KIND-$VER
   if ! intent_marked "$key" journal; then
     if [ -n "$PUSHED" ]; then
-      journal_push refs/heads/master "$rm0" "$nm" "$KIND:finish"
-      journal_push "refs/heads/$second" "$rs0" "$ns" "$KIND:finish"
-      journal_push "refs/tags/$VER" "" "$tagsha" "$KIND:finish"
+      case " $PJ_SKIP " in *" refs/heads/master "*) ;; *) journal_push refs/heads/master "$rm0" "$nm" "$KIND:finish";; esac
+      case " $PJ_SKIP " in *" refs/heads/$second "*) ;; *) journal_push "refs/heads/$second" "$rs0" "$ns" "$KIND:finish";; esac
+      case " $PJ_SKIP " in *" refs/tags/$VER "*) ;; *) journal_push "refs/tags/$VER" "" "$tagsha" "$KIND:finish";; esac
     fi
     journal_ref "$REPO" "refs/tags/$VER" "" "$tagsha" "$KIND:finish"
     intent_mark "$key" journal
@@ -1914,8 +1953,11 @@ case $verb in
       REFUSE_MORE="$BR was not pushed$([ -z "$join" ] || echo " (it is at the join commit ${h:0:7} here)"): run qargi release push $VER${HOTFIX:+ --hotfix} again for a plan of the push to origin as it is now"
       refuse plan-stale moved=push-dest
     fi
-    g push -q --no-follow-tags -u origin "$BR" || die "pushing $BR failed"
-    journal_push "refs/heads/$BR" "$rb0" "$h" "$KIND:push"
+    # the head the plan showed, named in full, to origin by its name: the journal line is what the push reported (push_seen), and the upstream is set as -u set it
+    if ! pout=$(g push --porcelain --no-progress --no-follow-tags origin "$h:refs/heads/$BR"); then [ -z "$pout" ] || printf '%s\n' "$pout" >&2; die "pushing $BR failed"; fi
+    { g config "branch.$BR.remote" origin && g config "branch.$BR.merge" "refs/heads/$BR"; } || echo "note: the upstream of $BR could not be set to origin/$BR" >&2
+    if push_seen "$pout" "refs/heads/$BR" "$rb0" "$h"; then journal_push "refs/heads/$BR" "$PS_OLD" "$PS_NEW" "$KIND:push"
+    else echo "qargi: warning: the push of $BR is not journaled ($PS_WHY): a run prepared before it will not verify and must be prepared again" >&2; fi
     audit_log "release:push" "$PROJ $BR"
     cut_done push "$h" "" "$([ -n "$CUT" ] || echo "$tok")"   # a push under its own plan records its token (own_plan) and re-anchors the cut: a later fix is counted from this head
     command -v "$GH" >/dev/null 2>&1 || die "pushed $BR, but gh is not installed: open the pull request into master yourself"
@@ -2107,9 +2149,16 @@ case $verb in
     if [ -n "$PUSHED" ]; then
       # all or none, and the push comes before any local branch moves. A push that exits non-zero may still have reached origin (the answer was
       # lost), so the record and the local tag stay: the next run asks origin and completes the finish, or drops the tag and starts over
-      if ! g push -q --atomic --no-follow-tags origin "$nm:refs/heads/master" "$ns:refs/heads/$second" "refs/tags/$VER"; then   # the tag of the release by name; no other tag goes along
+      if ! pout=$(g push --porcelain --no-progress --atomic --no-follow-tags origin "$nm:refs/heads/master" "$ns:refs/heads/$second" "$tagsha:refs/tags/$VER"); then   # the tag of the release; no other tag goes along
+        [ -z "$pout" ] || printf '%s\n' "$pout" >&2
         die "the push reported a failure, and origin may hold the release anyway (master and $second here were not moved; the local tag $VER and the record of this finish are kept): run qargi release finish $VER${HOTFIX:+ --hotfix} again; it asks origin, then completes the finish or drops the tag and starts it over"
       fi
+      # the journal lines start where the push itself reported origin's refs (push_seen), not at the remote-tracking refs of the fetch before it; a ref whose report
+      # does not name its values in full gets no line (PJ_SKIP), and the record keeps what was reported for a finish that is cut off before its journal step
+      if push_seen "$pout" refs/heads/master "$rm0" "$nm"; then rm0=$PS_OLD; else PJ_SKIP+=" refs/heads/master"; echo "qargi: warning: the push of master is not journaled ($PS_WHY)" >&2; fi
+      if push_seen "$pout" "refs/heads/$second" "$rs0" "$ns"; then rs0=$PS_OLD; else PJ_SKIP+=" refs/heads/$second"; echo "qargi: warning: the push of $second is not journaled ($PS_WHY)" >&2; fi
+      push_seen "$pout" "refs/tags/$VER" "" "$tagsha" || { PJ_SKIP+=" refs/tags/$VER"; echo "qargi: warning: the push of the tag $VER is not journaled ($PS_WHY)" >&2; }
+      intent_update "$KIND-$VER" '.refs[0].origin_old = $a | .refs[1].origin_old = $b' --arg a "$rm0" --arg b "$rs0"
     fi
     release_finish_tail;;
   step)

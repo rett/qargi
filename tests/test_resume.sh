@@ -54,7 +54,7 @@ stepped() {
 # --- feature finish, cut off after the push
 $F start search >/dev/null 2>&1; commit_on feature/search s1.txt; $F verify search >/dev/null 2>&1
 t=$($F finish search | tok); d0=$(rev "$R" develop); s1=$(rev "$R" feature/search)
-DIE_AFTER="push -q --atomic" DIE_FLAG=$T/die-f $F finish search --plan "$t" --approved go >/dev/null 2>&1; rc=$?
+DIE_AFTER="push --porcelain --no-progress --atomic" DIE_FLAG=$T/die-f $F finish search --plan "$t" --approved go >/dev/null 2>&1; rc=$?
 [ $rc != 0 ] && [ -e "$T/die-f" ] && [ "$(rev "$O" develop)" != "$d0" ] && [ "$(rev "$R" develop)" = "$d0" ] && [ -f "$INTENT/app-feature-search.json" ] \
   && ok "(setup) the finish died after the push: origin has the merge, develop here does not, the intent record is there" || no "setup feature: rc=$rc origin=$(rev "$O" develop) local=$(rev "$R" develop) $(ls "$INTENT" 2>&1)"
 out=$($F finish search 2>&1); rc=$?; t2=$(tok <<<"$out")
@@ -79,7 +79,7 @@ p=$($REL start 0.2.0 --date 2026-01-02 2>&1); t=$(tok <<<"$p"); $REL start 0.2.0
 rb0=$(rev "$R" release/0.2.0); commit_on release/0.2.0 relfix.txt; rb1=$(rev "$R" release/0.2.0)   # a fix the lead commits with git; release push takes it to origin
 t=$($REL push 0.2.0 | tok); $REL push 0.2.0 --plan "$t" --approved go >/dev/null 2>&1
 t=$($REL finish 0.2.0 | tok); m0=$(rev "$R" master)
-DIE_AFTER="push -q --atomic" DIE_FLAG=$T/die-r $REL finish 0.2.0 --plan "$t" --approved go >/dev/null 2>&1; rc=$?
+DIE_AFTER="push --porcelain --no-progress --atomic" DIE_FLAG=$T/die-r $REL finish 0.2.0 --plan "$t" --approved go >/dev/null 2>&1; rc=$?
 [ $rc != 0 ] && [ -e "$T/die-r" ] && [ "$(rev "$O" refs/tags/0.2.0)" != none ] && [ "$(rev "$R" master)" = "$m0" ] && [ "$(rev "$R" refs/tags/0.2.0)" != none ] && [ -f "$INTENT/app-release-0.2.0.json" ] \
   && ok "(setup) the release finish died after the push: origin has master and the tag, master here does not, the record is there" || no "setup release: rc=$rc $(ls "$INTENT" 2>&1)"
 out=$($REL finish 0.2.0 2>&1); rc=$?; t2=$(tok <<<"$out")
@@ -104,7 +104,7 @@ $REL verify 0.3.0 >/dev/null 2>&1
 p=$($REL start 0.3.0 --date 2026-01-03 --allow-empty-notes 2>&1); t=$(tok <<<"$p"); $REL start 0.3.0 --date 2026-01-03 --allow-empty-notes --plan "$t" --approved go >/dev/null 2>&1
 t=$($REL push 0.3.0 | tok); $REL push 0.3.0 --plan "$t" --approved go >/dev/null 2>&1
 t=$($REL finish 0.3.0 | tok); m0=$(rev "$R" master); d0=$(rev "$R" develop)
-DIE_AFTER="push -q --atomic" DIE_FLAG=$T/die-r2 $REL finish 0.3.0 --plan "$t" --approved go >/dev/null 2>&1
+DIE_AFTER="push --porcelain --no-progress --atomic" DIE_FLAG=$T/die-r2 $REL finish 0.3.0 --plan "$t" --approved go >/dev/null 2>&1
 rm0=$(jq -r '.refs[0].origin_old' "$INTENT/app-release-0.3.0.json"); rd0=$(jq -r '.refs[1].origin_old' "$INTENT/app-release-0.3.0.json")
 git -C "$O" update-ref refs/heads/master "$(rev "$O" refs/heads/develop)"
 out=$($REL finish 0.3.0 2>&1); rc=$?

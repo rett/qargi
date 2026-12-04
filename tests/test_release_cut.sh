@@ -305,7 +305,7 @@ before=$(snap); out=$(QARGI_LEAD='not an id' $REL plan 0.2.0 --date 2026-03-04 -
 
 # a finish that was cut off after its push resumes under the cut token: the approving lead completes it, a second lead is refused with nothing changed
 mkdir -p "$T/shim"; RG=$(command -v git)
-printf '#!/usr/bin/env bash\ncase " $* " in *" push -q --atomic "*) [ -z "${PUSH_LIE:-}" ] || { "%s" "$@"; exit 1; };; esac\nexec "%s" "$@"\n' "$RG" "$RG" > "$T/shim/git"; chmod +x "$T/shim/git"
+printf '#!/usr/bin/env bash\ncase " $* " in *" push --porcelain --no-progress --atomic "*) [ -z "${PUSH_LIE:-}" ] || { "%s" "$@"; exit 1; };; esac\nexec "%s" "$@"\n' "$RG" "$RG" > "$T/shim/git"; chmod +x "$T/shim/git"
 mk cutres with-origin
 out=$(asa plan 0.2.0 --date 2026-03-04 2>&1); ct=$(tok <<<"$out"); asa plan 0.2.0 --date 2026-03-04 --plan "$ct" --approved "ship it" >/dev/null 2>&1
 asa start 0.2.0 --plan "$ct" >/dev/null 2>&1; asa push 0.2.0 --plan "$ct" >/dev/null 2>&1

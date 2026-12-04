@@ -74,6 +74,7 @@ export RESOLVED
 [ -z "$DRY_RUN" ] || [ "$verb" = finish ] || usage_die "--dry-run belongs to feature finish"
 case $verb in start|sync|merge|verify|finish) ;; *) [ -z "$ASSUME_UNREACHABLE" ] || die "--assume-unreachable-ok belongs to the verbs that ask the marshal first: feature start, sync, merge, verify and finish";; esac
 . "$(dirname "$0")/gitflow.sh"
+PJ_SKIP=''   # set when the push of develop by finish was made but its report did not name the values in full: no journal line is written for it (push_seen)
 PDEST=''   # the push addresses of origin that the plan of finish covered (OD_DEST; empty: no origin; -: the record of an interrupted finish does not name them)
 PSF=/dev/null DRYTMP=''   # PSF: the text of the plan, kept for a dry run (tee in the plan of finish), so --plan can be compared with it; DRYTMP: a scratch directory of the dry run
 [ -z "$DRY_RUN" ] || { dry_on; PSF=$(mktemp) || fail "could not make a temporary file"; }   # QARGI_DRY=1 before anything reads the project: from here the helpers that write stop, and g passes only what reads
@@ -180,6 +181,43 @@ sync_numbers() {
   r=$(changelog_check "$1") || { echo "qargi: warning: $BR has duplicate changelog item numbers (release.changelog.numbered); feature finish refuses until they are renumbered:" >&2; printf '%s\n' "$r" | sed 's/^/  /' >&2; }
 }
 
+# push_seen OUT REF OLD NEW -> 0 with PS_OLD and PS_NEW set to what the push whose --porcelain output is OUT reported for REF (its line "FLAG<TAB>FROM:TO<TAB>SUMMARY"
+# whose TO is REF), as full object names: the old value from the summary (OLD..NEW, or OLD...NEW for a forced update; none for a ref the push created) and the new
+# value from FROM, the object the caller pushed, named in full (none for a deletion, whose old value is the caller's OLD: the report names none). An abbreviation
+# of the report is OLD or NEW in full when it is their prefix, else the object of this repository it names. 1, with PS_WHY, when the report has no line for REF,
+# says REF was not updated (rejected, or up to date), or names a value that cannot be told in full: the caller then journals nothing for REF, and a run prepared
+# before the push is refused by verify (the safe side), never explained by a value the push did not report. The journal line of a push is what the push itself
+# reported, not origin read again after it, nor a value read before it (origin may have moved in between). The same as in lib/release.sh, which this
+# script does not source.
+push_seen() {
+  local line flag spec sum from to a b
+  PS_OLD='' PS_NEW='' PS_WHY="the push reported nothing for $2"
+  while IFS= read -r line; do
+    case $line in *$'\t'*$'\t'*) ;; *) continue;; esac
+    flag=${line%%$'\t'*} spec=${line#*$'\t'}; sum=${spec#*$'\t'} spec=${spec%%$'\t'*}
+    to=${spec##*:} from=${spec%:*}
+    [ "$to" = "$2" ] || continue
+    case $flag in
+      ' '|+) sum=${sum%% *}; a=${sum%%..*} b=${sum##*..}
+             PS_OLD=$(push_full "$a" "$3") PS_NEW=$(push_full "$b" "$4")
+             if [[ $from =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] && [[ $from == "$b"* ]]; then PS_NEW=$from; fi;;
+      '*') [[ $from =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] && PS_NEW=$from;;
+      -) PS_OLD=$3
+         [ -n "$PS_OLD" ] || { PS_WHY="the push deleted $2 and named no old value"; return 1; }
+         PS_WHY=''; return 0;;
+      *) PS_WHY="the push did not update $2 (${sum:-no summary})"; return 1;;
+    esac
+    if [ -z "$PS_NEW" ] || { [ "$flag" != '*' ] && [ -z "$PS_OLD" ]; }; then PS_WHY="the push reported $2 as '$sum', which does not name its objects in full here"; return 1; fi
+    PS_WHY=''; return 0
+  done <<<"$1"
+  return 1
+}
+# push_full ABBREV FULL -> FULL when ABBREV is its prefix, else the object of this repository that ABBREV names, else nothing
+push_full() {
+  [ -n "$1" ] || return 0
+  if [ -n "$2" ] && [[ $2 == "$1"* ]]; then printf '%s\n' "$2"; return 0; fi
+  g rev-parse -q --verify "$1^{object}" 2>/dev/null || true
+}
 # origin_dest -> OD_DEST: the addresses a push to origin goes to (git remote get-url --push --all origin: remote.origin.pushurl, url.X.pushInsteadOf and a second
 # remote.origin.url count), each as git gives it with only the credentials of a URL that has a scheme left out, sorted, the one address once, as a JSON array; empty
 # without an origin. OD_SHOW is the same for the eye. They are spelled as release site, release push and release finish spell them (lib/release.sh: site_dest,
@@ -227,7 +265,7 @@ stored_body() {
 feature_finish_tail() {
   local key=feature-$NAME_ARG
   if ! intent_marked "$key" journal; then
-    [ -z "$pushd" ] || journal_push refs/heads/develop "$rd0" "$MERGED" feature:finish
+    [ -z "$pushd" ] || [ -n "$PJ_SKIP" ] || journal_push refs/heads/develop "$rd0" "$MERGED" feature:finish
     intent_mark "$key" journal
   fi
   if ! intent_marked "$key" refs; then
@@ -621,8 +659,13 @@ case $verb in
         ctx:{head:$h, keep:$keep, pushd:$pushd, pushwhy:$pushwhy, rdel:$rdel, k:$k, dest:$dest}, done:[]}')"
     if [ -n "$pushd" ]; then
       # a push that exits non-zero may still have reached origin (the answer was lost): the record stays, and the next run asks origin
-      g push -q --atomic origin "$MERGED:refs/heads/develop" \
-        || die "the push reported a failure, and origin may hold the merge anyway (develop here was not moved): run qargi feature finish $NAME_ARG again; it asks origin, then completes the finish or starts it over"
+      if ! pout=$(g push --porcelain --no-progress --atomic origin "$MERGED:refs/heads/develop"); then
+        [ -z "$pout" ] || printf '%s\n' "$pout" >&2
+        die "the push reported a failure, and origin may hold the merge anyway (develop here was not moved): run qargi feature finish $NAME_ARG again; it asks origin, then completes the finish or starts it over"
+      fi
+      # the journal line starts where the push itself reported origin's develop (push_seen), not at the remote-tracking ref of the fetch before it
+      if push_seen "$pout" refs/heads/develop "$rd0" "$MERGED"; then rd0=$PS_OLD; intent_update "feature-$NAME_ARG" '.refs[0].origin_old = $a' --arg a "$rd0"
+      else PJ_SKIP=1; echo "qargi: warning: the push of develop is not journaled ($PS_WHY): a run prepared before it will not verify and must be prepared again" >&2; fi
     fi
     feature_finish_tail;;
   *) usage_die "usage: qargi feature start|list|park|sync|merge|status|verify|finish NAME [BRANCH] [--project P]";;

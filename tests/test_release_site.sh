@@ -165,7 +165,7 @@ P2=$(git -C "$R" rev-parse gh-pages)
 ! grep -q "^push it with:\|^preview it before you push" "$T/o" && ok "it prints no push command and no preview hint any more" || no "old hints: $(cat "$T/o")"
 # the push is journaled once it has been made (verb release:site, from what origin had to the new commit, with the origin's URL), so a run prepared before it verifies after it
 jn=$(jq -c --arg o "$P1" --arg n "$P2" 'select(.verb == "release:site" and .ref == "refs/heads/gh-pages" and .remote == "origin" and .old == $o and .new == $n)' "$T/s/ref-journal.jsonl" 2>/dev/null | wc -l)
-[ "$jn" = 1 ] && grep -q "^journaled the push of gh-pages to origin (${P1:0:7} to ${P2:0:7}), so a run prepared before it still verifies" "$T/o" && ok "with an origin the push is journaled after it is made: origin's value to the new commit, verb release:site" || no "push journal ($jn): $(grep journal "$T/o"; tail -3 "$T/s/ref-journal.jsonl")"
+[ "$jn" = 1 ] && grep -q "^journaled the push of gh-pages to origin (${P1:0:7} to ${P2:0:7}, as the push reported it), so a run prepared before it still verifies" "$T/o" && ok "with an origin the push is journaled after it is made: origin's value to the new commit, verb release:site" || no "push journal ($jn): $(grep journal "$T/o"; tail -3 "$T/s/ref-journal.jsonl")"
 [ "$(jq -c 'select(.verb == "release:site") | has("ahead")' "$T/s/ref-journal.jsonl" | sort -u | paste -sd' ')" = false ] && ok "no release:site line carries an \"ahead\" field: not the push, not the move of the branch" || no "ahead field: $(grep release:site "$T/s/ref-journal.jsonl")"
 # origin does not answer and the push fails: nothing is journaled for it, the message does not say it was (it does not promise what it cannot know), the commit stays on the local branch,
 # the verb says so and prints the manual push command, and exits non-zero
@@ -219,7 +219,7 @@ out=$($REL site 0.6.0 2>&1) && no "a missing site.config was used" || { grep -q 
 # (a bare repository under $T). A failure of the site step does not undo the release, makes finish exit non-zero and names the retry; the retry with the cut token works.
 printf '#!/usr/bin/env bash\necho "$*" >> "%s/gh.log"\ncase "$*" in *"pr create"*) echo https://example.net/acme/x/pull/1;; *"release view"*) echo "release not found" >&2; exit 1;; esac\n' "$T" > "$T/gh"; chmod +x "$T/gh"; export QARGI_GH=$T/gh
 mkdir -p "$T/shim"; RG=$(command -v git)
-printf '#!/usr/bin/env bash\ncase " $* " in *" push -q --atomic "*) [ -z "${PUSH_LIE:-}" ] || { "%s" "$@"; exit 1; };; esac\nexec "%s" "$@"\n' "$RG" "$RG" > "$T/shim/git"; chmod +x "$T/shim/git"
+printf '#!/usr/bin/env bash\ncase " $* " in *" push --porcelain --no-progress --atomic "*) [ -z "${PUSH_LIE:-}" ] || { "%s" "$@"; exit 1; };; esac\nexec "%s" "$@"\n' "$RG" "$RG" > "$T/shim/git"; chmod +x "$T/shim/git"
 mkcut() { # NAME [broken]: a repository with the site branch and a bare origin that has master, develop and the site branch; the project's answers; develop verified
   R=$T/$1; O=$T/$1-origin.git; git init -q -b master "$R"
   cp -r "$ROOT/lib" "$R/lib"; cp "$ROOT/LICENSE" "$ROOT/README.md" "$R/"; echo 0.5.0 > "$R/VERSION"
@@ -690,7 +690,7 @@ $REL finish 0.6.0 --plan "$CT" >/dev/null 2>&1
 git -C "$R" worktree add -q "$T/backwt" gh-pages && git -C "$T/backwt" rm -q site/pages/broken.md && git -C "$T/backwt" commit -q -m "Site: drop the broken page" && git -C "$R" worktree remove "$T/backwt"
 git init -q --bare "$T/cutback-other.git"; git -C "$R" remote set-url origin "$T/cutback-other.git"
 mkdir -p "$T/shim3"
-printf '#!/usr/bin/env bash\n"%s" "$@"; rc=$?\ncase " $* " in *" push --no-follow-tags -q origin "*) [ "$rc" != 0 ] || "%s" -C "%s" remote set-url origin "%s";; esac\nexit $rc\n' "$RG" "$RG" "$R" "$O" > "$T/shim3/git"; chmod +x "$T/shim3/git"
+printf '#!/usr/bin/env bash\n"%s" "$@"; rc=$?\ncase " $* " in *" push --porcelain --no-progress --no-follow-tags origin "*) [ "$rc" != 0 ] || "%s" -C "%s" remote set-url origin "%s";; esac\nexit $rc\n' "$RG" "$RG" "$R" "$O" > "$T/shim3/git"; chmod +x "$T/shim3/git"
 out=$($REL site 0.6.0 2>&1); t=$(tok <<<"$out")
 out=$(PATH=$T/shim3:$PATH $REL site 0.6.0 --plan "$t" --approved "push it elsewhere" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(git -C "$T/cutback-other.git" rev-parse gh-pages)" = "$(git -C "$R" rev-parse gh-pages)" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$G0" ] && [ "$(git -C "$R" remote get-url origin)" = "$O" ] \
@@ -729,14 +729,15 @@ GP=$(git -C "$R" rev-parse gh-pages)
   && ok "a journal that cannot be written: the push is made, the warning is printed, and the verb says the push could not be journaled, not that it was" || no "journal append failure: rc=$rc $(cat "$T/o")"
 [ "$(jq -c 'select(.verb == "release:site" and .project == "jfail" and has("remote"))' "$T/s/ref-journal.jsonl" 2>/dev/null | grep -c . || true)" = 0 ] && ok "(and no line of that push is in the journal)" || no "a journal line of the push exists: $(grep '"project":"jfail"' "$T/s/ref-journal.jsonl")"
 
-# origin is not asked (its fetch address does not answer) but takes the push (its push address works): the line starts at the remote-tracking ref and the message says that origin was not asked
+# origin is not asked (its fetch address does not answer) but takes the push (its push address works): the line starts where the push itself reported origin's branch, as
+# for every push, so the question that went unanswered changes nothing in it
 mkcut unasked
 git -C "$R" config remote.origin.pushurl "$O"; git -C "$R" remote set-url origin "$T/nowhere.git"
 out=$($REL site 0.5.0 2>&1); t=$(tok <<<"$out")
 $REL site 0.5.0 --plan "$t" --approved go > "$T/o" 2>&1; rc=$?
 GP=$(git -C "$R" rev-parse gh-pages)
-[ $rc = 0 ] && [ "$GP" != "$G0" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GP" ] && grep -q "^journaled the push of gh-pages to origin (${G0:0:7} to ${GP:0:7}) from the remote-tracking ref: origin was not asked (" "$T/o" && ! grep -q "so a run prepared before it still verifies" "$T/o" \
-  && ok "origin that does not answer but takes the push: the push is journaled from the remote-tracking ref, and the message says origin was not asked and promises nothing more" || no "unasked: rc=$rc $(cat "$T/o")"
+[ $rc = 0 ] && [ "$GP" != "$G0" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GP" ] && grep -q "^journaled the push of gh-pages to origin (${G0:0:7} to ${GP:0:7}, as the push reported it), so a run prepared before it still verifies" "$T/o" \
+  && ok "origin that does not answer but takes the push: the push is journaled from what the push reported" || no "unasked: rc=$rc $(cat "$T/o")"
 [ "$(jq -c --arg o "$G0" --arg n "$GP" 'select(.verb == "release:site" and .project == "unasked" and has("remote") and .old == $o and .new == $n)' "$T/s/ref-journal.jsonl" | wc -l)" = 1 ] && ok "(and the line is there)" || no "the journal line of the unasked push: $(grep unasked "$T/s/ref-journal.jsonl")"
 
 # the push of the site branch moves that branch only: with push.followTags set, an annotated tag on a commit of the site branch that origin lacks is not pushed with it

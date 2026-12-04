@@ -118,7 +118,7 @@ chmod +x "$T/bin/git"; PATH=$T/bin:$PATH
 $REL verify 0.2.0 >/dev/null 2>&1; $REL start 0.2.0 --date 2026-03-04 --plan "$($REL start 0.2.0 --date 2026-03-04 | tok)" --approved go >/dev/null 2>&1
 t=$($REL push 0.2.0 | tok); $REL push 0.2.0 --plan "$t" --approved go >/dev/null 2>&1
 t=$($REL finish 0.2.0 | tok)
-out=$(DIE_AFTER="push -q --atomic" DIE_FLAG=$T/die-a $REL finish 0.2.0 --plan "$t" --approved go 2>&1)   # the git stand-in kills the verb after its push
+out=$(DIE_AFTER="push --porcelain --no-progress --atomic" DIE_FLAG=$T/die-a $REL finish 0.2.0 --plan "$t" --approved go 2>&1)   # the git stand-in kills the verb after its push
 rec=$T/s/finish-intent/rres-release-0.2.0.json
 [ -f "$rec" ] || no "(setup) no finish was cut off: $(ls "$T/s/finish-intent" 2>&1)"
 t=$($REL finish 0.2.0 | tok); jq -S -c 'del(.done)' "$rec" > "$T/w"

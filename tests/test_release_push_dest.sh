@@ -34,8 +34,10 @@ mkdir -p "$T/shim"
 cat > "$T/shim/git" <<EOF
 #!/usr/bin/env bash
 case " \$* " in
-  *" merge "*) [ ! -f "$T/flag.merge" ] || "$RG" -C "\$(cat "$T/repo")" config remote.origin.pushurl "$T/other.git";;
-  *" push -q --atomic "*) "$RG" "\$@"; rc=\$?; [ ! -f "$T/flag.push" ] || "$RG" -C "\$(cat "$T/repo")" config remote.origin.pushurl "$T/other.git"; exit "\$rc";;
+  *" merge "*) [ ! -f "$T/flag.merge" ] || "$RG" -C "\$(cat "$T/repo")" config remote.origin.pushurl "$T/other.git"
+               [ ! -f "$T/flag.fadv" ] || "$RG" -C "\$(cat "$T/repo")" push -q "$T/origin.git" refs/heads/feature/fa:refs/heads/fa-copy \
+               && "$RG" -C "$T/origin.git" update-ref refs/heads/develop refs/heads/fa-copy;;
+  *" push --porcelain --no-progress --atomic "*) "$RG" "\$@"; rc=\$?; [ ! -f "$T/flag.push" ] || "$RG" -C "\$(cat "$T/repo")" config remote.origin.pushurl "$T/other.git"; exit "\$rc";;
 esac
 exec "$RG" "\$@"
 EOF
@@ -52,6 +54,7 @@ git -C "$R" checkout -q -b parked
 cat > "$T/pre.sh" <<EOF
 #!/usr/bin/env bash
 [ ! -f "$T/flag.pre" ] || "$RG" -C "$R" config remote.origin.pushurl "$T/other.git"
+[ ! -f "$T/flag.adv" ] || "$RG" -C "$R" push -q origin "refs/heads/release/0.2.0~1:refs/heads/release/0.2.0"
 EOF
 jq -n --arg p "$R" --arg s "$T/pre.sh" '{schema:1, project:"pd", methodology:"gitflow", repo:{url:"https://github.com/acme/pd.git", path:$p, long_lived:["master","develop"]},
   test_command:"true", release:{preflight:["bash", $s, "{version}"]}}' > "$T/c/projects/pd.json"
@@ -76,10 +79,16 @@ out=$($REL push 0.2.0 --plan "$t" --approved go 2>&1); rc=$?; rm -f "$T/flag.pre
   && ! has "$T/origin.git" refs/heads/release/0.2.0 && ! has "$T/other.git" refs/heads/release/0.2.0 && ! grep -q '"verb":"release:push"' "$T/s/ref-journal.jsonl" 2>/dev/null \
   && ok "a push address of origin changed right before the push of release push: refused with the addresses, nothing pushed or journaled" || no "push, address changed before the push: rc=$rc $out"
 git -C "$R" config --unset remote.origin.pushurl
-out=$($REL push 0.2.0 2>&1); t=$(tok <<<"$out")
-out=$($REL push 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
+# the journal line of the push is what the push reported: origin's branch, absent when the verb asked, is put at the commit below the head right before the push (the
+# preflight does it), and the line starts there, not at the absent branch the question saw
+out=$($REL push 0.2.0 2>&1); t=$(tok <<<"$out"); touch "$T/flag.adv"
+out=$($REL push 0.2.0 --plan "$t" --approved go 2>&1); rc=$?; rm -f "$T/flag.adv"
 [ $rc = 0 ] && [ "$("$RG" -C "$T/origin.git" rev-parse refs/heads/release/0.2.0)" = "$(git -C "$R" rev-parse release/0.2.0)" ] && [ "$(git -C "$R" config branch.release/0.2.0.remote)" = origin ] \
+  && [ "$(git -C "$R" config branch.release/0.2.0.merge)" = refs/heads/release/0.2.0 ] \
   && ok "with origin as the plan showed it, release push pushes by the remote's name, with its upstream" || no "push: rc=$rc $out"
+jq -e --arg o "$(git -C "$R" rev-parse release/0.2.0~1)" --arg n "$(git -C "$R" rev-parse release/0.2.0)" -s \
+  'map(select(.verb == "release:push" and .ref == "refs/heads/release/0.2.0" and .remote == "origin")) | length == 1 and .[0].old == $o and .[0].new == $n' "$T/s/ref-journal.jsonl" >/dev/null \
+  && ok "the push of release push is journaled from where the push itself found origin's branch to the head it pushed" || no "release push journal: $(grep release:push "$T/s/ref-journal.jsonl")"
 
 # --- release finish: the token covers the push addresses (none without an origin), and origin is read again right before the push
 M0=$(git -C "$R" rev-parse master); OM0=$("$RG" -C "$T/origin.git" rev-parse refs/heads/master)
@@ -167,10 +176,16 @@ out=$(PATH=$T/shim:$PATH $F finish fa --plan "$t" --approved go 2>&1); rc=$?; rm
   && [ -z "$(find "$T/s/finish-intent" -name 'pd-feature-fa.json' 2>/dev/null)" ] && has "$R" refs/heads/feature/fa \
   && ok "a push address changed right before the push of feature finish: refused, nothing pushed, develop not moved, no record of the finish" || no "feature finish, address changed before the push: rc=$rc $out"
 git -C "$R" config --unset remote.origin.pushurl
-out=$($F finish fa 2>&1); t=$(tok <<<"$out")
-out=$($F finish fa --plan "$t" --approved go 2>&1); rc=$?
+# origin's develop moves to the feature's head after the fetch of the finish and before its push (a git in front of the real one does it at the merge, in origin
+# itself, so no remote-tracking ref here follows): the journal line of the push starts where the push found it, not at the remote-tracking ref of the fetch
+FH=$(git -C "$R" rev-parse feature/fa)
+out=$($F finish fa 2>&1); t=$(tok <<<"$out"); touch "$T/flag.fadv"
+out=$(PATH=$T/shim:$PATH $F finish fa --plan "$t" --approved go 2>&1); rc=$?; rm -f "$T/flag.fadv"
 [ $rc = 0 ] && [ "$("$RG" -C "$T/origin.git" rev-parse refs/heads/develop)" = "$(git -C "$R" rev-parse develop)" ] && [ "$(git -C "$R" rev-parse develop)" != "$D0" ] \
   && ok "with origin as the plan showed it, feature finish pushes develop" || no "feature finish: rc=$rc $out"
+jq -e --arg o "$FH" --arg n "$(git -C "$R" rev-parse develop)" -s \
+  'map(select(.verb == "feature:finish" and .ref == "refs/heads/develop" and .remote == "origin")) | length == 1 and .[0].old == $o and .[0].new == $n' "$T/s/ref-journal.jsonl" >/dev/null \
+  && ok "the push of feature finish is journaled from where the push itself found origin's develop" || no "feature finish journal: $(grep feature:finish "$T/s/ref-journal.jsonl")"
 
 cd "$ROOT" || exit 1
 shellcheck -x -S warning tests/test_release_push_dest.sh lib/release.sh lib/feature.sh >/dev/null 2>&1 && ok "shellcheck clean" || no "shellcheck"
