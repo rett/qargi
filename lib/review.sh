@@ -110,6 +110,16 @@ patch_list() {
   wait "$_pid" || _rc=1
   return "$_rc"
 }
+# same_as_copy DIR LABEL -> the patches of DIR are the copy apply made before local verify ($AP/patches, $n of them) byte for byte: the same names, each file
+# the same; else it refuses (exit 1, nothing applied yet). LABEL names DIR's output in the message.
+same_as_copy() {
+  local p; local -a sac
+  patch_list sac "$1" 2>/dev/null || fail "could not list the patches of $2 $1: nothing was applied"
+  [ ${#sac[@]} = "$n" ] || fail "$2 holds ${#sac[@]} patch(es), the copy made before verify $n: nothing was applied"
+  for p in "${sac[@]}"; do
+    cmp -s -- "$p" "$AP/patches/${p##*/}" || fail "${p##*/} of $2 is not the copy made before verify: nothing was applied"
+  done
+}
 # scrub_first_lines TEXT -> the first three non-empty lines of TEXT on one line, joined with ' | ', control characters dropped, at most 300 characters
 scrub_first_lines() {
   printf '%s\n' "$1" | LC_ALL=C tr -d '\000-\010\013-\037\177' | sed -e '/^[[:space:]]*$/d' | head -n 3 | awk 'NR > 1 {printf " | "} {printf "%s", $0}' | cut -c1-300
@@ -783,20 +793,29 @@ case $verb in
     patch_list patches "$AP/patches" || fail "could not list the copied patches in $AP/patches: nothing was applied"
     [ ${#patches[@]} -gt 0 ] || die "$SRC/out/patches holds no patches: nothing to apply"
     [ ${#patches[@]} = "$n" ] || die "a patch of $SRC/out/patches changed while it was copied (not a regular file): nothing was applied"
+    # the saved copy of a run with no lifecycle record before verify (its device and inode, none when there is none): the save of verify renames a new directory
+    # into its place, so a copy with the same inode after verify is one that verify did not make
+    svid=''; [ -n "$SAVED" ] || [ "$LC_SCHEMA" = true ] || svid=$(stat -c %d:%i -- "$DA_STATE/runs/$appid" 2>/dev/null) || svid=''
     if [ -n "$SAVED" ]; then "$lib/local.sh" verify --saved "$SAVED" || die "local verify refuses the saved copy $SAVED: nothing was applied"
     else "$lib/local.sh" verify "$RUN" || die "local verify refuses $RUN: nothing was applied"; fi
+    # The output verify saved passes review check and its series is the copy made before verify, byte for byte (same_as_copy), for every run: a collector
+    # still writing OUT after the check or the copy changed what verify saved, and the apply refuses rather than apply a series other than the checked and saved
+    # one. The run stays verified, with the saved copy of what verify saw; the next apply checks, copies, verifies and compares again.
     if [ "$LC_SCHEMA" = true ]; then
       SRC=$(lc saved-copy "$RUN" | jq -er .) || die "re-verification required: no accepted product"
       # This is the lead-owned copy selected by private authority above. The
       # public/member check already guarded the live input; its marker names
       # that run, not this private copy.
       env -u QARGI_MEMBER_RUN QARGI_SCOPE_WIDENED="$WIDENED" python3 -I "$lib/review_check.py" "$SRC/out" || die "review check refuses the accepted saved output"
-      # the copy made before verify is the accepted product byte for byte: the same names as the lead's saved copy, each file the same
-      patch_list ACCP "$SRC/out/patches" 2>/dev/null || fail "could not list the patches of the accepted saved output $SRC/out/patches: nothing was applied"
-      [ ${#ACCP[@]} = "$n" ] || fail "the accepted saved output holds ${#ACCP[@]} patch(es), the copy made before verify $n: nothing was applied"
-      for p in "${ACCP[@]}"; do
-        cmp -s -- "$p" "$AP/patches/${p##*/}" || fail "${p##*/} of the accepted saved output is not the copy made before verify: nothing was applied"
-      done
+      same_as_copy "$SRC/out/patches" "the accepted saved output"
+    elif [ -n "$SAVED" ]; then
+      same_as_copy "$SRC/out/patches" "the saved copy $SRC"   # checked above, and verify --saved does not write it
+    else
+      sv=$DA_STATE/runs/$appid
+      [ -d "$sv" ] && [ ! -L "$sv" ] && [ "$(stat -c %d:%i -- "$sv" 2>/dev/null)" != "$svid" ] \
+        || fail "local verify made no saved copy of $RUN to compare with the copy made before verify: nothing was applied"
+      QARGI_SCOPE_WIDENED=$WIDENED python3 -I "$lib/review_check.py" "$sv/out" || fail "review check refuses the saved copy $sv/out: nothing was applied"
+      same_as_copy "$sv/out/patches" "the saved copy $sv"
     fi
     # the repository, the slug and the base are the lead's registry's (looked up by real path, so ./run and run/ are the same run), never the run directory's own files
     reg_load

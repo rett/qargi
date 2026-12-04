@@ -45,6 +45,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The member guard reads the subscripts of a line (`a[1 + 1]=x VERB`) in time that grows with the line, and checks its time budget as it reads them: a line of subscripts that are never closed (`a[ a[ a[ ...`) was read to its end once per `[`, which could keep the guard past its budget before it refused.
 - The member guard looks for the name before a `[` or `(` of an assignment word only where that name can start, and checks its time budget at every such bracket: each one searched the 256 characters before it, so a line of brackets after `a[1]=x` cost seconds before the budget was checked.
 - The hint of the member guard after a refused verb in quoted text names every command whose line it reads as text: egrep and fgrep, and for a lead verb pushd and popd too, were accepted but not named.
+- `qargi review apply` of a run without a lifecycle record checks the copy of the output that `qargi local verify` saves with `qargi review check` and refuses, with nothing applied, when its patches are not the copy the apply made before verify byte for byte, or when verify made no new saved copy (its save failed, which verify only warns about), as it does for a run with one: a series that a collector still writing OUT changed between the check, the copy and verify was applied as copied, though verify had saved another. The run stays verified with the saved copy of what verify saw, and the next apply checks, copies, verifies and compares again.
 
 ## [0.3.17] - 2026-12-02
 

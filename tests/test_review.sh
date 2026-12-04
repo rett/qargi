@@ -484,6 +484,58 @@ nlist=$(wc -l < "$T/find-count" 2>/dev/null || echo 0)
   && ok "apply lists the run's patches once, before verify, and goes on from its copy" || no "second listing: rc=$rc listings=$nlist $out"
 git -C "$A" branch -D agent/readfind2 >/dev/null 2>&1
 $DA local clean "$R18" --discard >/dev/null 2>&1 || rm -rf "$R18"
+# (3e2) a run with no lifecycle record whose collector is still writing OUT: the series changes after apply copied it and before local verify saves the run's
+# output (the hook runs as local verify starts). Apply refuses, with nothing applied, a copy that is not the series verify saved: it applied the earlier copy
+# (one patch where verify saved two; a patch whose bytes verify saw otherwise). The run stays verified, with the saved copy of what verify saw.
+cat > "$T/late-collect.sh" <<'S'
+if [ "${0##*/}" = local.sh ] && [ "${1:-}" = verify ] && [ -n "${LATE_RUN:-}" ]; then
+  case $LATE_HOW in
+    add) cp -- "$LATE_FROM"/0002-*.patch "$LATE_RUN/out/patches/" && cp -- "$LATE_FROM/manifest.json" "$LATE_RUN/out/manifest.json";;
+    replace) sed -i 's/what a name may hold/what a name holds/' "$LATE_RUN"/out/patches/0002-*.patch;;
+  esac
+fi
+S
+for how in add replace; do
+  R19=$(newrun "late$how"); id19=${R19##*/}
+  jq -c --arg r "$(readlink -f "$R19")" 'if .run == $r then del(.lifecycle) else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"
+  if [ "$how" = add ]; then   # the copy sees the first patch only, with a manifest of the one commit; the rest comes when verify starts
+    rm -rf "$T/late19"; mkdir -p "$T/late19"; mv "$R19"/out/patches/0002-*.patch "$T/late19/"; cp "$R19/out/manifest.json" "$T/late19/"
+    jq '.commits |= .[:1] | .commit_advice |= .[:1] | .patch_groups[0].commits |= .[:1]' "$T/late19/manifest.json" > "$R19/out/manifest.json"
+  fi
+  out=$(LATE_RUN=$R19 LATE_FROM=$T/late19 LATE_HOW=$how BASH_ENV=$T/late-collect.sh $DA review apply "$R19" 2>&1); rc=$?
+  case $how in
+    add) want="the saved copy $T/s/runs/$id19 holds 2 patch(es), the copy made before verify 1: nothing was applied";;
+    replace) want="0002-docs-describe-the-period-rule.patch of the saved copy $T/s/runs/$id19 is not the copy made before verify: nothing was applied";;
+  esac
+  { [ $rc = 1 ] && grep -qF "$want" <<<"$out" && ! git -C "$A" rev-parse -q --verify "agent/late$how" >/dev/null \
+    && [ ! -e "$T/s/apply/$id19.json" ] && [ ! -e "$R19/applied" ] && [ -z "$(find "$T/s" -maxdepth 1 -name "apply-*.$id19.*")" ] \
+    && [ "$(find "$T/s/runs/$id19/out/patches" -name '*.patch' | wc -l)" = 2 ] && ! unverified "$R19"; } \
+    && ok "a series that changes between apply's copy and local verify ($how) is refused with nothing applied, a run with no lifecycle record too; the run stays verified" \
+    || no "late collector ($how): rc=$rc $out; branch: $(git -C "$A" rev-parse -q --verify "agent/late$how"); saved: $(ls "$T/s/runs/$id19/out/patches" 2>&1 | tr '\n' ' ')"
+  if [ "$how" = add ]; then   # the collector has finished: the next apply copies, verifies and applies the whole series
+    out=$($DA review apply "$R19" 2>&1); rc=$?
+    [ $rc = 0 ] && [ "$(git -C "$A" rev-list --count "$dev..agent/late$how")" = 2 ] && ok "the next apply, the collector done, applies the series verify saved" || no "apply after the late collector: rc=$rc $out"
+  fi
+  git -C "$A" branch -D "agent/late$how" >/dev/null 2>&1
+  $DA local clean "$R19" --discard >/dev/null 2>&1 || rm -rf "$R19"
+done
+# and a series that changes after review check passed it and before apply copies it (the hook drops the body of the second commit as apply makes the directory
+# of its copy): verify saves it as the copy holds it, and the saved copy is checked again; it applied the series review check never passed
+cat > "$T/late-check.sh" <<'S'
+mktemp() {
+  if [ -n "${LATE_RUN:-}" ] && [[ " $* " == *"/apply-in."* ]]; then sed -i '/^The manual and docs say what a name may hold\.$/d' "$LATE_RUN"/out/patches/0002-*.patch; fi
+  command mktemp "$@"
+}
+S
+R19=$(newrun latecheck); id19=${R19##*/}
+jq -c --arg r "$(readlink -f "$R19")" 'if .run == $r then del(.lifecycle) else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"
+out=$(LATE_RUN=$R19 BASH_ENV=$T/late-check.sh $DA review apply "$R19" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "review check refuses the saved copy $T/s/runs/$id19/out: nothing was applied" <<<"$out" && grep -q 'FAIL .*no body' <<<"$out" \
+  && ! git -C "$A" rev-parse -q --verify agent/latecheck >/dev/null && [ ! -e "$T/s/apply/$id19.json" ] && [ ! -e "$R19/applied" ] && ! unverified "$R19"; } \
+  && ok "a series that changes between review check and apply's copy is checked again as verify saved it and refused, a run with no lifecycle record too" \
+  || no "late after the check: rc=$rc $out; branch: $(git -C "$A" rev-parse -q --verify agent/latecheck)"
+git -C "$A" branch -D agent/latecheck >/dev/null 2>&1
+$DA local clean "$R19" --discard >/dev/null 2>&1 || rm -rf "$R19"
 # (3f) the lead's registry is read whole: a read of it that fails ends the verb that asked (reg_load), never reads as a registry with no run in it (a run not
 # found, not closed, with no scrub declared)
 LIBSH=${DA%/bin/qargi}/lib/lib.sh
