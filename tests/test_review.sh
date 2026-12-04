@@ -823,6 +823,29 @@ out=$(orphc --plan "$otok" --approved "go on"); rc=$?
   && ok "and so are the scrub directory and the publication file of a finished run; a live run's and one with no run id stay" || no "scrub and publication orphans apply: rc=$rc $out"
 rm -rf "$T/s/runs/.retired.$idl.HHHHHH" "$T/s/runs/.save.IIIIII" "$T/s/runs/.save.qargi.yyyyyy.JJJJJJ" "$T/s/runs/qargi.zzzzzz" "$T/s/runs/$idl/.applied.pub.QwErTyUiOp"
 rm -rf "$T"/s/apply-in.* "$T"/s/apply-wt.* "$T"/s/scrub-wt.*   # what the killed runs left in the state directory
+# a link at the state's runs/ (to the runs/ of another state, whose registry names other runs): clean --orphans lists nothing through it and says so. It followed the
+# link and took an old publication file and a save directory there for orphans of this state, since this state's registry does not name their runs
+mkdir -p "$T/otherruns/qargi.zzzzzz" "$T/otherruns/.save.qargi.zzzzzz.OOOOOO"; echo x > "$T/otherruns/qargi.zzzzzz/.refs.before.pub.LnKdRuNsAa"
+touch -d '6 days ago' "$T/otherruns/qargi.zzzzzz/.refs.before.pub.LnKdRuNsAa" "$T/otherruns/.save.qargi.zzzzzz.OOOOOO"
+mkdir -p "$T/s/runs"; mv "$T/s/runs" "$T/s/runs.real" && ln -s "$T/otherruns" "$T/s/runs" || no "(setup) the link at runs/"
+out=$(orphc); rc=$?
+rm -f "$T/s/runs"; mv "$T/s/runs.real" "$T/s/runs"
+{ [ $rc = 0 ] && ! grep -q "^orphan .*\(otherruns\|/runs/\)" <<<"$out" && grep -q "^kept .*/runs: a link, not a directory of this state, so nothing in it is listed$" <<<"$out" \
+  && [ -f "$T/otherruns/qargi.zzzzzz/.refs.before.pub.LnKdRuNsAa" ]; } \
+  && ok "clean --orphans lists nothing through a link at the state's runs/, and says so" || no "linked runs/: rc=$rc $out"
+rm -rf "$T/otherruns"
+# a publication file that changes between the plan and its removal (the hook touches it as the removal checks where it is) is kept: the age of the plan is read again
+# just before the unlink. It was removed
+mkpub qargi.zzzzzz .verified.pub.ToUcHeDaAa
+out=$(orphc); otok=$(sed -n 's/^plan token: \([0-9a-f]*\) .*/\1/p' <<<"$out")
+grep -q "^orphan .*/runs/qargi.zzzzzz/.verified.pub.ToUcHeDaAa " <<<"$out" || no "(setup) the publication file is no orphan: $out"
+cat > "$T/pub-touch.sh" <<'S'
+realpath() { if [ "${FUNCNAME[1]:-}" = pub_stray_rm ] && [ -n "${PUB_TOUCH:-}" ]; then touch -- "$PUB_TOUCH"; fi; command realpath "$@"; }
+S
+out=$(PUB_TOUCH=$T/s/runs/qargi.zzzzzz/.verified.pub.ToUcHeDaAa BASH_ENV=$T/pub-touch.sh orphc --plan "$otok" --approved "go"); rc=$?
+{ [ $rc = 1 ] && grep -q "^kept .*/runs/qargi.zzzzzz/.verified.pub.ToUcHeDaAa: it changed since the plan$" <<<"$out" && [ -f "$T/s/runs/qargi.zzzzzz/.verified.pub.ToUcHeDaAa" ]; } \
+  && ok "a publication file that changed since the plan is kept at its removal" || no "changed publication file: rc=$rc $out"
+rm -rf "$T/s/runs/qargi.zzzzzz"
 
 R2=$(newrun failing); rm -f "$R2/out/manifest.json"
 out=$($DA review apply "$R2" 2>&1); rc=$?; [ $rc != 0 ] && echo "$out" | grep -q FAIL && ! git -C "$A" rev-parse -q --verify agent/failing >/dev/null && ok "a failing review check refuses and creates no branch" || no "failing check: $out"

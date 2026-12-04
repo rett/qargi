@@ -816,10 +816,14 @@ save_dir_id() {
 # own; sets SORPH_LIST ("PATH MTIME"), SORPH_KEPT and SORPH_TOTAL (reg_load first). Only those of a finished run are orphans: the run of the id in the name is cleaned or
 # not in the registry, and it and everything in it is older than DAYS days. One of a run that is not cleaned is kept (a copy left aside is put back by the run's next
 # verify or review apply --from-saved), and so is one whose name carries no run id (.save.XXXXXX, the staging name of an earlier release), whose run cannot be told.
+# runs_root -> the real path of the state's runs/, the directory of the saved copies; 1 when it is a link (the runs/ of another state, whose runs the registry of this
+# one does not name, is never this state's to judge or to remove from) or no directory
+runs_root() { [ ! -L "$DA_STATE/runs" ] && [ -d "$DA_STATE/runs" ] && realpath -- "$DA_STATE/runs" 2>/dev/null; }
 saved_orphan_scan() {
   local days=$1 sr e nowe cutoff mt age id live
   SORPH_LIST=(); SORPH_KEPT=0; SORPH_TOTAL=0
-  sr=$(realpath -- "$DA_STATE/runs" 2>/dev/null) && [ -d "$sr" ] || return 0
+  if [ -L "$DA_STATE/runs" ]; then echo "kept $DA_STATE/runs: a link, not a directory of this state, so nothing in it is listed"; return 0; fi
+  sr=$(runs_root) || return 0
   nowe=$(date +%s); cutoff=$((nowe - days * 86400))
   for e in "$sr"/.save.* "$sr"/.retired.*; do
     [ -e "$e" ] || [ -L "$e" ] || continue
@@ -869,7 +873,7 @@ sys.exit(1)' "$1"
 saved_stray_rm() {
   local d=$1 rp sr
   [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] || return 1
-  rp=$(realpath -- "$d" 2>/dev/null) && sr=$(realpath -- "$DA_STATE/runs" 2>/dev/null) && [ "$(dirname -- "$rp")" = "$sr" ] || return 1
+  rp=$(realpath -- "$d" 2>/dev/null) && sr=$(runs_root) && [ "$(dirname -- "$rp")" = "$sr" ] || return 1
   ! tree_has_mount "$rp" || return 1
   find -P "$rp" -xdev -type d ! -perm -u=rwx -exec chmod u+rwx -- {} \; 2>/dev/null
   rm -rf --one-file-system -- "$rp"
@@ -881,7 +885,7 @@ saved_stray_rm() {
 pub_orphan_scan() {
   local days=$1 sr e nowe cutoff mt age id live
   PORPH_LIST=(); PORPH_KEPT=0; PORPH_TOTAL=0
-  sr=$(realpath -- "$DA_STATE/runs" 2>/dev/null) && [ -d "$sr" ] || return 0
+  sr=$(runs_root) || return 0   # a link at runs/: saved_orphan_scan names it
   nowe=$(date +%s); cutoff=$((nowe - days * 86400))
   for e in "$sr"/qargi.??????/.refs.before.pub.* "$sr"/qargi.??????/.applied.pub.* "$sr"/qargi.??????/.verified.pub.*; do
     [ -e "$e" ] || [ -L "$e" ] || continue
@@ -899,14 +903,16 @@ pub_orphan_scan() {
   done
   return 0
 }
-# pub_stray_rm FILE: remove a file pub_orphan_scan listed: only a regular file (never a link) of this user directly in a saved copy runs/RUN-ID (a real directory)
-# directly under the real runs/ of the state. Returns 1 for anything else.
+# pub_stray_rm FILE MTIME: remove a file pub_orphan_scan listed: only a regular file (never a link) of this user directly in a saved copy runs/RUN-ID (a real directory)
+# directly under the real runs/ of the state (no link), and only while its modification time is still MTIME, the one of the plan. Returns 2 when the file changed since
+# the plan, 1 for anything else.
 pub_stray_rm() {
   local f=$1 d rp sr
   [ -f "$f" ] && [ ! -L "$f" ] && [ -O "$f" ] || return 1
   d=${f%/*}; [ -d "$d" ] && [ ! -L "$d" ] || return 1
   case ${d##*/} in qargi.??????) ;; *) return 1;; esac
-  rp=$(realpath -- "$d" 2>/dev/null) && sr=$(realpath -- "$DA_STATE/runs" 2>/dev/null) && [ "$(dirname -- "$rp")" = "$sr" ] || return 1
+  rp=$(realpath -- "$d" 2>/dev/null) && sr=$(runs_root) && [ "$(dirname -- "$rp")" = "$sr" ] || return 1
+  [ "$(stat -c %Y -- "$rp/${f##*/}" 2>/dev/null)" = "$2" ] || return 2
   rm -f -- "$rp/${f##*/}"
 }
 # gone_runs SCR -> the runs of the registry (reg_load first) directly under SCR (a real path; every run of the registry when empty) whose directory is
@@ -1933,19 +1939,27 @@ WRAP
       done
       for ent in ${sorph[@]+"${sorph[@]}"}; do
         e=${ent% *}; reg_load
-        # checked again at the moment of removal: still a real directory of this user directly under runs/, and its run is still finished
+        # checked again at the moment of removal: still a real directory of this user directly under runs/ (not a link), of the age of the plan, and its run is still finished
         id=$(save_dir_id "$e"); live=''
         [ -z "$id" ] || live=$(live_run_of "$id") || fail "could not tell which run accounts for $e: removed $rm_n, kept $rk_n so far"
-        if [ -L "$e" ] || [ ! -d "$e" ] || [ ! -O "$e" ] || [ -z "$id" ] || [ -n "$live" ]; then echo "kept $e: it changed since the plan"; rk_n=$((rk_n + 1)); continue; fi
+        if [ -L "$e" ] || [ ! -d "$e" ] || [ ! -O "$e" ] || [ -z "$id" ] || [ -n "$live" ] || [ "$(stat -c %Y -- "$e" 2>/dev/null)" != "${ent##* }" ]; then
+          echo "kept $e: it changed since the plan"; rk_n=$((rk_n + 1)); continue
+        fi
         if saved_stray_rm "$e"; then echo "removed $e"; rm_n=$((rm_n + 1)); else echo "kept $e: it could not be removed"; rk_n=$((rk_n + 1)); fi
       done
       for ent in ${porph[@]+"${porph[@]}"}; do
         e=${ent% *}; reg_load
-        # checked again at the moment of removal: still a regular file of this user in a saved copy directly under runs/, and the run of that copy is still finished
+        # checked again at the moment of removal: still a regular file of this user in a saved copy directly under runs/ (not a link), of the age of the plan (pub_stray_rm
+        # reads it last, just before the unlink), and the run of that copy is still finished
         id=${e%/*}; id=${id##*/}
         live=$(live_run_of "$id") || fail "could not tell which run accounts for $e: removed $rm_n, kept $rk_n so far"
         if [ -L "$e" ] || [ ! -f "$e" ] || [ ! -O "$e" ] || [ -n "$live" ]; then echo "kept $e: it changed since the plan"; rk_n=$((rk_n + 1)); continue; fi
-        if pub_stray_rm "$e"; then echo "removed $e"; rm_n=$((rm_n + 1)); else echo "kept $e: it could not be removed"; rk_n=$((rk_n + 1)); fi
+        prc=0; pub_stray_rm "$e" "${ent##* }" || prc=$?
+        case $prc in
+          0) echo "removed $e"; rm_n=$((rm_n + 1));;
+          2) echo "kept $e: it changed since the plan"; rk_n=$((rk_n + 1));;
+          *) echo "kept $e: it could not be removed"; rk_n=$((rk_n + 1));;
+        esac
       done
       audit_log "local:clean-orphans" "$oroot $rm_n removed $rk_n kept (older than $DAYS day(s))"
       echo "removed $rm_n orphaned $onoun, kept $rk_n"
