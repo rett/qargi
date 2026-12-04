@@ -5450,7 +5450,7 @@ def program_effects(lang, text):
             return sed_effects(text), None
         if lang == "awk":
             return awk_effects(text), None
-        return code_effects(lang, text), None
+        return code_effects(lang, text)
     except Unread as e:
         return [], str(e)
 
@@ -5861,7 +5861,7 @@ def code_effects(lang, text):
         words = set(re.findall(r"[A-Za-z_]\w*", text))
         if "`" in text or words & (names | {"subprocess", "FileUtils", "shutil", "Open3", "eval", "qx", "IPC", "pathlib", "Path"}):
             raise Unread("a %s program the guard cannot cut into words, which may run or write something" % lang)
-        return []
+        return [], None
     return CodeReader(lang, toks).effects()
 
 
@@ -5869,7 +5869,7 @@ class CodeReader:
     """The calls of a tokenized perl, ruby or python program read with their arguments (code_effects): what each runs and writes, as shell lines."""
 
     def __init__(self, lang, toks):
-        self.lang, self.toks, self.out, self.alias, self.star = lang, toks, [], {}, set()
+        self.lang, self.toks, self.out, self.alias, self.star, self.why = lang, toks, [], {}, set(), None
         if lang == "python":
             self.imports()
 
@@ -5983,47 +5983,59 @@ class CodeReader:
         return ("other",)
 
     def effects(self):
-        t, k, lang = self.toks, 0, self.lang
-        while k < len(t):
-            tick()
-            kind, v = t[k]
-            prev = t[k - 1] if k else ("op", ";")
-            nxt = t[k + 1] if k + 1 < len(t) else ("op", ";")
-            if lang == "python" and (kind, v) in (("id", "import"), ("id", "from")) and prev[0] == "op" and prev[1] in (";", "\n", ":"):
-                while k < len(t) and t[k] not in (("op", ";"), ("op", "\n")):
-                    k += 1                                    # an import names, it calls nothing (imports() reads it)
-                continue
-            if kind == "cmd":
-                self.out.append(v)
-            elif kind == "icmd":
-                raise Unread("a %s backtick command that takes a value from the program" % lang)
-            elif kind == "subst" and v[0].count("e") >= 2:
-                raise Unread("perl's s///ee runs the text its replacement makes as code")
-            elif kind == "subst" and "e" in v[0]:
-                self.out += code_effects("perl", v[1])
-            elif lang == "perl" and kind == "op" and (v == "&" and prev[0] not in ("var", "num", "str", "id") and prev[1] not in (")", "]", "}") and nxt[0] == "var"
-                                                      or v == "&" and nxt == ("op", "{") or v == "->" and (nxt[0] == "var" or nxt == ("op", "("))):
-                raise Unread("a perl call through a reference the guard cannot read")
-            elif lang == "python" and kind == "op" and v == "." and nxt[0] == "id" and nxt[1] in PYTHON_PATH_METHODS and t[k + 2:k + 3] == [("op", "(")]:
-                k = self.path_method(k)
-                continue
-            elif kind == "id":
-                if v in DYNAMIC[lang] and (lang == "ruby" or prev != ("op", ".")) or lang == "perl" and v == "eval" and nxt != ("op", "{"):
-                    raise Unread("%s's %s runs code the program builds" % (lang, v))
-                if prev in (("op", "."), ("op", "->"), ("op", "::")) or (lang != "python" and nxt in (("op", "=>"), ("op", ":"))) or (prev == ("op", "{") and nxt == ("op", "}")):
-                    k += 1
-                    continue                                  # a method of another object (x.open), a hash key (open => 1, open: 1, $h{open})
-                name, j = self.name_at(k)
-                what = self.kind_of(name)
-                if what:
-                    args, j = self.arguments(j)
-                    if args is None:
-                        raise Unread("python's %s named and not called, which the guard does not follow" % name)
-                    self.call(name, what, args)
-                    k = j
-                    continue
-            k += 1
-        return self.out
+        """(the shell lines of what the program runs and writes, the first reason it cannot be read or None). Every call is read, those among the
+        arguments of another too (subprocess.run(.., stdout=open(F, "w")) writes F), also after a call that cannot be read."""
+        k = 0
+        while k < len(self.toks):
+            try:
+                k = self.step(k)
+            except Unread as e:
+                self.why = self.why or str(e)
+                k += 1
+        return self.out, self.why
+
+    def step(self, k):
+        """Read the token at k; the index of the next one to read."""
+        t, lang = self.toks, self.lang
+        tick()
+        kind, v = t[k]
+        prev = t[k - 1] if k else ("op", ";")
+        nxt = t[k + 1] if k + 1 < len(t) else ("op", ";")
+        if lang == "python" and (kind, v) in (("id", "import"), ("id", "from")) and prev[0] == "op" and prev[1] in (";", "\n", ":"):
+            while k < len(t) and t[k] not in (("op", ";"), ("op", "\n")):
+                k += 1                                    # an import names, it calls nothing (imports() reads it)
+            return k
+        if kind == "cmd":
+            self.out.append(v)
+        elif kind == "icmd":
+            raise Unread("a %s backtick command that takes a value from the program" % lang)
+        elif kind == "subst" and v[0].count("e") >= 2:
+            raise Unread("perl's s///ee runs the text its replacement makes as code")
+        elif kind == "subst" and "e" in v[0]:
+            out, why = code_effects("perl", v[1])
+            self.out += out
+            if why:
+                raise Unread(why)
+        elif lang == "perl" and kind == "op" and (v == "&" and prev[0] not in ("var", "num", "str", "id") and prev[1] not in (")", "]", "}") and nxt[0] == "var"
+                                                  or v == "&" and nxt == ("op", "{") or v == "->" and (nxt[0] == "var" or nxt == ("op", "("))):
+            raise Unread("a perl call through a reference the guard cannot read")
+        elif lang == "python" and kind == "op" and v == "." and nxt[0] == "id" and nxt[1] in PYTHON_PATH_METHODS and t[k + 2:k + 3] == [("op", "(")]:
+            self.path_method(k)
+            return k + 2                                  # and on into its arguments
+        elif kind == "id":
+            if v in DYNAMIC[lang] and (lang == "ruby" or prev != ("op", ".")) or lang == "perl" and v == "eval" and nxt != ("op", "{"):
+                raise Unread("%s's %s runs code the program builds" % (lang, v))
+            if prev in (("op", "."), ("op", "->"), ("op", "::")) or (lang != "python" and nxt in (("op", "=>"), ("op", ":"))) or (prev == ("op", "{") and nxt == ("op", "}")):
+                return k + 1                              # a method of another object (x.open), a hash key (open => 1, open: 1, $h{open})
+            name, j = self.name_at(k)
+            what = self.kind_of(name)
+            if what:
+                args, _ = self.arguments(j)
+                if args is None:
+                    raise Unread("python's %s named and not called, which the guard does not follow" % name)
+                self.call(name, what, args)
+                return j                                  # and on into its arguments, where another call may be
+        return k + 1
 
     def call(self, name, what, args):
         vals = [self.value(a) for a in args]

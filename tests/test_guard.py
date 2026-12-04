@@ -8816,7 +8816,10 @@ class ProgramTexts(HookCase):
               "ruby -e 'File.write(\"PROJ/x\", \"1\")'", "ruby -e 'FileUtils.rm_rf(\"PROJ\")'", "sed 'w PROJ/x' f", "sed 's/a/b/w PROJ/x' f",
               "awk 'BEGIN{print \"x\" > \"PROJ/x\"}'", "python3 -c 'open(\"PROJ/x\", \"w\").write(\"1\")'", "python3 -c 'import shutil; shutil.rmtree(\"PROJ\")'",
               "python3 -c 'from pathlib import Path; Path(\"PROJ/x\").write_text(\"1\")'", "python3 -c 'import os; os.remove(\"PROJ/SKILL.md\")'",
-              "python3 -c 'import os\nwith open(\"PROJ/x\", mode=\"a\") as f: f.write(\"1\")'")
+              "python3 -c 'import os\nwith open(\"PROJ/x\", mode=\"a\") as f: f.write(\"1\")'",
+              # a call among the arguments of another runs too
+              "python3 -c 'import subprocess; subprocess.run([\"true\"], stdout=open(\"PROJ/x\", \"w\"))'",
+              "ruby -e 'system(\"true\", out: File.open(\"PROJ/x\", \"w\"))'", "python3 -c 'import os; os.system(\"true\" if os.remove(\"PROJ/SKILL.md\") else \"true\")'")
     UNREAD = ("perl -e 'system($ARGV[0])' x", "perl -e 'my $c = \"qargi\"; system(\"$c upgrade\")'", "perl -e 'eval $ARGV[0]' x", "perl -e 'open(F, $ARGV[0])' x",
               "perl -pe 's/x/$1/ee' f", "ruby -e 'system(ARGV[0])' x", "ruby -e 'eval(ARGV[0])' x", "ruby -e 'Kernel.send(:system, ARGV[0])' x",
               "awk '{system($0)}' f", "awk '{print > $1}' f", "awk '{print | $2}' f", "sed 'e' f", "sed 's/x/y/e' f",
