@@ -883,6 +883,63 @@ out=$($DA project attach "$VR" --name idatt --url https://github.com/example/ida
 $DA project attach "$VR" --name idatt --url https://github.com/example/idatt --force --plan "$tok" --approved go >/dev/null 2>&1; rc=$?
 { [ $rc = 0 ] && [ "$(jq 'has("id")' $T/c/projects/idatt.json)" = false ]; } && vok "id: attach --force onto stored answers without an id leaves it unset" || vno "attach --force onto an id-less project (rc=$rc)"
 
+# the stored answers (init, new, attach, id, set, unset) and json_update are written by the checked writer: a temporary file .qargi-*.tmp beside the file,
+# synced, with the owner, group, mode and access ACL of the file it replaces, renamed over it; a step that fails says so and leaves the file as it was and
+# no temporary file
+WP=$T/c/projects
+leftover() { find "$1" -maxdepth 1 \( -name '.qargi-*' -o -name '.set.*' -o -name '*.tmp' -o -name '*.tmp*' \) -printf '%f '; }
+meta() { getfacl -cpn "$1" 2>&1; stat -c '%a %u %g' "$1"; }
+echo "$base" | jq '.project = "wr"' > $T/wr.json
+pq init wr --answers $T/wr.json >/dev/null 2>&1 || vno "setup: init wr"
+{ [ "$(stat -c %a $WP/wr.json)" = 600 ] && [ -z "$(leftover "$WP")" ]; } && vok "write: init stores new answers with mode 600 and leaves no temporary file" || vno "init wr: $(stat -c %a $WP/wr.json) $(leftover "$WP")"
+chmod 640 $WP/wr.json
+for step in "set wr budget_cents 610" "set wr backlog.file /srv/w.md" "unset wr backlog.file" "init wr --answers $T/wr.json --force"; do
+  # shellcheck disable=SC2086
+  msg=$(pq $step 2>&1); rc=$?
+  { [ $rc = 0 ] && [ "$(stat -c %a $WP/wr.json)" = 640 ] && [ -z "$(leftover "$WP")" ]; } && vok "write: $step keeps the mode of the stored answers and leaves no temporary file" \
+    || vno "write: $step (rc=$rc, mode $(stat -c %a $WP/wr.json), left: $(leftover "$WP"))" "$msg"
+done
+jq 'del(.id)' $WP/wr.json > $T/wr.tmp && cp $T/wr.tmp $WP/wr.json
+msg=$(pq id wr 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -Eq "$HEX" <<<"$msg" && [ "$(stat -c %a $WP/wr.json)" = 640 ] && [ -z "$(leftover "$WP")" ]; } && vok "write: project id keeps the mode of the stored answers" \
+  || vno "write: project id (rc=$rc, mode $(stat -c %a $WP/wr.json), left: $(leftover "$WP"))" "$msg"
+if command -v setfacl >/dev/null && setfacl -m u:65534:rw,g::---,m::rw $WP/wr.json 2>/dev/null; then
+  meta $WP/wr.json > $T/acl.before
+  msg=$(pq set wr budget_cents 611 2>&1); rc=$?
+  { [ $rc = 0 ] && [ "$(jq .budget_cents $WP/wr.json)" = 611 ] && meta $WP/wr.json | cmp -s - $T/acl.before; } && vok "write: set keeps the access ACL of the stored answers" || vno "write: ACL after set (rc=$rc): $(meta $WP/wr.json)" "$msg"
+  setfacl -b $WP/wr.json
+else vok "(setfacl is missing, or the file system has no ACLs: the ACL case of the answers is skipped)"; fi
+# answers you made read-only are refused, as a write in place would be, and stay as they were
+chmod 400 $WP/wr.json; cp $WP/wr.json $T/before.json
+msg=$(pq set wr budget_cents 612 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q 'could not write' <<<"$msg" && cmp -s $T/before.json $WP/wr.json && [ "$(stat -c %a $WP/wr.json)" = 400 ] && [ -z "$(leftover "$WP")" ]; } \
+  && vok "write: set of answers made read-only is refused, the file is as it was and no temporary file is left" || vno "write: read-only answers (rc=$rc, left: $(leftover "$WP"))" "$msg"
+chmod 600 $WP/wr.json
+# a step that fails: a jq that fails where the id is added (init) or the answer is set (set) stores nothing, says so and leaves no temporary file
+mkdir -p $T/fj; printf '#!/usr/bin/env bash\nfor a in "$@"; do case $a in *%s*) exit 5;; esac; done\nexec %s "$@"\n' '"$FJ_FAIL"' "$(command -v jq)" > $T/fj/jq; chmod 755 $T/fj/jq
+echo "$base" | jq '.project = "wr2"' > $T/wr2.json
+msg=$(FJ_FAIL='.id = $id end' PATH=$T/fj:$PATH pq init wr2 --answers $T/wr2.json 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q 'could not add the id' <<<"$msg" && ! grep -q 'stored in' <<<"$msg" && [ ! -e $WP/wr2.json ] && [ -z "$(leftover "$WP")" ]; } \
+  && vok "write: init whose jq fails while it adds the id stores nothing, says so and leaves no temporary file" || vno "write: init with a failing jq (rc=$rc, left: $(leftover "$WP"))" "$msg"
+cp $WP/wr.json $T/before.json
+msg=$(FJ_FAIL='setpath(' PATH=$T/fj:$PATH pq set wr budget_cents 613 2>&1); rc=$?
+{ [ $rc = 1 ] && cmp -s $T/before.json $WP/wr.json && [ -z "$(leftover "$WP")" ]; } && vok "write: set whose jq fails changes nothing and leaves no temporary file" || vno "write: set with a failing jq (rc=$rc, left: $(leftover "$WP"))" "$msg"
+# json_update (lib/lib.sh): the same writer, under its lock
+JU=$T/ju; mkdir -p $JU; echo '{"n":1}' > $JU/d.json; chmod 640 $JU/d.json
+ju() { bash -c '. lib/lib.sh; json_update "$@"' ju "$@"; }
+msg=$(ju $JU/d.json '.n = 2' 2>&1); rc=$?
+{ [ $rc = 0 ] && [ "$(jq -c . $JU/d.json)" = '{"n":2}' ] && [ "$(stat -c %a $JU/d.json)" = 640 ] && [ -z "$(leftover $JU)" ]; } && vok "write: json_update keeps the mode of the file and leaves no temporary file" \
+  || vno "write: json_update (rc=$rc, mode $(stat -c %a $JU/d.json), left: $(leftover $JU))" "$msg"
+if command -v setfacl >/dev/null && setfacl -m u:65534:rw,g::---,m::rw $JU/d.json 2>/dev/null; then
+  meta $JU/d.json > $T/acl.before
+  msg=$(ju $JU/d.json '.n = $v' --argjson v 3 2>&1); rc=$?
+  { [ $rc = 0 ] && [ "$(jq .n $JU/d.json)" = 3 ] && meta $JU/d.json | cmp -s - $T/acl.before; } && vok "write: json_update keeps the access ACL of the file" || vno "write: json_update ACL (rc=$rc): $(meta $JU/d.json)" "$msg"
+else vok "(setfacl is missing, or the file system has no ACLs: the ACL case of json_update is skipped)"; fi
+cp $JU/d.json $T/before.json
+msg=$(ju $JU/d.json '.n = ' 2>&1); rc=$?
+{ [ $rc != 0 ] && grep -q 'could not update' <<<"$msg" && cmp -s $T/before.json $JU/d.json && [ -z "$(leftover $JU)" ]; } && vok "write: json_update whose jq fails says so, leaves the file as it was and no temporary file" \
+  || vno "write: json_update with a failing jq (rc=$rc, left: $(leftover $JU))" "$msg"
+
 # a launcher upgrade is no change: the entry holds the hash of the declaration alone, so a raised LAUNCHER_VERSION refuses nothing. The hash stored (written
 # under version 1) must equal the hash the raised launcher computes for that declaration, while the id, which does carry the version, differs: so the case
 # fails if the hash ever takes the version in, which the comparison of the answers alone (it recomputes the stored side) would not show

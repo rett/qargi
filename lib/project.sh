@@ -94,6 +94,21 @@ answers_lock() {
   { mkdir -p "$PROJ_DIR" && chmod 700 "$PROJ_DIR" && ( umask 077; : >> "$f" ) && exec {ANS_LK}>>"$f" && flock "$ANS_LK"; } \
     || fail "could not take the lock of the answers of $1: flock on $f failed; nothing was changed"
 }
+# ans_stage: a new empty file $PROJ_DIR/.qargi-answers.XXXXXX (mode 600) in ANS_TMP, where a verb puts the answers it validates before it stores them; the exit
+# trap removes it however the verb ends (stored, refused or failed). PROJ_DIR exists (answers_lock or the verb made it)
+ANS_TMP=''
+ans_stage() {
+  trap 'rm -f -- ${ANS_TMP:+"$ANS_TMP"}' EXIT
+  ANS_TMP=$(mktemp "$PROJ_DIR/.qargi-answers.XXXXXX") || fail "could not make a temporary file in $PROJ_DIR; nothing was changed"
+}
+# answers_put FILE SRC: store the bytes of SRC as FILE through the checked writer (lib/release_layout.py write_whole): a temporary file .qargi-*.tmp in the
+# directory of FILE, written, synced and given the owner, group, mode and extended attributes (the access ACL among them) of the FILE it replaces (a new
+# FILE: mode 600), then renamed over it. A step that fails says why and leaves FILE as it was and no temporary file; the status is then not 0
+answers_put() {
+  ( umask 077
+    python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import release_layout as RL
+RL.write_whole(sys.argv[2], sys.stdin.buffer.read().decode("utf-8", "surrogateescape"), encoding="utf-8", errors="surrogateescape")' "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" "$1" < "$2" )
+}
 # answers_id FILE: the id the answers hold as JSON text (a quoted string), nothing when they hold none (no key, or null)
 answers_id() { jq -r 'if type == "object" and .id != null then (.id | tojson) else empty end' "$1"; }
 new_id() { python3 -I -c 'import secrets; print(secrets.token_hex(16))'; }
@@ -943,12 +958,14 @@ PY
     out=$(validate "$ans") || { echo "$out" >&2; die "the answers are not valid; nothing stored"; }
     [ "$(jq -r .project "$ans")" = "$n" ] || die "the answers are for project '$(jq -r .project "$ans")', not '$n'"
     mkdir -p "$PROJ_DIR"; chmod 700 "$PROJ_DIR"
-    answers_lock "$n"      # from the read of the stored answers to the mv
+    answers_lock "$n"      # from the read of the stored answers to the write
     [ ! -e "$PROJ_DIR/$n.json" ] || [ -n "$force" ] || die "project $n is already initialised (--force to replace)"
     gated_refuse "$ans" "$PROJ_DIR/$n.json" || exit 1
     id_decide "$n" "$ans" "$PROJ_DIR/$n.json"
     verify_env_refuse "$ans" "$n" || exit 1
-    with_id "$ans" > "$PROJ_DIR/$n.json.tmp" && chmod 600 "$PROJ_DIR/$n.json.tmp" && mv "$PROJ_DIR/$n.json.tmp" "$PROJ_DIR/$n.json"
+    ans_stage
+    with_id "$ans" > "$ANS_TMP" || fail "could not add the id to the answers of $n; nothing stored"
+    answers_put "$PROJ_DIR/$n.json" "$ANS_TMP" || fail "the answers of $n could not be stored; $PROJ_DIR/$n.json is as it was"
     verify_env_commit "$n" init
     echo "project $n stored in $PROJ_DIR/$n.json"
     no_provider "$PROJ_DIR/$n.json" || true
@@ -1026,8 +1043,10 @@ PY
       [ ! -e "$PROJ_DIR/$n.json" ] || { rm -f "$f"; fail "project $n is already initialised (qargi project show $n); nothing stored"; }
       id_decide "$n" "$f" "$PROJ_DIR/$n.json" || { rm -f "$f"; exit 1; }
       verify_env_refuse "$f" "$n" || { rm -f "$f"; exit 1; }
-      with_id "$f" > "$f.id" && mv "$f.id" "$f" || { rm -f "$f" "$f.id"; fail "could not add the id to the answers of $n; nothing stored"; }
-      mkdir -p "$PROJ_DIR"; chmod 700 "$PROJ_DIR"; mv "$f" "$PROJ_DIR/$n.json"; chmod 600 "$PROJ_DIR/$n.json"
+      ans_stage
+      with_id "$f" > "$ANS_TMP" || { rm -f "$f"; fail "could not add the id to the answers of $n; nothing stored"; }
+      rm -f "$f"
+      answers_put "$PROJ_DIR/$n.json" "$ANS_TMP" || fail "the project was created but its answers could not be stored; nothing stored (qargi project attach $dir --url URL)"
       verify_env_commit "$n" new
       echo "project $n stored in $PROJ_DIR/$n.json"
       no_provider "$PROJ_DIR/$n.json" || true
@@ -1143,9 +1162,11 @@ PY
     gated_refuse "$f" "$sf" || { rm -f "$f"; exit 1; }
     id_decide "$n" "$f" "$sf" || { rm -f "$f"; exit 1; }
     verify_env_refuse "$f" "$n" || { rm -f "$f"; exit 1; }
-    with_id "$f" > "$f.id" && mv "$f.id" "$f" || { rm -f "$f" "$f.id"; fail "could not add the id to the answers of $n; nothing stored"; }
-    mkdir -p "$PROJ_DIR"; chmod 700 "$PROJ_DIR"
-    mv "$f" "$sf"; chmod 600 "$sf"
+    mkdir -p "$PROJ_DIR" && chmod 700 "$PROJ_DIR" || { rm -f "$f"; fail "could not make $PROJ_DIR; nothing stored"; }
+    ans_stage
+    with_id "$f" > "$ANS_TMP" || { rm -f "$f"; fail "could not add the id to the answers of $n; nothing stored"; }
+    rm -f "$f"
+    answers_put "$sf" "$ANS_TMP" || fail "the answers of $n could not be stored; $sf is as it was"
     verify_env_commit "$n" attach
     audit_log "project:attach" "$n"
     echo "project $n stored in $sf (approved: $APPROVED)"
@@ -1232,9 +1253,9 @@ PY
     cur=$(jq -r 'if type == "object" and .id != null then .id else "" end' "$PROJ_DIR/$n.json") || fail "cannot read the stored answers of $n"
     if [ -z "$cur" ]; then
       cur=$(new_id) && [[ $cur =~ ^[0-9a-f]{32}$ ]] || fail "could not make an id (python3 secrets); nothing changed"
-      tmp=$(mktemp "$PROJ_DIR/.set.XXXXXX")
-      jq --arg id "$cur" '.id = $id' "$PROJ_DIR/$n.json" > "$tmp" || { rm -f "$tmp"; fail "cannot read the stored answers of $n; nothing changed"; }
-      chmod 600 "$tmp"; mv "$tmp" "$PROJ_DIR/$n.json"
+      ans_stage
+      jq --arg id "$cur" '.id = $id' "$PROJ_DIR/$n.json" > "$ANS_TMP" || fail "cannot read the stored answers of $n; nothing changed"
+      answers_put "$PROJ_DIR/$n.json" "$ANS_TMP" || fail "the id of $n could not be stored; nothing changed"
       audit_log "project:id" "$n"
     elif ! [[ $cur =~ ^[0-9a-f]{32}$ ]]; then
       fail "the stored answers of $n hold an id that is not 32 lower-case hex characters (qargi project validate $n); no verb changes an id: edit the file $PROJ_DIR/$n.json"
@@ -1307,14 +1328,14 @@ PY
     carry=''
     case $path in models.provider.*) jq -e '(try .models.provider catch null) | type == "string" and test("\\S")' "$PROJ_DIR/$n.json" >/dev/null 2>&1 && carry=$(jq -r '.models.provider | gsub("^\\s+|\\s+$"; "")' "$PROJ_DIR/$n.json");; esac
     was=$(answer_was "$PROJ_DIR/$n.json" "$path")
-    tmp=$(mktemp "$PROJ_DIR/.set.XXXXXX")
+    ans_stage
     jq --argjson v "$val" --arg p "$path" --arg carry "$carry" '
       (if ($p | startswith("models.provider.")) and ((try .models.provider catch null) | type) == "string"
        then .models.provider = (if $carry == "" then {} else {local: $carry, cloud: $carry} end) else . end)
-      | setpath($p | split("."); $v)' "$PROJ_DIR/$n.json" > "$tmp"
-    out=$(validate "$tmp") || { echo "$out" >&2; rm -f "$tmp"; die "that would make the project invalid; nothing changed"; }
-    case $path in verify|verify.*) verify_env_gate "$n" "$path" "$tmp" || { rm -f "$tmp"; exit 1; };; esac
-    chmod 600 "$tmp"; mv "$tmp" "$PROJ_DIR/$n.json"
+      | setpath($p | split("."); $v)' "$PROJ_DIR/$n.json" > "$ANS_TMP" || fail "cannot read the stored answers of $n; nothing changed"
+    out=$(validate "$ANS_TMP") || { echo "$out" >&2; die "that would make the project invalid; nothing changed"; }
+    case $path in verify|verify.*) verify_env_gate "$n" "$path" "$ANS_TMP" || exit 1;; esac
+    answers_put "$PROJ_DIR/$n.json" "$ANS_TMP" || fail "the answers of $n could not be stored; nothing changed"
     case $path in verify|verify.*) verify_env_record "$n" "$path" set;; esac
     audit_log "project:set" "$n $path (was: ${was:0:200})"
     echo "$n: $path = $val$(set_note "$n" "$path" "$val")"
@@ -1352,11 +1373,11 @@ PY
     gated=$(gated_path "$path" "$was") || gated=''
     [ -z "$gated" ] || { echo "qargi: $path is not removed with project unset: it changes what an agent may run on or accepts a surface with no read-only barrier, so it takes a plan token and an approval: $gated" >&2; exit 2; }
     [ "$was" != "(not set)" ] || die "$n: $path is not set; nothing to remove"
-    tmp=$(mktemp "$PROJ_DIR/.set.XXXXXX")
-    jq --arg p "$path" 'delpaths([$p | split(".")])' "$PROJ_DIR/$n.json" > "$tmp"
-    out=$(validate "$tmp") || { echo "$out" >&2; rm -f "$tmp"; die "that would make the project invalid (an answer it needs); nothing changed"; }
-    case $path in verify|verify.*) verify_env_gate "$n" "$path" "$tmp" || { rm -f "$tmp"; exit 1; };; esac
-    chmod 600 "$tmp"; mv "$tmp" "$PROJ_DIR/$n.json"
+    ans_stage
+    jq --arg p "$path" 'delpaths([$p | split(".")])' "$PROJ_DIR/$n.json" > "$ANS_TMP" || fail "cannot read the stored answers of $n; nothing changed"
+    out=$(validate "$ANS_TMP") || { echo "$out" >&2; die "that would make the project invalid (an answer it needs); nothing changed"; }
+    case $path in verify|verify.*) verify_env_gate "$n" "$path" "$ANS_TMP" || exit 1;; esac
+    answers_put "$PROJ_DIR/$n.json" "$ANS_TMP" || fail "the answers of $n could not be stored; nothing changed"
     case $path in verify|verify.*) verify_env_record "$n" "$path" unset;; esac
     audit_log "project:unset" "$n $path (was: ${was:0:200})"
     echo "$n: $path removed$(set_note "$n" "$path" "$was")"

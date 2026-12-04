@@ -806,13 +806,26 @@ need_asked() {
   [ -n "${ASKED:-}" ] || die "cloud verbs need --asked \"<the user's request that names this cloud instance>\"; cloud is never chosen automatically"
 }
 
-# json_update FILE JQ_FILTER [jq args...]: atomic, locked in-place update.
+# json_update FILE JQ_FILTER [jq args...]: atomic, locked in-place update. Under the lock FILE.lock, jq's whole output is taken and written by the checked
+# writer (lib/release_layout.py write_whole): a temporary file .qargi-*.tmp in the directory of FILE, written, synced and given the owner, group, mode and
+# extended attributes (the access ACL among them) of FILE, then renamed over it. A step that fails (the lock, jq, the write) says so and leaves FILE as it
+# was and no temporary file; the status is then not 0.
 json_update() {
   dry_stop json_update
   local file=$1 filter=$2; shift 2
   (
-    flock 9
-    jq "$@" "$filter" "$file" > "$file.tmp" && chmod 600 "$file.tmp" && mv "$file.tmp" "$file"
+    flock 9 || { echo "qargi: could not take the lock $file.lock; $file is as it was" >&2; exit 1; }
+    python3 -I -c 'import subprocess, sys
+sys.path.insert(0, sys.argv[1])
+import release_layout as RL
+f = sys.argv[2]
+try:
+    r = subprocess.run(["jq"] + sys.argv[4:] + [sys.argv[3], f], stdout=subprocess.PIPE)
+except OSError as e:
+    sys.exit("qargi: could not update %s (jq did not run: %s): it is as it was" % (f, e.strerror or e))
+if r.returncode:
+    sys.exit("qargi: could not update %s (jq ended with %d): it is as it was" % (f, r.returncode))
+RL.write_whole(f, r.stdout.decode("utf-8", "surrogateescape"), encoding="utf-8", errors="surrogateescape")' "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" "$file" "$filter" "$@"
   ) 9> "$file.lock"
 }
 

@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- `qargi project init`, `new`, `attach`, `id`, `set` and `unset` store the answers, and the shell verbs' JSON updates (`json_update`) write their file, through a temporary file `.qargi-*.tmp` beside it that is synced, given the owner, group, mode and access ACL of the file it replaces (new answers are mode 600) and renamed over it; a step that fails exits non-zero and leaves the file as it was and no temporary file, where `init` could leave `NAME.json.tmp` and still say the project was stored, and every write reset the mode to 600 and dropped the ACL. Answers you made read-only are refused, as a write in place would be.
+
 ## [0.3.19] - 2026-12-04
 
 ### Fixed
