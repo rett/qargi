@@ -13,6 +13,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi discover install` of an MCP server whose tools it does not know refuses, naming the file, when the `NAME.tool.json` in the working directory is not the draft it writes (edited by hand since, or another file), and leaves it as it is; it wrote its draft over the edits. An unchanged draft is not written again, and a new one is published only where nothing is, so a draft saved by hand while the install runs is kept too.
 - `qargi skill accept` and `skill unaccept` keep the owner, group, mode and access ACL of `accepted.json` when they rewrite it (a new one is mode 600), or refuse before anything is replaced; every rewrite reset it to mode 600 and dropped the ACL.
 - `qargi project init`, `new` and `attach` of a new project fail and store nothing when the project id cannot be made, where they stored the answers with an empty `id` and exited 0.
+- `qargi instances init`, `remove`, `budget`, `normalize` and `refresh-prompt` fail, saying what was not recorded, when the instance registry cannot be written, where they printed success (`removed registry entry NAME`) and exited 0 with the registry unchanged.
 
 ## [0.3.19] - 2026-12-04
 

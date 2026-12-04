@@ -969,6 +969,14 @@ echo "$base" | jq '.project = "wid"' > $T/wid.json
 msg=$(PATH=$T/fp:$PATH pq init wid --answers $T/wid.json 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q 'could not make a project id' <<<"$msg" && [ ! -e $WP/wid.json ] && [ -z "$(leftover "$WP")" ]; } \
   && vok "write: init whose id generator fails stores nothing" || vno "write: init with a failing id generator (rc=$rc, stored: $(jq -c '.id' $WP/wid.json 2>&1))" "$msg"
+# instances remove: a registry it cannot write is a failure, not a removal it reports
+printf -- '---\nname: wreg\nmodel: m\n---\nbody\n' > $T/wreg.md
+(cd "$T" && "$PROJECT_TOOL" instances init --location local --agent $T/wreg.md --name wreg) >/dev/null 2>&1 || vno "setup: instances init wreg"
+chmod 400 $T/c/instances.json; cp $T/c/instances.json $T/before.json
+msg=$(cd "$T" && "$PROJECT_TOOL" instances remove wreg 2>&1); rc=$?
+{ [ $rc != 0 ] && ! grep -q 'removed registry entry' <<<"$msg" && cmp -s $T/before.json $T/c/instances.json && jq -e '.wreg' $T/c/instances.json >/dev/null; } \
+  && vok "write: instances remove that cannot write the registry fails and says nothing was removed" || vno "write: instances remove on a read-only registry (rc=$rc)" "$msg"
+chmod 600 $T/c/instances.json
 
 # a launcher upgrade is no change: the entry holds the hash of the declaration alone, so a raised LAUNCHER_VERSION refuses nothing. The hash stored (written
 # under version 1) must equal the hash the raised launcher computes for that declaration, while the id, which does carry the version, differs: so the case
