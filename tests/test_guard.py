@@ -4959,6 +4959,9 @@ class Segments(unittest.TestCase):
                   "unclosed substitutions": "echo " + "$(" * 80000,
                   "a lot of parentheses": "echo " + "(" * 80000,
                   "a lot of backticks": "echo " + "`" * 80000,
+                  "unclosed subscripts": "echo " + "a[ " * 30000,
+                  "nested subscripts": "echo " + "a[ " * 15000 + "]" * 15000,
+                  "unclosed subscripts and quotes": "echo " + "a[ ' " * 20000,
                   "200 KB of words": "echo " + "word " * 40000,
                   "many redirections": "echo " + "> /tmp/f%d " * 100 % tuple(range(100)),
                   "wide glob": "cat /*/*/*/*/*/*",
@@ -9082,6 +9085,19 @@ class SubstitutionInPrefix(HookCase):
                 self.assertEqual(self.not_refused(self.fill(("X=$(echo a) rm -rf {proj}/.claude/skills", "Q_=build; X=$(echo a b) rm -rf {proj}/.claude/skills"))), [])
         self.env = e
         self.assertNotIn("$", self.J.run(lambda: self.J.m.subst_held("X=$(echo a) rm")))
+
+    def test_a_subscript_inside_one_that_is_never_closed_is_still_held(self):
+        """subst_held asks at every [ of a line where its subscript closes, and keeps the answers (subst_close known): a [ that an earlier scan passed is
+        answered from them. The scan from a [ is its own whichever scan reached it, so a subscript with a blank inside one that is never closed, or inside
+        one that is closed, is held as it was when every [ was read from the text."""
+        held = lambda t, q=False: self.J.run(lambda: self.J.m.subst_held(t, q))
+        w = self.J.m.SUBST_WORD
+        for q in (False, True):
+            self.assertEqual(held("a[ b[1 + 1]=x VERB", q), "a[ b%s=x VERB" % w, q)
+            self.assertEqual(held("a[ c[ ] b[1 + 1]=x VERB", q), "a[ c[ ] b%s=x VERB" % w, q)
+            self.assertEqual(held("a[ b[1 + 1]=x ] c[2 + 2]=y VERB", q), "a[ b%s=x ] c%s=y VERB" % (w, w), q)
+            self.assertEqual(held("a[b[1 + 1]]=x VERB", q), "a%s=x VERB" % w, q)
+        self.assertEqual(held("a[ ' b[1 + 1]=x' c[2 + 2]=y VERB", True), "a[ ' b%s=x' c%s=y VERB" % (w, w))     # b is inside the quoted string the scan from a passed over
 
 
 class LeadVerbText(HookCase):

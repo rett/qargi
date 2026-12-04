@@ -1166,12 +1166,19 @@ ARRAY_START = re.compile(r"(?:^|[\s;&|(`])[A-Za-z_]\w*\+?=\Z")      # subst_held
 HELD_WORD = re.compile(r"[\s;&|()<>'\"`]")                     # subst_held: what makes a ${..}, $[..] or array word more than one word for the plain split
 
 
-def subst_close(text, j, quoted, pair="()"):
+def subst_close(text, j, quoted, pair="()", known=None):
     """The index of the ) that closes the substitution whose ( is at j, or len(text); pair: the brackets counted, () or the {} of ${..} and the [] of $[..].
     quoted: a quoted string inside it is skipped (a bracket in it is text; a $( in a double-quoted one is followed in); else every bracket counts, as
-    substitutions() reads them."""
-    depth, n, step = 0, len(text), {pair[0]: 1, pair[1]: -1}
+    substitutions() reads them. known: a dict of the closer (or len(text)) of every opening bracket a scan with the same text, quoted and pair passed. The scan
+    from a bracket is the same whichever scan reached it, so a bracket in known is skipped with its block, or its answer given, and the text is not read
+    again: subst_held asks at every [ of a line, and a line of subscripts that are never closed was read to its end once per [ (the square of its length)."""
+    n, opened, count = len(text), [], 0
+    if known is not None and j in known:
+        return known[j]
     while j < n:
+        count += 1
+        if not count & 255:
+            tick()
         c = text[j]
         if c == "\\":
             j += 2
@@ -1183,6 +1190,9 @@ def subst_close(text, j, quoted, pair="()"):
         if quoted and c == '"':
             j += 1
             while j < n and text[j] != '"':
+                count += 1
+                if not count & 255:
+                    tick()
                 if text[j] == "\\":
                     j += 1
                 elif text[j] == "$" and text[j + 1:j + 2] == "(":
@@ -1190,10 +1200,22 @@ def subst_close(text, j, quoted, pair="()"):
                 j += 1
             j += 1
             continue
-        depth += step.get(c, 0)
-        if depth == 0:
+        if c == pair[0] and known is not None and j in known:
+            if known[j] >= n:                                # never closed: no bracket before it is either
+                break
+            j = known[j] + 1
+            continue
+        if c == pair[0]:
+            opened.append(j)
+        elif c == pair[1] and opened:
+            k = opened.pop()
+            if known is not None:
+                known[k] = j
+        if not opened:
             return j
         j += 1
+    if known is not None:
+        known.update(dict.fromkeys(opened, n))
     return n
 
 
@@ -1205,7 +1227,7 @@ def subst_held(text, quoted=False):
     a separator, a bracket or a quote in it is held the same way (`X=${Y:-a b} rm`, `X=$[1 + 2] VERB`, `X=(a b) VERB`), and so is the subscript of an
     assignment word (`a[1 + 1]=x VERB`: bash reads it as one word, says it is no valid name, and runs VERB). quoted: the quoted strings inside
     them are read as the shell reads them (`$(echo "(")`); passes() reads both ways. One that is never closed is left as it is from its start."""
-    out, i, n = [], 0, len(text)
+    out, i, n, closers = [], 0, len(text), {}                # closers: what the scans of the subscripts found (subst_close known)
     while i < n:
         c = text[i]
         if c == "\\":
@@ -1233,11 +1255,11 @@ def subst_held(text, quoted=False):
             tick()
             continue
         if c == "[" and SUBSCRIPT_START.search(text, max(0, i - 256), i):     # NAME[1 + 1]=x: bash reads the subscript with its blanks as one assignment word
-            j = subst_close(text, i, quoted, "[]")
+            j = subst_close(text, i, quoted, "[]", closers)
+            tick()
             if j < n and (text[j + 1:j + 2] == "=" or text[j + 1:j + 3] == "+=") and HELD_WORD.search(text, i, j + 1):
                 out.append(SUBST_WORD)
                 i = j + 1
-                tick()
                 continue
         array = c == "(" and ARRAY_START.search(text, max(0, i - 256), i)
         if array or (c == "$" and text[i + 1:i + 2] in ("{", "[")):
