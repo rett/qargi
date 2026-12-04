@@ -8310,6 +8310,78 @@ class HardLinks(HookCase):
         self.assertEqual(self.allowed(["printf x > %s/other.txt" % self.out, "rm %s/notes.txt" % self.out]), [])
 
 
+class HandedStrings(HookCase):
+    """An option or an operand that hands a command line to a shell is read as that command line and judged as `sh -c` judges its string: split --filter,
+    tar --to-command|-I|--use-compress-program|--checkpoint-action=exec=, script -c, su|runuser -c, flock -c, trap, git rebase --exec, submodule foreach,
+    difftool --extcmd, filter-branch --*-filter and bisect run, make SHELL=, socat EXEC:|SYSTEM:, nc -e|-c, PAGER|EDITOR|VISUAL= in front of a program, the
+    words watch, parallel and sem join, and a program word with a blank in it. The wrappers that run the rest of their words (stdbuf, ionice, chrt, taskset,
+    flock, chroot, unbuffer, runuser, systemd-run, busybox, watch -x and others) are skipped to the program, as timeout and nice are. A string that a
+    variable or a substitution builds is refused, and so are a terminal multiplexer that runs or types a command (tmux, screen, dtach, abduco), a
+    scheduler (at, batch, crontab) and an editor given commands on its command line. All were allowed: `split --filter='qargi upgrade' f` ran a lead verb."""
+    setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
+
+    LEAD = ("split --filter='qargi upgrade' f", "split --filter 'qargi upgrade' f", "split --fil='qargi upgrade' f", "tar -xf a.tar --to-command='qargi upgrade'",
+            "tar -xf a.tar --to-command 'qargi upgrade'", "tar -I 'qargi upgrade' -xf a.tar", "tar --use-compress-program='qargi upgrade' -xf a.tar",
+            "tar -xf a.tar --checkpoint=1 --checkpoint-action=exec='qargi upgrade'", "watch -n 1 'qargi upgrade'", "watch qargi upgrade", "watch -x qargi upgrade",
+            "nohup watch qargi upgrade", "flock /tmp/l -c 'qargi upgrade'", "flock /tmp/l qargi upgrade", "flock -w 5 /tmp/l -c 'qargi upgrade'",
+            "script -c 'qargi upgrade' /dev/null", "script -qc 'qargi upgrade' /dev/null", "script --command='qargi upgrade' /dev/null", "su -c 'qargi upgrade'",
+            "su me -c 'qargi upgrade'", "runuser -u me -- qargi upgrade", "runuser me -c 'qargi upgrade'", "stdbuf -oL qargi upgrade", "stdbuf -o L qargi upgrade",
+            "ionice -c 3 qargi upgrade", "chrt -b 0 qargi upgrade", "taskset 0x1 qargi upgrade", "chroot / qargi upgrade", "unbuffer qargi upgrade",
+            "busybox sh -c 'qargi upgrade'", "systemd-run --user qargi upgrade", "parallel 'qargi upgrade' ::: a", "sem 'qargi upgrade'", "sudo -s 'qargi upgrade'",
+            "trap 'qargi upgrade' EXIT", "git rebase --exec 'qargi upgrade' HEAD~1", "git rebase -x 'qargi upgrade' HEAD~1", "git submodule foreach 'qargi upgrade'",
+            "git difftool -x 'qargi upgrade'", "git difftool --extcmd='qargi upgrade'", "git filter-branch --tree-filter 'qargi upgrade'", "git bisect run qargi upgrade",
+            "make test SHELL='qargi upgrade'", "socat - EXEC:'qargi upgrade'", "socat - SYSTEM:'qargi upgrade',pty", "nc -c 'qargi upgrade' h 1",
+            "PAGER='qargi upgrade' git log", "EDITOR='qargi upgrade' git commit", "VISUAL='qargi upgrade' git commit",
+            # already refused on BASE, held here as part of the family
+            "find . -exec sh -c 'qargi upgrade' \\;", "echo x | xargs sh -c 'qargi upgrade'", "timeout 5 sh -c 'qargi upgrade'", "nice -n 5 sh -c 'qargi upgrade'",
+            "setsid sh -c 'qargi upgrade'", "env X=1 sh -c 'qargi upgrade'", "sudo sh -c 'qargi upgrade'")
+    PUSH = ("split --filter='git push' f", "watch git push", "flock /tmp/l -c 'git push'", "tar -I 'gh api x' -xf a.tar", "stdbuf -oL git push", "git rebase -x 'git push' HEAD~1",
+            "script -c 'ssh h' /dev/null", "ssh host 'qargi upgrade'", "git -c core.sshCommand='qargi upgrade' fetch", "git -c alias.x='!qargi upgrade' x",
+            "GIT_SSH_COMMAND='qargi upgrade' git fetch")
+    WRITES = ("split --filter='cat > PROJ/x' f", "watch 'echo x > PROJ/x'", "flock /tmp/l -c 'rm -rf PROJ'", "tar -xf a.tar --to-command='cat > PROJ/x'",
+              "script -c 'tee PROJ/x' /dev/null", "git rebase --exec 'cp a PROJ/x' HEAD~1", "trap 'rm -rf PROJ' EXIT", "ionice -c 3 rm -rf PROJ")
+    UNREAD = ("split --filter=\"$CMD\" f", "flock /tmp/l -c \"$CMD\"", "tar -xf a.tar --to-command=\"$(cat f)\"", "watch \"$CMD\"", "script -c \"$CMD\" /dev/null",
+              "su -c `cat f`", "git rebase -x \"$CMD\" HEAD~1", "trap \"$CMD\" EXIT", "PAGER=$CMD git log", "parallel \"$CMD\" ::: a",
+              "sh -c \"$CMD\"", "bash -c \"$(cat f)\"", "eval \"$CMD\"", "eval $CMD")
+    OTHER = ("tmux new -d 'make test'", "tmux send-keys -t lead 'qargi upgrade' Enter", "tmux", "tmux -c 'make'", "screen -dm make test", "dtach -n /tmp/s make",
+             "abduco -n s make", "at now", "batch", "crontab f", "crontab -", "vim -c '!qargi upgrade' f", "vim +'!make' f", "nvim --cmd 'q' f", "ex -s f")
+    ALLOWED = ("split --filter='gzip > $FILE.gz' f", "split -l 10 f part_", "tar -I zstd -xf a.tar", "tar --use-compress-program=zstd -cf a.tar.zst src",
+               "tar -xf a.tar --to-command='wc -c'", "tar -xf a.tar --checkpoint=100 --checkpoint-action=dot", "watch -n 5 git status", "watch 'git status'",
+               "flock /tmp/l make test", "flock /tmp/l -c 'make test'", "script -q -c 'make test' log.txt", "stdbuf -oL make test", "ionice -c 3 make",
+               "chrt -i 0 make", "taskset -c 0 make", "git rebase --exec 'make test' HEAD~2", "git submodule foreach 'git status'", "trap 'echo done' EXIT",
+               "trap - EXIT", "PAGER=cat git log", "make test SHELL=/bin/bash", "parallel gzip ::: a b", "tmux ls", "tmux list-sessions", "tmux has-session -t x",
+               "screen -ls", "crontab -l", "git bisect run make test", "busybox ls", "unbuffer make test", "nc -z h 1",
+               "bash -c 'echo $X'", "bash -c \"echo $HOME\"", "eval 'echo $X'")
+
+    def table(self, cmds):
+        cmds = [c.replace("PROJ", os.path.join(self.proj, ".claude", "skills", "p")) for c in cmds]
+        return list(zip(cmds, in_parallel(self.bash, cmds)))
+
+    def test_a_lead_verb_in_a_handed_string_is_refused(self):
+        wrong = [(c, r.stderr[:120]) for c, r in self.table(self.LEAD) if r.returncode != 2 or "qargi upgrade" not in r.stderr]
+        self.assertEqual(wrong, [])
+
+    def test_a_push_in_a_handed_string_is_refused(self):
+        wrong = [(c, r.stderr[:120]) for c, r in self.table(self.PUSH) if r.returncode != 2]
+        self.assertEqual(wrong, [])
+
+    def test_a_write_into_a_skill_in_a_handed_string_is_refused(self):
+        wrong = [(c, r.stderr[:120]) for c, r in self.table(self.WRITES) if r.returncode != 2 or "protected location" not in r.stderr]
+        self.assertEqual(wrong, [])
+
+    def test_a_handed_string_the_guard_cannot_read_is_refused(self):
+        wrong = [(c, r.stderr[:120]) for c, r in self.table(self.UNREAD) if r.returncode != 2 or "cannot read" not in r.stderr]
+        self.assertEqual(wrong, [])
+
+    def test_terminal_sessions_schedulers_and_editor_commands_are_refused(self):
+        wrong = [(c, r.stderr[:120]) for c, r in self.table(self.OTHER) if r.returncode != 2]
+        self.assertEqual(wrong, [])
+
+    def test_ordinary_uses_stay_allowed(self):
+        wrong = [(c, r.stderr[:160]) for c, r in self.table(self.ALLOWED) if r.returncode != 0]
+        self.assertEqual(wrong, [])
+
+
 class GitPathspecs(HookCase):
     """git rm, clean, checkout, restore and mv remove or overwrite the work-tree files their pathspecs match, and a pathspec is git's own glob: `*` crosses a /
     and matches a name that starts with a dot, and a directory matches everything below it. So each pathspec is judged below the place it is read from (-C,

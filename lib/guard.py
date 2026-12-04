@@ -226,7 +226,13 @@ with no substitution in them are data. The line is allowed when that reading fin
 inside double quotes, is a command of its own (the line is cut at it, and the text inside it is cut again on its own, so `cat <<<"$(qargi upgrade) x"` is read);
 a line continuation is read both ways; `>|` is a redirection and is not cut; the keywords and groupings that a command follows (if, then, do, !, {, (, case
 patterns, function definitions) and redirections written before it are skipped; an unbalanced quote falls back on the words with the quotes taken off.
-A string handed to a shell (sh -c STRING, eval STRING) is read again, with the segments that follow it. So is the program a shell (sh, bash, dash, zsh, ksh; source
+A string handed to a shell (sh -c STRING, eval STRING) is read again, with the segments that follow it, and so is every other command line a segment hands
+a shell (handed_strings): split --filter, tar --to-command, -I, --use-compress-program and --checkpoint-action=exec=, script, su, runuser and flock -c, nc -c|-e,
+trap's command, make SHELL=, socat EXEC: and SYSTEM:, git rebase --exec, difftool --extcmd, filter-branch --*-filter, submodule foreach and bisect run, PAGER,
+EDITOR, VISUAL, MANPAGER, LESSOPEN and LESSCLOSE assigned in front of a program, the words watch (without -x), parallel and sem join, and a program word with a
+blank (sudo -s 'CMD'); such a string that a variable the guard cannot resolve or a substitution builds is refused, a sh -c or eval one too. A terminal
+multiplexer that runs or types a command (tmux but its listing subcommands, screen but -ls, dtach, abduco, byobu, zellij), a scheduler (at, batch, crontab
+but -l) and an editor given commands on its command line (vim -c, --cmd, +CMD, -S, -s, -e; ex) are refused (session_refusal). So is the program a shell (sh, bash, dash, zsh, ksh; source
 and . of /dev/stdin, /dev/fd/0, /proc/self/fd/0 or -) takes from its standard input (sh -s, sh - or no file, the words xargs brings, -I included) or from a file a
 command of the same line writes, when the line shows it (program_fed): a here-string, an echo or printf piped in (through cat and tee; printf's format filled in,
 escapes decoded) or written to that file; a heredoc body is read by the plain split already, and a redirection glued to the shell (bash<<<TEXT) is a word of its own.
@@ -270,8 +276,10 @@ The run: a directory is a run when it holds ability and refs.before, or the clon
 below the clone directory of another (a repository may hold a docs/tmpdir). RUN_CONTROL files are not written, moved, removed, copied or linked, nothing is
 the run directory itself is no destination (a copy over it, an extraction, a link; run_dir_refusal), and the run directory is not removed or moved; under
 `--class read-only` the run is not asked whether the member is read-only: a run that cannot be found refuses every write (NO_RUN), but a path in the TMP the lead's registry names for a run finds that run (tmp_run; with the member mark in the environment, only the member's own run).
-Wrappers: the options of sudo, env, timeout, nice, exec, command, builtin, nohup, time, setsid, xargs and parallel are read from a table (WRAP_OPTS): an option that
-takes a value takes the next word that is no redirection (sudo -u root, timeout -s KILL 5, env -u X, exec -a x), timeout's duration is no program, and env -S STRING
+Wrappers: the options of sudo, env, timeout, nice, exec, command, builtin, nohup, time, setsid, xargs, parallel and the other wrappers of WRAP (stdbuf, ionice,
+chrt, taskset, flock, chroot, unbuffer, runuser, systemd-run, busybox, watch, doas, strace ...) are read from a table (WRAP_OPTS): an option that
+takes a value takes the next word that is no redirection (sudo -u root, timeout -s KILL 5, env -u X, exec -a x), timeout's duration, flock's lock file, chroot's
+root, chrt's priority and taskset's mask are no program (WRAP_POSITIONAL), and env -S STRING
 is read as the words of STRING. An option the table does not know may take the next word or not, so the command is judged both ways (wrapper_readings). The -c string
 of a shell is the first word past its options (bash -c -e STRING, -co errexit STRING); when the options cannot be read, every word after -c is read as a command.
 Not seen: a script built by code (python -c ...), a program or a verb held in a variable, the output of a substitution handed to sh -c (`bash -c "$(echo qargi upgrade)"`).
@@ -301,7 +309,11 @@ ROLE_TOOLS_PATH = re.compile(r"roles|roles\.[^.]+|roles\.[^.]+\.tools(?:\..*)?")
 IDENTITY_ANSWERS = ("git", "review")   # git.author (the author review apply gives the applied commits) and review.keep_author (keep the member's instead): the lead's, a member may not set them (project set)
 PROJECT_VERBS = ("set", "unset", "init", "link", "unlink", "remove")  # the project verbs a member may not run (set, unset: the answers of the lead; init: the whole file; link, unlink: what a session loads; remove: the answers of a project)
 XARGS_VALUE_OPTS = {"-I", "-a", "-d", "-E", "-L", "-n", "-P", "-s", "--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars", "--process-slot-var"}   # take the next word
-WRAP = {"sudo", "env", "command", "builtin", "exec", "nohup", "time", "timeout", "setsid", "xargs", "nice", "parallel"}
+WRAP = {"sudo", "env", "command", "builtin", "exec", "nohup", "time", "timeout", "setsid", "xargs", "nice", "parallel", "sem", "stdbuf", "ionice", "chrt", "taskset",
+        "flock", "chroot", "unbuffer", "runuser", "systemd-run", "busybox", "watch", "doas", "pkexec", "fakeroot", "setpriv", "unshare", "nsenter", "prlimit",
+        "numactl", "cgexec", "strace", "ltrace", "valgrind", "xvfb-run", "dbus-run-session", "torsocks", "proxychains", "proxychains4", "catchsegv", "nocache",
+        "chronic", "firejail"}
+WRAP_POSITIONAL = {"timeout", "flock", "chroot", "chrt", "taskset"}   # a word before the program that is no option: timeout's duration, flock's lock file, chroot's root, chrt's priority, taskset's mask
 # The options of the wrappers (WRAP), per wrapper: (the options that take a value, in the next word or stuck to them: -u root, -uroot, --user=root;
 # the options that take none; the options whose value, when there is one, is only ever stuck to them: xargs -i{}, sudo --preserve-env=LIST). An option
 # in none of them is one the guard cannot read: whether it takes the next word is not known, so the command is judged both ways (wrapper_readings).
@@ -340,7 +352,59 @@ WRAP_OPTS = {
                   "-u", "--ungroup", "--group", "-0", "--null", "-X", "--xargs", "-m", "--eta", "--progress", "--bar", "-r", "--no-run-if-empty",
                   "--will-cite", "--plain", "--shuf", "--files", "--no-notice", "--help", "--version"},
                  set()),
+    "stdbuf": ({"-i", "--input", "-o", "--output", "-e", "--error"}, {"--help", "--version"}, set()),
+    "ionice": ({"-c", "--class", "-n", "--classdata", "-p", "--pid", "-P", "--pgid", "-u", "--uid"}, {"-t", "--ignore", "-h", "--help", "-V", "--version"}, set()),
+    "chrt": ({"-T", "--sched-runtime", "-P", "--sched-period", "-D", "--sched-deadline"},
+             {"-a", "--all-tasks", "-b", "--batch", "-d", "--deadline", "-e", "--ext", "-f", "--fifo", "-i", "--idle", "-m", "--max", "-o", "--other", "-r", "--rr",
+              "-R", "--reset-on-fork", "-v", "--verbose", "-p", "--pid", "-h", "--help", "-V", "--version"}, set()),
+    "taskset": (set(), {"-a", "--all-tasks", "-c", "--cpu-list", "-p", "--pid", "-h", "--help", "-V", "--version"}, set()),
+    "flock": ({"-w", "--timeout", "--wait", "-E", "--conflict-exit-code"},
+              {"-s", "--shared", "-x", "-e", "--exclusive", "-u", "--unlock", "-n", "--nb", "--nonblock", "-o", "--close", "-F", "--no-fork", "--verbose",
+               "-c", "--command", "-h", "--help", "-V", "--version"}, set()),          # -c STRING: the string is read as the program word, and handed_strings reads it
+    "chroot": ({"--userspec", "--groups"}, {"--skip-chdir", "--help", "--version"}, set()),
+    "unbuffer": (set(), {"-p"}, set()),
+    "runuser": ({"-u", "--user", "-g", "--group", "-G", "--supp-group", "-s", "--shell", "-w", "--whitelist-environment"},
+                {"-", "-l", "--login", "-m", "-p", "--preserve-environment", "-P", "--pty", "-c", "--command", "--session-command", "-f", "--fast", "-h", "--help",
+                 "-V", "--version"}, set()),
+    "systemd-run": ({"-u", "--unit", "-p", "--property", "-E", "--setenv", "-M", "--machine", "-H", "--host", "--description", "--slice", "--uid", "--gid", "--nice",
+                     "--working-directory", "-D", "--on-active", "--on-boot", "--on-startup", "--on-unit-active", "--on-unit-inactive", "--on-calendar",
+                     "--timer-property", "--path-property", "--socket-property", "--service-type"},
+                    {"--user", "--system", "--scope", "-t", "--pty", "-P", "--pipe", "-q", "--quiet", "-G", "--collect", "--wait", "--no-block", "-r",
+                     "--remain-after-exit", "-S", "--shell", "--same-dir", "--no-ask-password", "--help", "--version"}, set()),
+    "busybox": (set(), set(), set()),
+    "watch": ({"-n", "--interval", "-q", "--equexit"},
+              {"-b", "--beep", "-c", "--color", "-C", "--no-color", "-e", "--errexit", "-g", "--chgexit", "-t", "--no-title", "-w", "--no-wrap", "-x", "--exec",
+               "-p", "--precise", "-r", "--no-rerun", "-h", "--help", "-v", "--version"}, {"-d", "--differences"}),
+    "doas": ({"-u", "-C"}, {"-n", "-s", "-L"}, set()),
+    "pkexec": ({"--user"}, {"--disable-internal-agent", "--keep-cwd", "--help", "--version"}, set()),
+    "fakeroot": ({"-l", "--lib", "--faked", "-s", "-i"}, {"-u", "--unknown-is-real", "-h", "-v", "--version"}, set()),
+    "setpriv": (set(), set(), set()),
+    "unshare": (set(), set(), set()),
+    "nsenter": (set(), set(), set()),
+    "prlimit": (set(), set(), set()),
+    "numactl": (set(), set(), set()),
+    "cgexec": ({"-g"}, {"--sticky"}, set()),
+    "strace": ({"-e", "-o", "--output", "-p", "--attach", "-P", "--trace-path", "-s", "--string-limit", "-S", "--summary-sort-by", "-u", "--user", "-a", "-b", "-E", "--env",
+                "-I", "-X", "-O"},
+               {"-f", "-ff", "-c", "-C", "-d", "-D", "-q", "-qq", "-r", "-t", "-tt", "-ttt", "-T", "-v", "-V", "-w", "-x", "-xx", "-y", "-yy", "-z", "-Z", "-k", "-n",
+                "-i", "-h", "--help"}, set()),
+    "ltrace": ({"-e", "-o", "--output", "-p", "-s", "-u", "-a", "--align", "-n", "--indent", "-A", "-D", "--debug", "-F", "--config", "-l", "--library", "-w", "--where",
+                "-x"},
+               {"-b", "--no-signals", "-c", "-C", "--demangle", "-f", "-h", "--help", "-i", "-L", "-r", "-S", "-t", "-tt", "-ttt", "-T", "-V", "--version"}, set()),
+    "valgrind": (set(), set(), set()),
+    "xvfb-run": ({"-n", "--server-num", "-e", "--error-file", "-f", "--auth-file", "-p", "--xauth-protocol", "-s", "--server-args", "-w", "--wait"},
+                 {"-a", "--auto-servernum", "-h", "--help", "-l", "--listen-tcp"}, set()),
+    "dbus-run-session": ({"--config-file", "--dbus-daemon"}, {"--help", "--version"}, set()),
+    "torsocks": ({"-u", "--user", "-p", "--pass", "-a", "--address", "-P", "--port"}, {"-i", "--isolate", "-d", "--debug", "-q", "--quiet", "-6", "--shell",
+                                                                                     "--version", "-h", "--help"}, set()),
+    "proxychains": ({"-f"}, {"-q"}, set()),
+    "proxychains4": ({"-f"}, {"-q"}, set()),
+    "catchsegv": (set(), set(), set()),
+    "nocache": (set(), set(), set()),
+    "chronic": (set(), {"-e", "-v"}, set()),
+    "firejail": (set(), set(), set()),
 }
+WRAP_OPTS["sem"] = WRAP_OPTS["parallel"]
 ENV_SPLIT = re.compile(r"^(?:-[iv0]*S(.*)|(--s[a-z-]*)(=.*)?)$", re.S)   # env -S STRING, -iSSTRING, --split-string[=STRING] and its abbreviations (--s, --split): STRING is read as more words of env
 NICE_NUMBER = re.compile(r"^-\d+$")                                          # nice -5: the old spelling of nice -n 5
 WRITERS = {"rm", "rmdir", "touch", "mkdir", "chmod", "chown", "truncate", "tee", "patch", "unlink", "shred",
@@ -699,6 +763,10 @@ def blocked(command, depth=0):
         why = program_blocked(toks, i, depth) if i < len(toks) else None
         if why:
             return why
+        for text, readable, _ in handed_strings(seg) if depth < 3 else ():    # a command line an option, a wrapper or a variable hands a shell (split --filter, watch ...)
+            why = blocked(as_program(text), depth + 1) if readable else None
+            if why:
+                return why
         readings = wrapper_readings(seg) if depth < 3 else []
         if len(readings) > MAX_READINGS:                        # bounded as bash_skill_refusal bounds them: a reading past the bound could hold the push
             return ("a command whose wrapper options can be read in more than %d ways (options the guard cannot read, values that read as redirections) "
@@ -897,8 +965,8 @@ def skip_wrappers(toks):
             i = past_redirections(toks, i + 1) + 1 if n else i + 1
         elif LEADING_REDIR.match(t):
             i += 2 if BARE_REDIR.match(t) else 1
-        elif w == "timeout" and not duration:
-            duration, i = True, i + 1                            # timeout DURATION PROGRAM: the duration is no program (5, 5s, 0.5m)
+        elif w in WRAP_POSITIONAL and not duration:
+            duration, i = True, i + 1                            # timeout DURATION PROGRAM: the duration is no program (5, 5s, 0.5m); flock FILE, chroot DIR, chrt PRIO, taskset MASK
         elif assignment(t) or os.path.basename(t) in WRAP or t.isdigit() or (t.startswith("-") and i) or t in KEYWORDS:
             if os.path.basename(t) in WRAP and not assignment(t):    # X=/usr/bin/timeout is a variable whose value names a wrapper, not the wrapper
                 w, duration, opts = os.path.basename(t), False, True
@@ -4435,6 +4503,19 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
                     why = bash_skill_refusal(inner, [at], depth + 1, assigned, verbs)
                     if why:
                         return why
+                why = session_refusal(prog, rest)
+                if why:
+                    return why
+                for text, readable, what in handed_strings(seg):   # split --filter, tar --to-command, watch, flock -c, trap, git rebase --exec ...: read as sh -c reads its string
+                    if not readable:
+                        return OwnReason("%s hands a shell a command line that a variable or a substitution builds (%s), which the guard cannot read, so it is not "
+                                         "available to an agent; write the command out" % (what, text))
+                    if depth >= 3:
+                        return OwnReason("%s hands a shell a command line more than three shells deep, which the guard does not read, so it is not available to an "
+                                         "agent; write the command out" % what)
+                    why = bash_skill_refusal(as_program(text), [at], depth + 1, assigned, verbs)
+                    if why:
+                        return why
                 if prog in SHELLS or prog in SOURCES:            # its program on its standard input, or in a file this line writes: read again what the line shows of it
                     fed, unread = program_fed(ps, n, at)
                     if unread or (fed and depth >= 3):
@@ -4572,6 +4653,171 @@ def shell_string(prog, rest):
     else:
         return None
     return as_program(text)
+
+
+STRING_OPTIONS = {                                           # program: (short options, long options) whose value is a command line a shell runs
+    "split": ((), ("--filter",)),
+    "tar": (("I", "F"), ("--to-command", "--use-compress-program", "--info-script", "--new-volume-script", "--rsh-command", "--rmt-command")),
+    "script": (("c",), ("--command",)),
+    "su": (("c",), ("--command", "--session-command")),
+    "runuser": (("c",), ("--command", "--session-command")),
+    "flock": (("c",), ("--command",)),
+    "nc": (("c", "e"), ("--exec", "--sh-exec", "--lua-exec")),
+}
+for _alias, _name in (("gtar", "tar"), ("bsdtar", "tar"), ("ncat", "nc"), ("netcat", "nc")):
+    STRING_OPTIONS[_alias] = STRING_OPTIONS[_name]
+GIT_STRING_OPTIONS = {"rebase": (("x",), ("--exec",)), "difftool": (("x",), ("--extcmd",)),
+                      "filter-branch": ((), ("--env-filter", "--tree-filter", "--index-filter", "--parent-filter", "--msg-filter", "--commit-filter", "--tag-name-filter"))}
+JOINERS = {"watch", "parallel", "sem"}                       # wrappers that join the words after their options into a command line a shell runs (watch without -x)
+STRING_ENV = {"PAGER", "EDITOR", "VISUAL", "MANPAGER", "LESSOPEN", "LESSCLOSE"}   # an assignment in front of a program: a command line it may run (git, man, less)
+TERMINALS = {"tmux", "screen", "dtach", "abduco", "byobu", "zellij"}   # run a command in a terminal session, or type into one, where the guard never reads it
+TMUX_READ = {"ls", "list-sessions", "list-windows", "lsw", "list-panes", "lsp", "list-clients", "lsc", "list-buffers", "lsb", "list-commands", "lscm", "list-keys",
+             "lsk", "has-session", "has", "display-message", "display", "capture-pane", "capturep", "show-options", "show", "show-environment", "showenv",
+             "show-messages", "showmsgs", "info", "server-info", "-V"}
+SCHEDULERS = {"at", "batch", "crontab"}                        # run a command later, read from their input or a file: the guard never reads it
+EDITORS = {"vi", "vim", "nvim", "ex", "view", "vimdiff", "gvim", "rvim", "evim"}   # -c CMD, --cmd CMD, +CMD, -S FILE, -s FILE run editor commands, and an editor command can run a shell
+
+
+def option_strings(words, shorts, longs):
+    """[(value, expands)] of the options in words (lex words: (text, whether the shell expands it)) whose value is a command line: a long one as --name=V,
+    --name V or an abbreviation of it (GNU getopt), a short one at the end of a cluster with V the next word (-qc V) or glued to it (-cV)."""
+    out, k = [], 0
+    while k < len(words):
+        t, x = words[k]
+        k += 1
+        if t == "--":
+            break
+        if t.startswith("--") and len(t) > 2:
+            name, eq, value = t.partition("=")
+            if any(o == name or (len(name) > 3 and o.startswith(name)) for o in longs):
+                if eq:
+                    out.append((value, x))
+                elif k < len(words):
+                    out.append(words[k])
+                    k += 1
+            continue
+        if t.startswith("-") and len(t) > 1:
+            for j, c in enumerate(t[1:], 1):
+                if c in shorts:
+                    if t[j + 1:]:
+                        out.append((t[j + 1:], x))
+                    elif k < len(words):
+                        out.append(words[k])
+                        k += 1
+                    break
+    return out
+
+
+def handed_strings(seg):
+    """[(text, readable, what)]: the command lines the segment hands a shell beside sh -c and eval (shell_string): the values of STRING_OPTIONS of a wrapper
+    or of the program, git rebase --exec, difftool --extcmd, filter-branch --*-filter, submodule foreach and bisect run, trap's command, make's SHELL=,
+    socat's EXEC: and SYSTEM: addresses, PAGER, EDITOR and the like (STRING_ENV) assigned in front of a program, the words after a joining wrapper (JOINERS:
+    watch without -x, parallel and sem up to :::) and a program word with a blank in it (sudo -s 'CMD', parallel 'CMD'). readable is False when the outer
+    shell builds the text (a variable it cannot resolve or a substitution, outside single quotes): what it runs cannot be read. The words are the shell's
+    (lex), the program is found past assignments and wrappers (skip_wrappers)."""
+    words = list(lex(seg))
+    names = [w for w, _ in words]
+    if not names:
+        return []
+    i = skip_wrappers(list(names))[0]
+    out = []
+
+    def add(text, x, what):
+        readable = not x or unresolved_at(text) is None
+        out.append((text, readable, what))
+    for k in range(min(i + 1, len(names))):
+        name = os.path.basename(names[k])
+        rest = words[k + 1:]
+        if name in STRING_OPTIONS:
+            for v, x in option_strings(rest, *STRING_OPTIONS[name]):
+                add(v, x, "%s option" % name)
+            if name in ("tar", "gtar", "bsdtar"):                # --checkpoint-action=exec=CMD (dot, echo, bell, ttyout=... run nothing)
+                for v, x in option_strings(rest, (), ("--checkpoint-action",)):
+                    if v.startswith("exec="):
+                        add(v[5:], x, "tar --checkpoint-action")
+        if name in JOINERS and k < i:
+            between = names[k + 1:i]
+            if name != "watch" or not any(t in ("-x", "--exec") or re.match(r"^-[a-z]*x", t) for t in between):
+                tail = words[i:]
+                if name != "watch":
+                    tail = tail[:next((j for j, (t, _) in enumerate(tail) if t.startswith(":::")), len(tail))]
+                if tail:
+                    add(" ".join(t for t, _ in tail), any(x for _, x in tail), name)
+    if i < len(names) and re.search(r"\s", names[i]):
+        add(" ".join(names[i:]), any(x for _, x in words[i:]), "a program word with a blank")
+    for t, x in words[:i]:
+        m = ASSIGNMENT.match(t)
+        if m and m.group(1) in STRING_ENV:
+            add(t[m.end():], x, m.group(1))
+    if i >= len(names):
+        return out
+    prog, rest = os.path.basename(names[i]), words[i + 1:]
+    if prog in SHELLS or prog == "eval":                     # sh -c STRING and eval are read by shell_string; here only a string the outer shell builds counts (unreadable)
+        given = rest if prog == "eval" else next((rest[j + 1:j + 2] for j, (t, _) in enumerate(rest) if SHELL_C.match(t)), [])
+        if given and any(x and unresolved_at(t) is not None for t, x in given):
+            out.append((" ".join(t for t, _ in given), False, prog if prog == "eval" else prog + " -c"))
+    elif prog == "trap":
+        args = [w for w in rest if w[0] != "--"]
+        if len(args) > 1 and args[0][0] not in ("", "-") and args[0][0] not in ("-p", "-l"):
+            add(args[0][0], args[0][1], "trap")
+    elif prog in ("make", "gmake"):
+        for t, x in rest:
+            if t.startswith("SHELL="):
+                add(t[6:], x, "make SHELL=")
+    elif prog == "socat":
+        for t, x in rest:
+            m = re.match(r"^(?:EXEC|SYSTEM):(.*)$", t, re.I)
+            if m:
+                add(m.group(1).split(",")[0], x, "socat")
+    elif prog == "git":
+        plain = [t for t, _ in rest]
+        _, k = git_global(plain)
+        sub = plain[k] if k < len(plain) else ""
+        after = rest[k + 1:]
+        if sub in GIT_STRING_OPTIONS:
+            for v, x in option_strings(after, *GIT_STRING_OPTIONS[sub]):
+                add(v, x, "git " + sub)
+        elif sub == "submodule":
+            ops = [w for w in after if not w[0].startswith("-")]
+            if ops and ops[0][0] == "foreach":
+                tail = after[after.index(ops[0]) + 1:]
+                tail = [w for w in tail if w[0] not in ("--recursive", "-q", "--quiet")]
+                if tail:
+                    add(" ".join(t for t, _ in tail), any(x for _, x in tail), "git submodule foreach")
+        elif sub == "bisect" and after[:1] and after[0][0] == "run" and after[1:]:
+            add(" ".join(t for t, _ in after[1:]), any(x for _, x in after[1:]), "git bisect run")
+    return out
+
+
+def session_refusal(prog, rest):
+    """The reason a terminal session (TERMINALS), a scheduler (SCHEDULERS) or an editor given commands (EDITORS) is refused, or None: what it runs is typed
+    into a terminal, run later or written in the editor's own language, and the guard reads none of it. tmux may list and show (TMUX_READ), screen list its
+    sessions (-ls), crontab list the table (-l), at list or remove jobs (-l, -r, -d)."""
+    if prog == "tmux":
+        k = 0
+        while k < len(rest) and rest[k].startswith("-") and rest[k] not in ("-V",):
+            if rest[k] == "-c":
+                break                                            # tmux -c CMD runs CMD with the shell
+            k += 2 if rest[k] in ("-L", "-S", "-f", "-T") else 1
+        if k < len(rest) and rest[k] in TMUX_READ:
+            return None
+        return OwnReason("tmux %s runs a command in a terminal session, or types into one, where the guard never reads it, and is not available to an agent; "
+                         "run the command itself" % " ".join(rest[k:k + 1]) if rest[k:k + 1] else "tmux starts a terminal session where the guard never reads what runs, "
+                         "and is not available to an agent; run the command itself")
+    if prog in TERMINALS:
+        if prog == "screen" and any(t in ("-ls", "-list", "-v", "-version", "--version", "-h", "--help") for t in rest):
+            return None
+        return OwnReason("%s runs a command in a terminal session, or types into one, where the guard never reads it, and is not available to an agent; run the "
+                         "command itself" % prog)
+    if prog in SCHEDULERS:
+        if (prog == "crontab" and rest[:1] == ["-l"]) or (prog == "at" and rest[:1] and rest[0] in ("-l", "-r", "-d")):
+            return None
+        return OwnReason("%s runs a command later, from a text the guard never reads, and is not available to an agent; run the command itself" % prog)
+    if prog in EDITORS:
+        if any(t in ("-c", "--cmd", "-S", "-s", "-e", "-E", "-es", "-Es") or t.startswith(("+", "--cmd=", "-c")) and not re.match(r"^\+\d*$", t) for t in rest) or prog == "ex":
+            return OwnReason("%s given commands on its command line (-c, --cmd, +CMD, -S, -s, -e) runs editor commands, which can run a shell, that the guard cannot read, "
+                             "and is not available to an agent; edit the file with your file tool" % prog)
+    return None
 
 
 def as_program(text):
