@@ -137,7 +137,9 @@ id_decide() {
   elif [ -n "$fid" ]; then
     refuse project-id-change name="$n" why=none-stored
   elif [ ! -f "$sf" ]; then
-    ID_OUT=$(jq -Rn --arg i "$(new_id)" '$i')
+    local made
+    made=$(new_id) && [[ $made =~ ^[0-9a-f]{32}$ ]] || fail "could not make a project id for $n (python3 secrets); nothing stored"
+    ID_OUT="\"$made\""
   fi
 }
 # with_id FILE: FILE printed as JSON with the id of ID_OUT in it (as it is when ID_OUT is empty)

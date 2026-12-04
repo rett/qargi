@@ -963,6 +963,12 @@ msg=$(TMPDIR=$T/tmpd PATH=$T/fm:$PATH $DA project new wnew --dir "$T/wnew" --url
 unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
 { [ $rc = 1 ] && grep -q 'could not make a temporary file' <<<"$msg" && [ ! -e $WP/wnew.json ] && [ -z "$(ls -A $T/tmpd)" ] && [ -z "$(leftover "$WP")" ]; } \
   && vok "write: new that cannot stage the answers stores nothing and leaves no copy of them in the temporary directory" || vno "write: new staging fails (rc=$rc, left: $(ls -A $T/tmpd))" "$msg"
+# the id a first init makes: a generator that fails stores nothing (never an empty id)
+mkdir -p $T/fp; printf '#!/usr/bin/env bash\nfor a in "$@"; do case $a in *secrets.token_hex*) exit 1;; esac; done\nexec %s "$@"\n' "$(command -v python3)" > $T/fp/python3; chmod 755 $T/fp/python3
+echo "$base" | jq '.project = "wid"' > $T/wid.json
+msg=$(PATH=$T/fp:$PATH pq init wid --answers $T/wid.json 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q 'could not make a project id' <<<"$msg" && [ ! -e $WP/wid.json ] && [ -z "$(leftover "$WP")" ]; } \
+  && vok "write: init whose id generator fails stores nothing" || vno "write: init with a failing id generator (rc=$rc, stored: $(jq -c '.id' $WP/wid.json 2>&1))" "$msg"
 
 # a launcher upgrade is no change: the entry holds the hash of the declaration alone, so a raised LAUNCHER_VERSION refuses nothing. The hash stored (written
 # under version 1) must equal the hash the raised launcher computes for that declaration, while the id, which does carry the version, differs: so the case
