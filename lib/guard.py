@@ -281,7 +281,8 @@ variables a read-only tool takes its programs and options from (PATH, GIT_*, PAG
 a git configuration or hook file (GIT_PLACE: ~/.gitconfig, ~/.config/git, .git/config, .git/hooks, .git/modules, .git/worktrees, config.worktree, info/attributes) in a
 command that also runs git is refused for every member.
 The run: a directory is a run when it holds ability and refs.before, or the clone and out directories beside any file of the record (RUN_CONTROL), and it is not
-below the clone directory of another (a repository may hold a docs/tmpdir). RUN_CONTROL files are not written, moved, removed, copied or linked, nothing is
+below the clone directory of another (a repository may hold a docs/tmpdir). RUN_CONTROL files, and the names the lead stages one under in the run directory before
+renaming it over the file (RECORD_STAGING: .NAME.pub.*, NAME.tmp.*), are not written, moved, removed, copied or linked, nothing is
 the run directory itself is no destination (a copy over it, an extraction, a link; run_dir_refusal), and the run directory is not removed or moved; under
 `--class read-only` the run is not asked whether the member is read-only: a run that cannot be found refuses every write (NO_RUN), but a path in the TMP the lead's registry names for a run finds that run (tmp_run; with the member mark in the environment, only the member's own run).
 Wrappers: the options of sudo, env, timeout, nice, exec, command, builtin, nohup, time, setsid, xargs, parallel and the other wrappers of WRAP (stdbuf, ionice,
@@ -2095,14 +2096,90 @@ NO_RUN = ("under the read-only class nothing is written or changed here: no run 
 
 
 RUN_CONTROL = ("ability", "class", "profile", "refs.before", "refs.after", "refs.diff", "refs.accepted", "verified", "started", "tmpdir", "applied", "repo.path", "repo.url", "cred.path", "git", "dispatch.json", "task.md", "refs.before.new")
+RECORD_STAGING = tuple(s for n in RUN_CONTROL for s in ("." + n + ".pub.", n + ".tmp."))   # the starts of the names file_rewrite (lib/lib.sh) stages a record file under in its directory: the copy it publishes (.NAME.pub.XXXXXXXXXX) and the file it stages (NAME.tmp.XXXXXXXXXX), each renamed over NAME
+
+
+def record_name(name):
+    """True when name is a file of a run's record (RUN_CONTROL) or a name the lead stages one under before renaming it over the file (RECORD_STAGING): what a
+    member writes there, the lead publishes as the record."""
+    return name in RUN_CONTROL or name.startswith(RECORD_STAGING)
+
+
+MKTEMP_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")   # the characters mktemp puts for the X of a template
+MKTEMP_LEAST = 3                                                    # the fewest X a template of mktemp has
+
+
+def glob_staged(pattern, starts):
+    """The first of starts such that the glob pattern matches a name made of it and MKTEMP_LEAST or more characters mktemp writes (MKTEMP_CHARS: the names
+    file_rewrite stages under, whatever the length of its template), else None. Each reading of the pattern (glob_matcher's: fnmatch's and bash's) is read
+    once into pieces of one character or a star, followed over the characters of each start (a star staying where it is as well as moving on), and what is
+    left must take that many of those characters: each of its pieces matches one of them, and its pieces of one character are at most that many unless a
+    star is among them. A glob such as `*.o` names none, so it is not refused for that."""
+    readings = [False] + ([True] if "[" in pattern and any(c in pattern for c in "^:=.") else [])
+    seen = {}
+    for bash in readings:
+        tick()
+        toks = []                                            # "*", a character (a piece of text), or the compiled expression of one character
+        for kind, value in glob_parts(pattern, bash):
+            if kind == "text":
+                toks += value
+            elif kind == "*":
+                toks.append(None)
+            else:
+                toks.append(re.compile(value, re.S))
+        takes = [False] * (len(toks) + 1)                    # takes[s]: the pieces from s on match a name of MKTEMP_LEAST or more mktemp characters
+        alnum, ones, star = True, 0, False
+        for s in range(len(toks) - 1, -1, -1):
+            t = toks[s]
+            if t is None:
+                star = True
+            elif isinstance(t, str):
+                alnum = alnum and t in MKTEMP_CHARS
+            else:
+                if t.pattern not in seen:
+                    seen[t.pattern] = any(t.fullmatch(ch) for ch in MKTEMP_CHARS)
+                alnum = alnum and seen[t.pattern]
+            ones += t is not None
+            takes[s] = alnum and (star or ones >= MKTEMP_LEAST)
+
+        def closed(states):
+            out = set(states)
+            for s in states:
+                while s < len(toks) and toks[s] is None:
+                    s += 1
+                    out.add(s)
+            return out
+
+        def step(s, ch):
+            t = toks[s]
+            return t == ch if isinstance(t, str) else t.fullmatch(ch) is not None
+        for start in starts:
+            states = closed({0})
+            for ch in start:
+                states = closed({s for s in states if s < len(toks) and toks[s] is None} | {s + 1 for s in states if s < len(toks) and toks[s] is not None and step(s, ch)})
+                if not states:
+                    break
+            if any(s < len(toks) and takes[s] for s in states):
+                return start
+    return None
+
+
+@functools.lru_cache(maxsize=1024)
+def staged_hit(base):
+    """The staged record name (RECORD_STAGING, as a glob) that the word base, a glob or a name, could be, else None."""
+    if not has_glob(base):
+        return next((st + "*" for st in RECORD_STAGING if base.startswith(st)), None)
+    st = glob_staged(base, RECORD_STAGING)
+    return st and st + "*"
 
 
 def control_refusal(full):
     """The reason a write to a run directory's own record is refused, or None. RUN_CONTROL is every file of the run directory that `qargi local` reads
     back or that names something it uses: the ability and class the guard is held to, the refs the run is compared with, the temporary directory prepare made
     (tmpdir: `local clean` takes the one to remove from the lead's registry, never from this file), the repository and the tip it asks whether the work is
-    merged (repo.path, applied), the credential path, the git wrapper."""
-    if os.path.basename(full) in RUN_CONTROL and run_dir(os.path.dirname(full)) == os.path.dirname(full):
+    merged (repo.path, applied), the credential path, the git wrapper. A name the lead stages one of them under (RECORD_STAGING) is the record too: the
+    bytes a member leaves there are the ones the lead publishes."""
+    if record_name(os.path.basename(full)) and run_dir(os.path.dirname(full)) == os.path.dirname(full):
         return coded("%s is the run's own record (the coordinator wrote it); a member does not change it" % full, "member-run-record")
     return None
 
@@ -3315,7 +3392,8 @@ def unreadable_target(what, dest, here, whole=True):
     brace and a glob, and the guard does not, so a name that holds one is judged by what it could be (a variable the environment has is expanded first):
     a command that makes or replaces its file (OVERWRITES) is refused when a variable or a substitution builds the file name; any command is refused when the
     name is a record file of the run (RUN_CONTROL) in a directory the guard cannot read, or a glob that matches one (`> abilit?`), by its name or by the path
-    a link it matches leads to (glob_record; whole: the word is the target of a write, which may not be the run directory either)."""
+    a link it matches leads to (glob_record; whole: the word is the target of a write, which may not be the run directory either). A name the lead stages a
+    record file under (RECORD_STAGING) counts as one whether it is there or not: in a directory the guard cannot read, and in a run directory."""
     if DEVICE.match(dest):
         return None
     for cand in (r for b in brace_expand(dest) for r in extglob_readings(b)):
@@ -3330,9 +3408,12 @@ def unreadable_target(what, dest, here, whole=True):
                              "write the path out" % (what, dest))
         if UNKNOWN.search(head):
             wild = not re.sub(r"[*?\[\]]", "", base)
-            hit = [] if wild or "$" in base or "`" in base else [n for n in RUN_CONTROL if glob_match(n, base)]
+            hit = [] if wild or "$" in base or "`" in base else [n for n in RUN_CONTROL if glob_match(n, base)] + [s for s in [staged_hit(base)] if s]
         elif UNKNOWN.search(base):
             hit = [n for n in RUN_CONTROL if glob_match(n, base) and os.path.lexists(os.path.join(here, head or ".", n))]
+            d = os.path.realpath("/" if c.startswith("/") and not head else os.path.join(here, head or "."))
+            if not hit and "$" not in base and "`" not in base and run_dir(d) == d:     # a staged record file lives for a moment: its name, there or not
+                hit = [s for s in [staged_hit(base)] if s]
         else:
             hit = []
         if hit:
@@ -4319,31 +4400,26 @@ def bash_bracket(pattern, i, ends):
     return ("[%s]" % "".join(items) if items else "(?!)"), j
 
 
-def glob_translate(pattern, bash=False):
-    """(the regular expression of a glob pattern, as fnmatch.translate writes it; the fewest characters a name it matches has), in time linear in the pattern.
-    fnmatch.translate looks for the ] of every [ to the end of the pattern, so a word of brackets that nothing closes (`a[a[a[...`) cost the square of its
-    length, and it merges the empty ranges of a class at a cost of the square of the class (glob_class). Here a [ that no ] closes is a plain [ (as for
-    fnmatch and the shell), a class is translated by glob_class, a run of * is one *, and the stars are joined as fnmatch joins them (an atomic group for
-    each star with the fixed text after it, so no match backtracks). bash: bash's reading of the brackets instead (bash_bracket: [^...], POSIX classes,
-    equivalence and collating forms), which glob_matcher matches beside fnmatch's."""
-    parts, stars, i, n, least = [], [], 0, len(pattern), 0
+def glob_parts(pattern, bash=False):
+    """The pieces of a glob pattern in order, as glob_translate reads them, in time linear in the pattern: ("*", "*") for a run of stars, ("text", TEXT) for
+    literal text, ("one", REGEX) for ? and a bracket (a [ that no ] closes is a plain [). bash: bash's reading of the brackets (bash_bracket)."""
+    i, n = 0, len(pattern)
     last = pattern.rfind("]")
     ends = {}                                                # bash_bracket: where each :] =] .] is found after a position (a failed search is not repeated)
     while i < n:
         c = pattern[i]
         if c == "*":
-            stars.append(len(parts))
-            parts.append("*")
             while i < n and pattern[i] == "*":
                 i += 1
+            yield "*", "*"
             continue
         if c == "?":
-            parts.append(".")
+            yield "one", "."
         elif c == "[":
             read = bash_bracket(pattern, i, ends) if bash else None
             if read:                                         # [^...], [[:class:]], [[=c=]], [[.c.]]: bash's syntax, which fnmatch does not know
                 regex, i = read
-                parts.append(regex)
+                yield "one", regex
             else:
                 j = i + 1
                 if j < n and pattern[j] == "!":
@@ -4351,21 +4427,39 @@ def glob_translate(pattern, bash=False):
                 if j < n and pattern[j] == "]":
                     j += 1
                 if last < j:                                 # no ] after it closes it: a plain [
-                    parts.append(r"\[")
+                    yield "one", r"\["
                 else:
                     e = pattern.find("]", j)
-                    parts.append(glob_class(pattern[i + 1:e]))
+                    yield "one", glob_class(pattern[i + 1:e])
                     i = e
         else:
             k = i
             while k < n and pattern[k] not in "*?[":
                 k += 1
-            parts.append(re.escape(pattern[i:k]))
-            least += k - i
+            yield "text", pattern[i:k]
             i = k
             continue
-        least += 1
         i += 1
+
+
+def glob_translate(pattern, bash=False):
+    """(the regular expression of a glob pattern, as fnmatch.translate writes it; the fewest characters a name it matches has), in time linear in the pattern.
+    fnmatch.translate looks for the ] of every [ to the end of the pattern, so a word of brackets that nothing closes (`a[a[a[...`) cost the square of its
+    length, and it merges the empty ranges of a class at a cost of the square of the class (glob_class). Here a [ that no ] closes is a plain [ (as for
+    fnmatch and the shell), a class is translated by glob_class, a run of * is one *, and the stars are joined as fnmatch joins them (an atomic group for
+    each star with the fixed text after it, so no match backtracks). bash: bash's reading of the brackets instead (bash_bracket: [^...], POSIX classes,
+    equivalence and collating forms), which glob_matcher matches beside fnmatch's."""
+    parts, stars, least = [], [], 0
+    for kind, value in glob_parts(pattern, bash):
+        if kind == "*":
+            stars.append(len(parts))
+            parts.append("*")
+        elif kind == "text":
+            parts.append(re.escape(value))
+            least += len(value)
+        else:
+            parts.append(value)
+            least += 1
     if not stars:
         return r"(?s:%s)\Z" % "".join(parts), least
     out = parts[:stars[0]]

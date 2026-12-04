@@ -38,6 +38,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Under the read-only class the member guard reads a command line handed to a shell (`sh -c`, `split --filter`, `flock -c`, `watch`, `trap` ...) for writes outside OUT and TMP too: `sh -c 'echo x > src/a.go'` and `split --filter='cat > src/x' f` wrote into the clone. In a split filter `$FILE` is read as the piece's name, the prefix and a suffix.
 - The member guard translates a glob pattern itself, a bracket class included, in time linear in its length and with `fnmatch`'s result: `fnmatch` merged the empty ranges of a long class (`[a-xyz-xyz-...]`) at a cost of the square of the class.
 - The member guard reads bash's bracket syntax in a glob beside `fnmatch`'s: `[^...]` as a negation, POSIX classes (`[[:lower:]]`, `[[:alpha:]]` ...) by their characters, and equivalence and collating forms (`[[=s=]]`, `[[.s.]]`) as any character, so `rm -rf ~/.claude/[[:lower:]]kills` is refused; a name either reading matches is matched.
+- The member guard refuses a write, move, link or glob onto the names under which the lead stages a file of a run's record in the run directory (`.refs.before.pub.*` while `qargi review apply` publishes `refs.before`, and `.NAME.pub.*` or `NAME.tmp.*` for every file of the record), as it refuses the file itself, present or not: a member still running could change the staged copy of `refs.before` before apply published it.
 
 ## [0.3.18] - 2026-12-03
 
