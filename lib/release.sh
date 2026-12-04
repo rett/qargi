@@ -640,8 +640,9 @@ cut_site_recordable() {
 # prepared and left open, so git holds the ref's lock and no other run moves the branch meanwhile (its update-ref fails, as a racing `release site` does on the
 # moved branch). 1, with nothing held, when the branch is not at S0 now or the transaction could not be prepared. A run that ends while holding it releases
 # it: git aborts an open transaction when its input closes. git is the coproc itself (exec), so SH_PID is its process; while it holds the branch, the hold record
-# (site_holder) names that process, its start time and the lock file, so a later run can tell a lock it left (killed, it cannot remove it) from one a live process holds.
-SH_PID='' SH_IN='' SH_OUT=''
+# (site_holder, one for each lock file) names that process, its start time and the lock file, so a later run can tell a lock it left (killed, it cannot remove it) from
+# one a live process holds. SH_REC is the record this hold wrote, the one its release may remove.
+SH_PID='' SH_IN='' SH_OUT='' SH_REC=''
 site_head_hold() {
   local a='' b=''
   coproc SITE_HOLD { exec git -C "$REPO" update-ref --stdin 2>&1; }
@@ -649,19 +650,21 @@ site_head_hold() {
   { printf 'start\nverify refs/heads/%s %s\nprepare\n' "$SITE_BR" "$1" 1>&"$SH_IN"; } 2>/dev/null   # a git that ended already: the reads below see the end
   IFS= read -r a <&"$SH_OUT"; IFS= read -r b <&"$SH_OUT"
   if [ "$a/$b" = "start: ok/prepare: ok" ]; then
-    jq -n --argjson p "$SH_PID" --arg s "$(proc_start "$SH_PID")" --arg l "$(site_lock_path)" '{pid: $p, start: $s, lock: $l}' > "$(site_holder)" 2>/dev/null || true
+    SH_REC=$(site_holder)
+    jq -n --argjson p "$SH_PID" --arg s "$(proc_start "$SH_PID")" --arg l "$(site_lock_path)" --arg b "$SITE_BR" '{pid: $p, start: $s, lock: $l, branch: $b}' > "$SH_REC" 2>/dev/null || SH_REC=''
     return 0
   fi
   site_head_release
   return 1
 }
-# site_holder -> the hold record of the hold of the site branch of this project, in the lead's state
-site_holder() { printf '%s\n' "$DA_STATE/site-hold-$PROJ.json"; }
+# site_holder -> the hold record of the site branch's lock file, in the lead's state: one file for each lock file (its name has a digest of the lock file's path), so
+# the record of one branch is never the record of another
+site_holder() { printf '%s\n' "$DA_STATE/site-hold-$PROJ-$(site_lock_path | sha256sum | cut -c1-16).json"; }
 # site_lock_path -> the lock file git takes for the site branch (refs/heads/SITE_BR.lock in the common git directory), as an absolute path
 site_lock_path() { g rev-parse --path-format=absolute --git-path "refs/heads/$SITE_BR.lock" 2>/dev/null; }
 # proc_start PID -> the start time of the process (field 22 of /proc/PID/stat, after the name, which may hold spaces); empty when it is not running or there is no /proc
 proc_start() { awk '{ sub(/.*\) /, ""); print $20 }' "/proc/$1/stat" 2>/dev/null || true; }
-# site_lock_check -> nothing when the site branch has no lock file. A lock file that the hold of a release site still running holds (its hold record names a live
+# site_lock_check -> nothing when the site branch has no lock file (and it removes no record: a record is removed only by the release of the hold that wrote it). A lock file that the hold of a release site still running holds (its hold record names a live
 # process with the start time it had) ends the verb (exit 1): wait for it. Any other lock file ends it too (exit 1), with the remedy: the holder the record names has
 # ended (a hold whose git was killed could not remove the file), or, without such a record, qargi cannot tell who holds it. Either way another git writer may hold that
 # path by now, so the remedy is to stop every git command that writes to the repository and only then to remove the file, if it is still there. The verb never
@@ -670,7 +673,7 @@ site_lock_check() {
   local lk rec pid st q
   lk=$(site_lock_path); rec=$(site_holder)
   [ -n "$lk" ] || return 0
-  if [ ! -e "$lk" ]; then rm -f "$rec"; return 0; fi
+  [ -e "$lk" ] || return 0
   q=$(jq -rn --arg l "$lk" '$l | @sh')
   if [ -f "$rec" ] && [ "$(jq -r '.lock // empty' "$rec" 2>/dev/null)" = "$lk" ]; then
     pid=$(jq -r '.pid // empty' "$rec" 2>/dev/null) st=$(jq -r '.start // empty' "$rec" 2>/dev/null)
@@ -697,7 +700,7 @@ site_head_keep() {
 }
 # site_head_release -> ends the transaction of site_head_hold (abort: it changed nothing) and waits for it; nothing when none is open
 # A git that ended otherwise (killed) cannot have removed the branch's lock file: when it is there, the verb says so and names the command that removes it, and the hold
-# record is kept for the next run (site_lock_check); else the record is removed.
+# record is kept for the next run (site_lock_check); else the record this hold wrote (SH_REC) is removed, when it still names this hold's process.
 site_head_release() {
   local rc=0 lk q
   [ -n "$SH_PID" ] || return 0
@@ -708,10 +711,10 @@ site_head_release() {
   if [ "$rc" != 0 ] && [ -n "$lk" ] && [ -e "$lk" ]; then
     q=$(jq -rn --arg l "$lk" '$l | @sh')
     echo "qargi: the hold of $SITE_BR ended abnormally and left its lock file $q (git update-ref, process $SH_PID, status $rc): no git command can move $SITE_BR until it is removed. Stop every git command that writes to $REPO; then, if the lock file is still there, remove it (rm -- $q)" >&2
-  else
-    rm -f "$(site_holder)"
+  elif [ -n "$SH_REC" ] && [ "$(jq -r '.pid // empty' "$SH_REC" 2>/dev/null)" = "$SH_PID" ]; then
+    rm -f "$SH_REC"
   fi
-  SH_PID='' SH_IN='' SH_OUT=''
+  SH_PID='' SH_IN='' SH_OUT='' SH_REC=''
 }
 # site_push_done DEST -> after the push of the site branch to DEST (the push addresses checked right before it, as SD_DEST spells them) succeeded: records the site step
 # done in the cut (cut_done). Under the cut the gate compared what the cut approved before

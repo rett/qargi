@@ -570,6 +570,16 @@ out=$($REL site 0.6.0 2>&1); rc=$?
   && grep -qF "Stop every git command that writes to $R; then, if the lock file is still there, remove it (rm -- '$LK') and run this again" <<<"$out" \
   && ! grep -q "no live process" <<<"$out" && ! grep -q "plan token" <<<"$out" \
   && ok "the next run says the recorded holder of the lock has ended and removes it only after every git writer has stopped, and leaves it" || no "stale lock, next run: rc=$rc $out; lock $(ls "$LK" 2>&1)"
+# the hold record is the branch's own: a run for another site branch, which has no lock, leaves the record of gh-pages alone, so gh-pages is still reported with its
+# recorded holder afterwards
+CPJ=$T/c/projects/cutrechead.json; cp "$CPJ" "$T/cutrechead.json.keep"; git -C "$R" branch docs-site "$S1"
+jq '.site.branch = "docs-site" | .repo.long_lived += ["docs-site"] | .repo.detached += ["docs-site"]' "$T/cutrechead.json.keep" > "$CPJ"
+out=$($REL site 0.6.0 2>&1); rc=$?
+cp "$T/cutrechead.json.keep" "$CPJ"
+grep -q "plan token\|nothing to commit" <<<"$out" || no "(setup) a plan for docs-site: rc=$rc $out"
+out=$($REL site 0.6.0 2>&1); rc=$?
+[ $rc = 1 ] && grep -qF "gh-pages is locked by '$LK': the release site that held it (git update-ref, process " <<<"$out" && ! grep -q "no release site holds it" <<<"$out" \
+  && ok "a run for another site branch leaves the hold record of the locked branch: it is still reported with its recorded holder" || no "hold record after a run for another branch: rc=$rc $out; $(find "$T/s" -maxdepth 1 -name 'site-hold-*')"
 rm -f "$LK"
 out=$($REL site 0.6.0 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "already the build of 0.6.0: nothing to commit" <<<"$out" && ok "once the lock is removed the verb runs again" || no "after removing the lock: rc=$rc $out"
