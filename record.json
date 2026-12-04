@@ -1,7 +1,7 @@
 {
  "purpose": "qargi 0.3.19: guard slow paths and hard links, review and release race residuals, checked Python rewrites, lint step coverage",
  "started": "2026-12-04T07:49:54Z",
- "goal": "qargi 0.3.19: guard slow paths and hard links, review and release race residuals, checked Python rewrites, lint step coverage",
+ "goal": "0.3.19 backlog; Sonnet builds, Opus+Astra reviews",
  "plan": "",
  "note": "",
  "status": "active",
@@ -11,12 +11,12 @@
   "since": "2026-12-04T07:49:54Z",
   "worktree": "2cdb56d93550c225"
  },
- "renewed_at": "2026-12-04T07:49:54Z",
+ "renewed_at": "2026-12-04T07:49:58Z",
  "finished_at": null,
  "updated_by": "d58d54383df2ace617bc21e9ee9b73f8",
  "record": 2,
- "rev": 1,
- "updated_at": "2026-12-04T07:49:54Z",
+ "rev": 2,
+ "updated_at": "2026-12-04T07:49:58Z",
  "feature": "release-0319",
  "project": "qargi"
 }
