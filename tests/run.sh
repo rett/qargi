@@ -299,7 +299,7 @@ run_one() {
   local -a words
   mkdir -p "$h" "$t"
   case ${s_cmd[i]} in
-    shellcheck\ -x\ -S\ warning\ *) words=(bash -c "$(declare -f sc_parse run_shellcheck); run_shellcheck \"\$1\"" _ "${s_cmd[i]}");;
+    shellcheck\ *) words=(bash -c "$(declare -f sc_parse run_shellcheck); run_shellcheck \"\$1\"" _ "${s_cmd[i]}");;   # a step that runs shellcheck, whatever its options
     *) read -ra words <<<"${s_cmd[i]}";;
   esac
   dirset > "$WORK/out/$k.dirs0"

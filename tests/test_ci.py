@@ -3,7 +3,8 @@
 schedule, every action is pinned to a full commit SHA with a version comment and checks out without credentials, the concurrency
 keys are as intended, each job's timeout is not below what the manifest's budgets ask for (the arithmetic in the workflow's comment,
 recomputed here), and tests/durations.txt balances five shards (the slowest shard plans at most 1.3 times the fastest). The shellcheck
-steps of tests/suite.txt lint every shell file of the project once their globs are expanded, and the runner fails a step whose glob names no file.
+steps of tests/suite.txt (rows whose command runs shellcheck, read as the runner reads them) lint exactly the shell files of the project, and the
+runner keeps a step's options and fails an operand that names no file.
 Run: python3 tests/test_ci.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import ast, glob, math, os, re, shutil, subprocess, tempfile, unittest
@@ -668,22 +669,30 @@ SC = "shellcheck -x -S warning "
 LINTED = ("lib/*.sh", "lib/conformance/*.sh", "bin/qargi", "install.sh", "tests/*.sh")   # the shell files of the project, which the shellcheck steps lint
 
 
+def run_sh_functions(*names):
+    """The bodies of the named functions of tests/run.sh, as text for bash."""
+    src = text(os.path.join(ROOT, "tests", "run.sh"))
+    return "\n".join(m.group(0) for m in (re.search(r"(?ms)^%s\(\) \{.*?^\}$" % n, src) for n in names) if m)
+
+
 def shellcheck_coverage(manifest, root):
-    """What is wrong with the shellcheck steps of a manifest (the text of tests/suite.txt) in the tree at root: a word of a step that names no file
-    (a glob that matches nothing, or a name that is not there; the shell would pass the word itself), and the files that the union of the steps'
-    files leaves out of, or adds to, the files LINTED names. Returns a list of messages."""
+    """What is wrong with the shellcheck steps of a manifest (the text of tests/suite.txt) in the tree at root. A step is a row whose command (the
+    fifth field) runs shellcheck; its files are what sc_parse of tests/run.sh, the runner's own reading, expands its operands to. The problems:
+    an operand that names no file (sc_parse's message), and the files that the union of the steps' files leaves out of, or adds to, the files
+    LINTED names. Returns a list of messages."""
     problems, linted = [], set()
+    fn = run_sh_functions("sc_parse")
     for l in manifest.splitlines():
         if not l.strip() or l.lstrip().startswith("#") or l.count("|") < 4:
             continue
-        cmd = l.split("|", 4)[4].strip()
-        if not cmd.startswith(SC):
+        cmd = l.split("|")[4].strip()
+        if cmd.split()[:1] != ["shellcheck"]:
             continue
-        for word in cmd[len(SC):].split():
-            names = [n for n in glob.glob(word, root_dir=root) if os.path.isfile(os.path.join(root, n))]
-            if not names:
-                problems.append("%s in the step '%s' names no file" % (word, cmd))
-            linted.update(names)
+        p = subprocess.run(["bash", "-c", fn + '\nsc_parse "$1" && printf "%s\\0" "${SC_FILES[@]}"', "_", cmd], cwd=root, capture_output=True, text=True)
+        if p.returncode != 0:
+            problems.append((p.stdout + p.stderr).strip())
+            continue
+        linted.update(os.path.normpath(n) for n in p.stdout.split("\0") if n)
     want = {n for pat in LINTED for n in glob.glob(pat, root_dir=root) if os.path.isfile(os.path.join(root, n))}
     problems += ["%s is linted by no shellcheck step" % n for n in sorted(want - linted)]
     problems += ["%s is linted by a shellcheck step but is not one of %s" % (n, " ".join(LINTED)) for n in sorted(linted - want)]
@@ -694,25 +703,33 @@ class Lint(unittest.TestCase):
     def test_the_shellcheck_steps_lint_exactly_the_shell_files(self):
         self.assertEqual(shellcheck_coverage(text(os.path.join(ROOT, "tests", "suite.txt")), ROOT), [])
 
-    def test_the_coverage_check_finds_a_file_left_out_a_file_added_and_a_word_that_names_nothing(self):
-        steps = [l for l in text(os.path.join(ROOT, "tests", "suite.txt")).splitlines() if SC in l and not l.lstrip().startswith("#")]
-        self.assertEqual(len(steps), 4, steps)
+    def test_the_coverage_check_reads_the_steps_as_the_runner_does(self):
+        """Fixture rows of its own: a covers field after the command, a POSIX class, `--`, options in another order, five steps; a file no
+        step lints, a file outside the set, a word that names nothing."""
+        rows = ["full | par | 10 | 1 | shellcheck -x -S warning lib/[[:alpha:]]*.sh lib/conformance/*.sh | lib/*.sh",
+                "full | par | 10 | 1 | shellcheck -x -S warning bin/qargi",
+                "full | par | 10 | 1 | shellcheck -x -S warning -- install.sh",
+                "full | par | 10 | 1 | shellcheck -x -S warning tests/test_*.sh",
+                "full | par | 10 | 1 | shellcheck -S warning -x tests/[!t]*.sh",
+                "# full | par | 10 | 1 | shellcheck -x -S warning nothing/*.sh",
+                "fast | par | 10 | 1 | bash tests/test_a.sh | tests/nothing.sh"]
         with tempfile.TemporaryDirectory() as t:
-            for n in ("lib/a.sh", "bin/qargi", "install.sh", "tests/test_a.sh", "tests/test_m.sh", "tests/test_z.sh", "tests/fixtures.sh",
-                      "tests/tool.sh", "tests/notes.txt"):
+            for n in ("lib/a.sh", "lib/conformance/c.sh", "bin/qargi", "install.sh", "tests/test_a.sh", "tests/fixtures.sh", "tests/tool.sh", "README.md"):
                 os.makedirs(os.path.dirname(os.path.join(t, n)), exist_ok=True)
                 with open(os.path.join(t, n), "w") as f:
                     f.write("#!/bin/sh\n")
-            self.assertEqual(shellcheck_coverage("\n".join(steps), t), [
-                "lib/conformance/*.sh in the step '%s' names no file" % steps[0].split("|", 4)[4].strip(),
-                "tests/tool.sh is linted by no shellcheck step"])
-            extra = steps + ["full | par | 10 | 1 | shellcheck -x -S warning tests/notes.txt tests/test_a.sh"]
-            self.assertEqual(shellcheck_coverage("\n".join(extra), t)[-1], "tests/notes.txt is linted by a shellcheck step but is not one of " + " ".join(LINTED))
+            self.assertEqual(shellcheck_coverage("\n".join(rows), t), ["tests/tool.sh is linted by no shellcheck step"])
+            rows[4] = "full | par | 10 | 1 | shellcheck -S warning -x tests/[!t]*.sh tests/tool.sh"
+            self.assertEqual(shellcheck_coverage("\n".join(rows), t), [])
+            extra = rows + ["full | par | 10 | 1 | shellcheck -S warning -x README.md"]
+            self.assertEqual(shellcheck_coverage("\n".join(extra), t), ["README.md is linted by a shellcheck step but is not one of " + " ".join(LINTED)])
+            missing = rows + ["full | par | 10 | 1 | shellcheck -x -S warning lib/none*.sh"]
+            self.assertEqual(shellcheck_coverage("\n".join(missing), t),
+                             ["shellcheck: lib/none*.sh names no file (in the step: shellcheck -x -S warning lib/none*.sh)"])
 
     def run_shellcheck(self, cwd, step):
         """run_shellcheck of tests/run.sh, as the runner calls it for a step, in cwd: (exit status, output)."""
-        src = text(os.path.join(ROOT, "tests", "run.sh"))
-        fn = "\n".join(m.group(0) for m in (re.search(r"(?ms)^%s\(\) \{.*?^\}$" % n, src) for n in ("sc_parse", "run_shellcheck")) if m)
+        fn = run_sh_functions("sc_parse", "run_shellcheck")
         p = subprocess.run(["bash", "-c", fn + '\nrun_shellcheck "$1"', "_", step], cwd=cwd, capture_output=True, text=True,
                            env=dict(os.environ, SC_JOBS="2", SC_DIR=tempfile.mkdtemp(dir=cwd)))   # a directory of its own per call, as per step in the runner
         return p.returncode, p.stdout + p.stderr
