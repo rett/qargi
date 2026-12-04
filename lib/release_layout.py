@@ -177,22 +177,28 @@ def write_whole(path, text, **kw):
     """Write text to path whole or not at all (kw: the arguments of open for the text, encoding, errors, newline): a temporary file in the same directory takes
     it, is flushed, synced and closed with its errors checked, gets the mode path has, and is then renamed over path (os.replace, which follows no link, so a
     path that is a link is written where it points). A write that fails (a full disk, a file size limit) leaves path as it was and no temporary file, and ends
-    the command with exit 1 and the reason. Never open(path, "w"): it empties the file before the write that can fail."""
+    the command with exit 1 and the reason. Never open(path, "w"): it empties the file before the write that can fail. A file that exists is opened for writing
+    first, without truncating it: one the user may not write is refused as open(path, "w") refused it, though the rename into its directory would replace it."""
     real = os.path.realpath(path)
     d, base = os.path.split(real)
     tmp = None
     try:
+        try:
+            target = os.open(real, os.O_WRONLY)
+        except FileNotFoundError:   # a new file gets the mode open would give it
+            um = os.umask(0)
+            os.umask(um)
+            mode = 0o666 & ~um
+        else:
+            try:
+                mode = stat.S_IMODE(os.fstat(target).st_mode)
+            finally:
+                os.close(target)
         fd, tmp = tempfile.mkstemp(prefix="." + base + ".", suffix=".tmp", dir=d)
         with os.fdopen(fd, "w", **kw) as f:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        try:
-            mode = stat.S_IMODE(os.stat(real).st_mode)
-        except FileNotFoundError:   # a new file gets the mode open would give it
-            um = os.umask(0)
-            os.umask(um)
-            mode = 0o666 & ~um
         os.chmod(tmp, mode)
         os.replace(tmp, real)
         tmp = None

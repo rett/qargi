@@ -273,6 +273,15 @@ out=$(fsz manpage "$F/page.1" page.1 0.2.0 2026-03-04 0.1.0); rc=$?
 [ "$(find "$F" -mindepth 1 | wc -l)" = 4 ] && ok "no temporary file is left beside a rewrite that failed" || no "left in $F: $(ls -A "$F")"
 python3 -IB "$L" manpage "$F/page.1" page.1 0.2.0 2026-03-04 0.1.0 && [ "$(head -1 "$F/page.1")" = '.TH QARGI 1 "2026-03-04" "qargi 0.2.0" "User Commands"' ] && [ "$(stat -c %a "$F/page.1")" = 640 ] \
   && [ "$(find "$F" -mindepth 1 | wc -l)" = 4 ] && ok "without the limit the rewrite is made, keeps the file's mode and leaves no temporary file" || no "manpage rewrite: $(head -1 "$F/page.1") mode $(stat -c %a "$F/page.1"); $(ls -A "$F")"
+# a file the user may not write is refused as open(path, "w") refused it, though its directory is writable (a rename into it would replace the file): a read-only
+# changelog, and a link to one, are left as they were, and nothing is left beside them
+RO=$T/ro; mkdir -p "$RO"; cp "$T/fenced-unrel.md" "$RO/target.md"; chmod 444 "$RO/target.md"; ln -s target.md "$RO/CHANGELOG.md"
+for f in target.md CHANGELOG.md; do
+  if [ "$(id -u)" = 0 ]; then ok "read-only $f: not run as root (root writes a mode 444 file)"; continue; fi
+  out=$(python3 -IB "$L" changelog "$RO/$f" 0.2.0 2026-03-04 "" "$T/af.json" 2>&1); rc=$?
+  [ $rc != 0 ] && cmp -s "$RO/target.md" "$T/fenced-unrel.md" && [ "$(stat -c %a "$RO/target.md")" = 444 ] && [ -L "$RO/CHANGELOG.md" ] && [ "$(find "$RO" -mindepth 1 | wc -l)" = 2 ] \
+    && grep -q "could not write .*$f" <<<"$out" && ok "changelog: a read-only $f is refused and left as it was" || no "read-only $f: rc=$rc $out; mode $(stat -c %a "$RO/target.md"); $(ls -A "$RO")"
+done
 # the Unreleased section of the real changelog: a blank line stands before a header, never between two entries
 blank=$(awk '/^## /{u = ($0 ~ /^## \[Unreleased\]/)} u && prev == "" && /^- /{print NR} {prev = $0}' CHANGELOG.md)
 [ -z "$blank" ] && ok "CHANGELOG.md [Unreleased] has no blank line before an entry" || no "CHANGELOG.md [Unreleased]: a blank line before the entry at line $blank"
