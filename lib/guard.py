@@ -81,7 +81,8 @@ Skills: only a person, through qargi's own skills, changes a skill, so the guard
     without a space), tee, cp, mv, rm, ln, install, rsync, touch, mkdir, chmod, chown, truncate, shred, patch,
     `sed|perl -i`, `awk -i inplace`, ex, vi, vim, ed, rename, sqlite3, setfacl, mkfifo, `dd of=`, a git command that changes the tree or the repository (`--work-tree` and GIT_WORK_TREE
     name the place as -C does, `--git-dir` and GIT_DIR the repository of every git write, GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY and GIT_COMMON_DIR the same when given in front of the command; `export|declare|typeset|readonly|local` of GIT_DIR, GIT_WORK_TREE and those three is refused, as the guard reads one command at a time; a top-level `--bare` the directory it is read in, for `git init` with no DIR, or whenever an option it does not know may have taken the DIR; the pathspecs of git rm, clean, checkout, restore and mv below the work tree, as a removal of what git matches with them, but for a dry run of git clean: git_pathspec_targets), find with -delete or -exec (rooted above a protected directory too when it removes), the command after find -exec|-execdir|-ok|-okdir
-    and parallel (a command of its own), ln of a protected location or a directory above one (a glob source by each word it makes), and any argument of
+    and parallel (a command of its own), ln of a protected location or a directory above one (a glob source by each word it makes; link, cp with -l, -s,
+    --link or --symbolic-link, and rsync --link-dest DIR the same), and any argument of
     tar, unzip, curl or wget. `~`, $HOME, $QARGI_CONF, ${NAME:-x} and ${NAME%/} (by the value of NAME when the environment has it, else a write through it is
     refused) and cd are followed (a brace word is judged as the words it stands for; $OUT is the run's out
     directory when nothing in the command could set it; a cd only as the next paragraph says). What an agent edits in its own clone, the
@@ -202,7 +203,7 @@ The guard is best-effort and cannot resolve every shell construct.
 Reading a Bash command (passes(), segments()): a word quoted $'...' (ANSI-C) or $"..." is read as the plain string it stands for (ansi_c); then the plain, conservative split. The line is cut at every ; && || | & and newline whatever the quotes, a comment
 or a heredoc body, so a refused verb is found wherever a command could start, and it is refused as text too: `git commit -m "Docs; qargi packs seed" && make` is
 refused, and a member writes a message to a file with its file tool and commits with `git commit -F FILE`. The first narrowing (mask_data(), for the verbs that change
-a skill or the marshal; push, gh and ssh are read in the whole text): when EVERY command of the line is echo, cat, tee, grep or git commit|log|status|diff|show|add
+a skill or the marshal; push, gh and ssh are read in the whole text): when EVERY command of the line is echo, cat, tee, grep, egrep, fgrep or git commit|log|status|diff|show|add
 (they print, write or search the text and run nothing from it; not printf, whose -v assigns a variable; head, tail, wc, true and false may stand in the line too, they only cut, count or answer),
 the ; | & and newlines inside a quoted string are blanks and a heredoc body is cut out, so
 `git commit -m "Docs; qargi packs seed"` and a message written with `cat > msg <<'E'` are data. A backslash is text inside a single-quoted string, and inside a double-quoted one when it
@@ -220,13 +221,21 @@ start a lead-only verb (qargi or one of its scripts, also behind sudo, env, a sh
 QARGI_INSTANCE, QARGI_NESTED, QARGI_MEMBER_RUN; marshal_; $'..') stay, and with an unquoted delimiter so do the lines the outer shell expands (a substitution, ${..}, a backslash); a body that a shell reads
 (`bash <<E`) or a pipe carries on is read whole. As the plain split never sees such a name whole, a word that still holds a ; | & or newline after quote removal and resolves into a protected
 location (or names the signing key) is refused as a path (separator_path_refusal). The second narrowing is for a lead verb alone (member-lead-verb): a line
-refused for one is read once more as text (mask_text) when every command of it is echo, cat, tee, grep, head, tail, wc, true, false, cd or printf without -v
+refused for one is read once more as text (mask_text) when every command of it is echo, cat, tee, grep, egrep, fgrep, head, tail, wc, true, false, cd, pushd, popd or printf without -v
 (never git, which writes the repository it finds and runs its hooks, nor an interpreter such as python: it can start a process or write a file from its text); its single-quoted strings (a backtick and $( in them too), its double-quoted strings and heredoc bodies
 with no substitution in them are data. The line is allowed when that reading finds no lead verb and the first one finds no other refusal. A $( ), <( ), >( ) or backtick substitution, also
 inside double quotes, is a command of its own (the line is cut at it, and the text inside it is cut again on its own, so `cat <<<"$(qargi upgrade) x"` is read);
 a line continuation is read both ways; `>|` is a redirection and is not cut; the keywords and groupings that a command follows (if, then, do, !, {, (, case
 patterns, function definitions) and redirections written before it are skipped; an unbalanced quote falls back on the words with the quotes taken off.
-A string handed to a shell (sh -c STRING, eval STRING) is read again, with the segments that follow it. So is the program a shell (sh, bash, dash, zsh, ksh; source
+A string handed to a shell (sh -c STRING, eval STRING) is read again, with the segments that follow it, and so is every other command line a segment hands
+a shell (handed_strings): split --filter, tar --to-command, -I, --use-compress-program and --checkpoint-action=exec=, script, su, runuser and flock -c, nc -c|-e,
+trap's command, make SHELL=, socat EXEC: and SYSTEM:, git rebase --exec, difftool --extcmd, filter-branch --*-filter, submodule foreach and bisect run, PAGER,
+EDITOR, VISUAL, MANPAGER, LESSOPEN and LESSCLOSE assigned in front of a program, the words watch (without -x), parallel and sem join, and a program word with a
+blank (sudo -s 'CMD'); such a string is read with the values the line gives its variables (split's FILE as the piece's name, PREFIX*), also by the
+read-only class's checks (review_refusal, handed_texts), and one that a command substitution builds is refused, a
+sh -c or eval one too. A terminal
+multiplexer that runs or types a command (tmux but its listing subcommands, screen but -ls, dtach, abduco, byobu, zellij), a scheduler (at, batch, crontab
+but -l) and an editor given commands on its command line (vim -c, --cmd, +CMD, -S, -s, -e; ex) are refused (session_refusal). So is the program a shell (sh, bash, dash, zsh, ksh; source
 and . of /dev/stdin, /dev/fd/0, /proc/self/fd/0 or -) takes from its standard input (sh -s, sh - or no file, the words xargs brings, -I included) or from a file a
 command of the same line writes, when the line shows it (program_fed): a here-string, an echo or printf piped in (through cat and tee; printf's format filled in,
 escapes decoded) or written to that file; a heredoc body is read by the plain split already, and a redirection glued to the shell (bash<<<TEXT) is a word of its own.
@@ -242,10 +251,20 @@ any directory the line has been in, and each command is judged from each of them
 A NUL byte, a command over 262144 characters, checks that take over BUDGET seconds (read inside the loops over words, targets, braces and project words, not
 once per segment), a brace word that stands for more than MAX_BRACE words (or MAX_BRACE_WORK in all) and a glob that needs more than GLOB_DIRS directories
 looked into, GLOB_LINKS links followed or GLOB_ENTRIES directory entries read to be expanded (glob_walk) are refused, since a hook that times out does not block.
+A glob pattern is matched in time linear in its length (glob_matcher, glob_translate: a [ that nothing closes is a plain [, a class is translated by the
+guard itself, bash's [^...], [[:class:]], [[=c=]] and [[.c.]] read as bash reads them (bash_bracket, never narrower), and a pattern longer than any name
+matches none), and
+the budget is read before each pattern is compiled.
 Write targets (write_targets()): a redirection (> >> >| <> &> >&FILE, N-prefixed, stuck to its word or not, alone or in front of the program), tee, cp mv ln
-install rsync ditto (every operand of mv: the sources are removed; -t DIR, also in a cluster: -rt DIR), tar and unzip extraction (below -C / -d, else where the
-shell is), curl and wget output, patch (where the shell is, or -d DIR), git apply --directory, clone, init and worktree add DIR, dd of=, sort -o|--output, uniq INPUT OUTPUT, sed|perl -i, git --output=FILE, format-patch -o, archive -o, bundle create, and the
-git subcommands that change the tree or the repository. A target the shell would expand and the guard cannot read (a glob or a variable, a command
+install rsync ditto (every operand of mv: the sources are removed; -t DIR, also in a cluster: -rt DIR), the files a wrapper writes (strace, ltrace and time -o,
+valgrind --log-file, xvfb-run -e and -f, fakeroot -s, flock's lock file) and script's typescript and logs, tar and unzip extraction (below -C / -d, else where the
+shell is), curl and wget output, patch (where the shell is, or -d DIR), git apply --directory, clone, init and worktree add DIR, dd of=, sort -o|--output, uniq INPUT OUTPUT, split and csplit (their files, as the glob PREFIX*: the
+prefix x or xx where the shell is when none is given, csplit -b FORMAT with each conversion a *), sed|perl -i, git --output=FILE, format-patch -o, archive -o, bundle create, and the
+git subcommands that change the tree or the repository. A target that is an existing regular file with more than one name (a hard link), or the file a cp
+into a directory writes, or one a glob in the target matches, is refused for a command that writes into it (hard_linked; not for one that only
+removes or replaces the name: mv, rm, ln, sed -i, install, rsync without --inplace, cp --remove-destination ...; nor for a source of a copy): a write
+through any name changes the file, and its other names could be anywhere. The file tools
+(Write, Edit, NotebookEdit) refuse such a path too. A target the shell would expand and the guard cannot read (a glob or a variable, a command
 substitution) is refused when it could name a record file of the run (`> abilit?`, `> $F`, `cp x $D/ability`) or, for a command that makes or replaces
 its file, whenever a variable or a substitution builds the name; a target with a variable the guard cannot resolve (one the environment lacks, one the line
 builds from a substitution, and any expansion with an operator, ${X%x}, ${X:-y}, ${X/a/b}, whatever the line or the environment gives X; a bare $X or ${X} the line
@@ -265,8 +284,10 @@ The run: a directory is a run when it holds ability and refs.before, or the clon
 below the clone directory of another (a repository may hold a docs/tmpdir). RUN_CONTROL files are not written, moved, removed, copied or linked, nothing is
 the run directory itself is no destination (a copy over it, an extraction, a link; run_dir_refusal), and the run directory is not removed or moved; under
 `--class read-only` the run is not asked whether the member is read-only: a run that cannot be found refuses every write (NO_RUN), but a path in the TMP the lead's registry names for a run finds that run (tmp_run; with the member mark in the environment, only the member's own run).
-Wrappers: the options of sudo, env, timeout, nice, exec, command, builtin, nohup, time, setsid, xargs and parallel are read from a table (WRAP_OPTS): an option that
-takes a value takes the next word that is no redirection (sudo -u root, timeout -s KILL 5, env -u X, exec -a x), timeout's duration is no program, and env -S STRING
+Wrappers: the options of sudo, env, timeout, nice, exec, command, builtin, nohup, time, setsid, xargs, parallel and the other wrappers of WRAP (stdbuf, ionice,
+chrt, taskset, flock, chroot, unbuffer, runuser, systemd-run, busybox, watch, doas, strace ...) are read from a table (WRAP_OPTS): an option that
+takes a value takes the next word that is no redirection (sudo -u root, timeout -s KILL 5, env -u X, exec -a x), timeout's duration, flock's lock file, chroot's
+root, chrt's priority and taskset's mask are no program (WRAP_POSITIONAL), and env -S STRING
 is read as the words of STRING. An option the table does not know may take the next word or not, so the command is judged both ways (wrapper_readings). The -c string
 of a shell is the first word past its options (bash -c -e STRING, -co errexit STRING); when the options cannot be read, every word after -c is read as a command.
 Not seen: a script built by code (python -c ...), a program or a verb held in a variable, the output of a substitution handed to sh -c (`bash -c "$(echo qargi upgrade)"`).
@@ -296,7 +317,12 @@ ROLE_TOOLS_PATH = re.compile(r"roles|roles\.[^.]+|roles\.[^.]+\.tools(?:\..*)?")
 IDENTITY_ANSWERS = ("git", "review")   # git.author (the author review apply gives the applied commits) and review.keep_author (keep the member's instead): the lead's, a member may not set them (project set)
 PROJECT_VERBS = ("set", "unset", "init", "link", "unlink", "remove")  # the project verbs a member may not run (set, unset: the answers of the lead; init: the whole file; link, unlink: what a session loads; remove: the answers of a project)
 XARGS_VALUE_OPTS = {"-I", "-a", "-d", "-E", "-L", "-n", "-P", "-s", "--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars", "--process-slot-var"}   # take the next word
-WRAP = {"sudo", "env", "command", "builtin", "exec", "nohup", "time", "timeout", "setsid", "xargs", "nice", "parallel"}
+WRAP = {"sudo", "env", "command", "builtin", "exec", "nohup", "time", "timeout", "setsid", "xargs", "nice", "parallel", "sem", "stdbuf", "ionice", "chrt", "taskset",
+        "flock", "chroot", "unbuffer", "runuser", "systemd-run", "busybox", "watch", "doas", "pkexec", "fakeroot", "setpriv", "unshare", "nsenter", "prlimit",
+        "numactl", "cgexec", "strace", "ltrace", "valgrind", "xvfb-run", "dbus-run-session", "torsocks", "proxychains", "proxychains4", "catchsegv", "nocache",
+        "chronic", "firejail"}
+KEY_WHOLE = WRAP - {"sudo", "env", "command", "builtin", "exec", "nohup", "time", "timeout", "setsid", "xargs", "nice", "parallel"}   # wrappers whose words the key check also reads as their own arguments (its options can name a file; `stdbuf -oL stat KEY` was refused when stdbuf was the program)
+WRAP_POSITIONAL = {"timeout", "flock", "chroot", "chrt", "taskset"}   # a word before the program that is no option: timeout's duration, flock's lock file, chroot's root, chrt's priority (when it is a number), taskset's mask
 # The options of the wrappers (WRAP), per wrapper: (the options that take a value, in the next word or stuck to them: -u root, -uroot, --user=root;
 # the options that take none; the options whose value, when there is one, is only ever stuck to them: xargs -i{}, sudo --preserve-env=LIST). An option
 # in none of them is one the guard cannot read: whether it takes the next word is not known, so the command is judged both ways (wrapper_readings).
@@ -335,7 +361,59 @@ WRAP_OPTS = {
                   "-u", "--ungroup", "--group", "-0", "--null", "-X", "--xargs", "-m", "--eta", "--progress", "--bar", "-r", "--no-run-if-empty",
                   "--will-cite", "--plain", "--shuf", "--files", "--no-notice", "--help", "--version"},
                  set()),
+    "stdbuf": ({"-i", "--input", "-o", "--output", "-e", "--error"}, {"--help", "--version"}, set()),
+    "ionice": ({"-c", "--class", "-n", "--classdata", "-p", "--pid", "-P", "--pgid", "-u", "--uid"}, {"-t", "--ignore", "-h", "--help", "-V", "--version"}, set()),
+    "chrt": ({"-T", "--sched-runtime", "-P", "--sched-period", "-D", "--sched-deadline"},
+             {"-a", "--all-tasks", "-b", "--batch", "-d", "--deadline", "-e", "--ext", "-f", "--fifo", "-i", "--idle", "-m", "--max", "-o", "--other", "-r", "--rr",
+              "-R", "--reset-on-fork", "-v", "--verbose", "-p", "--pid", "-h", "--help", "-V", "--version"}, set()),
+    "taskset": (set(), {"-a", "--all-tasks", "-c", "--cpu-list", "-p", "--pid", "-h", "--help", "-V", "--version"}, set()),
+    "flock": ({"-w", "--timeout", "--wait", "-E", "--conflict-exit-code"},
+              {"-s", "--shared", "-x", "-e", "--exclusive", "-u", "--unlock", "-n", "--nb", "--nonblock", "-o", "--close", "-F", "--no-fork", "--verbose",
+               "-c", "--command", "-h", "--help", "-V", "--version"}, set()),          # -c STRING: the string is read as the program word, and handed_strings reads it
+    "chroot": ({"--userspec", "--groups"}, {"--skip-chdir", "--help", "--version"}, set()),
+    "unbuffer": (set(), {"-p"}, set()),
+    "runuser": ({"-u", "--user", "-g", "--group", "-G", "--supp-group", "-s", "--shell", "-w", "--whitelist-environment"},
+                {"-", "-l", "--login", "-m", "-p", "--preserve-environment", "-P", "--pty", "-c", "--command", "--session-command", "-f", "--fast", "-h", "--help",
+                 "-V", "--version"}, set()),
+    "systemd-run": ({"-u", "--unit", "-p", "--property", "-E", "--setenv", "-M", "--machine", "-H", "--host", "--description", "--slice", "--uid", "--gid", "--nice",
+                     "--working-directory", "-D", "--on-active", "--on-boot", "--on-startup", "--on-unit-active", "--on-unit-inactive", "--on-calendar",
+                     "--timer-property", "--path-property", "--socket-property", "--service-type"},
+                    {"--user", "--system", "--scope", "-t", "--pty", "-P", "--pipe", "-q", "--quiet", "-G", "--collect", "--wait", "--no-block", "-r",
+                     "--remain-after-exit", "-S", "--shell", "--same-dir", "--no-ask-password", "--help", "--version"}, set()),
+    "busybox": (set(), set(), set()),
+    "watch": ({"-n", "--interval", "-q", "--equexit"},
+              {"-b", "--beep", "-c", "--color", "-C", "--no-color", "-e", "--errexit", "-g", "--chgexit", "-t", "--no-title", "-w", "--no-wrap", "-x", "--exec",
+               "-p", "--precise", "-r", "--no-rerun", "-h", "--help", "-v", "--version"}, {"-d", "--differences"}),
+    "doas": ({"-u", "-C"}, {"-n", "-s", "-L"}, set()),
+    "pkexec": ({"--user"}, {"--disable-internal-agent", "--keep-cwd", "--help", "--version"}, set()),
+    "fakeroot": ({"-l", "--lib", "--faked", "-s", "-i"}, {"-u", "--unknown-is-real", "-h", "-v", "--version"}, set()),
+    "setpriv": (set(), set(), set()),
+    "unshare": (set(), set(), set()),
+    "nsenter": (set(), set(), set()),
+    "prlimit": (set(), set(), set()),
+    "numactl": (set(), set(), set()),
+    "cgexec": ({"-g"}, {"--sticky"}, set()),
+    "strace": ({"-e", "-o", "--output", "-p", "--attach", "-P", "--trace-path", "-s", "--string-limit", "-S", "--summary-sort-by", "-u", "--user", "-a", "-b", "-E", "--env",
+                "-I", "-X", "-O"},
+               {"-f", "-ff", "-c", "-C", "-d", "-D", "-q", "-qq", "-r", "-t", "-tt", "-ttt", "-T", "-v", "-V", "-w", "-x", "-xx", "-y", "-yy", "-z", "-Z", "-k", "-n",
+                "-i", "-h", "--help"}, set()),
+    "ltrace": ({"-e", "-o", "--output", "-p", "-s", "-u", "-a", "--align", "-n", "--indent", "-A", "-D", "--debug", "-F", "--config", "-l", "--library", "-w", "--where",
+                "-x"},
+               {"-b", "--no-signals", "-c", "-C", "--demangle", "-f", "-h", "--help", "-i", "-L", "-r", "-S", "-t", "-tt", "-ttt", "-T", "-V", "--version"}, set()),
+    "valgrind": (set(), set(), set()),
+    "xvfb-run": ({"-n", "--server-num", "-e", "--error-file", "-f", "--auth-file", "-p", "--xauth-protocol", "-s", "--server-args", "-w", "--wait"},
+                 {"-a", "--auto-servernum", "-h", "--help", "-l", "--listen-tcp"}, set()),
+    "dbus-run-session": ({"--config-file", "--dbus-daemon"}, {"--help", "--version"}, set()),
+    "torsocks": ({"-u", "--user", "-p", "--pass", "-a", "--address", "-P", "--port"}, {"-i", "--isolate", "-d", "--debug", "-q", "--quiet", "-6", "--shell",
+                                                                                     "--version", "-h", "--help"}, set()),
+    "proxychains": ({"-f"}, {"-q"}, set()),
+    "proxychains4": ({"-f"}, {"-q"}, set()),
+    "catchsegv": (set(), set(), set()),
+    "nocache": (set(), set(), set()),
+    "chronic": (set(), {"-e", "-v"}, set()),
+    "firejail": (set(), set(), set()),
 }
+WRAP_OPTS["sem"] = WRAP_OPTS["parallel"]
 ENV_SPLIT = re.compile(r"^(?:-[iv0]*S(.*)|(--s[a-z-]*)(=.*)?)$", re.S)   # env -S STRING, -iSSTRING, --split-string[=STRING] and its abbreviations (--s, --split): STRING is read as more words of env
 NICE_NUMBER = re.compile(r"^-\d+$")                                          # nice -5: the old spelling of nice -n 5
 WRITERS = {"rm", "rmdir", "touch", "mkdir", "chmod", "chown", "truncate", "tee", "patch", "unlink", "shred",
@@ -395,13 +473,11 @@ ROOT_SCRIPTS = ("install.sh",)                                       # of those,
 #     itself (`xargs -a LIST bash`);
 #   - a name looked up in PATH (`PATH=TOOL:$PATH . install.sh`: only the directory the shell is in is asked);
 #   - interpreters the guard does not know: ash, rbash, busybox sh, pypy3, python3.13t, and a shell named by a variable ($SHELL);
-#   - the bodies of a function defined in an earlier call, of an alias and of a trap;
-#   - a script that make, script -c, su -c or flock runs (ssh is refused as a whole);
-#   - programs that are no wrappers to the guard (WRAP), in front of a lead-only verb or of git push: stdbuf, ionice, doas, taskset, chrt, watch,
-#     strace, unshare, systemd-run, runuser and busybox (`doas qargi upgrade`, `stdbuf -oL git push`, `busybox env qargi upgrade`); each would need
-#     its own row in WRAP_OPTS (taskset MASK, chrt PRIORITY, runuser -u USER --);
-#   - the command string of sudo -s and sudo -i (`sudo -s 'qargi upgrade'`: sudo hands it to a shell), and the commands parallel builds from its
-#     arguments when it is given none (`parallel ::: 'qargi upgrade'`);
+#   - the bodies of a function defined in an earlier call and of an alias;
+#   - a script that make or a script file runs (ssh is refused as a whole), and the program text of an interpreter (perl -e 'system(...)', awk's
+#     system(), expect -c 'spawn ...');
+#   - a program that is no wrapper to the guard (WRAP) in front of a lead-only verb or of git push;
+#   - the commands parallel builds from its arguments when it is given none (`parallel ::: 'qargi upgrade'`, `parallel -q bash -c ::: 'qargi upgrade'`);
 #   - a -c flag or its string that the shell builds (`bash -c $V 'qargi upgrade'`, `bash -$(echo c) 'qargi upgrade'`): the next word is not read as
 #     the string;
 #   - the string after a -c word with a substitution or a variable stuck to it: `bash -c$(true) 'qargi upgrade'` is refused only because the pieces of
@@ -469,6 +545,7 @@ MAX_NESTED = 40                                              # substitutions ins
 GLOB_DIRS = 4000                                             # directories looked into, in all, to expand a glob (glob_walk: the key checks, and the matches of a write glob); a pattern that needs more is refused
 GLOB_LINKS = 4000                                            # symbolic links followed, in all, on that walk (the plain entries lead nowhere else, and only these cost a path resolved)
 GLOB_ENTRIES = 100000                                        # directory entries read, in all, on that walk: the cost of a wide pattern (`/*/*/*/*/*/*` reads thousands of large directories), far above an ordinary tree
+NAME_MAX = 255                                               # the longest name of a directory entry (readdir's d_name): a glob pattern that needs more characters than this matches no name (glob_matcher)
 HOLD_DIRS = 20000                                            # directories looked into, in all, below the directories a call removes, moves or copies over, to find a project's skills or agents directory in one (holds_resource); more is refused
 BUDGET = 5.0                                                 # seconds of checking before a call is refused, counted from the start of judge() and checked in every loop (tick): the hook is killed at its timeout, and a hook that times out does not block
 MAX_BRACE = 256                                              # words one brace expression may stand for; more is refused, not cut (the words past the cut would be unchecked)
@@ -693,6 +770,11 @@ def blocked(command, depth=0):
         why = program_blocked(toks, i, depth) if i < len(toks) else None
         if why:
             return why
+        for text, readable, _ in handed_strings(seg) if depth < 3 else ():    # a command line an option, a wrapper or a variable hands a shell (split --filter, watch ...)
+            for t in with_assigned(text, line_assignments(command)) if readable else ():   # with the values the line gives its variables
+                why = blocked(as_program(t), depth + 1)
+                if why:
+                    return why
         readings = wrapper_readings(seg) if depth < 3 else []
         if len(readings) > MAX_READINGS:                        # bounded as bash_skill_refusal bounds them: a reading past the bound could hold the push
             return ("a command whose wrapper options can be read in more than %d ways (options the guard cannot read, values that read as redirections) "
@@ -891,8 +973,8 @@ def skip_wrappers(toks):
             i = past_redirections(toks, i + 1) + 1 if n else i + 1
         elif LEADING_REDIR.match(t):
             i += 2 if BARE_REDIR.match(t) else 1
-        elif w == "timeout" and not duration:
-            duration, i = True, i + 1                            # timeout DURATION PROGRAM: the duration is no program (5, 5s, 0.5m)
+        elif w in WRAP_POSITIONAL and not duration and (w != "chrt" or t.isdigit()):     # chrt's priority is optional (chrt -o CMD) and a number
+            duration, i = True, i + 1                            # timeout DURATION PROGRAM: the duration is no program (5, 5s, 0.5m); flock FILE, chroot DIR, chrt PRIO, taskset MASK
         elif assignment(t) or os.path.basename(t) in WRAP or t.isdigit() or (t.startswith("-") and i) or t in KEYWORDS:
             if os.path.basename(t) in WRAP and not assignment(t):    # X=/usr/bin/timeout is a variable whose value names a wrapper, not the wrapper
                 w, duration, opts = os.path.basename(t), False, True
@@ -1179,12 +1261,15 @@ def name_before(pattern, text, i, end):
     return pattern.search(text, max(lo, s - 1), i)
 
 
-def subst_close(text, j, quoted, pair="()", known=None):
+def subst_close(text, j, quoted, pair="()", known=None, depth=0):
     """The index of the ) that closes the substitution whose ( is at j, or len(text); pair: the brackets counted, () or the {} of ${..} and the [] of $[..].
     quoted: a quoted string inside it is skipped (a bracket in it is text; a $( in a double-quoted one is followed in); else every bracket counts, as
     substitutions() reads them. known: a dict of the closer (or len(text)) of every opening bracket a scan with the same text, quoted and pair passed. The scan
     from a bracket is the same whichever scan reached it, so a bracket in known is skipped with its block, or its answer given, and the text is not read
-    again: subst_held asks at every [ of a line, and a line of subscripts that are never closed was read to its end once per [ (the square of its length)."""
+    again: subst_held asks at every [ of a line, and a line of subscripts that are never closed was read to its end once per [ (the square of its length).
+    depth: the substitutions in double-quoted strings this scan is inside; past MAX_NESTED the command is refused (TooNested), before the stack runs out."""
+    if depth > MAX_NESTED:
+        raise TooNested()
     n, opened, count = len(text), [], 0
     if known is not None and j in known:
         return known[j]
@@ -1209,7 +1294,7 @@ def subst_close(text, j, quoted, pair="()", known=None):
                 if text[j] == "\\":
                     j += 1
                 elif text[j] == "$" and text[j + 1:j + 2] == "(":
-                    j = subst_close(text, j + 1, True)
+                    j = subst_close(text, j + 1, True, depth=depth + 1)
                 j += 1
             j += 1
             continue
@@ -1364,7 +1449,7 @@ def readable_lines(body, quoted):
 def mask_data(command):
     """The command with its data made harmless to the plain split, or the command itself. The split (segments) cuts a line at every ; | & and newline,
     inside quotes and heredocs too, so `git commit -m "Docs; qargi packs seed"` and a heredoc that a commit message is written from were refused as the
-    verb they mention. When EVERY command of the line is one that only prints, writes or searches (INERT: echo, cat, tee, grep, git commit|log|status|
+    verb they mention. When EVERY command of the line is one that only prints, writes or searches (INERT: echo, cat, tee, grep, egrep, fgrep; git commit|log|status|
     diff|show|add; not printf, whose -v NAME assigns a variable, and an array subscript in NAME runs a substitution), a quoted string of it cannot run
     anything, and a heredoc body is the input of such a command: the separators in the quoted strings become blanks and the heredoc bodies are cut out
     (the delimiter line stays), and nothing else changes, so a redirection or a path in the line is still judged. Any other command in the line (a shell,
@@ -1478,7 +1563,8 @@ def printf_data(ws):
 
 def text_command(ws):
     """True when the command with the words ws runs nothing of the text it is given and writes nowhere but where its words say (mask_text): echo, cat,
-    tee, grep (INERT; tee's files and every redirection are judged by the plain reading), a filter (FILTERS), cd, printf with a format (printf_data).
+    tee, grep, egrep, fgrep (INERT; tee's files and every redirection are judged by the plain reading), a filter (FILTERS: head, tail, wc, true, false),
+    cd, pushd, popd (TEXT_PLACES), printf with a format (printf_data).
     git is none: it writes the repository it finds above the directory (~/.git too) and runs its hooks, places the guard does not judge from its words.
     No interpreter is one either: python, perl or node can start a process or write a file from their text in more ways than a list of names can hold (an
     alias of os.system, getattr, posix_spawn, a line continuation, open(..., "w"))."""
@@ -2310,6 +2396,7 @@ def write_targets(toks, i):
             dest = attached_dest(t)
         if dest is not None and dest != "/dev/null":
             targets.append(("a redirection", dest))
+    targets += wrapper_writes(toks, i)
     if i < len(toks):
         prog, rest = os.path.basename(toks[i]), toks[i + 1:]
         args = operands(rest, any(os.path.basename(t) == "xargs" for t in toks[:i]))
@@ -2344,6 +2431,10 @@ def write_targets(toks, i):
             targets += download_targets(prog, rest)
         elif prog == "dd":
             targets += [(prog, t[3:]) for t in rest if t.startswith("of=")]
+        elif prog in SPLITTERS:
+            targets += split_targets(prog, rest)
+        elif prog == "script":
+            targets += script_targets(rest)
         elif prog == "sort":
             targets += [("sort -o", v) for v in (option_value(rest, k, ("--output", "-o")) for k in range(len(rest))) if v is not None]
         elif prog == "uniq" and len(args) > 1:
@@ -2397,6 +2488,139 @@ def write_targets(toks, i):
                 if sub == "bundle" and rest[k + 1:k + 2] == ["create"] and len(rest) > k + 2:
                     targets.append(("git bundle create", rest[k + 2]))
     return targets
+
+
+SPLITTERS = {                                               # split and csplit: (short options that take a value, long ones that do, long ones whose value is optional, other long ones, other short ones)
+    "split": ("abClnt", ("--suffix-length", "--additional-suffix", "--bytes", "--line-bytes", "--lines", "--number", "--separator", "--filter"),
+              ("--numeric-suffixes", "--hex-suffixes"), ("--elide-empty-files", "--unbuffered", "--verbose", "--help", "--version"), "dxeu"),
+    "csplit": ("bfn", ("--suffix-format", "--prefix", "--digits"), (),
+               ("--keep-files", "--quiet", "--silent", "--elide-empty-files", "--suppress-matched", "--help", "--version"), "ksqz"),
+}
+PRINTF_CONVERSION = re.compile(r"%%|%[-+ #0'\d.]*[A-Za-z]")   # csplit -b FORMAT: a conversion, which stands for the number of the file (%% for a plain %)
+
+
+def split_targets(prog, rest):
+    """(prog, the glob of the files it writes) for split and csplit: each file is PREFIX followed by a suffix, so a suffix can complete a protected name
+    (split -a 2 with the prefix `abilit` makes `abilitty`, --additional-suffix any ending) and the files are judged as the glob PREFIX*. split [FILE [PREFIX]]
+    has the prefix x, csplit FILE PATTERN... has -f PREFIX (or xx) and -b FORMAT, read with each conversion a * (a / in it names a directory below the
+    prefix). The options are read as GNU getopt reads them (anywhere among the operands, a long one abbreviated, -- ends them); with one the guard does not
+    know, any operand may be the prefix, and each is judged as one. With --filter split writes no file: each piece is the standard input of the command,
+    which handed_strings reads."""
+    short_v, long_v, long_opt, long_flags, short_flags = SPLITTERS[prog]
+    longs = long_v + long_opt + long_flags
+    words, ops, prefix, fmt, known, k, filtered = without_redirections(rest), [], None, None, True, 0, False
+    while k < len(words):
+        t = words[k]
+        k += 1
+        if t == "--":
+            ops += words[k:]
+            break
+        if t.startswith("--"):
+            name, eq, value = t.partition("=")
+            hits = [o for o in longs if o.startswith(name)]
+            full = name if name in longs else hits[0] if len(hits) == 1 else None
+            if full is None:
+                known = False
+                continue
+            if full in long_v and not eq:
+                value = words[k] if k < len(words) else ""
+                k += 1
+            if full == "--prefix":
+                prefix = value
+            elif full == "--suffix-format":
+                fmt = value
+            elif full == "--filter":
+                filtered = True                                  # each piece goes to the command's standard input: split writes no file (handed_strings judges the command)
+            continue
+        if t.startswith("-") and t != "-":
+            for j in range(1, len(t)):
+                ch = t[j]
+                if ch in short_v:
+                    value = t[j + 1:]
+                    if not value:
+                        value = words[k] if k < len(words) else ""
+                        k += 1
+                    if prog == "csplit" and ch == "f":
+                        prefix = value
+                    elif prog == "csplit" and ch == "b":
+                        fmt = value
+                    break
+                if ch not in short_flags and not (prog == "split" and ch.isdigit()):     # split -100: the old spelling of -l 100
+                    known = False
+                    break
+            continue
+        ops.append(t)
+    if prog == "split" and filtered and known:
+        return []
+    if prog == "split":
+        prefixes, suffix = ops[1:] or ["x"], "*"
+    else:
+        prefixes, suffix = [prefix if prefix is not None else "xx"], PRINTF_CONVERSION.sub(lambda m: "%" if m.group(0) == "%%" else "*", fmt) + "*" if fmt else "*"
+    if not known:
+        prefixes += ops + (["x"] if prog == "split" else [])
+    return [(prog, p + suffix) for p in dict.fromkeys(prefixes)]
+
+
+WRAPPER_OUTPUTS = {"strace": ("-o", "--output"), "ltrace": ("-o", "--output"), "valgrind": ("--log-file", "--xml-file"), "time": ("-o", "--output"),
+                   "xvfb-run": ("-e", "--error-file", "-f", "--auth-file"), "fakeroot": ("-s",)}   # the options of a wrapper that name a file it writes
+
+
+def wrapper_writes(toks, i):
+    """(what, file) of the files the wrappers in front of the program write themselves: WRAPPER_OUTPUTS, and flock's lock file (which it makes). A wrapper's
+    own words end at the program."""
+    out = []
+    for k in range(min(i, len(toks))):
+        w = os.path.basename(toks[k])
+        if assignment(toks[k]):
+            continue
+        own = toks[k + 1:i]
+        if w in WRAPPER_OUTPUTS:
+            out += [(w + " " + toks[k + 1 + n].split("=")[0], v) for n in range(len(own)) for v in [option_value(own, n, WRAPPER_OUTPUTS[w])] if v is not None]
+        elif w == "flock":
+            n = 0
+            while n < len(own) and own[n].startswith("-") and own[n] != "-":
+                n += 2 if own[n] in ("-w", "--timeout", "--wait", "-E", "--conflict-exit-code") else 1
+            if n < len(own) and not own[n].isdigit():
+                out.append(("flock", own[n]))
+    return out
+
+
+def script_targets(rest):
+    """(what, file) of the files script writes: its typescript (the operand, else `typescript` where the shell is) and the logs of -O, -B, -T and -t=FILE."""
+    out, ops, k = [], [], 0
+    while k < len(rest):
+        t = rest[k]
+        k += 1
+        if t == "--":
+            ops += rest[k:]
+            break
+        if t.startswith("--"):
+            name, eq, value = t.partition("=")
+            full = next((o for o in ("--command", "--echo", "--log-in", "--log-out", "--log-io", "--log-timing", "--logging-format") if o.startswith(name) and len(name) > 2), None)
+            if full and not eq:
+                value = rest[k] if k < len(rest) else ""
+                k += 1
+            if full in ("--log-out", "--log-io", "--log-timing"):
+                out.append(("script " + full, value))
+            elif name.startswith("--timing") and eq:
+                out.append(("script --timing", value))
+            continue
+        if t.startswith("-") and len(t) > 1:
+            for j, c in enumerate(t[1:], 1):
+                if c in "cEIOBTm":
+                    value = t[j + 1:] or (rest[k] if k < len(rest) else "")
+                    if not t[j + 1:]:
+                        k += 1
+                    if c in "OBT":
+                        out.append(("script -" + c, value))
+                    break
+                if c == "t":
+                    if t[j + 1:].startswith("="):
+                        out.append(("script -t", t[j + 2:]))
+                    break
+            continue
+        ops.append(t)
+    return out + [("script", o) for o in (ops[:1] or ["typescript"])]
 
 
 def git_chdir(opts):
@@ -2978,7 +3202,7 @@ class TextReason(MarshalReason):
 
 DEVICE = re.compile(r"^/dev/(?:null|zero|full|tty|stdin|stdout|stderr|fd/\d+)$")           # a device a redirection may name; /dev/shm and the rest are directories
 UNKNOWN = re.compile(r"[$`*?\[]")                            # in a word: a variable, a substitution or a glob stands where the guard would read a name
-OVERWRITES = {"a redirection", "tee", "cp", "install", "ln", "rsync", "dd", "sort -o", "uniq", "mv", "truncate", "sed -i", "perl -i", "git bundle create"}   # they make or replace the file they name
+OVERWRITES = {"a redirection", "tee", "cp", "install", "ln", "rsync", "dd", "sort -o", "uniq", "mv", "truncate", "sed -i", "perl -i", "git bundle create", "split", "csplit"}   # they make or replace the file they name
 TOUCHERS = WRITERS | COPIERS | {"dd"}                          # the programs whose every operand is a file they change or take away (a source is moved or removed)
 GIT_PLACE = re.compile(r"(?:^|/)(?:\.gitconfig|\.config/git(?:/.*)?|\.git/config|\.git/hooks(?:/.*)?|\.git/modules(?:/.*)?|\.git/worktrees(?:/.*)?|config\.worktree|"
                        r"info/attributes)$")   # what git reads its configuration and its hooks from (a submodule's and a worktree's too)
@@ -3026,7 +3250,8 @@ def glob_reaches(pattern, destructive):
     for root in protected_roots():
         rp = [c for c in root.split("/") if c]
         n = min(len(pp), len(rp))
-        if all(fnmatch.fnmatchcase(rp[k], pp[k]) for k in range(n)) and (len(pp) >= len(rp) or destructive):
+        tick()
+        if all(glob_match(rp[k], pp[k]) for k in range(n)) and (len(pp) >= len(rp) or destructive):
             return root
     if not any(has_glob(c) for c in pp):
         return None
@@ -3105,9 +3330,9 @@ def unreadable_target(what, dest, here, whole=True):
                              "write the path out" % (what, dest))
         if UNKNOWN.search(head):
             wild = not re.sub(r"[*?\[\]]", "", base)
-            hit = [] if wild or "$" in base or "`" in base else [n for n in RUN_CONTROL if fnmatch.fnmatchcase(n, base)]
+            hit = [] if wild or "$" in base or "`" in base else [n for n in RUN_CONTROL if glob_match(n, base)]
         elif UNKNOWN.search(base):
-            hit = [n for n in RUN_CONTROL if fnmatch.fnmatchcase(n, base) and os.path.lexists(os.path.join(here, head or ".", n))]
+            hit = [n for n in RUN_CONTROL if glob_match(n, base) and os.path.lexists(os.path.join(here, head or ".", n))]
         else:
             hit = []
         if hit:
@@ -3214,10 +3439,11 @@ def tail_meets(word, at):
         if not seq or all(p in (".", "..") for p, _ in seq):
             return None
         for name, where in places:
+            tick()
             for k in range(len(where)):
                 if reach and k + len(seq) < len(where):
                     continue                                  # the text ends at a directory above the location
-                if all(where[k + j].endswith(p) if partial else fnmatch.fnmatchcase(where[k + j], p) for j, (p, partial) in enumerate(seq) if k + j < len(where)):
+                if all(where[k + j].endswith(p) if partial else glob_match(where[k + j], p) for j, (p, partial) in enumerate(seq[:len(where) - k])):
                     return name
         return None
 
@@ -3354,7 +3580,7 @@ def unknown_dir_refusal(toks, i):
     return None
 
 
-def review_refusal(call):
+def review_refusal(call, depth=0):
     """The reason a call is refused by what the run and the class hold a member to, or None: the record of the run is the coordinator's; under the read-only
     class (the hook's class, or the run's ability or class file) only the report and the manifest in OUT are written and the clone is not changed."""
     cwd = call.cwd
@@ -3390,12 +3616,29 @@ def review_refusal(call):
             why = review_segment(toks, i, here, seg)
             if why:
                 return why
+            for text in handed_texts(call.command, seg, toks, i) if depth < 3 else ():    # sh -c STRING, split --filter, flock -c, watch, trap ...: the string is a command line of its own
+                why = review_refusal(call._replace(command=text, cwd=here), depth + 1)
+                if why:
+                    return why
             runs_git = runs_git or prog == "git" or (prog in SHELLS or prog in ("eval", "xargs", "find", "make")) and bool(re.search(r"\bgit\b", seg))
             places += [dest for what, dest in write_targets(toks, i) if dest and GIT_PLACE.search(resolve(here, dest))]
     if places and runs_git:
         return OwnReason("%s is where git reads its configuration or its hooks from, and this command also runs git: what it holds, git would run; write it in a command of its own "
                          "or not at all" % places[0])
     return None
+
+
+def handed_texts(command, seg, toks, i):
+    """The command lines a segment hands a shell, as texts to read again: the string of sh -c and eval (shell_string), and each readable string handed_strings
+    finds, with the values the line gives its variables put in. A string a substitution builds is not here: bash_skill_refusal refuses it."""
+    out = []
+    inner = shell_string(os.path.basename(toks[i]), toks[i + 1:]) if i < len(toks) else None
+    if inner is not None:
+        out += with_assigned(inner, line_assignments(command))
+    for text, readable, _ in handed_strings(seg):
+        if readable:
+            out += [as_program(t) for t in with_assigned(text, line_assignments(command))]
+    return list(dict.fromkeys(out))
 
 
 def review_segment(toks, i, here, text=""):
@@ -3881,7 +4124,9 @@ def glob_walk(pattern, here=None, keep=None, missing=False):
                 walk(os.path.join(base, head), got, rest, linked or link)
             return
         looked()
-        match = re.compile(fnmatch.translate(head)).match
+        match = glob_matcher(head)
+        if match is None:                                    # no name is that long
+            return
         try:
             it = os.scandir(real)
         except OSError:
@@ -3951,6 +4196,208 @@ EXTGLOB = re.compile(r"[?*+@!]\([^()]*\)")                # an extglob pattern (
 def has_glob(s):
     """True when s has a glob character (the same as re.search(r"[*?\\[]", s), which reads a long word slowly)."""
     return "*" in s or "?" in s or "[" in s
+
+
+SET_OPERATION = re.compile(r"([&~|])")                     # glob_class: a character re would read as a set operation in a class (&&, ~~, ||)
+
+
+def glob_class(body):
+    """The regular expression of a closed bracket class whose text between [ and ] is body, as fnmatch.translate writes it: a range whose end is below its
+    start is taken out the way fnmatch takes it out (the range's two ends and the - between them go, and the rest of the two chunks is joined), a - and a
+    backslash are escaped, a leading ! negates. fnmatch joins those chunks by copying the merged text once per range taken out, the square of the class's
+    length; here each chunk is copied once (a merged chunk is held as pieces, the first of them read from an offset)."""
+    if "-" not in body:
+        stuff = body.replace("\\", r"\\")
+    else:
+        chunks, start = [], 0
+        k = 2 if body[:1] == "!" else 1
+        while True:
+            k = body.find("-", k)
+            if k < 0:
+                break
+            chunks.append(body[start:k])
+            start, k = k + 1, k + 3
+        if body[start:]:
+            chunks.append(body[start:])
+        else:
+            chunks[-1] += "-"
+        merged, cur = [], [[chunks[-1], 0]]                  # cur: the chunk being merged into, as [text, offset] pieces, the first piece last
+        for prev in reversed(chunks[:-1]):
+            top = cur[-1]
+            if cur and prev[-1] > top[0][top[1]]:          # an empty range: prev[:-1] + cur[1:]
+                top[1] += 1
+                if top[1] == len(top[0]):
+                    cur.pop()
+                if prev[:-1]:
+                    cur.append([prev[:-1], 0])
+                if not cur:
+                    cur = [["", 0]]
+            else:
+                merged.append("".join(t[o:] for t, o in reversed(cur)))
+                cur = [[prev, 0]]
+        merged.append("".join(t[o:] for t, o in reversed(cur)))
+        stuff = "-".join(c.replace("\\", r"\\").replace("-", r"\-") for c in reversed(merged))
+    if not stuff:
+        return "(?!)"
+    if stuff == "!":
+        return "."
+    stuff = SET_OPERATION.sub(r"\\\1", stuff)
+    if stuff[0] == "!":
+        stuff = "^" + stuff[1:]
+    elif stuff[0] in ("^", "["):
+        stuff = "\\" + stuff
+    return "[%s]" % stuff
+
+
+POSIX_CLASSES = {"alpha": "a-zA-Z", "upper": "A-Z", "lower": "a-z", "alnum": "0-9a-zA-Z", "digit": "0-9", "xdigit": "0-9A-Fa-f", "space": r"\s", "blank": r" \t",
+                 "punct": "!-/:-@\\[-`{-~", "graph": "!-~", "print": " -~", "cntrl": r"\x00-\x1f\x7f", "word": r"\w"}
+WIDE_CLASSES = {"alpha", "upper", "lower", "alnum", "space", "blank", "punct", "graph", "print", "cntrl", "word"}   # a locale may count characters past ASCII in them
+
+
+def bash_bracket(pattern, i, ends):
+    """bash's reading of the bracket at pattern[i] (glob_translate with bash): (its regular expression, the index of its closing ]) when bash reads it
+    otherwise than fnmatch, ("\\[", i) when bash finds no closing ] (a plain [), else None (fnmatch's reading is bash's). bash reads [^...] as [!...], and
+    inside a bracket [:NAME:] as a POSIX class, [=c=] as the characters equivalent to c and [.c.] as a collating element, in none of which a ] closes the
+    bracket. A class is read by its characters, those past ASCII added for the classes a locale may widen (WIDE_CLASSES); an equivalence or collating
+    form, a class bash does not know, and a negated bracket holding any form are read as any character, so that the match is never narrower than
+    bash's. ends: the end of each :] =] .] searched for, by the position the
+    search started from or -1 when none is left (a failed search is never repeated, so a run of [: costs its length), and the places a scan that found
+    no closing ] walked (a later scan that reaches one of them finds none either)."""
+    n, j = len(pattern), i + 1
+    neg = j < n and pattern[j] in "!^"
+    if neg:
+        j += 1
+    caret = neg and pattern[i + 1] == "^"
+    start = j
+    if j < n and pattern[j] == "]":
+        j += 1
+    forms, walked, dead = False, [], ends.setdefault("dead", set())
+    while j < n and pattern[j] != "]":
+        if j in dead:                                        # a scan that found no end went on from here: this one would not find one either
+            j = n
+            break
+        walked.append(j)
+        if pattern[j] == "[" and pattern[j + 1:j + 2] in (":", "=", "."):
+            term = pattern[j + 1] + "]"
+            e = ends.get(term)
+            if e is None or e[0] > j + 2 or -1 < e[1] < j + 2:  # not searched from here, or found before here: search on
+                e = ends[term] = (j + 2, pattern.find(term, j + 2))
+            if e[1] >= 0:
+                forms = True
+                j = e[1] + 2
+                continue
+        j += 1
+    if j >= n:
+        dead.update(walked)                                  # each place is walked by one scan that finds no end, so a run of unclosed brackets costs its length
+        return r"\[", i                                      # no ] closes it: a plain [
+    if not (forms or caret):
+        return None                                          # nothing bash reads differently: fnmatch's reading
+    if not forms:
+        return glob_class("!" + pattern[start:j]), j
+    body, items, k, unsure = pattern[start:j], [], 0, False
+    while k < len(body):
+        if body[k] == "[" and body[k + 1:k + 2] in (":", "=", "."):
+            term = body[k + 1] + "]"
+            e = body.find(term, k + 2)
+            if e >= 0:
+                name = body[k + 2:e]
+                if body[k + 1] == ":" and name in POSIX_CLASSES and not neg:
+                    items.append(POSIX_CLASSES[name] + ("\x80-\U0010ffff" if name in WIDE_CLASSES else ""))
+                else:
+                    unsure = True
+                k = e + 2
+                continue
+        if k + 2 < len(body) and body[k + 1] == "-" and not (body[k + 2] == "[" and body[k + 3:k + 4] in (":", "=", ".")):
+            if body[k] <= body[k + 2]:
+                items.append(re.escape(body[k]) + "-" + re.escape(body[k + 2]))
+            k += 3
+            continue
+        items.append(re.escape(body[k]))
+        k += 1
+    if unsure or neg:
+        return ".", j
+    return ("[%s]" % "".join(items) if items else "(?!)"), j
+
+
+def glob_translate(pattern, bash=False):
+    """(the regular expression of a glob pattern, as fnmatch.translate writes it; the fewest characters a name it matches has), in time linear in the pattern.
+    fnmatch.translate looks for the ] of every [ to the end of the pattern, so a word of brackets that nothing closes (`a[a[a[...`) cost the square of its
+    length, and it merges the empty ranges of a class at a cost of the square of the class (glob_class). Here a [ that no ] closes is a plain [ (as for
+    fnmatch and the shell), a class is translated by glob_class, a run of * is one *, and the stars are joined as fnmatch joins them (an atomic group for
+    each star with the fixed text after it, so no match backtracks). bash: bash's reading of the brackets instead (bash_bracket: [^...], POSIX classes,
+    equivalence and collating forms), which glob_matcher matches beside fnmatch's."""
+    parts, stars, i, n, least = [], [], 0, len(pattern), 0
+    last = pattern.rfind("]")
+    ends = {}                                                # bash_bracket: where each :] =] .] is found after a position (a failed search is not repeated)
+    while i < n:
+        c = pattern[i]
+        if c == "*":
+            stars.append(len(parts))
+            parts.append("*")
+            while i < n and pattern[i] == "*":
+                i += 1
+            continue
+        if c == "?":
+            parts.append(".")
+        elif c == "[":
+            read = bash_bracket(pattern, i, ends) if bash else None
+            if read:                                         # [^...], [[:class:]], [[=c=]], [[.c.]]: bash's syntax, which fnmatch does not know
+                regex, i = read
+                parts.append(regex)
+            else:
+                j = i + 1
+                if j < n and pattern[j] == "!":
+                    j += 1
+                if j < n and pattern[j] == "]":
+                    j += 1
+                if last < j:                                 # no ] after it closes it: a plain [
+                    parts.append(r"\[")
+                else:
+                    e = pattern.find("]", j)
+                    parts.append(glob_class(pattern[i + 1:e]))
+                    i = e
+        else:
+            k = i
+            while k < n and pattern[k] not in "*?[":
+                k += 1
+            parts.append(re.escape(pattern[i:k]))
+            least += k - i
+            i = k
+            continue
+        least += 1
+        i += 1
+    if not stars:
+        return r"(?s:%s)\Z" % "".join(parts), least
+    out = parts[:stars[0]]
+    for a, b in zip(stars, stars[1:]):
+        out += ["(?>.*?"] + parts[a + 1:b] + [")"]
+    out += [".*"] + parts[stars[-1] + 1:]
+    return r"(?s:%s)\Z" % "".join(out), least
+
+
+@functools.lru_cache(maxsize=1024)
+def glob_matcher(pattern):
+    """The match function of a glob pattern for one name, true for a name fnmatch.fnmatchcase matches and for one bash matches (its [^...], POSIX classes,
+    equivalence and collating forms: glob_translate with bash), or None when no name matches it (it needs more characters than NAME_MAX). Its translation
+    costs the length of the pattern (glob_translate), and the budget is read before each pattern is compiled; a pattern is compiled once (the walk, the
+    protected roots and the records of the run ask about the same ones)."""
+    tick()
+    readings = [glob_translate(pattern)]
+    if "[" in pattern and any(c in pattern for c in "^:=."):
+        tick()
+        readings.append(glob_translate(pattern, True))
+    found = [re.compile(regex).match for regex, least in dict.fromkeys(readings) if least <= NAME_MAX]
+    if not found:
+        return None
+    if len(found) == 1:
+        return found[0]
+    return lambda name: found[0](name) or found[1](name)
+
+
+def glob_match(name, pattern):
+    """fnmatch.fnmatchcase(name, pattern) for a name of a directory entry (at most NAME_MAX characters), in time linear in the pattern (glob_matcher)."""
+    match = glob_matcher(pattern)
+    return match is not None and match(name) is not None
 
 
 def extglob_as_glob(b):
@@ -4193,7 +4640,9 @@ def skill_refusal(call):
     fp = call.path
     if call.kind == "write":
         root = protected(resolve(call.cwd, fp)) if fp else None
-        return refusal_text(call.name, fp, root) if root else None
+        if root:
+            return refusal_text(call.name, fp, root)
+        return many_names(call.name, fp, os.path.join(call.cwd, os.path.expanduser(fp))) if fp else None     # a second name of a file is that file (hard_linked)
     if call.kind in ("read", "search"):                  # the read tools: the signing key, alone or in a directory the search reaches
         full = resolve(call.cwd, fp) if fp else ""
         return key_refusal_text(call.name, fp) if full and (is_key(full) or (call.kind == "search" and below_key_dir(full))) else None
@@ -4299,6 +4748,20 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
                     why = bash_skill_refusal(inner, [at], depth + 1, assigned, verbs)
                     if why:
                         return why
+                why = session_refusal(prog, rest)
+                if why:
+                    return why
+                for text, readable, what in handed_strings(seg):   # split --filter, tar --to-command, watch, flock -c, trap, git rebase --exec ...: read as sh -c reads its string
+                    if not readable:
+                        return OwnReason("%s hands a shell a command line that a command substitution builds (%s), which the guard cannot read, so it is not "
+                                         "available to an agent; write the command out, or single-quote it so that the substitution runs inside the string" % (what, text))
+                    if depth >= 3:
+                        return OwnReason("%s hands a shell a command line more than three shells deep, which the guard does not read, so it is not available to an "
+                                         "agent; write the command out" % what)
+                    for t in with_assigned(text, assigned):         # the values the line gives its variables put in; a name it does not give stays a word the rules read as unknown
+                        why = bash_skill_refusal(as_program(t), [at], depth + 1, assigned, verbs)
+                        if why:
+                            return why
                 if prog in SHELLS or prog in SOURCES:            # its program on its standard input, or in a file this line writes: read again what the line shows of it
                     fed, unread = program_fed(ps, n, at)
                     if unread or (fed and depth >= 3):
@@ -4323,6 +4786,9 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
                 if why:
                     return why
             why = protected_write(toks, i, at, assigned) or key_read(toks, i, at, assigned)       # redirections alone, or in front of a program, write and read too
+            w = next((k for k in range(min(i, len(toks))) if os.path.basename(toks[k]) in KEY_WHOLE and not assignment(toks[k])), None)
+            if not why and w is not None:
+                why = key_read(toks, w, at, assigned)            # and with the wrapper as the program: its words read for the key as they were before it was a wrapper
             if why:
                 return why
     return unreadable_project_verb(command)
@@ -4436,6 +4902,192 @@ def shell_string(prog, rest):
     else:
         return None
     return as_program(text)
+
+
+STRING_OPTIONS = {                                           # program: (short options, long options) whose value is a command line a shell runs
+    "split": ((), ("--filter",)),
+    "tar": (("I", "F"), ("--to-command", "--use-compress-program", "--info-script", "--new-volume-script", "--rsh-command", "--rmt-command")),
+    "script": (("c",), ("--command",)),
+    "su": (("c",), ("--command", "--session-command")),
+    "runuser": (("c",), ("--command", "--session-command")),
+    "flock": (("c",), ("--command",)),
+    "nc": (("c", "e"), ("--exec", "--sh-exec", "--lua-exec")),
+}
+for _alias, _name in (("gtar", "tar"), ("bsdtar", "tar"), ("ncat", "nc"), ("netcat", "nc")):
+    STRING_OPTIONS[_alias] = STRING_OPTIONS[_name]
+GIT_STRING_OPTIONS = {"rebase": (("x",), ("--exec",)), "difftool": (("x",), ("--extcmd",)),
+                      "filter-branch": ((), ("--env-filter", "--tree-filter", "--index-filter", "--parent-filter", "--msg-filter", "--commit-filter", "--tag-name-filter"))}
+JOINERS = {"watch", "parallel", "sem"}                       # wrappers that join the words after their options into a command line a shell runs (watch without -x)
+STRING_ENV = {"PAGER", "EDITOR", "VISUAL", "MANPAGER", "LESSOPEN", "LESSCLOSE"}   # an assignment in front of a program: a command line it may run (git, man, less)
+TERMINALS = {"tmux", "screen", "dtach", "abduco", "byobu", "zellij"}   # run a command in a terminal session, or type into one, where the guard never reads it
+TMUX_READ = {"ls", "list-sessions", "list-windows", "lsw", "list-panes", "lsp", "list-clients", "lsc", "list-buffers", "lsb", "list-commands", "lscm", "list-keys",
+             "lsk", "has-session", "has", "display-message", "display", "capture-pane", "capturep", "show-options", "show", "show-environment", "showenv",
+             "show-messages", "showmsgs", "info", "server-info", "-V"}
+SCHEDULERS = {"at", "batch", "crontab"}                        # run a command later, read from their input or a file: the guard never reads it
+EDITORS = {"vi", "vim", "nvim", "ex", "view", "vimdiff", "gvim", "rvim", "evim"}   # -c CMD, --cmd CMD, +CMD, -S FILE, -s FILE run editor commands, and an editor command can run a shell
+
+
+def option_strings(words, shorts, longs):
+    """[(value, expands)] of the options in words (lex words: (text, whether the shell expands it)) whose value is a command line: a long one as --name=V,
+    --name V or an abbreviation of it (GNU getopt), a short one at the end of a cluster with V the next word (-qc V) or glued to it (-cV)."""
+    out, k = [], 0
+    while k < len(words):
+        t, x = words[k]
+        k += 1
+        if t == "--":
+            break
+        if t.startswith("--") and len(t) > 2:
+            name, eq, value = t.partition("=")
+            if any(o == name or (len(name) > 2 and o.startswith(name)) for o in longs):   # getopt_long takes any unique prefix (--f is split's --filter); an ambiguous one runs nothing
+                if eq:
+                    out.append((value, x))
+                elif k < len(words):
+                    out.append(words[k])
+                    k += 1
+            continue
+        if t.startswith("-") and len(t) > 1:
+            for j, c in enumerate(t[1:], 1):
+                if c in shorts:
+                    if t[j + 1:]:
+                        out.append((t[j + 1:], x))
+                    elif k < len(words):
+                        out.append(words[k])
+                        k += 1
+                    break
+    return out
+
+
+def split_file(words):
+    """The glob of the name split gives FILE for its --filter command: the files it would write without the filter (split_targets), PREFIX*."""
+    plain, k = [], 0
+    while k < len(words):
+        t = words[k][0]
+        name = t.split("=")[0]
+        if t.startswith("--") and len(name) > 2 and "--filter".startswith(name):
+            k += 1 if "=" in t else 2
+            continue
+        plain.append(t)
+        k += 1
+    dests = [d for _, d in split_targets("split", plain)]
+    return dests[0] if len(dests) == 1 else "*"
+
+
+def handed_strings(seg):
+    """[(text, readable, what)]: the command lines the segment hands a shell beside sh -c and eval (shell_string): the values of STRING_OPTIONS of a wrapper
+    or of the program, git rebase --exec, difftool --extcmd, filter-branch --*-filter, submodule foreach and bisect run, trap's command, make's SHELL=,
+    socat's EXEC: and SYSTEM: addresses, PAGER, EDITOR and the like (STRING_ENV) assigned in front of a program, the words after a joining wrapper (JOINERS:
+    watch without -x, parallel and sem up to :::) and a program word with a blank in it (sudo -s 'CMD', parallel 'CMD'), and the string of sh -c and eval
+    when the outer shell expands it. readable is False when a command substitution the outer shell runs builds the text: what it holds cannot be read. A
+    variable is no such case: the callers put in the values the line gives it (with_assigned), and a name it does not give stays a word the rules read as
+    unknown, as in any command. The words are the shell's (lex), the program is found past assignments and wrappers (skip_wrappers)."""
+    words = list(lex(seg))
+    names = [w for w, _ in words]
+    if not names:
+        return []
+    i = skip_wrappers(list(names))[0]
+    out = []
+
+    def add(text, x, what):
+        readable = not (x and ("$(" in text or "`" in text))     # a substitution the outer shell runs builds it; a variable is put in or stays an unknown word
+        out.append((text, readable, what))
+    for k in range(min(i + 1, len(names))):
+        name = os.path.basename(names[k])
+        rest = words[k + 1:]
+        if k < i and not (name == "runuser" and not any(t in ("-u", "--user") or t.startswith("--user=") for t in names[k + 1:i])):
+            rest = words[k + 1:i + 1]                            # a wrapper's own words end at its program (flock f cc -c X: the -c is cc's); the program word stays, the
+                                                                  # string of flock -c that skip_wrappers takes for the program (runuser USER -c CMD has no program: all of it)
+        if name in STRING_OPTIONS:
+            for v, x in option_strings(rest, *STRING_OPTIONS[name]):
+                if name == "split":                               # split sets FILE to the name the piece would have had: PREFIX and a suffix
+                    v = re.sub(r"\$(?:\{FILE\}|FILE\b)", split_file(rest), v)
+                add(v, x, "%s option" % name)
+            if name in ("tar", "gtar", "bsdtar"):                # --checkpoint-action=exec=CMD (dot, echo, bell, ttyout=... run nothing)
+                for v, x in option_strings(rest, (), ("--checkpoint-action",)):
+                    if v.startswith("exec="):
+                        add(v[5:], x, "tar --checkpoint-action")
+        if name in JOINERS and k < i:
+            between = names[k + 1:i]
+            if name != "watch" or not any(t in ("-x", "--exec") or re.match(r"^-[a-z]*x", t) for t in between):
+                tail = words[i:]
+                if name != "watch":
+                    tail = tail[:next((j for j, (t, _) in enumerate(tail) if t.startswith(":::")), len(tail))]
+                if tail:
+                    add(" ".join(t for t, _ in tail), any(x for _, x in tail), name)
+    if i < len(names) and re.search(r"\s", names[i]):
+        add(" ".join(names[i:]), any(x for _, x in words[i:]), "a program word with a blank")
+    for t, x in words[:i]:
+        m = ASSIGNMENT.match(t)
+        if m and m.group(1) in STRING_ENV:
+            add(t[m.end():], x, m.group(1))
+    if i >= len(names):
+        return out
+    prog, rest = os.path.basename(names[i]), words[i + 1:]
+    if prog in SHELLS or prog == "eval":                     # sh -c STRING and eval are read by shell_string; here a string the outer shell expands, read with the values the line gives
+        given = rest if prog == "eval" else next((rest[j + 1:j + 2] for j, (t, _) in enumerate(rest) if SHELL_C.match(t)), [])
+        if given and any(x for _, x in given):
+            add(" ".join(t for t, _ in given), True, prog if prog == "eval" else prog + " -c")
+    elif prog == "trap":
+        args = [w for w in rest if w[0] != "--"]
+        if len(args) > 1 and args[0][0] not in ("", "-") and args[0][0] not in ("-p", "-l"):
+            add(args[0][0], args[0][1], "trap")
+    elif prog in ("make", "gmake"):
+        for t, x in rest:
+            if t.startswith("SHELL="):
+                add(t[6:], x, "make SHELL=")
+    elif prog == "socat":
+        for t, x in rest:
+            m = re.match(r"^(?:EXEC|SYSTEM):(.*)$", t, re.I)
+            if m:
+                add(m.group(1).split(",")[0], x, "socat")
+    elif prog == "git":
+        plain = [t for t, _ in rest]
+        _, k = git_global(plain)
+        sub = plain[k] if k < len(plain) else ""
+        after = rest[k + 1:]
+        if sub in GIT_STRING_OPTIONS:
+            for v, x in option_strings(after, *GIT_STRING_OPTIONS[sub]):
+                add(v, x, "git " + sub)
+        elif sub == "submodule":
+            ops = [w for w in after if not w[0].startswith("-")]
+            if ops and ops[0][0] == "foreach":
+                tail = after[after.index(ops[0]) + 1:]
+                tail = [w for w in tail if w[0] not in ("--recursive", "-q", "--quiet")]
+                if tail:
+                    add(" ".join(t for t, _ in tail), any(x for _, x in tail), "git submodule foreach")
+        elif sub == "bisect" and after[:1] and after[0][0] == "run" and after[1:]:
+            add(" ".join(t for t, _ in after[1:]), any(x for _, x in after[1:]), "git bisect run")
+    return out
+
+
+def session_refusal(prog, rest):
+    """The reason a terminal session (TERMINALS), a scheduler (SCHEDULERS) or an editor given commands (EDITORS) is refused, or None: what it runs is typed
+    into a terminal, run later or written in the editor's own language, and the guard reads none of it. tmux may list and show (TMUX_READ), screen list its
+    sessions (-ls), crontab list the table (-l), at list or remove jobs (-l, -r, -d)."""
+    if prog == "tmux":
+        k = 0
+        while k < len(rest) and rest[k].startswith("-") and rest[k] not in ("-V",):
+            if rest[k] == "-c":
+                break                                            # tmux -c CMD runs CMD with the shell
+            k += 2 if rest[k] in ("-L", "-S", "-f", "-T") else 1
+        if k < len(rest) and rest[k] in TMUX_READ:
+            return None
+        return OwnReason("tmux %s runs a command in a terminal session, or types into one, where the guard never reads it, and is not available to an agent; "
+                         "run the command itself" % " ".join(rest[k:k + 1]) if rest[k:k + 1] else "tmux starts a terminal session where the guard never reads what runs, "
+                         "and is not available to an agent; run the command itself")
+    if prog in TERMINALS:
+        if prog == "screen" and any(t in ("-ls", "-list", "-v", "-version", "--version", "-h", "--help") for t in rest):
+            return None
+        return OwnReason("%s runs a command in a terminal session, or types into one, where the guard never reads it, and is not available to an agent; run the "
+                         "command itself" % prog)
+    if prog in SCHEDULERS:
+        if (prog == "crontab" and rest[:1] == ["-l"]) or (prog == "at" and rest[:1] and rest[0] in ("-l", "-r", "-d")):
+            return None
+        return OwnReason("%s runs a command later, from a text the guard never reads, and is not available to an agent; run the command itself" % prog)
+    if prog in EDITORS:
+        if any(t in ("-c", "--cmd", "-S", "-s", "-e", "-E", "-es", "-Es") or t.startswith(("+", "--cmd=", "-c")) and not re.match(r"^\+\d*$", t) for t in rest) or prog == "ex":
+            return OwnReason("%s given commands on its command line (-c, --cmd, +CMD, -S, -s, -e) runs editor commands, which can run a shell, that the guard cannot read, "
+                             "and is not available to an agent; edit the file with your file tool" % prog)
+    return None
 
 
 def as_program(text):
@@ -5160,13 +5812,21 @@ def protected_write(toks, i, here, assigned=None):
     elif prog in EXTRACTORS:
         for t in rest:
             cands += [(prog, c) for c in {t, t.split("=", 1)[-1], t[2:] if t.startswith("-") and not t.startswith("--") else t}]
-    if prog == "ln":                                         # ln -s PROT DST; echo x > DST/x: the link is a name the guard has not seen when the write is judged
+    linker = prog if prog in ("ln", "link") or (prog == "cp" and any(LINK_FLAGS.match(t) or t in ("--link", "--symbolic-link") for t in rest)) else None
+    if prog == "rsync":                                      # rsync --link-dest=DIR: the files it makes are hard links of DIR's
+        for k in range(len(rest)):
+            v = option_value(rest, k, ("--link-dest",))
+            root = protected(resolve(here, v), True) if v else None
+            if root and root not in key_dirs():
+                return OwnReason("rsync --link-dest %s makes links to %s (or a directory that holds it), a protected location, under names the guard cannot follow in the "
+                                 "same command line; link to something else" % (v, root))
+    if linker:                                               # ln -s PROT DST; echo x > DST/x (and cp -l|-s|--link, link): the link is a name the guard has not seen when the write is judged
         links, homes, made = link_places(rest, args, here)
         away = any(h != real_dir(here) for h in homes)      # the link is made in another directory, where a word a glob makes is resolved whatever its name
         for a in links:
             tick()
             for one in brace_expand(a):
-                why = unresolved_root("ln", one, here, assigned, True)   # a link to what a variable names: judged as that directory taken whole
+                why = unresolved_root(linker, one, here, assigned, True)   # a link to what a variable names: judged as that directory taken whole
                 if why:
                     return why
                 for word in [one] + glob_words(one, here, None if away else could_take):   # a glob source: each word the shell makes of it, judged as the source written out (h?/skills as hl/skills)
@@ -5174,13 +5834,13 @@ def protected_write(toks, i, here, assigned=None):
                     for h in heres:
                         root = protected(resolve(h, word), True)
                         if root and (root not in key_dirs() or h != here):   # a link to the credentials directory read from here is the signing key's own refusal (key_read), with its own reason
-                            return OwnReason("ln of %s makes a link to %s (or a directory that holds it), a protected location, under a name the guard cannot follow in the same command line; "
-                                             "link to something else" % (a, root))
+                            return OwnReason("%s of %s makes a link to %s (or a directory that holds it), a protected location, under a name the guard cannot follow in the same command line; "
+                                             "link to something else" % (linker if linker != "cp" else "cp with a link option", a, root))
                     name = os.path.basename(word.rstrip("/"))
                     for d in made if name not in ("", ".", "..") else ():
                         root = protected(os.path.join(d, name))   # the link itself: DIR/NAME, made where a skills directory would be
                         if root:
-                            return refusal_text("ln", os.path.join(d, name), root)
+                            return refusal_text(linker, os.path.join(d, name), root)
     for what, dest in cands:
         tick()
         if not dest or dest.startswith("-") and dest != "-":
@@ -5191,6 +5851,9 @@ def protected_write(toks, i, here, assigned=None):
             if why:
                 return why
             full = resolve(here, one)
+            why = hard_linked(what, one, full, here, rest)
+            if why:
+                return why
             if what == "git init" and full == real_dir(os.path.expanduser("~")):
                 return OwnReason("git init in the home directory makes it a repository whose .git/config and hooks the lead's own commands would read; a member does not do it")
             if what == "git config --file" and not in_clone(full):
@@ -5201,6 +5864,57 @@ def protected_write(toks, i, here, assigned=None):
             root = protected(full, takes_whole(what) or what == "find -delete" or over)
             if root:
                 return refusal_text(what, dest, root)
+    return None
+
+
+NAME_ONLY = {"rm", "rmdir", "unlink", "rename", "mv", "ln", "mkdir", "mkfifo", "sed -i", "perl -i", "awk -i inplace", "patch", "tar", "unzip", "find -delete",
+             "install", "flock"}   # they remove or replace a name, or make a new file (install removes the destination first): no other name of the file changes
+
+
+def hard_linked(what, dest, full, here, rest):
+    """The reason a write lands in an existing regular file that has more than one name (a hard link), or None. A write through any name changes the one
+    file, so `printf x > notes.txt`, with notes.txt a second name of a skill's SKILL.md or of a record of the run, changes that file, and no path the
+    guard reads says so; it cannot find the other names (they may be anywhere on the file system), so such a write is refused whatever they are. The file
+    a cp into a directory writes (DIR/NAME) is read too, and so is each file a glob in the target matches. A command that only removes or replaces the
+    name, or makes a new file (NAME_ONLY; git but the file its --output names; rsync but with --inplace or --append; cp --remove-destination), is left: the
+    other names keep the file. Of a cp only the destination is: a source (cp -t DIR SRC, whose SRC write_targets names) is read, not written."""
+    if what in NAME_ONLY or (what.startswith("git ") and not what.endswith(" --output")):
+        return None
+    if what == "rsync" and not any(t == "--inplace" or t.startswith("--append") for t in rest):
+        return None                                          # rsync writes a new file and renames it over the name
+    if what in ("cp", "ditto"):
+        if "--remove-destination" in rest:
+            return None
+        dirs, sources = move_places(rest)
+        if not dirs and not sources:                         # cp -T SRC DEST: DEST is the file written
+            dirs = operands(rest)[-1:]
+        if not any(dest == d or dest in brace_expand(d) for d in dirs):
+            return None
+    paths = [full]
+    if what == "cp" and os.path.isdir(full):
+        dirs, sources = move_places(rest)
+        paths += [os.path.join(full, os.path.basename(s.rstrip("/"))) for s in sources if s.rstrip("/")]
+    if has_glob(dest):
+        paths += [resolve(here, w) for w in glob_words(dest, here)]
+    for p in paths:
+        tick()
+        why = many_names(what, dest, p)
+        if why:
+            return why
+    return None
+
+
+def many_names(what, dest, path):
+    """The reason a write into path lands in an existing regular file that has more than one name (a hard link), or None (hard_linked; the file tools, whose
+    path a symbolic link may stand in: os.stat follows it)."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    if stat.S_ISREG(st.st_mode) and st.st_nlink > 1:
+        return OwnReason("%s on %s writes into a file that has %d names (hard links): a write through one changes them all, and the guard cannot tell "
+                         "whether another is a protected location (a skill, the pack library, credentials, the record of the run); remove the name first "
+                         "(rm %s) and write a new file" % (what, dest, st.st_nlink, path))
     return None
 
 

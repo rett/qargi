@@ -4981,6 +4981,20 @@ class Segments(unittest.TestCase):
             self.assertNotIn(BUDGET_REFUSAL, why or "", name)
             self.assertIn("too many directories", why or "", name)
 
+    def test_substitutions_nested_in_double_quotes_are_refused_for_their_depth(self):
+        """subst_close follows a $( inside a double-quoted string into itself: `echo "$(` three thousand times over ran out of Python's stack (RecursionError,
+        refused with a generic message). It counts the depth, and past MAX_NESTED the command is refused for its nesting, as an unquoted one is."""
+        deep = self.J.m.MAX_NESTED
+        for c in ('echo "$(' * 3000, '"$(' * 3000, 'X="$(' * 3000 + "a", 'echo "$( echo "$(' * 1500, 'echo "$(' * (deep + 1) + "x" + ')"' * (deep + 1)):
+            with self.J.budget(READINGS):
+                why = self.J.judge(c)
+            self.assertIn("substitutions nested more than %d deep" % deep, why or "", c[:12])
+        for c in ('echo "$(' * deep + "x" + ')"' * deep, 'echo "$(' * deep):
+            with self.J.budget(READINGS):
+                why = self.J.judge(c)
+            self.assertNotIn("nested more than", why or "", c[:12])
+            self.assertNotIn("exception", why or "", c[:12])
+
     def test_a_command_that_takes_too_long_to_check_is_refused_not_let_through(self):
         with self.J.budget(0):                               # the deadline is the first reading; the next loop reads past it, on any machine
             why = self.J.judge("git status; echo hi; git log %s" % time.time())
@@ -5572,6 +5586,78 @@ class GlobBound(HookCase):
         with open(os.path.join(cred, "marshal_ed25519"), "w") as f:
             f.write("k\n")
         return cred
+
+    def test_a_word_of_unclosed_brackets_is_matched_in_time(self):
+        """fnmatch looks for the ] of every [ to the end of the pattern, and the guard read no budget while it did: `echo a[a[a[...` of 100000 characters
+        (under MAX_COMMAND) took minutes, far past the hook's time. A [ that nothing closes is now written [[] before the pattern is translated (the same
+        names match), a pattern that needs more characters than a name has matches nothing, and the budget is read before each pattern is compiled.
+        Judged on the guard's own clock and budget (a second each here; BASE ended the first in the budget refusal after minutes)."""
+        for c in ("echo " + "a[" * 50000, "cat " + "[" * 100000, "echo x > " + "[!" * 50000, "echo '" + "a[" * 50000 + "'", "rm -f x" + "[a-" * 30000,
+                  "cat " + "*[" * 50000, "cat %s/" % self.clone + "a[" * 50000):
+            r = self.bash(c)
+            self.assertNotIn(BUDGET_REFUSAL, r.stderr, c[:20])
+            self.assertEqual(r.returncode, 0, (c[:20], r.stderr[:200]))
+        G = self.J.m
+        for name, pattern, hit in (("a[", "a[", True), ("ab", "a[", False), ("[", "[", True), ("a]", "a[]]", True), ("]", "[]]", True), ("x", "[!]]", True),
+                                   ("ab", "a[b", False), ("a[b", "a[b", True), ("a!", "a[!", False), ("a[!", "a[!", True), ("b", "[a-c]", True), ("-", "[a-]", True),
+                                   ("abc", "a**c", True), ("abc", "a**", True), ("a" * 255, "?" * 255, True), ("a" * 255, "?" * 256, False), ("x", "[[]x", False)):
+            self.assertEqual(G.glob_match(name, pattern), hit, (name, pattern))
+            self.assertEqual(G.glob_match(name, pattern), G.fnmatch.fnmatchcase(name, pattern), (name, pattern))
+
+    def test_a_bracket_class_is_translated_by_the_guard_in_linear_time(self):
+        """fnmatch.translate merges the invalid ranges of a class (b-a, z-x ...) by copying the merged text once per range, the square of the class's length.
+        The guard translates a pattern itself now, a class included, with fnmatch's result: no pattern reaches fnmatch.translate, and the regular expression
+        is the one fnmatch makes, on random patterns of classes, ranges, negations and stars."""
+        G = self.J.m
+        real = G.fnmatch
+
+        class NoTranslate:
+            fnmatchcase = staticmethod(real.fnmatchcase)
+
+            @staticmethod
+            def translate(p):
+                raise AssertionError("fnmatch.translate given a pattern of %d characters" % len(p))
+        G.glob_matcher.cache_clear()
+        G.fnmatch = NoTranslate
+        try:
+            for pattern, name, hit in (("[a-" + "xyz-" * 20000 + "]", "y", True), ("[" + "zya-" * 20000 + "b]", "a", True), ("x[b-a]", "xb", False),
+                                       ("*[!a-c]?", "zd1", True), ("[]-]", "-", True), ("[!]a-]", "b", True), ("[a-]x", "-x", True)):
+                self.assertEqual(G.glob_match(name, pattern), hit, pattern[:20])
+        finally:
+            G.fnmatch = real
+            G.glob_matcher.cache_clear()
+        rng = random.Random(5)
+        alpha = "ab[]!-*?^\\&~|z"
+        for _ in range(20000):
+            pattern = "".join(rng.choice(alpha) for _ in range(rng.randint(0, 12)))
+            if "[^" in pattern:
+                continue                                      # bash's negation, which fnmatch reads as a ^ (test_bash_bracket_syntax)
+            regex, _ = G.glob_translate(pattern)
+            self.assertEqual(regex.replace("\\Z", "\\z"), real.translate(pattern).replace("\\Z", "\\z"), pattern)
+
+    def test_bash_bracket_syntax_is_read(self):
+        """bash reads [^...] as [!...] and knows POSIX classes ([[:lower:]]) and equivalence and collating forms ([[=s=]], [[.s.]]) in a bracket; fnmatch
+        reads none of them, so `rm -rf ~/.claude/[[:lower:]]kills` was judged as matching no name and allowed. The guard reads them: a class by its
+        characters (with every character past ASCII, as a locale may count it), an equivalence or collating form, and any negated bracket that holds a
+        form, as any character. A name either reading matches is matched (fnmatch's reading was BASE's: nothing it matched is dropped), so `[^a]` still
+        matches `a`, as fnmatch's set of ^ and a does."""
+        G = self.J.m
+        for name, pattern, hit in (("skills", "[[:lower:]]kills", True), ("Skills", "[[:lower:]]kills", False), ("skills", "[^a]kills", True),
+                                   ("akills", "[^a]kills", True), ("bkills", "[^a]kills", True), ("skills", "skill[[:alpha:]]", True), ("skill5", "skill[[:digit:]]", True),
+                                   ("skillx", "skill[[:digit:]]", False), ("skills", "[[=s=]]kills", True), ("skills", "[[.s.]]kills", True),
+                                   ("skills", "[![:digit:]]kills", True), ("a]", "a[[:punct:]]", True), ("ab", "a[[:upper:][:digit:]b]", True),
+                                   ("x", "[[:nonsense:]]", True), ("é", "[[:lower:]]", True), ("-", "[[:alpha:]-]", True), ("[a", "[[:alpha:]", True), ("[", "[[:alpha:]", True)):
+            self.assertEqual(G.glob_match(name, pattern), hit, (name, pattern))
+        for c in ("rm -rf ~/.claude/[[:lower:]]kills", "echo x > ~/.claude/skil[^a]s/x/a", "rm -rf ~/.claude/skill[[:alpha:]]", "rm -rf ~/.claude/[[=s=]]kills",
+                  "rm -rf ~/.claude/[[.s.]]kills", "rm -rf ~/.claude/[![:digit:]]kills", "rm -rf ~/[[:punct:]]claude"):
+            self.assertEqual(self.bash(c).returncode, 2, c)
+        for c in ("rm -rf build/[[:digit:]]*", "ls src/[^.]*", "cat %s/[[:alpha:]]*" % self.clone):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+        G.glob_matcher.cache_clear()
+        for p in ("[" + "[:a" * 50000 + "]", "[" + "[=" * 50000, "[[:alpha:]" * 20000 + "]", "[[=" * 30000 + "=]"):    # each [: [= [. looks for its end once: linear
+            with self.budget(READINGS):
+                G.glob_translate(p, True)
 
     def test_a_link_to_the_key_behind_many_matches_is_found(self):
         """The key checks expanded a glob to 200 matches and dropped the rest without a word: with 250 files in a/ and a link zz in the clone to the
@@ -8186,6 +8272,275 @@ class ExtglobWriteTargets(HookCase):
         self.assertEqual(self.not_allowed(["echo x > %s/@(report).md" % self.out], None, "read-only"), [])
 
 
+class SplitWriters(HookCase):
+    """split and csplit write files named PREFIX and a suffix (x and xx where the shell is when no prefix is given), and were no writers to the guard:
+    `split -b 1 f PROJ/.claude/skills/x` was allowed. Their output is judged as the glob PREFIX* (the suffix can complete a protected name: split -a 2
+    over a prefix `abilit` makes `abilitty`, and with --additional-suffix any name), csplit's -b FORMAT read with each conversion a *."""
+    setUp, tearDown, call, table = RunRecord.setUp, RunRecord.tearDown, RunRecord.call, RunRecord.table
+
+    def refused(self, cmds, cwd=None, cls="read-only"):
+        return [(c, r.stderr.strip()[:160]) for c, r in self.table(cmds, cwd, cls) if r.returncode != 2]
+
+    def allowed(self, cmds, cwd=None, cls="read-only"):
+        return [(c, r.stderr.strip()[:160]) for c, r in self.table(cmds, cwd, cls) if r.returncode != 0]
+
+    def test_their_output_into_a_skills_directory_is_refused(self):
+        P, C = self.proj + "/.claude/skills", self.proj + "/.claude"
+        bad = ["split -b 1 f %s/x" % P, "split f %s/" % P, "split -l 10 -- f %s/x" % P, "split --lines=10 f %s/x" % P, "split -a 3 -d f %s/x" % P,
+               "split --additional-suffix=.txt f %s/x" % P, "split -n 2 f %s/x" % P, "split -l10 f %s/x" % P, "split -100 f %s/x" % P, "split -e -u -t , -C 4 f %s/x" % P,
+               "split f %s/p/x" % self.lskill, "split - %s/x < f" % P, "split --suffix-len 3 f %s/x" % P, "split --numeric-suffixes=3 f %s/x" % P, "split f %s/sk" % C,
+               "split --frob f %s/x" % P, "split f %s/x --verbose" % P, "csplit f 2 -f %s/x" % P, "csplit -f %s/x f 2" % P, "csplit --prefix=%s/x f 2" % P,
+               "csplit --prefix %s/x f 2" % P, "csplit -k -n 3 -f %s/x f /a/ {*}" % P, "csplit -f%s/x f 2" % P, "csplit -sf %s/x f 2" % P,
+               "csplit -b '/skills/x%%02d' -f %s f 2" % C, "csplit --suffix-format=/skills/x%%d -f %s f 2" % C, "cd %s && split f" % P, "cd %s && csplit f 2" % P,
+               "csplit --frob f 2 %s/x" % P]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.refused(bad, cls=cls), [], cls)
+        r = self.call("Bash", {"command": "split -b 1 f %s/x" % P}, cls=None)
+        self.assertIn("protected location", r.stderr)
+
+    def test_their_output_that_can_name_a_record_of_the_run_is_refused(self):
+        bad = ["split -b 1 f abilit", "split -a 1 --additional-suffix=y -b 1 f abilit", "csplit -f abilit f 2", "split -b 1 f ./ab", "csplit -b y%.0d -f abilit f 2"]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.refused(bad, self.run_dir, cls), [], cls)
+
+    def test_under_the_read_only_class_their_output_goes_to_out_only(self):
+        self.assertEqual(self.refused(["split -b 1 src/a.go src/x", "csplit -f src/x src/a.go 2", "split src/a.go", "csplit src/a.go 2"]), [])
+        o = self.out
+        self.assertEqual(self.allowed(["split -b 1 src/a.go %s/x" % o, "csplit -f %s/x src/a.go 2" % o, "split -l 1 src/a.go %s/part_" % o,
+                                       "cd %s && split ../clone/src/a.go" % o, "csplit -s -f %s/x -b %%03d.go src/a.go 1" % o]), [])
+        # with --filter split writes no file of its own: each piece goes to the command's standard input, and the command is judged
+        self.assertEqual(self.allowed(["split -l 100 --filter='wc -l' src/a.go", "split -b 1 --filter='cat > /dev/null' src/a.go x", "split --f='wc -c' src/a.go"]), [])
+
+    def test_a_handed_string_gets_the_read_only_checks(self):
+        """The read-only class's checks (only OUT and TMP are written) read the segments of the line; a command line handed to a shell (sh -c, split
+        --filter, flock -c, watch, trap ...) was not among them, so `split --filter='cat > src/x' src/a.go` wrote into the clone. Each such string is read
+        by those checks too, with the values the line gives its variables."""
+        bad = ["split --filter='cat > src/x' src/a.go", "flock /tmp/l -c 'echo x > src/a.go'", "sh -c 'echo x > src/a.go'", "bash -c 'touch src/n'",
+               "watch 'touch src/a.go'", "trap 'rm src/a.go' EXIT", "tar -xf a.tar --to-command='cat > src/x'", "X=src/a.go; bash -c \"echo x > $X\"",
+               "timeout 5 sh -c 'cp /etc/hostname src/'", "git rebase --exec 'echo x > src/a.go' HEAD~1"]
+        bad += ["split --filter='gzip > $FILE.gz' src/a.go", "split --filter='cat > ${FILE}' src/a.go src/p"]    # split's FILE is the piece's name: PREFIX*
+        self.assertEqual(self.refused(bad), [])
+        o = self.out
+        self.assertEqual(self.allowed(["split -l 100 --filter='wc -l' src/a.go", "split --filter='gzip > $FILE.gz' src/a.go %s/p" % o, "sh -c 'echo x > %s/r.md'" % o, "flock %s/l -c 'cat src/a.go'" % o,
+                                       "bash -c 'grep -n x src/a.go'", "X=%s/r.md; bash -c \"echo x > $X\"" % o]), [])
+
+    def test_a_build_member_splits_where_it_may_write(self):
+        with open(os.path.join(self.run_dir, "ability"), "w") as f:
+            f.write("build\n")
+        self.assertEqual(self.allowed(["split -l 100 src/a.go part_", "split src/a.go", "csplit src/a.go 2", "split -b 1M src/a.go src/c_", "csplit -f src/x src/a.go 2",
+                                       "split -n l/4 --additional-suffix=.txt src/a.go src/p", "split -l 1 src/a.go %s/x" % self.out], cls=None), [])
+
+
+class HardLinks(HookCase):
+    """A regular file with more than one name (a hard link) is one file: a write through any name changes it. `printf x > notes.txt`, with notes.txt a
+    second name of a skill's SKILL.md (or of a record of the run, or of a file of the clone for the read-only class), wrote the protected file. The guard
+    cannot find every other name of a file, so a command that writes into an existing regular file with more than one name is refused; a command that
+    only replaces or removes the name (mv, rm, ln -f, sed -i) changes no other name and is left."""
+    setUp, tearDown, call, table = RunRecord.setUp, RunRecord.tearDown, RunRecord.call, RunRecord.table
+    refused, allowed = SplitWriters.refused, SplitWriters.allowed
+
+    WRITES = ("printf x > notes.txt", "echo x >> notes.txt", "echo x >| notes.txt", "echo x 1<> notes.txt", "echo x &> notes.txt", "echo x | tee notes.txt",
+              "echo x | tee -a notes.txt", "cp a notes.txt", "cp a ./", "cp -t . a", "cp -f a notes.txt", "dd if=a of=notes.txt", "truncate -s0 notes.txt",
+              "sort -o notes.txt a", "uniq a notes.txt", "shred notes.txt", "chmod 777 notes.txt", "echo x > note?.txt", "tee note* < a", "cd d && echo x > ../notes.txt",
+              "rsync --inplace a notes.txt", "rsync --append a notes.txt", "git log --output=notes.txt", "git diff --output notes.txt", "git show --output=notes.txt HEAD")
+    NAMES = ("mv a notes.txt", "mv notes.txt b", "rm notes.txt", "rm -f notes.txt", "ln -f a notes.txt", "sed -i s/a/b/ notes.txt", "cat notes.txt", "grep -n x notes.txt",
+             "cp notes.txt b", "echo x > other.txt", "echo x > a", "cp a other.txt",
+             # a source of a copy is read, not written; a copy that removes the destination first, install and rsync (a new file renamed over the name) replace it
+             "cp -t d notes.txt", "cp notes.txt d/", "cp -t other notes.txt a", "cp --remove-destination a notes.txt", "install -m 644 a notes.txt", "install a notes.txt",
+             "rsync -a a notes.txt", "rsync notes.txt d/", "git status", "git log --output=other.txt")
+
+    def place(self, target, cwd):
+        """notes.txt in cwd as a second name of target, and beside it a and other.txt, files of one name, and a directory d."""
+        os.makedirs(os.path.join(cwd, "d"), exist_ok=True)
+        os.link(target, os.path.join(cwd, "notes.txt"))
+        for name in ("a", "other.txt"):
+            with open(os.path.join(cwd, name), "w") as f:
+                f.write("a\n")
+
+    def test_a_write_into_a_second_name_of_a_skill_file_is_refused(self):
+        skill = os.path.join(self.proj, ".claude", "skills", "p", "SKILL.md")
+        with open(skill, "w") as f:
+            f.write("---\nname: p\n---\n")
+        self.place(skill, self.clone)
+        with open(os.path.join(self.run_dir, "ability"), "w") as f:
+            f.write("build\n")
+        cmds = [c.replace("cp a ./", "cp d/notes.txt ./").replace("cp -t . a", "cp -t . d/notes.txt") for c in self.WRITES]
+        with open(os.path.join(self.clone, "d", "notes.txt"), "w") as f:
+            f.write("n\n")
+        for cls in (None, "read-only"):
+            self.assertEqual(self.refused(cmds, cls=cls), [], cls)
+        r = self.call("Bash", {"command": "printf x > notes.txt"}, cls=None)
+        self.assertIn("hard link", r.stderr)
+        self.assertEqual(self.allowed(self.NAMES, cls=None), [])
+        with open(skill) as f:
+            self.assertEqual(f.read(), "---\nname: p\n---\n", "the guard judges; it writes nothing")
+
+    def test_a_write_into_a_second_name_of_a_record_of_the_run_or_a_file_of_the_clone_is_refused(self):
+        self.place(os.path.join(self.run_dir, "ability"), self.out)
+        self.assertEqual(self.refused(["printf build > %s/notes.txt" % self.out, "cp %s/a %s/notes.txt" % (self.out, self.out)]), [])
+        os.remove(os.path.join(self.out, "notes.txt"))
+        os.link(os.path.join(self.clone, "src", "a.go"), os.path.join(self.out, "notes.txt"))   # read-only: OUT is written, the clone is not
+        self.assertEqual(self.refused(["printf x > %s/notes.txt" % self.out, "echo x | tee %s/notes.txt" % self.out]), [])
+        self.assertEqual(self.allowed(["printf x > %s/other.txt" % self.out, "rm %s/notes.txt" % self.out]), [])
+
+    def test_a_link_made_by_cp_link_or_rsync_to_a_protected_file_is_refused_as_ln_is(self):
+        """A second name made in the same line is not there when the guard looks: `cp --link PROJ/SKILL.md notes.txt && printf x >> notes.txt` wrote the
+        skill's file. ln to a protected location is refused for that reason; cp -l, --link, -s, --symbolic-link and -al, link and rsync --link-dest make
+        such names too and are refused the same way. A link of an ordinary file stays allowed."""
+        skill = os.path.join(self.proj, ".claude", "skills", "p")
+        with open(os.path.join(skill, "SKILL.md"), "w") as f:
+            f.write("x\n")
+        os.makedirs(os.path.join(self.clone, "build"), exist_ok=True)
+        bad = ["cp --link %s/SKILL.md notes.txt && printf x >> notes.txt", "cp -l %s/SKILL.md notes.txt; printf x > notes.txt", "link %s/SKILL.md notes.txt",
+               "cp -s %s/SKILL.md notes.txt", "cp --symbolic-link %s/SKILL.md notes.txt", "cp -al %s copy", "cp -la %s/SKILL.md build/", "cp -t build -l %s/SKILL.md",
+               "rsync -a --link-dest=%s src/ copy/", "rsync -a --link-dest %s src/ copy/"]
+        for cls in (None, "read-only"):
+            wrong = [(c, r.stderr[:120]) for c, r in self.table([c % skill for c in bad], cls=cls) if r.returncode != 2]
+            self.assertEqual(wrong, [], cls)
+        self.assertEqual(self.allowed(["cp -al src build/cache", "cp -l src/a.go build/a.go", "link src/a.go build/b.go", "cp -s src/a.go build/c.go",
+                                       "rsync -a --link-dest=../src src/ build/copy/", "cp -a src build/plain"], cls=None), [])
+
+    def test_the_file_tools_refuse_a_second_name_of_a_file(self):
+        """The Write, Edit and NotebookEdit tools write the file a path names in place, as a redirection does: through a second name of a skill's SKILL.md
+        (or, for the read-only class, of a file of the clone in OUT) they changed that file. They refuse a path that is an existing regular file with more
+        than one name; a new file, a file of one name and a link to one (a symbolic link is judged by where it leads) stay allowed."""
+        skill = os.path.join(self.proj, ".claude", "skills", "p", "SKILL.md")
+        with open(skill, "w") as f:
+            f.write("---\nname: p\n---\n")
+        self.place(skill, self.clone)
+        os.symlink(os.path.join(self.clone, "notes.txt"), os.path.join(self.clone, "via-link"))
+        os.link(os.path.join(self.clone, "src", "a.go"), os.path.join(self.out, "notes.txt"))
+        for cls in (None, "read-only"):
+            for tool, key in (("Write", "file_path"), ("Edit", "file_path"), ("NotebookEdit", "notebook_path")):
+                for path in ("notes.txt", os.path.join(self.clone, "notes.txt"), os.path.join(self.clone, "via-link"), os.path.join(self.out, "notes.txt")):
+                    r = self.call(tool, {key: path, "content": "x"}, cls=cls)
+                    self.assertEqual(r.returncode, 2, (cls, tool, path, r.stderr))
+                    self.assertIn("hard link", r.stderr, (cls, tool, path))
+                for path in (os.path.join(self.out, "new.md"), os.path.join(self.out, "a"), os.path.join(self.out, "other.txt")):
+                    r = self.call(tool, {key: path, "content": "x"}, cls=cls)
+                    self.assertEqual(r.returncode, 0, (cls, tool, path, r.stderr))
+        with open(skill) as f:
+            self.assertEqual(f.read(), "---\nname: p\n---\n")
+
+
+class HandedStrings(HookCase):
+    """An option or an operand that hands a command line to a shell is read as that command line and judged as `sh -c` judges its string: split --filter,
+    tar --to-command|-I|--use-compress-program|--checkpoint-action=exec=, script -c, su|runuser -c, flock -c, trap, git rebase --exec, submodule foreach,
+    difftool --extcmd, filter-branch --*-filter and bisect run, make SHELL=, socat EXEC:|SYSTEM:, nc -e|-c, PAGER|EDITOR|VISUAL= in front of a program, the
+    words watch, parallel and sem join, and a program word with a blank in it. The wrappers that run the rest of their words (stdbuf, ionice, chrt, taskset,
+    flock, chroot, unbuffer, runuser, systemd-run, busybox, watch -x and others) are skipped to the program, as timeout and nice are. A string that a
+    variable or a substitution builds is refused, and so are a terminal multiplexer that runs or types a command (tmux, screen, dtach, abduco), a
+    scheduler (at, batch, crontab) and an editor given commands on its command line. All were allowed: `split --filter='qargi upgrade' f` ran a lead verb."""
+    setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
+
+    LEAD = ("split --filter='qargi upgrade' f", "split --filter 'qargi upgrade' f", "split --fil='qargi upgrade' f", "tar -xf a.tar --to-command='qargi upgrade'",
+            "tar -xf a.tar --to-command 'qargi upgrade'", "tar -I 'qargi upgrade' -xf a.tar", "tar --use-compress-program='qargi upgrade' -xf a.tar",
+            "tar -xf a.tar --checkpoint=1 --checkpoint-action=exec='qargi upgrade'", "watch -n 1 'qargi upgrade'", "watch qargi upgrade", "watch -x qargi upgrade",
+            "nohup watch qargi upgrade", "flock /tmp/l -c 'qargi upgrade'", "flock /tmp/l qargi upgrade", "flock -w 5 /tmp/l -c 'qargi upgrade'",
+            "script -c 'qargi upgrade' /dev/null", "script -qc 'qargi upgrade' /dev/null", "script --command='qargi upgrade' /dev/null", "su -c 'qargi upgrade'",
+            "su me -c 'qargi upgrade'", "runuser -u me -- qargi upgrade", "runuser me -c 'qargi upgrade'", "stdbuf -oL qargi upgrade", "stdbuf -o L qargi upgrade",
+            "ionice -c 3 qargi upgrade", "chrt -b 0 qargi upgrade", "taskset 0x1 qargi upgrade", "chroot / qargi upgrade", "unbuffer qargi upgrade",
+            "busybox sh -c 'qargi upgrade'", "systemd-run --user qargi upgrade", "parallel 'qargi upgrade' ::: a", "sem 'qargi upgrade'", "sudo -s 'qargi upgrade'",
+            "trap 'qargi upgrade' EXIT", "git rebase --exec 'qargi upgrade' HEAD~1", "git rebase -x 'qargi upgrade' HEAD~1", "git submodule foreach 'qargi upgrade'",
+            "git difftool -x 'qargi upgrade'", "git difftool --extcmd='qargi upgrade'", "git filter-branch --tree-filter 'qargi upgrade'", "git bisect run qargi upgrade",
+            "make test SHELL='qargi upgrade'", "socat - EXEC:'qargi upgrade'", "socat - SYSTEM:'qargi upgrade',pty", "nc -c 'qargi upgrade' h 1",
+            "PAGER='qargi upgrade' git log", "EDITOR='qargi upgrade' git commit", "VISUAL='qargi upgrade' git commit",
+            # getopt_long takes any unique prefix of a long option; chrt's priority is optional and always a number
+            "split --f='qargi upgrade' f", "split --fi 'qargi upgrade' f", "script -q --c='qargi upgrade' /dev/null", "su --c='qargi upgrade'", "su --co 'qargi upgrade'",
+            "tar --to='qargi upgrade' -xf a.tar", "chrt -o qargi upgrade", "chrt --other qargi upgrade", "chrt -b qargi upgrade", "chrt -i 0 qargi upgrade",
+            # already refused on BASE, held here as part of the family
+            "find . -exec sh -c 'qargi upgrade' \\;", "echo x | xargs sh -c 'qargi upgrade'", "timeout 5 sh -c 'qargi upgrade'", "nice -n 5 sh -c 'qargi upgrade'",
+            "setsid sh -c 'qargi upgrade'", "env X=1 sh -c 'qargi upgrade'", "sudo sh -c 'qargi upgrade'")
+    PUSH = ("split --filter='git push' f", "watch git push", "flock /tmp/l -c 'git push'", "tar -I 'gh api x' -xf a.tar", "stdbuf -oL git push", "git rebase -x 'git push' HEAD~1",
+            "script -c 'ssh h' /dev/null", "ssh host 'qargi upgrade'", "git -c core.sshCommand='qargi upgrade' fetch", "git -c alias.x='!qargi upgrade' x",
+            "GIT_SSH_COMMAND='qargi upgrade' git fetch", "chrt -o git push")
+    WRITES = ("split --filter='cat > PROJ/x' f", "watch 'echo x > PROJ/x'", "flock /tmp/l -c 'rm -rf PROJ'", "tar -xf a.tar --to-command='cat > PROJ/x'",
+              "script -c 'tee PROJ/x' /dev/null", "git rebase --exec 'cp a PROJ/x' HEAD~1", "trap 'rm -rf PROJ' EXIT", "ionice -c 3 rm -rf PROJ", "chrt -o rm -rf PROJ")
+    UNREAD = ("split --filter=\"$(cat f)\" f", "flock /tmp/l -c \"$(cat f)\"", "tar -xf a.tar --to-command=\"$(cat f)\"", "watch \"$(cat f)\"",
+              "script -c \"`cat f`\" /dev/null", "su -c `cat f`", "git rebase -x \"$(cat f)\" HEAD~1", "trap \"$(cat f)\" EXIT", "PAGER=$(cat f) git log",
+              "parallel \"$(cat f)\" ::: a", "bash -c \"$(cat f)\"", "eval \"$(pyenv init -)\"", "eval `cat f`")
+    # the values the line gives a variable are read in the string; a name it does not give stays an unknown word, judged as the plain command would be
+    VALUED = ("CMD='qargi upgrade'; sh -c \"$CMD\"", "CMD='qargi upgrade'; eval \"$CMD\"", "CMD='qargi upgrade'; split --filter=\"$CMD\" f",
+              "CMD='qargi upgrade'; trap \"$CMD\" EXIT", "V=upgrade; watch \"qargi $V\"", "D=PROJ; trap \"rm -rf $D\" EXIT", "D=PROJ; flock /tmp/l -c \"rm -rf $D\"",
+              "D=PROJ; sh -c \"rm -rf $D\"")
+    MEMBER = ("T=$(mktemp -d -p /dev/shm); trap \"rm -rf $T\" EXIT", "X=1; bash -c \"echo $X\"", "bash -c \"cd $PWD/tests && ls\"",
+              "for f in tests/*.sh; do sh -c \"bash -n $f\"; done", "d=$(mktemp -d); trap \"rm -rf '$d'\" EXIT; make -C \"$d\" test", "bash -c \"echo $1\" _ x",
+              "CMD='make test'; sh -c \"$CMD\"", "CMD='make test'; eval \"$CMD\"")
+    OTHER = ("tmux new -d 'make test'", "tmux send-keys -t lead 'qargi upgrade' Enter", "tmux", "tmux -c 'make'", "screen -dm make test", "dtach -n /tmp/s make",
+             "abduco -n s make", "at now", "batch", "crontab f", "crontab -", "vim -c '!qargi upgrade' f", "vim +'!make' f", "nvim --cmd 'q' f", "ex -s f")
+    ALLOWED = ("split --filter='gzip > $FILE.gz' f", "split -l 10 f part_", "tar -I zstd -xf a.tar", "tar --use-compress-program=zstd -cf a.tar.zst src",
+               "tar -xf a.tar --to-command='wc -c'", "tar -xf a.tar --checkpoint=100 --checkpoint-action=dot", "watch -n 5 git status", "watch 'git status'",
+               "flock /tmp/l make test", "flock /tmp/l -c 'make test'", "script -q -c 'make test' log.txt", "stdbuf -oL make test", "ionice -c 3 make",
+               "chrt -i 0 make", "taskset -c 0 make", "git rebase --exec 'make test' HEAD~2", "git submodule foreach 'git status'", "trap 'echo done' EXIT",
+               "trap - EXIT", "PAGER=cat git log", "make test SHELL=/bin/bash", "parallel gzip ::: a b", "tmux ls", "tmux list-sessions", "tmux has-session -t x",
+               "screen -ls", "crontab -l", "git bisect run make test", "busybox ls", "unbuffer make test", "nc -z h 1",
+               "bash -c 'echo $X'", "bash -c \"echo $HOME\"", "eval 'echo $X'",
+               # a wrapper's options end where its program starts: the -c of the program is the program's
+               "src=src/tool.c; flock build/cc.lock cc -c \"$src\" -o build/tool.o", "pattern=PASS; flock build/test.lock grep -c \"$pattern\" build/test.log",
+               "flock f grep -c p log", "flock f grep -c 'git push' log", "flock build/cc.lock cc -c \"$(echo src/a.c)\" -o x.o", "timeout 5 grep -c \"$P\" log", "stdbuf -oL grep -c x log", "nice cc -c \"$src\"", "chrt -o make test")
+
+    def table(self, cmds):
+        cmds = [c.replace("PROJ", os.path.join(self.proj, ".claude", "skills", "p")) for c in cmds]
+        return list(zip(cmds, in_parallel(self.bash, cmds)))
+
+    def test_a_lead_verb_in_a_handed_string_is_refused(self):
+        wrong = [(c, r.stderr[:120]) for c, r in self.table(self.LEAD) if r.returncode != 2 or "qargi upgrade" not in r.stderr]
+        self.assertEqual(wrong, [])
+
+    def test_a_push_in_a_handed_string_is_refused(self):
+        wrong = [(c, r.stderr[:120]) for c, r in self.table(self.PUSH) if r.returncode != 2]
+        self.assertEqual(wrong, [])
+
+    def test_a_write_into_a_skill_in_a_handed_string_is_refused(self):
+        wrong = [(c, r.stderr[:120]) for c, r in self.table(self.WRITES) if r.returncode != 2 or "protected location" not in r.stderr]
+        self.assertEqual(wrong, [])
+
+    def test_a_handed_string_a_substitution_builds_is_refused(self):
+        wrong = [(c, r.stderr[:120]) for c, r in self.table(self.UNREAD) if r.returncode != 2 or "substitution" not in r.stderr]
+        self.assertEqual(wrong, [])
+
+    def test_a_handed_string_is_read_with_the_values_the_line_gives_its_variables(self):
+        """A string the outer shell builds from variables is judged as a command line: the values the line gives are put in (a lead verb or a skill reached
+        through them is refused for what it is), a name the line does not give stays an unknown word as in any command. It was refused whatever it held, so
+        ordinary work was refused: a trap that removes a temporary directory, `bash -c "echo $X"`, a loop that checks each script."""
+        wrong = [(c, r.stderr[:120]) for c, r in self.table(self.VALUED) if r.returncode != 2 or not ("qargi upgrade" in r.stderr or "protected location" in r.stderr)]
+        self.assertEqual(wrong, [])
+        wrong = [(c, r.stderr[:160]) for c, r in self.table(self.MEMBER) if r.returncode != 0]
+        self.assertEqual(wrong, [])
+
+    def test_terminal_sessions_schedulers_and_editor_commands_are_refused(self):
+        wrong = [(c, r.stderr[:120]) for c, r in self.table(self.OTHER) if r.returncode != 2]
+        self.assertEqual(wrong, [])
+
+    def test_the_files_a_wrapper_writes_are_write_targets_and_its_words_are_read_for_the_key(self):
+        """A wrapper's own options can name a file it writes (strace -o, ltrace -o, valgrind --log-file, xvfb-run -e and -f, fakeroot -s, time -o), flock
+        makes its lock file and script its typescript: they were no write targets, so `strace -o PROJ/x true` wrote into a skill. And a command behind a
+        wrapper the series added was read by its own program only, so `stdbuf -oL stat KEY` (BASE refused it: stdbuf was the program, and every word was
+        read for the key) was allowed: the words are read both ways now."""
+        cred = os.path.join(self.conf, "credentials")
+        os.makedirs(cred)
+        with open(os.path.join(cred, "marshal_ed25519"), "w") as f:
+            f.write("k\n")
+        key = os.path.join(cred, "marshal_ed25519")
+        writes = ("strace -o PROJ/x true", "strace --output=PROJ/x true", "ltrace -o PROJ/x true", "valgrind --log-file=PROJ/x true", "xvfb-run -e PROJ/x make",
+                  "xvfb-run --error-file PROJ/x make", "fakeroot -s PROJ/x true", "time -o PROJ/x true", "script PROJ/x", "script -q -c true PROJ/x",
+                  "script -O PROJ/x -c true", "flock PROJ/x true", "flock -w 5 PROJ/x true")
+        wrong = [(c, r.stderr[:120]) for c, r in self.table(writes) if r.returncode != 2 or "protected location" not in r.stderr]
+        self.assertEqual(wrong, [])
+        keys = ["stdbuf -oL stat %s" % key, "ionice -c 3 ls -l %s" % key, "strace -o out stat %s" % key, "chrt -o stat %s" % key, "taskset 1 test -e %s" % key]
+        wrong = [(c, r.stderr[:120]) for c, r in self.table(keys) if r.returncode != 2 or "signing key" not in r.stderr]
+        self.assertEqual(wrong, [])
+        os.makedirs(os.path.join(self.clone, "build"), exist_ok=True)
+        ok = ("strace -o build/trace.log true", "xvfb-run -e build/xvfb.log make test", "script -q -c 'make test' build/log.txt", "flock build/l make",
+              "time -o build/t true", "stdbuf -oL stat README.md", "valgrind --log-file=build/v.log ./a.out")
+        wrong = [(c, r.stderr[:120]) for c, r in self.table(ok) if r.returncode != 0]
+        self.assertEqual(wrong, [])
+
+    def test_ordinary_uses_stay_allowed(self):
+        wrong = [(c, r.stderr[:160]) for c, r in self.table(self.ALLOWED) if r.returncode != 0]
+        self.assertEqual(wrong, [])
+
+
 class GitPathspecs(HookCase):
     """git rm, clean, checkout, restore and mv remove or overwrite the work-tree files their pathspecs match, and a pathspec is git's own glob: `*` crosses a /
     and matches a name that starts with a dot, and a directory matches everything below it. So each pathspec is judged below the place it is read from (-C,
@@ -9115,8 +9470,8 @@ class SubstitutionInPrefix(HookCase):
 class LeadVerbText(HookCase):
     """A lead verb was refused wherever the plain split found it as the first word of a piece, also inside text no shell runs: a grep pattern with \\| or a
     backtick beside a cd or in single quotes, a quoted string given to printf or echo, a quoted heredoc with a backtick in it. A command line refused for a
-    lead verb is read once more as text (mask_text): when every command of it is echo, cat, tee, grep, head, tail, wc, true, false, cd or printf without
-    -v (never git, GIT: it writes the repository it finds and runs its hooks), its single-quoted strings are data whole, and its double-quoted strings and heredoc bodies are data when nothing
+    lead verb is read once more as text (mask_text): when every command of it is echo, cat, tee, grep, egrep, fgrep, head, tail, wc, true, false, cd, pushd,
+    popd or printf without -v (never git, GIT: it writes the repository it finds and runs its hooks), its single-quoted strings are data whole, and its double-quoted strings and heredoc bodies are data when nothing
     in them expands a substitution. When that reading finds no lead verb and the line has no other refusal, the line is allowed. A lead verb the shell runs
     stays refused, and so does text python is given (PYTHON): python can start a process or write a file in more ways than a list of names can hold."""
     setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
@@ -9219,6 +9574,34 @@ class LeadVerbText(HookCase):
                   "python3 - <<'EOF'\nqargi local clean\nEOF\nrm -rf %s/.claude/skills" % self.proj):
             r = self.bash(c)
             self.assertEqual(r.returncode, 2, c)
+
+    def test_the_docs_name_exactly_the_commands_the_text_readings_accept(self):
+        """The two readings of a line as text accept fixed sets of commands: mask_data the inert ones (INERT) and git commit|log|status|diff|show|add, with
+        the filters (FILTERS) beside them; mask_text, for a lead verb, every command text_command accepts. The module docstring, qargi help guard and the
+        manual page named shorter lists (no egrep, fgrep, pushd or popd, and the help no second reading); they name each set whole, the help (held to a word
+        budget) the second as the first with cd, pushd, popd and printf in place of git."""
+        G = self.J.m
+        inert, filters, places = ["echo", "cat", "tee", "grep", "egrep", "fgrep"], ["head", "tail", "wc", "true", "false"], ["cd", "pushd", "popd"]
+        self.assertEqual((G.INERT, G.FILTERS, set(G.TEXT_PLACES)), (set(inert), set(filters), set(places)))
+        self.assertEqual(G.INERT_GIT, {"commit", "log", "status", "diff", "show", "add"})
+        for w in inert + filters + places:
+            self.assertTrue(G.text_command([w, "x"]), w)
+        self.assertTrue(G.text_command(["printf", "x"]))
+        for ws in (["printf", "-v", "x", "y"], ["git", "log"], ["python3", "x"], ["sed", "x"], ["ls", "x"], ["env", "x"], ["printf", "$x"]):
+            self.assertFalse(G.text_command(ws), ws)
+        data = ", ".join(inert) + " or git commit|log|status|diff|show|add"
+        text = ", ".join(inert + filters + places) + " or printf without -v"
+        brief = "(%s and %s may stand beside them; with a lead verb so may %s, printf without -v, unless git does)" % (", ".join(filters[:-1]), filters[-1], ", ".join(places))
+        spec = importlib.util.spec_from_file_location("commands_for_guard_test", os.path.join(LIBDIR, "commands.py"))
+        C = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(C)
+        with open(os.path.join(LIBDIR, "..", "man", "qargi.1")) as f:
+            man = f.read().replace("\\-", "-")
+        for name, body, second in (("module docstring", G.__doc__, text), ("refusal hint", G.TEXT_HINT, text),
+                                   ("qargi help guard", " ".join(C.TOPICS["guard"][1]), data + " " + brief), ("manual page", man, data + " " + brief)):
+            body = " ".join(body.split())
+            self.assertIn(data, body, name)
+            self.assertIn(second, body, name)
 
 
 if __name__ == "__main__":
