@@ -240,12 +240,21 @@ step_exec() {   # step_exec PGIDFILE TIMEOUT COMMAND...
   exec timeout -k 5 "$t" "$@"
 }
 # the linter, in batches of twenty files through xargs, $SC_JOBS at a time, one log per batch: the output of a failed batch is
-# printed whole, after all have ended
+# printed whole, after all have ended. A word of the step that names no file (a glob that matches nothing, or a name that is not
+# there) fails the step before anything is linted: the shell would pass the word itself on.
 run_shellcheck() {
-  local -a files; local rc f any=0
+  local -a files words names; local rc f w any=0
+  read -ra words <<<"${1#shellcheck -x -S warning }"
   # the globs of the step expand here
-  # shellcheck disable=SC2206
-  files=(${1#shellcheck -x -S warning })
+  shopt -s nullglob
+  for w in "${words[@]}"; do
+    # shellcheck disable=SC2206
+    names=($w)
+    # a glob expands to names that are there; a name without a glob character stays as it is, there or not
+    { [ "${#names[@]}" -gt 0 ] && [ -e "${names[0]}" ]; } || { shopt -u nullglob; echo "shellcheck: $w names no file (in the step: $1)"; return 1; }
+    files+=("${names[@]}")
+  done
+  shopt -u nullglob
   mkdir -p "$SC_DIR"
   printf '%s\0' "${files[@]}" | xargs -0 -n 20 -P "$SC_JOBS" sh -c 'shellcheck -x -S warning "$@" > "$0/$$.log" 2>&1 || { echo failed >> "$0/$$.failed"; exit 1; }' "$SC_DIR"
   rc=$?

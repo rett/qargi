@@ -11,6 +11,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The plan of `qargi packs apply --target` writes its token files through a temporary file renamed over them, and exits non-zero naming the file when a write fails, where it used to leave the file cut short; `qargi skill accept` and `qargi skill unaccept` use the same writer and say `cannot write` with the path of `accepted.json`, which stays as it was.
 - `qargi discover install` writes the member definitions it adds an agent tool to, and the draft of a tool pack, through a temporary file renamed over the file: a write that fails exits non-zero, names the file and leaves it as it was, where it used to leave it cut short.
 - `qargi project remove` rewrites `agents.json` with every write checked: a rewrite that fails stops the removal with `agents.json` as it was and no `agents.json.tmp` left beside it.
+- A shellcheck step of the suite whose glob matches no file (or whose plain name is not there) fails with `shellcheck: WORD names no file` before anything is linted, and `tests/test_ci.py` checks that the steps together lint exactly `lib/*.sh`, `lib/conformance/*.sh`, `bin/qargi`, `install.sh` and `tests/*.sh`, so a `tests/t*.sh` that is no `test_` file is no longer left unlinted unnoticed.
 
 ## [0.3.18] - 2026-12-03
 
