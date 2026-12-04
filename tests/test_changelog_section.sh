@@ -147,6 +147,42 @@ from release_layout import headings_of_level as h
 t = "## a\n~~~\n## b\n~~~\n````\n```\n## c\n```\n````\n    ```\n## d\n"
 sys.exit(0 if [x[1] for x in h(t, 2)] == ["## a", "## d"] and h(t, 2)[1][0] == t.index("## d") else 1)
 P
+# a fence opened on a list-item or block-quote line belongs to that container: its closer, indented to the item's content, closes it and opens nothing, so the dated
+# heading after it is found (the closer was read as an opener that hid the rest of the file); a line that leaves the container ends the fence with it
+python3 -I - "$PWD/lib" <<'P' && ok "released_span: a fence on a list-item or block-quote line is closed in its container, and the dated heading after it is found at its own offset" || no "released_span with fences in containers"
+import sys
+sys.path.insert(0, sys.argv[1])
+from release_layout import released_span, headings_of_level, DEFAULT_RELEASED
+cases = [
+    "- ~~~sh\n  echo hello\n  ~~~\n\n## [0.3.18] - 2026-12-04\n- notes\n",
+    "- ```sh\n  echo hello\n  ```\n\n## [0.3.18] - 2026-12-04\n- notes\n",
+    "1. ~~~\n   ## [0.3.18] - 2026-01-01\n   ~~~\n\n## [0.3.18] - 2026-12-04\n- notes\n",
+    "* ````\n  ```\n  ````\n\n## [0.3.18] - 2026-12-04\n- notes\n",
+    "- a\n  - ~~~\n    x\n\n    ~~~\n## [0.3.18] - 2026-12-04\n- notes\n",
+    "> ~~~\n> ## [0.3.18] - 2026-01-01\n> ~~~\n\n## [0.3.18] - 2026-12-04\n- notes\n",
+    "> - ~~~\n>   x\n>   ~~~\n\n## [0.3.18] - 2026-12-04\n- notes\n",
+    "- ~~~\n  x\n## [0.3.18] - 2026-12-04\n- notes\n",
+    "> ~~~\n> x\n\n## [0.3.18] - 2026-12-04\n- notes\n",
+    "- ~~~sh\r\n  echo hello\r\n  ~~~\r\n\r\n## [0.3.18] - 2026-12-04\r\n- notes\r\n",
+]
+bad = []
+for t in cases:
+    s = released_span(t, DEFAULT_RELEASED, "0.3.18")
+    if s is None or s[0] != t.index("\n## ") + 1 or t[s[1]:s[2]].strip() != "- notes" or [o for o, _ in headings_of_level(t, 2)] != [s[0]]:
+        bad.append((t, s))
+# the cases of a top-level fence still hold: a tilde fence and a four-backtick fence hide their example; backticks indented four spaces are code
+t = "~~~\n## [0.3.18] - 2026-01-01\n~~~\n````\n```\n## [0.3.18] - 2026-01-02\n```\n````\n    ```\n## [0.3.18] - 2026-12-04\n- notes\n"
+s = released_span(t, DEFAULT_RELEASED, "0.3.18")
+if s is None or s[0] != t.index("## [0.3.18] - 2026-12-04"):
+    bad.append((t, s))
+for t, s in bad:
+    print("  wrong span %r for %r" % (s, t))
+sys.exit(1 if bad else 0)
+P
+printf '# Changelog\n\n## [Unreleased]\n\n- an entry with an example:\n\n- ~~~sh\n  echo hello\n  ~~~\n\n## [0.2.0] - 2026-03-04\n\n- the release\n' > "$T/f-listfence.md"
+python3 -I "$L" has-section "$T/f-listfence.md" 0.2.0 "$T/af.json"; rc1=$?
+python3 -I "$L" section-empty "$T/f-listfence.md" 0.2.0 "$T/af.json"; rc2=$?
+[ $rc1 = 0 ] && [ $rc2 = 0 ] && ok "has-section and section-empty: the closer of a fence in a list item opens nothing, and the dated heading after it is found" || no "list-item fence: has-section $rc1 section-empty $rc2"
 # a section that ends the file with no line ending, and an entry appended after its last line: the line ending that line gains is the separator of the entry and
 # goes with it; a line ending gained with no entry after it is a change of the section
 python3 -I - "$PWD/lib" <<'P' && ok "gives_back: the line ending an unterminated last line gains goes with the entry appended after it, and only with one" || no "gives_back at an unterminated end"
