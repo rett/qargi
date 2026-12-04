@@ -952,7 +952,7 @@ msg=$(ju $JU/l.json '.n = 9' 2>&1); rc=$?
 { [ $rc = 0 ] && cmp -s $T/tpl.before $JU/tpl.json && [ ! -L $JU/l.json ] && [ "$(jq .n $JU/l.json)" = 9 ] && [ -z "$(leftover $JU)" ]; } \
   && vok "write: json_update of a symbolic link replaces the link and leaves the file it pointed at as it was" || vno "write: json_update through a link (rc=$rc, link: $(ls -l $JU/l.json))" "$msg"
 # new and attach: a temporary file that cannot be made in the projects directory stores nothing and leaves no copy of the answers in the temporary directory
-mkdir -p $T/fm $T/tmpd; printf '#!/usr/bin/env bash\nfor a in "$@"; do case $a in *.qargi-answers.*) exit 1;; esac; done\nexec %s "$@"\n' "$(command -v mktemp)" > $T/fm/mktemp; chmod 755 $T/fm/mktemp
+mkdir -p $T/fm $T/tmpd; printf '#!/usr/bin/env bash\nfor a in "$@"; do case $a in *.qargi-answers.*) exit 1;; esac; done\nexec %s "$@"\n' "$(type -P mktemp)" > $T/fm/mktemp; chmod 755 $T/fm/mktemp
 out=$($DA project attach "$VR" --name wat --url https://github.com/example/wat 2>&1); tok=$(vtok <<<"$out")
 msg=$(TMPDIR=$T/tmpd PATH=$T/fm:$PATH $DA project attach "$VR" --name wat --url https://github.com/example/wat --plan "$tok" --approved go 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q 'could not make a temporary file' <<<"$msg" && [ ! -e $WP/wat.json ] && [ -z "$(ls -A $T/tmpd)" ] && [ -z "$(leftover "$WP")" ]; } \
@@ -964,7 +964,7 @@ unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
 { [ $rc = 1 ] && grep -q 'could not make a temporary file' <<<"$msg" && [ ! -e $WP/wnew.json ] && [ -z "$(ls -A $T/tmpd)" ] && [ -z "$(leftover "$WP")" ]; } \
   && vok "write: new that cannot stage the answers stores nothing and leaves no copy of them in the temporary directory" || vno "write: new staging fails (rc=$rc, left: $(ls -A $T/tmpd))" "$msg"
 # the id a first init makes: a generator that fails stores nothing (never an empty id)
-mkdir -p $T/fp; printf '#!/usr/bin/env bash\nfor a in "$@"; do case $a in *secrets.token_hex*) exit 1;; esac; done\nexec %s "$@"\n' "$(command -v python3)" > $T/fp/python3; chmod 755 $T/fp/python3
+mkdir -p $T/fp; printf '#!/usr/bin/env bash\nfor a in "$@"; do case $a in *secrets.token_hex*) exit 1;; esac; done\nexec %s "$@"\n' "$(type -P python3)" > $T/fp/python3; chmod 755 $T/fp/python3
 echo "$base" | jq '.project = "wid"' > $T/wid.json
 msg=$(PATH=$T/fp:$PATH pq init wid --answers $T/wid.json 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q 'could not make a project id' <<<"$msg" && [ ! -e $WP/wid.json ] && [ -z "$(leftover "$WP")" ]; } \
