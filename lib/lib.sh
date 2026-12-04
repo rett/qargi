@@ -308,13 +308,16 @@ reg_json() {
 }
 reg_is() { local v; v=$(reg_json "$1" "$2") || fail "nothing was changed"; [ "$v" = true ]; }
 # file_rewrite FILE STAGE_DIR FN [ARGS...] -> replace FILE with the bytes FN writes with fw_line, mode 600.
-# STAGE_DIR is controlled by the lead. mv copies the checked file when FILE is on another filesystem.
+# STAGE_DIR is controlled by the lead. A staged file in the directory of FILE is renamed over it. One in another directory (the lead's state, for a FILE in a run
+# directory, which may be on another filesystem, where mv copies into FILE itself and a copy cut off leaves FILE partial for a retry to trust) is published by
+# a copy into a temporary file in the directory of FILE, synced, checked and renamed over FILE within that directory, then its directory synced: FILE is the
+# old file or the new one whole, never a part. The staged file is kept until that rename succeeded (an apply killed meanwhile leaves it in its lock directory).
 # fw_line TEXT writes TEXT and one line feed. A failed write ends the rewrite.
 file_rewrite() {
   local f=$1 stage_dir=$2 candidate flags=$-; shift 2
   ( umask 077
-    _fw_tmp='' _fw_size=0 _fw_interrupted=0
-    trap '[ -z "$_fw_tmp" ] || rm -f -- "$_fw_tmp"' EXIT
+    _fw_tmp='' _fw_pub='' _fw_size=0 _fw_interrupted=0
+    trap 'rm -f -- ${_fw_tmp:+"$_fw_tmp"} ${_fw_pub:+"$_fw_pub"}' EXIT
     # Defer exit until cleanup owns the new name. A failed open must leave an occupied name alone.
     trap '_fw_interrupted=1' HUP INT TERM PIPE XFSZ
     # Create and open the staging file in one noclobber redirection.
@@ -331,8 +334,29 @@ file_rewrite() {
     [ ! -L "$_fw_tmp" ] && [ "$_fw_tmp" -ef /dev/fd/8 ] || exit 1
     exec 8>&- || exit 1
     [ "$(stat -c %s -- "$_fw_tmp")" = "$_fw_size" ] || exit 1
-    mv -fT -- "$_fw_tmp" "$f" || exit 1
-    _fw_tmp=''
+    local dir=.
+    [[ $f != */* ]] || dir=${f%/*}
+    if [ "$stage_dir" -ef "${dir:-/}" ]; then
+      mv -fT -- "$_fw_tmp" "$f" || exit 1
+      _fw_tmp=''
+      exit 0
+    fi
+    # the publication: a temporary file in the directory of FILE, made and opened in one noclobber redirection as the staged one is, the staged bytes copied in
+    # through that descriptor and synced; its size and identity checked, it is renamed within the directory while the descriptor is still open
+    candidate=$(mktemp -u -- "${dir:-/}/.${f##*/}.pub.XXXXXXXXXX") || exit 1
+    set -C
+    exec 9> "$candidate" || exit 1
+    [[ $flags == *C* ]] || set +C
+    [ -f /dev/fd/9 ] && [ ! -L "$candidate" ] && [ "$candidate" -ef /dev/fd/9 ] || exit 1
+    _fw_pub=$candidate
+    chmod 600 /dev/fd/9 || exit 1
+    cat -- "$_fw_tmp" >&9 || exit 1
+    sync -- /dev/fd/9 || exit 1
+    [ "$(stat -L -c %s -- /dev/fd/9)" = "$_fw_size" ] && [ ! -L "$_fw_pub" ] && [ "$_fw_pub" -ef /dev/fd/9 ] || exit 1
+    mv -fT -- "$_fw_pub" "$f" || exit 1
+    _fw_pub=''
+    exec 9>&- || exit 1
+    sync -- "${dir:-/}" || exit 1
   )
 }
 fw_line() { local LC_ALL=C; printf '%s\n' "$1" >&8 || exit 1; _fw_size=$((_fw_size + ${#1} + 1)); }   # LC_ALL=C: ${#1} counts bytes

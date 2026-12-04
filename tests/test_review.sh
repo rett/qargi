@@ -416,9 +416,9 @@ out=$(SNAP_STAGE="$T/stage15" BASH_ENV="$T/snap-read.sh" $DA review apply "$R15"
   && cmp -s "$T/snap15.want" "$R15/refs.before" && [ "$(jq -r .status "$T/s/apply/$id15.json")" = "done" ]; } \
   && ok "the retry publishes the complete snapshot byte for byte" || no "incomplete snapshot on retry: rc=$rc $out"
 stage15=$(cat "$T/stage15.path")
-[[ ${stage15%/*} = "$T/s/apply/$id15.json.run" && ${stage15##*/} = refs.before.tmp.* ]] && [ -z "$(find "$R15" "$T/s" -name 'refs.before.tmp.*')" ] \
-  && [ "$(cat "$T/stage15.inode")" = "$(stat -c '%d:%i' "$R15/refs.before")" ] && [ "$(stat -c %a "$R15/refs.before")" = 600 ] \
-  && ok "the retry stages the snapshot in the lock directory of the apply and moves it into the run" || no "snapshot staged at $stage15 for $R15/refs.before"
+[[ ${stage15%/*} = "$T/s/apply/$id15.json.run" && ${stage15##*/} = refs.before.tmp.* ]] && [ -z "$(find "$R15" "$T/s" -name 'refs.before.tmp.*' -o -name '.refs.before.pub.*')" ] \
+  && [ ! -e "$stage15" ] && [ "$(stat -c %a "$R15/refs.before")" = 600 ] \
+  && ok "the retry stages the snapshot in the lock directory of the apply and publishes it in the run, leaving no temporary file" || no "snapshot staged at $stage15 for $R15/refs.before"
 out=$(jq -n --arg cwd "$R15/clone" --arg f "$stage15" '{cwd:$cwd, tool_name:"Write", tool_input:{file_path:$f}}' | $DA __guard 2>&1); rc=$?
 [ $rc = 2 ] && grep -qF "finish-intent/ and apply/" <<<"$out" \
   && ok "the member guard refuses a write to the snapshot staging name" || no "snapshot staging write: rc=$rc $out"
@@ -457,6 +457,35 @@ stage17=$(snapkill "$R17" snapkill2)
 out=$($DA local clean "$R17" --discard 2>&1); rc=$?
 { [ $rc = 0 ] && [ ! -e "$R17" ] && [ ! -e "$T/s/apply/$id17.json" ] && [ -n "$stage17" ] && [ ! -e "$stage17" ] && [ -z "$(find "$T/s" -name 'refs.before.tmp.*')" ]; } \
   && ok "local clean of a run whose apply was killed while it staged the snapshot removes the staged file" || no "clean after the kill: rc=$rc $out; left: $(find "$T/s" -name 'refs.before.tmp.*')"
+# (3d2) the publication of the new snapshot in the run directory, killed with SIGKILL as it copies the staged file across (the run directory and the lead's
+# state on two filesystems: mv copies into the destination name itself). The hook writes half of the bytes it copies, then kills the apply: mv from the
+# lock directory into refs.before (what mv across filesystems does), cat into the temporary file of the run directory. refs.before stays the old one whole,
+# and the retry publishes the complete new one; it left a partial refs.before, which the retry took for the snapshot and published without the lines cut off
+cat > "$T/pub-kill.sh" <<'S'
+mv() {
+  if [ "${FUNCNAME[1]:-}" = file_rewrite ] && [ -n "${PUB_KILL:-}" ] && [ "${3%/*}" != "${4%/*}" ]; then
+    head -c "$(( $(stat -c %s "$3") / 2 ))" "$3" > "$4"; kill -KILL 0
+  fi
+  command mv "$@"
+}
+cat() {
+  if [ "${FUNCNAME[1]:-}" = file_rewrite ] && [ -n "${PUB_KILL:-}" ]; then
+    head -c "$(( $(stat -c %s "$2") / 2 ))" "$2"; kill -KILL 0
+  fi
+  command cat "$@"
+}
+S
+R20=$(newrun pubkill); id20=${R20##*/}; cp "$R20/refs.before" "$T/snap20.before"
+PUB_KILL=1 BASH_ENV=$T/pub-kill.sh setsid -w "$DA" review apply "$R20" >/dev/null 2>&1
+{ [ "$(jq -r .status "$T/s/apply/$id20.json")" = built ] && cmp -s "$T/snap20.before" "$R20/refs.before"; } \
+  && ok "an apply killed while it publishes the new snapshot in the run leaves the snapshot the old one, whole, and a record that says built" \
+  || no "publication killed: record $(jq -r .status "$T/s/apply/$id20.json" 2>&1); snapshot: $(cmp "$T/snap20.before" "$R20/refs.before" 2>&1)"
+tip20=$(git -C "$A" rev-parse agent/pubkill)
+{ { grep '^local ' "$T/snap20.before"; printf 'local refs/heads/agent/pubkill %s\n' "$tip20"; } | sort; grep -v '^local ' "$T/snap20.before"; } > "$T/snap20.want"
+out=$($DA review apply "$R20" 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q "finishing it" <<<"$out" && cmp -s "$T/snap20.want" "$R20/refs.before" && [ "$(jq -r .status "$T/s/apply/$id20.json")" = "done" ] \
+  && $DA local verify "$R20" >/dev/null 2>&1; } \
+  && ok "and the retry publishes the complete new snapshot, which local verify accepts" || no "retry after the killed publication: rc=$rc $out; $(diff "$T/snap20.want" "$R20/refs.before" 2>&1)"
 # unverified RUN -> 0 when the run carries no sign of a passing verify: no RUN/verified, no saved copy, no verified mark in its registry row
 unverified() { [ ! -e "$1/verified" ] && [ ! -e "$T/s/runs/${1##*/}" ] && [ "$(jq -r --arg r "$(readlink -f "$1")" 'select(.run == $r) | has("verified")' "$T/s/local-runs.jsonl")" = false ]; }
 # (3e) the patches are listed whole: a find that fails part way (the stub passes on the first patch only and exits 3), over the run's patches or over the copy
