@@ -521,8 +521,9 @@ site_dest_held() {
 }
 # push_seen OUT REF OLD NEW -> 0 with PS_OLD and PS_NEW set to what the push whose --porcelain output is OUT reported for REF (its line "FLAG<TAB>FROM:TO<TAB>SUMMARY"
 # whose TO is REF), as full object names: the old value from the summary (OLD..NEW, or OLD...NEW for a forced update; none for a ref the push created) and the new
-# value from FROM, the object the caller pushed, named in full (none for a deletion, whose old value is the caller's OLD: the report names none). An abbreviation
-# of the report is OLD or NEW in full when it is their prefix, else the object of this repository it names. 1, with PS_WHY, when the report has no line for REF,
+# value from FROM when the caller pushed an object named in full, else NEW, the object the caller held the named source ref at while git pushed it (push_hold), and
+# none for a deletion, whose old value is the caller's OLD: the report names none. An abbreviation of the report is OLD or NEW in full when it is their prefix,
+# else the object of this repository it names. 1, with PS_WHY, when the report has no line for REF,
 # says REF was not updated (rejected, or up to date), or names a value that cannot be told in full: the caller then journals nothing for REF, and a run prepared
 # before the push is refused by verify (the safe side), never explained by a value the push did not report. The journal line of a push is what the push itself
 # reported, not origin read again after it, nor a value read before it (origin may have moved in between).
@@ -538,7 +539,7 @@ push_seen() {
       ' '|+) sum=${sum%% *}; a=${sum%%..*} b=${sum##*..}
              PS_OLD=$(push_full "$a" "$3") PS_NEW=$(push_full "$b" "$4")
              if [[ $from =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] && [[ $from == "$b"* ]]; then PS_NEW=$from; fi;;
-      '*') [[ $from =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] && PS_NEW=$from;;
+      '*') if [[ $from =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]; then PS_NEW=$from; else PS_NEW=$4; fi;;
       -) PS_OLD=$3
          [ -n "$PS_OLD" ] || { PS_WHY="the push deleted $2 and named no old value"; return 1; }
          PS_WHY=''; return 0;;
@@ -548,6 +549,29 @@ push_seen() {
     PS_WHY=''; return 0
   done <<<"$1"
   return 1
+}
+# push_hold REF SHA -> 0 with REF held at SHA until push_unhold: a ref transaction of git update-ref that only verifies REF at SHA is prepared and left open, so git holds
+# the ref's lock and no other process moves it while git pushes it by its name (the release branch with -u, the tag of a release: the names a pre-push hook and the
+# upstream setting see, as before). The push then sends SHA, and its report is read against it (push_seen). 1, with nothing held, when REF is not at SHA now or its
+# lock is taken. A run that ends while holding it releases it: git aborts an open transaction when its input closes.
+PH_PID='' PH_IN='' PH_OUT=''
+push_hold() {
+  local a='' b=''
+  coproc PUSH_HOLD { exec git -C "$REPO" update-ref --stdin 2>&1; }
+  PH_PID=$PUSH_HOLD_PID PH_OUT=${PUSH_HOLD[0]} PH_IN=${PUSH_HOLD[1]}
+  { printf 'start\nverify %s %s\nprepare\n' "$1" "$2" 1>&"$PH_IN"; } 2>/dev/null   # a git that ended already: the reads below see the end
+  IFS= read -r a <&"$PH_OUT"; IFS= read -r b <&"$PH_OUT"
+  [ "$a/$b" = "start: ok/prepare: ok" ] && return 0
+  push_unhold
+  return 1
+}
+# push_unhold -> ends the transaction of push_hold (abort: it changed nothing) and waits for it; nothing when none is open
+push_unhold() {
+  [ -n "$PH_PID" ] || return 0
+  ( printf 'abort\n' 1>&"$PH_IN" ) 2>/dev/null   # a subshell: a git that ended leaves a pipe with no reader
+  { exec {PH_IN}>&- {PH_OUT}<&-; } 2>/dev/null
+  wait "$PH_PID" 2>/dev/null || true
+  PH_PID='' PH_IN='' PH_OUT=''
 }
 # push_full ABBREV FULL -> FULL when ABBREV is its prefix, else the object of this repository that ABBREV names, else nothing
 push_full() {
@@ -1973,9 +1997,15 @@ case $verb in
       REFUSE_MORE="$BR was not pushed$([ -z "$join" ] || echo " (it is at the join commit ${h:0:7} here)"): run qargi release push $VER${HOTFIX:+ --hotfix} again for a plan of the push to origin as it is now"
       refuse plan-stale moved=push-dest
     fi
-    # the head the plan showed, named in full, to origin by its name: the journal line is what the push reported (push_seen), and the upstream is set as -u set it
-    if ! pout=$(g push --porcelain --no-progress --no-follow-tags origin "$h:refs/heads/$BR"); then [ -z "$pout" ] || printf '%s\n' "$pout" >&2; die "pushing $BR failed"; fi
-    { g config "branch.$BR.remote" origin && g config "branch.$BR.merge" "refs/heads/$BR"; } || echo "note: the upstream of $BR could not be set to origin/$BR" >&2
+    # the branch is pushed by its name with -u, as before (a pre-push hook sees its ref, and git sets the upstream), and held at the head the plan showed while git
+    # pushes it (push_hold), so the push sends that head and the report is read against it (push_seen)
+    if ! push_hold "refs/heads/$BR" "$h"; then
+      REFUSE_MORE="$BR is not at ${h:0:7}, the head the plan showed, or another git process holds it: nothing was pushed; run qargi release push $VER${HOTFIX:+ --hotfix} again for a plan of the branch as it is now"
+      refuse plan-stale moved=head
+    fi
+    prc=0; pout=$(g push --porcelain --no-progress --no-follow-tags -u origin "$BR") || prc=$?
+    push_unhold
+    if [ "$prc" != 0 ]; then [ -z "$pout" ] || printf '%s\n' "$pout" >&2; die "pushing $BR failed"; fi
     if push_seen "$pout" "refs/heads/$BR" "$rb0" "$h"; then journal_push "refs/heads/$BR" "$PS_OLD" "$PS_NEW" "$KIND:push"
     else echo "qargi: warning: the push of $BR is not journaled ($PS_WHY): a run prepared before it will not verify and must be prepared again" >&2; fi
     audit_log "release:push" "$PROJ $BR"
@@ -2175,7 +2205,11 @@ case $verb in
     if [ -n "$PUSHED" ]; then
       # all or none, and the push comes before any local branch moves. A push that exits non-zero may still have reached origin (the answer was
       # lost), so the record and the local tag stay: the next run asks origin and completes the finish, or drops the tag and starts over
-      if ! pout=$(g push --porcelain --no-progress --atomic --no-follow-tags origin "$nm:refs/heads/master" "$ns:refs/heads/$second" "$tagsha:refs/tags/$VER"); then   # the tag of the release; no other tag goes along
+      # the tag of the release by its name, held at the object this run made while git pushes it (push_hold); no other tag goes along
+      push_hold "refs/tags/$VER" "$tagsha" || fail "the tag $VER is not the one this run made (${tagsha:0:7}) any more, or another git process holds it: nothing was pushed; the tag and the record of this finish are kept, and the next run asks origin"
+      prc=0; pout=$(g push --porcelain --no-progress --atomic --no-follow-tags origin "$nm:refs/heads/master" "$ns:refs/heads/$second" "refs/tags/$VER") || prc=$?
+      push_unhold
+      if [ "$prc" != 0 ]; then
         [ -z "$pout" ] || printf '%s\n' "$pout" >&2
         die "the push reported a failure, and origin may hold the release anyway (master and $second here were not moved; the local tag $VER and the record of this finish are kept): run qargi release finish $VER${HOTFIX:+ --hotfix} again; it asks origin, then completes the finish or drops the tag and starts it over"
       fi

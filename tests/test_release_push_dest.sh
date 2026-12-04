@@ -52,6 +52,18 @@ echo 0.1.0 > "$R/VERSION"; printf '# Changelog\n\n## [Unreleased]\n\n### Added\n
 git -C "$R" add -A && git -C "$R" commit -q -m one && git -C "$R" branch develop
 git clone -q --bare "$R" "$T/origin.git" && git -C "$R" remote add origin "$T/origin.git" && git -C "$R" fetch -q origin
 git -C "$R" checkout -q -b parked
+# a pre-push hook of the repository that wants the release branch and the tags pushed by their names, as git hands a named source to the hook (the local ref field
+# of its standard input): a push of an object name there is refused. Every push of this file's release verbs goes through it
+cat > "$R/.git/hooks/pre-push" <<'EOF'
+#!/bin/sh
+while read -r lref lsha rref rsha; do
+  case $rref in refs/heads/release/*|refs/tags/*)
+    case $lref in *[!0-9a-f]*) ;; *) echo "pre-push: $rref is pushed as the object $lref, not by its name" >&2; exit 1;; esac;;
+  esac
+done
+exit 0
+EOF
+chmod +x "$R/.git/hooks/pre-push"
 cat > "$T/pre.sh" <<EOF
 #!/usr/bin/env bash
 [ ! -f "$T/flag.pre" ] || "$RG" -C "$R" config remote.origin.pushurl "$T/other.git"
