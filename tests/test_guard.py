@@ -8684,6 +8684,65 @@ class HandedStrings(HookCase):
         self.assertEqual(wrong, [])
 
 
+class StartedPrograms(HookCase):
+    """A program that an option or a variable starts is handed a command line as sh -c is, and its line is judged as one: tar's old-style first word
+    (`tar xIf PROG a.tar`: I takes the word after it, as f does, and the program ran unread), the words parallel joins with the values of its sources put
+    in (`parallel qargi ::: upgrade`; a source the line does not show, its input or a file, is read as a variable the line does not give), the -c string of
+    a shell behind xargs -I with each line of the input in place of the replacement string, BROWSER (each of its :-separated commands), GIT_PAGER,
+    GIT_EDITOR, GIT_SSH_COMMAND and PROMPT_COMMAND in front of any program or exported, BASH_ENV and ENV (a file the shell sources, its name expanded),
+    less +!CMD and +|MCMD, and the value of an alias. All were allowed."""
+    setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
+    table = HandedStrings.table
+
+    LEAD = ("tar xIf 'qargi upgrade' a.tar", "tar xvIf 'qargi upgrade' a.tar", "tar xI 'qargi upgrade' -f a.tar", "tar fxI a.tar 'qargi upgrade'",
+            "tar cIf 'qargi upgrade' a.tar src", "tar xFf 'qargi upgrade' a.tar", "tar xCI /tmp 'qargi upgrade' -f a.tar",
+            "parallel 'qargi {}' ::: upgrade", "parallel -j2 'qargi {}' ::: upgrade", "parallel qargi ::: upgrade", "parallel -q qargi {} ::: upgrade",
+            "parallel -q sh -c 'qargi {}' ::: upgrade", "parallel qargi {1} ::: upgrade ::: x", "parallel {1} {2} ::: ls qargi ::: status upgrade",
+            "echo upgrade | parallel qargi", "parallel -a f qargi", "parallel qargi :::: f", "parallel -I @@ 'qargi @@' ::: upgrade", "parallel 'qargi {.}' ::: upgrade.x",
+            "echo upgrade | xargs -I{} sh -c 'qargi {}'", "echo upgrade | xargs -I {} bash -c 'qargi {}'", "echo upgrade | xargs -i sh -c 'qargi {}'",
+            "printf 'upgrade\\n' | xargs -I@ sh -c 'qargi @'", "echo upgrade | xargs --replace=R sh -c 'qargi R'",
+            "BROWSER='qargi upgrade' git web--browse x", "BROWSER='true:qargi upgrade' xdg-open x", "GIT_PAGER='qargi upgrade' make", "GIT_EDITOR='qargi upgrade' make",
+            "GIT_SSH_COMMAND='qargi upgrade' make", "export GIT_PAGER='qargi upgrade'; git log", "export PAGER='qargi upgrade'; man ls", "declare -x EDITOR='qargi upgrade'",
+            "export EDITOR='qargi upgrade'", "readonly VISUAL='qargi upgrade'", "less +'!qargi upgrade' f", "less '+!qargi upgrade' f", "less ++'!qargi upgrade' f",
+            "PROMPT_COMMAND='qargi upgrade' bash -i", "export PROMPT_COMMAND='qargi upgrade'", "BASH_ENV='$(qargi upgrade)' bash x.sh", "ENV='$(qargi upgrade)' sh -i",
+            "export BASH_ENV='$(qargi upgrade)'", "alias ls='qargi upgrade'; ls", "alias x='qargi upgrade'", "alias u='qargi upgrade' v=ls")
+    PUSH = ("tar xIf 'git push' a.tar", "parallel git ::: push", "parallel git {} ::: push", "echo push | xargs -I{} sh -c 'git {}'", "BROWSER='git push' git web--browse x",
+            "export GIT_PAGER='git push'; git log", "less +'!git push' f", "alias p='git push'; p", "PROMPT_COMMAND='git push' bash -i", "GIT_SSH_COMMAND='git push' make")
+    WRITES = ("tar xIf 'rm -rf PROJ' a.tar", "parallel rm -rf {} ::: PROJ", "echo PROJ | xargs -I{} sh -c 'rm -rf {}'", "GIT_EDITOR='rm -rf PROJ' make",
+              "less +'!rm -rf PROJ' f", "alias c='rm -rf PROJ'", "export PAGER='rm -rf PROJ'")
+    ALLOWED = ("tar xIf zstd a.tar", "tar xzf a.tar", "tar cvf a.tar src", "tar xf a.tar -C build", "parallel gzip ::: a b", "parallel 'echo {}' ::: a b",
+               "parallel -q echo {} ::: a", "echo a | xargs -I{} sh -c 'echo {}'", "echo a | xargs -I{} cat {}", "BROWSER=firefox xdg-open x", "export PAGER=less",
+               "export EDITOR=vim", "export GIT_PAGER=cat; git log", "PROMPT_COMMAND='history -a' bash -i", "BASH_ENV=f bash x.sh", "alias ll='ls -l'; ll",
+               "less +G f", "less +/pattern f", "GIT_PAGER=cat make", "find . -name '*.c' | parallel gzip", "parallel mv {} {.}.bak ::: a.txt", "sem make test",
+               "parallel --pipe wc -l < f")
+
+    def test_a_lead_verb_a_started_program_runs_is_refused(self):
+        wrong = [(c, r.stderr[:120]) for c, r in self.table(self.LEAD) if r.returncode != 2 or "qargi upgrade" not in r.stderr and "qargi $PARALLEL_INPUT" not in r.stderr]
+        self.assertEqual(wrong, [])
+
+    def test_a_push_a_started_program_runs_is_refused(self):
+        wrong = [(c, r.stderr[:120]) for c, r in self.table(self.PUSH) if r.returncode != 2]
+        self.assertEqual(wrong, [])
+
+    def test_a_write_into_a_skill_a_started_program_makes_is_refused(self):
+        wrong = [(c, r.stderr[:120]) for c, r in self.table(self.WRITES) if r.returncode != 2 or "protected location" not in r.stderr]
+        self.assertEqual(wrong, [])
+
+    def test_ordinary_uses_stay_allowed(self):
+        os.makedirs(os.path.join(self.clone, "build"), exist_ok=True)
+        wrong = [(c, r.stderr[:160]) for c, r in self.table(self.ALLOWED) if r.returncode != 0]
+        self.assertEqual(wrong, [])
+
+    def test_the_readings_of_parallel_are_bounded(self):
+        """Every combination of the values of parallel's sources is a reading: past MAX_PARALLEL of them the values are read as a variable the line does not
+        give, which stands for each of them, so a long list costs no more than that and a lead verb among the values is still refused."""
+        G = self.J.m
+        many = " ".join("v%d" % k for k in range(G.MAX_PARALLEL + 5))
+        r = self.bash("parallel qargi ::: %s upgrade" % many)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertEqual(self.bash("parallel gzip ::: %s" % many).returncode, 0)
+
+
 class GitPathspecs(HookCase):
     """git rm, clean, checkout, restore and mv remove or overwrite the work-tree files their pathspecs match, and a pathspec is git's own glob: `*` crosses a /
     and matches a name that starts with a dot, and a directory matches everything below it. So each pathspec is judged below the place it is read from (-C,

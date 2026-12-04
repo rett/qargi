@@ -61,6 +61,14 @@ command at a time, so it refuses to `export` (or `declare -x`, `readonly`) `GIT_
 `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY` or `GIT_COMMON_DIR`, and a `git -c` or `git config` of `core.worktree`: give
 the place to the command. The guard reads the text of a command and is a best-effort check, not a sandbox.
 
+A command line that a program hands a shell is judged as the string of `sh -c` is: the value of an option such as
+`split --filter`, `tar -I` or `--to-command` (and `I` or `F` in the old-style first word, `tar xIf PROG a.tar`), `PAGER`,
+`EDITOR`, `VISUAL`, `BROWSER`, `GIT_PAGER`, `GIT_EDITOR`, `GIT_SSH_COMMAND` and `PROMPT_COMMAND` set in front of a
+program or with `export`, `BASH_ENV` and `ENV` (the file a starting shell sources), the value of an `alias`,
+`less +!CMD`, the words `parallel` joins with the values of its sources put in (a value that its input or a file gives
+is read as a variable the line does not set), and the `-c` string of a shell behind `xargs -I` with each line the
+command shows on its input in place of the replacement string.
+
 It also makes review read-only as a
 rule rather than a missing tool: a member that only reviews names its class in the hook
 command of its definition, and `qargi local prepare --role review` records the role

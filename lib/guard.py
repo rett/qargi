@@ -228,9 +228,15 @@ inside double quotes, is a command of its own (the line is cut at it, and the te
 a line continuation is read both ways; `>|` is a redirection and is not cut; the keywords and groupings that a command follows (if, then, do, !, {, (, case
 patterns, function definitions) and redirections written before it are skipped; an unbalanced quote falls back on the words with the quotes taken off.
 A string handed to a shell (sh -c STRING, eval STRING) is read again, with the segments that follow it, and so is every other command line a segment hands
-a shell (handed_strings): split --filter, tar --to-command, -I, --use-compress-program and --checkpoint-action=exec=, script, su, runuser and flock -c, nc -c|-e,
+a shell (handed_strings): split --filter, tar --to-command, -I, --use-compress-program and --checkpoint-action=exec= (and I and F of tar's old-style first
+word, tar xIf PROG FILE), script, su, runuser and flock -c, nc -c|-e,
 trap's command, make SHELL=, socat EXEC: and SYSTEM:, git rebase --exec, difftool --extcmd, filter-branch --*-filter, submodule foreach and bisect run, PAGER,
-EDITOR, VISUAL, MANPAGER, LESSOPEN and LESSCLOSE assigned in front of a program, the words watch (without -x), parallel and sem join, and a program word with a
+EDITOR, VISUAL, MANPAGER, LESSOPEN, LESSCLOSE, BROWSER (each :-separated command), GIT_PAGER, GIT_EDITOR, GIT_SSH_COMMAND and PROMPT_COMMAND assigned in front of a
+program, alone or by export|declare|typeset|readonly|local (BASH_ENV and ENV as `. VALUE`: the file a shell sources), the value of an alias, less +!CMD and
++|MCMD, the words watch (without -x), parallel and sem join (parallel's with each combination of the values of its sources put in its replacement strings,
+or after the words: parallel_readings; a source the line does not show, its input or a file, and more than MAX_PARALLEL combinations, is read as the
+variable PARALLEL_INPUT, which the line does not give), the -c string of a shell behind xargs -I with each line the line shows on its input in place of the
+replacement string (xargs_replaced), and a program word with a
 blank (sudo -s 'CMD'); such a string is read with the values the line gives its variables (split's FILE as the piece's name, PREFIX*), also by the
 read-only class's checks (review_refusal, handed_texts), and one that a command substitution builds is refused, a
 sh -c or eval one too. A terminal
@@ -305,7 +311,7 @@ valid UTF-8 or is not JSON is refused (exit 2): the call cannot be read. Known l
 JSON is a non-blocking error for the runtime and the action goes ahead, so agents/member.md sets `onFailure: "block"` and a `timeout` (a runtime that does not
 enforce `onFailure` lets such a failure through), and the frontmatter hooks of a project-level agent file run only after the workspace is trusted: until then the
 member runs without this guard."""
-import collections, fnmatch, functools, json, os, re, shlex, stat, sys, time, types
+import collections, fnmatch, functools, itertools, json, os, re, shlex, stat, sys, time, types
 
 SEPARATOR = re.compile(r"(&&|\|\||;|\||\n|(?<![<>&])&(?![>&]))")           # the separators, kept (re.split hands them back between the pieces); no \s* around them: a long run of blanks made that quadratic
 NOCLOBBER_SEPARATOR = re.compile(r"(&&|\|\||;|(?<!>)\||\n|(?<![<>&])&(?![>&]))")
@@ -792,7 +798,7 @@ def blocked(command, depth=0):
         for n, p in enumerate(ps):
             toks, i = parsed(p.text)
             if i < len(toks) and (os.path.basename(toks[i]) in SHELLS or os.path.basename(toks[i]) in SOURCES):
-                for text in program_fed(ps, n, ".")[0]:
+                for text in program_fed(ps, n, ".")[0] + xargs_replaced(ps, n):
                     why = blocked(as_program(text), depth + 1)
                     if why:
                         return why
@@ -3722,7 +3728,7 @@ def review_refusal(call, depth=0):
             why = review_segment(toks, i, here, seg)
             if why:
                 return why
-            for text in handed_texts(call.command, seg, toks, i) if depth < 3 else ():    # sh -c STRING, split --filter, flock -c, watch, trap ...: the string is a command line of its own
+            for text in handed_texts(call.command, seg, toks, i) + xargs_replaced(ps, n) if depth < 3 else ():    # sh -c STRING, split --filter, flock -c, watch, trap ...: the string is a command line of its own
                 why = review_refusal(call._replace(command=text, cwd=here), depth + 1)
                 if why:
                     return why
@@ -4885,7 +4891,7 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
                     fed, unread = program_fed(ps, n, at)
                     if unread or (fed and depth >= 3):
                         return fed_refusal(prog, unread or "a program nested more than three shells deep")
-                    for text in fed:
+                    for text in fed + xargs_replaced(ps, n):     # and the -c string behind xargs -I with each item of the input in it
                         why = bash_skill_refusal(as_program(text), [at], depth + 1, assigned, verbs)
                         if why:
                             return why
@@ -5037,7 +5043,17 @@ for _alias, _name in (("gtar", "tar"), ("bsdtar", "tar"), ("ncat", "nc"), ("netc
 GIT_STRING_OPTIONS = {"rebase": (("x",), ("--exec",)), "difftool": (("x",), ("--extcmd",)),
                       "filter-branch": ((), ("--env-filter", "--tree-filter", "--index-filter", "--parent-filter", "--msg-filter", "--commit-filter", "--tag-name-filter"))}
 JOINERS = {"watch", "parallel", "sem"}                       # wrappers that join the words after their options into a command line a shell runs (watch without -x)
-STRING_ENV = {"PAGER", "EDITOR", "VISUAL", "MANPAGER", "LESSOPEN", "LESSCLOSE"}   # an assignment in front of a program: a command line it may run (git, man, less)
+STRING_ENV = {"PAGER", "EDITOR", "VISUAL", "MANPAGER", "LESSOPEN", "LESSCLOSE", "BROWSER", "GIT_PAGER", "GIT_EDITOR", "GIT_SSH_COMMAND",
+              "PROMPT_COMMAND"}   # an assignment in front of a program, or exported: a command line it, or a program it starts, may run (git, man, less, bash -i)
+SOURCED_ENV = {"BASH_ENV", "ENV"}                            # the name of a file a shell sources when it starts, expanded first ($(..) in it runs): read as `. VALUE`
+ASSIGNERS = {"export", "declare", "typeset", "readonly", "local"}   # builtins whose NAME=VALUE words assign (export NAME=VALUE hands VALUE to every later program)
+TAR_VALUE_LETTERS = "bCfFgHIKLNTVX"                          # GNU tar's short options that take a value: in the old-style first word (tar xIf PROG FILE) each takes the next word
+PARALLEL_SOURCES = re.compile(r"^::::?\+?$")                 # :::, :::+ (values on the line), ::::, ::::+ (files of values)
+PARALLEL_REPLACE = re.compile(r"\{\d*(?:\.|/|//|/\.|#|%)?\}|\{\d*=.*?=\}", re.S)   # parallel's replacement strings: {}, {.}, {/}, {//}, {/.}, {#}, {%}, {N...}, {=perl=}
+PARALLEL_INPUT = "$PARALLEL_INPUT"                            # the value of a source the line does not show (parallel's input, a file): a variable the line does not give
+MAX_PARALLEL = 64                                             # the readings of parallel's values judged one by one, at most; past it the values are read as PARALLEL_INPUT
+PARALLEL_EDITS = {"": lambda v: v, ".": lambda v: os.path.splitext(v)[0], "/": os.path.basename, "//": os.path.dirname,
+                  "/.": lambda v: os.path.splitext(os.path.basename(v))[0], "#": lambda v: "1", "%": lambda v: "1"}   # what {}, {.}, {/}, {//}, {/.}, {#}, {%} make of a value
 TERMINALS = {"tmux", "screen", "dtach", "abduco", "byobu", "zellij"}   # run a command in a terminal session, or type into one, where the guard never reads it
 TMUX_READ = {"ls", "list-sessions", "list-windows", "lsw", "list-panes", "lsp", "list-clients", "lsc", "list-buffers", "lsb", "list-commands", "lscm", "list-keys",
              "lsk", "has-session", "has", "display-message", "display", "capture-pane", "capturep", "show-options", "show", "show-environment", "showenv",
@@ -5091,11 +5107,58 @@ def split_file(words):
     return dests[0] if len(dests) == 1 else "*"
 
 
+def parallel_readings(template, between, after):
+    """The command lines GNU parallel runs for the template (its words joined) with its options between and the words after it (:::, :::+ VALUES; ::::,
+    ::::+ FILES): each combination of the values of the sources put in the replacement strings ({}, {.}, {1} ...; -I REPL; a {=perl=} string is a
+    value the line does not show), or after the template when it has none. A source the line does not show (its input when no source is given, -a
+    FILE, :::: FILE) and more than MAX_PARALLEL combinations are read as PARALLEL_INPUT, a variable the line does not give: it stands for any value.
+    --pipe and --pipepart give the input to the command's standard input and put no value in the line."""
+    if any(t in ("--pipe", "--pipepart") for t in between):
+        return []
+    sources, group = [], None
+    unread = any(t in ("-a", "--arg-file") or t.startswith("--arg-file=") or (t.startswith("-a") and not t.startswith("--")) for t in between)
+    for t in after:
+        if PARALLEL_SOURCES.match(t):
+            group = [] if not t.startswith("::::") else None
+            unread = unread or group is None
+            if group is not None:
+                sources.append(group)
+        elif group is not None:
+            group.append(t)
+    sources = [g for g in sources if g]
+    unread = unread or not sources
+    repl = [between[k + 1] for k, t in enumerate(between[:-1]) if t == "-I" and between[k + 1]]
+    count = 1
+    for g in sources:
+        count *= len(g)
+    combos = [[PARALLEL_INPUT] * max(1, len(sources))] if unread or count > MAX_PARALLEL else [list(c) for c in itertools.product(*sources)]
+    out = []
+    for values in combos:
+        tick()
+
+        def one(m, values=values):
+            if "=" in m.group():
+                return PARALLEL_INPUT
+            n = re.match(r"\{(\d*)(.*)\}", m.group())
+            vs = [values[int(n.group(1)) - 1]] if n.group(1) and 0 < int(n.group(1)) <= len(values) else values
+            return " ".join(v if v == PARALLEL_INPUT else PARALLEL_EDITS[n.group(2)](v) for v in vs)
+        if not PARALLEL_REPLACE.search(template) and not any(r in template for r in repl):
+            out.append(template + " " + " ".join(values))
+            continue
+        text = PARALLEL_REPLACE.sub(one, template)
+        for r in repl:
+            text = text.replace(r, " ".join(values))
+        out.append(text)
+    return out
+
+
 def handed_strings(seg):
     """[(text, readable, what)]: the command lines the segment hands a shell beside sh -c and eval (shell_string): the values of STRING_OPTIONS of a wrapper
-    or of the program, git rebase --exec, difftool --extcmd, filter-branch --*-filter, submodule foreach and bisect run, trap's command, make's SHELL=,
-    socat's EXEC: and SYSTEM: addresses, PAGER, EDITOR and the like (STRING_ENV) assigned in front of a program, the words after a joining wrapper (JOINERS:
-    watch without -x, parallel and sem up to :::) and a program word with a blank in it (sudo -s 'CMD', parallel 'CMD'), and the string of sh -c and eval
+    or of the program (tar's I and F in its old-style first word too), git rebase --exec, difftool --extcmd, filter-branch --*-filter, submodule foreach and
+    bisect run, trap's command, make's SHELL=, socat's EXEC: and SYSTEM: addresses, PAGER, EDITOR, BROWSER (each :-separated command), GIT_PAGER and the like
+    (STRING_ENV) assigned in front of a program, alone or by export and the other ASSIGNERS, BASH_ENV and ENV (SOURCED_ENV) as `. VALUE`, the value of an
+    alias, less +!CMD and +|MCMD, the words after a joining wrapper (JOINERS: watch without -x, parallel and sem up to :::; parallel's also with the values
+    of its sources put in, parallel_readings) and a program word with a blank in it (sudo -s 'CMD', parallel 'CMD'), and the string of sh -c and eval
     when the outer shell expands it. readable is False when a command substitution the outer shell runs builds the text: what it holds cannot be read. A
     variable is no such case: the callers put in the values the line gives it (with_assigned), and a name it does not give stays a word the rules read as
     unknown, as in any command. The words are the shell's (lex), the program is found past assignments and wrappers (skip_wrappers)."""
@@ -5124,23 +5187,51 @@ def handed_strings(seg):
                 for v, x in option_strings(rest, (), ("--checkpoint-action",)):
                     if v.startswith("exec="):
                         add(v[5:], x, "tar --checkpoint-action")
+                if rest and re.fullmatch(r"[A-Za-z]+", rest[0][0]):   # the old-style first word (tar xIf PROG FILE): each letter that takes a value takes the next word
+                    nxt = 1
+                    for c in rest[0][0]:
+                        if c in TAR_VALUE_LETTERS:
+                            if c in "IF" and nxt < len(rest):
+                                add(rest[nxt][0], rest[nxt][1], "tar %s" % c)
+                            nxt += 1
         if name in JOINERS and k < i:
             between = names[k + 1:i]
             if name != "watch" or not any(t in ("-x", "--exec") or re.match(r"^-[a-z]*x", t) for t in between):
-                tail = words[i:]
+                tail, after = words[i:], []
                 if name != "watch":
-                    tail = tail[:next((j for j, (t, _) in enumerate(tail) if t.startswith(":::")), len(tail))]
+                    cut = next((j for j, (t, _) in enumerate(tail) if t.startswith(":::")), len(tail))
+                    tail, after = tail[:cut], tail[cut:]
                 if tail:
-                    add(" ".join(t for t, _ in tail), any(x for _, x in tail), name)
+                    text, x = " ".join(t for t, _ in tail), any(x for _, x in tail)
+                    add(text, x, name)
+                    for v in parallel_readings(text, between, [t for t, _ in after]) if name == "parallel" else ():
+                        add(v, x, name)
     if i < len(names) and re.search(r"\s", names[i]):
         add(" ".join(names[i:]), any(x for _, x in words[i:]), "a program word with a blank")
-    for t, x in words[:i]:
+    given = words[:i] + (words[i + 1:] if i < len(names) and os.path.basename(names[i]) in ASSIGNERS else [])   # VAR=x in front, export|declare ... VAR=x
+    for t, x in given:
         m = ASSIGNMENT.match(t)
         if m and m.group(1) in STRING_ENV:
-            add(t[m.end():], x, m.group(1))
+            for part in t[m.end():].split(":") if m.group(1) == "BROWSER" else [t[m.end():]]:    # BROWSER: commands to try in turn, :-separated
+                add(part, x, m.group(1))
+        elif m and m.group(1) in SOURCED_ENV:
+            add(". " + t[m.end():], x, m.group(1))
     if i >= len(names):
         return out
     prog, rest = os.path.basename(names[i]), words[i + 1:]
+    if prog == "alias":                                      # alias NAME=VALUE: VALUE runs where NAME is used
+        for t, x in rest:
+            if "=" in t and not t.startswith("-"):
+                add(t.split("=", 1)[1], x, "alias")
+    elif prog == "less":                                     # less +!CMD runs CMD in a shell, +|MCMD pipes to CMD (M: a mark); ++CMD is +CMD for every file
+        for t, x in rest:
+            if t == "--":
+                break
+            c = t.lstrip("+") if t.startswith("+") else ""
+            if c.startswith("!"):
+                add(c[1:], x, "less +!")
+            elif c.startswith("|") and len(c) > 2:
+                add(c[2:], x, "less +|")
     if prog in SHELLS or prog == "eval":                     # sh -c STRING and eval are read by shell_string; here a string the outer shell expands, read with the values the line gives
         given = rest if prog == "eval" else next((rest[j + 1:j + 2] for j, (t, _) in enumerate(rest) if SHELL_C.match(t)), [])
         if given and any(x for _, x in given):
@@ -5428,6 +5519,45 @@ def file_fed(ps, name, here):
     if what == "tee":
         return input_of(ps, m)
     return [], "%s, which writes %s in the same command" % (what, name)
+
+
+def xargs_replacement(words):
+    """The replacement string of xargs given its words (those after it, up to its program): -I R, -IR, -i and --replace ({}), -iR, --replace=R; the last one
+    given, or None."""
+    out, k = None, 0
+    while k < len(words):
+        t = words[k]
+        if t == "-I" and k + 1 < len(words):
+            out, k = words[k + 1], k + 1
+        elif t.startswith("-I"):
+            out = t[2:]
+        elif t in ("-i", "--replace"):
+            out = "{}"
+        elif t.startswith(("-i", "--replace=")):
+            out = t.split("=", 1)[1] if t.startswith("--replace=") else t[2:]
+        elif t in XARGS_VALUE_OPTS:
+            k += 1
+        k += 1
+    return out or None
+
+
+def xargs_replaced(ps, n):
+    """The -c strings a shell behind xargs -I REPL runs, one per item of its input: the string (shell_string) with REPL replaced by the item, for each
+    line of each text the line shows on xargs's input (input_of; with -I an item is a line). Empty when the input cannot be read (program_fed refuses
+    such a shell for it) or the string holds no REPL."""
+    toks, i = parsed(ps[n].text)
+    if i >= len(toks) or os.path.basename(toks[i]) not in SHELLS:
+        return []
+    x = next((k for k, t in enumerate(toks[:i]) if os.path.basename(t) == "xargs"), None)
+    repl = xargs_replacement(toks[x + 1:i]) if x is not None else None
+    inner = shell_string(os.path.basename(toks[i]), toks[i + 1:]) if repl else None
+    if inner is None or repl not in inner:
+        return []
+    texts, why = input_of(ps, n)
+    if why:
+        return []
+    items = dict.fromkeys(line.strip() for t in texts for line in t.splitlines() or [""])
+    return [inner.replace(repl, item) for item in list(items)[:200]]
 
 
 def fed_refusal(prog, why):
