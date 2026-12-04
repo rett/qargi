@@ -280,6 +280,21 @@ class Install(Env):
         self.assertIn("already", r.stdout)
         self.assertEqual(self.rd(self.agent).count("Monitor"), 1)
 
+    def test_an_agent_tool_edit_keeps_the_encoding_of_the_definition(self):
+        """In a Latin-1 locale the definition is read and written back in Latin-1: only the tools line changes, byte for byte."""
+        loc = os.path.join(self.t, "locale")
+        os.makedirs(loc)
+        if not shutil.which("localedef") or subprocess.run(["localedef", "-i", "en_US", "-f", "ISO-8859-1", os.path.join(loc, "en_US.ISO-8859-1")],
+                                                            capture_output=True).returncode != 0:
+            self.skipTest("localedef cannot make a Latin-1 locale here")
+        with open(self.agent, "wb") as f:
+            f.write(b"---\nname: x\ntools: Bash, Read, Edit\n---\ncaf\xe9 body\n")
+        self.env = dict(self.env, LOCPATH=loc, LC_ALL="en_US.ISO-8859-1")
+        r = self.q(["install", "agent-wait"], answers=["y", "y"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(self.agent, "rb") as f:
+            self.assertEqual(f.read(), b"---\nname: x\ntools: Bash, Read, Edit, Monitor\n---\ncaf\xe9 body\n")
+
     def test_member_files_are_edited_by_ability(self):
         d = os.path.join(self.t, "agents")
         members = {"forge": ["build", "test"], "scribe": ["write"], "judge": ["review"]}

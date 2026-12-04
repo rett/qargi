@@ -58,11 +58,11 @@ def tools_line(path):
     return [t.strip() for t in m.group(1).split(",") if t.strip()] if m else None
 
 
-def write_or_die(path, text, edited=()):
-    """Write text to path whole (a symbolic link is followed), or stop with the reason: path is then as it was. edited: the files this
-    install changed before it, which the message names."""
+def write_or_die(path, data, edited=()):
+    """Write data (bytes, or text as UTF-8) to path whole (a symbolic link is followed), or stop with the reason: path is then as it was. edited:
+    the files this install changed before it, which the message names."""
     try:
-        PR.write_whole(os.path.realpath(path), text)
+        PR.write_whole(os.path.realpath(path), data)
     except OSError as e:
         die("cannot write %s: %s; it is unchanged%s" % (path, e.strerror or e, "; edited before it: " + ", ".join(edited) if edited else ""))
 
@@ -602,9 +602,10 @@ def cmd_install(args):
         for i, f in enumerate(todo):
             with open(f) as fh:
                 text = fh.read()
+                encoding = fh.encoding   # written back in the encoding it was read in (the locale's), so only the tools line changes
             m = re.search(r"(?m)^(tools:\s*)(.*)$", text)
             cur = [t.strip() for t in m.group(2).split(",") if t.strip()]
-            write_or_die(f, text[:m.start(2)] + ", ".join(cur + [tool]) + text[m.end(2):], todo[:i])
+            write_or_die(f, (text[:m.start(2)] + ", ".join(cur + [tool]) + text[m.end(2):]).encode(encoding), todo[:i])
         print("Done. A member you add later starts from the shipped definition, which already has the tools qargi relies on.")
         return 0
     die("cannot install a '%s' entry" % kind)
