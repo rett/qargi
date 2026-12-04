@@ -224,15 +224,20 @@ push_full() {
 # dest_spell). The token of finish covers OD_DEST and the record of the finish keeps it; origin is read again right before the push of develop and the deletion of
 # origin's feature branch, which go to origin by its name, and a push that would go elsewhere is not made. It dies (exit 1) when a push address is not valid UTF-8,
 # which OD_DEST could not hold exactly.
-origin_dest() {
+origin_dest() { origin_dest_read || fail "$OD_ERR"; }
+# origin_dest_read -> what origin_dest sets, returning 1 with OD_ERR (the reason) when a push address is not valid UTF-8, for the check right before the push, which
+# refuses through its caller
+origin_dest_read() {
   local u
   local -a raw=()
-  OD_DEST='' OD_SHOW=''
+  OD_DEST='' OD_SHOW='' OD_ERR=''
   g remote get-url origin >/dev/null 2>&1 || return 0
   mapfile -t raw < <(g remote get-url --push --all origin 2>/dev/null)
   for u in ${raw[@]+"${raw[@]}"}; do
-    [ "$(printf '%s' "$u" | jq -Rrj .)" = "$u" ] \
-      || fail "a push address of origin is not valid UTF-8, so it cannot be bound to the approval of the push (the plan and its token would read it as they read an address that differs from it only in those bytes): nothing was changed. Give origin push addresses that are valid UTF-8 (git -C $REPO remote get-url --push --all origin lists them)"
+    if [ "$(printf '%s' "$u" | jq -Rrj .)" != "$u" ]; then
+      OD_ERR="a push address of origin is not valid UTF-8, so it cannot be bound to the approval of the push (the plan and its token would read it as they read an address that differs from it only in those bytes): nothing was changed. Give origin push addresses that are valid UTF-8 (git -C $REPO remote get-url --push --all origin lists them)"
+      return 1
+    fi
   done
   OD_DEST=$(for u in ${raw[@]+"${raw[@]}"}; do od_spell "$u"; done | LC_ALL=C sort -u | jq -R . | jq -sc .)
   OD_SHOW=$(jq -r 'map(@sh) | join(" ")' <<<"$OD_DEST")
@@ -258,7 +263,7 @@ od_spell() {
 # origin_dest_held BOUND WHAT -> 0 when a push to origin goes where the plan showed (BOUND: OD_DEST as the plan or the record of the finish kept it; empty: no origin);
 # else it says so, naming WHAT, and returns 1, and the caller pushes nothing
 origin_dest_held() {
-  origin_dest
+  origin_dest_read || { echo "qargi: $OD_ERR" >&2; return 1; }
   [ "$OD_DEST" != "$1" ] || return 0
   if [ -z "$1" ]; then echo "qargi: the plan covered no push of $2 (the repository had no origin remote), and origin exists now: nothing was pushed" >&2
   elif [ -z "$OD_DEST" ]; then echo "qargi: the plan covered the push of $2 to origin at $(jq -r 'map(@sh) | join(" ")' <<<"$1" 2>/dev/null || printf '%s' "$1"), and the repository has no origin remote now: nothing was pushed" >&2

@@ -481,16 +481,21 @@ dest_spell() {
 # url.X.pushInsteadOf and a second remote.origin.url all count), not the fetch address, because that is where the push goes. SD_DEST is in the token of release site and of
 # the cut, kept in the record of the cut (site_dest), compared again when the step runs and read again right before the push (site_dest_held), so a site branch that is
 # pushed (or not), the branch and the destination are the ones the owner saw. It dies (exit 1) when a push address is not valid UTF-8, which SD_DEST could not hold exactly.
-site_dest() {
+site_dest() { site_dest_read || fail "$SD_ERR"; }
+# site_dest_read -> what site_dest sets, returning 1 with SD_ERR (the reason, nothing else set but SD_PUSH and SD_RAW) when a push address is not valid UTF-8, for a caller
+# that has made something of its own before the push (release finish: its tag and record) and must undo it before it ends
+site_dest_read() {
   local u
-  SD_PUSH=false SD_DEST='' SD_SHOW='' SD_RAW=()
+  SD_PUSH=false SD_DEST='' SD_SHOW='' SD_RAW=() SD_ERR=''
   g remote get-url origin >/dev/null 2>&1 || return 0
   SD_PUSH=true
   mapfile -t SD_RAW < <(g remote get-url --push --all origin 2>/dev/null)
   # jq reads bytes that are not UTF-8 as U+FFFD, so two such addresses would read alike in SD_DEST: one that does not come back as it went in is refused, before a plan or an apply
   for u in ${SD_RAW[@]+"${SD_RAW[@]}"}; do
-    [ "$(printf '%s' "$u" | jq -Rrj .)" = "$u" ] \
-      || fail "a push address of origin is not valid UTF-8, so it cannot be bound to the approval of a push to origin (the plan and its token would read it as they read an address that differs from it only in those bytes): nothing was pushed. Give origin push addresses that are valid UTF-8 (git -C $REPO remote get-url --push --all origin lists them)"
+    if [ "$(printf '%s' "$u" | jq -Rrj .)" != "$u" ]; then
+      SD_ERR="a push address of origin is not valid UTF-8, so it cannot be bound to the approval of a push to origin (the plan and its token would read it as they read an address that differs from it only in those bytes): nothing was pushed. Give origin push addresses that are valid UTF-8 (git -C $REPO remote get-url --push --all origin lists them)"
+      return 1
+    fi
   done
   SD_DEST=$(for u in ${SD_RAW[@]+"${SD_RAW[@]}"}; do dest_spell "$u"; done | LC_ALL=C sort -u | jq -R . | jq -sc .)
   SD_SHOW=$(jq -r 'map(@sh) | join(" ")' <<<"$SD_DEST")
@@ -555,7 +560,7 @@ push_full() {
 # is read again right before each (site_dest): when it is gone, was added, or a push to it goes to other addresses, it says so (WHAT names the push) and returns 1, and
 # the caller pushes nothing. It dies (exit 1) on a push address that is not valid UTF-8, as site_dest does.
 push_dest_held() {
-  site_dest
+  site_dest_read || { echo "qargi: $SD_ERR" >&2; return 1; }   # returned to the caller, which undoes what it made for the push
   [ "$SD_DEST" != "$1" ] || return 0
   if [ -z "$1" ]; then echo "qargi: the plan covered no push of $2 (the repository had no origin remote), and origin exists now: nothing was pushed" >&2
   elif [ "$SD_PUSH" != true ]; then echo "qargi: the plan covered the push of $2 to origin at $(dest_show "$1"), and the repository has no origin remote now: nothing was pushed" >&2
@@ -2137,7 +2142,7 @@ case $verb in
     ns=$MERGED
     if [ "$second" = develop ]; then finish_changelog develop "$MERGED" "$nm" move; ns=$FC_COMMIT
     else finish_changelog "$second" "$MERGED" "$nm" refuse; fi
-    FC_DROP=''
+    # FC_DROP stays this run's until the push addresses are checked right before the push: a refusal there removes the bookkeeping file with the tag and the record
     # the intent record comes before the tag and the push: a death after the push is finished by the next run (release_finish_resume)
     PUSHED=''; g remote get-url origin >/dev/null 2>&1 && PUSHED=1
     intent_write "$KIND-$VER" "$(jq -nc --arg verb "$KIND:finish" --arg project "$PROJ" --arg name "$VER" --argjson pushed "$([ -n "$PUSHED" ] && echo true || echo false)" \
@@ -2156,8 +2161,9 @@ case $verb in
     if ! push_dest_held "$pdest" "master, $second and the tag $VER"; then
       intent_drop "$KIND-$VER"
       REFUSE_MORE="nothing was pushed, master and $second here were not moved, and the tag $VER and the record this run made are removed: run qargi release finish $VER${HOTFIX:+ --hotfix} again for a plan of the push to origin as it is now"
-      refuse plan-stale moved=push-dest
+      refuse plan-stale moved=push-dest   # the exit handler removes this run's bookkeeping file (FC_DROP)
     fi
+    FC_DROP=''
     if [ -n "$PUSHED" ]; then
       # all or none, and the push comes before any local branch moves. A push that exits non-zero may still have reached origin (the answer was
       # lost), so the record and the local tag stay: the next run asks origin and completes the finish, or drops the tag and starts over

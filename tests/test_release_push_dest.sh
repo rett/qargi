@@ -35,6 +35,7 @@ cat > "$T/shim/git" <<EOF
 #!/usr/bin/env bash
 case " \$* " in
   *" merge "*) [ ! -f "$T/flag.merge" ] || "$RG" -C "\$(cat "$T/repo")" config remote.origin.pushurl "$T/other.git"
+               [ ! -f "$T/flag.bad" ] || "$RG" -C "\$(cat "$T/repo")" config remote.origin.pushurl "$T/bad-\$(printf '\\377').git"
                [ ! -f "$T/flag.fadv" ] || "$RG" -C "\$(cat "$T/repo")" push -q "$T/origin.git" refs/heads/feature/fa:refs/heads/fa-copy \
                && "$RG" -C "$T/origin.git" update-ref refs/heads/develop refs/heads/fa-copy;;
   *" push --porcelain --no-progress --atomic "*) "$RG" "\$@"; rc=\$?; [ ! -f "$T/flag.push" ] || "$RG" -C "\$(cat "$T/repo")" config remote.origin.pushurl "$T/other.git"; exit "\$rc";;
@@ -120,7 +121,16 @@ out=$(PATH=$T/shim:$PATH $REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$
   && grep -qF "nothing was pushed, master and develop here were not moved, and the tag 0.2.0 and the record this run made are removed" <<<"$out" \
   && ! has "$R" refs/tags/0.2.0 && [ "$(git -C "$R" rev-parse master)" = "$M0" ] && [ "$("$RG" -C "$T/origin.git" rev-parse refs/heads/master)" = "$OM0" ] && ! has "$T/origin.git" refs/tags/0.2.0 \
   && ! has "$T/other.git" refs/heads/master && [ -z "$(find "$T/s/finish-intent" -name 'pd-release-0.2.0.json' 2>/dev/null)" ] \
-  && ok "a push address changed right before the push of release finish: refused, nothing pushed, the tag and the record of the finish removed, master not moved" || no "finish, address changed before the push: rc=$rc $out"
+  && [ ! -e "$T/s/conflicts/pd-release-0.2.0-into-develop.master" ] \
+  && ok "a push address changed right before the push of release finish: refused, nothing pushed, the tag, the record and the merge bookkeeping of the finish removed, master not moved" || no "finish, address changed before the push: rc=$rc $out; $(ls "$T/s/conflicts" 2>&1)"
+git -C "$R" config --unset remote.origin.pushurl
+# a push address that cannot be read as the approval spells it (not valid UTF-8) right before the push: the same refusal and the same cleanup, not an exit that leaves them
+out=$($REL finish 0.2.0 2>&1); t=$(tok <<<"$out"); touch "$T/flag.bad"
+out=$(PATH=$T/shim:$PATH $REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?; rm -f "$T/flag.bad"
+[ $rc = 1 ] && grep -q "a push address of origin is not valid UTF-8" <<<"$out" && grep -qF "the tag 0.2.0 and the record this run made are removed" <<<"$out" \
+  && ! has "$R" refs/tags/0.2.0 && [ "$(git -C "$R" rev-parse master)" = "$M0" ] && ! has "$T/origin.git" refs/tags/0.2.0 \
+  && [ -z "$(find "$T/s/finish-intent" -name 'pd-release-0.2.0.json' 2>/dev/null)" ] && [ ! -e "$T/s/conflicts/pd-release-0.2.0-into-develop.master" ] \
+  && ok "a push address that is not valid UTF-8 right before the push of release finish: refused, and the tag, the record and the merge bookkeeping removed" || no "finish, address unreadable before the push: rc=$rc $out; tag $(git -C "$R" tag -l 0.2.0); $(ls "$T/s/finish-intent" "$T/s/conflicts" 2>&1)"
 git -C "$R" config --unset remote.origin.pushurl
 # the deletion of the released branch on origin goes to origin by its name too: a push address changed after the push of the release leaves origin's branch
 out=$($REL finish 0.2.0 2>&1); t=$(tok <<<"$out"); touch "$T/flag.push"
