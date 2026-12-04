@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- `release start` and `changelog renumber` look for the unreleased heading of `CHANGELOG.md` outside fenced code blocks, as they look for a released one: an `## [Unreleased]` in a fenced example above the real heading was taken for it, so the release renamed the example.
+
 ## [0.3.18] - 2026-12-03
 
 ### Fixed

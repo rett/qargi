@@ -172,9 +172,16 @@ def level(template):
 
 
 def find_unreleased(text, template):
-    """The match of the unreleased heading line, or None. The default heading is found as it was written; a custom one case-insensitively."""
+    """The match of the unreleased heading line, or None. The default heading is found as it was written; a custom one case-insensitively. It is looked for
+    outside fenced code blocks (lines_outside_fences, as released_span looks), so a heading in an example above the real one is not taken for it; the offsets
+    are those of text itself."""
     flags = re.M if template == DEFAULT_UNRELEASED else re.M | re.I
-    return re.search(r"^" + heading_re(template) + r"[^\n]*(?:\n|\Z)", text, flags)
+    pat = re.compile(r"^" + heading_re(template) + r"[^\n]*(?:\n|\Z)", flags)
+    for line in lines_outside_fences(text):
+        m = pat.match(text, line.start())
+        if m:
+            return m
+    return None
 
 
 LINE_RE = re.compile(r"[^\n]*\n|[^\n]+\Z")   # a line with its line ending, as `^...$` with re.M reads the text

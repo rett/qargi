@@ -221,6 +221,39 @@ cp "$T/heading-only.md" "$T/heading-entry.md"; printf '%s\n' '- appended' >> "$T
 out=$(mse "$T/heading-entry.md" move); rc=$?
 [ "$rc" = 3 ] && [ "$out" = "$(printf 'moved\t### Added\t- appended')" ] && cmp -s <(sed -n '/^## \[0\.2\.0\]/,$p' "$T/new.md") <(sed -n '/^## \[0\.2\.0\]/,$p' "$T/tageof.md") \
   && ok "a trailing category with an entry moves that entry and preserves the dated section" || no "appended entry under a new heading: rc=$rc $out"
+# the unreleased heading is looked for outside fenced code, as the released one is: an `## [Unreleased]` in a fenced example above the real heading is not the one
+# the release renames, and the example is left as it is
+cat > "$T/fenced-unrel.md" <<'MD'
+# Changelog
+
+An entry goes under the heading of the changes to come:
+
+```markdown
+## [Unreleased]
+
+### Added
+- an example
+```
+
+## [Unreleased]
+
+### Added
+- the real change
+
+## [0.1.0] - 2026-01-01
+- first
+MD
+awk '{print} /^## \[Unreleased\]$/ && seen++ {print ""; print "## [0.2.0] - 2026-03-04"}' "$T/fenced-unrel.md" > "$T/fenced-unrel.want"
+cp "$T/fenced-unrel.md" "$T/fu.md"
+out=$(python3 -IB "$L" changelog "$T/fu.md" 0.2.0 2026-03-04 "" "$T/af.json" 2>&1); rc=$?
+[ $rc = 0 ] && cmp -s "$T/fu.md" "$T/fenced-unrel.want" && ok "changelog: an unreleased heading in a fenced example above the real one is not renamed; the real one gets the released section" \
+  || no "fenced unreleased heading: rc=$rc $out; $(diff "$T/fenced-unrel.want" "$T/fu.md")"
+python3 -IB - "$PWD/lib" "$T/fenced-unrel.md" <<'P' && ok "find_unreleased: the heading in a fenced example is skipped, the offset is the real heading's" || no "find_unreleased with a fenced example"
+import sys; sys.path.insert(0, sys.argv[1]); import release_layout as R
+t = open(sys.argv[2], encoding="utf-8").read()
+m = R.find_unreleased(t, R.DEFAULT_UNRELEASED)
+sys.exit(0 if m and m.start() == t.index("\n## [Unreleased]\n\n### Added\n- the real") + 1 and m.group(0) == "## [Unreleased]\n" else 1)
+P
 # the Unreleased section of the real changelog: a blank line stands before a header, never between two entries
 blank=$(awk '/^## /{u = ($0 ~ /^## \[Unreleased\]/)} u && prev == "" && /^- /{print NR} {prev = $0}' CHANGELOG.md)
 [ -z "$blank" ] && ok "CHANGELOG.md [Unreleased] has no blank line before an entry" || no "CHANGELOG.md [Unreleased]: a blank line before the entry at line $blank"
