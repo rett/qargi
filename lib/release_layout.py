@@ -43,6 +43,7 @@ Answers, under `release` in the project's answers file (every one optional; the 
   release_layout.py outside PATH...                    reads file names (NUL separated, as git diff -z prints them) on standard input and prints each one that is
                                neither one of the PATHs nor under one (a path is matched whole, a directory by prefix); exit 1 when there is one. A rename lists both of its names
 """
+import errno
 import json
 import os
 import re
@@ -173,33 +174,87 @@ def level(template):
     return len(re.match(r"#+", template).group(0))
 
 
+ACL_XATTR = "system.posix_acl_access"   # the access ACL of a file, as the extended attribute the kernel keeps it in
+
+
+def xattrs_of(f):
+    """{name: value} of the extended attributes of the file f (a path, a link followed, or an open descriptor) that the caller can read, the access ACL among
+    them; none on a file system without them. An attribute the caller may not read is left out, but the access ACL never is: OSError when it cannot be read."""
+    try:
+        names = os.listxattr(f)
+    except OSError as e:
+        if e.errno in (errno.ENOTSUP, errno.EOPNOTSUPP):
+            return {}
+        raise
+    out = {}
+    for n in names:
+        try:
+            out[n] = os.getxattr(f, n)
+        except OSError as e:
+            if n == ACL_XATTR or e.errno not in (errno.EPERM, errno.EACCES, errno.ENODATA, errno.ENOTSUP, errno.EOPNOTSUPP):
+                raise
+    return out
+
+
+def keep_metadata(fd, st, xattrs, mode=None):
+    """Give the new file open at fd what a write in place would have kept of the file it replaces: the owner and group of st (that file's status), the mode
+    (mode, default st's) and the extended attributes xattrs (xattrs_of that file), with an access ACL that the new file inherited from a default ACL of its
+    directory and that file has not taken off; then read them back. PermissionError when one of them cannot be given or is not there after, so the caller
+    refuses before anything is replaced."""
+    have = os.fstat(fd)
+    if (have.st_uid, have.st_gid) != (st.st_uid, st.st_gid):
+        try:
+            os.fchown(fd, st.st_uid, st.st_gid)
+        except OSError:
+            raise PermissionError(errno.EPERM, "its owner and group (uid %d, gid %d) cannot be kept by a replacement" % (st.st_uid, st.st_gid)) from None
+    mode = stat.S_IMODE(st.st_mode) if mode is None else mode
+    names = ", ".join(sorted(xattrs)) or ACL_XATTR
+    try:
+        now = xattrs_of(fd)
+        for n, v in xattrs.items():
+            if now.get(n) != v:
+                os.setxattr(fd, n, v)
+        if ACL_XATTR in now and ACL_XATTR not in xattrs:
+            os.removexattr(fd, ACL_XATTR)
+        os.fchmod(fd, mode)   # after the ACL: the group bits are its mask, the same as the file's
+        got, after = os.fstat(fd), xattrs_of(fd)
+    except OSError as e:
+        raise PermissionError(errno.EPERM, "its extended attributes (%s) cannot be kept by a replacement: %s" % (names, e.strerror or e)) from None
+    if (got.st_uid, got.st_gid) != (st.st_uid, st.st_gid) or stat.S_IMODE(got.st_mode) != mode:
+        raise PermissionError(errno.EPERM, "its owner, group and mode (uid %d, gid %d, %o) are not kept by a replacement" % (st.st_uid, st.st_gid, mode))
+    if any(after.get(n) != v for n, v in xattrs.items()) or (ACL_XATTR in after) != (ACL_XATTR in xattrs):
+        raise PermissionError(errno.EPERM, "its extended attributes (%s) are not kept by a replacement" % names)
+
+
 def write_whole(path, text, **kw):
     """Write text to path whole or not at all (kw: the arguments of open for the text, encoding, errors, newline): a temporary file in the same directory takes
-    it, is flushed, synced and closed with its errors checked, gets the mode path has, and is then renamed over path (os.replace, which follows no link, so a
-    path that is a link is written where it points). A write that fails (a full disk, a file size limit) leaves path as it was and no temporary file, and ends
-    the command with exit 1 and the reason. Never open(path, "w"): it empties the file before the write that can fail. A file that exists is opened for writing
-    first, without truncating it: one the user may not write is refused as open(path, "w") refused it, though the rename into its directory would replace it."""
+    it, is flushed, synced and closed with its errors checked, and is then renamed over path (os.replace, which follows no link, so a path that is a link is
+    written where it points). A write that fails (a full disk, a file size limit) leaves path as it was and no temporary file, and ends the command with exit 1
+    and the reason. Never open(path, "w"): it empties the file before the write that can fail. A file that exists is opened for writing first, without
+    truncating it: one the user may not write is refused as open(path, "w") refused it, though the rename into its directory would replace it. The new file
+    takes the owner, group, mode and extended attributes (the access ACL among them) of the file there (keep_metadata), or the write is refused the same way
+    before anything is replaced; a new path gets the mode open would give it."""
     real = os.path.realpath(path)
-    d, base = os.path.split(real)
+    d = os.path.dirname(real)
     tmp = None
     try:
         try:
-            target = os.open(real, os.O_WRONLY)
-        except FileNotFoundError:   # a new file gets the mode open would give it
-            um = os.umask(0)
-            os.umask(um)
-            mode = 0o666 & ~um
+            os.close(os.open(real, os.O_WRONLY))
+        except FileNotFoundError:
+            st = None
         else:
-            try:
-                mode = stat.S_IMODE(os.fstat(target).st_mode)
-            finally:
-                os.close(target)
-        fd, tmp = tempfile.mkstemp(prefix="." + base + ".", suffix=".tmp", dir=d)
+            st, xattrs = os.stat(real), xattrs_of(real)
+        fd, tmp = tempfile.mkstemp(prefix=".qargi-", suffix=".tmp", dir=d)   # a bounded name: the file's own may be 255 bytes long
         with os.fdopen(fd, "w", **kw) as f:
+            if st is None:
+                um = os.umask(0)
+                os.umask(um)
+                os.fchmod(f.fileno(), 0o666 & ~um)
+            else:
+                keep_metadata(f.fileno(), st, xattrs)
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        os.chmod(tmp, mode)
         os.replace(tmp, real)
         tmp = None
     except OSError as e:
@@ -272,14 +327,47 @@ def in_containers(s, cs):
     return s
 
 
+def continued(s, cs):
+    """(k, rest): how many of the open containers cs (as open_containers gives them, the outermost first) the line s goes on in, and the text of the line inside
+    those k. A block quote goes on in a line with its marker, a list item in a blank line or one indented at least as far as its text."""
+    k = 0
+    for c in cs:
+        if c is None:
+            q = QUOTE_RE.match(s)
+            if not q:
+                break
+            s = s[q.end():]
+        elif not s.strip(" \t"):
+            s = ""
+        elif s.startswith(" " * c):
+            s = s[c:]
+        else:
+            break
+        k += 1
+    return k, s
+
+
+HEADING_RE = re.compile(r" {0,3}#{1,6}(?:[ \t]|\Z)")   # an ATX heading
+BREAK_RE = re.compile(r" {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*\Z")   # a thematic break
+
+
+def starts_block(s):
+    """Whether the text s starts a block of its own (a heading, a thematic break, a fence, a block quote, a list item), so it is no lazy line of a paragraph."""
+    return bool(HEADING_RE.match(s) or BREAK_RE.match(s) or FENCE_RE.match(s) or QUOTE_RE.match(s) or ITEM_RE.match(s))
+
+
 def lines_outside_fences(t):
     """The lines of t (matches of LINE_RE, so the offsets are t's own) that are outside fenced code blocks, as CommonMark reads them: a fence opens with three or
     more backticks or tildes after at most three spaces (a backtick fence whose rest holds a backtick is no fence) and closes with a line of the same character, at
     least as many, after at most three spaces and with nothing but spaces after them; one that is not closed runs to the end. The fence lines themselves are left
-    out too. A line indented four spaces or more is indented code, never a fence. A fence on a line that starts with list-item or block-quote markers (open_containers)
-    is a fence of those containers: its lines are read inside them (in_containers), so its closer is indented to the item's text or follows the quote's marker, and
-    a line that leaves a container ends the fence with it and is read again as a line of its own."""
+    out too. A line indented four spaces or more is indented code, never a fence. The list items and block quotes a line opens (open_containers) stay open over the
+    lines that go on in them (continued: a blank line or one indented to the item's text, a line with the quote's marker) and over a lazy line of a paragraph in them
+    (one that starts no block of its own); a line that does neither closes them. A fence opened inside open containers, on the line that opens them or on a later
+    one, is a fence of those containers: its lines are read inside them (in_containers), so its closer is indented relative to the item's text or follows the
+    quote's marker, and a line that leaves a container ends the fence with it and is read again as a line of its own."""
     fence = None   # (character, length, containers) of the open fence
+    held = []      # the containers open after the lines before, the outermost first
+    para = False   # the line before is text of a paragraph, which a lazy line goes on
     for m in LINE_RE.finditer(t):
         line = m.group(0).rstrip("\r\n")
         if fence is not None:
@@ -291,11 +379,21 @@ def lines_outside_fences(t):
                 if f and f.group(1)[0] == fence[0] and len(f.group(1)) >= fence[1] and not f.group(2).strip(" \t"):
                     fence = None
                 continue
-        cs, s = open_containers(line)
+        k, s = continued(line, held)
+        if k < len(held):
+            if para and s.strip(" \t") and not starts_block(s):
+                yield m   # a lazy line: the paragraph and its containers go on
+                continue
+            held = held[:k]
+        cs, s = open_containers(s)
+        held = held + cs
         f = FENCE_RE.match(s)
         if f and not (f.group(1)[0] == "`" and "`" in f.group(2)):
-            fence = (f.group(1)[0], len(f.group(1)), cs)
+            fence = (f.group(1)[0], len(f.group(1)), held)
+            para = False
             continue
+        code = len(s) - len(s.lstrip(" ")) >= 4 and not (para and not cs)   # indented code, unless it goes on the paragraph of the line before
+        para = bool(s.strip(" \t")) and not code and not HEADING_RE.match(s) and not BREAK_RE.match(s)
         yield m
 
 

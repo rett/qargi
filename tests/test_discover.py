@@ -382,6 +382,35 @@ class Install(Env):
         self.assertIn("Monitor", self.rd(self.agent))
         self.assertEqual(os.stat(self.agent).st_gid, other[0])
 
+    def meta(self, path):
+        """The access ACL of path as getfacl prints it, its mode, owner and group."""
+        st = os.stat(path)
+        return subprocess.run(["getfacl", "-cpn", path], capture_output=True, text=True).stdout, st.st_mode & 0o7777, st.st_uid, st.st_gid
+
+    def test_an_edited_definition_keeps_its_access_acl(self):
+        """A named user may write the definition and its group may not (the mask, rw, is what the group bits show): the edit keeps that ACL, where copying
+        the bits alone gave the whole group write; an edit that cannot set the ACL (os.setxattr refused) is refused before the definition is replaced."""
+        if not shutil.which("setfacl") or subprocess.run(["setfacl", "-m", "u:65534:rw,g::---,m::rw", self.agent], capture_output=True).returncode:
+            self.skipTest("setfacl is missing, or the file system has no ACLs")
+        before, acl = self.meta(self.agent), os.getxattr(self.agent, "system.posix_acl_access")
+        r = self.q(["install", "agent-wait"], answers=["y", "y"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("Monitor", self.rd(self.agent))
+        self.assertEqual(os.getxattr(self.agent, "system.posix_acl_access"), acl)
+        self.assertEqual(self.meta(self.agent), before)
+        kept = self.rd(self.agent)
+        code = ("import errno, os, sys\nsys.path.insert(0, sys.argv[1])\nimport packs_render as PR\n"
+                "def refused(*a, **k):\n    raise OSError(errno.EPERM, 'Operation not permitted')\nos.setxattr = refused\n"
+                "try:\n    PR.write_whole(sys.argv[2], 'replaced\\n')\nexcept PermissionError as e:\n    print(e.strerror)\n    sys.exit(3)\n")
+        os.removexattr(self.agent, "system.posix_acl_access")
+        subprocess.run(["setfacl", "-m", "u:65534:rw,g::---,m::rw", self.agent], check=True)
+        r = subprocess.run([sys.executable, "-I", "-c", code, os.path.join(ROOT, "lib"), self.agent], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("extended attributes", r.stdout)
+        self.assertEqual(self.rd(self.agent), kept)
+        self.assertEqual(self.meta(self.agent), before)
+        self.assertEqual([n for n in os.listdir(self.t) if n.startswith(".qargi-")], [])
+
     @unittest.skipIf(os.getuid() == 0, "root may give a file any owner")
     def test_a_file_whose_owner_a_replacement_cannot_keep_is_refused_before_it_is_replaced(self):
         """The writer of discover (packs_render.write_whole), with os.stat telling another owner for the file: the chown it needs is refused."""

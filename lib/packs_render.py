@@ -41,7 +41,6 @@ side under <state>/render/<project>/, which is also where a staged tree lives un
 """
 import copy
 import ctypes
-import errno
 import hashlib
 import json
 import os
@@ -77,9 +76,10 @@ def write_whole(path, data, mode=None, keep=True):
     """Replace the file at path with data (text is written as UTF-8) whole: a temporary file in the same directory, written, flushed, synced and
     closed with each step checked, then renamed over path. mode is the new file's mode (default: the mode of the file there, else 0666 less the
     umask). With keep (the default) the replacement stands in for a write in place: a file at path must be one the caller may write (it is opened
-    for writing, not truncated), and its owner and group are kept, or the write is refused before anything is replaced. On any failure the
-    temporary file is removed, path is as it was, and the error is raised. A symbolic link at path is replaced, not followed: resolve path first
-    to write through one. The one checked writer of the packs scripts (packs_audit.py and discover.py use it too)."""
+    for writing, not truncated), and its owner, group and extended attributes, the access ACL among them, are kept (release_layout.keep_metadata),
+    or the write is refused before anything is replaced. On any failure the temporary file is removed, path is as it was, and the error is raised.
+    A symbolic link at path is replaced, not followed: resolve path first to write through one. The one checked writer of the packs scripts
+    (packs_audit.py and discover.py use it too)."""
     d = os.path.dirname(os.path.abspath(path))
     try:
         st = os.stat(path)
@@ -87,6 +87,8 @@ def write_whole(path, data, mode=None, keep=True):
         st = None
     if st is not None and keep:
         os.close(os.open(path, os.O_WRONLY))
+        RL = release_layout_module()
+        xattrs = RL.xattrs_of(path)
     if mode is None:
         if st is not None:
             mode = stat.S_IMODE(st.st_mode)
@@ -96,15 +98,11 @@ def write_whole(path, data, mode=None, keep=True):
             mode = 0o666 & ~mask
     fd, tmp = tempfile.mkstemp(prefix=".qargi-", suffix=".tmp", dir=d)   # a bounded name: the file's own may be 255 bytes long
     try:
-        if st is not None and keep:
-            have = os.fstat(fd)
-            if (have.st_uid, have.st_gid) != (st.st_uid, st.st_gid):
-                try:
-                    os.fchown(fd, st.st_uid, st.st_gid)
-                except OSError:
-                    raise PermissionError(errno.EPERM, "its owner and group (uid %d, gid %d) cannot be kept by a replacement" % (st.st_uid, st.st_gid)) from None
-        os.fchmod(fd, mode)
         with os.fdopen(fd, "wb") as fh:
+            if st is not None and keep:
+                RL.keep_metadata(fh.fileno(), st, xattrs, mode)
+            else:
+                os.fchmod(fh.fileno(), mode)
             fh.write(data.encode("utf-8") if isinstance(data, str) else data)
             fh.flush()
             os.fsync(fh.fileno())
@@ -125,6 +123,14 @@ def render_dir(state, project, runtime):
     if not isinstance(runtime, str) or not PROV_RE.match(runtime):
         die("not a provider name: %s" % (runtime,))
     return os.path.join(os.path.abspath(state), "render", project, runtime)
+
+
+def release_layout_module():
+    """lib/release_layout.py, whose keep_metadata the checked writer shares (python -I does not put this directory on sys.path)."""
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import release_layout
+    return release_layout
 
 
 def provider_module():
