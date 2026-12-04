@@ -734,12 +734,12 @@ apply_record() {
   echo "  qargi local clean $RUN${SAVED:+   (its directory is gone: once the work is merged, clean drops its record and the saved copy)}"
 }
 # snap_branch SNAPSHOT BRANCH TIP (a file_rewrite FN): the lines of the snapshot with refs/heads/BRANCH at TIP, its line made or replaced (the name compared
-# whole, never as a pattern): the local lines sorted by their bytes (LC_ALL=C, as snapshot in local.sh sorts them), then the others as they were. Write each checked
-# group with its embedded line feeds intact.
+# whole, never as a pattern): the local lines, then the others (those of the remote), each group sorted by its bytes (LC_ALL=C, as snapshot in local.sh sorts them;
+# a snapshot an earlier release wrote may hold either in the order of a locale). Write each checked group with its embedded line feeds intact.
 snap_branch() {
   local loc rest
   loc=$(set -o pipefail; { awk -v p="local refs/heads/$2 " 'index($0, "local ") == 1 && index($0, p) != 1' "$1" && printf 'local refs/heads/%s %s\n' "$2" "$3"; } | LC_ALL=C sort) \
-    && rest=$(awk 'index($0, "local ") != 1' "$1") || return 1
+    && rest=$(set -o pipefail; awk 'index($0, "local ") != 1' "$1" | LC_ALL=C sort) || return 1
   fw_line "$loc"
   [ -z "$rest" ] || fw_line "$rest"
 }

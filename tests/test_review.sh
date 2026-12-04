@@ -712,6 +712,16 @@ else
     && ok "in the locale $refloc the snapshots of prepare, verify and apply are in the order of their bytes" \
     || no "snapshot order in $refloc: rc=$rc $out; $(grep -h 'agent/loc' "$R19/refs.before" "$R19/verified" "$T/s/runs/$id19/refs.before" 2>&1 | tr '\n' '|')"
 fi
+# and the lines of the remote that apply copies into the new snapshot are sorted by their bytes too: a snapshot an earlier release wrote holds them in another order
+# (here loca before loc-b, as en_US.UTF-8 sorts them). The saved copy of a run without a lifecycle record, its directory gone (review apply --from-saved rewrites the
+# saved copy's refs.before, and its verify compares against the saved verified). They were copied as they were
+R19r=$(newrun locremote); id19r=${R19r##*/}; unlife "$R19r"
+$DA local verify "$R19r" >/dev/null 2>&1 && [ -f "$T/s/runs/$id19r/refs.before" ] || no "(setup) the verify of $R19r saved no copy"
+printf 'remote %s refs/heads/loca\nremote %s refs/heads/loc-b\n' "$dev" "$dev" >> "$T/s/runs/$id19r/refs.before"; rm -rf "$R19r"
+out=$($DA review apply --from-saved "$id19r" 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q '^local refs/heads/agent/locremote ' "$T/s/runs/$id19r/refs.before" && [ "$(grep -c '^remote ' "$T/s/runs/$id19r/refs.before")" = 2 ] \
+  && grep '^remote ' "$T/s/runs/$id19r/refs.before" | LC_ALL=C sort -c 2>/dev/null; } \
+  && ok "the lines of the remote in the snapshot apply writes are in the order of their bytes too" || no "remote lines order: rc=$rc $out; $(grep '^remote ' "$T/s/runs/$id19r/refs.before" 2>&1 | tr '\n' '|')"
 # (4) two applies of one run: the second is refused while the first is under way and touches nothing (it used to remove the first one's worktree and branch);
 # the first finishes. The first is held inside, right after its branch and worktree were made, by the shim.
 R12=$(newrun conc); id12=${R12##*/}; rec12=$T/s/apply/$id12.json
