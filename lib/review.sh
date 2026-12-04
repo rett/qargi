@@ -806,7 +806,7 @@ case $verb in
     fi
     [ -f "$SRC/refs.before" ] && [ -d "$SRC/out" ] || usage_die "apply needs a RUN dir made by qargi local prepare"
     lc_ready "$RUN" || exit 3
-    if [ -n "$SAVED" ] && [ "$LC_SCHEMA" = true ]; then lc saved-copy "$RUN" >/dev/null || exit 3; fi
+    if [ -n "$SAVED" ] && [ "$LC_SCHEMA" = true ]; then lc_saved_copy "$RUN" >/dev/null || exit 3; fi
     RCLASS=$(run_class "$RUN") || exit 3
     marshal_touch_run "$RUN"   # the lead's apply keeps its lease on the feature the run is based on
     [ "$RCLASS" != read-only ] \
@@ -849,7 +849,7 @@ case $verb in
     # copies, verifies and compares again.
     VSTAY="nothing was applied; the run stays verified, as local verify left it (the next apply checks, copies, verifies and compares again)"
     if [ "$LC_SCHEMA" = true ]; then
-      SRC=$(lc saved-copy "$RUN" | jq -er .) || die "re-verification required: no accepted product; nothing was applied"
+      SRC=$(lc_saved_copy "$RUN") || die "re-verification required: no accepted product; nothing was applied"
       # This is the lead-owned copy selected by private authority above. The
       # public/member check already guarded the live input; its marker names
       # that run, not this private copy.

@@ -864,6 +864,19 @@ out=$($DA review apply --from-saved "$IT" 2>&1); rc=$?
 [ $rc != 0 ] && grep -q "outside SCOPE" <<<"$out" && ! git -C "$A" rev-parse -q --verify agent/savedscope >/dev/null && ok "--from-saved applies nothing that breaks the SCOPE of the run's task block" || no "from-saved scope: rc=$rc $out"
 out=$($DA review apply --from-saved "$IS" --branch agent/again 2>&1); rc=$?
 [ $rc != 0 ] && grep -q "applied already" <<<"$out" && ! git -C "$A" rev-parse -q --verify agent/again >/dev/null && ok "and refuses to apply it twice" || no "from-saved twice: rc=$rc $out"
+# the saved copy of a run with a lifecycle record that is not the current verified one (its attempt marker names another save), the run directory gone: --from-saved
+# and verify --saved name the run, the path they looked for and the next command, after the lifecycle's reason. They ended with that reason alone
+nl=0
+for v in "review apply --from-saved" "local verify --saved"; do
+  nl=$((nl + 1)); RL=$(newrun "nocurrent$nl"); IL=${RL##*/}
+  $DA local verify "$RL" >/dev/null 2>&1 && [ -f "$T/s/runs/$IL/attempt" ] || no "(setup) the verify of $RL saved no copy with an attempt marker"
+  sed -i 's/ [0-9a-f]\{32\}$/ ffffffffffffffffffffffffffffffff/' "$T/s/runs/$IL/attempt"; rm -rf "$RL"
+  # shellcheck disable=SC2086
+  out=$($DA $v "$IL" 2>&1); rc=$?
+  { [ $rc = 3 ] && grep -q "^qargi: .*/$IL has no current verified saved copy: looked for .*/runs/$IL, and the run directory is gone, so it cannot be verified again" <<<"$out" \
+    && grep -q "Next: qargi local list shows what is left of it; qargi local clean .*/$IL --discard drops it$" <<<"$out" && ! git -C "$A" rev-parse -q --verify "agent/nocurrent$nl" >/dev/null; } \
+    && ok "$v of a run whose saved copy is not the current verified one names the run, the path looked for and the next command" || no "$v, no current saved copy: rc=$rc $out"
+done
 RS2=$(newrun saved2); IS2=$(basename "$RS2"); $DA local verify "$RS2" >/dev/null 2>&1; rm -rf "$RS2"
 git -C "$A" tag hand-made-during-run develop
 out=$($DA review apply --from-saved "$IS2" 2>&1); rc=$?

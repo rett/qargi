@@ -1733,7 +1733,7 @@ WRAP
     if [ -n "$SAVED" ]; then actor_run_check "local verify" "$RUN" || exit $?; else actor_run_check "local verify" "${1:-}" || exit $?; fi
     if [ -n "${QARGI_VERIFY_REFS_ONLY:-}" ]; then lc_ready "$RUN" ready-clean || exit 3
     else lc_ready "$RUN" || exit 3; fi
-    if [ -n "$SAVED" ] && [ "$LC_SCHEMA" = true ]; then lc saved-copy "$RUN" >/dev/null || exit 3; fi
+    if [ -n "$SAVED" ] && [ "$LC_SCHEMA" = true ]; then lc_saved_copy "$RUN" >/dev/null || exit 3; fi
     RCLASS=''
     if [ -z "${QARGI_VERIFY_REFS_ONLY:-}" ]; then RCLASS=$(run_class "$RUN") || exit 3; fi
     # a read-only run's product is a report, never patches: patches in its output are not to be applied or accepted

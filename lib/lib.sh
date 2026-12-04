@@ -512,6 +512,19 @@ lc_ready() {
   LC_SCHEMA=$(lc "${2:-ready}" "$1") || return 1
 }
 lc_base_sha() { lc base-sha "$1" | jq -er .; }
+# lc_saved_copy RUN -> the path of the run's current verified saved copy, the one the lifecycle accepted (lc saved-copy). When there is none, it says which run, the path
+# it looked for and the next command, after the lifecycle's own reason, and returns 3: a run whose directory is there is verified again (local verify saves a new copy);
+# one whose directory is gone cannot be, and local list shows what is left of it
+lc_saved_copy() {
+  local p
+  if p=$(set -o pipefail; lc saved-copy "$1" | jq -er .); then printf '%s\n' "$p"; return 0; fi
+  if [ -d "$1" ]; then
+    echo "qargi: $1 has no current verified saved copy: looked for $DA_STATE/runs/${1##*/}. Next: qargi local verify $1 (a passing verify saves one)" >&2
+  else
+    echo "qargi: $1 has no current verified saved copy: looked for $DA_STATE/runs/${1##*/}, and the run directory is gone, so it cannot be verified again. Next: qargi local list shows what is left of it; qargi local clean $1 --discard drops it" >&2
+  fi
+  return 3
+}
 reg_record() {
   RUN_REPO='' RUN_URL='' RUN_CRED='' RUN_ANS=''
   reg_has "$1" || { echo "qargi: $1 is not in the lead's registry ($DA_STATE/local-runs.jsonl): only a run made by qargi local prepare on this machine is trusted" >&2; return 1; }
