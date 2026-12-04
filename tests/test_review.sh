@@ -458,28 +458,31 @@ out=$($DA local clean "$R17" --discard 2>&1); rc=$?
 { [ $rc = 0 ] && [ ! -e "$R17" ] && [ ! -e "$T/s/apply/$id17.json" ] && [ -n "$stage17" ] && [ ! -e "$stage17" ] && [ -z "$(find "$T/s" -name 'refs.before.tmp.*')" ]; } \
   && ok "local clean of a run whose apply was killed while it staged the snapshot removes the staged file" || no "clean after the kill: rc=$rc $out; left: $(find "$T/s" -name 'refs.before.tmp.*')"
 # (3d2) the publication of the new snapshot in the run directory, killed with SIGKILL as it copies the staged file across (the run directory and the lead's
-# state on two filesystems: mv copies into the destination name itself). The hook writes half of the bytes it copies, then kills the apply: mv from the
-# lock directory into refs.before (what mv across filesystems does), cat into the temporary file of the run directory. refs.before stays the old one whole,
-# and the retry publishes the complete new one; it left a partial refs.before, which the retry took for the snapshot and published without the lines cut off
+# state on two filesystems: mv copies into the destination name itself). A run without a lifecycle record, whose apply writes the snapshot of the run
+# directory (that of a run with one is its saved copy, in the lead's state). The hook writes half of the bytes it copies, marks that it fired, then kills
+# the apply: mv from the lock directory into refs.before (what mv across filesystems does), cat into the temporary file of the run directory. refs.before
+# stays the old one whole, and the retry publishes the complete new one; it left a partial refs.before, which the retry took for the snapshot and
+# published without the lines cut off
 cat > "$T/pub-kill.sh" <<'S'
 mv() {
   if [ "${FUNCNAME[1]:-}" = file_rewrite ] && [ -n "${PUB_KILL:-}" ] && [ "${3%/*}" != "${4%/*}" ]; then
-    head -c "$(( $(stat -c %s "$3") / 2 ))" "$3" > "$4"; kill -KILL 0
+    head -c "$(( $(stat -c %s "$3") / 2 ))" "$3" > "$4"; : > "$PUB_KILL"; kill -KILL 0
   fi
   command mv "$@"
 }
 cat() {
   if [ "${FUNCNAME[1]:-}" = file_rewrite ] && [ -n "${PUB_KILL:-}" ]; then
-    head -c "$(( $(stat -c %s "$2") / 2 ))" "$2"; kill -KILL 0
+    head -c "$(( $(stat -c %s "$2") / 2 ))" "$2"; : > "$PUB_KILL"; kill -KILL 0
   fi
   command cat "$@"
 }
 S
 R20=$(newrun pubkill); id20=${R20##*/}; cp "$R20/refs.before" "$T/snap20.before"
-PUB_KILL=1 BASH_ENV=$T/pub-kill.sh setsid -w "$DA" review apply "$R20" >/dev/null 2>&1
-{ [ "$(jq -r .status "$T/s/apply/$id20.json")" = built ] && cmp -s "$T/snap20.before" "$R20/refs.before"; } \
+jq -c --arg r "$(readlink -f "$R20")" 'if .run == $r then del(.lifecycle) else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"
+rm -f "$T/pub-fired"; PUB_KILL=$T/pub-fired BASH_ENV=$T/pub-kill.sh setsid -w "$DA" review apply "$R20" >/dev/null 2>&1
+{ [ -e "$T/pub-fired" ] && [ "$(jq -r .status "$T/s/apply/$id20.json")" = built ] && cmp -s "$T/snap20.before" "$R20/refs.before"; } \
   && ok "an apply killed while it publishes the new snapshot in the run leaves the snapshot the old one, whole, and a record that says built" \
-  || no "publication killed: record $(jq -r .status "$T/s/apply/$id20.json" 2>&1); snapshot: $(cmp "$T/snap20.before" "$R20/refs.before" 2>&1)"
+  || no "publication killed (fired: $([ -e "$T/pub-fired" ] && echo yes || echo no)): record $(jq -r .status "$T/s/apply/$id20.json" 2>&1); snapshot: $(cmp "$T/snap20.before" "$R20/refs.before" 2>&1)"
 tip20=$(git -C "$A" rev-parse agent/pubkill)
 { { grep '^local ' "$T/snap20.before"; printf 'local refs/heads/agent/pubkill %s\n' "$tip20"; } | sort; grep -v '^local ' "$T/snap20.before"; } > "$T/snap20.want"
 out=$($DA review apply "$R20" 2>&1); rc=$?
