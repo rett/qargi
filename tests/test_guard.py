@@ -5699,11 +5699,12 @@ class GlobBound(HookCase):
         """bash reads [^...] as [!...] and knows POSIX classes ([[:lower:]]) and equivalence and collating forms ([[=s=]], [[.s.]]) in a bracket; fnmatch
         reads none of them, so `rm -rf ~/.claude/[[:lower:]]kills` was judged as matching no name and allowed. The guard reads them: a class by its
         characters (with every character past ASCII, as a locale may count it), an equivalence or collating form, and any negated bracket that holds a
-        form, as any character. A name either reading matches is matched (fnmatch's reading was BASE's: nothing it matched is dropped), so `[^a]` still
-        matches `a`, as fnmatch's set of ^ and a does."""
+        form, as any character. A name either reading matches is matched (fnmatch's reading was BASE's: nothing it matched is dropped), but for [^...],
+        which every shell reads as a negation: there fnmatch's set of ^ and the rest is never the shell's, and `[^a]` does not match `a`
+        (test_a_caret_class_is_a_negation_as_bash_reads_it)."""
         G = self.J.m
         for name, pattern, hit in (("skills", "[[:lower:]]kills", True), ("Skills", "[[:lower:]]kills", False), ("skills", "[^a]kills", True),
-                                   ("akills", "[^a]kills", True), ("bkills", "[^a]kills", True), ("skills", "skill[[:alpha:]]", True), ("skill5", "skill[[:digit:]]", True),
+                                   ("akills", "[^a]kills", False), ("bkills", "[^a]kills", True), ("skills", "skill[[:alpha:]]", True), ("skill5", "skill[[:digit:]]", True),
                                    ("skillx", "skill[[:digit:]]", False), ("skills", "[[=s=]]kills", True), ("skills", "[[.s.]]kills", True),
                                    ("skills", "[![:digit:]]kills", True), ("a]", "a[[:punct:]]", True), ("ab", "a[[:upper:][:digit:]b]", True),
                                    ("x", "[[:nonsense:]]", True), ("é", "[[:lower:]]", True), ("-", "[[:alpha:]-]", True), ("[a", "[[:alpha:]", True), ("[", "[[:alpha:]", True)):
@@ -5718,6 +5719,22 @@ class GlobBound(HookCase):
         for p in ("[" + "[:a" * 50000 + "]", "[" + "[=" * 50000, "[[:alpha:]" * 20000 + "]", "[[=" * 30000 + "=]"):    # each [: [= [. looks for its end once: linear
             with self.budget(READINGS):
                 G.glob_translate(p, True)
+
+    def test_a_caret_class_is_a_negation_as_bash_reads_it(self):
+        """bash (and dash, and find -name) reads [^a] as [!a]: any one character but a. The guard matched a name with fnmatch's reading beside bash's, and
+        fnmatch reads [^a] as the set of ^ and a, so `[^a]` matched `a` and `skill[^s]` matched `skills`: `rm -rf ~/.claude/skill[^s]`, which bash never
+        reads as the skills directory, was refused for taking it. A bracket that starts with ^ is read as bash reads it in both readings now; a pattern
+        bash does match against a protected name stays refused."""
+        G = self.J.m
+        for name, pattern, hit in (("a", "[^a]", False), ("^", "[^a]", True), ("b", "[^a]", True), ("skills", "skill[^s]", False), ("skills", "skill[^a]", True),
+                                   ("a", "[!a]", False), ("^", "[^^]", False), ("]", "[^]]", False), ("a", "[^]a]", False), ("b", "[^]a]", True),
+                                   ("b", "[^a-c]", False), ("d", "[^a-c]", True), ("^", "[\\^a]", True), ("skills", "s[^k]ills", False)):
+            self.assertEqual(G.glob_match(name, pattern), hit, (name, pattern))
+        for c in ("rm -rf ~/.claude/skill[^s]", "echo x > ~/.claude/s[^k]ills/x/a", "rm -rf ~/.claude/[^s]kills"):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+        for c in ("rm -rf ~/.claude/skill[^a]", "echo x > ~/.claude/s[^a]ills/x/a", "rm -rf ~/.claude/[^a]kills", "rm -rf ~/.claude/[^a]*"):
+            self.assertEqual(self.bash(c).returncode, 2, c)
 
     def test_a_link_to_the_key_behind_many_matches_is_found(self):
         """The key checks expanded a glob to 200 matches and dropped the rest without a word: with 250 files in a/ and a link zz in the clone to the

@@ -252,7 +252,7 @@ A NUL byte, a command over 262144 characters, checks that take over BUDGET secon
 once per segment), a brace word that stands for more than MAX_BRACE words (or MAX_BRACE_WORK in all) and a glob that needs more than GLOB_DIRS directories
 looked into, GLOB_LINKS links followed or GLOB_ENTRIES directory entries read to be expanded (glob_walk) are refused, since a hook that times out does not block.
 A glob pattern is matched in time linear in its length (glob_matcher, glob_translate: a [ that nothing closes is a plain [, a class is translated by the
-guard itself, bash's [^...], [[:class:]], [[=c=]] and [[.c.]] read as bash reads them (bash_bracket, never narrower), and a pattern longer than any name
+guard itself, bash's [^...], [[:class:]], [[=c=]] and [[.c.]] read as bash reads them (bash_bracket, never narrower; [^a] never matches a), and a pattern longer than any name
 matches none), and
 the budget is read before each pattern is compiled.
 Write targets (write_targets()): a redirection (> >> >| <> &> >&FILE, N-prefixed, stuck to its word or not, alone or in front of the program), tee, cp mv ln
@@ -4425,8 +4425,8 @@ def glob_parts(pattern, bash=False):
         if c == "?":
             yield "one", "."
         elif c == "[":
-            read = bash_bracket(pattern, i, ends) if bash else None
-            if read:                                         # [^...], [[:class:]], [[=c=]], [[.c.]]: bash's syntax, which fnmatch does not know
+            read = bash_bracket(pattern, i, ends) if bash or pattern[i + 1:i + 2] == "^" else None   # [^...] negates in every shell: fnmatch's set of ^ is never read
+            if read:                                       # [^...], [[:class:]], [[=c=]], [[.c.]]: bash's syntax, which fnmatch does not know
                 regex, i = read
                 yield "one", regex
             else:
@@ -4481,7 +4481,7 @@ def glob_translate(pattern, bash=False):
 @functools.lru_cache(maxsize=1024)
 def glob_matcher(pattern):
     """The match function of a glob pattern for one name, true for a name fnmatch.fnmatchcase matches and for one bash matches (its [^...], POSIX classes,
-    equivalence and collating forms: glob_translate with bash), or None when no name matches it (it needs more characters than NAME_MAX). Its translation
+    equivalence and collating forms: glob_translate with bash; a bracket that starts with ^ is bash's negation in both readings, never fnmatch's set of ^), or None when no name matches it (it needs more characters than NAME_MAX). Its translation
     costs the length of the pattern (glob_translate), and the budget is read before each pattern is compiled; a pattern is compiled once (the walk, the
     protected roots and the records of the run ask about the same ones)."""
     tick()

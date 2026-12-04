@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- The member guard reads a glob bracket that starts with `^` as the negation bash reads it: `[^a]` matched `a` as well (fnmatch's set of `^` and `a`), so `rm -rf ~/.claude/skill[^s]`, which never names the skills directory, was refused for taking it.
+
 ## [0.3.19] - 2026-12-04
 
 ### Fixed
