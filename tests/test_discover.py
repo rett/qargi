@@ -281,6 +281,33 @@ class Install(Env):
         self.assertEqual(self.rd(draft), edited)
         self.assertEqual([n for n in os.listdir(self.t) if n.startswith(".qargi-")], [])
 
+    def test_an_unchanged_draft_is_left_in_place_not_written_again(self):
+        """The draft there is the one discover writes: nothing is written, so no edit made meanwhile can be lost (the same file, the same inode)."""
+        draft = os.path.join(self.t, "io-example-weather.tool.json")
+        r = self.q(["install", "mcp-registry:io.example/weather"], answers=["y"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        before = (os.stat(draft).st_ino, self.rd(draft))
+        r = self.q(["install", "mcp-registry:io.example/weather"], answers=["y"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual((os.stat(draft).st_ino, self.rd(draft)), before)
+
+    def test_a_draft_saved_by_hand_between_the_check_and_the_write_is_kept(self):
+        """No draft is there when discover looks, and an editor saves one before discover writes its own: the new draft is published only where
+        nothing is, so the saved file stays and the install stops naming it."""
+        draft = os.path.join(self.t, "io-example-weather.tool.json")
+        code = ("import sys\nsys.path.insert(0, sys.argv[1])\nimport discover as D\nreal = D.kept_draft\n"
+                "def racing(path, *a, **k):\n    r = real(path, *a, **k)\n    with open(path, 'w') as f:\n        f.write('saved by hand\\n')\n    return r\n"
+                "D.kept_draft = racing\nsys.exit(D.main(sys.argv[2:]))\n")
+        self.w(os.path.join(self.t, "in"), "y\n")
+        open(os.path.join(self.t, "out"), "w").close()
+        e = dict(self.env, QARGI_TTY_IN=os.path.join(self.t, "in"), QARGI_TTY_OUT=os.path.join(self.t, "out"))
+        r = subprocess.run([sys.executable, "-I", "-c", code, os.path.join(ROOT, "lib"), "install", "mcp-registry:io.example/weather"],
+                           capture_output=True, text=True, env=e, cwd=self.t, stdin=subprocess.DEVNULL)
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(draft, r.stderr)
+        self.assertEqual(self.rd(draft), "saved by hand\n")
+        self.assertEqual([n for n in os.listdir(self.t) if n.startswith(".qargi-")], [])
+
     def test_a_package_is_added_to_the_roles_apt_list(self):
         r = self.q(["install", "pkg-lint", "--project", "alpha", "--role", "build"], answers=["y", "y"])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -373,12 +400,16 @@ class Install(Env):
         before = self.rd(self.agent)
         self.assert_kept(self.limited(["install", "agent-wait"], ["y", "y"]), self.agent, before)
 
-    def test_a_draft_that_hits_the_file_size_limit_keeps_the_draft_there(self):
+    def test_a_new_draft_that_hits_the_file_size_limit_leaves_nothing(self):
+        """A new draft is the one write of this install (an unchanged one is not written again, an edited one is refused): it fails with the
+        reason, and the directory is as it was, no draft and no temporary file."""
         draft = os.path.join(self.t, "io-example-weather.tool.json")
-        r = self.q(["install", "mcp-registry:io.example/weather"], answers=["y"])   # the draft discover wrote, which it writes again (an edited one it refuses)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        before = self.rd(draft)
-        self.assert_kept(self.limited(["install", "mcp-registry:io.example/weather"], ["y"]), draft, before)
+        before = sorted(os.listdir(self.t))
+        r = self.limited(["install", "mcp-registry:io.example/weather"], ["y"])
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("cannot write %s" % draft, r.stderr)
+        self.assertFalse(os.path.lexists(draft))
+        self.assertEqual(sorted(n for n in os.listdir(self.t) if n != "in"), sorted(n for n in before if n != "in"))
 
     @unittest.skipIf(os.getuid() == 0, "root may write a read-only file")
     def test_a_definition_the_caller_may_not_write_is_refused_and_kept(self):
