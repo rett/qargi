@@ -5284,6 +5284,66 @@ class RunRecord(HookCase):
             self.assertEqual(self.call("Bash", {"command": c}, self.clone, None).returncode, 0, c)
         self.assertEqual(self.call("Bash", {"command": "rm -f ab*"}, self.run_dir, None).returncode, 2)
 
+    def test_the_names_a_record_file_is_staged_under_are_the_record(self):
+        """file_rewrite (lib/lib.sh) publishes a record file of a run directory from the lead's state through a copy named .NAME.pub.XXXXXXXXXX beside it, renamed
+        over NAME once its size and identity are checked (a same-length edit passes both), and stages NAME.tmp.XXXXXXXXXX in the directory the lead names. The
+        guard protected the record by its exact names only, so a member still running could write, move, link or glob onto the staged copy of refs.before
+        while `review apply` published it. Those names are the record's now, whether the staged file is there or not (it lives for a moment): a name that
+        starts like one, and a glob that could match one (its start and three or more of the characters mktemp writes; `*.o` cannot)."""
+        pub = os.path.join(self.run_dir, ".refs.before.pub.Ab3dE5gH7j")
+        with open(pub, "w") as f:
+            f.write("local refs/heads/x 1\n")
+        w = os.path.join(self.clone, "w")
+        os.makedirs(w)
+        os.symlink(pub, os.path.join(w, "lnk"))
+        p = ".refs.before.pub.Ab3dE5gH7j"
+        refused = [(c, self.run_dir) for c in (
+            "echo x > " + p, "echo x >> " + p, "printf x 1<> " + p, "echo x >| " + p, "sed -i s/1/2/ " + p, "truncate -s0 " + p, "dd if=/dev/zero of=" + p, "tee " + p + " < /dev/null",
+            "mv %s /tmp/x" % p, "mv /tmp/x " + p, "mv -T /tmp/x " + p, "cp /etc/hostname " + p, "install /etc/hostname " + p, "rm -f " + p, "ln -s /tmp/x .refs.before.pub.ZZZZZZZZZZ",
+            "ln -sf /tmp/x " + p, "ln %s out/x" % p, "echo x > .refs.before.pub.*", "echo x > .refs.before.p*", "tee .r*.pub.?????????? < /dev/null", "cp /etc/hostname .refs.before.pub.[A-Z]*",
+            "echo x > ./.ref?.before.pub.Qx7Qx7Qx7Q", "echo x > .applied.pub.*", "echo x > .ability.pub.Q", "echo x > .task.md.pub.Q", "echo x > refs.before.tmp.Q", "echo x > ap[p]lied.tmp.Qx7Qx7Qx7Q",
+            "echo x > */.refs.before.pub.Q", "echo x > $D/.refs.before.pub.Q")] + [(c, self.clone) for c in (
+            "echo x > ../" + p, "cp /etc/hostname ../.refs.before.pub.*", "mv /tmp/x ../.refs.before.pub.Q", "echo x > ../../ru?/.refs.before.pub.Qx7Qx7Qx7Q", "printf x > w/l*", "printf x > w/lnk",
+            "sed -i s/1/2/ w/ln?")]
+        wrong = [(c, cwd, r.stderr.strip()) for c, cwd in refused for r in [self.call("Bash", {"command": c}, cwd, None)]
+                 if r.returncode != 2 or "[member-run-record]" not in r.stderr]
+        self.assertEqual(wrong, [], "allowed, but they change a staged record file")
+        wrong = [(path, r.stderr.strip()) for path in (pub, os.path.join(self.run_dir, ".refs.after.pub.Q"), os.path.join(self.run_dir, "refs.before.tmp.Q"))
+                 for r in [self.call("Write", {"file_path": path}, None, None)] if r.returncode != 2 or "[member-run-record]" not in r.stderr]
+        self.assertEqual(wrong, [], "the file tool may write a staged record file")
+        allowed = [(c, self.run_dir) for c in ("cat " + p, "ls -a .refs.before.pub.*", "echo x > out/" + p, "echo x > out/.refs.before.pub.*", "echo x > .notes.pub.Q",
+                                               "echo x > .refs.before.pubQ", "echo x > out/refs.before.tmp.Q", "rm -f *.o")] + [(c, self.clone) for c in (
+            "echo x > " + p, "cat ../.refs.before.pub.*", "rm -f */*.o")]
+        for c, cwd in allowed:
+            r = self.call("Bash", {"command": c}, cwd, None)
+            self.assertEqual(r.returncode, 0, (c, cwd, r.stderr))
+        with open(pub) as f:
+            self.assertEqual(f.read(), "local refs/heads/x 1\n")
+
+    def test_script_writes_its_typescript_only_when_it_logs_nothing_else(self):
+        """script writes `typescript` where the shell is only when no operand, no -O, -B or -I log is named (util-linux; a -T timing log is no output log, so
+        the typescript is still made) and it is not asked for its version or help, which it prints without writing. script_targets added the typescript to
+        every call without an operand, so under the read-only class `script --version` and `script -q -c true -O ../out/session` were refused. An input log
+        (-I, --log-in) was no target at all: it is one now."""
+        ts = self.J.run(lambda: self.J.m.script_targets)
+        none = (["--version"], ["--help"], ["-V"], ["-h"], ["--vers"], ["--he"], ["-qV"], ["-c", "true", "--help"], ["-q", "-c", "true", "-O", "../out/session"],
+                ["--log-out=../out/s"], ["--log-o", "../out/s"], ["-qO../out/s"], ["-B", "../out/s"], ["--log-io", "../out/s"], ["-I", "../out/s"], ["--log-in=../out/s"],
+                ["--log-i", "../out/s"])                     # --log-i is ambiguous (script refuses it and writes nothing): read as --log-in, the first, its file is still judged
+        self.assertEqual([a for a in none if ("script", "typescript") in ts(a)], [], "an informational or explicitly logged call read as writing typescript")
+        made = ([], ["-q"], ["-c", "true"], ["-T", "../out/t"], ["--log-timing=../out/t"], ["-t=../out/t"], ["-c", "--version"])
+        self.assertEqual([a for a in made if ("script", "typescript") not in ts(a)], [], "a call that makes typescript read as writing none")
+        logs = ((["-I", "../out/s"], ("script -I", "../out/s")), (["--log-in=../out/s"], ("script --log-in", "../out/s")), (["--log-i", "../out/s"], ("script --log-in", "../out/s")),
+                (["-qI../out/s"], ("script -I", "../out/s")), (["--", "--version"], ("script", "--version")), (["-V", "-O", "src/x"], ("script -O", "src/x")))
+        self.assertEqual([a for a, want in logs if want not in ts(a)], [], "a file it names is no write target")
+        allowed = ("script --version", "script --help", "script -V", "script -h", "script -q -c true -O ../out/session", "script -q -c true --log-out ../out/session",
+                   "script -q -B ../out/s -c true", "script -q -I ../out/in -c true", "script -q -c true ../out/session")
+        wrong = [(c, r.stderr.strip()) for c, r in self.table(allowed) if r.returncode != 0]
+        self.assertEqual(wrong, [], "refused, but they write only to OUT or nothing")
+        refused = ("script -q -c true", "script -q -T ../out/t -c true", "script -q -I src/in -c true", "script --log-in=src/in -c true", "script -q --log-i src/in -c true",
+                   "script -q -O ../out/s -c true src/a.go", "script -c --version")
+        wrong = [(c, r.stderr.strip()) for c, r in self.table(refused) if r.returncode != 2 or "[ro-write-outside]" not in r.stderr]
+        self.assertEqual(wrong, [], "allowed, but they write into the clone")
+
     # --- the class of the hook does not ask the run
     def test_the_read_only_class_holds_when_the_files_the_run_is_found_by_are_gone(self):
         for name in ("ability", "refs.before", "class", "repo.path", "tmpdir", "started"):
