@@ -117,6 +117,16 @@ def write_whole(path, data, mode=None, keep=True):
         raise
 
 
+def render_dir(state, project, runtime):
+    """Where the render of a project for a runtime lives: <state>/render/<project>/<runtime> (the state directory as it is written, not
+    resolved). The one place that says so; the link, the audit and the handoff read it from here."""
+    if not isinstance(project, str) or not NAME_RE.match(project) or ".." in project:
+        die("not a project name: %s" % (project,))
+    if not isinstance(runtime, str) or not PROV_RE.match(runtime):
+        die("not a provider name: %s" % (runtime,))
+    return os.path.join(os.path.abspath(state), "render", project, runtime)
+
+
 def provider_module():
     """lib/provider.py (python -I does not put this directory on sys.path)."""
     if HERE not in sys.path:
