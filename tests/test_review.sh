@@ -710,17 +710,29 @@ mkapp() { mkdir -p "$T/s/$1" && echo x > "$T/s/$1/f" && touch -d "$2 days ago" "
 mkapp apply-in.AAAAAA 6; mkapp apply-wt.qargi.zzzzzz.BBBBBB 6; mkapp apply-in.qargi.yyyyyy.CCCCCC 0
 idl=${R8##*/}; mkapp "apply-in.$idl.DDDDDD" 6   # a run of the registry that is not cleaned: its directory is its run's
 ln -s "$T/outside" "$T/s/apply-wt.EEEEEE"
+# and what a save of local verify left beside the saved copies: the staging of a save cut off, or a previous copy left aside. Only those of a finished run (cleaned,
+# or not in the registry) are orphans; a live run's, one whose name carries no run id, and a recent one stay
+mkapp runs/.save.qargi.zzzzzz.FFFFFF 6; mkapp runs/.save.IIIIII 6; mkapp "runs/.retired.$idl.HHHHHH" 6; mkapp runs/.save.qargi.yyyyyy.JJJJJJ 0
+GG=$T/s/runs/.retired.$id11.GGGGGG; mkdir -p "$GG/out/patches"; echo p > "$GG/out/patches/0001-x.patch"; chmod 555 "$GG/out/patches"; find "$GG" -exec touch -h -d '6 days ago' {} +
 orphc() { QARGI_RUN_TMP=$T/shm $DA local clean --orphans "$@" 2>&1; }
 out=$(orphc); rc=$?; otok=$(sed -n 's/^plan token: \([0-9a-f]*\) .*/\1/p' <<<"$out")
 { [ $rc = 0 ] && [ -n "$otok" ] && grep -q "^orphan .*/apply-in.AAAAAA (6d old, named by no run)" <<<"$out" && grep -q "^orphan .*/apply-wt.qargi.zzzzzz.BBBBBB (6d old, its run qargi.zzzzzz is cleaned or not in the registry)" <<<"$out" \
   && grep -q "^kept .*/apply-in.qargi.yyyyyy.CCCCCC (0d old): it or something in it changed" <<<"$out" && grep -q "^kept .*/apply-in.$idl.DDDDDD (6d old): left by an apply of the run .*$idl, which clean" <<<"$out" \
   && grep -q "^kept .*/apply-wt.EEEEEE: not a directory review apply makes" <<<"$out" && grep -q "2 orphaned for more than 2 day" <<<"$out" && [ -d "$T/s/apply-in.AAAAAA" ] && [ -d "$T/s/apply-wt.qargi.zzzzzz.BBBBBB" ]; } \
   && ok "clean --orphans lists the apply directories no run accounts for, with the plan token, and removes nothing" || no "apply orphans plan: rc=$rc $out"
+{ grep -q "^orphan .*/runs/.save.qargi.zzzzzz.FFFFFF (6d old, its run qargi.zzzzzz is cleaned or not in the registry)" <<<"$out" && grep -q "^orphan $GG (6d old, its run $id11 is cleaned" <<<"$out" \
+  && grep -q "^kept .*/runs/.retired.$idl.HHHHHH (6d old): left by a save of the run .*$idl, which is not cleaned" <<<"$out" && grep -q "^kept .*/runs/.save.IIIIII (6d old): its name carries no run id" <<<"$out" \
+  && grep -q "^kept .*/runs/.save.qargi.yyyyyy.JJJJJJ (0d old): it or something in it changed" <<<"$out" && grep -q "director(ies) under .*/runs: 2 orphaned for more than 2 day" <<<"$out" \
+  && [ -d "$GG" ] && [ -d "$T/s/runs/.save.qargi.zzzzzz.FFFFFF" ]; } \
+  && ok "clean --orphans lists what a save left in runs/ for a finished run, and keeps a live run's, one with no run id and a recent one" || no "save orphans plan: $out"
 out=$(orphc --plan 000000000000 --approved go); rc=$?
 { [ $rc != 0 ] && [ -d "$T/s/apply-in.AAAAAA" ]; } && ok "a wrong token removes none of them" || no "apply orphans wrong token: rc=$rc $out"
 out=$(orphc --plan "$otok" --approved "go on"); rc=$?
 { [ $rc = 0 ] && [ ! -e "$T/s/apply-in.AAAAAA" ] && [ ! -e "$T/s/apply-wt.qargi.zzzzzz.BBBBBB" ] && [ -d "$T/s/apply-in.qargi.yyyyyy.CCCCCC" ] && [ -d "$T/s/apply-in.$idl.DDDDDD" ] && [ -L "$T/s/apply-wt.EEEEEE" ] && [ -f "$T/outside/f" ]; } \
   && ok "with the token and the words they are removed; a recent one, a live run's and a link stay" || no "apply orphans apply: rc=$rc $out"
+{ [ ! -e "$GG" ] && [ ! -e "$T/s/runs/.save.qargi.zzzzzz.FFFFFF" ] && [ -d "$T/s/runs/.retired.$idl.HHHHHH" ] && [ -d "$T/s/runs/.save.IIIIII" ] && [ -d "$T/s/runs/.save.qargi.yyyyyy.JJJJJJ" ]; } \
+  && ok "and so are the leftovers of a save of a finished run, one holding a read-only directory too; the others stay" || no "save orphans apply: rc=$rc $out"
+rm -rf "$T/s/runs/.retired.$idl.HHHHHH" "$T/s/runs/.save.IIIIII" "$T/s/runs/.save.qargi.yyyyyy.JJJJJJ"
 rm -rf "$T"/s/apply-in.* "$T"/s/apply-wt.*   # what the killed runs left in the state directory
 
 R2=$(newrun failing); rm -f "$R2/out/manifest.json"
