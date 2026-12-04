@@ -89,6 +89,32 @@ out=$(inwt $C renumber 2>&1); rc=$?
 { [ $rc = 0 ] && [ -L "$W/CHANGELOG.md" ] && grep -qx '2\. b (item 2)' "$L" && [ -z "$(find "$T/long" -name '.qargi-*')" ]; } \
   && ok "a changelog with a 250-byte name (through a link) is renumbered: the temporary name is bounded" || no "long name: rc=$rc $out"
 rm -f "$W/CHANGELOG.md"; mv "$L" "$W/CHANGELOG.md"
+# the access ACL is kept: a named user may write the changelog and its group may not (the mask, rw, is what the group bits show), and the renumbered changelog
+# has that ACL, not the bits alone, which gave the whole group write; an ACL the new file inherits from a default ACL of the directory, which the changelog
+# has not, is not kept; a replacement that cannot set the ACL is refused before anything is replaced
+meta() { getfacl -cpn "$1" 2>&1; stat -c '%a %u %g' "$1"; }
+if command -v setfacl >/dev/null && dupcl && setfacl -m u:65534:rw,g::---,m::rw "$W/CHANGELOG.md" 2>/dev/null; then
+  meta "$W/CHANGELOG.md" > "$T/acl.before"
+  out=$(inwt $C renumber 2>&1); rc=$?
+  { [ $rc = 0 ] && grep -qx '2\. b (item 2)' "$W/CHANGELOG.md" && meta "$W/CHANGELOG.md" | cmp -s - "$T/acl.before"; } \
+    && ok "the renumbered changelog keeps its access ACL (a named user may write it, its group may not)" || no "ACL: rc=$rc $out; $(meta "$W/CHANGELOG.md"); was $(cat "$T/acl.before")"
+  dupcl
+  out=$(python3 -I -c '
+import errno, os, sys
+sys.path.insert(0, sys.argv[1])
+import changelog_numbers as CN
+def refused(*a, **k):
+    raise OSError(errno.EPERM, "Operation not permitted")
+os.setxattr = refused
+sys.exit(CN.main(["renumber", sys.argv[2], sys.argv[3]]))' "$PWD/lib" "$W/CHANGELOG.md" "$AF" 2>&1); rc=$?
+  { [ $rc = 3 ] && cmp -s "$W/CHANGELOG.md" "$T/before.md" && meta "$W/CHANGELOG.md" | cmp -s - "$T/acl.before" && grep -q "cannot write .*CHANGELOG.md: .*extended attributes" <<<"$out" \
+    && [ -z "$(find "$W" -maxdepth 1 -name '.qargi-*')" ]; } && ok "a changelog whose ACL a replacement cannot set is refused before anything is replaced" || no "ACL not set: rc=$rc $out"
+  setfacl -b "$W/CHANGELOG.md"; dupcl; meta "$W/CHANGELOG.md" > "$T/acl.before"; setfacl -d -m u:65534:rwx "$W"
+  out=$(inwt $C renumber 2>&1); rc=$?; setfacl -k "$W"
+  { [ $rc = 0 ] && grep -qx '2\. b (item 2)' "$W/CHANGELOG.md" && meta "$W/CHANGELOG.md" | cmp -s - "$T/acl.before"; } \
+    && ok "a changelog without an ACL gets none from the default ACL of its directory" || no "inherited ACL: rc=$rc $out; $(meta "$W/CHANGELOG.md")"
+  setfacl -b "$W/CHANGELOG.md"
+else ok "(setfacl is missing, or the file system has no ACLs: the ACL cases are skipped)"; fi
 
 setcl "${HEAD0}- 1. dash item\n- 1. its twin (item 1)\n  - 7. indented, not an item\n\`\`\`\n1. inside a fence\n\`\`\`\n1. third\n"
 inwt $C renumber >/dev/null 2>&1

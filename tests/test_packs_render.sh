@@ -94,6 +94,36 @@ python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import packs_render 
   || no "token links: rc=$rc; $(ls -l "$T/toklinks"); $(cat "$T/tokdir/t" "$T/tokdir/t.stage" 2>&1)"
 st=$(jq -r '.stage // empty' "$T/tokdir/t.stage" 2>/dev/null); [ -z "$st" ] || rm -rf "$st"
 st=$(jq -r '.stage // empty' "$T/toklinks/token.stage" 2>/dev/null); [ -z "$st" ] || rm -rf "$st"
+# the checked writer keeps the access ACL of the file it replaces: a named user may write it and its group may not (the mask, rw, is what the group bits show,
+# and copying the bits alone gave the whole group write); a file without an ACL gets none from the default ACL of its directory; a replacement that cannot set
+# the ACL (os.setxattr refused) is refused before anything is replaced
+ww() { python3 -I -c '
+import errno, os, sys
+sys.path.insert(0, sys.argv[1])
+import packs_render as R
+if sys.argv[3] == "refused":
+    def refused(*a, **k):
+        raise OSError(errno.EPERM, "Operation not permitted")
+    os.setxattr = refused
+try:
+    R.write_whole(sys.argv[2], "replaced\n")
+except PermissionError as e:
+    print(e.strerror)
+    sys.exit(3)' "$PWD/lib" "$1" "${2:-}"; }
+meta() { getfacl -cpn "$1" 2>&1; stat -c '%a %u %g' "$1"; }
+A=$T/acl; mkdir -p "$A"; echo kept > "$A/f"
+if command -v setfacl >/dev/null && setfacl -m u:65534:rw,g::---,m::rw "$A/f" 2>/dev/null; then
+  meta "$A/f" > "$T/acl.before"
+  out=$(ww "$A/f" 2>&1); rc=$?
+  { [ $rc = 0 ] && [ "$(cat "$A/f")" = replaced ] && meta "$A/f" | cmp -s - "$T/acl.before"; } && ok "write_whole keeps the access ACL of the file it replaces" || no "ACL: rc=$rc $out; $(meta "$A/f")"
+  echo kept > "$A/f"; setfacl -m u:65534:rw,g::---,m::rw "$A/f"
+  out=$(ww "$A/f" refused 2>&1); rc=$?
+  { [ $rc = 3 ] && grep -q "extended attributes" <<<"$out" && [ "$(cat "$A/f")" = kept ] && meta "$A/f" | cmp -s - "$T/acl.before" && [ "$(find "$A" -mindepth 1 | wc -l)" = 1 ]; } \
+    && ok "write_whole refuses a replacement that cannot set the ACL, before anything is replaced" || no "ACL not set: rc=$rc $out; $(ls -A "$A")"
+  rm -f "$A/f"; echo kept > "$A/f"; meta "$A/f" > "$T/acl.before"; setfacl -d -m u:65534:rwx "$A"
+  out=$(ww "$A/f" 2>&1); rc=$?; setfacl -k "$A"
+  { [ $rc = 0 ] && [ "$(cat "$A/f")" = replaced ] && meta "$A/f" | cmp -s - "$T/acl.before"; } && ok "write_whole gives a file without an ACL none from the default ACL of its directory" || no "inherited ACL: rc=$rc $out; $(meta "$A/f")"
+else ok "(setfacl is missing, or the file system has no ACLs: the ACL cases are skipped)"; fi
 
 # --- packs_off respected, enablement drift, removal
 $DA skill disable alpha write s-write >/dev/null

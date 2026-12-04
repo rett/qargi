@@ -321,6 +321,50 @@ echo '.TH QARGI 1 "2026-01-01" "qargi 0.1.0" "User Commands"' > "$LP"
 out=$(python3 -IB "$L" manpage "$LP" "${LP##*/}" 0.2.0 2026-03-04 0.1.0 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(head -1 "$LP")" = '.TH QARGI 1 "2026-03-04" "qargi 0.2.0" "User Commands"' ] && [ "$(find "$LN" -mindepth 1 | wc -l)" = 1 ] \
   && ok "manpage: a page with a 250-byte name is rewritten, the temporary name is bounded" || no "250-byte page name: rc=$rc $out; $(ls -A "$LN")"
+# the rewrite keeps what a write in place kept: the group of the page, its access ACL (a named user may write it and its group may not; the mask, rw, is what the
+# group bits show, and copying the bits alone gave the whole group write), and no ACL that the new file inherits from a default ACL of the directory; an owner or
+# an ACL that the replacement cannot give is refused before anything is replaced
+K=$T/keep; mkdir -p "$K"; KP=$K/page.1
+page() { rm -f "$KP"; echo '.TH QARGI 1 "2026-01-01" "qargi 0.1.0" "User Commands"' > "$KP"; cp "$KP" "$T/page.before"; }
+meta() { getfacl -cpn "$1" 2>&1; stat -c '%a %u %g' "$1"; }
+rewritten() { [ "$(head -1 "$KP")" = '.TH QARGI 1 "2026-03-04" "qargi 0.2.0" "User Commands"' ] && meta "$KP" | cmp -s - "$T/meta.before" && [ "$(find "$K" -mindepth 1 | wc -l)" = 1 ]; }
+kept() { cmp -s "$KP" "$T/page.before" && meta "$KP" | cmp -s - "$T/meta.before" && [ "$(find "$K" -mindepth 1 | wc -l)" = 1 ]; }
+mocked() {   # the manpage verb with one function of os replaced: $1 the replacement's body (its arguments are a and k)
+  python3 -IB -c '
+import errno, os, sys
+sys.path.insert(0, sys.argv[1])
+import release_layout as RL
+real_stat = os.stat
+def mock(*a, **k):
+'"$1"'
+os.'"$2"' = mock
+sys.exit(RL.main(["manpage", sys.argv[2], "page.1", "0.2.0", "2026-03-04", "0.1.0"]))' "$PWD/lib" "$KP" 2>&1
+}
+og=$(id -G | tr ' ' '\n' | grep -vx "$(id -g)" | head -1)
+if [ -n "$og" ]; then
+  page; chgrp "$og" "$KP"; meta "$KP" > "$T/meta.before"
+  out=$(python3 -IB "$L" manpage "$KP" page.1 0.2.0 2026-03-04 0.1.0 2>&1); rc=$?
+  [ $rc = 0 ] && rewritten && ok "manpage: the rewritten page keeps its group" || no "group: rc=$rc $out; $(meta "$KP"), want $(cat "$T/meta.before")"
+else ok "(the user has one group: the group case is skipped)"; fi
+if [ "$(id -u)" != 0 ]; then
+  page; meta "$KP" > "$T/meta.before"
+  out=$(mocked '    r = real_stat(*a, **k)
+    if a and not isinstance(a[0], int) and os.path.realpath(a[0]) == os.path.realpath(sys.argv[2]):
+        f = list(r); f[4] = r.st_uid + 1; return os.stat_result(f)
+    return r' stat); rc=$?
+  [ $rc = 1 ] && kept && grep -q "could not write .*page.1 (its owner and group" <<<"$out" && ok "manpage: a page whose owner a replacement cannot keep is refused before anything is replaced" || no "other owner: rc=$rc $out"
+else ok "(running as root: the other-owner case is skipped)"; fi
+if command -v setfacl >/dev/null && page && setfacl -m u:65534:rw,g::---,m::rw "$KP" 2>/dev/null; then
+  meta "$KP" > "$T/meta.before"
+  out=$(python3 -IB "$L" manpage "$KP" page.1 0.2.0 2026-03-04 0.1.0 2>&1); rc=$?
+  [ $rc = 0 ] && rewritten && ok "manpage: the rewritten page keeps its access ACL (a named user may write it, its group may not)" || no "ACL: rc=$rc $out; $(meta "$KP"), want $(cat "$T/meta.before")"
+  page; setfacl -m u:65534:rw,g::---,m::rw "$KP"; meta "$KP" > "$T/meta.before"
+  out=$(mocked '    raise OSError(errno.EPERM, "Operation not permitted")' setxattr); rc=$?
+  [ $rc = 1 ] && kept && grep -q "could not write .*page.1 (its extended attributes" <<<"$out" && ok "manpage: a page whose ACL a replacement cannot set is refused before anything is replaced" || no "ACL not set: rc=$rc $out"
+  page; meta "$KP" > "$T/meta.before"; setfacl -d -m u:65534:rwx "$K"
+  out=$(python3 -IB "$L" manpage "$KP" page.1 0.2.0 2026-03-04 0.1.0 2>&1); rc=$?; setfacl -k "$K"
+  [ $rc = 0 ] && rewritten && ok "manpage: a page without an ACL gets none from the default ACL of its directory" || no "inherited ACL: rc=$rc $out; $(meta "$KP")"
+else ok "(setfacl is missing, or the file system has no ACLs: the ACL cases are skipped)"; fi
 # the Unreleased section of the real changelog: a blank line stands before a header, never between two entries
 blank=$(awk '/^## /{u = ($0 ~ /^## \[Unreleased\]/)} u && prev == "" && /^- /{print NR} {prev = $0}' CHANGELOG.md)
 [ -z "$blank" ] && ok "CHANGELOG.md [Unreleased] has no blank line before an entry" || no "CHANGELOG.md [Unreleased]: a blank line before the entry at line $blank"
