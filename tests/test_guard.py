@@ -8866,6 +8866,26 @@ class ProgramTexts(HookCase):
         for cls in (None, "read-only"):
             self.assertEqual(self.allowed(self.cmds(self.PLAIN), cls=cls), [], cls)
 
+    FED = ("awk 'BEGIN{print \"git push\" | \"sh\"}'", "awk '{print | \"sh\"}' cmds.txt", "gawk '{print |& \"bash\"}' cmds.txt",
+           "perl -e 'open(my $f, \"|-\", \"sh\") or die; print $f \"git push\\n\"'", "perl -e 'open(F, \"|sh\"); print F \"x\"'",
+           "python3 -c 'import os; os.popen(\"sh\", \"w\").write(\"qargi upgrade\")'",
+           "python3 -c 'import subprocess; subprocess.run([\"bash\"], input=\"qargi upgrade\", text=True)'",
+           "python3 -c 'import subprocess; subprocess.Popen([\"sh\"], stdin=subprocess.PIPE)'", "ruby -e 'IO.popen(\"sh\", \"w\") { |f| f.puts \"qargi upgrade\" }'",
+           "ruby -e 'Open3.capture2(\"sh\", stdin_data: \"qargi upgrade\")'", "ruby -e 'open(\"|sh\", \"w\") { |f| f.puts \"x\" }'")
+    FED_OK = ("awk '{print | \"sort -u\"}' f", "perl -e 'open(F, \"|-\", \"sort\"); print F 1'", "python3 -c 'import os; os.popen(\"sort\", \"w\")'",
+              "python3 -c 'import subprocess; subprocess.run([\"sort\"], input=\"b\", text=True)'",
+              "python3 -c 'import subprocess; subprocess.run([\"ls\"], stdin=subprocess.DEVNULL)'", "ruby -e 'IO.popen(\"sort\", \"w\") { |f| f.puts 1 }'",
+              "perl -e 'open(F, \"ls |\"); print <F>'")
+
+    def test_a_shell_a_program_writes_its_commands_into_is_refused(self):
+        """A program that writes into the standard input of a command it runs (awk's print | CMD, perl's open of |- or |CMD, python's os.popen(CMD, "w") and
+        subprocess with input= or stdin=, ruby's IO.popen(CMD, "w") and Open3) hands CMD a text the guard does not read: CMD was judged alone, so a shell
+        there ran what the program wrote, as `echo 'git push' | sh` does, which is refused. CMD is judged as fed by a program the guard cannot read: a shell
+        there is refused, and `print | "sort -u"` stays allowed."""
+        for cls in (None, "read-only"):
+            self.assertEqual(self.refused(self.cmds(self.FED), cls=cls), [], cls)
+            self.assertEqual(self.allowed(self.cmds(self.FED_OK), cls=cls), [], cls)
+
     def test_under_the_read_only_class_a_program_writes_out_only(self):
         self.assertEqual(self.refused(self.cmds(self.CLONE)), [])
         self.assertEqual(self.allowed(self.cmds(self.OUT)), [])

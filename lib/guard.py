@@ -5455,6 +5455,12 @@ def program_effects(lang, text):
         return [], str(e)
 
 
+def fed(lang, cmd):
+    """The shell line of a command whose standard input a program of the language lang writes: CMD fed by that program's output, which the guard does
+    not read (program_fed refuses a shell there, as it refuses `echo TEXT | sh` for what it cannot read; `sort` there is only a command)."""
+    return "%s | %s" % (lang, cmd)
+
+
 def shell_word(path):
     """A path as one plain word of a shell line; Unread when it is empty or holds what a shell reads otherwise (a blank, a quote, a separator, $, a backtick)."""
     if not path or PROGRAM_SPECIAL.search(path):
@@ -5647,7 +5653,7 @@ def awk_effects(text):
             while j < len(toks) and toks[j][0] != "nl" and toks[j] not in (("op", ";"), ("op", "}")):
                 j += 1
             value = literal(toks[k + 1:j], "print %s" % v)
-            out += [value] if v in ("|", "|&") else as_effect("write", [value])
+            out += [fed("awk", value)] if v in ("|", "|&") else as_effect("write", [value])
             k = j
             continue
         k += 1
@@ -6055,7 +6061,7 @@ class CodeReader:
         if what[0] == "unread":
             raise Unread("%s's %s runs or writes in a way the guard does not read" % (self.lang, name))
         if what[0] == "run":
-            return self.run(name, pos, kws)
+            return self.run(name, pos, kws, self.feeds(name, args, pos, kws))
         if what[0] == "open":
             return self.open_(name, what[1], args, pos, kws)
         effect, how = what
@@ -6071,13 +6077,36 @@ class CodeReader:
             raise Unread("%s's %s with a path the guard cannot read" % (self.lang, name))
         self.out += as_effect(effect, paths)
 
-    def run(self, name, pos, kws):
+    def feeds(self, name, args, pos, kws):
+        """True when the call writes into the standard input of the command it runs: python's os.popen(CMD, "w"), subprocess with input= or a stdin= other
+        than DEVNULL or None, ruby's IO.popen(CMD, "w"|"r+"|"w+"), Open3's popen functions and capture with stdin_data:."""
+        if self.lang == "python":
+            if name == "os.popen":
+                return len(pos) > 1 and (pos[1][0] != "str" or "w" in pos[1][1])
+            stdin = [a[2:] for a in args if a[:2] == [("id", "stdin"), ("op", "=")]]
+            return "input" in kws or any([v for _, v in x] not in (["subprocess", ".", "DEVNULL"], ["DEVNULL"], ["None"]) for x in stdin)
+        if self.lang == "ruby":
+            if name == "IO.popen":
+                return len(pos) > 1 and (pos[1][0] != "str" or bool(re.search(r"[w+]", pos[1][1])))
+            return name.startswith("Open3.popen") or name.startswith("Open3.capture") and "stdin_data" in kws
+        return False
+
+    def run(self, name, pos, kws, feeding=False):
         cwd = ""
         for key, v in kws.items():
             if key == "cwd" and v[0] == "str":
                 cwd = "cd %s && " % shell_word(v[1])
-            elif key not in SUBPROCESS_KWARGS:
+            elif key not in SUBPROCESS_KWARGS | {"stdin_data", "mode"}:
                 raise Unread("%s's %s with %s=, which the guard does not read" % (self.lang, name, key))
+        if feeding:                                           # the command reads what the program writes into it
+            cmds = []
+            saved, self.out = self.out, cmds
+            try:
+                self.run(name, pos[:1] if self.lang == "python" and name == "os.popen" or self.lang == "ruby" and name == "IO.popen" else pos, kws)
+            finally:
+                self.out = saved
+            self.out += [fed(self.lang, c) for c in cmds]
+            return None
         if self.lang == "python" and name.startswith(PYTHON_RUNS):    # os.execvp(FILE, ARGS), os.execl(PATH, ARG0, ARG1 ...): the arguments are the command
             lists, strs = [a for a in pos if a[0] == "list"], [a[1] for a in pos if a[0] == "str"]
             if lists and len(lists) == 1:
@@ -6102,7 +6131,7 @@ class CodeReader:
                     cmd = mode.strip("|").strip()
                     if cmd in ("", "-"):
                         raise Unread("perl's open of a fork, which the guard does not read")
-                    return self.out.append(cmd)
+                    return self.out.append(fed("perl", cmd) if mode.startswith("|") else cmd)   # |CMD: the program writes into CMD
                 m = re.match(r"^(\+?>>?|\+<)\s*(.*)$", mode)
                 if m and not m.group(2).startswith("&"):
                     self.out += as_effect("write", [m.group(2).strip()])
@@ -6110,7 +6139,8 @@ class CodeReader:
             if "|" in mode:
                 rest = spec[1:]
                 if all(a[0] == "str" for a in rest):
-                    return self.out.append(rest[0][1] if len(rest) == 1 else shlex.join(a[1] for a in rest))
+                    cmd = rest[0][1] if len(rest) == 1 else shlex.join(a[1] for a in rest)
+                    return self.out.append(fed("perl", cmd) if mode.startswith("|") else cmd)          # |-: the program writes into CMD
                 raise Unread("perl's open of a pipe to a command the guard cannot read")
             if re.match(r"^(\+?>|\+<)", mode) and "&" not in mode:
                 if spec[1][0] != "str":
@@ -6129,7 +6159,9 @@ class CodeReader:
             return
         first = pos[0] if pos else kws.get("file", ("other",))
         if how in ("ruby", "ruby-read") and first[0] == "str" and first[1].lstrip().startswith("|"):
-            return self.out.append(first[1].lstrip()[1:].strip())
+            mode = pos[1] if len(pos) > 1 else kws.get("mode", ("str", "r"))
+            cmd = first[1].lstrip()[1:].strip()
+            return self.out.append(fed("ruby", cmd) if how == "ruby" and (mode[0] != "str" or re.search(r"[wa+]", mode[1])) else cmd)
         if how == "ruby-read" or how == "ruby" and name in ("open", "Kernel.open"):
             if first[0] != "str":
                 raise Unread("ruby's %s of a name the guard cannot read (a | at its start runs a command)" % name)

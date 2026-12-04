@@ -19,6 +19,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The member guard reads a call among the arguments of another in a perl, ruby or python program text, and every call after one it cannot read: the write of `subprocess.run(["true"], stdout=open("PROJ/x", "w"))` was not judged.
 - The member guard reads a sed range with blanks around its comma (`sed -n '1, 3p'`, `'/A/, /B/p'`) as GNU sed does: it refused such a script as one it could not read.
 - The member guard reads python's `importlib`, `ctypes`, `runpy`, `pickle` and `marshal` by the call a program makes: `importlib.metadata.version(...)` and `pickle.dumps(...)` are allowed again, while `importlib.import_module`, also imported under another name, and `pickle.loads` are refused as code the program loads.
+- The member guard judges a command a perl, ruby, python or awk program writes into (awk's `print | CMD`, perl's `open` of `|-` or `|CMD`, python's `os.popen(CMD, "w")` and `subprocess` with `input=` or `stdin=`, ruby's `IO.popen(CMD, "w")` and `Open3`) as fed by a program the guard cannot read: a shell there is refused, as `echo TEXT | sh` is, where `awk 'BEGIN{print "git push" | "sh"}'` was allowed; `print | "sort -u"` stays allowed.
 
 ## [0.3.19] - 2026-12-04
 
