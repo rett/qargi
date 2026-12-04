@@ -199,6 +199,34 @@ t=$($F finish fb --keep 2>&1 | tok); git -C "$R" config remote.origin.pushurl "$
 out=$($F finish fb --keep --plan "$t" --approved go 2>&1); rc=$?; git -C "$R" config --unset remote.origin.pushurl
 [ $rc = 0 ] && ! grep -q "push-dest" <<<"$out" && ok "and its apply goes on with another push address, as it pushes nothing" || no "local-only feature finish apply: rc=$rc $out"
 
+# --- the deletion of the released branch on origin is leased to the tip the finish fetched: a commit another writer put on origin's release branch after that
+# fetch (a git in front of the real one does it in origin itself right after the push of the release) is not deleted, and no deletion is journaled
+R2=$T/pl; O2=$T/pl-origin.git; git init -q -b master "$R2"
+echo 0.1.0 > "$R2/VERSION"; printf '# Changelog\n\n## [Unreleased]\n\n### Added\n- a change\n' > "$R2/CHANGELOG.md"
+git -C "$R2" add -A && git -C "$R2" commit -q -m one && git -C "$R2" branch develop
+git clone -q --bare "$R2" "$O2" && git -C "$R2" remote add origin "$O2" && git -C "$R2" fetch -q origin && git -C "$R2" checkout -q -b parked
+jq -n --arg p "$R2" '{schema:1, project:"pl", methodology:"gitflow", repo:{url:"https://github.com/acme/pl.git", path:$p, long_lived:["master","develop"]}, test_command:"true"}' > "$T/c/projects/pl.json"
+export QARGI_PROJECT=pl
+$REL verify 0.2.0 >/dev/null 2>&1 && rstart 0.2.0 --date 2026-01-02 >/dev/null 2>&1 || no "(setup) release 0.2.0 of pl"
+t=$($REL push 0.2.0 2>&1 | tok); $REL push 0.2.0 --plan "$t" --approved go >/dev/null 2>&1 || no "(setup) the push of pl"
+mkdir -p "$T/shim4"
+cat > "$T/shim4/git" <<EOF
+#!/usr/bin/env bash
+case " \$* " in *" --atomic "*) "$RG" "\$@"; rc=\$?
+  c=\$("$RG" -C "$O2" rev-parse refs/heads/release/0.2.0); n=\$("$RG" -C "$O2" commit-tree -p "\$c" -m "a later commit" "\$c^{tree}")
+  "$RG" -C "$O2" update-ref refs/heads/release/0.2.0 "\$n" "\$c"; echo "\$n" > "$T/late"; exit "\$rc";;
+esac
+exec "$RG" "\$@"
+EOF
+chmod +x "$T/shim4/git"
+t=$($REL finish 0.2.0 2>&1 | tok)
+out=$(PATH=$T/shim4:$PATH $REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 0 ] && has "$O2" refs/tags/0.2.0 && [ -s "$T/late" ] && [ "$("$RG" -C "$O2" rev-parse refs/heads/release/0.2.0)" = "$(cat "$T/late")" ] \
+  && grep -q "note: could not delete origin/release/0.2.0" <<<"$out" \
+  && [ "$(jq -c 'select(.project == "pl" and .ref == "refs/heads/release/0.2.0" and has("remote") and (.new | test("^0+$")))' "$T/s/ref-journal.jsonl" | wc -l)" = 0 ] \
+  && ok "the deletion of origin's release branch is leased: a commit pushed there after the fetch of the finish is not deleted, and no deletion is journaled" \
+  || no "leased deletion: rc=$rc $out; origin release/0.2.0 $("$RG" -C "$O2" rev-parse -q --verify refs/heads/release/0.2.0)"
+
 cd "$ROOT" || exit 1
 shellcheck -x -S warning tests/test_release_push_dest.sh lib/release.sh lib/feature.sh >/dev/null 2>&1 && ok "shellcheck clean" || no "shellcheck"
 rm -rf "$T"; exit $fail

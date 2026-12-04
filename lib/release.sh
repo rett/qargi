@@ -996,7 +996,8 @@ release_finish_tail() {
     if [ -z "$KEEP" ] && [ -n "$rb0" ]; then
       if [ "$PDEST" = - ]; then echo "note: the record of this finish does not name the push addresses of origin its plan covered: origin/$BR is not deleted (delete it by hand once you have checked origin)" >&2
       elif ! push_dest_held "$PDEST" "the deletion of $BR"; then echo "note: origin/$BR is not deleted: a push to origin does not go where the plan of the finish showed" >&2
-      elif g push -q --no-follow-tags origin --delete "$BR"; then journal_reach remote "refs/heads/$BR" "$rb0" "$KIND:finish"; journal_push "refs/heads/$BR" "$rb0" "" "$KIND:finish"; else echo "note: could not delete origin/$BR" >&2; fi
+      # leased to the tip the finish fetched (rb0), as feature finish leases its deletion: a commit pushed there since is not deleted, and the journal line starts at rb0
+      elif g push -q --no-follow-tags --force-with-lease="refs/heads/$BR:$rb0" origin ":refs/heads/$BR" 2>/dev/null; then journal_reach remote "refs/heads/$BR" "$rb0" "$KIND:finish"; journal_push "refs/heads/$BR" "$rb0" "" "$KIND:finish"; else echo "note: could not delete origin/$BR (it moved since the fetch of the finish, or origin refused)" >&2; fi
     fi
     echo "pushed master, $second and tag $VER"
   else
