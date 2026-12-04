@@ -799,7 +799,7 @@ release_site_run() {
     echo "a later release, $SL_CUR, is on origin's site branch as the last fetch or push left it ($SITE_CONF on $SL_AT records it), and the local $SITE_BR does not have that commit: the site of $VER is built on the local $SITE_BR only (nothing is pushed)"
   fi
   if [ "$mode" = record ]; then
-    echo "the site on $SITE_BR (at ${s0:0:7}) is already the build of $VER and the repository has no origin remote: nothing is built, committed or pushed; the approval records the site step of the cut $(cut_get .token) of $VER done, which names $SITE_BR and no push addresses"
+    echo "the site on $SITE_BR (at ${s0:0:7}) is already the build of $VER and the repository has no origin remote: the site is built to check it, and nothing is committed or pushed; the approval records the site step of the cut $(cut_get .token) of $VER done, which names $SITE_BR and no push addresses"
   elif [ "$mode" = push ]; then
     echo "the site on $SITE_BR (at ${s0:0:7}) is already the build of $VER, and origin does not have it: nothing is committed; $SITE_BR is pushed to origin (a plain push, no force; the push is journaled after it is made)"
   else
@@ -820,7 +820,7 @@ release_site_run() {
     # release site of a later release), so it is held at s0 until the record is written, and a branch that is elsewhere leaves the step pending
     site_head_keep "$s0" "the head this run built and its plan named" "qargi release site $VER plans it again for the branch as it is now"
     audit_log "release:site" "$PROJ $VER $SITE_BR ${s0:0:12} (recorded)"
-    echo "the site of $VER is on $SITE_BR at ${s0:0:7} already: nothing was built, committed or pushed"
+    echo "the site of $VER is on $SITE_BR at ${s0:0:7} already: it was built to check it, and nothing was committed or pushed"
     site_record_done
     site_head_release
     return 0

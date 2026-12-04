@@ -518,7 +518,7 @@ CRH=$T/s/release/cutrechead-0.6.0.cut.json
 jq 'del(.done.site)' "$CRH" > "$T/x.json" && mv "$T/x.json" "$CRH"
 S1=$(git -C "$R" rev-parse gh-pages); NX=$(git -C "$R" commit-tree -p "$S1" -m "Site: another run" "$S1^{tree}")
 out=$($REL site 0.6.0 2>&1); t=$(tok <<<"$out")
-grep -q "is already the build of 0.6.0 and the repository has no origin remote: nothing is built, committed or pushed" <<<"$out" || no "(setup) the record-only plan of cutrechead: $out"
+grep -q "is already the build of 0.6.0 and the repository has no origin remote: the site is built to check it, and nothing is committed or pushed" <<<"$out" || no "(setup) the record-only plan of cutrechead: $out"
 mkdir -p "$T/shim5" "$T/shim6"; RJ=$(command -v jq)
 cat > "$T/shim5/git" <<EOF
 #!/usr/bin/env bash
@@ -543,7 +543,7 @@ git -C "$R" update-ref refs/heads/gh-pages "$S1" "$NX"; jq 'del(.done.site)' "$C
 out=$($REL site 0.6.0 2>&1); t=$(tok <<<"$out"); rm -f "$T/hold.rc"
 out=$(PATH=$T/shim6:$PATH $REL site 0.6.0 --plan "$t" --approved "record the build" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(cutstate)" = "start:done finish:done site:done" ] && [ "$(git -C "$R" rev-parse gh-pages)" = "$S1" ] && [ -s "$T/hold.rc" ] && [ "$(cat "$T/hold.rc")" != 0 ] \
-  && [ ! -e "$R/.git/refs/heads/gh-pages.lock" ] && grep -q "nothing was built, committed or pushed" <<<"$out" \
+  && [ ! -e "$R/.git/refs/heads/gh-pages.lock" ] && grep -q "already: it was built to check it, and nothing was committed or pushed$" <<<"$out" \
   && ok "the retry holds the site branch at the head it built while it records the step: another run cannot move it meanwhile, and the lock is gone after it" \
   || no "record-only retry holding the branch: rc=$rc $out; $(cutstate); gh-pages $(git -C "$R" rev-parse gh-pages); move rc $(cat "$T/hold.rc" 2>/dev/null)"
 # the retry under the cut that finds the build there already and on origin ("nothing to commit") records the site step for the head it read before the build, and holds it
