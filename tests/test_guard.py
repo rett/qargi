@@ -9151,7 +9151,11 @@ class LeadVerbText(HookCase):
     # printf whose words could hold -v (an assignment; a subscript in the name runs a substitution): the format is read past the redirections, and -v anywhere refuses
     PRINTF = ("printf 2>/dev/null -v result '%s' 'a; qargi local clean'", "printf >/dev/null -v r '%s' 'a; qargi local clean'",
               "printf > out -v r 'a; qargi local clean'", "printf 2>&1 '-v' r 'a; qargi local clean'", "printf '%s' 'a; qargi local clean' -v y",
-              "printf 2>/dev/null -- '%s' 'a; qargi local clean'", "printf 2> /dev/null -vr '%s' 'a; qargi local clean'", "printf <in -v r 'a; qargi local clean'")
+              "printf 2>/dev/null -- '%s' 'a; qargi local clean'", "printf 2> /dev/null -vr '%s' 'a; qargi local clean'", "printf <in -v r 'a; qargi local clean'",
+              # a format word the shell expands (a glob, a brace, a tilde) can become -v: `?v` matches a file named -v
+              "printf ?v r 'a; qargi local clean'", "printf *v r 'a; qargi local clean'", "printf [-]v r 'a; qargi local clean'",
+              "printf {-v,x} r 'a; qargi local clean'", "printf ~x r 'a; qargi local clean'", "printf 2>/dev/null ?v r 'a; qargi local clean'",
+              "printf ?'v' r 'a; qargi local clean'")
 
     def test_printf_that_could_assign_is_no_data(self):
         wrong = [c for c, r in zip(self.PRINTF, in_parallel(self.bash, self.PRINTF)) if r.returncode != 2 or "[member-lead-verb]" not in r.stderr]

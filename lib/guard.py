@@ -1423,7 +1423,8 @@ def printf_data(ws):
     """True when the command with the words ws (mask_scan's, a quoted string that starts with - marked \\x01-) is printf with a format that is no option and no
     expansion: printf -v NAME assigns, and a subscript in NAME runs a substitution. The shell takes the redirections out before printf reads its words
     (`printf 2>/dev/null -v r ...` assigns), so they are read out first, and the first word left is the format: it must be a plain word or string that does
-    not start with - and expands nothing. A word that starts with -v (or a quoted one that starts with -) anywhere after it refuses the reading too."""
+    not start with - and expands nothing: no $, no unquoted glob, brace or tilde (`?v` matches a file named -v, `{-v,x}` is -v x). A word that starts with -v
+    (or a quoted one that starts with -) anywhere after it refuses the reading too."""
     if not ws or ws[0] != "printf":
         return False
     args, k = [], 1
@@ -1435,7 +1436,7 @@ def printf_data(ws):
         if not LEADING_REDIR.match(w):
             args.append(w)
         k += 1
-    if not args or re.search(r"[$\x03<>]", args[0]) or args[0].replace("\x01", "").startswith("-") or args[0] == "":
+    if not args or re.search(r"[$\x03<>*?\[\]{}~]", args[0]) or args[0].replace("\x01", "").startswith("-") or args[0] == "":     # a quoted part is \x01: what is left is unquoted
         return False
     return not any(a.replace("\x01", "").startswith("-v") or a.startswith("\x01-") for a in args)
 
