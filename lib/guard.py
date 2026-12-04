@@ -1164,6 +1164,19 @@ HELD_START = re.compile(r"\$[({\[]|`|[<>]\(|=\(|\w\[")              # passes: a 
 SUBSCRIPT_START = re.compile(r"(?:^|[\s;&|(`])[A-Za-z_]\w*\Z")      # subst_held: the name before the [ of a subscript assigned in a word (NAME[..]=)
 ARRAY_START = re.compile(r"(?:^|[\s;&|(`])[A-Za-z_]\w*\+?=\Z")      # subst_held: the text before the ( of an array assigned in a word (NAME=(, NAME+=()
 HELD_WORD = re.compile(r"[\s;&|()<>'\"`]")                     # subst_held: what makes a ${..}, $[..] or array word more than one word for the plain split
+WORD_CHAR = re.compile(r"\w")                                # name_before: a character of the word a name is
+
+
+def name_before(pattern, text, i, end):
+    """pattern.search(text, max(0, i - 256), i), SUBSCRIPT_START or ARRAY_START: a name after a separator or at the start of the text, and what follows it up
+    to i, the bracket. end: where the name ends (i, or before the += or = of an array). No separator is a word character, so a match starts right before
+    the word that ends at end, and the search starts there instead of at each of the 256 places before i (a search per bracket cost a line of brackets
+    seconds). Every bracket asked about reads the budget."""
+    tick()
+    lo, s = max(0, i - 256), end
+    while s > lo and WORD_CHAR.match(text, s - 1):
+        s -= 1
+    return pattern.search(text, max(lo, s - 1), i)
 
 
 def subst_close(text, j, quoted, pair="()", known=None):
@@ -1254,14 +1267,14 @@ def subst_held(text, quoted=False):
             i = j + 1
             tick()
             continue
-        if c == "[" and SUBSCRIPT_START.search(text, max(0, i - 256), i):     # NAME[1 + 1]=x: bash reads the subscript with its blanks as one assignment word
+        if c == "[" and name_before(SUBSCRIPT_START, text, i, i):          # NAME[1 + 1]=x: bash reads the subscript with its blanks as one assignment word
             j = subst_close(text, i, quoted, "[]", closers)
             tick()
             if j < n and (text[j + 1:j + 2] == "=" or text[j + 1:j + 3] == "+=") and HELD_WORD.search(text, i, j + 1):
                 out.append(SUBST_WORD)
                 i = j + 1
                 continue
-        array = c == "(" and ARRAY_START.search(text, max(0, i - 256), i)
+        array = c == "(" and name_before(ARRAY_START, text, i, i - (text[i - 1:i] == "=") - (text[i - 2:i] == "+="))
         if array or (c == "$" and text[i + 1:i + 2] in ("{", "[")):
             k = i if array else i + 1
             j = subst_close(text, k, quoted, "()" if array else text[k] + ("}" if text[k] == "{" else "]"))

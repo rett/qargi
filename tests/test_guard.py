@@ -9099,6 +9099,18 @@ class SubstitutionInPrefix(HookCase):
             self.assertEqual(held("a[b[1 + 1]]=x VERB", q), "a%s=x VERB" % w, q)
         self.assertEqual(held("a[ ' b[1 + 1]=x' c[2 + 2]=y VERB", True), "a[ ' b%s=x' c%s=y VERB" % (w, w))     # b is inside the quoted string the scan from a passed over
 
+    def test_a_line_of_brackets_after_an_assignment_word_is_judged_in_time(self):
+        """subst_held asks at every [ and ( whether a name stands before it (NAME[..]=, NAME=(..)): each question searched the 256 characters before the bracket,
+        and the ( that starts no array read no budget, so `a[1]=x` and a line of ( cost seconds before the deadline was read. The question is asked at the
+        one place the name can start, and every bracket reads the budget. The cost is the CPU time of this thread under the budget of readings."""
+        for c in ("echo a[1]=x " + "( " * 80000, "echo a[1]=x " + "(" * 80000, "echo a[1]=x " + "b[ " * 80000):
+            t0 = time.thread_time()
+            with self.budget(READINGS):
+                why = self.J.judge(c)
+            took = time.thread_time() - t0
+            self.assertNotIn(BUDGET_REFUSAL, why or "", c[:40])
+            self.assertLess(took, 3.0, (c[:40], "%.2f s of CPU time" % took))      # hermetic: allow clock (the CPU time of this thread, as judged_in_time: the load of the host does not count)
+
 
 class LeadVerbText(HookCase):
     """A lead verb was refused wherever the plain split found it as the first word of a piece, also inside text no shell runs: a grep pattern with \\| or a
