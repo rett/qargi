@@ -101,13 +101,17 @@ ans_stage() {
   trap 'rm -f -- ${ANS_TMP:+"$ANS_TMP"}' EXIT
   ANS_TMP=$(mktemp "$PROJ_DIR/.qargi-answers.XXXXXX") || fail "could not make a temporary file in $PROJ_DIR; nothing was changed"
 }
-# answers_put FILE SRC: store the bytes of SRC as FILE through the checked writer (lib/release_layout.py write_whole): a temporary file .qargi-*.tmp in the
+# answers_put FILE SRC: store the bytes of SRC as FILE through the checked writer (lib/packs_render.py write_whole): a temporary file .qargi-*.tmp in the
 # directory of FILE, written, synced and given the owner, group, mode and extended attributes (the access ACL among them) of the FILE it replaces (a new
-# FILE: mode 600), then renamed over it. A step that fails says why and leaves FILE as it was and no temporary file; the status is then not 0
+# FILE: mode 600), then renamed over the name FILE: a symbolic link there is replaced, never written through. A step that fails says why and leaves FILE as
+# it was and no temporary file; the status is then not 0
 answers_put() {
-  ( umask 077
-    python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import release_layout as RL
-RL.write_whole(sys.argv[2], sys.stdin.buffer.read().decode("utf-8", "surrogateescape"), encoding="utf-8", errors="surrogateescape")' "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" "$1" < "$2" )
+  python3 -I -c 'import os, sys; sys.path.insert(0, sys.argv[1]); import packs_render as PR
+f = sys.argv[2]
+try:
+    PR.write_whole(f, sys.stdin.buffer.read(), None if os.path.exists(f) else 0o600)
+except OSError as e:
+    sys.exit("qargi: could not write %s (%s): it is as it was" % (f, e.strerror or e))' "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" "$1" < "$2"
 }
 # answers_id FILE: the id the answers hold as JSON text (a quoted string), nothing when they hold none (no key, or null)
 answers_id() { jq -r 'if type == "object" and .id != null then (.id | tojson) else empty end' "$1"; }

@@ -939,6 +939,18 @@ cp $JU/d.json $T/before.json
 msg=$(ju $JU/d.json '.n = ' 2>&1); rc=$?
 { [ $rc != 0 ] && grep -q 'could not update' <<<"$msg" && cmp -s $T/before.json $JU/d.json && [ -z "$(leftover $JU)" ]; } && vok "write: json_update whose jq fails says so, leaves the file as it was and no temporary file" \
   || vno "write: json_update with a failing jq (rc=$rc, left: $(leftover $JU))" "$msg"
+# a file that is a symbolic link (answers kept as a template elsewhere): the write replaces the link itself, the named entry, as the rename always did, and
+# the file it pointed at stays byte for byte
+echo "$base" | jq '.project = "wl"' > $T/wl.json
+pq init wl --answers $T/wl.json >/dev/null 2>&1 || vno "setup: init wl"
+mkdir -p $T/tpl; mv $WP/wl.json $T/tpl/wl.json; ln -s $T/tpl/wl.json $WP/wl.json; cp $T/tpl/wl.json $T/tpl.before
+msg=$(pq set wl budget_cents 620 2>&1); rc=$?
+{ [ $rc = 0 ] && cmp -s $T/tpl.before $T/tpl/wl.json && [ ! -L $WP/wl.json ] && [ "$(jq .budget_cents $WP/wl.json)" = 620 ] && [ -z "$(leftover "$WP")" ]; } \
+  && vok "write: set of answers that are a symbolic link replaces the link and leaves the file it pointed at as it was" || vno "write: set through a link (rc=$rc, link: $(ls -l $WP/wl.json))" "$msg"
+echo '{"n":1}' > $JU/tpl.json; cp $JU/tpl.json $T/tpl.before; ln -s $JU/tpl.json $JU/l.json
+msg=$(ju $JU/l.json '.n = 9' 2>&1); rc=$?
+{ [ $rc = 0 ] && cmp -s $T/tpl.before $JU/tpl.json && [ ! -L $JU/l.json ] && [ "$(jq .n $JU/l.json)" = 9 ] && [ -z "$(leftover $JU)" ]; } \
+  && vok "write: json_update of a symbolic link replaces the link and leaves the file it pointed at as it was" || vno "write: json_update through a link (rc=$rc, link: $(ls -l $JU/l.json))" "$msg"
 
 # a launcher upgrade is no change: the entry holds the hash of the declaration alone, so a raised LAUNCHER_VERSION refuses nothing. The hash stored (written
 # under version 1) must equal the hash the raised launcher computes for that declaration, while the id, which does carry the version, differs: so the case
