@@ -67,7 +67,8 @@ A command line that a program hands a shell is judged as the string of `sh -c` i
 program or with `export`, `BASH_ENV` and `ENV` (the file a starting shell sources), the value of an `alias`,
 `less +!CMD`, the words `parallel` joins with the values of its sources put in (a value that its input or a file gives
 is read as a variable the line does not set), and the `-c` string of a shell behind `xargs -I` with each line the
-command shows on its input in place of the replacement string.
+command shows on its input in place of the replacement string. More than 256 combinations of `parallel`'s values, or
+more than 200 lines into `xargs -I`, are refused rather than read in part.
 
 A program handed to an interpreter as text (`perl -e`, `ruby -e`, `python -c`, an `awk` program, a `sed` script) is
 read for the commands it runs (`system`, backticks, a pipe, `subprocess`, awk's `system()` and `|`, sed's `e`), each

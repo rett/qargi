@@ -235,9 +235,9 @@ trap's command, make SHELL=, socat EXEC: and SYSTEM:, git rebase --exec, difftoo
 EDITOR, VISUAL, MANPAGER, LESSOPEN, LESSCLOSE, BROWSER (each :-separated command), GIT_PAGER, GIT_EDITOR, GIT_SSH_COMMAND and PROMPT_COMMAND assigned in front of a
 program, alone or by export|declare|typeset|readonly|local (BASH_ENV and ENV as `. VALUE`: the file a shell sources), the value of an alias, less +!CMD and
 +|MCMD, the words watch (without -x), parallel and sem join (parallel's with each combination of the values of its sources put in its replacement strings,
-or after the words: parallel_readings; a source the line does not show, its input or a file, and more than MAX_PARALLEL combinations, is read as the
-variable PARALLEL_INPUT, which the line does not give), the -c string of a shell behind xargs -I with each line the line shows on its input in place of the
-replacement string (xargs_replaced), and a program word with a
+or after the words: parallel_readings; a source the line does not show, its input or a file, is read as the variable PARALLEL_INPUT, which the line
+does not give, and more than MAX_PARALLEL combinations are refused), the -c string of a shell behind xargs -I with each line the line shows on its input
+in place of the replacement string (xargs_replaced; more than MAX_XARGS lines are refused), and a program word with a
 blank (sudo -s 'CMD'); such a string is read with the values the line gives its variables (split's FILE as the piece's name, PREFIX*), also by the
 read-only class's checks (review_refusal, handed_texts), and one that a command substitution builds is refused, a
 sh -c or eval one too. The program text an interpreter is given on its command line (perl -e and -E, ruby -e, python -c, an awk program and its
@@ -578,6 +578,11 @@ class TooSlow(Exception):
 
 class TooManyBraces(TooSlow):
     """A brace expression that stands for more than MAX_BRACE words, or braces that together stand for more than MAX_BRACE_WORK: the call is refused."""
+
+
+class TooManyItems(TooSlow):
+    """parallel is given more than MAX_PARALLEL combinations of values, or xargs -I more than MAX_XARGS lines for a shell's -c string: each is a command
+    line to read, and the ones past a cut would run unread, so the call is refused. The argument names the program."""
 
 
 class TooManyValues(TooSlow):
@@ -5092,7 +5097,8 @@ TAR_VALUE_LETTERS = "bCfFgHIKLNTVX"                          # GNU tar's short o
 PARALLEL_SOURCES = re.compile(r"^::::?\+?$")                 # :::, :::+ (values on the line), ::::, ::::+ (files of values)
 PARALLEL_REPLACE = re.compile(r"\{\d*(?:\.|/|//|/\.|#|%)?\}|\{\d*=.*?=\}", re.S)   # parallel's replacement strings: {}, {.}, {/}, {//}, {/.}, {#}, {%}, {N...}, {=perl=}
 PARALLEL_INPUT = "$PARALLEL_INPUT"                            # the value of a source the line does not show (parallel's input, a file): a variable the line does not give
-MAX_PARALLEL = 64                                             # the readings of parallel's values judged one by one, at most; past it the values are read as PARALLEL_INPUT
+MAX_PARALLEL = 256                                            # the readings of parallel's values judged one by one, at most; more is refused (TooManyItems)
+MAX_XARGS = 200                                               # the lines of xargs -I's input put into a shell's -c string one by one, at most; more is refused
 PARALLEL_EDITS = {"": lambda v: v, ".": lambda v: os.path.splitext(v)[0], "/": os.path.basename, "//": os.path.dirname,
                   "/.": lambda v: os.path.splitext(os.path.basename(v))[0], "#": lambda v: "1", "%": lambda v: "1"}   # what {}, {.}, {/}, {//}, {/.}, {#}, {%} make of a value
 TERMINALS = {"tmux", "screen", "dtach", "abduco", "byobu", "zellij"}   # run a command in a terminal session, or type into one, where the guard never reads it
@@ -5152,7 +5158,8 @@ def parallel_readings(template, between, after):
     """The command lines GNU parallel runs for the template (its words joined) with its options between and the words after it (:::, :::+ VALUES; ::::,
     ::::+ FILES): each combination of the values of the sources put in the replacement strings ({}, {.}, {1} ...; -I REPL; a {=perl=} string is a
     value the line does not show), or after the template when it has none. A source the line does not show (its input when no source is given, -a
-    FILE, :::: FILE) and more than MAX_PARALLEL combinations are read as PARALLEL_INPUT, a variable the line does not give: it stands for any value.
+    FILE, :::: FILE) is read as PARALLEL_INPUT, a variable the line does not give: it stands for any value. More than MAX_PARALLEL combinations are
+    refused (TooManyItems): the ones past a cut would run unread.
     --pipe and --pipepart give the input to the command's standard input and put no value in the line."""
     if any(t in ("--pipe", "--pipepart") for t in between):
         return []
@@ -5172,7 +5179,9 @@ def parallel_readings(template, between, after):
     count = 1
     for g in sources:
         count *= len(g)
-    combos = [[PARALLEL_INPUT] * max(1, len(sources))] if unread or count > MAX_PARALLEL else [list(c) for c in itertools.product(*sources)]
+    if not unread and count > MAX_PARALLEL:
+        raise TooManyItems("parallel")
+    combos = [[PARALLEL_INPUT] * max(1, len(sources))] if unread else [list(c) for c in itertools.product(*sources)]
     out = []
     for values in combos:
         tick()
@@ -6551,7 +6560,7 @@ def xargs_replacement(words):
 def xargs_replaced(ps, n):
     """The -c strings a shell behind xargs -I REPL runs, one per item of its input: the string (shell_string) with REPL replaced by the item, for each
     line of each text the line shows on xargs's input (input_of; with -I an item is a line). Empty when the input cannot be read (program_fed refuses
-    such a shell for it) or the string holds no REPL."""
+    such a shell for it) or the string holds no REPL; more than MAX_XARGS lines are refused (TooManyItems)."""
     toks, i = parsed(ps[n].text)
     if i >= len(toks) or os.path.basename(toks[i]) not in SHELLS:
         return []
@@ -6564,7 +6573,9 @@ def xargs_replaced(ps, n):
     if why:
         return []
     items = dict.fromkeys(line.strip() for t in texts for line in t.splitlines() or [""])
-    return [inner.replace(repl, item) for item in list(items)[:200]]
+    if len(items) > MAX_XARGS:
+        raise TooManyItems("xargs")
+    return [inner.replace(repl, item) for item in items]
 
 
 def fed_refusal(prog, why):
@@ -7737,6 +7748,9 @@ def judge(call):
         return ("qargi guard: a value of this command built from other variables is longer than %d characters, or a word built from variables stands for more than %d words, "
                 "which cannot be followed one by one in the time the hook has, so it is not available to an agent. Write the paths out or run it in parts."
                 % (MAX_VALUE_LEN, MAX_BRACE))
+    except TooManyItems as e:
+        return ("qargi guard: %s hands its command more than %d values (or lines) to read one by one, which cannot be checked in the time the hook has, so it is "
+                "not available to an agent. Run it in parts." % (e, MAX_XARGS if str(e) == "xargs" else MAX_PARALLEL))
     except TooManyDirs:
         return ("qargi guard: this command changes directory in more than %d ways the guard cannot tell apart (a cd inside ( ), a substitution, a condition or a pipe may "
                 "or may not change where the next command runs), so it is not available to an agent. Write it in parts." % MAX_DIRS)

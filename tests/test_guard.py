@@ -8774,14 +8774,23 @@ class StartedPrograms(HookCase):
         wrong = [(c, r.stderr[:160]) for c, r in self.table(self.ALLOWED) if r.returncode != 0]
         self.assertEqual(wrong, [])
 
-    def test_the_readings_of_parallel_are_bounded(self):
-        """Every combination of the values of parallel's sources is a reading: past MAX_PARALLEL of them the values are read as a variable the line does not
-        give, which stands for each of them, so a long list costs no more than that and a lead verb among the values is still refused."""
+    def test_the_readings_of_parallel_and_xargs_are_bounded(self):
+        """Every combination of the values of parallel's sources is a reading, and every line xargs -I puts into a shell's -c string: past MAX_PARALLEL
+        combinations, or MAX_XARGS lines, the command is refused, since the values past a cut would not be read (they were read as an unknown value, or
+        cut at 200 lines, and `parallel {} ::: v0 .. v69 'git push'` or a 201st line `upgrade` ran unread). Up to the bound each is read."""
         G = self.J.m
-        many = " ".join("v%d" % k for k in range(G.MAX_PARALLEL + 5))
-        r = self.bash("parallel qargi ::: %s upgrade" % many)
+        many = " ".join("v%d" % k for k in range(G.MAX_PARALLEL + 1))
+        for c in ("parallel qargi ::: %s upgrade" % many, "parallel gzip ::: %s" % many, "parallel {} ::: %s 'git push'" % many):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 2, c[:40])
+            self.assertIn("more than", r.stderr)
+        self.assertEqual(self.bash("parallel gzip ::: %s" % " ".join("v%d" % k for k in range(G.MAX_PARALLEL))).returncode, 0)
+        lines = "\\n".join("x%d" % k for k in range(G.MAX_XARGS))
+        r = self.bash("printf '%s\\nupgrade\\n' | xargs -I{} sh -c 'qargi {}'" % lines)
         self.assertEqual(r.returncode, 2, r.stderr)
-        self.assertEqual(self.bash("parallel gzip ::: %s" % many).returncode, 0)
+        self.assertIn("more than", r.stderr)
+        self.assertEqual(self.bash("printf '%s\\n' | xargs -I{} sh -c 'echo {}'" % lines).returncode, 0)
+
 
 
 class ProgramTexts(HookCase):
