@@ -912,11 +912,37 @@ unmarked() { jq -c --arg r "$1" 'if .run == $r then del(.lifecycle) else . end' 
 RBS=$(RBX='unmarked "$r"; chmod 500 "$T/s/runs"' rbrun rbsave); chmod 700 "$T/s/runs"
 nomark() { [ ! -e "$1/verified" ] && [ ! -e "$T/s/runs/${1##*/}" ] && [ "$(jq -r --arg r "$1" 'select(.run == $r) | has("verified")' "$T/s/local-runs.jsonl")" = false ]; }
 chmod 500 "$T/s/runs"; out=$(./bin/qargi local verify "$RBS" 2>&1); rc=$?; chmod 700 "$T/s/runs"
-{ [ -n "$RBS" ] && [ $rc = 1 ] && grep -q "could not save a copy of $RBS" <<<"$out" && grep -q 'nothing was marked verified' <<<"$out" && ! grep -q '^refs unchanged' <<<"$out" && nomark "$RBS"; } \
+{ [ -n "$RBS" ] && [ $rc = 1 ] && grep -q "could not save a copy of $RBS" <<<"$out" && grep -q 'this verify marked nothing verified' <<<"$out" && ! grep -q '^refs unchanged' <<<"$out" && nomark "$RBS"; } \
   && ok "a verify of a run without a lifecycle record whose save fails fails, with nothing marked verified" || no "save failure: rc=$rc $out; first verify: $(cat "$T/vout")"
 out=$(./bin/qargi local verify "$RBS" 2>&1); rc=$?
 { [ $rc = 0 ] && [ -f "$RBS/verified" ] && cmp -s "$RBS/verified" "$T/s/runs/${RBS##*/}/verified" && [ "$(jq -r --arg r "$RBS" 'select(.run == $r) | has("verified")' "$T/s/local-runs.jsonl")" = true ]; } \
   && ok "and the next verify, whose save succeeds, marks it verified with the saved copy" || no "verify after the save failure: rc=$rc $out"
+# the save publishes the new copy before it retires the previous one, and retires one that holds a read-only directory: OUT/patches of mode 0555 with a patch
+# in it, which the copy keeps. A repeat verify of the unchanged output passes; its save could not remove the previous copy (rm stopped at the read-only
+# directory, part of the copy removed already) and failed
+SVS=$T/s/runs/${RBS##*/}
+mkdir -p "$RBS/out/patches"; echo patch > "$RBS/out/patches/0001-x.patch"; chmod 555 "$RBS/out/patches"
+runs0=$(ls -A "$T/s/runs")   # the saved copies and nothing aside, as after each verify below
+out=$(./bin/qargi local verify "$RBS" 2>&1); rc=$?; out2=$(./bin/qargi local verify "$RBS" 2>&1); rc2=$?
+{ [ $rc = 0 ] && [ $rc2 = 0 ] && [ "$(cat "$SVS/out/patches/0001-x.patch" 2>/dev/null)" = patch ] && [ "$(stat -c %a "$SVS/out/patches")" = 555 ] \
+  && [ "$(ls -A "$T/s/runs")" = "$runs0" ]; } \
+  && ok "a repeat verify of a run whose OUT holds a read-only directory saves again, retiring the previous copy whole" || no "repeat verify, read-only OUT/patches: rc=$rc/$rc2 $out2"
+# a publication of the new copy that fails (the hook fails its rename into place) leaves the previous saved copy byte for byte, RUN/verified and the verified
+# mark in the registry as they were, and nothing aside; the previous copy was removed before the rename was tried
+cat > "$T/save-fail.sh" <<'S'
+mv() {
+  if [ "${FUNCNAME[1]:-}" = save_run ] && [ -n "${SAVE_FAIL:-}" ] && [[ ${3:-} == */.save.* ]]; then return 1; fi
+  command mv "$@"
+}
+S
+svtree() { (cd "$1" && find . -printf '%p %y %m %s %l\n' | LC_ALL=C sort && find . -type f -exec sha256sum {} + | LC_ALL=C sort); }
+before=$(svtree "$SVS"); vmark=$(jq -r --arg r "$RBS" 'select(.run == $r) | .verified' "$T/s/local-runs.jsonl"); cp "$RBS/verified" "$T/verified.rbs"
+out=$(SAVE_FAIL=1 BASH_ENV=$T/save-fail.sh ./bin/qargi local verify "$RBS" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "could not save a copy of $RBS" <<<"$out" && [ -n "$before" ] && [ "$(svtree "$SVS")" = "$before" ] && cmp -s "$T/verified.rbs" "$RBS/verified" \
+  && [ "$(jq -r --arg r "$RBS" 'select(.run == $r) | .verified' "$T/s/local-runs.jsonl")" = "$vmark" ] \
+  && [ "$(ls -A "$T/s/runs")" = "$runs0" ]; } \
+  && ok "a save whose publication fails leaves the previous saved copy byte for byte and writes no new verified mark" || no "publication failure: rc=$rc $out; saved: $(ls -A "$SVS" 2>&1 | tr '\n' ' ')"
+chmod -R u+w "$RBS/out/patches" "$SVS" 2>/dev/null
 # its marker back, without the copy the unmarked verify saved (which the lifecycle did not make), to clean it
 rm -rf "$T/s/runs/${RBS##*/}"; jq -c --arg r "$RBS" 'if .run == $r then .lifecycle = 1 else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"
 out=$(./bin/qargi local clean "$RBS" --discard 2>&1) || no "(teardown) clean $RBS: $out"

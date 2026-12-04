@@ -322,24 +322,37 @@ journal_steps() {
 # save_run RUN VERIFIED -> a copy of what a passed run returned, in the lead's state: $DA_STATE/runs/<run id>/ holds out/ (the run's OUT, links copied as links,
 # never followed), run.bundle (when the run directory has one beside OUT), the snapshots and records verify and apply read (refs.before, started, ability,
 # class, profile, applied, task.md: its SCOPE line is the limit review check applies), verified (the file VERIFIED: the snapshot of the verify that saves,
-# which marks the run verified only once the copy is in place) and record.json (the registry's line). Made in a temporary directory and renamed into place;
-# returns 1, with the reason on stderr, when any of it cannot be made: verify then fails with nothing marked verified.
+# which marks the run verified only once the copy is in place) and record.json (the registry's line). Made whole in a temporary directory and published before
+# the previous copy is retired: the previous copy is renamed aside, the new one renamed into place, then the previous one removed (made writable first: OUT may
+# hold read-only directories, which the copy keeps). A failure before the new copy is in place leaves the previous copy where it was, byte for byte, and
+# returns 1 with the reason on stderr: verify then fails and writes no new verified mark. A previous copy that cannot be removed once the new one is in place
+# is said, and left aside (runs/.retired.*).
 save_run() {
-  local run id d tmp f rr
+  local run id d tmp f rr old=''
   run=$(readlink -f -- "$1") && id=${run##*/} || { echo "qargi: could not save a copy of $1: its directory cannot be resolved" >&2; return 1; }
   d=$DA_STATE/runs/$id
   case $id in qargi.??????) ;; *) echo "qargi: could not save a copy of $run: it is not a run directory local prepare made (qargi.XXXXXX)" >&2; return 1;; esac
+  [ ! -L "$d" ] && { [ ! -e "$d" ] || [ -d "$d" ]; } || { echo "qargi: could not save a copy of $run: $d is a link or not a directory" >&2; return 1; }
   { mkdir -p "$DA_STATE/runs" && tmp=$(mktemp -d "$DA_STATE/runs/.save.XXXXXX"); } 2>/dev/null || { echo "qargi: could not save a copy of $run in $DA_STATE/runs" >&2; return 1; }
-  # each copy and write is checked: a copy that lacks a file of the run, its snapshot or its record is never renamed into place
-  if cp -R --no-dereference --preserve=mode,timestamps -- "$run/out" "$tmp/out" \
+  # each copy and write is checked: a copy that lacks a file of the run, its snapshot or its record is never published
+  if { cp -R --no-dereference --preserve=mode,timestamps -- "$run/out" "$tmp/out" \
     && { [ ! -f "$run/run.bundle" ] || [ -L "$run/run.bundle" ] || cp -- "$run/run.bundle" "$tmp/run.bundle"; } \
     && cp -- "$2" "$tmp/verified" \
     && ( for f in refs.before started ability class profile applied task.md; do { [ ! -f "$run/$f" ] || [ -L "$run/$f" ] || cp -- "$run/$f" "$tmp/$f"; } || exit 1; done ) \
     && rr=$(readlink -m -- "$run") && printf '%s\n' "${LRUNS[$rr]:-}" > "$tmp/record.json" \
-    && [ ! -L "$d" ] && rm -rf --one-file-system -- "$d" && mv -T -- "$tmp" "$d"; then
-    echo "saved a copy of the run's output in $d (qargi review apply --from-saved $id applies it if the run directory is lost)"; return 0
-  fi 2>/dev/null
-  rm -rf --one-file-system -- "$tmp"
+    && { [ ! -e "$d" ] || { old=$(mktemp -u "$DA_STATE/runs/.retired.$id.XXXXXX") && mv -T -- "$d" "$old"; } || { old=''; false; }; }; } 2>/dev/null; then
+    if mv -T -- "$tmp" "$d" 2>/dev/null; then
+      echo "saved a copy of the run's output in $d (qargi review apply --from-saved $id applies it if the run directory is lost)"
+      if [ -n "$old" ]; then
+        { chmod -R u+w -- "$old" && rm -rf --one-file-system -- "$old"; } 2>/dev/null \
+          || echo "qargi: warning: the previous saved copy of $run could not be removed; it is left in $old" >&2
+      fi
+      return 0
+    fi
+    # the new copy did not go into place: the previous one goes back where it was
+    [ -z "$old" ] || mv -T -- "$old" "$d" 2>/dev/null || echo "qargi: the previous saved copy of $run could not be put back from $old" >&2
+  fi
+  { chmod -R u+w -- "$tmp"; rm -rf --one-file-system -- "$tmp"; } 2>/dev/null
   echo "qargi: could not save a copy of $run in $d" >&2
   return 1
 }
@@ -1662,9 +1675,9 @@ WRAP
             jq -nc --rawfile refs "$CHECK_DIR/refs.after" '{refs:$refs}' | lc save-product "$RUN" >/dev/null || die "saving verification failed; re-verification required"
           fi
         else
-          # the copy first, with the snapshot of this verify in it: a save that fails ends the verify with nothing marked verified (RUN/verified, the
-          # registry), and the run keeps the saved copy of its last passing verify, if it has one
-          [ -n "$SAVED" ] || save_run "$RUN" "$CHECK_DIR/refs.after" || fail "the run is not verified: nothing was marked verified (verify it again once its copy can be saved)"
+          # the copy first, with the snapshot of this verify in it: a save that fails ends the verify with no new verified mark (RUN/verified, the
+          # registry), and the run keeps the saved copy and the marks of its last passing verify, if it has one
+          [ -n "$SAVED" ] || save_run "$RUN" "$CHECK_DIR/refs.after" || fail "this verify marked nothing verified (the marks and the saved copy of an earlier passing verify, if any, stay as they were): verify again once its copy can be saved"
           cp "$CHECK_DIR/refs.after" "$CHECK_DIR/verified" && mv -T -- "$CHECK_DIR/verified" "$SRC/verified" || exit 3
         fi
         reg_mark "$RUN" verified "$(now)"
