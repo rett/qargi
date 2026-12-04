@@ -8401,6 +8401,16 @@ class SplitWriters(HookCase):
         self.assertEqual(self.allowed(["split -l 100 --filter='wc -l' src/a.go", "split --filter='gzip > $FILE.gz' src/a.go %s/p" % o, "sh -c 'echo x > %s/r.md'" % o, "flock %s/l -c 'cat src/a.go'" % o,
                                        "bash -c 'grep -n x src/a.go'", "X=%s/r.md; bash -c \"echo x > $X\"" % o]), [])
 
+    def test_asking_for_help_or_the_version_writes_nothing(self):
+        """split, csplit, patch and unzip given only --help or --version (patch -v, unzip -h and -hh, which ask for them too) print and write nothing, but
+        the read-only class refused them as writes into the clone (the prefix x, the files a patch names, the place unzip extracts to). Such a command is
+        allowed; a redirection of it is still judged, and an operand beside the option still makes it a write."""
+        self.assertEqual(self.allowed(["split --help", "split --version", "csplit --help", "csplit --version", "patch --help", "patch --version", "patch -v",
+                                       "unzip -h", "unzip -hh", "unzip --help", "unzip --version", "split --help | head -5", "patch --version 2>&1",
+                                       "split --version > %s/v.txt" % self.out]), [])
+        self.assertEqual(self.refused(["split --help > src/x", "split --version f", "patch --help -p1", "unzip -h a.zip", "csplit --version f 2",
+                                       "echo --help | xargs split"]), [])
+
     def test_a_build_member_splits_where_it_may_write(self):
         with open(os.path.join(self.run_dir, "ability"), "w") as f:
             f.write("build\n")

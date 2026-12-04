@@ -259,7 +259,8 @@ Write targets (write_targets()): a redirection (> >> >| <> &> >&FILE, N-prefixed
 install rsync ditto (every operand of mv: the sources are removed; -t DIR, also in a cluster: -rt DIR), the files a wrapper writes (strace, ltrace and time -o,
 valgrind --log-file, xvfb-run -e and -f, fakeroot -s, flock's lock file) and script's typescript and logs, tar and unzip extraction (below -C / -d, else where the
 shell is), curl and wget output, patch (where the shell is, or -d DIR), git apply --directory, clone, init and worktree add DIR, dd of=, sort -o|--output, uniq INPUT OUTPUT, split and csplit (their files, as the glob PREFIX*: the
-prefix x or xx where the shell is when none is given, csplit -b FORMAT with each conversion a *), sed|perl -i, git --output=FILE, format-patch -o, archive -o, bundle create, and the
+prefix x or xx where the shell is when none is given, csplit -b FORMAT with each conversion a *; split, csplit, patch and unzip given only --help or
+--version, patch -v and unzip -h write nothing: asks_only), sed|perl -i, git --output=FILE, format-patch -o, archive -o, bundle create, and the
 git subcommands that change the tree or the repository. A target that is an existing regular file with more than one name (a hard link), or the file a cp
 into a directory writes, or one a glob in the target matches, is refused for a command that writes into it (hard_linked; not for one that only
 removes or replaces the name: mv, rm, ln, sed -i, install, rsync without --inplace, cp --remove-destination ...; nor for a source of a copy): a write
@@ -2461,6 +2462,17 @@ def script_values_off(rest):
     return out
 
 
+ASKS_ONLY = {"split": {"--help", "--version"}, "csplit": {"--help", "--version"}, "patch": {"--help", "--version", "-v"},
+             "unzip": {"-h", "-hh", "--help", "--version"}}   # the words with which a writer only prints its help or its version (patch -v is --version, unzip -h its help)
+
+
+def asks_only(prog, rest, pre):
+    """True when the program prog of the words rest (pre: the words before it) is a writer of ASKS_ONLY given nothing but the words that ask for its help or
+    its version (its redirections apart, which are judged as any): it prints and writes nothing. xargs in front adds words of its input, so it never is."""
+    words = plain_words(rest)
+    return prog in ASKS_ONLY and bool(words) and all(t in ASKS_ONLY[prog] for t in words) and not any(os.path.basename(t) == "xargs" for t in pre)
+
+
 def write_targets(toks, i):
     """(what, destination) of everything a segment writes, by its redirections and its program (git included). A destination of "" is a redirection with no
     target left in the segment. Sources that a command removes (mv, rm) are targets too."""
@@ -2477,7 +2489,9 @@ def write_targets(toks, i):
     if i < len(toks):
         prog, rest = os.path.basename(toks[i]), toks[i + 1:]
         args = operands(rest, any(os.path.basename(t) == "xargs" for t in toks[:i]))
-        if prog in WRITERS:
+        if asks_only(prog, rest, toks[:i]):
+            pass                                                              # split --help, patch --version, unzip -h: they print and write nothing
+        elif prog in WRITERS:
             targets += [(prog, a) for a in args]
             if prog == "patch" and not any(cluster_value(rest, k, "d") is not None for k in range(len(rest))):
                 targets.append((prog, "."))                                   # patch writes the files the patch names, below where the shell is (or -d DIR)
