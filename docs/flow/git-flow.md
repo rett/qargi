@@ -315,7 +315,10 @@ refusal changes nothing.
    exactly (the addresses the push went to, as they were checked right before it, not origin read again after it). A cut approved with no
    origin is completed by a build on its recorded site branch with no origin (a `release site` run again finds a build that is there already
    and plans to record the step only). A cut that approved the push but kept only `site_origin` stays pending, because the push addresses
-   it approved are unknown. A change
+   it approved are unknown. The retry under the cut's token that finds the build on the site branch and on every push address already
+   ("nothing to commit") records the step for the head of the site branch it read before the build, and holds the branch there (an open
+   `git update-ref --stdin` transaction that verifies it) until the record is written: a branch that another run moved meanwhile leaves the
+   step pending (`plan-stale`, `site-head`), and no run moves it while the record is written. A change
    of `site.branch` or of a push address of origin (`/x/site` and `/x/site.git` are two), or an origin added or removed, after the plan needs a new plan: `finish` and `site` refuse
    before anything is merged, tagged, built or pushed, and a record that keeps only `site_origin` (origin's address as the ref journal spells it,
    without `.git`) and no `site_dest` does not cover the push either. Origin's push addresses are read again right before the site push: when

@@ -696,6 +696,20 @@ site_head_hold() {
   site_head_release
   return 1
 }
+# site_head_keep S0 WHAT RETRY -> site_head_hold S0, for a record of the site step made for the head S0 this run read and built (WHAT names that head in the messages,
+# RETRY is the command that runs the step again): when the branch is elsewhere now, the step stays pending and the verb refuses (plan-stale, site-head); when the
+# branch is at S0 and its lock is taken, it says so and exits 1. Nothing is recorded either way.
+site_head_keep() {
+  local cur
+  site_head_hold "$1" && return 0
+  cur=$(sha_of "$SITE_BR")
+  if [ "$cur" = "$1" ]; then   # at S0, but its lock is taken: another git process is moving it now
+    fail "$SITE_BR could not be held at ${1:0:7}, $2 (another git process holds its lock): the site step of the cut $(cut_get .token) of $VER stays pending, and nothing was recorded (run it again)"
+  fi
+  if [ -n "$cur" ]; then cur="at ${cur:0:7}"; else cur="gone (deleted)"; fi
+  echo "qargi: $SITE_BR is $cur, not at ${1:0:7}, $2 (another run moved it after it was read): the site step of the cut $(cut_get .token) of $VER stays pending, and nothing was recorded ($3)" >&2
+  refuse plan-stale moved=site-head
+}
 # site_head_release -> ends the transaction of site_head_hold (abort: it changed nothing) and waits for it; nothing when none is open
 site_head_release() {
   [ -n "$SH_PID" ] || return 0
@@ -716,7 +730,7 @@ site_push_done() {
 # plan is printed and the step_gate is the cut's, so the one approval of the cut covers it. It dies (exit 1) when the build or the push fails; the commit then stays on the
 # local site branch and the run again (qargi release site VERSION --plan TOKEN) pushes it. It ends the process only when there is nothing more to do.
 release_site_run() {
-  local tc s0 tree tok bout new srb0 jok mode=build pout sub bpush bdest cur
+  local tc s0 tree tok bout new srb0 jok mode=build pout sub bpush bdest
   python3 -I "$RSITE" lead-only || exit $?
   site_answers || die "the site answers of $PROJ are not valid (qargi project validate $PROJ)"
   [ "$SITE_ON" = true ] || die "the site of $PROJ is not enabled: set site.enabled to true (qargi project set $PROJ site.enabled true; site.branch and site.config say where it lives)"
@@ -756,7 +770,13 @@ release_site_run() {
     elif [ -z "$CUT" ] && [ "$SP" = none ] && cut_site_recordable; then mode=record   # the build is there and the cut's step is pending: its plan records it
     else
       echo "the site on $SITE_BR (at ${s0:0:7}) is already the build of $VER: nothing to commit"
-      if [ -n "$CUT" ]; then step_gate site ''; site_record_done; fi
+      if [ -n "$CUT" ]; then
+        step_gate site ''
+        # the step is recorded for the head read before the build (s0), as the record-only retry records it: held there until the record is written
+        site_head_keep "$s0" "the head this run built" "qargi release site $VER --plan $PLAN_ARG runs the step again for the branch as it is now"
+        site_record_done
+        site_head_release
+      fi
       exit 0
     fi
     tree=$(g rev-parse "$s0^{tree}")
@@ -798,15 +818,7 @@ release_site_run() {
     site_dest_held "$bpush" "$bdest" "$s0"
     # the step is recorded for the head this run read, built and its token named (site-head): another run may have moved the branch since (an approved
     # release site of a later release), so it is held at s0 until the record is written, and a branch that is elsewhere leaves the step pending
-    if ! site_head_hold "$s0"; then
-      cur=$(sha_of "$SITE_BR")
-      if [ "$cur" = "$s0" ]; then   # at s0, but its lock is taken: another git process is moving it now
-        fail "$SITE_BR could not be held at ${s0:0:7}, the head this run built and its plan named (another git process holds its lock): the site step of the cut $(cut_get .token) of $VER stays pending, and nothing was recorded (run it again)"
-      fi
-      if [ -n "$cur" ]; then cur="at ${cur:0:7}"; else cur="gone (deleted)"; fi
-      echo "qargi: $SITE_BR is $cur, not at ${s0:0:7}, the head this run built and its plan named (another run moved it after it was read): the site step of the cut $(cut_get .token) of $VER stays pending, and nothing was recorded (qargi release site $VER plans it again for the branch as it is now)" >&2
-      refuse plan-stale moved=site-head
-    fi
+    site_head_keep "$s0" "the head this run built and its plan named" "qargi release site $VER plans it again for the branch as it is now"
     audit_log "release:site" "$PROJ $VER $SITE_BR ${s0:0:12} (recorded)"
     echo "the site of $VER is on $SITE_BR at ${s0:0:7} already: nothing was built, committed or pushed"
     site_record_done
