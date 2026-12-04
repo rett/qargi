@@ -176,7 +176,7 @@ jq -e --arg h "$H" --arg p "$CS/risky" '.projects.alpha.risky | .sha256 == $h an
   && jq -e '.user == {}' "$ACC" >/dev/null && ok "the record holds the content hash, path, approval text and time, under the project" || no "record: $(cat "$ACC")"
 tail -1 "$T/s/audit.log" | jq -e '.verb=="skill-accept" and .approved=="read it, fine"' >/dev/null && ok "accept is audit-logged with the approval text" || no "audit: $(tail -1 "$T/s/audit.log")"
 [ "$(st risky)" = accepted ] && ok "the skill is accepted afterwards" || no "state: $(line risky)"
-ls "$T/c/packs"/.accepted.*.tmp >/dev/null 2>&1 && no "a temporary file was left" || ok "no temporary file is left behind"
+ls "$T/c/packs"/.qargi-*.tmp >/dev/null 2>&1 && no "a temporary file was left" || ok "no temporary file is left behind"
 [ "$(st risky beta)" = accepted ] && no "the project acceptance reached beta" || ok "the acceptance is for the project only"
 chk >/dev/null; [ "$?" = 0 ] && ok "an accepted skill does not fail check" || no "check fails on accepted"
 [ "$sbefore" = "$(snap "$HOME/.claude/settings.json")" ] && ok "accept never writes a settings file" || no "accept changed settings"
@@ -360,6 +360,13 @@ out=$(cd "$T/run/out" && "$DAA" skill accept alpha mine --plan "$tok" --approved
 out=$(cd "$T/run/out" && $PYA store accept "$ACC" project alpha mine aaaaaaaaaaaaaaaa "$CS/mine" x 2026-01-01T00:00:00Z 2>&1) && no "packs_audit.py store wrote in a member run" || { grep -q "member run" <<<"$out" && [ ! -e "$ACC" ] && ok "packs_audit.py store refuses in a member run, whatever calls it" || no "direct member store: $out"; }
 out=$($PYA store accept "$T/elsewhere.json" project alpha mine aaaaaaaaaaaaaaaa "$CS/mine" x 2026-01-01T00:00:00Z 2>&1) && no "store wrote a file that is not the environment's accepted.json" || { grep -q "written to $ACC only" <<<"$out" && [ ! -e "$T/elsewhere.json" ] && ok "store writes only <conf>/packs/accepted.json" || no "foreign file message: $out"; }
 $PYA store accept "$ACC" project alpha mine aaaaaaaaaaaaaaaa "$CS/mine" x 2026-01-01T00:00:00Z >/dev/null 2>&1 && jq -e '.projects.alpha.mine.sha256' "$ACC" >/dev/null && ok "(store of the environment's file still works outside a member run)" || no "plain direct store failed"
+# a store that hits the file size limit fails with the reason, keeps accepted.json byte for byte and leaves no temporary file
+$PYA store accept "$ACC" project alpha mine aaaaaaaaaaaaaaaa "$CS/mine" "$(printf 'approved %.0s' {1..150})" 2026-01-01T00:00:00Z >/dev/null 2>&1
+cp "$ACC" "$T/acc.before"
+out=$( (trap '' XFSZ; ulimit -f 1; $PYA store accept "$ACC" project beta mine aaaaaaaaaaaaaaaa "$CS/mine" x 2026-01-01T00:00:00Z) 2>&1); rc=$?
+{ [ $rc != 0 ] && [ "$(stat -c %s "$ACC")" -gt 1024 ] && cmp -s "$ACC" "$T/acc.before" && grep -q "cannot write $ACC" <<<"$out" && [ -z "$(find "$T/c/packs" -maxdepth 1 -name '.qargi-*')" ]; } \
+  && ok "a store that hits the file size limit fails, keeps accepted.json byte for byte and leaves no temporary file" \
+  || no "store size limit: rc=$rc $out; $(cmp "$ACC" "$T/acc.before" 2>&1); $(find "$T/c/packs" -maxdepth 1 -name '.qargi-*')"
 rm -f "$ACC"
 
 # --- text a hand-edited accepted.json puts in the unaccept plan has no control character; a name is a name only in full

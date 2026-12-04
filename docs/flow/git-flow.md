@@ -314,8 +314,21 @@ refusal changes nothing.
    approved without the push of the site branch too, and one that pushed to other push addresses than the record names (`site_dest`)
    exactly (the addresses the push went to, as they were checked right before it, not origin read again after it). A cut approved with no
    origin is completed by a build on its recorded site branch with no origin (a `release site` run again finds a build that is there already
-   and plans to record the step only). A cut that approved the push but kept only `site_origin` stays pending, because the push addresses
-   it approved are unknown. A change
+   and plans to record the step only: it builds the site to check it and makes no commit or push). That record-only retry records the step
+   for the head of the site branch it read, built and named in its token (`site-head`), and holds the branch there from right before the
+   record until the record is written, with an open `git update-ref --stdin` transaction that only verifies the branch at that head (git
+   holds the branch's lock meanwhile, so another run's move of it fails); the transaction is aborted afterwards and changes nothing. A branch
+   that another run moved after it was read leaves the step pending and refuses (`plan-stale`, `site-head`); a branch at that head whose lock
+   another git process holds leaves it pending too, and the verb says so and exits 1. If that `git update-ref` is killed (SIGKILL), it cannot
+   remove the branch's lock file (`refs/heads/<site branch>.lock`): the run says so, and the next `release site` stops before it builds
+   anything and says that the holder its hold record (`<state>/site-hold-PROJECT-DIGEST.json`, one for each lock file, removed only by the hold that wrote it) names has ended. Another git writer may hold that
+   path by then, so the remedy it prints is to stop every git command that writes to the repository and then, if the lock file is still there,
+   to remove it (`rm -- PATH`); it never removes a lock file itself. A lock file with no such record is reported the same way, saying that qargi
+   cannot tell who holds it. A cut that approved the push but kept only `site_origin` stays pending, because the push addresses
+   it approved are unknown. The retry under the cut's token that finds the build on the site branch and on every push address already
+   ("nothing to commit") records the step for the head of the site branch it read before the build, and holds the branch there (an open
+   `git update-ref --stdin` transaction that verifies it) until the record is written: a branch that another run moved meanwhile leaves the
+   step pending (`plan-stale`, `site-head`), and no run moves it while the record is written. A change
    of `site.branch` or of a push address of origin (`/x/site` and `/x/site.git` are two), or an origin added or removed, after the plan needs a new plan: `finish` and `site` refuse
    before anything is merged, tagged, built or pushed, and a record that keeps only `site_origin` (origin's address as the ref journal spells it,
    without `.git`) and no `site_dest` does not cover the push either. The site push names origin, so origin is read again right before it: when

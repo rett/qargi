@@ -280,6 +280,21 @@ class Install(Env):
         self.assertIn("already", r.stdout)
         self.assertEqual(self.rd(self.agent).count("Monitor"), 1)
 
+    def test_an_agent_tool_edit_keeps_the_encoding_of_the_definition(self):
+        """In a Latin-1 locale the definition is read and written back in Latin-1: only the tools line changes, byte for byte."""
+        loc = os.path.join(self.t, "locale")
+        os.makedirs(loc)
+        if not shutil.which("localedef") or subprocess.run(["localedef", "-i", "en_US", "-f", "ISO-8859-1", os.path.join(loc, "en_US.ISO-8859-1")],
+                                                            capture_output=True).returncode != 0:
+            self.skipTest("localedef cannot make a Latin-1 locale here")
+        with open(self.agent, "wb") as f:
+            f.write(b"---\nname: x\ntools: Bash, Read, Edit\n---\ncaf\xe9 body\n")
+        self.env = dict(self.env, LOCPATH=loc, LC_ALL="en_US.ISO-8859-1")
+        r = self.q(["install", "agent-wait"], answers=["y", "y"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(self.agent, "rb") as f:
+            self.assertEqual(f.read(), b"---\nname: x\ntools: Bash, Read, Edit, Monitor\n---\ncaf\xe9 body\n")
+
     def test_member_files_are_edited_by_ability(self):
         d = os.path.join(self.t, "agents")
         members = {"forge": ["build", "test"], "scribe": ["write"], "judge": ["review"]}
@@ -318,6 +333,105 @@ class Install(Env):
         before = self.rd(self.agent)
         r = self.q(["install", "agent-wait"], answers=["y", "n"])
         self.assertEqual(self.rd(self.agent), before)
+
+    def limited(self, args, answers):
+        """discover with the answers, the prompts to /dev/null, under a 16-byte file size limit with SIGXFSZ ignored."""
+        import resource, signal
+        self.w(os.path.join(self.t, "in"), "".join(a + "\n" for a in answers))
+        e = dict(self.env, QARGI_TTY_IN=os.path.join(self.t, "in"), QARGI_TTY_OUT=os.devnull)
+
+        def limit():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (16, resource.getrlimit(resource.RLIMIT_FSIZE)[1]))
+        return subprocess.run([BIN, "discover"] + args, capture_output=True, text=True, env=e, cwd=self.t, stdin=subprocess.DEVNULL, preexec_fn=limit)
+
+    def assert_kept(self, r, path, before):
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.rd(path), before)
+        self.assertEqual([n for n in os.listdir(os.path.dirname(path)) if n.startswith(".qargi-")], [])
+        self.assertIn("cannot write %s" % path, r.stderr)
+
+    def test_an_agent_tool_edit_that_hits_the_file_size_limit_keeps_the_definition(self):
+        self.w(self.agent, "---\nname: x\ntools: Bash, Read, Edit\n---\n" + "body line of the member definition\n" * 40)
+        before = self.rd(self.agent)
+        self.assert_kept(self.limited(["install", "agent-wait"], ["y", "y"]), self.agent, before)
+
+    def test_a_draft_that_hits_the_file_size_limit_keeps_the_draft_there(self):
+        draft = os.path.join(self.t, "io-example-weather.tool.json")
+        self.w(draft, '{"name": "io-example-weather", "tools": {"edited_by_hand": "always_ask"}}\n')
+        before = self.rd(draft)
+        self.assert_kept(self.limited(["install", "mcp-registry:io.example/weather"], ["y"]), draft, before)
+
+    @unittest.skipIf(os.getuid() == 0, "root may write a read-only file")
+    def test_a_definition_the_caller_may_not_write_is_refused_and_kept(self):
+        os.chmod(self.agent, 0o444)
+        before = self.rd(self.agent)
+        r = self.q(["install", "agent-wait"], answers=["y", "y"])
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("cannot write %s" % self.agent, r.stderr)
+        self.assertEqual(self.rd(self.agent), before)
+        self.assertEqual(os.stat(self.agent).st_mode & 0o777, 0o444)
+
+    def test_an_edited_definition_keeps_its_group(self):
+        other = [g for g in os.getgroups() if g != os.getgid()]
+        if not other:
+            self.skipTest("the user has one group")
+        os.chown(self.agent, -1, other[0])
+        r = self.q(["install", "agent-wait"], answers=["y", "y"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("Monitor", self.rd(self.agent))
+        self.assertEqual(os.stat(self.agent).st_gid, other[0])
+
+    def meta(self, path):
+        """The access ACL of path as getfacl prints it, its mode, owner and group."""
+        st = os.stat(path)
+        return subprocess.run(["getfacl", "-cpn", path], capture_output=True, text=True).stdout, st.st_mode & 0o7777, st.st_uid, st.st_gid
+
+    def test_an_edited_definition_keeps_its_access_acl(self):
+        """A named user may write the definition and its group may not (the mask, rw, is what the group bits show): the edit keeps that ACL, where copying
+        the bits alone gave the whole group write; an edit that cannot set the ACL (os.setxattr refused) is refused before the definition is replaced."""
+        if not shutil.which("setfacl") or subprocess.run(["setfacl", "-m", "u:65534:rw,g::---,m::rw", self.agent], capture_output=True).returncode:
+            self.skipTest("setfacl is missing, or the file system has no ACLs")
+        before, acl = self.meta(self.agent), os.getxattr(self.agent, "system.posix_acl_access")
+        r = self.q(["install", "agent-wait"], answers=["y", "y"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("Monitor", self.rd(self.agent))
+        self.assertEqual(os.getxattr(self.agent, "system.posix_acl_access"), acl)
+        self.assertEqual(self.meta(self.agent), before)
+        kept = self.rd(self.agent)
+        code = ("import errno, os, sys\nsys.path.insert(0, sys.argv[1])\nimport packs_render as PR\n"
+                "def refused(*a, **k):\n    raise OSError(errno.EPERM, 'Operation not permitted')\nos.setxattr = refused\n"
+                "try:\n    PR.write_whole(sys.argv[2], 'replaced\\n')\nexcept PermissionError as e:\n    print(e.strerror)\n    sys.exit(3)\n")
+        os.removexattr(self.agent, "system.posix_acl_access")
+        subprocess.run(["setfacl", "-m", "u:65534:rw,g::---,m::rw", self.agent], check=True)
+        r = subprocess.run([sys.executable, "-I", "-c", code, os.path.join(ROOT, "lib"), self.agent], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("extended attributes", r.stdout)
+        self.assertEqual(self.rd(self.agent), kept)
+        self.assertEqual(self.meta(self.agent), before)
+        self.assertEqual([n for n in os.listdir(self.t) if n.startswith(".qargi-")], [])
+
+    @unittest.skipIf(os.getuid() == 0, "root may give a file any owner")
+    def test_a_file_whose_owner_a_replacement_cannot_keep_is_refused_before_it_is_replaced(self):
+        """The writer of discover (packs_render.write_whole), with os.stat telling another owner for the file: the chown it needs is refused."""
+        self.w(self.agent, "kept\n")
+        code = ("import os, sys\nsys.path.insert(0, sys.argv[1])\nimport packs_render as PR\nreal = os.stat\n"
+                "def other(p, *a, **k):\n    r = real(p, *a, **k)\n    if p == sys.argv[2]:\n        f = list(r); f[4] = r.st_uid + 1; return os.stat_result(f)\n    return r\n"
+                "os.stat = other\ntry:\n    PR.write_whole(sys.argv[2], 'replaced\\n')\nexcept PermissionError as e:\n    print(e.strerror)\n    sys.exit(3)\n")
+        r = subprocess.run([sys.executable, "-I", "-c", code, os.path.join(ROOT, "lib"), self.agent], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("owner", r.stdout)
+        self.assertEqual(self.rd(self.agent), "kept\n")
+        self.assertEqual([n for n in os.listdir(self.t) if n.startswith(".")], [])
+
+    def test_a_file_with_a_long_name_is_written(self):
+        """The temporary name of the writer does not grow with the file's: a draft whose name is 255 bytes long is written, and nothing is left."""
+        path = os.path.join(self.t, "x" * 245 + ".tool.json")
+        code = "import sys\nsys.path.insert(0, sys.argv[1])\nimport packs_render as PR\nPR.write_whole(sys.argv[2], '{}\\n')\n"
+        r = subprocess.run([sys.executable, "-I", "-c", code, os.path.join(ROOT, "lib"), path], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.rd(path), "{}\n")
+        self.assertEqual([n for n in os.listdir(self.t) if n.startswith(".qargi-")], [])
 
 
 class ShippedCatalog(unittest.TestCase):

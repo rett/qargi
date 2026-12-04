@@ -416,9 +416,9 @@ out=$(SNAP_STAGE="$T/stage15" BASH_ENV="$T/snap-read.sh" $DA review apply "$R15"
   && cmp -s "$T/snap15.want" "$R15/refs.before" && [ "$(jq -r .status "$T/s/apply/$id15.json")" = "done" ]; } \
   && ok "the retry publishes the complete snapshot byte for byte" || no "incomplete snapshot on retry: rc=$rc $out"
 stage15=$(cat "$T/stage15.path")
-[[ ${stage15%/*} = "$T/s/apply/$id15.json.run" && ${stage15##*/} = refs.before.tmp.* ]] && [ -z "$(find "$R15" "$T/s" -name 'refs.before.tmp.*')" ] \
-  && [ "$(cat "$T/stage15.inode")" = "$(stat -c '%d:%i' "$R15/refs.before")" ] && [ "$(stat -c %a "$R15/refs.before")" = 600 ] \
-  && ok "the retry stages the snapshot in the lock directory of the apply and moves it into the run" || no "snapshot staged at $stage15 for $R15/refs.before"
+[[ ${stage15%/*} = "$T/s/apply/$id15.json.run" && ${stage15##*/} = refs.before.tmp.* ]] && [ -z "$(find "$R15" "$T/s" -name 'refs.before.tmp.*' -o -name '.refs.before.pub.*')" ] \
+  && [ ! -e "$stage15" ] && [ "$(stat -c %a "$R15/refs.before")" = 600 ] \
+  && ok "the retry stages the snapshot in the lock directory of the apply and publishes it in the run, leaving no temporary file" || no "snapshot staged at $stage15 for $R15/refs.before"
 out=$(jq -n --arg cwd "$R15/clone" --arg f "$stage15" '{cwd:$cwd, tool_name:"Write", tool_input:{file_path:$f}}' | $DA __guard 2>&1); rc=$?
 [ $rc = 2 ] && grep -qF "finish-intent/ and apply/" <<<"$out" \
   && ok "the member guard refuses a write to the snapshot staging name" || no "snapshot staging write: rc=$rc $out"
@@ -457,6 +457,38 @@ stage17=$(snapkill "$R17" snapkill2)
 out=$($DA local clean "$R17" --discard 2>&1); rc=$?
 { [ $rc = 0 ] && [ ! -e "$R17" ] && [ ! -e "$T/s/apply/$id17.json" ] && [ -n "$stage17" ] && [ ! -e "$stage17" ] && [ -z "$(find "$T/s" -name 'refs.before.tmp.*')" ]; } \
   && ok "local clean of a run whose apply was killed while it staged the snapshot removes the staged file" || no "clean after the kill: rc=$rc $out; left: $(find "$T/s" -name 'refs.before.tmp.*')"
+# (3d2) the publication of the new snapshot in the run directory, killed with SIGKILL as it copies the staged file across (the run directory and the lead's
+# state on two filesystems: mv copies into the destination name itself). A run without a lifecycle record, whose apply writes the snapshot of the run
+# directory (that of a run with one is its saved copy, in the lead's state). The hook writes half of the bytes it copies, marks that it fired, then kills
+# the apply: mv from the lock directory into refs.before (what mv across filesystems does), cat into the temporary file of the run directory. refs.before
+# stays the old one whole, and the retry publishes the complete new one; it left a partial refs.before, which the retry took for the snapshot and
+# published without the lines cut off
+cat > "$T/pub-kill.sh" <<'S'
+mv() {
+  if [ "${FUNCNAME[1]:-}" = file_rewrite ] && [ -n "${PUB_KILL:-}" ] && [ "${3%/*}" != "${4%/*}" ]; then
+    head -c "$(( $(stat -c %s "$3") / 2 ))" "$3" > "$4"; : > "$PUB_KILL"; kill -KILL 0
+  fi
+  command mv "$@"
+}
+cat() {
+  if [ "${FUNCNAME[1]:-}" = file_rewrite ] && [ -n "${PUB_KILL:-}" ]; then
+    head -c "$(( $(stat -c %s "$2") / 2 ))" "$2"; : > "$PUB_KILL"; kill -KILL 0
+  fi
+  command cat "$@"
+}
+S
+R20=$(newrun pubkill); id20=${R20##*/}; cp "$R20/refs.before" "$T/snap20.before"
+jq -c --arg r "$(readlink -f "$R20")" 'if .run == $r then del(.lifecycle) else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"
+rm -f "$T/pub-fired"; PUB_KILL=$T/pub-fired BASH_ENV=$T/pub-kill.sh setsid -w "$DA" review apply "$R20" >/dev/null 2>&1
+{ [ -e "$T/pub-fired" ] && [ "$(jq -r .status "$T/s/apply/$id20.json")" = built ] && cmp -s "$T/snap20.before" "$R20/refs.before"; } \
+  && ok "an apply killed while it publishes the new snapshot in the run leaves the snapshot the old one, whole, and a record that says built" \
+  || no "publication killed (fired: $([ -e "$T/pub-fired" ] && echo yes || echo no)): record $(jq -r .status "$T/s/apply/$id20.json" 2>&1); snapshot: $(cmp "$T/snap20.before" "$R20/refs.before" 2>&1)"
+tip20=$(git -C "$A" rev-parse agent/pubkill)
+{ { grep '^local ' "$T/snap20.before"; printf 'local refs/heads/agent/pubkill %s\n' "$tip20"; } | sort; grep -v '^local ' "$T/snap20.before"; } > "$T/snap20.want"
+out=$($DA review apply "$R20" 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q "finishing it" <<<"$out" && cmp -s "$T/snap20.want" "$R20/refs.before" && [ "$(jq -r .status "$T/s/apply/$id20.json")" = "done" ] \
+  && $DA local verify "$R20" >/dev/null 2>&1; } \
+  && ok "and the retry publishes the complete new snapshot, which local verify accepts" || no "retry after the killed publication: rc=$rc $out; $(diff "$T/snap20.want" "$R20/refs.before" 2>&1)"
 # unverified RUN -> 0 when the run carries no sign of a passing verify: no RUN/verified, no saved copy, no verified mark in its registry row
 unverified() { [ ! -e "$1/verified" ] && [ ! -e "$T/s/runs/${1##*/}" ] && [ "$(jq -r --arg r "$(readlink -f "$1")" 'select(.run == $r) | has("verified")' "$T/s/local-runs.jsonl")" = false ]; }
 # (3e) the patches are listed whole: a find that fails part way (the stub passes on the first patch only and exits 3), over the run's patches or over the copy
@@ -483,6 +515,20 @@ nlist=$(wc -l < "$T/find-count" 2>/dev/null || echo 0)
 { [ "$nlist" = 1 ] && { [ $rc = 0 ] || unverified "$R18"; }; } \
   && ok "apply lists the run's patches once, before verify, and goes on from its copy" || no "second listing: rc=$rc listings=$nlist $out"
 git -C "$A" branch -D agent/readfind2 >/dev/null 2>&1
+$DA local clean "$R18" --discard >/dev/null 2>&1 || rm -rf "$R18"
+# a run with a lifecycle record: the saved copy verify published is listed after verify (it exists only then), and a listing of it that fails refuses the apply
+# with nothing applied and leaves the run verified as local verify left it (the lifecycle accepted the copy; the registry and RUN/verified say verified), and
+# says so; the next apply goes on from the same accepted copy
+R18=$(newrun lcsavedlist); id18=${R18##*/}
+out=$(PATH="$T/failshim:$PATH" FAIL_FIND="runs/$id18/out/patches -maxdepth 1" $DA review apply "$R18" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -qF "could not list the patches of the accepted saved output $T/s/runs/$id18/out/patches: nothing was applied; the run stays verified, as local verify left it" <<<"$out" \
+  && ! git -C "$A" rev-parse -q --verify agent/lcsavedlist >/dev/null && [ ! -e "$T/s/apply/$id18.json" ] && [ ! -e "$R18/applied" ] && [ -z "$(find "$T/s" -maxdepth 1 -name "apply-*.$id18.*")" ] \
+  && [ -f "$R18/verified" ] && [ -d "$T/s/runs/$id18" ] && [ "$(jq -r --arg r "$(readlink -f "$R18")" 'select(.run == $r) | has("verified")' "$T/s/local-runs.jsonl")" = true ]; } \
+  && ok "a listing of the saved copy of a lifecycle run that fails after verify refuses with nothing applied, the run verified as local verify left it, and says so" \
+  || no "saved copy listing of a lifecycle run: rc=$rc $out"
+out=$($DA review apply "$R18" 2>&1); rc=$?
+{ [ $rc = 0 ] && [ "$(git -C "$A" rev-list --count "$dev..agent/lcsavedlist")" = 2 ]; } && ok "and the next apply applies the accepted copy" || no "apply after the saved copy listing: rc=$rc $out"
+git -C "$A" branch -D agent/lcsavedlist >/dev/null 2>&1
 $DA local clean "$R18" --discard >/dev/null 2>&1 || rm -rf "$R18"
 # (3e2) a run with no lifecycle record whose collector is still writing OUT: the series changes after apply copied it and before local verify saves the run's
 # output (the hook runs as local verify starts). Apply refuses, with nothing applied, a copy that is not the series verify saved: it applied the earlier copy
@@ -551,6 +597,58 @@ jq -nc --arg t "$T/scr/qargi.big" --arg pad "$(printf 'x%.0s' {1..400})" 'range(
 out=$(QARGI_STATE=$T/bigstate DA_NOSETUP=1 bash -c 'trap "" XFSZ; ulimit -f 1; . "$1"; reg_load; echo "read ${#LRUNS[@]} run(s)"' _ "$LIBSH" 2>&1); rc=$?
 { [ $rc = 0 ] && [ "$(stat -c %s "$T/bigstate/local-runs.jsonl")" -gt 65536 ] && grep -qx 'read 200 run(s)' <<<"$out"; } \
   && ok "a registry larger than a pipe is read whole under the file size limit" || no "reg_load of a large registry under the size limit: rc=$rc $out"
+# (3f2) a read of a run's line that fails (a jq that exits 3 with no output, as one that cannot start would) is a failure, never a line with no field in it:
+# reg_json returns 1 (it printed nothing and returned 0, read as no lifecycle marker), reg_get in a substitution fails (it read as no closed, no cleaned, no
+# repository), and reg_val, reg_has and reg_is end the verb in its own shell
+mkdir -p "$T/jqfail"; printf '#!/usr/bin/env bash\n[[ " $* " == *"$FAIL_JQ0"* ]] && exit 3\nexec %q "$@"\n' "$(command -v jq)" > "$T/jqfail/jq"; chmod +x "$T/jqfail/jq"
+RJ=$(readlink -f "$R1")
+regread() { # FAIL_JQ0 SCRIPT -> what the script printed, then rc=STATUS (lib.sh sourced, the registry read, the run in $1 of the script)
+  PATH="$T/jqfail:$PATH" FAIL_JQ0=$1 DA_NOSETUP=1 bash -c '. "$1"; reg_load; eval "$3"' _ "$LIBSH" "$RJ" "$2" 2>&1; echo "rc=$?"
+}
+out=$(regread 'has("lifecycle")' 'v=$(reg_json "$2" "has(\"lifecycle\")"); echo "reg_json rc=$? [$v]"')
+{ grep -qx 'reg_json rc=1 \[\]' <<<"$out" && grep -q "could not read the line of $RJ in the lead's registry of runs" <<<"$out"; } \
+  && ok "reg_json returns 1 on a read of the line that fails, with the reason" || no "reg_json read failure: $out"
+out=$(regread 'keys_unsorted' 'v=$(reg_get "$2" slug); echo "reg_get rc=$? [$v]"; reg_val w "$2" closed; echo "reg_val went on [$w]"')
+{ grep -qx 'reg_get rc=1 \[\]' <<<"$out" && ! grep -q 'reg_val went on' <<<"$out" && grep -qx 'rc=1' <<<"$out" && grep -q "could not read the line of $RJ in the lead's registry of runs: nothing was changed" <<<"$out"; } \
+  && ok "the fields of a line that cannot be read are a failure: reg_get in a substitution fails and reg_val ends the verb" || no "field read failure: $out"
+out=$(regread 'keys_unsorted' 'reg_has "$2"; echo "reg_has went on"')
+{ ! grep -q 'reg_has went on' <<<"$out" && grep -qx 'rc=1' <<<"$out"; } && ok "and reg_has, which reads the fields in the verb's own shell, ends it" || no "reg_has read failure: $out"
+out=$(regread 'has("lifecycle")' 'reg_is "$2" "has(\"lifecycle\")"; echo "reg_is went on rc=$?"')
+{ ! grep -q 'reg_is went on' <<<"$out" && grep -qx 'rc=1' <<<"$out"; } && ok "and so does reg_is, never reading a failed read as false" || no "reg_is read failure: $out"
+# (3g) review check and review apply take the patches in one order, that of the bytes of their names (sorted by bytes in review_check.py, LC_ALL=C in apply): a
+# pair of names, numbered 0001 and 0002 in digits of another script (a decimal digit to the check), that a locale of this host sorts the other way round. The
+# check passed the series in its order, and apply in that locale applied the second patch first
+sortpair=$(python3 -I - <<'PY'
+import subprocess
+def order(names, loc):
+    p = subprocess.run(["sort", "-z"], input=b"".join(n.encode() + b"\0" for n in names), capture_output=True, env={"LC_ALL": loc, "PATH": "/usr/bin:/bin"})
+    return [x.decode() for x in p.stdout.split(b"\0") if x] if p.returncode == 0 else None
+locs = subprocess.run(["locale", "-a"], capture_output=True, text=True).stdout.split()
+locs = [l for l in locs if "utf" in l.lower() and not l.lower().startswith(("c.", "posix"))]
+zeros = [0x30, 0x660, 0x6f0, 0x966, 0xff10, 0x10d30, 0x11066, 0x110f0, 0x1d7ce]
+num = lambda z, n: "".join(chr(z + int(d)) for d in "%04d" % n)
+for loc in locs:
+    for za in zeros:
+        for zb in zeros:
+            a, b = num(za, 1) + "-names.patch", num(zb, 2) + "-docs.patch"
+            if order([b, a], "C") == [a, b] and order([a, b], loc) == [b, a]:
+                print("%s\n%s\n%s" % (loc, a, b)); raise SystemExit
+PY
+)
+if [ -z "$sortpair" ]; then ok "(no locale of this host sorts a pair of numbered patch names other than by their bytes: the order of apply is not checked here)"
+else
+  { read -r sloc; read -r sa; read -r sb; } <<<"$sortpair"
+  R18=$(newrun sortloc)
+  mv "$R18"/out/patches/0001-*.patch "$R18/out/patches/$sa" && mv "$R18"/out/patches/0002-*.patch "$R18/out/patches/$sb" || no "(setup) rename the patches of $R18"
+  out=$($DA review check "$R18/out" 2>&1); rc=$?
+  [ $rc = 0 ] || no "(setup) the check of the renamed series ($sa, $sb): rc=$rc $out"
+  out=$(LC_ALL=$sloc $DA review apply "$R18" 2>&1); rc=$?
+  { [ $rc = 0 ] && [ "$(git -C "$A" log --reverse --format=%s "$dev..agent/sortloc")" = "names: accept periods"$'\n'"docs: describe the period rule" ]; } \
+    && ok "review apply in the locale $sloc takes the patches in the order of review check (the bytes of their names)" \
+    || no "apply order in $sloc: rc=$rc $(git -C "$A" log --reverse --format=%s "$dev..agent/sortloc" 2>&1 | tr '\n' '|') $out"
+  git -C "$A" branch -D agent/sortloc >/dev/null 2>&1
+  $DA local clean "$R18" --discard >/dev/null 2>&1 || rm -rf "$R18"
+fi
 # (4) two applies of one run: the second is refused while the first is under way and touches nothing (it used to remove the first one's worktree and branch);
 # the first finishes. The first is held inside, right after its branch and worktree were made, by the shim.
 R12=$(newrun conc); id12=${R12##*/}; rec12=$T/s/apply/$id12.json
@@ -612,17 +710,29 @@ mkapp() { mkdir -p "$T/s/$1" && echo x > "$T/s/$1/f" && touch -d "$2 days ago" "
 mkapp apply-in.AAAAAA 6; mkapp apply-wt.qargi.zzzzzz.BBBBBB 6; mkapp apply-in.qargi.yyyyyy.CCCCCC 0
 idl=${R8##*/}; mkapp "apply-in.$idl.DDDDDD" 6   # a run of the registry that is not cleaned: its directory is its run's
 ln -s "$T/outside" "$T/s/apply-wt.EEEEEE"
+# and what a save of local verify left beside the saved copies: the staging of a save cut off, or a previous copy left aside. Only those of a finished run (cleaned,
+# or not in the registry) are orphans; a live run's, one whose name carries no run id, and a recent one stay
+mkapp runs/.save.qargi.zzzzzz.FFFFFF 6; mkapp runs/.save.IIIIII 6; mkapp "runs/.retired.$idl.HHHHHH" 6; mkapp runs/.save.qargi.yyyyyy.JJJJJJ 0
+GG=$T/s/runs/.retired.$id11.GGGGGG; mkdir -p "$GG/out/patches"; echo p > "$GG/out/patches/0001-x.patch"; chmod 555 "$GG/out/patches"; find "$GG" -exec touch -h -d '6 days ago' {} +
 orphc() { QARGI_RUN_TMP=$T/shm $DA local clean --orphans "$@" 2>&1; }
 out=$(orphc); rc=$?; otok=$(sed -n 's/^plan token: \([0-9a-f]*\) .*/\1/p' <<<"$out")
 { [ $rc = 0 ] && [ -n "$otok" ] && grep -q "^orphan .*/apply-in.AAAAAA (6d old, named by no run)" <<<"$out" && grep -q "^orphan .*/apply-wt.qargi.zzzzzz.BBBBBB (6d old, its run qargi.zzzzzz is cleaned or not in the registry)" <<<"$out" \
   && grep -q "^kept .*/apply-in.qargi.yyyyyy.CCCCCC (0d old): it or something in it changed" <<<"$out" && grep -q "^kept .*/apply-in.$idl.DDDDDD (6d old): left by an apply of the run .*$idl, which clean" <<<"$out" \
   && grep -q "^kept .*/apply-wt.EEEEEE: not a directory review apply makes" <<<"$out" && grep -q "2 orphaned for more than 2 day" <<<"$out" && [ -d "$T/s/apply-in.AAAAAA" ] && [ -d "$T/s/apply-wt.qargi.zzzzzz.BBBBBB" ]; } \
   && ok "clean --orphans lists the apply directories no run accounts for, with the plan token, and removes nothing" || no "apply orphans plan: rc=$rc $out"
+{ grep -q "^orphan .*/runs/.save.qargi.zzzzzz.FFFFFF (6d old, its run qargi.zzzzzz is cleaned or not in the registry)" <<<"$out" && grep -q "^orphan $GG (6d old, its run $id11 is cleaned" <<<"$out" \
+  && grep -q "^kept .*/runs/.retired.$idl.HHHHHH (6d old): left by a save of the run .*$idl, which is not cleaned" <<<"$out" && grep -q "^kept .*/runs/.save.IIIIII (6d old): its name carries no run id" <<<"$out" \
+  && grep -q "^kept .*/runs/.save.qargi.yyyyyy.JJJJJJ (0d old): it or something in it changed" <<<"$out" && grep -q "director(ies) under .*/runs: 2 orphaned for more than 2 day" <<<"$out" \
+  && [ -d "$GG" ] && [ -d "$T/s/runs/.save.qargi.zzzzzz.FFFFFF" ]; } \
+  && ok "clean --orphans lists what a save left in runs/ for a finished run, and keeps a live run's, one with no run id and a recent one" || no "save orphans plan: $out"
 out=$(orphc --plan 000000000000 --approved go); rc=$?
 { [ $rc != 0 ] && [ -d "$T/s/apply-in.AAAAAA" ]; } && ok "a wrong token removes none of them" || no "apply orphans wrong token: rc=$rc $out"
 out=$(orphc --plan "$otok" --approved "go on"); rc=$?
 { [ $rc = 0 ] && [ ! -e "$T/s/apply-in.AAAAAA" ] && [ ! -e "$T/s/apply-wt.qargi.zzzzzz.BBBBBB" ] && [ -d "$T/s/apply-in.qargi.yyyyyy.CCCCCC" ] && [ -d "$T/s/apply-in.$idl.DDDDDD" ] && [ -L "$T/s/apply-wt.EEEEEE" ] && [ -f "$T/outside/f" ]; } \
   && ok "with the token and the words they are removed; a recent one, a live run's and a link stay" || no "apply orphans apply: rc=$rc $out"
+{ [ ! -e "$GG" ] && [ ! -e "$T/s/runs/.save.qargi.zzzzzz.FFFFFF" ] && [ -d "$T/s/runs/.retired.$idl.HHHHHH" ] && [ -d "$T/s/runs/.save.IIIIII" ] && [ -d "$T/s/runs/.save.qargi.yyyyyy.JJJJJJ" ]; } \
+  && ok "and so are the leftovers of a save of a finished run, one holding a read-only directory too; the others stay" || no "save orphans apply: rc=$rc $out"
+rm -rf "$T/s/runs/.retired.$idl.HHHHHH" "$T/s/runs/.save.IIIIII" "$T/s/runs/.save.qargi.yyyyyy.JJJJJJ"
 rm -rf "$T"/s/apply-in.* "$T"/s/apply-wt.*   # what the killed runs left in the state directory
 
 R2=$(newrun failing); rm -f "$R2/out/manifest.json"
@@ -710,6 +820,51 @@ RS3=$(newrun saved3); IS3=$(basename "$RS3"); $DA local verify "$RS3" >/dev/null
 rm -f "$T/s/runs/$IS3/out/manifest.json"
 out=$($DA review apply --from-saved "$IS3" 2>&1); rc=$?
 [ $rc != 0 ] && grep -q "review check refuses" <<<"$out" && ! git -C "$A" rev-parse -q --verify agent/saved3 >/dev/null && ok "--from-saved runs review check on the saved OUT" || no "from-saved, check: rc=$rc $out"
+# a repeat verify of a run without a lifecycle record, killed with SIGKILL (its whole process group, so no rollback runs) as it publishes the new saved copy.
+# The exchange of the staged copy with runs/ID is one step: killed after it, runs/ID holds the new copy whole. Where the file system cannot exchange two
+# directories the previous copy is renamed aside (runs/.retired.ID.*) and the new one into place: killed between the two, the next verify, or review apply
+# --from-saved once the run directory is gone, puts the previous copy back. Both copies were left under temporary names and --from-saved found no saved copy.
+cat > "$T/save-kill.sh" <<'S'
+python3() {
+  if [ "${FUNCNAME[1]:-}" = dir_exchange ] && [ -n "${SAVE_NOX:-}" ]; then return 3; fi
+  if [ "${FUNCNAME[1]:-}" = dir_exchange ] && [ -n "${SAVE_KILL:-}" ]; then command python3 "$@"; : > "$SAVE_KILL"; kill -KILL 0; fi
+  command python3 "$@"
+}
+mv() {
+  if [ "${FUNCNAME[1]:-}" = save_run ] && [ -n "${SAVE_NOX:-}" ] && [ -n "${SAVE_KILL:-}" ] && [[ ${3:-} == */runs/.save.* && ${4:-} == */runs/qargi.?????? ]]; then
+    : > "$SAVE_KILL"; kill -KILL 0
+  fi
+  command mv "$@"
+}
+S
+savekill() { # RUN [NOX]: a repeat verify of RUN killed as it publishes its saved copy (NOX set: on a file system that cannot exchange two directories); 0 when the hook fired
+  rm -f "$T/save-fired"; SAVE_NOX=${2:-} SAVE_KILL=$T/save-fired BASH_ENV=$T/save-kill.sh setsid -w "$DA" local verify "$1" >/dev/null 2>&1; [ -e "$T/save-fired" ]
+}
+unmark() { jq -c --arg r "$(readlink -f "$1")" 'if .run == $r then del(.lifecycle) else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"; }
+aside() { find "$T/s/runs" -maxdepth 1 -name ".retired.$1.*" | wc -l; }
+RK=$(newrun skillx); IK=${RK##*/}; SK=$T/s/runs/$IK; unmark "$RK"
+$DA local verify "$RK" >/dev/null 2>&1 && [ -f "$SK/refs.before" ] || no "(setup) the first verify of $RK saved no copy"
+savekill "$RK"; fired=$?
+{ [ $fired = 0 ] && [ -d "$SK/out/patches" ] && [ -f "$SK/refs.before" ] && [ -f "$SK/verified" ] && [ "$(aside "$IK")" = 0 ]; } \
+  && ok "a repeat verify killed right after the exchange of its saved copy leaves the new copy whole at runs/ID" || no "killed after the exchange (fired: $fired): $(ls -A "$T/s/runs" | tr '\n' ' ')"
+rm -rf "$RK"; out=$($DA review apply --from-saved "$IK" 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q "applied 2 patch(es)" <<<"$out" && [ "$(git -C "$A" rev-list --count "$dev..agent/skillx")" = 2 ] && [ -f "$SK/applied" ]; } \
+  && ok "and review apply --from-saved applies it" || no "from-saved after the exchange kill: rc=$rc $out"
+RN=$(newrun skilln); IN=${RN##*/}; SN=$T/s/runs/$IN; unmark "$RN"
+$DA local verify "$RN" >/dev/null 2>&1 && [ -f "$SN/refs.before" ] || no "(setup) the first verify of $RN saved no copy"
+svtree() { (cd "$1" && find . -printf '%p %y %m %s %l\n' | LC_ALL=C sort && find . -type f -exec sha256sum {} + | LC_ALL=C sort); }
+sv0=$(svtree "$SN")
+savekill "$RN" 1; fired=$?
+{ [ $fired = 0 ] && [ ! -e "$SN" ] && [ "$(aside "$IN")" = 1 ] && [ "$(svtree "$(find "$T/s/runs" -maxdepth 1 -name ".retired.$IN.*")")" = "$sv0" ]; } \
+  && ok "(no exchange) a repeat verify killed between its two renames leaves the previous copy whole, aside" || no "killed between the renames (fired: $fired): $(ls -A "$T/s/runs" | tr '\n' ' ')"
+out=$($DA local verify "$RN" 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q "put back the saved copy of $IN" <<<"$out" && [ -d "$SN/out/patches" ] && [ -f "$SN/refs.before" ] && [ "$(aside "$IN")" = 0 ]; } \
+  && ok "the next verify puts the previous copy back, then saves again" || no "verify after the kill: rc=$rc $out; $(ls -A "$T/s/runs" | tr '\n' ' ')"
+sv1=$(svtree "$SN/out"); vf1=$(sha256sum < "$SN/verified"); savekill "$RN" 1 || no "(setup) the second kill between the renames did not fire"
+rm -rf "$RN"; out=$($DA review apply --from-saved "$IN" 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q "put back the saved copy of $IN" <<<"$out" && grep -q "applied 2 patch(es)" <<<"$out" && [ "$(git -C "$A" rev-list --count "$dev..agent/skilln")" = 2 ] \
+  && [ "$(aside "$IN")" = 0 ] && [ "$(svtree "$SN/out")" = "$sv1" ] && [ "$(sha256sum < "$SN/verified")" = "$vf1" ]; } \
+  && ok "review apply --from-saved of a run whose save was killed between its renames puts the whole previous copy back and applies it" || no "from-saved after the kill: rc=$rc $out; $(ls -A "$T/s/runs" | tr '\n' ' ')"
 fi
 
 if part author; then
@@ -1090,6 +1245,18 @@ out=$($DA review apply "$R54L" 2>&1); rc=$?
 { [ $rc != 0 ] && grep -q '^scrub: FAIL' <<<"$out" && ! grep -q 'scrub: skipped' <<<"$out" && [ "$(heads)" = "$h1" ] && [ ! -e "$R54L/applied" ]; } \
   && ok "a scrub record an earlier qargi wrote never lets apply skip the scrub: it runs and refuses" || no "apply with an earlier record: rc=$rc $out"
 rm -f "$FLAG"; $DA local clean "$R54L" --discard >/dev/null 2>&1 || rm -rf "$R54L"
+# and so does one written as 0.3.18 wrote it (version line qargi-scrub-record/2): that check hashed the live patches after its scrub, so its record may name a
+# series the scrub never passed; the first apply after the upgrade runs the scrub again (the record was taken, and the scrub skipped)
+: > "$CNT"; R54V=$(newrun applyrecord2); id54=${R54V##*/}
+jq -c --arg r "$(readlink -f "$R54V")" 'if .run == $r then del(.lifecycle) else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"
+scmd=$(jq -c --arg r "$(readlink -f "$R54V")" 'select(.run == $r) | .answers.review.scrub' "$T/s/local-runs.jsonl")
+{ printf 'qargi-scrub-record/2\n'; ( cd "$R54V/out/patches" && find . -maxdepth 1 -name '*.patch' -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum ); printf '%s\n%s\n%s\n' "$scmd" none '[]'; } \
+  | sha256sum | cut -d' ' -f1 > "$T/s/scrub_ok/$id54"
+: > "$FLAG"; h1=$(heads)
+out=$($DA review apply "$R54V" 2>&1); rc=$?
+{ [ $rc != 0 ] && grep -q '^scrub: FAIL' <<<"$out" && ! grep -q 'scrub: skipped' <<<"$out" && [ "$(runs)" = 1 ] && [ "$(heads)" = "$h1" ] && [ ! -e "$R54V/applied" ]; } \
+  && ok "a scrub record 0.3.18 wrote (qargi-scrub-record/2) never lets apply skip the scrub: it runs and refuses" || no "apply with a 0.3.18 record: rc=$rc runs=$(runs) $out"
+rm -f "$FLAG"; $DA local clean "$R54V" --discard >/dev/null 2>&1 || rm -rf "$R54V"
 # a member's apply never runs the lead's scrub
 : > "$CNT"; R55=$(newrun applymember)
 out=$(QARGI_MEMBER_RUN=$R55 $DA review apply "$R55" 2>&1); rc=$?
@@ -1112,6 +1279,22 @@ out=$($DA review apply "$R58" 2>&1); rc=$?
   && [ -z "$(find "$T/s" -maxdepth 1 -name 'apply-in.*')" ]; } \
   && ok "apply scrubs and applies one copy of the patches: a patch changed in the run directory meanwhile is not what is applied, and no copy is left" \
   || no "apply copy: rc=$rc runs=$(runs) $out | $(git -C "$A" show agent/applyswap~1:internal/a.go 2>&1)"
+# and so does review check: its record of a pass is the digest of the copy it scrubbed. A run without a lifecycle record (whose apply takes the record) and a
+# scrub that refuses a poisoned series and, once it has passed the copy, poisons the run's live patch: the check passes, the apply finds the record names
+# another series, scrubs its own copy and refuses. The check hashed the live patches after its scrub, recorded the poisoned series as passed, and the
+# apply skipped the scrub and applied it
+printf '%s\n' 'echo ran >> "$1"' '! grep -q poison internal/a.go docs/a.md || { echo poisoned; exit 1; }' 'sed -i "s/^+b\$/+poison/" "$(cat "$2")"/out/patches/0001-*.patch' > "$T/swapcheck.sh"
+setans '.review.scrub = "sh '"$T"'/swapcheck.sh '"$CNT"' '"$SWAP"'"'; : > "$CNT"
+R59=$(newrun checkswap); printf '%s\n' "$R59" > "$SWAP"
+jq -c --arg r "$(readlink -f "$R59")" 'if .run == $r then del(.lifecycle) else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"
+out=$($DA review check "$R59/out" 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -qx 'scrub: ok' <<<"$out" && grep -q '^+poison$' "$R59"/out/patches/0001-*.patch && [ -z "$(find "$T/s" -maxdepth 1 -name 'scrub-wt.*')" ]; } \
+  || no "(setup) the check of $R59 passes and the scrub poisons the live patch after it: rc=$rc $out"
+h1=$(heads); out=$($DA review apply "$R59" 2>&1); rc=$?
+{ [ $rc != 0 ] && grep -qx 'scrub: FAIL poisoned' <<<"$out" && ! grep -q 'scrub: skipped' <<<"$out" && [ "$(heads)" = "$h1" ] && [ ! -e "$R59/applied" ]; } \
+  && ok "review check records the digest of the copy it scrubbed: a patch changed in the run while its scrub ran is scrubbed again by apply, and refused" \
+  || no "check record of the scrubbed copy: rc=$rc runs=$(runs) $out"
+$DA local clean "$R59" --discard >/dev/null 2>&1 || rm -rf "$R59"
 setans '.review.scrub = "echo ran >> '"$CNT"'; exit 0"'
 # --from-saved: the same rule, from the saved copy (the check's record is the lead's, not the run directory's)
 : > "$CNT"; RS6=$(newrun savedskip); IS6=$(basename "$RS6")

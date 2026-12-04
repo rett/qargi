@@ -518,7 +518,7 @@ CRH=$T/s/release/cutrechead-0.6.0.cut.json
 jq 'del(.done.site)' "$CRH" > "$T/x.json" && mv "$T/x.json" "$CRH"
 S1=$(git -C "$R" rev-parse gh-pages); NX=$(git -C "$R" commit-tree -p "$S1" -m "Site: another run" "$S1^{tree}")
 out=$($REL site 0.6.0 2>&1); t=$(tok <<<"$out")
-grep -q "is already the build of 0.6.0 and the repository has no origin remote: nothing is built, committed or pushed" <<<"$out" || no "(setup) the record-only plan of cutrechead: $out"
+grep -q "is already the build of 0.6.0 and the repository has no origin remote: the site is built to check it, and nothing is committed or pushed" <<<"$out" || no "(setup) the record-only plan of cutrechead: $out"
 mkdir -p "$T/shim5" "$T/shim6"; RJ=$(command -v jq)
 cat > "$T/shim5/git" <<EOF
 #!/usr/bin/env bash
@@ -543,9 +543,77 @@ git -C "$R" update-ref refs/heads/gh-pages "$S1" "$NX"; jq 'del(.done.site)' "$C
 out=$($REL site 0.6.0 2>&1); t=$(tok <<<"$out"); rm -f "$T/hold.rc"
 out=$(PATH=$T/shim6:$PATH $REL site 0.6.0 --plan "$t" --approved "record the build" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(cutstate)" = "start:done finish:done site:done" ] && [ "$(git -C "$R" rev-parse gh-pages)" = "$S1" ] && [ -s "$T/hold.rc" ] && [ "$(cat "$T/hold.rc")" != 0 ] \
-  && [ ! -e "$R/.git/refs/heads/gh-pages.lock" ] && grep -q "nothing was built, committed or pushed" <<<"$out" \
+  && [ ! -e "$R/.git/refs/heads/gh-pages.lock" ] && grep -q "already: it was built to check it, and nothing was committed or pushed$" <<<"$out" \
   && ok "the retry holds the site branch at the head it built while it records the step: another run cannot move it meanwhile, and the lock is gone after it" \
   || no "record-only retry holding the branch: rc=$rc $out; $(cutstate); gh-pages $(git -C "$R" rev-parse gh-pages); move rc $(cat "$T/hold.rc" 2>/dev/null)"
+# the git update-ref that holds the site branch is killed (SIGKILL: a jq in front of the real one kills it while the record is written), so it leaves the branch's lock
+# file: the run ends with its record written and says so; the next run says that the recorded holder has ended, and that the lock file is removed only once every git
+# command that writes to the repository has stopped and only if it is still there (another writer may hold that path by then); it never removes it itself; once it is
+# removed the verb runs again
+jq 'del(.done.site)' "$CRH" > "$T/x.json" && mv "$T/x.json" "$CRH"
+LK=$R/.git/refs/heads/gh-pages.lock; mkdir -p "$T/shim10"
+cat > "$T/shim10/jq" <<EOF
+#!/usr/bin/env bash
+case "\$*" in *'.done[\$s] = '*)
+  for p in /proc/[0-9]*; do [ "\$(tr '\0' ' ' < "\$p/cmdline" 2>/dev/null)" != "git -C $R update-ref --stdin " ] || kill -9 "\${p#/proc/}"; done;;
+esac
+exec "$RJ" "\$@"
+EOF
+chmod +x "$T/shim10/jq"
+out=$($REL site 0.6.0 2>&1); t=$(tok <<<"$out")
+out=$(PATH=$T/shim10:$PATH $REL site 0.6.0 --plan "$t" --approved "record the build" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(cutstate)" = "start:done finish:done site:done" ] && [ -e "$LK" ] && grep -qF "the hold of gh-pages ended abnormally and left its lock file '$LK'" <<<"$out" \
+  && grep -qF "Stop every git command that writes to $R; then, if the lock file is still there, remove it (rm -- '$LK')" <<<"$out" \
+  && ok "a hold whose git is killed: the record is written, and the run says the lock file was left" || no "hold killed: rc=$rc $out; $(cutstate); lock $(ls "$LK" 2>&1)"
+out=$($REL site 0.6.0 2>&1); rc=$?
+[ $rc = 1 ] && [ -e "$LK" ] && grep -qF "gh-pages is locked by '$LK': the release site that held it (git update-ref, process " <<<"$out" && grep -qF ") has ended without removing it" <<<"$out" \
+  && grep -qF "Stop every git command that writes to $R; then, if the lock file is still there, remove it (rm -- '$LK') and run this again" <<<"$out" \
+  && ! grep -q "no live process" <<<"$out" && ! grep -q "plan token" <<<"$out" \
+  && ok "the next run says the recorded holder of the lock has ended and removes it only after every git writer has stopped, and leaves it" || no "stale lock, next run: rc=$rc $out; lock $(ls "$LK" 2>&1)"
+# the hold record is the branch's own: a run for another site branch, which has no lock, leaves the record of gh-pages alone, so gh-pages is still reported with its
+# recorded holder afterwards
+CPJ=$T/c/projects/cutrechead.json; cp "$CPJ" "$T/cutrechead.json.keep"; git -C "$R" branch docs-site "$S1"
+jq '.site.branch = "docs-site" | .repo.long_lived += ["docs-site"] | .repo.detached += ["docs-site"]' "$T/cutrechead.json.keep" > "$CPJ"
+out=$($REL site 0.6.0 2>&1); rc=$?
+cp "$T/cutrechead.json.keep" "$CPJ"
+grep -q "plan token\|nothing to commit" <<<"$out" || no "(setup) a plan for docs-site: rc=$rc $out"
+out=$($REL site 0.6.0 2>&1); rc=$?
+[ $rc = 1 ] && grep -qF "gh-pages is locked by '$LK': the release site that held it (git update-ref, process " <<<"$out" && ! grep -q "no release site holds it" <<<"$out" \
+  && ok "a run for another site branch leaves the hold record of the locked branch: it is still reported with its recorded holder" || no "hold record after a run for another branch: rc=$rc $out; $(find "$T/s" -maxdepth 1 -name 'site-hold-*')"
+rm -f "$LK"
+out=$($REL site 0.6.0 2>&1); rc=$?
+[ $rc = 0 ] && grep -q "already the build of 0.6.0: nothing to commit" <<<"$out" && ok "once the lock is removed the verb runs again" || no "after removing the lock: rc=$rc $out"
+# the retry under the cut that finds the build there already and on origin ("nothing to commit") records the site step for the head it read before the build, and holds it
+# there as the record-only retry does: a move of the branch during the build leaves the step pending (plan-stale, site-head), and a move while the record is written fails
+mkcut cutnchead; cutrun
+$REL finish 0.6.0 --plan "$CT" >/dev/null 2>&1
+CRC=$T/s/release/cutnchead-0.6.0.cut.json; S1=$(git -C "$R" rev-parse gh-pages)
+[ "$(cutstate)" = "start:done push:done finish:done site:done" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$S1" ] || no "(setup) the site of cutnchead built and pushed: $(cutstate)"
+jq 'del(.done.site)' "$CRC" > "$T/x.json" && mv "$T/x.json" "$CRC"
+NX=$(git -C "$R" commit-tree -p "$S1" -m "Site: another run" "$S1^{tree}")
+mkdir -p "$T/shim8" "$T/shim9"
+cat > "$T/shim8/git" <<EOF
+#!/usr/bin/env bash
+case " \$* " in *" add -A -- site/site.json "*) "$RG" -C "$R" update-ref refs/heads/gh-pages "$NX" "$S1";; esac
+exec "$RG" "\$@"
+EOF
+cat > "$T/shim9/jq" <<EOF
+#!/usr/bin/env bash
+case "\$*" in *'.done[\$s] = '*) "$RG" -C "$R" update-ref refs/heads/gh-pages "$NX" "$S1" 2>/dev/null; echo "\$?" > "$T/hold.rc";; esac
+exec "$RJ" "\$@"
+EOF
+chmod +x "$T/shim8/git" "$T/shim9/jq"
+out=$(PATH=$T/shim8:$PATH $REL site 0.6.0 --plan "$CT" 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "plan-stale" <<<"$out" && grep -q "moved: site-head" <<<"$out" && grep -q "^qargi: gh-pages is at ${NX:0:7}, not at ${S1:0:7}, the head this run built" <<<"$out" \
+  && [ "$(jq -c '.done.site' "$CRC")" = null ] && [ "$(cutstate)" = "start:done push:done finish:done site:pending" ] && [ "$(git -C "$R" rev-parse gh-pages)" = "$NX" ] \
+  && ok "the retry under the cut that finds nothing to commit does not record the step when another run moved the site branch during its build: refused (plan-stale, site-head)" \
+  || no "nothing-to-commit retry, branch moved during the build: rc=$rc $out; $(cutstate); gh-pages $(git -C "$R" rev-parse gh-pages)"
+git -C "$R" update-ref refs/heads/gh-pages "$S1" "$NX"; jq 'del(.done.site)' "$CRC" > "$T/x.json" && mv "$T/x.json" "$CRC"; rm -f "$T/hold.rc"
+out=$(PATH=$T/shim9:$PATH $REL site 0.6.0 --plan "$CT" 2>&1); rc=$?
+[ $rc = 0 ] && grep -q "already the build of 0.6.0: nothing to commit" <<<"$out" && [ "$(cutstate)" = "start:done push:done finish:done site:done" ] && [ "$(git -C "$R" rev-parse gh-pages)" = "$S1" ] \
+  && [ -s "$T/hold.rc" ] && [ "$(cat "$T/hold.rc")" != 0 ] && [ ! -e "$R/.git/refs/heads/gh-pages.lock" ] \
+  && ok "and it holds the site branch at that head while it records the step: another run cannot move it meanwhile, and the lock is gone after it" \
+  || no "nothing-to-commit retry holding the branch: rc=$rc $out; $(cutstate); gh-pages $(git -C "$R" rev-parse gh-pages); move rc $(cat "$T/hold.rc" 2>/dev/null)"
 
 # the credit is held to the destination of the push that was made, not to origin read again after it: a push of its own plan to another bare repository, with origin
 # set back to the address the cut approved right after the push (a git in front of the real one does it), does not complete the cut, which approved only that address

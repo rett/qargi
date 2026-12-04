@@ -240,14 +240,41 @@ step_exec() {   # step_exec PGIDFILE TIMEOUT COMMAND...
   exec timeout -k 5 "$t" "$@"
 }
 # the linter, in batches of twenty files through xargs, $SC_JOBS at a time, one log per batch: the output of a failed batch is
-# printed whole, after all have ended
+# printed whole, after all have ended. The step's options go to every batch as they are written; each operand is expanded here, and one that
+# names no file (a glob that matches nothing, or a name that is not there) fails the step before anything is linted: the shell would pass
+# the word itself on.
+# sc_parse STEP -> SC_OPTS (the options of a shellcheck step, `--` among them, an option's value beside it) and SC_FILES (its operands, each
+# expanded as the shell expands it); 1, said on standard output, when an operand names no file or the step has none.
+sc_parse() {
+  local -a words names; local w i=1 end=0
+  SC_OPTS=() SC_FILES=()
+  read -ra words <<<"$1"
+  [ "${words[0]:-}" = shellcheck ] || { echo "shellcheck: not a shellcheck step: $1"; return 1; }
+  while [ "$i" -lt "${#words[@]}" ]; do
+    w=${words[i]}; i=$((i + 1))
+    if [ "$end" = 0 ]; then
+      case $w in
+        --) SC_OPTS+=("$w"); end=1; continue;;
+        -[eifoPsSW]|--include|--exclude|--format|--rcfile|--enable|--source-path|--shell|--severity|--wiki-link-count)
+          SC_OPTS+=("$w" "${words[i]:-}"); i=$((i + 1)); continue;;
+        -?*) SC_OPTS+=("$w"); continue;;
+      esac
+    fi
+    shopt -s nullglob
+    # shellcheck disable=SC2206
+    names=($w)
+    shopt -u nullglob
+    # a glob expands to names that are there; a name without a glob character stays as it is, there or not
+    { [ "${#names[@]}" -gt 0 ] && [ -e "${names[0]}" ]; } || { echo "shellcheck: $w names no file (in the step: $1)"; return 1; }
+    SC_FILES+=("${names[@]}")
+  done
+  [ "${#SC_FILES[@]}" -gt 0 ] || { echo "shellcheck: the step names no file: $1"; return 1; }
+}
 run_shellcheck() {
-  local -a files; local rc f any=0
-  # the globs of the step expand here
-  # shellcheck disable=SC2206
-  files=(${1#shellcheck -x -S warning })
+  local rc f any=0
+  sc_parse "$1" || return 1
   mkdir -p "$SC_DIR"
-  printf '%s\0' "${files[@]}" | xargs -0 -n 20 -P "$SC_JOBS" sh -c 'shellcheck -x -S warning "$@" > "$0/$$.log" 2>&1 || { echo failed >> "$0/$$.failed"; exit 1; }' "$SC_DIR"
+  printf '%s\0' "${SC_FILES[@]}" | xargs -0 -n 20 -P "$SC_JOBS" sh -c 'shellcheck "$@" > "$0/$$.log" 2>&1 || { echo failed >> "$0/$$.failed"; exit 1; }' "$SC_DIR" "${SC_OPTS[@]}"
   rc=$?
   for f in "$SC_DIR"/*.failed; do [ -e "$f" ] || continue; any=1; cat "${f%.failed}.log"; done
   [ "$rc" -eq 0 ] && [ "$any" -eq 0 ] && return 0
@@ -272,7 +299,7 @@ run_one() {
   local -a words
   mkdir -p "$h" "$t"
   case ${s_cmd[i]} in
-    shellcheck\ -x\ -S\ warning\ *) words=(bash -c "$(declare -f run_shellcheck); run_shellcheck \"\$1\"" _ "${s_cmd[i]}");;
+    shellcheck\ *) words=(bash -c "$(declare -f sc_parse run_shellcheck); run_shellcheck \"\$1\"" _ "${s_cmd[i]}");;   # a step that runs shellcheck, whatever its options
     *) read -ra words <<<"${s_cmd[i]}";;
   esac
   dirset > "$WORK/out/$k.dirs0"
