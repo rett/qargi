@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.18] - 2026-12-03
+
 ### Fixed
 - A plain `qargi local clean` that resumes a cleanup begun as `--discard` whose record lists no kept names (`kept_files` null) keeps every file by the plain rules, as its help says: a file over 64 MiB was dropped with a warning when the generations were unchanged, and now stops the clean with nothing removed (a resume with `--discard` drops it on purpose).
 - The member guard judges a write or removal target with a variable it cannot resolve by the directories above its head too, since the value may hold `..`: `rm -rf PROJ/src/$X` and `cd PROJ/src && rm -rf $X` were allowed, while with `X=../.claude/skills` they remove the project's skills. The directory the value starts in and each one above it, up to the one that holds the home directory, refuse the word when a project's skills or agents directory is right in it or a protected root lies below it; `rm -rf build/$X` in a run's clone stays allowed only when none of the directories checked above `build` holds a protected location.
