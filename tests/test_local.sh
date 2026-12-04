@@ -927,21 +927,35 @@ out=$(./bin/qargi local verify "$RBS" 2>&1); rc=$?; out2=$(./bin/qargi local ver
 { [ $rc = 0 ] && [ $rc2 = 0 ] && [ "$(cat "$SVS/out/patches/0001-x.patch" 2>/dev/null)" = patch ] && [ "$(stat -c %a "$SVS/out/patches")" = 555 ] \
   && [ "$(ls -A "$T/s/runs")" = "$runs0" ]; } \
   && ok "a repeat verify of a run whose OUT holds a read-only directory saves again, retiring the previous copy whole" || no "repeat verify, read-only OUT/patches: rc=$rc/$rc2 $out2"
-# a publication of the new copy that fails (the hook fails its rename into place) leaves the previous saved copy byte for byte, RUN/verified and the verified
-# mark in the registry as they were, and nothing aside; the previous copy was removed before the rename was tried
+# the same on a file system that cannot exchange two directories (the hook says so for the exchange): the previous copy is renamed aside, the new one into
+# place, and the previous one removed, nothing left aside
 cat > "$T/save-fail.sh" <<'S'
+python3() {
+  if [ "${FUNCNAME[1]:-}" = dir_exchange ] && [ -n "${SAVE_NOX:-}" ]; then return 3; fi
+  if [ "${FUNCNAME[1]:-}" = dir_exchange ] && [ -n "${SAVE_FAIL:-}" ]; then return 1; fi
+  command python3 "$@"
+}
 mv() {
   if [ "${FUNCNAME[1]:-}" = save_run ] && [ -n "${SAVE_FAIL:-}" ] && [[ ${3:-} == */.save.* ]]; then return 1; fi
   command mv "$@"
 }
 S
-svtree() { (cd "$1" && find . -printf '%p %y %m %s %l\n' | LC_ALL=C sort && find . -type f -exec sha256sum {} + | LC_ALL=C sort); }
-before=$(svtree "$SVS"); vmark=$(jq -r --arg r "$RBS" 'select(.run == $r) | .verified' "$T/s/local-runs.jsonl"); cp "$RBS/verified" "$T/verified.rbs"
-out=$(SAVE_FAIL=1 BASH_ENV=$T/save-fail.sh ./bin/qargi local verify "$RBS" 2>&1); rc=$?
-{ [ $rc = 1 ] && grep -q "could not save a copy of $RBS" <<<"$out" && [ -n "$before" ] && [ "$(svtree "$SVS")" = "$before" ] && cmp -s "$T/verified.rbs" "$RBS/verified" \
-  && [ "$(jq -r --arg r "$RBS" 'select(.run == $r) | .verified' "$T/s/local-runs.jsonl")" = "$vmark" ] \
+out=$(SAVE_NOX=1 BASH_ENV=$T/save-fail.sh ./bin/qargi local verify "$RBS" 2>&1); rc=$?
+{ [ $rc = 0 ] && [ "$(cat "$SVS/out/patches/0001-x.patch" 2>/dev/null)" = patch ] && [ "$(stat -c %a "$SVS/out/patches")" = 555 ] && cmp -s "$RBS/verified" "$SVS/verified" \
   && [ "$(ls -A "$T/s/runs")" = "$runs0" ]; } \
-  && ok "a save whose publication fails leaves the previous saved copy byte for byte and writes no new verified mark" || no "publication failure: rc=$rc $out; saved: $(ls -A "$SVS" 2>&1 | tr '\n' ' ')"
+  && ok "with no exchange of directories, a repeat verify renames the previous copy aside, the new one into place, and removes the previous one" || no "repeat verify, no exchange: rc=$rc $out"
+# a publication of the new copy that fails (the hook fails the exchange, or with no exchange the rename into place) leaves the previous saved copy byte for byte,
+# RUN/verified and the verified mark in the registry as they were, and nothing aside; the previous copy was removed before the rename was tried
+svtree() { (cd "$1" && find . -printf '%p %y %m %s %l\n' | LC_ALL=C sort && find . -type f -exec sha256sum {} + | LC_ALL=C sort); }
+for nox in '' 1; do
+  before=$(svtree "$SVS"); vmark=$(jq -r --arg r "$RBS" 'select(.run == $r) | .verified' "$T/s/local-runs.jsonl"); cp "$RBS/verified" "$T/verified.rbs"
+  out=$(SAVE_NOX=$nox SAVE_FAIL=1 BASH_ENV=$T/save-fail.sh ./bin/qargi local verify "$RBS" 2>&1); rc=$?
+  { [ $rc = 1 ] && grep -q "could not save a copy of $RBS" <<<"$out" && [ -n "$before" ] && [ "$(svtree "$SVS")" = "$before" ] && cmp -s "$T/verified.rbs" "$RBS/verified" \
+    && [ "$(jq -r --arg r "$RBS" 'select(.run == $r) | .verified' "$T/s/local-runs.jsonl")" = "$vmark" ] \
+    && [ "$(ls -A "$T/s/runs")" = "$runs0" ]; } \
+    && ok "a save whose publication fails ($([ -n "$nox" ] && echo 'the rename, with no exchange' || echo 'the exchange')) leaves the previous saved copy byte for byte and writes no new verified mark" \
+    || no "publication failure (nox '$nox'): rc=$rc $out; saved: $(ls -A "$SVS" 2>&1 | tr '\n' ' ')"
+done
 chmod -R u+w "$RBS/out/patches" "$SVS" 2>/dev/null
 # its marker back, without the copy the unmarked verify saved (which the lifecycle did not make), to clean it
 rm -rf "$T/s/runs/${RBS##*/}"; jq -c --arg r "$RBS" 'if .run == $r then .lifecycle = 1 else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"

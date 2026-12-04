@@ -322,26 +322,46 @@ journal_steps() {
 # save_run RUN VERIFIED -> a copy of what a passed run returned, in the lead's state: $DA_STATE/runs/<run id>/ holds out/ (the run's OUT, links copied as links,
 # never followed), run.bundle (when the run directory has one beside OUT), the snapshots and records verify and apply read (refs.before, started, ability,
 # class, profile, applied, task.md: its SCOPE line is the limit review check applies), verified (the file VERIFIED: the snapshot of the verify that saves,
-# which marks the run verified only once the copy is in place) and record.json (the registry's line). Made whole in a temporary directory and published before
-# the previous copy is retired: the previous copy is renamed aside, the new one renamed into place, then the previous one removed (made writable first: OUT may
-# hold read-only directories, which the copy keeps). A failure before the new copy is in place leaves the previous copy where it was, byte for byte, and
-# returns 1 with the reason on stderr: verify then fails and writes no new verified mark. A previous copy that cannot be removed once the new one is in place
-# is said, and left aside (runs/.retired.*).
+# which marks the run verified only once the copy is in place) and record.json (the registry's line). Made whole in a staging directory (runs/.save.<run id>.*)
+# and published before the previous copy is retired: the staged copy and the previous one are exchanged in one step (dir_exchange), so a save killed at any
+# moment leaves runs/<run id> holding one of them whole; the previous copy, now under the staging name, is then removed (made writable first: OUT may hold
+# read-only directories, which the copy keeps). On a file system that cannot exchange two directories the previous copy is renamed aside (runs/.retired.<run id>.*)
+# and the new one renamed into place; a save killed between the two leaves the previous copy aside, whole, and the next save (or review apply --from-saved)
+# puts it back first (saved_recover). A failure before the new copy is in place leaves the previous copy where it was, byte for byte, and returns 1 with the
+# reason on stderr: verify then fails and writes no new verified mark. A previous copy that cannot be removed once the new one is in place is said, and left
+# under the staging name, which clean --orphans removes once the run is cleaned (saved_orphan_scan).
 save_run() {
-  local run id d tmp f rr old=''
+  local run id d tmp f rr old='' aside xrc pub=''
   run=$(readlink -f -- "$1") && id=${run##*/} || { echo "qargi: could not save a copy of $1: its directory cannot be resolved" >&2; return 1; }
   d=$DA_STATE/runs/$id
   case $id in qargi.??????) ;; *) echo "qargi: could not save a copy of $run: it is not a run directory local prepare made (qargi.XXXXXX)" >&2; return 1;; esac
+  saved_recover "$id" || { echo "qargi: could not save a copy of $run: its previous copy is aside and was not put back" >&2; return 1; }
   [ ! -L "$d" ] && { [ ! -e "$d" ] || [ -d "$d" ]; } || { echo "qargi: could not save a copy of $run: $d is a link or not a directory" >&2; return 1; }
-  { mkdir -p "$DA_STATE/runs" && tmp=$(mktemp -d "$DA_STATE/runs/.save.XXXXXX"); } 2>/dev/null || { echo "qargi: could not save a copy of $run in $DA_STATE/runs" >&2; return 1; }
+  { mkdir -p "$DA_STATE/runs" && tmp=$(mktemp -d "$DA_STATE/runs/.save.$id.XXXXXX"); } 2>/dev/null || { echo "qargi: could not save a copy of $run in $DA_STATE/runs" >&2; return 1; }
   # each copy and write is checked: a copy that lacks a file of the run, its snapshot or its record is never published
   if { cp -R --no-dereference --preserve=mode,timestamps -- "$run/out" "$tmp/out" \
     && { [ ! -f "$run/run.bundle" ] || [ -L "$run/run.bundle" ] || cp -- "$run/run.bundle" "$tmp/run.bundle"; } \
     && cp -- "$2" "$tmp/verified" \
     && ( for f in refs.before started ability class profile applied task.md; do { [ ! -f "$run/$f" ] || [ -L "$run/$f" ] || cp -- "$run/$f" "$tmp/$f"; } || exit 1; done ) \
-    && rr=$(readlink -m -- "$run") && printf '%s\n' "${LRUNS[$rr]:-}" > "$tmp/record.json" \
-    && { [ ! -e "$d" ] || { old=$(mktemp -u "$DA_STATE/runs/.retired.$id.XXXXXX") && mv -T -- "$d" "$old"; } || { old=''; false; }; }; } 2>/dev/null; then
-    if mv -T -- "$tmp" "$d" 2>/dev/null; then
+    && rr=$(readlink -m -- "$run") && printf '%s\n' "${LRUNS[$rr]:-}" > "$tmp/record.json"; } 2>/dev/null; then
+    if [ ! -e "$d" ]; then
+      mv -T -- "$tmp" "$d" 2>/dev/null && pub=1
+    else
+      xrc=0; dir_exchange "$tmp" "$d" 2>/dev/null || xrc=$?
+      if [ "$xrc" = 0 ]; then
+        pub=1; old=$tmp   # the new copy is in place, the previous one under the staging name
+      elif [ "$xrc" = 3 ] && aside=$(mktemp -u "$DA_STATE/runs/.retired.$id.XXXXXX") && mv -T -- "$d" "$aside" 2>/dev/null; then
+        if mv -T -- "$tmp" "$d" 2>/dev/null; then
+          # the previous copy takes the staging name before it is removed: a removal cut off part way leaves no part of a copy that saved_recover would put back
+          pub=1; old=$aside
+          if mv -T -- "$aside" "$tmp" 2>/dev/null; then old=$tmp; fi
+        else
+          # the new copy did not go into place: the previous one goes back where it was
+          mv -T -- "$aside" "$d" 2>/dev/null || echo "qargi: the previous saved copy of $run could not be put back from $aside" >&2
+        fi
+      fi
+    fi
+    if [ -n "$pub" ]; then
       echo "saved a copy of the run's output in $d (qargi review apply --from-saved $id applies it if the run directory is lost)"
       if [ -n "$old" ]; then
         { chmod -R u+w -- "$old" && rm -rf --one-file-system -- "$old"; } 2>/dev/null \
@@ -349,8 +369,6 @@ save_run() {
       fi
       return 0
     fi
-    # the new copy did not go into place: the previous one goes back where it was
-    [ -z "$old" ] || mv -T -- "$old" "$d" 2>/dev/null || echo "qargi: the previous saved copy of $run could not be put back from $old" >&2
   fi
   { chmod -R u+w -- "$tmp"; rm -rf --one-file-system -- "$tmp"; } 2>/dev/null
   echo "qargi: could not save a copy of $run in $d" >&2
@@ -753,14 +771,63 @@ apply_orphan_scan() {
 }
 # apply_dir_run PATH -> the run directory of the registry (not cleaned) whose id is in the name of an apply-in.RUN-ID.* / apply-wt.RUN-ID.* directory, else nothing (reg_load first)
 apply_dir_run() {
-  local base=${1##*/} id='' d c
+  local base=${1##*/} id=''
   case $base in apply-in.qargi.??????.??????|apply-wt.qargi.??????.??????) id=${base#apply-??.}; id=${id%.??????};; *) return 0;; esac
+  live_run_of "$id"
+}
+# live_run_of ID -> the run directory of the registry (not cleaned) whose id is ID, else nothing (reg_load first)
+live_run_of() {
+  local id=$1 d c
   for d in ${LRUNS_ORDER[@]+"${LRUNS_ORDER[@]}"}; do
     [ "${d##*/}" = "$id" ] || continue
     reg_val c "$d" cleaned   # in this function's shell: a read that fails fails the caller's substitution, never reads as not cleaned
     [ -z "$c" ] && { printf '%s\n' "$d"; return 0; }
   done
   return 0
+}
+# save_dir_id PATH -> the run id in the name of a directory a save of local verify leaves in the state's runs/ (.save.RUN-ID.XXXXXX, .retired.RUN-ID.XXXXXX), else nothing
+save_dir_id() {
+  local base=${1##*/} id
+  case $base in .save.qargi.??????.??????|.retired.qargi.??????.??????) id=${base#.save.}; id=${id#.retired.}; printf '%s\n' "${id%.??????}";; esac
+  return 0
+}
+# saved_orphan_scan DAYS: the directories a save of local verify left in the state's runs/ (runs/.save.RUN-ID.*, the staging of a save that was cut off, or a previous
+# copy that could not be removed; runs/.retired.RUN-ID.*, a previous copy left aside by a save cut off between its two renames), listed like apply_orphan_scan lists its
+# own; sets SORPH_LIST ("PATH MTIME"), SORPH_KEPT and SORPH_TOTAL (reg_load first). Only those of a finished run are orphans: the run of the id in the name is cleaned or
+# not in the registry, and it and everything in it is older than DAYS days. One of a run that is not cleaned is kept (a copy left aside is put back by the run's next
+# verify or review apply --from-saved), and so is one whose name carries no run id (.save.XXXXXX, the staging name of an earlier release), whose run cannot be told.
+saved_orphan_scan() {
+  local days=$1 sr e nowe cutoff mt age id live
+  SORPH_LIST=(); SORPH_KEPT=0; SORPH_TOTAL=0
+  sr=$(realpath -- "$DA_STATE/runs" 2>/dev/null) && [ -d "$sr" ] || return 0
+  nowe=$(date +%s); cutoff=$((nowe - days * 86400))
+  for e in "$sr"/.save.* "$sr"/.retired.*; do
+    [ -e "$e" ] || [ -L "$e" ] || continue
+    SORPH_TOTAL=$((SORPH_TOTAL + 1))
+    if [ -L "$e" ] || [ ! -d "$e" ]; then echo "kept $e: not a directory local verify makes (a link or a file)"; SORPH_KEPT=$((SORPH_KEPT + 1)); continue; fi
+    mt=$(stat -c %Y -- "$e" 2>/dev/null) || mt=''
+    [[ $mt =~ ^[0-9]{1,12}$ ]] || { echo "kept $e: its age cannot be read"; SORPH_KEPT=$((SORPH_KEPT + 1)); continue; }
+    age=$(( (nowe - mt) / 86400 ))
+    id=$(save_dir_id "$e")
+    if [ -z "$id" ]; then echo "kept $e (${age}d old): its name carries no run id, so whose it is cannot be told; remove it by hand once no local verify is under way"; SORPH_KEPT=$((SORPH_KEPT + 1)); continue; fi
+    live=$(live_run_of "$id") || fail "could not tell which run accounts for $e: nothing was removed"
+    if [ -n "$live" ]; then echo "kept $e (${age}d old): left by a save of the run $live, which is not cleaned"; SORPH_KEPT=$((SORPH_KEPT + 1)); continue; fi
+    if [ ! -O "$e" ]; then echo "kept $e (${age}d old): not owned by this user"; SORPH_KEPT=$((SORPH_KEPT + 1)); continue; fi
+    if [ "$mt" -gt "$cutoff" ] || [ -n "$(find "$e" -xdev -newermt "@$cutoff" -print -quit 2>/dev/null)" ]; then
+      echo "kept $e (${age}d old): it or something in it changed within ${days} day(s)"; SORPH_KEPT=$((SORPH_KEPT + 1)); continue
+    fi
+    echo "orphan $e (${age}d old, its run $id is cleaned or not in the registry)"; SORPH_LIST+=("$e $mt")
+  done
+  return 0
+}
+# saved_stray_rm DIR: remove a directory saved_orphan_scan listed: only a real directory (never a link) whose real path is directly under the real runs/ of the state,
+# made writable first (a saved OUT may hold read-only directories; chmod -R follows no link) and removed on its own file system. Returns 1 for anything else.
+saved_stray_rm() {
+  local d=$1 rp sr
+  [ -d "$d" ] && [ ! -L "$d" ] || return 1
+  rp=$(realpath -- "$d" 2>/dev/null) && sr=$(realpath -- "$DA_STATE/runs" 2>/dev/null) && [ "$(dirname -- "$rp")" = "$sr" ] || return 1
+  chmod -R u+w -- "$rp" 2>/dev/null
+  rm -rf --one-file-system -- "$rp"
 }
 # gone_runs SCR -> the runs of the registry (reg_load first) directly under SCR (a real path; every run of the registry when empty) whose directory is
 # gone and that clean did not remove: a reboot emptied a tmpfs, or the directory was removed by hand
@@ -1746,12 +1813,17 @@ WRAP
       # that run's (clean RUN removes them), so what is listed here is attributed to no live run
       reg_load; apply_orphan_scan "$DAYS"; aorph=(${AORPH_LIST[@]+"${AORPH_LIST[@]}"})
       if [ "$AORPH_TOTAL" != 0 ]; then echo "$AORPH_TOTAL apply-in.* and apply-wt.* director(ies) under $(realpath -- "$DA_STATE"): ${#aorph[@]} orphaned for more than $DAYS day(s), $AORPH_KEPT kept"; fi
-      if [ "$(( ${#orph[@]} + ${#aorph[@]} ))" = 0 ]; then echo "plan: nothing to remove under $oroot"; exit 0; fi
+      # and what a save of local verify left beside the saved copies (runs/.save.*, runs/.retired.*): only those of a finished run (cleaned, or not in the registry)
+      saved_orphan_scan "$DAYS"; sorph=(${SORPH_LIST[@]+"${SORPH_LIST[@]}"})
+      if [ "$SORPH_TOTAL" != 0 ]; then echo "$SORPH_TOTAL .save.* and .retired.* director(ies) under $(realpath -- "$DA_STATE/runs"): ${#sorph[@]} orphaned for more than $DAYS day(s), $SORPH_KEPT kept"; fi
+      sn=$(( ${#aorph[@]} + ${#sorph[@]} ))
+      if [ "$(( ${#orph[@]} + sn ))" = 0 ]; then echo "plan: nothing to remove under $oroot"; exit 0; fi
       otok=$({ printf '%s\n%s\n' "$oroot" "$DAYS"; if [ "${#orph[@]}" != 0 ]; then printf '%s\n' "${orph[@]}"; fi
-               if [ "${#aorph[@]}" != 0 ]; then printf 'state\n'; printf '%s\n' "${aorph[@]}"; fi; } | plan_token)
+               if [ "${#aorph[@]}" != 0 ]; then printf 'state\n'; printf '%s\n' "${aorph[@]}"; fi
+               if [ "${#sorph[@]}" != 0 ]; then printf 'runs\n'; printf '%s\n' "${sorph[@]}"; fi; } | plan_token)
       if [ -z "$APPROVED" ]; then
-        if [ "${#aorph[@]}" = 0 ]; then echo "plan: remove ${#orph[@]} orphaned director(ies) under $oroot (the ones marked orphan above); nothing changed"
-        else echo "plan: remove $(( ${#orph[@]} + ${#aorph[@]} )) orphaned director(ies): ${#orph[@]} under $oroot and ${#aorph[@]} under the state directory (the ones marked orphan above); nothing changed"; fi
+        if [ "$sn" = 0 ]; then echo "plan: remove ${#orph[@]} orphaned director(ies) under $oroot (the ones marked orphan above); nothing changed"
+        else echo "plan: remove $(( ${#orph[@]} + sn )) orphaned director(ies): ${#orph[@]} under $oroot and $sn under the state directory (the ones marked orphan above); nothing changed"; fi
         echo "plan token: $otok   (apply with: qargi local clean --orphans --days $DAYS --plan $otok --approved \"...\")"
         exit 0
       fi
@@ -1771,6 +1843,14 @@ WRAP
         live=$(apply_dir_run "$e") || fail "could not tell which run accounts for $e: removed $rm_n, kept $rk_n so far"
         if [ -L "$e" ] || [ ! -d "$e" ] || [ ! -O "$e" ] || [ -n "$live" ]; then echo "kept $e: it changed since the plan"; rk_n=$((rk_n + 1)); continue; fi
         if apply_tmp_rm "$e"; then echo "removed $e"; rm_n=$((rm_n + 1)); else echo "kept $e: it could not be removed"; rk_n=$((rk_n + 1)); fi
+      done
+      for ent in ${sorph[@]+"${sorph[@]}"}; do
+        e=${ent% *}; reg_load
+        # checked again at the moment of removal: still a real directory of this user directly under runs/, and its run is still finished
+        id=$(save_dir_id "$e"); live=''
+        [ -z "$id" ] || live=$(live_run_of "$id") || fail "could not tell which run accounts for $e: removed $rm_n, kept $rk_n so far"
+        if [ -L "$e" ] || [ ! -d "$e" ] || [ ! -O "$e" ] || [ -z "$id" ] || [ -n "$live" ]; then echo "kept $e: it changed since the plan"; rk_n=$((rk_n + 1)); continue; fi
+        if saved_stray_rm "$e"; then echo "removed $e"; rm_n=$((rm_n + 1)); else echo "kept $e: it could not be removed"; rk_n=$((rk_n + 1)); fi
       done
       audit_log "local:clean-orphans" "$oroot $rm_n removed $rk_n kept (older than $DAYS day(s))"
       echo "removed $rm_n orphaned director(ies), kept $rk_n"
