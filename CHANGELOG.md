@@ -9,6 +9,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 - The member guard matches a glob pattern in time linear in its length and reads its time budget before each pattern it compiles: a word of brackets that nothing closes (`echo a[a[a[...`, 100000 characters) took minutes to judge, far past the hook's time.
 - The member guard refuses substitutions nested in double-quoted strings more than 40 deep for their nesting (`echo "$(echo "$(...`), as it refuses unquoted ones: a few thousand of them ran its reader out of stack and ended in a refusal that named no cause.
+- The member guard judges the files that `split` and `csplit` write, as the glob of their prefix (`x` or `xx` where the shell is when none is given): `split -b 1 f PROJ/.claude/skills/x` was allowed, and a suffix could complete the name of a record of the run.
 
 ## [0.3.18] - 2026-12-03
 

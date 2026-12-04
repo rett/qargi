@@ -246,7 +246,8 @@ A glob pattern is matched in time linear in its length (glob_matcher: a [ that n
 the budget is read before each pattern is compiled.
 Write targets (write_targets()): a redirection (> >> >| <> &> >&FILE, N-prefixed, stuck to its word or not, alone or in front of the program), tee, cp mv ln
 install rsync ditto (every operand of mv: the sources are removed; -t DIR, also in a cluster: -rt DIR), tar and unzip extraction (below -C / -d, else where the
-shell is), curl and wget output, patch (where the shell is, or -d DIR), git apply --directory, clone, init and worktree add DIR, dd of=, sort -o|--output, uniq INPUT OUTPUT, sed|perl -i, git --output=FILE, format-patch -o, archive -o, bundle create, and the
+shell is), curl and wget output, patch (where the shell is, or -d DIR), git apply --directory, clone, init and worktree add DIR, dd of=, sort -o|--output, uniq INPUT OUTPUT, split and csplit (their files, as the glob PREFIX*: the
+prefix x or xx where the shell is when none is given, csplit -b FORMAT with each conversion a *), sed|perl -i, git --output=FILE, format-patch -o, archive -o, bundle create, and the
 git subcommands that change the tree or the repository. A target the shell would expand and the guard cannot read (a glob or a variable, a command
 substitution) is refused when it could name a record file of the run (`> abilit?`, `> $F`, `cp x $D/ability`) or, for a command that makes or replaces
 its file, whenever a variable or a substitution builds the name; a target with a variable the guard cannot resolve (one the environment lacks, one the line
@@ -2350,6 +2351,8 @@ def write_targets(toks, i):
             targets += download_targets(prog, rest)
         elif prog == "dd":
             targets += [(prog, t[3:]) for t in rest if t.startswith("of=")]
+        elif prog in SPLITTERS:
+            targets += split_targets(prog, rest)
         elif prog == "sort":
             targets += [("sort -o", v) for v in (option_value(rest, k, ("--output", "-o")) for k in range(len(rest))) if v is not None]
         elif prog == "uniq" and len(args) > 1:
@@ -2403,6 +2406,72 @@ def write_targets(toks, i):
                 if sub == "bundle" and rest[k + 1:k + 2] == ["create"] and len(rest) > k + 2:
                     targets.append(("git bundle create", rest[k + 2]))
     return targets
+
+
+SPLITTERS = {                                               # split and csplit: (short options that take a value, long ones that do, long ones whose value is optional, other long ones, other short ones)
+    "split": ("abClnt", ("--suffix-length", "--additional-suffix", "--bytes", "--line-bytes", "--lines", "--number", "--separator", "--filter"),
+              ("--numeric-suffixes", "--hex-suffixes"), ("--elide-empty-files", "--unbuffered", "--verbose", "--help", "--version"), "dxeu"),
+    "csplit": ("bfn", ("--suffix-format", "--prefix", "--digits"), (),
+               ("--keep-files", "--quiet", "--silent", "--elide-empty-files", "--suppress-matched", "--help", "--version"), "ksqz"),
+}
+PRINTF_CONVERSION = re.compile(r"%%|%[-+ #0'\d.]*[A-Za-z]")   # csplit -b FORMAT: a conversion, which stands for the number of the file (%% for a plain %)
+
+
+def split_targets(prog, rest):
+    """(prog, the glob of the files it writes) for split and csplit: each file is PREFIX followed by a suffix, so a suffix can complete a protected name
+    (split -a 2 with the prefix `abilit` makes `abilitty`, --additional-suffix any ending) and the files are judged as the glob PREFIX*. split [FILE [PREFIX]]
+    has the prefix x, csplit FILE PATTERN... has -f PREFIX (or xx) and -b FORMAT, read with each conversion a * (a / in it names a directory below the
+    prefix). The options are read as GNU getopt reads them (anywhere among the operands, a long one abbreviated, -- ends them); with one the guard does not
+    know, any operand may be the prefix, and each is judged as one."""
+    short_v, long_v, long_opt, long_flags, short_flags = SPLITTERS[prog]
+    longs = long_v + long_opt + long_flags
+    words, ops, prefix, fmt, known, k = without_redirections(rest), [], None, None, True, 0
+    while k < len(words):
+        t = words[k]
+        k += 1
+        if t == "--":
+            ops += words[k:]
+            break
+        if t.startswith("--"):
+            name, eq, value = t.partition("=")
+            hits = [o for o in longs if o.startswith(name)]
+            full = name if name in longs else hits[0] if len(hits) == 1 else None
+            if full is None:
+                known = False
+                continue
+            if full in long_v and not eq:
+                value = words[k] if k < len(words) else ""
+                k += 1
+            if full == "--prefix":
+                prefix = value
+            elif full == "--suffix-format":
+                fmt = value
+            continue
+        if t.startswith("-") and t != "-":
+            for j in range(1, len(t)):
+                ch = t[j]
+                if ch in short_v:
+                    value = t[j + 1:]
+                    if not value:
+                        value = words[k] if k < len(words) else ""
+                        k += 1
+                    if prog == "csplit" and ch == "f":
+                        prefix = value
+                    elif prog == "csplit" and ch == "b":
+                        fmt = value
+                    break
+                if ch not in short_flags and not (prog == "split" and ch.isdigit()):     # split -100: the old spelling of -l 100
+                    known = False
+                    break
+            continue
+        ops.append(t)
+    if prog == "split":
+        prefixes, suffix = ops[1:] or ["x"], "*"
+    else:
+        prefixes, suffix = [prefix if prefix is not None else "xx"], PRINTF_CONVERSION.sub(lambda m: "%" if m.group(0) == "%%" else "*", fmt) + "*" if fmt else "*"
+    if not known:
+        prefixes += ops + (["x"] if prog == "split" else [])
+    return [(prog, p + suffix) for p in dict.fromkeys(prefixes)]
 
 
 def git_chdir(opts):
@@ -2984,7 +3053,7 @@ class TextReason(MarshalReason):
 
 DEVICE = re.compile(r"^/dev/(?:null|zero|full|tty|stdin|stdout|stderr|fd/\d+)$")           # a device a redirection may name; /dev/shm and the rest are directories
 UNKNOWN = re.compile(r"[$`*?\[]")                            # in a word: a variable, a substitution or a glob stands where the guard would read a name
-OVERWRITES = {"a redirection", "tee", "cp", "install", "ln", "rsync", "dd", "sort -o", "uniq", "mv", "truncate", "sed -i", "perl -i", "git bundle create"}   # they make or replace the file they name
+OVERWRITES = {"a redirection", "tee", "cp", "install", "ln", "rsync", "dd", "sort -o", "uniq", "mv", "truncate", "sed -i", "perl -i", "git bundle create", "split", "csplit"}   # they make or replace the file they name
 TOUCHERS = WRITERS | COPIERS | {"dd"}                          # the programs whose every operand is a file they change or take away (a source is moved or removed)
 GIT_PLACE = re.compile(r"(?:^|/)(?:\.gitconfig|\.config/git(?:/.*)?|\.git/config|\.git/hooks(?:/.*)?|\.git/modules(?:/.*)?|\.git/worktrees(?:/.*)?|config\.worktree|"
                        r"info/attributes)$")   # what git reads its configuration and its hooks from (a submodule's and a worktree's too)

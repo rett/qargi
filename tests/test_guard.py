@@ -8217,6 +8217,50 @@ class ExtglobWriteTargets(HookCase):
         self.assertEqual(self.not_allowed(["echo x > %s/@(report).md" % self.out], None, "read-only"), [])
 
 
+class SplitWriters(HookCase):
+    """split and csplit write files named PREFIX and a suffix (x and xx where the shell is when no prefix is given), and were no writers to the guard:
+    `split -b 1 f PROJ/.claude/skills/x` was allowed. Their output is judged as the glob PREFIX* (the suffix can complete a protected name: split -a 2
+    over a prefix `abilit` makes `abilitty`, and with --additional-suffix any name), csplit's -b FORMAT read with each conversion a *."""
+    setUp, tearDown, call, table = RunRecord.setUp, RunRecord.tearDown, RunRecord.call, RunRecord.table
+
+    def refused(self, cmds, cwd=None, cls="read-only"):
+        return [(c, r.stderr.strip()[:160]) for c, r in self.table(cmds, cwd, cls) if r.returncode != 2]
+
+    def allowed(self, cmds, cwd=None, cls="read-only"):
+        return [(c, r.stderr.strip()[:160]) for c, r in self.table(cmds, cwd, cls) if r.returncode != 0]
+
+    def test_their_output_into_a_skills_directory_is_refused(self):
+        P, C = self.proj + "/.claude/skills", self.proj + "/.claude"
+        bad = ["split -b 1 f %s/x" % P, "split f %s/" % P, "split -l 10 -- f %s/x" % P, "split --lines=10 f %s/x" % P, "split -a 3 -d f %s/x" % P,
+               "split --additional-suffix=.txt f %s/x" % P, "split -n 2 f %s/x" % P, "split -l10 f %s/x" % P, "split -100 f %s/x" % P, "split -e -u -t , -C 4 f %s/x" % P,
+               "split f %s/p/x" % self.lskill, "split - %s/x < f" % P, "split --suffix-len 3 f %s/x" % P, "split --numeric-suffixes=3 f %s/x" % P, "split f %s/sk" % C,
+               "split --frob f %s/x" % P, "split f %s/x --verbose" % P, "csplit f 2 -f %s/x" % P, "csplit -f %s/x f 2" % P, "csplit --prefix=%s/x f 2" % P,
+               "csplit --prefix %s/x f 2" % P, "csplit -k -n 3 -f %s/x f /a/ {*}" % P, "csplit -f%s/x f 2" % P, "csplit -sf %s/x f 2" % P,
+               "csplit -b '/skills/x%%02d' -f %s f 2" % C, "csplit --suffix-format=/skills/x%%d -f %s f 2" % C, "cd %s && split f" % P, "cd %s && csplit f 2" % P,
+               "csplit --frob f 2 %s/x" % P]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.refused(bad, cls=cls), [], cls)
+        r = self.call("Bash", {"command": "split -b 1 f %s/x" % P}, cls=None)
+        self.assertIn("protected location", r.stderr)
+
+    def test_their_output_that_can_name_a_record_of_the_run_is_refused(self):
+        bad = ["split -b 1 f abilit", "split -a 1 --additional-suffix=y -b 1 f abilit", "csplit -f abilit f 2", "split -b 1 f ./ab", "csplit -b y%.0d -f abilit f 2"]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.refused(bad, self.run_dir, cls), [], cls)
+
+    def test_under_the_read_only_class_their_output_goes_to_out_only(self):
+        self.assertEqual(self.refused(["split -b 1 src/a.go src/x", "csplit -f src/x src/a.go 2", "split src/a.go", "csplit src/a.go 2"]), [])
+        o = self.out
+        self.assertEqual(self.allowed(["split -b 1 src/a.go %s/x" % o, "csplit -f %s/x src/a.go 2" % o, "split -l 1 src/a.go %s/part_" % o,
+                                       "cd %s && split ../clone/src/a.go" % o, "csplit -s -f %s/x -b %%03d.go src/a.go 1" % o]), [])
+
+    def test_a_build_member_splits_where_it_may_write(self):
+        with open(os.path.join(self.run_dir, "ability"), "w") as f:
+            f.write("build\n")
+        self.assertEqual(self.allowed(["split -l 100 src/a.go part_", "split src/a.go", "csplit src/a.go 2", "split -b 1M src/a.go src/c_", "csplit -f src/x src/a.go 2",
+                                       "split -n l/4 --additional-suffix=.txt src/a.go src/p", "split -l 1 src/a.go %s/x" % self.out], cls=None), [])
+
+
 class GitPathspecs(HookCase):
     """git rm, clean, checkout, restore and mv remove or overwrite the work-tree files their pathspecs match, and a pathspec is git's own glob: `*` crosses a /
     and matches a name that starts with a dot, and a directory matches everything below it. So each pathspec is judged below the place it is read from (-C,
