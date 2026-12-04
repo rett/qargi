@@ -9199,6 +9199,20 @@ class LeadVerbText(HookCase):
         wrong = [c for c, r in zip(self.PYTHON, in_parallel(self.bash, self.PYTHON)) if r.returncode != 2 or "[member-lead-verb]" not in r.stderr]
         self.assertEqual(wrong, [], "allowed, but python may run or write the text")
 
+    def test_the_hint_names_the_commands_each_text_reading_accepts(self):
+        """TEXT_HINT tells a member which lines are read as text: its lists name exactly the commands of mask_data (INERT, the git subcommands of
+        INERT_GIT, FILTERS) and of mask_text (text_command: INERT, FILTERS, TEXT_PLACES and printf). egrep, fgrep, pushd and popd were missing."""
+        G = self.J.m
+        names = lambda t: set(t.replace(" or ", ", ").split(", "))
+        m = re.search(r"line is (.*?) or git (\S+), possibly with (.*?), and no comment", G.TEXT_HINT)
+        self.assertTrue(m, G.TEXT_HINT)
+        self.assertEqual(names(m.group(1)), set(G.INERT))
+        self.assertEqual(set(m.group(2).split("|")), set(G.INERT_GIT))
+        self.assertEqual(names(m.group(3)), set(G.FILTERS))
+        m = re.search(r"text also when every command of the line is (.*?) without -v", G.TEXT_HINT)
+        self.assertTrue(m, G.TEXT_HINT)
+        self.assertEqual(names(m.group(1)), set(G.INERT) | set(G.FILTERS) | set(G.TEXT_PLACES) | {"printf"})
+
     def test_another_refusal_of_the_line_is_kept(self):
         """The text reading cuts the pieces of a string out: a write or a read the plain split refuses in the same line stays refused."""
         for c in ("python3 -c 'x\nrm -rf %s/.claude/skills\nqargi local clean'" % self.proj, "printf '%%s\\n' 'a; qargi local clean' > %s/.claude/skills/p/f" % self.proj,

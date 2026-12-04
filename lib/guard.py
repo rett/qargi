@@ -5687,10 +5687,10 @@ def judge(call):
 
 
 QUOTED = re.compile(r"[\"']|<<")
-TEXT_HINT = (" The guard cuts a command at every ; && || | and newline, inside quotes and heredocs too (not when every command of the line is echo, cat, tee, grep "
+TEXT_HINT = (" The guard cuts a command at every ; && || | and newline, inside quotes and heredocs too (not when every command of the line is echo, cat, tee, grep, egrep, fgrep "
              "or git commit|log|status|diff|show|add, possibly with head, tail, wc, true or false, and no comment, escaping backslash or substitution; a commit message in a quoted heredoc, "
-             "git commit -m \"$(cat <<'EOF' ... EOF)\", is text too; a qargi verb is text also when every command of the line is echo, cat, tee, grep, head, tail, wc, true, "
-             "false, cd or printf without -v, in a single-quoted string or a heredoc body in which nothing expands): if the verb is only text (a commit message, a note), "
+             "git commit -m \"$(cat <<'EOF' ... EOF)\", is text too; a qargi verb is text also when every command of the line is echo, cat, tee, grep, egrep, fgrep, head, tail, wc, true, "
+             "false, cd, pushd, popd or printf without -v, in a single-quoted string or a heredoc body in which nothing expands): if the verb is only text (a commit message, a note), "
              "write the text to a file with your file tool and commit with git commit -F FILE.")
 
 
