@@ -347,6 +347,39 @@ class Install(Env):
         before = self.rd(draft)
         self.assert_kept(self.limited(["install", "mcp-registry:io.example/weather"], ["y"]), draft, before)
 
+    @unittest.skipIf(os.getuid() == 0, "root may write a read-only file")
+    def test_a_definition_the_caller_may_not_write_is_refused_and_kept(self):
+        os.chmod(self.agent, 0o444)
+        before = self.rd(self.agent)
+        r = self.q(["install", "agent-wait"], answers=["y", "y"])
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("cannot write %s" % self.agent, r.stderr)
+        self.assertEqual(self.rd(self.agent), before)
+        self.assertEqual(os.stat(self.agent).st_mode & 0o777, 0o444)
+
+    def test_an_edited_definition_keeps_its_group(self):
+        other = [g for g in os.getgroups() if g != os.getgid()]
+        if not other:
+            self.skipTest("the user has one group")
+        os.chown(self.agent, -1, other[0])
+        r = self.q(["install", "agent-wait"], answers=["y", "y"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("Monitor", self.rd(self.agent))
+        self.assertEqual(os.stat(self.agent).st_gid, other[0])
+
+    @unittest.skipIf(os.getuid() == 0, "root may give a file any owner")
+    def test_a_file_whose_owner_a_replacement_cannot_keep_is_refused_before_it_is_replaced(self):
+        """The writer of discover (packs_render.write_whole), with os.stat telling another owner for the file: the chown it needs is refused."""
+        self.w(self.agent, "kept\n")
+        code = ("import os, sys\nsys.path.insert(0, sys.argv[1])\nimport packs_render as PR\nreal = os.stat\n"
+                "def other(p, *a, **k):\n    r = real(p, *a, **k)\n    if p == sys.argv[2]:\n        f = list(r); f[4] = r.st_uid + 1; return os.stat_result(f)\n    return r\n"
+                "os.stat = other\ntry:\n    PR.write_whole(sys.argv[2], 'replaced\\n')\nexcept PermissionError as e:\n    print(e.strerror)\n    sys.exit(3)\n")
+        r = subprocess.run([sys.executable, "-I", "-c", code, os.path.join(ROOT, "lib"), self.agent], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("owner", r.stdout)
+        self.assertEqual(self.rd(self.agent), "kept\n")
+        self.assertEqual([n for n in os.listdir(self.t) if n.startswith(".")], [])
+
 
 class ShippedCatalog(unittest.TestCase):
     """catalog/tools.json, the file qargi ships: every entry has the fields its kind needs and the ids are unique."""

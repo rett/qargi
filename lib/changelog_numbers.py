@@ -16,8 +16,10 @@ holds the reference (an item's own lines count), else the nearest after it. A re
       nothing is written. Exit 0: no duplicate (or renumbered); 1: --check found duplicates (listed); 2: usage; 3: no such file, no unreleased heading,
       or the rewrite could not be written (FILE is then as it was).
 
-The rewrite is whole (write_whole): a temporary file beside FILE, flushed and synced, then renamed over it; a failed write leaves FILE as it was.
+The rewrite is whole (write_whole): a temporary file beside FILE with its owner, group and mode, flushed and synced, then renamed over it; a FILE the
+caller may not write, or whose owner or group it cannot keep, is refused, and a failed write leaves FILE as it was.
 """
+import errno
 import os
 import re
 import sys
@@ -32,17 +34,21 @@ FENCE_RE = re.compile(r"^ {0,3}(```|~~~)")
 
 
 def write_whole(path, text):
-    """Replace the file at path (a symbolic link is followed) with text: a temporary file in the same directory with the file's mode, written,
-    flushed, synced and closed with each step checked, then renamed over it. On any failure the temporary file is removed, the file is as it
-    was, and the error is raised."""
+    """Replace the file at path (a symbolic link is followed) with text as a write in place would, but whole: the file must be one the caller may
+    write (it is opened for writing, not truncated); a temporary file in the same directory takes its owner, group and mode (a change of owner or
+    group the caller may not make refuses the rewrite before anything is replaced), is written, flushed, synced and closed with each step checked,
+    then renamed over it. On any failure the temporary file is removed, the file is as it was, and the error is raised."""
     real = os.path.realpath(path)
+    st = os.stat(real)
+    os.close(os.open(real, os.O_WRONLY))
     fd, tmp = tempfile.mkstemp(prefix="." + os.path.basename(real) + ".", suffix=".tmp", dir=os.path.dirname(real))
     try:
+        keep_owner(fd, st)
+        os.fchmod(fd, st.st_mode & 0o7777)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        os.chmod(tmp, os.stat(real).st_mode & 0o7777)
         os.replace(tmp, real)
     except BaseException:
         try:
@@ -50,6 +56,16 @@ def write_whole(path, text):
         except OSError:
             pass
         raise
+
+
+def keep_owner(fd, st):
+    """Give the file open at fd the owner and group of the status st, or raise PermissionError when the caller may not."""
+    have = os.fstat(fd)
+    if (have.st_uid, have.st_gid) != (st.st_uid, st.st_gid):
+        try:
+            os.fchown(fd, st.st_uid, st.st_gid)
+        except OSError:
+            raise PermissionError(errno.EPERM, "its owner and group (uid %d, gid %d) cannot be kept by a replacement" % (st.st_uid, st.st_gid)) from None
 
 
 def section(text, template):

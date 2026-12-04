@@ -41,6 +41,7 @@ side under <state>/render/<project>/, which is also where a staged tree lives un
 """
 import copy
 import ctypes
+import errno
 import hashlib
 import json
 import os
@@ -72,21 +73,36 @@ def load(path):
         return json.load(f)
 
 
-def write_whole(path, data, mode=None):
+def write_whole(path, data, mode=None, keep=True):
     """Replace the file at path with data (text is written as UTF-8) whole: a temporary file in the same directory, written, flushed, synced and
     closed with each step checked, then renamed over path. mode is the new file's mode (default: the mode of the file there, else 0666 less the
-    umask). On any failure the temporary file is removed, path is as it was, and the error is raised. A symbolic link at path is replaced, not
-    followed: resolve path first to write through one. The one checked writer of the packs scripts (packs_audit.py and discover.py use it too)."""
+    umask). With keep (the default) the replacement stands in for a write in place: a file at path must be one the caller may write (it is opened
+    for writing, not truncated), and its owner and group are kept, or the write is refused before anything is replaced. On any failure the
+    temporary file is removed, path is as it was, and the error is raised. A symbolic link at path is replaced, not followed: resolve path first
+    to write through one. The one checked writer of the packs scripts (packs_audit.py and discover.py use it too)."""
     d = os.path.dirname(os.path.abspath(path))
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        st = None
+    if st is not None and keep:
+        os.close(os.open(path, os.O_WRONLY))
     if mode is None:
-        try:
-            mode = stat.S_IMODE(os.stat(path).st_mode)
-        except FileNotFoundError:
+        if st is not None:
+            mode = stat.S_IMODE(st.st_mode)
+        else:
             mask = os.umask(0)
             os.umask(mask)
             mode = 0o666 & ~mask
     fd, tmp = tempfile.mkstemp(prefix="." + os.path.basename(path) + ".", suffix=".tmp", dir=d)
     try:
+        if st is not None and keep:
+            have = os.fstat(fd)
+            if (have.st_uid, have.st_gid) != (st.st_uid, st.st_gid):
+                try:
+                    os.fchown(fd, st.st_uid, st.st_gid)
+                except OSError:
+                    raise PermissionError(errno.EPERM, "its owner and group (uid %d, gid %d) cannot be kept by a replacement" % (st.st_uid, st.st_gid)) from None
         os.fchmod(fd, mode)
         with os.fdopen(fd, "wb") as fh:
             fh.write(data.encode("utf-8") if isinstance(data, str) else data)
@@ -99,16 +115,6 @@ def write_whole(path, data, mode=None):
         except OSError:
             pass
         raise
-
-
-def render_dir(state, project, runtime):
-    """Where the render of a project for a runtime lives: <state>/render/<project>/<runtime> (the state directory as it is written, not
-    resolved). The one place that says so; the link, the audit and the handoff read it from here."""
-    if not isinstance(project, str) or not NAME_RE.match(project) or ".." in project:
-        die("not a project name: %s" % (project,))
-    if not isinstance(runtime, str) or not PROV_RE.match(runtime):
-        die("not a provider name: %s" % (runtime,))
-    return os.path.join(os.path.abspath(state), "render", project, runtime)
 
 
 def provider_module():

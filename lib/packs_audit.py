@@ -583,7 +583,7 @@ def write_atomic(path, data):
     """accepted.json whole, mode 600, through the checked writer of the packs scripts (packs_render.write_whole); a failed write leaves it as it was."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     try:
-        packs_render.write_whole(path, json.dumps(data, indent=2, sort_keys=True) + "\n", 0o600)
+        packs_render.write_whole(path, json.dumps(data, indent=2, sort_keys=True) + "\n", 0o600, keep=False)   # replaced whole, as it always was
     except OSError as e:
         die("cannot write %s: %s; it is unchanged" % (path, e.strerror or e))
 
