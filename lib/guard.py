@@ -2132,12 +2132,11 @@ def glob_staged(pattern, starts):
     once into pieces of one character or a star, followed over the characters of each start (a star staying where it is as well as moving on), and what is
     left must take that many of those characters: each of its pieces matches one of them, and its pieces of one character are at most that many unless a
     star is among them. A glob such as `*.o` names none, so it is not refused for that."""
-    readings = [False] + ([True] if "[" in pattern and any(c in pattern for c in "^:=.") else [])
     seen = {}
-    for bash in readings:
+    for reading, bash in glob_readings(pattern):
         tick()
         toks = []                                            # "*", a character (a piece of text), or the compiled expression of one character
-        for kind, value in glob_parts(pattern, bash):
+        for kind, value in glob_parts(reading, bash):
             if kind == "text":
                 toks += value
             elif kind == "*":
@@ -4515,16 +4514,44 @@ def glob_matcher(pattern):
     costs the length of the pattern (glob_translate), and the budget is read before each pattern is compiled; a pattern is compiled once (the walk, the
     protected roots and the records of the run ask about the same ones)."""
     tick()
-    readings = [glob_translate(pattern)]
-    if "[" in pattern and any(c in pattern for c in "^:=."):
-        tick()
-        readings.append(glob_translate(pattern, True))
+    readings = [glob_translate(p, bash) for p, bash in glob_readings(pattern)]
     found = [re.compile(regex).match for regex, least in dict.fromkeys(readings) if least <= NAME_MAX]
     if not found:
         return None
     if len(found) == 1:
         return found[0]
-    return lambda name: found[0](name) or found[1](name)
+    return lambda name: next((m for m in (f(name) for f in found) if m is not None), None)
+
+
+def glob_readings(pattern):
+    """[(pattern, bash)] the guard reads a glob pattern as: fnmatch's reading, bash's (bash_bracket) when a bracket may hold its syntax, and, when a bracket
+    that starts with ^ holds a range, that pattern with the hyphens of each such bracket literal (caret_hyphens): the words carry no backslash, so `[^a\\-z]`
+    reaches the guard as `[^a-z]`, and the literal reading, which takes out only a, - and z, is the widest of what an escape could have made it."""
+    out = [(pattern, False)]
+    if "[" in pattern and any(c in pattern for c in "^:=."):
+        out.append((pattern, True))
+    lit = caret_hyphens(pattern) if "[^" in pattern and "-" in pattern else None
+    if lit and lit != pattern:
+        out.append((lit, True))
+    return out
+
+
+def caret_hyphens(pattern):
+    """pattern with every hyphen of each bracket that starts with ^ (and holds no [: [= [. form) moved to the end of the bracket, where it is a literal -."""
+    out, k, n = [], 0, len(pattern)
+    while k < n:
+        tick() if not k % 4096 else None
+        if pattern.startswith("[^", k):
+            j = k + 2 + (pattern[k + 2:k + 3] == "]")
+            e = pattern.find("]", j)
+            body = pattern[k + 2:e] if e >= 0 else ""
+            if e >= 0 and "-" in body and not re.search(r"\[[:=.]", body):
+                out.append("[^" + body.replace("-", "") + "-]")
+                k = e + 1
+                continue
+        out.append(pattern[k])
+        k += 1
+    return "".join(out)
 
 
 def glob_match(name, pattern):

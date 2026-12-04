@@ -5728,13 +5728,27 @@ class GlobBound(HookCase):
         G = self.J.m
         for name, pattern, hit in (("a", "[^a]", False), ("^", "[^a]", True), ("b", "[^a]", True), ("skills", "skill[^s]", False), ("skills", "skill[^a]", True),
                                    ("a", "[!a]", False), ("^", "[^^]", False), ("]", "[^]]", False), ("a", "[^]a]", False), ("b", "[^]a]", True),
-                                   ("b", "[^a-c]", False), ("d", "[^a-c]", True), ("^", "[\\^a]", True), ("skills", "s[^k]ills", False)):
+                                   ("b", "[^a-c]", True), ("a", "[^a-c]", False), ("d", "[^a-c]", True), ("^", "[\\^a]", True), ("skills", "s[^k]ills", False)):
             self.assertEqual(G.glob_match(name, pattern), hit, (name, pattern))
         for c in ("rm -rf ~/.claude/skill[^s]", "echo x > ~/.claude/s[^k]ills/x/a", "rm -rf ~/.claude/[^s]kills"):
             r = self.bash(c)
             self.assertEqual(r.returncode, 0, (c, r.stderr))
         for c in ("rm -rf ~/.claude/skill[^a]", "echo x > ~/.claude/s[^a]ills/x/a", "rm -rf ~/.claude/[^a]kills", "rm -rf ~/.claude/[^a]*"):
             self.assertEqual(self.bash(c).returncode, 2, c)
+
+    def test_an_escaped_hyphen_in_a_caret_class_keeps_what_bash_matches(self):
+        """bash reads `[^a\\-z]ocs` as any one character but a, - and z, then ocs, so it matches docs; the guard's words carry no backslash, so it reads
+        `[^a-z]ocs`, and with [^...] read only as bash's negation of the range a-z, docs was no longer matched (BASE's fnmatch reading matched it). A caret
+        bracket is read with its hyphens literal too, the widest of the readings an escape could give, so no name bash may match is lost."""
+        G = self.J.m
+        os.makedirs(os.path.join(self.clone, "docs"), exist_ok=True)
+        word = G.parsed(r"printf '%s\n' [^a\-z]ocs")[0][-1]
+        self.assertIn("docs", G.glob_words(word, self.clone))
+        self.assertTrue(G.glob_match("docs", "[^a-z]ocs"))
+        self.assertTrue(G.glob_match("-", "[^a-z]"))
+        self.assertFalse(G.glob_match("a", "[^a-z]"))
+        self.assertFalse(G.glob_match("z", "[^a-z]"))
+        self.assertEqual(self.bash("rm -rf ~/.claude/[^r-t]kills").returncode, 2)       # s is matched when the hyphen was escaped
 
     def test_a_link_to_the_key_behind_many_matches_is_found(self):
         """The key checks expanded a glob to 200 matches and dropped the rest without a word: with 250 files in a/ and a link zz in the clone to the
