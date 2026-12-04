@@ -251,7 +251,8 @@ any directory the line has been in, and each command is judged from each of them
 A NUL byte, a command over 262144 characters, checks that take over BUDGET seconds (read inside the loops over words, targets, braces and project words, not
 once per segment), a brace word that stands for more than MAX_BRACE words (or MAX_BRACE_WORK in all) and a glob that needs more than GLOB_DIRS directories
 looked into, GLOB_LINKS links followed or GLOB_ENTRIES directory entries read to be expanded (glob_walk) are refused, since a hook that times out does not block.
-A glob pattern is matched in time linear in its length (glob_matcher: a [ that nothing closes is a plain [, and a pattern longer than any name matches none), and
+A glob pattern is matched in time linear in its length (glob_matcher, glob_translate: a [ that nothing closes is a plain [, a class is translated by the
+guard itself, and a pattern longer than any name matches none), and
 the budget is read before each pattern is compiled.
 Write targets (write_targets()): a redirection (> >> >| <> &> >&FILE, N-prefixed, stuck to its word or not, alone or in front of the program), tee, cp mv ln
 install rsync ditto (every operand of mv: the sources are removed; -t DIR, also in a cluster: -rt DIR), the files a wrapper writes (strace, ltrace and time -o,
@@ -4196,52 +4197,116 @@ def has_glob(s):
     return "*" in s or "?" in s or "[" in s
 
 
-def bracket_safe(pattern):
-    """(the pattern as fnmatch reads it, in a form whose translation costs its length; the fewest characters a name it matches has). fnmatch.translate looks for
-    the ] of every [ to the end of the pattern, so a word of brackets that nothing closes (`a[a[a[...`) cost the square of its length, with no budget read in
-    between. Here a [ that no ] closes (fnmatch reads it as a plain [, and so does the shell) is written [[], a run of * is one *, and a closed bracket is
-    copied whole: each character is read once, and fnmatch matches the same names."""
-    out, i, n, least = [], 0, len(pattern), 0
-    last = pattern.rfind("]")
+SET_OPERATION = re.compile(r"([&~|])")                     # glob_class: a character re would read as a set operation in a class (&&, ~~, ||)
 
-    def plain(text):
-        nonlocal least
-        if "**" in text:
-            text = re.sub(r"\*\*+", "*", text)
-        least += len(text) - text.count("*")                 # every other character (a ? too) takes one of the name
-        out.append(text)
-    while i < n:
-        k = pattern.find("[", i)
-        if k < 0:
-            plain(pattern[i:])
-            break
-        plain(pattern[i:k])
-        j = k + 1
-        if j < n and pattern[j] == "!":
-            j += 1
-        if j < n and pattern[j] == "]":
-            j += 1
-        if last < j:                                         # no ] after it closes it: a plain [
-            out.append("[[]")
-            i = k + 1
+
+def glob_class(body):
+    """The regular expression of a closed bracket class whose text between [ and ] is body, as fnmatch.translate writes it: a range whose end is below its
+    start is taken out the way fnmatch takes it out (the range's two ends and the - between them go, and the rest of the two chunks is joined), a - and a
+    backslash are escaped, a leading ! negates. fnmatch joins those chunks by copying the merged text once per range taken out, the square of the class's
+    length; here each chunk is copied once (a merged chunk is held as pieces, the first of them read from an offset)."""
+    if "-" not in body:
+        stuff = body.replace("\\", r"\\")
+    else:
+        chunks, start = [], 0
+        k = 2 if body[:1] == "!" else 1
+        while True:
+            k = body.find("-", k)
+            if k < 0:
+                break
+            chunks.append(body[start:k])
+            start, k = k + 1, k + 3
+        if body[start:]:
+            chunks.append(body[start:])
         else:
-            e = pattern.find("]", j)
-            out.append(pattern[k:e + 1])
-            i = e + 1
+            chunks[-1] += "-"
+        merged, cur = [], [[chunks[-1], 0]]                  # cur: the chunk being merged into, as [text, offset] pieces, the first piece last
+        for prev in reversed(chunks[:-1]):
+            top = cur[-1]
+            if cur and prev[-1] > top[0][top[1]]:          # an empty range: prev[:-1] + cur[1:]
+                top[1] += 1
+                if top[1] == len(top[0]):
+                    cur.pop()
+                if prev[:-1]:
+                    cur.append([prev[:-1], 0])
+                if not cur:
+                    cur = [["", 0]]
+            else:
+                merged.append("".join(t[o:] for t, o in reversed(cur)))
+                cur = [[prev, 0]]
+        merged.append("".join(t[o:] for t, o in reversed(cur)))
+        stuff = "-".join(c.replace("\\", r"\\").replace("-", r"\-") for c in reversed(merged))
+    if not stuff:
+        return "(?!)"
+    if stuff == "!":
+        return "."
+    stuff = SET_OPERATION.sub(r"\\\1", stuff)
+    if stuff[0] == "!":
+        stuff = "^" + stuff[1:]
+    elif stuff[0] in ("^", "["):
+        stuff = "\\" + stuff
+    return "[%s]" % stuff
+
+
+def glob_translate(pattern):
+    """(the regular expression of a glob pattern, as fnmatch.translate writes it; the fewest characters a name it matches has), in time linear in the pattern.
+    fnmatch.translate looks for the ] of every [ to the end of the pattern, so a word of brackets that nothing closes (`a[a[a[...`) cost the square of its
+    length, and it merges the empty ranges of a class at a cost of the square of the class (glob_class). Here a [ that no ] closes is a plain [ (as for
+    fnmatch and the shell), a class is translated by glob_class, a run of * is one *, and the stars are joined as fnmatch joins them (an atomic group for
+    each star with the fixed text after it, so no match backtracks)."""
+    parts, stars, i, n, least = [], [], 0, len(pattern), 0
+    last = pattern.rfind("]")
+    while i < n:
+        c = pattern[i]
+        if c == "*":
+            stars.append(len(parts))
+            parts.append("*")
+            while i < n and pattern[i] == "*":
+                i += 1
+            continue
+        if c == "?":
+            parts.append(".")
+        elif c == "[":
+            j = i + 1
+            if j < n and pattern[j] == "!":
+                j += 1
+            if j < n and pattern[j] == "]":
+                j += 1
+            if last < j:                                     # no ] after it closes it: a plain [
+                parts.append(r"\[")
+            else:
+                e = pattern.find("]", j)
+                parts.append(glob_class(pattern[i + 1:e]))
+                i = e
+        else:
+            k = i
+            while k < n and pattern[k] not in "*?[":
+                k += 1
+            parts.append(re.escape(pattern[i:k]))
+            least += k - i
+            i = k
+            continue
         least += 1
-    return "".join(out), least
+        i += 1
+    if not stars:
+        return r"(?s:%s)\Z" % "".join(parts), least
+    out = parts[:stars[0]]
+    for a, b in zip(stars, stars[1:]):
+        out += ["(?>.*?"] + parts[a + 1:b] + [")"]
+    out += [".*"] + parts[stars[-1] + 1:]
+    return r"(?s:%s)\Z" % "".join(out), least
 
 
 @functools.lru_cache(maxsize=1024)
 def glob_matcher(pattern):
     """The match function of a glob pattern for one name, as fnmatch.fnmatchcase reads the pattern, or None when no name matches it (it needs more characters
-    than NAME_MAX). Its translation costs the length of the pattern (bracket_safe), and the budget is read before each pattern is compiled; a pattern is
+    than NAME_MAX). Its translation costs the length of the pattern (glob_translate), and the budget is read before each pattern is compiled; a pattern is
     compiled once (the walk, the protected roots and the records of the run ask about the same ones)."""
     tick()
-    safe, least = bracket_safe(pattern)
+    regex, least = glob_translate(pattern)
     if least > NAME_MAX:
         return None
-    return re.compile(fnmatch.translate(safe)).match
+    return re.compile(regex).match
 
 
 def glob_match(name, pattern):

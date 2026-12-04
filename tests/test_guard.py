@@ -5604,6 +5604,35 @@ class GlobBound(HookCase):
             self.assertEqual(G.glob_match(name, pattern), hit, (name, pattern))
             self.assertEqual(G.glob_match(name, pattern), G.fnmatch.fnmatchcase(name, pattern), (name, pattern))
 
+    def test_a_bracket_class_is_translated_by_the_guard_in_linear_time(self):
+        """fnmatch.translate merges the invalid ranges of a class (b-a, z-x ...) by copying the merged text once per range, the square of the class's length.
+        The guard translates a pattern itself now, a class included, with fnmatch's result: no pattern reaches fnmatch.translate, and the regular expression
+        is the one fnmatch makes, on random patterns of classes, ranges, negations and stars."""
+        G = self.J.m
+        real = G.fnmatch
+
+        class NoTranslate:
+            fnmatchcase = staticmethod(real.fnmatchcase)
+
+            @staticmethod
+            def translate(p):
+                raise AssertionError("fnmatch.translate given a pattern of %d characters" % len(p))
+        G.glob_matcher.cache_clear()
+        G.fnmatch = NoTranslate
+        try:
+            for pattern, name, hit in (("[a-" + "xyz-" * 20000 + "]", "y", True), ("[" + "zya-" * 20000 + "b]", "a", True), ("x[b-a]", "xb", False),
+                                       ("*[!a-c]?", "zd1", True), ("[]-]", "-", True), ("[!]a-]", "b", True), ("[a-]x", "-x", True)):
+                self.assertEqual(G.glob_match(name, pattern), hit, pattern[:20])
+        finally:
+            G.fnmatch = real
+            G.glob_matcher.cache_clear()
+        rng = random.Random(5)
+        alpha = "ab[]!-*?^\\&~|z"
+        for _ in range(20000):
+            pattern = "".join(rng.choice(alpha) for _ in range(rng.randint(0, 12)))
+            regex, _ = G.glob_translate(pattern)
+            self.assertEqual(regex.replace("\\Z", "\\z"), real.translate(pattern).replace("\\Z", "\\z"), pattern)
+
     def test_a_link_to_the_key_behind_many_matches_is_found(self):
         """The key checks expanded a glob to 200 matches and dropped the rest without a word: with 250 files in a/ and a link zz in the clone to the
         credentials directory, `cat */*` was allowed while `cat zz/*` was refused (and `cat */*/*` with zz to the configuration directory). Every match is
