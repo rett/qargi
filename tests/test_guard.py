@@ -8743,6 +8743,85 @@ class StartedPrograms(HookCase):
         self.assertEqual(self.bash("parallel gzip ::: %s" % many).returncode, 0)
 
 
+class ProgramTexts(HookCase):
+    """A program handed to an interpreter as text (perl -e and -E, ruby -e, python -c, an awk program, a sed script) runs commands and writes files that
+    the guard never judged: `perl -e 'system("qargi upgrade")'`, `awk 'BEGIN{system("git push")}'` and `sed 'w PROJ/x' f` were allowed. The program is
+    read from the whole command (the line is cut at every ; whatever the quotes): each command it runs (system, exec, backticks, qx, %x, a pipe open,
+    subprocess, os.system, awk's system() and pipes, sed's e) is judged as a string handed to a shell, and each file it writes, removes, makes, moves or
+    links (open for writing, unlink, File.write, shutil, pathlib, awk's print > FILE, sed's w) as the shell line that does the same. A program that runs
+    or writes something the guard cannot read (a variable, an interpolated string, code built at run time, sed's e of the pattern space) is refused; one
+    that runs and writes nothing is not, whatever the class."""
+    setUp, tearDown, call, table = RunRecord.setUp, RunRecord.tearDown, RunRecord.call, RunRecord.table
+    refused, allowed = SplitWriters.refused, SplitWriters.allowed
+
+    LEAD = ("perl -e 'system(\"qargi upgrade\")'", "perl -e 'print 1; system \"qargi upgrade\"'", "perl -E 'qx(qargi upgrade)'",
+            "perl -ne 'open(F, \"|qargi upgrade\"); print F $_' f", "perl -e 'open(my $f, \"-|\", \"qargi\", \"upgrade\")'", "perl -e 'exec qw(qargi upgrade)'",
+            "ruby -e 'system(\"qargi upgrade\")'", "ruby -e '%x(qargi upgrade)'", "ruby -e 'IO.popen(\"qargi upgrade\")'", "ruby -e 'Open3.capture2(\"qargi upgrade\")'",
+            "awk 'BEGIN{system(\"qargi upgrade\")}'", "awk '{print | \"qargi upgrade\"}' f", "gawk 'BEGIN{\"qargi upgrade\" | getline x}'",
+            "awk 'BEGIN { x = 1; system(\"qargi upgrade\") }'", "sed 'e qargi upgrade' f", "sed '1e qargi upgrade' f", "sed -n -e p -e 'e qargi upgrade' f",
+            "python3 -c 'import os; os.system(\"qargi upgrade\")'", "python3 -c 'import subprocess; subprocess.run([\"qargi\", \"upgrade\"])'",
+            "python3 -c 'from subprocess import run as r; r(\"qargi upgrade\", shell=True)'", "python3 -c 'import os; os.execvp(\"qargi\", [\"qargi\", \"upgrade\"])'",
+            "python3 -c 'import subprocess as sp\nsp.check_call([\"qargi\", \"upgrade\"], cwd=\"/tmp\")'", "python3 -Ic 'import os; os.popen(\"qargi upgrade\")'",
+            # the program is read whole, also where the plain cut of the line ends it early: in a group, a substitution, after a wrapper
+            "(perl -e 'print 1; system(\"qargi upgrade\")')", "x=$(perl -e 'print 1; system(\"qargi upgrade\")')", "{ awk 'BEGIN { x = 1; system(\"qargi upgrade\") }'; }",
+            "timeout 5 perl -e 'print 1; system(\"qargi upgrade\")'", "if sed -n 'p;e qargi upgrade' f; then :; fi")
+    PUSH = ("perl -e 'system(\"git\", \"push\")'", "python3 -c 'import subprocess as s; s.call([\"git\", \"push\"])'", "awk 'BEGIN{system(\"git push\")}'",
+            "ruby -e 'system \"git push\"'", "sed 'e git push' f", "perl -e 'open(P, \"git push |\")'")
+    WRITES = ("perl -e 'open(my $f, \">\", \"PROJ/x\")'", "perl -e 'unlink \"PROJ/SKILL.md\"'", "perl -MFile::Copy -e 'copy(\"a\", \"PROJ/x\")'",
+              "ruby -e 'File.write(\"PROJ/x\", \"1\")'", "ruby -e 'FileUtils.rm_rf(\"PROJ\")'", "sed 'w PROJ/x' f", "sed 's/a/b/w PROJ/x' f",
+              "awk 'BEGIN{print \"x\" > \"PROJ/x\"}'", "python3 -c 'open(\"PROJ/x\", \"w\").write(\"1\")'", "python3 -c 'import shutil; shutil.rmtree(\"PROJ\")'",
+              "python3 -c 'from pathlib import Path; Path(\"PROJ/x\").write_text(\"1\")'", "python3 -c 'import os; os.remove(\"PROJ/SKILL.md\")'",
+              "python3 -c 'import os\nwith open(\"PROJ/x\", mode=\"a\") as f: f.write(\"1\")'")
+    UNREAD = ("perl -e 'system($ARGV[0])' x", "perl -e 'my $c = \"qargi\"; system(\"$c upgrade\")'", "perl -e 'eval $ARGV[0]' x", "perl -e 'open(F, $ARGV[0])' x",
+              "perl -pe 's/x/$1/ee' f", "ruby -e 'system(ARGV[0])' x", "ruby -e 'eval(ARGV[0])' x", "ruby -e 'Kernel.send(:system, ARGV[0])' x",
+              "awk '{system($0)}' f", "awk '{print > $1}' f", "awk '{print | $2}' f", "sed 'e' f", "sed 's/x/y/e' f",
+              "python3 -c 'import os, sys; os.system(sys.argv[1])' x", "python3 -c 'import sys; open(sys.argv[1], \"w\")' x", "python3 -c 'exec(input())'",
+              "python3 -c \"$(cat prog.py)\"", "perl -e \"$(cat prog.pl)\"")
+    PLAIN = ("perl -ne 'print'", "perl -ne 'print' src/a.go", "perl -e 'print 1'", "perl -lane 'print $F[1]' src/a.go", "perl -pe 's/(\\d+)/$1*2/e' src/a.go",
+             "perl -ne 'print if /open|system/' src/a.go", "perl -e 'open(my $f, \"<\", \"src/a.go\"); print <$f>'", "perl -e 'print \"unlink\\n\"'",
+             "perl -le 'my %h = (open => 1); print $h{open}'", "ruby -e 'puts 1'", "ruby -ne 'print if /x/' src/a.go", "awk '{print $1}' src/a.go",
+             "awk -F: '{print $1 | \"sort\"}' src/a.go", "awk '$1 > 5 {print}' src/a.go", "awk '{ if ($1 > 5) print }' src/a.go", "awk '/a|b/ {print}' src/a.go",
+             "gawk 'BEGIN { \"date\" | getline d; print d }'", "awk '{print > \"/dev/stderr\"}' src/a.go", "awk -v n=2 'NR % n == 0' src/a.go",
+             "sed -n 'p' src/a.go", "sed 's/a/b/' src/a.go", "sed -e 's/a/b/g' src/a.go", "sed -n '/x/{p;q}' src/a.go", "sed '$!N;s/\\n/ /' src/a.go",
+             "sed -e :a -e '$!N;s/\\n//;ta' src/a.go", "sed 's|a|b|' src/a.go", "sed '/^#/d' src/a.go", "sed --sandbox 's/a/b/w x' src/a.go",
+             "python3 -c 'print(1)'", "python3 -c 'import sys; print(sys.version)'", "python3 -c 'import json, sys; json.dump({}, sys.stdout)'",
+             "python3 -c 'print(open(\"src/a.go\").read())'", "python3 -c 'import subprocess; print(subprocess.check_output([\"git\", \"status\"]))'",
+             "python3 -c 'import os; print(os.listdir(\".\"))'", "python3 -c 'import os.path; print(os.path.exists(\"x\"))'")
+    CLONE = ("python3 -c 'open(\"src/x\", \"w\").write(\"1\")'", "perl -e 'unlink \"src/a.go\"'", "awk '{print > \"src/x\"}' src/a.go", "sed -n 'w src/x' src/a.go",
+             "ruby -e 'File.write(\"src/x\", \"1\")'", "python3 -c 'import os; os.mkdir(\"src/d\")'")
+    OUT = ("python3 -c 'open(\"@@/x\", \"w\").write(\"1\")'", "awk '{print > \"@@/x\"}' src/a.go", "sed -n 'w @@/x' src/a.go", "perl -e 'open(F, \">@@/x\")'")
+
+    def cmds(self, cmds):
+        return [c.replace("PROJ", os.path.join(self.proj, ".claude", "skills", "p")).replace("@@", self.out) for c in cmds]
+
+    def test_a_lead_verb_or_a_push_a_program_runs_is_refused(self):
+        for cls in (None, "read-only"):
+            wrong = [(c, r.stderr[:120]) for c, r in self.table(self.cmds(self.LEAD), cls=cls) if r.returncode != 2 or "qargi upgrade" not in r.stderr]
+            self.assertEqual(wrong, [], cls)
+            self.assertEqual(self.refused(self.cmds(self.PUSH), cls=cls), [], cls)
+
+    def test_a_write_into_a_skill_a_program_makes_is_refused(self):
+        for cls in (None, "read-only"):
+            wrong = [(c, r.stderr[:120]) for c, r in self.table(self.cmds(self.WRITES), cls=cls) if r.returncode != 2 or "protected location" not in r.stderr]
+            self.assertEqual(wrong, [], cls)
+
+    def test_a_program_that_runs_or_writes_what_the_guard_cannot_read_is_refused(self):
+        for cls in (None, "read-only"):
+            wrong = [(c, r.stderr[:120]) for c, r in self.table(self.cmds(self.UNREAD), cls=cls) if r.returncode != 2 or "cannot read" not in r.stderr and "substitution" not in r.stderr]
+            self.assertEqual(wrong, [], cls)
+
+    def test_a_program_that_runs_and_writes_nothing_is_allowed(self):
+        for cls in (None, "read-only"):
+            self.assertEqual(self.allowed(self.cmds(self.PLAIN), cls=cls), [], cls)
+
+    def test_under_the_read_only_class_a_program_writes_out_only(self):
+        self.assertEqual(self.refused(self.cmds(self.CLONE)), [])
+        self.assertEqual(self.allowed(self.cmds(self.OUT)), [])
+        with open(os.path.join(self.run_dir, "ability"), "w") as f:
+            f.write("build\n")
+        self.assertEqual(self.allowed(self.cmds(self.CLONE + self.OUT), cls=None), [])
+
+
 class GitPathspecs(HookCase):
     """git rm, clean, checkout, restore and mv remove or overwrite the work-tree files their pathspecs match, and a pathspec is git's own glob: `*` crosses a /
     and matches a name that starts with a dot, and a directory matches everything below it. So each pathspec is judged below the place it is read from (-C,

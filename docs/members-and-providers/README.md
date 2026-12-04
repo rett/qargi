@@ -69,6 +69,13 @@ program or with `export`, `BASH_ENV` and `ENV` (the file a starting shell source
 is read as a variable the line does not set), and the `-c` string of a shell behind `xargs -I` with each line the
 command shows on its input in place of the replacement string.
 
+A program handed to an interpreter as text (`perl -e`, `ruby -e`, `python -c`, an `awk` program, a `sed` script) is
+read for the commands it runs (`system`, backticks, a pipe, `subprocess`, awk's `system()` and `|`, sed's `e`), each
+judged in the same way, and for the files it writes or removes (`open` for writing, `unlink`, `shutil`, awk's
+`print > FILE`, sed's `w`), each judged as the shell command that does the same. When such a command or file is not
+written out in the program (a variable, an interpolated string, code the program builds), the program is refused; a
+program that runs and writes nothing, such as `awk '{print $1}'`, is not.
+
 It also makes review read-only as a
 rule rather than a missing tool: a member that only reviews names its class in the hook
 command of its definition, and `qargi local prepare --role review` records the role

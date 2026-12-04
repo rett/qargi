@@ -188,7 +188,8 @@ Signing key: the one credential a member may not even read is the lead's signing
 Residual for marshal handoff: xargs in front of it is refused (its arguments come from standard input), but other ways to build a command line the
 guard does not parse (a shell loop that reads a file, `parallel`, a script written earlier) are not seen; the redirect form `... < args` into a
 loop is accepted as residual, and `qargi local verify` and the lead's review of the output are what catch a note written by a member.
-Not covered: code that writes or reads a file itself (python -c, perl -e, node -e, a script written earlier and run) unless it
+Not covered: code that writes or reads a file itself (node -e and the other interpreters, a script written earlier and run, a program an interpreter
+reads from its standard input; of perl -e, ruby -e, python -c, awk and sed programs only the literal calls program_strings reads) unless it
 names the key by its full path, a glob that expands to a protected path (for a write), a write to a path that starts with a variable the guard cannot resolve (`echo x > $p/f`
 with p unknown: only the names after it are judged, tail_meets), a read of a path built from a variable the guard cannot see
 (a variable the line does not assign in plain words and the hook's environment lacks, or one set from a command substitution, d=$(...), when the name after it does not
@@ -239,7 +240,14 @@ variable PARALLEL_INPUT, which the line does not give), the -c string of a shell
 replacement string (xargs_replaced), and a program word with a
 blank (sudo -s 'CMD'); such a string is read with the values the line gives its variables (split's FILE as the piece's name, PREFIX*), also by the
 read-only class's checks (review_refusal, handed_texts), and one that a command substitution builds is refused, a
-sh -c or eval one too. A terminal
+sh -c or eval one too. The program text an interpreter is given on its command line (perl -e and -E, ruby -e, python -c, an awk program and its
+-e and --source texts, a sed script and its -e and --expression scripts) is read from the whole simple command, past the cuts (program_strings): each
+command its calls run (system, exec, backticks, qx, %x, a pipe open, subprocess, os.system and the exec and spawn functions, awk's system(), | and
+getline pipes, sed's e) is a handed string, and each file they write, remove, make, move, copy or link (open for writing, unlink, File.write,
+FileUtils, shutil, os, pathlib, awk's print > FILE, sed's w) is judged as the shell line that does the same (`: >> PATH`, `rm -rf -- PATH`,
+`mkdir -p -- PATH`, `mv|cp -r|ln|ln -s -- A B`: as_effect). Such a call whose command or path is no literal (a variable, an interpolated or joined
+string), code built while the program runs (eval, exec, s///ee, send, getattr ...), sed's e of the pattern space and a program a command
+substitution builds are refused; a program with none of those calls runs and writes nothing the guard reads. A terminal
 multiplexer that runs or types a command (tmux but its listing subcommands, screen but -ls, dtach, abduco, byobu, zellij), a scheduler (at, batch, crontab
 but -l) and an editor given commands on its command line (vim -c, --cmd, +CMD, -S, -s, -e; ex) are refused (session_refusal). So is the program a shell (sh, bash, dash, zsh, ksh; source
 and . of /dev/stdin, /dev/fd/0, /proc/self/fd/0 or -) takes from its standard input (sh -s, sh - or no file, the words xargs brings, -I included) or from a file a
@@ -780,7 +788,7 @@ def blocked(command, depth=0):
         why = program_blocked(toks, i, depth) if i < len(toks) else None
         if why:
             return why
-        for text, readable, _ in handed_strings(seg) if depth < 3 else ():    # a command line an option, a wrapper or a variable hands a shell (split --filter, watch ...)
+        for text, readable, _ in handed_strings(seg) + program_strings(command, seg) if depth < 3 else ():    # a command line an option, a wrapper or a variable hands a shell (split --filter, watch ...), and what a program text runs
             for t in with_assigned(text, line_assignments(command)) if readable else ():   # with the values the line gives its variables
                 why = blocked(as_program(t), depth + 1)
                 if why:
@@ -3747,7 +3755,7 @@ def handed_texts(command, seg, toks, i):
     inner = shell_string(os.path.basename(toks[i]), toks[i + 1:]) if i < len(toks) else None
     if inner is not None:
         out += with_assigned(inner, line_assignments(command))
-    for text, readable, _ in handed_strings(seg):
+    for text, readable, _ in handed_strings(seg) + program_strings(command, seg):
         if readable:
             out += [as_program(t) for t in with_assigned(text, line_assignments(command))]
     return list(dict.fromkeys(out))
@@ -4842,7 +4850,8 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
         return "qargi project set with a command substitution in its arguments takes a path the guard cannot read, which could be a models answer, and is not available to an agent"
     if word_then_subst(AUDIT_SUBST, joined):
         return "qargi skill accept (packs_audit.py with a command substitution in its arguments could be `store`) changes a skill and is not available to an agent"
-    seen = set()                                         # the (text, directory) pairs judged
+    seen, unread = set(), None                           # the (text, directory) pairs judged; the refusal of a program text the guard cannot read (program_strings),
+                                                         # given when nothing else in the line is refused (a lead verb the line holds is the better reason)
     assigned = join_assignments(outer, line_assignments(command))     # the variables the line sets (and the line that handed it this text)
     for n, ps, seg, dirs in walk(command, here, assigned):
         toks, i = parsed(seg)
@@ -4876,7 +4885,12 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
                 why = session_refusal(prog, rest)
                 if why:
                     return why
-                for text, readable, what in handed_strings(seg):   # split --filter, tar --to-command, watch, flock -c, trap, git rebase --exec ...: read as sh -c reads its string
+                for text, readable, what in handed_strings(seg) + program_strings(command, seg):   # split --filter, tar --to-command, watch, flock -c, trap, git rebase --exec ...: read as sh -c reads its string
+                    if readable is None:                     # a program text that runs or writes what the guard cannot read: refused after the rest of the line
+                        unread = unread or OwnReason("%s runs a command or writes a file that the guard cannot read (%s), so it is not available to an agent; "
+                                                     "write the command or the path out in the program, or write the program to a file with your file tool and "
+                                                     "run that file" % (what, text))
+                        continue
                     if not readable:
                         return OwnReason("%s hands a shell a command line that a command substitution builds (%s), which the guard cannot read, so it is not "
                                          "available to an agent; write the command out, or single-quote it so that the substitution runs inside the string" % (what, text))
@@ -4916,7 +4930,7 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
                 why = key_read(toks, w, at, assigned)            # and with the wrapper as the program: its words read for the key as they were before it was a wrapper
             if why:
                 return why
-    return unreadable_project_verb(command)
+    return unreadable_project_verb(command) or unread
 
 
 @functools.cache
@@ -5303,6 +5317,908 @@ def session_refusal(prog, rest):
 def as_program(text):
     """A program text a shell is handed, made ready to be read again as shell_string reads one (its quotes dropped, `\\$` and `\\`` as the expansions)."""
     return text.replace('"', "").replace("'", "").replace("\\$", "$").replace("\\`", "`")
+
+
+# --- the program text an interpreter is handed on its command line (perl -e, ruby -e, python -c, awk PROGRAM, sed SCRIPT)
+
+AWKS = {"awk", "gawk", "mawk", "nawk"}
+SEDS = {"sed", "gsed"}
+PROGRAM_OPTS = {                                              # per language: (the letters that take a value, stuck to them or in the next word; the letters whose value
+    "perl": ("IMm", "xi0ldDFVC"),                             # is only ever stuck to them)
+    "ruby": ("ICrEF", "Wxi0lKT"),
+    "python": ("WX", ""),
+    "awk": ("fvFilEW", "odpDLM"),
+    "sed": ("lf", "i"),
+}
+PROGRAM_LONGS = {"awk": ("--source", "--file", "--assign", "--field-separator", "--include", "--load", "--exec"), "sed": ("--expression", "--file", "--line-length"),
+                 "ruby": ("--encoding",), "perl": (), "python": ("--check-hash-based-pycs",)}   # the long options that take the next word when no = gives the value
+PROGRAM_SPECIAL = re.compile(r"[\s;|&<>()$`\"'\\]")           # what a path a program writes cannot hold and be one plain word of a shell line
+
+
+def interpreter_of(prog):
+    """The language of the program word prog whose program text the guard reads: "perl", "ruby", "python", "awk", "sed", or None."""
+    for lang, pattern in (("perl", r"perl[0-9.]*"), ("ruby", r"ruby[0-9.]*"), ("python", r"python[0-9.]*")):
+        if re.fullmatch(pattern, prog):
+            return lang
+    return "awk" if prog in AWKS else "sed" if prog in SEDS else None
+
+
+def program_words(lang, words):
+    """[(text, expands)] of the program texts an interpreter of the language lang is given among its words (lex words, its redirections taken out): perl's
+    -e and -E and ruby's -e, each of them, the value stuck to the letter or the next word, in a cluster such as -ne too; python's -c; awk's -e and
+    --source texts, and its program, the first word that is no option, unless -f, -E or --file gives a program file; sed's -e and --expression scripts, or
+    its first word that is no option unless -f gives the script. Empty when the program is a file. The value of an option that takes one is passed over
+    (PROGRAM_OPTS, PROGRAM_LONGS: perl -I DIR, awk -v NAME=VALUE, sed -l N); an option the tables do not know is read as taking none."""
+    takes, glued = PROGRAM_OPTS[lang]
+    out, k, files, first = [], 0, False, None
+    while k < len(words):
+        tick()
+        t, x = words[k]
+        k += 1
+        if t == "--":
+            if lang in ("awk", "sed") and k < len(words) and first is None and not out:
+                first = words[k]
+                out.append(first)
+            break
+        if t.startswith("--") and len(t) > 2:
+            name, eq, value = t.partition("=")
+            if name in PROGRAM_LONGS[lang] and not eq and k < len(words):
+                value, x, k = words[k][0], words[k][1], k + 1
+            if name in ("--source", "--expression"):
+                out.append((value, x))
+            files = files or name in ("--file", "--exec")
+            continue
+        if t.startswith("-") and len(t) > 1:
+            for j, c in enumerate(t[1:], 1):
+                rest = t[j + 1:]
+                if (c == "e" and lang != "python") or (c == "E" and lang == "perl") or (c == "c" and lang == "python"):
+                    if rest:
+                        out.append((rest, x))
+                    elif k < len(words):
+                        out.append(words[k])
+                        k += 1
+                    if lang == "python":
+                        return out                            # python -c CMD: the words after it are the program's arguments
+                    break
+                if c in takes:
+                    files = files or c == "f" or (lang == "awk" and c == "E")
+                    k += 0 if rest else 1
+                    break
+                if lang == "python" and c == "m":
+                    return out
+                if c in glued:
+                    break
+            continue
+        if lang in ("perl", "ruby", "python"):
+            return out                                       # the first word that is no option: the program's file, or the first argument of a -e program
+        if first is None and not files and not out:
+            first = (t, x)
+            out.append(first)
+    if files and first is not None:
+        out.remove(first)                                    # awk -f FILE, sed -f FILE: the first word was a file to read, not the program
+    return out
+
+
+class Unread(Exception):
+    """A program text that runs a command or writes a file the guard cannot read: the reason, for the refusal."""
+
+
+@functools.cache
+def program_effects(lang, text):
+    """(command lines, reason or None) of a program text of the language lang: the shell command lines that stand for what it runs and writes, a command as
+    the program gives it to the shell, and for a file `: >> PATH` (written in place), `rm -rf -- PATH`, `mkdir -p -- PATH`, `mv|cp -r|ln|ln -s -- A B`
+    (as_effect), judged as a string handed to a shell is; and, when the program runs or writes something whose command or path is no literal the guard
+    can read (a variable, an interpolated or joined string, code built while it runs), the reason. A program that runs and writes nothing gives
+    ([], None): the guard reads its literal calls, it does not run it (a barrier, not a sandbox)."""
+    try:
+        if lang == "sed":
+            return sed_effects(text), None
+        if lang == "awk":
+            return awk_effects(text), None
+        return code_effects(lang, text), None
+    except Unread as e:
+        return [], str(e)
+
+
+def shell_word(path):
+    """A path as one plain word of a shell line; Unread when it is empty or holds what a shell reads otherwise (a blank, a quote, a separator, $, a backtick)."""
+    if not path or PROGRAM_SPECIAL.search(path):
+        raise Unread("a path the guard cannot carry as one word (%r)" % path[:80])
+    return path
+
+
+def as_effect(kind, paths):
+    """The shell command lines of an effect of kind (write, remove, make; move, copy, link, symlink from the first path to the second) on literal paths."""
+    p = [shell_word(x) for x in paths]
+    if kind == "write":
+        return [": >> " + x for x in p]
+    if kind == "remove":
+        return ["rm -rf -- " + x for x in p]
+    if kind == "make":
+        return ["mkdir -p -- " + x for x in p]
+    return ["%s -- %s %s" % ({"move": "mv", "copy": "cp -r", "link": "ln", "symlink": "ln -s"}[kind], p[0], p[1])]
+
+
+def sed_effects(script):
+    """The effects of a sed script (program_effects), read command by command as GNU sed reads it: e COMMAND runs COMMAND, w FILE and W FILE and the w
+    flag of s write FILE; e without a command and the e flag of s run the pattern space, which cannot be read. A script that does not parse cannot be read."""
+    out, k, n, depth = [], 0, len(script), 0
+    bad = "a sed script the guard cannot read"
+
+    def to_eol(k):
+        e = script.find("\n", k)
+        return (script[k:], n) if e < 0 else (script[k:e], e)
+
+    def delimited(k, d):
+        while k < n and script[k] != d:
+            if script[k] == "\n" and d != "\n":
+                break
+            k += 2 if script[k] == "\\" else 1
+        if k >= n or script[k] != d:
+            raise Unread(bad)
+        return k + 1
+
+    def address(k):
+        if k < n and script[k].isdigit():
+            while k < n and (script[k].isdigit() or script[k] == "~"):
+                k += 1
+        elif k < n and script[k] == "$":
+            k += 1
+        elif k < n and script[k] in "/\\":
+            d = "/" if script[k] == "/" else script[k + 1:k + 2]
+            k = delimited(k + (1 if script[k] == "/" else 2), d or "\n")
+            while k < n and script[k] in "IM":
+                k += 1
+        return k
+    while k < n:
+        tick()
+        if script[k] in " \t\n;":
+            k += 1
+            continue
+        if script[k] == "#":
+            k = to_eol(k)[1]
+            continue
+        k = address(k)
+        if k < n and script[k] == ",":
+            k = address(k + 1 + (k + 1 < n and script[k + 1] in "+~"))
+        while k < n and script[k] in " \t!":
+            k += 1
+        if k >= n:
+            raise Unread(bad)
+        c, k = script[k], k + 1
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+        elif c in "=dDgGhHlnNpPxzFqQL":
+            while k < n and script[k].isdigit():
+                k += 1
+        elif c in ":btTv":
+            while k < n and script[k] not in ";\n":
+                k += 1
+        elif c in "aic":
+            line, k = to_eol(k)
+            while line.endswith("\\") and k < n:              # a backslash at the end of the line goes on to the next
+                line, k = to_eol(k + 1)
+        elif c in "rR":
+            k = to_eol(k)[1]
+        elif c in "wW":
+            name, k = to_eol(k)
+            out += as_effect("write", [name.strip()])
+        elif c == "e":
+            cmd, k = to_eol(k)
+            if not cmd.strip():
+                raise Unread("sed's e command runs the pattern space, which the guard cannot read")
+            out.append(cmd.strip())
+        elif c in "sy" and k < n and script[k] not in "\n\\":
+            d = script[k]
+            k = delimited(delimited(k + 1, d), d)
+            while c == "s" and k < n and script[k] in "gpiImMe0123456789w":
+                if script[k] == "e":
+                    raise Unread("the e flag of sed's s command runs the pattern space, which the guard cannot read")
+                if script[k] == "w":
+                    name, k = to_eol(k + 1)
+                    out += as_effect("write", [name.strip()])
+                    break
+                k += 1
+        else:
+            raise Unread("%s (%s)" % (bad, c))
+    return out
+
+
+AWK_TOKEN = re.compile(r'(?:[ \t\r]|\\\n)*(?:(\n)|(#[^\n]*)|("(?:\\.|[^"\\\n])*")|([A-Za-z_]\w*)|(\d[\w.]*)|(\|\||\|&|&&|>>|>=|<=|==|!=|!~|\+\+|--|[-+*%^/]=|.))', re.S)
+AWK_REGEX_AFTER = {"print", "printf", "return", "in", "getline", "if", "while", "for", "do", "else"}   # words after which a / starts a regular expression
+
+
+def awk_tokens(text):
+    """[(kind, value)] of an awk program: "nl", "str" (its value), "id", "num", "re" (a regular expression), "op". A / starts a regular expression where an
+    operand cannot stand before it (at the start, after an operator other than ) or ], or after one of AWK_REGEX_AFTER)."""
+    out, k, n = [], 0, len(text)
+    while k < n:
+        tick()
+        m = AWK_TOKEN.match(text, k)
+        if not m or m.end() == k:
+            break
+        k = m.end()
+        nl, _, string, ident, num, op = m.groups()
+        if nl:
+            out.append(("nl", "\n"))
+        elif string:
+            out.append(("str", re.sub(r"\\(.)", lambda e: {"n": "\n", "t": "\t"}.get(e.group(1), e.group(1)), string[1:-1])))
+        elif ident:
+            out.append(("id", ident))
+        elif num:
+            out.append(("num", num))
+        elif op == "/" and (not out or out[-1][0] == "nl" or out[-1][0] == "op" and out[-1][1] not in (")", "]") or out[-1] in [("id", w) for w in AWK_REGEX_AFTER]):
+            j, cls = k, False                                  # a regular expression: to the / that no backslash escapes and no bracket holds
+            while j < n and (text[j] != "/" or cls) and text[j] != "\n":
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                cls = text[j] == "[" or (cls and text[j] != "]")
+                j += 1
+            if j >= n or text[j] != "/":
+                raise Unread("an awk program the guard cannot read")
+            out.append(("re", text[k:j]))
+            k = j + 1
+        elif op and op.strip():
+            out.append(("op", op))
+    return out
+
+
+def awk_effects(text):
+    """The effects of an awk program (program_effects): system(CMD), print|printf ... | CMD (and |&), CMD | getline run CMD; print|printf ... > FILE and
+    >> FILE write FILE. A command or a file that is no single string literal cannot be read."""
+    toks, out, printing, depth, k = awk_tokens(text), [], None, 0, 0
+
+    def literal(part, what):
+        part = [t for t in part if t[0] != "nl"]
+        if len(part) == 1 and part[0][0] == "str":
+            return part[0][1]
+        raise Unread("awk's %s with a value the guard cannot read" % what)
+    while k < len(toks):
+        tick()
+        kind, v = toks[k]
+        if kind == "id" and v in ("print", "printf"):
+            printing = depth                                   # the depth of the brackets the statement started at: a > or | there is a redirection
+        elif kind == "nl" or (kind == "op" and v in (";", "{", "}")):
+            printing = None
+        elif kind == "op" and v in ("(", "["):
+            depth += 1
+        elif kind == "op" and v in (")", "]"):
+            depth -= 1
+        elif kind == "id" and v == "system" and toks[k + 1:k + 2] == [("op", "(")]:
+            d, j = 0, k + 1
+            while j < len(toks):
+                d += toks[j][1] in ("(", "[") and toks[j][0] == "op"
+                d -= toks[j][1] in (")", "]") and toks[j][0] == "op"
+                if d == 0:
+                    break
+                j += 1
+            out.append(literal(toks[k + 2:j], "system()"))
+            k = j + 1
+            continue
+        elif kind == "op" and v in ("|", "|&") and (printing is None or depth != printing):    # CMD | getline: the command stands before the pipe
+            if k == 0 or toks[k + 1:k + 2] != [("id", "getline")]:
+                raise Unread("an awk pipe the guard cannot read")
+            out.append(literal(toks[k - 1:k], "| getline"))
+        elif kind == "op" and v in ("|", "|&", ">", ">>") and printing is not None and depth == printing:
+            j = k + 1                                          # print ... | CMD, print ... > FILE: the expression after it, to the end of the statement
+            while j < len(toks) and toks[j][0] != "nl" and toks[j] not in (("op", ";"), ("op", "}")):
+                j += 1
+            value = literal(toks[k + 1:j], "print %s" % v)
+            out += [value] if v in ("|", "|&") else as_effect("write", [value])
+            k = j
+            continue
+        k += 1
+    return out
+
+
+class TokenFail(Exception):
+    """A perl, ruby or python program that code_tokens cannot cut (a quote or a regular expression not closed, a heredoc): code_effects reads its words."""
+
+
+PERL_QUOTES = {"q", "qq", "qw", "qx", "m", "qr", "s", "tr", "y"}
+PAIRS = {"(": ")", "[": "]", "{": "}", "<": ">"}
+CODE_REGEX_AFTER = {"split", "grep", "map", "if", "unless", "and", "or", "not", "return", "while", "until", "when", "print", "push", "unshift", "x", "join",
+                    "elsif", "puts", "scan", "gsub", "sub", "match", "case"}   # words after which a / starts a regular expression (perl, ruby)
+CODE_OPS = ("**=", "...", "<=>", "||=", "&&=", "//=", "<<=", ">>=", "=>", "->", "::", "&&", "||", "//", "==", "!=", "<=", ">=", "=~", "!~", "..", "**", "++", "--",
+            "+=", "-=", "*=", "/=", ".=", "%=", "<<", ">>", "|=", "&=", "^=")
+PERL_VAR = re.compile(r"[$@%]#?(?:\{[^}]*\}|(?:::)?\w+(?:::\w+)*|\^\w|\W)")
+RUBY_VAR = re.compile(r"(?:\$(?:\w+|\W)|@@?\w+)")
+
+
+def delimited_text(text, k, close, open_=None):
+    """(the text from k to the close no backslash escapes, the index past it); brackets nest when open_ is given. TokenFail when nothing closes it."""
+    depth, j, n = 1, k, len(text)
+    while j < n:
+        c = text[j]
+        if c == "\\":
+            j += 2
+            continue
+        if open_ and c == open_:
+            depth += 1
+        elif c == close:
+            depth -= 1
+            if depth == 0:
+                return text[k:j], j + 1
+        j += 1
+    raise TokenFail()
+
+
+def interpolates(lang, body):
+    """True when the body of a double-quoted string takes a value from the program (perl's $x and @x, ruby's #{..}, #@x and #$x, a python f-string's {..})."""
+    if lang == "perl":
+        return bool(re.search(r"(?<!\\)(?:\\\\)*[$@](?=[\w{:$^!/\\])", body))
+    if lang == "ruby":
+        return bool(re.search(r"(?<!\\)(?:\\\\)*#[{@$]", body))
+    return bool(re.search(r"\{(?!\{)", body))
+
+
+def unescaped(body):
+    return re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t", "0": "\0"}.get(m.group(1), m.group(1)), body, flags=re.S)
+
+
+def code_tokens(lang, text):
+    """[(kind, value)] of a perl, ruby or python program: "id" (a name; perl's with ::), "var" (a perl or ruby variable), "str" (a string the program gives
+    as written: its value), "istr" (one that takes a value from the program), "list" (qw(..), %w(..): its words), "cmd" and "icmd" (a backtick, qx or %x
+    command, as written or taking a value), "num", "re", "subst" (perl's s///: its flags and replacement), "op" (a newline is one in ruby and python, where
+    it ends a statement). Comments are dropped. TokenFail when the text cannot be cut (a quote or a regular expression not closed, a heredoc)."""
+    out, k, n = [], 0, len(text)
+
+    def operand():
+        if not out:
+            return False
+        kind, v = out[-1]
+        return v in (")", "]", "}") if kind == "op" else not (kind == "id" and v in CODE_REGEX_AFTER)
+
+    def string(k, prefix=""):
+        """The string that starts at k (python: after its prefix): (token, the index past it)."""
+        q = text[k:k + 3] if lang == "python" and text[k:k + 3] in ("'''", '"""') else text[k]
+        if len(q) == 3:
+            e = text.find(q, k + 3)
+            if e < 0:
+                raise TokenFail()
+            body, end = text[k + 3:e], e + 3
+        else:
+            body, end = delimited_text(text, k + 1, q)
+        if lang == "python":
+            raw, f = "r" in prefix.lower(), "f" in prefix.lower()
+            return ("istr" if f and interpolates(lang, body) else "str", body if raw else unescaped(body)), end
+        if q == "'":
+            return ("str", re.sub(r"\\([\\'])", r"\1", body)), end
+        if q == "`":
+            return ("icmd" if interpolates(lang, body) else "cmd", body), end
+        return ("istr" if interpolates(lang, body) else "str", unescaped(body)), end
+    while k < n:
+        tick()
+        c = text[k]
+        if c == "\n" and lang != "perl":
+            out.append(("op", "\n"))
+            k += 1
+        elif c.isspace():
+            k += 1
+        elif c == "#":
+            e = text.find("\n", k)
+            k = n if e < 0 else e
+        elif lang == "perl" and c in "$@%" and not (c == "%" and operand()) or lang == "ruby" and c in "$@":
+            m = (PERL_VAR if lang == "perl" else RUBY_VAR).match(text, k)
+            if not m:
+                raise TokenFail()
+            out.append(("var", m.group()))
+            k = m.end()
+        elif c.isalpha() or c == "_":
+            m = re.compile(r"[A-Za-z_]\w*(?:::\w+)*" if lang == "perl" else r"[A-Za-z_]\w*[?!]?").match(text, k)
+            word, k = m.group(), m.end()
+            if lang == "python" and word.lower() in ("r", "b", "u", "f", "rb", "br", "fr", "rf") and k < n and text[k] in "'\"":
+                tok, k = string(k, word)
+                out.append(tok)
+                continue
+            if lang == "perl" and word in PERL_QUOTES:
+                j = k
+                while j < n and text[j] in " \t":
+                    j += 1
+                d = text[j:j + 1]
+                if d and not d.isalnum() and d not in "_,;)=" and not (j > k and d == "#"):
+                    close = PAIRS.get(d, d)
+                    body, k = delimited_text(text, j + 1, close, d if d in PAIRS else None)
+                    if word in ("s", "tr", "y"):
+                        if d in PAIRS:
+                            while k < n and text[k].isspace():
+                                k += 1
+                            d2 = text[k:k + 1]
+                            if not d2:
+                                raise TokenFail()
+                            repl, k = delimited_text(text, k + 1, PAIRS.get(d2, d2), d2 if d2 in PAIRS else None)
+                        else:
+                            repl, k = delimited_text(text, k, close)
+                        flags = re.match(r"[a-zA-Z]*", text[k:]).group()
+                        k += len(flags)
+                        out.append(("subst", (flags, repl) if word == "s" else ("", "")))
+                        continue
+                    k += len(re.match(r"[a-zA-Z]*", text[k:]).group()) if word in ("m", "qr") else 0
+                    out.append(("str", re.sub(r"\\([\\%s])" % re.escape(close), r"\1", body)) if word == "q" else
+                               ("istr" if interpolates(lang, body) else "str", unescaped(body)) if word == "qq" else
+                               ("list", body.split()) if word == "qw" else
+                               ("icmd" if d != "'" and interpolates(lang, body) else "cmd", body) if word == "qx" else ("re", body))
+                    continue
+            if word in ("__END__", "__DATA__"):
+                break
+            out.append(("id", word))
+        elif c.isdigit():
+            m = re.compile(r"\d[\w.]*").match(text, k)
+            out.append(("num", m.group()))
+            k = m.end()
+        elif c in "'\"" or (c == "`" and lang != "python"):
+            tok, k = string(k)
+            out.append(tok)
+        elif lang == "ruby" and c == "%" and not operand() and re.match(r"%[qQwWxriIs]?[^\w\s]", text[k:k + 3]):
+            m = re.compile(r"%([qQwWxriIs]?)([^\w\s])").match(text, k)
+            close = PAIRS.get(m.group(2), m.group(2))
+            body, k = delimited_text(text, m.end(), close, m.group(2) if m.group(2) in PAIRS else None)
+            t = m.group(1)
+            out.append(("str", body) if t == "q" else ("list", body.split()) if t in ("w", "i") else ("re", body) if t == "r" else
+                       ("icmd" if interpolates(lang, body) else "cmd", body) if t == "x" else ("istr" if interpolates(lang, body) else "str", unescaped(body)))
+        elif c == "/" and lang != "python" and not operand():
+            body, k = delimited_text(text, k + 1, "/")
+            k += len(re.match(r"[a-zA-Z]*", text[k:]).group())
+            out.append(("re", body))
+        elif c == "<" and lang != "python" and not operand() and re.match(r"<<[~-]?[\"'A-Za-z_]", text[k:k + 4]):
+            raise TokenFail()                                  # a heredoc
+        else:
+            op = next((o for o in CODE_OPS if text.startswith(o, k)), c)
+            out.append(("op", op))
+            k += len(op)
+    return out
+
+
+# What a call does: ("run",) runs its command; ("open", HOW) opens a file or a pipe; (EFFECT, "first"|"all"|"two") changes the path that is its first argument,
+# every path among its arguments, or from its first to its second (EFFECT: write, remove, make, move, copy, link, symlink, as as_effect); ("unread",) runs or
+# writes in a way the guard does not read.
+PERL_CALLS = {"system": ("run",), "exec": ("run",), "readpipe": ("run",), "syscall": ("unread",), "open": ("open", "perl"), "sysopen": ("unread",),
+              "unlink": ("remove", "all"), "rmdir": ("remove", "all"), "mkdir": ("make", "first"), "chmod": ("write", "all"), "chown": ("write", "all"),
+              "utime": ("write", "all"), "truncate": ("write", "first"), "rename": ("move", "two"), "link": ("link", "two"), "symlink": ("symlink", "two"),
+              "copy": ("copy", "two"), "cp": ("copy", "two"), "move": ("move", "two"), "mv": ("move", "two"), "make_path": ("make", "all"), "mkpath": ("make", "all"),
+              "remove_tree": ("remove", "all"), "rmtree": ("remove", "all"), "dbmopen": ("unread",), "tie": ("unread",), "open2": ("unread",), "open3": ("unread",)}
+RUBY_CALLS = {"system": ("run",), "exec": ("run",), "spawn": ("run",), "IO.popen": ("run",), "Process.spawn": ("run",), "PTY.spawn": ("run",), "Kernel.system": ("run",),
+              "Kernel.exec": ("run",), "Kernel.spawn": ("run",), "syscall": ("unread",), "open": ("open", "ruby"), "Kernel.open": ("open", "ruby"),
+              "File.open": ("open", "ruby"), "File.new": ("open", "ruby"), "IO.sysopen": ("open", "ruby"), "IO.read": ("open", "ruby-read"),
+              "IO.readlines": ("open", "ruby-read"), "IO.foreach": ("open", "ruby-read"), "IO.binread": ("open", "ruby-read"), "File.write": ("write", "first"),
+              "File.binwrite": ("write", "first"), "IO.write": ("write", "first"), "IO.binwrite": ("write", "first"), "File.truncate": ("write", "first"),
+              "File.chmod": ("write", "all"), "File.lchmod": ("write", "all"), "File.chown": ("write", "all"), "File.lchown": ("write", "all"), "File.utime": ("write", "all"),
+              "File.delete": ("remove", "all"), "File.unlink": ("remove", "all"), "Dir.rmdir": ("remove", "all"), "Dir.delete": ("remove", "all"),
+              "Dir.unlink": ("remove", "all"), "Dir.mkdir": ("make", "first"), "File.rename": ("move", "two"), "File.link": ("link", "two"), "File.symlink": ("symlink", "two")}
+RUBY_FILEUTILS = {"rm": "remove", "rm_f": "remove", "rm_r": "remove", "rm_rf": "remove", "remove": "remove", "rmtree": "remove", "rmdir": "remove",
+                  "remove_dir": "remove", "remove_file": "remove", "remove_entry": "remove", "mkdir": "make", "mkdir_p": "make", "makedirs": "make", "mkpath": "make",
+                  "touch": "write", "chmod": "write", "chmod_R": "write", "chown": "write", "chown_R": "write", "mv": "move", "move": "move", "cp": "copy",
+                  "cp_r": "copy", "copy": "copy", "copy_file": "copy", "copy_entry": "copy", "install": "copy", "ln": "link", "link": "link", "ln_s": "symlink",
+                  "ln_sf": "symlink", "symlink": "symlink"}
+PYTHON_CALLS = {"os.system": ("run",), "os.popen": ("run",), "pty.spawn": ("run",), "platform.popen": ("run",), "open": ("open", "python"), "io.open": ("open", "python"),
+                "codecs.open": ("open", "python"), "gzip.open": ("open", "python"), "bz2.open": ("open", "python"), "lzma.open": ("open", "python"),
+                "os.open": ("open", "os"), "os.remove": ("remove", "first"), "os.unlink": ("remove", "first"), "os.rmdir": ("remove", "first"),
+                "os.removedirs": ("remove", "first"), "shutil.rmtree": ("remove", "first"), "os.mkdir": ("make", "first"), "os.makedirs": ("make", "first"),
+                "os.truncate": ("write", "first"), "os.chmod": ("write", "first"), "os.lchmod": ("write", "first"), "os.chown": ("write", "first"),
+                "os.lchown": ("write", "first"), "os.utime": ("write", "first"), "os.mkfifo": ("write", "first"), "os.mknod": ("write", "first"),
+                "sqlite3.connect": ("write", "first"), "os.rename": ("move", "two"), "os.renames": ("move", "two"), "os.replace": ("move", "two"),
+                "shutil.move": ("move", "two"), "os.link": ("link", "two"), "os.symlink": ("symlink", "two"), "shutil.copy": ("copy", "two"),
+                "shutil.copy2": ("copy", "two"), "shutil.copyfile": ("copy", "two"), "shutil.copytree": ("copy", "two"), "shutil.chown": ("write", "first"),
+                "shutil.make_archive": ("unread",), "shutil.unpack_archive": ("unread",), "shutil.copymode": ("unread",), "shutil.copystat": ("unread",)}
+PYTHON_RUNS = ("os.exec", "os.spawn", "os.posix_spawn")     # every function of these names runs a command
+SUBPROCESS_RUNS = {"run", "call", "check_call", "check_output", "Popen", "getoutput", "getstatusoutput"}
+PYTHON_PATH_METHODS = {"write_text": "write", "write_bytes": "write", "touch": "write", "chmod": "write", "unlink": "remove", "rmdir": "remove", "mkdir": "make",
+                       "rename": "move", "symlink_to": "symlink", "hardlink_to": "link", "open": "open", "extractall": "unread", "extract": "unread"}   # .METHOD(..) of a path
+DYNAMIC = {"perl": {"syscall"},
+           "ruby": {"eval", "instance_eval", "class_eval", "module_eval", "instance_exec", "class_exec", "send", "public_send", "__send__", "method",
+                    "define_method", "const_get", "binding", "ObjectSpace"},
+           "python": {"exec", "eval", "compile", "__import__", "importlib", "getattr", "globals", "vars", "__builtins__", "ctypes", "runpy", "pickle", "marshal"}}
+SUBPROCESS_KWARGS = {"shell", "check", "text", "capture_output", "universal_newlines", "stdout", "stderr", "stdin", "timeout", "encoding", "errors", "bufsize",
+                     "close_fds", "input", "start_new_session"}   # the keywords of a subprocess call that change neither the command nor where it runs (cwd= does)
+STATEMENT_END = {"or", "and", "if", "unless", "while", "until", "do", "foreach", "for"}   # perl and ruby: the words that end the arguments of a call without ( )
+
+
+def code_effects(lang, text):
+    """The effects of a perl, ruby or python program (program_effects), its calls read with their arguments (CodeReader). A program that cannot be cut into
+    tokens cannot be read when a name of a call that runs or writes, or a backtick, is among its words; with none it runs and writes nothing."""
+    try:
+        toks = code_tokens(lang, text)
+    except TokenFail:
+        names = {n.split(".")[-1].split("::")[-1] for n in (PERL_CALLS if lang == "perl" else RUBY_CALLS if lang == "ruby" else PYTHON_CALLS)} | DYNAMIC[lang]
+        words = set(re.findall(r"[A-Za-z_]\w*", text))
+        if "`" in text or words & (names | {"subprocess", "FileUtils", "shutil", "Open3", "eval", "qx", "IPC", "pathlib", "Path"}):
+            raise Unread("a %s program the guard cannot cut into words, which may run or write something" % lang)
+        return []
+    return CodeReader(lang, toks).effects()
+
+
+class CodeReader:
+    """The calls of a tokenized perl, ruby or python program read with their arguments (code_effects): what each runs and writes, as shell lines."""
+
+    def __init__(self, lang, toks):
+        self.lang, self.toks, self.out, self.alias, self.star = lang, toks, [], {}, set()
+        if lang == "python":
+            self.imports()
+
+    def imports(self):
+        """python's import X [as Y] and from X import A [as B] (or *): what each local name stands for (alias), and the modules imported whole (star)."""
+        t, k = self.toks, 0
+        while k < len(t):
+            if t[k] in (("id", "import"), ("id", "from")) and (k == 0 or t[k - 1][0] == "op" and t[k - 1][1] in (";", "\n", ":")):
+                j = k
+                while j < len(t) and not (t[j][0] == "op" and t[j][1] in (";", "\n")):
+                    j += 1
+                stmt, k = t[k:j], j
+                at = stmt.index(("id", "import")) if ("id", "import") in stmt else len(stmt)
+                module = "".join(v for _, v in stmt[1:at]) if stmt[0] == ("id", "from") else ""
+                groups, cur = [], []
+                for tok in stmt[at + 1:]:
+                    if tok == ("op", ","):
+                        groups.append(cur)
+                        cur = []
+                    elif tok == ("op", "*"):
+                        self.star.add(module)
+                    elif tok[0] == "id" or tok == ("op", "."):
+                        cur.append(tok[1])
+                for g in groups + [cur]:
+                    cut = g.index("as") if "as" in g else len(g)
+                    dotted, local = "".join(g[:cut]), (g[cut + 1] if cut + 1 < len(g) else None)
+                    if dotted and module:
+                        self.alias[local or dotted] = module + "." + dotted
+                    elif dotted and local:
+                        self.alias[local] = dotted
+            k += 1
+
+    def name_at(self, k):
+        """(the dotted name of the call whose first word is at k, the index past it): ruby's :: and python's . joined; python's through its imports."""
+        t, parts, j = self.toks, [self.toks[k][1]], k + 1
+        while self.lang != "perl" and j + 1 < len(t) and t[j] in (("op", "."), ("op", "::")) and t[j + 1][0] == "id":
+            parts.append(t[j + 1][1])
+            j += 2
+        if self.lang == "perl":
+            return re.sub(r"^(?:CORE::GLOBAL::|CORE::|File::Copy::|File::Path::|POSIX::)", "", parts[0]), j
+        if self.lang == "python":
+            if parts[0] in self.alias:
+                parts = self.alias[parts[0]].split(".") + parts[1:]
+            elif len(parts) == 1:
+                parts = next((m.split(".") + parts for m in self.star if self.kind_of(m + "." + parts[0])), parts)
+        return ".".join(parts), j
+
+    def kind_of(self, name):
+        if self.lang == "perl":
+            return ("unread",) if name.startswith("IPC::") else PERL_CALLS.get(name)
+        if self.lang == "ruby":
+            if name.startswith("Open3."):
+                return ("run",)
+            if name.startswith("FileUtils."):
+                return (RUBY_FILEUTILS[name[10:]], "all") if name[10:] in RUBY_FILEUTILS else ("unread",)
+            return RUBY_CALLS.get(name)
+        if name.startswith(PYTHON_RUNS) or name.startswith("subprocess.") and name[11:] in SUBPROCESS_RUNS:
+            return ("run",)
+        return PYTHON_CALLS.get(name)
+
+    def arguments(self, j):
+        """(the arguments of a call whose name ends before j, each a list of tokens, the index past them), or (None, j) for a python name that is not called.
+        With ( they are what it holds; perl and ruby take them without one too, to the end of the statement (;, a ruby newline, an unmatched bracket, ||,
+        &&, ?, or a word of STATEMENT_END)."""
+        t, args, cur, depth = self.toks, [], [], 0
+        paren = j < len(t) and t[j] == ("op", "(")
+        if paren:
+            j += 1
+        elif self.lang == "python":
+            return None, j
+        while j < len(t):
+            tick()
+            kind, v = t[j]
+            if kind == "op" and v in ("(", "[", "{"):
+                depth += 1
+            elif kind == "op" and v in (")", "]", "}"):
+                if depth == 0:
+                    j += paren
+                    break
+                depth -= 1
+            elif depth == 0 and not paren and (kind == "op" and v in (";", "\n", "||", "&&", "?") or kind == "id" and v in STATEMENT_END):
+                break
+            if depth == 0 and kind == "op" and (v == "," or v == "=>" and self.lang == "perl"):
+                args.append(cur)
+                cur = []
+            else:
+                cur.append(t[j])
+            j += 1
+        if cur:
+            args.append(cur)
+        return args, j
+
+    @staticmethod
+    def value(arg):
+        """What an argument is: ("str", V); ("num",) for a number (or undef, None, nil); ("list", [V..]) for a list of strings; ("kw", NAME, VALUE) for python's
+        NAME=VALUE or ruby's NAME: VALUE; ("other",) for anything else (a variable, an expression, a call)."""
+        if len(arg) >= 3 and arg[0][0] == "id" and arg[1] in (("op", "="), ("op", ":")):
+            return ("kw", arg[0][1], CodeReader.value(arg[2:]))
+        if len(arg) == 1:
+            kind, v = arg[0]
+            if kind in ("str", "list"):
+                return (kind, v)
+            if kind == "num" or (kind == "id" and v in ("undef", "None", "nil")):
+                return ("num",)
+        if len(arg) >= 2 and arg[0] in (("op", "["), ("op", "(")) and arg[-1] in (("op", "]"), ("op", ")")):
+            inner = [x for x in arg[1:-1] if x != ("op", "\n")]
+            if inner and inner[-1] == ("op", ","):
+                inner = inner[:-1]
+            if all(x[0] == "str" for x in inner[::2]) and all(x == ("op", ",") for x in inner[1::2]):
+                return ("list", [x[1] for x in inner[::2]])
+        return ("other",)
+
+    def effects(self):
+        t, k, lang = self.toks, 0, self.lang
+        while k < len(t):
+            tick()
+            kind, v = t[k]
+            prev = t[k - 1] if k else ("op", ";")
+            nxt = t[k + 1] if k + 1 < len(t) else ("op", ";")
+            if lang == "python" and (kind, v) in (("id", "import"), ("id", "from")) and prev[0] == "op" and prev[1] in (";", "\n", ":"):
+                while k < len(t) and t[k] not in (("op", ";"), ("op", "\n")):
+                    k += 1                                    # an import names, it calls nothing (imports() reads it)
+                continue
+            if kind == "cmd":
+                self.out.append(v)
+            elif kind == "icmd":
+                raise Unread("a %s backtick command that takes a value from the program" % lang)
+            elif kind == "subst" and v[0].count("e") >= 2:
+                raise Unread("perl's s///ee runs the text its replacement makes as code")
+            elif kind == "subst" and "e" in v[0]:
+                self.out += code_effects("perl", v[1])
+            elif lang == "perl" and kind == "op" and (v == "&" and prev[0] not in ("var", "num", "str", "id") and prev[1] not in (")", "]", "}") and nxt[0] == "var"
+                                                      or v == "&" and nxt == ("op", "{") or v == "->" and (nxt[0] == "var" or nxt == ("op", "("))):
+                raise Unread("a perl call through a reference the guard cannot read")
+            elif lang == "python" and kind == "op" and v == "." and nxt[0] == "id" and nxt[1] in PYTHON_PATH_METHODS and t[k + 2:k + 3] == [("op", "(")]:
+                k = self.path_method(k)
+                continue
+            elif kind == "id":
+                if v in DYNAMIC[lang] and (lang == "ruby" or prev != ("op", ".")) or lang == "perl" and v == "eval" and nxt != ("op", "{"):
+                    raise Unread("%s's %s runs code the program builds" % (lang, v))
+                if prev in (("op", "."), ("op", "->"), ("op", "::")) or (lang != "python" and nxt in (("op", "=>"), ("op", ":"))) or (prev == ("op", "{") and nxt == ("op", "}")):
+                    k += 1
+                    continue                                  # a method of another object (x.open), a hash key (open => 1, open: 1, $h{open})
+                name, j = self.name_at(k)
+                what = self.kind_of(name)
+                if what:
+                    args, j = self.arguments(j)
+                    if args is None:
+                        raise Unread("python's %s named and not called, which the guard does not follow" % name)
+                    self.call(name, what, args)
+                    k = j
+                    continue
+            k += 1
+        return self.out
+
+    def call(self, name, what, args):
+        vals = [self.value(a) for a in args]
+        pos, kws = [a for a in vals if a[0] != "kw"], {a[1]: a[2] for a in vals if a[0] == "kw"}
+        if what[0] == "unread":
+            raise Unread("%s's %s runs or writes in a way the guard does not read" % (self.lang, name))
+        if what[0] == "run":
+            return self.run(name, pos, kws)
+        if what[0] == "open":
+            return self.open_(name, what[1], args, pos, kws)
+        effect, how = what
+        paths = []
+        for a in pos[:1] if how == "first" else pos[:2] if how == "two" else pos:
+            if a[0] == "str":
+                paths.append(a[1])
+            elif a[0] == "list":
+                paths += a[1]
+            elif a[0] != "num" or how != "all":
+                raise Unread("%s's %s with a path the guard cannot read" % (self.lang, name))
+        if not paths or (how == "two" and len(paths) < 2):
+            raise Unread("%s's %s with a path the guard cannot read" % (self.lang, name))
+        self.out += as_effect(effect, paths)
+
+    def run(self, name, pos, kws):
+        cwd = ""
+        for key, v in kws.items():
+            if key == "cwd" and v[0] == "str":
+                cwd = "cd %s && " % shell_word(v[1])
+            elif key not in SUBPROCESS_KWARGS:
+                raise Unread("%s's %s with %s=, which the guard does not read" % (self.lang, name, key))
+        if self.lang == "python" and name.startswith(PYTHON_RUNS):    # os.execvp(FILE, ARGS), os.execl(PATH, ARG0, ARG1 ...): the arguments are the command
+            lists, strs = [a for a in pos if a[0] == "list"], [a[1] for a in pos if a[0] == "str"]
+            if lists and len(lists) == 1:
+                return self.out.append(cwd + shlex.join(lists[0][1]))
+            if not lists and len(strs) >= 2 and len(strs) == len(pos):
+                return self.out.append(cwd + shlex.join(strs[1:]))
+            raise Unread("python's %s with a command the guard cannot read" % name)
+        if pos and pos[0][0] == "list" and len(pos) == 1:
+            return self.out.append(cwd + shlex.join(pos[0][1]))
+        if pos and all(a[0] == "str" for a in pos):
+            return self.out.append(cwd + (pos[0][1] if len(pos) == 1 else shlex.join(a[1] for a in pos)))
+        raise Unread("%s's %s with a command the guard cannot read" % (self.lang, name))
+
+    def open_(self, name, how, args, pos, kws):
+        if how == "perl":                                     # open FH, SPEC; open FH, MODE, PATH [, LIST]
+            spec = pos[1:]
+            if not spec or spec[0][0] != "str":
+                raise Unread("perl's open with a mode or a file the guard cannot read")
+            mode = spec[0][1].strip()
+            if len(spec) == 1:                                # two arguments: the mode is in the text, before the name (or a | before or after a command)
+                if mode.startswith("|") or mode.endswith("|"):
+                    cmd = mode.strip("|").strip()
+                    if cmd in ("", "-"):
+                        raise Unread("perl's open of a fork, which the guard does not read")
+                    return self.out.append(cmd)
+                m = re.match(r"^(\+?>>?|\+<)\s*(.*)$", mode)
+                if m and not m.group(2).startswith("&"):
+                    self.out += as_effect("write", [m.group(2).strip()])
+                return
+            if "|" in mode:
+                rest = spec[1:]
+                if all(a[0] == "str" for a in rest):
+                    return self.out.append(rest[0][1] if len(rest) == 1 else shlex.join(a[1] for a in rest))
+                raise Unread("perl's open of a pipe to a command the guard cannot read")
+            if re.match(r"^(\+?>|\+<)", mode) and "&" not in mode:
+                if spec[1][0] != "str":
+                    raise Unread("perl's open for writing of a path the guard cannot read")
+                self.out += as_effect("write", [spec[1][1]])
+            return
+        if how == "os":                                       # os.open(PATH, FLAGS): written with O_WRONLY, O_RDWR, O_CREAT, O_TRUNC or O_APPEND
+            flags = args[1] if len(args) > 1 else []
+            names = [v for kind, v in flags if kind == "id" and v != "os"]
+            if any(not re.fullmatch(r"O_[A-Z_]+", x) for x in names) or any(kind not in ("id", "op") for kind, _ in flags):
+                raise Unread("os.open with flags the guard cannot read")
+            if any(re.search(r"O_(WRONLY|RDWR|CREAT|TRUNC|APPEND)", x) for x in names):
+                if not pos or pos[0][0] != "str":
+                    raise Unread("os.open for writing of a path the guard cannot read")
+                self.out += as_effect("write", [pos[0][1]])
+            return
+        first = pos[0] if pos else kws.get("file", ("other",))
+        if how in ("ruby", "ruby-read") and first[0] == "str" and first[1].lstrip().startswith("|"):
+            return self.out.append(first[1].lstrip()[1:].strip())
+        if how == "ruby-read" or how == "ruby" and name in ("open", "Kernel.open"):
+            if first[0] != "str":
+                raise Unread("ruby's %s of a name the guard cannot read (a | at its start runs a command)" % name)
+            if how == "ruby-read":
+                return
+        mode = pos[1] if len(pos) > 1 else kws.get("mode", ("str", "r"))
+        if mode[0] != "str":
+            raise Unread("%s's %s with a mode the guard cannot read" % (self.lang, name))
+        if re.search(r"[wax+]", mode[1]):
+            if first[0] != "str":
+                raise Unread("%s's %s for writing of a path the guard cannot read" % (self.lang, name))
+            self.out += as_effect("write", [first[1]])
+
+    def path_method(self, k):
+        """pathlib.Path(LITERAL).METHOD(..) at the . at k (PYTHON_PATH_METHODS): what the method does to the path; on any other receiver the path cannot be
+        read, but for .open() that reads. The index past the call."""
+        t, method = self.toks, self.toks[k + 1][1]
+        args, j = self.arguments(k + 2)
+        vals = [self.value(a) for a in args or []]
+        path = None
+        if t[k - 1] == ("op", ")"):
+            d, s = 0, k - 1                                   # the ( that the ) before the . closes, and the name before it
+            while s >= 0:
+                d += t[s] == ("op", ")")
+                d -= t[s] == ("op", "(")
+                if d == 0:
+                    break
+                s -= 1
+            inner = t[s + 1:k - 1]
+            head = t[s - 1][1] if s >= 1 and t[s - 1][0] == "id" else ""
+            if head in ("Path", "PosixPath", "PurePath") and len(inner) == 1 and inner[0][0] == "str":
+                path = inner[0][1]
+        effect = PYTHON_PATH_METHODS[method]
+        if effect == "open":
+            mode = next((a for a in vals if a[0] != "kw"), None) or next((a[2] for a in vals if a[0] == "kw" and a[1] == "mode"), ("str", "r"))
+            if mode[0] != "str" or re.search(r"[wax+]", mode[1]):
+                if path is None or mode[0] != "str":
+                    raise Unread("python's .open() for writing of a path or with a mode the guard cannot read")
+                self.out += as_effect("write", [path])
+            return j
+        if path is None or effect == "unread":
+            raise Unread("python's .%s() of a path the guard cannot read" % method)
+        if effect in ("move", "symlink", "link"):
+            target = vals[:1]
+            if not target or target[0][0] != "str":
+                raise Unread("python's .%s() to a path the guard cannot read" % method)
+            self.out += as_effect(effect, [target[0][1], path] if effect in ("symlink", "link") else [path, target[0][1]])
+            return j
+        self.out += as_effect(effect, [path])
+        return j
+
+
+def simple_commands(text):
+    """The simple commands of a line as the shell cuts it: at every ; & | and newline, and at the ( and ) of a group, that no quote, backslash or
+    substitution ($( ), <( ), >( )) holds."""
+    out, start, k, quote, stack, subs, n = [], 0, 0, "", [], 0, len(text)
+    while k < n:
+        if not k % 4096:
+            tick()
+        c = text[k]
+        if quote == "'":
+            quote = "" if c == "'" else quote
+        elif c == "\\":
+            k += 2
+            continue
+        elif quote == '"':
+            quote = "" if c == '"' else quote
+        elif c in "'\"":
+            quote = c
+        elif c == "(":
+            sub = text[k - 1:k] in ("$", "<", ">")
+            stack.append(sub)
+            subs += sub
+            if not subs:
+                out.append(text[start:k])
+                start = k + 1
+        elif c == ")" and stack and stack[-1]:
+            stack.pop()
+            subs -= 1
+        elif c in ";&|\n)" and not subs:
+            if c == ")" and stack:
+                stack.pop()
+            out.append(text[start:k])
+            start = k + 1
+        k += 1
+    out.append(text[start:])
+    return [x.strip() for x in out if x.strip()]
+
+
+def command_key(text):
+    """The text of a simple command up to its first ; & | or newline, whatever the quotes, without the ( and { a group opens it with: what the plain cut
+    of the line makes its first segment."""
+    return re.split(r"[;&|\n]", text, maxsplit=1)[0].strip().lstrip("({ \t").strip()
+
+
+@functools.lru_cache(maxsize=64)
+def line_commands(command):
+    """{command_key: [simple commands]} of a line and of the text of each substitution in it (simple_commands): where program_strings finds the whole
+    program text of a segment that the plain cut ended early."""
+    index = {}
+    for text in [command] + substitutions(command):
+        for sc in simple_commands(text):
+            index.setdefault(command_key(sc), []).append(sc.lstrip("({ \t"))
+    return index
+
+
+def program_strings(command, seg):
+    """[(text, readable, what)] as handed_strings gives them, for the program text that the interpreter of the segment seg (perl, ruby, python, awk, sed:
+    interpreter_of) is given on its command line: a command line for each command it runs and for each file it writes (program_effects), readable True;
+    and the reason, readable None, for a program that runs or writes something the guard cannot read, or one a command substitution of the outer shell
+    builds. The line is cut at every separator whatever the quotes, which cuts a program such as `perl -e 'a; b'`: the program is read from each whole
+    simple command of the line that the segment starts (line_commands), or from the segment itself when none does."""
+    toks, i = parsed(seg)
+    if i >= len(toks) or interpreter_of(os.path.basename(toks[i])) is None:
+        return []
+    out = []
+    for text in dict.fromkeys(line_commands(command).get(command_key(seg)) or [seg.lstrip("({ \t")]):
+        out += command_program(text)
+    return list(dict.fromkeys(out))
+
+
+@functools.cache
+def command_program(text):
+    """program_strings of one simple command: [(text, readable, what)] of the program texts its interpreter is given (cleared with each call)."""
+    words = list(lex(text))
+    names = [w for w, _ in words]
+    j = skip_wrappers(list(names))[0]
+    prog = os.path.basename(names[j]) if j < len(names) else ""
+    lang, what = interpreter_of(prog), "%s's program text" % prog
+    if lang is None or (lang == "sed" and "--sandbox" in names):
+        return []
+    out, plain, k = [], [], j + 1
+    while k < len(words):
+        t = words[k][0]
+        if LEADING_REDIR.match(t):
+            k += 2 if BARE_REDIR.match(t) else 1
+            continue
+        plain.append(words[k])
+        k += 1
+    for body, x in program_words(lang, plain):
+        if x and ("$(" in body or "`" in body):
+            out.append(("%s is built by a command substitution" % what, None, what))
+            continue
+        texts, why = program_effects(lang, body)
+        if why:
+            out.append((why, None, what))
+        out += [(c, True, what) for c in texts]
+    return list(dict.fromkeys(out))
 
 
 # --- a shell that reads its program from its standard input or from a file the line writes (sh -s, bash <<< TEXT, echo TEXT | sh, . /dev/stdin)
@@ -6665,7 +7581,8 @@ def clear_caches():
     _HOLD[0] = HOLD_DIRS
     for cache in (_RESOURCE_DIRS, _ROOTS, _KEY_DIRS, _STATE):          # read from the library, the environment and the state: a judge that outlives one call must not keep them
         cache.clear()
-    for f in (line_assignments, real_dir, resolve, run_like, in_a_clone, run_dir, protected, key_named, ability_of, run_class, brace_expand, run_tmps, tmp_run, pass_writes):
+    for f in (line_assignments, real_dir, resolve, run_like, in_a_clone, run_dir, protected, key_named, ability_of, run_class, brace_expand, run_tmps, tmp_run, pass_writes,
+              command_program, program_effects):
         f.cache_clear()
 
 
