@@ -22,6 +22,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A `review.scrub` list runs through a fixed executable with its words as arguments: a first word with a `=` in it (`./scrub=release`) was taken for an environment assignment, nothing ran and the scrub passed.
 - `qargi review apply` lists the patches of the run before `qargi local verify` marks it verified: a listing that failed refused the apply but left the run verified (`RUN/verified`, the saved copy, the mark in the registry).
 - `qargi review check` and `qargi review widen` refuse a call whose in-run test fails to run: its failure (an import or runtime error exits 1) read as "not in a run", so the call went on as the lead's.
+- `qargi review apply` lists the run's patches once, before `qargi local verify`, and goes on from the copy it made of them: a second listing of the run after verify that failed refused the apply but left the run verified.
 
 ## [0.3.17] - 2026-12-02
 

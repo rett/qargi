@@ -769,9 +769,20 @@ case $verb in
     reg_load; [ -z "$(reg_get "$RUN" closed)" ] || die "this run was closed ($(reg_get "$RUN" closed_by)): its patches were applied by hand. qargi local clean $RUN removes it; nothing was applied"
     WIDENED=$(widened_of "$RUN")   # the paths qargi review widen added to the run's SCOPE (the lead's registry line), [] for none
     QARGI_SCOPE_WIDENED=$WIDENED python3 -I "$lib/review_check.py" "$SRC/out" || die "review check refuses $SRC/out: nothing was applied"
-    # the product's patches are listed, the listing checked, before local verify saves it and marks the run verified (RUN/verified, the registry): a listing that
-    # fails refuses here, and the run stays as it was
+    # The patches are the files of out/patches, copied once into a directory of the lead's own (the run directory is a member's to write, and a member's process
+    # may still be alive): the hash of the series, the scrub and git am all read that copy, so what was scrubbed is what is applied. A link that took the place of a
+    # file in the meantime is copied as a link and refused. Read as a list, so a name with a space or a newline in it stays one name. The product is listed once,
+    # copied and the copy listed, each listing checked, all before local verify saves the product and marks the run verified (RUN/verified, the saved copy, the
+    # registry): a listing that fails refuses here with the run as it was, and the apply goes on from this copy only, never from a second listing of the run.
+    AP=$(mktemp -d "$DA_STATE/apply-in.$appid.XXXXXX") || die "could not make a temporary directory in $DA_STATE for the patches"
+    trap 'on_exit; [ -z "${AP:-}" ] || rm -rf -- "$AP"' EXIT
+    mkdir "$AP/patches" || die "could not make a directory for the patches in $AP"
     patch_list PRESRC "$SRC/out/patches" 2>/dev/null || fail "could not list the patches of $SRC/out/patches: nothing was applied"
+    n=0
+    for p in "${PRESRC[@]}"; do cp -P -- "$p" "$AP/patches/" 2>/dev/null || die "could not copy $p: nothing was applied"; n=$((n + 1)); done
+    patch_list patches "$AP/patches" || fail "could not list the copied patches in $AP/patches: nothing was applied"
+    [ ${#patches[@]} -gt 0 ] || die "$SRC/out/patches holds no patches: nothing to apply"
+    [ ${#patches[@]} = "$n" ] || die "a patch of $SRC/out/patches changed while it was copied (not a regular file): nothing was applied"
     if [ -n "$SAVED" ]; then "$lib/local.sh" verify --saved "$SAVED" || die "local verify refuses the saved copy $SAVED: nothing was applied"
     else "$lib/local.sh" verify "$RUN" || die "local verify refuses $RUN: nothing was applied"; fi
     if [ "$LC_SCHEMA" = true ]; then
@@ -780,6 +791,12 @@ case $verb in
       # public/member check already guarded the live input; its marker names
       # that run, not this private copy.
       env -u QARGI_MEMBER_RUN QARGI_SCOPE_WIDENED="$WIDENED" python3 -I "$lib/review_check.py" "$SRC/out" || die "review check refuses the accepted saved output"
+      # the copy made before verify is the accepted product byte for byte: the same names as the lead's saved copy, each file the same
+      patch_list ACCP "$SRC/out/patches" 2>/dev/null || fail "could not list the patches of the accepted saved output $SRC/out/patches: nothing was applied"
+      [ ${#ACCP[@]} = "$n" ] || fail "the accepted saved output holds ${#ACCP[@]} patch(es), the copy made before verify $n: nothing was applied"
+      for p in "${ACCP[@]}"; do
+        cmp -s -- "$p" "$AP/patches/${p##*/}" || fail "${p##*/} of the accepted saved output is not the copy made before verify: nothing was applied"
+      done
     fi
     # the repository, the slug and the base are the lead's registry's (looked up by real path, so ./run and run/ are the same run), never the run directory's own files
     reg_load
@@ -797,19 +814,6 @@ case $verb in
     [ -n "$sha" ] || die "cannot tell the run's base commit (branch '$base')"
     g cat-file -e "$sha^{commit}" 2>/dev/null || die "the base commit $sha is not in $REPO"
     branch_exists "$BRANCH" && die "$BRANCH exists already: choose another with --branch, or delete it first"
-    # The patches are the files of out/patches, copied once into a directory of the lead's own (the run directory is a member's to write, and a member's process
-    # may still be alive): the hash of the series, the scrub and git am all read that copy, so what was scrubbed is what is applied. A link that took the place of a
-    # file in the meantime is copied as a link and refused. Read as a list, so a name with a space or a newline in it stays one name.
-    AP=$(mktemp -d "$DA_STATE/apply-in.$appid.XXXXXX") || die "could not make a temporary directory in $DA_STATE for the patches"
-    trap 'on_exit; [ -z "${AP:-}" ] || rm -rf -- "$AP"' EXIT
-    mkdir "$AP/patches" || die "could not make a directory for the patches in $AP"
-    # Each list is read whole and its status checked: a find or sort that fails is a refusal, never a series of fewer patches.
-    patch_list SRCP "$SRC/out/patches" 2>/dev/null || fail "could not list the patches of $SRC/out/patches: nothing was applied"
-    n=0
-    for p in "${SRCP[@]}"; do cp -P -- "$p" "$AP/patches/" 2>/dev/null || die "could not copy $p: nothing was applied"; n=$((n + 1)); done
-    patch_list patches "$AP/patches" || fail "could not list the copied patches in $AP/patches: nothing was applied"
-    [ ${#patches[@]} -gt 0 ] || die "$SRC/out/patches holds no patches: nothing to apply"
-    [ ${#patches[@]} = "$n" ] || die "a patch of $SRC/out/patches changed while it was copied (not a regular file): nothing was applied"
     # The declared take-in scrub (review.scrub, review.trailer_policy) is the lead's: it runs here, before anything is made, unless a passing `review check` recorded
     # the same series (the record is over the patches and the declared scrub; a change to either runs it again). Only the member's variable skips it: the scrub is a check
     # the lead runs, so the lead's apply made from a directory in a run (member_call) still runs it; the guard refuses a member `review apply`.

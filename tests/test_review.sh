@@ -219,6 +219,8 @@ for tool in git find jq readlink; do
   { printf '#!/usr/bin/env bash\nreal=%q\ntool=%q\nwant=${FAIL_%s:-}\n' "$(command -v "$tool")" "$tool" "${tool^^}"
     cat <<'S'
 if [ -n "$want" ] && [[ " $* " == *"$want"* ]]; then
+  # with FAIL_COUNT (a file) each matching call is counted there, and only the FAIL_NTH-th one (default the first) fails
+  if [ -n "${FAIL_COUNT:-}" ]; then echo call >> "$FAIL_COUNT"; [ "$(wc -l < "$FAIL_COUNT")" = "${FAIL_NTH:-1}" ] || exec "$real" "$@"; fi
   if [ "$tool" = find ]; then "$real" "$@" 2>/dev/null | sort -z | head -z -n 1; else "$real" "$@" 2>/dev/null | head -n 1; fi
   exit 3
 fi
@@ -455,6 +457,8 @@ stage17=$(snapkill "$R17" snapkill2)
 out=$($DA local clean "$R17" --discard 2>&1); rc=$?
 { [ $rc = 0 ] && [ ! -e "$R17" ] && [ ! -e "$T/s/apply/$id17.json" ] && [ -n "$stage17" ] && [ ! -e "$stage17" ] && [ -z "$(find "$T/s" -name 'refs.before.tmp.*')" ]; } \
   && ok "local clean of a run whose apply was killed while it staged the snapshot removes the staged file" || no "clean after the kill: rc=$rc $out; left: $(find "$T/s" -name 'refs.before.tmp.*')"
+# unverified RUN -> 0 when the run carries no sign of a passing verify: no RUN/verified, no saved copy, no verified mark in its registry row
+unverified() { [ ! -e "$1/verified" ] && [ ! -e "$T/s/runs/${1##*/}" ] && [ "$(jq -r --arg r "$(readlink -f "$1")" 'select(.run == $r) | has("verified")' "$T/s/local-runs.jsonl")" = false ]; }
 # (3e) the patches are listed whole: a find that fails part way (the stub passes on the first patch only and exits 3), over the run's patches or over the copy
 # the apply made of them, refuses the apply with no branch, record or copy made; it applied the first patch alone
 for fw in '/out/patches -maxdepth 1@could not list the patches of' "apply-in.@could not list the copied patches in"; do
@@ -463,16 +467,23 @@ for fw in '/out/patches -maxdepth 1@could not list the patches of' "apply-in.@co
   { [ $rc = 1 ] && grep -qF "${fw#*@}" <<<"$out" && grep -q 'nothing was applied' <<<"$out" && ! git -C "$A" rev-parse -q --verify agent/readfind >/dev/null \
     && [ ! -e "$T/s/apply/$id18.json" ] && [ ! -e "$R18/applied" ] && [ -z "$(find "$T/s" -maxdepth 1 -name "apply-*.$id18.*")" ]; } \
     && ok "a find over ${fw%%@*} that fails part way refuses the apply and changes nothing" || no "apply find ${fw%%@*}: rc=$rc $out"
-  # the run's own patches are listed before local verify: a refusal there leaves the run unverified (no RUN/verified, no saved copy, no mark in the registry)
-  if [ "${fw%%@*}" = '/out/patches -maxdepth 1' ]; then
-    { [ ! -e "$R18/verified" ] && [ ! -e "$T/s/runs/$id18" ] \
-      && [ "$(jq -r --arg r "$(readlink -f "$R18")" 'select(.run == $r) | has("verified")' "$T/s/local-runs.jsonl")" = false ]; } \
-      && ok "and the run stays unverified: no RUN/verified, no saved copy, no verified mark in the registry" \
-      || no "verified state after a refused listing: $(ls "$R18" 2>&1 | tr '\n' ' '); saved: $(ls -d "$T/s/runs/$id18" 2>&1); row: $(jq -c --arg r "$(readlink -f "$R18")" 'select(.run == $r) | .verified' "$T/s/local-runs.jsonl")"
-  fi
+  # every listing is made before local verify: a refusal leaves the run unverified (no RUN/verified, no saved copy, no mark in the registry)
+  unverified "$R18" && ok "and after a find over ${fw%%@*} that fails the run stays unverified: no RUN/verified, no saved copy, no verified mark in the registry" \
+    || no "verified state after a refused listing over ${fw%%@*}: $(ls "$R18" 2>&1 | tr '\n' ' '); saved: $(ls -d "$T/s/runs/$id18" 2>&1); row: $(jq -c --arg r "$(readlink -f "$R18")" 'select(.run == $r) | .verified' "$T/s/local-runs.jsonl")"
   git -C "$A" branch -D agent/readfind >/dev/null 2>&1
   $DA local clean "$R18" --discard >/dev/null 2>&1 || rm -rf "$R18"
 done
+# the run's patches are listed once, before local verify, and the apply goes on from the copy made of them: a run with no lifecycle record (whose apply read
+# its live patches again after verify) and a find that fails on the second listing of them only; it refused after verify had marked the run verified
+R18=$(newrun readfind2); id18=${R18##*/}
+jq -c --arg r "$(readlink -f "$R18")" 'if .run == $r then del(.lifecycle) else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"
+rm -f "$T/find-count"
+out=$(PATH="$T/failshim:$PATH" FAIL_FIND="$R18/out/patches -maxdepth 1" FAIL_COUNT=$T/find-count FAIL_NTH=2 $DA review apply "$R18" 2>&1); rc=$?
+nlist=$(wc -l < "$T/find-count" 2>/dev/null || echo 0)
+{ [ "$nlist" = 1 ] && { [ $rc = 0 ] || unverified "$R18"; }; } \
+  && ok "apply lists the run's patches once, before verify, and goes on from its copy" || no "second listing: rc=$rc listings=$nlist $out"
+git -C "$A" branch -D agent/readfind2 >/dev/null 2>&1
+$DA local clean "$R18" --discard >/dev/null 2>&1 || rm -rf "$R18"
 # (3f) the lead's registry is read whole: a read of it that fails ends the verb that asked (reg_load), never reads as a registry with no run in it (a run not
 # found, not closed, with no scrub declared)
 LIBSH=${DA%/bin/qargi}/lib/lib.sh
