@@ -262,7 +262,8 @@ shell is), curl and wget output, patch (where the shell is, or -d DIR), git appl
 prefix x or xx where the shell is when none is given, csplit -b FORMAT with each conversion a *; split, csplit, patch and unzip given only --help or
 --version, patch -v and unzip -h write nothing: asks_only), sed|perl -i, git --output=FILE, format-patch -o, archive -o, bundle create, and the
 git subcommands that change the tree or the repository. A target that is an existing regular file with more than one name (a hard link), or the file a cp
-into a directory writes, or one a glob in the target matches, is refused for a command that writes into it (hard_linked; not for one that only
+into a directory writes, or one a glob in the target matches, or one below the directory a recursive copy (cp -r|-R|-a, rsync -r|-a with --inplace or
+--append) goes over that the source tree holds too (copied_over, at most HARDLINK_WALK entries read), is refused for a command that writes into it (hard_linked; not for one that only
 removes or replaces the name: mv, rm, ln, sed -i, install, rsync without --inplace, cp --remove-destination ...; nor for a source of a copy): a write
 through any name changes the file, and its other names could be anywhere. The file tools
 (Write, Edit, NotebookEdit) refuse such a path too. A target the shell would expand and the guard cannot read (a glob or a variable, a command
@@ -549,6 +550,7 @@ GLOB_LINKS = 4000                                            # symbolic links fo
 GLOB_ENTRIES = 100000                                        # directory entries read, in all, on that walk: the cost of a wide pattern (`/*/*/*/*/*/*` reads thousands of large directories), far above an ordinary tree
 NAME_MAX = 255                                               # the longest name of a directory entry (readdir's d_name): a glob pattern that needs more characters than this matches no name (glob_matcher)
 HOLD_DIRS = 20000                                            # directories looked into, in all, below the directories a call removes, moves or copies over, to find a project's skills or agents directory in one (holds_resource); more is refused
+HARDLINK_WALK = 100000                                       # entries of a source tree read, in all, where a recursive copy goes over a directory that is there, to find a file of many names it writes into (copied_over); more is refused
 BUDGET = 5.0                                                 # seconds of checking before a call is refused, counted from the start of judge() and checked in every loop (tick): the hook is killed at its timeout, and a hook that times out does not block
 MAX_BRACE = 256                                              # words one brace expression may stand for; more is refused, not cut (the words past the cut would be unchecked)
 MAX_BRACE_WORK = 20000                                       # brace words, in all, that one call may expand
@@ -5992,7 +5994,9 @@ def hard_linked(what, dest, full, here, rest):
     """The reason a write lands in an existing regular file that has more than one name (a hard link), or None. A write through any name changes the one
     file, so `printf x > notes.txt`, with notes.txt a second name of a skill's SKILL.md or of a record of the run, changes that file, and no path the
     guard reads says so; it cannot find the other names (they may be anywhere on the file system), so such a write is refused whatever they are. The file
-    a cp into a directory writes (DIR/NAME) is read too, and so is each file a glob in the target matches. A command that only removes or replaces the
+    a cp into a directory writes (DIR/NAME) is read too, and so is each file a glob in the target matches, and for a copy into a directory that is there
+    (cp, ditto, rsync) each file it writes below it: a source's own name there, and for a recursive copy every file of the source tree that the
+    directory's tree holds too (copied_over). A command that only removes or replaces the
     name, or makes a new file (NAME_ONLY; git but the file its --output names; rsync but with --inplace or --append; cp --remove-destination), is left: the
     other names keep the file. Of a cp only the destination is: a source (cp -t DIR SRC, whose SRC write_targets names) is read, not written."""
     if what in NAME_ONLY or (what.startswith("git ") and not what.endswith(" --output")):
@@ -6018,6 +6022,65 @@ def hard_linked(what, dest, full, here, rest):
         why = many_names(what, dest, p)
         if why:
             return why
+    if what in ("cp", "ditto", "rsync") and os.path.isdir(full):
+        dirs, sources = copy_places(what, rest, here)
+        if any(dest == d or dest in brace_expand(d) for d in dirs):
+            pairs = [(resolve(here, s), full if os.path.basename(s) == "." else os.path.join(full, os.path.basename(s.rstrip("/"))))   # SRC/. (more entries than
+                     for s in sources if os.path.basename(s.rstrip("/")) not in ("", "..")]                               # COPY_CONTENTS) merges SRC into the directory
+            return copied_over(what, dest, pairs, copies_tree(what, rest))
+    return None
+
+
+
+def copies_tree(what, rest):
+    """True when the copy what (cp, ditto, rsync) with the words rest copies a directory with what it holds: cp -r, -R, -a (--recursive, --archive, in a
+    cluster too), rsync -r or -a; ditto always."""
+    if what == "ditto":
+        return True
+    letters, value = ("rRa", "tS") if what == "cp" else ("ra", "eBTfM")
+    for t in rest:
+        if t == "--":
+            break
+        if t in ("--recursive", "--archive"):
+            return True
+        if re.match(r"^-[A-Za-z]", t):
+            for c in t[1:]:
+                if c in letters:
+                    return True
+                if c in value:                                   # the rest of the word is the value (cp -tDIR, rsync -essh)
+                    break
+    return False
+
+
+def copied_over(what, dest, pairs, tree):
+    """The reason a copy writes into an existing regular file with more than one name below the directory dest it copies into, or None (hard_linked). pairs:
+    (the source, the path it is copied to) of each source; a source that is no directory is written to that path, and with tree (a recursive copy) a
+    directory is walked beside the directory it is copied over: each entry of the source is copied to the entry of the same name, so only where both
+    trees have a directory is the walk carried on, and a copy into a new directory reads nothing. Past HARDLINK_WALK entries read the copy is refused."""
+    left, stack = [HARDLINK_WALK], list(pairs)
+    while stack:
+        src, dst = stack.pop()
+        tick()
+        if not os.path.isdir(src) or os.path.islink(src):
+            why = many_names(what, dest, dst)
+            if why:
+                return why
+            continue
+        if not tree or not os.path.isdir(dst):
+            continue
+        try:
+            it = os.scandir(src)
+        except OSError:
+            continue
+        with it:
+            for e in it:
+                left[0] -= 1
+                if left[0] < 0:
+                    return OwnReason("%s on %s copies a tree over a directory that holds too many of its entries (more than %d) to read each for a second name (a "
+                                     "hard link) in the time the hook has; copy into a new directory, or in parts" % (what, dest, HARDLINK_WALK))
+                if not left[0] % 256:
+                    tick()
+                stack.append((e.path, os.path.join(dst, e.name)))
     return None
 
 

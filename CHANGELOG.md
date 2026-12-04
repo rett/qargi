@@ -9,6 +9,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 - The member guard reads a glob bracket that starts with `^` as the negation bash reads it: `[^a]` matched `a` as well (fnmatch's set of `^` and `a`), so `rm -rf ~/.claude/skill[^s]`, which never names the skills directory, was refused for taking it.
 - Under the read-only class the member guard allows `split`, `csplit`, `patch` and `unzip` given only `--help` or `--version` (and `patch -v`, `unzip -h`): they write nothing, and were refused as writes into the clone.
+- The member guard refuses a recursive copy (`cp -r`, `-R`, `-a`; `rsync -r` or `-a` with `--inplace` or `--append`) into a directory that already holds a file of the source tree under more than one name (a hard link): only the destination itself was read, so `cp -r src/sub dst/` wrote through `dst/sub/notes.txt` into the file it shares (and `rsync --inplace FILE DIR/` the file of that name in DIR). The walk reads at most 100000 entries and refuses a copy that needs more.
 
 ## [0.3.19] - 2026-12-04
 

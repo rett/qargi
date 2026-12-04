@@ -8470,6 +8470,62 @@ class HardLinks(HookCase):
         self.assertEqual(self.refused(["printf x > %s/notes.txt" % self.out, "echo x | tee %s/notes.txt" % self.out]), [])
         self.assertEqual(self.allowed(["printf x > %s/other.txt" % self.out, "rm %s/notes.txt" % self.out]), [])
 
+    def test_a_recursive_copy_over_a_file_of_many_names_below_the_destination_is_refused(self):
+        """A recursive copy (cp -r, -R, -a; rsync -r or -a with --inplace or --append) writes into the files already in the destination tree that the source
+        tree holds too: with dst/sub/notes.txt a second name of a skill's SKILL.md, `cp -r src2/sub dst/` wrote the skill, and only the destination
+        itself was read for a second name. Each file below the destination that the copy writes into is read now, by a walk over the two trees together
+        that goes only where both have the directory. rsync without --inplace or --append writes a new file and renames it over the name, and so does a
+        copy that removes the destination first: those are left, and so is a copy whose destination holds none of the source's files."""
+        skill = os.path.join(self.proj, ".claude", "skills", "p", "SKILL.md")
+        with open(skill, "w") as f:
+            f.write("---\nname: p\n---\n")
+        for d in ("src2/sub/deep", "dst/sub/deep", "fresh", "src3/sub"):
+            os.makedirs(os.path.join(self.clone, d), exist_ok=True)
+        for name in ("src2/sub/deep/notes.txt", "src2/sub/a", "src3/sub/other.txt"):
+            with open(os.path.join(self.clone, name), "w") as f:
+                f.write("x\n")
+        os.link(skill, os.path.join(self.clone, "dst", "sub", "deep", "notes.txt"))
+        with open(os.path.join(self.run_dir, "ability"), "w") as f:
+            f.write("build\n")
+        bad = ["cp -r src2/sub dst/", "cp -R src2/sub dst", "cp -a src2/sub dst/", "cp -rf src2/sub dst/", "cp --recursive src2/sub dst/", "cp -r src2/. dst/",
+               "cp -rT src2 dst", "cp -r -t dst src2/sub", "cp -rt dst src2/sub", "cp -av src2/sub dst/", "cp -r src2/sub/deep dst/sub/",
+               "rsync -a --inplace src2/ dst/", "rsync -r --inplace src2/sub dst/", "rsync -av --append src2/ dst/", "rsync --archive --inplace src2/sub dst",
+               "rsync --inplace src2/sub/deep/notes.txt dst/sub/deep/"]                 # a file into a directory: the file there is written in place too
+        for cls in (None, "read-only"):
+            self.assertEqual(self.refused(bad, cls=cls), [], cls)
+        r = self.call("Bash", {"command": "cp -r src2/sub dst/"}, cls=None)
+        self.assertIn("hard link", r.stderr)
+        G, real = self.J.m, self.J.m.COPY_CONTENTS
+        G.COPY_CONTENTS = 0                                                   # a source SRC/. with more entries than that is merged into the directory whole
+        try:
+            self.assertEqual(self.refused(["cp -r src2/. dst/", "rsync -a --inplace src2/ dst/", "cp -rT src2 dst"], cls=None), [])
+        finally:
+            G.COPY_CONTENTS = real
+        self.assertEqual(self.allowed(["rsync -a src2/ dst/", "rsync -a src2/sub dst/", "cp -r --remove-destination src2/sub dst/", "cp -r src2/sub fresh/",
+                                       "cp -r src3/sub dst/", "cp -r src2/sub/a dst/sub/", "cp -r src2 fresh/", "cp src2/sub/a dst/"], cls=None), [])
+        with open(skill) as f:
+            self.assertEqual(f.read(), "---\nname: p\n---\n", "the guard judges; it writes nothing")
+
+    def test_the_walk_below_a_recursive_copy_is_bounded(self):
+        """The walk over the two trees reads at most HARDLINK_WALK entries of the source where the destination has the directory too: past that the copy
+        is refused (it cannot be read for a second name in the time the hook has), and a copy into a new directory reads nothing at all."""
+        G = self.J.m
+        for d in ("big/w", "out2/w"):
+            os.makedirs(os.path.join(self.clone, d), exist_ok=True)
+        for k in range(60):
+            open(os.path.join(self.clone, "big", "w", "f%02d" % k), "w").close()
+        with open(os.path.join(self.run_dir, "ability"), "w") as f:
+            f.write("build\n")
+        real = G.HARDLINK_WALK
+        G.HARDLINK_WALK = 50
+        try:
+            r = self.call("Bash", {"command": "cp -r big/w out2/"}, cls=None)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("too many", r.stderr)
+            self.assertEqual(self.allowed(["cp -r big/w fresh2/", "cp -r big/w out2/w/new"], cls=None), [])
+        finally:
+            G.HARDLINK_WALK = real
+
     def test_a_link_made_by_cp_link_or_rsync_to_a_protected_file_is_refused_as_ln_is(self):
         """A second name made in the same line is not there when the guard looks: `cp --link PROJ/SKILL.md notes.txt && printf x >> notes.txt` wrote the
         skill's file. ln to a protected location is refused for that reason; cp -l, --link, -s, --symbolic-link and -al, link and rsync --link-dest make
