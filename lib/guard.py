@@ -4941,6 +4941,15 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
                         why = bash_skill_refusal(as_program(text), [at], depth + 1, assigned, verbs)
                         if why:
                             return why
+            elif i >= len(toks) and depth < 3:               # no program: what the words hand on all the same (parallel ::: CMD, cat f | parallel, PAGER=CMD)
+                for text, readable, what in handed_strings(seg):
+                    if readable is None:
+                        unread_text = unread_text or OwnReason("%s runs a command that the guard cannot read (%s), so it is not available to an agent; write the "
+                                                               "command out" % (what, text))
+                    for t in with_assigned(text, assigned) if readable else ():
+                        why = bash_skill_refusal(as_program(t), [at], depth + 1, assigned, verbs)
+                        if why:
+                            return why
             readings = wrapper_readings(seg)
             if len(readings) > MAX_READINGS:                     # bounded: at most MAX_READINGS other readings of a segment, each at most three deep
                 return OwnReason("a command whose wrapper options can be read in more than %d ways (options the guard cannot read, values that read as redirections) "
@@ -5096,6 +5105,8 @@ ASSIGNERS = {"export", "declare", "typeset", "readonly", "local"}   # builtins w
 TAR_VALUE_LETTERS = "bCfFgHIKLNTVX"                          # GNU tar's short options that take a value: in the old-style first word (tar xIf PROG FILE) each takes the next word
 PARALLEL_SOURCES = re.compile(r"^::::?\+?$")                 # :::, :::+ (values on the line), ::::, ::::+ (files of values)
 PARALLEL_REPLACE = re.compile(r"\{\d*(?:\.|/|//|/\.|#|%)?\}|\{\d*=.*?=\}", re.S)   # parallel's replacement strings: {}, {.}, {/}, {//}, {/.}, {#}, {%}, {N...}, {=perl=}
+PARALLEL_OWN_STRINGS = {"--plus", "--rpl", "--er", "--extensionreplace", "--bnr", "--basenamereplace", "--dnr", "--dirnamereplace", "--bner",
+                        "--basenameextensionreplace", "--sr", "--seqreplace", "--slotreplace", "--tagstring"}   # options that define or rename a replacement string
 PARALLEL_INPUT = "$PARALLEL_INPUT"                            # the value of a source the line does not show (parallel's input, a file): a variable the line does not give
 MAX_PARALLEL = 256                                            # the readings of parallel's values judged one by one, at most; more is refused (TooManyItems)
 MAX_XARGS = 200                                               # the lines of xargs -I's input put into a shell's -c string one by one, at most; more is refused
@@ -5160,9 +5171,15 @@ def parallel_readings(template, between, after):
     value the line does not show), or after the template when it has none. A source the line does not show (its input when no source is given, -a
     FILE, :::: FILE) is read as PARALLEL_INPUT, a variable the line does not give: it stands for any value. More than MAX_PARALLEL combinations are
     refused (TooManyItems): the ones past a cut would run unread.
-    --pipe and --pipepart give the input to the command's standard input and put no value in the line."""
+    --pipe and --pipepart give the input to the command's standard input and put no value in the line. With no template each value is the command.
+    Returns (the command lines, the reason or None): a value the line does not show where it is the program (no template, a replacement string as the
+    program, or in the string of a shell, eval or an interpreter's program) cannot be read, and neither can the replacement strings --plus, --rpl and the
+    options that rename one define (PARALLEL_OWN_STRINGS). -I REPL, -IREPL, -i and --replace[=REPL] give REPL ({} without one)."""
     if any(t in ("--pipe", "--pipepart") for t in between):
-        return []
+        return [], None
+    own = next((t for t in between if t.split("=")[0] in PARALLEL_OWN_STRINGS), None)
+    if own:
+        return [], "parallel %s defines replacement strings the guard does not read" % own
     sources, group = [], None
     unread = any(t in ("-a", "--arg-file") or t.startswith("--arg-file=") or (t.startswith("-a") and not t.startswith("--")) for t in between)
     for t in after:
@@ -5176,6 +5193,8 @@ def parallel_readings(template, between, after):
     sources = [g for g in sources if g]
     unread = unread or not sources
     repl = [between[k + 1] for k, t in enumerate(between[:-1]) if t == "-I" and between[k + 1]]
+    repl += [t[2:] for t in between if t.startswith("-I") and len(t) > 2] + [t.split("=", 1)[1] or "{}" for t in between if t.startswith("--replace=")]
+    repl += ["{}" for t in between if t in ("-i", "--replace")]
     count = 1
     for g in sources:
         count *= len(g)
@@ -5199,7 +5218,13 @@ def parallel_readings(template, between, after):
         for r in repl:
             text = text.replace(r, " ".join(values))
         out.append(text)
-    return out
+    for text in out if unread else ():                      # a value the guard does not see, where it is the command
+        words = text.split()
+        k = skip_wrappers(list(words))[0] if words else 0
+        prog = os.path.basename(words[k]) if k < len(words) else ""
+        if k >= len(words) or PARALLEL_INPUT in words[k] or (prog in SHELLS or prog == "eval" or interpreter_of(prog)) and PARALLEL_INPUT in text:
+            return out, "parallel runs a command its input or a file gives (%s), which the guard does not see" % text.strip()
+    return out, None
 
 
 def handed_strings(seg):
@@ -5251,10 +5276,14 @@ def handed_strings(seg):
                 if name != "watch":
                     cut = next((j for j, (t, _) in enumerate(tail) if t.startswith(":::")), len(tail))
                     tail, after = tail[:cut], tail[cut:]
+                text, x = " ".join(t for t, _ in tail), any(x for _, x in tail)
                 if tail:
-                    text, x = " ".join(t for t, _ in tail), any(x for _, x in tail)
                     add(text, x, name)
-                    for v in parallel_readings(text, between, [t for t, _ in after]) if name == "parallel" else ():
+                if name == "parallel":                       # with its values put in; with no template each value is the command
+                    readings, why = parallel_readings(text, between, [t for t, _ in after])
+                    if why:
+                        out.append((why, None, name))
+                    for v in readings:
                         add(v, x, name)
     if i < len(names) and re.search(r"\s", names[i]):
         add(" ".join(names[i:]), any(x for _, x in words[i:]), "a program word with a blank")

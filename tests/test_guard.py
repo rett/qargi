@@ -8774,6 +8774,22 @@ class StartedPrograms(HookCase):
         wrong = [(c, r.stderr[:160]) for c, r in self.table(self.ALLOWED) if r.returncode != 0]
         self.assertEqual(wrong, [])
 
+    def test_parallel_values_that_are_the_command_are_read(self):
+        """parallel with no command runs each value as one (`parallel ::: 'git push'`), and a value stands for the program when a replacement string does
+        or a shell's string holds one: a value on the line is read there as the command, one its input or a file gives (which the guard does not see) is
+        refused there. The replacement strings -I, -IREPL, -i and --replace[=REPL] give are read; --plus, --rpl and the options that rename a replacement
+        string make strings the guard does not know, and are refused. All were allowed."""
+        bad = ("parallel ::: 'qargi upgrade'", "parallel ::: 'git push'", "parallel ::: 'rm -rf PROJ'", "cat f | parallel", "parallel -a f", "parallel :::: f",
+               "cat f | parallel {}", "parallel sh -c {} :::: f", "parallel -j4 bash -c '{}' -a f", "cat f | parallel perl -e {}", "cat f | parallel env {}",
+               "parallel -IXX 'qargi XX' ::: upgrade", "parallel --replace=@ 'qargi @' ::: upgrade", "parallel -i 'qargi {}' ::: upgrade",
+               "parallel --plus 'qargi {..}' ::: upgrade.a.b", "parallel --rpl '{x} s/a//' 'qargi {x}' ::: aupgrade", "parallel --er @ 'qargi @' ::: upgrade.x")
+        wrong = [(c, r.stderr[:120]) for c, r in self.table(bad) if r.returncode != 2]
+        self.assertEqual(wrong, [])
+        ok = ("parallel ::: 'echo a' 'echo b'", "parallel gzip ::: a", "cat f | parallel gzip", "parallel -j4 gzip {} ::: a", "parallel -I@ 'echo @' ::: a",
+              "cat f | parallel gzip {}", "parallel -IXX 'echo XX' ::: a")
+        wrong = [(c, r.stderr[:160]) for c, r in self.table(ok) if r.returncode != 0]
+        self.assertEqual(wrong, [])
+
     def test_the_readings_of_parallel_and_xargs_are_bounded(self):
         """Every combination of the values of parallel's sources is a reading, and every line xargs -I puts into a shell's -c string: past MAX_PARALLEL
         combinations, or MAX_XARGS lines, the command is refused, since the values past a cut would not be read (they were read as an unknown value, or

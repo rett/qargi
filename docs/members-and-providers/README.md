@@ -65,8 +65,9 @@ A command line that a program hands a shell is judged as the string of `sh -c` i
 `split --filter`, `tar -I` or `--to-command` (and `I` or `F` in the old-style first word, `tar xIf PROG a.tar`), `PAGER`,
 `EDITOR`, `VISUAL`, `BROWSER`, `GIT_PAGER`, `GIT_EDITOR`, `GIT_SSH_COMMAND` and `PROMPT_COMMAND` set in front of a
 program or with `export`, `BASH_ENV` and `ENV` (the file a starting shell sources), the value of an `alias`,
-`less +!CMD`, the words `parallel` joins with the values of its sources put in (a value that its input or a file gives
-is read as a variable the line does not set), and the `-c` string of a shell behind `xargs -I` with each line the
+`less +!CMD`, the words `parallel` joins with the values of its sources put in (with no command each value is the
+command; a value that its input or a file gives is read as a variable the line does not set, and refused where it is
+the command or in a shell's string; the replacement strings `--plus`, `--rpl` and the like define are refused), and the `-c` string of a shell behind `xargs -I` with each line the
 command shows on its input in place of the replacement string. More than 256 combinations of `parallel`'s values, or
 more than 200 lines into `xargs -I`, are refused rather than read in part.
 
