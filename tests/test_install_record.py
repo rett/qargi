@@ -6,7 +6,7 @@ the next run converges; a link is removed only while it points at its recorded t
 is; nothing is replaced that no record lists, without --force; one skills directory holds one runtime; an uninstall leaves no record, lock
 or empty configuration directory it made. Offline, temporary directories only. Run: python3 tests/test_install_record.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import io, json, os, stat, subprocess, sys, tempfile, unittest
+import io, json, os, shutil, stat, subprocess, sys, tempfile, unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
@@ -172,6 +172,49 @@ class Lines(Base):
         self.refused(R.write, self.mf("codex"), h, [("f", "/etc/passwd", None)])
         self.assertEqual(slurp(self.mf("codex")), before, "a refused write leaves the record as it was")
         self.assertEqual([n for n in os.listdir(self.rdir) if n.endswith(".tmp")], [], "and no temporary file")
+
+
+class Writer(Base):
+    """write_whole, the writer of every record: a temporary file .qargi-*.tmp in the record's directory, and the owner, group, mode and access ACL
+    of the record it replaces kept (release_layout.keep_metadata); one it cannot keep refuses the write before anything is replaced."""
+
+    def setUp(self):
+        super().setUp()
+        os.makedirs(self.rdir)
+        self.f = os.path.join(self.rdir, "install.json")
+        R.write_whole(self.f, "one\n")
+
+    def test_the_temporary_file_has_the_qargi_prefix_in_the_records_directory(self):
+        made = []
+        real = tempfile.mkstemp
+
+        def spy(*a, **k):
+            made.append((k.get("prefix"), k.get("dir")))
+            return real(*a, **k)
+        with mock.patch("tempfile.mkstemp", side_effect=spy):
+            R.write_whole(self.f, "two\n")
+        self.assertEqual(made, [(".qargi-", self.rdir)])
+        self.assertEqual(slurp(self.f), "two\n")
+
+    def test_a_new_record_is_mode_600_and_a_rewrite_keeps_the_mode_of_the_one_it_replaces(self):
+        self.assertEqual(stat.S_IMODE(os.stat(self.f).st_mode), 0o600)
+        os.chmod(self.f, 0o640)
+        R.write_whole(self.f, "two\n")
+        self.assertEqual((slurp(self.f), stat.S_IMODE(os.stat(self.f).st_mode)), ("two\n", 0o640))
+
+    def test_a_rewrite_keeps_the_access_acl(self):
+        if not shutil.which("setfacl") or subprocess.run(["setfacl", "-m", "u:65534:rw,g::---,m::rw", self.f], capture_output=True).returncode:
+            self.skipTest("setfacl is missing, or the file system has no ACLs")
+        acl = os.getxattr(self.f, "system.posix_acl_access")
+        R.write_whole(self.f, "two\n")
+        self.assertEqual((slurp(self.f), os.getxattr(self.f, "system.posix_acl_access")), ("two\n", acl))
+
+    def test_metadata_it_cannot_keep_refuses_the_write_and_leaves_no_temporary_file(self):
+        with mock.patch.object(R.RL, "keep_metadata", side_effect=PermissionError(1, "its owner cannot be kept")):
+            with self.assertRaises(PermissionError):
+                R.write_whole(self.f, "two\n")
+        self.assertEqual(slurp(self.f), "one\n")
+        self.assertEqual(sorted(os.listdir(self.rdir)), ["install.json"])
 
 
 class Apply(Base):
