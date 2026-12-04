@@ -503,6 +503,49 @@ out=$($REL site 0.6.0 --plan "$t" --approved "push the site" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$(git -C "$R" rev-parse gh-pages)" ] && [ "$(jq -c '.done.site' "$CRL")" = null ] && [ "$(cutstate)" = "start:done finish:done site:pending" ] \
   && grep -q "^the cut $CT of 0.6.0 was approved with no origin (its record names no push addresses), and this push went to '$O': the site step of the cut stays pending\$" <<<"$out" \
   && ok "a release site of its own plan that pushed to origin does not record the site step of a cut approved with no origin, and says so" || no "own-plan push for a cut with no origin: rc=$rc $out; $(cutstate)"
+# a retry that records the site step of a pending local cut (no origin; the build of its own plan stopped before the record) records it for the head of the site
+# branch it read, built and named in its token (site-head): another run that moves the branch while this one builds (a git in front of the real one moves it when
+# the build's site.json is staged) leaves the step pending, and the verb refuses (plan-stale, site-head) with nothing recorded. Without such a move the branch is
+# held at that head until the record is written: a jq in front of the real one tries to move it while cut_done writes the record, and fails
+mkcut cutrechead; git -C "$R" remote remove origin
+CPLAN=$($REL plan 0.6.0 --date 2026-04-01 2>&1); CT=$(tok <<<"$CPLAN")
+$REL plan 0.6.0 --date 2026-04-01 --plan "$CT" --approved "a local site" >/dev/null 2>&1
+$REL start 0.6.0 --plan "$CT" >/dev/null 2>&1; $REL verify 0.6.0 >/dev/null 2>&1; $REL finish 0.6.0 --plan "$CT" >/dev/null 2>&1
+out=$($REL site 0.6.0 2>&1); t=$(tok <<<"$out")
+$REL site 0.6.0 --plan "$t" --approved "build the site" >/dev/null 2>&1
+CRH=$T/s/release/cutrechead-0.6.0.cut.json
+[ "$(cutstate)" = "start:done finish:done site:done" ] || no "(setup) the local site build of cutrechead: $(cutstate)"
+jq 'del(.done.site)' "$CRH" > "$T/x.json" && mv "$T/x.json" "$CRH"
+S1=$(git -C "$R" rev-parse gh-pages); NX=$(git -C "$R" commit-tree -p "$S1" -m "Site: another run" "$S1^{tree}")
+out=$($REL site 0.6.0 2>&1); t=$(tok <<<"$out")
+grep -q "is already the build of 0.6.0 and the repository has no origin remote: nothing is built, committed or pushed" <<<"$out" || no "(setup) the record-only plan of cutrechead: $out"
+mkdir -p "$T/shim5" "$T/shim6"; RJ=$(command -v jq)
+cat > "$T/shim5/git" <<EOF
+#!/usr/bin/env bash
+case " \$* " in *" add -A -- site/site.json "*) "$RG" -C "$R" update-ref refs/heads/gh-pages "$NX" "$S1";; esac
+exec "$RG" "\$@"
+EOF
+cat > "$T/shim6/jq" <<EOF
+#!/usr/bin/env bash
+case "\$*" in *'.done[\$s] = '*) "$RG" -C "$R" update-ref refs/heads/gh-pages "$NX" "$S1" 2>/dev/null; echo "\$?" > "$T/hold.rc";; esac
+exec "$RJ" "\$@"
+EOF
+chmod +x "$T/shim5/git" "$T/shim6/jq"
+a0=$(grep -c '(recorded)' "$T/s/audit.log")
+out=$(PATH=$T/shim5:$PATH $REL site 0.6.0 --plan "$t" --approved "record the build" 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "plan-stale" <<<"$out" && grep -q "moved: site-head" <<<"$out" \
+  && grep -q "^qargi: gh-pages is at ${NX:0:7}, not at ${S1:0:7}, the head this run built and its plan named (another run moved it after it was read): the site step of the cut $CT of 0.6.0 stays pending, and nothing was recorded (qargi release site 0.6.0 plans it again for the branch as it is now)\$" <<<"$out" \
+  && [ "$(jq -c '.done.site' "$CRH")" = null ] && [ "$(cutstate)" = "start:done finish:done site:pending" ] && [ "$(git -C "$R" rev-parse gh-pages)" = "$NX" ] \
+  && [ "$(grep -c '(recorded)' "$T/s/audit.log")" = "$a0" ] && [ "$(git -C "$R" worktree list | wc -l)" = 1 ] && [ "$(leftovers)" = 0 ] \
+  && ok "a retry that records the site step of a pending local cut does not record it when another run moved the site branch during its build: refused (plan-stale, site-head), nothing recorded" \
+  || no "record-only retry, branch moved during the build: rc=$rc $out; $(cutstate); gh-pages $(git -C "$R" rev-parse gh-pages)"
+git -C "$R" update-ref refs/heads/gh-pages "$S1" "$NX"; jq 'del(.done.site)' "$CRH" > "$T/x.json" && mv "$T/x.json" "$CRH"   # the step pending, whatever the case above did
+out=$($REL site 0.6.0 2>&1); t=$(tok <<<"$out"); rm -f "$T/hold.rc"
+out=$(PATH=$T/shim6:$PATH $REL site 0.6.0 --plan "$t" --approved "record the build" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(cutstate)" = "start:done finish:done site:done" ] && [ "$(git -C "$R" rev-parse gh-pages)" = "$S1" ] && [ -s "$T/hold.rc" ] && [ "$(cat "$T/hold.rc")" != 0 ] \
+  && [ ! -e "$R/.git/refs/heads/gh-pages.lock" ] && grep -q "nothing was built, committed or pushed" <<<"$out" \
+  && ok "the retry holds the site branch at the head it built while it records the step: another run cannot move it meanwhile, and the lock is gone after it" \
+  || no "record-only retry holding the branch: rc=$rc $out; $(cutstate); gh-pages $(git -C "$R" rev-parse gh-pages); move rc $(cat "$T/hold.rc" 2>/dev/null)"
 
 # the credit is held to the destination of the push that was made, not to origin read again after it: a push of its own plan to another bare repository, with origin
 # set back to the address the cut approved right after the push (a git in front of the real one does it), does not complete the cut, which approved only that address

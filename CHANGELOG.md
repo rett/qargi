@@ -41,6 +41,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi release finish` reads fenced code blocks in `CHANGELOG.md` as CommonMark does: a tilde fence, or a fence of four backticks holding a line of three, hid nothing, so a heading in its example ended the released section and an entry after it that a merge dropped passed; a line of backticks indented four spaces, which is code, hid the dated heading after it.
 - A `qargi release site` of its own plan that built the site and pushed nothing never records the site step of a cut that approved the push of the site branch: with origin back by the time the step was recorded, a record without push addresses was completed by that build.
 - `qargi release finish` reads a fenced code block opened on a list-item or block-quote line (`- ~~~sh`) inside that container, so the closer indented to the item's text ends it: that closer was read as the opener of a fence that hid the dated heading below it, and a correct release was refused for a missing section.
+- A `qargi release site` of its own plan that records the site step of a pending local cut holds the site branch at the head it read and built until the step is recorded, and refuses (`plan-stale`, moved `site-head`) with the step pending when another run moved the branch after it was read: the step was recorded for a site that was no longer on the branch.
 
 ## [0.3.17] - 2026-12-02
 
