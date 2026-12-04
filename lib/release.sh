@@ -684,17 +684,46 @@ cut_site_recordable() {
 # site_head_hold S0 -> 0 with the site branch held at S0 until site_head_release: a ref transaction of git update-ref that only verifies refs/heads/SITE_BR at S0 is
 # prepared and left open, so git holds the ref's lock and no other run moves the branch meanwhile (its update-ref fails, as a racing `release site` does on the
 # moved branch). 1, with nothing held, when the branch is not at S0 now or the transaction could not be prepared. A run that ends while holding it releases
-# it: git aborts an open transaction when its input closes.
+# it: git aborts an open transaction when its input closes. git is the coproc itself (exec), so SH_PID is its process; while it holds the branch, the hold record
+# (site_holder) names that process, its start time and the lock file, so a later run can tell a lock it left (killed, it cannot remove it) from one a live process holds.
 SH_PID='' SH_IN='' SH_OUT=''
 site_head_hold() {
   local a='' b=''
-  coproc SITE_HOLD { g update-ref --stdin 2>&1; }
+  coproc SITE_HOLD { exec git -C "$REPO" update-ref --stdin 2>&1; }
   SH_PID=$SITE_HOLD_PID SH_OUT=${SITE_HOLD[0]} SH_IN=${SITE_HOLD[1]}
   { printf 'start\nverify refs/heads/%s %s\nprepare\n' "$SITE_BR" "$1" 1>&"$SH_IN"; } 2>/dev/null   # a git that ended already: the reads below see the end
   IFS= read -r a <&"$SH_OUT"; IFS= read -r b <&"$SH_OUT"
-  [ "$a/$b" = "start: ok/prepare: ok" ] && return 0
+  if [ "$a/$b" = "start: ok/prepare: ok" ]; then
+    jq -n --argjson p "$SH_PID" --arg s "$(proc_start "$SH_PID")" --arg l "$(site_lock_path)" '{pid: $p, start: $s, lock: $l}' > "$(site_holder)" 2>/dev/null || true
+    return 0
+  fi
   site_head_release
   return 1
+}
+# site_holder -> the hold record of the hold of the site branch of this project, in the lead's state
+site_holder() { printf '%s\n' "$DA_STATE/site-hold-$PROJ.json"; }
+# site_lock_path -> the lock file git takes for the site branch (refs/heads/SITE_BR.lock in the common git directory), as an absolute path
+site_lock_path() { g rev-parse --path-format=absolute --git-path "refs/heads/$SITE_BR.lock" 2>/dev/null; }
+# proc_start PID -> the start time of the process (field 22 of /proc/PID/stat, after the name, which may hold spaces); empty when it is not running or there is no /proc
+proc_start() { awk '{ sub(/.*\) /, ""); print $20 }' "/proc/$1/stat" 2>/dev/null || true; }
+# site_lock_check -> nothing when the site branch has no lock file. A lock file that the hold of a release site still running holds (its hold record names a live
+# process with the start time it had) ends the verb (exit 1): wait for it. Any other lock file is reported with the command that removes it, and the verb exits 1: no
+# live process holds it when the hold record names it and that process is gone (a hold whose git was killed could not remove it); without such a record qargi
+# cannot tell, and says so. The verb never removes a lock file itself; it runs before anything is built.
+site_lock_check() {
+  local lk rec pid st q
+  lk=$(site_lock_path); rec=$(site_holder)
+  [ -n "$lk" ] || return 0
+  if [ ! -e "$lk" ]; then rm -f "$rec"; return 0; fi
+  q=$(jq -rn --arg l "$lk" '$l | @sh')
+  if [ -f "$rec" ] && [ "$(jq -r '.lock // empty' "$rec" 2>/dev/null)" = "$lk" ]; then
+    pid=$(jq -r '.pid // empty' "$rec" 2>/dev/null) st=$(jq -r '.start // empty' "$rec" 2>/dev/null)
+    if [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null && [ "$(proc_start "$pid")" = "$st" ]; then
+      fail "$SITE_BR is held by a release site that is still running (git update-ref, process $pid, holds $q): nothing was built or changed; run this again once it has ended"
+    fi
+    fail "$SITE_BR is locked by $q, which no live process holds: the hold of an earlier release site (git update-ref, process ${pid:-unknown}) ended without removing it. Nothing was built or changed, and the lock file is left as it is. Remove it, then run this again: rm -- $q"
+  fi
+  fail "$SITE_BR is locked by $q, and no release site holds it: a git command running in $REPO holds it, or one that was killed left it. Nothing was built or changed, and the lock file is left as it is. When no git command is running there, remove it, then run this again: rm -- $q"
 }
 # site_head_keep S0 WHAT RETRY -> site_head_hold S0, for a record of the site step made for the head S0 this run read and built (WHAT names that head in the messages,
 # RETRY is the command that runs the step again): when the branch is elsewhere now, the step stays pending and the verb refuses (plan-stale, site-head); when the
@@ -711,10 +740,21 @@ site_head_keep() {
   refuse plan-stale moved=site-head
 }
 # site_head_release -> ends the transaction of site_head_hold (abort: it changed nothing) and waits for it; nothing when none is open
+# A git that ended otherwise (killed) cannot have removed the branch's lock file: when it is there, the verb says so and names the command that removes it, and the hold
+# record is kept for the next run (site_lock_check); else the record is removed.
 site_head_release() {
+  local rc=0 lk q
   [ -n "$SH_PID" ] || return 0
-  { printf 'abort\n' 1>&"$SH_IN"; exec {SH_IN}>&- {SH_OUT}<&-; } 2>/dev/null
-  wait "$SH_PID" 2>/dev/null
+  ( printf 'abort\n' 1>&"$SH_IN" ) 2>/dev/null   # a subshell: a git that was killed leaves a pipe with no reader, whose SIGPIPE then ends only the subshell
+  { exec {SH_IN}>&- {SH_OUT}<&-; } 2>/dev/null
+  wait "$SH_PID" 2>/dev/null || rc=$?
+  lk=$(site_lock_path)
+  if [ "$rc" != 0 ] && [ -n "$lk" ] && [ -e "$lk" ]; then
+    q=$(jq -rn --arg l "$lk" '$l | @sh')
+    echo "qargi: the hold of $SITE_BR ended abnormally and left its lock file $q (git update-ref, process $SH_PID, status $rc): no git command can move $SITE_BR until it is removed. When no git command is running in $REPO, remove it: rm -- $q" >&2
+  else
+    rm -f "$(site_holder)"
+  fi
   SH_PID='' SH_IN='' SH_OUT=''
 }
 # site_push_done DEST -> after the push of the site branch to DEST (the push addresses checked right before it, as SD_DEST spells them) succeeded: records the site step
@@ -745,6 +785,7 @@ release_site_run() {
   g cat-file -e "$s0:$SITE_CONF" 2>/dev/null || die "$SITE_BR has no $SITE_CONF (site.config)"
   g cat-file -e "$s0:$SITE_PAGES" 2>/dev/null || die "$SITE_BR has no folder $SITE_PAGES beside $SITE_CONF: the hand pages live there"
   need_free "$SITE_BR"
+  site_lock_check
   # the source is the tag's tree, extracted; the hand pages and site.json are the site branch's, in a temporary worktree of it
   SITESRC=$(mktemp -d "$DA_STATE/release-site-src.XXXXXX")
   g archive --format=tar "$tc" | tar -x -C "$SITESRC" || die "could not extract the tree of tag $VER"

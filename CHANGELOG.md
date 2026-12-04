@@ -12,6 +12,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `release site` pushes the site branch to exactly the push addresses of origin it checked right before the push, each in turn, instead of to the name `origin`: another process that changed origin in between sent the build elsewhere and the cut's site step was credited. The step is credited only when every checked address took the push, and an address that a `url.*.pushInsteadOf` rule of the repository would rewrite once more is refused with nothing pushed.
 - The retry of the site step under the cut's token that finds nothing to commit records the step only for the head of the site branch it read before the build, held there until the record is written, as the record-only retry does: a branch another run moved during the build was recorded all the same, and now leaves the step pending (`plan-stale`, `site-head`).
 - The plan and the apply of the record-only retry of `release site` say that the site is built to check it and that nothing is committed or pushed; they said that nothing was built, although the retry builds the site.
+- A `release site` whose hold of the site branch was killed (the `git update-ref` that holds it) left the branch's lock file, and later runs failed without saying why: the run now says so, and the next `release site` reports the stale lock, which no live process holds, with the command that removes it, before it builds anything; it never removes the lock itself.
 
 ## [0.3.18] - 2026-12-03
 

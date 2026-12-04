@@ -546,6 +546,29 @@ out=$(PATH=$T/shim6:$PATH $REL site 0.6.0 --plan "$t" --approved "record the bui
   && [ ! -e "$R/.git/refs/heads/gh-pages.lock" ] && grep -q "already: it was built to check it, and nothing was committed or pushed$" <<<"$out" \
   && ok "the retry holds the site branch at the head it built while it records the step: another run cannot move it meanwhile, and the lock is gone after it" \
   || no "record-only retry holding the branch: rc=$rc $out; $(cutstate); gh-pages $(git -C "$R" rev-parse gh-pages); move rc $(cat "$T/hold.rc" 2>/dev/null)"
+# the git update-ref that holds the site branch is killed (SIGKILL: a jq in front of the real one kills it while the record is written), so it leaves the branch's lock
+# file: the run ends with its record written and says so; the next run reports the stale lock, with no live holder, and the exact command that removes it, and does not
+# remove it itself; once it is removed the verb runs again
+jq 'del(.done.site)' "$CRH" > "$T/x.json" && mv "$T/x.json" "$CRH"
+LK=$R/.git/refs/heads/gh-pages.lock; mkdir -p "$T/shim10"
+cat > "$T/shim10/jq" <<EOF
+#!/usr/bin/env bash
+case "\$*" in *'.done[\$s] = '*)
+  for p in /proc/[0-9]*; do [ "\$(tr '\0' ' ' < "\$p/cmdline" 2>/dev/null)" != "git -C $R update-ref --stdin " ] || kill -9 "\${p#/proc/}"; done;;
+esac
+exec "$RJ" "\$@"
+EOF
+chmod +x "$T/shim10/jq"
+out=$($REL site 0.6.0 2>&1); t=$(tok <<<"$out")
+out=$(PATH=$T/shim10:$PATH $REL site 0.6.0 --plan "$t" --approved "record the build" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(cutstate)" = "start:done finish:done site:done" ] && [ -e "$LK" ] && grep -qF "the hold of gh-pages ended abnormally and left its lock file '$LK'" <<<"$out" \
+  && ok "a hold whose git is killed: the record is written, and the run says the lock file was left" || no "hold killed: rc=$rc $out; $(cutstate); lock $(ls "$LK" 2>&1)"
+out=$($REL site 0.6.0 2>&1); rc=$?
+[ $rc = 1 ] && [ -e "$LK" ] && grep -qF "gh-pages is locked by '$LK', which no live process holds" <<<"$out" && grep -qF "rm -- '$LK'" <<<"$out" && ! grep -q "plan token" <<<"$out" \
+  && ok "the next run reports the stale lock of the site branch with the command that removes it, and leaves it" || no "stale lock, next run: rc=$rc $out; lock $(ls "$LK" 2>&1)"
+rm -f "$LK"
+out=$($REL site 0.6.0 2>&1); rc=$?
+[ $rc = 0 ] && grep -q "already the build of 0.6.0: nothing to commit" <<<"$out" && ok "once the lock is removed the verb runs again" || no "after removing the lock: rc=$rc $out"
 # the retry under the cut that finds the build there already and on origin ("nothing to commit") records the site step for the head it read before the build, and holds it
 # there as the record-only retry does: a move of the branch during the build leaves the step pending (plan-stale, site-head), and a move while the record is written fails
 mkcut cutnchead; cutrun
