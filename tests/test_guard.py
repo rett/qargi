@@ -8526,6 +8526,27 @@ class HardLinks(HookCase):
         with open(skill) as f:
             self.assertEqual(f.read(), "---\nname: p\n---\n", "the guard judges; it writes nothing")
 
+    def test_a_copy_that_follows_links_walks_the_directory_a_link_names(self):
+        """cp -L, --dereference and rsync -L, --copy-links, -k, --copy-dirlinks copy what a symbolic link below a source names: a link to a directory is
+        copied as that directory, so the files below it are written over the files of the same names in the destination. The walk went past such a link as
+        a file, so `cp -rL src4/top dst4/` wrote the skill through dst4/top/sub/deep/notes.txt; without those options the link itself is copied. (A source
+        named on the command line is read where it leads, followed or not: more is read, never less.)"""
+        skill = os.path.join(self.proj, ".claude", "skills", "p", "SKILL.md")
+        with open(skill, "w") as f:
+            f.write("x\n")
+        for d in ("src4/real/deep", "src4/top", "dst4/top/sub/deep"):
+            os.makedirs(os.path.join(self.clone, d), exist_ok=True)
+        with open(os.path.join(self.clone, "src4/real/deep/notes.txt"), "w") as f:
+            f.write("n\n")
+        os.symlink("../real", os.path.join(self.clone, "src4", "top", "sub"))
+        os.link(skill, os.path.join(self.clone, "dst4", "top", "sub", "deep", "notes.txt"))
+        with open(os.path.join(self.run_dir, "ability"), "w") as f:
+            f.write("build\n")
+        self.assertEqual(self.refused(["cp -rL src4/top dst4/", "cp -r --dereference src4/top dst4/", "rsync -rL --inplace src4/top dst4/",
+                                       "rsync -a --copy-links --inplace src4/top dst4/", "rsync -rk --inplace src4/top dst4/", "cp -RL src4/. dst4/",
+                                       "rsync -a --copy-dirlinks --inplace src4/top dst4/"], cls=None), [])
+        self.assertEqual(self.allowed(["cp -r src4/top dst4/", "rsync -a --inplace src4/top dst4/", "cp -rL src4/top fresh4/", "cp -rH src4/top dst4/"], cls=None), [])
+
     def test_the_walk_below_a_recursive_copy_is_bounded(self):
         """The walk over the two trees reads at most HARDLINK_WALK entries of the source where the destination has the directory too: past that the copy
         is refused (it cannot be read for a second name in the time the hook has), and a copy into a new directory reads nothing at all."""

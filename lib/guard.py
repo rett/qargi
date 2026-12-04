@@ -7109,7 +7109,7 @@ def hard_linked(what, dest, full, here, rest, assigned=None):
                         words += glob_words(b, here) if has_glob(b) else [b]
             pairs = [(resolve(here, s), full if os.path.basename(s) == "." else os.path.join(full, os.path.basename(s.rstrip("/"))))   # SRC/. (more entries than
                      for s in words if os.path.basename(s.rstrip("/")) not in ("", "..")]                                 # COPY_CONTENTS) merges SRC into the directory
-            return copied_over(what, dest, pairs, copies_tree(what, rest))
+            return copied_over(what, dest, pairs, copies_tree(what, rest), follows_links(what, rest))
     return None
 
 
@@ -7134,16 +7134,36 @@ def copies_tree(what, rest):
     return False
 
 
-def copied_over(what, dest, pairs, tree):
+def follows_links(what, rest):
+    """True when the copy what with the words rest copies what a symbolic link below a source names, not the link: cp -L, --dereference; rsync -L,
+    --copy-links, -k, --copy-dirlinks, --copy-unsafe-links (in a cluster too)."""
+    letters = "L" if what == "cp" else "Lk"
+    for t in rest:
+        if t == "--":
+            break
+        if t in ("--dereference", "--copy-links", "--copy-dirlinks", "--copy-unsafe-links") and (what != "cp" or t == "--dereference"):
+            return True
+        if re.match(r"^-[A-Za-z]", t):
+            for c in t[1:]:
+                if c in letters:
+                    return True
+                if c in ("tS" if what == "cp" else "eBTfM"):
+                    break
+    return False
+
+
+def copied_over(what, dest, pairs, tree, follow=False):
     """The reason a copy writes into an existing regular file with more than one name below the directory dest it copies into, or None (hard_linked). pairs:
     (the source, the path it is copied to) of each source; a source that is no directory is written to that path, and with tree (a recursive copy) a
     directory is walked beside the directory it is copied over: each entry of the source is copied to the entry of the same name, so only where both
-    trees have a directory is the walk carried on, and a copy into a new directory reads nothing. Past HARDLINK_WALK entries read the copy is refused."""
+    trees have a directory is the walk carried on, and a copy into a new directory reads nothing. A symbolic link below a source is copied as a link, but
+    with follow (follows_links) as what it names, so a link to a directory is walked as that directory (a source named on the line is read where it leads
+    either way). Past HARDLINK_WALK entries read the copy is refused; that bound ends a walk through a cycle of links too."""
     left, stack = [HARDLINK_WALK], list(pairs)
     while stack:
         src, dst = stack.pop()
         tick()
-        if not os.path.isdir(src) or os.path.islink(src):
+        if not os.path.isdir(src) or (os.path.islink(src) and not follow):
             why = many_names(what, dest, dst)
             if why:
                 return why
