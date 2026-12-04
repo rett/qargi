@@ -797,7 +797,9 @@ case $verb in
         reg_load
         if srun=$(reg_id "$SAVED") && [ ! -e "$srun" ] && [ ! -L "$srun" ]; then reg_val scl "$srun" cleaned; [ -n "$scl" ] || saved_recover "$SAVED" || exit 1; fi
       fi
-      [ -d "$SRC" ] && [ ! -L "$SRC" ] && [ -d "$SRC/out" ] && [ -f "$SRC/refs.before" ] || die "no saved copy of $SAVED in $DA_STATE/runs (local verify saves one when a run passes)"
+      # the lifecycle of a run it records is asked before the layout refusal: it says what to run next when it has no current saved copy (lc_saved_missing)
+      [ -d "$SRC" ] && [ ! -L "$SRC" ] && [ -d "$SRC/out" ] && [ -f "$SRC/refs.before" ] \
+        || { lc_saved_missing "$SAVED" || exit 3; die "no saved copy of $SAVED in $DA_STATE/runs (local verify saves one when a run passes)"; }
       reg_load; RUN=$(reg_id "$SAVED") || die "the lead's registry names no run $SAVED (or more than one): nothing was applied"
       [ ! -e "$RUN" ] || die "the run directory $RUN still exists: apply it (qargi review apply $RUN); nothing was applied"
     else

@@ -1753,7 +1753,9 @@ WRAP
       need_val "$1" $#; SAVED=${2:-}; [ $# = 2 ] || usage_die "verify --saved takes one ID"
       case $SAVED in qargi.??????) ;; *) usage_die "verify --saved takes the id of a run: the name of its directory, qargi.XXXXXX";; esac
       SRC=$DA_STATE/runs/$SAVED
-      [ -d "$SRC" ] && [ ! -L "$SRC" ] && [ -f "$SRC/refs.before" ] || die "no saved copy of $SAVED in $DA_STATE/runs (local verify saves one when a run passes)"
+      # the lifecycle of a run it records is asked before the layout refusal: it says what to run next when it has no current saved copy (lc_saved_missing)
+      [ -d "$SRC" ] && [ ! -L "$SRC" ] && [ -f "$SRC/refs.before" ] \
+        || { lc_saved_missing "$SAVED" || exit 3; die "no saved copy of $SAVED in $DA_STATE/runs (local verify saves one when a run passes)"; }
       reg_load; RUN=$(reg_id "$SAVED") || { echo "qargi: the lead's registry names no run $SAVED (or more than one)" >&2; exit 3; }
     else
       RUN=${1:-}; [ -f "$RUN/refs.before" ] || usage_die "verify needs a RUN dir made by prepare"

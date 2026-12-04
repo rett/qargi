@@ -525,6 +525,18 @@ lc_saved_copy() {
   fi
   return 3
 }
+# lc_saved_missing ID: the saved copy runs/ID is not there to read (gone, a link, or not laid out as a saved copy). For a run with a lifecycle record that the registry
+# names, the lifecycle is asked first (lc_saved_copy, under the run's lock): when it has no current verified saved copy, that says which run, the path and the next
+# command, and this returns 3. Otherwise 0, and the caller refuses by the layout as it did.
+lc_saved_missing() {
+  local srun
+  reg_load
+  srun=$(reg_id "$1") || return 0
+  reg_is "$srun" 'has("lifecycle")' || return 0
+  lc_ready "$srun" || return 3
+  lc_saved_copy "$srun" >/dev/null || return 3
+  return 0
+}
 reg_record() {
   RUN_REPO='' RUN_URL='' RUN_CRED='' RUN_ANS=''
   reg_has "$1" || { echo "qargi: $1 is not in the lead's registry ($DA_STATE/local-runs.jsonl): only a run made by qargi local prepare on this machine is trusted" >&2; return 1; }

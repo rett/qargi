@@ -935,6 +935,18 @@ for v in "review apply --from-saved" "local verify --saved"; do
     && grep -q "Next: qargi local list shows what is left of it; qargi local clean .*/$IL --discard drops it$" <<<"$out" && ! git -C "$A" rev-parse -q --verify "agent/nocurrent$nl" >/dev/null; } \
     && ok "$v of a run whose saved copy is not the current verified one names the run, the path looked for and the next command" || no "$v, no current saved copy: rc=$rc $out"
 done
+# and so do they when the saved copy itself is gone (runs/ID removed): the lifecycle is asked before the refusal for a missing copy, which said only that local verify
+# saves one
+for v in "review apply --from-saved" "local verify --saved"; do
+  nl=$((nl + 1)); RL=$(newrun "nocurrent$nl"); IL=${RL##*/}
+  $DA local verify "$RL" >/dev/null 2>&1 && [ -d "$T/s/runs/$IL" ] || no "(setup) the verify of $RL saved no copy"
+  rm -rf "$T/s/runs/$IL" "$RL"
+  # shellcheck disable=SC2086
+  out=$($DA $v "$IL" 2>&1); rc=$?
+  { [ $rc = 3 ] && grep -q "^qargi: .*/$IL has no current verified saved copy: looked for .*/runs/$IL, and the run directory is gone, so it cannot be verified again" <<<"$out" \
+    && grep -q "Next: qargi local list shows what is left of it; qargi local clean .*/$IL --discard drops it$" <<<"$out" && ! grep -q "local verify saves one when a run passes" <<<"$out"; } \
+    && ok "$v of a run whose saved copy is gone names the run, the path looked for and the next command" || no "$v, saved copy gone: rc=$rc $out"
+done
 RS2=$(newrun saved2); IS2=$(basename "$RS2"); $DA local verify "$RS2" >/dev/null 2>&1; rm -rf "$RS2"
 git -C "$A" tag hand-made-during-run develop
 out=$($DA review apply --from-saved "$IS2" 2>&1); rc=$?
