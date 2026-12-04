@@ -594,6 +594,45 @@ out=$($REL site 0.6.0 2>&1); rc=$?
 rm -f "$LK"
 out=$($REL site 0.6.0 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "already the build of 0.6.0: nothing to commit" <<<"$out" && ok "once the lock is removed the verb runs again" || no "after removing the lock: rc=$rc $out"
+# a build of its own plan with no origin records the site step of a pending local cut for the commit it made, held there until the record is written, as the
+# record-only retry holds the head it built: another run that moves the branch right after the commit (a git in front of the real one moves it once the
+# commit's update-ref is done) leaves the step pending, and the verb refuses (plan-stale, site-head) with nothing recorded; without such a move a jq in front of
+# the real one tries to move it while cut_done writes the record, and fails
+mkcut cutbuildhold; git -C "$R" remote remove origin
+CPLAN=$($REL plan 0.6.0 --date 2026-04-01 2>&1); CT=$(tok <<<"$CPLAN")
+$REL plan 0.6.0 --date 2026-04-01 --plan "$CT" --approved "a local site" >/dev/null 2>&1
+$REL start 0.6.0 --plan "$CT" >/dev/null 2>&1; $REL verify 0.6.0 >/dev/null 2>&1; $REL finish 0.6.0 --plan "$CT" >/dev/null 2>&1
+CRB=$T/s/release/cutbuildhold-0.6.0.cut.json; S1=$(git -C "$R" rev-parse gh-pages)
+[ "$(cutstate)" = "start:done finish:done site:pending" ] || no "(setup) the cut of cutbuildhold with no origin: $(cutstate)"
+mkdir -p "$T/shim11" "$T/shim12"
+cat > "$T/shim11/git" <<EOF
+#!/usr/bin/env bash
+"$RG" "\$@"; rc=\$?
+case " \$* " in *" update-ref refs/heads/gh-pages "*)
+  if [ "\$rc" = 0 ]; then c=\$("$RG" -C "$R" rev-parse gh-pages); n=\$("$RG" -C "$R" commit-tree -p "\$c" -m "Site: another run" "\$c^{tree}"); "$RG" -C "$R" update-ref refs/heads/gh-pages "\$n" "\$c"; echo "\$n" > "$T/moved.to"; fi;;
+esac
+exit "\$rc"
+EOF
+cat > "$T/shim12/jq" <<EOF
+#!/usr/bin/env bash
+case "\$*" in *'.done[\$s] = '*) c=\$("$RG" -C "$R" rev-parse gh-pages); n=\$("$RG" -C "$R" commit-tree -p "\$c" -m "Site: another run" "\$c^{tree}"); "$RG" -C "$R" update-ref refs/heads/gh-pages "\$n" "\$c" 2>/dev/null; echo "\$?" > "$T/hold.rc";; esac
+exec "$RJ" "\$@"
+EOF
+chmod +x "$T/shim11/git" "$T/shim12/jq"
+out=$($REL site 0.6.0 2>&1); t=$(tok <<<"$out"); rm -f "$T/moved.to"
+out=$(PATH=$T/shim11:$PATH $REL site 0.6.0 --plan "$t" --approved "build the site" 2>&1); rc=$?
+MV=$(cat "$T/moved.to" 2>/dev/null)
+[ $rc = 1 ] && [ -n "$MV" ] && grep -q "plan-stale" <<<"$out" && grep -q "moved: site-head" <<<"$out" && grep -q "^qargi: gh-pages is at ${MV:0:7}, not at [0-9a-f]\{7\}, the commit this run made (another run moved it after it was read): the site step of the cut $CT of 0.6.0 stays pending, and nothing was recorded (qargi release site 0.6.0 plans it again for the branch as it is now)\$" <<<"$out" \
+  && [ "$(jq -c '.done.site' "$CRB")" = null ] && [ "$(git -C "$R" rev-parse gh-pages)" = "$MV" ] && [ ! -e "$R/.git/refs/heads/gh-pages.lock" ] \
+  && ok "a build with no origin does not record the site step of the local cut when another run moved the site branch after its commit: refused (plan-stale, site-head), nothing recorded" \
+  || no "build with no origin, branch moved after the commit: rc=$rc $out; $(cutstate); gh-pages $(git -C "$R" rev-parse gh-pages)"
+git -C "$R" update-ref refs/heads/gh-pages "$S1"; rm -f "$T/hold.rc"
+out=$($REL site 0.6.0 2>&1); t=$(tok <<<"$out")
+out=$(PATH=$T/shim12:$PATH $REL site 0.6.0 --plan "$t" --approved "build the site" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(cutstate)" = "start:done finish:done site:done" ] && [ "$(git -C "$R" log -1 --format=%s gh-pages)" = "Site: built from release 0.6.0" ] \
+  && [ -s "$T/hold.rc" ] && [ "$(cat "$T/hold.rc")" != 0 ] && [ ! -e "$R/.git/refs/heads/gh-pages.lock" ] && [ -z "$(find "$T/s" -maxdepth 1 -name 'site-hold-cutbuildhold-*')" ] \
+  && ok "a build with no origin holds the site branch at its commit while it records the step: another run cannot move it meanwhile, and the lock and the hold record are gone after it" \
+  || no "build with no origin holding the branch: rc=$rc $out; $(cutstate); gh-pages $(git -C "$R" log -1 --format='%h %s' gh-pages); move rc $(cat "$T/hold.rc" 2>/dev/null)"
 # the retry under the cut that finds the build there already and on origin ("nothing to commit") records the site step for the head it read before the build, and holds it
 # there as the record-only retry does: a move of the branch during the build leaves the step pending (plan-stale, site-head), and a move while the record is written fails
 mkcut cutnchead; cutrun

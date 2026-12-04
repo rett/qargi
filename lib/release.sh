@@ -848,7 +848,14 @@ release_site_run() {
   if [ "$srb0" = - ]; then
     echo "built the site of $VER on $SITE_BR at ${new:0:7}; nothing was pushed"
     echo "the repository has no origin remote: push $SITE_BR where the site is deployed from"
+    # the step of a recorded cut is recorded for the commit this run made, held there until the record is written, as the record-only retry holds the head it
+    # built: another run may move the branch once its update-ref is done, and a branch that is elsewhere leaves the step pending (plan-stale, site-head)
+    if [ -f "$CUTREC" ]; then
+      if [ -n "$CUT" ]; then site_head_keep "$new" "the commit this run made" "qargi release site $VER --plan $PLAN_ARG runs the step again for the branch as it is now"
+      else site_head_keep "$new" "the commit this run made" "qargi release site $VER plans it again for the branch as it is now"; fi
+    fi
     site_record_done
+    site_head_release
     return 0
   fi
   [ "$mode" = push ] || echo "built the site of $VER on $SITE_BR at ${new:0:7}"
