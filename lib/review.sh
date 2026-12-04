@@ -28,13 +28,14 @@ git() { command git "$@" 7>&-; }
 # one that works in the lead's own session (no local run) does not, so the call also counts as a member's when its current directory is in a run `qargi local prepare`
 # made (the clone, OUT or the run directory: marshal_refs.in_member_run) or in the TMP the lead's registry names for a run. A test that cannot be made (a read of the
 # registry, a TMP that cannot be resolved, a test that does not run) is 2, which the caller refuses (member_call_refuse): never the lead's on a doubt, and never a
-# member's check passed on a read that failed.
+# member's check passed on a read that failed. The in-run test answers "not in a run" with its own status, 10: python's own failures (an import or runtime
+# error exits 1) are never read as that answer.
 member_call() {
   local mrc=0 here t tmps
   local -a tl=()
   [ -z "${QARGI_MEMBER_RUN:-}" ] || return 0
-  python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 1)' "$(dirname "$0")" 2>/dev/null || mrc=$?
-  case $mrc in 0) return 0;; 1) ;; *) return 2;; esac
+  python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 10)' "$(dirname "$0")" 2>/dev/null || mrc=$?
+  case $mrc in 0) return 0;; 10) ;; *) return 2;; esac
   here=$(pwd -P 2>/dev/null) || return 2
   [ -f "$DA_STATE/local-runs.jsonl" ] || return 1
   # the TMPs of the registry, read whole first and split in memory (a here-string longer than a pipe goes through a temporary file, whose write can fail and
