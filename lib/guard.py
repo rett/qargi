@@ -7043,7 +7043,7 @@ def protected_write(toks, i, here, assigned=None):
             if why:
                 return why
             full = resolve(here, one)
-            why = hard_linked(what, one, full, here, rest)
+            why = hard_linked(what, one, full, here, rest, assigned)
             if why:
                 return why
             if what == "git init" and full == real_dir(os.path.expanduser("~")):
@@ -7063,7 +7063,7 @@ NAME_ONLY = {"rm", "rmdir", "unlink", "rename", "mv", "ln", "mkdir", "mkfifo", "
              "install", "flock"}   # they remove or replace a name, or make a new file (install removes the destination first): no other name of the file changes
 
 
-def hard_linked(what, dest, full, here, rest):
+def hard_linked(what, dest, full, here, rest, assigned=None):
     """The reason a write lands in an existing regular file that has more than one name (a hard link), or None. A write through any name changes the one
     file, so `printf x > notes.txt`, with notes.txt a second name of a skill's SKILL.md or of a record of the run, changes that file, and no path the
     guard reads says so; it cannot find the other names (they may be anywhere on the file system), so such a write is refused whatever they are. The file
@@ -7096,10 +7096,19 @@ def hard_linked(what, dest, full, here, rest):
         if why:
             return why
     if what in ("cp", "ditto", "rsync") and os.path.isdir(full):
-        dirs, sources = copy_places(what, rest, here)
-        if any(dest == d or dest in brace_expand(d) for d in dirs):
+        dirs, sources = copy_places(what, [t for t in rest if not t.startswith("--del")], here)   # rsync --delete removes what the sources lack (copy_places
+        if any(dest == d or dest in brace_expand(d) for d in dirs):                              # reads its sources as "" for that) and writes what they hold
+            words = []
+            for s in sources:                                # each source as the shell makes it: the values the line gives a variable, braces, a glob
+                for w in with_assigned(s, assigned):
+                    for b in brace_expand(w):
+                        tick()
+                        if ("$" in b or "`" in b) and os.listdir(full):          # into an empty directory nothing is written over
+                            return OwnReason("%s on %s copies a source that a variable or a substitution builds (%s) over a directory that is there, whose files "
+                                             "the guard cannot match to it to read each for a second name (a hard link); write the source out" % (what, dest, s))
+                        words += glob_words(b, here) if has_glob(b) else [b]
             pairs = [(resolve(here, s), full if os.path.basename(s) == "." else os.path.join(full, os.path.basename(s.rstrip("/"))))   # SRC/. (more entries than
-                     for s in sources if os.path.basename(s.rstrip("/")) not in ("", "..")]                               # COPY_CONTENTS) merges SRC into the directory
+                     for s in words if os.path.basename(s.rstrip("/")) not in ("", "..")]                                 # COPY_CONTENTS) merges SRC into the directory
             return copied_over(what, dest, pairs, copies_tree(what, rest))
     return None
 

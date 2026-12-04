@@ -8504,7 +8504,12 @@ class HardLinks(HookCase):
         bad = ["cp -r src2/sub dst/", "cp -R src2/sub dst", "cp -a src2/sub dst/", "cp -rf src2/sub dst/", "cp --recursive src2/sub dst/", "cp -r src2/. dst/",
                "cp -rT src2 dst", "cp -r -t dst src2/sub", "cp -rt dst src2/sub", "cp -av src2/sub dst/", "cp -r src2/sub/deep dst/sub/",
                "rsync -a --inplace src2/ dst/", "rsync -r --inplace src2/sub dst/", "rsync -av --append src2/ dst/", "rsync --archive --inplace src2/sub dst",
-               "rsync --inplace src2/sub/deep/notes.txt dst/sub/deep/"]                 # a file into a directory: the file there is written in place too
+               "rsync --inplace src2/sub/deep/notes.txt dst/sub/deep/",                 # a file into a directory: the file there is written in place too
+               # the sources as the shell makes them: a glob, a brace, a variable the line gives; one the guard cannot read over a directory that is there;
+               # rsync --delete removes what the sources lack and writes what they hold
+               "cp -r src2/* dst/", "cp -r src2/su? dst/", "cp -r src2/{sub,x} dst/", "S=src2/sub; cp -r $S dst/", "cp -r src2/sub/* dst/sub/",
+               "rsync -a --inplace src2/* dst/", "cp -r $UNKNOWN dst/", "cp -r $(echo src2/sub) dst/", "rsync -a --inplace --delete src2/ dst/",
+               "rsync -a --inplace --delete-after src2/sub dst/"]
         for cls in (None, "read-only"):
             self.assertEqual(self.refused(bad, cls=cls), [], cls)
         r = self.call("Bash", {"command": "cp -r src2/sub dst/"}, cls=None)
@@ -8516,7 +8521,8 @@ class HardLinks(HookCase):
         finally:
             G.COPY_CONTENTS = real
         self.assertEqual(self.allowed(["rsync -a src2/ dst/", "rsync -a src2/sub dst/", "cp -r --remove-destination src2/sub dst/", "cp -r src2/sub fresh/",
-                                       "cp -r src3/sub dst/", "cp -r src2/sub/a dst/sub/", "cp -r src2 fresh/", "cp src2/sub/a dst/"], cls=None), [])
+                                       "cp -r src3/sub dst/", "cp -r src2/sub/a dst/sub/", "cp -r src2 fresh/", "cp src2/sub/a dst/", "cp -r src3/* dst/",
+                                       "cp -r $UNKNOWN fresh/", "S=src3/sub; cp -r $S dst/", "rsync -a --delete src2/ dst/"], cls=None), [])
         with open(skill) as f:
             self.assertEqual(f.read(), "---\nname: p\n---\n", "the guard judges; it writes nothing")
 
