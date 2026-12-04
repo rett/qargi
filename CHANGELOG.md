@@ -11,6 +11,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The member guard refuses substitutions nested in double-quoted strings more than 40 deep for their nesting (`echo "$(echo "$(...`), as it refuses unquoted ones: a few thousand of them ran its reader out of stack and ended in a refusal that named no cause.
 - The member guard judges the files that `split` and `csplit` write, as the glob of their prefix (`x` or `xx` where the shell is when none is given): `split -b 1 f PROJ/.claude/skills/x` was allowed, and a suffix could complete the name of a record of the run.
 - The member guard refuses a write into an existing regular file that has more than one name (a hard link), such as a redirection, `tee`, `cp` or `dd` into it: `printf x > notes.txt`, with notes.txt a second name of a skill's file or of a record of the run, changed that file. A command that only removes or replaces the name (`mv`, `rm`, `ln -f`, `sed -i`) is left.
+- `qargi help guard`, the manual page and the guard's own description name every command its readings of a line as text accept (`egrep` and `fgrep`, and for a lead verb `pushd` and `popd`, were missing), and the help says that a lead verb is text also beside `cd`, `pushd`, `popd` and `printf` without `-v` when no `git` is in the line.
 
 ## [0.3.18] - 2026-12-03
 

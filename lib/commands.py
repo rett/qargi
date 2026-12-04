@@ -2366,15 +2366,16 @@ TOPICS = {
         "lead's git configuration, session and shell setup files. "
         "It refuses the tool's own install.sh and lib/install_record.py (its engine) in any use. "
         "The install record is install.json, install.d and install.lock. "
-        "Reading stays allowed except the lead's signing key. It refuses git push, send-email, imap-send, p4 submit, daemon, remote changes, -c or config of keys that run programs (alias.*, core.worktree), exporting GIT_DIR, rsync to a host. A git write is judged where -C, --work-tree or --git-dir name it. Text check, not a sandbox.",
+        "Reading stays allowed except the lead's signing key. It refuses git push, send-email, imap-send, p4 submit, daemon, remote changes, -c or config of keys that run programs (alias.*, core.worktree), exporting GIT_DIR, rsync to a host. A git write is judged where -C, --work-tree or --git-dir name it.",
         "A command is cut at every ; && || | and newline, inside quotes and heredocs, and a substitution is a command. A piece that starts with git push, git tag NAME, ssh, scp, sftp or gh "
-        "is refused even in text (not mid-sentence); any other refused verb is text when every command is echo, cat, tee, grep or git commit|log|status|diff|show|add (head, tail, wc, true and false may stand beside them) "
+        "is refused even in text (not mid-sentence); any other refused verb is text when every command is echo, cat, tee, grep, egrep, fgrep or git commit|log|status|diff|show|add (head, tail, wc, true and false may stand beside them; "
+        "with a lead verb so may cd, pushd, popd, printf without -v, unless git does) "
         "and the line has no comment, substitution or backslash that could move a quote or a separator (none at all beside a heredoc), "
-        "as is a heredoc body cat or tee gets, bar lines starting qargi, and a commit message in a quoted heredoc that is the whole -m word, git commit -m \"$(cat <<'EOF' ... EOF)\" (only recognized literal git commit options before it). "
+        "as is a heredoc body cat or tee gets, bar lines starting qargi, and a commit message in a quoted heredoc that is the whole -m word (only recognized literal git commit options before it). "
         "Shell programs piped in or here-strings are read; curl | sh and bash < f are refused. A cd it cannot read refuses relative writes.",
         "Wrapper options (sudo, env, timeout and others) are read from a table; except for the read-only class's writes, an unknown one is judged with and without the next word as its value. "
         "bash's one-dash long options and source -p DIR NAME are read. A value the shell builds ($(, ${ or a backtick; not a plain $NAME) makes a shell's or python's options unreadable: any lead-only script the command names is refused.",
-        "The read-only class (review) may write only OUT and TMP. Recognized clone mutations are refused. It runs build, vet and test commands with its given environment; assigning PATH, GIT_* or any other name that picks a program or options is refused, not the command; never assign TMPDIR (command dispatch sets it to the run's TMP; in-session, check the inherited TMPDIR before a test that writes).",
+        "The read-only class (review) may write only OUT and TMP. It runs build, vet and test commands with its given environment; assigning PATH, GIT_* or any other name that picks a program or options is refused, not the command; never assign TMPDIR (command dispatch sets it to the run's TMP; in-session, check the inherited TMPDIR before a test that writes).",
         "Setting QARGI_NESTED (skips a plan token), or changing QARGI_LEAD or QARGI_INSTANCE, is refused.",
         "A refusal is a result: report it."]),
     "refusal": ("A refusal's code and the rule behind it", [

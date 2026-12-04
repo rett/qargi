@@ -202,7 +202,7 @@ The guard is best-effort and cannot resolve every shell construct.
 Reading a Bash command (passes(), segments()): a word quoted $'...' (ANSI-C) or $"..." is read as the plain string it stands for (ansi_c); then the plain, conservative split. The line is cut at every ; && || | & and newline whatever the quotes, a comment
 or a heredoc body, so a refused verb is found wherever a command could start, and it is refused as text too: `git commit -m "Docs; qargi packs seed" && make` is
 refused, and a member writes a message to a file with its file tool and commits with `git commit -F FILE`. The first narrowing (mask_data(), for the verbs that change
-a skill or the marshal; push, gh and ssh are read in the whole text): when EVERY command of the line is echo, cat, tee, grep or git commit|log|status|diff|show|add
+a skill or the marshal; push, gh and ssh are read in the whole text): when EVERY command of the line is echo, cat, tee, grep, egrep, fgrep or git commit|log|status|diff|show|add
 (they print, write or search the text and run nothing from it; not printf, whose -v assigns a variable; head, tail, wc, true and false may stand in the line too, they only cut, count or answer),
 the ; | & and newlines inside a quoted string are blanks and a heredoc body is cut out, so
 `git commit -m "Docs; qargi packs seed"` and a message written with `cat > msg <<'E'` are data. A backslash is text inside a single-quoted string, and inside a double-quoted one when it
@@ -220,7 +220,7 @@ start a lead-only verb (qargi or one of its scripts, also behind sudo, env, a sh
 QARGI_INSTANCE, QARGI_NESTED, QARGI_MEMBER_RUN; marshal_; $'..') stay, and with an unquoted delimiter so do the lines the outer shell expands (a substitution, ${..}, a backslash); a body that a shell reads
 (`bash <<E`) or a pipe carries on is read whole. As the plain split never sees such a name whole, a word that still holds a ; | & or newline after quote removal and resolves into a protected
 location (or names the signing key) is refused as a path (separator_path_refusal). The second narrowing is for a lead verb alone (member-lead-verb): a line
-refused for one is read once more as text (mask_text) when every command of it is echo, cat, tee, grep, head, tail, wc, true, false, cd or printf without -v
+refused for one is read once more as text (mask_text) when every command of it is echo, cat, tee, grep, egrep, fgrep, head, tail, wc, true, false, cd, pushd, popd or printf without -v
 (never git, which writes the repository it finds and runs its hooks, nor an interpreter such as python: it can start a process or write a file from its text); its single-quoted strings (a backtick and $( in them too), its double-quoted strings and heredoc bodies
 with no substitution in them are data. The line is allowed when that reading finds no lead verb and the first one finds no other refusal. A $( ), <( ), >( ) or backtick substitution, also
 inside double quotes, is a command of its own (the line is cut at it, and the text inside it is cut again on its own, so `cat <<<"$(qargi upgrade) x"` is read);
@@ -1373,7 +1373,7 @@ def readable_lines(body, quoted):
 def mask_data(command):
     """The command with its data made harmless to the plain split, or the command itself. The split (segments) cuts a line at every ; | & and newline,
     inside quotes and heredocs too, so `git commit -m "Docs; qargi packs seed"` and a heredoc that a commit message is written from were refused as the
-    verb they mention. When EVERY command of the line is one that only prints, writes or searches (INERT: echo, cat, tee, grep, git commit|log|status|
+    verb they mention. When EVERY command of the line is one that only prints, writes or searches (INERT: echo, cat, tee, grep, egrep, fgrep; git commit|log|status|
     diff|show|add; not printf, whose -v NAME assigns a variable, and an array subscript in NAME runs a substitution), a quoted string of it cannot run
     anything, and a heredoc body is the input of such a command: the separators in the quoted strings become blanks and the heredoc bodies are cut out
     (the delimiter line stays), and nothing else changes, so a redirection or a path in the line is still judged. Any other command in the line (a shell,
@@ -1487,7 +1487,8 @@ def printf_data(ws):
 
 def text_command(ws):
     """True when the command with the words ws runs nothing of the text it is given and writes nowhere but where its words say (mask_text): echo, cat,
-    tee, grep (INERT; tee's files and every redirection are judged by the plain reading), a filter (FILTERS), cd, printf with a format (printf_data).
+    tee, grep, egrep, fgrep (INERT; tee's files and every redirection are judged by the plain reading), a filter (FILTERS: head, tail, wc, true, false),
+    cd, pushd, popd (TEXT_PLACES), printf with a format (printf_data).
     git is none: it writes the repository it finds above the directory (~/.git too) and runs its hooks, places the guard does not judge from its words.
     No interpreter is one either: python, perl or node can start a process or write a file from their text in more ways than a list of names can hold (an
     alias of os.system, getattr, posix_spawn, a line continuation, open(..., "w"))."""

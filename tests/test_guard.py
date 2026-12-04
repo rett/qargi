@@ -9239,8 +9239,8 @@ class SubstitutionInPrefix(HookCase):
 class LeadVerbText(HookCase):
     """A lead verb was refused wherever the plain split found it as the first word of a piece, also inside text no shell runs: a grep pattern with \\| or a
     backtick beside a cd or in single quotes, a quoted string given to printf or echo, a quoted heredoc with a backtick in it. A command line refused for a
-    lead verb is read once more as text (mask_text): when every command of it is echo, cat, tee, grep, head, tail, wc, true, false, cd or printf without
-    -v (never git, GIT: it writes the repository it finds and runs its hooks), its single-quoted strings are data whole, and its double-quoted strings and heredoc bodies are data when nothing
+    lead verb is read once more as text (mask_text): when every command of it is echo, cat, tee, grep, egrep, fgrep, head, tail, wc, true, false, cd, pushd,
+    popd or printf without -v (never git, GIT: it writes the repository it finds and runs its hooks), its single-quoted strings are data whole, and its double-quoted strings and heredoc bodies are data when nothing
     in them expands a substitution. When that reading finds no lead verb and the line has no other refusal, the line is allowed. A lead verb the shell runs
     stays refused, and so does text python is given (PYTHON): python can start a process or write a file in more ways than a list of names can hold."""
     setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
@@ -9343,6 +9343,34 @@ class LeadVerbText(HookCase):
                   "python3 - <<'EOF'\nqargi local clean\nEOF\nrm -rf %s/.claude/skills" % self.proj):
             r = self.bash(c)
             self.assertEqual(r.returncode, 2, c)
+
+    def test_the_docs_name_exactly_the_commands_the_text_readings_accept(self):
+        """The two readings of a line as text accept fixed sets of commands: mask_data the inert ones (INERT) and git commit|log|status|diff|show|add, with
+        the filters (FILTERS) beside them; mask_text, for a lead verb, every command text_command accepts. The module docstring, qargi help guard and the
+        manual page named shorter lists (no egrep, fgrep, pushd or popd, and the help no second reading); they name each set whole, the help (held to a word
+        budget) the second as the first with cd, pushd, popd and printf in place of git."""
+        G = self.J.m
+        inert, filters, places = ["echo", "cat", "tee", "grep", "egrep", "fgrep"], ["head", "tail", "wc", "true", "false"], ["cd", "pushd", "popd"]
+        self.assertEqual((G.INERT, G.FILTERS, set(G.TEXT_PLACES)), (set(inert), set(filters), set(places)))
+        self.assertEqual(G.INERT_GIT, {"commit", "log", "status", "diff", "show", "add"})
+        for w in inert + filters + places:
+            self.assertTrue(G.text_command([w, "x"]), w)
+        self.assertTrue(G.text_command(["printf", "x"]))
+        for ws in (["printf", "-v", "x", "y"], ["git", "log"], ["python3", "x"], ["sed", "x"], ["ls", "x"], ["env", "x"], ["printf", "$x"]):
+            self.assertFalse(G.text_command(ws), ws)
+        data = ", ".join(inert) + " or git commit|log|status|diff|show|add"
+        text = ", ".join(inert + filters + places) + " or printf without -v"
+        brief = "(%s and %s may stand beside them; with a lead verb so may %s, printf without -v, unless git does)" % (", ".join(filters[:-1]), filters[-1], ", ".join(places))
+        spec = importlib.util.spec_from_file_location("commands_for_guard_test", os.path.join(LIBDIR, "commands.py"))
+        C = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(C)
+        with open(os.path.join(LIBDIR, "..", "man", "qargi.1")) as f:
+            man = f.read().replace("\\-", "-")
+        for name, body, second in (("module docstring", G.__doc__, text), ("refusal hint", G.TEXT_HINT, text),
+                                   ("qargi help guard", " ".join(C.TOPICS["guard"][1]), data + " " + brief), ("manual page", man, data + " " + brief)):
+            body = " ".join(body.split())
+            self.assertIn(data, body, name)
+            self.assertIn(second, body, name)
 
 
 if __name__ == "__main__":
