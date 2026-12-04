@@ -4959,6 +4959,9 @@ class Segments(unittest.TestCase):
                   "unclosed substitutions": "echo " + "$(" * 80000,
                   "a lot of parentheses": "echo " + "(" * 80000,
                   "a lot of backticks": "echo " + "`" * 80000,
+                  "unclosed subscripts": "echo " + "a[ " * 30000,
+                  "nested subscripts": "echo " + "a[ " * 15000 + "]" * 15000,
+                  "unclosed subscripts and quotes": "echo " + "a[ ' " * 20000,
                   "200 KB of words": "echo " + "word " * 40000,
                   "many redirections": "echo " + "> /tmp/f%d " * 100 % tuple(range(100)),
                   "wide glob": "cat /*/*/*/*/*/*",
@@ -9083,6 +9086,31 @@ class SubstitutionInPrefix(HookCase):
         self.env = e
         self.assertNotIn("$", self.J.run(lambda: self.J.m.subst_held("X=$(echo a) rm")))
 
+    def test_a_subscript_inside_one_that_is_never_closed_is_still_held(self):
+        """subst_held asks at every [ of a line where its subscript closes, and keeps the answers (subst_close known): a [ that an earlier scan passed is
+        answered from them. The scan from a [ is its own whichever scan reached it, so a subscript with a blank inside one that is never closed, or inside
+        one that is closed, is held as it was when every [ was read from the text."""
+        held = lambda t, q=False: self.J.run(lambda: self.J.m.subst_held(t, q))
+        w = self.J.m.SUBST_WORD
+        for q in (False, True):
+            self.assertEqual(held("a[ b[1 + 1]=x VERB", q), "a[ b%s=x VERB" % w, q)
+            self.assertEqual(held("a[ c[ ] b[1 + 1]=x VERB", q), "a[ c[ ] b%s=x VERB" % w, q)
+            self.assertEqual(held("a[ b[1 + 1]=x ] c[2 + 2]=y VERB", q), "a[ b%s=x ] c%s=y VERB" % (w, w), q)
+            self.assertEqual(held("a[b[1 + 1]]=x VERB", q), "a%s=x VERB" % w, q)
+        self.assertEqual(held("a[ ' b[1 + 1]=x' c[2 + 2]=y VERB", True), "a[ ' b%s=x' c%s=y VERB" % (w, w))     # b is inside the quoted string the scan from a passed over
+
+    def test_a_line_of_brackets_after_an_assignment_word_is_judged_in_time(self):
+        """subst_held asks at every [ and ( whether a name stands before it (NAME[..]=, NAME=(..)): each question searched the 256 characters before the bracket,
+        and the ( that starts no array read no budget, so `a[1]=x` and a line of ( cost seconds before the deadline was read. The question is asked at the
+        one place the name can start, and every bracket reads the budget. The cost is the CPU time of this thread under the budget of readings."""
+        for c in ("echo a[1]=x " + "( " * 80000, "echo a[1]=x " + "(" * 80000, "echo a[1]=x " + "b[ " * 80000):
+            t0 = time.thread_time()
+            with self.budget(READINGS):
+                why = self.J.judge(c)
+            took = time.thread_time() - t0
+            self.assertNotIn(BUDGET_REFUSAL, why or "", c[:40])
+            self.assertLess(took, 3.0, (c[:40], "%.2f s of CPU time" % took))      # hermetic: allow clock (the CPU time of this thread, as judged_in_time: the load of the host does not count)
+
 
 class LeadVerbText(HookCase):
     """A lead verb was refused wherever the plain split found it as the first word of a piece, also inside text no shell runs: a grep pattern with \\| or a
@@ -9170,6 +9198,20 @@ class LeadVerbText(HookCase):
     def test_text_python_is_given_is_no_data(self):
         wrong = [c for c, r in zip(self.PYTHON, in_parallel(self.bash, self.PYTHON)) if r.returncode != 2 or "[member-lead-verb]" not in r.stderr]
         self.assertEqual(wrong, [], "allowed, but python may run or write the text")
+
+    def test_the_hint_names_the_commands_each_text_reading_accepts(self):
+        """TEXT_HINT tells a member which lines are read as text: its lists name exactly the commands of mask_data (INERT, the git subcommands of
+        INERT_GIT, FILTERS) and of mask_text (text_command: INERT, FILTERS, TEXT_PLACES and printf). egrep, fgrep, pushd and popd were missing."""
+        G = self.J.m
+        names = lambda t: set(t.replace(" or ", ", ").split(", "))
+        m = re.search(r"line is (.*?) or git (\S+), possibly with (.*?), and no comment", G.TEXT_HINT)
+        self.assertTrue(m, G.TEXT_HINT)
+        self.assertEqual(names(m.group(1)), set(G.INERT))
+        self.assertEqual(set(m.group(2).split("|")), set(G.INERT_GIT))
+        self.assertEqual(names(m.group(3)), set(G.FILTERS))
+        m = re.search(r"text also when every command of the line is (.*?) without -v", G.TEXT_HINT)
+        self.assertTrue(m, G.TEXT_HINT)
+        self.assertEqual(names(m.group(1)), set(G.INERT) | set(G.FILTERS) | set(G.TEXT_PLACES) | {"printf"})
 
     def test_another_refusal_of_the_line_is_kept(self):
         """The text reading cuts the pieces of a string out: a write or a read the plain split refuses in the same line stays refused."""
