@@ -361,6 +361,8 @@ file_rewrite() {
   )
 }
 fw_line() { local LC_ALL=C; printf '%s\n' "$1" >&8 || exit 1; _fw_size=$((_fw_size + ${#1} + 1)); }   # LC_ALL=C: ${#1} counts bytes
+# fw_file FILE writes the bytes of FILE, a file of the lead's: a read or a write that fails ends the rewrite, and a FILE that changes while it is copied fails the size check
+fw_file() { local n; n=$(stat -c %s -- "$1") && [[ $n =~ ^[0-9]+$ ]] && cat -- "$1" >&8 || exit 1; _fw_size=$((_fw_size + n)); }
 # dir_exchange A B: swap the two directories A and B in one step of the kernel (renameat2 with RENAME_EXCHANGE): a process killed at any moment leaves
 # each name holding one of them whole. 0 when they were swapped; 3 when libc, the kernel or the file system cannot exchange (nothing moved: the caller
 # falls back to two renames); 1 for any other failure (nothing moved).

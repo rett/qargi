@@ -693,10 +693,12 @@ apply_record() {
   g log --reverse --format='  %h %s' "$sha..$tip"
   echo "$AUTH_LINE"
   scrub_ok_clear "$RUN"
-  # Stage the applied marker in the lead's state directory. mv -T replaces a link in the destination name.
+  # The applied marker, and each copy of it below, is staged in the apply's own lock directory and published by file_rewrite: through a temporary file in the
+  # directory of the marker, synced and renamed there (the rename replaces a link in the name), never by a mv across filesystems, which copies into the name
+  # itself and, cut off, leaves a partial marker for a retry or clean to trust. The lock directory is this apply's while it runs: gone, another verb took it.
+  [ -d "$amark.run" ] && [ ! -L "$amark.run" ] || die "the lock of this apply ($amark.run) is gone, so nothing more is recorded: $BRANCH was made at ${tip:0:12}; run qargi review apply again to finish it"
   if ! apply_marked run_file; then
-    rec=$(mktemp "$DA_STATE/apply-rec.XXXXXX") || die "could not record the application in $SRC: $BRANCH was made at ${tip:0:12}; write 'agent/... TIP NOW' to $SRC/applied by hand"
-    printf '%s %s %s\n' "$BRANCH" "$tip" "$(now)" > "$rec" && mv -T -- "$rec" "$SRC/applied" || { rm -f "$rec"; die "could not write $SRC/applied ($BRANCH was made at ${tip:0:12})"; }
+    file_rewrite "$SRC/applied" "$amark.run" fw_line "$BRANCH $tip $(now)" || die "could not write $SRC/applied ($BRANCH was made at ${tip:0:12}): run qargi review apply again to finish it"
     apply_mark run_file
   fi
   # the branch is a change `local verify` would report: record it in the snapshot the run is compared against. The new snapshot is staged in the apply's own lock
@@ -711,11 +713,14 @@ apply_record() {
     fi
     apply_mark snapshot
   fi
-  # a run applied from its directory: the saved copy records it too, so it is never applied twice
-  if [ -z "$SAVED" ] && [ -d "$DA_STATE/runs/${RUN##*/}" ] && [ ! -L "$DA_STATE/runs/${RUN##*/}" ]; then cp -- "$SRC/applied" "$DA_STATE/runs/${RUN##*/}/applied" 2>/dev/null || true; fi
+  # a run applied from its directory: the saved copy records it too, so it is never applied twice (a copy that cannot be written stops the apply before it is
+  # done, and the retry writes it: without it a clean of the run, its directory gone, takes the saved work for never applied)
+  rec=$DA_STATE/runs/${RUN##*/}
+  if [ -z "$SAVED" ] && [ "$SRC" != "$rec" ] && [ -d "$rec" ] && [ ! -L "$rec" ]; then
+    file_rewrite "$rec/applied" "$amark.run" fw_file "$SRC/applied" || die "could not record the apply in the saved copy $rec/applied: run qargi review apply again to finish it"
+  fi
   if [ "$SRC" != "$RUN" ] && [ -d "$RUN" ] && [ ! -L "$RUN" ]; then
-    rec=$(mktemp "$DA_STATE/apply-rec.XXXXXX") || die "could not mirror apply"
-    cp -- "$SRC/applied" "$rec" && mv -T -- "$rec" "$RUN/applied" || die "could not mirror apply"
+    file_rewrite "$RUN/applied" "$amark.run" fw_file "$SRC/applied" || die "could not mirror apply in $RUN/applied: run qargi review apply again to finish it"
   fi
   json_update "$amark" '.status = "done"'
   echo "next:"

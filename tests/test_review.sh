@@ -462,16 +462,16 @@ out=$($DA local clean "$R17" --discard 2>&1); rc=$?
 # directory (that of a run with one is its saved copy, in the lead's state). The hook writes half of the bytes it copies, marks that it fired, then kills
 # the apply: mv from the lock directory into refs.before (what mv across filesystems does), cat into the temporary file of the run directory. refs.before
 # stays the old one whole, and the retry publishes the complete new one; it left a partial refs.before, which the retry took for the snapshot and
-# published without the lines cut off
+# published without the lines cut off. Only the publication of refs.before: the verify the apply runs first publishes RUN/verified the same way
 cat > "$T/pub-kill.sh" <<'S'
 mv() {
-  if [ "${FUNCNAME[1]:-}" = file_rewrite ] && [ -n "${PUB_KILL:-}" ] && [ "${3%/*}" != "${4%/*}" ]; then
+  if [ "${FUNCNAME[1]:-}" = file_rewrite ] && [ -n "${PUB_KILL:-}" ] && [ "${4##*/}" = refs.before ] && [ "${3%/*}" != "${4%/*}" ]; then
     head -c "$(( $(stat -c %s "$3") / 2 ))" "$3" > "$4"; : > "$PUB_KILL"; kill -KILL 0
   fi
   command mv "$@"
 }
 cat() {
-  if [ "${FUNCNAME[1]:-}" = file_rewrite ] && [ -n "${PUB_KILL:-}" ]; then
+  if [ "${FUNCNAME[1]:-}" = file_rewrite ] && [ -n "${PUB_KILL:-}" ] && [[ ${2##*/} == refs.before.tmp.* ]]; then
     head -c "$(( $(stat -c %s "$2") / 2 ))" "$2"; : > "$PUB_KILL"; kill -KILL 0
   fi
   command cat "$@"
@@ -489,6 +489,44 @@ out=$($DA review apply "$R20" 2>&1); rc=$?
 { [ $rc = 0 ] && grep -q "finishing it" <<<"$out" && cmp -s "$T/snap20.want" "$R20/refs.before" && [ "$(jq -r .status "$T/s/apply/$id20.json")" = "done" ] \
   && $DA local verify "$R20" >/dev/null 2>&1; } \
   && ok "and the retry publishes the complete new snapshot, which local verify accepts" || no "retry after the killed publication: rc=$rc $out; $(diff "$T/snap20.want" "$R20/refs.before" 2>&1)"
+# (3d3) the markers of the run directory that apply and verify write from the lead's state, RUN/applied and RUN/verified (the snapshot the next verify compares
+# against), are published the same way. The hook kills the verb with SIGKILL as it publishes the marker NAME, after half of the bytes: mv of a file of another
+# directory into RUN/NAME (what mv across filesystems does: a copy into the name itself), or the copy of file_rewrite into its temporary file in RUN. The marker
+# is then absent, never a part of itself; the next apply finishes and writes it whole, as the next verify does. Both were moved in with mv and left a partial one
+cat > "$T/mark-kill.sh" <<'S'
+mv() {
+  if [ -n "${MARK_KILL:-}" ] && [ "${1:-}" = -T ] && [ "${4##*/}" = "$MARK_KILL" ] && [ "${3%/*}" != "${4%/*}" ]; then
+    head -c "$(( $(stat -c %s "$3") / 2 ))" "$3" > "$4"; : > "$MARK_FIRED"; kill -KILL 0
+  fi
+  command mv "$@"
+}
+cat() {
+  if [ -n "${MARK_KILL:-}" ] && [ "${FUNCNAME[1]:-}" = file_rewrite ] && [[ ${2##*/} == "$MARK_KILL".tmp.* ]]; then
+    head -c "$(( $(stat -c %s "$2") / 2 ))" "$2"; : > "$MARK_FIRED"; kill -KILL 0
+  fi
+  command cat "$@"
+}
+S
+markkill() { # NAME VERB RUN: the verb (review apply, local verify) of RUN killed as it publishes RUN/NAME; 0 when the hook fired
+  rm -f "$T/mark-fired"; MARK_KILL=$1 MARK_FIRED=$T/mark-fired BASH_ENV=$T/mark-kill.sh setsid -w "$DA" "$2" "$3" "$4" >/dev/null 2>&1; [ -e "$T/mark-fired" ]
+}
+unlife() { jq -c --arg r "$(readlink -f "$1")" 'if .run == $r then del(.lifecycle) else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"; }   # RUN: a run without a lifecycle record
+R21=$(newrun markkill); id21=${R21##*/}; unlife "$R21"
+markkill verified local verify "$R21"; fired=$?
+{ [ $fired = 0 ] && [ ! -e "$R21/verified" ]; } && ok "a verify killed as it publishes RUN/verified leaves no part of it" \
+  || no "verified publication killed (fired: $fired): $(wc -c < "$R21/verified" 2>&1) bytes, snapshot $(wc -c < "$T/s/runs/$id21/verified" 2>&1) bytes"
+out=$($DA local verify "$R21" 2>&1); rc=$?
+{ [ $rc = 0 ] && cmp -s "$R21/verified" "$T/s/runs/$id21/verified" && [ "$(stat -c %a "$R21/verified")" = 600 ]; } \
+  && ok "and the next verify writes it whole, the snapshot of the saved copy byte for byte" || no "verify after the killed publication: rc=$rc $out"
+R22=$(newrun markkill2); id22=${R22##*/}; unlife "$R22"
+markkill applied review apply "$R22"; fired=$?
+{ [ $fired = 0 ] && [ ! -e "$R22/applied" ] && [ "$(jq -r .status "$T/s/apply/$id22.json")" = built ]; } \
+  && ok "an apply killed as it publishes RUN/applied leaves no part of it, and a record that says built" \
+  || no "applied publication killed (fired: $fired): '$(cat "$R22/applied" 2>&1)'; record $(jq -r .status "$T/s/apply/$id22.json" 2>&1)"
+out=$($DA review apply "$R22" 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q "finishing it" <<<"$out" && read -r ab at _ < "$R22/applied" && [ "$ab" = agent/markkill2 ] && [ "$at" = "$(git -C "$A" rev-parse agent/markkill2)" ] \
+  && cmp -s "$R22/applied" "$T/s/runs/$id22/applied" && [ "$(jq -r .status "$T/s/apply/$id22.json")" = "done" ]; } \
+  && ok "and the retry writes it whole, in the run and in its saved copy" || no "apply after the killed publication: rc=$rc $out; '$(cat "$R22/applied" 2>&1)'"
 # unverified RUN -> 0 when the run carries no sign of a passing verify: no RUN/verified, no saved copy, no verified mark in its registry row
 unverified() { [ ! -e "$1/verified" ] && [ ! -e "$T/s/runs/${1##*/}" ] && [ "$(jq -r --arg r "$(readlink -f "$1")" 'select(.run == $r) | has("verified")' "$T/s/local-runs.jsonl")" = false ]; }
 # (3e) the patches are listed whole: a find that fails part way (the stub passes on the first patch only and exits 3), over the run's patches or over the copy

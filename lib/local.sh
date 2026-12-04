@@ -1745,12 +1745,13 @@ WRAP
           # the copy first, with the snapshot of this verify in it: a save that fails ends the verify with no new verified mark (RUN/verified, the
           # registry), and the run keeps the saved copy and the marks of its last passing verify, if it has one
           [ -n "$SAVED" ] || save_run "$RUN" "$CHECK_DIR/refs.after" || fail "this verify marked nothing verified (the marks and the saved copy of an earlier passing verify, if any, stay as they were): verify again once its copy can be saved"
-          cp "$CHECK_DIR/refs.after" "$CHECK_DIR/verified" && mv -T -- "$CHECK_DIR/verified" "$SRC/verified" || exit 3
+          # RUN/verified is the snapshot the run's next verify compares against: staged in CHECK_DIR (the lead's state) and published by file_rewrite, through a
+          # temporary file in the directory of SRC, synced and renamed there, never by a mv across filesystems, which leaves a partial file when it is cut off
+          file_rewrite "$SRC/verified" "$CHECK_DIR" fw_file "$CHECK_DIR/refs.after" || exit 3
         fi
         reg_mark "$RUN" verified "$(now)"
-        # Compatibility mirrors are diagnostic only and never written through links.
-        cp "$CHECK_DIR/refs.after" "$CHECK_DIR/verified"
-        mv -T -- "$CHECK_DIR/verified" "$SRC/verified"
+        # Compatibility mirrors are diagnostic only and never written through links (the rename of file_rewrite replaces a link in the name).
+        file_rewrite "$SRC/verified" "$CHECK_DIR" fw_file "$CHECK_DIR/refs.after" || echo "qargi: warning: could not write the mirror $SRC/verified" >&2
       fi   # refs-only observation never verifies or saves output
       tm_lap save; [ -n "${QARGI_VERIFY_REFS_ONLY:-}" ] || tm_done verify_timings "$RUN"
       if [ -s "$CHECK_DIR/refs.accepted" ]; then

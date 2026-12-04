@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- `qargi review apply` and `qargi local verify` publish `RUN/applied` and `RUN/verified` through a temporary file in the run directory, synced and renamed there, as `refs.before` is: they were moved in from the lead's state, and a verb killed during that copy across filesystems left a partial marker, which the next verify compared against and clean read. The copy of `applied` in the saved copy is written the same way, and one that cannot be written stops the apply before it is done (the next apply finishes it), where it was skipped without a word.
+
 ## [0.3.19] - 2026-12-04
 
 ### Fixed
