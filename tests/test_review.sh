@@ -484,6 +484,20 @@ nlist=$(wc -l < "$T/find-count" 2>/dev/null || echo 0)
   && ok "apply lists the run's patches once, before verify, and goes on from its copy" || no "second listing: rc=$rc listings=$nlist $out"
 git -C "$A" branch -D agent/readfind2 >/dev/null 2>&1
 $DA local clean "$R18" --discard >/dev/null 2>&1 || rm -rf "$R18"
+# a run with a lifecycle record: the saved copy verify published is listed after verify (it exists only then), and a listing of it that fails refuses the apply
+# with nothing applied and leaves the run verified as local verify left it (the lifecycle accepted the copy; the registry and RUN/verified say verified), and
+# says so; the next apply goes on from the same accepted copy
+R18=$(newrun lcsavedlist); id18=${R18##*/}
+out=$(PATH="$T/failshim:$PATH" FAIL_FIND="runs/$id18/out/patches -maxdepth 1" $DA review apply "$R18" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -qF "could not list the patches of the accepted saved output $T/s/runs/$id18/out/patches: nothing was applied; the run stays verified, as local verify left it" <<<"$out" \
+  && ! git -C "$A" rev-parse -q --verify agent/lcsavedlist >/dev/null && [ ! -e "$T/s/apply/$id18.json" ] && [ ! -e "$R18/applied" ] && [ -z "$(find "$T/s" -maxdepth 1 -name "apply-*.$id18.*")" ] \
+  && [ -f "$R18/verified" ] && [ -d "$T/s/runs/$id18" ] && [ "$(jq -r --arg r "$(readlink -f "$R18")" 'select(.run == $r) | has("verified")' "$T/s/local-runs.jsonl")" = true ]; } \
+  && ok "a listing of the saved copy of a lifecycle run that fails after verify refuses with nothing applied, the run verified as local verify left it, and says so" \
+  || no "saved copy listing of a lifecycle run: rc=$rc $out"
+out=$($DA review apply "$R18" 2>&1); rc=$?
+{ [ $rc = 0 ] && [ "$(git -C "$A" rev-list --count "$dev..agent/lcsavedlist")" = 2 ]; } && ok "and the next apply applies the accepted copy" || no "apply after the saved copy listing: rc=$rc $out"
+git -C "$A" branch -D agent/lcsavedlist >/dev/null 2>&1
+$DA local clean "$R18" --discard >/dev/null 2>&1 || rm -rf "$R18"
 # (3e2) a run with no lifecycle record whose collector is still writing OUT: the series changes after apply copied it and before local verify saves the run's
 # output (the hook runs as local verify starts). Apply refuses, with nothing applied, a copy that is not the series verify saved: it applied the earlier copy
 # (one patch where verify saved two; a patch whose bytes verify saw otherwise). The run stays verified, with the saved copy of what verify saw.
