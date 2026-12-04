@@ -641,7 +641,9 @@ cut_site_recordable() {
 # moved branch). 1, with nothing held, when the branch is not at S0 now or the transaction could not be prepared. A run that ends while holding it releases
 # it: git aborts an open transaction when its input closes. git is the coproc itself (exec), so SH_PID is its process; while it holds the branch, the hold record
 # (site_holder, one for each lock file) names that process, its start time and the lock file, so a later run can tell a lock it left (killed, it cannot remove it) from
-# one a live process holds. SH_REC is the record this hold wrote, the one its release may remove.
+# one a live process holds. SH_REC is the record this hold wrote, the one its release may remove. A record that a killed hold left stays until the next hold of the
+# branch replaces it: the new record is written beside it and renamed over it, and when it cannot be written the old one is removed, so a record never names a
+# hold that is not the last one.
 SH_PID='' SH_IN='' SH_OUT='' SH_REC=''
 site_head_hold() {
   local a='' b=''
@@ -651,7 +653,10 @@ site_head_hold() {
   IFS= read -r a <&"$SH_OUT"; IFS= read -r b <&"$SH_OUT"
   if [ "$a/$b" = "start: ok/prepare: ok" ]; then
     SH_REC=$(site_holder)
-    jq -n --argjson p "$SH_PID" --arg s "$(proc_start "$SH_PID")" --arg l "$(site_lock_path)" --arg b "$SITE_BR" '{pid: $p, start: $s, lock: $l, branch: $b}' > "$SH_REC" 2>/dev/null || SH_REC=''
+    if ! jq -n --argjson p "$SH_PID" --arg s "$(proc_start "$SH_PID")" --arg l "$(site_lock_path)" --arg b "$SITE_BR" '{pid: $p, start: $s, lock: $l, branch: $b}' > "$SH_REC.tmp" 2>/dev/null \
+       || ! mv -f "$SH_REC.tmp" "$SH_REC" 2>/dev/null; then
+      rm -f "$SH_REC.tmp" "$SH_REC"; SH_REC=''
+    fi
     return 0
   fi
   site_head_release
@@ -666,7 +671,8 @@ site_lock_path() { g rev-parse --path-format=absolute --git-path "refs/heads/$SI
 proc_start() { awk '{ sub(/.*\) /, ""); print $20 }' "/proc/$1/stat" 2>/dev/null || true; }
 # site_lock_check -> nothing when the site branch has no lock file (and it removes no record: a record is removed only by the release of the hold that wrote it). A lock file that the hold of a release site still running holds (its hold record names a live
 # process with the start time it had) ends the verb (exit 1): wait for it. Any other lock file ends it too (exit 1), with the remedy: the holder the record names has
-# ended (a hold whose git was killed could not remove the file), or, without such a record, qargi cannot tell who holds it. Either way another git writer may hold that
+# ended (a hold whose git was killed could not remove the file; its record stays until the next hold of the branch replaces it, and the message says so), or, without
+# such a record, qargi cannot tell who holds it. Either way another git writer may hold that
 # path by now, so the remedy is to stop every git command that writes to the repository and only then to remove the file, if it is still there. The verb never
 # removes a lock file itself; it runs before anything is built.
 site_lock_check() {
@@ -680,7 +686,7 @@ site_lock_check() {
     if [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null && [ "$(proc_start "$pid")" = "$st" ]; then
       fail "$SITE_BR is held by a release site that is still running (git update-ref, process $pid, holds $q): nothing was built or changed; run this again once it has ended"
     fi
-    fail "$SITE_BR is locked by $q: the release site that held it (git update-ref, process ${pid:-unknown}) has ended without removing it. Nothing was built or changed, and the lock file is left as it is. Stop every git command that writes to $REPO; then, if the lock file is still there, remove it (rm -- $q) and run this again"
+    fail "$SITE_BR is locked by $q: the release site that held it (git update-ref, process ${pid:-unknown}) has ended without removing it. Nothing was built or changed, and the lock file is left as it is. Stop every git command that writes to $REPO; then, if the lock file is still there, remove it (rm -- $q) and run this again. The record of that hold, $rec, stays until the next hold of $SITE_BR replaces it"
   fi
   fail "$SITE_BR is locked by $q, and no release site holds it: a git command running in $REPO holds it, or one that was killed left it. Nothing was built or changed, and the lock file is left as it is. Stop every git command that writes to $REPO; then, if the lock file is still there, remove it (rm -- $q) and run this again"
 }
@@ -700,7 +706,7 @@ site_head_keep() {
 }
 # site_head_release -> ends the transaction of site_head_hold (abort: it changed nothing) and waits for it; nothing when none is open
 # A git that ended otherwise (killed) cannot have removed the branch's lock file: when it is there, the verb says so and names the command that removes it, and the hold
-# record is kept for the next run (site_lock_check); else the record this hold wrote (SH_REC) is removed, when it still names this hold's process.
+# record is kept for the next run (site_lock_check) until the next hold of the branch replaces it, which the message says too; else the record this hold wrote (SH_REC) is removed, when it still names this hold's process.
 site_head_release() {
   local rc=0 lk q
   [ -n "$SH_PID" ] || return 0
@@ -710,7 +716,7 @@ site_head_release() {
   lk=$(site_lock_path)
   if [ "$rc" != 0 ] && [ -n "$lk" ] && [ -e "$lk" ]; then
     q=$(jq -rn --arg l "$lk" '$l | @sh')
-    echo "qargi: the hold of $SITE_BR ended abnormally and left its lock file $q (git update-ref, process $SH_PID, status $rc): no git command can move $SITE_BR until it is removed. Stop every git command that writes to $REPO; then, if the lock file is still there, remove it (rm -- $q)" >&2
+    echo "qargi: the hold of $SITE_BR ended abnormally and left its lock file $q (git update-ref, process $SH_PID, status $rc): no git command can move $SITE_BR until it is removed. Stop every git command that writes to $REPO; then, if the lock file is still there, remove it (rm -- $q)$([ -z "$SH_REC" ] || echo ". The record of this hold, $SH_REC, stays until the next hold of $SITE_BR replaces it")" >&2
   elif [ -n "$SH_REC" ] && [ "$(jq -r '.pid // empty' "$SH_REC" 2>/dev/null)" = "$SH_PID" ]; then
     rm -f "$SH_REC"
   fi

@@ -560,7 +560,7 @@ out=$(PATH=$T/shim6:$PATH $REL site 0.6.0 --plan "$t" --approved "record the bui
 # the git update-ref that holds the site branch is killed (SIGKILL: a jq in front of the real one kills it while the record is written), so it leaves the branch's lock
 # file: the run ends with its record written and says so; the next run says that the recorded holder has ended, and that the lock file is removed only once every git
 # command that writes to the repository has stopped and only if it is still there (another writer may hold that path by then); it never removes it itself; once it is
-# removed the verb runs again
+# removed the verb runs again. Both say that the record of the killed hold stays until the next hold of the branch replaces it, and the next hold does
 jq 'del(.done.site)' "$CRH" > "$T/x.json" && mv "$T/x.json" "$CRH"
 LK=$R/.git/refs/heads/gh-pages.lock; mkdir -p "$T/shim10"
 cat > "$T/shim10/jq" <<EOF
@@ -575,12 +575,13 @@ out=$($REL site 0.6.0 2>&1); t=$(tok <<<"$out")
 out=$(PATH=$T/shim10:$PATH $REL site 0.6.0 --plan "$t" --approved "record the build" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(cutstate)" = "start:done finish:done site:done" ] && [ -e "$LK" ] && grep -qF "the hold of gh-pages ended abnormally and left its lock file '$LK'" <<<"$out" \
   && grep -qF "Stop every git command that writes to $R; then, if the lock file is still there, remove it (rm -- '$LK')" <<<"$out" \
-  && ok "a hold whose git is killed: the record is written, and the run says the lock file was left" || no "hold killed: rc=$rc $out; $(cutstate); lock $(ls "$LK" 2>&1)"
+  && HR=$(find "$T/s" -maxdepth 1 -name 'site-hold-cutrechead-*.json') && [ -n "$HR" ] && grep -qF ". The record of this hold, $HR, stays until the next hold of gh-pages replaces it" <<<"$out" \
+  && ok "a hold whose git is killed: the record is written, and the run says the lock file was left and that the hold's record stays until the next hold replaces it" || no "hold killed: rc=$rc $out; $(cutstate); lock $(ls "$LK" 2>&1)"
 out=$($REL site 0.6.0 2>&1); rc=$?
 [ $rc = 1 ] && [ -e "$LK" ] && grep -qF "gh-pages is locked by '$LK': the release site that held it (git update-ref, process " <<<"$out" && grep -qF ") has ended without removing it" <<<"$out" \
   && grep -qF "Stop every git command that writes to $R; then, if the lock file is still there, remove it (rm -- '$LK') and run this again" <<<"$out" \
-  && ! grep -q "no live process" <<<"$out" && ! grep -q "plan token" <<<"$out" \
-  && ok "the next run says the recorded holder of the lock has ended and removes it only after every git writer has stopped, and leaves it" || no "stale lock, next run: rc=$rc $out; lock $(ls "$LK" 2>&1)"
+  && ! grep -q "no live process" <<<"$out" && ! grep -q "plan token" <<<"$out" && grep -qF "run this again. The record of that hold, ${HR:-?}, stays until the next hold of gh-pages replaces it" <<<"$out" \
+  && ok "the next run says the recorded holder of the lock has ended and removes it only after every git writer has stopped, and leaves it, and that the record stays until the next hold replaces it" || no "stale lock, next run: rc=$rc $out; lock $(ls "$LK" 2>&1)"
 # the hold record is the branch's own: a run for another site branch, which has no lock, leaves the record of gh-pages alone, so gh-pages is still reported with its
 # recorded holder afterwards
 CPJ=$T/c/projects/cutrechead.json; cp "$CPJ" "$T/cutrechead.json.keep"; git -C "$R" branch docs-site "$S1"
@@ -594,6 +595,23 @@ out=$($REL site 0.6.0 2>&1); rc=$?
 rm -f "$LK"
 out=$($REL site 0.6.0 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "already the build of 0.6.0: nothing to commit" <<<"$out" && ok "once the lock is removed the verb runs again" || no "after removing the lock: rc=$rc $out"
+# the record of the killed hold is still there (nothing but a hold replaces it); the next run that holds gh-pages (the record-only retry, with the step pending again)
+# writes its own record in its place while it holds the branch (a jq in front of the real one copies the record while cut_done writes the step), and its release
+# removes it
+KP=$(jq -r '.pid // empty' "${HR:-/nonexistent}" 2>/dev/null)
+jq 'del(.done.site)' "$CRH" > "$T/x.json" && mv "$T/x.json" "$CRH"; mkdir -p "$T/shim13"; rm -f "$T/hold.seen"
+cat > "$T/shim13/jq" <<EOF
+#!/usr/bin/env bash
+case "\$*" in *'.done[\$s] = '*) cp "${HR:-/nonexistent}" "$T/hold.seen" 2>/dev/null;; esac
+exec "$RJ" "\$@"
+EOF
+chmod +x "$T/shim13/jq"
+out=$($REL site 0.6.0 2>&1); t=$(tok <<<"$out")
+out=$(PATH=$T/shim13:$PATH $REL site 0.6.0 --plan "$t" --approved "record the build" 2>&1); rc=$?
+[ $rc = 0 ] && [[ $KP =~ ^[0-9]+$ ]] && [ -s "$T/hold.seen" ] && SP2=$(jq -r .pid "$T/hold.seen") && [[ $SP2 =~ ^[0-9]+$ ]] && [ "$SP2" != "$KP" ] \
+  && [ "$(jq -r .lock "$T/hold.seen")" = "$LK" ] && [ ! -e "$HR" ] && [ ! -e "$HR.tmp" ] && [ ! -e "$LK" ] && [ "$(cutstate)" = "start:done finish:done site:done" ] \
+  && ok "the record of a killed hold stays until the next hold of the branch replaces it with its own, and that hold's release removes it" \
+  || no "record of a killed hold replaced: rc=$rc $out; killed $KP, seen $(cat "$T/hold.seen" 2>&1); $(find "$T/s" -maxdepth 1 -name 'site-hold-*'); $(cutstate)"
 # a build of its own plan with no origin records the site step of a pending local cut for the commit it made, held there until the record is written, as the
 # record-only retry holds the head it built: another run that moves the branch right after the commit (a git in front of the real one moves it once the
 # commit's update-ref is done) leaves the step pending, and the verb refuses (plan-stale, site-head) with nothing recorded; without such a move a jq in front of
