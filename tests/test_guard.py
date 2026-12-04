@@ -8805,7 +8805,11 @@ class ProgramTexts(HookCase):
             "python3 -c 'import subprocess as sp\nsp.check_call([\"qargi\", \"upgrade\"], cwd=\"/tmp\")'", "python3 -Ic 'import os; os.popen(\"qargi upgrade\")'",
             # the program is read whole, also where the plain cut of the line ends it early: in a group, a substitution, after a wrapper
             "(perl -e 'print 1; system(\"qargi upgrade\")')", "x=$(perl -e 'print 1; system(\"qargi upgrade\")')", "{ awk 'BEGIN { x = 1; system(\"qargi upgrade\") }'; }",
-            "timeout 5 perl -e 'print 1; system(\"qargi upgrade\")'", "if sed -n 'p;e qargi upgrade' f; then :; fi")
+            "timeout 5 perl -e 'print 1; system(\"qargi upgrade\")'", "if sed -n 'p;e qargi upgrade' f; then :; fi",
+            # perl's -l and -0 take digits only when digits follow, and the cluster goes on after them; ruby's -l takes none
+            "perl -lne 'system(\"qargi upgrade\")' f", "perl -0777ne 'system(\"qargi upgrade\")' f", "perl -l012ne 'system(\"qargi upgrade\")' f",
+            "perl -0ne 'system(\"qargi upgrade\")' f", "perl -lane 'system(\"qargi upgrade\")' f", "perl -Cle 'system(\"qargi upgrade\")'",
+            "ruby -lne 'system(\"qargi upgrade\")' f", "ruby -W0 -e 'system(\"qargi upgrade\")'", "ruby -0777 -ne 'system(\"qargi upgrade\")' f")
     PUSH = ("perl -e 'system(\"git\", \"push\")'", "python3 -c 'import subprocess as s; s.call([\"git\", \"push\"])'", "awk 'BEGIN{system(\"git push\")}'",
             "ruby -e 'system \"git push\"'", "sed 'e git push' f", "perl -e 'open(P, \"git push |\")'")
     WRITES = ("perl -e 'open(my $f, \">\", \"PROJ/x\")'", "perl -e 'unlink \"PROJ/SKILL.md\"'", "perl -MFile::Copy -e 'copy(\"a\", \"PROJ/x\")'",

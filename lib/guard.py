@@ -5351,12 +5351,14 @@ def as_program(text):
 AWKS = {"awk", "gawk", "mawk", "nawk"}
 SEDS = {"sed", "gsed"}
 PROGRAM_OPTS = {                                              # per language: (the letters that take a value, stuck to them or in the next word; the letters whose value
-    "perl": ("IMm", "xi0ldDFVC"),                             # is only ever stuck to them)
-    "ruby": ("ICrEF", "Wxi0lKT"),
+    "perl": ("IMm", "xidDFV"),                                # is only ever stuck to them)
+    "ruby": ("ICrEF", "xiK"),
     "python": ("WX", ""),
     "awk": ("fvFilEW", "odpDLM"),
     "sed": ("lf", "i"),
 }
+PROGRAM_OPTIONAL = {"perl": {"l": r"[0-7]*", "0": r"(?:x[0-9A-Fa-f]*|[0-7]*)", "C": r"(?:\d+|[IOESioDALa]*)"},   # letters whose value is optional, stuck
+                    "ruby": {"0": r"[0-7]*", "W": r"(?:\d+|:[\w-]+)?", "T": r"\d*"}}                          # to them: the pattern of what they take
 PROGRAM_LONGS = {"awk": ("--source", "--file", "--assign", "--field-separator", "--include", "--load", "--exec"), "sed": ("--expression", "--file", "--line-length"),
                  "ruby": ("--encoding",), "perl": (), "python": ("--check-hash-based-pycs",)}   # the long options that take the next word when no = gives the value
 PROGRAM_SPECIAL = re.compile(r"[\s;|&<>()$`\"'\\]")           # what a path a program writes cannot hold and be one plain word of a shell line
@@ -5396,8 +5398,14 @@ def program_words(lang, words):
             files = files or name in ("--file", "--exec")
             continue
         if t.startswith("-") and len(t) > 1:
-            for j, c in enumerate(t[1:], 1):
-                rest = t[j + 1:]
+            j = 1
+            while j < len(t):
+                c, rest = t[j], t[j + 1:]
+                j += 1
+                optional = PROGRAM_OPTIONAL.get(lang, {}).get(c)
+                if optional:                                  # perl -l, -0, -C, ruby -0, -W, -T: a value only when one follows, and the cluster goes on
+                    j += re.match(optional, rest).end()
+                    continue
                 if (c == "e" and lang != "python") or (c == "E" and lang == "perl") or (c == "c" and lang == "python"):
                     if rest:
                         out.append((rest, x))

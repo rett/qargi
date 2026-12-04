@@ -15,6 +15,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The member guard reads a glob bracket that starts with `^` and holds a range with its hyphens literal as well, since the words it reads carry no backslash: `[^a\-z]ocs`, which bash matches against `docs`, no longer matched it once `[^...]` was read as bash's negation.
 - The member guard's check of a recursive copy over files with more than one name reads the sources as the shell makes them (a glob, braces, a variable the line sets) and those of `rsync --delete`, and refuses a source that a variable or a substitution builds over a directory that is not empty: `cp -r src/* dst/` and `rsync -a --inplace --delete src/ dst/` were not read.
 - That check walks a symbolic link to a directory below a source as the directory it names when the copy follows links (`cp -L`, `--dereference`; `rsync -L`, `--copy-links`, `-k`, `--copy-dirlinks`, `--copy-unsafe-links`): `cp -rL src/top dst/` wrote through a second name below `dst/top`.
+- The member guard finds the program text of `perl -lne`, `perl -0777ne`, `perl -Cle` and `ruby -lne`: perl's `-l`, `-0` and `-C` (and ruby's `-0`, `-W`, `-T`) take a value only when one follows, and ruby's `-l` takes none, but the guard read them as taking the rest of the cluster, so the program text after them went unread.
 
 ## [0.3.19] - 2026-12-04
 
