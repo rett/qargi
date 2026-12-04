@@ -231,7 +231,8 @@ A string handed to a shell (sh -c STRING, eval STRING) is read again, with the s
 a shell (handed_strings): split --filter, tar --to-command, -I, --use-compress-program and --checkpoint-action=exec=, script, su, runuser and flock -c, nc -c|-e,
 trap's command, make SHELL=, socat EXEC: and SYSTEM:, git rebase --exec, difftool --extcmd, filter-branch --*-filter, submodule foreach and bisect run, PAGER,
 EDITOR, VISUAL, MANPAGER, LESSOPEN and LESSCLOSE assigned in front of a program, the words watch (without -x), parallel and sem join, and a program word with a
-blank (sudo -s 'CMD'); such a string is read with the values the line gives its variables, and one that a command substitution builds is refused, a
+blank (sudo -s 'CMD'); such a string is read with the values the line gives its variables (split's FILE as the piece's name, PREFIX*), also by the
+read-only class's checks (review_refusal, handed_texts), and one that a command substitution builds is refused, a
 sh -c or eval one too. A terminal
 multiplexer that runs or types a command (tmux but its listing subcommands, screen but -ls, dtach, abduco, byobu, zellij), a scheduler (at, batch, crontab
 but -l) and an editor given commands on its command line (vim -c, --cmd, +CMD, -S, -s, -e; ex) are refused (session_refusal). So is the program a shell (sh, bash, dash, zsh, ksh; source
@@ -3577,7 +3578,7 @@ def unknown_dir_refusal(toks, i):
     return None
 
 
-def review_refusal(call):
+def review_refusal(call, depth=0):
     """The reason a call is refused by what the run and the class hold a member to, or None: the record of the run is the coordinator's; under the read-only
     class (the hook's class, or the run's ability or class file) only the report and the manifest in OUT are written and the clone is not changed."""
     cwd = call.cwd
@@ -3613,12 +3614,29 @@ def review_refusal(call):
             why = review_segment(toks, i, here, seg)
             if why:
                 return why
+            for text in handed_texts(call.command, seg, toks, i) if depth < 3 else ():    # sh -c STRING, split --filter, flock -c, watch, trap ...: the string is a command line of its own
+                why = review_refusal(call._replace(command=text, cwd=here), depth + 1)
+                if why:
+                    return why
             runs_git = runs_git or prog == "git" or (prog in SHELLS or prog in ("eval", "xargs", "find", "make")) and bool(re.search(r"\bgit\b", seg))
             places += [dest for what, dest in write_targets(toks, i) if dest and GIT_PLACE.search(resolve(here, dest))]
     if places and runs_git:
         return OwnReason("%s is where git reads its configuration or its hooks from, and this command also runs git: what it holds, git would run; write it in a command of its own "
                          "or not at all" % places[0])
     return None
+
+
+def handed_texts(command, seg, toks, i):
+    """The command lines a segment hands a shell, as texts to read again: the string of sh -c and eval (shell_string), and each readable string handed_strings
+    finds, with the values the line gives its variables put in. A string a substitution builds is not here: bash_skill_refusal refuses it."""
+    out = []
+    inner = shell_string(os.path.basename(toks[i]), toks[i + 1:]) if i < len(toks) else None
+    if inner is not None:
+        out += with_assigned(inner, line_assignments(command))
+    for text, readable, _ in handed_strings(seg):
+        if readable:
+            out += [as_program(t) for t in with_assigned(text, line_assignments(command))]
+    return list(dict.fromkeys(out))
 
 
 def review_segment(toks, i, here, text=""):
@@ -4789,6 +4807,21 @@ def option_strings(words, shorts, longs):
     return out
 
 
+def split_file(words):
+    """The glob of the name split gives FILE for its --filter command: the files it would write without the filter (split_targets), PREFIX*."""
+    plain, k = [], 0
+    while k < len(words):
+        t = words[k][0]
+        name = t.split("=")[0]
+        if t.startswith("--") and len(name) > 2 and "--filter".startswith(name):
+            k += 1 if "=" in t else 2
+            continue
+        plain.append(t)
+        k += 1
+    dests = [d for _, d in split_targets("split", plain)]
+    return dests[0] if len(dests) == 1 else "*"
+
+
 def handed_strings(seg):
     """[(text, readable, what)]: the command lines the segment hands a shell beside sh -c and eval (shell_string): the values of STRING_OPTIONS of a wrapper
     or of the program, git rebase --exec, difftool --extcmd, filter-branch --*-filter, submodule foreach and bisect run, trap's command, make's SHELL=,
@@ -4815,6 +4848,8 @@ def handed_strings(seg):
                                                                   # string of flock -c that skip_wrappers takes for the program (runuser USER -c CMD has no program: all of it)
         if name in STRING_OPTIONS:
             for v, x in option_strings(rest, *STRING_OPTIONS[name]):
+                if name == "split":                               # split sets FILE to the name the piece would have had: PREFIX and a suffix
+                    v = re.sub(r"\$(?:\{FILE\}|FILE\b)", split_file(rest), v)
                 add(v, x, "%s option" % name)
             if name in ("tar", "gtar", "bsdtar"):                # --checkpoint-action=exec=CMD (dot, echo, bell, ttyout=... run nothing)
                 for v, x in option_strings(rest, (), ("--checkpoint-action",)):

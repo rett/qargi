@@ -8256,6 +8256,19 @@ class SplitWriters(HookCase):
         # with --filter split writes no file of its own: each piece goes to the command's standard input, and the command is judged
         self.assertEqual(self.allowed(["split -l 100 --filter='wc -l' src/a.go", "split -b 1 --filter='cat > /dev/null' src/a.go x", "split --f='wc -c' src/a.go"]), [])
 
+    def test_a_handed_string_gets_the_read_only_checks(self):
+        """The read-only class's checks (only OUT and TMP are written) read the segments of the line; a command line handed to a shell (sh -c, split
+        --filter, flock -c, watch, trap ...) was not among them, so `split --filter='cat > src/x' src/a.go` wrote into the clone. Each such string is read
+        by those checks too, with the values the line gives its variables."""
+        bad = ["split --filter='cat > src/x' src/a.go", "flock /tmp/l -c 'echo x > src/a.go'", "sh -c 'echo x > src/a.go'", "bash -c 'touch src/n'",
+               "watch 'touch src/a.go'", "trap 'rm src/a.go' EXIT", "tar -xf a.tar --to-command='cat > src/x'", "X=src/a.go; bash -c \"echo x > $X\"",
+               "timeout 5 sh -c 'cp /etc/hostname src/'", "git rebase --exec 'echo x > src/a.go' HEAD~1"]
+        bad += ["split --filter='gzip > $FILE.gz' src/a.go", "split --filter='cat > ${FILE}' src/a.go src/p"]    # split's FILE is the piece's name: PREFIX*
+        self.assertEqual(self.refused(bad), [])
+        o = self.out
+        self.assertEqual(self.allowed(["split -l 100 --filter='wc -l' src/a.go", "split --filter='gzip > $FILE.gz' src/a.go %s/p" % o, "sh -c 'echo x > %s/r.md'" % o, "flock %s/l -c 'cat src/a.go'" % o,
+                                       "bash -c 'grep -n x src/a.go'", "X=%s/r.md; bash -c \"echo x > $X\"" % o]), [])
+
     def test_a_build_member_splits_where_it_may_write(self):
         with open(os.path.join(self.run_dir, "ability"), "w") as f:
             f.write("build\n")

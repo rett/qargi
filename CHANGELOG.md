@@ -17,6 +17,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The member guard reads an option that hands a shell a command line also when it is abbreviated (`split --f=CMD`, `script --c=CMD`, `su --c=CMD`), reads `chrt` with no priority (`chrt -o CMD`), and reads a wrapper's options only up to its program: `flock build/cc.lock cc -c "$src" -o x.o` was refused for the compiler's `-c`.
 - The member guard refuses `link`, `cp -l`, `cp -s`, `cp --link`, `cp -al` and `rsync --link-dest` to a protected location as it refuses `ln`: `cp --link PROJ/.claude/skills/p/SKILL.md notes.txt && printf x >> notes.txt` wrote the skill's file through a name made in the same line.
 - The member guard judges the files a wrapper writes itself (`strace -o`, `ltrace -o`, `time -o`, `valgrind --log-file`, `xvfb-run -e`, `fakeroot -s`, `flock`'s lock file) and `script`'s typescript and logs as write targets, and reads the words behind a wrapper it learned in this release for the signing key as it did before: `stdbuf -oL stat KEY` is refused again.
+- Under the read-only class the member guard reads a command line handed to a shell (`sh -c`, `split --filter`, `flock -c`, `watch`, `trap` ...) for writes outside OUT and TMP too: `sh -c 'echo x > src/a.go'` and `split --filter='cat > src/x' f` wrote into the clone. In a split filter `$FILE` is read as the piece's name, the prefix and a suffix.
 
 ## [0.3.18] - 2026-12-03
 
