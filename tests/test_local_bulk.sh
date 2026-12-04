@@ -318,5 +318,27 @@ n2=$(grep -c 'ls-remote' "$T/log/git" || true)
   && ok "a second call asks again (the snapshot is never kept for another call: $n2 in all) and prints no timings line unless asked" || no "second verify --mine (rc=$rcw, ls-remote $n2 times in all): $out"
 $DA local clean "$M1" --discard >/dev/null 2>&1; $DA local clean "$M2" --discard >/dev/null 2>&1
 [ -z "$(find "$S" -maxdepth 1 -name 'verify.*' | head -1)" ] && ok "the working directory of a bulk call is removed when it ends (no verify.* directory is left in the state)" || no "left over: $(ls "$S")"
+
+# --- a saved copy that a cut-off save left aside (runs/.retired.RUN-ID.*, runs/RUN-ID gone) is put back, under the run's lock, before the bulk cleans decide on it
+aside_copy() { mv "$S/runs/${1##*/}" "$S/runs/.retired.${1##*/}.AbCdEf"; }   # RUN: its saved copy aside, as a save of verify cut off between its two renames leaves it
+# clean --stale --yes of a run an older qargi made, its directory gone and its only saved copy aside, never applied: the copy is put back and the run kept, as for any
+# saved work never applied. The record was dropped with --discard (no saved copy was seen), and the child clean then put the copy back and removed it
+SCR4=$T/scr4; mkdir -p "$SCR4"
+SA=$(newrun sa1 "$SCR4"); ida=${SA##*/}; legacy "$SA"; aside_copy "$SA"
+rm -rf "$SA" "$(jq -r --arg r "$SA" 'select(.run == $r) | .tmpdir' "$S/local-runs.jsonl")"
+jq -c --arg r "$SA" 'if .run == $r then .started = "2000-01-01T00:00:00Z" else . end' "$S/local-runs.jsonl" > "$S/lr.new" && mv "$S/lr.new" "$S/local-runs.jsonl" && chmod 600 "$S/local-runs.jsonl"
+out=$($DA local clean --stale 1 --scratch "$SCR4" --yes 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "^kept $SA: directory gone, and its saved copy $S/runs/$ida holds work that was never applied" <<<"$out" && [ -f "$S/runs/$ida/out/report.md" ] \
+  && [ -z "$(find "$S/runs" -maxdepth 1 -name ".retired.$ida.*")" ] && [ -z "$(jq -r --arg r "$SA" 'select(.run == $r) | .cleaned // empty' "$S/local-runs.jsonl")" ]; } \
+  && ok "clean --stale --yes puts back a saved copy left aside before it decides, and keeps the run whose saved work was never applied" || no "stale with a copy aside (rc=$rc): $out; runs: $(ls -A "$S/runs" | tr '\n' ' ')"
+$DA local clean "$SA" --discard >/dev/null 2>&1 || no "(teardown) the discard of $SA"
+# clean --applied --legacy plans no run whose saved copy is aside: its archive would not hold that copy, and the clean after the archive would put it back and remove it
+SCR5=$T/scr5; mkdir -p "$SCR5"
+LA=$(newrun la1 "$SCR5"); idla=${LA##*/}; legacy "$LA"; applied "$LA"; aside_copy "$LA"
+out=$($DA local clean --applied --legacy --scratch "$SCR5" 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q "^  not in the plan: 1 whose saved copy a cut-off save left aside" <<<"$out" && grep -q "^plan: nothing to archive or remove under" <<<"$out" \
+  && ! grep -q "^  $LA " <<<"$out" && [ -d "$S/runs/.retired.$idla.AbCdEf" ]; } \
+  && ok "clean --applied --legacy leaves a run whose saved copy is aside out of the plan, and says why" || no "legacy plan with a copy aside (rc=$rc): $out"
+$DA local clean "$LA" --discard >/dev/null 2>&1 || no "(teardown) the discard of $LA"
 kill_bg
 exit $fail

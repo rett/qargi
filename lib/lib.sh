@@ -412,6 +412,17 @@ saved_recover() {
   # the rename is durable once runs/ is synced; a sync that fails is said and the copy stays put back
   dir_sync "$d" || echo "qargi: warning: the saved copy put back in $d could not be synced to disk" >&2
 }
+# saved_aside ID -> prints a copy of the run ID that saved_recover would put back (runs/ID is not there, and a directory of this user runs/.retired.ID.XXXXXX is) and
+# succeeds; 1 when there is none. It only reads: a plan names such a run instead of planning without the copy.
+saved_aside() {
+  local c
+  case $1 in qargi.??????) ;; *) return 1;; esac
+  [ ! -e "$DA_STATE/runs/$1" ] && [ ! -L "$DA_STATE/runs/$1" ] || return 1
+  for c in "$DA_STATE/runs/.retired.$1".??????; do
+    [ -d "$c" ] && [ ! -L "$c" ] && [ -O "$c" ] && { printf '%s\n' "$c"; return 0; }
+  done
+  return 1
+}
 # reg_rewrite [--hit] FN [ARGS...] -> the lead's registry rewritten under its lock (file_rewrite): FN ARGS... is called for each line with `line` set to it, and
 # the line written is `line` as FN leaves it, none when FN sets drop=1; FN sets hit=1 on a line it changed. A non-zero status of FN, a read of the registry
 # that fails, or with --hit no line hit, leaves the registry as it was (non-zero). The caller sees that the registry exists: a missing one is a failure here.

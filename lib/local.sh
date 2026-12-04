@@ -1212,7 +1212,7 @@ legacy_kept_line() {
 # legacy, not applied, not merged, of a repository URL, or has a runner or member alive, or a run of another directory, is not in the plan and is never touched.
 clean_legacy() {
   local scr d cl rp rc i n total=0 tok pj p1 sz sizes lv arch apath abytes afiles rest rr why err rm_n=0 kept_n=0 ecode=0
-  local n_life=0 n_unap=0 n_url=0 n_unm=0 n_live=0
+  local n_life=0 n_unap=0 n_url=0 n_unm=0 n_live=0 n_aside=0 out sva
   local -a cand=() mp=() merged_ok=() elig=() szs=() ents=() fps=()
   local -A LIVE=()
   scr=$(readlink -f "$1"); REG_BULK=1 reg_load
@@ -1223,6 +1223,8 @@ clean_legacy() {
     if [ ! -f "$d/applied" ]; then n_unap=$((n_unap + 1)); continue; fi
     reg_val rp "$d" repo
     if [ -z "$rp" ]; then n_url=$((n_url + 1)); continue; fi
+    # a saved copy that a cut-off save left aside is a generation the archive would not hold, and the clean after it would put back and remove: not planned
+    if saved_aside "${d##*/}" >/dev/null; then n_aside=$((n_aside + 1)); continue; fi
     cand+=("$d"); mp+=("$d" "$d/applied")
   done
   merged_prefetch ${mp[@]+"${mp[@]}"}
@@ -1245,6 +1247,7 @@ clean_legacy() {
   [ "$n_unm" = 0 ] || echo "  not in the plan: $n_unm applied and not merged (qargi feature merge NAME BRANCH first)"
   [ "$n_live" = 0 ] || echo "  not in the plan: $n_live with a runner or a member alive"
   [ "$n_life$n_unap$n_url" = 000 ] || echo "  not in the plan: $n_life with a lifecycle or private lifecycle evidence (qargi local clean RUN), $n_unap not applied (open: unverified or unmerged work), $n_url of a repository URL"
+  [ "$n_aside" = 0 ] || echo "  not in the plan: $n_aside whose saved copy a cut-off save left aside (runs/.retired.RUN-ID.*): qargi local clean RUN puts it back first (and keeps the run when it refuses), then plan again"
   if [ "${#elig[@]}" = 0 ]; then echo "plan: nothing to archive or remove under $scr"; exit 0; fi
   pj=''
   for d in "${elig[@]}"; do reg_val p1 "$d" project; if [[ $p1 =~ ^[a-z][a-z0-9]{0,23}$ ]]; then pj=$p1; break; fi; done
@@ -1260,16 +1263,23 @@ clean_legacy() {
   err=$BULK_DIR/err
   for d in "${elig[@]}"; do
     reg_rp rr "$d"
-    if ! arch=$(printf '%s\n' "${LRUNS[$rr]}" | python3 -I "$(dirname "$0")/legacy_runs.py" archive "$DA_STATE" "$d" 2>"$err"); then
-      echo "kept $d: not archived, so not removed: $(sed -n 1p "$err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-300)"; kept_n=$((kept_n + 1)); continue
-    fi
-    arch=${arch#archive }; afiles=${arch##* }; rest=${arch% *}; abytes=${rest##* }; apath=${rest% *}
-    audit_log "local:clean-legacy" "$d archived to $apath ($abytes bytes, $afiles entries); removing it"   # the line is there before the removal, so a run that was removed is in the log even when the verb is interrupted
-    if why=$("$0" clean "$d" --discard 2>"$err" </dev/null); then
-      echo "archived $d: $apath ($abytes bytes, $afiles entries)"; echo "$why"; rm_n=$((rm_n + 1))
-    else
-      echo "kept $d: archived to $apath, but not removed: $(grep -v '^qargi: warning' "$err" | sed -n 1p | LC_ALL=C tr -d '\000-\037\177' | cut -c1-300)"; kept_n=$((kept_n + 1))
-    fi
+    # the run's lock (lc_lock, which the child clean inherits on fd 7) is held from the check that no saved copy is aside, through the archive and its read-back,
+    # to the removal: no save of verify can move the saved copy between the archive and the clean that removes it
+    if out=$(
+      lc_lock "$d" >/dev/null 2>&1 || { echo "kept $d: its lock is held by another verb, or cannot be opened"; exit 1; }
+      if sva=$(saved_aside "${d##*/}"); then echo "kept $d: its saved copy is aside in $sva (a save cut off), so not archived: qargi local clean $d puts it back first"; exit 1; fi
+      if ! arch=$(printf '%s\n' "${LRUNS[$rr]}" | python3 -I "$(dirname "$0")/legacy_runs.py" archive "$DA_STATE" "$d" 2>"$err"); then
+        echo "kept $d: not archived, so not removed: $(sed -n 1p "$err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-300)"; exit 1
+      fi
+      arch=${arch#archive }; afiles=${arch##* }; rest=${arch% *}; abytes=${rest##* }; apath=${rest% *}
+      audit_log "local:clean-legacy" "$d archived to $apath ($abytes bytes, $afiles entries); removing it"   # the line is there before the removal, so a run that was removed is in the log even when the verb is interrupted
+      if why=$("$0" clean "$d" --discard 2>"$err" </dev/null); then
+        echo "archived $d: $apath ($abytes bytes, $afiles entries)"; echo "$why"
+      else
+        echo "kept $d: archived to $apath, but not removed: $(grep -v '^qargi: warning' "$err" | sed -n 1p | LC_ALL=C tr -d '\000-\037\177' | cut -c1-300)"; exit 1
+      fi
+    ); then echo "$out"; rm_n=$((rm_n + 1))
+    else echo "$out"; kept_n=$((kept_n + 1)); fi
   done
   audit_log "local:clean-legacy" "$scr: $rm_n removed, $kept_n kept (each archived first in $DA_STATE/runs-archive)"
   echo "removed $rm_n legacy run(s), kept $kept_n"
@@ -1997,18 +2007,25 @@ WRAP
         [[ $ste =~ ^[0-9]{1,12}$ ]] || { echo "skipped $d: directory gone, and no start time recorded, so its age is unknown"; continue; }
         age=$(( (nowe - ste) / 86400 )); [ "$age" -ge "$STALE" ] || continue
         sv=$(saved_of "$d")
-        if [ -z "$YES" ]; then echo "would drop the record of $d (directory gone${sv:+, saved copy $sv}, ${age}d old)"; plan_n=$((plan_n + 1)); continue; fi
-        if [ -n "$sv" ] && [ ! -f "$sv/applied" ]; then
-          echo "kept $d: directory gone, and its saved copy $sv holds work that was never applied: qargi review apply --from-saved ${d##*/}, or qargi local clean $d --discard"
-          kept_n=$((kept_n + 1)); bad_n=$((bad_n + 1)); continue
+        if [ -z "$YES" ]; then
+          [ -n "$sv" ] || ! sva=$(saved_aside "${d##*/}") || sv="$sva, aside: put back before the clean"
+          echo "would drop the record of $d (directory gone${sv:+, saved copy $sv}, ${age}d old)"; plan_n=$((plan_n + 1)); continue
         fi
-        if [ -z "$sv" ] && reg_is "$d" 'has("lifecycle")'; then
-          echo "kept $d: no current copy; retained lifecycle evidence requires explicit discard"
-          kept_n=$((kept_n + 1)); bad_n=$((bad_n + 1)); continue
-        fi
-        cargs=("$d"); [ -n "$sv" ] || cargs+=(--discard)   # legacy record only
-        if ! why=$("$0" clean "${cargs[@]}" 2>&1 </dev/null); then echo "kept $d: ${why#qargi: }"; kept_n=$((kept_n + 1)); bad_n=$((bad_n + 1)); continue; fi
-        echo "$why"; done_n=$((done_n + 1))
+        # what the run leaves is decided under its lock (lc_lock, which the child clean below inherits on fd 7), after a saved copy that a cut-off save left aside is
+        # put back: --discard is passed only when no saved copy is there then. It was decided before the copy was put back, so a copy aside was dropped unseen
+        if why=$(
+          lc_lock "$d" >/dev/null 2>&1 || { echo "kept $d: its lock is held by another verb, or cannot be opened"; exit 1; }
+          saved_recover "${d##*/}" || { echo "kept $d: its saved copy is aside and could not be put back"; exit 1; }
+          sv=$(saved_of "$d")
+          if [ -n "$sv" ] && [ ! -f "$sv/applied" ]; then
+            echo "kept $d: directory gone, and its saved copy $sv holds work that was never applied: qargi review apply --from-saved ${d##*/}, or qargi local clean $d --discard"; exit 1
+          fi
+          if [ -z "$sv" ] && reg_is "$d" 'has("lifecycle")'; then echo "kept $d: no current copy; retained lifecycle evidence requires explicit discard"; exit 1; fi
+          cargs=("$d"); [ -n "$sv" ] || cargs+=(--discard)   # legacy record only
+          out=$("$0" clean "${cargs[@]}" 2>&1 </dev/null) || { echo "kept $d: ${out#qargi: }"; exit 1; }
+          printf '%s\n' "$out"
+        ); then echo "$why"; done_n=$((done_n + 1))
+        else echo "$why"; kept_n=$((kept_n + 1)); bad_n=$((bad_n + 1)); fi
       done < <(printf '%s\n' "$gl")   # read whole above, its status checked; split from memory (a here-string can go through a temporary file)
       if [ -z "$YES" ]; then echo "plan: $plan_n finished run(s) older than $STALE day(s) under $scr; nothing changed, add --yes to clean them"; exit 0; fi
       echo "cleaned $done_n run(s), kept $kept_n"
