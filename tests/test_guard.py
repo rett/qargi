@@ -8309,6 +8309,28 @@ class HardLinks(HookCase):
         self.assertEqual(self.refused(["printf x > %s/notes.txt" % self.out, "echo x | tee %s/notes.txt" % self.out]), [])
         self.assertEqual(self.allowed(["printf x > %s/other.txt" % self.out, "rm %s/notes.txt" % self.out]), [])
 
+    def test_the_file_tools_refuse_a_second_name_of_a_file(self):
+        """The Write, Edit and NotebookEdit tools write the file a path names in place, as a redirection does: through a second name of a skill's SKILL.md
+        (or, for the read-only class, of a file of the clone in OUT) they changed that file. They refuse a path that is an existing regular file with more
+        than one name; a new file, a file of one name and a link to one (a symbolic link is judged by where it leads) stay allowed."""
+        skill = os.path.join(self.proj, ".claude", "skills", "p", "SKILL.md")
+        with open(skill, "w") as f:
+            f.write("---\nname: p\n---\n")
+        self.place(skill, self.clone)
+        os.symlink(os.path.join(self.clone, "notes.txt"), os.path.join(self.clone, "via-link"))
+        os.link(os.path.join(self.clone, "src", "a.go"), os.path.join(self.out, "notes.txt"))
+        for cls in (None, "read-only"):
+            for tool, key in (("Write", "file_path"), ("Edit", "file_path"), ("NotebookEdit", "notebook_path")):
+                for path in ("notes.txt", os.path.join(self.clone, "notes.txt"), os.path.join(self.clone, "via-link"), os.path.join(self.out, "notes.txt")):
+                    r = self.call(tool, {key: path, "content": "x"}, cls=cls)
+                    self.assertEqual(r.returncode, 2, (cls, tool, path, r.stderr))
+                    self.assertIn("hard link", r.stderr, (cls, tool, path))
+                for path in (os.path.join(self.out, "new.md"), os.path.join(self.out, "a"), os.path.join(self.out, "other.txt")):
+                    r = self.call(tool, {key: path, "content": "x"}, cls=cls)
+                    self.assertEqual(r.returncode, 0, (cls, tool, path, r.stderr))
+        with open(skill) as f:
+            self.assertEqual(f.read(), "---\nname: p\n---\n")
+
 
 class HandedStrings(HookCase):
     """An option or an operand that hands a command line to a shell is read as that command line and judged as `sh -c` judges its string: split --filter,

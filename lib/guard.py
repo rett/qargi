@@ -256,7 +256,8 @@ shell is), curl and wget output, patch (where the shell is, or -d DIR), git appl
 prefix x or xx where the shell is when none is given, csplit -b FORMAT with each conversion a *), sed|perl -i, git --output=FILE, format-patch -o, archive -o, bundle create, and the
 git subcommands that change the tree or the repository. A target that is an existing regular file with more than one name (a hard link), or the file a cp
 or an install into a directory writes, or one a glob in the target matches, is refused for a command that writes into it (hard_linked; not for one that only
-removes or replaces the name: mv, rm, ln, sed -i ...): a write through any name changes the file, and its other names could be anywhere. A target the shell would expand and the guard cannot read (a glob or a variable, a command
+removes or replaces the name: mv, rm, ln, sed -i ...): a write through any name changes the file, and its other names could be anywhere. The file tools
+(Write, Edit, NotebookEdit) refuse such a path too. A target the shell would expand and the guard cannot read (a glob or a variable, a command
 substitution) is refused when it could name a record file of the run (`> abilit?`, `> $F`, `cp x $D/ability`) or, for a command that makes or replaces
 its file, whenever a variable or a substitution builds the name; a target with a variable the guard cannot resolve (one the environment lacks, one the line
 builds from a substitution, and any expansion with an operator, ${X%x}, ${X:-y}, ${X/a/b}, whatever the line or the environment gives X; a bare $X or ${X} the line
@@ -4397,7 +4398,9 @@ def skill_refusal(call):
     fp = call.path
     if call.kind == "write":
         root = protected(resolve(call.cwd, fp)) if fp else None
-        return refusal_text(call.name, fp, root) if root else None
+        if root:
+            return refusal_text(call.name, fp, root)
+        return many_names(call.name, fp, os.path.join(call.cwd, os.path.expanduser(fp))) if fp else None     # a second name of a file is that file (hard_linked)
     if call.kind in ("read", "search"):                  # the read tools: the signing key, alone or in a directory the search reaches
         full = resolve(call.cwd, fp) if fp else ""
         return key_refusal_text(call.name, fp) if full and (is_key(full) or (call.kind == "search" and below_key_dir(full))) else None
@@ -5608,14 +5611,23 @@ def hard_linked(what, dest, full, here, rest):
         paths += [resolve(here, w) for w in glob_words(dest, here)]
     for p in paths:
         tick()
-        try:
-            st = os.stat(p)
-        except OSError:
-            continue
-        if stat.S_ISREG(st.st_mode) and st.st_nlink > 1:
-            return OwnReason("%s on %s writes into a file that has %d names (hard links): a write through one changes them all, and the guard cannot tell "
-                             "whether another is a protected location (a skill, the pack library, credentials, the record of the run); remove the name first "
-                             "(rm %s) and write a new file" % (what, dest, st.st_nlink, p))
+        why = many_names(what, dest, p)
+        if why:
+            return why
+    return None
+
+
+def many_names(what, dest, path):
+    """The reason a write into path lands in an existing regular file that has more than one name (a hard link), or None (hard_linked; the file tools, whose
+    path a symbolic link may stand in: os.stat follows it)."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    if stat.S_ISREG(st.st_mode) and st.st_nlink > 1:
+        return OwnReason("%s on %s writes into a file that has %d names (hard links): a write through one changes them all, and the guard cannot tell "
+                         "whether another is a protected location (a skill, the pack library, credentials, the record of the run); remove the name first "
+                         "(rm %s) and write a new file" % (what, dest, st.st_nlink, path))
     return None
 
 
