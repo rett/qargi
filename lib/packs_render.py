@@ -72,6 +72,49 @@ def load(path):
         return json.load(f)
 
 
+def write_whole(path, data, mode=None, keep=True):
+    """Replace the file at path with data (text is written as UTF-8) whole: a temporary file in the same directory, written, flushed, synced and
+    closed with each step checked, then renamed over path. mode is the new file's mode (default: the mode of the file there, else 0666 less the
+    umask). With keep (the default) the replacement stands in for a write in place: a file at path must be one the caller may write (it is opened
+    for writing, not truncated), and its owner, group and extended attributes, the access ACL among them, are kept (release_layout.keep_metadata),
+    or the write is refused before anything is replaced. On any failure the temporary file is removed, path is as it was, and the error is raised.
+    A symbolic link at path is replaced, not followed: resolve path first to write through one. The one checked writer of the packs scripts
+    (packs_audit.py and discover.py use it too)."""
+    d = os.path.dirname(os.path.abspath(path))
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        st = None
+    if st is not None and keep:
+        os.close(os.open(path, os.O_WRONLY))
+        RL = release_layout_module()
+        xattrs = RL.xattrs_of(path)
+    if mode is None:
+        if st is not None:
+            mode = stat.S_IMODE(st.st_mode)
+        else:
+            mask = os.umask(0)
+            os.umask(mask)
+            mode = 0o666 & ~mask
+    fd, tmp = tempfile.mkstemp(prefix=".qargi-", suffix=".tmp", dir=d)   # a bounded name: the file's own may be 255 bytes long
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            if st is not None and keep:
+                RL.keep_metadata(fh.fileno(), st, xattrs, mode)
+            else:
+                os.fchmod(fh.fileno(), mode)
+            fh.write(data.encode("utf-8") if isinstance(data, str) else data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def render_dir(state, project, runtime):
     """Where the render of a project for a runtime lives: <state>/render/<project>/<runtime> (the state directory as it is written, not
     resolved). The one place that says so; the link, the audit and the handoff read it from here."""
@@ -80,6 +123,14 @@ def render_dir(state, project, runtime):
     if not isinstance(runtime, str) or not PROV_RE.match(runtime):
         die("not a provider name: %s" % (runtime,))
     return os.path.join(os.path.abspath(state), "render", project, runtime)
+
+
+def release_layout_module():
+    """lib/release_layout.py, whose keep_metadata the checked writer shares (python -I does not put this directory on sys.path)."""
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import release_layout
+    return release_layout
 
 
 def provider_module():
@@ -823,6 +874,15 @@ def cmd_prep(inp):
     os.makedirs(base, exist_ok=True)
 
 
+def write_or_die(path, data):
+    """write_whole through a symbolic link at path (the token files were written in place), or the plan stops (its staged tree is removed) with the
+    reason, path as it was."""
+    try:
+        write_whole(os.path.realpath(path), data)
+    except OSError as e:
+        die("cannot write %s: %s; it is unchanged and nothing was staged" % (path, e.strerror or e))
+
+
 def cmd_plan(inp, tokenfile):
     bad = vet(inp, True)
     if bad:
@@ -844,11 +904,9 @@ def cmd_plan(inp, tokenfile):
             fh.write(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
         os.chmod(os.path.join(stage, "MANIFEST.json"), 0o644)
         tok = token_of(manifest, old)
-        with open(tokenfile + ".stage", "w") as fh:
-            json.dump({"stage": stage, "token": tok}, fh)
+        write_or_die(tokenfile + ".stage", json.dumps({"stage": stage, "token": tok}))
         report(inp, live, manifest, old, creds, listed)
-        with open(tokenfile, "w") as fh:
-            fh.write(tok)
+        write_or_die(tokenfile, tok)
         done = True
     finally:
         if not done:

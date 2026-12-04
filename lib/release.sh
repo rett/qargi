@@ -639,24 +639,82 @@ cut_site_recordable() {
 # site_head_hold S0 -> 0 with the site branch held at S0 until site_head_release: a ref transaction of git update-ref that only verifies refs/heads/SITE_BR at S0 is
 # prepared and left open, so git holds the ref's lock and no other run moves the branch meanwhile (its update-ref fails, as a racing `release site` does on the
 # moved branch). 1, with nothing held, when the branch is not at S0 now or the transaction could not be prepared. A run that ends while holding it releases
-# it: git aborts an open transaction when its input closes.
-SH_PID='' SH_IN='' SH_OUT=''
+# it: git aborts an open transaction when its input closes. git is the coproc itself (exec), so SH_PID is its process; while it holds the branch, the hold record
+# (site_holder, one for each lock file) names that process, its start time and the lock file, so a later run can tell a lock it left (killed, it cannot remove it) from
+# one a live process holds. SH_REC is the record this hold wrote, the one its release may remove.
+SH_PID='' SH_IN='' SH_OUT='' SH_REC=''
 site_head_hold() {
   local a='' b=''
-  coproc SITE_HOLD { g update-ref --stdin 2>&1; }
+  coproc SITE_HOLD { exec git -C "$REPO" update-ref --stdin 2>&1; }
   SH_PID=$SITE_HOLD_PID SH_OUT=${SITE_HOLD[0]} SH_IN=${SITE_HOLD[1]}
   { printf 'start\nverify refs/heads/%s %s\nprepare\n' "$SITE_BR" "$1" 1>&"$SH_IN"; } 2>/dev/null   # a git that ended already: the reads below see the end
   IFS= read -r a <&"$SH_OUT"; IFS= read -r b <&"$SH_OUT"
-  [ "$a/$b" = "start: ok/prepare: ok" ] && return 0
+  if [ "$a/$b" = "start: ok/prepare: ok" ]; then
+    SH_REC=$(site_holder)
+    jq -n --argjson p "$SH_PID" --arg s "$(proc_start "$SH_PID")" --arg l "$(site_lock_path)" --arg b "$SITE_BR" '{pid: $p, start: $s, lock: $l, branch: $b}' > "$SH_REC" 2>/dev/null || SH_REC=''
+    return 0
+  fi
   site_head_release
   return 1
 }
+# site_holder -> the hold record of the site branch's lock file, in the lead's state: one file for each lock file (its name has a digest of the lock file's path), so
+# the record of one branch is never the record of another
+site_holder() { printf '%s\n' "$DA_STATE/site-hold-$PROJ-$(site_lock_path | sha256sum | cut -c1-16).json"; }
+# site_lock_path -> the lock file git takes for the site branch (refs/heads/SITE_BR.lock in the common git directory), as an absolute path
+site_lock_path() { g rev-parse --path-format=absolute --git-path "refs/heads/$SITE_BR.lock" 2>/dev/null; }
+# proc_start PID -> the start time of the process (field 22 of /proc/PID/stat, after the name, which may hold spaces); empty when it is not running or there is no /proc
+proc_start() { awk '{ sub(/.*\) /, ""); print $20 }' "/proc/$1/stat" 2>/dev/null || true; }
+# site_lock_check -> nothing when the site branch has no lock file (and it removes no record: a record is removed only by the release of the hold that wrote it). A lock file that the hold of a release site still running holds (its hold record names a live
+# process with the start time it had) ends the verb (exit 1): wait for it. Any other lock file ends it too (exit 1), with the remedy: the holder the record names has
+# ended (a hold whose git was killed could not remove the file), or, without such a record, qargi cannot tell who holds it. Either way another git writer may hold that
+# path by now, so the remedy is to stop every git command that writes to the repository and only then to remove the file, if it is still there. The verb never
+# removes a lock file itself; it runs before anything is built.
+site_lock_check() {
+  local lk rec pid st q
+  lk=$(site_lock_path); rec=$(site_holder)
+  [ -n "$lk" ] || return 0
+  [ -e "$lk" ] || return 0
+  q=$(jq -rn --arg l "$lk" '$l | @sh')
+  if [ -f "$rec" ] && [ "$(jq -r '.lock // empty' "$rec" 2>/dev/null)" = "$lk" ]; then
+    pid=$(jq -r '.pid // empty' "$rec" 2>/dev/null) st=$(jq -r '.start // empty' "$rec" 2>/dev/null)
+    if [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null && [ "$(proc_start "$pid")" = "$st" ]; then
+      fail "$SITE_BR is held by a release site that is still running (git update-ref, process $pid, holds $q): nothing was built or changed; run this again once it has ended"
+    fi
+    fail "$SITE_BR is locked by $q: the release site that held it (git update-ref, process ${pid:-unknown}) has ended without removing it. Nothing was built or changed, and the lock file is left as it is. Stop every git command that writes to $REPO; then, if the lock file is still there, remove it (rm -- $q) and run this again"
+  fi
+  fail "$SITE_BR is locked by $q, and no release site holds it: a git command running in $REPO holds it, or one that was killed left it. Nothing was built or changed, and the lock file is left as it is. Stop every git command that writes to $REPO; then, if the lock file is still there, remove it (rm -- $q) and run this again"
+}
+# site_head_keep S0 WHAT RETRY -> site_head_hold S0, for a record of the site step made for the head S0 this run read and built (WHAT names that head in the messages,
+# RETRY is the command that runs the step again): when the branch is elsewhere now, the step stays pending and the verb refuses (plan-stale, site-head); when the
+# branch is at S0 and its lock is taken, it says so and exits 1. Nothing is recorded either way.
+site_head_keep() {
+  local cur
+  site_head_hold "$1" && return 0
+  cur=$(sha_of "$SITE_BR")
+  if [ "$cur" = "$1" ]; then   # at S0, but its lock is taken: another git process is moving it now
+    fail "$SITE_BR could not be held at ${1:0:7}, $2 (another git process holds its lock): the site step of the cut $(cut_get .token) of $VER stays pending, and nothing was recorded (run it again)"
+  fi
+  if [ -n "$cur" ]; then cur="at ${cur:0:7}"; else cur="gone (deleted)"; fi
+  echo "qargi: $SITE_BR is $cur, not at ${1:0:7}, $2 (another run moved it after it was read): the site step of the cut $(cut_get .token) of $VER stays pending, and nothing was recorded ($3)" >&2
+  refuse plan-stale moved=site-head
+}
 # site_head_release -> ends the transaction of site_head_hold (abort: it changed nothing) and waits for it; nothing when none is open
+# A git that ended otherwise (killed) cannot have removed the branch's lock file: when it is there, the verb says so and names the command that removes it, and the hold
+# record is kept for the next run (site_lock_check); else the record this hold wrote (SH_REC) is removed, when it still names this hold's process.
 site_head_release() {
+  local rc=0 lk q
   [ -n "$SH_PID" ] || return 0
-  { printf 'abort\n' 1>&"$SH_IN"; exec {SH_IN}>&- {SH_OUT}<&-; } 2>/dev/null
-  wait "$SH_PID" 2>/dev/null
-  SH_PID='' SH_IN='' SH_OUT=''
+  ( printf 'abort\n' 1>&"$SH_IN" ) 2>/dev/null   # a subshell: a git that was killed leaves a pipe with no reader, whose SIGPIPE then ends only the subshell
+  { exec {SH_IN}>&- {SH_OUT}<&-; } 2>/dev/null
+  wait "$SH_PID" 2>/dev/null || rc=$?
+  lk=$(site_lock_path)
+  if [ "$rc" != 0 ] && [ -n "$lk" ] && [ -e "$lk" ]; then
+    q=$(jq -rn --arg l "$lk" '$l | @sh')
+    echo "qargi: the hold of $SITE_BR ended abnormally and left its lock file $q (git update-ref, process $SH_PID, status $rc): no git command can move $SITE_BR until it is removed. Stop every git command that writes to $REPO; then, if the lock file is still there, remove it (rm -- $q)" >&2
+  elif [ -n "$SH_REC" ] && [ "$(jq -r '.pid // empty' "$SH_REC" 2>/dev/null)" = "$SH_PID" ]; then
+    rm -f "$SH_REC"
+  fi
+  SH_PID='' SH_IN='' SH_OUT='' SH_REC=''
 }
 # site_push_done DEST -> after the push of the site branch to DEST (the push addresses checked right before it, as SD_DEST spells them) succeeded: records the site step
 # done in the cut (cut_done). Under the cut the gate compared what the cut approved before
@@ -671,7 +729,7 @@ site_push_done() {
 # plan is printed and the step_gate is the cut's, so the one approval of the cut covers it. It dies (exit 1) when the build or the push fails; the commit then stays on the
 # local site branch and the run again (qargi release site VERSION --plan TOKEN) pushes it. It ends the process only when there is nothing more to do.
 release_site_run() {
-  local tc s0 tree tok bout new srb0 jok mode=build pout sub bpush bdest cur
+  local tc s0 tree tok bout new srb0 jok mode=build pout sub bpush bdest
   python3 -I "$RSITE" lead-only || exit $?
   site_answers || die "the site answers of $PROJ are not valid (qargi project validate $PROJ)"
   [ "$SITE_ON" = true ] || die "the site of $PROJ is not enabled: set site.enabled to true (qargi project set $PROJ site.enabled true; site.branch and site.config say where it lives)"
@@ -686,6 +744,7 @@ release_site_run() {
   g cat-file -e "$s0:$SITE_CONF" 2>/dev/null || die "$SITE_BR has no $SITE_CONF (site.config)"
   g cat-file -e "$s0:$SITE_PAGES" 2>/dev/null || die "$SITE_BR has no folder $SITE_PAGES beside $SITE_CONF: the hand pages live there"
   need_free "$SITE_BR"
+  site_lock_check
   # the source is the tag's tree, extracted; the hand pages and site.json are the site branch's, in a temporary worktree of it
   SITESRC=$(mktemp -d "$DA_STATE/release-site-src.XXXXXX")
   g archive --format=tar "$tc" | tar -x -C "$SITESRC" || die "could not extract the tree of tag $VER"
@@ -711,7 +770,13 @@ release_site_run() {
     elif [ -z "$CUT" ] && [ "$SP" = none ] && cut_site_recordable; then mode=record   # the build is there and the cut's step is pending: its plan records it
     else
       echo "the site on $SITE_BR (at ${s0:0:7}) is already the build of $VER: nothing to commit"
-      if [ -n "$CUT" ]; then step_gate site ''; site_record_done; fi
+      if [ -n "$CUT" ]; then
+        step_gate site ''
+        # the step is recorded for the head read before the build (s0), as the record-only retry records it: held there until the record is written
+        site_head_keep "$s0" "the head this run built" "qargi release site $VER --plan $PLAN_ARG runs the step again for the branch as it is now"
+        site_record_done
+        site_head_release
+      fi
       exit 0
     fi
     tree=$(g rev-parse "$s0^{tree}")
@@ -734,7 +799,7 @@ release_site_run() {
     echo "a later release, $SL_CUR, is on origin's site branch as the last fetch or push left it ($SITE_CONF on $SL_AT records it), and the local $SITE_BR does not have that commit: the site of $VER is built on the local $SITE_BR only (nothing is pushed)"
   fi
   if [ "$mode" = record ]; then
-    echo "the site on $SITE_BR (at ${s0:0:7}) is already the build of $VER and the repository has no origin remote: nothing is built, committed or pushed; the approval records the site step of the cut $(cut_get .token) of $VER done, which names $SITE_BR and no push addresses"
+    echo "the site on $SITE_BR (at ${s0:0:7}) is already the build of $VER and the repository has no origin remote: the site is built to check it, and nothing is committed or pushed; the approval records the site step of the cut $(cut_get .token) of $VER done, which names $SITE_BR and no push addresses"
   elif [ "$mode" = push ]; then
     echo "the site on $SITE_BR (at ${s0:0:7}) is already the build of $VER, and origin does not have it: nothing is committed; $SITE_BR is pushed to origin (a plain push, no force; the push is journaled after it is made)"
   else
@@ -753,17 +818,9 @@ release_site_run() {
     site_dest_held "$bpush" "$bdest" "$s0"
     # the step is recorded for the head this run read, built and its token named (site-head): another run may have moved the branch since (an approved
     # release site of a later release), so it is held at s0 until the record is written, and a branch that is elsewhere leaves the step pending
-    if ! site_head_hold "$s0"; then
-      cur=$(sha_of "$SITE_BR")
-      if [ "$cur" = "$s0" ]; then   # at s0, but its lock is taken: another git process is moving it now
-        fail "$SITE_BR could not be held at ${s0:0:7}, the head this run built and its plan named (another git process holds its lock): the site step of the cut $(cut_get .token) of $VER stays pending, and nothing was recorded (run it again)"
-      fi
-      if [ -n "$cur" ]; then cur="at ${cur:0:7}"; else cur="gone (deleted)"; fi
-      echo "qargi: $SITE_BR is $cur, not at ${s0:0:7}, the head this run built and its plan named (another run moved it after it was read): the site step of the cut $(cut_get .token) of $VER stays pending, and nothing was recorded (qargi release site $VER plans it again for the branch as it is now)" >&2
-      refuse plan-stale moved=site-head
-    fi
+    site_head_keep "$s0" "the head this run built and its plan named" "qargi release site $VER plans it again for the branch as it is now"
     audit_log "release:site" "$PROJ $VER $SITE_BR ${s0:0:12} (recorded)"
-    echo "the site of $VER is on $SITE_BR at ${s0:0:7} already: nothing was built, committed or pushed"
+    echo "the site of $VER is on $SITE_BR at ${s0:0:7} already: it was built to check it, and nothing was committed or pushed"
     site_record_done
     site_head_release
     return 0

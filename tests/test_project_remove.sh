@@ -379,6 +379,39 @@ if [ "$(id -u)" != 0 ]; then
   before=$(alpha_all)
 else ok "(running as root: the read-only state directory case is skipped)"; fi
 
+# a rewrite of agents.json that hits the file size limit stops the removal: agents.json stays byte for byte and no temporary file is left beside it (the
+# padding in beta's member keeps the rewrite over the 1 MiB limit, the other files the apply writes stay under it)
+make_repo "$T/rsigma"; lproj sigma "$T/rsigma"
+$DA agent add rook --roles build --project sigma >/dev/null 2>&1 || no "setup sigma: agent add"
+cp "$T/c/agents.json" "$T/agents.sigma"
+jq '.projects.beta.smith.pad = ("x" * 2000000)' "$T/agents.sigma" > "$T/c/agents.json"; cp "$T/c/agents.json" "$T/agents.padded"
+run "$DA" project remove sigma; toks=$(tokof)
+(trap '' XFSZ; ulimit -f 1024; run "$DA" project remove sigma --plan "$toks" --approved "retire sigma"); rc=$?
+{ [ $rc = 1 ] && grep -q "project remove stopped: the entries of the members in $T/c/agents.json could not be removed" "$T/e" && cmp -s "$T/c/agents.json" "$T/agents.padded" \
+  && [ -z "$(find "$T/c" -maxdepth 1 -name 'agents.json.tmp*')" ] && [ -f "$T/c/projects/sigma.json" ]; } \
+  && ok "a rewrite of agents.json that hits the file size limit stops the removal (exit 1): agents.json is as it was, no temporary file, the answers stay" \
+  || no "agents.json size limit: rc=$rc $(out); $(cmp "$T/c/agents.json" "$T/agents.padded" 2>&1); $(find "$T/c" -maxdepth 1 -name 'agents.json.tmp*')"
+jq 'del(.projects.beta.smith.pad)' "$T/c/agents.json" > "$T/agents.unpadded" && cmp -s "$T/agents.unpadded" <(jq . "$T/agents.sigma") || no "(cleanup) agents.json moved beyond the padding"
+cp "$T/agents.sigma" "$T/c/agents.json"; rm -f "$T"/c/agents.json.tmp*
+run "$DA" project remove sigma; toks=$(tokof); run "$DA" project remove sigma --plan "$toks" --approved "retire sigma, again" || no "(cleanup) sigma: $(out)"
+before=$(alpha_all)
+
+# whether agents.json holds the project is read under its lock before anything is removed: a jq that fails on that read (a shim here) stops the apply with
+# nothing removed (it used to skip the rewrite of agents.json and remove the answers, the member records left behind)
+make_repo "$T/romega"; lproj omega "$T/romega"
+$DA agent add wren --roles build --project omega >/dev/null 2>&1 || no "setup omega: agent add"
+OF=$(jq -r '.projects.omega.wren.file' "$T/c/agents.json")
+mkdir -p "$T/jqshim"
+printf '#!/bin/sh\nfor a; do [ "$a" = %s ] && exit 5; done\nexec %s "$@"\n' "'.projects | has(\$p)'" "$(command -v jq)" > "$T/jqshim/jq"; chmod 755 "$T/jqshim/jq"
+run "$DA" project remove omega; toko=$(tokof); cp "$T/c/agents.json" "$T/agents.omega"
+PATH=$T/jqshim:$PATH run "$DA" project remove omega --plan "$toko" --approved "retire omega"; rc=$?
+{ [ $rc = 1 ] && grep -q "nothing of omega was removed" "$T/e" && [ -f "$T/c/projects/omega.json" ] && [ -f "$OF" ] && cmp -s "$T/c/agents.json" "$T/agents.omega" \
+  && ! jq -e 'select(.verb == "project:remove" and (.detail | startswith("omega")))' "$T/s/audit.log" >/dev/null; } \
+  && ok "a failed read of whether agents.json holds the project stops the apply (exit 1) before anything is removed: answers, member file and records stay, no audit line" \
+  || no "has-members read: rc=$rc $(out); member file: $(ls "$OF" 2>&1); $(jq -c '.projects.omega' "$T/c/agents.json")"
+run "$DA" project remove omega; toko=$(tokof); run "$DA" project remove omega --plan "$toko" --approved "retire omega, again" || no "(cleanup) omega: $(out)"
+before=$(alpha_all)
+
 # --- the lock of the answers (projects/.NAME.lock): the removal takes it before the verify.environment lock and holds it to the end, so it waits for a change that holds it, and a
 # project id that comes meanwhile waits for the removal and then finds nothing to write back (the removed project is not brought back by it)
 make_repo "$T/riota"; lproj iota "$T/riota"
