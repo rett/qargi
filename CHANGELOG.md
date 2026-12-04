@@ -13,6 +13,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A read of a run's line in the lead's registry of runs that fails (`jq` fails) ends the verb, or fails the scrub, instead of reading as a line with no field in it: a run read that way had no lifecycle marker, was neither closed nor cleaned, and had no answers or widened scope.
 - `qargi review apply` and the take-in scrub take the patches in the order of the bytes of their names, as `qargi review check` now does too: apply sorted them in the lead's locale and the check by code point, so a series the check passed in order could be applied in another order.
 - `qargi review apply` publishes the new `refs.before` of a run by a copy into a temporary file in the run directory, synced and renamed within that directory, keeping its staged copy in the lead's state until the rename succeeded: with the run directory and the lead's state on two filesystems, the move copied into `refs.before` itself, and an apply cut off meanwhile left a partial snapshot that the retry trusted.
+- The record of a passing take-in scrub is of version 3, so `qargi review apply` of a run without a lifecycle record never skips its scrub on a record that 0.3.18 wrote: such a record was the digest of the live patches as they were after the check's scrub, which may not be the series the scrub passed.
 
 ## [0.3.18] - 2026-12-03
 

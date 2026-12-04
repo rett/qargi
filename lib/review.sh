@@ -232,8 +232,9 @@ scrub_in() {
   fi
   echo "scrub: ok"
 }
-# The verdict of a passing scrub is recorded for the series it passed. scrub_series_hash OUT -> the sha256 of a version line (qargi-scrub-record/2: a record an
-# earlier qargi wrote, under a decoding of the scrub since fixed, never matches), the names and contents of OUT/patches/*.patch in order, then of the declared
+# The verdict of a passing scrub is recorded for the series it passed. scrub_series_hash OUT -> the sha256 of a version line (qargi-scrub-record/3: a record an
+# earlier qargi wrote never matches: one with no version line, under a decoding of the scrub since fixed, and one of version 2, whose check hashed the live
+# patches after the scrub, so it may name a series the scrub never passed), the names and contents of OUT/patches/*.patch in order, then of the declared
 # scrub (SCRUB_CMD, SCRUB_TRAILERS and SCRUB_EXTRA, so a changed command or trailer list is never taken as passed); returns 1 when the patches cannot be listed
 # and hashed whole (find, sort, xargs and sha256sum checked under pipefail), so no record names, and no apply matches, a series read in part. The record is the
 # lead's, in its state directory (the run directory is a member's to write, and the saved copy of a run has none): scrub_ok/RUN-ID holds that hash. `review check`
@@ -242,7 +243,7 @@ scrub_in() {
 scrub_series_hash() {
   local h
   h=$(set -o pipefail
-      { printf 'qargi-scrub-record/2\n'
+      { printf 'qargi-scrub-record/3\n'
         ( cd "$1/patches" && find . -maxdepth 1 -name '*.patch' -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum ) || exit 1
         printf '%s\n%s\n%s\n' "$SCRUB_CMD" "$SCRUB_TRAILERS" "$SCRUB_EXTRA"; } | sha256sum | cut -d' ' -f1) || return 1
   [[ $h =~ ^[0-9a-f]{64}$ ]] || return 1

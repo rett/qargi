@@ -1188,6 +1188,18 @@ out=$($DA review apply "$R54L" 2>&1); rc=$?
 { [ $rc != 0 ] && grep -q '^scrub: FAIL' <<<"$out" && ! grep -q 'scrub: skipped' <<<"$out" && [ "$(heads)" = "$h1" ] && [ ! -e "$R54L/applied" ]; } \
   && ok "a scrub record an earlier qargi wrote never lets apply skip the scrub: it runs and refuses" || no "apply with an earlier record: rc=$rc $out"
 rm -f "$FLAG"; $DA local clean "$R54L" --discard >/dev/null 2>&1 || rm -rf "$R54L"
+# and so does one written as 0.3.18 wrote it (version line qargi-scrub-record/2): that check hashed the live patches after its scrub, so its record may name a
+# series the scrub never passed; the first apply after the upgrade runs the scrub again (the record was taken, and the scrub skipped)
+: > "$CNT"; R54V=$(newrun applyrecord2); id54=${R54V##*/}
+jq -c --arg r "$(readlink -f "$R54V")" 'if .run == $r then del(.lifecycle) else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"
+scmd=$(jq -c --arg r "$(readlink -f "$R54V")" 'select(.run == $r) | .answers.review.scrub' "$T/s/local-runs.jsonl")
+{ printf 'qargi-scrub-record/2\n'; ( cd "$R54V/out/patches" && find . -maxdepth 1 -name '*.patch' -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum ); printf '%s\n%s\n%s\n' "$scmd" none '[]'; } \
+  | sha256sum | cut -d' ' -f1 > "$T/s/scrub_ok/$id54"
+: > "$FLAG"; h1=$(heads)
+out=$($DA review apply "$R54V" 2>&1); rc=$?
+{ [ $rc != 0 ] && grep -q '^scrub: FAIL' <<<"$out" && ! grep -q 'scrub: skipped' <<<"$out" && [ "$(runs)" = 1 ] && [ "$(heads)" = "$h1" ] && [ ! -e "$R54V/applied" ]; } \
+  && ok "a scrub record 0.3.18 wrote (qargi-scrub-record/2) never lets apply skip the scrub: it runs and refuses" || no "apply with a 0.3.18 record: rc=$rc runs=$(runs) $out"
+rm -f "$FLAG"; $DA local clean "$R54V" --discard >/dev/null 2>&1 || rm -rf "$R54V"
 # a member's apply never runs the lead's scrub
 : > "$CNT"; R55=$(newrun applymember)
 out=$(QARGI_MEMBER_RUN=$R55 $DA review apply "$R55" 2>&1); rc=$?
