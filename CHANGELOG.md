@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- The member guard matches a glob pattern in time linear in its length and reads its time budget before each pattern it compiles: a word of brackets that nothing closes (`echo a[a[a[...`, 100000 characters) took minutes to judge, far past the hook's time.
+
 ## [0.3.18] - 2026-12-03
 
 ### Fixed

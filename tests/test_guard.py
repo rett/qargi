@@ -5573,6 +5573,23 @@ class GlobBound(HookCase):
             f.write("k\n")
         return cred
 
+    def test_a_word_of_unclosed_brackets_is_matched_in_time(self):
+        """fnmatch looks for the ] of every [ to the end of the pattern, and the guard read no budget while it did: `echo a[a[a[...` of 100000 characters
+        (under MAX_COMMAND) took minutes, far past the hook's time. A [ that nothing closes is now written [[] before the pattern is translated (the same
+        names match), a pattern that needs more characters than a name has matches nothing, and the budget is read before each pattern is compiled.
+        Judged on the guard's own clock and budget (a second each here; BASE ended the first in the budget refusal after minutes)."""
+        for c in ("echo " + "a[" * 50000, "cat " + "[" * 100000, "echo x > " + "[!" * 50000, "echo '" + "a[" * 50000 + "'", "rm -f x" + "[a-" * 30000,
+                  "cat " + "*[" * 50000, "cat %s/" % self.clone + "a[" * 50000):
+            r = self.bash(c)
+            self.assertNotIn(BUDGET_REFUSAL, r.stderr, c[:20])
+            self.assertEqual(r.returncode, 0, (c[:20], r.stderr[:200]))
+        G = self.J.m
+        for name, pattern, hit in (("a[", "a[", True), ("ab", "a[", False), ("[", "[", True), ("a]", "a[]]", True), ("]", "[]]", True), ("x", "[!]]", True),
+                                   ("ab", "a[b", False), ("a[b", "a[b", True), ("a!", "a[!", False), ("a[!", "a[!", True), ("b", "[a-c]", True), ("-", "[a-]", True),
+                                   ("abc", "a**c", True), ("abc", "a**", True), ("a" * 255, "?" * 255, True), ("a" * 255, "?" * 256, False), ("x", "[[]x", False)):
+            self.assertEqual(G.glob_match(name, pattern), hit, (name, pattern))
+            self.assertEqual(G.glob_match(name, pattern), G.fnmatch.fnmatchcase(name, pattern), (name, pattern))
+
     def test_a_link_to_the_key_behind_many_matches_is_found(self):
         """The key checks expanded a glob to 200 matches and dropped the rest without a word: with 250 files in a/ and a link zz in the clone to the
         credentials directory, `cat */*` was allowed while `cat zz/*` was refused (and `cat */*/*` with zz to the configuration directory). Every match is

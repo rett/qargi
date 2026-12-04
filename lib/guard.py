@@ -242,6 +242,8 @@ any directory the line has been in, and each command is judged from each of them
 A NUL byte, a command over 262144 characters, checks that take over BUDGET seconds (read inside the loops over words, targets, braces and project words, not
 once per segment), a brace word that stands for more than MAX_BRACE words (or MAX_BRACE_WORK in all) and a glob that needs more than GLOB_DIRS directories
 looked into, GLOB_LINKS links followed or GLOB_ENTRIES directory entries read to be expanded (glob_walk) are refused, since a hook that times out does not block.
+A glob pattern is matched in time linear in its length (glob_matcher: a [ that nothing closes is a plain [, and a pattern longer than any name matches none), and
+the budget is read before each pattern is compiled.
 Write targets (write_targets()): a redirection (> >> >| <> &> >&FILE, N-prefixed, stuck to its word or not, alone or in front of the program), tee, cp mv ln
 install rsync ditto (every operand of mv: the sources are removed; -t DIR, also in a cluster: -rt DIR), tar and unzip extraction (below -C / -d, else where the
 shell is), curl and wget output, patch (where the shell is, or -d DIR), git apply --directory, clone, init and worktree add DIR, dd of=, sort -o|--output, uniq INPUT OUTPUT, sed|perl -i, git --output=FILE, format-patch -o, archive -o, bundle create, and the
@@ -469,6 +471,7 @@ MAX_NESTED = 40                                              # substitutions ins
 GLOB_DIRS = 4000                                             # directories looked into, in all, to expand a glob (glob_walk: the key checks, and the matches of a write glob); a pattern that needs more is refused
 GLOB_LINKS = 4000                                            # symbolic links followed, in all, on that walk (the plain entries lead nowhere else, and only these cost a path resolved)
 GLOB_ENTRIES = 100000                                        # directory entries read, in all, on that walk: the cost of a wide pattern (`/*/*/*/*/*/*` reads thousands of large directories), far above an ordinary tree
+NAME_MAX = 255                                               # the longest name of a directory entry (readdir's d_name): a glob pattern that needs more characters than this matches no name (glob_matcher)
 HOLD_DIRS = 20000                                            # directories looked into, in all, below the directories a call removes, moves or copies over, to find a project's skills or agents directory in one (holds_resource); more is refused
 BUDGET = 5.0                                                 # seconds of checking before a call is refused, counted from the start of judge() and checked in every loop (tick): the hook is killed at its timeout, and a hook that times out does not block
 MAX_BRACE = 256                                              # words one brace expression may stand for; more is refused, not cut (the words past the cut would be unchecked)
@@ -3026,7 +3029,8 @@ def glob_reaches(pattern, destructive):
     for root in protected_roots():
         rp = [c for c in root.split("/") if c]
         n = min(len(pp), len(rp))
-        if all(fnmatch.fnmatchcase(rp[k], pp[k]) for k in range(n)) and (len(pp) >= len(rp) or destructive):
+        tick()
+        if all(glob_match(rp[k], pp[k]) for k in range(n)) and (len(pp) >= len(rp) or destructive):
             return root
     if not any(has_glob(c) for c in pp):
         return None
@@ -3105,9 +3109,9 @@ def unreadable_target(what, dest, here, whole=True):
                              "write the path out" % (what, dest))
         if UNKNOWN.search(head):
             wild = not re.sub(r"[*?\[\]]", "", base)
-            hit = [] if wild or "$" in base or "`" in base else [n for n in RUN_CONTROL if fnmatch.fnmatchcase(n, base)]
+            hit = [] if wild or "$" in base or "`" in base else [n for n in RUN_CONTROL if glob_match(n, base)]
         elif UNKNOWN.search(base):
-            hit = [n for n in RUN_CONTROL if fnmatch.fnmatchcase(n, base) and os.path.lexists(os.path.join(here, head or ".", n))]
+            hit = [n for n in RUN_CONTROL if glob_match(n, base) and os.path.lexists(os.path.join(here, head or ".", n))]
         else:
             hit = []
         if hit:
@@ -3214,10 +3218,11 @@ def tail_meets(word, at):
         if not seq or all(p in (".", "..") for p, _ in seq):
             return None
         for name, where in places:
+            tick()
             for k in range(len(where)):
                 if reach and k + len(seq) < len(where):
                     continue                                  # the text ends at a directory above the location
-                if all(where[k + j].endswith(p) if partial else fnmatch.fnmatchcase(where[k + j], p) for j, (p, partial) in enumerate(seq) if k + j < len(where)):
+                if all(where[k + j].endswith(p) if partial else glob_match(where[k + j], p) for j, (p, partial) in enumerate(seq[:len(where) - k])):
                     return name
         return None
 
@@ -3881,7 +3886,9 @@ def glob_walk(pattern, here=None, keep=None, missing=False):
                 walk(os.path.join(base, head), got, rest, linked or link)
             return
         looked()
-        match = re.compile(fnmatch.translate(head)).match
+        match = glob_matcher(head)
+        if match is None:                                    # no name is that long
+            return
         try:
             it = os.scandir(real)
         except OSError:
@@ -3951,6 +3958,60 @@ EXTGLOB = re.compile(r"[?*+@!]\([^()]*\)")                # an extglob pattern (
 def has_glob(s):
     """True when s has a glob character (the same as re.search(r"[*?\\[]", s), which reads a long word slowly)."""
     return "*" in s or "?" in s or "[" in s
+
+
+def bracket_safe(pattern):
+    """(the pattern as fnmatch reads it, in a form whose translation costs its length; the fewest characters a name it matches has). fnmatch.translate looks for
+    the ] of every [ to the end of the pattern, so a word of brackets that nothing closes (`a[a[a[...`) cost the square of its length, with no budget read in
+    between. Here a [ that no ] closes (fnmatch reads it as a plain [, and so does the shell) is written [[], a run of * is one *, and a closed bracket is
+    copied whole: each character is read once, and fnmatch matches the same names."""
+    out, i, n, least = [], 0, len(pattern), 0
+    last = pattern.rfind("]")
+
+    def plain(text):
+        nonlocal least
+        if "**" in text:
+            text = re.sub(r"\*\*+", "*", text)
+        least += len(text) - text.count("*")                 # every other character (a ? too) takes one of the name
+        out.append(text)
+    while i < n:
+        k = pattern.find("[", i)
+        if k < 0:
+            plain(pattern[i:])
+            break
+        plain(pattern[i:k])
+        j = k + 1
+        if j < n and pattern[j] == "!":
+            j += 1
+        if j < n and pattern[j] == "]":
+            j += 1
+        if last < j:                                         # no ] after it closes it: a plain [
+            out.append("[[]")
+            i = k + 1
+        else:
+            e = pattern.find("]", j)
+            out.append(pattern[k:e + 1])
+            i = e + 1
+        least += 1
+    return "".join(out), least
+
+
+@functools.lru_cache(maxsize=1024)
+def glob_matcher(pattern):
+    """The match function of a glob pattern for one name, as fnmatch.fnmatchcase reads the pattern, or None when no name matches it (it needs more characters
+    than NAME_MAX). Its translation costs the length of the pattern (bracket_safe), and the budget is read before each pattern is compiled; a pattern is
+    compiled once (the walk, the protected roots and the records of the run ask about the same ones)."""
+    tick()
+    safe, least = bracket_safe(pattern)
+    if least > NAME_MAX:
+        return None
+    return re.compile(fnmatch.translate(safe)).match
+
+
+def glob_match(name, pattern):
+    """fnmatch.fnmatchcase(name, pattern) for a name of a directory entry (at most NAME_MAX characters), in time linear in the pattern (glob_matcher)."""
+    match = glob_matcher(pattern)
+    return match is not None and match(name) is not None
 
 
 def extglob_as_glob(b):
