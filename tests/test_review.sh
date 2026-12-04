@@ -935,6 +935,29 @@ rm -rf "$RY"; out=$($DA local clean "$RY" 2>&1); rc=$?
 out=$($DA local clean "$RY" --discard 2>&1); rc=$?
 { [ $rc = 0 ] && [ ! -e "$T/s/runs/$IY" ] && [ "$(aside "$IY")" = 0 ]; } \
   && ok "and --discard removes it with the record, leaving nothing aside" || no "discard after the kill: rc=$rc $out; $(ls -A "$T/s/runs" | tr '\n' ' ')"
+# local clean of a run without a lifecycle record removes its saved copy whole when OUT held a read-only directory and read-only files (the copy keeps their modes),
+# its directory there or gone: it gives write permission back to what is in the copy and to nothing outside it (OUT holds a link to a read-only directory of the
+# lead's, which stays as it was). It stopped at the read-only directory, left part of the copy and recorded the run cleaned all the same
+mkdir -p "$T/ro-out"; echo keep > "$T/ro-out/f"; chmod 444 "$T/ro-out/f"; chmod 555 "$T/ro-out"
+rocopy() { # SLUG -> a run an older qargi made and verified, whose saved copy holds OUT/patches of mode 0555, patches of mode 0444 and a link to $T/ro-out; its own OUT writable again
+  local r id
+  r=$(newrun "$1") && id=${r##*/} && unmark "$r" && rm -rf "$T/s/attempts/$id" || return 1
+  ln -s "$T/ro-out" "$r/out/link-ro"; chmod 444 "$r"/out/patches/*.patch; chmod 555 "$r/out/patches"
+  $DA local verify "$r" >/dev/null 2>&1 && [ "$(stat -c %a "$T/s/runs/$id/out/patches")" = 555 ] || return 1
+  chmod -R u+w "$r/out"   # follows no link: $T/ro-out stays read-only
+  echo "$r"
+}
+romodes() { [ "$(stat -c %a "$T/ro-out")" = 555 ] && [ "$(stat -c %a "$T/ro-out/f")" = 444 ] && [ "$(cat "$T/ro-out/f")" = keep ]; }
+for gone in '' 1; do
+  RO=$(rocopy "rocopy$gone"); IO=${RO##*/}
+  [ -n "$RO" ] || no "(setup) the read-only saved copy of rocopy$gone"
+  [ -z "$gone" ] || rm -rf "$RO"
+  out=$($DA local clean "$RO" --discard 2>&1); rc=$?
+  { [ -n "$RO" ] && [ $rc = 0 ] && [ ! -e "$RO" ] && [ ! -e "$T/s/runs/$IO" ] && romodes; } \
+    && ok "local clean --discard of a run without a lifecycle record$([ -z "$gone" ] || echo ', its directory gone,') removes its read-only saved copy whole and touches nothing outside it" \
+    || no "read-only saved copy (gone '$gone'): rc=$rc $out; left: $(find "$T/s/runs/$IO" 2>&1 | head -5 | tr '\n' ' '); outside: $(stat -c %a "$T/ro-out" "$T/ro-out/f" 2>&1 | tr '\n' ' ')"
+done
+chmod -R u+w "$T/ro-out"
 fi
 
 if part author; then

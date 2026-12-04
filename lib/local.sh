@@ -823,11 +823,13 @@ saved_orphan_scan() {
   done
   return 0
 }
-# saved_stray_rm DIR: remove a directory saved_orphan_scan listed: only a real directory (never a link) whose real path is directly under the real runs/ of the state,
-# made writable first (a saved OUT may hold read-only directories; chmod -R follows no link) and removed on its own file system. Returns 1 for anything else.
+# saved_stray_rm DIR: remove a directory saved_orphan_scan listed, or the saved copy runs/RUN-ID that clean removes with a run without a lifecycle record: only a real
+# directory (never a link) of this user whose real path is directly under the real runs/ of the state, made writable first (a saved OUT may hold read-only directories
+# and files, which the copy keeps; chmod -R changes what is in DIR and follows no link out of it) and removed on its own file system. Returns 1 for anything else, and
+# when DIR is not all removed.
 saved_stray_rm() {
   local d=$1 rp sr
-  [ -d "$d" ] && [ ! -L "$d" ] || return 1
+  [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] || return 1
   rp=$(realpath -- "$d" 2>/dev/null) && sr=$(realpath -- "$DA_STATE/runs" 2>/dev/null) && [ "$(dirname -- "$rp")" = "$sr" ] || return 1
   chmod -R u+w -- "$rp" 2>/dev/null
   rm -rf --one-file-system -- "$rp"
@@ -2063,7 +2065,8 @@ WRAP
         clean_verb=clean-begin; [ -z "$DISCARD" ] || clean_verb=clean-discard
         lc "$clean_verb" "$RUN" --kept-stdin <<<"$(kept_doc)" >/dev/null && lc clean-stage "$RUN" >/dev/null || exit 3
       else
-        [ -z "$sv" ] || rm -rf --one-file-system -- "$sv"
+        # the saved copy keeps the modes of OUT (a read-only directory or file): made writable first, and a copy not all removed stops the clean before its record goes
+        [ -z "$sv" ] || saved_stray_rm "$sv" || fail "could not remove the saved copy $sv of $RUN completely; its record is kept: fix the mount or permission and rerun clean"
       fi
       tm_lap removal
       scrub_ok_drop "$RUN"
@@ -2154,7 +2157,8 @@ WRAP
       echo "qargi: warning: removed with the run what no commit had: $RUN/clone held ${wtu:-0} untracked file(s) (new files never added) and ${wtt:-0} uncommitted change(s) to tracked files; to keep such work, copy the files out of the clone before clean (never run git in a write member's clone)" >&2
     fi
     if [ "$LC_SCHEMA" != true ]; then
-      sv=$(saved_of "$RUN"); [ -z "$sv" ] || rm -rf --one-file-system -- "$sv"
+      sv=$(saved_of "$RUN")
+      [ -z "$sv" ] || saved_stray_rm "$sv" || fail "removed $RUN, but could not remove its saved copy $sv completely; not recorded as cleaned: fix the mount or permission and rerun clean"
     fi
     scrub_ok_drop "$RUN"   # the record of a passed scrub that review check kept for a run never applied
     apply_state_drop "$RUN"   # the apply record of the run, and the temporary directories of a killed apply of it
