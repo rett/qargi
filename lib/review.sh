@@ -716,7 +716,7 @@ apply_record() {
   # a run applied from its directory: the saved copy records it too, so it is never applied twice (a copy that cannot be written stops the apply before it is
   # done, and the retry writes it: without it a clean of the run, its directory gone, takes the saved work for never applied)
   rec=$DA_STATE/runs/${RUN##*/}
-  if [ -z "$SAVED" ] && [ "$SRC" != "$rec" ] && [ -d "$rec" ] && [ ! -L "$rec" ]; then
+  if [ -z "$SAVED" ] && [ "$SRC" != "$rec" ] && [ -f "$SRC/applied" ] && [ -d "$rec" ] && [ ! -L "$rec" ]; then
     file_rewrite "$rec/applied" "$amark.run" fw_file "$SRC/applied" || die "could not record the apply in the saved copy $rec/applied: run qargi review apply again to finish it"
   fi
   if [ "$SRC" != "$RUN" ] && [ -d "$RUN" ] && [ ! -L "$RUN" ]; then
