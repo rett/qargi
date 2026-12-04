@@ -41,6 +41,7 @@ side under <state>/render/<project>/, which is also where a staged tree lives un
 """
 import copy
 import ctypes
+import errno
 import hashlib
 import json
 import os
@@ -70,6 +71,50 @@ def sha(data):
 def load(path):
     with open(path) as f:
         return json.load(f)
+
+
+def write_whole(path, data, mode=None, keep=True):
+    """Replace the file at path with data (text is written as UTF-8) whole: a temporary file in the same directory, written, flushed, synced and
+    closed with each step checked, then renamed over path. mode is the new file's mode (default: the mode of the file there, else 0666 less the
+    umask). With keep (the default) the replacement stands in for a write in place: a file at path must be one the caller may write (it is opened
+    for writing, not truncated), and its owner and group are kept, or the write is refused before anything is replaced. On any failure the
+    temporary file is removed, path is as it was, and the error is raised. A symbolic link at path is replaced, not followed: resolve path first
+    to write through one. The one checked writer of the packs scripts (packs_audit.py and discover.py use it too)."""
+    d = os.path.dirname(os.path.abspath(path))
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        st = None
+    if st is not None and keep:
+        os.close(os.open(path, os.O_WRONLY))
+    if mode is None:
+        if st is not None:
+            mode = stat.S_IMODE(st.st_mode)
+        else:
+            mask = os.umask(0)
+            os.umask(mask)
+            mode = 0o666 & ~mask
+    fd, tmp = tempfile.mkstemp(prefix=".qargi-", suffix=".tmp", dir=d)   # a bounded name: the file's own may be 255 bytes long
+    try:
+        if st is not None and keep:
+            have = os.fstat(fd)
+            if (have.st_uid, have.st_gid) != (st.st_uid, st.st_gid):
+                try:
+                    os.fchown(fd, st.st_uid, st.st_gid)
+                except OSError:
+                    raise PermissionError(errno.EPERM, "its owner and group (uid %d, gid %d) cannot be kept by a replacement" % (st.st_uid, st.st_gid)) from None
+        os.fchmod(fd, mode)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data.encode("utf-8") if isinstance(data, str) else data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def render_dir(state, project, runtime):
@@ -823,6 +868,15 @@ def cmd_prep(inp):
     os.makedirs(base, exist_ok=True)
 
 
+def write_or_die(path, data):
+    """write_whole through a symbolic link at path (the token files were written in place), or the plan stops (its staged tree is removed) with the
+    reason, path as it was."""
+    try:
+        write_whole(os.path.realpath(path), data)
+    except OSError as e:
+        die("cannot write %s: %s; it is unchanged and nothing was staged" % (path, e.strerror or e))
+
+
 def cmd_plan(inp, tokenfile):
     bad = vet(inp, True)
     if bad:
@@ -844,11 +898,9 @@ def cmd_plan(inp, tokenfile):
             fh.write(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
         os.chmod(os.path.join(stage, "MANIFEST.json"), 0o644)
         tok = token_of(manifest, old)
-        with open(tokenfile + ".stage", "w") as fh:
-            json.dump({"stage": stage, "token": tok}, fh)
+        write_or_die(tokenfile + ".stage", json.dumps({"stage": stage, "token": tok}))
         report(inp, live, manifest, old, creds, listed)
-        with open(tokenfile, "w") as fh:
-            fh.write(tok)
+        write_or_die(tokenfile, tok)
         done = True
     finally:
         if not done:

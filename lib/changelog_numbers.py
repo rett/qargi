@@ -13,11 +13,17 @@ holds the reference (an item's own lines count), else the nearest after it. A re
 
   changelog_numbers.py renumber FILE AF [--check]
       FILE is the changelog, AF the project's answers file. Without --check the duplicates are renumbered and FILE is rewritten. With --check
-      nothing is written. Exit 0: no duplicate (or renumbered); 1: --check found duplicates (listed); 2: usage; 3: no such file or no unreleased heading.
+      nothing is written. Exit 0: no duplicate (or renumbered); 1: --check found duplicates (listed); 2: usage; 3: no such file, no unreleased heading,
+      or the rewrite could not be written (FILE is then as it was).
+
+The rewrite is whole (write_whole): a temporary file beside FILE with its owner, group and mode, flushed and synced, then renamed over it; a FILE the
+caller may not write, or whose owner or group it cannot keep, is refused, and a failed write leaves FILE as it was.
 """
+import errno
 import os
 import re
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import release_layout as RL  # noqa: E402
@@ -25,6 +31,41 @@ import release_layout as RL  # noqa: E402
 ITEM_RE = re.compile(r"^(- )?(\d+)\. ")
 REF_RE = re.compile(r"\(item (\d+)\)")
 FENCE_RE = re.compile(r"^ {0,3}(```|~~~)")
+
+
+def write_whole(path, text):
+    """Replace the file at path (a symbolic link is followed) with text as a write in place would, but whole: the file must be one the caller may
+    write (it is opened for writing, not truncated); a temporary file in the same directory takes its owner, group and mode (a change of owner or
+    group the caller may not make refuses the rewrite before anything is replaced), is written, flushed, synced and closed with each step checked,
+    then renamed over it. On any failure the temporary file is removed, the file is as it was, and the error is raised."""
+    real = os.path.realpath(path)
+    st = os.stat(real)
+    os.close(os.open(real, os.O_WRONLY))
+    fd, tmp = tempfile.mkstemp(prefix=".qargi-", suffix=".tmp", dir=os.path.dirname(real))   # a bounded name: the file's own may be 255 bytes long
+    try:
+        keep_owner(fd, st)
+        os.fchmod(fd, st.st_mode & 0o7777)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, real)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def keep_owner(fd, st):
+    """Give the file open at fd the owner and group of the status st, or raise PermissionError when the caller may not."""
+    have = os.fstat(fd)
+    if (have.st_uid, have.st_gid) != (st.st_uid, st.st_gid):
+        try:
+            os.fchown(fd, st.st_uid, st.st_gid)
+        except OSError:
+            raise PermissionError(errno.EPERM, "its owner and group (uid %d, gid %d) cannot be kept by a replacement" % (st.st_uid, st.st_gid)) from None
 
 
 def section(text, template):
@@ -127,8 +168,11 @@ def cmd_renumber(args):
         print("Fix: qargi changelog renumber in the checkout that holds the file, commit it, and run the whole suite again.")
         return 1
     new, changed, nrefs = renumbered(lines, its)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(text[:a] + "\n".join(new) + text[b:])
+    try:
+        write_whole(path, text[:a] + "\n".join(new) + text[b:])
+    except OSError as e:
+        print("qargi: cannot write %s: %s; it is unchanged" % (path, e.strerror or e), file=sys.stderr)
+        return 3
     print("renumbered %d item(s) under '%s' in %s, %d cross-reference(s) rewritten:" % (len(changed), head, os.path.basename(path), nrefs))
     for i, old, nw in changed:
         print("  line %d: item %d -> %d" % (base + i + 1, old, nw))

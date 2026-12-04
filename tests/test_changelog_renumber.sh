@@ -40,6 +40,55 @@ printf '%b' "${HEAD0}### Added\n1. first\n2. second\n3. from the feature (item 3
 grep -q "renumbered 2 item(s)" <<<"$out" && grep -q "line 12: item 3 -> 4" <<<"$out" && grep -q "line 15: item 4 -> 5" <<<"$out" && ok "and reports what changed" || no "report: $out"
 [ "$(git -C "$W" status --porcelain | wc -l)" = 1 ] && ok "the rewrite is left uncommitted" || no "status: $(git -C "$W" status --porcelain)"
 inwt $C renumber --check >/dev/null 2>&1 && ok "after it --check passes" || no "check after renumber"
+# a rewrite that hits the file size limit leaves the changelog as it was and no temporary file beside it (it used to truncate it)
+setcl "${HEAD0}### Added\n1. a\n1. b (item 1)\n\n$(for i in $(seq 60); do printf 'filler line %02d of the unreleased section\\n' "$i"; done)"
+cp "$W/CHANGELOG.md" "$T/before.md"
+out=$( (trap '' XFSZ; ulimit -f 1; cd "$W" && $C renumber) 2>&1); rc=$?
+{ [ $rc != 0 ] && [ "$(stat -c %s "$W/CHANGELOG.md")" -gt 1024 ] && cmp -s "$W/CHANGELOG.md" "$T/before.md" && grep -q "cannot write .*CHANGELOG.md" <<<"$out" \
+  && [ -z "$(find "$W" -maxdepth 1 -name '.qargi-*')" ]; } \
+  && ok "a renumber that hits the file size limit fails, keeps the changelog byte for byte and leaves no temporary file" \
+  || no "size limit: rc=$rc $out; $(cmp "$W/CHANGELOG.md" "$T/before.md" 2>&1); $(find "$W" -maxdepth 1 -name '.qargi-*')"
+# the rewrite replaces the file as a write in place would: a changelog the caller may not write is refused (the directory is writable), and the group
+# and the owner are kept, or the rewrite is refused before anything is replaced
+dupcl() { setcl "${HEAD0}### Added\n1. a\n1. b (item 1)\n"; cp "$W/CHANGELOG.md" "$T/before.md"; }
+if [ "$(id -u)" != 0 ]; then
+  dupcl; chmod 444 "$W/CHANGELOG.md"
+  out=$(inwt $C renumber 2>&1); rc=$?
+  { [ $rc != 0 ] && cmp -s "$W/CHANGELOG.md" "$T/before.md" && [ "$(stat -c %a "$W/CHANGELOG.md")" = 444 ] && grep -q "cannot write .*CHANGELOG.md" <<<"$out"; } \
+    && ok "a changelog the caller may not write is refused and left as it was, though its directory is writable" || no "read-only changelog: rc=$rc $out; $(stat -c %a "$W/CHANGELOG.md")"
+  chmod 644 "$W/CHANGELOG.md"
+else ok "(running as root: the read-only changelog case is skipped)"; fi
+og=$(id -G | tr ' ' '\n' | grep -vx "$(id -g)" | head -1)
+if [ -n "$og" ]; then
+  dupcl; chgrp "$og" "$W/CHANGELOG.md"
+  inwt $C renumber >/dev/null 2>&1; rc=$?
+  { [ $rc = 0 ] && [ "$(stat -c %g "$W/CHANGELOG.md")" = "$og" ] && ! cmp -s "$W/CHANGELOG.md" "$T/before.md"; } && ok "the renumbered changelog keeps its group" || no "group: rc=$rc gid $(stat -c %g "$W/CHANGELOG.md"), want $og"
+else ok "(the user has one group: the group case is skipped)"; fi
+if [ "$(id -u)" != 0 ]; then
+  # another owner, as the file's status says it: os.stat of the changelog reports another uid, so keeping it needs a chown the caller may not make
+  dupcl
+  out=$(python3 -I -c '
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import changelog_numbers as CN
+target, real = os.path.realpath(sys.argv[2]), os.stat
+def other_owner(p, *a, **k):
+    r = real(p, *a, **k)
+    if not isinstance(p, int) and os.path.realpath(p) == target:
+        f = list(r); f[4] = r.st_uid + 1; return os.stat_result(f)
+    return r
+os.stat = other_owner
+sys.exit(CN.main(["renumber", sys.argv[2], sys.argv[3]]))' "$PWD/lib" "$W/CHANGELOG.md" "$AF" 2>&1); rc=$?
+  { [ $rc = 3 ] && cmp -s "$W/CHANGELOG.md" "$T/before.md" && grep -q "cannot write .*CHANGELOG.md: .*owner" <<<"$out" && [ -z "$(find "$W" -maxdepth 1 -name '.qargi-*')" ]; } \
+    && ok "a changelog whose owner a replacement cannot keep is refused before anything is replaced" || no "other owner: rc=$rc $out"
+else ok "(running as root: the other-owner case is skipped)"; fi
+# the temporary name does not grow with the file's: a changelog that is a link to a file whose name is 250 bytes long is renumbered
+mkdir -p "$T/long"; L=$T/long/$(printf 'c%.0s' {1..250})
+dupcl; mv "$W/CHANGELOG.md" "$L"; ln -s "$L" "$W/CHANGELOG.md"
+out=$(inwt $C renumber 2>&1); rc=$?
+{ [ $rc = 0 ] && [ -L "$W/CHANGELOG.md" ] && grep -qx '2\. b (item 2)' "$L" && [ -z "$(find "$T/long" -name '.qargi-*')" ]; } \
+  && ok "a changelog with a 250-byte name (through a link) is renumbered: the temporary name is bounded" || no "long name: rc=$rc $out"
+rm -f "$W/CHANGELOG.md"; mv "$L" "$W/CHANGELOG.md"
 
 setcl "${HEAD0}- 1. dash item\n- 1. its twin (item 1)\n  - 7. indented, not an item\n\`\`\`\n1. inside a fence\n\`\`\`\n1. third\n"
 inwt $C renumber >/dev/null 2>&1

@@ -55,6 +55,46 @@ gen=$(jq -r .generated "$D/MANIFEST.json")
 until [ "$(date -u +%Y-%m-%dT%H:%M:%SZ)" != "$gen" ]; do sleep 0.05; done   # the second moves on: a rewrite would change the stamp
 out=$(go); grep -q "no change in packs" <<<"$(apply)" && [ "$(jq -r .generated "$D/MANIFEST.json")" = "$gen" ] && [ -z "$(find "$T/s/render" -mindepth 1 -maxdepth 2 -name '.*')" ] && [ "$(find "$T/s/render" -mindepth 1 -maxdepth 1 | wc -l)" = 1 ] && [ "$(find "$T/s/render/alpha" -mindepth 1 -maxdepth 1 | wc -l)" = 1 ] && ok "re-apply is idempotent and leaves no sibling directory" || no "re-apply: $out"
 
+# --- the plan writes its token files whole: a write that hits the file size limit fails, keeps the file that was there and leaves no temporary
+# file and no staged tree. The inputs the shell gives the plan are kept by a python3 shim; the limit (4 bytes) is set once the named function
+# of packs_render.py has returned, so that the write after it is the one that fails.
+mkdir -p "$T/pyshim" "$T/tok"
+printf '#!/bin/sh\n[ "${3:-}" = plan ] && cp "$4" "%s"\nexec "%s" "$@"\n' "$T/in-alpha.json" "$(command -v python3)" > "$T/pyshim/python3"; chmod 755 "$T/pyshim/python3"
+PATH=$T/pyshim:$PATH apply >/dev/null 2>&1; [ -s "$T/in-alpha.json" ] || no "(setup) the shim kept no plan inputs"
+limited_plan() { # FUNCTION: a plan of alpha into $T/tok/token, with the size limit set after FUNCTION returned
+  (trap '' XFSZ; python3 -I -c '
+import resource, sys
+sys.path.insert(0, sys.argv[1])
+import packs_render as R
+def after(f):
+    def g(*a, **k):
+        r = f(*a, **k)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (4, resource.getrlimit(resource.RLIMIT_FSIZE)[1]))
+        return r
+    return g
+setattr(R, sys.argv[2], after(getattr(R, sys.argv[2])))
+inp = R.load(sys.argv[3]); R.prepare(inp); R.cmd_plan(inp, sys.argv[4])' "$PWD/lib" "$1" "$T/in-alpha.json" "$T/tok/token")
+}
+for site in "token_of@$T/tok/token.stage" "report@$T/tok/token"; do
+  printf 'an earlier token\n' > "$T/tok/token"; printf '{"stage": "an earlier stage"}\n' > "$T/tok/token.stage"; cp "$T/tok/token" "$T/tok.before"; cp "$T/tok/token.stage" "$T/tok.stage.before"
+  out=$(limited_plan "${site%%@*}" 2>&1 >/dev/null); rc=$?
+  { [ $rc != 0 ] && grep -q "cannot write ${site#*@}" <<<"$out" && cmp -s "$T/tok/token" "$T/tok.before" && cmp -s "${site#*@}" "$T/tok${site##*/token}.before" \
+    && [ -z "$(find "$T/tok" -name '.*')" ] && [ -z "$(find "$T/s/render/alpha" -mindepth 1 -maxdepth 1 -name '.*')" ]; } \
+    && ok "a plan whose write of ${site##*/} hits the file size limit fails, keeps that file and the token and leaves no temporary file or staged tree" \
+    || no "size limit at ${site##*/}: rc=$rc $out; $(cat "$T/tok/token" "$T/tok/token.stage"); $(find "$T/tok" "$T/s/render/alpha" -maxdepth 1 -name '.*')"
+done
+# token files that are symbolic links are written through them, as a write in place did: the links stay and their targets get the token and the stage
+mkdir -p "$T/tokdir" "$T/toklinks"; : > "$T/tokdir/t"; : > "$T/tokdir/t.stage"
+ln -sfn "$T/tokdir/t" "$T/toklinks/token"; ln -sfn "$T/tokdir/t.stage" "$T/toklinks/token.stage"
+python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import packs_render as R; inp = R.load(sys.argv[2]); R.prepare(inp); R.cmd_plan(inp, sys.argv[3])' \
+  "$PWD/lib" "$T/in-alpha.json" "$T/toklinks/token" >/dev/null 2>&1; rc=$?
+{ [ $rc = 0 ] && [ -L "$T/toklinks/token" ] && [ -L "$T/toklinks/token.stage" ] && grep -qx '[0-9a-f]\{12\}' "$T/tokdir/t" \
+  && [ "$(jq -r .token "$T/tokdir/t.stage")" = "$(cat "$T/tokdir/t")" ]; } \
+  && ok "token files that are symbolic links are written through them: the links stay, their targets hold the token and the stage" \
+  || no "token links: rc=$rc; $(ls -l "$T/toklinks"); $(cat "$T/tokdir/t" "$T/tokdir/t.stage" 2>&1)"
+st=$(jq -r '.stage // empty' "$T/tokdir/t.stage" 2>/dev/null); [ -z "$st" ] || rm -rf "$st"
+st=$(jq -r '.stage // empty' "$T/toklinks/token.stage" 2>/dev/null); [ -z "$st" ] || rm -rf "$st"
+
 # --- packs_off respected, enablement drift, removal
 $DA skill disable alpha write s-write >/dev/null
 check >/dev/null 2>&1 && no "enablement drift not reported after disabling" || ok "check reports a pack disabled since the render"

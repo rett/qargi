@@ -230,7 +230,8 @@ fast | par | 300 | 1 | python3 tests/test_docs_links.py | README.md CONTRIBUTING
 fast | par | 300 | 1 | python3 tests/test_legacy_lint.py | lib/* tests/legacy-allowlist.txt
 fast | par | 300 | 5 | python3 tests/test_usage_exit.py | lib/*.sh tests/test_usage_exit.py
 # The linter runs as four steps beside each other; together they lint the files the one step did (lib/*.sh lib/conformance/*.sh bin/qargi install.sh
-# tests/*.sh), each file once: tests/test_[!a-q]*.sh takes every test_ file the two before do not, tests/[!t]*.sh the helpers. The one step took about
+# tests/*.sh), each file once: tests/test_[!a-q]*.sh takes every test_ file the two before do not, tests/[!t]*.sh the helpers (a tests/t*.sh that is no
+# test_ file is linted by none: tests/test_ci.py checks the union, and the runner fails a word that names no file). The one step took about
 # 340 s in a whole run on a loaded host and was stopped at its 300 s limit. Measured alone on this host through the runner at -j 1 (one shellcheck at a time),
 # load average 2 to 6: 75 s, 87 s, 91 s, 84 s. Timeouts about twice the measures; the budgets and durations share the 82 s and 74 s of the one step in proportion.
 full | par | 150 | 18 | shellcheck -x -S warning lib/*.sh lib/conformance/*.sh bin/qargi install.sh
