@@ -711,9 +711,10 @@ class Lint(unittest.TestCase):
 
     def run_shellcheck(self, cwd, step):
         """run_shellcheck of tests/run.sh, as the runner calls it for a step, in cwd: (exit status, output)."""
-        fn = re.search(r"(?ms)^run_shellcheck\(\) \{.*?^\}$", text(os.path.join(ROOT, "tests", "run.sh"))).group(0)
+        src = text(os.path.join(ROOT, "tests", "run.sh"))
+        fn = "\n".join(m.group(0) for m in (re.search(r"(?ms)^%s\(\) \{.*?^\}$" % n, src) for n in ("sc_parse", "run_shellcheck")) if m)
         p = subprocess.run(["bash", "-c", fn + '\nrun_shellcheck "$1"', "_", step], cwd=cwd, capture_output=True, text=True,
-                           env=dict(os.environ, SC_JOBS="2", SC_DIR=os.path.join(cwd, "sc")))
+                           env=dict(os.environ, SC_JOBS="2", SC_DIR=tempfile.mkdtemp(dir=cwd)))   # a directory of its own per call, as per step in the runner
         return p.returncode, p.stdout + p.stderr
 
     @unittest.skipUnless(shutil.which("shellcheck"), "shellcheck is not installed")
@@ -727,6 +728,22 @@ class Lint(unittest.TestCase):
                 rc, out = self.run_shellcheck(t, SC + "lib/*.sh " + word)
                 self.assertEqual(rc, 1, out)
                 self.assertIn("shellcheck: %s names no file" % word, out)
+
+    @unittest.skipUnless(shutil.which("shellcheck"), "shellcheck is not installed")
+    def test_the_runner_keeps_the_options_of_a_step_and_checks_only_its_operands(self):
+        with tempfile.TemporaryDirectory() as t:
+            os.makedirs(os.path.join(t, "lib"))
+            with open(os.path.join(t, "lib", "a.sh"), "w") as f:
+                f.write("#!/bin/sh\necho a\n")
+            with open(os.path.join(t, "install.sh"), "w") as f:
+                f.write("#!/bin/sh\nunused=1\n")   # SC2034, a warning
+            self.assertEqual(self.run_shellcheck(t, SC + "-- lib/*.sh"), (0, ""))
+            self.assertEqual(self.run_shellcheck(t, "shellcheck -x -S warning -- install.sh")[0], 1)
+            self.assertEqual(self.run_shellcheck(t, "shellcheck -x -S warning -e SC2034 -- install.sh"), (0, ""))   # the option reaches shellcheck
+            self.assertEqual(self.run_shellcheck(t, "shellcheck -x -S error install.sh lib/a.sh"), (0, ""))
+            rc, out = self.run_shellcheck(t, SC + "-- lib/*.sh -x")   # after -- a word is an operand
+            self.assertEqual(rc, 1, out)
+            self.assertIn("shellcheck: -x names no file", out)
 
 
 class Durations(unittest.TestCase):
