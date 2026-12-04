@@ -744,38 +744,54 @@ apply_lock_holder() {
   fi
   echo "$pid"
 }
-# apply_orphan_scan DAYS: the apply-in.* and apply-wt.* directories directly under the state that no run of the registry accounts for, listed like orphan_scan lists the
-# qargi-run.* ones (kept ... / orphan ...); sets AORPH_LIST ("PATH MTIME"), AORPH_KEPT and AORPH_TOTAL (reg_load first). A name that carries a run's id belongs to that run
-# while the registry still has it (clean RUN removes it): kept. One whose run is cleaned or unknown, or a name with no id, is an orphan once it and everything in it
-# is older than DAYS days (an apply under way is new).
+# apply_orphan_scan DAYS: the apply-in.* and apply-wt.* directories directly under the state that no run of the registry accounts for, and the scrub-wt.* ones (the
+# temporary directory of a take-in scrub of review check or review apply that was killed), listed like orphan_scan lists the qargi-run.* ones (kept ... / orphan ...); sets
+# AORPH_LIST ("PATH MTIME"), AORPH_KEPT and AORPH_TOTAL (reg_load first). A name that carries a run's id belongs to that run while the registry still has it: kept. One whose
+# run is cleaned or unknown is an orphan once it and everything in it is older than DAYS days (an apply or a scrub under way is new); so is an apply-* name with no id,
+# while a scrub-wt.* name with no id (one an earlier release made, or a scrub of an OUT that is no run's) is kept, since whose it is cannot be told.
 apply_orphan_scan() {
   local days=$1 sr e nowe cutoff mt age base id live
   AORPH_LIST=(); AORPH_KEPT=0; AORPH_TOTAL=0
   sr=$(realpath -- "$DA_STATE" 2>/dev/null) || return 0
   nowe=$(date +%s); cutoff=$((nowe - days * 86400))
-  for e in "$sr"/apply-in.* "$sr"/apply-wt.*; do
+  for e in "$sr"/apply-in.* "$sr"/apply-wt.* "$sr"/scrub-wt.*; do
     [ -e "$e" ] || [ -L "$e" ] || continue
     AORPH_TOTAL=$((AORPH_TOTAL + 1))
-    if [ -L "$e" ] || [ ! -d "$e" ]; then echo "kept $e: not a directory review apply makes (a link or a file)"; AORPH_KEPT=$((AORPH_KEPT + 1)); continue; fi
+    if [ -L "$e" ] || [ ! -d "$e" ]; then echo "kept $e: not a directory review apply or its scrub makes (a link or a file)"; AORPH_KEPT=$((AORPH_KEPT + 1)); continue; fi
     mt=$(stat -c %Y -- "$e" 2>/dev/null) || mt=''
     [[ $mt =~ ^[0-9]{1,12}$ ]] || { echo "kept $e: its age cannot be read"; AORPH_KEPT=$((AORPH_KEPT + 1)); continue; }
     age=$(( (nowe - mt) / 86400 ))
     live=$(apply_dir_run "$e") || fail "could not tell which run accounts for $e: nothing was removed"
-    if [ -n "$live" ]; then echo "kept $e (${age}d old): left by an apply of the run $live, which clean $live removes"; AORPH_KEPT=$((AORPH_KEPT + 1)); continue; fi
+    base=${e##*/}; id=$(apply_dir_id "$base")
+    if [ -n "$live" ]; then
+      case $base in
+        scrub-wt.*) echo "kept $e (${age}d old): left by a scrub of the run $live, which is not cleaned";;
+        *) echo "kept $e (${age}d old): left by an apply of the run $live, which clean $live removes";;
+      esac
+      AORPH_KEPT=$((AORPH_KEPT + 1)); continue
+    fi
+    if [ -z "$id" ] && [[ $base == scrub-wt.* ]]; then
+      echo "kept $e (${age}d old): its name carries no run id, so whose it is cannot be told; remove it by hand once no review check or apply is under way"; AORPH_KEPT=$((AORPH_KEPT + 1)); continue
+    fi
     if [ ! -O "$e" ]; then echo "kept $e (${age}d old): not owned by this user"; AORPH_KEPT=$((AORPH_KEPT + 1)); continue; fi
     if [ "$mt" -gt "$cutoff" ] || [ -n "$(find "$e" -xdev -newermt "@$cutoff" -print -quit 2>/dev/null)" ]; then
       echo "kept $e (${age}d old): it or something in it changed within ${days} day(s)"; AORPH_KEPT=$((AORPH_KEPT + 1)); continue
     fi
-    base=${e##*/}; id=''
-    case $base in apply-in.qargi.??????.??????|apply-wt.qargi.??????.??????) id=${base#apply-??.}; id=${id%.??????};; esac
     echo "orphan $e (${age}d old, $([ -n "$id" ] && echo "its run $id is cleaned or not in the registry" || echo "named by no run"))"; AORPH_LIST+=("$e $mt")
   done
   return 0
 }
-# apply_dir_run PATH -> the run directory of the registry (not cleaned) whose id is in the name of an apply-in.RUN-ID.* / apply-wt.RUN-ID.* directory, else nothing (reg_load first)
+# apply_dir_id NAME -> the run id in the name of an apply-in.RUN-ID.*, apply-wt.RUN-ID.* or scrub-wt.RUN-ID.* directory, else nothing
+apply_dir_id() {
+  local id
+  case $1 in apply-in.qargi.??????.??????|apply-wt.qargi.??????.??????|scrub-wt.qargi.??????.??????) id=${1#*.}; printf '%s\n' "${id%.??????}";; esac
+  return 0
+}
+# apply_dir_run PATH -> the run directory of the registry (not cleaned) whose id is in the name of an apply-in.RUN-ID.*, apply-wt.RUN-ID.* or scrub-wt.RUN-ID.* directory, else
+# nothing (reg_load first)
 apply_dir_run() {
-  local base=${1##*/} id=''
-  case $base in apply-in.qargi.??????.??????|apply-wt.qargi.??????.??????) id=${base#apply-??.}; id=${id%.??????};; *) return 0;; esac
+  local id
+  id=$(apply_dir_id "${1##*/}"); [ -n "$id" ] || return 0
   live_run_of "$id"
 }
 # live_run_of ID -> the run directory of the registry (not cleaned) whose id is ID, else nothing (reg_load first)
@@ -833,6 +849,41 @@ saved_stray_rm() {
   rp=$(realpath -- "$d" 2>/dev/null) && sr=$(realpath -- "$DA_STATE/runs" 2>/dev/null) && [ "$(dirname -- "$rp")" = "$sr" ] || return 1
   chmod -R u+w -- "$rp" 2>/dev/null
   rm -rf --one-file-system -- "$rp"
+}
+# pub_orphan_scan DAYS: the files a publication of file_rewrite (lib.sh) left in a saved copy of the state's runs/ when its verb was killed between its copy and its
+# rename: runs/RUN-ID/.NAME.pub.XXXXXXXXXX, NAME a record that review apply or local verify publishes there from the lead's state (refs.before, applied, verified).
+# Listed like the directories (kept ... / orphan ...); sets PORPH_LIST ("PATH MTIME"), PORPH_KEPT and PORPH_TOTAL (reg_load first). Only those of a finished run are
+# orphans: the run of the saved copy is cleaned or not in the registry, and the file is older than DAYS days. A live run's is kept (clean RUN removes it with the copy).
+pub_orphan_scan() {
+  local days=$1 sr e nowe cutoff mt age id live
+  PORPH_LIST=(); PORPH_KEPT=0; PORPH_TOTAL=0
+  sr=$(realpath -- "$DA_STATE/runs" 2>/dev/null) && [ -d "$sr" ] || return 0
+  nowe=$(date +%s); cutoff=$((nowe - days * 86400))
+  for e in "$sr"/qargi.??????/.refs.before.pub.* "$sr"/qargi.??????/.applied.pub.* "$sr"/qargi.??????/.verified.pub.*; do
+    [ -e "$e" ] || [ -L "$e" ] || continue
+    PORPH_TOTAL=$((PORPH_TOTAL + 1))
+    id=${e%/*}; id=${id##*/}
+    if [ -L "$sr/$id" ] || [ -L "$e" ] || [ ! -f "$e" ]; then echo "kept $e: not a file a publication leaves in a saved copy (a link, or no regular file)"; PORPH_KEPT=$((PORPH_KEPT + 1)); continue; fi
+    mt=$(stat -c %Y -- "$e" 2>/dev/null) || mt=''
+    [[ $mt =~ ^[0-9]{1,12}$ ]] || { echo "kept $e: its age cannot be read"; PORPH_KEPT=$((PORPH_KEPT + 1)); continue; }
+    age=$(( (nowe - mt) / 86400 ))
+    live=$(live_run_of "$id") || fail "could not tell which run accounts for $e: nothing was removed"
+    if [ -n "$live" ]; then echo "kept $e (${age}d old): left in the saved copy of the run $live, which is not cleaned"; PORPH_KEPT=$((PORPH_KEPT + 1)); continue; fi
+    if [ ! -O "$e" ]; then echo "kept $e (${age}d old): not owned by this user"; PORPH_KEPT=$((PORPH_KEPT + 1)); continue; fi
+    if [ "$mt" -gt "$cutoff" ]; then echo "kept $e (${age}d old): it changed within ${days} day(s)"; PORPH_KEPT=$((PORPH_KEPT + 1)); continue; fi
+    echo "orphan $e (${age}d old, its run $id is cleaned or not in the registry)"; PORPH_LIST+=("$e $mt")
+  done
+  return 0
+}
+# pub_stray_rm FILE: remove a file pub_orphan_scan listed: only a regular file (never a link) of this user directly in a saved copy runs/RUN-ID (a real directory)
+# directly under the real runs/ of the state. Returns 1 for anything else.
+pub_stray_rm() {
+  local f=$1 d rp sr
+  [ -f "$f" ] && [ ! -L "$f" ] && [ -O "$f" ] || return 1
+  d=${f%/*}; [ -d "$d" ] && [ ! -L "$d" ] || return 1
+  case ${d##*/} in qargi.??????) ;; *) return 1;; esac
+  rp=$(realpath -- "$d" 2>/dev/null) && sr=$(realpath -- "$DA_STATE/runs" 2>/dev/null) && [ "$(dirname -- "$rp")" = "$sr" ] || return 1
+  rm -f -- "$rp/${f##*/}"
 }
 # gone_runs SCR -> the runs of the registry (reg_load first) directly under SCR (a real path; every run of the registry when empty) whose directory is
 # gone and that clean did not remove: a reboot emptied a tmpfs, or the directory was removed by hand
@@ -1815,21 +1866,26 @@ WRAP
       orphan_scan "$oroot" "$DAYS"   # lib/orphans.sh: the listing, which qargi doctor reads too
       orph=(${ORPH_LIST[@]+"${ORPH_LIST[@]}"}); okept=$ORPH_KEPT; ototal=$ORPH_TOTAL
       echo "$ototal qargi-run.* director(ies) under $oroot: ${#orph[@]} orphaned for more than $DAYS day(s), $okept kept"
-      # and the temporary directories of a killed `review apply` (apply-in.*, apply-wt.*) in the state that no run accounts for: the ones of a run still in the registry are
-      # that run's (clean RUN removes them), so what is listed here is attributed to no live run
+      # and the temporary directories of a killed `review apply` (apply-in.*, apply-wt.*) or of its take-in scrub (scrub-wt.*) in the state that no run accounts for: the ones
+      # of a run still in the registry are that run's, so what is listed here is attributed to no live run
       reg_load; apply_orphan_scan "$DAYS"; aorph=(${AORPH_LIST[@]+"${AORPH_LIST[@]}"})
-      if [ "$AORPH_TOTAL" != 0 ]; then echo "$AORPH_TOTAL apply-in.* and apply-wt.* director(ies) under $(realpath -- "$DA_STATE"): ${#aorph[@]} orphaned for more than $DAYS day(s), $AORPH_KEPT kept"; fi
+      if [ "$AORPH_TOTAL" != 0 ]; then echo "$AORPH_TOTAL apply-in.*, apply-wt.* and scrub-wt.* director(ies) under $(realpath -- "$DA_STATE"): ${#aorph[@]} orphaned for more than $DAYS day(s), $AORPH_KEPT kept"; fi
       # and what a save of local verify left beside the saved copies (runs/.save.*, runs/.retired.*): only those of a finished run (cleaned, or not in the registry)
       saved_orphan_scan "$DAYS"; sorph=(${SORPH_LIST[@]+"${SORPH_LIST[@]}"})
       if [ "$SORPH_TOTAL" != 0 ]; then echo "$SORPH_TOTAL .save.* and .retired.* director(ies) under $(realpath -- "$DA_STATE/runs"): ${#sorph[@]} orphaned for more than $DAYS day(s), $SORPH_KEPT kept"; fi
-      sn=$(( ${#aorph[@]} + ${#sorph[@]} ))
+      # and the temporary files a killed publication left in a saved copy (runs/RUN-ID/.refs.before.pub.*, .applied.pub.*, .verified.pub.*): only those of a finished run
+      pub_orphan_scan "$DAYS"; porph=(${PORPH_LIST[@]+"${PORPH_LIST[@]}"})
+      if [ "$PORPH_TOTAL" != 0 ]; then echo "$PORPH_TOTAL .refs.before.pub.*, .applied.pub.* and .verified.pub.* file(s) in the saved copies under $(realpath -- "$DA_STATE/runs"): ${#porph[@]} orphaned for more than $DAYS day(s), $PORPH_KEPT kept"; fi
+      sn=$(( ${#aorph[@]} + ${#sorph[@]} + ${#porph[@]} ))
+      onoun='director(ies)'; [ "${#porph[@]}" = 0 ] || onoun='director(ies) and file(s)'
       if [ "$(( ${#orph[@]} + sn ))" = 0 ]; then echo "plan: nothing to remove under $oroot"; exit 0; fi
       otok=$({ printf '%s\n%s\n' "$oroot" "$DAYS"; if [ "${#orph[@]}" != 0 ]; then printf '%s\n' "${orph[@]}"; fi
                if [ "${#aorph[@]}" != 0 ]; then printf 'state\n'; printf '%s\n' "${aorph[@]}"; fi
-               if [ "${#sorph[@]}" != 0 ]; then printf 'runs\n'; printf '%s\n' "${sorph[@]}"; fi; } | plan_token)
+               if [ "${#sorph[@]}" != 0 ]; then printf 'runs\n'; printf '%s\n' "${sorph[@]}"; fi
+               if [ "${#porph[@]}" != 0 ]; then printf 'published\n'; printf '%s\n' "${porph[@]}"; fi; } | plan_token)
       if [ -z "$APPROVED" ]; then
         if [ "$sn" = 0 ]; then echo "plan: remove ${#orph[@]} orphaned director(ies) under $oroot (the ones marked orphan above); nothing changed"
-        else echo "plan: remove $(( ${#orph[@]} + sn )) orphaned director(ies): ${#orph[@]} under $oroot and $sn under the state directory (the ones marked orphan above); nothing changed"; fi
+        else echo "plan: remove $(( ${#orph[@]} + sn )) orphaned $onoun: ${#orph[@]} under $oroot and $sn under the state directory (the ones marked orphan above); nothing changed"; fi
         echo "plan token: $otok   (apply with: qargi local clean --orphans --days $DAYS --plan $otok --approved \"...\")"
         exit 0
       fi
@@ -1858,8 +1914,16 @@ WRAP
         if [ -L "$e" ] || [ ! -d "$e" ] || [ ! -O "$e" ] || [ -z "$id" ] || [ -n "$live" ]; then echo "kept $e: it changed since the plan"; rk_n=$((rk_n + 1)); continue; fi
         if saved_stray_rm "$e"; then echo "removed $e"; rm_n=$((rm_n + 1)); else echo "kept $e: it could not be removed"; rk_n=$((rk_n + 1)); fi
       done
+      for ent in ${porph[@]+"${porph[@]}"}; do
+        e=${ent% *}; reg_load
+        # checked again at the moment of removal: still a regular file of this user in a saved copy directly under runs/, and the run of that copy is still finished
+        id=${e%/*}; id=${id##*/}
+        live=$(live_run_of "$id") || fail "could not tell which run accounts for $e: removed $rm_n, kept $rk_n so far"
+        if [ -L "$e" ] || [ ! -f "$e" ] || [ ! -O "$e" ] || [ -n "$live" ]; then echo "kept $e: it changed since the plan"; rk_n=$((rk_n + 1)); continue; fi
+        if pub_stray_rm "$e"; then echo "removed $e"; rm_n=$((rm_n + 1)); else echo "kept $e: it could not be removed"; rk_n=$((rk_n + 1)); fi
+      done
       audit_log "local:clean-orphans" "$oroot $rm_n removed $rk_n kept (older than $DAYS day(s))"
-      echo "removed $rm_n orphaned director(ies), kept $rk_n"
+      echo "removed $rm_n orphaned $onoun, kept $rk_n"
       [ "$rk_n" = 0 ] || exit 1
       exit 0
     fi

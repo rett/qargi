@@ -752,12 +752,25 @@ ln -s "$T/outside" "$T/s/apply-wt.EEEEEE"
 # or not in the registry) are orphans; a live run's, one whose name carries no run id, and a recent one stay
 mkapp runs/.save.qargi.zzzzzz.FFFFFF 6; mkapp runs/.save.IIIIII 6; mkapp "runs/.retired.$idl.HHHHHH" 6; mkapp runs/.save.qargi.yyyyyy.JJJJJJ 0
 GG=$T/s/runs/.retired.$id11.GGGGGG; mkdir -p "$GG/out/patches"; echo p > "$GG/out/patches/0001-x.patch"; chmod 555 "$GG/out/patches"; find "$GG" -exec touch -h -d '6 days ago' {} +
+# and the temporary directory of a killed take-in scrub (scrub-wt.RUN-ID.*), and the temporary file of a publication cut off in a saved copy (runs/RUN-ID/.NAME.pub.*):
+# only those of a finished run; a live run's and a scrub-wt.* with no run id stay. clean --orphans listed neither
+mkapp scrub-wt.qargi.zzzzzz.KKKKKK 6; mkapp "scrub-wt.$idl.LLLLLL" 6; mkapp scrub-wt.MMMMMM 6
+mkpub() { mkdir -p "$T/s/runs/$1" && echo x > "$T/s/runs/$1/$2" && touch -d "6 days ago" "$T/s/runs/$1/$2"; }   # RUN-ID NAME: a file in a saved copy, 6 days old
+[ -d "$T/s/runs/$idl" ] || no "(setup) the run $idl has no saved copy"
+mkpub qargi.zzzzzz .refs.before.pub.AbCdEfGhIj; mkpub "$idl" .applied.pub.QwErTyUiOp
 orphc() { QARGI_RUN_TMP=$T/shm $DA local clean --orphans "$@" 2>&1; }
 out=$(orphc); rc=$?; otok=$(sed -n 's/^plan token: \([0-9a-f]*\) .*/\1/p' <<<"$out")
 { [ $rc = 0 ] && [ -n "$otok" ] && grep -q "^orphan .*/apply-in.AAAAAA (6d old, named by no run)" <<<"$out" && grep -q "^orphan .*/apply-wt.qargi.zzzzzz.BBBBBB (6d old, its run qargi.zzzzzz is cleaned or not in the registry)" <<<"$out" \
   && grep -q "^kept .*/apply-in.qargi.yyyyyy.CCCCCC (0d old): it or something in it changed" <<<"$out" && grep -q "^kept .*/apply-in.$idl.DDDDDD (6d old): left by an apply of the run .*$idl, which clean" <<<"$out" \
-  && grep -q "^kept .*/apply-wt.EEEEEE: not a directory review apply makes" <<<"$out" && grep -q "2 orphaned for more than 2 day" <<<"$out" && [ -d "$T/s/apply-in.AAAAAA" ] && [ -d "$T/s/apply-wt.qargi.zzzzzz.BBBBBB" ]; } \
+  && grep -q "^kept .*/apply-wt.EEEEEE: not a directory review apply or its scrub makes" <<<"$out" && grep -q "scrub-wt.\* director(ies) under .*: 3 orphaned for more than 2 day" <<<"$out" \
+  && [ -d "$T/s/apply-in.AAAAAA" ] && [ -d "$T/s/apply-wt.qargi.zzzzzz.BBBBBB" ]; } \
   && ok "clean --orphans lists the apply directories no run accounts for, with the plan token, and removes nothing" || no "apply orphans plan: rc=$rc $out"
+{ grep -q "^orphan .*/scrub-wt.qargi.zzzzzz.KKKKKK (6d old, its run qargi.zzzzzz is cleaned or not in the registry)" <<<"$out" \
+  && grep -q "^kept .*/scrub-wt.$idl.LLLLLL (6d old): left by a scrub of the run .*$idl, which is not cleaned" <<<"$out" && grep -q "^kept .*/scrub-wt.MMMMMM (6d old): its name carries no run id" <<<"$out" \
+  && grep -q "^orphan .*/runs/qargi.zzzzzz/.refs.before.pub.AbCdEfGhIj (6d old, its run qargi.zzzzzz is cleaned or not in the registry)" <<<"$out" \
+  && grep -q "^kept .*/runs/$idl/.applied.pub.QwErTyUiOp (6d old): left in the saved copy of the run .*$idl, which is not cleaned" <<<"$out" \
+  && grep -q "file(s) in the saved copies under .*/runs: 1 orphaned for more than 2 day(s), 1 kept" <<<"$out" && [ -d "$T/s/scrub-wt.qargi.zzzzzz.KKKKKK" ] && [ -f "$T/s/runs/qargi.zzzzzz/.refs.before.pub.AbCdEfGhIj" ]; } \
+  && ok "clean --orphans lists the directory of a killed scrub and the file of a cut-off publication of a finished run, and keeps a live run's and one with no run id" || no "scrub and publication orphans plan: $out"
 { grep -q "^orphan .*/runs/.save.qargi.zzzzzz.FFFFFF (6d old, its run qargi.zzzzzz is cleaned or not in the registry)" <<<"$out" && grep -q "^orphan $GG (6d old, its run $id11 is cleaned" <<<"$out" \
   && grep -q "^kept .*/runs/.retired.$idl.HHHHHH (6d old): left by a save of the run .*$idl, which is not cleaned" <<<"$out" && grep -q "^kept .*/runs/.save.IIIIII (6d old): its name carries no run id" <<<"$out" \
   && grep -q "^kept .*/runs/.save.qargi.yyyyyy.JJJJJJ (0d old): it or something in it changed" <<<"$out" && grep -q "director(ies) under .*/runs: 2 orphaned for more than 2 day" <<<"$out" \
@@ -770,8 +783,11 @@ out=$(orphc --plan "$otok" --approved "go on"); rc=$?
   && ok "with the token and the words they are removed; a recent one, a live run's and a link stay" || no "apply orphans apply: rc=$rc $out"
 { [ ! -e "$GG" ] && [ ! -e "$T/s/runs/.save.qargi.zzzzzz.FFFFFF" ] && [ -d "$T/s/runs/.retired.$idl.HHHHHH" ] && [ -d "$T/s/runs/.save.IIIIII" ] && [ -d "$T/s/runs/.save.qargi.yyyyyy.JJJJJJ" ]; } \
   && ok "and so are the leftovers of a save of a finished run, one holding a read-only directory too; the others stay" || no "save orphans apply: rc=$rc $out"
-rm -rf "$T/s/runs/.retired.$idl.HHHHHH" "$T/s/runs/.save.IIIIII" "$T/s/runs/.save.qargi.yyyyyy.JJJJJJ"
-rm -rf "$T"/s/apply-in.* "$T"/s/apply-wt.*   # what the killed runs left in the state directory
+{ [ ! -e "$T/s/scrub-wt.qargi.zzzzzz.KKKKKK" ] && [ ! -e "$T/s/runs/qargi.zzzzzz/.refs.before.pub.AbCdEfGhIj" ] && [ -d "$T/s/scrub-wt.$idl.LLLLLL" ] && [ -d "$T/s/scrub-wt.MMMMMM" ] \
+  && [ -f "$T/s/runs/$idl/.applied.pub.QwErTyUiOp" ] && grep -q "^removed 6 orphaned director(ies) and file(s), kept 0$" <<<"$out"; } \
+  && ok "and so are the scrub directory and the publication file of a finished run; a live run's and one with no run id stay" || no "scrub and publication orphans apply: rc=$rc $out"
+rm -rf "$T/s/runs/.retired.$idl.HHHHHH" "$T/s/runs/.save.IIIIII" "$T/s/runs/.save.qargi.yyyyyy.JJJJJJ" "$T/s/runs/qargi.zzzzzz" "$T/s/runs/$idl/.applied.pub.QwErTyUiOp"
+rm -rf "$T"/s/apply-in.* "$T"/s/apply-wt.* "$T"/s/scrub-wt.*   # what the killed runs left in the state directory
 
 R2=$(newrun failing); rm -f "$R2/out/manifest.json"
 out=$($DA review apply "$R2" 2>&1); rc=$?; [ $rc != 0 ] && echo "$out" | grep -q FAIL && ! git -C "$A" rev-parse -q --verify agent/failing >/dev/null && ok "a failing review check refuses and creates no branch" || no "failing check: $out"

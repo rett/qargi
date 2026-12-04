@@ -130,9 +130,15 @@ scrub_first_lines() {
 # no worktree entry, branch or tag is made in the repository itself, so no temporary ref is left behind. The policy is checked on the applied commits first;
 # then the command runs in the clone, checked out at the tip, with QARGI_SCRUB_BASE and QARGI_SCRUB_TIP set to the range. FILES is where the run's refs.before and
 # bare.git are (default RUN; the saved copy for a run applied with --from-saved, whose directory is gone).
+# scrub_tmp RUN -> a new temporary directory for a scrub of RUN in the state, scrub-wt.RUN-ID.XXXXXX (scrub-wt.XXXXXX for a RUN that is no run directory): one a killed
+# scrub leaves is told by its run's id, and clean --orphans removes it once that run is finished (apply_orphan_scan in local.sh)
+scrub_tmp() {
+  local id=${1%/}; id=${id##*/}
+  case $id in qargi.??????) mktemp -d "$DA_STATE/scrub-wt.$id.XXXXXX";; *) mktemp -d "$DA_STATE/scrub-wt.XXXXXX";; esac
+}
 scrub_run() {
   local tmp rc=0
-  tmp=$(mktemp -d "$DA_STATE/scrub-wt.XXXXXX") || { echo "scrub: FAIL could not make a temporary directory"; return 1; }
+  tmp=$(scrub_tmp "$1") || { echo "scrub: FAIL could not make a temporary directory"; return 1; }
   scrub_in "$1" "$2" "$tmp" "${3:-$1}" || rc=$?
   rm -rf -- "$tmp"
   return "$rc"
@@ -144,7 +150,7 @@ scrub_run() {
 scrub_check() {
   local tmp rc=0 p n=0
   local -a src=() cl=()
-  tmp=$(mktemp -d "$DA_STATE/scrub-wt.XXXXXX") || { echo "scrub: FAIL could not make a temporary directory"; return 1; }
+  tmp=$(scrub_tmp "$1") || { echo "scrub: FAIL could not make a temporary directory"; return 1; }
   if ! patch_list src "$2/patches" 2>/dev/null; then echo "scrub: FAIL could not list the patches of $2/patches"; rc=1
   elif ! mkdir -p "$tmp/in/patches"; then echo "scrub: FAIL could not make a directory for the copy of the patches"; rc=1
   else
