@@ -319,6 +319,34 @@ class Install(Env):
         r = self.q(["install", "agent-wait"], answers=["y", "n"])
         self.assertEqual(self.rd(self.agent), before)
 
+    def limited(self, args, answers):
+        """discover with the answers, the prompts to /dev/null, under a 16-byte file size limit with SIGXFSZ ignored."""
+        import resource, signal
+        self.w(os.path.join(self.t, "in"), "".join(a + "\n" for a in answers))
+        e = dict(self.env, QARGI_TTY_IN=os.path.join(self.t, "in"), QARGI_TTY_OUT=os.devnull)
+
+        def limit():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (16, resource.getrlimit(resource.RLIMIT_FSIZE)[1]))
+        return subprocess.run([BIN, "discover"] + args, capture_output=True, text=True, env=e, cwd=self.t, stdin=subprocess.DEVNULL, preexec_fn=limit)
+
+    def assert_kept(self, r, path, before):
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.rd(path), before)
+        self.assertEqual([n for n in os.listdir(os.path.dirname(path)) if n.startswith("." + os.path.basename(path))], [])
+        self.assertIn("cannot write %s" % path, r.stderr)
+
+    def test_an_agent_tool_edit_that_hits_the_file_size_limit_keeps_the_definition(self):
+        self.w(self.agent, "---\nname: x\ntools: Bash, Read, Edit\n---\n" + "body line of the member definition\n" * 40)
+        before = self.rd(self.agent)
+        self.assert_kept(self.limited(["install", "agent-wait"], ["y", "y"]), self.agent, before)
+
+    def test_a_draft_that_hits_the_file_size_limit_keeps_the_draft_there(self):
+        draft = os.path.join(self.t, "io-example-weather.tool.json")
+        self.w(draft, '{"name": "io-example-weather", "tools": {"edited_by_hand": "always_ask"}}\n')
+        before = self.rd(draft)
+        self.assert_kept(self.limited(["install", "mcp-registry:io.example/weather"], ["y"]), draft, before)
+
 
 class ShippedCatalog(unittest.TestCase):
     """catalog/tools.json, the file qargi ships: every entry has the fields its kind needs and the ids are unique."""

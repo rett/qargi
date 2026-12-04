@@ -23,6 +23,7 @@ import getpass, glob, json, os, re, subprocess, sys, tempfile, urllib.parse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import paths as P  # noqa: E402  where the data lives
 import packs_compat as C  # noqa: E402  whether a project's provider can use a pack
+import packs_render as PR  # noqa: E402  the checked writer (write_whole)
 import procenv as PE  # noqa: E402  the time stamp
 from procenv import die  # noqa: E402
 
@@ -55,6 +56,17 @@ def tools_line(path):
         return None
     m = re.search(r"(?m)^tools:\s*(.*)$", head)
     return [t.strip() for t in m.group(1).split(",") if t.strip()] if m else None
+
+
+def write_or_die(path, text, edited=()):
+    """Write text to path whole (a symbolic link is followed), or stop with the reason: path is then as it was. edited: the files this
+    install changed before it, which the message names."""
+    try:
+        PR.write_whole(os.path.realpath(path), text)
+    except OSError as e:
+        die("cannot write %s: %s; it is unchanged%s" % (path, e.strerror or e, "; edited before it: " + ", ".join(edited) if edited else ""))
+
+
 QARGI = os.path.join(ROOT, "bin", "qargi")
 TTY_IN = os.environ.get("QARGI_TTY_IN", "/dev/tty")
 TTY_OUT = os.environ.get("QARGI_TTY_OUT", "/dev/tty")
@@ -522,8 +534,7 @@ def cmd_install(args):
         else:
             if not inst.get("tools"):
                 out = os.path.join(os.getcwd(), name + ".tool.json")
-                with open(out, "w") as f:
-                    json.dump({"name": name, "url": inst.get("url", ""), "vault_ids": [], "tools": {"REPLACE_WITH_A_TOOL_NAME": "always_ask"}}, f, indent=2)
+                write_or_die(out, json.dumps({"name": name, "url": inst.get("url", ""), "vault_ids": [], "tools": {"REPLACE_WITH_A_TOOL_NAME": "always_ask"}}, indent=2))
                 print("\nqargi does not know which tools this server exposes, and a tool pack must list them, each with a policy.")
                 print("Wrote a draft: %s" % out)
                 print("Edit it (the server's tool names; write-like tools stay always_ask; credentials are vault ids, never secrets), then:")
@@ -588,13 +599,12 @@ def cmd_install(args):
         if not confirm("Edit %d file(s)?" % len(todo)):
             print("Nothing changed.")
             return 1
-        for f in todo:
+        for i, f in enumerate(todo):
             with open(f) as fh:
                 text = fh.read()
             m = re.search(r"(?m)^(tools:\s*)(.*)$", text)
             cur = [t.strip() for t in m.group(2).split(",") if t.strip()]
-            with open(f, "w") as fh:
-                fh.write(text[:m.start(2)] + ", ".join(cur + [tool]) + text[m.end(2):])
+            write_or_die(f, text[:m.start(2)] + ", ".join(cur + [tool]) + text[m.end(2):], todo[:i])
         print("Done. A member you add later starts from the shipped definition, which already has the tools qargi relies on.")
         return 0
     die("cannot install a '%s' entry" % kind)
