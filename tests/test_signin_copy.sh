@@ -792,7 +792,9 @@ export QARGI_LEAD=lead-one
 LREC=$MEM/.qargi-lane.json
 setprov fakeplain; echo hold > "$T/mode"; rm -f "$T/hold-ready" "$T/hold-go" "$T/member.pid" "$LOCKF" "$LREC"
 prep ca; task; CA=$RUN; prep cb; task; CB=$RUN; prep cc; task; CC=$RUN; prep cd; task; CD=$RUN; prep ce; task; CE=$RUN
-( $DA local run "$CA" > "$T/ca.out" 2>&1; echo $? > "$T/ca.rc" ) &
+# the holder holds the lane through every step up to the queue end below, which a loaded host can stretch past the definition's bound (timeout_s 60):
+# a generous bound of its own, so it is never ended by its timeout while the steps between run
+( $DA local run "$CA" --timeout 1800 > "$T/ca.out" 2>&1; echo $? > "$T/ca.rc" ) &
 wait_until '[ -e "$T/hold-ready" ] && [ -s "$T/member.pid" ] && [ -n "$(jq -r ".member // empty" "$CA/dispatch.json")" ]' 30
 { [ "$(stat -c %a "$LREC")" = 600 ] && [ "$(jq -r .lead "$LREC")" = lead-one ] && [ "$(jq -r .run "$LREC")" = ca ] && [ "$(jq -r .kind "$LREC")" = run ] \
   && [ "$(jq -r .runner.pid "$LREC")" = "$(jq -r .runner "$CA/dispatch.json")" ] && [ "$(jq -r .member.pid "$LREC")" = "$(cat "$T/member.pid")" ] \
@@ -841,7 +843,11 @@ for v in '²' '٣' '1_0' ' 5' '+5' '1234567890'; do   # a digit that is not 0-9 
   done
 done
 [ -z "$bad" ] && ok "--wait and --timeout take ASCII digits only (at most nine): another digit, a sign, an underscore or ten digits is a usage refusal (exit 1), not a traceback" || no "wait and timeout digits: $bad"
-: > "$T/hold-go"; wait_until '[ -s "$T/ca.rc" ] && [ -s "$T/cb.rc" ] && [ -s "$T/cc.rc" ]' 90
+# the queue end: the holder's state is polled until its run has ended (its exit status written, its record no longer running), then the waiters', each
+# with a generous bound, so a loaded host that is slow to end a run and hand the lane on fails nothing here
+: > "$T/hold-go"
+wait_until '[ -s "$T/ca.rc" ] && [ "$(jq -r .outcome "$CA/dispatch.json" 2>/dev/null)" != running ]' 600
+wait_until '[ -s "$T/cb.rc" ] && [ -s "$T/cc.rc" ]' 600
 { [ "$(cat "$T/ca.rc")" = 0 ] && [ "$(cat "$T/cb.rc")" = 0 ] && [ "$(cat "$T/cc.rc")" = 0 ] && [ ! -e "$LREC" ] && [ -z "$(find "$MEM" -maxdepth 1 -name '.qargi-lane-wait.*')" ] && flock -n "$LOCKF" true; } \
   && ok "the holder and both waiters end ok; the record and the waiters' files are gone and the lane is free" || no "queue end: $(cat "$T"/c?.rc) $(ls -lA "$MEM")"
 # the wait is recorded and is not the run's own time: lock_wait_s of the runs that waited, no waiting_since once they ran, seconds without the wait; the list says ended

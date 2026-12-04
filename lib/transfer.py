@@ -160,13 +160,24 @@ def read(path):
 
 
 def write_file(path, data, mode=0o600):
+    """Replace path with data whole: a temporary file beside it, written, flushed and synced, then renamed over path. A step that fails (a full disk, a
+    file size limit) removes the temporary file and raises, so path is as it was."""
     d = os.path.dirname(path) or "."
     os.makedirs(d, mode=0o700, exist_ok=True)
     tmp = "%s.tmp%d" % (path, os.getpid())
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
-    with os.fdopen(fd, "wb") as f:
-        f.write(data)
-    os.replace(tmp, path)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def jload(path, default):

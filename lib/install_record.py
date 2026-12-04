@@ -47,6 +47,9 @@ or of the NAMEs inside SRC, at PATH; "c DIR" the configuration directory, or a p
 """
 import json, os, re, shutil, subprocess, sys, tempfile, time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import release_layout as RL  # noqa: E402  keep_metadata: what a replacement keeps of the file it replaces
+
 MAGIC, SCHEMA = "#qargi-manifest", "2"
 KINDS = ("L", "C", "f", "d", "P", "c")
 SINGLE, MULTI = ("kind", "name", "project"), ("root", "data", "slot")
@@ -224,11 +227,20 @@ def fsync_dir(d):
 
 
 def write_whole(path, text):
-    """Write text to path whole: a temporary file beside it (mode 600), flushed, renamed over path; then the directory is flushed."""
+    """Write text to path whole: a temporary file .qargi-*.tmp beside it, flushed, synced and renamed over path; then the directory is flushed. The new
+    file keeps the owner, group, mode and extended attributes (the access ACL among them) of the file it replaces (release_layout.keep_metadata), or the
+    write is refused (PermissionError) before anything is replaced; a new path gets mode 600. On any failure the temporary file is removed and path is as
+    it was."""
     d = os.path.dirname(path)
-    fd, tmp = tempfile.mkstemp(prefix="." + os.path.basename(path) + ".", suffix=".tmp", dir=d)
+    try:
+        st, xattrs = os.stat(path), RL.xattrs_of(path)
+    except FileNotFoundError:
+        st = xattrs = None
+    fd, tmp = tempfile.mkstemp(prefix=".qargi-", suffix=".tmp", dir=d)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
+            if st is not None:
+                RL.keep_metadata(f.fileno(), st, xattrs)
             f.write(text)
             f.flush()
             os.fsync(f.fileno())

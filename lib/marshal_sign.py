@@ -242,24 +242,40 @@ def _read_regular(path, limit=MAX_FILE):
     return data
 
 
+def _release_layout():
+    """lib/release_layout.py, whose keep_metadata the writer shares (python -I does not put this directory on sys.path)."""
+    here = os.path.dirname(os.path.realpath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import release_layout
+    return release_layout
+
+
 def _atomic_write(path, data):
-    """Replace `path` with `data` (mode 0600) by a rename of a temporary file in the same directory. A symlink or a
-    non-regular file at `path` is refused."""
+    """Replace `path` with `data` by a rename of a temporary file .qargi-*.tmp in the same directory, written and synced first. A symlink
+    or a non-regular file at `path` is refused. The new file keeps the owner, group, mode and extended attributes (the access ACL among
+    them) of the file it replaces (release_layout.keep_metadata), or the write is refused (SignError) before anything is replaced; a new
+    file gets mode 0600. On any failure the temporary file is removed and `path` is as it was."""
     try:
         st = os.lstat(path)
     except FileNotFoundError:
         st = None
     if st is not None and not stat.S_ISREG(st.st_mode):
         raise SignError('%s is not a regular file (or is a symlink)' % path)
+    RL = _release_layout()
     d = os.path.dirname(os.path.abspath(path))
     os.makedirs(d, mode=0o700, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=d, prefix='.' + os.path.basename(path) + '.')
+    fd, tmp = tempfile.mkstemp(dir=d, prefix='.qargi-', suffix='.tmp')
     try:
         with os.fdopen(fd, 'wb') as f:
+            if st is not None:
+                try:
+                    RL.keep_metadata(f.fileno(), st, RL.xattrs_of(path))
+                except OSError as e:
+                    raise SignError('%s is not replaced: %s' % (path, e.strerror or e))
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
-        os.chmod(tmp, 0o600)
         os.replace(tmp, path)
     except BaseException:
         try:

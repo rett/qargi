@@ -67,6 +67,56 @@ def write_or_die(path, data, edited=()):
         die("cannot write %s: %s; it is unchanged%s" % (path, e.strerror or e, "; edited before it: " + ", ".join(edited) if edited else ""))
 
 
+def draft_refused(path, compat):
+    die("%s is already there and is not the draft discover writes (edited by hand since, or another file): it is left as it is and nothing "
+        "was written. Import it with: qargi tool import %s --compatible %s; or move it aside to get a new draft" % (path, path, compat))
+
+
+def kept_draft(path, draft, compat):
+    """True when the draft discover writes (draft, text) is at path already: nothing is written then. False when nothing is there. Anything else
+    (a draft edited by hand since discover wrote it, or another file) stops the install, naming path, and is left as it is."""
+    if not os.path.lexists(path):
+        return False
+    same = False
+    if os.path.isfile(path):   # a regular file (a link to one is followed, as the write follows it): a pipe or a directory is never read
+        try:
+            with open(path, "rb") as f:
+                same = f.read(len(draft.encode("utf-8")) + 1) == draft.encode("utf-8")
+        except OSError:
+            pass
+    if not same:
+        draft_refused(path, compat)
+    return True
+
+
+def publish_new_draft(path, draft, compat):
+    """Write the draft (text) where nothing is: a temporary file .qargi-*.tmp beside path, written, flushed and synced (the mode open would give a new
+    file), then linked to path, which fails when something is there by then (a draft an editor saved meanwhile stays and stops the install, named);
+    the temporary name is removed whatever happens. A write that fails stops the install with the reason, and path is as it was."""
+    d = os.path.dirname(os.path.abspath(path))
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(prefix=".qargi-", suffix=".tmp", dir=d)
+        with os.fdopen(fd, "wb") as fh:
+            mask = os.umask(0)
+            os.umask(mask)
+            os.fchmod(fh.fileno(), 0o666 & ~mask)
+            fh.write(draft.encode("utf-8"))
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.link(tmp, path)
+    except FileExistsError:
+        draft_refused(path, compat)
+    except OSError as e:
+        die("cannot write %s: %s; it is unchanged" % (path, e.strerror or e))
+    finally:
+        if tmp is not None:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
 QARGI = os.path.join(ROOT, "bin", "qargi")
 TTY_IN = os.environ.get("QARGI_TTY_IN", "/dev/tty")
 TTY_OUT = os.environ.get("QARGI_TTY_OUT", "/dev/tty")
@@ -534,7 +584,10 @@ def cmd_install(args):
         else:
             if not inst.get("tools"):
                 out = os.path.join(os.getcwd(), name + ".tool.json")
-                write_or_die(out, json.dumps({"name": name, "url": inst.get("url", ""), "vault_ids": [], "tools": {"REPLACE_WITH_A_TOOL_NAME": "always_ask"}}, indent=2))
+                draft = json.dumps({"name": name, "url": inst.get("url", ""), "vault_ids": [], "tools": {"REPLACE_WITH_A_TOOL_NAME": "always_ask"}}, indent=2)
+                compat = pick_compat(e, opts, asking=False) or "LIST"
+                if not kept_draft(out, draft, compat):
+                    publish_new_draft(out, draft, compat)
                 print("\nqargi does not know which tools this server exposes, and a tool pack must list them, each with a policy.")
                 print("Wrote a draft: %s" % out)
                 print("Edit it (the server's tool names; write-like tools stay always_ask; credentials are vault ids, never secrets), then:")
