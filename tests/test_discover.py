@@ -264,6 +264,23 @@ class Install(Env):
         self.assertFalse(os.path.exists(os.path.join(self.conf, "packs", "tools")))
         self.assertIn("credential", r.stdout)
 
+    def test_a_draft_edited_by_hand_is_never_written_over(self):
+        """A second install finds the draft the first wrote: unchanged, it is written again; edited by hand since (or another file there), it is
+        refused, named, and left byte for byte."""
+        draft = os.path.join(self.t, "io-example-weather.tool.json")
+        r = self.q(["install", "mcp-registry:io.example/weather"], answers=["y"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = self.q(["install", "mcp-registry:io.example/weather"], answers=["y"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        edited = self.rd(draft).replace("REPLACE_WITH_A_TOOL_NAME", "get_forecast")
+        self.w(draft, edited)
+        r = self.q(["install", "mcp-registry:io.example/weather"], answers=["y"])
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("%s is already there and is not the draft discover writes" % draft, r.stderr)
+        self.assertIn("qargi tool import %s" % draft, r.stderr)
+        self.assertEqual(self.rd(draft), edited)
+        self.assertEqual([n for n in os.listdir(self.t) if n.startswith(".qargi-")], [])
+
     def test_a_package_is_added_to_the_roles_apt_list(self):
         r = self.q(["install", "pkg-lint", "--project", "alpha", "--role", "build"], answers=["y", "y"])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -358,7 +375,8 @@ class Install(Env):
 
     def test_a_draft_that_hits_the_file_size_limit_keeps_the_draft_there(self):
         draft = os.path.join(self.t, "io-example-weather.tool.json")
-        self.w(draft, '{"name": "io-example-weather", "tools": {"edited_by_hand": "always_ask"}}\n')
+        r = self.q(["install", "mcp-registry:io.example/weather"], answers=["y"])   # the draft discover wrote, which it writes again (an edited one it refuses)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         before = self.rd(draft)
         self.assert_kept(self.limited(["install", "mcp-registry:io.example/weather"], ["y"]), draft, before)
 

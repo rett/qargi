@@ -67,6 +67,23 @@ def write_or_die(path, data, edited=()):
         die("cannot write %s: %s; it is unchanged%s" % (path, e.strerror or e, "; edited before it: " + ", ".join(edited) if edited else ""))
 
 
+def kept_draft(path, draft, compat):
+    """Stop, naming path, when something is there that is not the draft discover writes (draft, text): a draft edited by hand since discover
+    wrote it, or another file. It is left as it is; a draft discover wrote and nobody changed is written again."""
+    if not os.path.lexists(path):
+        return
+    same = False
+    if os.path.isfile(path):   # a regular file (a link to one is followed, as the write follows it): a pipe or a directory is never read
+        try:
+            with open(path, "rb") as f:
+                same = f.read(len(draft.encode("utf-8")) + 1) == draft.encode("utf-8")
+        except OSError:
+            pass
+    if not same:
+        die("%s is already there and is not the draft discover writes (edited by hand since, or another file): it is left as it is and nothing "
+            "was written. Import it with: qargi tool import %s --compatible %s; or move it aside to get a new draft" % (path, path, compat))
+
+
 QARGI = os.path.join(ROOT, "bin", "qargi")
 TTY_IN = os.environ.get("QARGI_TTY_IN", "/dev/tty")
 TTY_OUT = os.environ.get("QARGI_TTY_OUT", "/dev/tty")
@@ -534,7 +551,9 @@ def cmd_install(args):
         else:
             if not inst.get("tools"):
                 out = os.path.join(os.getcwd(), name + ".tool.json")
-                write_or_die(out, json.dumps({"name": name, "url": inst.get("url", ""), "vault_ids": [], "tools": {"REPLACE_WITH_A_TOOL_NAME": "always_ask"}}, indent=2))
+                draft = json.dumps({"name": name, "url": inst.get("url", ""), "vault_ids": [], "tools": {"REPLACE_WITH_A_TOOL_NAME": "always_ask"}}, indent=2)
+                kept_draft(out, draft, pick_compat(e, opts, asking=False) or "LIST")
+                write_or_die(out, draft)
                 print("\nqargi does not know which tools this server exposes, and a tool pack must list them, each with a policy.")
                 print("Wrote a draft: %s" % out)
                 print("Edit it (the server's tool names; write-like tools stay always_ask; credentials are vault ids, never secrets), then:")
