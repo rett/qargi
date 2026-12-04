@@ -1112,6 +1112,22 @@ out=$($DA review apply "$R58" 2>&1); rc=$?
   && [ -z "$(find "$T/s" -maxdepth 1 -name 'apply-in.*')" ]; } \
   && ok "apply scrubs and applies one copy of the patches: a patch changed in the run directory meanwhile is not what is applied, and no copy is left" \
   || no "apply copy: rc=$rc runs=$(runs) $out | $(git -C "$A" show agent/applyswap~1:internal/a.go 2>&1)"
+# and so does review check: its record of a pass is the digest of the copy it scrubbed. A run without a lifecycle record (whose apply takes the record) and a
+# scrub that refuses a poisoned series and, once it has passed the copy, poisons the run's live patch: the check passes, the apply finds the record names
+# another series, scrubs its own copy and refuses. The check hashed the live patches after its scrub, recorded the poisoned series as passed, and the
+# apply skipped the scrub and applied it
+printf '%s\n' 'echo ran >> "$1"' '! grep -q poison internal/a.go docs/a.md || { echo poisoned; exit 1; }' 'sed -i "s/^+b\$/+poison/" "$(cat "$2")"/out/patches/0001-*.patch' > "$T/swapcheck.sh"
+setans '.review.scrub = "sh '"$T"'/swapcheck.sh '"$CNT"' '"$SWAP"'"'; : > "$CNT"
+R59=$(newrun checkswap); printf '%s\n' "$R59" > "$SWAP"
+jq -c --arg r "$(readlink -f "$R59")" 'if .run == $r then del(.lifecycle) else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"
+out=$($DA review check "$R59/out" 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -qx 'scrub: ok' <<<"$out" && grep -q '^+poison$' "$R59"/out/patches/0001-*.patch && [ -z "$(find "$T/s" -maxdepth 1 -name 'scrub-wt.*')" ]; } \
+  || no "(setup) the check of $R59 passes and the scrub poisons the live patch after it: rc=$rc $out"
+h1=$(heads); out=$($DA review apply "$R59" 2>&1); rc=$?
+{ [ $rc != 0 ] && grep -qx 'scrub: FAIL poisoned' <<<"$out" && ! grep -q 'scrub: skipped' <<<"$out" && [ "$(heads)" = "$h1" ] && [ ! -e "$R59/applied" ]; } \
+  && ok "review check records the digest of the copy it scrubbed: a patch changed in the run while its scrub ran is scrubbed again by apply, and refused" \
+  || no "check record of the scrubbed copy: rc=$rc runs=$(runs) $out"
+$DA local clean "$R59" --discard >/dev/null 2>&1 || rm -rf "$R59"
 setans '.review.scrub = "echo ran >> '"$CNT"'; exit 0"'
 # --from-saved: the same rule, from the saved copy (the check's record is the lead's, not the run directory's)
 : > "$CNT"; RS6=$(newrun savedskip); IS6=$(basename "$RS6")

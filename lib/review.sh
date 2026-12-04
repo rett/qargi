@@ -136,6 +136,28 @@ scrub_run() {
   rm -rf -- "$tmp"
   return "$rc"
 }
+# scrub_check RUN OUT -> the scrub of `review check`, verdict line as scrub_run's: the patches of OUT/patches are copied once into the scrub's temporary
+# directory (the lead's; the run directory is a member's to write, and a member's process may still be alive), the copy is scrubbed, and a passing scrub
+# records the digest of that copy (scrub_ok_set): what is recorded as passed is what was scrubbed, never the run's patches as they are after the scrub. Each
+# listing is checked and a patch that is no regular file by the time it is copied fails the scrub, as in review apply.
+scrub_check() {
+  local tmp rc=0 p n=0
+  local -a src=() cl=()
+  tmp=$(mktemp -d "$DA_STATE/scrub-wt.XXXXXX") || { echo "scrub: FAIL could not make a temporary directory"; return 1; }
+  if ! patch_list src "$2/patches" 2>/dev/null; then echo "scrub: FAIL could not list the patches of $2/patches"; rc=1
+  elif ! mkdir -p "$tmp/in/patches"; then echo "scrub: FAIL could not make a directory for the copy of the patches"; rc=1
+  else
+    for p in "${src[@]}"; do cp -P -- "$p" "$tmp/in/patches/" 2>/dev/null || { echo "scrub: FAIL could not copy $p"; rc=1; break; }; n=$((n + 1)); done
+    if [ "$rc" = 0 ]; then
+      if ! patch_list cl "$tmp/in/patches" 2>/dev/null; then echo "scrub: FAIL could not list the copied patches in $tmp/in/patches"; rc=1
+      elif [ ${#cl[@]} != "$n" ]; then echo "scrub: FAIL a patch of $2/patches changed while it was copied (not a regular file)"; rc=1
+      else scrub_in "$1" "$tmp/in" "$tmp" "$1" || rc=$?; fi
+    fi
+  fi
+  [ "$rc" != 0 ] || scrub_ok_set "$1" "$tmp/in"   # review apply skips the scrub it has just seen pass for this series
+  rm -rf -- "$tmp"
+  return "$rc"
+}
 scrub_in() {
   local run=$1 out=$2 tmp=$3 files=$4 repo base sha tip c hit why text rc=0 p revs msg
   local -a patches=() cmd
@@ -213,7 +235,7 @@ scrub_in() {
 # scrub (SCRUB_CMD, SCRUB_TRAILERS and SCRUB_EXTRA, so a changed command or trailer list is never taken as passed); returns 1 when the patches cannot be listed
 # and hashed whole (find, sort, xargs and sha256sum checked under pipefail), so no record names, and no apply matches, a series read in part. The record is the
 # lead's, in its state directory (the run directory is a member's to write, and the saved copy of a run has none): scrub_ok/RUN-ID holds that hash. `review check`
-# writes it when the scrub passes and removes it when the scrub or the check fails; `review apply` skips the scrub when the record names the series it is about
+# writes it, over the copy of the patches it scrubbed (scrub_check), when the scrub passes and removes it when the scrub or the check fails; `review apply` skips the scrub when the record names the series it is about
 # to apply, and runs it otherwise (a hash that cannot be made matches nothing).
 scrub_series_hash() {
   local h
@@ -308,8 +330,7 @@ if [ "$verb" = check ]; then
     echo "scrub: not run (a member's structural check; the lead's check runs it)"
   elif [ "$rc" != 2 ] && [ -n "$SRUN" ] && [ -d "$SOUT/patches" ] && (cd -- "$SOUT/patches" 2>/dev/null && compgen -G '*.patch' >/dev/null) && scrub_declared "$SRUN"; then
     if [ "$rc" != 0 ]; then echo "scrub: not run (the series check failed)"
-    elif scrub_run "$SRUN" "$SOUT"; then scrub_ok_set "$SRUN" "$SOUT"   # review apply skips the scrub it has just seen pass for this series
-    else rc=1; fi
+    elif ! scrub_check "$SRUN" "$SOUT"; then rc=1; fi
     [ "$rc" = 0 ] || scrub_ok_clear "$SRUN"
   fi
   exit "$rc"
