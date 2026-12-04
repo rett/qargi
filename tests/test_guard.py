@@ -8315,6 +8315,23 @@ class HardLinks(HookCase):
         self.assertEqual(self.refused(["printf x > %s/notes.txt" % self.out, "echo x | tee %s/notes.txt" % self.out]), [])
         self.assertEqual(self.allowed(["printf x > %s/other.txt" % self.out, "rm %s/notes.txt" % self.out]), [])
 
+    def test_a_link_made_by_cp_link_or_rsync_to_a_protected_file_is_refused_as_ln_is(self):
+        """A second name made in the same line is not there when the guard looks: `cp --link PROJ/SKILL.md notes.txt && printf x >> notes.txt` wrote the
+        skill's file. ln to a protected location is refused for that reason; cp -l, --link, -s, --symbolic-link and -al, link and rsync --link-dest make
+        such names too and are refused the same way. A link of an ordinary file stays allowed."""
+        skill = os.path.join(self.proj, ".claude", "skills", "p")
+        with open(os.path.join(skill, "SKILL.md"), "w") as f:
+            f.write("x\n")
+        os.makedirs(os.path.join(self.clone, "build"), exist_ok=True)
+        bad = ["cp --link %s/SKILL.md notes.txt && printf x >> notes.txt", "cp -l %s/SKILL.md notes.txt; printf x > notes.txt", "link %s/SKILL.md notes.txt",
+               "cp -s %s/SKILL.md notes.txt", "cp --symbolic-link %s/SKILL.md notes.txt", "cp -al %s copy", "cp -la %s/SKILL.md build/", "cp -t build -l %s/SKILL.md",
+               "rsync -a --link-dest=%s src/ copy/", "rsync -a --link-dest %s src/ copy/"]
+        for cls in (None, "read-only"):
+            wrong = [(c, r.stderr[:120]) for c, r in self.table([c % skill for c in bad], cls=cls) if r.returncode != 2]
+            self.assertEqual(wrong, [], cls)
+        self.assertEqual(self.allowed(["cp -al src build/cache", "cp -l src/a.go build/a.go", "link src/a.go build/b.go", "cp -s src/a.go build/c.go",
+                                       "rsync -a --link-dest=../src src/ build/copy/", "cp -a src build/plain"], cls=None), [])
+
     def test_the_file_tools_refuse_a_second_name_of_a_file(self):
         """The Write, Edit and NotebookEdit tools write the file a path names in place, as a redirection does: through a second name of a skill's SKILL.md
         (or, for the read-only class, of a file of the clone in OUT) they changed that file. They refuse a path that is an existing regular file with more

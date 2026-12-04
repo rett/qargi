@@ -81,7 +81,8 @@ Skills: only a person, through qargi's own skills, changes a skill, so the guard
     without a space), tee, cp, mv, rm, ln, install, rsync, touch, mkdir, chmod, chown, truncate, shred, patch,
     `sed|perl -i`, `awk -i inplace`, ex, vi, vim, ed, rename, sqlite3, setfacl, mkfifo, `dd of=`, a git command that changes the tree or the repository (`--work-tree` and GIT_WORK_TREE
     name the place as -C does, `--git-dir` and GIT_DIR the repository of every git write, GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY and GIT_COMMON_DIR the same when given in front of the command; `export|declare|typeset|readonly|local` of GIT_DIR, GIT_WORK_TREE and those three is refused, as the guard reads one command at a time; a top-level `--bare` the directory it is read in, for `git init` with no DIR, or whenever an option it does not know may have taken the DIR; the pathspecs of git rm, clean, checkout, restore and mv below the work tree, as a removal of what git matches with them, but for a dry run of git clean: git_pathspec_targets), find with -delete or -exec (rooted above a protected directory too when it removes), the command after find -exec|-execdir|-ok|-okdir
-    and parallel (a command of its own), ln of a protected location or a directory above one (a glob source by each word it makes), and any argument of
+    and parallel (a command of its own), ln of a protected location or a directory above one (a glob source by each word it makes; link, cp with -l, -s,
+    --link or --symbolic-link, and rsync --link-dest DIR the same), and any argument of
     tar, unzip, curl or wget. `~`, $HOME, $QARGI_CONF, ${NAME:-x} and ${NAME%/} (by the value of NAME when the environment has it, else a write through it is
     refused) and cd are followed (a brace word is judged as the words it stands for; $OUT is the run's out
     directory when nothing in the command could set it; a cd only as the next paragraph says). What an agent edits in its own clone, the
@@ -5556,13 +5557,21 @@ def protected_write(toks, i, here, assigned=None):
     elif prog in EXTRACTORS:
         for t in rest:
             cands += [(prog, c) for c in {t, t.split("=", 1)[-1], t[2:] if t.startswith("-") and not t.startswith("--") else t}]
-    if prog == "ln":                                         # ln -s PROT DST; echo x > DST/x: the link is a name the guard has not seen when the write is judged
+    linker = prog if prog in ("ln", "link") or (prog == "cp" and any(LINK_FLAGS.match(t) or t in ("--link", "--symbolic-link") for t in rest)) else None
+    if prog == "rsync":                                      # rsync --link-dest=DIR: the files it makes are hard links of DIR's
+        for k in range(len(rest)):
+            v = option_value(rest, k, ("--link-dest",))
+            root = protected(resolve(here, v), True) if v else None
+            if root and root not in key_dirs():
+                return OwnReason("rsync --link-dest %s makes links to %s (or a directory that holds it), a protected location, under names the guard cannot follow in the "
+                                 "same command line; link to something else" % (v, root))
+    if linker:                                               # ln -s PROT DST; echo x > DST/x (and cp -l|-s|--link, link): the link is a name the guard has not seen when the write is judged
         links, homes, made = link_places(rest, args, here)
         away = any(h != real_dir(here) for h in homes)      # the link is made in another directory, where a word a glob makes is resolved whatever its name
         for a in links:
             tick()
             for one in brace_expand(a):
-                why = unresolved_root("ln", one, here, assigned, True)   # a link to what a variable names: judged as that directory taken whole
+                why = unresolved_root(linker, one, here, assigned, True)   # a link to what a variable names: judged as that directory taken whole
                 if why:
                     return why
                 for word in [one] + glob_words(one, here, None if away else could_take):   # a glob source: each word the shell makes of it, judged as the source written out (h?/skills as hl/skills)
@@ -5570,13 +5579,13 @@ def protected_write(toks, i, here, assigned=None):
                     for h in heres:
                         root = protected(resolve(h, word), True)
                         if root and (root not in key_dirs() or h != here):   # a link to the credentials directory read from here is the signing key's own refusal (key_read), with its own reason
-                            return OwnReason("ln of %s makes a link to %s (or a directory that holds it), a protected location, under a name the guard cannot follow in the same command line; "
-                                             "link to something else" % (a, root))
+                            return OwnReason("%s of %s makes a link to %s (or a directory that holds it), a protected location, under a name the guard cannot follow in the same command line; "
+                                             "link to something else" % (linker if linker != "cp" else "cp with a link option", a, root))
                     name = os.path.basename(word.rstrip("/"))
                     for d in made if name not in ("", ".", "..") else ():
                         root = protected(os.path.join(d, name))   # the link itself: DIR/NAME, made where a skills directory would be
                         if root:
-                            return refusal_text("ln", os.path.join(d, name), root)
+                            return refusal_text(linker, os.path.join(d, name), root)
     for what, dest in cands:
         tick()
         if not dest or dest.startswith("-") and dest != "-":
