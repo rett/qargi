@@ -8270,10 +8270,14 @@ class HardLinks(HookCase):
     refused, allowed = SplitWriters.refused, SplitWriters.allowed
 
     WRITES = ("printf x > notes.txt", "echo x >> notes.txt", "echo x >| notes.txt", "echo x 1<> notes.txt", "echo x &> notes.txt", "echo x | tee notes.txt",
-              "echo x | tee -a notes.txt", "cp a notes.txt", "cp a ./", "cp -t . a", "install a notes.txt", "dd if=a of=notes.txt", "truncate -s0 notes.txt",
-              "sort -o notes.txt a", "uniq a notes.txt", "shred notes.txt", "chmod 777 notes.txt", "echo x > note?.txt", "tee note* < a", "cd d && echo x > ../notes.txt")
+              "echo x | tee -a notes.txt", "cp a notes.txt", "cp a ./", "cp -t . a", "cp -f a notes.txt", "dd if=a of=notes.txt", "truncate -s0 notes.txt",
+              "sort -o notes.txt a", "uniq a notes.txt", "shred notes.txt", "chmod 777 notes.txt", "echo x > note?.txt", "tee note* < a", "cd d && echo x > ../notes.txt",
+              "rsync --inplace a notes.txt", "rsync --append a notes.txt", "git log --output=notes.txt", "git diff --output notes.txt", "git show --output=notes.txt HEAD")
     NAMES = ("mv a notes.txt", "mv notes.txt b", "rm notes.txt", "rm -f notes.txt", "ln -f a notes.txt", "sed -i s/a/b/ notes.txt", "cat notes.txt", "grep -n x notes.txt",
-             "cp notes.txt b", "echo x > other.txt", "echo x > a", "cp a other.txt")
+             "cp notes.txt b", "echo x > other.txt", "echo x > a", "cp a other.txt",
+             # a source of a copy is read, not written; a copy that removes the destination first, install and rsync (a new file renamed over the name) replace it
+             "cp -t d notes.txt", "cp notes.txt d/", "cp -t other notes.txt a", "cp --remove-destination a notes.txt", "install -m 644 a notes.txt", "install a notes.txt",
+             "rsync -a a notes.txt", "rsync notes.txt d/", "git status", "git log --output=other.txt")
 
     def place(self, target, cwd):
         """notes.txt in cwd as a second name of target, and beside it a and other.txt, files of one name, and a directory d."""

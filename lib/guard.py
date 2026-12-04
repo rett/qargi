@@ -256,8 +256,9 @@ install rsync ditto (every operand of mv: the sources are removed; -t DIR, also 
 shell is), curl and wget output, patch (where the shell is, or -d DIR), git apply --directory, clone, init and worktree add DIR, dd of=, sort -o|--output, uniq INPUT OUTPUT, split and csplit (their files, as the glob PREFIX*: the
 prefix x or xx where the shell is when none is given, csplit -b FORMAT with each conversion a *), sed|perl -i, git --output=FILE, format-patch -o, archive -o, bundle create, and the
 git subcommands that change the tree or the repository. A target that is an existing regular file with more than one name (a hard link), or the file a cp
-or an install into a directory writes, or one a glob in the target matches, is refused for a command that writes into it (hard_linked; not for one that only
-removes or replaces the name: mv, rm, ln, sed -i ...): a write through any name changes the file, and its other names could be anywhere. The file tools
+into a directory writes, or one a glob in the target matches, is refused for a command that writes into it (hard_linked; not for one that only
+removes or replaces the name: mv, rm, ln, sed -i, install, rsync without --inplace, cp --remove-destination ...; nor for a source of a copy): a write
+through any name changes the file, and its other names could be anywhere. The file tools
 (Write, Edit, NotebookEdit) refuse such a path too. A target the shell would expand and the guard cannot read (a glob or a variable, a command
 substitution) is refused when it could name a record file of the run (`> abilit?`, `> $F`, `cp x $D/ability`) or, for a command that makes or replaces
 its file, whenever a variable or a substitution builds the name; a target with a variable the guard cannot resolve (one the environment lacks, one the line
@@ -5596,19 +5597,31 @@ def protected_write(toks, i, here, assigned=None):
     return None
 
 
-NAME_ONLY = {"rm", "rmdir", "unlink", "rename", "mv", "ln", "mkdir", "mkfifo", "sed -i", "perl -i", "awk -i inplace", "patch", "tar", "unzip", "find -delete"}   # they remove or replace a name, or make a new file: no other name of the file changes
+NAME_ONLY = {"rm", "rmdir", "unlink", "rename", "mv", "ln", "mkdir", "mkfifo", "sed -i", "perl -i", "awk -i inplace", "patch", "tar", "unzip", "find -delete",
+             "install"}   # they remove or replace a name, or make a new file (install removes the destination first): no other name of the file changes
 
 
 def hard_linked(what, dest, full, here, rest):
     """The reason a write lands in an existing regular file that has more than one name (a hard link), or None. A write through any name changes the one
     file, so `printf x > notes.txt`, with notes.txt a second name of a skill's SKILL.md or of a record of the run, changes that file, and no path the
     guard reads says so; it cannot find the other names (they may be anywhere on the file system), so such a write is refused whatever they are. The file
-    a cp or an install into a directory writes (DIR/NAME) is read too, and so is each file a glob in the target matches. A command that only removes or
-    replaces the name, or makes a new file (NAME_ONLY, git), is left: the other names keep the file."""
-    if what in NAME_ONLY or what.startswith("git "):
+    a cp into a directory writes (DIR/NAME) is read too, and so is each file a glob in the target matches. A command that only removes or replaces the
+    name, or makes a new file (NAME_ONLY; git but the file its --output names; rsync but with --inplace or --append; cp --remove-destination), is left: the
+    other names keep the file. Of a cp only the destination is: a source (cp -t DIR SRC, whose SRC write_targets names) is read, not written."""
+    if what in NAME_ONLY or (what.startswith("git ") and not what.endswith(" --output")):
         return None
+    if what == "rsync" and not any(t == "--inplace" or t.startswith("--append") for t in rest):
+        return None                                          # rsync writes a new file and renames it over the name
+    if what in ("cp", "ditto"):
+        if "--remove-destination" in rest:
+            return None
+        dirs, sources = move_places(rest)
+        if not dirs and not sources:                         # cp -T SRC DEST: DEST is the file written
+            dirs = operands(rest)[-1:]
+        if not any(dest == d or dest in brace_expand(d) for d in dirs):
+            return None
     paths = [full]
-    if what in ("cp", "install") and os.path.isdir(full):
+    if what == "cp" and os.path.isdir(full):
         dirs, sources = move_places(rest)
         paths += [os.path.join(full, os.path.basename(s.rstrip("/"))) for s in sources if s.rstrip("/")]
     if has_glob(dest):
