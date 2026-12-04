@@ -97,13 +97,14 @@ scrub_trailer_hit() {
   done
   return 0
 }
-# patch_list VAR DIR -> VAR holds the regular files *.patch directly in DIR, sorted (find -print0 | sort -z, a name with a space or a line break in it stays one
-# name); returns 1 when find or sort fails: a list read in part, or not at all, is never taken for the whole (the caller refuses, with nothing changed)
+# patch_list VAR DIR -> VAR holds the regular files *.patch directly in DIR, sorted by the bytes of their names (find -print0 | LC_ALL=C sort -z, the order
+# review_check.py checks the numbering in, whatever the lead's locale; a name with a space or a line break in it stays one name); returns 1 when find or sort
+# fails: a list read in part, or not at all, is never taken for the whole (the caller refuses, with nothing changed)
 patch_list() {
   local -n _pl=$1
   local _p _fd _pid _rc=0
   _pl=()
-  exec {_fd}< <(set -o pipefail; find "$2" -maxdepth 1 -name '*.patch' -type f -print0 | sort -z) || return 1
+  exec {_fd}< <(set -o pipefail; find "$2" -maxdepth 1 -name '*.patch' -type f -print0 | LC_ALL=C sort -z) || return 1
   _pid=$!
   while IFS= read -r -d '' _p; do _pl+=("$_p"); done <&"$_fd"
   exec {_fd}<&-

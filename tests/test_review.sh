@@ -583,6 +583,40 @@ out=$(regread 'keys_unsorted' 'reg_has "$2"; echo "reg_has went on"')
 { ! grep -q 'reg_has went on' <<<"$out" && grep -qx 'rc=1' <<<"$out"; } && ok "and reg_has, which reads the fields in the verb's own shell, ends it" || no "reg_has read failure: $out"
 out=$(regread 'has("lifecycle")' 'reg_is "$2" "has(\"lifecycle\")"; echo "reg_is went on rc=$?"')
 { ! grep -q 'reg_is went on' <<<"$out" && grep -qx 'rc=1' <<<"$out"; } && ok "and so does reg_is, never reading a failed read as false" || no "reg_is read failure: $out"
+# (3g) review check and review apply take the patches in one order, that of the bytes of their names (sorted by bytes in review_check.py, LC_ALL=C in apply): a
+# pair of names, numbered 0001 and 0002 in digits of another script (a decimal digit to the check), that a locale of this host sorts the other way round. The
+# check passed the series in its order, and apply in that locale applied the second patch first
+sortpair=$(python3 -I - <<'PY'
+import subprocess
+def order(names, loc):
+    p = subprocess.run(["sort", "-z"], input=b"".join(n.encode() + b"\0" for n in names), capture_output=True, env={"LC_ALL": loc, "PATH": "/usr/bin:/bin"})
+    return [x.decode() for x in p.stdout.split(b"\0") if x] if p.returncode == 0 else None
+locs = subprocess.run(["locale", "-a"], capture_output=True, text=True).stdout.split()
+locs = [l for l in locs if "utf" in l.lower() and not l.lower().startswith(("c.", "posix"))]
+zeros = [0x30, 0x660, 0x6f0, 0x966, 0xff10, 0x10d30, 0x11066, 0x110f0, 0x1d7ce]
+num = lambda z, n: "".join(chr(z + int(d)) for d in "%04d" % n)
+for loc in locs:
+    for za in zeros:
+        for zb in zeros:
+            a, b = num(za, 1) + "-names.patch", num(zb, 2) + "-docs.patch"
+            if order([b, a], "C") == [a, b] and order([a, b], loc) == [b, a]:
+                print("%s\n%s\n%s" % (loc, a, b)); raise SystemExit
+PY
+)
+if [ -z "$sortpair" ]; then ok "(no locale of this host sorts a pair of numbered patch names other than by their bytes: the order of apply is not checked here)"
+else
+  { read -r sloc; read -r sa; read -r sb; } <<<"$sortpair"
+  R18=$(newrun sortloc)
+  mv "$R18"/out/patches/0001-*.patch "$R18/out/patches/$sa" && mv "$R18"/out/patches/0002-*.patch "$R18/out/patches/$sb" || no "(setup) rename the patches of $R18"
+  out=$($DA review check "$R18/out" 2>&1); rc=$?
+  [ $rc = 0 ] || no "(setup) the check of the renamed series ($sa, $sb): rc=$rc $out"
+  out=$(LC_ALL=$sloc $DA review apply "$R18" 2>&1); rc=$?
+  { [ $rc = 0 ] && [ "$(git -C "$A" log --reverse --format=%s "$dev..agent/sortloc")" = "names: accept periods"$'\n'"docs: describe the period rule" ]; } \
+    && ok "review apply in the locale $sloc takes the patches in the order of review check (the bytes of their names)" \
+    || no "apply order in $sloc: rc=$rc $(git -C "$A" log --reverse --format=%s "$dev..agent/sortloc" 2>&1 | tr '\n' '|') $out"
+  git -C "$A" branch -D agent/sortloc >/dev/null 2>&1
+  $DA local clean "$R18" --discard >/dev/null 2>&1 || rm -rf "$R18"
+fi
 # (4) two applies of one run: the second is refused while the first is under way and touches nothing (it used to remove the first one's worktree and branch);
 # the first finishes. The first is held inside, right after its branch and worktree were made, by the shim.
 R12=$(newrun conc); id12=${R12##*/}; rec12=$T/s/apply/$id12.json
