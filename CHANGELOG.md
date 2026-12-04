@@ -11,6 +11,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi import` syncs each file it stores before it renames it into place, and a write that fails (a full disk, the file size limit) removes its temporary file and leaves the file as it was, where it left `FILE.tmpPID` beside it.
 - The install records (`install.json`, `install.d/*.manifest`) and the marshal's allowed signers and acceptance marks are rewritten through a temporary file `.qargi-*.tmp` in their directory that keeps the owner, group, mode and access ACL of the file it replaces (a new one is mode 600), or the write is refused before anything is replaced; a rewrite gave them mode 600 and dropped the ACL.
 - `qargi discover install` of an MCP server whose tools it does not know refuses, naming the file, when the `NAME.tool.json` in the working directory is not the draft it writes (edited by hand since, or another file), and leaves it as it is; it wrote its draft over the edits.
+- `qargi skill accept` and `skill unaccept` keep the owner, group, mode and access ACL of `accepted.json` when they rewrite it (a new one is mode 600), or refuse before anything is replaced; every rewrite reset it to mode 600 and dropped the ACL.
 
 ## [0.3.19] - 2026-12-04
 
