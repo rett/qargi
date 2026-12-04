@@ -4981,6 +4981,20 @@ class Segments(unittest.TestCase):
             self.assertNotIn(BUDGET_REFUSAL, why or "", name)
             self.assertIn("too many directories", why or "", name)
 
+    def test_substitutions_nested_in_double_quotes_are_refused_for_their_depth(self):
+        """subst_close follows a $( inside a double-quoted string into itself: `echo "$(` three thousand times over ran out of Python's stack (RecursionError,
+        refused with a generic message). It counts the depth, and past MAX_NESTED the command is refused for its nesting, as an unquoted one is."""
+        deep = self.J.m.MAX_NESTED
+        for c in ('echo "$(' * 3000, '"$(' * 3000, 'X="$(' * 3000 + "a", 'echo "$( echo "$(' * 1500, 'echo "$(' * (deep + 1) + "x" + ')"' * (deep + 1)):
+            with self.J.budget(READINGS):
+                why = self.J.judge(c)
+            self.assertIn("substitutions nested more than %d deep" % deep, why or "", c[:12])
+        for c in ('echo "$(' * deep + "x" + ')"' * deep, 'echo "$(' * deep):
+            with self.J.budget(READINGS):
+                why = self.J.judge(c)
+            self.assertNotIn("nested more than", why or "", c[:12])
+            self.assertNotIn("exception", why or "", c[:12])
+
     def test_a_command_that_takes_too_long_to_check_is_refused_not_let_through(self):
         with self.J.budget(0):                               # the deadline is the first reading; the next loop reads past it, on any machine
             why = self.J.judge("git status; echo hi; git log %s" % time.time())

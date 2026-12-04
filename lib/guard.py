@@ -1182,12 +1182,15 @@ def name_before(pattern, text, i, end):
     return pattern.search(text, max(lo, s - 1), i)
 
 
-def subst_close(text, j, quoted, pair="()", known=None):
+def subst_close(text, j, quoted, pair="()", known=None, depth=0):
     """The index of the ) that closes the substitution whose ( is at j, or len(text); pair: the brackets counted, () or the {} of ${..} and the [] of $[..].
     quoted: a quoted string inside it is skipped (a bracket in it is text; a $( in a double-quoted one is followed in); else every bracket counts, as
     substitutions() reads them. known: a dict of the closer (or len(text)) of every opening bracket a scan with the same text, quoted and pair passed. The scan
     from a bracket is the same whichever scan reached it, so a bracket in known is skipped with its block, or its answer given, and the text is not read
-    again: subst_held asks at every [ of a line, and a line of subscripts that are never closed was read to its end once per [ (the square of its length)."""
+    again: subst_held asks at every [ of a line, and a line of subscripts that are never closed was read to its end once per [ (the square of its length).
+    depth: the substitutions in double-quoted strings this scan is inside; past MAX_NESTED the command is refused (TooNested), before the stack runs out."""
+    if depth > MAX_NESTED:
+        raise TooNested()
     n, opened, count = len(text), [], 0
     if known is not None and j in known:
         return known[j]
@@ -1212,7 +1215,7 @@ def subst_close(text, j, quoted, pair="()", known=None):
                 if text[j] == "\\":
                     j += 1
                 elif text[j] == "$" and text[j + 1:j + 2] == "(":
-                    j = subst_close(text, j + 1, True)
+                    j = subst_close(text, j + 1, True, depth=depth + 1)
                 j += 1
             j += 1
             continue
