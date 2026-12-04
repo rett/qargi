@@ -314,7 +314,12 @@ refusal changes nothing.
    approved without the push of the site branch too, and one that pushed to other push addresses than the record names (`site_dest`)
    exactly (the addresses the push went to, as they were checked right before it, not origin read again after it). A cut approved with no
    origin is completed by a build on its recorded site branch with no origin (a `release site` run again finds a build that is there already
-   and plans to record the step only). A cut that approved the push but kept only `site_origin` stays pending, because the push addresses
+   and plans to record the step only: it builds the site to check it and makes no commit or push). That record-only retry records the step
+   for the head of the site branch it read, built and named in its token (`site-head`), and holds the branch there from right before the
+   record until the record is written, with an open `git update-ref --stdin` transaction that only verifies the branch at that head (git
+   holds the branch's lock meanwhile, so another run's move of it fails); the transaction is aborted afterwards and changes nothing. A branch
+   that another run moved after it was read leaves the step pending and refuses (`plan-stale`, `site-head`); a branch at that head whose lock
+   another git process holds leaves it pending too, and the verb says so and exits 1. A cut that approved the push but kept only `site_origin` stays pending, because the push addresses
    it approved are unknown. The retry under the cut's token that finds the build on the site branch and on every push address already
    ("nothing to commit") records the step for the head of the site branch it read before the build, and holds the branch there (an open
    `git update-ref --stdin` transaction that verifies it) until the record is written: a branch that another run moved meanwhile leaves the
