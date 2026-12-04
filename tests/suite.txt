@@ -95,7 +95,7 @@ full | par | 300 | 62 | bash tests/test_adopt.sh
 full | par | 1200 | 315 | bash tests/test_flow.sh | lib/feature.sh lib/feature_purpose.py lib/gitflow.sh lib/lib.sh lib/lead_usage.py lib/merged.py lib/owned_refs.py
 # NOT a measurement on the reference machine, an estimate to be re-recorded there at the next whole run: the queue checks (ten more verifies, waits of four seconds by the queue's own clock, two verifies of one name) roughly doubled this step. On the development host the step before the queue took 69s and with it 135s (alone, one after the other); the recorded 65s of the reference machine scaled by 135/69 gives 127s, recorded as 128s in tests/durations.txt, and the budget is that plus a tenth; the timeout is raised to keep the margin.
 full | par | 420 | 141 | bash tests/test_fverify.sh | lib/feature.sh lib/gitflow.sh lib/release.sh lib/history.py lib/suite_queue.sh lib/suite_queue.py
-fast | par | 300 | 2 | bash tests/test_changelog_section.sh | lib/changelog*.sh lib/changelog*.py
+fast | par | 300 | 2 | bash tests/test_changelog_section.sh | lib/changelog*.sh lib/changelog*.py lib/release_layout.py
 fast | par | 300 | 8 | bash tests/test_changelog_renumber.sh | lib/changelog*.sh lib/changelog*.py
 fast | par | 300 | 4 | bash tests/test_verify_env.sh
 full | par | 700 | 105 | bash tests/test_release_preflight.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
@@ -229,7 +229,14 @@ full | par | 800 | 113 | bash tests/test_finish_proof.sh | lib/feature.sh lib/gi
 fast | par | 300 | 1 | python3 tests/test_docs_links.py | README.md CONTRIBUTING.md docs/*
 fast | par | 300 | 1 | python3 tests/test_legacy_lint.py | lib/* tests/legacy-allowlist.txt
 fast | par | 300 | 5 | python3 tests/test_usage_exit.py | lib/*.sh tests/test_usage_exit.py
-full | par | 300 | 82 | shellcheck -x -S warning lib/*.sh lib/conformance/*.sh bin/qargi install.sh tests/*.sh
+# The linter runs as four steps beside each other; together they lint the files the one step did (lib/*.sh lib/conformance/*.sh bin/qargi install.sh
+# tests/*.sh), each file once: tests/test_[!a-q]*.sh takes every test_ file the two before do not, tests/[!t]*.sh the helpers. The one step took about
+# 340 s in a whole run on a loaded host and was stopped at its 300 s limit. Measured alone on this host through the runner at -j 1 (one shellcheck at a time),
+# load average 2 to 6: 75 s, 87 s, 91 s, 84 s. Timeouts about twice the measures; the budgets and durations share the 82 s and 74 s of the one step in proportion.
+full | par | 150 | 18 | shellcheck -x -S warning lib/*.sh lib/conformance/*.sh bin/qargi install.sh
+full | par | 180 | 21 | shellcheck -x -S warning tests/test_[a-l]*.sh
+full | par | 190 | 22 | shellcheck -x -S warning tests/test_[m-q]*.sh
+full | par | 170 | 21 | shellcheck -x -S warning tests/test_[!a-q]*.sh tests/[!t]*.sh
 fast | par | 300 | 19 | bash tests/test_json_plans.sh | bin/qargi lib/jsonplan.py lib/help.py lib/commands.py
 fast | par | 300 | 1 | python3 tests/test_gates.py | lib/gates.py
 full | par | 300 | 64 | bash tests/test_gates.sh | lib/gates.py lib/gitflow.sh lib/feature.sh lib/release.sh lib/project.sh

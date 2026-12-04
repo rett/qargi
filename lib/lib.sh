@@ -193,9 +193,15 @@ reg_load() {
   # of a run are read with one jq the first time one of them is asked for (_reg_fill).
   prog='fromjson? | select(type == "object" and (.run | type) == "string" and (.run | length) > 0) | [.run, tojson]'
   [ -z "${REG_BULK:-}" ] || prog+=" + ($_REG_FIELDS)"
-  r=$(jq -Rr "$prog | @tsv" "$f" 2>/dev/null) || r=''   # a command substitution and a here-string: mapfile reads a pipe a byte at a time, three times slower
+  # a command substitution, split in memory: mapfile reads a pipe a byte at a time, three times slower, and a here-string as long as the registry is written to a
+  # temporary file first, whose write can fail (a full file system, the file size limit) and left no row. A read that fails ends the verb: a registry that
+  # cannot be read is never taken for one with no run in it (a run not found, a run not closed, no scrub declared), and nothing is changed on such a read.
+  r=$(jq -Rr "$prog | @tsv" "$f" 2>/dev/null) || fail "could not read the lead's registry of runs $f: nothing was changed"
   [ -n "$r" ] || return 0
-  mapfile -t ROWS <<<"$r"
+  local IFS=$'\n' -
+  set -f
+  # shellcheck disable=SC2206  # the split is the point: a line break is the only separator (IFS) and no pattern is expanded (set -f); no row is empty
+  ROWS=($r)
   for i in "${!ROWS[@]}"; do
     r=${ROWS[i]%%$'\t'*}; PATHS[i]=${r//\\\\/\\}
   done
