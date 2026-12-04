@@ -311,7 +311,8 @@ reg_is() { local v; v=$(reg_json "$1" "$2") || fail "nothing was changed"; [ "$v
 # STAGE_DIR is controlled by the lead. A staged file in the directory of FILE is renamed over it. One in another directory (the lead's state, for a FILE in a run
 # directory, which may be on another filesystem, where mv copies into FILE itself and a copy cut off leaves FILE partial for a retry to trust) is published by
 # a copy into a temporary file in the directory of FILE, synced, checked and renamed over FILE within that directory, then its directory synced: FILE is the
-# old file or the new one whole, never a part. The staged file is kept until that rename succeeded (an apply killed meanwhile leaves it in its lock directory).
+# old file or the new one whole, never a part. The staged file is removed only once the rename succeeded, or by the exit trap when the rewrite fails (both
+# temporary files, FILE left as it was); a process killed meanwhile leaves it (an apply's in its lock directory, which the next apply or clean removes).
 # fw_line TEXT writes TEXT and one line feed. A failed write ends the rewrite.
 file_rewrite() {
   local f=$1 stage_dir=$2 candidate flags=$-; shift 2
