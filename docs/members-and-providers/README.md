@@ -71,7 +71,8 @@ command shows on its input in place of the replacement string.
 
 A program handed to an interpreter as text (`perl -e`, `ruby -e`, `python -c`, an `awk` program, a `sed` script) is
 read for the commands it runs (`system`, backticks, a pipe, `subprocess`, awk's `system()` and `|`, sed's `e`), each
-judged in the same way, and for the files it writes or removes (`open` for writing, `unlink`, `shutil`, awk's
+judged in the same way (a command the program writes into, such as awk's `print | "sh"`, as one fed by text the guard
+cannot read, so a shell there is refused), and for the files it writes or removes (`open` for writing, `unlink`, `shutil`, awk's
 `print > FILE`, sed's `w`), each judged as the shell command that does the same. When such a command or file is not
 written out in the program (a variable, an interpolated string, code the program builds), the program is refused; a
 program that runs and writes nothing, such as `awk '{print $1}'`, is not.
