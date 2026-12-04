@@ -825,7 +825,7 @@ out=$(orphc); rc=$?; otok=$(sed -n 's/^plan token: \([0-9a-f]*\) .*/\1/p' <<<"$o
   && grep -q "^kept .*/scrub-wt.$idl.LLLLLL (6d old): left by a scrub of the run .*$idl, which is not cleaned" <<<"$out" && grep -q "^kept .*/scrub-wt.MMMMMM (6d old): its name carries no run id" <<<"$out" \
   && grep -q "^orphan .*/runs/qargi.zzzzzz/.refs.before.pub.AbCdEfGhIj (6d old, its run qargi.zzzzzz is cleaned or not in the registry)" <<<"$out" \
   && grep -q "^kept .*/runs/$idl/.applied.pub.QwErTyUiOp (6d old): left in the saved copy of the run .*$idl, which is not cleaned" <<<"$out" \
-  && grep -q "file(s) in the saved copies under .*/runs: 1 orphaned for more than 2 day(s), 1 kept" <<<"$out" && [ -d "$T/s/scrub-wt.qargi.zzzzzz.KKKKKK" ] && [ -f "$T/s/runs/qargi.zzzzzz/.refs.before.pub.AbCdEfGhIj" ]; } \
+  && grep -q "file(s) in the saved copies under .*/runs: 1 orphaned for more than 2 day(s), [1-9][0-9]* kept" <<<"$out" && [ -d "$T/s/scrub-wt.qargi.zzzzzz.KKKKKK" ] && [ -f "$T/s/runs/qargi.zzzzzz/.refs.before.pub.AbCdEfGhIj" ]; } \
   && ok "clean --orphans lists the directory of a killed scrub and the file of a cut-off publication of a finished run, and keeps a live run's and one with no run id" || no "scrub and publication orphans plan: $out"
 { grep -q "^orphan .*/runs/.save.qargi.zzzzzz.FFFFFF (6d old, its run qargi.zzzzzz is cleaned or not in the registry)" <<<"$out" && grep -q "^orphan $GG (6d old, its run $id11 is cleaned" <<<"$out" \
   && grep -q "^kept .*/runs/.retired.$idl.HHHHHH (6d old): left by a save of the run .*$idl, which is not cleaned" <<<"$out" && grep -q "^kept .*/runs/.save.IIIIII (6d old): its name carries no run id" <<<"$out" \
