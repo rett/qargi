@@ -13,7 +13,8 @@ Answers, under `site` in the project's answers file (all optional; nothing happe
   release_site.py problems AF                print the problems of the `site` answers; exit 1 if there are any
   release_site.py config AF                  print "enabled<TAB>branch<TAB>config<TAB>pages"; exit 1 with the problems
   release_site.py lead-only                  exit 2 in a member run or when QARGI_NESTED is set
-  release_site.py set-release FILE VERSION   set "release" in the site.json FILE to VERSION (rewritten only when it differs)
+  release_site.py set-release FILE VERSION   set "release" in the site.json FILE to VERSION (rewritten only when it differs, whole or not at all:
+                                             release_layout.write_whole, which keeps the file's owner, group, mode and extended attributes)
   release_site.py next AF METHODOLOGY VER    print "next: ..." for each after_release step of the methodology whose answer is true
 """
 import json, os, re, sys
@@ -80,7 +81,9 @@ def load(af):
 
 
 def set_release(path, version):
-    """Set "release" in the site.json at path; the file is rewritten only when the value differs. Returns True when it changed."""
+    """Set "release" in the site.json at path; the file is rewritten only when the value differs, and then whole or not at all (release_layout.write_whole:
+    a temporary file in the same directory, synced and renamed over it, with the owner, group, mode and extended attributes of the file kept; a write that
+    fails ends the command with exit 1 and leaves the file as it was). Returns True when it changed."""
     if not VERSION_RE.match(version):
         raise ValueError("%r is not a version like 0.1.1" % version)
     with open(path, encoding="utf-8") as f:
@@ -90,8 +93,8 @@ def set_release(path, version):
     if data.get("release") == version:
         return False
     data["release"] = version
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    import release_layout
+    release_layout.write_whole(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return True
 
 

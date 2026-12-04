@@ -34,6 +34,17 @@ chk "site.config under the built folder"    1 '.repo.detached=["gh-pages"] | .si
 chk "site: an unknown key"                  1 '.repo.detached=["gh-pages"] | .site={enabled:true, out:"docs"}'
 chk "site: not an object"                   1 '.site=true'
 
+# --- set-release rewrites the site.json whole or not at all: under a file size limit (RLIMIT_FSIZE, ulimit -f 1: 1 KiB) that the new text passes, the file is as
+# it was, no temporary file is left and the command exits 1 naming the file (a write in place emptied the file first and left it cut short); without the limit the
+# new file has the release and keeps the mode of the file it replaces
+SJ=$T/sj; mkdir -p "$SJ"; jq -n '{release: "0.1.0", title: "demo", pad: ("x" * 3000)}' > "$SJ/site.json"; chmod 640 "$SJ/site.json"; cp "$SJ/site.json" "$T/sj.orig"
+out=$( (trap '' XFSZ; ulimit -f 1; exec python3 -I "$ROOT/lib/release_site.py" set-release "$SJ/site.json" 0.2.0) 2>&1); rc=$?
+[ $rc = 1 ] && cmp -s "$SJ/site.json" "$T/sj.orig" && grep -q "could not write .*site.json" <<<"$out" && [ -z "$(find "$SJ" -name '.qargi-*')" ] \
+  && ok "set-release under a file size limit: site.json is as it was, no temporary file is left, and the command says it could not write it" \
+  || no "set-release under RLIMIT_FSIZE: rc=$rc $out; $(wc -c < "$SJ/site.json") bytes; $(ls -A "$SJ")"
+python3 -I "$ROOT/lib/release_site.py" set-release "$SJ/site.json" 0.2.0 && [ "$(jq -r .release "$SJ/site.json")" = 0.2.0 ] && [ "$(stat -c %a "$SJ/site.json")" = 640 ] \
+  && [ "$(jq -r .pad "$SJ/site.json")" = "$(jq -r .pad "$T/sj.orig")" ] && ok "set-release writes the release into site.json and keeps its mode" || no "set-release: $(stat -c %a "$SJ/site.json") $(jq -c .release "$SJ/site.json")"
+
 # --- a repository: 0.5.0 on master with the tool's lib (the site generator reads its commands.py), develop ahead with a change; an orphan
 # gh-pages with the hand pages; the main checkout rests on the parking branch
 R=$T/sitepub; git init -q -b master "$R"

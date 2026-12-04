@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- `qargi release site` writes the release into the site branch's `site.json` whole or not at all, through a temporary file renamed over it that keeps the file's owner, group, mode and extended attributes: a write that failed (a full disk, a file size limit) left the file cut short, and now leaves it as it was and exits 1 naming it.
+
 ## [0.3.19] - 2026-12-04
 
 ### Fixed
