@@ -8,6 +8,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - `qargi release site` writes the release into the site branch's `site.json` whole or not at all, through a temporary file renamed over it that keeps the file's owner, group, mode and extended attributes: a write that failed (a full disk, a file size limit) left the file cut short, and now leaves it as it was and exits 1 naming it.
+- `qargi changelog renumber` and the numbered-items check of `feature sync` and `feature finish` read the fenced code blocks of the unreleased section as the changelog headings are read (CommonMark: a fence closes only with the same character, at least as many, and one opened in a list item ends with the item): a line of three backticks inside a fence of four, or a fence of tildes, flipped the reading, so an item inside a fence was numbered and one after it was missed.
 
 ## [0.3.19] - 2026-12-04
 
