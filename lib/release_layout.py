@@ -180,32 +180,37 @@ def find_unreleased(text, template):
 LINE_RE = re.compile(r"[^\n]*\n|[^\n]+\Z")   # a line with its line ending, as `^...$` with re.M reads the text
 
 
-def is_fence(line):
-    """A line that opens or closes a fenced code block (one that starts with ```, after spaces): the headings inside one are examples, not headings."""
-    return line.lstrip(" ").startswith("```")
+FENCE_RE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")   # a fence line as CommonMark reads it: up to three spaces, then three or more backticks or tildes
+
+
+def lines_outside_fences(t):
+    """The lines of t (matches of LINE_RE, so the offsets are t's own) that are outside fenced code blocks, as CommonMark reads them: a fence opens with three or
+    more backticks or tildes after at most three spaces (a backtick fence whose rest holds a backtick is no fence) and closes with a line of the same character, at
+    least as many, after at most three spaces and with nothing but spaces after them; one that is not closed runs to the end. The fence lines themselves are left
+    out too. A line indented four spaces or more is indented code, never a fence."""
+    fence = None   # (character, length) of the open fence
+    for m in LINE_RE.finditer(t):
+        f = FENCE_RE.match(m.group(0).rstrip("\r\n"))
+        if fence is None:
+            if f and not (f.group(1)[0] == "`" and "`" in f.group(2)):
+                fence = (f.group(1)[0], len(f.group(1)))
+                continue
+            yield m
+        elif f and f.group(1)[0] == fence[0] and len(f.group(1)) >= fence[1] and not f.group(2).strip(" \t"):
+            fence = None
 
 
 def section_end(rest, lvl):
     """The index in rest (the text after a heading outside a fenced code block) of the next heading of level lvl or above outside a fenced code block, or the end."""
-    fenced = False
-    for m in LINE_RE.finditer(rest):
-        if is_fence(m.group(0)):
-            fenced = not fenced
-        elif not fenced and re.match(r"#{1,%d} " % lvl, m.group(0)):
+    for m in lines_outside_fences(rest):
+        if re.match(r"#{1,%d} " % lvl, m.group(0)):
             return m.start()
     return len(rest)
 
 
 def headings_of_level(t, lvl):
-    """(offset, line) of each heading of exactly level lvl, in order, leaving out the lines inside a fenced code block (a line that starts with ```)."""
-    out, pos, fenced = [], 0, False
-    for line in t.splitlines(True):
-        if is_fence(line):
-            fenced = not fenced
-        elif not fenced and line.startswith("#" * lvl + " "):
-            out.append((pos, line.rstrip("\r\n")))
-        pos += len(line)
-    return out
+    """(offset, line) of each heading of exactly level lvl, in order, leaving out the lines inside a fenced code block (lines_outside_fences)."""
+    return [(m.start(), m.group(0).rstrip("\r\n")) for m in lines_outside_fences(t) if m.group(0).startswith("#" * lvl + " ")]
 
 
 def add_released_heading(t, released, lvl, rel_template, nl="\n"):
@@ -270,11 +275,8 @@ def released_span(t, rel, ver):
     """(start of the heading, end of the heading line, end of the section) of the released section of ver in t, or None. The heading and the end of the
     section are looked for outside fenced code blocks (a heading in an example is neither), and the offsets are those of t itself, line endings included."""
     pat = re.compile(heading_re(rel, ver))
-    fenced = False
-    for m in LINE_RE.finditer(t):
-        if is_fence(m.group(0)):
-            fenced = not fenced
-        elif not fenced and pat.match(m.group(0)):
+    for m in lines_outside_fences(t):
+        if pat.match(m.group(0)):
             return m.start(), m.end(), m.end() + section_end(t[m.end():], level(rel))
     return None
 
