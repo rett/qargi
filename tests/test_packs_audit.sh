@@ -176,7 +176,7 @@ jq -e --arg h "$H" --arg p "$CS/risky" '.projects.alpha.risky | .sha256 == $h an
   && jq -e '.user == {}' "$ACC" >/dev/null && ok "the record holds the content hash, path, approval text and time, under the project" || no "record: $(cat "$ACC")"
 tail -1 "$T/s/audit.log" | jq -e '.verb=="skill-accept" and .approved=="read it, fine"' >/dev/null && ok "accept is audit-logged with the approval text" || no "audit: $(tail -1 "$T/s/audit.log")"
 [ "$(st risky)" = accepted ] && ok "the skill is accepted afterwards" || no "state: $(line risky)"
-ls "$T/c/packs"/.accepted.*.tmp >/dev/null 2>&1 && no "a temporary file was left" || ok "no temporary file is left behind"
+ls "$T/c/packs"/.qargi-*.tmp >/dev/null 2>&1 && no "a temporary file was left" || ok "no temporary file is left behind"
 [ "$(st risky beta)" = accepted ] && no "the project acceptance reached beta" || ok "the acceptance is for the project only"
 chk >/dev/null; [ "$?" = 0 ] && ok "an accepted skill does not fail check" || no "check fails on accepted"
 [ "$sbefore" = "$(snap "$HOME/.claude/settings.json")" ] && ok "accept never writes a settings file" || no "accept changed settings"
@@ -364,9 +364,9 @@ $PYA store accept "$ACC" project alpha mine aaaaaaaaaaaaaaaa "$CS/mine" x 2026-0
 $PYA store accept "$ACC" project alpha mine aaaaaaaaaaaaaaaa "$CS/mine" "$(printf 'approved %.0s' {1..150})" 2026-01-01T00:00:00Z >/dev/null 2>&1
 cp "$ACC" "$T/acc.before"
 out=$( (trap '' XFSZ; ulimit -f 1; $PYA store accept "$ACC" project beta mine aaaaaaaaaaaaaaaa "$CS/mine" x 2026-01-01T00:00:00Z) 2>&1); rc=$?
-{ [ $rc != 0 ] && [ "$(stat -c %s "$ACC")" -gt 1024 ] && cmp -s "$ACC" "$T/acc.before" && grep -q "cannot write $ACC" <<<"$out" && [ -z "$(find "$T/c/packs" -maxdepth 1 -name '.accepted*')" ]; } \
+{ [ $rc != 0 ] && [ "$(stat -c %s "$ACC")" -gt 1024 ] && cmp -s "$ACC" "$T/acc.before" && grep -q "cannot write $ACC" <<<"$out" && [ -z "$(find "$T/c/packs" -maxdepth 1 -name '.qargi-*')" ]; } \
   && ok "a store that hits the file size limit fails, keeps accepted.json byte for byte and leaves no temporary file" \
-  || no "store size limit: rc=$rc $out; $(cmp "$ACC" "$T/acc.before" 2>&1); $(find "$T/c/packs" -maxdepth 1 -name '.accepted*')"
+  || no "store size limit: rc=$rc $out; $(cmp "$ACC" "$T/acc.before" 2>&1); $(find "$T/c/packs" -maxdepth 1 -name '.qargi-*')"
 rm -f "$ACC"
 
 # --- text a hand-edited accepted.json puts in the unaccept plan has no control character; a name is a name only in full

@@ -45,9 +45,9 @@ setcl "${HEAD0}### Added\n1. a\n1. b (item 1)\n\n$(for i in $(seq 60); do printf
 cp "$W/CHANGELOG.md" "$T/before.md"
 out=$( (trap '' XFSZ; ulimit -f 1; cd "$W" && $C renumber) 2>&1); rc=$?
 { [ $rc != 0 ] && [ "$(stat -c %s "$W/CHANGELOG.md")" -gt 1024 ] && cmp -s "$W/CHANGELOG.md" "$T/before.md" && grep -q "cannot write .*CHANGELOG.md" <<<"$out" \
-  && [ -z "$(find "$W" -maxdepth 1 -name '.CHANGELOG.md.*')" ]; } \
+  && [ -z "$(find "$W" -maxdepth 1 -name '.qargi-*')" ]; } \
   && ok "a renumber that hits the file size limit fails, keeps the changelog byte for byte and leaves no temporary file" \
-  || no "size limit: rc=$rc $out; $(cmp "$W/CHANGELOG.md" "$T/before.md" 2>&1); $(find "$W" -maxdepth 1 -name '.CHANGELOG.md.*')"
+  || no "size limit: rc=$rc $out; $(cmp "$W/CHANGELOG.md" "$T/before.md" 2>&1); $(find "$W" -maxdepth 1 -name '.qargi-*')"
 # the rewrite replaces the file as a write in place would: a changelog the caller may not write is refused (the directory is writable), and the group
 # and the owner are kept, or the rewrite is refused before anything is replaced
 dupcl() { setcl "${HEAD0}### Added\n1. a\n1. b (item 1)\n"; cp "$W/CHANGELOG.md" "$T/before.md"; }
@@ -82,6 +82,13 @@ sys.exit(CN.main(["renumber", sys.argv[2], sys.argv[3]]))' "$PWD/lib" "$W/CHANGE
   { [ $rc = 3 ] && cmp -s "$W/CHANGELOG.md" "$T/before.md" && grep -q "cannot write .*CHANGELOG.md: .*owner" <<<"$out" && [ -z "$(find "$W" -maxdepth 1 -name '.qargi-*')" ]; } \
     && ok "a changelog whose owner a replacement cannot keep is refused before anything is replaced" || no "other owner: rc=$rc $out"
 else ok "(running as root: the other-owner case is skipped)"; fi
+# the temporary name does not grow with the file's: a changelog that is a link to a file whose name is 250 bytes long is renumbered
+mkdir -p "$T/long"; L=$T/long/$(printf 'c%.0s' {1..250})
+dupcl; mv "$W/CHANGELOG.md" "$L"; ln -s "$L" "$W/CHANGELOG.md"
+out=$(inwt $C renumber 2>&1); rc=$?
+{ [ $rc = 0 ] && [ -L "$W/CHANGELOG.md" ] && grep -qx '2\. b (item 2)' "$L" && [ -z "$(find "$T/long" -name '.qargi-*')" ]; } \
+  && ok "a changelog with a 250-byte name (through a link) is renumbered: the temporary name is bounded" || no "long name: rc=$rc $out"
+rm -f "$W/CHANGELOG.md"; mv "$L" "$W/CHANGELOG.md"
 
 setcl "${HEAD0}- 1. dash item\n- 1. its twin (item 1)\n  - 7. indented, not an item\n\`\`\`\n1. inside a fence\n\`\`\`\n1. third\n"
 inwt $C renumber >/dev/null 2>&1

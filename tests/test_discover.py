@@ -348,7 +348,7 @@ class Install(Env):
     def assert_kept(self, r, path, before):
         self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.rd(path), before)
-        self.assertEqual([n for n in os.listdir(os.path.dirname(path)) if n.startswith("." + os.path.basename(path))], [])
+        self.assertEqual([n for n in os.listdir(os.path.dirname(path)) if n.startswith(".qargi-")], [])
         self.assertIn("cannot write %s" % path, r.stderr)
 
     def test_an_agent_tool_edit_that_hits_the_file_size_limit_keeps_the_definition(self):
@@ -394,6 +394,15 @@ class Install(Env):
         self.assertIn("owner", r.stdout)
         self.assertEqual(self.rd(self.agent), "kept\n")
         self.assertEqual([n for n in os.listdir(self.t) if n.startswith(".")], [])
+
+    def test_a_file_with_a_long_name_is_written(self):
+        """The temporary name of the writer does not grow with the file's: a draft whose name is 255 bytes long is written, and nothing is left."""
+        path = os.path.join(self.t, "x" * 245 + ".tool.json")
+        code = "import sys\nsys.path.insert(0, sys.argv[1])\nimport packs_render as PR\nPR.write_whole(sys.argv[2], '{}\\n')\n"
+        r = subprocess.run([sys.executable, "-I", "-c", code, os.path.join(ROOT, "lib"), path], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.rd(path), "{}\n")
+        self.assertEqual([n for n in os.listdir(self.t) if n.startswith(".qargi-")], [])
 
 
 class ShippedCatalog(unittest.TestCase):

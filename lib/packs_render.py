@@ -94,7 +94,7 @@ def write_whole(path, data, mode=None, keep=True):
             mask = os.umask(0)
             os.umask(mask)
             mode = 0o666 & ~mask
-    fd, tmp = tempfile.mkstemp(prefix="." + os.path.basename(path) + ".", suffix=".tmp", dir=d)
+    fd, tmp = tempfile.mkstemp(prefix=".qargi-", suffix=".tmp", dir=d)   # a bounded name: the file's own may be 255 bytes long
     try:
         if st is not None and keep:
             have = os.fstat(fd)

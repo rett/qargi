@@ -41,7 +41,7 @@ def write_whole(path, text):
     real = os.path.realpath(path)
     st = os.stat(real)
     os.close(os.open(real, os.O_WRONLY))
-    fd, tmp = tempfile.mkstemp(prefix="." + os.path.basename(real) + ".", suffix=".tmp", dir=os.path.dirname(real))
+    fd, tmp = tempfile.mkstemp(prefix=".qargi-", suffix=".tmp", dir=os.path.dirname(real))   # a bounded name: the file's own may be 255 bytes long
     try:
         keep_owner(fd, st)
         os.fchmod(fd, st.st_mode & 0o7777)
