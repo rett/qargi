@@ -24,53 +24,91 @@ if [ "${1:-}" = check ] && [ -n "${QARGI_MEMBER_RUN:-}" ]; then export DA_NOSETU
 . "$(dirname "$0")/lib.sh"
 git() { command git "$@" 7>&-; }
 
-# member_call -> 0 when this call is a member's, 1 when it is the lead's. A member started by `qargi local run` carries QARGI_MEMBER_RUN; one that works in the lead's
-# own session (no local run) does not, so the call also counts as a member's when its current directory is in a run `qargi local prepare` made (the clone, OUT or the
-# run directory: marshal_refs.in_member_run) or in the TMP the lead's registry names for a run. A test that cannot be made counts as a member's: the lead-only effects
-# of a check (the lease, the history, the scrub) are skipped, never done on a doubt.
+# member_call -> 0 when this call is a member's, 1 when it is the lead's, 2 when that cannot be told. A member started by `qargi local run` carries QARGI_MEMBER_RUN;
+# one that works in the lead's own session (no local run) does not, so the call also counts as a member's when its current directory is in a run `qargi local prepare`
+# made (the clone, OUT or the run directory: marshal_refs.in_member_run) or in the TMP the lead's registry names for a run. A test that cannot be made (a read of the
+# registry, a TMP that cannot be resolved, a test that does not run) is 2, which the caller refuses (member_call_refuse): never the lead's on a doubt, and never a
+# member's check passed on a read that failed. The in-run test answers "not in a run" with its own status, 10: python's own failures (an import or runtime
+# error exits 1) are never read as that answer.
 member_call() {
-  local mrc=0 here t
+  local mrc=0 here t tmps
+  local -a tl=()
   [ -z "${QARGI_MEMBER_RUN:-}" ] || return 0
-  python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 1)' "$(dirname "$0")" 2>/dev/null || mrc=$?
-  [ "$mrc" = 1 ] || return 0
-  here=$(pwd -P 2>/dev/null) || return 0
+  python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 10)' "$(dirname "$0")" 2>/dev/null || mrc=$?
+  case $mrc in 0) return 0;; 10) ;; *) return 2;; esac
+  here=$(pwd -P 2>/dev/null) || return 2
   [ -f "$DA_STATE/local-runs.jsonl" ] || return 1
-  while IFS= read -r t; do
-    t=$(readlink -m -- "$t" 2>/dev/null) && [ -n "$t" ] || continue
+  # the TMPs of the registry, read whole first and split in memory (a here-string longer than a pipe goes through a temporary file, whose write can fail and
+  # leave no TMP to compare): a read that fails is a test that cannot be made, never a registry with no TMP in it
+  tmps=$(jq -Rr 'fromjson? | select(type == "object") | .tmpdir | strings | select(startswith("/"))' "$DA_STATE/local-runs.jsonl" 2>/dev/null) || return 2
+  local IFS=$'\n' -
+  set -f
+  # shellcheck disable=SC2206  # the split is the point: a line break is the only separator (IFS) and no pattern is expanded (set -f)
+  tl=($tmps)
+  for t in ${tl[@]+"${tl[@]}"}; do
+    t=$(readlink -m -- "$t" 2>/dev/null) && [ -n "$t" ] || return 2
     case $here in "$t"|"$t"/*) return 0;; esac
-  done < <(jq -Rr 'fromjson? | select(type == "object") | .tmpdir | strings | select(startswith("/"))' "$DA_STATE/local-runs.jsonl" 2>/dev/null)
+  done
   return 1
 }
+# member_call_refuse VERB: the refusal of a call member_call cannot classify (status 2); nothing was done
+member_call_refuse() { fail "$1: cannot tell whether this call is a member's or the lead's (the lead's registry of runs or its TMP directories cannot be read): nothing was done"; }
 
 # scrub_declared RUN -> 0 when the lead's registry holds, for the run, a take-in scrub (review.scrub) or a trailer policy (review.trailer_policy reject).
 # The answers are the copy `local prepare` took into the registry, never the stored project's file; a run with no copy has none.
 # SCRUB_CMD gets the command (a JSON string or list of words), SCRUB_TRAILERS the policy, SCRUB_EXTRA the trailer keys review.reject_trailers adds to the
-# built-in two (a JSON list of strings; they count only under the policy reject).
+# built-in two (a JSON list of strings; they count only under the policy reject). Each read is checked: one that fails declares a scrub that fails (SCRUB_ERR
+# says which read, and scrub_in fails on it before anything else), never a run with no scrub.
 scrub_declared() {
-  local a
-  SCRUB_CMD='' SCRUB_TRAILERS=none SCRUB_EXTRA='[]'
+  local a rr
+  SCRUB_CMD='' SCRUB_TRAILERS=none SCRUB_EXTRA='[]' SCRUB_ERR=''
   reg_load; reg_has "$1" || return 1
-  a=$(reg_json "$1" 'if (.answers | type) == "object" then .answers else empty end'); [ -n "$a" ] || return 1
-  SCRUB_CMD=$(jq -c '(.review? // {}) | objects | .scrub // empty' <<<"$a" 2>/dev/null) || SCRUB_CMD=''
-  SCRUB_TRAILERS=$(jq -r '(.review? // {}) | objects | .trailer_policy // "none"' <<<"$a" 2>/dev/null) || SCRUB_TRAILERS=none
+  reg_rp rr "$1" || return 1
+  a=$(jq -c 'if (.answers | type) == "object" then .answers else empty end' <<<"${LRUNS[$rr]}" 2>/dev/null) \
+    || { SCRUB_ERR="could not read the answers of the run in the lead's registry"; return 0; }
+  [ -n "$a" ] || return 1
+  SCRUB_CMD=$(jq -c '(.review? // {}) | objects | .scrub // empty' <<<"$a" 2>/dev/null) || { SCRUB_ERR="could not read review.scrub of the run"; return 0; }
+  SCRUB_TRAILERS=$(jq -r '(.review? // {}) | objects | .trailer_policy // "none"' <<<"$a" 2>/dev/null) || { SCRUB_ERR="could not read review.trailer_policy of the run"; return 0; }
   SCRUB_EXTRA=$(jq -c '(.review? // {}) | objects | .reject_trailers // [] | if type == "array" then . else ["?"] end' <<<"$a" 2>/dev/null) || SCRUB_EXTRA='["?"]'
   [ -n "$SCRUB_CMD" ] || [ "$SCRUB_TRAILERS" = reject ]
 }
-# scrub_trailer_hit MESSAGE -> prints "LINE:TEXT<TAB>WHY" for the first line of the commit message that the trailer policy rejects (the built-in two: a co-author
-# and a generated-with trailer; then each key of review.reject_trailers, a trailer key of letters, digits and hyphens where * stands for any run of them), the
-# line counted from the first line of the message; prints nothing when none is. A key that is no such thing is not guessed at: it is a hit that says so.
+# scrub_trailer_hit FILE -> prints "LINE:TEXT<TAB>WHY" for the first line of the commit message in FILE that the trailer policy rejects (the built-in two: a
+# co-author and a generated-with trailer; then each key of review.reject_trailers, a trailer key of letters, digits and hyphens where * stands for any run of them),
+# the line counted from the first line of the message; prints nothing when none is. A key that is no such thing is not guessed at: it is a hit that says so.
+# Returns 1 when the message cannot be read, 2 when the keys cannot be read: grep reads the file (a here-string longer than a pipe goes through a temporary file,
+# whose write can fail), its status 1 alone is "no match" and any other is a read that failed; jq reads the keys from a pipe, its status checked, and they are
+# split in memory. A read that failed never means no trailer.
 scrub_trailer_hit() {
-  local hit k ere
-  hit=$(grep -inE -m1 '^[^[:alnum:]]*(co-authored-by[[:space:]]*:|generated[ -](with|by)([^[:alnum:]]|$))' <<<"$1" || true)
-  if [ -n "$hit" ]; then printf '%s\treview.trailer_policy is reject\n' "$hit"; return 0; fi
-  while IFS= read -r k; do
-    [ -n "$k" ] || continue
+  local hit k ere keys grc
+  local -a kl=()
+  [ -f "$1" ] && [ -r "$1" ] || return 1
+  grc=0; hit=$(grep -inE -m1 '^[^[:alnum:]]*(co-authored-by[[:space:]]*:|generated[ -](with|by)([^[:alnum:]]|$))' -- "$1") || grc=$?
+  case $grc in 0) printf '%s\treview.trailer_policy is reject\n' "$hit"; return 0;; 1) ;; *) return 1;; esac
+  keys=$(set -o pipefail; printf '%s\n' "$SCRUB_EXTRA" | jq -r '.[]? | tostring' 2>/dev/null) || return 2
+  local IFS=$'\n' -
+  set -f
+  # shellcheck disable=SC2206  # the split is the point: a line break is the only separator (IFS) and no pattern is expanded (set -f)
+  kl=($keys)
+  for k in ${kl[@]+"${kl[@]}"}; do
     if ! [[ $k =~ ^[A-Za-z0-9*-]+$ ]]; then printf '1:%s\treview.reject_trailers has an entry that is no trailer key\n' "$k"; return 0; fi
     ere=${k//\*/[A-Za-z0-9-]*}
-    hit=$(grep -inE -m1 "^[^[:alnum:]]*($ere)[[:space:]]*:" <<<"$1" || true)
-    if [ -n "$hit" ]; then printf '%s\treview.reject_trailers names %s\n' "$hit" "$k"; return 0; fi
-  done < <(jq -r '.[]? | tostring' <<<"$SCRUB_EXTRA" 2>/dev/null)
+    grc=0; hit=$(grep -inE -m1 "^[^[:alnum:]]*($ere)[[:space:]]*:" -- "$1") || grc=$?
+    case $grc in 0) printf '%s\treview.reject_trailers names %s\n' "$hit" "$k"; return 0;; 1) ;; *) return 1;; esac
+  done
   return 0
+}
+# patch_list VAR DIR -> VAR holds the regular files *.patch directly in DIR, sorted (find -print0 | sort -z, a name with a space or a line break in it stays one
+# name); returns 1 when find or sort fails: a list read in part, or not at all, is never taken for the whole (the caller refuses, with nothing changed)
+patch_list() {
+  local -n _pl=$1
+  local _p _fd _pid _rc=0
+  _pl=()
+  exec {_fd}< <(set -o pipefail; find "$2" -maxdepth 1 -name '*.patch' -type f -print0 | sort -z) || return 1
+  _pid=$!
+  while IFS= read -r -d '' _p; do _pl+=("$_p"); done <&"$_fd"
+  exec {_fd}<&-
+  wait "$_pid" || _rc=1
+  return "$_rc"
 }
 # scrub_first_lines TEXT -> the first three non-empty lines of TEXT on one line, joined with ' | ', control characters dropped, at most 300 characters
 scrub_first_lines() {
@@ -89,8 +127,9 @@ scrub_run() {
   return "$rc"
 }
 scrub_in() {
-  local run=$1 out=$2 tmp=$3 files=$4 repo base sha tip c hit why text rc=0 p
+  local run=$1 out=$2 tmp=$3 files=$4 repo base sha tip c hit why text rc=0 p revs msg
   local -a patches=() cmd
+  [ -z "${SCRUB_ERR:-}" ] || { echo "scrub: FAIL $SCRUB_ERR"; return 1; }
   repo=$(reg_get "$run" repo); base=$(reg_get "$run" base)
   [ -n "$repo" ] || { echo "scrub: FAIL the registry names no local repository for the run"; return 1; }
   if [ "$(reg_json "$run" 'has("lifecycle")')" = true ]; then
@@ -100,7 +139,7 @@ scrub_in() {
   [ -n "$sha" ] || sha=$(git -C "$files/bare.git" rev-parse -q --verify "refs/heads/$base" 2>/dev/null || true)
   fi
   if [ -z "$sha" ] || ! git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null; then echo "scrub: FAIL cannot tell the run's base commit (branch '$base')"; return 1; fi
-  while IFS= read -r -d '' p; do patches+=("$p"); done < <(find "$out/patches" -maxdepth 1 -name '*.patch' -type f -print0 2>/dev/null | sort -z)
+  patch_list patches "$out/patches" 2>/dev/null || { echo "scrub: FAIL could not list the patches of $out/patches"; return 1; }
   if ! { git clone -q --shared --no-checkout -- "$repo" "$tmp/t" && git -C "$tmp/t" -c advice.detachedHead=false checkout -q --detach "$sha"; } >/dev/null 2>&1; then
     echo "scrub: FAIL could not make a temporary checkout of ${sha:0:12}"; return 1
   fi
@@ -111,31 +150,69 @@ scrub_in() {
       echo "scrub: FAIL $(basename "$p") does not apply on ${sha:0:12}"; return 1
     fi
   done
-  tip=$(git -C "$tmp/t" rev-parse HEAD)
+  tip=$(git -C "$tmp/t" rev-parse --verify -q HEAD) || { echo "scrub: FAIL could not read the tip of the applied series"; return 1; }
   if [ "$SCRUB_TRAILERS" = reject ]; then
-    while IFS= read -r c; do
-      hit=$(scrub_trailer_hit "$(git -C "$tmp/t" log -1 --format=%B "$c")")
+    # the commits are listed whole, and each message is read, before a verdict: a list or a message that cannot be read fails the scrub, never passes as empty
+    revs=$(git -C "$tmp/t" rev-list --reverse "$sha..$tip") \
+      || { echo "scrub: FAIL could not list the commits of the series (${sha:0:12}..${tip:0:12}) for the trailer policy"; return 1; }
+    local -a rl=()
+    local hrc
+    local IFS=$'\n' -
+    set -f
+    # shellcheck disable=SC2206  # the split is the point, in memory: a line break is the only separator (IFS) and no pattern is expanded (set -f)
+    rl=($revs)
+    set +f; IFS=$' \t\n'
+    for c in ${rl[@]+"${rl[@]}"}; do
+      # the message goes to a file of the lead's (the scrub's directory), its write checked, and grep reads that file
+      git -C "$tmp/t" log -1 --format=%B "$c" > "$tmp/message" || { echo "scrub: FAIL could not read the message of ${c:0:12} for the trailer policy"; return 1; }
+      hrc=0; hit=$(scrub_trailer_hit "$tmp/message") || hrc=$?
+      case $hrc in
+        0) ;;
+        2) echo "scrub: FAIL could not read review.reject_trailers for the trailer policy"; return 1;;
+        *) echo "scrub: FAIL could not read the message of ${c:0:12} for the trailer policy"; return 1;;
+      esac
       if [ -n "$hit" ]; then
         why=${hit#*$'\t'}; hit=${hit%%$'\t'*}
         echo "scrub: FAIL $why: ${c:0:12} line ${hit%%:*} of its message carries \"$(scrub_first_lines "${hit#*:}")\""; return 1
       fi
-    done < <(git -C "$tmp/t" rev-list --reverse "$sha..$tip")
+    done
   fi
   if [ -n "$SCRUB_CMD" ]; then
-    if [ "$(jq -r 'type' <<<"$SCRUB_CMD")" = array ]; then mapfile -d '' -t cmd < <(jq -j '.[], "\u0000"' <<<"$SCRUB_CMD")
-    else cmd=(bash -c "$(jq -r '.' <<<"$SCRUB_CMD")"); fi
+    # the command is read whole, each read checked, before it runs: a read that fails is a failed scrub, never a shorter or an empty command that passes
+    local ctype cfd cpid
+    ctype=$(jq -r 'type' <<<"$SCRUB_CMD" 2>/dev/null) || { echo "scrub: FAIL could not read review.scrub"; return 1; }
+    if [ "$ctype" = array ]; then
+      # each word ends in its own NUL (.[] | (., NUL)): '.[], NUL' printed the words joined into one, ended by one NUL
+      exec {cfd}< <(jq -j '.[] | (., "\u0000")' <<<"$SCRUB_CMD" 2>/dev/null) || { echo "scrub: FAIL could not read review.scrub"; return 1; }
+      cpid=$!
+      mapfile -d '' -t cmd <&"$cfd"; exec {cfd}<&-
+      wait "$cpid" || { echo "scrub: FAIL could not read review.scrub"; return 1; }
+      # run by a fixed executable, the words its arguments: env takes a first word with a '=' in it for an assignment, runs nothing and exits 0
+      cmd=(bash -c 'exec -- "$@"' _ "${cmd[@]}")
+    else
+      text=$(jq -r '.' <<<"$SCRUB_CMD" 2>/dev/null) || { echo "scrub: FAIL could not read review.scrub"; return 1; }
+      cmd=(bash -c "$text")
+    fi
     text=$(run_clean "$tmp/t" env QARGI_SCRUB_BASE="$sha" QARGI_SCRUB_TIP="$tip" "${cmd[@]}" </dev/null 2>&1) || rc=$?
     if [ "$rc" != 0 ]; then text=$(scrub_first_lines "$text"); echo "scrub: FAIL ${text:-exit $rc, no output}"; return 1; fi
   fi
   echo "scrub: ok"
 }
-# The verdict of a passing scrub is recorded for the series it passed. scrub_series_hash OUT -> the sha256 of the names and contents of OUT/patches/*.patch in order,
-# then of the declared scrub (SCRUB_CMD, SCRUB_TRAILERS and SCRUB_EXTRA, so a changed command or trailer list is never taken as passed). The record is the lead's, in its state directory (the run
-# directory is a member's to write, and the saved copy of a run has none): scrub_ok/RUN-ID holds that hash. `review check` writes it when the scrub passes and removes
-# it when the scrub or the check fails; `review apply` skips the scrub when the record names the series it is about to apply, and runs it otherwise.
+# The verdict of a passing scrub is recorded for the series it passed. scrub_series_hash OUT -> the sha256 of a version line (qargi-scrub-record/2: a record an
+# earlier qargi wrote, under a decoding of the scrub since fixed, never matches), the names and contents of OUT/patches/*.patch in order, then of the declared
+# scrub (SCRUB_CMD, SCRUB_TRAILERS and SCRUB_EXTRA, so a changed command or trailer list is never taken as passed); returns 1 when the patches cannot be listed
+# and hashed whole (find, sort, xargs and sha256sum checked under pipefail), so no record names, and no apply matches, a series read in part. The record is the
+# lead's, in its state directory (the run directory is a member's to write, and the saved copy of a run has none): scrub_ok/RUN-ID holds that hash. `review check`
+# writes it when the scrub passes and removes it when the scrub or the check fails; `review apply` skips the scrub when the record names the series it is about
+# to apply, and runs it otherwise (a hash that cannot be made matches nothing).
 scrub_series_hash() {
-  { ( cd "$1/patches" 2>/dev/null && find . -maxdepth 1 -name '*.patch' -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum ); printf '%s\n%s\n%s\n' "$SCRUB_CMD" "$SCRUB_TRAILERS" "$SCRUB_EXTRA"; } \
-    | sha256sum | cut -d' ' -f1
+  local h
+  h=$(set -o pipefail
+      { printf 'qargi-scrub-record/2\n'
+        ( cd "$1/patches" && find . -maxdepth 1 -name '*.patch' -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum ) || exit 1
+        printf '%s\n%s\n%s\n' "$SCRUB_CMD" "$SCRUB_TRAILERS" "$SCRUB_EXTRA"; } | sha256sum | cut -d' ' -f1) || return 1
+  [[ $h =~ ^[0-9a-f]{64}$ ]] || return 1
+  printf '%s\n' "$h"
 }
 scrub_ok_file() { printf '%s/scrub_ok/%s' "$DA_STATE" "${1##*/}"; }
 scrub_ok_set() { # RUN OUT
@@ -145,7 +222,9 @@ scrub_ok_set() { # RUN OUT
 }
 scrub_ok_clear() { rm -f -- "$(scrub_ok_file "$1")"; }
 scrub_ok_has() { # RUN OUT -> 0 when the record names this series
-  local f; f=$(scrub_ok_file "$1"); [ -f "$f" ] && [ ! -L "$f" ] && [ "$(head -n 1 -- "$f" 2>/dev/null)" = "$(scrub_series_hash "$2")" ]
+  local f h; f=$(scrub_ok_file "$1"); [ -f "$f" ] && [ ! -L "$f" ] || return 1
+  h=$(scrub_series_hash "$2") || return 1
+  [ "$(head -n 1 -- "$f" 2>/dev/null)" = "$h" ]
 }
 # widened_of RUN -> the records `qargi review widen` appended to the lead's registry line of RUN (scope_widened), as a compact JSON list; [] when there are none.
 # review check and review apply give it to review_check.py as QARGI_SCOPE_WIDENED: the paths it adds to the SCOPE of the task block are accepted, and each record is printed.
@@ -166,7 +245,8 @@ if [ "$verb" = check ]; then
       break;;
     esac
   done
-  MCALL=''; ! member_call || MCALL=1
+  MCALL=''; mcrc=0; member_call || mcrc=$?
+  case $mcrc in 0) MCALL=1;; 1) ;; *) member_call_refuse "review check";; esac
   CLASS_RUN=''   # set below only for the lead's check of a run of its registry: an inherited value never names the run whose records are read
   if [ -z "$MCALL" ] && [ -n "$SRUN" ] && [ -f "$SRUN/refs.before" ] && [ -f "$SRUN/ability" ]; then
     reg_load
@@ -300,7 +380,9 @@ if [ "$verb" = widen ]; then
   done
   [ -n "${WRUN%/}" ] && [ ${#WADD[@]} -gt 0 ] && [ -n "$WHY_SET" ] || usage_die "$WUSE"
   # the lead's: the guard refuses the verb to a member, and so does the verb itself, for the member mark and for a call made from a directory in a run
-  if [ -n "${QARGI_MEMBER_RUN:-}" ] || member_call; then refuse widen-lead-only verb="review widen"; fi
+  [ -z "${QARGI_MEMBER_RUN:-}" ] || refuse widen-lead-only verb="review widen"
+  mcrc=0; member_call || mcrc=$?
+  case $mcrc in 0) refuse widen-lead-only verb="review widen";; 1) ;; *) member_call_refuse "review widen";; esac
   WRUN=${WRUN%/}
   [ -d "$WRUN" ] && [ ! -L "$WRUN" ] || fail "$WRUN is not a run directory (a link, or no such directory): nothing was changed"
   RUN=$(readlink -f -- "$WRUN") || fail "no such run directory: $WRUN"
@@ -582,10 +664,12 @@ apply_record() {
     printf '%s %s %s\n' "$BRANCH" "$tip" "$(now)" > "$rec" && mv -T -- "$rec" "$SRC/applied" || { rm -f "$rec"; die "could not write $SRC/applied ($BRANCH was made at ${tip:0:12})"; }
     apply_mark run_file
   fi
-  # the branch is a change `local verify` would report: record it in the snapshot the run is compared against
+  # the branch is a change `local verify` would report: record it in the snapshot the run is compared against. The new snapshot is staged in the apply's own lock
+  # directory (apply/RUN-ID.json.run, held from pid_lock to the end of the verb, in the lead's state where the guard refuses a member's write): a staged file that an
+  # apply killed with SIGKILL leaves is removed with that lock, by the next apply of the run (which takes the lock over) or by `local clean` of it
   if ! apply_marked snapshot; then
     if grep -q '^local ' "$SRC/refs.before"; then
-      file_rewrite "$SRC/refs.before" "$DA_STATE/apply" snap_branch "$SRC/refs.before" "$BRANCH" "$tip" \
+      file_rewrite "$SRC/refs.before" "$amark.run" snap_branch "$SRC/refs.before" "$BRANCH" "$tip" \
         || die "could not update the snapshot $SRC/refs.before: $BRANCH was made at ${tip:0:12}; run qargi review apply again to finish it"
     else
       [ "$?" -eq 1 ] || fail "could not read $SRC/refs.before. Run qargi review apply again to finish it"
@@ -685,6 +769,20 @@ case $verb in
     reg_load; [ -z "$(reg_get "$RUN" closed)" ] || die "this run was closed ($(reg_get "$RUN" closed_by)): its patches were applied by hand. qargi local clean $RUN removes it; nothing was applied"
     WIDENED=$(widened_of "$RUN")   # the paths qargi review widen added to the run's SCOPE (the lead's registry line), [] for none
     QARGI_SCOPE_WIDENED=$WIDENED python3 -I "$lib/review_check.py" "$SRC/out" || die "review check refuses $SRC/out: nothing was applied"
+    # The patches are the files of out/patches, copied once into a directory of the lead's own (the run directory is a member's to write, and a member's process
+    # may still be alive): the hash of the series, the scrub and git am all read that copy, so what was scrubbed is what is applied. A link that took the place of a
+    # file in the meantime is copied as a link and refused. Read as a list, so a name with a space or a newline in it stays one name. The product is listed once,
+    # copied and the copy listed, each listing checked, all before local verify saves the product and marks the run verified (RUN/verified, the saved copy, the
+    # registry): a listing that fails refuses here with the run as it was, and the apply goes on from this copy only, never from a second listing of the run.
+    AP=$(mktemp -d "$DA_STATE/apply-in.$appid.XXXXXX") || die "could not make a temporary directory in $DA_STATE for the patches"
+    trap 'on_exit; [ -z "${AP:-}" ] || rm -rf -- "$AP"' EXIT
+    mkdir "$AP/patches" || die "could not make a directory for the patches in $AP"
+    patch_list PRESRC "$SRC/out/patches" 2>/dev/null || fail "could not list the patches of $SRC/out/patches: nothing was applied"
+    n=0
+    for p in "${PRESRC[@]}"; do cp -P -- "$p" "$AP/patches/" 2>/dev/null || die "could not copy $p: nothing was applied"; n=$((n + 1)); done
+    patch_list patches "$AP/patches" || fail "could not list the copied patches in $AP/patches: nothing was applied"
+    [ ${#patches[@]} -gt 0 ] || die "$SRC/out/patches holds no patches: nothing to apply"
+    [ ${#patches[@]} = "$n" ] || die "a patch of $SRC/out/patches changed while it was copied (not a regular file): nothing was applied"
     if [ -n "$SAVED" ]; then "$lib/local.sh" verify --saved "$SAVED" || die "local verify refuses the saved copy $SAVED: nothing was applied"
     else "$lib/local.sh" verify "$RUN" || die "local verify refuses $RUN: nothing was applied"; fi
     if [ "$LC_SCHEMA" = true ]; then
@@ -693,6 +791,12 @@ case $verb in
       # public/member check already guarded the live input; its marker names
       # that run, not this private copy.
       env -u QARGI_MEMBER_RUN QARGI_SCOPE_WIDENED="$WIDENED" python3 -I "$lib/review_check.py" "$SRC/out" || die "review check refuses the accepted saved output"
+      # the copy made before verify is the accepted product byte for byte: the same names as the lead's saved copy, each file the same
+      patch_list ACCP "$SRC/out/patches" 2>/dev/null || fail "could not list the patches of the accepted saved output $SRC/out/patches: nothing was applied"
+      [ ${#ACCP[@]} = "$n" ] || fail "the accepted saved output holds ${#ACCP[@]} patch(es), the copy made before verify $n: nothing was applied"
+      for p in "${ACCP[@]}"; do
+        cmp -s -- "$p" "$AP/patches/${p##*/}" || fail "${p##*/} of the accepted saved output is not the copy made before verify: nothing was applied"
+      done
     fi
     # the repository, the slug and the base are the lead's registry's (looked up by real path, so ./run and run/ are the same run), never the run directory's own files
     reg_load
@@ -710,25 +814,12 @@ case $verb in
     [ -n "$sha" ] || die "cannot tell the run's base commit (branch '$base')"
     g cat-file -e "$sha^{commit}" 2>/dev/null || die "the base commit $sha is not in $REPO"
     branch_exists "$BRANCH" && die "$BRANCH exists already: choose another with --branch, or delete it first"
-    # The patches are the files of out/patches, copied once into a directory of the lead's own (the run directory is a member's to write, and a member's process
-    # may still be alive): the hash of the series, the scrub and git am all read that copy, so what was scrubbed is what is applied. A link that took the place of a
-    # file in the meantime is copied as a link and refused. Read as a list, so a name with a space or a newline in it stays one name.
-    AP=$(mktemp -d "$DA_STATE/apply-in.$appid.XXXXXX") || die "could not make a temporary directory in $DA_STATE for the patches"
-    trap 'on_exit; [ -z "${AP:-}" ] || rm -rf -- "$AP"' EXIT
-    mkdir "$AP/patches" || die "could not make a directory for the patches in $AP"
-    n=0
-    while IFS= read -r -d '' p; do cp -P -- "$p" "$AP/patches/" 2>/dev/null || die "could not copy $p: nothing was applied"; n=$((n + 1)); done \
-      < <(find "$SRC/out/patches" -maxdepth 1 -name '*.patch' -type f -print0 2>/dev/null | sort -z)
-    patches=()
-    while IFS= read -r -d '' p; do patches+=("$p"); done < <(find "$AP/patches" -maxdepth 1 -name '*.patch' -type f -print0 | sort -z)
-    [ ${#patches[@]} -gt 0 ] || die "$SRC/out/patches holds no patches: nothing to apply"
-    [ ${#patches[@]} = "$n" ] || die "a patch of $SRC/out/patches changed while it was copied (not a regular file): nothing was applied"
     # The declared take-in scrub (review.scrub, review.trailer_policy) is the lead's: it runs here, before anything is made, unless a passing `review check` recorded
     # the same series (the record is over the patches and the declared scrub; a change to either runs it again). Only the member's variable skips it: the scrub is a check
     # the lead runs, so the lead's apply made from a directory in a run (member_call) still runs it; the guard refuses a member `review apply`.
     if scrub_declared "$RUN"; then
       if [ -n "${QARGI_MEMBER_RUN:-}" ]; then echo "scrub: not run (a member's apply; the lead's apply runs it)"
-      elif [ "$LC_SCHEMA" != true ] && scrub_ok_has "$RUN" "$AP"; then echo "scrub: skipped (review check passed it for this series)"
+      elif [ "$LC_SCHEMA" != true ] && [ -z "$SCRUB_ERR" ] && scrub_ok_has "$RUN" "$AP"; then echo "scrub: skipped (review check passed it for this series)"
       else
         text=$(scrub_run "$RUN" "$AP" "$SRC") || { echo "$text"; die "the declared scrub refuses the series: nothing was applied"; }
         echo "$text"
