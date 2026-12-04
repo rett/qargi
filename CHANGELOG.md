@@ -8,6 +8,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - `qargi changelog renumber` writes the renumbered changelog to a temporary file beside it and renames it over the changelog: a write that fails (a full disk, the file size limit) exits non-zero and leaves the changelog as it was, where it used to leave it cut short.
+- The plan of `qargi packs apply --target` writes its token files through a temporary file renamed over them, and exits non-zero naming the file when a write fails, where it used to leave the file cut short; `qargi skill accept` and `qargi skill unaccept` use the same writer and say `cannot write` with the path of `accepted.json`, which stays as it was.
 
 ## [0.3.18] - 2026-12-03
 

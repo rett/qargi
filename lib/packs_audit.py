@@ -57,7 +57,6 @@ import re
 import shlex
 import stat
 import sys
-import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import marshal_refs  # noqa: E402  (in_member_run)
@@ -581,23 +580,12 @@ def read_for_write(path):
 
 
 def write_atomic(path, data):
-    d = os.path.dirname(path)
-    os.makedirs(d, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=d, prefix=".accepted.", suffix=".tmp")
+    """accepted.json whole, mode 600, through the checked writer of the packs scripts (packs_render.write_whole); a failed write leaves it as it was."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     try:
-        os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "w") as fh:
-            json.dump(data, fh, indent=2, sort_keys=True)
-            fh.write("\n")
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+        packs_render.write_whole(path, json.dumps(data, indent=2, sort_keys=True) + "\n", 0o600)
+    except OSError as e:
+        die("cannot write %s: %s; it is unchanged" % (path, e.strerror or e))
 
 
 def project_runtime(project, required, target=None):

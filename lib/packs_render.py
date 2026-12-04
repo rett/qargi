@@ -72,6 +72,35 @@ def load(path):
         return json.load(f)
 
 
+def write_whole(path, data, mode=None):
+    """Replace the file at path with data (text is written as UTF-8) whole: a temporary file in the same directory, written, flushed, synced and
+    closed with each step checked, then renamed over path. mode is the new file's mode (default: the mode of the file there, else 0666 less the
+    umask). On any failure the temporary file is removed, path is as it was, and the error is raised. A symbolic link at path is replaced, not
+    followed: resolve path first to write through one. The one checked writer of the packs scripts (packs_audit.py and discover.py use it too)."""
+    d = os.path.dirname(os.path.abspath(path))
+    if mode is None:
+        try:
+            mode = stat.S_IMODE(os.stat(path).st_mode)
+        except FileNotFoundError:
+            mask = os.umask(0)
+            os.umask(mask)
+            mode = 0o666 & ~mask
+    fd, tmp = tempfile.mkstemp(prefix="." + os.path.basename(path) + ".", suffix=".tmp", dir=d)
+    try:
+        os.fchmod(fd, mode)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data.encode("utf-8") if isinstance(data, str) else data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def render_dir(state, project, runtime):
     """Where the render of a project for a runtime lives: <state>/render/<project>/<runtime> (the state directory as it is written, not
     resolved). The one place that says so; the link, the audit and the handoff read it from here."""
@@ -823,6 +852,14 @@ def cmd_prep(inp):
     os.makedirs(base, exist_ok=True)
 
 
+def write_or_die(path, data):
+    """write_whole, or the plan stops (its staged tree is removed) with the reason, path as it was."""
+    try:
+        write_whole(path, data)
+    except OSError as e:
+        die("cannot write %s: %s; it is unchanged and nothing was staged" % (path, e.strerror or e))
+
+
 def cmd_plan(inp, tokenfile):
     bad = vet(inp, True)
     if bad:
@@ -844,11 +881,9 @@ def cmd_plan(inp, tokenfile):
             fh.write(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
         os.chmod(os.path.join(stage, "MANIFEST.json"), 0o644)
         tok = token_of(manifest, old)
-        with open(tokenfile + ".stage", "w") as fh:
-            json.dump({"stage": stage, "token": tok}, fh)
+        write_or_die(tokenfile + ".stage", json.dumps({"stage": stage, "token": tok}))
         report(inp, live, manifest, old, creds, listed)
-        with open(tokenfile, "w") as fh:
-            fh.write(tok)
+        write_or_die(tokenfile, tok)
         done = True
     finally:
         if not done:
