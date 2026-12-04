@@ -49,6 +49,9 @@
 #                                           When master and the branch have no merge base (master is one snapshot commit, say) the plan has the line "join the history
 #                                           of master": once approved, master is merged into the branch with -s ours --allow-unrelated-histories, in a temporary
 #                                           worktree, as a commit of its own before the push, and only if the tree is unchanged; `start`, `status` and `finish` say so.
+#                                           The plan names the push addresses of origin (git remote get-url --push --all origin) and its token covers them, as the
+#                                           token of `finish` and of a cut that pushes (its record keeps them as push_dest) do: origin is read again right before the
+#                                           push, which names origin, and a push that would go to other addresses (or an origin added or removed since) is not made.
 #   release.sh finish VERSION [--hotfix] [--keep] [--ignore-checks WORDS] [--plan T --approved W]
 #                                           after the checks pass: merge, tag, back-merge, delete the branch, push. The plan lists the pull request's checks
 #                                           and refuses while one fails or is pending, unless --ignore-checks gives, in the person's words, why (recorded).
@@ -202,6 +205,7 @@ ci_scan() {
 GH=${QARGI_GH:-gh}   # the gh this script talks to (through ghq, lib/gitflow.sh); tests put a stub here
 repo_slug() { jq -r '.repo.url' "$af" | sed 's|^https://[^/]*/||; s|\.git$||'; }
 notes='' SITESRC='' ftmp=''   # the temporary file of `publish`, the extracted tag of `site`, the scratch directory of the checks of `finish`
+PDEST=''   # the push addresses of origin that the plan of `finish` covered (SD_DEST; empty: no origin; -: the record of an interrupted finish does not name them)
 FC_DROP=''   # the .master file `finish` wrote in this run for the merge into the second target, while that merge may still fail (finish_changelog)
 rel_exit() {   # the one EXIT handler: what gitflow.sh cleans up (the worktree of bump_worktree too), the temporary files, and in a dry run the last line
   local rc=$?
@@ -497,6 +501,18 @@ site_dest_held() {
   if [ -n "$CUT" ]; then echo "the site commit ${3:0:7} is on the local $SITE_BR: with origin as the cut approved it, run qargi release site $VER --plan $PLAN_ARG again (it pushes that commit)" >&2
   else echo "the site commit ${3:0:7} is on the local $SITE_BR: run qargi release site $VER again for a plan of the push to origin as it is now, and its own approval" >&2; fi
   exit 1
+}
+# push_dest_held BOUND WHAT -> 0 when a push to origin goes where the plan of the verb showed it (BOUND: SD_DEST as site_dest spelled it for the token, or as the cut
+# recorded it; empty when the repository had no origin). The push of release push, of finish and the deletion of the released branch go to origin by its name, so origin
+# is read again right before each (site_dest): when it is gone, was added, or a push to it goes to other addresses, it says so (WHAT names the push) and returns 1, and
+# the caller pushes nothing. It dies (exit 1) on a push address that is not valid UTF-8, as site_dest does.
+push_dest_held() {
+  site_dest
+  [ "$SD_DEST" != "$1" ] || return 0
+  if [ -z "$1" ]; then echo "qargi: the plan covered no push of $2 (the repository had no origin remote), and origin exists now: nothing was pushed" >&2
+  elif [ "$SD_PUSH" != true ]; then echo "qargi: the plan covered the push of $2 to origin at $(dest_show "$1"), and the repository has no origin remote now: nothing was pushed" >&2
+  else echo "qargi: the plan covered the push of $2 to origin at $(dest_show "$1"), and a push to origin goes to $SD_SHOW now: nothing was pushed" >&2; fi
+  return 1
 }
 # site_later -> SL_CUR (the release that site.json records on the site branch, or on origin's site branch as the last fetch or push left it, when that is a version later than VER
 # by version order; else empty) and SL_AT (where: the branch, or origin/BRANCH). The site of VER built on that branch would replace the site of the later release. Read-only; origin
@@ -939,7 +955,9 @@ release_finish_tail() {
   [ "$second" != develop ] || parking_follow
   if [ -n "$PUSHED" ]; then
     if [ -z "$KEEP" ] && [ -n "$rb0" ]; then
-      if g push -q --no-follow-tags origin --delete "$BR"; then journal_reach remote "refs/heads/$BR" "$rb0" "$KIND:finish"; journal_push "refs/heads/$BR" "$rb0" "" "$KIND:finish"; else echo "note: could not delete origin/$BR" >&2; fi
+      if [ "$PDEST" = - ]; then echo "note: the record of this finish does not name the push addresses of origin its plan covered: origin/$BR is not deleted (delete it by hand once you have checked origin)" >&2
+      elif ! push_dest_held "$PDEST" "the deletion of $BR"; then echo "note: origin/$BR is not deleted: a push to origin does not go where the plan of the finish showed" >&2
+      elif g push -q --no-follow-tags origin --delete "$BR"; then journal_reach remote "refs/heads/$BR" "$rb0" "$KIND:finish"; journal_push "refs/heads/$BR" "$rb0" "" "$KIND:finish"; else echo "note: could not delete origin/$BR" >&2; fi
     fi
     echo "pushed master, $second and tag $VER"
   else
@@ -972,6 +990,7 @@ release_finish_resume() {
   s0=$(jq -r '.refs[1].local_old' "$f"); rs0=$(jq -r '.refs[1].origin_old' "$f"); ns=$(jq -r '.refs[1].new' "$f"); tagsha=$(jq -r '.refs[2].new' "$f")
   h=$(jq -r '.ctx.head' "$f"); second=$(jq -r '.ctx.second' "$f"); KEEP=$(jq -r '.ctx.keep' "$f"); IGNORED=$(jq -r '.ctx.ignored' "$f"); IGNORE_CHECKS=$(jq -r '.ctx.ignore_checks' "$f")
   rb0=$(jq -r '.ctx.rb0' "$f"); k1=$(jq -r '.ctx.k1' "$f"); k2=$(jq -r '.ctx.k2' "$f"); PUSHED=''; [ "$(jq -r '.pushed' "$f")" != true ] || PUSHED=1
+  PDEST=$(jq -r 'if (.ctx.dest | type) == "string" then .ctx.dest else "-" end' "$f")   # the push addresses the plan of the finish covered, for the deletion still to come
   tok=$(jq -S -c 'del(.done)' "$f" | plan_token --basis "record:name" --verb "release finish" --target "$PROJ:$VER")
   echo "finish $KIND $VER of $PROJ was cut off$([ -n "$PUSHED" ] && echo ": origin holds the release (master, $second and the tag, asked just now)" || echo " (no origin)"); finishing it:"
   echo "  merge into: master (tag $VER), then the tag into $second; $([ -n "$PUSHED" ] && echo "push: yes, to origin/master, origin/$second and the tag $VER (origin holds them already)" || echo "push: no, master and $second stay local (no origin)")"
@@ -1400,6 +1419,16 @@ cut_why() {
   for p in $need; do
     jq -e --arg p "$p" '.done[$p] != null' "$CUTREC" >/dev/null || { CW_CODE=cut-not-covering CW_ARGS=(step="$s") CW_TEXT="the step $p of the cut is not done yet (qargi release plan $VER shows where the cut is)"; return 0; }
   done
+  # a cut that pushes covers the push addresses of origin it was planned with (push_dest, as site_dest spells them): push and finish push to origin by its name
+  if { [ "$s" = push ] || [ "$s" = finish ]; } && jq -e '.steps | index("push") != null' "$CUTREC" >/dev/null 2>&1 && g remote get-url origin >/dev/null 2>&1; then
+    p=$(jq -c 'if (.push_dest | type) == "array" then .push_dest else empty end' "$CUTREC" 2>/dev/null)
+    site_dest
+    if [ -z "$p" ]; then
+      CW_CODE=cut-not-covering CW_ARGS=(step="$s") CW_TEXT="the record of the cut does not name the push addresses of origin that the approval covered (push_dest), so it does not cover a push to origin at $SD_SHOW: plan the cut again"; return 0
+    elif [ "$p" != "$SD_DEST" ]; then
+      CW_CODE=cut-not-covering CW_ARGS=(step="$s") CW_TEXT="the cut approved the push to origin at $(dest_show "$p"), and a push to origin goes to $SD_SHOW now: plan the cut again to approve that destination"; return 0
+    fi
+  fi
   if [ "$s" = push ]; then anchor=$(cut_anchor)   # a fix the lead recorded moves the anchor; push takes the commits since it
   elif jq -e '.steps | index("push") != null' "$CUTREC" >/dev/null; then anchor=$(cut_get '.done.push.head // empty')   # finish needs the head that was pushed, the one CI saw
   else anchor=$(cut_anchor); fi
@@ -1613,6 +1642,12 @@ case $verb in
     # a cut with a site step also covers whether the site branch is pushed, which branch it is and where origin is (site_dest): the same lines are in the record, and finish and site compare them again
     tokv=("$PROJ" "$KIND" "$VER" "$DATE" "$KEEP" "$ALLOW_EMPTY" "$BR" "$BASE" "$b0" "$msha" "$second" "$steps" "$stok" "$fixl")
     tokl="project:name kind:label version:name date:label keep:label allow-empty:label branch:ref base:ref head:sha master:sha second:ref steps:label start-plan:sha fix-paths:path"
+    # a cut that pushes covers the push addresses of origin too (push_dest): push and finish compare them again, right before their pushes too
+    pushdest='' pushshow=''
+    if [ -n "$haspush" ]; then
+      site_dest; pushdest=$SD_DEST pushshow=$SD_SHOW
+      tokv+=("$pushdest"); tokl+=" push-dest:name"
+    fi
     sitebr='' sitedest='' siteshow=''
     if [ -n "$site" ]; then
       site_dest; sitebr=$SITE_BR sitedest=$SD_DEST siteshow=$SD_SHOW
@@ -1625,6 +1660,7 @@ case $verb in
     n=2
     if [ -n "$haspush" ]; then
       echo "$n. push: push $BR to origin and open the pull request into master, so CI runs on the commit that will be released (a branch that shares no history with master is joined first). The cut covers the branch as start leaves it, and a fix that changes only these paths goes on under this approval: $fixl (docs/ and the manual pages are outside: a manual page is generated from the code). A commit that changes any other path is pushed with the push's own plan (release fix VER --push), shown and approved on its own, and the cut goes on from there. qargi release fix $VER --record journals the commits and says which of the two applies."
+      echo "   the push and finish steps push to origin at $pushshow (its push addresses, exactly: the approval records them, and a step is refused if a push to origin goes elsewhere when it runs)"
     else echo "$n. push: not in this cut: the repository has no origin remote, so no CI runs; finish then needs a passing local whole-suite run at the head (qargi release verify $VER${HOTFIX:+ --hotfix})"; fi
     n=3
     echo "$n. finish: merge $BR into master with --no-ff (master is at ${msha:0:7}), tag $VER on that merge commit, merge the tag commit into $second with --no-ff$([ -n "$KEEP" ] && echo ", keep $BR" || echo ", delete $BR")$([ -n "$haspush" ] && echo ", then push master, $second and the tag together (all or none). THIS IS THE PUSH AND TAG GATE" || echo ". Nothing is pushed: the repository has no origin. THIS IS THE TAG GATE"): the approval words you give record that you released it. $([ -n "$haspush" ] && echo "Needs the pull request's checks passed (a failing or pending check is refused; --ignore-checks \"...\" at the call, in your own words, is recorded) and the branch still at the head that was pushed." || echo "Needs a passing local whole-suite run at the head of $BR (qargi release verify $VER${HOTFIX:+ --hotfix}) and the branch still at that head.")$(! has_answer finish_check || echo " release.finish_check runs in a copy of the branch first, before anything is merged, tagged or pushed (a non-zero exit refuses): $(answer_text finish_check).")"
@@ -1657,8 +1693,8 @@ case $verb in
     mkdir -p "$DA_STATE/release"
     jq -n --arg p "$PROJ" --arg v "$VER" --arg k "$KIND" --arg tok "$tok" --arg at "$(now)" --arg date "$DATE" --arg keep "$KEEP" --arg ae "$ALLOW_EMPTY" --arg b0 "$b0" --arg m "$msha" \
       --arg second "$second" --arg st "$stok" --arg words "$APPROVED" --argjson steps "$(printf '%s\n' "${steps// /$'\n'}" | jq -R . | jq -sc .)" --arg lead "$LEAD_ID" \
-      --argjson sp "$([ -n "$site" ] && [ -n "$haspush" ] && echo true || echo false)" --arg sbr "$sitebr" --argjson sdest "${sitedest:-null}" --argjson fixpaths "$(printf '%s\n' "$fixp" | jq -R . | jq -sc .)" --argjson fixdirs "$(printf '%s\n' "$fixd" | jq -R 'select(. != "")' | jq -sc .)" \
-      '{schema:1, project:$p, version:$v, kind:$k, token:$tok, at:$at, date:$date, keep:$keep, allow_empty:$ae, base_sha:$b0, master_sha:$m, second:$second, start_token:$st, steps:$steps, fix_paths:$fixpaths, fix_dirs:$fixdirs, approval:{words:$words, at:$at}, lead:{id:$lead}, site_push:$sp, site_branch:$sbr, site_dest:$sdest, done:{}}' > "$CUTREC.tmp" \
+      --argjson sp "$([ -n "$site" ] && [ -n "$haspush" ] && echo true || echo false)" --arg sbr "$sitebr" --argjson sdest "${sitedest:-null}" --argjson pdest "${pushdest:-null}" --argjson fixpaths "$(printf '%s\n' "$fixp" | jq -R . | jq -sc .)" --argjson fixdirs "$(printf '%s\n' "$fixd" | jq -R 'select(. != "")' | jq -sc .)" \
+      '{schema:1, project:$p, version:$v, kind:$k, token:$tok, at:$at, date:$date, keep:$keep, allow_empty:$ae, base_sha:$b0, master_sha:$m, second:$second, start_token:$st, steps:$steps, fix_paths:$fixpaths, fix_dirs:$fixdirs, approval:{words:$words, at:$at}, lead:{id:$lead}, site_push:$sp, site_branch:$sbr, site_dest:$sdest, push_dest:$pdest, done:{}}' > "$CUTREC.tmp" \
       && chmod 600 "$CUTREC.tmp" && mv "$CUTREC.tmp" "$CUTREC" || die "could not write the cut record $CUTREC"
     audit_log "release:cut" "$PROJ $VER $KIND plan $tok steps: $steps"
     echo "approved the cut $tok of $KIND $VER in the words: $APPROVED"
@@ -1835,10 +1871,12 @@ case $verb in
     h=$(sha_of "$BR"); [ -n "$h" ] || die "no branch $BR (qargi release start $VER${HOTFIX:+ --hotfix})"
     g remote get-url origin >/dev/null 2>&1 || die "the repository has no origin remote to push $BR to"
     join='' msha=''; if branch_exists master && no_merge_base master "$BR"; then join=1; msha=$(sha_of master); fi   # the plan joins the history of master first (the master it shows)
-    tok=$( { printf '%s\n%s\n%s\n' "$PROJ" "$BR" "$h"; [ -z "$join" ] || printf 'join\n%s\n' "$msha"; } | tee "$PSF" | plan_token --basis "project:name branch:ref head:sha join:label master:sha" --verb "release push" --target "$PROJ:$VER")
+    site_dest; pdest=$SD_DEST   # the push addresses of origin: the token covers them, and they are read again right before the push
+    tok=$( { printf '%s\n%s\n%s\n%s\n' "$PROJ" "$BR" "$h" "$pdest"; [ -z "$join" ] || printf 'join\n%s\n' "$msha"; } | tee "$PSF" | plan_token --basis "project:name branch:ref head:sha push-dest:name join:label master:sha" --verb "release push" --target "$PROJ:$VER")
     echo "push: yes, to origin/$BR (no other branch is pushed; a plain push, never forced)"
     echo "merge into: master, by the pull request this push opens or updates (finish merges it later)"
     echo "push $BR (at $(g rev-parse --short "$BR")) to origin and open a pull request into master, so CI runs on the commit that will be released"
+    echo "push addresses: $SD_SHOW (the approval covers these; the push is refused if a push to origin goes elsewhere when it is made)"
     if [ -n "$join" ]; then
       echo "master (at $(g rev-parse --short master)) and $BR have no merge base: they share no history, so finish could not merge them (git refuses unrelated histories; master may be one snapshot commit)"
       echo "join the history of master: merge master into the release branch keeping the release tree (-s ours --allow-unrelated-histories), as a new commit on $BR before the push; the tree of $BR must be the same before and after (checked: the branch does not move otherwise), and master must still be at ${msha:0:7}; the lead's hooks and signing do not run on it"
@@ -1852,7 +1890,7 @@ case $verb in
     pw=$(wt_of "$BR"); [ -z "$pw" ] || [ -z "$(git -C "$pw" status --porcelain 2>/dev/null)" ] || echo "warning: $pw has uncommitted changes: only what is committed on $BR is pushed"
     pr_find "$BR"; [ -z "$PR_NUM" ] || echo "the pull request #$PR_NUM of $BR is open already: the push updates it${PR_URL:+ ($PR_URL)}"
     if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi release push $VER${HOTFIX:+ --hotfix} --plan $tok --approved \"...\")"; [ -n "$DRY_RUN" ] || exit 0; fi
-    [ -z "$DRY_RUN" ] || dry_after_plan push "$tok" "project branch head${join:+ join master}"
+    [ -z "$DRY_RUN" ] || dry_after_plan push "$tok" "project branch head push-dest${join:+ join master}"
     step_gate push "$tok"
     # the commits the lead made with git on the branch since the journal last had it are journaled first, so a run prepared before them verifies (what `release fix --record` does)
     journal_catchup local "refs/heads/$BR" "$h" "$KIND:fix" || echo "note: the journal does not lead to ${h:0:7} on $BR ($REACH_NONE): qargi local verify will refuse a run prepared while $BR was at another commit" >&2
@@ -1865,6 +1903,10 @@ case $verb in
       audit_log "release:join" "$PROJ $BR"
     fi
     rb0=$RTIP; [ "$RSTATE" = found ] || [ "$RSTATE" = absent ] || rb0=$(remote_was "$BR")   # remote_report asked origin live
+    if ! push_dest_held "$pdest" "$BR"; then   # what the token covered (push-dest) moved after the gate: the refusal of a plan that no longer holds
+      REFUSE_MORE="$BR was not pushed$([ -z "$join" ] || echo " (it is at the join commit ${h:0:7} here)"): run qargi release push $VER${HOTFIX:+ --hotfix} again for a plan of the push to origin as it is now"
+      refuse plan-stale moved=push-dest
+    fi
     g push -q --no-follow-tags -u origin "$BR" || die "pushing $BR failed"
     journal_push "refs/heads/$BR" "$rb0" "$h" "$KIND:push"
     audit_log "release:push" "$PROJ $BR"
@@ -1954,10 +1996,12 @@ case $verb in
       fi
       die "$second and $BR share no history (no merge base): git would refuse to merge them (unrelated histories). Usually the first release is not finished yet, and its push joins the history of master (qargi release push VERSION): finish that release first, or join them by hand. Nothing was changed"
     fi
-    tok=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$BR" "$h" "$second" "$(sha_of master)" "$(sha_of "$second")" "$KEEP" "$IGNORE_CHECKS" | plan_token --basis "project:name branch:ref head:sha second:ref master:sha second-head:sha keep:label ignore-checks:label" --verb "release finish" --target "$PROJ:$VER")
+    site_dest; pdest=$SD_DEST   # the push addresses of origin (none without one): the token covers them, and they are read again right before the push
+    tok=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$BR" "$h" "$second" "$(sha_of master)" "$(sha_of "$second")" "$KEEP" "$IGNORE_CHECKS" "$pdest" | plan_token --basis "project:name branch:ref head:sha second:ref master:sha second-head:sha keep:label ignore-checks:label push-dest:name" --verb "release finish" --target "$PROJ:$VER")
     echo "merge into: master (tag $VER on the merge commit), then the tag into $second"
     if g remote get-url origin >/dev/null 2>&1; then echo "push: yes, to origin/master, origin/$second and the tag $VER (all or none)"; else echo "push: no, master and $second stay local (the repository has no origin)"; fi
     echo "finish $KIND $VER of $PROJ: merge $BR into master with --no-ff, tag $VER on it, merge tag $VER (the master merge commit) into $second with --no-ff${KEEP:+, keep $BR}$([ -n "$KEEP" ] || echo ", delete $BR")$(! g remote get-url origin >/dev/null 2>&1 || echo ", push master, $second and the tag together (all or none)")"
+    [ -z "$pdest" ] || echo "push addresses: $SD_SHOW (the approval covers these; the push, and the deletion of origin/$BR, are refused if a push to origin goes elsewhere when they are made)"
     # the commits the lead made with git on the branch (a fix, the entries of a hotfix), which the deletion takes into the journal (journal_reach): how
     # many, and from where to where. For origin's branch when it is at the head that is released, as the apply requires (a push by hand is counted there)
     if [ -z "$KEEP" ]; then
@@ -2037,14 +2081,22 @@ case $verb in
     PUSHED=''; g remote get-url origin >/dev/null 2>&1 && PUSHED=1
     intent_write "$KIND-$VER" "$(jq -nc --arg verb "$KIND:finish" --arg project "$PROJ" --arg name "$VER" --argjson pushed "$([ -n "$PUSHED" ] && echo true || echo false)" \
       --arg m0 "$m0" --arg rm0 "$rm0" --arg nm "$nm" --arg s2 "$second" --arg s0 "$s0" --arg rs0 "$rs0" --arg ns "$ns" --arg br "$BR" --arg h "$h" \
-      --arg keep "$KEEP" --arg ig "$IGNORED" --arg igc "$IGNORE_CHECKS" --arg rb0 "$rb0" --arg k1 "$k1" --arg k2 "$k2" \
+      --arg keep "$KEEP" --arg ig "$IGNORED" --arg igc "$IGNORE_CHECKS" --arg rb0 "$rb0" --arg k1 "$k1" --arg k2 "$k2" --arg dest "$pdest" \
       '{schema:1, verb:$verb, project:$project, name:$name, pushed:$pushed,
         refs:[{ref:"refs/heads/master", local_old:$m0, origin_old:$rm0, new:$nm}, {ref:("refs/heads/" + $s2), local_old:$s0, origin_old:$rs0, new:$ns},
               {ref:("refs/tags/" + $name), local_old:"", origin_old:"", new:"", commit:$nm}],
-        ctx:{branch:$br, head:$h, second:$s2, keep:$keep, ignored:$ig, ignore_checks:$igc, rb0:$rb0, k1:$k1, k2:$k2}, done:[]}')"
+        ctx:{branch:$br, head:$h, second:$s2, keep:$keep, ignored:$ig, ignore_checks:$igc, rb0:$rb0, k1:$k1, k2:$k2, dest:$dest}, done:[]}')"
     g tag -a "$VER" -m "$VER" "$nm"
     tagsha=$(g rev-parse "refs/tags/$VER")
     intent_update "$KIND-$VER" '.refs[2].new = $t' --arg t "$tagsha"
+    # origin is read again right before the push, which names it: a push that goes to other addresses than the plan covered (or an origin added or removed since) is not
+    # made, and what this run made here, the tag and the record, is removed (master and the second target were not moved)
+    PDEST=$pdest
+    if ! push_dest_held "$pdest" "master, $second and the tag $VER"; then
+      intent_drop "$KIND-$VER"
+      REFUSE_MORE="nothing was pushed, master and $second here were not moved, and the tag $VER and the record this run made are removed: run qargi release finish $VER${HOTFIX:+ --hotfix} again for a plan of the push to origin as it is now"
+      refuse plan-stale moved=push-dest
+    fi
     if [ -n "$PUSHED" ]; then
       # all or none, and the push comes before any local branch moves. A push that exits non-zero may still have reached origin (the answer was
       # lost), so the record and the local tag stay: the next run asks origin and completes the finish, or drops the tag and starts over
