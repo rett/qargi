@@ -181,23 +181,74 @@ LINE_RE = re.compile(r"[^\n]*\n|[^\n]+\Z")   # a line with its line ending, as `
 
 
 FENCE_RE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")   # a fence line as CommonMark reads it: up to three spaces, then three or more backticks or tildes
+QUOTE_RE = re.compile(r" {0,3}> ?")   # the marker of a block quote, with the one space after it that belongs to the marker
+ITEM_RE = re.compile(r" {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?: +|\Z)")   # the marker of a list item, with the spaces after it
+
+
+def open_containers(s):
+    """(containers, rest) of a line s: the block quotes and list items the line opens or continues from its start, and the text of the line inside them. A
+    container is None for a block quote and the width of the marker with its spaces for a list item (the indent its continuation lines need, counted from the
+    text the containers before it leave); five spaces or more after a list marker are one space and indented code."""
+    cs = []
+    while True:
+        q = QUOTE_RE.match(s)
+        if q:
+            cs.append(None)
+            s = s[q.end():]
+            continue
+        i = ITEM_RE.match(s)
+        if not i:
+            return cs, s
+        w = i.end()
+        if w - len(i.group(0).rstrip(" ")) >= 5:
+            w = len(i.group(0).rstrip(" ")) + 1
+        cs.append(w)
+        s = s[w:]
+
+
+def in_containers(s, cs):
+    """The text of the line s inside the containers cs (as open_containers gives them), or None when s leaves one of them: a block quote is continued by a line
+    with its marker, a list item by a blank line or one indented at least as far as its text. A fenced code block takes no lazy continuation line."""
+    for c in cs:
+        if c is None:
+            q = QUOTE_RE.match(s)
+            if not q:
+                return None
+            s = s[q.end():]
+        elif not s.strip(" \t"):
+            return ""
+        elif s.startswith(" " * c):
+            s = s[c:]
+        else:
+            return None
+    return s
 
 
 def lines_outside_fences(t):
     """The lines of t (matches of LINE_RE, so the offsets are t's own) that are outside fenced code blocks, as CommonMark reads them: a fence opens with three or
     more backticks or tildes after at most three spaces (a backtick fence whose rest holds a backtick is no fence) and closes with a line of the same character, at
     least as many, after at most three spaces and with nothing but spaces after them; one that is not closed runs to the end. The fence lines themselves are left
-    out too. A line indented four spaces or more is indented code, never a fence."""
-    fence = None   # (character, length) of the open fence
+    out too. A line indented four spaces or more is indented code, never a fence. A fence on a line that starts with list-item or block-quote markers (open_containers)
+    is a fence of those containers: its lines are read inside them (in_containers), so its closer is indented to the item's text or follows the quote's marker, and
+    a line that leaves a container ends the fence with it and is read again as a line of its own."""
+    fence = None   # (character, length, containers) of the open fence
     for m in LINE_RE.finditer(t):
-        f = FENCE_RE.match(m.group(0).rstrip("\r\n"))
-        if fence is None:
-            if f and not (f.group(1)[0] == "`" and "`" in f.group(2)):
-                fence = (f.group(1)[0], len(f.group(1)))
+        line = m.group(0).rstrip("\r\n")
+        if fence is not None:
+            s = in_containers(line, fence[2])
+            if s is None:
+                fence = None
+            else:
+                f = FENCE_RE.match(s)
+                if f and f.group(1)[0] == fence[0] and len(f.group(1)) >= fence[1] and not f.group(2).strip(" \t"):
+                    fence = None
                 continue
-            yield m
-        elif f and f.group(1)[0] == fence[0] and len(f.group(1)) >= fence[1] and not f.group(2).strip(" \t"):
-            fence = None
+        cs, s = open_containers(line)
+        f = FENCE_RE.match(s)
+        if f and not (f.group(1)[0] == "`" and "`" in f.group(2)):
+            fence = (f.group(1)[0], len(f.group(1)), cs)
+            continue
+        yield m
 
 
 def section_end(rest, lvl):
