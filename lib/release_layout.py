@@ -34,7 +34,7 @@ Answers, under `release` in the project's answers file (every one optional; the 
   release_layout.py fragments                          reads file names (NUL separated, git ls-tree -r -z --name-only) on standard input and prints the changelog fragments: any but README* and .gitkeep (exit 1 when none)
   release_layout.py section-empty FILE VER AF          exit 0 when the released section of VER has notes (a line that is neither blank nor a heading), 1 when it is empty, 2 when there is no such section
   release_layout.py merged-section TAG MERGED VER AF OUT MODE  compare the released section of VER in the changelog MERGED (a merge of `release finish`) with the
-                               one in TAG (the changelog of the commit that is tagged): exit 0 when they are the same byte for byte, or when TAG has none. When MERGED
+                               one in TAG (the changelog of the commit that is tagged): exit 0 when they are the same byte for byte, 4 (and a `why` line) when TAG has none. When MERGED
                                only adds entries to it (taken out with the blank lines inside them and beside them, what is left is TAG's section byte for byte),
                                MODE move writes MERGED to OUT with the section as TAG has it and those entries under the unreleased heading, each at the end of its
                                category (made at the end of the unreleased section when it is not there), in their order; it prints `moved<TAB>CATEGORY<TAB>ENTRY` for each
@@ -177,22 +177,40 @@ def find_unreleased(text, template):
     return re.search(r"^" + heading_re(template) + r"[^\n]*(?:\n|\Z)", text, flags)
 
 
+LINE_RE = re.compile(r"[^\n]*\n|[^\n]+\Z")   # a line with its line ending, as `^...$` with re.M reads the text
+
+
+FENCE_RE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")   # a fence line as CommonMark reads it: up to three spaces, then three or more backticks or tildes
+
+
+def lines_outside_fences(t):
+    """The lines of t (matches of LINE_RE, so the offsets are t's own) that are outside fenced code blocks, as CommonMark reads them: a fence opens with three or
+    more backticks or tildes after at most three spaces (a backtick fence whose rest holds a backtick is no fence) and closes with a line of the same character, at
+    least as many, after at most three spaces and with nothing but spaces after them; one that is not closed runs to the end. The fence lines themselves are left
+    out too. A line indented four spaces or more is indented code, never a fence."""
+    fence = None   # (character, length) of the open fence
+    for m in LINE_RE.finditer(t):
+        f = FENCE_RE.match(m.group(0).rstrip("\r\n"))
+        if fence is None:
+            if f and not (f.group(1)[0] == "`" and "`" in f.group(2)):
+                fence = (f.group(1)[0], len(f.group(1)))
+                continue
+            yield m
+        elif f and f.group(1)[0] == fence[0] and len(f.group(1)) >= fence[1] and not f.group(2).strip(" \t"):
+            fence = None
+
+
 def section_end(rest, lvl):
-    """The index in rest of the next heading of the level of the unreleased heading or above, or the end."""
-    n = re.search(r"^#{1,%d} " % lvl, rest, re.M)
-    return n.start() if n else len(rest)
+    """The index in rest (the text after a heading outside a fenced code block) of the next heading of level lvl or above outside a fenced code block, or the end."""
+    for m in lines_outside_fences(rest):
+        if re.match(r"#{1,%d} " % lvl, m.group(0)):
+            return m.start()
+    return len(rest)
 
 
 def headings_of_level(t, lvl):
-    """(offset, line) of each heading of exactly level lvl, in order, leaving out the lines inside a fenced code block (a line that starts with ```)."""
-    out, pos, fenced = [], 0, False
-    for line in t.splitlines(True):
-        if line.lstrip(" ").startswith("```"):
-            fenced = not fenced
-        elif not fenced and line.startswith("#" * lvl + " "):
-            out.append((pos, line.rstrip("\r\n")))
-        pos += len(line)
-    return out
+    """(offset, line) of each heading of exactly level lvl, in order, leaving out the lines inside a fenced code block (lines_outside_fences)."""
+    return [(m.start(), m.group(0).rstrip("\r\n")) for m in lines_outside_fences(t) if m.group(0).startswith("#" * lvl + " ")]
 
 
 def add_released_heading(t, released, lvl, rel_template, nl="\n"):
@@ -246,19 +264,21 @@ def cmd_section_empty(argv):
     path, ver, af = argv[:3]
     _, rel = templates(load_release(af))
     t = sys.stdin.buffer.read().decode("utf-8", "replace") if path == "-" else open(path, encoding="utf-8", errors="replace").read()
-    m = re.search(r"^" + heading_re(rel, ver) + r"[^\n]*(?:\n|\Z)", t, re.M)
-    if not m:
+    span = released_span(t, rel, ver)
+    if span is None:
         return 2
-    body = t[m.end():][:section_end(t[m.end():], level(rel))]
+    body = t[span[1]:span[2]]
     return 0 if [l for l in body.split("\n") if l.strip() and not l.startswith("#")] else 1
 
 
 def released_span(t, rel, ver):
-    """(start of the heading, end of the heading line, end of the section) of the released section of ver in t, or None."""
-    m = re.search(r"^" + heading_re(rel, ver) + r"[^\n]*(?:\n|\Z)", t, re.M)
-    if not m:
-        return None
-    return m.start(), m.end(), m.end() + section_end(t[m.end():], level(rel))
+    """(start of the heading, end of the heading line, end of the section) of the released section of ver in t, or None. The heading and the end of the
+    section are looked for outside fenced code blocks (a heading in an example is neither), and the offsets are those of t itself, line endings included."""
+    pat = re.compile(heading_re(rel, ver))
+    for m in lines_outside_fences(t):
+        if pat.match(m.group(0)):
+            return m.start(), m.end(), m.end() + section_end(t[m.end():], level(rel))
+    return None
 
 
 def bare(line):
@@ -336,7 +356,9 @@ def cmd_merged_section(argv):
     t = open(merged_path, encoding="utf-8", errors="surrogateescape", newline="").read()
     ts = released_span(tag, rel, ver)
     if ts is None:
-        return 0
+        # nothing to hold the merge to: the caller refuses (a merge that dropped the file or the entries would pass unseen)
+        print("why\tthe tagged changelog has no released section of %s" % ver)
+        return 4
     ms = released_span(t, rel, ver)
     if ms is None:
         print("why\tthe merge has no released section of %s, which the tagged changelog has" % ver)
@@ -474,7 +496,7 @@ def cmd_has_section(argv):
     path, ver, af = argv[:3]
     _, rel = templates(load_release(af))
     t = open(path, encoding="utf-8").read()
-    return 0 if re.search(r"^" + heading_re(rel, ver), t, re.M) else 1
+    return 0 if released_span(t, rel, ver) is not None else 1
 
 
 def has_version(text, ver):

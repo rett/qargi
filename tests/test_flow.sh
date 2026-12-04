@@ -295,7 +295,7 @@ t=$($REL finish 0.2.1 --hotfix | tok); $REL finish 0.2.1 --hotfix --plan "$t" --
 [ $rc = 3 ] && [ "$(git -C "$R" rev-parse master)" = "$m2" ] && [ "$(git -C "$R" rev-parse release/0.3.0)" = "$r2" ] && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.1 >/dev/null && ok "the version conflict stops the finish with nothing moved and nothing tagged" || no "hotfix conflict rc=$rc"
 cd3=$(ls -d "$T"/s/conflicts/app-hotfix-0.2.1-into-release_0.3.0 2>/dev/null)
 git -C "$cd3" diff --name-only --diff-filter=U | grep -qx VERSION && ok "the conflicted files are named (VERSION)" || no "files: $(git -C "$cd3" status --short 2>&1)"
-echo 0.3.0 > "$cd3/VERSION"; git -C "$cd3" checkout -q --ours CHANGELOG.md 2>/dev/null; git -C "$cd3" add -A; git -C "$cd3" commit -q --no-edit
+echo 0.3.0 > "$cd3/VERSION"; keep_hotfix_section "$cd3" 0.2.1; git -C "$cd3" add -A; git -C "$cd3" commit -q --no-edit
 hout=$($REL finish 0.2.1 --hotfix --resolved --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && git -C "$R" cat-file -e release/0.3.0:fix.txt 2>/dev/null && [ "$(git -C "$R" show release/0.3.0:VERSION)" = 0.3.0 ] && [ "$(git -C "$R" rev-parse develop)" = "$d2" ] && ok "resolved, the hotfix lands in the open release branch and not in develop" || no "hotfix resolved rc=$rc: $hout"
 git -C "$R" show master:fix.txt >/dev/null 2>&1 && git -C "$R" rev-parse -q --verify refs/tags/0.2.1 >/dev/null && ok "and in master, tagged" || no "hotfix master"
@@ -309,7 +309,7 @@ t=$($REL finish 0.4.0 | tok)
 $REL finish 0.4.0 --plan "$t" --approved go >/dev/null 2>&1; rc=$?
 cm=$T/s/conflicts/app-release-0.4.0-into-master
 [ $rc = 3 ] && [ -d "$cm" ] && ok "the first conflict (master) exits 3 with a worktree to resolve it in" || no "master conflict rc=$rc"
-# CHANGELOG.md conflicts here too (the hotfix above kept only the release branch's changelog): the release branch's is the one released, so it is taken; one
+# CHANGELOG.md conflicts here too (master has the section of the hotfix above, which release/0.4.0 lacks): the release branch's is the one released, so it is taken; one
 # committed with the conflict markers in the section of 0.4.0 is refused by finish, as that section would not be the release branch's
 echo 0.4.0 > "$cm/VERSION"; git -C "$cm" checkout -q --theirs CHANGELOG.md 2>/dev/null; git -C "$cm" add -A; git -C "$cm" commit -q --no-edit; msha=$(git -C "$cm" rev-parse HEAD)
 $REL finish 0.4.0 --resolved --plan "$t" --approved go >/dev/null 2>&1; rc=$?

@@ -55,7 +55,8 @@
 #                                           With the answer release.finish_check (a command line or a list of words, {version} replaced) the plan lists it, and once
 #                                           the plan is approved it runs in a copy of the branch before any merge, tag or push; a non-zero exit refuses, nothing moved.
 #                                           The section of VERSION in CHANGELOG.md on master and on develop is the branch's: entries of develop that the merge
-#                                           puts into it go back under the unreleased heading before the tag; any other difference refuses (finish_changelog).
+#                                           puts into it go back under the unreleased heading before the tag; any other difference refuses (finish_changelog), as
+#                                           any difference does on the open release branch that a hotfix goes into.
 #                                           Then it prints the steps of the answer release.after_steps ({version} replaced) as "after the release: [pending]
 #                                           NAME (WHO): COMMAND" lines, never runs them, and records them as pending in STATE/release/PROJECT-VERSION.after.json
 #                                           ({schema: 2, steps: [{name, command, who, evidence_hint, state, done_at, evidence}]}) for `status`, which shows
@@ -201,8 +202,12 @@ ci_scan() {
 GH=${QARGI_GH:-gh}   # the gh this script talks to (through ghq, lib/gitflow.sh); tests put a stub here
 repo_slug() { jq -r '.repo.url' "$af" | sed 's|^https://[^/]*/||; s|\.git$||'; }
 notes='' SITESRC='' ftmp=''   # the temporary file of `publish`, the extracted tag of `site`, the scratch directory of the checks of `finish`
+FC_DROP=''   # the .master file `finish` wrote in this run for the merge into the second target, while that merge may still fail (finish_changelog)
 rel_exit() {   # the one EXIT handler: what gitflow.sh cleans up (the worktree of bump_worktree too), the temporary files, and in a dry run the last line
   local rc=$?
+  # a finish that ends with a failure while the .master file is this run's (the second merge failed without a conflict, say) removes it; a conflict (exit 3) keeps it
+  # for the run with --resolved, and a file an earlier run wrote is never this run's
+  if [ "$rc" != 0 ] && [ "$rc" != 3 ] && [ -n "$FC_DROP" ]; then rm -f -- "$FC_DROP"; fi
   [ -z "$notes" ] || rm -f "$notes"; [ -z "$SITESRC" ] || rm -rf "$SITESRC"; [ -z "$ftmp" ] || rm -rf "$ftmp"
   [ "$PSF" = /dev/null ] || rm -f "$PSF"; [ -z "$DRYTMP" ] || rm -rf "$DRYTMP"
   bump_cleanup; on_exit
@@ -574,7 +579,8 @@ site_remote_has() {
 # site_record_done -> records the site step done in the cut (cut_done), for the two ends that made no push: the build was there already, or the repository has no origin. A cut that
 # approved the push of the site branch (site_push true) is not recorded done without that push. Under the cut the step stays pending and the verb exits 1 (cut_site_why refuses
 # that before the build; this is the same rule for an origin that went away after it). A `release site` of its own plan, made and approved with no origin, keeps its local-only
-# result and exits 0, says that the site step of that cut stays pending, and records nothing in the cut.
+# result and exits 0, says that the site step of that cut stays pending, and records nothing in the cut. Otherwise a `release site` of its own plan records it only for the site
+# branch and the push addresses (none) the cut's record names (cut_site_held).
 site_record_done() {
   if [ "$(cut_get '.site_push // false')" = true ] && ! g remote get-url origin >/dev/null 2>&1; then
     if [ -n "$CUT" ]; then
@@ -584,39 +590,58 @@ site_record_done() {
     echo "the cut $(cut_get .token) of $VER approved the push of $SITE_BR to origin, and this build pushed nothing: the site step of the cut stays pending (with origin as the cut approved it, qargi release site $VER --plan $(cut_get .token) pushes it)"
     return 0
   fi
-  [ -n "$CUT" ] || cut_site_branch_held build || return 0
+  [ -n "$CUT" ] || cut_site_held build '' || return 0   # the build made no push: its destination is none
   cut_done site "" "$tc"
 }
-# cut_site_branch_held WHAT -> 0 when a `release site` of its own plan may record the site step of the recorded cut for the branch it built or pushed: no cut is recorded, the cut has
-# no site step, or SITE_BR is the site branch its record names (site_branch, compared as cut_site_why compares it; a cut approved with no origin records it too). Otherwise it says
-# that the site step of the cut stays pending (WHAT: build or push) and returns 1. Under the cut, step_gate compared the branch before anything was built.
-cut_site_branch_held() {
-  local rb
-  [ -f "$CUTREC" ] && jq -e '.steps | index("site") != null' "$CUTREC" >/dev/null 2>&1 || return 0
+# cut_site_held WHAT DEST -> 0 when a `release site` of its own plan may record the site step of the recorded cut for the build or the push it made (WHAT: build or push): the cut
+# has a site step, and its record names exactly the site branch this run built (site_branch is SITE_BR, compared as cut_site_why compares it) and exactly the push addresses of
+# the operation that completed (DEST, spelled as SD_DEST is: the destination checked right before the push, or none for a build that pushed nothing). Origin is not read
+# again: it may have changed since the push. So a record without site_dest (a cut approved with no origin, or one that kept only site_origin) is not completed by a push to
+# origin, a cut that approved the push of the site branch is not completed by a push elsewhere, and never by a build that pushed nothing.
+# Otherwise it says that the site step of the cut stays pending and returns 1; with no cut recorded, or a cut without a site step, it returns 1 and says nothing (there is no step
+# to record). Under the cut, step_gate (cut_site_why) compared both before anything was built, and site_dest_held right before the push.
+cut_site_held() {
+  local rb rd sp tk dest=$2 show
+  [ -f "$CUTREC" ] && jq -e '.steps | index("site") != null' "$CUTREC" >/dev/null 2>&1 || return 1
+  sp=$(cut_get '.site_push // false') tk=$(cut_get .token)
   rb=$(cut_get '.site_branch // empty')
-  [ "$rb" != "$SITE_BR" ] || return 0
-  echo "the cut $(cut_get .token) of $VER recorded ${rb:-no site branch} as its site branch, and this $1 was of $SITE_BR: the site step of the cut stays pending"
+  if [ "$rb" != "$SITE_BR" ]; then
+    if [ "$sp" = true ]; then echo "the cut $tk of $VER approved the push of ${rb:-a site branch its record does not name} to origin, and this $1 was of $SITE_BR: the site step of the cut stays pending"
+    else echo "the cut $tk of $VER recorded ${rb:-no site branch} as its site branch, and this $1 was of $SITE_BR: the site step of the cut stays pending"; fi
+    return 1
+  fi
+  rd=$(jq -c 'if (.site_dest | type) == "array" then .site_dest else empty end' "$CUTREC" 2>/dev/null)
+  # the completed operation decides: a build that pushed nothing never completes a cut that approved the push, whatever origin is now (site_record_done asked
+  # origin after the build, and origin may have come back in between)
+  if [ "$1" = build ] && [ "$sp" = true ]; then
+    echo "the cut $tk of $VER approved the push of $SITE_BR to origin, and this build pushed nothing: the site step of the cut stays pending"
+    return 1
+  fi
+  [ "$rd" != "$dest" ] || return 0
+  show=$(dest_show "$dest")
+  if [ -n "$rd" ] && [ -n "$dest" ]; then
+    echo "the cut $tk of $VER approved the push of $SITE_BR to origin at $(dest_show "$rd"), and this push went to $show: the site step of the cut stays pending"
+  elif [ -n "$rd" ]; then
+    echo "the cut $tk of $VER recorded the push of $SITE_BR to origin at $(dest_show "$rd"), and this $1 pushed nothing (the repository has no origin remote): the site step of the cut stays pending"
+  elif [ "$sp" = true ]; then
+    echo "the cut $tk of $VER approved the push of $SITE_BR to origin, and its record does not name the push addresses that approval covered (site_dest), so this push to $show does not complete it: the site step of the cut stays pending"
+  else
+    echo "the cut $tk of $VER was approved with no origin (its record names no push addresses), and this push went to $show: the site step of the cut stays pending"
+  fi
   return 1
 }
-# site_push_done -> after the push of the site branch succeeded: records the site step done in the cut (cut_done). A `release site` of its own plan does so for a cut that
-# approved the push of the site branch only when it pushed the site branch that cut approved (site_branch of its record, compared as cut_site_why compares it) to the push
-# addresses that cut approved (site_dest of its record; a record without them is taken as it is); a push of another branch or elsewhere leaves the cut's site step pending and
-# says so. For a cut approved without the push (site_push false) the branch is compared the same way (cut_site_branch_held).
+# cut_site_recordable -> 0 when a `release site` of its own plan that finds the site branch the build of VER already, in a repository with no origin, may record the
+# site step of the recorded cut without building or pushing anything (mode record): the step is pending, and the cut, approved with no origin (site_push not true), names this
+# site branch and no push addresses. It is the retry of a run of its own plan that built the site and stopped before it recorded the step. Read-only.
+cut_site_recordable() {
+  [ -f "$CUTREC" ] && jq -e --arg b "$SITE_BR" '(.steps | index("site") != null) and (.done.site == null) and ((.site_push // false) != true) and (.site_branch == $b) and ((.site_dest | type) != "array")' "$CUTREC" >/dev/null 2>&1
+}
+# site_push_done DEST -> after the push of the site branch to DEST (the push addresses checked right before it, as SD_DEST spells them) succeeded: records the site step
+# done in the cut (cut_done). Under the cut the gate compared what the cut approved before
+# anything was built; a `release site` of its own plan records it only when it pushed the site branch the cut's record names to the push addresses it names, exactly (cut_site_held):
+# a push of another branch, to other addresses, or for a record that names none, leaves the cut's site step pending and says so.
 site_push_done() {
-  local rd rb
-  if [ -z "$CUT" ] && [ "$(cut_get '.site_push // false')" != true ]; then cut_site_branch_held push || return 0; fi
-  if [ -z "$CUT" ] && [ "$(cut_get '.site_push // false')" = true ]; then
-    rb=$(cut_get '.site_branch // empty')
-    if [ "$rb" != "$SITE_BR" ]; then
-      echo "the cut $(cut_get .token) of $VER approved the push of ${rb:-a site branch its record does not name} to origin, and this push was of $SITE_BR: the site step of the cut stays pending"
-      return 0
-    fi
-    rd=$(jq -c 'if (.site_dest | type) == "array" then .site_dest else empty end' "$CUTREC" 2>/dev/null)
-    if [ -n "$rd" ] && [ "$rd" != "$SD_DEST" ]; then
-      echo "the cut $(cut_get .token) of $VER approved the push of $SITE_BR to origin at $(dest_show "$rd"), and this push went to $SD_SHOW: the site step of the cut stays pending"
-      return 0
-    fi
-  fi
+  [ -n "$CUT" ] || cut_site_held push "$1" || return 0
   cut_done site "" "$tc"
 }
 # release_site_run -> `release site` whole: the checks, the plan (and its token), and with the approval the commit on the site branch, the push
@@ -661,6 +686,7 @@ release_site_run() {
       echo "qargi: the site.json on $SITE_BR (at ${s0:0:7}) records release $VER already, but the tip is not the build commit ('$SITE_SUBJECT $VER'), and origin does not have it${RWHY:+ (origin was not asked: $RWHY)}: nothing was committed or pushed, and the site step is not done. Push $SITE_BR by hand (git -C $REPO push origin $SITE_BR), or put the build commit at its tip" >&2
       exit 1
     elif [ "$SP" = no ]; then mode=push
+    elif [ -z "$CUT" ] && [ "$SP" = none ] && cut_site_recordable; then mode=record   # the build is there and the cut's step is pending: its plan records it
     else
       echo "the site on $SITE_BR (at ${s0:0:7}) is already the build of $VER: nothing to commit"
       if [ -n "$CUT" ]; then step_gate site ''; site_record_done; fi
@@ -685,7 +711,9 @@ release_site_run() {
   else
     echo "a later release, $SL_CUR, is on origin's site branch as the last fetch or push left it ($SITE_CONF on $SL_AT records it), and the local $SITE_BR does not have that commit: the site of $VER is built on the local $SITE_BR only (nothing is pushed)"
   fi
-  if [ "$mode" = push ]; then
+  if [ "$mode" = record ]; then
+    echo "the site on $SITE_BR (at ${s0:0:7}) is already the build of $VER and the repository has no origin remote: nothing is built, committed or pushed; the approval records the site step of the cut $(cut_get .token) of $VER done, which names $SITE_BR and no push addresses"
+  elif [ "$mode" = push ]; then
     echo "the site on $SITE_BR (at ${s0:0:7}) is already the build of $VER, and origin does not have it: nothing is committed; $SITE_BR is pushed to origin (a plain push, no force; the push is journaled after it is made)"
   else
     echo "commit it on $SITE_BR: $SITE_CONF records release $VER; the build only checks the site, _site/ is not committed (and one an earlier build committed is removed)"
@@ -699,6 +727,13 @@ release_site_run() {
   if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi release site $VER --plan $tok --approved \"...\")"; exit 0; fi
   step_gate site "$tok"
   bpush=$SD_PUSH bdest=$SD_DEST   # what the gate held to: the token's (the record's under the cut, which cut_site_why compared)
+  if [ "$mode" = record ]; then   # nothing moves: origin is still absent, and the step of the cut is recorded for the build that is on the branch
+    site_dest_held "$bpush" "$bdest" "$s0"
+    audit_log "release:site" "$PROJ $VER $SITE_BR ${s0:0:12} (recorded)"
+    echo "the site of $VER is on $SITE_BR at ${s0:0:7} already: nothing was built, committed or pushed"
+    site_record_done
+    return 0
+  fi
   if [ "$mode" = push ]; then new=$s0; audit_log "release:site" "$PROJ $VER $SITE_BR ${new:0:12} (pushed again)"
   else
     wcommit -m "$SITE_SUBJECT $VER" -m "Built by qargi release site from tag $VER (${tc:0:12}) with the hand pages of $SITE_BR at ${s0:0:12}: $SITE_CONF records release $VER; _site/ is not committed."
@@ -739,7 +774,7 @@ release_site_run() {
     else
       echo "the push of $SITE_BR to origin could not be journaled (see above): a run prepared before the push will not verify and must be prepared again"
     fi
-    site_push_done
+    site_push_done "$bdest"   # the destination site_dest_held held the push to, right before it: origin is not read again
     return 0
   fi
   echo "qargi: the push of $SITE_BR to origin failed:" >&2
@@ -855,24 +890,31 @@ release_finish_resume() {
   need_free master "$second"; [ -n "$KEEP" ] || need_free_wt "$BR"
   release_finish_tail
 }
+# fc_clean -> removes the temporary directory of finish_changelog (d, when it was made) and FC_DROP, the bookkeeping file (the .master file) this run wrote for the merge it
+# gives up; fc_fail MESSAGE -> the same, then fail MESSAGE. finish_changelog ends through them on every refusal
+fc_clean() { [ -z "${d:-}" ] || rm -rf -- "$d"; [ -z "${FC_DROP:-}" ] || rm -f -- "$FC_DROP"; }
+fc_fail() { fc_clean; fail "$1"; }
 # finish_changelog TARGET MERGE TRUTH MODE -> FC_COMMIT: the merge commit MERGE into TARGET (master, or the second target) as finish uses it, held to the released section of
 # VER in the CHANGELOG.md of TRUTH (the head that is released, for master; the tagged master merge commit, for the second target): the tag's section is the truth. A merge
 # with the union driver (.gitattributes) keeps the entries both sides added at one place, and release start put the dated heading above the categories that the other side
 # still has under the unreleased heading, so an entry made there during the release lands in the released section. MODE move (develop): when the merge only adds entries
 # to the section, FC_COMMIT is a commit like MERGE (its parents, message and author) whose CHANGELOG.md has the section as TRUTH has it and those entries back under the
-# unreleased heading (release_layout.py merged-section), and a note names them. Anything else, and MODE refuse (master), stops the finish before anything is tagged,
-# pushed or moved; the merge commits stay unreferenced objects. Nothing is checked when TRUTH has no CHANGELOG.md. A MERGE without one (a delete/modify conflict resolved
+# unreleased heading (release_layout.py merged-section), and a note names them. Anything else, and MODE refuse (master, and the open release branch a hotfix goes
+# into), stops the finish before anything is tagged,
+# pushed or moved; the merge commits stay unreferenced objects. Nothing is checked when TRUTH has no CHANGELOG.md; a TRUTH whose CHANGELOG.md has no released section
+# of VER refuses (finish refuses such a release branch before its plan, and the hotfix check below its own). A MERGE without one (a delete/modify conflict resolved
 # by keeping the deletion) is read as an empty changelog, so it is refused when TRUTH has the released section. A merge resolved by hand (--resolved) is held to
-# the same rule, and the refusal says where that resolution is kept (merge_step's .done file), to be removed for a resolution anew.
+# the same rule, and the refusal says where that resolution is kept (merge_step's .done file), to be removed for a resolution anew. Every refusal, the early ones (no
+# temporary directory, a CHANGELOG.md that cannot be read) too, removes the temporary directory and FC_DROP, the bookkeeping file this run wrote for the merge it gives up (fc_fail).
 finish_changelog() {
-  local target=$1 m=$2 truth=$3 mode=$4 d rc=0 out fm blob tree an ae ad lines how nofile=''
+  local target=$1 m=$2 truth=$3 mode=$4 d='' rc=0 out fm blob tree an ae ad lines how nofile=''
   local -a ps=()
   FC_COMMIT=$m
   g cat-file -e "$truth:CHANGELOG.md" 2>/dev/null || return 0
   g cat-file -e "$m:CHANGELOG.md" 2>/dev/null || nofile=1
-  d=$(mktemp -d) || fail "could not make a temporary directory: nothing was tagged, pushed or moved"
+  d=$(mktemp -d) || fc_fail "could not make a temporary directory: nothing was tagged, pushed or moved"
   if [ -n "$nofile" ]; then : > "$d/merged"; else g cat-file blob "$m:CHANGELOG.md" > "$d/merged"; fi \
-    && g cat-file blob "$truth:CHANGELOG.md" > "$d/tag" || { rm -rf "$d"; fail "could not read the CHANGELOG.md of the merge into $target: nothing was tagged, pushed or moved"; }
+    && g cat-file blob "$truth:CHANGELOG.md" > "$d/tag" || fc_fail "could not read the CHANGELOG.md of the merge into $target: nothing was tagged, pushed or moved"
   out=$(python3 -I "$RL" merged-section "$d/tag" "$d/merged" "$VER" "$af" "$d/new" "$mode") || rc=$?
   [ -z "$nofile" ] || out=$'why\tthe merge has no CHANGELOG.md'$'\n'"$out"   # the reason of the refusal, before the one of the empty file
   [ "$rc" != 0 ] || { rm -rf "$d"; return 0; }   # the section is the tag's
@@ -889,10 +931,10 @@ finish_changelog() {
       printf '%s\n' "$out" | awk -F '\t' '$1 == "moved" { print "  " ($2 == "" ? "" : $2 ": ") $3 }'
       return 0
     fi
-    rm -rf "$d"; [ -z "${FC_DROP:-}" ] || rm -f -- "$FC_DROP"; fail "could not make the merge into $target with the entries moved: nothing was tagged, pushed or moved"
+    fc_fail "could not make the merge into $target with the entries moved: nothing was tagged, pushed or moved"
   fi
-  rm -rf "$d"
-  [ -z "${FC_DROP:-}" ] || rm -f -- "$FC_DROP"   # the bookkeeping file this run wrote for the merge it gives up
+  fc_clean
+  [ "$rc" != 4 ] || fail "the CHANGELOG.md of ${truth:0:7}, the truth of the merge into $target, has no released section of $VER, so the merge cannot be held to it: nothing was tagged, pushed or moved"
   [ "$rc" = 1 ] || fail "the CHANGELOG.md of the merge into $target could not be compared with the released section of $VER (exit $rc): nothing was tagged, pushed or moved"
   lines=$(printf '%s\n' "$out" | awk -F '\t' '$1 == "added" { print "  added:   " $2 } $1 == "missing" { print "  missing: " $2 }' | head -n 20)
   how=$(printf '%s\n' "$out" | awk -F '\t' '$1 == "why" { print $2; exit }')
@@ -900,6 +942,9 @@ finish_changelog() {
   [ "$target" != master ] || key=${k1:-}   # the merge into master and the one into the second target each keep their own resolution
   [ -z "${RESOLVED:-}" ] || [ ! -f "$DA_STATE/conflicts/$PROJ-$key.done" ] \
     || again=". The merge you resolved by hand is kept ($DA_STATE/conflicts/$PROJ-$key.done) and is used again: remove that file to merge anew"
+  if [ "$target" != master ] && [ "$target" != develop ]; then   # the open release branch a hotfix goes into: the section of the hotfix sits beside the release's own
+    fail "the merge of tag $VER into $target gives the section of $VER in CHANGELOG.md other lines than the tag has (${how:-it differs}): nothing was merged, tagged or pushed."$'\n'"$lines"$'\n'"Keep the section of $VER as the tag will have it, byte for byte ($BR at ${h:0:7}: git -C $REPO show ${h:0:12}:CHANGELOG.md), beside the sections of $target: a merge resolved by hand keeps it with the release branch's own file, and a merge without a conflict that changed it needs that section committed on $target, then the finish planned again$again"
+  fi
   if [ "$target" = master ]; then
     fail "the merge of $BR into master gives the section of $VER in CHANGELOG.md other lines than $BR has (${how:-it differs}), so the tag would not carry the notes that were released: nothing was merged, tagged or pushed."$'\n'"$lines"$'\n'"Bring what master has into $BR, each entry under the heading where it belongs (qargi release fix $VER${HOTFIX:+ --hotfix} makes the worktree; merge master there), push it and wait for the checks, then plan the finish again$again"
   fi
@@ -1755,9 +1800,6 @@ case $verb in
     ftmp=$(mktemp -d "$DA_STATE/.release-chk.XXXXXX")
     if [ "$VFILE" != none ]; then
       if [ -f "$REPO/$VFILE" ] || g cat-file -e "$BR:$VFILE" 2>/dev/null; then g show "$BR:$VFILE" 2>/dev/null | grep -qx "$VER" || { rm -rf "$ftmp"; die "$BR does not carry $VFILE $VER"; }; fi
-    elif g cat-file -e "$BR:CHANGELOG.md" 2>/dev/null; then   # no version file: the changelog's heading is where the version is written
-      g show "$BR:CHANGELOG.md" > "$ftmp/changelog"
-      python3 -I "$RL" has-section "$ftmp/changelog" "$VER" "$af" || { rm -rf "$ftmp"; die "release.version_file is none and the CHANGELOG.md of $BR has no released section for $VER (release.changelog.released)"; }
     fi
     # a hotfix brings its own changelog entries (start may have added the heading empty): the section of the version must hold some, whatever the layout.
     # A normal release was checked at start; a branch with no CHANGELOG.md is not checked
@@ -1771,6 +1813,16 @@ case $verb in
       fi
     fi
     fragments_check "$h"   # with release.changelog.fragments: none may be left at the head, and the released section must have notes
+    # the released section of the changelog: with no version file the changelog's heading is where the version is written; for a release the merges into master and develop
+    # are held to it (finish_changelog), and a release branch whose CHANGELOG.md lacks it (the first commit of the branch, release start, dates it) would have nothing to
+    # hold them to, so a merge that drops the file or the unreleased entries would pass. A hotfix with a version file was checked above; with the changelog fragments answer
+    # fragments_check refused a missing section with its own code
+    if { [ "$VFILE" = none ] || [ "$KIND" = release ]; } && g cat-file -e "$BR:CHANGELOG.md" 2>/dev/null; then
+      g show "$BR:CHANGELOG.md" > "$ftmp/changelog"
+      if [ "$VFILE" = none ]; then nosec="release.version_file is none and the CHANGELOG.md of $BR has no released section for $VER (release.changelog.released)"
+      else nosec="the CHANGELOG.md of $BR has no released section for $VER (release.changelog.released; release start dates it in the first commit of the branch), so the changelog of the merges into master and develop cannot be held to it: nothing was changed. Restore the dated section with the notes of $VER on $BR (qargi release fix $VER makes the worktree), commit, push, then plan the finish again"; fi
+      python3 -I "$RL" has-section "$ftmp/changelog" "$VER" "$af" || { rm -rf "$ftmp"; die "$nosec"; }
+    fi
     # a manual page that leaves with an empty .TH date or version (a regenerated page that lost what `start` set) is not released
     emptyth=''
     while IFS= read -r mp; do
@@ -1811,7 +1863,7 @@ case $verb in
     remote_report "$BR"; remote_report master; remote_report "$second"
     show_incoming master "$BR"; backlog_note master "$BR"
     if [ "$KIND" = hotfix ] && g cat-file -e "$BR:CHANGELOG.md" 2>/dev/null; then echo "changelog check (built in): the CHANGELOG.md of $BR has entries under the heading of $VER (checked above; a refusal changes nothing)"; fi
-    if g cat-file -e "$BR:CHANGELOG.md" 2>/dev/null; then echo "changelog of the merges (built in, before anything is tagged or pushed): the section of $VER in CHANGELOG.md on master$([ "$second" != develop ] || echo " and on develop") is the one of $BR; $([ "$second" = develop ] && echo "entries of develop that the merge puts into it are moved back under the unreleased heading, in their categories; any other difference refuses" || echo "a difference on master refuses ($second, a release branch, is not checked)"), and a refusal changes nothing"; fi
+    if g cat-file -e "$BR:CHANGELOG.md" 2>/dev/null; then echo "changelog of the merges (built in, before anything is tagged or pushed): the section of $VER in CHANGELOG.md on master$([ "$second" != develop ] || echo " and on develop") is the one of $BR; $([ "$second" = develop ] && echo "entries of develop that the merge puts into it are moved back under the unreleased heading, in their categories; any other difference refuses" || echo "any difference on master or on $second refuses"), and a refusal changes nothing"; fi
     ! has_answer finish_check || echo "finish check (release.finish_check, run in a copy of $BR once this plan is approved, before anything is merged, tagged or pushed; a non-zero exit refuses): $(answer_text finish_check)"
     if g remote get-url origin >/dev/null 2>&1; then   # the checks of the pull request at the head being released
       pr_checks_print "$BR"
@@ -1865,14 +1917,17 @@ case $verb in
     fi
     if [ -z "$nm" ]; then merge_step "$m0" "refs/heads/$BR" "$k1" "Merge branch '$BR'"; nm=$MERGED; fi
     # the tag carries the released section of the head that is released: a merge that changes it is refused before anything is recorded (finish_changelog)
+    FC_DROP=''   # no bookkeeping file of this run yet: a refusal of the master merge removes nothing
     finish_changelog master "$nm" "$h" refuse
-    FC_DROP=''; [ -f "$mfile" ] || FC_DROP=$mfile
+    [ -f "$mfile" ] || FC_DROP=$mfile
     mkdir -p "$DA_STATE/conflicts"; printf '%s %s %s\n' "$m0" "$h" "$nm" > "$mfile"
     merge_step "$s0" "$nm" "$k2" "Merge tag '$VER' into $second" "tag $VER (the master merge commit ${nm:0:7})"
     # develop's copy of that section is the tag's too: entries of develop the merge put into it go back under the unreleased heading (a refusal removes the file this
-    # run wrote above, FC_DROP, so it leaves nothing behind). An open release branch that takes a hotfix is not checked: its own release brings that section to develop
+    # run wrote above, FC_DROP, so it leaves nothing behind). An open release branch that takes a hotfix is held to it byte for byte (refuse): its own release brings that
+    # section to develop, so a resolution that drops it (git checkout --ours CHANGELOG.md) would lose the notes of the hotfix there
     ns=$MERGED
-    if [ "$second" = develop ]; then finish_changelog develop "$MERGED" "$nm" move; ns=$FC_COMMIT; fi
+    if [ "$second" = develop ]; then finish_changelog develop "$MERGED" "$nm" move; ns=$FC_COMMIT
+    else finish_changelog "$second" "$MERGED" "$nm" refuse; fi
     FC_DROP=''
     # the intent record comes before the tag and the push: a death after the push is finished by the next run (release_finish_resume)
     PUSHED=''; g remote get-url origin >/dev/null 2>&1 && PUSHED=1
