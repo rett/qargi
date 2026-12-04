@@ -478,7 +478,7 @@ site_dest() {
   # jq reads bytes that are not UTF-8 as U+FFFD, so two such addresses would read alike in SD_DEST: one that does not come back as it went in is refused, before a plan or an apply
   for u in ${SD_RAW[@]+"${SD_RAW[@]}"}; do
     [ "$(printf '%s' "$u" | jq -Rrj .)" = "$u" ] \
-      || fail "a push address of origin is not valid UTF-8, so it cannot be bound to the approval of the site push (the plan and its token would read it as they read an address that differs from it only in those bytes): nothing was pushed. Give origin push addresses that are valid UTF-8 (git -C $REPO remote get-url --push --all origin lists them)"
+      || fail "a push address of origin is not valid UTF-8, so it cannot be bound to the approval of a push to origin (the plan and its token would read it as they read an address that differs from it only in those bytes): nothing was pushed. Give origin push addresses that are valid UTF-8 (git -C $REPO remote get-url --push --all origin lists them)"
   done
   SD_DEST=$(for u in ${SD_RAW[@]+"${SD_RAW[@]}"}; do dest_spell "$u"; done | LC_ALL=C sort -u | jq -R . | jq -sc .)
   SD_SHOW=$(jq -r 'map(@sh) | join(" ")' <<<"$SD_DEST")
@@ -1409,6 +1409,20 @@ cut_site_why() {
   else CW_ARGS=()
   fi
 }
+# cut_push_why STEP -> sets CW_CODE, CW_ARGS and CW_TEXT as cut_why does when the cut has a push step, origin exists, and the push addresses of origin are not the ones
+# the cut was planned with (push_dest, as site_dest spells them), or its record does not name them: push and finish push to origin by its name, and the approval covered
+# those addresses. Nothing is set otherwise (no origin: finish's own check of the push step and origin says so; release push needs one).
+cut_push_why() {
+  local p
+  jq -e '.steps | index("push") != null' "$CUTREC" >/dev/null 2>&1 && g remote get-url origin >/dev/null 2>&1 || return 0
+  p=$(jq -c 'if (.push_dest | type) == "array" then .push_dest else empty end' "$CUTREC" 2>/dev/null)
+  site_dest
+  if [ -z "$p" ]; then
+    CW_CODE=cut-not-covering CW_ARGS=(step="$1") CW_TEXT="the record of the cut does not name the push addresses of origin that the approval covered (push_dest), so it does not cover a push to origin at $SD_SHOW: plan the cut again"
+  elif [ "$p" != "$SD_DEST" ]; then
+    CW_CODE=cut-not-covering CW_ARGS=(step="$1") CW_TEXT="the cut approved the push to origin at $(dest_show "$p"), and a push to origin goes to $SD_SHOW now: plan the cut again to approve that destination"
+  fi
+}
 # cut_why STEP OWN_TOKEN -> sets CW_CODE (empty when the cut may stand in for this step now; else the refusal code: cut-not-covering, cut-branch-moved), CW_ARGS (the
 # fields of that code besides the verb) and CW_TEXT (what is particular: the heads, the sentence step_gate adds to the refusal). It reads what the verb has at that point:
 # h and second (push, finish), tc (site).
@@ -1419,16 +1433,7 @@ cut_why() {
   for p in $need; do
     jq -e --arg p "$p" '.done[$p] != null' "$CUTREC" >/dev/null || { CW_CODE=cut-not-covering CW_ARGS=(step="$s") CW_TEXT="the step $p of the cut is not done yet (qargi release plan $VER shows where the cut is)"; return 0; }
   done
-  # a cut that pushes covers the push addresses of origin it was planned with (push_dest, as site_dest spells them): push and finish push to origin by its name
-  if { [ "$s" = push ] || [ "$s" = finish ]; } && jq -e '.steps | index("push") != null' "$CUTREC" >/dev/null 2>&1 && g remote get-url origin >/dev/null 2>&1; then
-    p=$(jq -c 'if (.push_dest | type) == "array" then .push_dest else empty end' "$CUTREC" 2>/dev/null)
-    site_dest
-    if [ -z "$p" ]; then
-      CW_CODE=cut-not-covering CW_ARGS=(step="$s") CW_TEXT="the record of the cut does not name the push addresses of origin that the approval covered (push_dest), so it does not cover a push to origin at $SD_SHOW: plan the cut again"; return 0
-    elif [ "$p" != "$SD_DEST" ]; then
-      CW_CODE=cut-not-covering CW_ARGS=(step="$s") CW_TEXT="the cut approved the push to origin at $(dest_show "$p"), and a push to origin goes to $SD_SHOW now: plan the cut again to approve that destination"; return 0
-    fi
-  fi
+  if [ "$s" = push ]; then cut_push_why push; [ -z "$CW_CODE" ] || return 0; fi
   if [ "$s" = push ]; then anchor=$(cut_anchor)   # a fix the lead recorded moves the anchor; push takes the commits since it
   elif jq -e '.steps | index("push") != null' "$CUTREC" >/dev/null; then anchor=$(cut_get '.done.push.head // empty')   # finish needs the head that was pushed, the one CI saw
   else anchor=$(cut_anchor); fi
@@ -1455,7 +1460,9 @@ cut_why() {
         fi
       fi
       # a finish that goes on to the site step does so under the approval of its push: the branch, origin and its address are what the plan showed, before anything is merged, tagged or pushed
-      if [ -z "$CW_CODE" ] && jq -e '(.steps | index("site") != null) and (.steps | index("push") != null) and (.site_push == true)' "$CUTREC" >/dev/null 2>&1; then cut_site_why; fi;;
+      if [ -z "$CW_CODE" ] && jq -e '(.steps | index("site") != null) and (.steps | index("push") != null) and (.site_push == true)' "$CUTREC" >/dev/null 2>&1; then cut_site_why; fi
+      # and its push of master, the second target and the tag goes to the push addresses the cut was planned with (after the site's check, which names the site branch)
+      [ -n "$CW_CODE" ] || cut_push_why finish;;
     site)
       # the cut approved one site step, and a step that ran is done: its token must not build and push the site of this tag again (after a later release that would put this
       # release back on top of the site and push it). A step that failed or is still pending has no record and is retried under the cut.

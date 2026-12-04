@@ -812,7 +812,8 @@ out=$($REL site 0.5.0 2>&1); tc1=$(tok <<<"$out")
   && ! grep -rq "s3cret" "$T/s/plans" && ok "the push address is bound and shown without its credentials (and with its .git)" || no "credentials of the push address: $out; $(grep -rl s3cret "$T/s/plans")"
 git -C "$R" config --unset-all remote.origin.pushurl
 # a push address that is not valid UTF-8 cannot be bound to the approval exactly (the JSON of the token and the record reads such bytes as U+FFFD, so two paths that
-# differ in them would read alike): the plan of release site and the plan of the cut refuse it before a token, and nothing is built or pushed; with the site off the cut plans
+# differ in them would read alike): the plan of release site and the plan of the cut refuse it before a token, and nothing is built or pushed; with the site off the cut
+# refuses it too, as its push and finish steps are bound to the push addresses
 mkcut tokbyte
 XO=$T/tokbyte-$'\xff'.git; git init -q --bare "$XO"; git -C "$R" push -q "$XO" gh-pages; git -C "$R" remote set-url origin "$XO"
 out=$($REL site 0.5.0 2>&1); rc=$?
@@ -823,7 +824,8 @@ out=$($REL plan 0.6.0 --date 2026-04-01 2>&1); rc=$?
   && ok "and the plan of a cut with a site step refuses it before a token" || no "cut plan with a push address that is not UTF-8: rc=$rc $out"
 jq '.site.enabled = false' "$T/c/projects/tokbyte.json" > "$T/x.json" && mv "$T/x.json" "$T/c/projects/tokbyte.json"
 out=$($REL plan 0.6.0 --date 2026-04-01 2>&1); rc=$?
-[ $rc = 0 ] && [ -n "$(tok <<<"$out")" ] && ! grep -q "UTF-8" <<<"$out" && ok "a project with no site step plans its cut with that origin as before" || no "cut plan without a site step: rc=$rc $out"
+[ $rc = 1 ] && [ -z "$(tok <<<"$out")" ] && grep -q "a push address of origin is not valid UTF-8, so it cannot be bound to the approval of a push to origin" <<<"$out" && [ ! -e "$T/s/release/tokbyte-0.6.0.cut.json" ] \
+  && ok "a project with no site step refuses it in the plan of its cut too: the push and finish steps are bound to the push addresses" || no "cut plan without a site step: rc=$rc $out"
 # origin is read again right before the push, which names it: a push address changed after the gate (here when the site branch is moved) is not pushed to; the commit stays local
 mkcut reread
 git init -q --bare "$T/reread-other.git"
@@ -861,7 +863,7 @@ out=$($REL site 0.5.0 --plan "$tp" --approved go 2>&1); rc=$?
 # the token of the cut names the push, the branch and the destination when the cut has a site step, and the record keeps them; a project without a site step has the basis it had
 mkcut cutchg; cutrun
 CB=$(jq -r '[.lines[].label] | unique | sort | join(" ")' <<<"$($DA plan show "$CT" --json)")
-[ "$CB" = "allow-empty base branch date fix-paths head keep kind master project second site-branch site-dest site-push start-plan steps version" ] && ok "the plan of a cut with a site step has the lines site-push, site-branch and site-dest" || no "cut plan labels: $CB"
+[ "$CB" = "allow-empty base branch date fix-paths head keep kind master project push-dest second site-branch site-dest site-push start-plan steps version" ] && ok "the plan of a cut with a site step has the lines site-push, site-branch and site-dest (and push-dest, as every cut that pushes)" || no "cut plan labels: $CB"
 CR=$T/s/release/cutchg-0.6.0.cut.json
 [ "$(jq -c '[.site_push, .site_branch, .site_dest]' "$CR")" = "$(jq -nc --arg o "$O" '[true, "gh-pages", [$o]]')" ] && ! jq -e 'has("site_origin")' "$CR" >/dev/null \
   && ok "the record of the approval keeps site_push, site_branch and site_dest (the push addresses exactly, .git kept)" || no "cut record: $(jq -c '[.site_push, .site_branch, .site_dest, .site_origin]' "$CR")"
@@ -928,11 +930,11 @@ out=$($REL finish 0.6.0 --plan "$CT" 2>&1); rc=$?
   && [ -z "$(git -C "$R" tag -l 0.6.0)" ] && ! ohas refs/tags/0.6.0 && [ "$(cutstate)" = "start:done push:done finish:pending site:pending" ] \
   && ok "a cut record with site_origin and no site_dest does not cover the site push: finish under it is refused before anything moves, and says why" || no "record without site_dest: rc=$rc $out; $(cutstate)"
 
-# a cut without a site step keeps its basis: no site line
+# a cut without a site step has no site line (push-dest is there: the cut pushes)
 mkcut cutnosite; setans '.site.enabled = false'
 CPLAN=$($REL plan 0.6.0 --date 2026-04-01 2>&1); CT=$(tok <<<"$CPLAN")
 CB=$(jq -r '[.lines[].label] | unique | sort | join(" ")' <<<"$($DA plan show "$CT" --json)")
-[ "$CB" = "allow-empty base branch date fix-paths head keep kind master project second start-plan steps version" ] && ok "the plan of a cut without a site step has no site line: its basis is as it was" || no "cut plan labels without a site: $CB"
+[ "$CB" = "allow-empty base branch date fix-paths head keep kind master project push-dest second start-plan steps version" ] && ok "the plan of a cut without a site step has no site line" || no "cut plan labels without a site: $CB"
 
 # a finish cut off after its push resumes under the cut token and does the site step once
 mkcut cutoff; cutrun
