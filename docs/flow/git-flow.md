@@ -321,9 +321,10 @@ refusal changes nothing.
    that another run moved after it was read leaves the step pending and refuses (`plan-stale`, `site-head`); a branch at that head whose lock
    another git process holds leaves it pending too, and the verb says so and exits 1. If that `git update-ref` is killed (SIGKILL), it cannot
    remove the branch's lock file (`refs/heads/<site branch>.lock`): the run says so, and the next `release site` stops before it builds
-   anything, says that no live process holds the lock (its hold record, `<state>/site-hold-PROJECT.json`, names the process that is gone)
-   and prints the command that removes it (`rm -- PATH`); it never removes a lock file itself. A lock file with no such record is reported
-   the same way, with the remedy for when no git command is running in the repository. A cut that approved the push but kept only `site_origin` stays pending, because the push addresses
+   anything and says that the holder its hold record (`<state>/site-hold-PROJECT.json`) names has ended. Another git writer may hold that
+   path by then, so the remedy it prints is to stop every git command that writes to the repository and then, if the lock file is still there,
+   to remove it (`rm -- PATH`); it never removes a lock file itself. A lock file with no such record is reported the same way, saying that qargi
+   cannot tell who holds it. A cut that approved the push but kept only `site_origin` stays pending, because the push addresses
    it approved are unknown. The retry under the cut's token that finds the build on the site branch and on every push address already
    ("nothing to commit") records the step for the head of the site branch it read before the build, and holds the branch there (an open
    `git update-ref --stdin` transaction that verifies it) until the record is written: a branch that another run moved meanwhile leaves the

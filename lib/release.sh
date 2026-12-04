@@ -662,9 +662,10 @@ site_lock_path() { g rev-parse --path-format=absolute --git-path "refs/heads/$SI
 # proc_start PID -> the start time of the process (field 22 of /proc/PID/stat, after the name, which may hold spaces); empty when it is not running or there is no /proc
 proc_start() { awk '{ sub(/.*\) /, ""); print $20 }' "/proc/$1/stat" 2>/dev/null || true; }
 # site_lock_check -> nothing when the site branch has no lock file. A lock file that the hold of a release site still running holds (its hold record names a live
-# process with the start time it had) ends the verb (exit 1): wait for it. Any other lock file is reported with the command that removes it, and the verb exits 1: no
-# live process holds it when the hold record names it and that process is gone (a hold whose git was killed could not remove it); without such a record qargi
-# cannot tell, and says so. The verb never removes a lock file itself; it runs before anything is built.
+# process with the start time it had) ends the verb (exit 1): wait for it. Any other lock file ends it too (exit 1), with the remedy: the holder the record names has
+# ended (a hold whose git was killed could not remove the file), or, without such a record, qargi cannot tell who holds it. Either way another git writer may hold that
+# path by now, so the remedy is to stop every git command that writes to the repository and only then to remove the file, if it is still there. The verb never
+# removes a lock file itself; it runs before anything is built.
 site_lock_check() {
   local lk rec pid st q
   lk=$(site_lock_path); rec=$(site_holder)
@@ -676,9 +677,9 @@ site_lock_check() {
     if [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null && [ "$(proc_start "$pid")" = "$st" ]; then
       fail "$SITE_BR is held by a release site that is still running (git update-ref, process $pid, holds $q): nothing was built or changed; run this again once it has ended"
     fi
-    fail "$SITE_BR is locked by $q, which no live process holds: the hold of an earlier release site (git update-ref, process ${pid:-unknown}) ended without removing it. Nothing was built or changed, and the lock file is left as it is. Remove it, then run this again: rm -- $q"
+    fail "$SITE_BR is locked by $q: the release site that held it (git update-ref, process ${pid:-unknown}) has ended without removing it. Nothing was built or changed, and the lock file is left as it is. Stop every git command that writes to $REPO; then, if the lock file is still there, remove it (rm -- $q) and run this again"
   fi
-  fail "$SITE_BR is locked by $q, and no release site holds it: a git command running in $REPO holds it, or one that was killed left it. Nothing was built or changed, and the lock file is left as it is. When no git command is running there, remove it, then run this again: rm -- $q"
+  fail "$SITE_BR is locked by $q, and no release site holds it: a git command running in $REPO holds it, or one that was killed left it. Nothing was built or changed, and the lock file is left as it is. Stop every git command that writes to $REPO; then, if the lock file is still there, remove it (rm -- $q) and run this again"
 }
 # site_head_keep S0 WHAT RETRY -> site_head_hold S0, for a record of the site step made for the head S0 this run read and built (WHAT names that head in the messages,
 # RETRY is the command that runs the step again): when the branch is elsewhere now, the step stays pending and the verb refuses (plan-stale, site-head); when the
@@ -706,7 +707,7 @@ site_head_release() {
   lk=$(site_lock_path)
   if [ "$rc" != 0 ] && [ -n "$lk" ] && [ -e "$lk" ]; then
     q=$(jq -rn --arg l "$lk" '$l | @sh')
-    echo "qargi: the hold of $SITE_BR ended abnormally and left its lock file $q (git update-ref, process $SH_PID, status $rc): no git command can move $SITE_BR until it is removed. When no git command is running in $REPO, remove it: rm -- $q" >&2
+    echo "qargi: the hold of $SITE_BR ended abnormally and left its lock file $q (git update-ref, process $SH_PID, status $rc): no git command can move $SITE_BR until it is removed. Stop every git command that writes to $REPO; then, if the lock file is still there, remove it (rm -- $q)" >&2
   else
     rm -f "$(site_holder)"
   fi
