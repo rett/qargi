@@ -97,13 +97,14 @@ scrub_trailer_hit() {
   done
   return 0
 }
-# patch_list VAR DIR -> VAR holds the regular files *.patch directly in DIR, sorted (find -print0 | sort -z, a name with a space or a line break in it stays one
-# name); returns 1 when find or sort fails: a list read in part, or not at all, is never taken for the whole (the caller refuses, with nothing changed)
+# patch_list VAR DIR -> VAR holds the regular files *.patch directly in DIR, sorted by the bytes of their names (find -print0 | LC_ALL=C sort -z, the order
+# review_check.py checks the numbering in, whatever the lead's locale; a name with a space or a line break in it stays one name); returns 1 when find or sort
+# fails: a list read in part, or not at all, is never taken for the whole (the caller refuses, with nothing changed)
 patch_list() {
   local -n _pl=$1
   local _p _fd _pid _rc=0
   _pl=()
-  exec {_fd}< <(set -o pipefail; find "$2" -maxdepth 1 -name '*.patch' -type f -print0 | sort -z) || return 1
+  exec {_fd}< <(set -o pipefail; find "$2" -maxdepth 1 -name '*.patch' -type f -print0 | LC_ALL=C sort -z) || return 1
   _pid=$!
   while IFS= read -r -d '' _p; do _pl+=("$_p"); done <&"$_fd"
   exec {_fd}<&-
@@ -111,13 +112,13 @@ patch_list() {
   return "$_rc"
 }
 # same_as_copy DIR LABEL -> the patches of DIR are the copy apply made before local verify ($AP/patches, $n of them) byte for byte: the same names, each file
-# the same; else it refuses (exit 1, nothing applied yet). LABEL names DIR's output in the message.
+# the same; else it refuses (exit 1, nothing applied yet; the message ends with $VSTAY, what the refusal leaves of the verify). LABEL names DIR's output in the message.
 same_as_copy() {
   local p; local -a sac
-  patch_list sac "$1" 2>/dev/null || fail "could not list the patches of $2 $1: nothing was applied"
-  [ ${#sac[@]} = "$n" ] || fail "$2 holds ${#sac[@]} patch(es), the copy made before verify $n: nothing was applied"
+  patch_list sac "$1" 2>/dev/null || fail "could not list the patches of $2 $1: $VSTAY"
+  [ ${#sac[@]} = "$n" ] || fail "$2 holds ${#sac[@]} patch(es), the copy made before verify $n: $VSTAY"
   for p in "${sac[@]}"; do
-    cmp -s -- "$p" "$AP/patches/${p##*/}" || fail "${p##*/} of $2 is not the copy made before verify: nothing was applied"
+    cmp -s -- "$p" "$AP/patches/${p##*/}" || fail "${p##*/} of $2 is not the copy made before verify: $VSTAY"
   done
 }
 # scrub_first_lines TEXT -> the first three non-empty lines of TEXT on one line, joined with ' | ', control characters dropped, at most 300 characters
@@ -136,13 +137,36 @@ scrub_run() {
   rm -rf -- "$tmp"
   return "$rc"
 }
+# scrub_check RUN OUT -> the scrub of `review check`, verdict line as scrub_run's: the patches of OUT/patches are copied once into the scrub's temporary
+# directory (the lead's; the run directory is a member's to write, and a member's process may still be alive), the copy is scrubbed, and a passing scrub
+# records the digest of that copy (scrub_ok_set): what is recorded as passed is what was scrubbed, never the run's patches as they are after the scrub. Each
+# listing is checked and a patch that is no regular file by the time it is copied fails the scrub, as in review apply.
+scrub_check() {
+  local tmp rc=0 p n=0
+  local -a src=() cl=()
+  tmp=$(mktemp -d "$DA_STATE/scrub-wt.XXXXXX") || { echo "scrub: FAIL could not make a temporary directory"; return 1; }
+  if ! patch_list src "$2/patches" 2>/dev/null; then echo "scrub: FAIL could not list the patches of $2/patches"; rc=1
+  elif ! mkdir -p "$tmp/in/patches"; then echo "scrub: FAIL could not make a directory for the copy of the patches"; rc=1
+  else
+    for p in "${src[@]}"; do cp -P -- "$p" "$tmp/in/patches/" 2>/dev/null || { echo "scrub: FAIL could not copy $p"; rc=1; break; }; n=$((n + 1)); done
+    if [ "$rc" = 0 ]; then
+      if ! patch_list cl "$tmp/in/patches" 2>/dev/null; then echo "scrub: FAIL could not list the copied patches in $tmp/in/patches"; rc=1
+      elif [ ${#cl[@]} != "$n" ]; then echo "scrub: FAIL a patch of $2/patches changed while it was copied (not a regular file)"; rc=1
+      else scrub_in "$1" "$tmp/in" "$tmp" "$1" || rc=$?; fi
+    fi
+  fi
+  [ "$rc" != 0 ] || scrub_ok_set "$1" "$tmp/in"   # review apply skips the scrub it has just seen pass for this series
+  rm -rf -- "$tmp"
+  return "$rc"
+}
 scrub_in() {
-  local run=$1 out=$2 tmp=$3 files=$4 repo base sha tip c hit why text rc=0 p revs msg
+  local run=$1 out=$2 tmp=$3 files=$4 repo base sha tip c hit why text rc=0 p revs msg lcrec
   local -a patches=() cmd
   [ -z "${SCRUB_ERR:-}" ] || { echo "scrub: FAIL $SCRUB_ERR"; return 1; }
   repo=$(reg_get "$run" repo); base=$(reg_get "$run" base)
   [ -n "$repo" ] || { echo "scrub: FAIL the registry names no local repository for the run"; return 1; }
-  if [ "$(reg_json "$run" 'has("lifecycle")')" = true ]; then
+  lcrec=$(reg_json "$run" 'has("lifecycle")') || { echo "scrub: FAIL could not read the run's line in the lead's registry"; return 1; }
+  if [ "$lcrec" = true ]; then
     sha=$(lc_base_sha "$run") || return 1
   else
   sha=$(awk -v b="refs/heads/$base" '$1=="local" && $2==b {print $3}' "$files/refs.before" 2>/dev/null || true)
@@ -208,17 +232,18 @@ scrub_in() {
   fi
   echo "scrub: ok"
 }
-# The verdict of a passing scrub is recorded for the series it passed. scrub_series_hash OUT -> the sha256 of a version line (qargi-scrub-record/2: a record an
-# earlier qargi wrote, under a decoding of the scrub since fixed, never matches), the names and contents of OUT/patches/*.patch in order, then of the declared
+# The verdict of a passing scrub is recorded for the series it passed. scrub_series_hash OUT -> the sha256 of a version line (qargi-scrub-record/3: a record an
+# earlier qargi wrote never matches: one with no version line, under a decoding of the scrub since fixed, and one of version 2, whose check hashed the live
+# patches after the scrub, so it may name a series the scrub never passed), the names and contents of OUT/patches/*.patch in order, then of the declared
 # scrub (SCRUB_CMD, SCRUB_TRAILERS and SCRUB_EXTRA, so a changed command or trailer list is never taken as passed); returns 1 when the patches cannot be listed
 # and hashed whole (find, sort, xargs and sha256sum checked under pipefail), so no record names, and no apply matches, a series read in part. The record is the
 # lead's, in its state directory (the run directory is a member's to write, and the saved copy of a run has none): scrub_ok/RUN-ID holds that hash. `review check`
-# writes it when the scrub passes and removes it when the scrub or the check fails; `review apply` skips the scrub when the record names the series it is about
+# writes it, over the copy of the patches it scrubbed (scrub_check), when the scrub passes and removes it when the scrub or the check fails; `review apply` skips the scrub when the record names the series it is about
 # to apply, and runs it otherwise (a hash that cannot be made matches nothing).
 scrub_series_hash() {
   local h
   h=$(set -o pipefail
-      { printf 'qargi-scrub-record/2\n'
+      { printf 'qargi-scrub-record/3\n'
         ( cd "$1/patches" && find . -maxdepth 1 -name '*.patch' -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum ) || exit 1
         printf '%s\n%s\n%s\n' "$SCRUB_CMD" "$SCRUB_TRAILERS" "$SCRUB_EXTRA"; } | sha256sum | cut -d' ' -f1) || return 1
   [[ $h =~ ^[0-9a-f]{64}$ ]] || return 1
@@ -238,7 +263,7 @@ scrub_ok_has() { # RUN OUT -> 0 when the record names this series
 }
 # widened_of RUN -> the records `qargi review widen` appended to the lead's registry line of RUN (scope_widened), as a compact JSON list; [] when there are none.
 # review check and review apply give it to review_check.py as QARGI_SCOPE_WIDENED: the paths it adds to the SCOPE of the task block are accepted, and each record is printed.
-widened_of() { local w; w=$(reg_json "$1" 'if (.scope_widened | type) == "array" then .scope_widened else [] end'); printf '%s\n' "${w:-[]}"; }
+widened_of() { local w; w=$(reg_json "$1" 'if (.scope_widened | type) == "array" then .scope_widened else [] end') || return 1; printf '%s\n' "${w:-[]}"; }
 
 verb=${1:-}; shift || true
 if [ "$verb" = check ]; then
@@ -276,7 +301,7 @@ if [ "$verb" = check ]; then
     if [ -n "$rt" ]; then
       md=$(reg_get "$CLASS_RUN" model); mc=''
       if [ -n "$md" ]; then
-        if [ "$(reg_json "$CLASS_RUN" '.model_confirmed')" = true ]; then mc=' (requested at prepare, override verified)'; else mc=' (requested at prepare, not confirmed)'; fi
+        if reg_is "$CLASS_RUN" '.model_confirmed'; then mc=' (requested at prepare, override verified)'; else mc=' (requested at prepare, not confirmed)'; fi
         md=" model=$md"
       fi
       printf 'runtime=%s%s%s\n' "$rt" "$md" "$mc" | LC_ALL=C tr -d '\000-\010\013-\037\177'
@@ -287,12 +312,12 @@ if [ "$verb" = check ]; then
   HFACTS=''
   if [ -z "$MCALL" ] && [ -n "${CLASS_RUN:-}" ]; then HFACTS=$(mktemp "$DA_STATE/.review-facts.XXXXXX" 2>/dev/null) || HFACTS=''; fi
   # the paths `qargi review widen` added to the SCOPE of a run of the lead's registry, from its registry line only (always set: an inherited value never counts)
-  WIDENED=''; if [ -z "$MCALL" ] && [ -n "${CLASS_RUN:-}" ]; then WIDENED=$(widened_of "$CLASS_RUN"); fi
+  WIDENED=''; if [ -z "$MCALL" ] && [ -n "${CLASS_RUN:-}" ]; then WIDENED=$(widened_of "$CLASS_RUN") || exit 1; fi
   rc=0; QARGI_REVIEW_FACTS=$HFACTS QARGI_SCOPE_WIDENED=$WIDENED python3 -I "$(dirname "$0")/review_check.py" "$@" || rc=$?
   if [ -n "$HFACTS" ]; then
     if [ -s "$HFACTS" ]; then
       hproj=$(reg_get "$CLASS_RUN" project)
-      if [ "$(reg_json "$CLASS_RUN" 'has("lifecycle")')" = true ]; then hsha=$(lc_base_sha "$CLASS_RUN" 2>/dev/null) || hsha=''
+      if reg_is "$CLASS_RUN" 'has("lifecycle")'; then hsha=$(lc_base_sha "$CLASS_RUN" 2>/dev/null) || hsha=''
       else hsha=$(awk -v b="refs/heads/$(reg_get "$CLASS_RUN" base)" '$1=="local" && $2==b {print $3}' "$CLASS_RUN/refs.before" 2>/dev/null | head -n 1); fi
       if [ -n "$hproj" ]; then
         python3 -I "$(dirname "$0")/history_write.py" review --project "$hproj" --run "${CLASS_RUN##*/}" --slug "$(reg_get "$CLASS_RUN" slug)" --facts "$HFACTS" \
@@ -308,8 +333,7 @@ if [ "$verb" = check ]; then
     echo "scrub: not run (a member's structural check; the lead's check runs it)"
   elif [ "$rc" != 2 ] && [ -n "$SRUN" ] && [ -d "$SOUT/patches" ] && (cd -- "$SOUT/patches" 2>/dev/null && compgen -G '*.patch' >/dev/null) && scrub_declared "$SRUN"; then
     if [ "$rc" != 0 ]; then echo "scrub: not run (the series check failed)"
-    elif scrub_run "$SRUN" "$SOUT"; then scrub_ok_set "$SRUN" "$SOUT"   # review apply skips the scrub it has just seen pass for this series
-    else rc=1; fi
+    elif ! scrub_check "$SRUN" "$SOUT"; then rc=1; fi
     [ "$rc" = 0 ] || scrub_ok_clear "$SRUN"
   fi
   exit "$rc"
@@ -355,7 +379,7 @@ if [ "$verb" = save ]; then
     echo "kept $SOUT/manifest.json (the member wrote one)"
   else
     sbase=$(reg_get "$RUN" base)
-    if [ "$(reg_json "$RUN" 'has("lifecycle")')" = true ]; then sha=$(lc_base_sha "$RUN") || exit 3
+    if reg_is "$RUN" 'has("lifecycle")'; then sha=$(lc_base_sha "$RUN") || exit 3
     else sha=$(awk -v b="refs/heads/$sbase" '$1=="local" && $2==b {print $3}' "$RUN/refs.before" 2>/dev/null | head -n 1); fi
     MAN=$(mktemp "$SOUT/.manifest.XXXXXX") || die "could not write the manifest in $SOUT"
     jq -n --arg b "$sbase" --arg s "$sha" --arg slug "$(reg_get "$RUN" slug)" --arg role "$(reg_get "$RUN" ability)" \
@@ -405,8 +429,9 @@ if [ "$verb" = widen ]; then
   [[ $WWHY =~ [^[:space:]] ]] || wrefuse no-reason "--why is empty: say why the scope is widened (it is recorded and printed with every check of the run)"
   [[ $WWHY != *[[:cntrl:]]* ]] || wrefuse no-reason "--why holds a control character (a line break, a tab): give the reason as one line"
   [ "${#WWHY}" -le 500 ] || wrefuse no-reason "--why is longer than 500 characters: give the reason in short"
-  [ -z "$(reg_get "$RUN" cleaned)" ] || wrefuse taken-in "$RUN was cleaned: nothing of it is taken in any more"
-  [ -z "$(reg_get "$RUN" closed)" ] || wrefuse taken-in "$RUN is closed ($(reg_get "$RUN" closed_by)): its patches were taken in already"
+  # the guards read the registry in the verb's own shell (reg_val): a read that fails ends the verb, never reads as a run that is neither closed nor cleaned
+  reg_val wcl "$RUN" cleaned; [ -z "$wcl" ] || wrefuse taken-in "$RUN was cleaned: nothing of it is taken in any more"
+  reg_val wcl "$RUN" closed; [ -z "$wcl" ] || wrefuse taken-in "$RUN is closed ($(reg_get "$RUN" closed_by)): its patches were taken in already"
   RCLASS=$(run_class "$RUN") || exit 3
   [ "$RCLASS" != read-only ] || wrefuse read-only "$RUN is a read-only run: its product is a report, which has no paths to limit"
   # one lead verb on a run at a time: an apply holds this lock from before its check to its record, so the scope cannot change under it
@@ -415,7 +440,7 @@ if [ "$verb" = widen ]; then
   for f in "$DA_STATE/apply/$wid.json" "$RUN/applied" "$DA_STATE/runs/$wid/applied"; do
     if [ -e "$f" ] || [ -L "$f" ]; then wrefuse taken-in "$RUN was applied, or an apply of it was started ($f): its series is taken in already"; fi
   done
-  reg_load; [ -z "$(reg_get "$RUN" cleaned)$(reg_get "$RUN" closed)" ] || wrefuse taken-in "$RUN was closed or cleaned meanwhile"
+  reg_load; reg_val wcl "$RUN" cleaned; reg_val wcc "$RUN" closed; [ -z "$wcl$wcc" ] || wrefuse taken-in "$RUN was closed or cleaned meanwhile"
   # the run's base commit and the lead's repository (the registry's, never the run directory's): a directory that holds a protected location there is refused too.
   # A run made from a repository URL records no local path: its base is read in the repository (repo.path) of the project the registry names for the run, when
   # that project's repo.url is the run's URL (as review apply takes such a run). A base tree that cannot be read is a refusal: nothing is widened unseen.
@@ -433,10 +458,10 @@ if [ "$verb" = widen ]; then
     [ -n "$wrepo" ] && { [ -d "$wrepo/.git" ] || [ -f "$wrepo/.git" ]; } \
       || fail "the answers of $wpj name no local repository (repo.path) to read the base tree of $RUN in: nothing was changed"
   fi
-  if [ "$(reg_json "$RUN" 'has("lifecycle")')" = true ]; then wsha=$(lc_base_sha "$RUN") || exit 3
+  if reg_is "$RUN" 'has("lifecycle")'; then wsha=$(lc_base_sha "$RUN") || exit 3
   else wsha=$(awk -v s="$wside" -v b="refs/heads/$(reg_get "$RUN" base)" '$1==s && $2==b {print $3}' "$RUN/refs.before" 2>/dev/null | head -n 1); fi
   [ -n "$wsha" ] || fail "cannot tell the base commit of $RUN, so cannot tell what the paths hold: nothing was changed"
-  wold=$(widened_of "$RUN")
+  wold=$(widened_of "$RUN") || fail "nothing was changed"
   # the scope as it is (the SCOPE line of RUN/task.md, read as review_check.py reads it, and the paths earlier records added) and the paths given, checked
   wcalc=$(python3 -I - "$(dirname "$0")" "$RUN/task.md" "$wold" "$wrepo" "$wsha" "${WADD[@]}" 7>&- <<'PY'
 import json, os, re, subprocess, sys
@@ -776,8 +801,8 @@ case $verb in
     if [ -e "$amark" ] || [ -L "$amark" ]; then apply_resume; fi   # a record of an earlier apply of this run: refuse, finish it or clear what it left
     [ ! -L "$SRC/applied" ] && { [ ! -e "$SRC/applied" ] || [ -f "$SRC/applied" ]; } || die "$SRC/applied is a link or not a plain file: a member put it there (look at the run; nothing was applied)"
     [ ! -f "$SRC/applied" ] || die "this run was applied already ($(cut -d' ' -f1 "$SRC/applied")): qargi feature merge, then qargi local clean $RUN"
-    reg_load; [ -z "$(reg_get "$RUN" closed)" ] || die "this run was closed ($(reg_get "$RUN" closed_by)): its patches were applied by hand. qargi local clean $RUN removes it; nothing was applied"
-    WIDENED=$(widened_of "$RUN")   # the paths qargi review widen added to the run's SCOPE (the lead's registry line), [] for none
+    reg_load; reg_val rcl "$RUN" closed; [ -z "$rcl" ] || die "this run was closed ($(reg_get "$RUN" closed_by)): its patches were applied by hand. qargi local clean $RUN removes it; nothing was applied"
+    WIDENED=$(widened_of "$RUN") || fail "nothing was applied"   # the paths qargi review widen added to the run's SCOPE (the lead's registry line), [] for none
     QARGI_SCOPE_WIDENED=$WIDENED python3 -I "$lib/review_check.py" "$SRC/out" || die "review check refuses $SRC/out: nothing was applied"
     # The patches are the files of out/patches, copied once into a directory of the lead's own (the run directory is a member's to write, and a member's process
     # may still be alive): the hash of the series, the scrub and git am all read that copy, so what was scrubbed is what is applied. A link that took the place of a
@@ -800,21 +825,26 @@ case $verb in
     else "$lib/local.sh" verify "$RUN" || die "local verify refuses $RUN: nothing was applied"; fi
     # The output verify saved passes review check and its series is the copy made before verify, byte for byte (same_as_copy), for every run: a collector
     # still writing OUT after the check or the copy changed what verify saved, and the apply refuses rather than apply a series other than the checked and saved
-    # one. The run stays verified, with the saved copy of what verify saw; the next apply checks, copies, verifies and compares again.
+    # one. Each of these reads the copy verify saved, so it comes after verify, which has published its state by then: for a run with a lifecycle record the
+    # lifecycle accepted the saved generation and verify marked the run (the registry, RUN/verified), and that acceptance is the lifecycle's, never undone by an
+    # apply. A refusal here, a listing of the saved copy that fails included, leaves that verified state as local verify left it and changes nothing else (no
+    # branch, no apply record, no copy of the patches left), and says so: the run stays verified, with the saved copy of what verify saw; the next apply checks,
+    # copies, verifies and compares again.
+    VSTAY="nothing was applied; the run stays verified, as local verify left it (the next apply checks, copies, verifies and compares again)"
     if [ "$LC_SCHEMA" = true ]; then
-      SRC=$(lc saved-copy "$RUN" | jq -er .) || die "re-verification required: no accepted product"
+      SRC=$(lc saved-copy "$RUN" | jq -er .) || die "re-verification required: no accepted product; nothing was applied"
       # This is the lead-owned copy selected by private authority above. The
       # public/member check already guarded the live input; its marker names
       # that run, not this private copy.
-      env -u QARGI_MEMBER_RUN QARGI_SCOPE_WIDENED="$WIDENED" python3 -I "$lib/review_check.py" "$SRC/out" || die "review check refuses the accepted saved output"
+      env -u QARGI_MEMBER_RUN QARGI_SCOPE_WIDENED="$WIDENED" python3 -I "$lib/review_check.py" "$SRC/out" || die "review check refuses the accepted saved output: $VSTAY"
       same_as_copy "$SRC/out/patches" "the accepted saved output"
     elif [ -n "$SAVED" ]; then
       same_as_copy "$SRC/out/patches" "the saved copy $SRC"   # checked above, and verify --saved does not write it
     else
       sv=$DA_STATE/runs/$appid
       [ -d "$sv" ] && [ ! -L "$sv" ] && [ "$(stat -c %d:%i -- "$sv" 2>/dev/null)" != "$svid" ] \
-        || fail "local verify made no saved copy of $RUN to compare with the copy made before verify: nothing was applied"
-      QARGI_SCOPE_WIDENED=$WIDENED python3 -I "$lib/review_check.py" "$sv/out" || fail "review check refuses the saved copy $sv/out: nothing was applied"
+        || fail "local verify made no saved copy of $RUN to compare with the copy made before verify: $VSTAY"
+      QARGI_SCOPE_WIDENED=$WIDENED python3 -I "$lib/review_check.py" "$sv/out" || fail "review check refuses the saved copy $sv/out: $VSTAY"
       same_as_copy "$sv/out/patches" "the saved copy $sv"
     fi
     # the repository, the slug and the base are the lead's registry's (looked up by real path, so ./run and run/ are the same run), never the run directory's own files

@@ -116,7 +116,7 @@ def uncommitted(out, status):
         W("%s holds %d untracked file(s) no commit has (%s) and OUT holds no patches" % (clone, len(ch[1]), names(ch[1])))
 
 def patch_inventory(out):
-    """The patch files of OUT/patches, sorted, read as `review apply` reads them (find -maxdepth 1 -name '*.patch' -type f: every regular file whose name ends
+    """The patch files of OUT/patches, sorted by the bytes of their names, read as `review apply` reads them (find -maxdepth 1 -name '*.patch' -type f: every regular file whose name ends
     in .patch, one whose name starts with a dot included). The check takes the same set: an entry named *.patch that starts with a dot (which a glob passes over
     and apply takes) or that is no regular file (a link, a directory: one apply passes over) fails, so check and apply see one series. A directory that cannot
     be read fails too: a read that failed is never a series with no patch. OUT/patches is opened without following a link (find, which the scrub and apply
@@ -142,7 +142,9 @@ def patch_inventory(out):
         except OSError as e:
             F("%s cannot be read (%s): its patches cannot be listed" % (d, e.strerror or e))
             return []
-        for name in sorted(names):
+        # by the bytes of the names, the order review apply and the scrub take them in (LC_ALL=C sort): a code point order differs from it for a name that
+        # is not valid UTF-8 (a surrogate escape), and a locale's order for many names
+        for name in sorted(names, key=os.fsencode):
             if not name.endswith(".patch"):
                 continue
             path = os.path.join(d, name)
