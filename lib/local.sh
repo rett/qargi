@@ -117,17 +117,19 @@ home_residue() {
 # namespace: refs/qargi-x/ and every other ref stay compared.
 drop_qargi_refs() { awk '{ r = ($1 == "local") ? $2 : $3 } r !~ /^refs\/qargi\//'; }
 
+# A snapshot is sorted by the bytes of its lines (LC_ALL=C), whatever the lead's locale: the order of a snapshot never depends on the shell that wrote it, so the
+# snapshots of prepare, verify and apply, and the lifecycle's copies of them, are written and compared in one order.
 snapshot_url_raw() { # url credential-file(optional) -> sorted refs of the remote
   ( [ -z "${2:-}" ] || git_auth_env "$2"
     u=$1; [ -z "${2:-}" ] || u=${1/https:\/\//https://x-access-token@}
-    out=$(timeout 60 git 7>&- ls-remote --heads --tags "$u" 2>/dev/null </dev/null) && printf '%s\n' "$out" | sed 's/^/remote /' | drop_qargi_refs | sort || echo "remote unavailable" )
+    out=$(timeout 60 git 7>&- ls-remote --heads --tags "$u" 2>/dev/null </dev/null) && printf '%s\n' "$out" | sed 's/^/remote /' | drop_qargi_refs | LC_ALL=C sort || echo "remote unavailable" )
 }
 
 snapshot_raw() { # repo -> sorted refs of the repository and of its remote
-  git -C "$1" for-each-ref --format='local %(refname) %(objectname)' | drop_qargi_refs | sort
+  git -C "$1" for-each-ref --format='local %(refname) %(objectname)' | drop_qargi_refs | LC_ALL=C sort
   if git -C "$1" remote get-url origin >/dev/null 2>&1; then
     if out=$(timeout 60 git 7>&- -C "$1" ls-remote --heads --tags origin 2>/dev/null </dev/null); then
-      printf '%s\n' "$out" | sed 's/^/remote /' | drop_qargi_refs | sort
+      printf '%s\n' "$out" | sed 's/^/remote /' | drop_qargi_refs | LC_ALL=C sort
     else
       echo "remote unavailable"
     fi
@@ -993,6 +995,7 @@ owned_bases() {
 # project) or an agent|feature|release|hotfix/* branch, and a new agent|feature|release|hotfix/* branch: the lead's own merges. Everything else, a rewrite
 # or a deletion nobody journaled, a tag or a push made by hand, any other ref, is offending.
 compare() {
+  local LC_ALL=C   # the two snapshots are read, matched and their names ordered by bytes, as they are written (snapshot_raw), whatever the lead's locale
   local repo=$1 ref=$2 aft=$3 strict=${4:-} acc=${5:-/dev/null} bad=0 k kind name old new steps park='' dev tgt short a b c uo='' un='' hasr=''
   local zero=0000000000000000000000000000000000000000 why=" (not in the lead's ref journal)"
   local -A O=() N=() ACC=()

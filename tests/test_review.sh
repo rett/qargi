@@ -687,6 +687,31 @@ else
   git -C "$A" branch -D agent/sortloc >/dev/null 2>&1
   $DA local clean "$R18" --discard >/dev/null 2>&1 || rm -rf "$R18"
 fi
+# (3h) the snapshots of the refs are in the order of their bytes, whatever the lead's locale: prepare (refs.before), verify (verified) and the apply that adds its branch
+# (the saved copy's refs.before) write them under LC_ALL=C. A locale of this host that sorts agent/loc-b and agent/loca the other way round (it passes over the dash);
+# both branches are made by review apply. They were sorted in the lead's locale
+refloc=$(python3 -I - <<'PY'
+import subprocess
+lines = [b"local refs/heads/agent/loc-b 0000000000000000000000000000000000000000\n", b"local refs/heads/agent/loca 0000000000000000000000000000000000000000\n"]
+locs = [l for l in subprocess.run(["locale", "-a"], capture_output=True, text=True).stdout.split() if "utf" in l.lower() and not l.lower().startswith(("c.", "posix"))]
+for loc in locs:
+    p = subprocess.run(["sort"], input=b"".join(lines), capture_output=True, env={"LC_ALL": loc, "PATH": "/usr/bin:/bin"})
+    if p.returncode == 0 and p.stdout == b"".join(reversed(lines)):
+        print(loc)
+        break
+PY
+)
+if [ -z "$refloc" ]; then ok "(no locale of this host sorts agent/loc-b after agent/loca: the order of the snapshots is not checked here)"
+else
+  csorted() { grep '^local ' "$1" | LC_ALL=C sort -c 2>/dev/null; }   # FILE: its local lines are in the order of their bytes
+  R19=$(newrun loc-b); $DA review apply "$R19" >/dev/null 2>&1 || no "(setup) the apply of $R19"
+  R19=$(LC_ALL=$refloc newrun loca); id19=${R19##*/}
+  out=$(LC_ALL=$refloc $DA review apply "$R19" 2>&1); rc=$?
+  { [ $rc = 0 ] && grep -q '^local refs/heads/agent/loc-b ' "$R19/refs.before" && csorted "$R19/refs.before" && csorted "$R19/verified" \
+    && grep -q '^local refs/heads/agent/loca ' "$T/s/runs/$id19/refs.before" && csorted "$T/s/runs/$id19/refs.before"; } \
+    && ok "in the locale $refloc the snapshots of prepare, verify and apply are in the order of their bytes" \
+    || no "snapshot order in $refloc: rc=$rc $out; $(grep -h 'agent/loc' "$R19/refs.before" "$R19/verified" "$T/s/runs/$id19/refs.before" 2>&1 | tr '\n' '|')"
+fi
 # (4) two applies of one run: the second is refused while the first is under way and touches nothing (it used to remove the first one's worktree and branch);
 # the first finishes. The first is held inside, right after its branch and worktree were made, by the shim.
 R12=$(newrun conc); id12=${R12##*/}; rec12=$T/s/apply/$id12.json
