@@ -14,6 +14,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi review apply` and the take-in scrub take the patches in the order of the bytes of their names, as `qargi review check` now does too: apply sorted them in the lead's locale and the check by code point, so a series the check passed in order could be applied in another order.
 - `qargi review apply` publishes the new `refs.before` of a run by a copy into a temporary file in the run directory, synced and renamed within that directory, keeping its staged copy in the lead's state until the rename succeeded: with the run directory and the lead's state on two filesystems, the move copied into `refs.before` itself, and an apply cut off meanwhile left a partial snapshot that the retry trusted.
 - The record of a passing take-in scrub is of version 3, so `qargi review apply` of a run without a lifecycle record never skips its scrub on a record that 0.3.18 wrote: such a record was the digest of the live patches as they were after the check's scrub, which may not be the series the scrub passed.
+- `qargi local verify --mine`, `qargi local clean` (a run, `--stale`, `--orphans`), `qargi local close`, `qargi local list` and `qargi local run` read the registry fields that decide whether to act on a run (its label, cleaned, closed, temporary directory, repository, runtime) in the verb's own shell, so a read that fails ends the verb: `verify --mine` skipped the run and exited 0, and clean could take a run's temporary directory for an orphan or skip the merge check.
 
 ## [0.3.18] - 2026-12-03
 

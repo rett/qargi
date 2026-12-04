@@ -1426,6 +1426,12 @@ out=$(QARGI_ACTOR=$LC1 ./bin/qargi local verify --mine 2>&1); rcm=$?
 [ $rcm = 0 ] && [ "$out" = "no open run is recorded under $LC1" ] && ok "verify --mine with no run of the label says so and exits 0" || no "mine with no run (rc=$rcm): $out"
 out=$(QARGI_ACTOR=$LB1 ./bin/qargi local verify --mine 2>&1); rcm=$?
 { [ $rcm = 0 ] && [ "$(wc -l <<<"$out")" = 1 ] && [[ $out == "pass  cob1  $B1" ]]; } && ok "verify --mine with one passing run: one line, exit 0" || no "mine passing (rc=$rcm): $out"
+# the label, cleaned and closed of each run are read in the verb's own shell: a read of the registry line that fails (a jq that exits 3 with no output) fails the
+# verb; it read as a run of no label, so the open run was skipped and the verb said none was recorded and exited 0
+mkdir -p "$T/jqfail"; printf '#!/usr/bin/env bash\n[[ " $* " == *"$FAIL_JQ0"* ]] && exit 3\nexec %q "$@"\n' "$(command -v jq)" > "$T/jqfail/jq"; chmod +x "$T/jqfail/jq"
+out=$(PATH="$T/jqfail:$PATH" FAIL_JQ0=keys_unsorted QARGI_ACTOR=$LB1 ./bin/qargi local verify --mine 2>&1); rcm=$?
+{ [ $rcm = 1 ] && grep -q "could not read the line of .* in the lead's registry of runs" <<<"$out" && ! grep -q 'no open run is recorded' <<<"$out" && ! grep -q '^pass ' <<<"$out"; } \
+  && ok "verify --mine whose read of a run's line fails fails, never skips the run and exits 0" || no "mine read failure (rc=$rcm): $out"
 echo z > "$A1/clone/f"; "$A1/git" -C "$A1/clone" add f && "$A1/git" -C "$A1/clone" commit -q -m work   # coa1 holds a commit its member never collected
 A3=$(cprep "$LA1" feature/alpha coa3)
 out=$(QARGI_ACTOR=$LA1 ./bin/qargi local verify --mine 2>&1); rcm=$?
