@@ -315,6 +315,12 @@ for f in target.md CHANGELOG.md; do
   [ $rc != 0 ] && cmp -s "$RO/target.md" "$T/fenced-unrel.md" && [ "$(stat -c %a "$RO/target.md")" = 444 ] && [ -L "$RO/CHANGELOG.md" ] && [ "$(find "$RO" -mindepth 1 | wc -l)" = 2 ] \
     && grep -q "could not write .*$f" <<<"$out" && ok "changelog: a read-only $f is refused and left as it was" || no "read-only $f: rc=$rc $out; mode $(stat -c %a "$RO/target.md"); $(ls -A "$RO")"
 done
+# the temporary name does not grow with the file's: a manual page whose name is 250 bytes long (the file system allows 255) is rewritten, and nothing is left
+LN=$T/longname; mkdir -p "$LN"; LP=$LN/$(printf 'p%.0s' {1..248}).1
+echo '.TH QARGI 1 "2026-01-01" "qargi 0.1.0" "User Commands"' > "$LP"
+out=$(python3 -IB "$L" manpage "$LP" "${LP##*/}" 0.2.0 2026-03-04 0.1.0 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(head -1 "$LP")" = '.TH QARGI 1 "2026-03-04" "qargi 0.2.0" "User Commands"' ] && [ "$(find "$LN" -mindepth 1 | wc -l)" = 1 ] \
+  && ok "manpage: a page with a 250-byte name is rewritten, the temporary name is bounded" || no "250-byte page name: rc=$rc $out; $(ls -A "$LN")"
 # the Unreleased section of the real changelog: a blank line stands before a header, never between two entries
 blank=$(awk '/^## /{u = ($0 ~ /^## \[Unreleased\]/)} u && prev == "" && /^- /{print NR} {prev = $0}' CHANGELOG.md)
 [ -z "$blank" ] && ok "CHANGELOG.md [Unreleased] has no blank line before an entry" || no "CHANGELOG.md [Unreleased]: a blank line before the entry at line $blank"

@@ -180,7 +180,7 @@ def write_whole(path, text, **kw):
     the command with exit 1 and the reason. Never open(path, "w"): it empties the file before the write that can fail. A file that exists is opened for writing
     first, without truncating it: one the user may not write is refused as open(path, "w") refused it, though the rename into its directory would replace it."""
     real = os.path.realpath(path)
-    d, base = os.path.split(real)
+    d = os.path.dirname(real)
     tmp = None
     try:
         try:
@@ -194,7 +194,7 @@ def write_whole(path, text, **kw):
                 mode = stat.S_IMODE(os.fstat(target).st_mode)
             finally:
                 os.close(target)
-        fd, tmp = tempfile.mkstemp(prefix="." + base + ".", suffix=".tmp", dir=d)
+        fd, tmp = tempfile.mkstemp(prefix=".qargi-", suffix=".tmp", dir=d)   # a bounded name: the file's own may be 255 bytes long
         with os.fdopen(fd, "w", **kw) as f:
             f.write(text)
             f.flush()

@@ -39,6 +39,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The member guard translates a glob pattern itself, a bracket class included, in time linear in its length and with `fnmatch`'s result: `fnmatch` merged the empty ranges of a long class (`[a-xyz-xyz-...]`) at a cost of the square of the class.
 - The member guard reads bash's bracket syntax in a glob beside `fnmatch`'s: `[^...]` as a negation, POSIX classes (`[[:lower:]]`, `[[:alpha:]]` ...) by their characters, and equivalence and collating forms (`[[=s=]]`, `[[.s.]]`) as any character, so `rm -rf ~/.claude/[[:lower:]]kills` is refused; a name either reading matches is matched.
 - `release start`, `changelog renumber` and the other readers of the changelog's headings read a fenced code block opened on a later line of a list item (after a blank line, an indented line or a lazy line) inside that item, as they read one opened on the item's first line: a closer indented one space more than its opener, which the item allows, was not taken for one, so the rest of the file was read as code and the unreleased heading after it was not found.
+- The whole rewrites of `CHANGELOG.md` and of the manual pages that `release start` makes name their temporary file `.qargi-` and a random suffix: a name built from the file's own was longer than the file system allows for a valid page name of 250 bytes, and the release failed before it made its plan.
 
 ## [0.3.18] - 2026-12-03
 
