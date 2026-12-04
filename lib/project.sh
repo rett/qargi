@@ -1466,6 +1466,9 @@ PY
     mlist=$(jq -c --arg p "$n" '.projects[$p] // {} | to_entries[]' "$MEMBERS_FILE") || fail "$MEMBERS_FILE could not be read; nothing of $n was removed"
     [ "$(jq -r .key <<<"$mlist" | sort | paste -sd,)" = "$(jq -r '.members[].name' <<<"$scan" | sort | paste -sd,)" ] \
       || fail "the members of $n in $MEMBERS_FILE changed while the removal began; nothing of $n was removed (run project remove again for a new plan)"
+    # whether agents.json holds the project at all, read under the same lock before anything is removed: a read that fails stops here, never later as "no entries"
+    has_members=$(jq -r --arg p "$n" '.projects | has($p)' "$MEMBERS_FILE") && { [ "$has_members" = true ] || [ "$has_members" = false ]; } \
+      || fail "$MEMBERS_FILE could not be read; nothing of $n was removed"
     # the audit line is written before the first removal, so a removal that stops part way is in the log; the steps below stop with a second line that says where
     audit_log "project:remove" "$n ($nmt member(s)) begun: the members are removed one by one, then the approved declaration, then the stored answers"
     members_without() { # FILE PROJECT (a file_rewrite FN): the lines of agents.json without the members of PROJECT; a jq that fails, or a write, fails it
@@ -1490,7 +1493,7 @@ PY
     done <<<"$mlist"
     rmdir "$DA_CONF/agents/$n" 2>/dev/null || true
     # (json_update would wait for the lock held here: the same update, made under it; file_rewrite checks every write, and a failure leaves agents.json as it was and no temporary file)
-    [ "$(jq -r --arg p "$n" '.projects | has($p)' "$MEMBERS_FILE")" != true ] \
+    [ "$has_members" != true ] \
       || file_rewrite "$MEMBERS_FILE" "$DA_CONF" members_without "$MEMBERS_FILE" "$n" || remove_stopped "the entries of the members in $MEMBERS_FILE could not be removed"
     frc=0; venv_py approved forget "$n" --state "$DA_STATE" >/dev/null || frc=$?
     # exit 1 is "there was no entry", but a failed write (a traceback) exits 1 as well: when the scan found an entry (.approved is not null) only 0 is a removed one
