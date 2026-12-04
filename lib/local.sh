@@ -208,7 +208,7 @@ merged_tip() {
   local rc=0 ans=''
   # BRANCH (the first word of the applied file) and RUN: the lead's journal names the tip of that branch's review:apply, and the run's answers in the lead's registry
   # (reg_load first) name the refs that are the runtime's own; neither is read from the run directory
-  [ -z "${4:-}" ] || ans=$(reg_json "$4" '.answers // empty')
+  [ -z "${4:-}" ] || ans=$(reg_json "$4" '.answers // empty') || return 1   # a read that fails is an error, never a run with no answers
   python3 -I "$(dirname "$0")/merged.py" "$1" "$2" --state "$DA_STATE" ${3:+--branch "$3"} ${ans:+--answers "$ans"} || rc=$?
   case $rc in 0|2) return "$rc";; *) return 1;; esac
 }
@@ -1789,7 +1789,7 @@ WRAP
           echo "kept $d: directory gone, and its saved copy $sv holds work that was never applied: qargi review apply --from-saved ${d##*/}, or qargi local clean $d --discard"
           kept_n=$((kept_n + 1)); bad_n=$((bad_n + 1)); continue
         fi
-        if [ -z "$sv" ] && [ "$(reg_json "$d" 'has("lifecycle")')" = true ]; then
+        if [ -z "$sv" ] && reg_is "$d" 'has("lifecycle")'; then
           echo "kept $d: no current copy; retained lifecycle evidence requires explicit discard"
           kept_n=$((kept_n + 1)); bad_n=$((bad_n + 1)); continue
         fi
@@ -2150,7 +2150,7 @@ $vout}"
       echo "kept $SOUT/manifest.json (the member wrote one)"
     else
       rbase=$(reg_get "$RUN" base)
-      if [ "$(reg_json "$RUN" 'has("lifecycle")')" = true ]; then rsha=$(lc_base_sha "$RUN") || exit 3
+      if reg_is "$RUN" 'has("lifecycle")'; then rsha=$(lc_base_sha "$RUN") || exit 3
       else rsha=$(awk -v b="refs/heads/$rbase" '$1=="local" && $2==b {print $3}' "$RUN/refs.before" 2>/dev/null | head -n 1); fi
       RMAN=$(mktemp "$SOUT/.manifest.XXXXXX") || die "could not write the manifest in $SOUT"
       jq -n --arg b "$rbase" --arg s "$rsha" --arg slug "$(reg_get "$RUN" slug)" --arg role "$(reg_get "$RUN" ability)" --arg f "$RNAME" \
@@ -2235,7 +2235,7 @@ $vout}"
     rt_note_v() { # VAR RUN -> "  model=M (requested, ...)" for a line that records the model, else nothing
       local -n _rn=$1; local _m _t; _rn=''
       reg_val _m "$2" model; [ -n "$_m" ] || return 0
-      if [ "$(reg_json "$2" '.model_confirmed')" = true ]; then printf -v _t '  model=%s (requested at prepare, override verified)' "$_m"; else printf -v _t '  model=%s (requested at prepare, not confirmed)' "$_m"; fi
+      if reg_is "$2" '.model_confirmed'; then printf -v _t '  model=%s (requested at prepare, override verified)' "$_m"; else printf -v _t '  model=%s (requested at prepare, not confirmed)' "$_m"; fi
       plain_v _t "$_t"; _rn=$_t
     }
     # whether the work of every applied run listed is merged: asked of lib/merged.py once for all of them (a process for each run took most of the time of a long list)
@@ -2340,7 +2340,7 @@ $vout}"
     [ -n "$RPJ" ] || { echo "qargi: no stored project has the repository of this run, so no runtime is known: store it (qargi project attach) and give it a local provider (qargi project set PROJECT models.provider.local NAME)" >&2; exit 2; }
     RPROV=$(project_provider "$RPJ" local) || {
       rrc=$?
-      [ "$(reg_json "$RUN" '.command_request // ""')" != 1 ] || echo "qargi: prepared command runtime is unavailable; re-prepare with qargi local prepare before running" >&2
+      ! reg_is "$RUN" '.command_request == 1' || echo "qargi: prepared command runtime is unavailable; re-prepare with qargi local prepare before running" >&2
       exit "$rrc"
     }
     # the runtime of the run: the one the registry line names (a project with extra runtimes), else the project's own as ever. The run starts on it or is refused as

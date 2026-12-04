@@ -159,12 +159,13 @@ scrub_check() {
   return "$rc"
 }
 scrub_in() {
-  local run=$1 out=$2 tmp=$3 files=$4 repo base sha tip c hit why text rc=0 p revs msg
+  local run=$1 out=$2 tmp=$3 files=$4 repo base sha tip c hit why text rc=0 p revs msg lcrec
   local -a patches=() cmd
   [ -z "${SCRUB_ERR:-}" ] || { echo "scrub: FAIL $SCRUB_ERR"; return 1; }
   repo=$(reg_get "$run" repo); base=$(reg_get "$run" base)
   [ -n "$repo" ] || { echo "scrub: FAIL the registry names no local repository for the run"; return 1; }
-  if [ "$(reg_json "$run" 'has("lifecycle")')" = true ]; then
+  lcrec=$(reg_json "$run" 'has("lifecycle")') || { echo "scrub: FAIL could not read the run's line in the lead's registry"; return 1; }
+  if [ "$lcrec" = true ]; then
     sha=$(lc_base_sha "$run") || return 1
   else
   sha=$(awk -v b="refs/heads/$base" '$1=="local" && $2==b {print $3}' "$files/refs.before" 2>/dev/null || true)
@@ -260,7 +261,7 @@ scrub_ok_has() { # RUN OUT -> 0 when the record names this series
 }
 # widened_of RUN -> the records `qargi review widen` appended to the lead's registry line of RUN (scope_widened), as a compact JSON list; [] when there are none.
 # review check and review apply give it to review_check.py as QARGI_SCOPE_WIDENED: the paths it adds to the SCOPE of the task block are accepted, and each record is printed.
-widened_of() { local w; w=$(reg_json "$1" 'if (.scope_widened | type) == "array" then .scope_widened else [] end'); printf '%s\n' "${w:-[]}"; }
+widened_of() { local w; w=$(reg_json "$1" 'if (.scope_widened | type) == "array" then .scope_widened else [] end') || return 1; printf '%s\n' "${w:-[]}"; }
 
 verb=${1:-}; shift || true
 if [ "$verb" = check ]; then
@@ -298,7 +299,7 @@ if [ "$verb" = check ]; then
     if [ -n "$rt" ]; then
       md=$(reg_get "$CLASS_RUN" model); mc=''
       if [ -n "$md" ]; then
-        if [ "$(reg_json "$CLASS_RUN" '.model_confirmed')" = true ]; then mc=' (requested at prepare, override verified)'; else mc=' (requested at prepare, not confirmed)'; fi
+        if reg_is "$CLASS_RUN" '.model_confirmed'; then mc=' (requested at prepare, override verified)'; else mc=' (requested at prepare, not confirmed)'; fi
         md=" model=$md"
       fi
       printf 'runtime=%s%s%s\n' "$rt" "$md" "$mc" | LC_ALL=C tr -d '\000-\010\013-\037\177'
@@ -309,12 +310,12 @@ if [ "$verb" = check ]; then
   HFACTS=''
   if [ -z "$MCALL" ] && [ -n "${CLASS_RUN:-}" ]; then HFACTS=$(mktemp "$DA_STATE/.review-facts.XXXXXX" 2>/dev/null) || HFACTS=''; fi
   # the paths `qargi review widen` added to the SCOPE of a run of the lead's registry, from its registry line only (always set: an inherited value never counts)
-  WIDENED=''; if [ -z "$MCALL" ] && [ -n "${CLASS_RUN:-}" ]; then WIDENED=$(widened_of "$CLASS_RUN"); fi
+  WIDENED=''; if [ -z "$MCALL" ] && [ -n "${CLASS_RUN:-}" ]; then WIDENED=$(widened_of "$CLASS_RUN") || exit 1; fi
   rc=0; QARGI_REVIEW_FACTS=$HFACTS QARGI_SCOPE_WIDENED=$WIDENED python3 -I "$(dirname "$0")/review_check.py" "$@" || rc=$?
   if [ -n "$HFACTS" ]; then
     if [ -s "$HFACTS" ]; then
       hproj=$(reg_get "$CLASS_RUN" project)
-      if [ "$(reg_json "$CLASS_RUN" 'has("lifecycle")')" = true ]; then hsha=$(lc_base_sha "$CLASS_RUN" 2>/dev/null) || hsha=''
+      if reg_is "$CLASS_RUN" 'has("lifecycle")'; then hsha=$(lc_base_sha "$CLASS_RUN" 2>/dev/null) || hsha=''
       else hsha=$(awk -v b="refs/heads/$(reg_get "$CLASS_RUN" base)" '$1=="local" && $2==b {print $3}' "$CLASS_RUN/refs.before" 2>/dev/null | head -n 1); fi
       if [ -n "$hproj" ]; then
         python3 -I "$(dirname "$0")/history_write.py" review --project "$hproj" --run "${CLASS_RUN##*/}" --slug "$(reg_get "$CLASS_RUN" slug)" --facts "$HFACTS" \
@@ -376,7 +377,7 @@ if [ "$verb" = save ]; then
     echo "kept $SOUT/manifest.json (the member wrote one)"
   else
     sbase=$(reg_get "$RUN" base)
-    if [ "$(reg_json "$RUN" 'has("lifecycle")')" = true ]; then sha=$(lc_base_sha "$RUN") || exit 3
+    if reg_is "$RUN" 'has("lifecycle")'; then sha=$(lc_base_sha "$RUN") || exit 3
     else sha=$(awk -v b="refs/heads/$sbase" '$1=="local" && $2==b {print $3}' "$RUN/refs.before" 2>/dev/null | head -n 1); fi
     MAN=$(mktemp "$SOUT/.manifest.XXXXXX") || die "could not write the manifest in $SOUT"
     jq -n --arg b "$sbase" --arg s "$sha" --arg slug "$(reg_get "$RUN" slug)" --arg role "$(reg_get "$RUN" ability)" \
@@ -426,8 +427,9 @@ if [ "$verb" = widen ]; then
   [[ $WWHY =~ [^[:space:]] ]] || wrefuse no-reason "--why is empty: say why the scope is widened (it is recorded and printed with every check of the run)"
   [[ $WWHY != *[[:cntrl:]]* ]] || wrefuse no-reason "--why holds a control character (a line break, a tab): give the reason as one line"
   [ "${#WWHY}" -le 500 ] || wrefuse no-reason "--why is longer than 500 characters: give the reason in short"
-  [ -z "$(reg_get "$RUN" cleaned)" ] || wrefuse taken-in "$RUN was cleaned: nothing of it is taken in any more"
-  [ -z "$(reg_get "$RUN" closed)" ] || wrefuse taken-in "$RUN is closed ($(reg_get "$RUN" closed_by)): its patches were taken in already"
+  # the guards read the registry in the verb's own shell (reg_val): a read that fails ends the verb, never reads as a run that is neither closed nor cleaned
+  reg_val wcl "$RUN" cleaned; [ -z "$wcl" ] || wrefuse taken-in "$RUN was cleaned: nothing of it is taken in any more"
+  reg_val wcl "$RUN" closed; [ -z "$wcl" ] || wrefuse taken-in "$RUN is closed ($(reg_get "$RUN" closed_by)): its patches were taken in already"
   RCLASS=$(run_class "$RUN") || exit 3
   [ "$RCLASS" != read-only ] || wrefuse read-only "$RUN is a read-only run: its product is a report, which has no paths to limit"
   # one lead verb on a run at a time: an apply holds this lock from before its check to its record, so the scope cannot change under it
@@ -436,7 +438,7 @@ if [ "$verb" = widen ]; then
   for f in "$DA_STATE/apply/$wid.json" "$RUN/applied" "$DA_STATE/runs/$wid/applied"; do
     if [ -e "$f" ] || [ -L "$f" ]; then wrefuse taken-in "$RUN was applied, or an apply of it was started ($f): its series is taken in already"; fi
   done
-  reg_load; [ -z "$(reg_get "$RUN" cleaned)$(reg_get "$RUN" closed)" ] || wrefuse taken-in "$RUN was closed or cleaned meanwhile"
+  reg_load; reg_val wcl "$RUN" cleaned; reg_val wcc "$RUN" closed; [ -z "$wcl$wcc" ] || wrefuse taken-in "$RUN was closed or cleaned meanwhile"
   # the run's base commit and the lead's repository (the registry's, never the run directory's): a directory that holds a protected location there is refused too.
   # A run made from a repository URL records no local path: its base is read in the repository (repo.path) of the project the registry names for the run, when
   # that project's repo.url is the run's URL (as review apply takes such a run). A base tree that cannot be read is a refusal: nothing is widened unseen.
@@ -454,10 +456,10 @@ if [ "$verb" = widen ]; then
     [ -n "$wrepo" ] && { [ -d "$wrepo/.git" ] || [ -f "$wrepo/.git" ]; } \
       || fail "the answers of $wpj name no local repository (repo.path) to read the base tree of $RUN in: nothing was changed"
   fi
-  if [ "$(reg_json "$RUN" 'has("lifecycle")')" = true ]; then wsha=$(lc_base_sha "$RUN") || exit 3
+  if reg_is "$RUN" 'has("lifecycle")'; then wsha=$(lc_base_sha "$RUN") || exit 3
   else wsha=$(awk -v s="$wside" -v b="refs/heads/$(reg_get "$RUN" base)" '$1==s && $2==b {print $3}' "$RUN/refs.before" 2>/dev/null | head -n 1); fi
   [ -n "$wsha" ] || fail "cannot tell the base commit of $RUN, so cannot tell what the paths hold: nothing was changed"
-  wold=$(widened_of "$RUN")
+  wold=$(widened_of "$RUN") || fail "nothing was changed"
   # the scope as it is (the SCOPE line of RUN/task.md, read as review_check.py reads it, and the paths earlier records added) and the paths given, checked
   wcalc=$(python3 -I - "$(dirname "$0")" "$RUN/task.md" "$wold" "$wrepo" "$wsha" "${WADD[@]}" 7>&- <<'PY'
 import json, os, re, subprocess, sys
@@ -797,8 +799,8 @@ case $verb in
     if [ -e "$amark" ] || [ -L "$amark" ]; then apply_resume; fi   # a record of an earlier apply of this run: refuse, finish it or clear what it left
     [ ! -L "$SRC/applied" ] && { [ ! -e "$SRC/applied" ] || [ -f "$SRC/applied" ]; } || die "$SRC/applied is a link or not a plain file: a member put it there (look at the run; nothing was applied)"
     [ ! -f "$SRC/applied" ] || die "this run was applied already ($(cut -d' ' -f1 "$SRC/applied")): qargi feature merge, then qargi local clean $RUN"
-    reg_load; [ -z "$(reg_get "$RUN" closed)" ] || die "this run was closed ($(reg_get "$RUN" closed_by)): its patches were applied by hand. qargi local clean $RUN removes it; nothing was applied"
-    WIDENED=$(widened_of "$RUN")   # the paths qargi review widen added to the run's SCOPE (the lead's registry line), [] for none
+    reg_load; reg_val rcl "$RUN" closed; [ -z "$rcl" ] || die "this run was closed ($(reg_get "$RUN" closed_by)): its patches were applied by hand. qargi local clean $RUN removes it; nothing was applied"
+    WIDENED=$(widened_of "$RUN") || fail "nothing was applied"   # the paths qargi review widen added to the run's SCOPE (the lead's registry line), [] for none
     QARGI_SCOPE_WIDENED=$WIDENED python3 -I "$lib/review_check.py" "$SRC/out" || die "review check refuses $SRC/out: nothing was applied"
     # The patches are the files of out/patches, copied once into a directory of the lead's own (the run directory is a member's to write, and a member's process
     # may still be alive): the hash of the series, the scrub and git am all read that copy, so what was scrubbed is what is applied. A link that took the place of a

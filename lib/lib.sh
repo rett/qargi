@@ -113,7 +113,7 @@ run_class() {
   reg_has "$1" || reg_load
   reg_has "$1" || { echo "qargi: $1 is not in the lead's registry; nothing was done" >&2; return 1; }
   # Validate the JSON value before decoding: shell substitution strips LF and NUL.
-  c=$(reg_json "$1" '.class | select(. == "write" or . == "read-only")')
+  c=$(reg_json "$1" '.class | select(. == "write" or . == "read-only")') || return 1
   case $c in '"write"') echo write; return 0;; '"read-only"') echo read-only; return 0;; esac
   echo "qargi: the lead's registry has no valid class for $1 (expected write or read-only); nothing was done" >&2
   return 1
@@ -156,7 +156,9 @@ out_has_report() {
 #   reg_load            fills LRUNS (real path of each run directory the registry names -> its last line) and LRUNS_ORDER (those paths, first seen first)
 #   reg_has DIR         0 when the registry names the directory DIR (compared by real path)
 #   reg_get DIR FIELD   the text of FIELD in the registry's line for DIR (empty when absent or not a string)
-#   reg_json DIR FILTER the compact JSON a jq FILTER makes of the registry's line for DIR (nothing when the run is not in it)
+#   reg_json DIR FILTER the compact JSON a jq FILTER makes of the registry's line for DIR (nothing when the run is not in it); 1, with the reason on stderr, when
+#                       jq fails: the caller fails too, a failed read never reads as nothing
+#   reg_is DIR FILTER   0 when reg_json DIR FILTER is true, 1 when it is anything else; a read that fails ends the verb (fail)
 #   reg_record DIR      run_record from the registry alone, for a run whose directory is gone (its saved copy: local verify --saved)
 #   reg_id ID           the run directory of the registry whose name is ID (qargi.XXXXXX), when exactly one has it
 #   reg_edit DIR drop|cleaned   rewrites the registry under its lock: drops the lines of DIR, or marks them cleaned (a time), mode 600
@@ -224,10 +226,13 @@ _reg_fill() {
   local rr=$1 v n tail
   local -a F=()
   [ -z "${LRFILL[$rr]+x}" ] || return 0
-  LRFILL[$rr]=1
   if [ -n "${LRRAW[$rr]+x}" ]; then tail=${LRRAW[$rr]}
-  else tail=$(jq -r "($_REG_FIELDS) | @tsv" <<<"${LRUNS[$rr]}" 2>/dev/null) || tail=''
+  else
+    # the line is given to jq through a pipe and both are checked (a here-string as long as a pipe's capacity goes through a temporary file, whose write can
+    # fail): a read that fails ends the verb, never reads as a line with no field in it (no closed, no cleaned, no repository)
+    tail=$(set -o pipefail; printf '%s\n' "${LRUNS[$rr]}" | jq -r "($_REG_FIELDS) | @tsv" 2>/dev/null) || fail "could not read the line of $rr in the lead's registry of runs: nothing was changed"
   fi
+  LRFILL[$rr]=1
   local IFS=$'\t'
   local -
   set -f
@@ -248,7 +253,9 @@ reg_rp() {
   if [ -z "${RLC[$2]+x}" ]; then RLC[$2]=$(readlink -m -- "$2" 2>/dev/null) || { unset "RLC[$2]"; return 1; }; fi
   _o=${RLC[$2]}
 }
-reg_has() { local rr; reg_rp rr "$1" || return 1; [ -n "${LRUNS[$rr]+x}" ]; }
+# reg_has also reads the fields of the run's line (_reg_fill) in the caller's shell: a read that fails ends the verb there, and the fields a later $(reg_get ...)
+# asks for are read already, so no substitution reads them again (where a failure ends the substitution, not the verb)
+reg_has() { local rr; reg_rp rr "$1" || return 1; [ -n "${LRUNS[$rr]+x}" ] || return 1; _reg_fill "$rr"; }
 # reg_val VAR DIR FIELD: VAR is the text of FIELD in the registry's line for DIR (empty when absent or not a string); no process unless the value has an escape in it
 reg_val() {
   local -n _v=$1
@@ -261,7 +268,8 @@ reg_val() {
     if [ -n "${LRF[$_rr$_US$3]+x}" ]; then _v=${LRF[$_rr$_US$3]}; return 0; fi
     [ -n "${LRX[$_rr$_US$3]+x}" ] || return 0
   fi
-  _v=$(jq -r --arg k "$3" 'if (.[$k] | type) == "string" then .[$k] else "" end' <<<"${LRUNS[$_rr]}" 2>/dev/null) || _v=''
+  _v=$(set -o pipefail; printf '%s\n' "${LRUNS[$_rr]}" | jq -r --arg k "$3" 'if (.[$k] | type) == "string" then .[$k] else "" end' 2>/dev/null) \
+    || fail "could not read $3 of $2 in the lead's registry of runs: nothing was changed"
 }
 reg_get() {
   local _rg
@@ -278,7 +286,7 @@ reg_ans() {
   [ -n "${LRUNS[$_rr]+x}" ] || return 0
   _reg_fill "$_rr"
   if [ -n "${LRF[$_rr$_US@answers]+x}" ]; then _a=${LRF[$_rr$_US@answers]}; return 0; fi
-  [ -z "${LRX[$_rr$_US@answers]+x}" ] || _a=$(reg_json "$2" '.answers // empty')
+  [ -z "${LRX[$_rr$_US@answers]+x}" ] || _a=$(reg_json "$2" '.answers // empty') || fail "nothing was changed"
 }
 reg_legacy() {
   local rr
@@ -292,10 +300,13 @@ reg_legacy() {
 # record, the run's own files stay what verify and clean decide on). verify marks a run verified, clean marks it cleaned: the run keeps its
 # one line, and the readers (marshal status, handoff, report) see the truth after the run directory is gone.
 reg_json() {
-  local rr; reg_rp rr "$1" || return 0
+  local rr out; reg_rp rr "$1" || return 0
   [ -n "${LRUNS[$rr]+x}" ] || return 0
-  jq -c "$2" <<<"${LRUNS[$rr]}" 2>/dev/null || true
+  # through a pipe, both ends checked (a here-string as long as a pipe's capacity goes through a temporary file, whose write can fail)
+  out=$(set -o pipefail; printf '%s\n' "${LRUNS[$rr]}" | jq -c "$2" 2>/dev/null) || { echo "qargi: could not read the line of $1 in the lead's registry of runs" >&2; return 1; }
+  [ -z "$out" ] || printf '%s\n' "$out"
 }
+reg_is() { local v; v=$(reg_json "$1" "$2") || fail "nothing was changed"; [ "$v" = true ]; }
 # file_rewrite FILE STAGE_DIR FN [ARGS...] -> replace FILE with the bytes FN writes with fw_line, mode 600.
 # STAGE_DIR is controlled by the lead. mv copies the checked file when FILE is on another filesystem.
 # fw_line TEXT writes TEXT and one line feed. A failed write ends the rewrite.
@@ -429,7 +440,7 @@ reg_record() {
   RUN_REPO='' RUN_URL='' RUN_CRED='' RUN_ANS=''
   reg_has "$1" || { echo "qargi: $1 is not in the lead's registry ($DA_STATE/local-runs.jsonl): only a run made by qargi local prepare on this machine is trusted" >&2; return 1; }
   RUN_REPO=$(reg_get "$1" repo); RUN_URL=$(reg_get "$1" url); RUN_CRED=$(reg_get "$1" cred)
-  RUN_ANS=$(reg_json "$1" 'if (.answers | type) == "object" then .answers else empty end')
+  RUN_ANS=$(reg_json "$1" 'if (.answers | type) == "object" then .answers else empty end') || return 1
   [ -n "$RUN_REPO" ] || [ -n "$RUN_URL" ] || { echo "qargi: the lead's registry names no repository for $1: it cannot be verified" >&2; return 1; }
 }
 reg_id() {

@@ -10,6 +10,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi local verify` of a run without a lifecycle record fails, with nothing marked verified (no `RUN/verified`, no mark in the registry), when it cannot save the copy of the run's output: it only warned, exited 0 and marked the run verified with no copy to apply from.
 - `qargi review check` copies the patches once, scrubs the copy and records the digest of that copy as the passing scrub: it scrubbed the run's live patches and hashed them again afterwards, so a patch replaced in between was recorded as passed and `qargi review apply` of a run without a lifecycle record skipped its scrub.
 - `qargi review apply` that refuses after its `qargi local verify` (the saved copy cannot be listed, fails the check or is not the copy made before verify) says the run stays verified as verify left it: for a run with a lifecycle record the saved copy exists only once verify has published it, so it cannot be listed before, and the refusal changes nothing of that state while its message said only "nothing was applied".
+- A read of a run's line in the lead's registry of runs that fails (`jq` fails) ends the verb, or fails the scrub, instead of reading as a line with no field in it: a run read that way had no lifecycle marker, was neither closed nor cleaned, and had no answers or widened scope.
 
 ## [0.3.18] - 2026-12-03
 

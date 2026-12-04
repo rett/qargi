@@ -565,6 +565,24 @@ jq -nc --arg t "$T/scr/qargi.big" --arg pad "$(printf 'x%.0s' {1..400})" 'range(
 out=$(QARGI_STATE=$T/bigstate DA_NOSETUP=1 bash -c 'trap "" XFSZ; ulimit -f 1; . "$1"; reg_load; echo "read ${#LRUNS[@]} run(s)"' _ "$LIBSH" 2>&1); rc=$?
 { [ $rc = 0 ] && [ "$(stat -c %s "$T/bigstate/local-runs.jsonl")" -gt 65536 ] && grep -qx 'read 200 run(s)' <<<"$out"; } \
   && ok "a registry larger than a pipe is read whole under the file size limit" || no "reg_load of a large registry under the size limit: rc=$rc $out"
+# (3f2) a read of a run's line that fails (a jq that exits 3 with no output, as one that cannot start would) is a failure, never a line with no field in it:
+# reg_json returns 1 (it printed nothing and returned 0, read as no lifecycle marker), reg_get in a substitution fails (it read as no closed, no cleaned, no
+# repository), and reg_val, reg_has and reg_is end the verb in its own shell
+mkdir -p "$T/jqfail"; printf '#!/usr/bin/env bash\n[[ " $* " == *"$FAIL_JQ0"* ]] && exit 3\nexec %q "$@"\n' "$(command -v jq)" > "$T/jqfail/jq"; chmod +x "$T/jqfail/jq"
+RJ=$(readlink -f "$R1")
+regread() { # FAIL_JQ0 SCRIPT -> what the script printed, then rc=STATUS (lib.sh sourced, the registry read, the run in $1 of the script)
+  PATH="$T/jqfail:$PATH" FAIL_JQ0=$1 DA_NOSETUP=1 bash -c '. "$1"; reg_load; eval "$3"' _ "$LIBSH" "$RJ" "$2" 2>&1; echo "rc=$?"
+}
+out=$(regread 'has("lifecycle")' 'v=$(reg_json "$2" "has(\"lifecycle\")"); echo "reg_json rc=$? [$v]"')
+{ grep -qx 'reg_json rc=1 \[\]' <<<"$out" && grep -q "could not read the line of $RJ in the lead's registry of runs" <<<"$out"; } \
+  && ok "reg_json returns 1 on a read of the line that fails, with the reason" || no "reg_json read failure: $out"
+out=$(regread 'keys_unsorted' 'v=$(reg_get "$2" slug); echo "reg_get rc=$? [$v]"; reg_val w "$2" closed; echo "reg_val went on [$w]"')
+{ grep -qx 'reg_get rc=1 \[\]' <<<"$out" && ! grep -q 'reg_val went on' <<<"$out" && grep -qx 'rc=1' <<<"$out" && grep -q "could not read the line of $RJ in the lead's registry of runs: nothing was changed" <<<"$out"; } \
+  && ok "the fields of a line that cannot be read are a failure: reg_get in a substitution fails and reg_val ends the verb" || no "field read failure: $out"
+out=$(regread 'keys_unsorted' 'reg_has "$2"; echo "reg_has went on"')
+{ ! grep -q 'reg_has went on' <<<"$out" && grep -qx 'rc=1' <<<"$out"; } && ok "and reg_has, which reads the fields in the verb's own shell, ends it" || no "reg_has read failure: $out"
+out=$(regread 'has("lifecycle")' 'reg_is "$2" "has(\"lifecycle\")"; echo "reg_is went on rc=$?"')
+{ ! grep -q 'reg_is went on' <<<"$out" && grep -qx 'rc=1' <<<"$out"; } && ok "and so does reg_is, never reading a failed read as false" || no "reg_is read failure: $out"
 # (4) two applies of one run: the second is refused while the first is under way and touches nothing (it used to remove the first one's worktree and branch);
 # the first finishes. The first is held inside, right after its branch and worktree were made, by the shim.
 R12=$(newrun conc); id12=${R12##*/}; rec12=$T/s/apply/$id12.json
