@@ -187,6 +187,18 @@ jq -e --arg o "$FH" --arg n "$(git -C "$R" rev-parse develop)" -s \
   'map(select(.verb == "feature:finish" and .ref == "refs/heads/develop" and .remote == "origin")) | length == 1 and .[0].old == $o and .[0].new == $n' "$T/s/ref-journal.jsonl" >/dev/null \
   && ok "the push of feature finish is journaled from where the push itself found origin's develop" || no "feature finish journal: $(grep feature:finish "$T/s/ref-journal.jsonl")"
 
+# a feature finish that pushes nothing and deletes nothing on origin (branches.push_develop false, --keep) does not read the push addresses: its token and its basis
+# are what they were before the push addresses were bound, whatever origin's push address is
+jq '.branches = {push_develop: false}' "$T/c/projects/pd.json" > "$T/x.json" && mv "$T/x.json" "$T/c/projects/pd.json"
+$F start fb >/dev/null 2>&1; task tb; $F merge fb agent/tb >/dev/null 2>&1; $F verify fb >/dev/null 2>&1 || no "(setup) feature fb"
+t1=$($F finish fb --keep 2>&1 | tok); git -C "$R" config remote.origin.pushurl "$T/other.git"; t2=$($F finish fb --keep 2>&1 | tok); git -C "$R" config --unset remote.origin.pushurl
+lb=$($DA plan show "$t1" --json 2>/dev/null | jq -r '[.lines[].label] | join(" ")')
+[ -n "$t1" ] && [ "$t1" = "$t2" ] && [ "$lb" = "project branch head develop keep delete-merged origin-branch push proof" ] && ! $F finish fb --keep 2>&1 | grep -q '^push addresses:' \
+  && ok "a local-only feature finish does not read the push addresses: the same token whatever they are, and the basis without push-dest" || no "local-only feature finish: $t1 $t2 [$lb]"
+t=$($F finish fb --keep 2>&1 | tok); git -C "$R" config remote.origin.pushurl "$T/other.git"
+out=$($F finish fb --keep --plan "$t" --approved go 2>&1); rc=$?; git -C "$R" config --unset remote.origin.pushurl
+[ $rc = 0 ] && ! grep -q "push-dest" <<<"$out" && ok "and its apply goes on with another push address, as it pushes nothing" || no "local-only feature finish apply: rc=$rc $out"
+
 cd "$ROOT" || exit 1
 shellcheck -x -S warning tests/test_release_push_dest.sh lib/release.sh lib/feature.sh >/dev/null 2>&1 && ok "shellcheck clean" || no "shellcheck"
 rm -rf "$T"; exit $fail

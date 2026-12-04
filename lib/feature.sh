@@ -582,12 +582,16 @@ case $verb in
     # a feature already in develop (the head is develop's own, or below it) merges nothing: no merge commit is made, so no line is planned and the token binds the empty claim
     if [ -n "$PROOF_LINE" ] && g merge-base --is-ancestor "$h" "$d0" 2>/dev/null; then PROOF_LINE=''; PROOF_WHY='nothing to merge'; fi
     psha=$(printf '%s' "$PROOF_LINE" | sha256sum | cut -c1-40)
-    origin_dest; pdest=$OD_DEST   # the push addresses of origin (none without one): the token covers them, and they are read again right before the push and the deletion
-    tok=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$BR" "$h" "$d0" "$KEEP" "$DELETE_MERGED" "$rdel" "$pushd" "$psha" "$pdest" | tee "$PSF" | plan_token --basis "project:name branch:ref head:sha develop:sha keep:label delete-merged:label origin-branch:sha push:label proof:sha push-dest:name" --verb "feature finish" --target "$PROJ:$NAME_ARG")
+    # the push addresses of origin, only for a finish that pushes develop or deletes the branch on origin: the token covers them, and they are read again right before
+    # the push and the deletion. A finish that changes nothing on origin does not read them: its plan and token are what they were before they were bound
+    pdest='' plabel=''
+    if [ -n "$pushd" ] || [ -n "$rdel" ]; then origin_dest; pdest=$OD_DEST plabel=push-dest; fi
+    tok=$( { printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$BR" "$h" "$d0" "$KEEP" "$DELETE_MERGED" "$rdel" "$pushd" "$psha"; [ -z "$plabel" ] || printf '%s\n' "$pdest"; } | tee "$PSF" \
+           | plan_token --basis "project:name branch:ref head:sha develop:sha keep:label delete-merged:label origin-branch:sha push:label proof:sha${plabel:+ push-dest:name}" --verb "feature finish" --target "$PROJ:$NAME_ARG")
     if [ -n "$pushd" ]; then echo "push: yes, to origin/develop"; else echo "push: no, develop stays local ($pushwhy)"; fi
     echo "merge into: develop"
     echo "finish feature $NAME_ARG of $PROJ: merge $BR into develop with --no-ff${KEEP:+, keep the branch}$([ -n "$KEEP" ] || echo ", delete the branch")${rdel:+, delete origin/$BR (${rdel:0:7})}${pushd:+, push develop}"
-    { [ -z "$pushd" ] && [ -z "$rdel" ]; } || echo "push addresses: $OD_SHOW (the approval covers these; a push to origin is refused if it goes elsewhere when it is made)"
+    [ -z "$plabel" ] || echo "push addresses: $OD_SHOW (the approval covers these; a push to origin is refused if it goes elsewhere when it is made)"
     [ -z "$rnote" ] || echo "  note: $rnote"
     if [ -n "$PROOF_LINE" ]; then echo "proof line: $PROOF_LINE"; else echo "proof line: none ($PROOF_WHY)"; fi
     # the commits the lead made with git on the branch, which the deletion takes into the journal (journal_reach): how many, and from where to where
@@ -597,7 +601,7 @@ case $verb in
     suite_env_waived_line "$BR"
     show_incoming develop "$BR"; backlog_note develop "$BR"
     if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG${KEEP:+ --keep} --plan $tok --approved \"...\")"; [ -n "$DRY_RUN" ] || exit 0; fi
-    [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "project branch head develop keep delete-merged origin-branch push proof push-dest" feat_finish_checks
+    [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "project branch head develop keep delete-merged origin-branch push proof${plabel:+ push-dest}" feat_finish_checks
     need_plan "$tok"
     if [ -n "${STALE_REC:-}" ]; then intent_drop "feature-$NAME_ARG"; echo "note: an earlier finish of $NAME_ARG stopped before anything reached origin or moved here; its record is removed and this one starts again" >&2; fi
     feat_finish_checks
@@ -647,7 +651,7 @@ case $verb in
     # origin is read again right before the push, which names it: a push that would go to other addresses than the plan covered (or an origin added or removed since)
     # is not made, and nothing has moved (the merge commit is not on develop yet)
     PDEST=$pdest
-    if ! origin_dest_held "$pdest" "develop"; then   # what the token covered (push-dest) moved after the gate: the refusal of a plan that no longer holds
+    if [ -n "$plabel" ] && ! origin_dest_held "$pdest" "${pushd:+develop}${pushd:+${rdel:+ and }}${rdel:+the deletion of $BR}"; then   # what the token covered (push-dest) moved after the gate: the refusal of a plan that no longer holds
       # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
       REFUSE_MORE="nothing was pushed and develop here was not moved: run qargi feature finish $NAME_ARG again for a plan of the push to origin as it is now"
       refuse plan-stale moved=push-dest
