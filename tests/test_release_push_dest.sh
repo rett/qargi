@@ -177,6 +177,33 @@ jq 'del(.push_dest)' "$CR" > "$T/x.json" && mv "$T/x.json" "$CR"
 out=$($REL push 0.3.0 --plan "$CT" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "cut-not-covering" <<<"$out" && grep -q "does not name the push addresses of origin that the approval covered (push_dest)" <<<"$out" && ! has "$T/origin.git" refs/heads/release/0.3.0 \
   && ok "a cut record without push_dest does not cover a push" || no "cut push without push_dest: rc=$rc $out"
+# the check right before the push holds origin to what the cut approved, not to what this run saw first: a push address of the other repository is read when the
+# step starts and right before its push, and the approved one only when the gate reads it (a git in front of the real one answers the second question with it)
+jq --arg o "$T/origin.git" '.push_dest = [$o]' "$CR" > "$T/x.json" && mv "$T/x.json" "$CR"
+mkdir -p "$T/shim5"
+cat > "$T/shim5/git" <<EOF
+#!/usr/bin/env bash
+case " \$* " in *" remote get-url --push --all origin "*)
+  n=\$((\$(cat "$T/gurl.n" 2>/dev/null || echo 0) + 1)); echo "\$n" > "$T/gurl.n"
+  if [ "\$n" = 2 ]; then echo "$T/origin.git"; exit 0; fi;;
+esac
+exec "$RG" "\$@"
+EOF
+chmod +x "$T/shim5/git"
+git -C "$R" config remote.origin.pushurl "$T/other.git"; rm -f "$T/gurl.n"
+out=$(PATH=$T/shim5:$PATH $REL push 0.3.0 --plan "$CT" 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "plan-stale" <<<"$out" && grep -qF "a push to origin goes to '$T/other.git' now" <<<"$out" && ! has "$T/other.git" refs/heads/release/0.3.0 && ! has "$T/origin.git" refs/heads/release/0.3.0 \
+  && ok "push under the cut checks origin right before its push against the cut's approval: the approved address seen only at the gate does not let a push to another go" \
+  || no "cut push, approved address seen only at the gate: rc=$rc $out"
+git -C "$R" config --unset remote.origin.pushurl
+out=$($REL push 0.3.0 --plan "$CT" 2>&1) && has "$T/origin.git" refs/heads/release/0.3.0 || no "(setup) the push of 0.3.0 under the cut: $out"
+M3=$(git -C "$R" rev-parse master)
+git -C "$R" config remote.origin.pushurl "$T/other.git"; rm -f "$T/gurl.n"
+out=$(PATH=$T/shim5:$PATH $REL finish 0.3.0 --plan "$CT" 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "plan-stale" <<<"$out" && grep -qF "a push to origin goes to '$T/other.git' now" <<<"$out" && ! has "$T/other.git" refs/heads/master && ! has "$R" refs/tags/0.3.0 \
+  && [ "$(git -C "$R" rev-parse master)" = "$M3" ] \
+  && ok "finish under the cut checks origin right before its push against the cut's approval, too" || no "cut finish, approved address seen only at the gate: rc=$rc $out"
+git -C "$R" config --unset remote.origin.pushurl
 
 # --- feature finish: the token covers the push addresses, and origin is read again right before the push of develop
 git -C "$R" checkout -q parked

@@ -1955,6 +1955,9 @@ case $verb in
     if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi release push $VER${HOTFIX:+ --hotfix} --plan $tok --approved \"...\")"; [ -n "$DRY_RUN" ] || exit 0; fi
     [ -z "$DRY_RUN" ] || dry_after_plan push "$tok" "project branch head push-dest${join:+ join master}"
     step_gate push "$tok"
+    # the destination the approval covered, carried to the check right before the push: under the cut the one its record keeps (cut_push_why compared it at the
+    # gate), else the one this plan's token covers; never another reading of origin
+    [ -z "$CUT" ] || pdest=$(jq -c '.push_dest' "$CUTREC")
     # the commits the lead made with git on the branch since the journal last had it are journaled first, so a run prepared before them verifies (what `release fix --record` does)
     journal_catchup local "refs/heads/$BR" "$h" "$KIND:fix" || echo "note: the journal does not lead to ${h:0:7} on $BR ($REACH_NONE): qargi local verify will refuse a run prepared while $BR was at another commit" >&2
     [ -z "$CUT" ] || [ -z "$CW_FIX" ] || cut_done fix "$h"   # inside the cut's paths: the fix is recorded, and the push under the cut records the head after it
@@ -2092,6 +2095,11 @@ case $verb in
     fi
     if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi release finish $VER${HOTFIX:+ --hotfix}${KEEP:+ --keep}${IGNORE_SET:+ --ignore-checks \"$IGNORE_CHECKS\"} --plan $tok --approved \"...\")"; exit 0; fi
     step_gate finish "$tok"
+    # the destination the approval covered, and with it whether finish pushes: under the cut the one its record keeps for a cut that pushes (none for a cut without
+    # a push step), else the one this plan's token covers; the check right before the push holds origin to it
+    if [ -n "$CUT" ]; then
+      if jq -e '.steps | index("push") != null' "$CUTREC" >/dev/null 2>&1; then pdest=$(jq -c '.push_dest' "$CUTREC"); else pdest=''; fi
+    fi
     if g remote get-url origin >/dev/null 2>&1; then
       g fetch -q origin || die "fetch failed"
       g rev-parse -q --verify "refs/remotes/origin/$BR" >/dev/null || die "$BR is not on origin: qargi release push $VER${HOTFIX:+ --hotfix} (CI must see what is released)"
@@ -2144,7 +2152,7 @@ case $verb in
     else finish_changelog "$second" "$MERGED" "$nm" refuse; fi
     # FC_DROP stays this run's until the push addresses are checked right before the push: a refusal there removes the bookkeeping file with the tag and the record
     # the intent record comes before the tag and the push: a death after the push is finished by the next run (release_finish_resume)
-    PUSHED=''; g remote get-url origin >/dev/null 2>&1 && PUSHED=1
+    PUSHED=''; [ -z "$pdest" ] || PUSHED=1   # the approved destination decides, not another reading of origin: the check right before the push holds origin to it
     intent_write "$KIND-$VER" "$(jq -nc --arg verb "$KIND:finish" --arg project "$PROJ" --arg name "$VER" --argjson pushed "$([ -n "$PUSHED" ] && echo true || echo false)" \
       --arg m0 "$m0" --arg rm0 "$rm0" --arg nm "$nm" --arg s2 "$second" --arg s0 "$s0" --arg rs0 "$rs0" --arg ns "$ns" --arg br "$BR" --arg h "$h" \
       --arg keep "$KEEP" --arg ig "$IGNORED" --arg igc "$IGNORE_CHECKS" --arg rb0 "$rb0" --arg k1 "$k1" --arg k2 "$k2" --arg dest "$pdest" \
