@@ -5514,8 +5514,13 @@ def sed_effects(script):
             k = to_eol(k)[1]
             continue
         k = address(k)
+        while k < n and script[k] in " \t":                    # GNU sed takes blanks around the comma of a range (1 , 3p, /a/, /b/p)
+            k += 1
         if k < n and script[k] == ",":
-            k = address(k + 1 + (k + 1 < n and script[k + 1] in "+~"))
+            k += 1
+            while k < n and script[k] in " \t":
+                k += 1
+            k = address(k + (k < n and script[k] in "+~"))
         while k < n and script[k] in " \t!":
             k += 1
         if k >= n:

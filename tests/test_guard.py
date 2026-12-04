@@ -8820,7 +8820,7 @@ class ProgramTexts(HookCase):
               # a call among the arguments of another runs too
               "python3 -c 'import subprocess; subprocess.run([\"true\"], stdout=open(\"PROJ/x\", \"w\"))'",
               "ruby -e 'system(\"true\", out: File.open(\"PROJ/x\", \"w\"))'", "python3 -c 'import os; os.system(\"true\" if os.remove(\"PROJ/SKILL.md\") else \"true\")'")
-    UNREAD = ("perl -e 'system($ARGV[0])' x", "perl -e 'my $c = \"qargi\"; system(\"$c upgrade\")'", "perl -e 'eval $ARGV[0]' x", "perl -e 'open(F, $ARGV[0])' x",
+    UNREAD = ("sed -n '1, 3 e' f", "perl -e 'system($ARGV[0])' x", "perl -e 'my $c = \"qargi\"; system(\"$c upgrade\")'", "perl -e 'eval $ARGV[0]' x", "perl -e 'open(F, $ARGV[0])' x",
               "perl -pe 's/x/$1/ee' f", "ruby -e 'system(ARGV[0])' x", "ruby -e 'eval(ARGV[0])' x", "ruby -e 'Kernel.send(:system, ARGV[0])' x",
               "awk '{system($0)}' f", "awk '{print > $1}' f", "awk '{print | $2}' f", "sed 'e' f", "sed 's/x/y/e' f",
               "python3 -c 'import os, sys; os.system(sys.argv[1])' x", "python3 -c 'import sys; open(sys.argv[1], \"w\")' x", "python3 -c 'exec(input())'",
@@ -8832,6 +8832,7 @@ class ProgramTexts(HookCase):
              "gawk 'BEGIN { \"date\" | getline d; print d }'", "awk '{print > \"/dev/stderr\"}' src/a.go", "awk -v n=2 'NR % n == 0' src/a.go",
              "sed -n 'p' src/a.go", "sed 's/a/b/' src/a.go", "sed -e 's/a/b/g' src/a.go", "sed -n '/x/{p;q}' src/a.go", "sed '$!N;s/\\n/ /' src/a.go",
              "sed -e :a -e '$!N;s/\\n//;ta' src/a.go", "sed 's|a|b|' src/a.go", "sed '/^#/d' src/a.go", "sed --sandbox 's/a/b/w x' src/a.go",
+             "sed -n '1, 3p' src/a.go", "sed -n '/BEGIN/, /END/p' src/a.go", "sed -n '1 , 3p' src/a.go", "sed -n '2,+1 p' src/a.go",
              "python3 -c 'print(1)'", "python3 -c 'import sys; print(sys.version)'", "python3 -c 'import json, sys; json.dump({}, sys.stdout)'",
              "python3 -c 'print(open(\"src/a.go\").read())'", "python3 -c 'import subprocess; print(subprocess.check_output([\"git\", \"status\"]))'",
              "python3 -c 'import os; print(os.listdir(\".\"))'", "python3 -c 'import os.path; print(os.path.exists(\"x\"))'")
