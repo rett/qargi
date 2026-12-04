@@ -8358,14 +8358,17 @@ class HandedStrings(HookCase):
             "git difftool -x 'qargi upgrade'", "git difftool --extcmd='qargi upgrade'", "git filter-branch --tree-filter 'qargi upgrade'", "git bisect run qargi upgrade",
             "make test SHELL='qargi upgrade'", "socat - EXEC:'qargi upgrade'", "socat - SYSTEM:'qargi upgrade',pty", "nc -c 'qargi upgrade' h 1",
             "PAGER='qargi upgrade' git log", "EDITOR='qargi upgrade' git commit", "VISUAL='qargi upgrade' git commit",
+            # getopt_long takes any unique prefix of a long option; chrt's priority is optional and always a number
+            "split --f='qargi upgrade' f", "split --fi 'qargi upgrade' f", "script -q --c='qargi upgrade' /dev/null", "su --c='qargi upgrade'", "su --co 'qargi upgrade'",
+            "tar --to='qargi upgrade' -xf a.tar", "chrt -o qargi upgrade", "chrt --other qargi upgrade", "chrt -b qargi upgrade", "chrt -i 0 qargi upgrade",
             # already refused on BASE, held here as part of the family
             "find . -exec sh -c 'qargi upgrade' \\;", "echo x | xargs sh -c 'qargi upgrade'", "timeout 5 sh -c 'qargi upgrade'", "nice -n 5 sh -c 'qargi upgrade'",
             "setsid sh -c 'qargi upgrade'", "env X=1 sh -c 'qargi upgrade'", "sudo sh -c 'qargi upgrade'")
     PUSH = ("split --filter='git push' f", "watch git push", "flock /tmp/l -c 'git push'", "tar -I 'gh api x' -xf a.tar", "stdbuf -oL git push", "git rebase -x 'git push' HEAD~1",
             "script -c 'ssh h' /dev/null", "ssh host 'qargi upgrade'", "git -c core.sshCommand='qargi upgrade' fetch", "git -c alias.x='!qargi upgrade' x",
-            "GIT_SSH_COMMAND='qargi upgrade' git fetch")
+            "GIT_SSH_COMMAND='qargi upgrade' git fetch", "chrt -o git push")
     WRITES = ("split --filter='cat > PROJ/x' f", "watch 'echo x > PROJ/x'", "flock /tmp/l -c 'rm -rf PROJ'", "tar -xf a.tar --to-command='cat > PROJ/x'",
-              "script -c 'tee PROJ/x' /dev/null", "git rebase --exec 'cp a PROJ/x' HEAD~1", "trap 'rm -rf PROJ' EXIT", "ionice -c 3 rm -rf PROJ")
+              "script -c 'tee PROJ/x' /dev/null", "git rebase --exec 'cp a PROJ/x' HEAD~1", "trap 'rm -rf PROJ' EXIT", "ionice -c 3 rm -rf PROJ", "chrt -o rm -rf PROJ")
     UNREAD = ("split --filter=\"$(cat f)\" f", "flock /tmp/l -c \"$(cat f)\"", "tar -xf a.tar --to-command=\"$(cat f)\"", "watch \"$(cat f)\"",
               "script -c \"`cat f`\" /dev/null", "su -c `cat f`", "git rebase -x \"$(cat f)\" HEAD~1", "trap \"$(cat f)\" EXIT", "PAGER=$(cat f) git log",
               "parallel \"$(cat f)\" ::: a", "bash -c \"$(cat f)\"", "eval \"$(pyenv init -)\"", "eval `cat f`")
@@ -8384,7 +8387,10 @@ class HandedStrings(HookCase):
                "chrt -i 0 make", "taskset -c 0 make", "git rebase --exec 'make test' HEAD~2", "git submodule foreach 'git status'", "trap 'echo done' EXIT",
                "trap - EXIT", "PAGER=cat git log", "make test SHELL=/bin/bash", "parallel gzip ::: a b", "tmux ls", "tmux list-sessions", "tmux has-session -t x",
                "screen -ls", "crontab -l", "git bisect run make test", "busybox ls", "unbuffer make test", "nc -z h 1",
-               "bash -c 'echo $X'", "bash -c \"echo $HOME\"", "eval 'echo $X'")
+               "bash -c 'echo $X'", "bash -c \"echo $HOME\"", "eval 'echo $X'",
+               # a wrapper's options end where its program starts: the -c of the program is the program's
+               "src=src/tool.c; flock build/cc.lock cc -c \"$src\" -o build/tool.o", "pattern=PASS; flock build/test.lock grep -c \"$pattern\" build/test.log",
+               "flock f grep -c p log", "flock f grep -c 'git push' log", "flock build/cc.lock cc -c \"$(echo src/a.c)\" -o x.o", "timeout 5 grep -c \"$P\" log", "stdbuf -oL grep -c x log", "nice cc -c \"$src\"", "chrt -o make test")
 
     def table(self, cmds):
         cmds = [c.replace("PROJ", os.path.join(self.proj, ".claude", "skills", "p")) for c in cmds]

@@ -316,7 +316,7 @@ WRAP = {"sudo", "env", "command", "builtin", "exec", "nohup", "time", "timeout",
         "flock", "chroot", "unbuffer", "runuser", "systemd-run", "busybox", "watch", "doas", "pkexec", "fakeroot", "setpriv", "unshare", "nsenter", "prlimit",
         "numactl", "cgexec", "strace", "ltrace", "valgrind", "xvfb-run", "dbus-run-session", "torsocks", "proxychains", "proxychains4", "catchsegv", "nocache",
         "chronic", "firejail"}
-WRAP_POSITIONAL = {"timeout", "flock", "chroot", "chrt", "taskset"}   # a word before the program that is no option: timeout's duration, flock's lock file, chroot's root, chrt's priority, taskset's mask
+WRAP_POSITIONAL = {"timeout", "flock", "chroot", "chrt", "taskset"}   # a word before the program that is no option: timeout's duration, flock's lock file, chroot's root, chrt's priority (when it is a number), taskset's mask
 # The options of the wrappers (WRAP), per wrapper: (the options that take a value, in the next word or stuck to them: -u root, -uroot, --user=root;
 # the options that take none; the options whose value, when there is one, is only ever stuck to them: xargs -i{}, sudo --preserve-env=LIST). An option
 # in none of them is one the guard cannot read: whether it takes the next word is not known, so the command is judged both ways (wrapper_readings).
@@ -467,13 +467,11 @@ ROOT_SCRIPTS = ("install.sh",)                                       # of those,
 #     itself (`xargs -a LIST bash`);
 #   - a name looked up in PATH (`PATH=TOOL:$PATH . install.sh`: only the directory the shell is in is asked);
 #   - interpreters the guard does not know: ash, rbash, busybox sh, pypy3, python3.13t, and a shell named by a variable ($SHELL);
-#   - the bodies of a function defined in an earlier call, of an alias and of a trap;
-#   - a script that make, script -c, su -c or flock runs (ssh is refused as a whole);
-#   - programs that are no wrappers to the guard (WRAP), in front of a lead-only verb or of git push: stdbuf, ionice, doas, taskset, chrt, watch,
-#     strace, unshare, systemd-run, runuser and busybox (`doas qargi upgrade`, `stdbuf -oL git push`, `busybox env qargi upgrade`); each would need
-#     its own row in WRAP_OPTS (taskset MASK, chrt PRIORITY, runuser -u USER --);
-#   - the command string of sudo -s and sudo -i (`sudo -s 'qargi upgrade'`: sudo hands it to a shell), and the commands parallel builds from its
-#     arguments when it is given none (`parallel ::: 'qargi upgrade'`);
+#   - the bodies of a function defined in an earlier call and of an alias;
+#   - a script that make or a script file runs (ssh is refused as a whole), and the program text of an interpreter (perl -e 'system(...)', awk's
+#     system(), expect -c 'spawn ...');
+#   - a program that is no wrapper to the guard (WRAP) in front of a lead-only verb or of git push;
+#   - the commands parallel builds from its arguments when it is given none (`parallel ::: 'qargi upgrade'`, `parallel -q bash -c ::: 'qargi upgrade'`);
 #   - a -c flag or its string that the shell builds (`bash -c $V 'qargi upgrade'`, `bash -$(echo c) 'qargi upgrade'`): the next word is not read as
 #     the string;
 #   - the string after a -c word with a substitution or a variable stuck to it: `bash -c$(true) 'qargi upgrade'` is refused only because the pieces of
@@ -969,7 +967,7 @@ def skip_wrappers(toks):
             i = past_redirections(toks, i + 1) + 1 if n else i + 1
         elif LEADING_REDIR.match(t):
             i += 2 if BARE_REDIR.match(t) else 1
-        elif w in WRAP_POSITIONAL and not duration:
+        elif w in WRAP_POSITIONAL and not duration and (w != "chrt" or t.isdigit()):     # chrt's priority is optional (chrt -o CMD) and a number
             duration, i = True, i + 1                            # timeout DURATION PROGRAM: the duration is no program (5, 5s, 0.5m); flock FILE, chroot DIR, chrt PRIO, taskset MASK
         elif assignment(t) or os.path.basename(t) in WRAP or t.isdigit() or (t.startswith("-") and i) or t in KEYWORDS:
             if os.path.basename(t) in WRAP and not assignment(t):    # X=/usr/bin/timeout is a variable whose value names a wrapper, not the wrapper
@@ -4696,7 +4694,7 @@ def option_strings(words, shorts, longs):
             break
         if t.startswith("--") and len(t) > 2:
             name, eq, value = t.partition("=")
-            if any(o == name or (len(name) > 3 and o.startswith(name)) for o in longs):
+            if any(o == name or (len(name) > 2 and o.startswith(name)) for o in longs):   # getopt_long takes any unique prefix (--f is split's --filter); an ambiguous one runs nothing
                 if eq:
                     out.append((value, x))
                 elif k < len(words):
@@ -4736,6 +4734,9 @@ def handed_strings(seg):
     for k in range(min(i + 1, len(names))):
         name = os.path.basename(names[k])
         rest = words[k + 1:]
+        if k < i and not (name == "runuser" and not any(t in ("-u", "--user") or t.startswith("--user=") for t in names[k + 1:i])):
+            rest = words[k + 1:i + 1]                            # a wrapper's own words end at its program (flock f cc -c X: the -c is cc's); the program word stays, the
+                                                                  # string of flock -c that skip_wrappers takes for the program (runuser USER -c CMD has no program: all of it)
         if name in STRING_OPTIONS:
             for v, x in option_strings(rest, *STRING_OPTIONS[name]):
                 add(v, x, "%s option" % name)
