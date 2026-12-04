@@ -951,6 +951,18 @@ echo '{"n":1}' > $JU/tpl.json; cp $JU/tpl.json $T/tpl.before; ln -s $JU/tpl.json
 msg=$(ju $JU/l.json '.n = 9' 2>&1); rc=$?
 { [ $rc = 0 ] && cmp -s $T/tpl.before $JU/tpl.json && [ ! -L $JU/l.json ] && [ "$(jq .n $JU/l.json)" = 9 ] && [ -z "$(leftover $JU)" ]; } \
   && vok "write: json_update of a symbolic link replaces the link and leaves the file it pointed at as it was" || vno "write: json_update through a link (rc=$rc, link: $(ls -l $JU/l.json))" "$msg"
+# new and attach: a temporary file that cannot be made in the projects directory stores nothing and leaves no copy of the answers in the temporary directory
+mkdir -p $T/fm $T/tmpd; printf '#!/usr/bin/env bash\nfor a in "$@"; do case $a in *.qargi-answers.*) exit 1;; esac; done\nexec %s "$@"\n' "$(command -v mktemp)" > $T/fm/mktemp; chmod 755 $T/fm/mktemp
+out=$($DA project attach "$VR" --name wat --url https://github.com/example/wat 2>&1); tok=$(vtok <<<"$out")
+msg=$(TMPDIR=$T/tmpd PATH=$T/fm:$PATH $DA project attach "$VR" --name wat --url https://github.com/example/wat --plan "$tok" --approved go 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q 'could not make a temporary file' <<<"$msg" && [ ! -e $WP/wat.json ] && [ -z "$(ls -A $T/tmpd)" ] && [ -z "$(leftover "$WP")" ]; } \
+  && vok "write: attach that cannot stage the answers stores nothing and leaves no copy of them in the temporary directory" || vno "write: attach staging fails (rc=$rc, left: $(ls -A $T/tmpd))" "$msg"
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
+out=$($DA project new wnew --dir "$T/wnew" --url https://github.com/example/wnew 2>&1); tok=$(vtok <<<"$out")
+msg=$(TMPDIR=$T/tmpd PATH=$T/fm:$PATH $DA project new wnew --dir "$T/wnew" --url https://github.com/example/wnew --plan "$tok" --approved go 2>&1); rc=$?
+unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
+{ [ $rc = 1 ] && grep -q 'could not make a temporary file' <<<"$msg" && [ ! -e $WP/wnew.json ] && [ -z "$(ls -A $T/tmpd)" ] && [ -z "$(leftover "$WP")" ]; } \
+  && vok "write: new that cannot stage the answers stores nothing and leaves no copy of them in the temporary directory" || vno "write: new staging fails (rc=$rc, left: $(ls -A $T/tmpd))" "$msg"
 
 # a launcher upgrade is no change: the entry holds the hash of the declaration alone, so a raised LAUNCHER_VERSION refuses nothing. The hash stored (written
 # under version 1) must equal the hash the raised launcher computes for that declaration, while the id, which does carry the version, differs: so the case

@@ -95,11 +95,17 @@ answers_lock() {
     || fail "could not take the lock of the answers of $1: flock on $f failed; nothing was changed"
 }
 # ans_stage: a new empty file $PROJ_DIR/.qargi-answers.XXXXXX (mode 600) in ANS_TMP, where a verb puts the answers it validates before it stores them; the exit
-# trap removes it however the verb ends (stored, refused or failed). PROJ_DIR exists (answers_lock or the verb made it)
-ANS_TMP=''
+# trap removes it however the verb ends (stored, refused or failed). PROJ_DIR exists (answers_lock or the verb made it). ans_input: a new file in the
+# temporary directory in ANS_INPUT, where new and attach put the detected answers first; the same trap removes it, set before the file is made
+ANS_TMP='' ANS_INPUT=''
+ans_trap() { trap 'rm -f -- ${ANS_TMP:+"$ANS_TMP"} ${ANS_INPUT:+"$ANS_INPUT"}' EXIT; }
 ans_stage() {
-  trap 'rm -f -- ${ANS_TMP:+"$ANS_TMP"}' EXIT
+  ans_trap
   ANS_TMP=$(mktemp "$PROJ_DIR/.qargi-answers.XXXXXX") || fail "could not make a temporary file in $PROJ_DIR; nothing was changed"
+}
+ans_input() {
+  ans_trap
+  ANS_INPUT=$(mktemp) || fail "could not make a temporary file; nothing was changed"
 }
 # answers_put FILE SRC: store the bytes of SRC as FILE through the checked writer (lib/packs_render.py write_whole): a temporary file .qargi-*.tmp in the
 # directory of FILE, written, synced and given the owner, group, mode and extended attributes (the access ACL among them) of the FILE it replaces (a new
@@ -1040,7 +1046,7 @@ PY
       # the gates given as --param gates=JSON are in the files just written, so they are stored too (the last --param gates= wins, as in the render,
       # which has refused a value that is not valid; validate below checks the stored list the way project set does); none when empty or []
       gv=''; for p in "${PARAMS[@]}"; do case $p in gates=*) gv=${p#gates=};; esac; done
-      f=$(mktemp); jq --arg u "$url" --arg d "$dep" --arg g "$gv" '.answers | .repo.url = $u | if $d == "" then . else .deployment = $d end | (($g | fromjson?) // []) as $gs | if ($gs | length) > 0 then .gates = $gs else . end' <<<"$det" > "$f"
+      ans_input; f=$ANS_INPUT; jq --arg u "$url" --arg d "$dep" --arg g "$gv" '.answers | .repo.url = $u | if $d == "" then . else .deployment = $d end | (($g | fromjson?) // []) as $gs | if ($gs | length) > 0 then .gates = $gs else . end' <<<"$det" > "$f"
       out=$(validate "$f") || { echo "$out" >&2; rm -f "$f"; die "the project was created but its answers are not valid; nothing stored (qargi project attach $dir --url URL)"; }
       gated_refuse "$f" || { rm -f "$f"; exit 1; }
       answers_lock "$n"     # nothing is stored under the name: a project made meanwhile under it is looked for again, and the id is made under the lock
@@ -1161,7 +1167,7 @@ PY
       exit 0
     fi
     need_plan "$tok"
-    f=$(mktemp); jq . <<<"$ans" > "$f"
+    ans_input; f=$ANS_INPUT; jq . <<<"$ans" > "$f"
     out=$(validate "$f") || { echo "$out" >&2; rm -f "$f"; die "the answers are not valid; nothing stored"; }
     gated_refuse "$f" "$sf" || { rm -f "$f"; exit 1; }
     id_decide "$n" "$f" "$sf" || { rm -f "$f"; exit 1; }
