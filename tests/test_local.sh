@@ -1201,6 +1201,19 @@ chmod 700 "$F5K"
 out=$(./bin/qargi local clean "$F5" 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ ! -e "$F5" ] && [ "$(cat "$F5K/a-small.txt")" = small ] && [ ! -e "$F5K/b-huge.bin" ] && grep -qF 'qargi: warning: not kept: b-huge.bin' <<<"$out" && grep -q '^finished interrupted cleanup of ' <<<"$out"; } \
   && ok "and with the copy possible again it keeps the file, drops the large one as the discard decided and finishes" || no "resume of a discard, re-copy possible (rc=$rc): $out"
+# a discard whose record lists no kept names (kept_files null: names jq cannot carry) counts every file as kept: a plain resume whose generations are unchanged keeps them
+# by the plain rules, so a file over 64 MiB stops it with nothing removed (it offers --discard, which drops the file on purpose) instead of being dropped unasked
+F6=$(rvlive f6 'printf same > "$r/out/$NFF"; printf same > "$r/out/$NFD"; truncate -s 65M "$r/out/b-huge.bin"'); F6K=$T/s/runs-kept/${F6##*/}
+{ stopped_clean "$F6" --discard && [ "$(jq -c '.kept_files' "$T/s/attempts/${F6##*/}.clean.json")" = null ]; } \
+  && ok "(fixture: a discard stopped after it recorded no kept names and dropped a file over 64 MiB)" || no "fixture f6: $(cat "$T/s/attempts/${F6##*/}.clean.json" 2>&1)"
+out=$(./bin/qargi local clean "$F6" 2>&1); rc=$?
+{ [ "$rc" != 0 ] && [ -d "$F6" ] && [ -f "$F6/out/b-huge.bin" ] && [ -f "$T/s/attempts/${F6##*/}.clean.json" ] && [ ! -e "$F6K/b-huge.bin" ] \
+  && grep -qF 'b-huge.bin is 68157440 bytes, over the 64 MiB that clean keeps: nothing was removed.' <<<"$out" && grep -qF "(qargi local clean $F6 --discard drops it with the run)" <<<"$out" \
+  && ! grep -qF 'qargi: warning: not kept: b-huge.bin' <<<"$out" && ! grep -q '^finished interrupted cleanup' <<<"$out"; } \
+  && ok "a plain resume of a discard that recorded no kept names keeps by the plain rules: a file over 64 MiB stops it with nothing removed" || no "resume of a discard, no kept names, file over the limit (rc=$rc): $out"
+out=$(./bin/qargi local clean "$F6" --discard 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$F6" ] && [ ! -e "$F6K/b-huge.bin" ] && grep -qF 'qargi: warning: not kept: b-huge.bin' <<<"$out" && grep -q '^finished interrupted cleanup of ' <<<"$out"; } \
+  && ok "and a resume with --discard drops the large file on purpose and finishes" || no "discard resume, no kept names (rc=$rc): $out"
 # a clean marks the registry's line cleaned and removes the saved copy: the run is not listed as gone afterwards
 RB2=$(rbrun rb2); SV2=$T/s/runs/$(basename "$RB2")
 ./bin/qargi local clean "$RB2" --discard >/dev/null 2>&1

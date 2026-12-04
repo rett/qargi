@@ -406,6 +406,18 @@ out=$($REL site 0.6.0 2>&1); sit=$(tok <<<"$out")
 $REL site 0.6.0 --plan "$sit" --approved "build the site by its own plan" > "$T/o" 2>&1; rc=$?
 [ "$rc" = 0 ] && [ "$(git -C "$R" rev-parse gh-pages)" != "$S0" ] && [ "$(sstate)" = "start:done finish:done site:done" ] && grep '"verb":"release:site"' "$T/s/audit.log" | grep -q '"approved":"build the site by its own plan"' && grep -q "is complete" "$T/o" \
   && ok "the site step with its own plan builds the site (no origin: nothing pushed), and the cut is complete" || no "site by its own plan: rc=$rc $(cat "$T/o"); $(sstate)"
+# a run of its own plan that built the site and stopped before it recorded the cut's site step (here that record is taken back): the retry finds the build on the
+# branch with no origin and plans to record the step only. The plan changes nothing; its approval records the step, and the branch stays at the build
+CSR=$T/s/release/cutsite-0.6.0.cut.json
+jq 'del(.done.site)' "$CSR" > "$T/x.json" && mv "$T/x.json" "$CSR"
+S1=$(git -C "$R" rev-parse gh-pages); cr0=$(cat "$CSR")
+out=$($REL site 0.6.0 2>&1); sit=$(tok <<<"$out")
+[ -n "$sit" ] && grep -q "is already the build of 0.6.0 and the repository has no origin remote: nothing is built, committed or pushed; the approval records the site step of the cut $st of 0.6.0 done" <<<"$out" \
+  && [ "$(cat "$CSR")" = "$cr0" ] && [ "$(git -C "$R" rev-parse gh-pages)" = "$S1" ] \
+  && ok "a pending local cut whose site is built already: release site plans to record the step only, and the plan changes nothing" || no "record-only plan: $out; $(sstate)"
+out=$($REL site 0.6.0 --plan "$sit" --approved "record the build" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(sstate)" = "start:done finish:done site:done" ] && [ "$(git -C "$R" rev-parse gh-pages)" = "$S1" ] && grep -q "nothing was built, committed or pushed" <<<"$out" && grep -q "is complete" <<<"$out" \
+  && ok "its approval records the site step of the cut, with the site branch where it was" || no "record-only apply: rc=$rc $out; $(sstate)"
 
 # a cut record with no site_push field (a cut approved before the field existed): finish does not run the site step, and site --plan CUT is refused
 mk oldsite with-origin

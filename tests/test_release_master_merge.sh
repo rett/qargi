@@ -21,10 +21,20 @@ cat > "$T/bin/gh" <<G
 echo "\$*" >> "$T/gh.log"
 case "\$*" in *"pr create"*) echo https://example.net/acme/app/pull/1;; esac
 G
-# a git that kills its parent (the verb's shell) right after the real git ran, once per flag file, when the call contains $DIE_AFTER
+# a git that kills its parent (the verb's shell) right after the real git ran, once per flag file, when the call contains $DIE_AFTER; with FAIL_TAG_MERGE_READ set it
+# fails the read of CHANGELOG.md from a commit titled "Merge tag ..." (the second merge of release finish) without running it; with FAIL_TAG_MERGE set it fails that
+# merge itself without a conflict (as a hook that refuses it would), without running it
 REALGIT=$(command -v git); export REALGIT
 cat > "$T/bin/git" <<'S'
 #!/usr/bin/env bash
+if [ -n "${FAIL_TAG_MERGE_READ:-}" ] && [ "${1:-}" = -C ] && [ "${3:-}" = cat-file ] && [ "${4:-}" = blob ]; then
+  case ${5:-} in *:CHANGELOG.md)
+    case $("$REALGIT" -C "$2" log -1 --format=%s "${5%:CHANGELOG.md}" 2>/dev/null) in "Merge tag '"*) echo "fatal: the test refuses this read" >&2; exit 1;; esac;;
+  esac
+fi
+if [ -n "${FAIL_TAG_MERGE:-}" ]; then
+  for a in "$@"; do case $a in "Merge tag '"*) echo "error: the test refuses this merge" >&2; exit 1;; esac; done
+fi
 "$REALGIT" "$@"; rc=$?
 if [ -n "${DIE_AFTER:-}" ] && [ ! -e "${DIE_FLAG:-/nonexistent}" ]; then
   case " $* " in *"$DIE_AFTER"*) : > "$DIE_FLAG"; kill -9 "$PPID";; esac
@@ -143,8 +153,23 @@ mh=$(git -C "$cp" rev-parse MERGE_HEAD 2>/dev/null || echo none)
 $REL finish 0.3.2 --hotfix --plan "$t" --approved go >/dev/null 2>&1 && no "a rerun without --resolved went through" || ok "a rerun without --resolved is refused"
 [ -d "$cp" ] && [ "$(git -C "$cp" rev-parse MERGE_HEAD)" = "$mh" ] && ok "and the waiting merge is kept" || no "waiting merge lost"
 git -C "$cp" diff --name-only --diff-filter=U | grep -qx VERSION && ok "the conflicted file is named (VERSION)" || no "conflicted: $(git -C "$cp" status --short)"
+# a resolution that takes the release branch's CHANGELOG.md drops the section of the hotfix: the merge into the release branch is held to the tag's section as the
+# merge into develop is, so it is refused with nothing moved, and the resolution and the master merge commit are kept for a resolution anew
 echo 0.4.0 > "$cp/VERSION"; git -C "$cp" checkout -q --ours CHANGELOG.md 2>/dev/null; git -C "$cp" add -A; git -C "$cp" commit -q --no-edit
+out=$($REL finish 0.3.2 --hotfix --resolved --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "the merge of tag 0.3.2 into release/0.4.0 gives the section of 0.3.2 in CHANGELOG.md other lines than the tag has" <<<"$out" && grep -q "remove that file to merge anew" <<<"$out" \
+  && [ "$(rev "$R" master)" = "$m0" ] && [ "$(rev "$R" release/0.4.0)" = "$r0" ] && [ "$(rev "$R" refs/tags/0.3.2)" = none ] && [ "$(rev "$O" refs/heads/release/0.4.0)" = "$r0" ] \
+  && [ -f "$cp.done" ] && [ "$(cut -d' ' -f3 "$cp.master")" = "$mh" ] \
+  && ok "a resolution that drops the hotfix's changelog section from the release branch is refused, nothing moved, the master merge commit kept" || no "dropped hotfix section: rc=$rc $out"
+# the documented resolution: anew, the release branch's file with the hotfix's section as the master merge commit has it
+rm -f "$cp.done"
+out=$($REL finish 0.3.2 --hotfix --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 3 ] && [ -d "$cp" ] && [ "$(git -C "$cp" rev-parse MERGE_HEAD)" = "$mh" ] || no "the merge made anew: rc=$rc $out"
+echo 0.4.0 > "$cp/VERSION"; keep_hotfix_section "$cp" 0.3.2; git -C "$cp" add -A; git -C "$cp" commit -q --no-edit
 out=$($REL finish 0.3.2 --hotfix --resolved --plan "$t" --approved go 2>&1); rc=$?; tg=$(rev "$R" "refs/tags/0.3.2^{commit}")
+cmp -s <(git -C "$R" show release/0.4.0:CHANGELOG.md | sed -n '/^## \[0\.3\.2\]/,/^## \[0\.3\.1\]/p') <(git -C "$R" show master:CHANGELOG.md | sed -n '/^## \[0\.3\.2\]/,/^## \[0\.3\.1\]/p') \
+  && git -C "$R" show release/0.4.0:CHANGELOG.md | grep -q '^## \[0\.4\.0\]' && git -C "$R" show release/0.4.0:CHANGELOG.md | grep -qx -- '- the fix' \
+  && ok "the release branch keeps the hotfix's section as the tag has it, beside its own" || no "release branch changelog: $(git -C "$R" show release/0.4.0:CHANGELOG.md)"
 [ $rc = 0 ] && [ "$tg" = "$mh" ] && [ "$(rev "$R" master)" = "$mh" ] && [ "$(rev "$R" release/0.4.0^1)" = "$r0" ] && [ "$(rev "$R" release/0.4.0^2)" = "$mh" ] && [ "$(rev "$R" develop)" = "$d0" ] \
   && ok "resolved, the release branch is the merge of the tagged master commit and develop did not move" || no "resolved rc=$rc: $out"
 [ "$(rev "$R" release/0.4.0)" = "$(rev "$O" refs/heads/release/0.4.0)" ] && [ "$(rev "$R" master)" = "$(rev "$O" refs/heads/master)" ] && [ ! -d "$cp" ] && [ ! -e "$cp.master" ] && [ ! -e "$cp.done" ] \
@@ -165,4 +190,39 @@ t=$($REL finish 0.4.1 --hotfix | tok)
 out=$($REL finish 0.4.1 --hotfix --plan "$t" --approved go 2>&1); rc=$?; tg=$(rev "$R" "refs/tags/0.4.1^{commit}")
 [ $rc = 0 ] && [ "$tg" != "$bogus" ] && [ "$(git -C "$R" rev-list --parents -n 1 "$tg")" = "$tg $m0 $hh" ] && [ "$(rev "$R" master)" = "$tg" ] && [ "$(rev "$R" develop^2)" = "$tg" ] && [ ! -e "$mf" ] \
   && ok "a file naming a commit that is not a merge of this master and this branch head is not used: the tag is on a new merge of them, and the file is gone" || no "bogus bookkeeping: rc=$rc tag=$tg: $out"
+
+# --- a check of the changelog of the develop merge that fails early (its CHANGELOG.md cannot be read) removes the bookkeeping file this run wrote: nothing is left, nothing moved
+commit_on develop dev-050.txt; $REL verify 0.5.0 >/dev/null 2>&1; rstart 0.5.0 --date 2026-01-05 --allow-empty-notes && rpush 0.5.0
+m0=$(rev "$R" master); d0=$(rev "$R" develop); mf=$T/s/conflicts/app-release-0.5.0-into-develop.master
+t=$($REL finish 0.5.0 | tok)
+out=$(FAIL_TAG_MERGE_READ=1 $REL finish 0.5.0 --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "could not read the CHANGELOG.md of the merge into develop: nothing was tagged, pushed or moved" <<<"$out" && [ ! -e "$mf" ] \
+  && [ "$(rev "$R" master)" = "$m0" ] && [ "$(rev "$R" develop)" = "$d0" ] && [ "$(rev "$R" refs/tags/0.5.0)" = none ] && [ "$(rev "$O" refs/heads/master)" = "$m0" ] \
+  && ok "a changelog of the develop merge that cannot be read refuses the finish, moves nothing and leaves no bookkeeping file" || no "early changelog failure: rc=$rc $out; $(ls "$T/s/conflicts" 2>&1)"
+out=$($REL finish 0.5.0 --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(rev "$R" develop^2)" = "$(rev "$R" "refs/tags/0.5.0^{commit}")" ] && [ ! -e "$mf" ] && ok "the same plan applies once the read works" || no "finish after the early failure: rc=$rc $out"
+
+# --- the second merge fails without a conflict (as when a hook refuses the merge of the tag, after the master merge was made): the finish is refused, nothing
+# moves, and the bookkeeping file this run wrote for the master merge commit is removed with it (only a conflict, exit 3, keeps it for --resolved)
+commit_on develop dev-051.txt; $REL verify 0.5.1 >/dev/null 2>&1; rstart 0.5.1 --date 2026-01-05 --allow-empty-notes && rpush 0.5.1
+m0=$(rev "$R" master); d0=$(rev "$R" develop); mf=$T/s/conflicts/app-release-0.5.1-into-develop.master
+t=$($REL finish 0.5.1 | tok)
+out=$(FAIL_TAG_MERGE=1 $REL finish 0.5.1 --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "failed without a conflict" <<<"$out" && [ ! -e "$mf" ] && [ ! -d "${mf%.master}" ] \
+  && [ "$(rev "$R" master)" = "$m0" ] && [ "$(rev "$R" develop)" = "$d0" ] && [ "$(rev "$R" refs/tags/0.5.1)" = none ] \
+  && ok "a second merge that fails without a conflict refuses the finish, moves nothing and leaves no bookkeeping file" || no "second merge failure: rc=$rc $out; $(ls "$T/s/conflicts" 2>&1)"
+out=$($REL finish 0.5.1 --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(rev "$R" develop^2)" = "$(rev "$R" "refs/tags/0.5.1^{commit}")" ] && [ ! -e "$mf" ] && ok "the same plan applies once the merge works" || no "finish after the merge failure: rc=$rc $out"
+
+# --- a release branch whose CHANGELOG.md lacks its own dated section (start made it; here a commit removed it) has nothing to hold the merges to: the finish is refused
+# before its plan, and nothing moves
+commit_on develop dev-060.txt; $REL verify 0.6.0 >/dev/null 2>&1; rstart 0.6.0 --date 2026-01-06 --allow-empty-notes
+w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" release/0.6.0
+grep -vx '## \[0\.6\.0\] - 2026-01-06' "$w/CHANGELOG.md" > "$w/CL.new" && mv "$w/CL.new" "$w/CHANGELOG.md"
+git -C "$w" commit -q -am "drop the dated section"; git -C "$R" worktree remove --force "$w"; rpush 0.6.0
+m0=$(rev "$R" master); d0=$(rev "$R" develop); h0=$(rev "$R" release/0.6.0)
+out=$($REL finish 0.6.0 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "the CHANGELOG.md of release/0.6.0 has no released section for 0.6.0 (release.changelog.released; release start dates it in the first commit of the branch)" <<<"$out" && [ -z "$(tok <<<"$out")" ] \
+  && [ "$(rev "$R" master)" = "$m0" ] && [ "$(rev "$R" develop)" = "$d0" ] && [ "$(rev "$R" release/0.6.0)" = "$h0" ] && [ "$(rev "$R" refs/tags/0.6.0)" = none ] \
+  && ok "a release branch whose CHANGELOG.md has no dated section of its version is refused before the finish plan, and nothing moves" || no "release branch without its section: rc=$rc $out"
 exit $fail

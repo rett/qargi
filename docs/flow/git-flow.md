@@ -227,15 +227,16 @@ refusal changes nothing.
    in a copy of the branch, before any merge, tag or push. A non-zero exit refuses with the tail of its output and nothing moved
    (no ref here or on origin, no tag, no record). It is off unless set, and a member may not set it (`project set` refuses every
    `release.*` answer). The section of the version in `CHANGELOG.md` is the one the release branch has, on master and on develop
-   alike (an open release branch that takes a hotfix is not checked): `release start` puts the dated heading above the categories that develop still has under the unreleased heading, so an entry
+   alike, and on the open release branch that takes a hotfix, where any difference refuses: `release start` puts the dated heading above the categories that develop still has under the unreleased heading, so an entry
    develop adds to one of them during the release (with the union driver also one at the same place as a release fix) lands under the
    dated heading on the merge back. Before anything is tagged or pushed, `release finish` compares that section in its merges with the
-   release branch's, byte for byte: entries that only develop's merge adds (an entry of more than one paragraph with its blank lines) go
+   release branch's, byte for byte (a heading inside a fenced code block, of backticks or tildes as CommonMark reads them, is an example: it neither starts nor ends a section): entries that only develop's merge adds (an entry of more than one paragraph with its blank lines) go
    back under the unreleased heading, each at the end of its category (made at the end of the unreleased section when it is not there),
    in their order, in the merge commit itself, and the finish names them, when taking them out with the blank lines beside them gives
    back the release branch's section exactly; any other difference (a line changed or removed, a blank line added or removed, text that
    is not an entry, any difference on master) refuses with the lines and the remedy, and nothing is merged, tagged, pushed or recorded; a merge resolved by hand (`--resolved`) is held to the same rule, and a merge that drops `CHANGELOG.md` while the release branch
-   has the section is refused too. To fix a failed check, `qargi release
+   has the section is refused too. A release branch with a `CHANGELOG.md` that has no dated section of its version (`release start`
+   writes it in the first commit of the branch) is refused before the finish plan, as it leaves nothing to hold the merges to. To fix a failed check, `qargi release
    fix VERSION` makes a worktree on the release branch and `release fix VERSION --push` pushes the fix to the open
    pull request; `release fix VERSION --record` journals the commits first and asks nothing (item 6).
    Pushing the tag publishes the GitHub release through the workflow; for a tag that predates it,
@@ -271,7 +272,11 @@ refusal changes nothing.
    pending steps; the owner's read `waits for the owner: run COMMAND`. The record is kept across sessions.
 5. A hotfix is the same with `--hotfix`: `qargi release start VERSION --hotfix` (from master), then
    `release push` and `release finish --hotfix` (master is merged and tagged as above; the tagged master commit is then merged
-   into the open release branch instead of develop, if there is one). `release.preflight` does not run at the start of a hotfix: it is cut
+   into the open release branch instead of develop, if there is one). That merge keeps the hotfix's section of `CHANGELOG.md` as the tag has
+   it, byte for byte, or the finish is refused with nothing moved: when it conflicts, resolve `CHANGELOG.md` as the release branch's file
+   with the section of the hotfix's version from the master merge commit (`git show MERGE_HEAD:CHANGELOG.md` in the worktree) put
+   above the sections below the release's own, not as the release branch's file alone (`git checkout --ours`), which drops it; a
+   resolution that was refused is kept, and removing its `.done` file lets the next run merge anew. `release.preflight` does not run at the start of a hotfix: it is cut
    from master, which cannot have the content the hotfix brings; the plan of `release start --hotfix` says so, and `release push` runs
    the preflight in a copy of the branch before anything is pushed, so the fix must be committed first. The optional answer
    `release.hotfix_preflight` (a command line or a list of words, `{version}` replaced) is what `release push` runs for a hotfix
@@ -306,7 +311,11 @@ refusal changes nothing.
    once more for the question is not asked but pushed to), and a `release site` of its own plan
    approved with no origin, or one that pushed to other addresses than the cut approved, leaves it pending and says so. So does a
    `release site` of its own plan that built or pushed another site branch than the one the cut's record names (`site_branch`), for a cut
-   approved without the push of the site branch too. A change
+   approved without the push of the site branch too, and one that pushed to other push addresses than the record names (`site_dest`)
+   exactly (the addresses the push went to, as they were checked right before it, not origin read again after it). A cut approved with no
+   origin is completed by a build on its recorded site branch with no origin (a `release site` run again finds a build that is there already
+   and plans to record the step only). A cut that approved the push but kept only `site_origin` stays pending, because the push addresses
+   it approved are unknown. A change
    of `site.branch` or of a push address of origin (`/x/site` and `/x/site.git` are two), or an origin added or removed, after the plan needs a new plan: `finish` and `site` refuse
    before anything is merged, tagged, built or pushed, and a record that keeps only `site_origin` (origin's address as the ref journal spells it,
    without `.git`) and no `site_dest` does not cover the push either. The site push names origin, so origin is read again right before it: when
@@ -371,7 +380,8 @@ naming a worktree with the merge in progress: resolve and commit there, then run
 with `--resolved`. The second merge of `release finish` takes the master merge commit that carries the tag, so its conflict message
 names the tag (`merging tag VERSION (the master merge commit abc1234) conflicts`); that commit is kept in a `.master` file beside the
 worktree and a run with `--resolved` uses it only when it is a merge of exactly the current master and the release branch head
-(any other file is removed and the merge made anew).
+(any other file is removed and the merge made anew). A finish that fails otherwise (the second merge fails without a conflict, or its
+changelog check refuses) removes the file it wrote; one an earlier run wrote stays.
 
 ## A dry run before asking the owner
 

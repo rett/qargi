@@ -1757,6 +1757,62 @@ if sys.argv[3] == 'member':
             self.assertIsNone(other.clean_pending())
             self.assertEqual((planted.read_text(), stat.S_IMODE(planted.stat().st_mode)), ("kept", 0o644))
 
+    def limited(self, code):
+        """CODE in a child (attempts as A, the run's Store as store) under the lock this test holds, with a file size limit of 1 KiB and
+        SIGXFSZ ignored, so that a write past it fails part way as on a full file system; its exit status and standard error."""
+        driver = ("import os, resource, signal, sys\n"
+                  "sys.path.insert(0, sys.argv[1])\n"
+                  "import attempts as A\n"
+                  "store = A.Store(sys.argv[2])\n"
+                  "signal.signal(signal.SIGXFSZ, signal.SIG_IGN)\n"
+                  "resource.setrlimit(resource.RLIMIT_FSIZE, (1024, 1024))\n"
+                  "try:\n"
+                  "    exec(sys.argv[3])\n"
+                  "except (A.Refuse, OSError) as e:\n"
+                  "    print('refused: %s' % e, file=sys.stderr)\n"
+                  "    sys.exit(1)\n")
+        r = subprocess.run([sys.executable, "-IB", "-c", driver, str(ROOT / "lib"), str(self.run), code],
+                           capture_output=True, text=True, timeout=30, pass_fds=(7,))
+        return r.returncode, r.stderr
+
+    def test_a_write_cut_short_leaves_each_record_as_it_was_and_no_temporary_file(self):
+        """The lifecycle record (state.json), the cleanup intent and an outcome receipt are written whole or not at all: a write that a full file
+        system cuts short (the file size limit here, SIGXFSZ ignored) fails the command, leaves a record of more than 1 KiB byte for byte as it
+        was and leaves no temporary file beside it."""
+        def temporaries(path):
+            return sorted(n for n in os.listdir(path) if n.startswith("."))
+        with self.locked():
+            self.outcome_run()
+            state = Path(self.store.path) / "state.json"
+            before = state.read_bytes()
+            self.assertGreater(len(before), 1024)
+            rc, err = self.limited("store._commit(store.show())")
+            self.assertNotEqual(rc, 0, err)
+            self.assertIn("refused: ", err)
+            self.assertEqual(state.read_bytes(), before)
+            self.assertEqual(temporaries(self.store.path), [])
+            # the intent of a cleanup, rewritten at each phase
+            files = [["note-%02d.diff" % i, "%064x" % i] for i in range(20)]
+            self.store.clean_begin(files=files)
+            intent = self.state / "attempts" / (self.store.id + ".clean.json")
+            before = intent.read_bytes()
+            self.assertGreater(len(before), 1024)
+            rc, err = self.limited("row = store.clean_pending(); row['phase'] = 'deleting'; store._clean_commit(row)")
+            self.assertNotEqual(rc, 0, err)
+            self.assertEqual(intent.read_bytes(), before)
+            self.assertEqual(temporaries(self.state / "attempts"), [".locks", ".receipts"])
+            # a receipt published by a link (never over an existing one) and one that replaces a receipt of other bytes
+            receipts = self.state / "attempts" / ".receipts"
+            listed = sorted(os.listdir(receipts))
+            rc, err = self.limited("store._receipt_put('big.json', b'x' * 4096)")
+            self.assertNotEqual(rc, 0, err)
+            self.assertEqual(sorted(os.listdir(receipts)), listed)
+            self.write(receipts / "old.json", b"o" * 2048)
+            rc, err = self.limited("store._receipt_put('old.json', b'n' * 4096)")
+            self.assertNotEqual(rc, 0, err)
+            self.assertEqual((receipts / "old.json").read_bytes(), b"o" * 2048)
+            self.assertEqual(sorted(os.listdir(receipts)), sorted(listed + ["old.json"]))
+
     def test_legacy_run_gets_no_receipt(self):
         legacy = {"run": str(self.run)}
         other = A.Store(self.root / "qargi.Def456")

@@ -126,7 +126,10 @@
 33 bash tests/test_hermetic.sh
 4 python3 tests/test_marshal_sign_unit.py
 1 bash tests/test_tool_copy.sh
-74 shellcheck -x -S warning lib/*.sh lib/conformance/*.sh bin/qargi install.sh tests/*.sh
+16 shellcheck -x -S warning lib/*.sh lib/conformance/*.sh bin/qargi install.sh
+19 shellcheck -x -S warning tests/test_[a-l]*.sh
+20 shellcheck -x -S warning tests/test_[m-q]*.sh
+19 shellcheck -x -S warning tests/test_[!a-q]*.sh tests/[!t]*.sh
 34 python3 tests/test_ci.py
 6 python3 tests/test_ci_carry.py
 12 python3 tests/test_ci_proof.py
