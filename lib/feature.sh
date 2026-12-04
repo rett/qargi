@@ -219,13 +219,13 @@ push_full() {
   g rev-parse -q --verify "$1^{object}" 2>/dev/null || true
 }
 # origin_dest -> OD_DEST: the addresses a push to origin goes to (git remote get-url --push --all origin: remote.origin.pushurl, url.X.pushInsteadOf and a second
-# remote.origin.url count), each as git gives it with only the credentials of a URL that has a scheme left out, sorted, the one address once, as a JSON array; empty
+# remote.origin.url count), each spelled by od_spell (its credentials left out, an ssh account kept), sorted, the one address once, as a JSON array; empty
 # without an origin. OD_SHOW is the same for the eye. They are spelled as release site, release push and release finish spell them (lib/release.sh: site_dest,
 # dest_spell). The token of finish covers OD_DEST and the record of the finish keeps it; origin is read again right before the push of develop and the deletion of
 # origin's feature branch, which go to origin by its name, and a push that would go elsewhere is not made. It dies (exit 1) when a push address is not valid UTF-8,
 # which OD_DEST could not hold exactly.
 origin_dest() {
-  local u s r h
+  local u
   local -a raw=()
   OD_DEST='' OD_SHOW=''
   g remote get-url origin >/dev/null 2>&1 || return 0
@@ -234,13 +234,26 @@ origin_dest() {
     [ "$(printf '%s' "$u" | jq -Rrj .)" = "$u" ] \
       || fail "a push address of origin is not valid UTF-8, so it cannot be bound to the approval of the push (the plan and its token would read it as they read an address that differs from it only in those bytes): nothing was changed. Give origin push addresses that are valid UTF-8 (git -C $REPO remote get-url --push --all origin lists them)"
   done
-  OD_DEST=$(for u in ${raw[@]+"${raw[@]}"}; do
-              case $u in
-                *://*) s=${u%%://*} r=${u#*://}; h=${r%%/*}; case $h in *@*) r=${h##*@}${r#"$h"};; esac; printf '%s://%s\n' "$s" "$r";;
-                *) printf '%s\n' "$u";;
-              esac
-            done | LC_ALL=C sort -u | jq -R . | jq -sc .)
+  OD_DEST=$(for u in ${raw[@]+"${raw[@]}"}; do od_spell "$u"; done | LC_ALL=C sort -u | jq -R . | jq -sc .)
   OD_SHOW=$(jq -r 'map(@sh) | join(" ")' <<<"$OD_DEST")
+}
+# od_spell URL -> the push address as the approval binds, shows and stores it, the spelling of dest_spell in lib/release.sh (which this script does not source): the
+# credentials left out (the password of an ssh account, the user part of any other URL with a scheme, a query string as ?REDACTED, a fragment), the ssh account kept
+od_spell() {
+  local u=$1 s r h p q='' user host
+  case $u in
+    *://*)
+      s=${u%%://*} r=${u#*://}; h=${r%%/*}; p=${r#"$h"}
+      case $h in *\?*) h=${h%%\?*} q='?REDACTED';; esac
+      case $p in *\?*) p=${p%%\?*} q='?REDACTED';; esac
+      p=${p%%#*}
+      if [[ $h == *@* ]]; then
+        user=${h%@*} host=${h##*@}
+        case ${s,,} in ssh|git+ssh|ssh+git) h=${user%%:*}@$host;; *) h=$host;; esac
+      fi
+      printf '%s://%s%s%s\n' "$s" "$h" "$p" "$q";;
+    *) printf '%s\n' "$u";;
+  esac
 }
 # origin_dest_held BOUND WHAT -> 0 when a push to origin goes where the plan showed (BOUND: OD_DEST as the plan or the record of the finish kept it; empty: no origin);
 # else it says so, naming WHAT, and returns 1, and the caller pushes nothing

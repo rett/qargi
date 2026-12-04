@@ -66,6 +66,20 @@ $REL verify 0.2.0 >/dev/null 2>&1 && rstart 0.2.0 --date 2026-01-02 >/dev/null 2
 out=$($REL push 0.2.0 2>&1); t=$(tok <<<"$out")
 [ -n "$t" ] && grep -qxF "push addresses: '$T/origin.git' (the approval covers these; the push is refused if a push to origin goes elsewhere when it is made)" <<<"$out" \
   && ok "the plan of release push names the push addresses of origin" || no "push plan: $out"
+# the account of an ssh address is part of the destination (two users on one host are two repositories), so it is kept, shown and compared; the credentials of
+# an address (the password of its user part, the user part of an http address, its query string) are shown and stored redacted, never as they are
+git -C "$R" config remote.origin.pushurl "ssh://alice@pd.example.invalid/x.git"
+out=$($REL push 0.2.0 2>&1); ta=$(tok <<<"$out")
+grep -qxF "push addresses: 'ssh://alice@pd.example.invalid/x.git' (the approval covers these; the push is refused if a push to origin goes elsewhere when it is made)" <<<"$out" \
+  || no "ssh account: $out"
+git -C "$R" config remote.origin.pushurl "ssh://bob@pd.example.invalid/x.git"
+tb=$($REL push 0.2.0 2>&1 | tok)
+[ -n "$ta" ] && [ -n "$tb" ] && [ "$ta" != "$tb" ] && ok "the account of an ssh push address is kept: another user is another destination" || no "ssh account tokens: $ta $tb"
+git -C "$R" config remote.origin.pushurl "https://someone:secret-tok@pd.example.invalid/x.git?access_token=fixture-only"
+out=$($REL push 0.2.0 2>&1); tc=$(tok <<<"$out")
+[ -n "$tc" ] && ! grep -q "secret-tok\|fixture-only\|someone" <<<"$out" && grep -qF "'https://pd.example.invalid/x.git?REDACTED'" <<<"$out" && ! grep -q "secret-tok\|fixture-only" "$T/s/plans/$tc.json" \
+  && ok "the credentials of an http push address and its query string are neither shown nor stored" || no "credentials of a push address: $out; $(grep -o 'https://[^\"]*' "$T/s/plans/$tc.json" 2>&1)"
+git -C "$R" config --unset remote.origin.pushurl
 git -C "$R" config remote.origin.pushurl "$T/other.git"
 out=$($REL push 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "plan-stale" <<<"$out" && grep -q "push-dest" <<<"$out" && ! has "$T/origin.git" refs/heads/release/0.2.0 && ! has "$T/other.git" refs/heads/release/0.2.0 \
@@ -163,6 +177,13 @@ D0=$(git -C "$R" rev-parse develop); OD0=$("$RG" -C "$T/origin.git" rev-parse re
 out=$($F finish fa 2>&1); t=$(tok <<<"$out")
 [ -n "$t" ] && grep -qxF "push addresses: '$T/origin.git' (the approval covers these; a push to origin is refused if it goes elsewhere when it is made)" <<<"$out" \
   && ok "the plan of feature finish names the push addresses of origin" || no "feature finish plan: $out"
+git -C "$R" config remote.origin.pushurl "ssh://alice@pd.example.invalid/x.git"; ta=$($F finish fa 2>&1 | tok)
+git -C "$R" config remote.origin.pushurl "ssh://bob@pd.example.invalid/x.git"; out=$($F finish fa 2>&1); tb=$(tok <<<"$out")
+git -C "$R" config remote.origin.pushurl "https://someone:secret-tok@pd.example.invalid/x.git?access_token=fixture-only"; out2=$($F finish fa 2>&1); tc=$(tok <<<"$out2")
+git -C "$R" config --unset remote.origin.pushurl
+[ -n "$ta" ] && [ -n "$tb" ] && [ "$ta" != "$tb" ] && grep -qF "push addresses: 'ssh://bob@pd.example.invalid/x.git'" <<<"$out" \
+  && [ -n "$tc" ] && ! grep -q "secret-tok\|fixture-only\|someone" <<<"$out2" && ! grep -q "secret-tok\|fixture-only" "$T/s/plans/$tc.json" \
+  && ok "feature finish keeps the ssh account of a push address and neither shows nor stores its credentials" || no "feature finish push address spelling: $ta $tb $out $out2"
 git -C "$R" config remote.origin.pushurl "$T/other.git"
 out=$($F finish fa --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "plan-stale" <<<"$out" && grep -q "push-dest" <<<"$out" && [ "$(git -C "$R" rev-parse develop)" = "$D0" ] \

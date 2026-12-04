@@ -454,13 +454,24 @@ site_answers() {
   line=$(python3 -I "$RSITE" config "$af") || return 1
   IFS=$'\t' read -r SITE_ON SITE_BR SITE_CONF SITE_PAGES <<<"$line"
 }
-# dest_spell URL -> URL as the approval of the site push binds it: the push address exactly as git gives it, with only the credentials of a URL that has a scheme left out (the
-# user and password before the host: a token can be either). Nothing else is changed, so /x/site and /x/site.git, or an address and the same with a trailing /, are two destinations
-# (url_key, the spelling of the ref journal, makes one of each pair; it names a repository, not where a push goes).
+# dest_spell URL -> URL as the approval of a push binds it, shows it and stores it: the push address as git gives it, with its credentials left out. The account of an
+# ssh address (ssh://, git+ssh://, ssh+git://, and the scp form user@host:path, which is left as it is) is kept, without a password: two users on one host are two
+# repositories. The user part of any other URL with a scheme is left out whole (a token can be the user or the password), and a query string is replaced by ?REDACTED
+# (it can hold an access token) and a fragment dropped. Nothing else is changed, so /x/site and /x/site.git, or an address and the same with a trailing /, are two
+# destinations (url_key, the spelling of the ref journal, makes one of each pair; it names a repository, not where a push goes).
 dest_spell() {
-  local u=$1 s r h
+  local u=$1 s r h p q='' user host
   case $u in
-    *://*) s=${u%%://*} r=${u#*://}; h=${r%%/*}; case $h in *@*) r=${h##*@}${r#"$h"};; esac; printf '%s://%s\n' "$s" "$r";;
+    *://*)
+      s=${u%%://*} r=${u#*://}; h=${r%%/*}; p=${r#"$h"}
+      case $h in *\?*) h=${h%%\?*} q='?REDACTED';; esac
+      case $p in *\?*) p=${p%%\?*} q='?REDACTED';; esac
+      p=${p%%#*}
+      if [[ $h == *@* ]]; then
+        user=${h%@*} host=${h##*@}
+        case ${s,,} in ssh|git+ssh|ssh+git) h=${user%%:*}@$host;; *) h=$host;; esac
+      fi
+      printf '%s://%s%s%s\n' "$s" "$h" "$p" "$q";;
     *) printf '%s\n' "$u";;
   esac
 }
