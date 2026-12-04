@@ -5320,6 +5320,30 @@ class RunRecord(HookCase):
         with open(pub) as f:
             self.assertEqual(f.read(), "local refs/heads/x 1\n")
 
+    def test_script_writes_its_typescript_only_when_it_logs_nothing_else(self):
+        """script writes `typescript` where the shell is only when no operand, no -O, -B or -I log is named (util-linux; a -T timing log is no output log, so
+        the typescript is still made) and it is not asked for its version or help, which it prints without writing. script_targets added the typescript to
+        every call without an operand, so under the read-only class `script --version` and `script -q -c true -O ../out/session` were refused. An input log
+        (-I, --log-in) was no target at all: it is one now."""
+        ts = self.J.run(lambda: self.J.m.script_targets)
+        none = (["--version"], ["--help"], ["-V"], ["-h"], ["--vers"], ["--he"], ["-qV"], ["-c", "true", "--help"], ["-q", "-c", "true", "-O", "../out/session"],
+                ["--log-out=../out/s"], ["--log-o", "../out/s"], ["-qO../out/s"], ["-B", "../out/s"], ["--log-io", "../out/s"], ["-I", "../out/s"], ["--log-in=../out/s"],
+                ["--log-i", "../out/s"])                     # --log-i is ambiguous (script refuses it and writes nothing): read as --log-in, the first, its file is still judged
+        self.assertEqual([a for a in none if ("script", "typescript") in ts(a)], [], "an informational or explicitly logged call read as writing typescript")
+        made = ([], ["-q"], ["-c", "true"], ["-T", "../out/t"], ["--log-timing=../out/t"], ["-t=../out/t"], ["-c", "--version"])
+        self.assertEqual([a for a in made if ("script", "typescript") not in ts(a)], [], "a call that makes typescript read as writing none")
+        logs = ((["-I", "../out/s"], ("script -I", "../out/s")), (["--log-in=../out/s"], ("script --log-in", "../out/s")), (["--log-i", "../out/s"], ("script --log-in", "../out/s")),
+                (["-qI../out/s"], ("script -I", "../out/s")), (["--", "--version"], ("script", "--version")), (["-V", "-O", "src/x"], ("script -O", "src/x")))
+        self.assertEqual([a for a, want in logs if want not in ts(a)], [], "a file it names is no write target")
+        allowed = ("script --version", "script --help", "script -V", "script -h", "script -q -c true -O ../out/session", "script -q -c true --log-out ../out/session",
+                   "script -q -B ../out/s -c true", "script -q -I ../out/in -c true", "script -q -c true ../out/session")
+        wrong = [(c, r.stderr.strip()) for c, r in self.table(allowed) if r.returncode != 0]
+        self.assertEqual(wrong, [], "refused, but they write only to OUT or nothing")
+        refused = ("script -q -c true", "script -q -T ../out/t -c true", "script -q -I src/in -c true", "script --log-in=src/in -c true", "script -q --log-i src/in -c true",
+                   "script -q -O ../out/s -c true src/a.go", "script -c --version")
+        wrong = [(c, r.stderr.strip()) for c, r in self.table(refused) if r.returncode != 2 or "[ro-write-outside]" not in r.stderr]
+        self.assertEqual(wrong, [], "allowed, but they write into the clone")
+
     # --- the class of the hook does not ask the run
     def test_the_read_only_class_holds_when_the_files_the_run_is_found_by_are_gone(self):
         for name in ("ability", "refs.before", "class", "repo.path", "tmpdir", "started"):

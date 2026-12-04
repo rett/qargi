@@ -2663,8 +2663,11 @@ def wrapper_writes(toks, i):
 
 
 def script_targets(rest):
-    """(what, file) of the files script writes: its typescript (the operand, else `typescript` where the shell is) and the logs of -O, -B, -T and -t=FILE."""
-    out, ops, k = [], [], 0
+    """(what, file) of the files script writes: the logs of -O, -B, -I, -T and -t=FILE, and its typescript (the operand, else `typescript` where the shell
+    is). util-linux makes `typescript` only when no output or input log is named (-O, -B, -I and their long forms, abbreviated too; a -T timing log is
+    neither, so the typescript is still made), and asked for its version or its help (-V, -h, --version, --help) it prints them and writes nothing: neither
+    adds `typescript`. A log or an operand that is named is judged in every case (with a log named, script refuses an operand and writes nothing)."""
+    out, ops, k, logged, info = [], [], 0, False, False
     while k < len(rest):
         t = rest[k]
         k += 1
@@ -2677,19 +2680,25 @@ def script_targets(rest):
             if full and not eq:
                 value = rest[k] if k < len(rest) else ""
                 k += 1
-            if full in ("--log-out", "--log-io", "--log-timing"):
+            if full in ("--log-in", "--log-out", "--log-io", "--log-timing"):
                 out.append(("script " + full, value))
+                logged = logged or full != "--log-timing"
             elif name.startswith("--timing") and eq:
                 out.append(("script --timing", value))
+            elif not full and len(name) > 2 and ("--help".startswith(name) or "--version".startswith(name)):
+                info = True
             continue
         if t.startswith("-") and len(t) > 1:
             for j, c in enumerate(t[1:], 1):
+                if c in "Vh":
+                    info = True
                 if c in "cEIOBTm":
                     value = t[j + 1:] or (rest[k] if k < len(rest) else "")
                     if not t[j + 1:]:
                         k += 1
-                    if c in "OBT":
+                    if c in "IOBT":
                         out.append(("script -" + c, value))
+                        logged = logged or c != "T"
                     break
                 if c == "t":
                     if t[j + 1:].startswith("="):
@@ -2697,7 +2706,7 @@ def script_targets(rest):
                     break
             continue
         ops.append(t)
-    return out + [("script", o) for o in (ops[:1] or ["typescript"])]
+    return out + [("script", o) for o in (ops[:1] or ([] if logged or info else ["typescript"]))]
 
 
 def git_chdir(opts):
