@@ -903,6 +903,38 @@ rm -rf "$RN"; out=$($DA review apply --from-saved "$IN" 2>&1); rc=$?
 { [ $rc = 0 ] && grep -q "put back the saved copy of $IN" <<<"$out" && grep -q "applied 2 patch(es)" <<<"$out" && [ "$(git -C "$A" rev-list --count "$dev..agent/skilln")" = 2 ] \
   && [ "$(aside "$IN")" = 0 ] && [ "$(svtree "$SN/out")" = "$sv1" ] && [ "$(sha256sum < "$SN/verified")" = "$vf1" ]; } \
   && ok "review apply --from-saved of a run whose save was killed between its renames puts the whole previous copy back and applies it" || no "from-saved after the kill: rc=$rc $out; $(ls -A "$T/s/runs" | tr '\n' ' ')"
+# what a save renames is synced, so a crash after it does not lose it: the exchange syncs runs/ and the two directories it swapped (dir_exchange), the two renames
+# where the file system cannot exchange sync runs/ (save_run), and a copy put back syncs runs/ (saved_recover). The hook logs each sync with the function that
+# asked for it; none of them synced
+cat > "$T/sync-log.sh" <<'S'
+sync() { printf '%s %s\n' "${FUNCNAME[2]:-}" "$*" >> "$SYNC_LOG"; command sync "$@"; }
+S
+cat "$T/save-kill.sh" "$T/sync-log.sh" > "$T/nox-sync.sh"
+synced() { rm -f "$T/sync.log"; SYNC_LOG=$T/sync.log BASH_ENV=$T/$1 "$DA" "${@:2}" 2>&1; }   # HOOK VERB...: the verb with its syncs logged in $T/sync.log
+RY=$(newrun synced); IY=${RY##*/}; unmark "$RY"; rm -rf "$T/s/attempts/$IY"   # a run an older qargi made: no lifecycle record, no attempt state
+$DA local verify "$RY" >/dev/null 2>&1 && [ -f "$T/s/runs/$IY/refs.before" ] || no "(setup) the first verify of $RY saved no copy"
+out=$(synced sync-log.sh local verify "$RY"); rc=$?
+{ [ $rc = 0 ] && grep -qE "^dir_exchange -- [^ ]+/runs/\.save\.$IY\.[^ ]+ [^ ]+/runs [^ ]+/runs/$IY [^ ]+/runs$" "$T/sync.log"; } \
+  && ok "a repeat verify syncs runs/ and the two directories its exchange swapped" || no "sync of the exchange: rc=$rc $out; log: $(cat "$T/sync.log" 2>&1)"
+out=$(SAVE_NOX=1 synced nox-sync.sh local verify "$RY"); rc=$?
+{ [ $rc = 0 ] && grep -qE "^save_run -- [^ ]+/runs/$IY [^ ]+/runs$" "$T/sync.log"; } \
+  && ok "(no exchange) a repeat verify syncs runs/ after its two renames" || no "sync of the renames: rc=$rc $out; log: $(cat "$T/sync.log" 2>&1)"
+savekill "$RY" 1 || no "(setup) the kill of $RY between the renames did not fire"
+out=$(synced sync-log.sh local verify "$RY"); rc=$?
+{ [ $rc = 0 ] && grep -q "put back the saved copy of $IY" <<<"$out" && grep -qE "^saved_recover -- [^ ]+/runs/$IY [^ ]+/runs$" "$T/sync.log"; } \
+  && ok "a copy put back is synced" || no "sync of the copy put back: rc=$rc $out; log: $(cat "$T/sync.log" 2>&1)"
+# local clean of a run whose save was killed between its renames puts the previous copy back first, as verify and review apply --from-saved do: the clean then
+# sees the saved copy, refuses as for any saved work never applied and keeps it, and --discard removes it with the record. It said that nothing of the run was
+# saved and left the copy aside, where clean --orphans removes it once the run is cleaned
+savekill "$RY" 1 || no "(setup) the second kill of $RY between the renames did not fire"
+[ "$(aside "$IY")" = 1 ] || no "(setup) no copy of $IY aside: $(ls -A "$T/s/runs" | tr '\n' ' ')"
+rm -rf "$RY"; out=$($DA local clean "$RY" 2>&1); rc=$?
+{ [ $rc != 0 ] && grep -q "put back the saved copy of $IY" <<<"$out" && grep -q "never applied" <<<"$out" && grep -q "from-saved $IY" <<<"$out" \
+  && [ -d "$T/s/runs/$IY/out/patches" ] && [ "$(aside "$IY")" = 0 ]; } \
+  && ok "local clean of a run whose save was cut off puts the copy back first, and keeps it as saved work never applied" || no "clean after the kill: rc=$rc $out; $(ls -A "$T/s/runs" | tr '\n' ' ')"
+out=$($DA local clean "$RY" --discard 2>&1); rc=$?
+{ [ $rc = 0 ] && [ ! -e "$T/s/runs/$IY" ] && [ "$(aside "$IY")" = 0 ]; } \
+  && ok "and --discard removes it with the record, leaving nothing aside" || no "discard after the kill: rc=$rc $out; $(ls -A "$T/s/runs" | tr '\n' ' ')"
 fi
 
 if part author; then

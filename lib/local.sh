@@ -326,8 +326,8 @@ journal_steps() {
 # and published before the previous copy is retired: the staged copy and the previous one are exchanged in one step (dir_exchange), so a save killed at any
 # moment leaves runs/<run id> holding one of them whole; the previous copy, now under the staging name, is then removed (made writable first: OUT may hold
 # read-only directories, which the copy keeps). On a file system that cannot exchange two directories the previous copy is renamed aside (runs/.retired.<run id>.*)
-# and the new one renamed into place; a save killed between the two leaves the previous copy aside, whole, and the next save (or review apply --from-saved)
-# puts it back first (saved_recover). A failure before the new copy is in place leaves the previous copy where it was, byte for byte, and returns 1 with the
+# and the new one renamed into place; a save killed between the two leaves the previous copy aside, whole, and the next save (or review apply --from-saved,
+# or local clean of the run) puts it back first (saved_recover). Each rename or exchange is synced with runs/ once made (dir_sync). A failure before the new copy is in place leaves the previous copy where it was, byte for byte, and returns 1 with the
 # reason on stderr: verify then fails and writes no new verified mark. A previous copy that cannot be removed once the new one is in place is said, and left
 # under the staging name, which clean --orphans removes once the run is cleaned (saved_orphan_scan).
 save_run() {
@@ -344,10 +344,11 @@ save_run() {
     && cp -- "$2" "$tmp/verified" \
     && ( for f in refs.before started ability class profile applied task.md; do { [ ! -f "$run/$f" ] || [ -L "$run/$f" ] || cp -- "$run/$f" "$tmp/$f"; } || exit 1; done ) \
     && rr=$(readlink -m -- "$run") && printf '%s\n' "${LRUNS[$rr]:-}" > "$tmp/record.json"; } 2>/dev/null; then
+    xrc=''
     if [ ! -e "$d" ]; then
       mv -T -- "$tmp" "$d" 2>/dev/null && pub=1
     else
-      xrc=0; dir_exchange "$tmp" "$d" 2>/dev/null || xrc=$?
+      xrc=0; dir_exchange "$tmp" "$d" || xrc=$?
       if [ "$xrc" = 0 ]; then
         pub=1; old=$tmp   # the new copy is in place, the previous one under the staging name
       elif [ "$xrc" = 3 ] && aside=$(mktemp -u "$DA_STATE/runs/.retired.$id.XXXXXX") && mv -T -- "$d" "$aside" 2>/dev/null; then
@@ -362,6 +363,8 @@ save_run() {
       fi
     fi
     if [ -n "$pub" ]; then
+      # renames are durable once runs/ is synced (dir_exchange syncs its own): a sync that fails is said, and the copy in place stays
+      [ "$xrc" = 0 ] || dir_sync "$d" || echo "qargi: warning: the saved copy in $d could not be synced to disk" >&2
       echo "saved a copy of the run's output in $d (qargi review apply --from-saved $id applies it if the run directory is lost)"
       if [ -n "$old" ]; then
         { chmod -R u+w -- "$old" && rm -rf --one-file-system -- "$old"; } 2>/dev/null \
@@ -1946,6 +1949,13 @@ WRAP
       [ ! -L "$RUN" ] || die "clean: $RUN is a link, not a directory prepare made"
       lc legacy-check "$RUN" >/dev/null || exit 3
       echo "qargi: warning: $RUN is an unmarked legacy run: registry-confined recovery on one file system, with no proof of process quiescence and no lifecycle adoption; --discard deliberately drops evidence" >&2
+      # a save of local verify cut off between its two renames left the saved copy aside (runs/.retired.RUN-ID.*): it is put back first, as verify and review
+      # apply --from-saved do, so the clean below sees the copy (keeps it or removes it with the run) and never leaves it aside for clean --orphans to take
+      reg_load
+      if reg_has "$RUN"; then
+        reg_val rcl "$RUN" cleaned
+        [ -n "$rcl" ] || saved_recover "${RUN##*/}" || fail "the saved copy of $RUN is aside and could not be put back: nothing was removed"
+      fi
     fi
     if [ "$LC_SCHEMA" = true ]; then
       pending_clean=$(lc clean-pending "$RUN") || exit 3
