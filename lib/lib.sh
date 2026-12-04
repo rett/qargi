@@ -361,6 +361,38 @@ file_rewrite() {
   )
 }
 fw_line() { local LC_ALL=C; printf '%s\n' "$1" >&8 || exit 1; _fw_size=$((_fw_size + ${#1} + 1)); }   # LC_ALL=C: ${#1} counts bytes
+# dir_exchange A B: swap the two directories A and B in one step of the kernel (renameat2 with RENAME_EXCHANGE): a process killed at any moment leaves
+# each name holding one of them whole. 0 when they were swapped; 3 when libc, the kernel or the file system cannot exchange (nothing moved: the caller
+# falls back to two renames); 1 for any other failure (nothing moved).
+dir_exchange() {
+  python3 -I -c '
+import ctypes, errno, os, sys
+try:
+    fn = ctypes.CDLL(None, use_errno=True).renameat2
+except (OSError, AttributeError):
+    sys.exit(3)
+if fn(-100, os.fsencode(sys.argv[1]), -100, os.fsencode(sys.argv[2]), 2) == 0:
+    sys.exit(0)
+sys.exit(3 if ctypes.get_errno() in (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP) else 1)' "$1" "$2"
+}
+# saved_recover ID: put back the saved copy of the run ID ($DA_STATE/runs/ID) that a save of local verify, cut off between its two renames, left aside: on a
+# file system that cannot exchange two directories (dir_exchange) save_run renames the previous copy to runs/.retired.ID.XXXXXX and then the new one into
+# place, and only a whole copy ever carries that name. Only when runs/ID is not there; of several such copies, the one last changed. Says on stderr what it put
+# back. 0 when there was nothing to put back too; 1 when a copy is aside and cannot be put back. The caller decides that the run is one the copy may come back for.
+saved_recover() {
+  local id=$1 d c best='' bt=-1 t
+  case $id in qargi.??????) ;; *) return 0;; esac
+  d=$DA_STATE/runs/$id
+  [ ! -e "$d" ] && [ ! -L "$d" ] || return 0
+  for c in "$DA_STATE/runs/.retired.$id".??????; do
+    [ -d "$c" ] && [ ! -L "$c" ] && [ -O "$c" ] || continue
+    t=$(stat -c %Y -- "$c" 2>/dev/null) && [[ $t =~ ^[0-9]{1,12}$ ]] || continue
+    [ "$t" -le "$bt" ] || { best=$c; bt=$t; }
+  done
+  [ -n "$best" ] || return 0
+  mv -T -- "$best" "$d" 2>/dev/null || { echo "qargi: the saved copy of $id that a save of local verify, cut off, left in $best could not be put back in $d" >&2; return 1; }
+  echo "qargi: note: put back the saved copy of $id that a save of local verify, cut off, left in $best" >&2
+}
 # reg_rewrite [--hit] FN [ARGS...] -> the lead's registry rewritten under its lock (file_rewrite): FN ARGS... is called for each line with `line` set to it, and
 # the line written is `line` as FN leaves it, none when FN sets drop=1; FN sets hit=1 on a line it changed. A non-zero status of FN, a read of the registry
 # that fails, or with --hit no line hit, leaves the registry as it was (non-zero). The caller sees that the registry exists: a missing one is a failure here.

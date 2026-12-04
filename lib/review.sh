@@ -779,6 +779,12 @@ case $verb in
       [ -z "$RUN_ARG" ] || usage_die "give RUN_DIR or --from-saved ID, not both"
       case $SAVED in qargi.??????) ;; *) usage_die "--from-saved takes the id of a run: the name of its directory, qargi.XXXXXX";; esac
       SRC=$DA_STATE/runs/$SAVED
+      if [ ! -e "$SRC" ] && [ ! -L "$SRC" ]; then
+        # a save of local verify cut off between its two renames (a file system that cannot exchange two directories) left the previous copy aside, whole:
+        # it is put back for a run that the registry names, that is not cleaned and whose directory is gone
+        reg_load
+        if srun=$(reg_id "$SAVED") && [ ! -e "$srun" ] && [ ! -L "$srun" ]; then reg_val scl "$srun" cleaned; [ -n "$scl" ] || saved_recover "$SAVED" || exit 1; fi
+      fi
       [ -d "$SRC" ] && [ ! -L "$SRC" ] && [ -d "$SRC/out" ] && [ -f "$SRC/refs.before" ] || die "no saved copy of $SAVED in $DA_STATE/runs (local verify saves one when a run passes)"
       reg_load; RUN=$(reg_id "$SAVED") || die "the lead's registry names no run $SAVED (or more than one): nothing was applied"
       [ ! -e "$RUN" ] || die "the run directory $RUN still exists: apply it (qargi review apply $RUN); nothing was applied"

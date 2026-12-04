@@ -322,26 +322,46 @@ journal_steps() {
 # save_run RUN VERIFIED -> a copy of what a passed run returned, in the lead's state: $DA_STATE/runs/<run id>/ holds out/ (the run's OUT, links copied as links,
 # never followed), run.bundle (when the run directory has one beside OUT), the snapshots and records verify and apply read (refs.before, started, ability,
 # class, profile, applied, task.md: its SCOPE line is the limit review check applies), verified (the file VERIFIED: the snapshot of the verify that saves,
-# which marks the run verified only once the copy is in place) and record.json (the registry's line). Made whole in a temporary directory and published before
-# the previous copy is retired: the previous copy is renamed aside, the new one renamed into place, then the previous one removed (made writable first: OUT may
-# hold read-only directories, which the copy keeps). A failure before the new copy is in place leaves the previous copy where it was, byte for byte, and
-# returns 1 with the reason on stderr: verify then fails and writes no new verified mark. A previous copy that cannot be removed once the new one is in place
-# is said, and left aside (runs/.retired.*).
+# which marks the run verified only once the copy is in place) and record.json (the registry's line). Made whole in a staging directory (runs/.save.<run id>.*)
+# and published before the previous copy is retired: the staged copy and the previous one are exchanged in one step (dir_exchange), so a save killed at any
+# moment leaves runs/<run id> holding one of them whole; the previous copy, now under the staging name, is then removed (made writable first: OUT may hold
+# read-only directories, which the copy keeps). On a file system that cannot exchange two directories the previous copy is renamed aside (runs/.retired.<run id>.*)
+# and the new one renamed into place; a save killed between the two leaves the previous copy aside, whole, and the next save (or review apply --from-saved)
+# puts it back first (saved_recover). A failure before the new copy is in place leaves the previous copy where it was, byte for byte, and returns 1 with the
+# reason on stderr: verify then fails and writes no new verified mark. A previous copy that cannot be removed once the new one is in place is said, and left
+# under the staging name.
 save_run() {
-  local run id d tmp f rr old=''
+  local run id d tmp f rr old='' aside xrc pub=''
   run=$(readlink -f -- "$1") && id=${run##*/} || { echo "qargi: could not save a copy of $1: its directory cannot be resolved" >&2; return 1; }
   d=$DA_STATE/runs/$id
   case $id in qargi.??????) ;; *) echo "qargi: could not save a copy of $run: it is not a run directory local prepare made (qargi.XXXXXX)" >&2; return 1;; esac
+  saved_recover "$id" || { echo "qargi: could not save a copy of $run: its previous copy is aside and was not put back" >&2; return 1; }
   [ ! -L "$d" ] && { [ ! -e "$d" ] || [ -d "$d" ]; } || { echo "qargi: could not save a copy of $run: $d is a link or not a directory" >&2; return 1; }
-  { mkdir -p "$DA_STATE/runs" && tmp=$(mktemp -d "$DA_STATE/runs/.save.XXXXXX"); } 2>/dev/null || { echo "qargi: could not save a copy of $run in $DA_STATE/runs" >&2; return 1; }
+  { mkdir -p "$DA_STATE/runs" && tmp=$(mktemp -d "$DA_STATE/runs/.save.$id.XXXXXX"); } 2>/dev/null || { echo "qargi: could not save a copy of $run in $DA_STATE/runs" >&2; return 1; }
   # each copy and write is checked: a copy that lacks a file of the run, its snapshot or its record is never published
   if { cp -R --no-dereference --preserve=mode,timestamps -- "$run/out" "$tmp/out" \
     && { [ ! -f "$run/run.bundle" ] || [ -L "$run/run.bundle" ] || cp -- "$run/run.bundle" "$tmp/run.bundle"; } \
     && cp -- "$2" "$tmp/verified" \
     && ( for f in refs.before started ability class profile applied task.md; do { [ ! -f "$run/$f" ] || [ -L "$run/$f" ] || cp -- "$run/$f" "$tmp/$f"; } || exit 1; done ) \
-    && rr=$(readlink -m -- "$run") && printf '%s\n' "${LRUNS[$rr]:-}" > "$tmp/record.json" \
-    && { [ ! -e "$d" ] || { old=$(mktemp -u "$DA_STATE/runs/.retired.$id.XXXXXX") && mv -T -- "$d" "$old"; } || { old=''; false; }; }; } 2>/dev/null; then
-    if mv -T -- "$tmp" "$d" 2>/dev/null; then
+    && rr=$(readlink -m -- "$run") && printf '%s\n' "${LRUNS[$rr]:-}" > "$tmp/record.json"; } 2>/dev/null; then
+    if [ ! -e "$d" ]; then
+      mv -T -- "$tmp" "$d" 2>/dev/null && pub=1
+    else
+      xrc=0; dir_exchange "$tmp" "$d" 2>/dev/null || xrc=$?
+      if [ "$xrc" = 0 ]; then
+        pub=1; old=$tmp   # the new copy is in place, the previous one under the staging name
+      elif [ "$xrc" = 3 ] && aside=$(mktemp -u "$DA_STATE/runs/.retired.$id.XXXXXX") && mv -T -- "$d" "$aside" 2>/dev/null; then
+        if mv -T -- "$tmp" "$d" 2>/dev/null; then
+          # the previous copy takes the staging name before it is removed: a removal cut off part way leaves no part of a copy that saved_recover would put back
+          pub=1; old=$aside
+          if mv -T -- "$aside" "$tmp" 2>/dev/null; then old=$tmp; fi
+        else
+          # the new copy did not go into place: the previous one goes back where it was
+          mv -T -- "$aside" "$d" 2>/dev/null || echo "qargi: the previous saved copy of $run could not be put back from $aside" >&2
+        fi
+      fi
+    fi
+    if [ -n "$pub" ]; then
       echo "saved a copy of the run's output in $d (qargi review apply --from-saved $id applies it if the run directory is lost)"
       if [ -n "$old" ]; then
         { chmod -R u+w -- "$old" && rm -rf --one-file-system -- "$old"; } 2>/dev/null \
@@ -349,8 +369,6 @@ save_run() {
       fi
       return 0
     fi
-    # the new copy did not go into place: the previous one goes back where it was
-    [ -z "$old" ] || mv -T -- "$old" "$d" 2>/dev/null || echo "qargi: the previous saved copy of $run could not be put back from $old" >&2
   fi
   { chmod -R u+w -- "$tmp"; rm -rf --one-file-system -- "$tmp"; } 2>/dev/null
   echo "qargi: could not save a copy of $run in $d" >&2
