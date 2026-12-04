@@ -40,6 +40,14 @@ printf '%b' "${HEAD0}### Added\n1. first\n2. second\n3. from the feature (item 3
 grep -q "renumbered 2 item(s)" <<<"$out" && grep -q "line 12: item 3 -> 4" <<<"$out" && grep -q "line 15: item 4 -> 5" <<<"$out" && ok "and reports what changed" || no "report: $out"
 [ "$(git -C "$W" status --porcelain | wc -l)" = 1 ] && ok "the rewrite is left uncommitted" || no "status: $(git -C "$W" status --porcelain)"
 inwt $C renumber --check >/dev/null 2>&1 && ok "after it --check passes" || no "check after renumber"
+# a rewrite that hits the file size limit leaves the changelog as it was and no temporary file beside it (it used to truncate it)
+setcl "${HEAD0}### Added\n1. a\n1. b (item 1)\n\n$(for i in $(seq 60); do printf 'filler line %02d of the unreleased section\\n' "$i"; done)"
+cp "$W/CHANGELOG.md" "$T/before.md"
+out=$( (trap '' XFSZ; ulimit -f 1; cd "$W" && $C renumber) 2>&1); rc=$?
+{ [ $rc != 0 ] && [ "$(stat -c %s "$W/CHANGELOG.md")" -gt 1024 ] && cmp -s "$W/CHANGELOG.md" "$T/before.md" && grep -q "cannot write .*CHANGELOG.md" <<<"$out" \
+  && [ -z "$(find "$W" -maxdepth 1 -name '.CHANGELOG.md.*')" ]; } \
+  && ok "a renumber that hits the file size limit fails, keeps the changelog byte for byte and leaves no temporary file" \
+  || no "size limit: rc=$rc $out; $(cmp "$W/CHANGELOG.md" "$T/before.md" 2>&1); $(find "$W" -maxdepth 1 -name '.CHANGELOG.md.*')"
 
 setcl "${HEAD0}- 1. dash item\n- 1. its twin (item 1)\n  - 7. indented, not an item\n\`\`\`\n1. inside a fence\n\`\`\`\n1. third\n"
 inwt $C renumber >/dev/null 2>&1

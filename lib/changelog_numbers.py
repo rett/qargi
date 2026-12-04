@@ -13,11 +13,15 @@ holds the reference (an item's own lines count), else the nearest after it. A re
 
   changelog_numbers.py renumber FILE AF [--check]
       FILE is the changelog, AF the project's answers file. Without --check the duplicates are renumbered and FILE is rewritten. With --check
-      nothing is written. Exit 0: no duplicate (or renumbered); 1: --check found duplicates (listed); 2: usage; 3: no such file or no unreleased heading.
+      nothing is written. Exit 0: no duplicate (or renumbered); 1: --check found duplicates (listed); 2: usage; 3: no such file, no unreleased heading,
+      or the rewrite could not be written (FILE is then as it was).
+
+The rewrite is whole (write_whole): a temporary file beside FILE, flushed and synced, then renamed over it; a failed write leaves FILE as it was.
 """
 import os
 import re
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import release_layout as RL  # noqa: E402
@@ -25,6 +29,27 @@ import release_layout as RL  # noqa: E402
 ITEM_RE = re.compile(r"^(- )?(\d+)\. ")
 REF_RE = re.compile(r"\(item (\d+)\)")
 FENCE_RE = re.compile(r"^ {0,3}(```|~~~)")
+
+
+def write_whole(path, text):
+    """Replace the file at path (a symbolic link is followed) with text: a temporary file in the same directory with the file's mode, written,
+    flushed, synced and closed with each step checked, then renamed over it. On any failure the temporary file is removed, the file is as it
+    was, and the error is raised."""
+    real = os.path.realpath(path)
+    fd, tmp = tempfile.mkstemp(prefix="." + os.path.basename(real) + ".", suffix=".tmp", dir=os.path.dirname(real))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, os.stat(real).st_mode & 0o7777)
+        os.replace(tmp, real)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def section(text, template):
@@ -127,8 +152,11 @@ def cmd_renumber(args):
         print("Fix: qargi changelog renumber in the checkout that holds the file, commit it, and run the whole suite again.")
         return 1
     new, changed, nrefs = renumbered(lines, its)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(text[:a] + "\n".join(new) + text[b:])
+    try:
+        write_whole(path, text[:a] + "\n".join(new) + text[b:])
+    except OSError as e:
+        print("qargi: cannot write %s: %s; it is unchanged" % (path, e.strerror or e), file=sys.stderr)
+        return 3
     print("renumbered %d item(s) under '%s' in %s, %d cross-reference(s) rewritten:" % (len(changed), head, os.path.basename(path), nrefs))
     for i, old, nw in changed:
         print("  line %d: item %d -> %d" % (base + i + 1, old, nw))

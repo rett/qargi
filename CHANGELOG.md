@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- `qargi changelog renumber` writes the renumbered changelog to a temporary file beside it and renames it over the changelog: a write that fails (a full disk, the file size limit) exits non-zero and leaves the changelog as it was, where it used to leave it cut short.
+
 ## [0.3.18] - 2026-12-03
 
 ### Fixed
