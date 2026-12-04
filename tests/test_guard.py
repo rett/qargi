@@ -8253,6 +8253,8 @@ class SplitWriters(HookCase):
         o = self.out
         self.assertEqual(self.allowed(["split -b 1 src/a.go %s/x" % o, "csplit -f %s/x src/a.go 2" % o, "split -l 1 src/a.go %s/part_" % o,
                                        "cd %s && split ../clone/src/a.go" % o, "csplit -s -f %s/x -b %%03d.go src/a.go 1" % o]), [])
+        # with --filter split writes no file of its own: each piece goes to the command's standard input, and the command is judged
+        self.assertEqual(self.allowed(["split -l 100 --filter='wc -l' src/a.go", "split -b 1 --filter='cat > /dev/null' src/a.go x", "split --f='wc -c' src/a.go"]), [])
 
     def test_a_build_member_splits_where_it_may_write(self):
         with open(os.path.join(self.run_dir, "ability"), "w") as f:

@@ -2495,10 +2495,11 @@ def split_targets(prog, rest):
     (split -a 2 with the prefix `abilit` makes `abilitty`, --additional-suffix any ending) and the files are judged as the glob PREFIX*. split [FILE [PREFIX]]
     has the prefix x, csplit FILE PATTERN... has -f PREFIX (or xx) and -b FORMAT, read with each conversion a * (a / in it names a directory below the
     prefix). The options are read as GNU getopt reads them (anywhere among the operands, a long one abbreviated, -- ends them); with one the guard does not
-    know, any operand may be the prefix, and each is judged as one."""
+    know, any operand may be the prefix, and each is judged as one. With --filter split writes no file: each piece is the standard input of the command,
+    which handed_strings reads."""
     short_v, long_v, long_opt, long_flags, short_flags = SPLITTERS[prog]
     longs = long_v + long_opt + long_flags
-    words, ops, prefix, fmt, known, k = without_redirections(rest), [], None, None, True, 0
+    words, ops, prefix, fmt, known, k, filtered = without_redirections(rest), [], None, None, True, 0, False
     while k < len(words):
         t = words[k]
         k += 1
@@ -2519,6 +2520,8 @@ def split_targets(prog, rest):
                 prefix = value
             elif full == "--suffix-format":
                 fmt = value
+            elif full == "--filter":
+                filtered = True                                  # each piece goes to the command's standard input: split writes no file (handed_strings judges the command)
             continue
         if t.startswith("-") and t != "-":
             for j in range(1, len(t)):
@@ -2538,6 +2541,8 @@ def split_targets(prog, rest):
                     break
             continue
         ops.append(t)
+    if prog == "split" and filtered and known:
+        return []
     if prog == "split":
         prefixes, suffix = ops[1:] or ["x"], "*"
     else:
