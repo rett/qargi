@@ -248,7 +248,9 @@ Write targets (write_targets()): a redirection (> >> >| <> &> >&FILE, N-prefixed
 install rsync ditto (every operand of mv: the sources are removed; -t DIR, also in a cluster: -rt DIR), tar and unzip extraction (below -C / -d, else where the
 shell is), curl and wget output, patch (where the shell is, or -d DIR), git apply --directory, clone, init and worktree add DIR, dd of=, sort -o|--output, uniq INPUT OUTPUT, split and csplit (their files, as the glob PREFIX*: the
 prefix x or xx where the shell is when none is given, csplit -b FORMAT with each conversion a *), sed|perl -i, git --output=FILE, format-patch -o, archive -o, bundle create, and the
-git subcommands that change the tree or the repository. A target the shell would expand and the guard cannot read (a glob or a variable, a command
+git subcommands that change the tree or the repository. A target that is an existing regular file with more than one name (a hard link), or the file a cp
+or an install into a directory writes, or one a glob in the target matches, is refused for a command that writes into it (hard_linked; not for one that only
+removes or replaces the name: mv, rm, ln, sed -i ...): a write through any name changes the file, and its other names could be anywhere. A target the shell would expand and the guard cannot read (a glob or a variable, a command
 substitution) is refused when it could name a record file of the run (`> abilit?`, `> $F`, `cp x $D/ability`) or, for a command that makes or replaces
 its file, whenever a variable or a substitution builds the name; a target with a variable the guard cannot resolve (one the environment lacks, one the line
 builds from a substitution, and any expansion with an operator, ${X%x}, ${X:-y}, ${X/a/b}, whatever the line or the environment gives X; a bare $X or ${X} the line
@@ -5324,6 +5326,9 @@ def protected_write(toks, i, here, assigned=None):
             if why:
                 return why
             full = resolve(here, one)
+            why = hard_linked(what, one, full, here, rest)
+            if why:
+                return why
             if what == "git init" and full == real_dir(os.path.expanduser("~")):
                 return OwnReason("git init in the home directory makes it a repository whose .git/config and hooks the lead's own commands would read; a member does not do it")
             if what == "git config --file" and not in_clone(full):
@@ -5334,6 +5339,36 @@ def protected_write(toks, i, here, assigned=None):
             root = protected(full, takes_whole(what) or what == "find -delete" or over)
             if root:
                 return refusal_text(what, dest, root)
+    return None
+
+
+NAME_ONLY = {"rm", "rmdir", "unlink", "rename", "mv", "ln", "mkdir", "mkfifo", "sed -i", "perl -i", "awk -i inplace", "patch", "tar", "unzip", "find -delete"}   # they remove or replace a name, or make a new file: no other name of the file changes
+
+
+def hard_linked(what, dest, full, here, rest):
+    """The reason a write lands in an existing regular file that has more than one name (a hard link), or None. A write through any name changes the one
+    file, so `printf x > notes.txt`, with notes.txt a second name of a skill's SKILL.md or of a record of the run, changes that file, and no path the
+    guard reads says so; it cannot find the other names (they may be anywhere on the file system), so such a write is refused whatever they are. The file
+    a cp or an install into a directory writes (DIR/NAME) is read too, and so is each file a glob in the target matches. A command that only removes or
+    replaces the name, or makes a new file (NAME_ONLY, git), is left: the other names keep the file."""
+    if what in NAME_ONLY or what.startswith("git "):
+        return None
+    paths = [full]
+    if what in ("cp", "install") and os.path.isdir(full):
+        dirs, sources = move_places(rest)
+        paths += [os.path.join(full, os.path.basename(s.rstrip("/"))) for s in sources if s.rstrip("/")]
+    if has_glob(dest):
+        paths += [resolve(here, w) for w in glob_words(dest, here)]
+    for p in paths:
+        tick()
+        try:
+            st = os.stat(p)
+        except OSError:
+            continue
+        if stat.S_ISREG(st.st_mode) and st.st_nlink > 1:
+            return OwnReason("%s on %s writes into a file that has %d names (hard links): a write through one changes them all, and the guard cannot tell "
+                             "whether another is a protected location (a skill, the pack library, credentials, the record of the run); remove the name first "
+                             "(rm %s) and write a new file" % (what, dest, st.st_nlink, p))
     return None
 
 

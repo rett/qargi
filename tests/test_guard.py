@@ -8261,6 +8261,55 @@ class SplitWriters(HookCase):
                                        "split -n l/4 --additional-suffix=.txt src/a.go src/p", "split -l 1 src/a.go %s/x" % self.out], cls=None), [])
 
 
+class HardLinks(HookCase):
+    """A regular file with more than one name (a hard link) is one file: a write through any name changes it. `printf x > notes.txt`, with notes.txt a
+    second name of a skill's SKILL.md (or of a record of the run, or of a file of the clone for the read-only class), wrote the protected file. The guard
+    cannot find every other name of a file, so a command that writes into an existing regular file with more than one name is refused; a command that
+    only replaces or removes the name (mv, rm, ln -f, sed -i) changes no other name and is left."""
+    setUp, tearDown, call, table = RunRecord.setUp, RunRecord.tearDown, RunRecord.call, RunRecord.table
+    refused, allowed = SplitWriters.refused, SplitWriters.allowed
+
+    WRITES = ("printf x > notes.txt", "echo x >> notes.txt", "echo x >| notes.txt", "echo x 1<> notes.txt", "echo x &> notes.txt", "echo x | tee notes.txt",
+              "echo x | tee -a notes.txt", "cp a notes.txt", "cp a ./", "cp -t . a", "install a notes.txt", "dd if=a of=notes.txt", "truncate -s0 notes.txt",
+              "sort -o notes.txt a", "uniq a notes.txt", "shred notes.txt", "chmod 777 notes.txt", "echo x > note?.txt", "tee note* < a", "cd d && echo x > ../notes.txt")
+    NAMES = ("mv a notes.txt", "mv notes.txt b", "rm notes.txt", "rm -f notes.txt", "ln -f a notes.txt", "sed -i s/a/b/ notes.txt", "cat notes.txt", "grep -n x notes.txt",
+             "cp notes.txt b", "echo x > other.txt", "echo x > a", "cp a other.txt")
+
+    def place(self, target, cwd):
+        """notes.txt in cwd as a second name of target, and beside it a and other.txt, files of one name, and a directory d."""
+        os.makedirs(os.path.join(cwd, "d"), exist_ok=True)
+        os.link(target, os.path.join(cwd, "notes.txt"))
+        for name in ("a", "other.txt"):
+            with open(os.path.join(cwd, name), "w") as f:
+                f.write("a\n")
+
+    def test_a_write_into_a_second_name_of_a_skill_file_is_refused(self):
+        skill = os.path.join(self.proj, ".claude", "skills", "p", "SKILL.md")
+        with open(skill, "w") as f:
+            f.write("---\nname: p\n---\n")
+        self.place(skill, self.clone)
+        with open(os.path.join(self.run_dir, "ability"), "w") as f:
+            f.write("build\n")
+        cmds = [c.replace("cp a ./", "cp d/notes.txt ./").replace("cp -t . a", "cp -t . d/notes.txt") for c in self.WRITES]
+        with open(os.path.join(self.clone, "d", "notes.txt"), "w") as f:
+            f.write("n\n")
+        for cls in (None, "read-only"):
+            self.assertEqual(self.refused(cmds, cls=cls), [], cls)
+        r = self.call("Bash", {"command": "printf x > notes.txt"}, cls=None)
+        self.assertIn("hard link", r.stderr)
+        self.assertEqual(self.allowed(self.NAMES, cls=None), [])
+        with open(skill) as f:
+            self.assertEqual(f.read(), "---\nname: p\n---\n", "the guard judges; it writes nothing")
+
+    def test_a_write_into_a_second_name_of_a_record_of_the_run_or_a_file_of_the_clone_is_refused(self):
+        self.place(os.path.join(self.run_dir, "ability"), self.out)
+        self.assertEqual(self.refused(["printf build > %s/notes.txt" % self.out, "cp %s/a %s/notes.txt" % (self.out, self.out)]), [])
+        os.remove(os.path.join(self.out, "notes.txt"))
+        os.link(os.path.join(self.clone, "src", "a.go"), os.path.join(self.out, "notes.txt"))   # read-only: OUT is written, the clone is not
+        self.assertEqual(self.refused(["printf x > %s/notes.txt" % self.out, "echo x | tee %s/notes.txt" % self.out]), [])
+        self.assertEqual(self.allowed(["printf x > %s/other.txt" % self.out, "rm %s/notes.txt" % self.out]), [])
+
+
 class GitPathspecs(HookCase):
     """git rm, clean, checkout, restore and mv remove or overwrite the work-tree files their pathspecs match, and a pathspec is git's own glob: `*` crosses a /
     and matches a name that starts with a dot, and a directory matches everything below it. So each pathspec is judged below the place it is read from (-C,
