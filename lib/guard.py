@@ -5850,7 +5850,10 @@ PYTHON_PATH_METHODS = {"write_text": "write", "write_bytes": "write", "touch": "
 DYNAMIC = {"perl": {"syscall"},
            "ruby": {"eval", "instance_eval", "class_eval", "module_eval", "instance_exec", "class_exec", "send", "public_send", "__send__", "method",
                     "define_method", "const_get", "binding", "ObjectSpace"},
-           "python": {"exec", "eval", "compile", "__import__", "importlib", "getattr", "globals", "vars", "__builtins__", "ctypes", "runpy", "pickle", "marshal"}}
+           "python": {"exec", "eval", "compile", "__import__", "getattr", "globals", "vars", "__builtins__"}}
+PYTHON_DYNAMIC_MODULES = ("importlib.", "ctypes.", "runpy.")    # every call of these runs code the program builds or loads (but PYTHON_READ_MODULES)
+PYTHON_READ_MODULES = ("importlib.metadata.", "importlib.resources.")    # what a package declares, its data: read, nothing run
+PYTHON_DYNAMIC_CALLS = {"pickle.load", "pickle.loads", "marshal.load", "marshal.loads", "ctypes", "importlib", "runpy"}   # load code from data
 SUBPROCESS_KWARGS = {"shell", "check", "text", "capture_output", "universal_newlines", "stdout", "stderr", "stdin", "timeout", "encoding", "errors", "bufsize",
                      "close_fds", "input", "start_new_session"}   # the keywords of a subprocess call that change neither the command nor where it runs (cwd= does)
 STATEMENT_END = {"or", "and", "if", "unless", "while", "until", "do", "foreach", "for"}   # perl and ruby: the words that end the arguments of a call without ( )
@@ -5864,7 +5867,7 @@ def code_effects(lang, text):
     except TokenFail:
         names = {n.split(".")[-1].split("::")[-1] for n in (PERL_CALLS if lang == "perl" else RUBY_CALLS if lang == "ruby" else PYTHON_CALLS)} | DYNAMIC[lang]
         words = set(re.findall(r"[A-Za-z_]\w*", text))
-        if "`" in text or words & (names | {"subprocess", "FileUtils", "shutil", "Open3", "eval", "qx", "IPC", "pathlib", "Path"}):
+        if "`" in text or words & (names | {"subprocess", "FileUtils", "shutil", "Open3", "eval", "qx", "IPC", "pathlib", "Path", "importlib", "ctypes", "runpy", "pickle", "marshal"}):
             raise Unread("a %s program the guard cannot cut into words, which may run or write something" % lang)
         return [], None
     return CodeReader(lang, toks).effects()
@@ -6030,6 +6033,10 @@ class CodeReader:
         elif kind == "id":
             if v in DYNAMIC[lang] and (lang == "ruby" or prev != ("op", ".")) or lang == "perl" and v == "eval" and nxt != ("op", "{"):
                 raise Unread("%s's %s runs code the program builds" % (lang, v))
+            if lang == "python" and prev != ("op", "."):
+                dotted = self.name_at(k)[0]
+                if dotted in PYTHON_DYNAMIC_CALLS or dotted.startswith(PYTHON_DYNAMIC_MODULES) and not dotted.startswith(PYTHON_READ_MODULES):
+                    raise Unread("python's %s runs code the program builds or loads" % dotted)
             if prev in (("op", "."), ("op", "->"), ("op", "::")) or (lang != "python" and nxt in (("op", "=>"), ("op", ":"))) or (prev == ("op", "{") and nxt == ("op", "}")):
                 return k + 1                              # a method of another object (x.open), a hash key (open => 1, open: 1, $h{open})
             name, j = self.name_at(k)

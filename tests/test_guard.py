@@ -8820,7 +8820,8 @@ class ProgramTexts(HookCase):
               # a call among the arguments of another runs too
               "python3 -c 'import subprocess; subprocess.run([\"true\"], stdout=open(\"PROJ/x\", \"w\"))'",
               "ruby -e 'system(\"true\", out: File.open(\"PROJ/x\", \"w\"))'", "python3 -c 'import os; os.system(\"true\" if os.remove(\"PROJ/SKILL.md\") else \"true\")'")
-    UNREAD = ("sed -n '1, 3 e' f", "perl -e 'system($ARGV[0])' x", "perl -e 'my $c = \"qargi\"; system(\"$c upgrade\")'", "perl -e 'eval $ARGV[0]' x", "perl -e 'open(F, $ARGV[0])' x",
+    UNREAD = ("python3 -c 'import importlib; importlib.import_module(\"os\").system(\"x\")'", "python3 -c 'from importlib import import_module as i; i(\"os\")'",
+              "python3 -c 'import pickle, sys; pickle.loads(sys.stdin.buffer.read())'", "sed -n '1, 3 e' f", "perl -e 'system($ARGV[0])' x", "perl -e 'my $c = \"qargi\"; system(\"$c upgrade\")'", "perl -e 'eval $ARGV[0]' x", "perl -e 'open(F, $ARGV[0])' x",
               "perl -pe 's/x/$1/ee' f", "ruby -e 'system(ARGV[0])' x", "ruby -e 'eval(ARGV[0])' x", "ruby -e 'Kernel.send(:system, ARGV[0])' x",
               "awk '{system($0)}' f", "awk '{print > $1}' f", "awk '{print | $2}' f", "sed 'e' f", "sed 's/x/y/e' f",
               "python3 -c 'import os, sys; os.system(sys.argv[1])' x", "python3 -c 'import sys; open(sys.argv[1], \"w\")' x", "python3 -c 'exec(input())'",
@@ -8835,7 +8836,9 @@ class ProgramTexts(HookCase):
              "sed -n '1, 3p' src/a.go", "sed -n '/BEGIN/, /END/p' src/a.go", "sed -n '1 , 3p' src/a.go", "sed -n '2,+1 p' src/a.go",
              "python3 -c 'print(1)'", "python3 -c 'import sys; print(sys.version)'", "python3 -c 'import json, sys; json.dump({}, sys.stdout)'",
              "python3 -c 'print(open(\"src/a.go\").read())'", "python3 -c 'import subprocess; print(subprocess.check_output([\"git\", \"status\"]))'",
-             "python3 -c 'import os; print(os.listdir(\".\"))'", "python3 -c 'import os.path; print(os.path.exists(\"x\"))'")
+             "python3 -c 'import os; print(os.listdir(\".\"))'", "python3 -c 'import os.path; print(os.path.exists(\"x\"))'",
+             "python3 -c 'import importlib.metadata; print(importlib.metadata.version(\"PyYAML\"))'",
+             "python3 -c 'from importlib.metadata import version; print(version(\"PyYAML\"))'", "python3 -c 'import pickle; print(pickle.dumps(1))'")
     CLONE = ("python3 -c 'open(\"src/x\", \"w\").write(\"1\")'", "perl -e 'unlink \"src/a.go\"'", "awk '{print > \"src/x\"}' src/a.go", "sed -n 'w src/x' src/a.go",
              "ruby -e 'File.write(\"src/x\", \"1\")'", "python3 -c 'import os; os.mkdir(\"src/d\")'")
     OUT = ("python3 -c 'open(\"@@/x\", \"w\").write(\"1\")'", "awk '{print > \"@@/x\"}' src/a.go", "sed -n 'w @@/x' src/a.go", "perl -e 'open(F, \">@@/x\")'")

@@ -18,6 +18,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The member guard finds the program text of `perl -lne`, `perl -0777ne`, `perl -Cle` and `ruby -lne`: perl's `-l`, `-0` and `-C` (and ruby's `-0`, `-W`, `-T`) take a value only when one follows, and ruby's `-l` takes none, but the guard read them as taking the rest of the cluster, so the program text after them went unread.
 - The member guard reads a call among the arguments of another in a perl, ruby or python program text, and every call after one it cannot read: the write of `subprocess.run(["true"], stdout=open("PROJ/x", "w"))` was not judged.
 - The member guard reads a sed range with blanks around its comma (`sed -n '1, 3p'`, `'/A/, /B/p'`) as GNU sed does: it refused such a script as one it could not read.
+- The member guard reads python's `importlib`, `ctypes`, `runpy`, `pickle` and `marshal` by the call a program makes: `importlib.metadata.version(...)` and `pickle.dumps(...)` are allowed again, while `importlib.import_module`, also imported under another name, and `pickle.loads` are refused as code the program loads.
 
 ## [0.3.19] - 2026-12-04
 
