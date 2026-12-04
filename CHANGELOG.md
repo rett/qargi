@@ -8,6 +8,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - `release start` and `changelog renumber` look for the unreleased heading of `CHANGELOG.md` outside fenced code blocks, as they look for a released one: an `## [Unreleased]` in a fenced example above the real heading was taken for it, so the release renamed the example.
+- The rewrites of `CHANGELOG.md` and of the manual pages that `release start` makes, and the changelog the check of `release finish` writes, are whole or not at all: a write that failed (a full disk, a file size limit) left the file cut short and exited 0, and now leaves it as it was and exits 1 with the reason.
 
 ## [0.3.18] - 2026-12-03
 
