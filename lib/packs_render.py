@@ -859,9 +859,10 @@ def cmd_prep(inp):
 
 
 def write_or_die(path, data):
-    """write_whole, or the plan stops (its staged tree is removed) with the reason, path as it was."""
+    """write_whole through a symbolic link at path (the token files were written in place), or the plan stops (its staged tree is removed) with the
+    reason, path as it was."""
     try:
-        write_whole(path, data)
+        write_whole(os.path.realpath(path), data)
     except OSError as e:
         die("cannot write %s: %s; it is unchanged and nothing was staged" % (path, e.strerror or e))
 

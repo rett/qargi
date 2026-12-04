@@ -83,6 +83,17 @@ for site in "token_of@$T/tok/token.stage" "report@$T/tok/token"; do
     && ok "a plan whose write of ${site##*/} hits the file size limit fails, keeps that file and the token and leaves no temporary file or staged tree" \
     || no "size limit at ${site##*/}: rc=$rc $out; $(cat "$T/tok/token" "$T/tok/token.stage"); $(find "$T/tok" "$T/s/render/alpha" -maxdepth 1 -name '.*')"
 done
+# token files that are symbolic links are written through them, as a write in place did: the links stay and their targets get the token and the stage
+mkdir -p "$T/tokdir" "$T/toklinks"; : > "$T/tokdir/t"; : > "$T/tokdir/t.stage"
+ln -sfn "$T/tokdir/t" "$T/toklinks/token"; ln -sfn "$T/tokdir/t.stage" "$T/toklinks/token.stage"
+python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import packs_render as R; inp = R.load(sys.argv[2]); R.prepare(inp); R.cmd_plan(inp, sys.argv[3])' \
+  "$PWD/lib" "$T/in-alpha.json" "$T/toklinks/token" >/dev/null 2>&1; rc=$?
+{ [ $rc = 0 ] && [ -L "$T/toklinks/token" ] && [ -L "$T/toklinks/token.stage" ] && grep -qx '[0-9a-f]\{12\}' "$T/tokdir/t" \
+  && [ "$(jq -r .token "$T/tokdir/t.stage")" = "$(cat "$T/tokdir/t")" ]; } \
+  && ok "token files that are symbolic links are written through them: the links stay, their targets hold the token and the stage" \
+  || no "token links: rc=$rc; $(ls -l "$T/toklinks"); $(cat "$T/tokdir/t" "$T/tokdir/t.stage" 2>&1)"
+st=$(jq -r '.stage // empty' "$T/tokdir/t.stage" 2>/dev/null); [ -z "$st" ] || rm -rf "$st"
+st=$(jq -r '.stage // empty' "$T/toklinks/token.stage" 2>/dev/null); [ -z "$st" ] || rm -rf "$st"
 
 # --- packs_off respected, enablement drift, removal
 $DA skill disable alpha write s-write >/dev/null
