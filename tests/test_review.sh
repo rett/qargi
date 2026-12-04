@@ -1016,12 +1016,26 @@ for gone in '' 1; do
   RO=$(rocopy "rocopy$gone"); IO=${RO##*/}
   [ -n "$RO" ] || no "(setup) the read-only saved copy of rocopy$gone"
   [ -z "$gone" ] || rm -rf "$RO"
+  # a backup the lead took of a patch of the copy as a hard link: the same file, which must keep its mode 0444 (write permission is given to the directories only)
+  rm -f "$T/ro-backup$gone"; ln "$(find "$T/s/runs/$IO/out/patches" -name '*.patch' | head -1)" "$T/ro-backup$gone" || no "(setup) the hard link to a patch of the copy of rocopy$gone"
   out=$($DA local clean "$RO" --discard 2>&1); rc=$?
-  { [ -n "$RO" ] && [ $rc = 0 ] && [ ! -e "$RO" ] && [ ! -e "$T/s/runs/$IO" ] && romodes; } \
-    && ok "local clean --discard of a run without a lifecycle record$([ -z "$gone" ] || echo ', its directory gone,') removes its read-only saved copy whole and touches nothing outside it" \
-    || no "read-only saved copy (gone '$gone'): rc=$rc $out; left: $(find "$T/s/runs/$IO" 2>&1 | head -5 | tr '\n' ' '); outside: $(stat -c %a "$T/ro-out" "$T/ro-out/f" 2>&1 | tr '\n' ' ')"
+  { [ -n "$RO" ] && [ $rc = 0 ] && [ ! -e "$RO" ] && [ ! -e "$T/s/runs/$IO" ] && romodes && [ "$(stat -c %a "$T/ro-backup$gone")" = 444 ]; } \
+    && ok "local clean --discard of a run without a lifecycle record$([ -z "$gone" ] || echo ', its directory gone,') removes its read-only saved copy whole and touches nothing outside it, a hard link to one of its files included" \
+    || no "read-only saved copy (gone '$gone'): rc=$rc $out; left: $(find "$T/s/runs/$IO" 2>&1 | head -5 | tr '\n' ' '); outside: $(stat -c %a "$T/ro-out" "$T/ro-out/f" "$T/ro-backup$gone" 2>&1 | tr '\n' ' ')"
 done
-chmod -R u+w "$T/ro-out"
+chmod -R u+w "$T/ro-out"; rm -f "$T/ro-backup" "$T/ro-backup1"
+# a saved copy with a mount point in it (a file system mounted on a directory of the copy, in a mount namespace of its own) is refused whole: nothing below the
+# mount point has its mode changed, and the copy and the record stay. chmod -R went into the mounted file system first
+RO=$(rocopy rocopymnt); IO=${RO##*/}; SO=$T/s/runs/$IO; mkdir -p "$SO/out/mnt"
+mnt=$(unshare -rm bash -c 'mount -t tmpfs none "$1/out/mnt" || exit 9; mkdir "$1/out/mnt/d"; echo m > "$1/out/mnt/d/f"; chmod 444 "$1/out/mnt/d/f"; chmod 555 "$1/out/mnt/d"
+  "$2" local clean "$3" --discard > "$4" 2>&1; echo "rc=$?"; stat -c %a "$1/out/mnt/d" "$1/out/mnt/d/f"' _ "$SO" "$DA" "$RO" "$T/mntclean" 2>&1); urc=$?
+if [ "$urc" != 0 ] || ! grep -q '^rc=' <<<"$mnt"; then ok "(no mount namespace for this user on this host: the clean of a copy with a mount point in it is not checked here)"
+else
+  { grep -qx 'rc=1' <<<"$mnt" && grep -q "could not remove its saved copy $SO completely" "$T/mntclean" && [ "$(sed -n 2,3p <<<"$mnt" | tr '\n' ' ')" = "555 444 " ] \
+    && [ -d "$SO/out/mnt" ] && [ "$(jq -r --arg r "$(readlink -m "$RO")" 'select(.run == $r) | .cleaned // "no"' "$T/s/local-runs.jsonl")" = no ]; } \
+    && ok "local clean refuses a saved copy with a mount point in it, and changes no mode below the mount point" || no "saved copy with a mount point: $mnt $(cat "$T/mntclean")"
+fi
+$DA local clean "$RO" --discard >/dev/null 2>&1 || no "(teardown) the clean of $RO once the mount is gone"
 fi
 
 if part author; then

@@ -369,13 +369,12 @@ save_run() {
       [ "$xrc" = 0 ] || dir_sync "$d" || echo "qargi: warning: the saved copy in $d could not be synced to disk" >&2
       echo "saved a copy of the run's output in $d (qargi review apply --from-saved $id applies it if the run directory is lost)"
       if [ -n "$old" ]; then
-        { chmod -R u+w -- "$old" && rm -rf --one-file-system -- "$old"; } 2>/dev/null \
-          || echo "qargi: warning: the previous saved copy of $run could not be removed; it is left in $old" >&2
+        saved_stray_rm "$old" 2>/dev/null || echo "qargi: warning: the previous saved copy of $run could not be removed; it is left in $old" >&2
       fi
       return 0
     fi
   fi
-  { chmod -R u+w -- "$tmp"; rm -rf --one-file-system -- "$tmp"; } 2>/dev/null
+  saved_stray_rm "$tmp" 2>/dev/null
   echo "qargi: could not save a copy of $run in $d" >&2
   return 1
 }
@@ -841,15 +840,38 @@ saved_orphan_scan() {
   done
   return 0
 }
-# saved_stray_rm DIR: remove a directory saved_orphan_scan listed, or the saved copy runs/RUN-ID that clean removes with a run without a lifecycle record: only a real
-# directory (never a link) of this user whose real path is directly under the real runs/ of the state, made writable first (a saved OUT may hold read-only directories
-# and files, which the copy keeps; chmod -R changes what is in DIR and follows no link out of it) and removed on its own file system. Returns 1 for anything else, and
-# when DIR is not all removed.
+# tree_has_mount DIR -> 0 when a mount point is DIR or below it, read from /proc/self/mountinfo (which names a bind mount of the same file system too, that a device
+# number cannot tell), or when the table cannot be read; 1 when there is none. DIR is a real path (realpath).
+tree_has_mount() {
+  python3 -I -c '
+import os, re, sys
+root = os.fsencode(sys.argv[1]).rstrip(b"/") or b"/"
+try:
+    with open("/proc/self/mountinfo", "rb") as f:
+        table = f.read()
+except OSError:
+    sys.exit(0)
+for line in table.splitlines():
+    fields = line.split(b" ")
+    if len(fields) < 5:
+        sys.exit(0)
+    point = re.sub(rb"\\([0-7]{3})", lambda m: bytes([int(m[1], 8)]), fields[4])
+    if point == root or point.startswith(root + b"/"):
+        sys.exit(0)
+sys.exit(1)' "$1"
+}
+# saved_stray_rm DIR: remove a directory saved_orphan_scan listed, a staged or previous copy save_run drops, or the saved copy runs/RUN-ID that clean removes with a
+# run without a lifecycle record: only a real directory (never a link) of this user whose real path is directly under the real runs/ of the state and that holds no mount
+# point (tree_has_mount: a bind mount of the same file system too), made writable first and removed on its own file system. A saved OUT may hold read-only directories
+# and files, which the copy keeps: only its directories are given write permission back (an unlink needs the write of the directory, never of the file, so a file the
+# copy shares with a hard link outside it keeps its mode); find -P -xdev follows no link and crosses no file system. Returns 1 for anything else, and when DIR is not
+# all removed.
 saved_stray_rm() {
   local d=$1 rp sr
   [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] || return 1
   rp=$(realpath -- "$d" 2>/dev/null) && sr=$(realpath -- "$DA_STATE/runs" 2>/dev/null) && [ "$(dirname -- "$rp")" = "$sr" ] || return 1
-  chmod -R u+w -- "$rp" 2>/dev/null
+  ! tree_has_mount "$rp" || return 1
+  find -P "$rp" -xdev -type d ! -perm -u=rwx -exec chmod u+rwx -- {} \; 2>/dev/null
   rm -rf --one-file-system -- "$rp"
 }
 # pub_orphan_scan DAYS: the files a publication of file_rewrite (lib.sh) left in a saved copy of the state's runs/ when its verb was killed between its copy and its
