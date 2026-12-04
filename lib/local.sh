@@ -319,23 +319,29 @@ journal_steps() {
   printf '%s\n' "$out" | LC_ALL=C tr -d '\000-\011\013-\037\177'   # the reason is the lead's text: no control or escape byte reaches the terminal
 }
 
-# save_run RUN -> a copy of what a passed run returned, in the lead's state: $DA_STATE/runs/<run id>/ holds out/ (the run's OUT, links copied as links,
-# never followed), run.bundle (when the run directory has one beside OUT), the snapshots and records verify and apply read (refs.before, verified,
-# started, ability, class, profile, applied, task.md: its SCOPE line is the limit review check applies) and record.json (the registry's line). Made in a temporary directory and renamed into place; a failure is a
-# warning, never a failure of verify.
+# save_run RUN VERIFIED -> a copy of what a passed run returned, in the lead's state: $DA_STATE/runs/<run id>/ holds out/ (the run's OUT, links copied as links,
+# never followed), run.bundle (when the run directory has one beside OUT), the snapshots and records verify and apply read (refs.before, started, ability,
+# class, profile, applied, task.md: its SCOPE line is the limit review check applies), verified (the file VERIFIED: the snapshot of the verify that saves,
+# which marks the run verified only once the copy is in place) and record.json (the registry's line). Made in a temporary directory and renamed into place;
+# returns 1, with the reason on stderr, when any of it cannot be made: verify then fails with nothing marked verified.
 save_run() {
   local run id d tmp f rr
-  run=$(readlink -f -- "$1") || return 0; id=${run##*/}; d=$DA_STATE/runs/$id
-  case $id in qargi.??????) ;; *) return 0;; esac   # a directory prepare made: never an empty or a dotted name, whatever the caller wrote
-  { mkdir -p "$DA_STATE/runs" && tmp=$(mktemp -d "$DA_STATE/runs/.save.XXXXXX"); } || { echo "qargi: warning: could not save a copy of $run in $DA_STATE/runs" >&2; return 0; }
-  if cp -R --no-dereference --preserve=mode,timestamps -- "$run/out" "$tmp/out" 2>/dev/null; then
-    [ ! -f "$run/run.bundle" ] || [ -L "$run/run.bundle" ] || cp -- "$run/run.bundle" "$tmp/run.bundle"
-    for f in refs.before verified started ability class profile applied task.md; do [ ! -f "$run/$f" ] || [ -L "$run/$f" ] || cp -- "$run/$f" "$tmp/$f"; done
-    rr=$(readlink -m -- "$run"); printf '%s\n' "${LRUNS[$rr]:-}" > "$tmp/record.json"
-    if [ ! -L "$d" ] && rm -rf --one-file-system -- "$d" && mv -T -- "$tmp" "$d"; then echo "saved a copy of the run's output in $d (qargi review apply --from-saved $id applies it if the run directory is lost)"; return 0; fi
-  fi
+  run=$(readlink -f -- "$1") && id=${run##*/} || { echo "qargi: could not save a copy of $1: its directory cannot be resolved" >&2; return 1; }
+  d=$DA_STATE/runs/$id
+  case $id in qargi.??????) ;; *) echo "qargi: could not save a copy of $run: it is not a run directory local prepare made (qargi.XXXXXX)" >&2; return 1;; esac
+  { mkdir -p "$DA_STATE/runs" && tmp=$(mktemp -d "$DA_STATE/runs/.save.XXXXXX"); } 2>/dev/null || { echo "qargi: could not save a copy of $run in $DA_STATE/runs" >&2; return 1; }
+  # each copy and write is checked: a copy that lacks a file of the run, its snapshot or its record is never renamed into place
+  if cp -R --no-dereference --preserve=mode,timestamps -- "$run/out" "$tmp/out" \
+    && { [ ! -f "$run/run.bundle" ] || [ -L "$run/run.bundle" ] || cp -- "$run/run.bundle" "$tmp/run.bundle"; } \
+    && cp -- "$2" "$tmp/verified" \
+    && ( for f in refs.before started ability class profile applied task.md; do { [ ! -f "$run/$f" ] || [ -L "$run/$f" ] || cp -- "$run/$f" "$tmp/$f"; } || exit 1; done ) \
+    && rr=$(readlink -m -- "$run") && printf '%s\n' "${LRUNS[$rr]:-}" > "$tmp/record.json" \
+    && [ ! -L "$d" ] && rm -rf --one-file-system -- "$d" && mv -T -- "$tmp" "$d"; then
+    echo "saved a copy of the run's output in $d (qargi review apply --from-saved $id applies it if the run directory is lost)"; return 0
+  fi 2>/dev/null
   rm -rf --one-file-system -- "$tmp"
-  echo "qargi: warning: could not save a copy of $run in $d" >&2
+  echo "qargi: could not save a copy of $run in $d" >&2
+  return 1
 }
 # saved_of RUN -> the lead's saved copy of RUN ($DA_STATE/runs/<run id>), when there is one (a directory, not a link)
 saved_of() { local d=$DA_STATE/runs/${1##*/}; case ${1##*/} in qargi.??????) ;; *) return 0;; esac; [ -d "$d" ] && [ ! -L "$d" ] && echo "$d"; return 0; }
@@ -1649,8 +1655,10 @@ WRAP
             jq -nc --rawfile refs "$CHECK_DIR/refs.after" '{refs:$refs}' | lc save-product "$RUN" >/dev/null || die "saving verification failed; re-verification required"
           fi
         else
+          # the copy first, with the snapshot of this verify in it: a save that fails ends the verify with nothing marked verified (RUN/verified, the
+          # registry), and the run keeps the saved copy of its last passing verify, if it has one
+          [ -n "$SAVED" ] || save_run "$RUN" "$CHECK_DIR/refs.after" || fail "the run is not verified: nothing was marked verified (verify it again once its copy can be saved)"
           cp "$CHECK_DIR/refs.after" "$CHECK_DIR/verified" && mv -T -- "$CHECK_DIR/verified" "$SRC/verified" || exit 3
-          [ -n "$SAVED" ] || save_run "$RUN"
         fi
         reg_mark "$RUN" verified "$(now)"
         # Compatibility mirrors are diagnostic only and never written through links.

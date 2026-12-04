@@ -906,6 +906,20 @@ RB1=$(rbrun rb1); ID1=$(basename "$RB1"); SV1=$T/s/runs/$ID1
   && ok "a passing verify copies OUT, the run bundle, the snapshots and the registry's record to <state>/runs/<run id>/" || no "saved copy: $(ls -A "$SV1" 2>&1); $(cat "$T/vout")"
 ./bin/qargi local verify "$RB1" >/dev/null 2>&1
 [ -L "$SV1/out/link-out" ] && ok "a link in OUT is copied as a link, never followed" || no "link in OUT: $(ls -l "$SV1/out")"
+# a run without a lifecycle record whose save fails (the directory of the saved copies cannot be written) is not verified: verify fails and marks nothing (no
+# RUN/verified, no saved copy, no verified mark in the registry); it exited 0 with a warning and marked the run verified with no copy to apply from
+unmarked() { jq -c --arg r "$1" 'if .run == $r then del(.lifecycle) else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"; }
+RBS=$(RBX='unmarked "$r"; chmod 500 "$T/s/runs"' rbrun rbsave); chmod 700 "$T/s/runs"
+nomark() { [ ! -e "$1/verified" ] && [ ! -e "$T/s/runs/${1##*/}" ] && [ "$(jq -r --arg r "$1" 'select(.run == $r) | has("verified")' "$T/s/local-runs.jsonl")" = false ]; }
+chmod 500 "$T/s/runs"; out=$(./bin/qargi local verify "$RBS" 2>&1); rc=$?; chmod 700 "$T/s/runs"
+{ [ -n "$RBS" ] && [ $rc = 1 ] && grep -q "could not save a copy of $RBS" <<<"$out" && grep -q 'nothing was marked verified' <<<"$out" && ! grep -q '^refs unchanged' <<<"$out" && nomark "$RBS"; } \
+  && ok "a verify of a run without a lifecycle record whose save fails fails, with nothing marked verified" || no "save failure: rc=$rc $out; first verify: $(cat "$T/vout")"
+out=$(./bin/qargi local verify "$RBS" 2>&1); rc=$?
+{ [ $rc = 0 ] && [ -f "$RBS/verified" ] && cmp -s "$RBS/verified" "$T/s/runs/${RBS##*/}/verified" && [ "$(jq -r --arg r "$RBS" 'select(.run == $r) | has("verified")' "$T/s/local-runs.jsonl")" = true ]; } \
+  && ok "and the next verify, whose save succeeds, marks it verified with the saved copy" || no "verify after the save failure: rc=$rc $out"
+# its marker back, without the copy the unmarked verify saved (which the lifecycle did not make), to clean it
+rm -rf "$T/s/runs/${RBS##*/}"; jq -c --arg r "$RBS" 'if .run == $r then .lifecycle = 1 else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" && chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"
+out=$(./bin/qargi local clean "$RBS" --discard 2>&1) || no "(teardown) clean $RBS: $out"
 # the directory vanishes (a reboot that emptied a tmpfs): list and report say so and name the saved copy; clean keeps the work
 TRB1=$(jq -r --arg r "$RB1" 'select(.run == $r) | .tmpdir' "$T/s/local-runs.jsonl"); rm -rf "$RB1" "$TRB1"
 out=$(./bin/qargi local list); outs=$(./bin/qargi local list --scratch "$T/rb")

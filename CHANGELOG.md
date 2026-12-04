@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- `qargi local verify` of a run without a lifecycle record fails, with nothing marked verified (no `RUN/verified`, no mark in the registry), when it cannot save the copy of the run's output: it only warned, exited 0 and marked the run verified with no copy to apply from.
+
 ## [0.3.18] - 2026-12-03
 
 ### Fixed
