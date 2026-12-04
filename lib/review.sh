@@ -692,7 +692,7 @@ apply_marked() { jq -e --arg s "$1" '.steps | index($s) != null' "$amark" >/dev/
 # apply_record -> the steps after the branch is built: the journal line, the audit line, the scrub record, the `applied` file of the run (and of its saved copy), the
 # snapshot the run is compared against; the marker is `done` last. Reads RUN SRC SAVED BRANCH sha tip AUTH_LINE npatch amark (set by the apply, or from the marker).
 apply_record() {
-  local rec
+  local rec aline
   apply_marked journal || { journal_line "$REPO" "refs/heads/$BRANCH" "" "$tip" review:apply '' "$AUTH_LINE"; apply_mark journal; }
   apply_marked audit || { audit_log "review:apply" "$RUN $BRANCH ${tip:0:12}: $AUTH_LINE"; apply_mark audit; }
   echo "applied $npatch patch(es) on $BRANCH, from ${sha:0:12} to ${tip:0:12}:"
@@ -719,19 +719,36 @@ apply_record() {
     fi
     apply_mark snapshot
   fi
-  # a run applied from its directory: the saved copy records it too, so it is never applied twice (a copy that cannot be written stops the apply before it is
-  # done, and the retry writes it: without it a clean of the run, its directory gone, takes the saved work for never applied)
+  # every applied marker the apply owes is there before the record says done: the saved copy's (so the copy is never applied twice, and a clean of the run, its
+  # directory gone, does not take the saved work for never applied) and the run directory's, each one that is there. Each is written from the record (BRANCH, tip),
+  # never copied from another marker: an apply resumed from another source than the one that was cut off (review apply --from-saved after the run directory was lost,
+  # or a live retry of a run with a lifecycle record, which resumes before it selects the saved copy) finds the marker it wrote missing. A marker that cannot be
+  # written stops the apply before it is done, and the retry writes it. The line written is the one of $SRC/applied when that names BRANCH at tip, so the markers
+  # agree byte for byte.
   rec=$DA_STATE/runs/${RUN##*/}
-  if [ -z "$SAVED" ] && [ "$SRC" != "$rec" ] && [ -f "$SRC/applied" ] && [ -d "$rec" ] && [ ! -L "$rec" ]; then
-    file_rewrite "$rec/applied" "$amark.run" fw_file "$SRC/applied" || die "could not record the apply in the saved copy $rec/applied: run qargi review apply again to finish it"
-  fi
-  if [ "$SRC" != "$RUN" ] && [ -d "$RUN" ] && [ ! -L "$RUN" ]; then
-    file_rewrite "$RUN/applied" "$amark.run" fw_file "$SRC/applied" || die "could not mirror apply in $RUN/applied: run qargi review apply again to finish it"
-  fi
+  aline="$BRANCH $tip $(now)"
+  ! apply_marker_ok "$SRC" || IFS= read -r aline < "$SRC/applied" || aline="$BRANCH $tip $(now)"
+  apply_marker "$rec" "$aline" || die "could not record the apply in the saved copy $rec/applied: run qargi review apply again to finish it"
+  apply_marker "$RUN" "$aline" || die "could not mirror apply in $RUN/applied: run qargi review apply again to finish it"
   json_update "$amark" '.status = "done"'
   echo "next:"
   echo "  qargi feature merge NAME $BRANCH    (NAME: the feature this task belongs to)"
   echo "  qargi local clean $RUN${SAVED:+   (its directory is gone: once the work is merged, clean drops its record and the saved copy)}"
+}
+# apply_marker_ok DIR: DIR/applied is a plain file whose first two words name BRANCH at tip, as the record of the apply says (reads BRANCH tip)
+apply_marker_ok() {
+  local ab='' at=''
+  [ -f "$1/applied" ] && [ ! -L "$1/applied" ] || return 1
+  read -r ab at _ < "$1/applied" 2>/dev/null || [ -n "$ab" ] || return 1
+  [ "$ab" = "$BRANCH" ] && [ "$at" = "$tip" ]
+}
+# apply_marker DIR LINE: DIR/applied names BRANCH at tip: one that does is left as it is; a missing one, or one that names anything else (a link, a part of a line),
+# is written with LINE (file_rewrite, staged in the apply's lock directory). Nothing for a DIR that is not a directory: a run directory or a saved copy that is gone.
+# Reads BRANCH tip amark; non-zero when the write fails.
+apply_marker() {
+  [ -d "$1" ] && [ ! -L "$1" ] || return 0
+  ! apply_marker_ok "$1" || return 0
+  file_rewrite "$1/applied" "$amark.run" fw_line "$2"
 }
 # snap_branch SNAPSHOT BRANCH TIP (a file_rewrite FN): the lines of the snapshot with refs/heads/BRANCH at TIP, its line made or replaced (the name compared
 # whole, never as a pattern): the local lines, then the others (those of the remote), each group sorted by its bytes (LC_ALL=C, as snapshot in local.sh sorts them;
@@ -762,7 +779,7 @@ apply_resume() {
       cur=$(sha_of "$BRANCH")
       [ "$cur" = "$tip" ] || die "an earlier apply of $RUN built $BRANCH at ${tip:0:12} and was cut off before it finished, but $BRANCH is $([ -n "$cur" ] && echo "at ${cur:0:12}" || echo gone) now: look at it; when it is right, remove $amark (and write $SRC/applied) by hand. Nothing was changed"
       echo "an earlier apply of $RUN was cut off after $BRANCH was built at ${tip:0:12}: finishing it (the patches are not applied again)"
-      apply_record; exit 0;;
+      apply_record || exit 1; exit 0;;
     started)
       [ "$LC_SCHEMA" != true ] || die "unfinished apply: Git-child liveness is unknown; preserve its evidence"
       mbase=$(jq -r '.base' "$amark")

@@ -501,7 +501,8 @@ mv() {
   command mv "$@"
 }
 cat() {
-  if [ -n "${MARK_KILL:-}" ] && [ "${FUNCNAME[1]:-}" = file_rewrite ] && [[ ${2##*/} == "$MARK_KILL".tmp.* ]]; then
+  # MARK_DEST, when set: only the publication into that directory (f is the name file_rewrite writes)
+  if [ -n "${MARK_KILL:-}" ] && [ "${FUNCNAME[1]:-}" = file_rewrite ] && [[ ${2##*/} == "$MARK_KILL".tmp.* ]] && { [ -z "${MARK_DEST:-}" ] || [[ $f == "$MARK_DEST"/* ]]; }; then
     head -c "$(( $(stat -c %s "$2") / 2 ))" "$2"; : > "$MARK_FIRED"; kill -KILL 0
   fi
   command cat "$@"
@@ -527,6 +528,26 @@ out=$($DA review apply "$R22" 2>&1); rc=$?
 { [ $rc = 0 ] && grep -q "finishing it" <<<"$out" && read -r ab at _ < "$R22/applied" && [ "$ab" = agent/markkill2 ] && [ "$at" = "$(git -C "$A" rev-parse agent/markkill2)" ] \
   && cmp -s "$R22/applied" "$T/s/runs/$id22/applied" && [ "$(jq -r .status "$T/s/apply/$id22.json")" = "done" ]; } \
   && ok "and the retry writes it whole, in the run and in its saved copy" || no "apply after the killed publication: rc=$rc $out; '$(cat "$R22/applied" 2>&1)'"
+# an apply resumed from another source than the one that was cut off writes every marker it owes before its record says done, from the record. (a) A run without a
+# lifecycle record, killed as it writes the saved copy's applied (the run's is written already), its directory then lost: review apply --from-saved finishes it and
+# the saved copy names the branch. (b) A run with a lifecycle record, killed as it writes the run's applied (the saved copy's is written already): the live retry
+# finishes it and the run names the branch. Both said done with that marker missing, and a clean then took the saved work for never applied
+R23=$(newrun markres1); id23=${R23##*/}; unlife "$R23"
+MARK_DEST=$T/s/runs/$id23 markkill applied review apply "$R23"; fired=$?
+{ [ $fired = 0 ] && [ -f "$R23/applied" ] && [ ! -e "$T/s/runs/$id23/applied" ] && [ "$(jq -r .status "$T/s/apply/$id23.json")" = built ]; } \
+  || no "(setup) the apply of $R23 killed as it writes the saved copy's applied (fired: $fired): $(ls "$T/s/runs/$id23" 2>&1 | tr '\n' ' ')"
+rm -rf "$R23"; out=$($DA review apply --from-saved "$id23" 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q "finishing it" <<<"$out" && read -r ab at _ < "$T/s/runs/$id23/applied" && [ "$ab" = agent/markres1 ] && [ "$at" = "$(git -C "$A" rev-parse agent/markres1)" ] \
+  && [ "$(jq -r .status "$T/s/apply/$id23.json")" = "done" ]; } \
+  && ok "review apply --from-saved that finishes an apply cut off before the saved copy's applied writes it" || no "from-saved resume: rc=$rc $out; saved applied '$(cat "$T/s/runs/$id23/applied" 2>&1)'"
+R24=$(newrun markres2); id24=${R24##*/}
+MARK_DEST=$R24 markkill applied review apply "$R24"; fired=$?
+{ [ $fired = 0 ] && [ -f "$T/s/runs/$id24/applied" ] && [ ! -e "$R24/applied" ] && [ "$(jq -r .status "$T/s/apply/$id24.json")" = built ]; } \
+  || no "(setup) the apply of $R24 killed as it writes the run's applied (fired: $fired): $(ls "$R24" 2>&1 | tr '\n' ' ')"
+out=$($DA review apply "$R24" 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q "finishing it" <<<"$out" && read -r ab at _ < "$R24/applied" && [ "$ab" = agent/markres2 ] && [ "$at" = "$(git -C "$A" rev-parse agent/markres2)" ] \
+  && [ "$(jq -r .status "$T/s/apply/$id24.json")" = "done" ]; } \
+  && ok "a live retry of a run with a lifecycle record that finishes an apply cut off before the run's applied writes it" || no "lifecycle live resume: rc=$rc $out; run applied '$(cat "$R24/applied" 2>&1)'"
 # unverified RUN -> 0 when the run carries no sign of a passing verify: no RUN/verified, no saved copy, no verified mark in its registry row
 unverified() { [ ! -e "$1/verified" ] && [ ! -e "$T/s/runs/${1##*/}" ] && [ "$(jq -r --arg r "$(readlink -f "$1")" 'select(.run == $r) | has("verified")' "$T/s/local-runs.jsonl")" = false ]; }
 # (3e) the patches are listed whole: a find that fails part way (the stub passes on the first patch only and exits 3), over the run's patches or over the copy
