@@ -2,14 +2,22 @@
 """The role cards: what a role is held to, said before the guard or a verb refuses it. Standard library only; it names no runtime.
 
   rolecard.py card ROLE [--project P] [--run RUN] [--json]
+  rolecard.py run-card ROLE RUN [RUNTIME [PROJECT]]
 
 prints the card of ROLE, read-only (nothing is written, nothing is asked of a remote). A card is generated, not written by hand: from the role's
 class (lib/role.py), the verbs that take a plan (lib/commands.py), the status of the codes of the catalogue of refusals (lib/refusals.json) and,
-for a lead, the member states the last `qargi agent list` stored. Three cards exist:
+for a lead, the member states the last `qargi agent list` stored. Four cards exist:
 
   write      a role of class write (build, write, test and the roles of the owner's own of that class): 135 words at most
-  read-only  a role of class read-only (review): 215 words at most, the run's real paths filled in
+  read-only  a role of class read-only (review): 226 words at most, the run's real paths filled in
+  final      a role of class read-only on a runtime whose member returns its report as its final message: 130 words at most
   lead       the lead role: 220 words and 1600 characters at most, the card the session-start hook loads
+
+run-card is the call of `qargi local prepare` (lib/local.sh) for the task block: the card of a prepared run, chosen by the runtime the run is
+prepared for and the class of the role, from the runtime's definition as the project composes it (lib/provider.py compose). A read-only role on a
+runtime that starts its member as a command whose arguments name {final_message} for that class gets the final card: qargi local run publishes
+that member's last message as OUT/report.md and writes OUT/manifest.json itself, since such a member writes nothing (lib/local_run.py). Every
+other run, and a run with no runtime (RUNTIME empty or absent: a repository in no project), gets the card of its class, as `card --run` prints it.
 
 --run RUN fills in the paths of a prepared run (RUN/clone, RUN/out, the TMP that RUN/tmpdir names); without it the words CLONE, OUT and TMP stand
 for them. --project P is where the lead card reads STATE/agent-states.json (written by `qargi agent list`): the line "members STALE or DRIFT as
@@ -18,12 +26,13 @@ names a rule whose code is not `live` in the catalogue (the dispatch refusal of 
 project) is left out until the code is live.
 
 Every command a member card shows, and the sentence it stands under, is checked against the guard by tests/test_rolecard.py: each command
-the card calls lawful is let through under the class, each one it calls refused is refused (probes()). The text is data of this module: edit the
-constants, then the golden cards (UPDATE_GOLDEN=1 python3 tests/test_rolecard.py) and the ceilings below.
+the card calls lawful is let through under the class, each one it calls refused is refused (probes()). The final card is held by the runtime, not
+by the guard: the commands it shows are reads, which the guard lets through as well. The text is data of this module: edit the constants, then the
+golden cards (UPDATE_GOLDEN=1 python3 tests/test_rolecard.py) and the ceilings below.
 
 --json prints one object: role, class, card (the text), words, chars, project, run and, for the lead, members_stale (null, or as_of and the
-members with their states). Exit status: 0; 1 for a role or a run that is not there; 2 for a usage error.
-Library use: card(), probes(), words(). The hook calls this file for the lead role and leaves the block out when it fails."""
+members with their states). Exit status: 0; 1 for a role, a run or a runtime that is not there; 2 for a usage error.
+Library use: card(), probes(), words(), final_report(). The hook calls this file for the lead role and leaves the block out when it fails."""
 import json
 import os
 import re
@@ -34,14 +43,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
-CEILING = {"write": 135, "read-only": 226, "lead": 220}      # words, the card's own text with each path counted as one word (both member cards carry the line on text the guard reads as a command)
+CEILING = {"write": 135, "read-only": 226, "final": 130, "lead": 220}   # words, the card's own text with each path counted as one word (the guard's member cards carry the line on text it reads as a command)
 LEAD_CHARS = 1600                                            # the session-start hook's room for the lead card
 NAME_RE = re.compile(r"[a-z][a-z0-9-]{0,40}")
 STATES = ("STALE", "DRIFT")                                  # the member states the lead card tells of (MISSING is `agent list`'s own line)
 READ_MAX = 64 * 1024                                         # the most of agent-states.json that is read: the hook has two seconds, and the file is data
 SHOWN = 3                                                    # members named on the lead's line; the rest are +N
-USAGE = "usage: rolecard.py card ROLE [--project P] [--run RUN] [--json]"
+USAGE = "usage: rolecard.py card ROLE [--project P] [--run RUN] [--json] | run-card ROLE RUN [RUNTIME [PROJECT]]"
 CLASSES = ("write", "read-only")
+FINAL_MESSAGE = "{final_message}"                            # the placeholder of dispatch.argv for the file the runtime writes the last message to (lib/local_run.py)
 
 
 class Exit(Exception):
@@ -104,6 +114,20 @@ WRITE = (
     (TEXT_LINE[0], (), TEXT_LINE[2] + ("git commit -m 'x\nssh host' --allow-empty",)),
 )
 
+# the read-only card of a runtime whose member returns its report as its final message (final_report()): qargi publishes the message and writes the
+# manifest, so the member writes nothing, OUT and TMP included, and nothing it is told to do needs a write. The runtime holds it, not the guard.
+FINAL = (
+    ("Class read-only (a barrier, not a sandbox):", (), ()),
+    ("Read what the review needs; write nothing, not even in OUT or TMP: qargi writes OUT/report.md and OUT/manifest.json for you.", (), ()),
+    ("Your final message is the report, published as OUT/report.md when the run ends: make it the whole report, in the read-only shape of "
+     "output-format.md, ending with its verdict line.", (), ()),
+    ("Do not run the whole suite, only the checks covering what you review; a check that writes files is a write too: name it in the report as not run.",
+     (), ()),
+    ("Read BASE with `git show BASE_SHA:PATH` and `git diff BASE_SHA`, and a patch as text: nothing can be applied.", ("git show abc123:PATH", "git diff abc123"), ()),
+    ("A write that is refused is not to be worked round: say in the report what it stopped.", (), ()),
+)
+MEMBER_TABLES = {"write": WRITE, "read-only": READ_ONLY, "final": FINAL}
+
 
 def paths_of(run=None):
     """The paths of a prepared run, or the words that stand for them."""
@@ -127,20 +151,66 @@ def fill(text, p):
     return text
 
 
-def member_table(cls):
-    return READ_ONLY if cls == "read-only" else WRITE
+def member_table(kind):
+    """The rows of a member card: kind is a class (write, read-only) or final, the read-only card of a runtime that publishes the final message."""
+    return MEMBER_TABLES.get(kind, WRITE)
 
 
-def member_text(cls, p):
-    t = member_table(cls)
+def member_text(kind, p):
+    t = member_table(kind)
     return "\n".join(fill(t[0][0], p) if i == 0 else "- " + fill(row[0], p) for i, row in enumerate(t))
 
 
-def probes(cls, p=None):
-    """{"allowed": [...], "refused": [...]}: the commands the card of class cls stands on, paths filled in (the words CLONE, OUT, TMP, RUN without p)."""
+def probes(kind, p=None):
+    """{"allowed": [...], "refused": [...]}: the commands the card of kind (a class, or final) stands on, paths filled in (the words CLONE, OUT, TMP, RUN without p)."""
     p = p or paths_of()
-    rows = member_table(cls)
+    rows = member_table(kind)
     return {"allowed": [fill(c, p) for r in rows for c in r[1]], "refused": [fill(c, p) for r in rows for c in r[2]]}
+
+
+def class_strings(items, cls):
+    """Every string of an argv-like list that a member of class cls is started with: the strings of an {"if": NAME, "then": [...]} group (it may
+    hold), and of a {"class": C, "then": [...]} group only when C is cls. Anything that is not of that shape adds nothing (lib/local_run.py refuses it)."""
+    for it in items if isinstance(items, list) else ():
+        if isinstance(it, str):
+            yield it
+        elif isinstance(it, dict) and isinstance(it.get("then"), list) and ("if" in it or it.get("class") == cls):
+            yield from class_strings(it["then"], cls)
+
+
+def final_report(doc, cls):
+    """True when a runtime definition starts a member of class cls as a command whose arguments (dispatch.argv, and dispatch.class_argv for the class:
+    a list is the read-only class's, an object has a list per class) name {final_message}: qargi local run then publishes the member's last message
+    as OUT/report.md, and for a read-only run writes OUT/manifest.json as well (lib/local_run.py)."""
+    disp = doc.get("dispatch") if isinstance(doc, dict) else None
+    if not isinstance(disp, dict) or disp.get("mode") != "command":
+        return False
+    extra = disp.get("class_argv")
+    if isinstance(extra, list):
+        extra = extra if cls == "read-only" else []
+    elif isinstance(extra, dict):
+        extra = extra.get(cls)
+    return any(FINAL_MESSAGE in s for s in list(class_strings(disp.get("argv"), cls)) + list(class_strings(extra, cls)))
+
+
+def runtime_doc(runtime, project=None):
+    """The definition of a local runtime as the project composes it (the one qargi local run starts the member from); Exit 1 when it cannot be read."""
+    if not NAME_RE.fullmatch(runtime):
+        raise Exit(2, "qargi: %s is not a runtime name\n%s\n" % (runtime, USAGE))
+    if project is not None and not NAME_RE.fullmatch(project):
+        raise Exit(2, "qargi: %s is not a project name\n%s\n" % (project, USAGE))
+    import provider as P
+    try:
+        return P.compose(runtime, "local", project or None)["definition"]
+    except P.ProviderError as e:
+        raise Exit(1, "qargi: the local runtime %s cannot be read, so the card of its run cannot be chosen: %s\n" % (runtime, e)) from e
+
+
+def member_kind(cls, runtime=None, project=None):
+    """The member card of a class on a runtime (None: no runtime known): final for a read-only class whose runtime publishes the final message, else the class."""
+    if cls == "read-only" and runtime and final_report(runtime_doc(runtime, project), cls):
+        return "final"
+    return cls
 
 
 # ---------------------------------------------------------------------------------------------------------------------------- the lead card
@@ -273,20 +343,36 @@ def role_class(role):
     return "read-only" if R.role_class(role) == "read-only" else "write"
 
 
-def card(role, project=None, run=None, root=None, state=None):
-    """{role, class, card, words, chars, project, run, members_stale}: the card of a role."""
+def card(role, project=None, run=None, root=None, state=None, runtime=None):
+    """{role, class, card, words, chars, project, run, members_stale}: the card of a role. runtime: the local runtime a member's run is prepared for
+    (run-card), whose definition, composed for project, chooses the read-only card (member_kind()); None for the card of the class alone."""
     cls = role_class(role)
     stale = None
     if cls == "lead":
         text, stale = lead_text(root, project, state)
     else:
-        text = member_text(cls, paths_of(run))
+        text = member_text(member_kind(cls, runtime, project), paths_of(run))
     return {"role": role, "class": cls, "card": text, "words": words(text), "chars": len(text), "project": project, "run": os.path.abspath(run) if run else None,
             "members_stale": {"as_of": stale[0], "members": stale[1]} if stale else None}
 
 
+def run_card(args):
+    """run-card ROLE RUN [RUNTIME [PROJECT]]: the card prepare writes into the task block (an empty RUNTIME or PROJECT is none)."""
+    if not 2 <= len(args) <= 4 or not args[0] or not args[1]:
+        raise Exit(2, "qargi: %s\n" % USAGE)
+    role, run = args[0], args[1]
+    runtime = args[2] if len(args) > 2 and args[2] else None
+    project = args[3] if len(args) > 3 and args[3] else None
+    if role == "lead":
+        raise Exit(2, "qargi: run-card is the card of a member's run, and the lead has none\n%s\n" % USAGE)
+    sys.stdout.write(card(role, project, run, runtime=runtime)["card"] + "\n")
+    return 0
+
+
 def main(argv):
     args = list(argv)
+    if args and args[0] == "run-card":
+        return run_card(args[1:])
     if not args or args[0] != "card":
         raise Exit(2, "qargi: %s\n" % USAGE)
     args.pop(0)

@@ -13,6 +13,7 @@ ROOT = os.path.dirname(TESTS)
 LIB = os.path.join(ROOT, "lib")
 BIN = os.path.join(ROOT, "bin", "qargi")
 GOLD = os.path.join(TESTS, "golden", "rolecard")
+FINAL_GOLD = os.path.join(TESTS, "fixtures", "rolecard")                     # the golden card of a read-only run on a runtime that publishes the final message
 sys.path.insert(0, LIB)
 sys.path.insert(0, TESTS)
 import rolecard as RC  # noqa: E402
@@ -29,14 +30,14 @@ def run(args, **kw):
     return subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, **kw)
 
 
-def golden(case, name, text):
-    path = os.path.join(GOLD, name)
+def golden(case, name, text, gold=GOLD):
+    path = os.path.join(gold, name)
     if os.environ.get("UPDATE_GOLDEN"):
-        os.makedirs(GOLD, exist_ok=True)
+        os.makedirs(gold, exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:
             f.write(text + "\n")
     with open(path, encoding="utf-8") as f:
-        case.assertEqual(f.read(), text + "\n", "the card differs from tests/golden/rolecard/%s (UPDATE_GOLDEN=1 rewrites it)" % name)
+        case.assertEqual(f.read(), text + "\n", "the card differs from %s (UPDATE_GOLDEN=1 rewrites it)" % os.path.relpath(path, ROOT))
 
 
 def live_root():
@@ -72,6 +73,75 @@ class Cards(unittest.TestCase):
         state = os.path.join(self.t, "state")
         write_states(state, "acme", "2026-11-21T10:00:00Z", {"forge": ["STALE"], "scribe": ["DRIFT", "STALE"], "ok": []})
         golden(self, "lead-live-stale.txt", RC.card("lead", project="acme", root=root, state=state)["card"])
+        golden(self, "read-only-final.txt", RC.card("review", runtime="codex")["card"], FINAL_GOLD)
+
+    def test_a_read_only_run_whose_runtime_publishes_the_final_message_is_told_so_and_to_write_nothing(self):
+        """The shipped command runtime returns a read-only member's report as its final message, and its read-only member may write nothing (lib/local_run.py,
+        its contract addendum): a card that tells it to write OUT/report.md, to use `qargi local report` or to copy into TMP tells it what cannot be done."""
+        text = RC.card("review", runtime="codex")["card"]
+        for need in ("Your final message is the report, published as OUT/report.md", "write nothing, not even in OUT or TMP", "qargi writes OUT/report.md and OUT/manifest.json",
+                     "Do not run the whole suite", "not run", "git show BASE_SHA:PATH", "git diff BASE_SHA", "ending with its verdict line"):
+            self.assertIn(need, text)
+        for gone in ("write only OUT", "The report is OUT/report.md", "qargi local report", "--from NAME", "file tool", "TMP/", "TMPDIR", "cp -a", "git -C", "clone", "[code]"):
+            self.assertNotIn(gone, text)
+        self.assertEqual(RC.card("review", runtime="codex")["class"], "read-only")
+
+    def test_the_card_of_a_guard_held_or_unknown_runtime_and_every_write_card_is_the_card_of_the_class(self):
+        for runtime in (None, "claude-code"):
+            self.assertEqual(RC.card("review", runtime=runtime)["card"], RC.card("review")["card"], runtime)
+        for runtime in (None, "claude-code", "codex"):
+            for role in ("build", "write", "test"):
+                self.assertEqual(RC.card(role, runtime=runtime)["card"], RC.card("build")["card"], (role, runtime))
+        self.assertEqual(RC.card("lead", runtime="codex")["card"], RC.card("lead")["card"], "the lead card has no runtime")
+
+    def test_the_choice_is_read_from_the_dispatch_of_the_definition(self):
+        cmd = lambda argv, **kw: {"dispatch": dict({"mode": "command", "argv": argv}, **kw)}
+        cases = (
+            ({}, "read-only", False), (None, "read-only", False), ({"dispatch": "x"}, "read-only", False),
+            ({"dispatch": {"mode": "in-session", "argv": ["x", "-o", "{final_message}"]}}, "read-only", False),
+            (cmd(["x", "-o", "{final_message}"]), "read-only", True), (cmd(["x", "-o", "{final_message}"]), "write", True),
+            (cmd(["x", "--last={final_message}"]), "read-only", True),
+            (cmd(["x"]), "read-only", False), (cmd("x -o {final_message}"), "read-only", False),
+            (cmd(["x", {"class": "write", "then": ["-o", "{final_message}"]}]), "read-only", False),
+            (cmd(["x", {"class": "write", "then": ["-o", "{final_message}"]}]), "write", True),
+            (cmd(["x", {"class": "read-only", "then": [{"if": "model", "then": ["-o", "{final_message}"]}]}]), "read-only", True),
+            (cmd(["x", {"if": "model", "then": ["-o", "{final_message}"]}]), "read-only", True),
+            (cmd(["x", {"if": "model", "then": "-o {final_message}"}]), "read-only", False),
+            (cmd(["x"], class_argv=["-o", "{final_message}"]), "read-only", True), (cmd(["x"], class_argv=["-o", "{final_message}"]), "write", False),
+            (cmd(["x"], class_argv={"read-only": ["-o", "{final_message}"]}), "read-only", True),
+            (cmd(["x"], class_argv={"read-only": ["-o", "{final_message}"]}), "write", False),
+            (cmd(["x"], class_argv={"write": ["-o", "{final_message}"]}), "read-only", False),
+            (cmd(["x"], class_argv="-o {final_message}"), "read-only", False),
+        )
+        for doc, cls, want in cases:
+            self.assertIs(RC.final_report(doc, cls), want, (doc, cls))
+        with open(os.path.join(LIB, "providers", "codex.json"), encoding="utf-8") as f:
+            self.assertTrue(RC.final_report(json.load(f), "read-only"), "the shipped command runtime names the final message")
+        with open(os.path.join(LIB, "providers", "claude-code.json"), encoding="utf-8") as f:
+            self.assertFalse(RC.final_report(json.load(f), "read-only"), "the runtime held by the guard's hook does not")
+
+    def test_the_definition_is_the_one_the_project_composes(self):
+        """member_kind reads the runtime through provider.compose with the project, as qargi local run does: an extension the project enabled is in it."""
+        seen = []
+
+        def compose(name, surface, project=None, **kw):
+            seen.append((name, surface, project))
+            return {"definition": {"dispatch": {"mode": "command", "argv": ["x", "-o", "{final_message}"]}}}
+        import provider as P
+        final = RC.member_text("final", RC.paths_of())
+        with mock.patch.object(P, "compose", compose):
+            self.assertEqual(RC.card("review", project="acme", runtime="other")["card"], final)
+        self.assertEqual(seen, [("other", "local", "acme")])
+
+    def test_a_runtime_that_cannot_be_read_is_an_error_not_the_card_of_the_class(self):
+        with self.assertRaises(RC.Exit) as e:
+            RC.card("review", runtime="nosuch")
+        self.assertEqual(e.exception.code, 1)
+        self.assertIn("the local runtime nosuch cannot be read", e.exception.message)
+        for bad in ("Bad", "../x", "x" * 60):
+            with self.assertRaises(RC.Exit) as e:
+                RC.card("review", runtime=bad)
+            self.assertEqual(e.exception.code, 2, bad)
 
     def test_a_card_is_the_same_for_every_role_of_its_class_and_names_the_run_paths_when_given_one(self):
         for role in ("build", "write", "test"):
@@ -95,6 +165,7 @@ class Cards(unittest.TestCase):
         for role, cls in (("build", "write"), ("review", "read-only"), ("lead", "lead")):
             c = RC.card(role)
             self.assertLessEqual(c["words"], RC.CEILING[cls], (role, c["words"]))
+        self.assertLessEqual(RC.card("review", runtime="codex")["words"], RC.CEILING["final"])
         state = os.path.join(self.t, "state")
         write_states(state, "acme", "2026-11-21T10:00:00Z", {"member%d" % i: ["STALE"] for i in range(40)})
         c = RC.card("lead", project="acme", state=state)
@@ -126,7 +197,7 @@ class Cards(unittest.TestCase):
     def test_a_card_names_no_runtime(self):
         root = live_root()
         self.addCleanup(shutil.rmtree, root, True)
-        for text in (RC.card("build")["card"], RC.card("review")["card"], RC.card("lead", root=root)["card"]):
+        for text in (RC.card("build")["card"], RC.card("review")["card"], RC.card("review", runtime="codex")["card"], RC.card("lead", root=root)["card"]):
             self.assertIsNone(re.search(r"(?i)claude|codex|anthropic|openai|gemini|cursor|copilot", text), text)
 
     def test_a_line_waits_for_its_code_to_be_live(self):
@@ -208,8 +279,8 @@ class Commands(unittest.TestCase):
         return re.findall(r"`([^`\n]+)`", text)
 
     def test_every_git_or_cp_command_on_a_card_is_a_probe(self):
-        for role, cls in (("build", "write"), ("review", "read-only")):
-            card = RC.card(role)["card"]
+        for role, cls, runtime in (("build", "write", None), ("review", "read-only", None), ("review", "final", "codex")):
+            card = RC.card(role, runtime=runtime)["card"]
             p = RC.probes(cls)
             known = set(p["allowed"]) | set(p["refused"])
             for span in self.spans(card):
@@ -223,7 +294,7 @@ class Commands(unittest.TestCase):
     def test_every_qargi_command_on_a_card_is_in_the_command_table(self):
         root = live_root()
         self.addCleanup(shutil.rmtree, root, True)
-        for text in (RC.card("build")["card"], RC.card("review")["card"], RC.card("lead", root=root)["card"]):
+        for text in (RC.card("build")["card"], RC.card("review")["card"], RC.card("review", runtime="codex")["card"], RC.card("lead", root=root)["card"]):
             for span in self.spans(text):
                 m = re.match(r"qargi ([a-z][a-z-]*)(?: ([a-z][a-z-]*))?", span)
                 if not m:
@@ -236,7 +307,7 @@ class Commands(unittest.TestCase):
     def test_no_line_of_a_card_reads_as_a_line_of_the_task_block(self):
         root = live_root()
         self.addCleanup(shutil.rmtree, root, True)
-        for text in (RC.card("build")["card"], RC.card("review")["card"], RC.card("lead", root=root)["card"]):
+        for text in (RC.card("build")["card"], RC.card("review")["card"], RC.card("review", runtime="codex")["card"], RC.card("lead", root=root)["card"]):
             for line in text.split("\n"):
                 self.assertIsNone(SCOPE_LINE.match(line), line)
                 self.assertIsNone(TB_LINE.match(line), line)
@@ -311,6 +382,15 @@ class GuardBothWays(unittest.TestCase):
 
     def test_the_write_card(self):
         self.both_ways("build", "write", (("clone", ""), ("tmp", "")))
+
+    def test_the_final_card_shows_only_reads_that_the_guard_lets_through_too(self):
+        """The final card is held by its runtime, not by the guard: it calls nothing refused, and the reads it shows are lawful under the guard's read-only class as well."""
+        p = self.fixture("review", "read-only")
+        probes = RC.probes("final", p)
+        self.assertEqual(probes["refused"], [])
+        self.assertTrue(probes["allowed"])
+        for cmd in probes["allowed"]:
+            self.assertIsNone(self.judge(cmd, p["clone"], "read-only"), cmd)
 
     def test_every_variable_the_read_only_card_names_is_one_the_guard_refuses_to_assign(self):
         """The card names PATH, HOME, TMPDIR, GIT_*, LD_*, BASH_*, PYTHONPATH and NODE_OPTIONS: the guard's own table (RESTRICTED_ENV and its prefixes) holds each, so the
@@ -468,6 +548,39 @@ class Cli(unittest.TestCase):
             r = run(PY + [os.path.join(LIB, "rolecard.py")] + args)
             self.assertEqual((r.returncode, r.stdout), (code, ""), args)
             self.assertIn(words, r.stderr, args)
+
+    def test_run_card_is_the_card_of_the_run_on_its_runtime(self):
+        """run-card ROLE RUN [RUNTIME [PROJECT]], prepare's call: the card with the run's paths, chosen by the runtime; an empty RUNTIME or PROJECT is none."""
+        t = tempfile.mkdtemp(prefix="runcard.")
+        self.addCleanup(shutil.rmtree, t, True)
+        run_dir = os.path.join(t, "qargi.abc123")
+        os.makedirs(os.path.join(run_dir, "clone"))
+        rc = lambda *a: run(PY + [os.path.join(LIB, "rolecard.py"), "run-card"] + list(a))
+        for args, want in (((), RC.card("review", run=run_dir)), (("",), RC.card("review", run=run_dir)), (("", ""), RC.card("review", run=run_dir)),
+                           (("claude-code",), RC.card("review", run=run_dir)), (("codex",), RC.card("review", run=run_dir, runtime="codex")),
+                           (("codex", ""), RC.card("review", run=run_dir, runtime="codex"))):
+            r = rc("review", run_dir, *args)
+            self.assertEqual((r.returncode, r.stdout, r.stderr), (0, want["card"] + "\n", ""), args)
+        self.assertIn("Your final message is the report", rc("review", run_dir, "codex").stdout)
+        self.assertEqual(rc("build", run_dir, "codex").stdout, RC.card("build", run=run_dir)["card"] + "\n")
+        for args, code, words in ((["review"], 2, "usage:"), ([], 2, "usage:"), (["", run_dir], 2, "usage:"), (["review", ""], 2, "usage:"),
+                                  (["review", run_dir, "codex", "p", "x"], 2, "usage:"), (["lead", run_dir], 2, "the lead has none"),
+                                  (["review", run_dir, "Bad"], 2, "not a runtime name"), (["review", run_dir, "codex", "Bad/x"], 2, "not a project name"),
+                                  (["nobody", run_dir], 1, "no role named nobody"), (["review", "/nonexistent-run-dir"], 1, "is not a run directory"),
+                                  (["review", run_dir, "nosuch"], 1, "the local runtime nosuch cannot be read")):
+            r = rc(*args)
+            self.assertEqual((r.returncode, r.stdout), (code, ""), args)
+            self.assertIn(words, r.stderr, args)
+
+    def test_a_read_only_role_of_the_owner_gets_the_final_card_on_such_a_runtime(self):
+        d = os.path.join(os.environ["QARGI_CONF"], "roles", "auditor")
+        os.makedirs(d)
+        with open(os.path.join(d, "role.json"), "w") as f:
+            json.dump({"class": "read-only", "description": "x"}, f)
+        with open(os.path.join(d, "ROLE.md"), "w") as f:
+            f.write("# Role: auditor\n")
+        self.addCleanup(shutil.rmtree, d, True)
+        self.assertEqual(RC.card("auditor", runtime="codex")["card"], RC.card("review", runtime="codex")["card"])
 
 
 
