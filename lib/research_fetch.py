@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The one fetcher of research and discovery: a GET over https to a host that a source of catalog/sources.json lists, from this
-process (http.client over ssl, standard library only), never by a program that reads a configuration of its own.
+process (its own bounded HTTP/1.1 over ssl, standard library only), never by a program that reads a configuration of its own.
 
 Rules, each before the request it guards:
 
@@ -10,7 +10,7 @@ Rules, each before the request it guards:
   pattern of its placeholder (PLACEHOLDERS) and percent-encoded whole. The values are the typed terms of a record and identifiers a
   source returned; nothing else has a placeholder, so a need, a project, a path or a branch cannot be put into a request. The only
   headers are Host, a fixed generic User-Agent that names no version, host, user or project, and Accept. No cookie, no credential,
-  no proxy: http.client reads no proxy variable, no netrc, no curlrc and no other file of the user, and the trust store is the
+  no proxy: the client reads no proxy variable, no netrc, no curlrc and no other file of the user, and the trust store is the
   system's compiled default (ssl.get_default_verify_paths, the openssl_* paths: SSL_CERT_FILE and SSL_CERT_DIR are not read).
 - Per hop: the URL is https on port 443 with no user, password or fragment, and its host is one of the `hosts` of the source
   (exact names); else research-host-not-listed, and that host receives no request. The host is then looked up within what is left
@@ -19,8 +19,9 @@ Rules, each before the request it guards:
 - Redirects are followed here, never by the transport, at most REDIRECTS_MAX: a Location is read against the URL it answered,
   and the hop it names is judged by the same rules before a request is made to it.
 - Budget per operation (Budget): REQUESTS_MAX requests, BYTES_MAX bytes in all and BODY_MAX per body, SECONDS from the first
-  request. A request over the count, a body over its limit or a clock past the end raises OverBudget(limit) and nothing more is
-  fetched; the caller marks what it did not reach unknown.
+  request. Bytes are counted as they are read, header and failed answers included, and one deadline (the operation's end, or
+  REQUEST_SECONDS) bounds each request from its connect to its last byte. A request over the count, bytes or a body over their limit
+  or a clock past the end raises OverBudget(limit) and nothing more is fetched; the caller marks what it did not reach unknown.
 - Log: one JSON line per request in STATE/research/fetch.log (mode 600; ts, source, url, status, bytes, sha256 of the body), and a
   line without a URL for a hop that was refused before its request. The URL of a hop a redirect named is logged by its sha256 only
   (url_sha256, with the hop's number): a source chose it, and its query may carry a credential. A Location that does not parse is
@@ -28,14 +29,16 @@ Rules, each before the request it guards:
 
 A transport is injected by code (the tests pass a fake that logs every request): no environment variable selects a program or
 relaxes a rule. The interface: addresses(host, port, timeout) -> [address text] (TransportError when the name does not resolve), and
-request(host, port, addresses, target, headers, timeout, limit) -> (status, location or None, body bytes of at most limit + 1)
-(TransportError on a network or protocol failure). HttpsTransport is the transport of production.
+request(host, port, addresses, target, headers, deadline, limit, charge) -> (status, location or None, body bytes of at most limit + 1)
+(TransportError on a network or protocol failure): deadline is an absolute time.monotonic() that bounds the whole request, header and
+body, and charge(n) is called with every count of bytes read as they arrive (it raises OverBudget past the budget), so a request that
+fails is charged what it read. HttpsTransport is the transport of production: a small HTTP/1.1 client of its own (no http.client),
+whose header block, lines, chunk sizes and trailers are bounded.
 
 Library: load_sources, check_sources, build_url, Budget, Fetcher (url, get), HttpsTransport, address_range. Errors: packs_origin.Refused (a rule,
 rendered by lib/refusal.py), Failed (a page that did not answer), OverBudget (the budget is spent), SourcesError (catalog/sources.json is
 not of its form). Standard library only."""
 import hashlib
-import http.client
 import ipaddress
 import json
 import os
@@ -207,6 +210,17 @@ class Budget:
             raise OverBudget("requests")
         self.made += 1
 
+    def deadline(self):
+        """The time.monotonic() by which the next request must be done: the operation's end or REQUEST_SECONDS from now."""
+        self.need_time()
+        return time.monotonic() + min(self.left(), REQUEST_SECONDS)
+
+    def charge(self, n):
+        """Count n bytes read (a header, a body, or part of one that then failed); OverBudget once all of them pass the total."""
+        self.bytes += n
+        if self.bytes > self.total:
+            raise OverBudget("bytes")
+
     def limit(self):
         """(the most bytes the next body may have, the limit it is held to: body or bytes)."""
         rest = self.total - self.bytes
@@ -243,11 +257,111 @@ def address_range(text):
 
 # ---------------------------------------------------------------------------------------------------------------- the transport
 
-class _Pinned(http.client.HTTPConnection):
-    """An HTTP connection over a socket that is already connected (to a checked address) and wrapped: it never connects by itself."""
+STATUS_RE = re.compile(rb"^HTTP/1\.[01] ([1-5][0-9][0-9])(?: [\x20-\x7e\t]*)?$")
+CHUNK_RE = re.compile(rb"^[0-9A-Fa-f]{1,8}$")    # a chunk size: hex, no sign, at most 8 digits (under 4 GiB)
+LENGTH_RE = re.compile(rb"^[0-9]{1,15}$")
+LINE_MAX = 8192                     # a status, header, chunk size or trailer line
+HEADERS_MAX = 100                   # header (or trailer) lines of one response
+HEAD_MAX = 64 * 1024                # the header block of one response
 
-    def connect(self):
-        raise TransportError("connect")
+
+class _Wire:
+    """The reading side of one connection, under one absolute deadline (time.monotonic): before each recv the socket's timeout is set
+    to what is left, and every byte read is charged (charge(n), which may raise OverBudget) as it arrives, whatever happens after."""
+
+    def __init__(self, sock, deadline, charge):
+        self.sock, self.deadline, self.charge = sock, deadline, charge
+        self.buf = bytearray()
+        self.eof = False
+        self.read = 0
+
+    def _fill(self):
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            raise TransportError("timeout")
+        try:
+            self.sock.settimeout(left)
+            data = self.sock.recv(CHUNK)
+        except socket.timeout:
+            raise TransportError("timeout")
+        except (OSError, ssl.SSLError):
+            raise TransportError("timeout" if time.monotonic() >= self.deadline else "protocol")
+        if not data:
+            if time.monotonic() >= self.deadline:
+                raise TransportError("timeout")    # the timer shut the connection at the deadline
+            self.eof = True
+            return
+        self.read += len(data)
+        self.charge(len(data))
+        self.buf += data
+
+    def line(self, most=LINE_MAX):
+        """One line without its CRLF (or LF); TransportError when it is longer than most or the answer ends first."""
+        while True:
+            i = self.buf.find(b"\n")
+            if i >= 0:
+                if i > most:
+                    raise TransportError("protocol")
+                out = bytes(self.buf[:i])
+                del self.buf[:i + 1]
+                return out[:-1] if out.endswith(b"\r") else out
+            if len(self.buf) > most:
+                raise TransportError("protocol")
+            if self.eof:
+                raise TransportError("protocol")
+            self._fill()
+
+    def take(self, n):
+        """Up to n bytes (fewer only at the end of the answer)."""
+        while len(self.buf) < n and not self.eof:
+            self._fill()
+        out = bytes(self.buf[:n])
+        del self.buf[:n]
+        return out
+
+
+def _headers(wire):
+    """{lower-case name: value} of a header block, bounded in lines and bytes; a name seen twice keeps its first value, except that a
+    second Content-Length or Transfer-Encoding is a protocol failure."""
+    out, total = {}, 0
+    for _ in range(HEADERS_MAX + 1):
+        line = wire.line()
+        total += len(line) + 2
+        if total > HEAD_MAX:
+            raise TransportError("protocol")
+        if not line:
+            return out
+        name, sep, value = line.partition(b":")
+        if not sep or not re.fullmatch(rb"[!#$%&'*+.^_`|~0-9A-Za-z-]+", name):
+            raise TransportError("protocol")
+        key = name.decode("ascii").lower()
+        if key in out and key in ("content-length", "transfer-encoding"):
+            raise TransportError("protocol")
+        out.setdefault(key, value.strip())
+    raise TransportError("protocol")
+
+
+def _chunked(wire, limit):
+    """The body of a chunked answer, at most limit + 1 bytes: a chunk size is hex of at most 8 digits (no sign, no space, extensions
+    after ';' ignored), each chunk is read only up to what the limit leaves, and the trailers are bounded like headers."""
+    body = bytearray()
+    while True:
+        size = wire.line(256).split(b";", 1)[0].strip()
+        if not CHUNK_RE.fullmatch(size):
+            raise TransportError("protocol")
+        n = int(size, 16)
+        if n == 0:
+            _headers(wire)
+            return bytes(body)
+        want = min(n, limit + 1 - len(body))
+        part = wire.take(want)
+        if len(part) < want:
+            raise TransportError("protocol")
+        body += part
+        if len(body) > limit:
+            return bytes(body)
+        if wire.line(2) != b"":
+            raise TransportError("protocol")
 
 
 class HttpsTransport:
@@ -297,52 +411,89 @@ class HttpsTransport:
             raise TransportError("lookup")
         return sorted({info[4][0] for info in infos})
 
-    def request(self, host, port, addresses, target, headers, timeout, limit):
-        """(status, Location or None, at most limit + 1 bytes of the body) of GET target at the first of addresses that connects."""
-        end = time.monotonic() + timeout
+    def request(self, host, port, addresses, target, headers, deadline, limit, charge):
+        """(status, Location or None, at most limit + 1 bytes of the body) of GET target at the first of addresses that connects. One
+        absolute deadline (time.monotonic) bounds the connect, the TLS handshake, the header and the body: each step and each recv is
+        given what is left of it, and a timer shuts the connection down at the deadline whatever step it is in. Every byte read is
+        charged (charge(n)) as it arrives, also when the request then fails. HTTP/1.1 with Connection: close; a body is read by its
+        Content-Length, by bounded chunks (Transfer-Encoding chunked, nothing else) or to the end. TransportError on a failure."""
+        def left():
+            rest = deadline - time.monotonic()
+            if rest <= 0:
+                raise TransportError("timeout")
+            return rest
         sock = None
         for addr in addresses:
             try:
-                sock = self.connect(addr, port, max(end - time.monotonic(), 0.001))
+                sock = self.connect(addr, port, left())
                 break
             except OSError:
                 continue
         if sock is None:
-            raise TransportError("connect")
+            raise TransportError("timeout" if time.monotonic() >= deadline else "connect")
+        guard = sock.dup()                    # the same connection: shutting it down ends a read in any step, TLS included
+        timer = threading.Timer(max(deadline - time.monotonic(), 0), _shut, (guard,))
+        timer.daemon = True
+        timer.start()
         try:
             try:
-                sock.settimeout(max(end - time.monotonic(), 0.001))
+                sock.settimeout(left())
                 sock = self.wrap(sock, host)
+            except TransportError:
+                raise
             except (OSError, ssl.SSLError):
-                raise TransportError("tls")
-            conn = _Pinned(host, port, timeout=timeout)
-            conn.sock = sock
+                raise TransportError("timeout" if time.monotonic() >= deadline else "tls")
+            head = "GET %s HTTP/1.1\r\n%sConnection: close\r\n\r\n" % (target, "".join("%s: %s\r\n" % kv for kv in headers))
             try:
-                conn.putrequest("GET", target, skip_host=True, skip_accept_encoding=True)
-                for k, v in headers:
-                    conn.putheader(k, v)
-                conn.endheaders()
-                resp = conn.getresponse()
-                status = resp.status
-                location = resp.getheader("Location")
-                body = bytearray()
-                while len(body) <= limit:         # each read is bounded by the socket's timeout, and the loop by the end
-                    if time.monotonic() >= end:
-                        raise TransportError("timeout")
-                    chunk = resp.read(min(CHUNK, limit + 1 - len(body)))
-                    if not chunk:
-                        break
-                    body += chunk
-                return status, location, bytes(body)
-            except socket.timeout:
-                raise TransportError("timeout")
-            except (OSError, http.client.HTTPException, ssl.SSLError):
+                sock.settimeout(left())
+                sock.sendall(head.encode("ascii"))
+            except (OSError, ssl.SSLError, UnicodeError):
+                raise TransportError("timeout" if time.monotonic() >= deadline else "protocol")
+            wire = _Wire(sock, deadline, charge)
+            m = STATUS_RE.fullmatch(wire.line())
+            if not m:
                 raise TransportError("protocol")
+            status = int(m.group(1))
+            hdrs = _headers(wire)
+            location = hdrs.get("location")
+            location = location.decode("latin-1") if location is not None else None
+            te, cl = hdrs.get("transfer-encoding"), hdrs.get("content-length")
+            if status < 200 or status in (204, 304):
+                body = b""
+            elif te is not None:
+                if te.lower() != b"chunked":
+                    raise TransportError("protocol")
+                body = _chunked(wire, limit)
+            elif cl is not None:
+                if not LENGTH_RE.fullmatch(cl):
+                    raise TransportError("protocol")
+                n = int(cl)
+                body = wire.take(min(n, limit + 1))
+                if len(body) < min(n, limit + 1):
+                    raise TransportError("protocol")
+            else:
+                body = bytearray()
+                while len(body) <= limit:
+                    part = wire.take(min(CHUNK, limit + 1 - len(body)))
+                    if not part:
+                        break
+                    body += part
+                body = bytes(body)
+            return status, location, body
         finally:
-            try:
-                sock.close()
-            except OSError:
-                pass
+            timer.cancel()
+            for s_ in (sock, guard):
+                try:
+                    s_.close()
+                except OSError:
+                    pass
+
+
+def _shut(sock):
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
 
 
 # ---------------------------------------------------------------------------------------------------------------- the fetcher
@@ -452,19 +603,25 @@ class Fetcher:
             self.budget.take_request()
             most, which = self.budget.limit()
             headers = [("Host", host), ("User-Agent", USER_AGENT), ("Accept", ACCEPT)]
+            got = [0]
+
+            def charge(n):
+                got[0] += n
+                self.budget.charge(n)
             try:
-                status, location, body = self.transport.request(host, PORT, addrs, target, headers,
-                                                                min(REQUEST_SECONDS, max(self.budget.left(), 0.001)), most)
+                status, location, body = self.transport.request(host, PORT, addrs, target, headers, self.budget.deadline(), most, charge)
             except TransportError as e:
-                self._write_log(dict(named, source=source_id, status="error", reason=e.reason, bytes=0))
+                self._write_log(dict(named, source=source_id, status="error", reason=e.reason, bytes=got[0]))
                 if self.budget.left() <= 0:
                     raise OverBudget("seconds")
                 raise Failed(e.reason)
+            except OverBudget:
+                self._write_log(dict(named, source=source_id, status="over-budget", bytes=got[0]))
+                raise
             body = bytes(body)
-            self._write_log(dict(named, source=source_id, status=status, bytes=len(body), sha256=hashlib.sha256(body).hexdigest()))
+            self._write_log(dict(named, source=source_id, status=status, bytes=got[0], sha256=hashlib.sha256(body).hexdigest()))
             if len(body) > most:
                 raise OverBudget(which)
-            self.budget.bytes += len(body)
             self.budget.need_time()
             if status in REDIRECTS:
                 if not location:

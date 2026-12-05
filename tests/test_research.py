@@ -7,7 +7,7 @@ runs the transport of production with a connect and a wrap the test gives in cod
 records every header line, while a curlrc, a netrc, proxy variables and a curl first on PATH are set up to show themselves if read.
 Run: python3 tests/test_research.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import hashlib, http.server, io, json, os, pty, select, shutil, socket, stat, subprocess, sys, tempfile, threading, unittest
+import hashlib, http.server, io, json, os, pty, select, shutil, socket, stat, subprocess, sys, tempfile, threading, time, unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -78,12 +78,13 @@ class FakeTransport:
         self.lookups.append(host)
         return list(self.addrs.get(host, [PUBLIC]))
 
-    def request(self, host, port, addresses, target, headers, timeout, limit):
+    def request(self, host, port, addresses, target, headers, deadline, limit, charge):
         u = "https://%s%s" % (host, target)
         self.log.append({"url": u, "headers": list(headers), "addresses": list(addresses), "port": port})
         if self.clock:
             self.clock.t += self.step
         status, location, body = self.table.get(u, (404, None, b'{"message": "Not Found"}'))
+        charge(len(body[:limit + 1]))
         return status, location, body[:limit + 1]
 
 
@@ -545,7 +546,7 @@ class Boundary(Base):
         self.assertEqual(page.status, 200)
         self.assertEqual(page.body, fixture("repo.json"))
         self.assertEqual(len(got), 1)
-        self.assertEqual(got[0], [("Host", "api.github.com"), ("User-Agent", RF.USER_AGENT), ("Accept", RF.ACCEPT)])
+        self.assertEqual(got[0], [("Host", "api.github.com"), ("User-Agent", RF.USER_AGENT), ("Accept", RF.ACCEPT), ("Connection", "close")])
         with self.assertRaises(BlockingIOError):
             proxy.accept()                   # nothing came to the proxy
         self.assertFalse(os.path.exists(marker), "no curl was run")
@@ -568,9 +569,142 @@ class Boundary(Base):
         port = lsock.getsockname()[1]
         transport = RF.HttpsTransport(connect=lambda addr, p, timeout: socket.create_connection(("127.0.0.1", port), timeout=timeout),
                                       wrap=lambda sock, host: sock)
-        status, location, body = transport.request("api.github.com", 443, [PUBLIC], "/x", [("Host", "api.github.com")], 10, 1000)
+        charged = []
+        status, location, body = transport.request("api.github.com", 443, [PUBLIC], "/x", [("Host", "api.github.com")],
+                                                   time.monotonic() + 10, 1000, charged.append)
         self.assertEqual(status, 200)
         self.assertEqual(len(body), 1001)
+        self.assertLessEqual(sum(charged), 1001 + RF.CHUNK + 200, "it stops reading at the limit")
+
+
+class Transport(Base):
+    """The transport of production against a local server that the test scripts byte by byte, through a connect and a wrap given in
+    code (plain TCP on the loopback address)."""
+
+    def serve(self, script):
+        """Start a one-connection server that reads the request, then runs script(conn); -> the transport that reaches it."""
+        lsock = socket.socket()
+        lsock.bind(("127.0.0.1", 0))
+        lsock.listen(1)
+        self.addCleanup(lsock.close)
+        done = threading.Event()
+        self.addCleanup(done.set)
+
+        def run():
+            try:
+                conn, _ = lsock.accept()
+            except OSError:
+                return
+            try:
+                conn.recv(65536)
+                script(conn, done)
+            except OSError:
+                pass                         # the client stopped reading and closed
+            finally:
+                conn.close()
+        threading.Thread(target=run, daemon=True).start()
+        port = lsock.getsockname()[1]
+        return RF.HttpsTransport(connect=lambda addr, p, timeout: socket.create_connection(("127.0.0.1", port), timeout=timeout),
+                                 wrap=lambda sock, host: sock)
+
+    def get(self, transport, limit=100000, seconds=10):
+        charged = []
+        try:
+            got = transport.request("api.github.com", 443, [PUBLIC], "/x", [("Host", "api.github.com")], time.monotonic() + seconds,
+                                    limit, charged.append)
+            return got, sum(charged), None
+        except RF.TransportError as e:
+            return None, sum(charged), e.reason
+
+    @staticmethod
+    def dribble(prefix):
+        """A script that sends prefix, then one byte at a time, each well within any socket timeout, until stopped."""
+        def script(conn, done):
+            conn.sendall(prefix)
+            while not done.wait(0.02):
+                conn.sendall(b"x")
+        return script
+
+    @staticmethod
+    def stall(prefix, rest):
+        """A script that sends prefix, says nothing for 3 seconds (or until the test ends), then sends rest: a client that keeps its
+        deadline has given up by then; one that waits for its socket's own timeout gets the whole answer."""
+        def script(conn, done):
+            conn.sendall(prefix)
+            if not done.wait(3):
+                conn.sendall(rest)
+        return script
+
+    def test_a_silent_source_is_left_at_the_deadline(self):
+        for prefix, rest in ((b"HTTP/1.1 200 OK\r\n", b"Content-Length: 2\r\n\r\nok"),
+                             (b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nok", b"ok")):
+            with self.subTest(prefix=prefix):
+                got, charged, reason = self.get(self.serve(self.stall(prefix, rest)), seconds=0.5)
+                self.assertEqual(reason, "timeout")
+                self.assertIsNone(got)
+
+    def test_one_deadline_bounds_the_header(self):
+        got, charged, reason = self.get(self.serve(self.dribble(b"HTTP/1.1 200 OK\r\nX-Slow: ")), seconds=0.5)
+        self.assertEqual(reason, "timeout")
+        self.assertGreater(charged, 0, "what was read is charged")
+
+    def test_one_deadline_bounds_the_body(self):
+        got, charged, reason = self.get(self.serve(self.dribble(b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n")), seconds=0.5)
+        self.assertEqual(reason, "timeout")
+
+    def test_a_failed_answer_is_charged_what_it_read(self):
+        def script(conn, done):
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 5000\r\n\r\n" + b"y" * 3000)
+        got, charged, reason = self.get(self.serve(script))
+        self.assertEqual(reason, "protocol")
+        self.assertGreaterEqual(charged, 3000)
+        # through the fetcher: the budget and the log count it
+        budget = RF.Budget()
+        f = RF.Fetcher(SOURCES[0], verb=R.VERB, transport=self.serve(script), budget=budget)
+        with self.assertRaises(RF.Failed):
+            f.get("github", url("github", "repo", owner="example-org", repo="files-server"))
+        self.assertGreaterEqual(budget.bytes, 3000)
+        with open(os.path.join(self.state, "research", "fetch.log")) as fh:
+            self.assertGreaterEqual(json.loads(fh.readlines()[-1])["bytes"], 3000)
+        # and the total ends the run while the bytes come in, not after
+        budget = RF.Budget(total=2000)
+        f = RF.Fetcher(SOURCES[0], verb=R.VERB, transport=self.serve(script), budget=budget)
+        with self.assertRaises(RF.OverBudget) as cm:
+            f.get("github", url("github", "repo", owner="example-org", repo="files-server"))
+        self.assertEqual(cm.exception.limit, "bytes")
+
+    def test_chunked_answers_are_bounded(self):
+        def answer(chunks):
+            def script(conn, done):
+                conn.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" + chunks)
+            return script
+        got, _, reason = self.get(self.serve(answer(b"5\r\nhello\r\n6;ext=1\r\n world\r\n0\r\nX-T: 1\r\n\r\n")))
+        self.assertIsNone(reason)
+        self.assertEqual(got[2], b"hello world")
+        for bad in (b"-5\r\nhello\r\n0\r\n\r\n", b"+5\r\nhello\r\n0\r\n\r\n", b"FFFFFFFFFFFF\r\nx\r\n",
+                    b"5 HOSTILE\r\nhello\r\n", b"0x5\r\nhello\r\n", b"5\r\nhelloXX0\r\n\r\n", b"5\r\nhel"):
+            with self.subTest(bad=bad):
+                got, _, reason = self.get(self.serve(answer(bad)))
+                self.assertEqual(reason, "protocol")
+        # a huge chunk is read only up to the limit
+        def huge(conn, done):
+            conn.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nFFFFFFF\r\n" + b"z" * 5000)
+        got, charged, reason = self.get(self.serve(huge), limit=1000)
+        self.assertIsNone(reason)
+        self.assertEqual(len(got[2]), 1001)
+        for te in (b"gzip, chunked", b"gzip", b"chunked, chunked"):
+            with self.subTest(te=te):
+                got, _, reason = self.get(self.serve(lambda conn, done, te=te: conn.sendall(
+                    b"HTTP/1.1 200 OK\r\nTransfer-Encoding: " + te + b"\r\n\r\n0\r\n\r\n")))
+                self.assertEqual(reason, "protocol")
+
+    def test_a_header_block_is_bounded(self):
+        many = b"".join(b"X-%d: y\r\n" % i for i in range(RF.HEADERS_MAX + 5))
+        for head in (b"HTTP/1.1 200 OK\r\n" + many + b"\r\n", b"HTTP/1.1 200 OK\r\nX: " + b"a" * (RF.LINE_MAX + 10) + b"\r\n\r\n",
+                     b"HTTP/9 200 OK\r\n\r\n", b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\nhello"):
+            with self.subTest(head=head[:40]):
+                got, _, reason = self.get(self.serve(lambda conn, done, head=head: conn.sendall(head)))
+                self.assertEqual(reason, "protocol")
 
 
 class Cli(Base):
