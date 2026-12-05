@@ -71,7 +71,8 @@ the command, in a shell's string, or where an interpreter such as `sed` or `perl
 its script; after the `--` that ends the options of a program and script written out it is a file name, so
 `parallel sed -n 1p -- {} :::: list` runs; the replacement strings `--plus`, `--rpl` and the like define are refused), and the `-c` string of a shell behind `xargs -I` with each line the
 command shows on its input in place of the replacement string. More than 256 combinations of `parallel`'s values, or
-more than 200 lines into `xargs -I`, are refused rather than read in part.
+more than 200 distinct replacement values (input lines, a repeated line counted once) into `xargs -I`, are refused
+rather than read in part.
 
 A program handed to an interpreter as text (`perl -e`, `ruby -e`, `python -c`, an `awk` program, a `sed` script) is
 read for the commands it runs (`system`, backticks, a pipe, `subprocess`, awk's `system()` and `|`, sed's `e`), each
