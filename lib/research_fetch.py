@@ -9,9 +9,12 @@ Rules, each before the request it guards:
 - What may be sent: a URL is built from a template of its source, and each value put into it is checked against the strict
   pattern of its placeholder (PLACEHOLDERS) and percent-encoded whole. The values are the typed terms of a record and identifiers a
   source returned; nothing else has a placeholder, so a need, a project, a path or a branch cannot be put into a request. The only
-  headers are Host, a fixed generic User-Agent that names no version, host, user or project, and Accept. No cookie, no credential,
-  no proxy: the client reads no proxy variable, no netrc, no curlrc and no other file of the user, and the trust store is the
-  system's compiled default (ssl.get_default_verify_paths, the openssl_* paths: SSL_CERT_FILE and SSL_CERT_DIR are not read).
+  headers are Host, a fixed generic User-Agent that names no version, host, user or project, and Accept (and Connection: close). No
+  cookie, no credential, no proxy: the client reads no proxy variable, no netrc and no curlrc. The CA locations it passes to
+  load_verify_locations are the compiled defaults (the openssl_cafile and openssl_capath of ssl.get_default_verify_paths), never the
+  paths SSL_CERT_FILE or SSL_CERT_DIR name, though python's ssl module looks at those variables when it reports the defaults. TLS runs
+  in this process, so OpenSSL reads its own configuration when it starts here, under the caller's environment (OPENSSL_CONF
+  included): research is the lead's verb, run in the lead's environment, and is not isolated from it.
 - Per hop: the URL is https on port 443 with no user, password or fragment, and its host is one of the `hosts` of the source
   (exact names); else research-host-not-listed, and that host receives no request. The host is then looked up within what is left
   of the budget; every address it gives must be public (packs_origin.public_address), else research-address-refused, and nothing
@@ -365,8 +368,8 @@ def _chunked(wire, limit):
 
 
 class HttpsTransport:
-    """The transport of production. resolve is socket.getaddrinfo, connect socket.create_connection and wrap the TLS of the system's
-    default trust store with the host name checked, unless a caller gives others in code (the tests give a connect and a wrap that
+    """The transport of production. resolve is socket.getaddrinfo, connect socket.create_connection and wrap TLS (1.2 or newer) with the
+    compiled default CA locations and the host name checked, unless a caller gives others in code (the tests give a connect and a wrap that
     reach a plain local server, to see what is sent)."""
 
     def __init__(self, resolve=None, connect=None, wrap=None):
@@ -381,7 +384,7 @@ class HttpsTransport:
             ctx.minimum_version = ssl.TLSVersion.TLSv1_2
             ctx.check_hostname = True
             ctx.verify_mode = ssl.CERT_REQUIRED
-            paths = ssl.get_default_verify_paths()   # the compiled defaults: openssl_cafile and openssl_capath, not SSL_CERT_FILE or SSL_CERT_DIR
+            paths = ssl.get_default_verify_paths()   # passed on: openssl_cafile and openssl_capath, never the paths SSL_CERT_FILE or SSL_CERT_DIR name
             cafile = paths.openssl_cafile if paths.openssl_cafile and os.path.isfile(paths.openssl_cafile) else None
             capath = paths.openssl_capath if paths.openssl_capath and os.path.isdir(paths.openssl_capath) else None
             if not cafile and not capath:
