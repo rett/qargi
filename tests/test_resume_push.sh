@@ -24,7 +24,7 @@ G
 REALGIT=$(command -v git); export REALGIT
 cat > "$T/bin/git" <<'S'
 #!/usr/bin/env bash
-case " $* " in *" push -q --atomic "*) case "${PUSH_MODE:-}" in lie) "$REALGIT" "$@"; exit 1;; fail) exit 1;; esac;; esac
+case " $* " in *" push --porcelain --no-progress --atomic "*) case "${PUSH_MODE:-}" in lie) "$REALGIT" "$@"; exit 1;; fail) exit 1;; esac;; esac
 exec "$REALGIT" "$@"
 S
 chmod +x "$T/bin/gh" "$T/bin/git"; export PATH=$T/bin:$PATH

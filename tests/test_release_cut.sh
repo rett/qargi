@@ -305,7 +305,7 @@ before=$(snap); out=$(QARGI_LEAD='not an id' $REL plan 0.2.0 --date 2026-03-04 -
 
 # a finish that was cut off after its push resumes under the cut token: the approving lead completes it, a second lead is refused with nothing changed
 mkdir -p "$T/shim"; RG=$(command -v git)
-printf '#!/usr/bin/env bash\ncase " $* " in *" push -q --atomic "*) [ -z "${PUSH_LIE:-}" ] || { "%s" "$@"; exit 1; };; esac\nexec "%s" "$@"\n' "$RG" "$RG" > "$T/shim/git"; chmod +x "$T/shim/git"
+printf '#!/usr/bin/env bash\ncase " $* " in *" push --porcelain --no-progress --atomic "*) [ -z "${PUSH_LIE:-}" ] || { "%s" "$@"; exit 1; };; esac\nexec "%s" "$@"\n' "$RG" "$RG" > "$T/shim/git"; chmod +x "$T/shim/git"
 mk cutres with-origin
 out=$(asa plan 0.2.0 --date 2026-03-04 2>&1); ct=$(tok <<<"$out"); asa plan 0.2.0 --date 2026-03-04 --plan "$ct" --approved "ship it" >/dev/null 2>&1
 asa start 0.2.0 --plan "$ct" >/dev/null 2>&1; asa push 0.2.0 --plan "$ct" >/dev/null 2>&1
@@ -722,7 +722,7 @@ wait_until '[ -e "$T/dmark" ]' 10 && kill -TERM "$dpid"; : > "$T/dgo"; wait "$dp
 mk d5 with-origin
 rstart 0.2.0 --date 2026-03-04 >/dev/null 2>&1 || no "(setup) start d5"
 : > "$T/gh.log"; before=$(dsnap); $REL push 0.2.0 --dry-run >"$T/do" 2>"$T/de"; rc=$?
-[ "$rc" = 0 ] && [ "$(lastline)" = "dry-run: 0 would refuse; nothing was changed" ] && grep -q "^invalidated by: project, branch, head$" "$T/do" && [ "$before" = "$(dsnap)" ] && ! grep -q "pr create" "$T/gh.log" && [ -z "$(git -C "$O" for-each-ref refs/heads/release)" ] \
+[ "$rc" = 0 ] && [ "$(lastline)" = "dry-run: 0 would refuse; nothing was changed" ] && grep -q "^invalidated by: project, branch, head, push-dest$" "$T/do" && [ "$before" = "$(dsnap)" ] && ! grep -q "pr create" "$T/gh.log" && [ -z "$(git -C "$O" for-each-ref refs/heads/release)" ] \
   && ok "push --dry-run: the plan, what invalidates it, '0 would refuse'; nothing is pushed, no pull request is created, nothing changed" || no "push dry run: rc=$rc $(cat "$T/do" "$T/de")"
 pt=$(tok < "$T/do"); [ "$pt" = "$($REL push 0.2.0 | tok)" ] && ok "the token of the dry run is the plain plan's" || no "push dry token"
 before=$(dsnap); $REL push 0.2.0 --dry-run --plan "$pt" >"$T/do" 2>"$T/de"; rc=$?

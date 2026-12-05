@@ -107,7 +107,7 @@ grep -q "origin develop: .*(same)" <<<"$out" && ! grep -Eq "local is [0-9]+ ahea
 # --- a finish cut off after its push, and cut off again while it is resumed, ends on the refs origin has
 commit_on develop late.txt; $REL verify 0.3.0 >/dev/null 2>&1; rstart 0.3.0 --date 2026-01-03 --allow-empty-notes && rpush 0.3.0
 t=$($REL finish 0.3.0 | tok); d0=$(rev "$R" develop)
-DIE_AFTER="push -q --atomic" DIE_FLAG=$T/die-a $REL finish 0.3.0 --plan "$t" --approved go >/dev/null 2>&1; rc=$?
+DIE_AFTER="push --porcelain --no-progress --atomic" DIE_FLAG=$T/die-a $REL finish 0.3.0 --plan "$t" --approved go >/dev/null 2>&1; rc=$?
 rec=$T/s/finish-intent/app-release-0.3.0.json
 nd=$(rev "$O" refs/heads/develop); nm=$(rev "$O" refs/heads/master)
 [ $rc != 0 ] && [ -e "$T/die-a" ] && [ "$nd" != "$d0" ] && [ "$(rev "$R" develop)" = "$d0" ] && [ -f "$rec" ] \

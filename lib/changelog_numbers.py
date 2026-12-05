@@ -4,8 +4,8 @@
 A project opts in with the answer release.changelog.numbered: true. Under the unreleased heading of its changelog (the answer
 release.changelog.unreleased, default "## [Unreleased]"; the section runs to the next heading of that level or above), an item is a line that
 starts with a number, a dot and a space ("12. text") or with "- ", the number, a dot and a space ("- 12. text"); its continuation lines are the
-lines up to the next item. Lines inside a fenced code block and indented lines are not items. Two branches that each add "item 5" leave two items
-numbered 5 after they are merged: that is a duplicate.
+lines up to the next item. Lines inside a fenced code block (read as the headings are: release_layout.lines_outside_fences) and indented lines
+are not items. Two branches that each add "item 5" leave two items numbered 5 after they are merged: that is a duplicate.
 
 Renumbering gives the items consecutive numbers in file order, starting at the number of the first item, and only when a number is duplicated. A
 cross-reference "(item N)" inside the section follows the item it means: with a duplicated N, the nearest item numbered N at or before the line that
@@ -30,7 +30,6 @@ import release_layout as RL  # noqa: E402
 
 ITEM_RE = re.compile(r"^(- )?(\d+)\. ")
 REF_RE = re.compile(r"\(item (\d+)\)")
-FENCE_RE = re.compile(r"^ {0,3}(```|~~~)")
 
 
 def write_whole(path, text):
@@ -68,13 +67,17 @@ def section(text, template):
 
 
 def items(lines):
-    """[(line index, number)] of the items in the lines of a section."""
-    out, fenced = [], False
+    """[(line index, number)] of the items in the lines of a section. Only the lines outside fenced code blocks count, read as the changelog's headings
+    are read (RL.lines_outside_fences: a fence is closed only by the same character, at least as many, and one opened in a list item or block quote
+    ends with it)."""
+    at, pos = {}, 0
     for i, l in enumerate(lines):
-        if FENCE_RE.match(l):
-            fenced = not fenced
-            continue
-        m = None if fenced else ITEM_RE.match(l)
+        at[pos] = i
+        pos += len(l) + 1
+    out = []
+    for line in RL.lines_outside_fences("\n".join(lines)):
+        i = at[line.start()]
+        m = ITEM_RE.match(lines[i])
         if m:
             out.append((i, int(m.group(2))))
     return out

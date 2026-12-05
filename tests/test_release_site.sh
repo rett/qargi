@@ -34,6 +34,17 @@ chk "site.config under the built folder"    1 '.repo.detached=["gh-pages"] | .si
 chk "site: an unknown key"                  1 '.repo.detached=["gh-pages"] | .site={enabled:true, out:"docs"}'
 chk "site: not an object"                   1 '.site=true'
 
+# --- set-release rewrites the site.json whole or not at all: under a file size limit (RLIMIT_FSIZE, ulimit -f 1: 1 KiB) that the new text passes, the file is as
+# it was, no temporary file is left and the command exits 1 naming the file (a write in place emptied the file first and left it cut short); without the limit the
+# new file has the release and keeps the mode of the file it replaces
+SJ=$T/sj; mkdir -p "$SJ"; jq -n '{release: "0.1.0", title: "demo", pad: ("x" * 3000)}' > "$SJ/site.json"; chmod 640 "$SJ/site.json"; cp "$SJ/site.json" "$T/sj.orig"
+out=$( (trap '' XFSZ; ulimit -f 1; exec python3 -I "$ROOT/lib/release_site.py" set-release "$SJ/site.json" 0.2.0) 2>&1); rc=$?
+[ $rc = 1 ] && cmp -s "$SJ/site.json" "$T/sj.orig" && grep -q "could not write .*site.json" <<<"$out" && [ -z "$(find "$SJ" -name '.qargi-*')" ] \
+  && ok "set-release under a file size limit: site.json is as it was, no temporary file is left, and the command says it could not write it" \
+  || no "set-release under RLIMIT_FSIZE: rc=$rc $out; $(wc -c < "$SJ/site.json") bytes; $(ls -A "$SJ")"
+python3 -I "$ROOT/lib/release_site.py" set-release "$SJ/site.json" 0.2.0 && [ "$(jq -r .release "$SJ/site.json")" = 0.2.0 ] && [ "$(stat -c %a "$SJ/site.json")" = 640 ] \
+  && [ "$(jq -r .pad "$SJ/site.json")" = "$(jq -r .pad "$T/sj.orig")" ] && ok "set-release writes the release into site.json and keeps its mode" || no "set-release: $(stat -c %a "$SJ/site.json") $(jq -c .release "$SJ/site.json")"
+
 # --- a repository: 0.5.0 on master with the tool's lib (the site generator reads its commands.py), develop ahead with a change; an orphan
 # gh-pages with the hand pages; the main checkout rests on the parking branch
 R=$T/sitepub; git init -q -b master "$R"
@@ -154,7 +165,7 @@ P2=$(git -C "$R" rev-parse gh-pages)
 ! grep -q "^push it with:\|^preview it before you push" "$T/o" && ok "it prints no push command and no preview hint any more" || no "old hints: $(cat "$T/o")"
 # the push is journaled once it has been made (verb release:site, from what origin had to the new commit, with the origin's URL), so a run prepared before it verifies after it
 jn=$(jq -c --arg o "$P1" --arg n "$P2" 'select(.verb == "release:site" and .ref == "refs/heads/gh-pages" and .remote == "origin" and .old == $o and .new == $n)' "$T/s/ref-journal.jsonl" 2>/dev/null | wc -l)
-[ "$jn" = 1 ] && grep -q "^journaled the push of gh-pages to origin (${P1:0:7} to ${P2:0:7}), so a run prepared before it still verifies" "$T/o" && ok "with an origin the push is journaled after it is made: origin's value to the new commit, verb release:site" || no "push journal ($jn): $(grep journal "$T/o"; tail -3 "$T/s/ref-journal.jsonl")"
+[ "$jn" = 1 ] && grep -q "^journaled the push of gh-pages to origin (${P1:0:7} to ${P2:0:7}, as the push reported it; origin's one push address is its fetch address, which the line names), so a run prepared before it still verifies" "$T/o" && ok "with an origin the push is journaled after it is made: origin's value to the new commit, verb release:site" || no "push journal ($jn): $(grep journal "$T/o"; tail -3 "$T/s/ref-journal.jsonl")"
 [ "$(jq -c 'select(.verb == "release:site") | has("ahead")' "$T/s/ref-journal.jsonl" | sort -u | paste -sd' ')" = false ] && ok "no release:site line carries an \"ahead\" field: not the push, not the move of the branch" || no "ahead field: $(grep release:site "$T/s/ref-journal.jsonl")"
 # origin does not answer and the push fails: nothing is journaled for it, the message does not say it was (it does not promise what it cannot know), the commit stays on the local branch,
 # the verb says so and prints the manual push command, and exits non-zero
@@ -208,7 +219,7 @@ out=$($REL site 0.6.0 2>&1) && no "a missing site.config was used" || { grep -q 
 # (a bare repository under $T). A failure of the site step does not undo the release, makes finish exit non-zero and names the retry; the retry with the cut token works.
 printf '#!/usr/bin/env bash\necho "$*" >> "%s/gh.log"\ncase "$*" in *"pr create"*) echo https://example.net/acme/x/pull/1;; *"release view"*) echo "release not found" >&2; exit 1;; esac\n' "$T" > "$T/gh"; chmod +x "$T/gh"; export QARGI_GH=$T/gh
 mkdir -p "$T/shim"; RG=$(command -v git)
-printf '#!/usr/bin/env bash\ncase " $* " in *" push -q --atomic "*) [ -z "${PUSH_LIE:-}" ] || { "%s" "$@"; exit 1; };; esac\nexec "%s" "$@"\n' "$RG" "$RG" > "$T/shim/git"; chmod +x "$T/shim/git"
+printf '#!/usr/bin/env bash\ncase " $* " in *" push --porcelain --no-progress --atomic "*) [ -z "${PUSH_LIE:-}" ] || { "%s" "$@"; exit 1; };; esac\nexec "%s" "$@"\n' "$RG" "$RG" > "$T/shim/git"; chmod +x "$T/shim/git"
 mkcut() { # NAME [broken]: a repository with the site branch and a bare origin that has master, develop and the site branch; the project's answers; develop verified
   R=$T/$1; O=$T/$1-origin.git; git init -q -b master "$R"
   cp -r "$ROOT/lib" "$R/lib"; cp "$ROOT/LICENSE" "$ROOT/README.md" "$R/"; echo 0.5.0 > "$R/VERSION"
@@ -549,7 +560,7 @@ out=$(PATH=$T/shim6:$PATH $REL site 0.6.0 --plan "$t" --approved "record the bui
 # the git update-ref that holds the site branch is killed (SIGKILL: a jq in front of the real one kills it while the record is written), so it leaves the branch's lock
 # file: the run ends with its record written and says so; the next run says that the recorded holder has ended, and that the lock file is removed only once every git
 # command that writes to the repository has stopped and only if it is still there (another writer may hold that path by then); it never removes it itself; once it is
-# removed the verb runs again
+# removed the verb runs again. Both say that the record of the killed hold stays until the next hold of the branch replaces it, and the next hold does
 jq 'del(.done.site)' "$CRH" > "$T/x.json" && mv "$T/x.json" "$CRH"
 LK=$R/.git/refs/heads/gh-pages.lock; mkdir -p "$T/shim10"
 cat > "$T/shim10/jq" <<EOF
@@ -564,12 +575,13 @@ out=$($REL site 0.6.0 2>&1); t=$(tok <<<"$out")
 out=$(PATH=$T/shim10:$PATH $REL site 0.6.0 --plan "$t" --approved "record the build" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(cutstate)" = "start:done finish:done site:done" ] && [ -e "$LK" ] && grep -qF "the hold of gh-pages ended abnormally and left its lock file '$LK'" <<<"$out" \
   && grep -qF "Stop every git command that writes to $R; then, if the lock file is still there, remove it (rm -- '$LK')" <<<"$out" \
-  && ok "a hold whose git is killed: the record is written, and the run says the lock file was left" || no "hold killed: rc=$rc $out; $(cutstate); lock $(ls "$LK" 2>&1)"
+  && HR=$(find "$T/s" -maxdepth 1 -name 'site-hold-cutrechead-*.json') && [ -n "$HR" ] && grep -qF ". The record of this hold, $HR, stays until the next hold of gh-pages replaces it" <<<"$out" \
+  && ok "a hold whose git is killed: the record is written, and the run says the lock file was left and that the hold's record stays until the next hold replaces it" || no "hold killed: rc=$rc $out; $(cutstate); lock $(ls "$LK" 2>&1)"
 out=$($REL site 0.6.0 2>&1); rc=$?
 [ $rc = 1 ] && [ -e "$LK" ] && grep -qF "gh-pages is locked by '$LK': the release site that held it (git update-ref, process " <<<"$out" && grep -qF ") has ended without removing it" <<<"$out" \
   && grep -qF "Stop every git command that writes to $R; then, if the lock file is still there, remove it (rm -- '$LK') and run this again" <<<"$out" \
-  && ! grep -q "no live process" <<<"$out" && ! grep -q "plan token" <<<"$out" \
-  && ok "the next run says the recorded holder of the lock has ended and removes it only after every git writer has stopped, and leaves it" || no "stale lock, next run: rc=$rc $out; lock $(ls "$LK" 2>&1)"
+  && ! grep -q "no live process" <<<"$out" && ! grep -q "plan token" <<<"$out" && grep -qF "run this again. The record of that hold, ${HR:-?}, stays until the next hold of gh-pages replaces it" <<<"$out" \
+  && ok "the next run says the recorded holder of the lock has ended and removes it only after every git writer has stopped, and leaves it, and that the record stays until the next hold replaces it" || no "stale lock, next run: rc=$rc $out; lock $(ls "$LK" 2>&1)"
 # the hold record is the branch's own: a run for another site branch, which has no lock, leaves the record of gh-pages alone, so gh-pages is still reported with its
 # recorded holder afterwards
 CPJ=$T/c/projects/cutrechead.json; cp "$CPJ" "$T/cutrechead.json.keep"; git -C "$R" branch docs-site "$S1"
@@ -583,6 +595,62 @@ out=$($REL site 0.6.0 2>&1); rc=$?
 rm -f "$LK"
 out=$($REL site 0.6.0 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "already the build of 0.6.0: nothing to commit" <<<"$out" && ok "once the lock is removed the verb runs again" || no "after removing the lock: rc=$rc $out"
+# the record of the killed hold is still there (nothing but a hold replaces it); the next run that holds gh-pages (the record-only retry, with the step pending again)
+# writes its own record in its place while it holds the branch (a jq in front of the real one copies the record while cut_done writes the step), and its release
+# removes it
+KP=$(jq -r '.pid // empty' "${HR:-/nonexistent}" 2>/dev/null)
+jq 'del(.done.site)' "$CRH" > "$T/x.json" && mv "$T/x.json" "$CRH"; mkdir -p "$T/shim13"; rm -f "$T/hold.seen"
+cat > "$T/shim13/jq" <<EOF
+#!/usr/bin/env bash
+case "\$*" in *'.done[\$s] = '*) cp "${HR:-/nonexistent}" "$T/hold.seen" 2>/dev/null;; esac
+exec "$RJ" "\$@"
+EOF
+chmod +x "$T/shim13/jq"
+out=$($REL site 0.6.0 2>&1); t=$(tok <<<"$out")
+out=$(PATH=$T/shim13:$PATH $REL site 0.6.0 --plan "$t" --approved "record the build" 2>&1); rc=$?
+[ $rc = 0 ] && [[ $KP =~ ^[0-9]+$ ]] && [ -s "$T/hold.seen" ] && SP2=$(jq -r .pid "$T/hold.seen") && [[ $SP2 =~ ^[0-9]+$ ]] && [ "$SP2" != "$KP" ] \
+  && [ "$(jq -r .lock "$T/hold.seen")" = "$LK" ] && [ ! -e "$HR" ] && [ ! -e "$HR.tmp" ] && [ ! -e "$LK" ] && [ "$(cutstate)" = "start:done finish:done site:done" ] \
+  && ok "the record of a killed hold stays until the next hold of the branch replaces it with its own, and that hold's release removes it" \
+  || no "record of a killed hold replaced: rc=$rc $out; killed $KP, seen $(cat "$T/hold.seen" 2>&1); $(find "$T/s" -maxdepth 1 -name 'site-hold-*'); $(cutstate)"
+# a build of its own plan with no origin records the site step of a pending local cut for the commit it made, held there until the record is written, as the
+# record-only retry holds the head it built: another run that moves the branch right after the commit (a git in front of the real one moves it once the
+# commit's update-ref is done) leaves the step pending, and the verb refuses (plan-stale, site-head) with nothing recorded; without such a move a jq in front of
+# the real one tries to move it while cut_done writes the record, and fails
+mkcut cutbuildhold; git -C "$R" remote remove origin
+CPLAN=$($REL plan 0.6.0 --date 2026-04-01 2>&1); CT=$(tok <<<"$CPLAN")
+$REL plan 0.6.0 --date 2026-04-01 --plan "$CT" --approved "a local site" >/dev/null 2>&1
+$REL start 0.6.0 --plan "$CT" >/dev/null 2>&1; $REL verify 0.6.0 >/dev/null 2>&1; $REL finish 0.6.0 --plan "$CT" >/dev/null 2>&1
+CRB=$T/s/release/cutbuildhold-0.6.0.cut.json; S1=$(git -C "$R" rev-parse gh-pages)
+[ "$(cutstate)" = "start:done finish:done site:pending" ] || no "(setup) the cut of cutbuildhold with no origin: $(cutstate)"
+mkdir -p "$T/shim11" "$T/shim12"
+cat > "$T/shim11/git" <<EOF
+#!/usr/bin/env bash
+"$RG" "\$@"; rc=\$?
+case " \$* " in *" update-ref refs/heads/gh-pages "*)
+  if [ "\$rc" = 0 ]; then c=\$("$RG" -C "$R" rev-parse gh-pages); n=\$("$RG" -C "$R" commit-tree -p "\$c" -m "Site: another run" "\$c^{tree}"); "$RG" -C "$R" update-ref refs/heads/gh-pages "\$n" "\$c"; echo "\$n" > "$T/moved.to"; fi;;
+esac
+exit "\$rc"
+EOF
+cat > "$T/shim12/jq" <<EOF
+#!/usr/bin/env bash
+case "\$*" in *'.done[\$s] = '*) c=\$("$RG" -C "$R" rev-parse gh-pages); n=\$("$RG" -C "$R" commit-tree -p "\$c" -m "Site: another run" "\$c^{tree}"); "$RG" -C "$R" update-ref refs/heads/gh-pages "\$n" "\$c" 2>/dev/null; echo "\$?" > "$T/hold.rc";; esac
+exec "$RJ" "\$@"
+EOF
+chmod +x "$T/shim11/git" "$T/shim12/jq"
+out=$($REL site 0.6.0 2>&1); t=$(tok <<<"$out"); rm -f "$T/moved.to"
+out=$(PATH=$T/shim11:$PATH $REL site 0.6.0 --plan "$t" --approved "build the site" 2>&1); rc=$?
+MV=$(cat "$T/moved.to" 2>/dev/null)
+[ $rc = 1 ] && [ -n "$MV" ] && grep -q "plan-stale" <<<"$out" && grep -q "moved: site-head" <<<"$out" && grep -q "^qargi: gh-pages is at ${MV:0:7}, not at [0-9a-f]\{7\}, the commit this run made (another run moved it after it was read): the site step of the cut $CT of 0.6.0 stays pending, and nothing was recorded (qargi release site 0.6.0 plans it again for the branch as it is now)\$" <<<"$out" \
+  && [ "$(jq -c '.done.site' "$CRB")" = null ] && [ "$(git -C "$R" rev-parse gh-pages)" = "$MV" ] && [ ! -e "$R/.git/refs/heads/gh-pages.lock" ] \
+  && ok "a build with no origin does not record the site step of the local cut when another run moved the site branch after its commit: refused (plan-stale, site-head), nothing recorded" \
+  || no "build with no origin, branch moved after the commit: rc=$rc $out; $(cutstate); gh-pages $(git -C "$R" rev-parse gh-pages)"
+git -C "$R" update-ref refs/heads/gh-pages "$S1"; rm -f "$T/hold.rc"
+out=$($REL site 0.6.0 2>&1); t=$(tok <<<"$out")
+out=$(PATH=$T/shim12:$PATH $REL site 0.6.0 --plan "$t" --approved "build the site" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(cutstate)" = "start:done finish:done site:done" ] && [ "$(git -C "$R" log -1 --format=%s gh-pages)" = "Site: built from release 0.6.0" ] \
+  && [ -s "$T/hold.rc" ] && [ "$(cat "$T/hold.rc")" != 0 ] && [ ! -e "$R/.git/refs/heads/gh-pages.lock" ] && [ -z "$(find "$T/s" -maxdepth 1 -name 'site-hold-cutbuildhold-*')" ] \
+  && ok "a build with no origin holds the site branch at its commit while it records the step: another run cannot move it meanwhile, and the lock and the hold record are gone after it" \
+  || no "build with no origin holding the branch: rc=$rc $out; $(cutstate); gh-pages $(git -C "$R" log -1 --format='%h %s' gh-pages); move rc $(cat "$T/hold.rc" 2>/dev/null)"
 # the retry under the cut that finds the build there already and on origin ("nothing to commit") records the site step for the head it read before the build, and holds it
 # there as the record-only retry does: a move of the branch during the build leaves the step pending (plan-stale, site-head), and a move while the record is written fails
 mkcut cutnchead; cutrun
@@ -622,7 +690,7 @@ $REL finish 0.6.0 --plan "$CT" >/dev/null 2>&1
 git -C "$R" worktree add -q "$T/backwt" gh-pages && git -C "$T/backwt" rm -q site/pages/broken.md && git -C "$T/backwt" commit -q -m "Site: drop the broken page" && git -C "$R" worktree remove "$T/backwt"
 git init -q --bare "$T/cutback-other.git"; git -C "$R" remote set-url origin "$T/cutback-other.git"
 mkdir -p "$T/shim3"
-printf '#!/usr/bin/env bash\n"%s" "$@"; rc=$?\ncase " $* " in *" push --no-follow-tags -q origin "*) [ "$rc" != 0 ] || "%s" -C "%s" remote set-url origin "%s";; esac\nexit $rc\n' "$RG" "$RG" "$R" "$O" > "$T/shim3/git"; chmod +x "$T/shim3/git"
+printf '#!/usr/bin/env bash\n"%s" "$@"; rc=$?\ncase " $* " in *" push --porcelain --no-progress --no-follow-tags origin "*) [ "$rc" != 0 ] || "%s" -C "%s" remote set-url origin "%s";; esac\nexit $rc\n' "$RG" "$RG" "$R" "$O" > "$T/shim3/git"; chmod +x "$T/shim3/git"
 out=$($REL site 0.6.0 2>&1); t=$(tok <<<"$out")
 out=$(PATH=$T/shim3:$PATH $REL site 0.6.0 --plan "$t" --approved "push it elsewhere" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(git -C "$T/cutback-other.git" rev-parse gh-pages)" = "$(git -C "$R" rev-parse gh-pages)" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$G0" ] && [ "$(git -C "$R" remote get-url origin)" = "$O" ] \
@@ -661,15 +729,18 @@ GP=$(git -C "$R" rev-parse gh-pages)
   && ok "a journal that cannot be written: the push is made, the warning is printed, and the verb says the push could not be journaled, not that it was" || no "journal append failure: rc=$rc $(cat "$T/o")"
 [ "$(jq -c 'select(.verb == "release:site" and .project == "jfail" and has("remote"))' "$T/s/ref-journal.jsonl" 2>/dev/null | grep -c . || true)" = 0 ] && ok "(and no line of that push is in the journal)" || no "a journal line of the push exists: $(grep '"project":"jfail"' "$T/s/ref-journal.jsonl")"
 
-# origin is not asked (its fetch address does not answer) but takes the push (its push address works): the line starts at the remote-tracking ref and the message says that origin was not asked
+# origin is not asked (its fetch address does not answer) but takes the push (its push address works): a journal line names the fetch address, which is not where the
+# push went, so none is written, and the verb says why and promises nothing about a run prepared before it
 mkcut unasked
 git -C "$R" config remote.origin.pushurl "$O"; git -C "$R" remote set-url origin "$T/nowhere.git"
 out=$($REL site 0.5.0 2>&1); t=$(tok <<<"$out")
 $REL site 0.5.0 --plan "$t" --approved go > "$T/o" 2>&1; rc=$?
 GP=$(git -C "$R" rev-parse gh-pages)
-[ $rc = 0 ] && [ "$GP" != "$G0" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GP" ] && grep -q "^journaled the push of gh-pages to origin (${G0:0:7} to ${GP:0:7}) from the remote-tracking ref: origin was not asked (" "$T/o" && ! grep -q "so a run prepared before it still verifies" "$T/o" \
-  && ok "origin that does not answer but takes the push: the push is journaled from the remote-tracking ref, and the message says origin was not asked and promises nothing more" || no "unasked: rc=$rc $(cat "$T/o")"
-[ "$(jq -c --arg o "$G0" --arg n "$GP" 'select(.verb == "release:site" and .project == "unasked" and has("remote") and .old == $o and .new == $n)' "$T/s/ref-journal.jsonl" | wc -l)" = 1 ] && ok "(and the line is there)" || no "the journal line of the unasked push: $(grep unasked "$T/s/ref-journal.jsonl")"
+[ $rc = 0 ] && [ "$GP" != "$G0" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GP" ] \
+  && grep -q "^the push of gh-pages to origin is not journaled (origin's push address is not its fetch address, which a journal line names, so the line would not stand for the repository the push went to): a run prepared before the push will not verify and must be prepared again" "$T/o" \
+  && ! grep -q "still verifies" "$T/o" \
+  && ok "origin whose push address is not its fetch address takes the push: nothing is journaled, and the verb says why and promises no verification" || no "unasked: rc=$rc $(cat "$T/o")"
+[ "$(jq -c 'select(.verb == "release:site" and .project == "unasked" and has("remote"))' "$T/s/ref-journal.jsonl" | wc -l)" = 0 ] && ok "(and no line of that push is in the journal)" || no "a journal line of the unasked push: $(grep unasked "$T/s/ref-journal.jsonl")"
 
 # the push of the site branch moves that branch only: with push.followTags set, an annotated tag on a commit of the site branch that origin lacks is not pushed with it
 mkcut follow
@@ -744,7 +815,8 @@ out=$($REL site 0.5.0 2>&1); tc1=$(tok <<<"$out")
   && ! grep -rq "s3cret" "$T/s/plans" && ok "the push address is bound and shown without its credentials (and with its .git)" || no "credentials of the push address: $out; $(grep -rl s3cret "$T/s/plans")"
 git -C "$R" config --unset-all remote.origin.pushurl
 # a push address that is not valid UTF-8 cannot be bound to the approval exactly (the JSON of the token and the record reads such bytes as U+FFFD, so two paths that
-# differ in them would read alike): the plan of release site and the plan of the cut refuse it before a token, and nothing is built or pushed; with the site off the cut plans
+# differ in them would read alike): the plan of release site and the plan of the cut refuse it before a token, and nothing is built or pushed; with the site off the cut
+# refuses it too, as its push and finish steps are bound to the push addresses
 mkcut tokbyte
 XO=$T/tokbyte-$'\xff'.git; git init -q --bare "$XO"; git -C "$R" push -q "$XO" gh-pages; git -C "$R" remote set-url origin "$XO"
 out=$($REL site 0.5.0 2>&1); rc=$?
@@ -755,7 +827,8 @@ out=$($REL plan 0.6.0 --date 2026-04-01 2>&1); rc=$?
   && ok "and the plan of a cut with a site step refuses it before a token" || no "cut plan with a push address that is not UTF-8: rc=$rc $out"
 jq '.site.enabled = false' "$T/c/projects/tokbyte.json" > "$T/x.json" && mv "$T/x.json" "$T/c/projects/tokbyte.json"
 out=$($REL plan 0.6.0 --date 2026-04-01 2>&1); rc=$?
-[ $rc = 0 ] && [ -n "$(tok <<<"$out")" ] && ! grep -q "UTF-8" <<<"$out" && ok "a project with no site step plans its cut with that origin as before" || no "cut plan without a site step: rc=$rc $out"
+[ $rc = 1 ] && [ -z "$(tok <<<"$out")" ] && grep -q "a push address of origin is not valid UTF-8, so it cannot be bound to the approval of a push to origin" <<<"$out" && [ ! -e "$T/s/release/tokbyte-0.6.0.cut.json" ] \
+  && ok "a project with no site step refuses it in the plan of its cut too: the push and finish steps are bound to the push addresses" || no "cut plan without a site step: rc=$rc $out"
 # origin is read again right before the push, which names it: a push address changed after the gate (here when the site branch is moved) is not pushed to; the commit stays local
 mkcut reread
 git init -q --bare "$T/reread-other.git"
@@ -793,7 +866,7 @@ out=$($REL site 0.5.0 --plan "$tp" --approved go 2>&1); rc=$?
 # the token of the cut names the push, the branch and the destination when the cut has a site step, and the record keeps them; a project without a site step has the basis it had
 mkcut cutchg; cutrun
 CB=$(jq -r '[.lines[].label] | unique | sort | join(" ")' <<<"$($DA plan show "$CT" --json)")
-[ "$CB" = "allow-empty base branch date fix-paths head keep kind master project second site-branch site-dest site-push start-plan steps version" ] && ok "the plan of a cut with a site step has the lines site-push, site-branch and site-dest" || no "cut plan labels: $CB"
+[ "$CB" = "allow-empty base branch date fix-paths head keep kind master project push-dest second site-branch site-dest site-push start-plan steps version" ] && ok "the plan of a cut with a site step has the lines site-push, site-branch and site-dest (and push-dest, as every cut that pushes)" || no "cut plan labels: $CB"
 CR=$T/s/release/cutchg-0.6.0.cut.json
 [ "$(jq -c '[.site_push, .site_branch, .site_dest]' "$CR")" = "$(jq -nc --arg o "$O" '[true, "gh-pages", [$o]]')" ] && ! jq -e 'has("site_origin")' "$CR" >/dev/null \
   && ok "the record of the approval keeps site_push, site_branch and site_dest (the push addresses exactly, .git kept)" || no "cut record: $(jq -c '[.site_push, .site_branch, .site_dest, .site_origin]' "$CR")"
@@ -860,11 +933,11 @@ out=$($REL finish 0.6.0 --plan "$CT" 2>&1); rc=$?
   && [ -z "$(git -C "$R" tag -l 0.6.0)" ] && ! ohas refs/tags/0.6.0 && [ "$(cutstate)" = "start:done push:done finish:pending site:pending" ] \
   && ok "a cut record with site_origin and no site_dest does not cover the site push: finish under it is refused before anything moves, and says why" || no "record without site_dest: rc=$rc $out; $(cutstate)"
 
-# a cut without a site step keeps its basis: no site line
+# a cut without a site step has no site line (push-dest is there: the cut pushes)
 mkcut cutnosite; setans '.site.enabled = false'
 CPLAN=$($REL plan 0.6.0 --date 2026-04-01 2>&1); CT=$(tok <<<"$CPLAN")
 CB=$(jq -r '[.lines[].label] | unique | sort | join(" ")' <<<"$($DA plan show "$CT" --json)")
-[ "$CB" = "allow-empty base branch date fix-paths head keep kind master project second start-plan steps version" ] && ok "the plan of a cut without a site step has no site line: its basis is as it was" || no "cut plan labels without a site: $CB"
+[ "$CB" = "allow-empty base branch date fix-paths head keep kind master project push-dest second start-plan steps version" ] && ok "the plan of a cut without a site step has no site line" || no "cut plan labels without a site: $CB"
 
 # a finish cut off after its push resumes under the cut token and does the site step once
 mkcut cutoff; cutrun
