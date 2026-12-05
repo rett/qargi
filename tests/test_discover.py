@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """qargi discover: search, recommend, show and install; offline (fake curl, a test catalog, scripted terminal answers)."""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import json, os, shutil, subprocess, sys, tempfile, unittest
+import errno, json, os, shutil, subprocess, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "bin", "qargi")
@@ -265,7 +265,7 @@ class Install(Env):
         self.assertIn("credential", r.stdout)
 
     def test_a_draft_edited_by_hand_is_never_written_over(self):
-        """A second install finds the draft the first wrote: unchanged, it is written again; edited by hand since (or another file there), it is
+        """A second install finds the draft the first wrote: unchanged, it is kept as it is; edited by hand since (or another file there), it is
         refused, named, and left byte for byte."""
         draft = os.path.join(self.t, "io-example-weather.tool.json")
         r = self.q(["install", "mcp-registry:io.example/weather"], answers=["y"])
@@ -287,9 +287,12 @@ class Install(Env):
         r = self.q(["install", "mcp-registry:io.example/weather"], answers=["y"])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         before = (os.stat(draft).st_ino, self.rd(draft))
+        self.assertIn("Wrote a draft: %s" % draft, r.stdout)
         r = self.q(["install", "mcp-registry:io.example/weather"], answers=["y"])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual((os.stat(draft).st_ino, self.rd(draft)), before)
+        self.assertNotIn("Wrote a draft", r.stdout)
+        self.assertIn("Kept the draft already there (the one discover writes, unchanged): %s" % draft, r.stdout)
 
     def test_a_draft_saved_by_hand_between_the_check_and_the_write_is_kept(self):
         """No draft is there when discover looks, and an editor saves one before discover writes its own: the new draft is published only where
@@ -307,6 +310,62 @@ class Install(Env):
         self.assertIn(draft, r.stderr)
         self.assertEqual(self.rd(draft), "saved by hand\n")
         self.assertEqual([n for n in os.listdir(self.t) if n.startswith(".qargi-")], [])
+
+    def driven(self, prelude):
+        """install mcp-registry:io.example/weather (answered y) with discover imported as D and prelude run first (to stand for a file system
+        without hard links or without a rename that does not replace)."""
+        code = "import errno, os, sys\nsys.path.insert(0, sys.argv[1])\nimport discover as D\n" + prelude + "\nsys.exit(D.main(sys.argv[2:]))\n"
+        self.w(os.path.join(self.t, "in"), "y\n")
+        open(os.path.join(self.t, "out"), "w").close()
+        e = dict(self.env, QARGI_TTY_IN=os.path.join(self.t, "in"), QARGI_TTY_OUT=os.path.join(self.t, "out"))
+        return subprocess.run([sys.executable, "-I", "-c", code, os.path.join(ROOT, "lib"), "install", "mcp-registry:io.example/weather"],
+                              capture_output=True, text=True, env=e, cwd=self.t, stdin=subprocess.DEVNULL)
+
+    NO_LINK = ("def no_link(*a, **k):\n    raise OSError(errno.EPERM, os.strerror(errno.EPERM))\n"
+               "os.link = no_link\n")
+    NO_RENAME = "import linker\nlinker.renameat2 = lambda *a, **k: None\n"
+
+    def assert_new_draft(self, r):
+        draft = os.path.join(self.t, "io-example-weather.tool.json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("Wrote a draft: %s" % draft, r.stdout)
+        self.assertEqual(json.loads(self.rd(draft))["tools"], {"REPLACE_WITH_A_TOOL_NAME": "always_ask"})
+        mask = os.umask(0)
+        os.umask(mask)
+        self.assertEqual(os.stat(draft).st_mode & 0o7777, 0o666 & ~mask)
+        self.assertEqual([n for n in os.listdir(self.t) if n.startswith(".qargi-")], [])
+
+    def test_a_new_draft_is_published_where_hard_links_are_not_supported(self):
+        """A file system without hard links (exFAT, some network mounts; link fails with EPERM): the draft is renamed into place with a rename
+        that does not replace."""
+        self.assert_new_draft(self.driven(self.NO_LINK))
+
+    def test_without_hard_links_or_a_rename_that_does_not_replace_the_draft_is_created_exclusively(self):
+        self.assert_new_draft(self.driven(self.NO_LINK + self.NO_RENAME))
+
+    def test_a_draft_saved_by_hand_is_kept_where_the_draft_is_created_exclusively(self):
+        """The exclusive create still never replaces: a draft an editor saves between the check and the write stays and is named."""
+        draft = os.path.join(self.t, "io-example-weather.tool.json")
+        r = self.driven(self.NO_LINK + self.NO_RENAME + "real = D.kept_draft\n"
+                        "def racing(path, *a, **k):\n    r = real(path, *a, **k)\n    with open(path, 'w') as f:\n        f.write('saved by hand\\n')\n"
+                        "    return r\nD.kept_draft = racing\n")
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("%s is already there and is not the draft discover writes" % draft, r.stderr)
+        self.assertEqual(self.rd(draft), "saved by hand\n")
+        self.assertEqual([n for n in os.listdir(self.t) if n.startswith(".qargi-")], [])
+
+    def test_a_write_that_fails_in_the_exclusive_create_leaves_no_draft(self):
+        """The exclusive create writes the destination itself: a write that fails there (the second sync stands for it) removes what it created,
+        so the directory is as it was."""
+        draft = os.path.join(self.t, "io-example-weather.tool.json")
+        before = sorted(n for n in os.listdir(self.t) if n not in ("in", "out"))
+        r = self.driven(self.NO_LINK + self.NO_RENAME + "real = os.fsync\ncalls = []\n"
+                        "def failing(fd):\n    calls.append(fd)\n    if len(calls) == 2:\n        raise OSError(errno.EIO, os.strerror(errno.EIO))\n"
+                        "    return real(fd)\nos.fsync = failing\n")
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("cannot write %s: %s" % (draft, os.strerror(errno.EIO)), r.stderr)
+        self.assertFalse(os.path.lexists(draft))
+        self.assertEqual(sorted(n for n in os.listdir(self.t) if n not in ("in", "out")), before)
 
     def test_a_package_is_added_to_the_roles_apt_list(self):
         r = self.q(["install", "pkg-lint", "--project", "alpha", "--role", "build"], answers=["y", "y"])
