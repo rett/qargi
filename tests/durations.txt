@@ -107,7 +107,7 @@
 5 bash tests/test_new.sh
 11 python3 tests/test_canon.py
 29 bash tests/test_release_ci.sh
-58 bash tests/test_release_push_dest.sh
+92 bash tests/test_release_push_dest.sh
 1 bash tests/test_changelog_section.sh
 12 bash tests/test_marshal_hook.sh
 9 python3 tests/test_help.py
