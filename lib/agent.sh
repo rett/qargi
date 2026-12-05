@@ -20,7 +20,9 @@
 # the one project that has it (two or more: exit 2).
 # Every member belongs to a project (there are no user-level members). Its file goes where the runtime's definition links the project's agents
 # (resources.agents.link.project): entry-symlinks, dir-symlink or copy: into the project's member render under ~/.qargi (state/render/P/RUNTIME.agents),
-# which `qargi project link P --resource agents` links into the checkout; none: straight into the checkout's agents directory (hidden from git).
+# which `qargi project link P --resource agents` links into the checkout; none: straight into the checkout's agents directory, hidden from git
+# by its own line of the repository's exclude file (lib/checkout_exclude.py), written before the file and removed with it by rename and remove;
+# a path the repository tracks is refused (checkout-tracked-conflict) and nothing is written over it.
 # Nothing is ever written to a runtime's user-level directory (for Claude Code ~/.claude/agents).
 #   agent.sh models [--project P] [--json]     the bases, the profiles (shipped and the project's), the members and what is wrong with them
 #   agent.sh remove NAME [--project P]
@@ -337,12 +339,22 @@ link_note() { # project rendered-json file: a member in the project's member ren
   echo "qargi: note: the checkout $co does not see this file yet: qargi project link $1 --resource agents (run it inside each worktree that should have it)" >&2
 }
 
-hide_in_git() { # repo file: keep a project-level definition out of the repository's commits
-  local repo=$1 rel=$2 ex
-  git -C "$repo" rev-parse --git-dir >/dev/null 2>&1 || return 0
-  ex=$(git -C "$repo" rev-parse --git-path info/exclude); case $ex in /*) ;; *) ex=$repo/$ex;; esac
-  mkdir -p "$(dirname "$ex")"; touch "$ex"
-  grep -qx -F "/$rel" "$ex" || printf '/%s\n' "$rel" >> "$ex"
+hide_in_git() { # verb project rendered-json: a definition the runtime reads in the checkout (link none) gets its own exact line in the
+  # repository's exclude file (lib/checkout_exclude.py), before the file is written: a path the repository tracks is refused there
+  # (checkout-tracked-conflict, exit 1) and nothing is written, neither the line nor the file
+  [ "$(link_mode "$3")" = none ] || return 0
+  python3 -I "$root/lib/checkout_exclude.py" add --verb "$1" --project "$2" "$(repo_path "$2")" "$(jq -r '.agents.project_dir + "/" + .path' <<<"$3")" || exit $?
+}
+
+unhide_in_git() { # project file: once a definition file in the checkout is gone, its line of the exclude file goes too (a file kept, or one
+  # outside the checkout, keeps everything as it is). The member is already removed or renamed: a line that cannot be removed is a note
+  local repo rel
+  [ -n "$2" ] && [ ! -e "$2" ] && [ ! -L "$2" ] || return 0
+  repo=$(repo_path "$1" 2>/dev/null) || return 0
+  case $2 in "$repo"/*) rel=${2#"$repo"/};; *) return 0;; esac
+  while [ "${rel#/}" != "$rel" ]; do rel=${rel#/}; done
+  python3 -I "$root/lib/checkout_exclude.py" remove "$repo" "$rel" \
+    || echo "qargi: note: the line of $rel in the exclude file of $repo stays (see above); it hides a file that is gone" >&2
 }
 
 default_row() { # ability -> the table's profile row for it (a role of yours falls back to its class: write -> build, read-only -> review)
@@ -465,8 +477,8 @@ add() {
   r=$(render_member "$n" "$list" "$MODEL" "$EFFORT" "$prov" "$PROJ") || exit 1
   dir=$(agents_dir "$PROJ" "$r") || exit 1; file=$dir/$(jq -r .path <<<"$r")
   [ ! -e "$file" ] && [ ! -L "$file" ] || die "$file exists already; choose another name or remove it first"
+  hide_in_git "agent add" "$PROJ" "$r"
   write_member "$PROJ" "$r" "$file"
-  [ "$(link_mode "$r")" != none ] || hide_in_git "$(repo_path "$PROJ")" "$(jq -r '.agents.project_dir + "/" + .path' <<<"$r")"
   seq=$(jq '[(.projects // {})[] | .[] | .seq // 0] | max // 0 | . + 1' "$MEMBERS_FILE")
   json_update "$MEMBERS_FILE" '.schema = 2 | .projects[$p][$n] = {roles: ($a | split(",")), file: $f, model: $m, effort: (if $e == "" then null else $e end),
       created: $t, seq: $s, provider: $v, surface: "local", render: $r}' \
@@ -968,6 +980,7 @@ case $verb in
     [ "$(link_mode "$r")" = none ] || base=$(agents_dir "$mproj" "$r") || exit 1
     nf=$base/$(jq -r .path <<<"$r")
     [ ! -e "$nf" ] || die "$nf exists already"
+    hide_in_git "agent rename" "$mproj" "$r"
     write_member "$mproj" "$r" "$nf"
     drop_copy "$mproj" "$oldrel"                   # the old copy is qargi's render, never a hand edit: it goes with the name
     # the old file goes unless it was edited by hand (what is on record is the render's hash, as refresh compares it): an edit is kept and named
@@ -975,9 +988,9 @@ case $verb in
     if [ -f "$f" ]; then
       if [ -n "$want" ] && [ "$(sha256sum < "$f" | cut -d' ' -f1)" != "$want" ]; then kept=1; else rm -f "$f"; fi
     fi
-    [ "$(link_mode "$r")" != none ] || hide_in_git "$(repo_path "$mproj")" "$(jq -r '.agents.project_dir + "/" + .path' <<<"$r")"
     json_update "$MEMBERS_FILE" '.projects[$p][$new] = (.projects[$p][$old] | .file = $f | .provider = $v | .surface = "local" | .render = $r) | del(.projects[$p][$old])' \
       --arg p "$mproj" --arg old "$old" --arg new "$new" --arg f "$nf" --arg v "$prov" --argjson r "$(member_record "$r")"
+    unhide_in_git "$mproj" "$f"
     echo "renamed member $old -> $new in project $mproj ($nf)"
     [ -z "$kept" ] || echo "qargi: note: $f was edited by hand, so it was kept (the new member is rendered from the definition); move your edits over and delete it" >&2
     link_note "$mproj" "$r" "$nf";;
@@ -999,8 +1012,8 @@ case $verb in
       json_update "$MEMBERS_FILE" '.projects[$p][$n] += {provider: $v, surface: "local", render: $r}' --arg p "$mproj" --arg n "$n" --arg v "$prov" --argjson r "$(member_record "$r")"
       echo "member $n is current ($f)"; exit 0
     fi
+    hide_in_git "agent refresh" "$mproj" "$r"
     write_member "$mproj" "$r" "$f"
-    [ "$(link_mode "$r")" != none ] || hide_in_git "$(repo_path "$mproj")" "$(jq -r '.agents.project_dir + "/" + .path' <<<"$r")"
     json_update "$MEMBERS_FILE" '.projects[$p][$n] += {provider: $v, surface: "local", render: $r}' --arg p "$mproj" --arg n "$n" --arg v "$prov" --argjson r "$(member_record "$r")"
     echo "refreshed member $n ($f); sessions started afterwards use it${drift:+; the edits made to the file by hand are gone}"
     link_note "$mproj" "$r" "$f";;
@@ -1012,6 +1025,7 @@ case $verb in
     f=$(jq -r .file <<<"$rec"); [ ! -f "$f" ] || rm -f "$f"
     drop_copy "$mproj" "$(jq -r '.render.path // ""' <<<"$rec")"
     json_update "$MEMBERS_FILE" 'del(.projects[$p][$n]) | if (.projects[$p] | length) == 0 then del(.projects[$p]) else . end' --arg p "$mproj" --arg n "$n"
+    unhide_in_git "$mproj" "$f"
     echo "removed member $n of project $mproj${f:+ ($f)}"
     case $f in *.agents/*) echo "qargi: note: a worktree that linked it still has a dangling link; qargi project link $mproj --resource agents drops it" >&2;; esac;;
   for)

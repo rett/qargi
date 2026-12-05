@@ -83,7 +83,26 @@ $DA agent add smith --roles build --project alpha >/dev/null 2>&1 && [ -f "$T/re
 grep -qx '/.claude/agents/smith.md' "$T/repo/.git/info/exclude" && [ -z "$(git -C "$T/repo" status --porcelain)" ] && ok "and hides it from git" || no "exclude"
 $DA agent add worker --project alpha >/dev/null 2>&1
 [ "$(cd "$T/repo" && QARGI_PROJECT='' fm build)" = worker ] && [ -z "$(fm build)" ] && [ "$(fm build --project alpha)" = worker ] && ok "for resolves the members of the project in effect, and of no other" || no "project for"
+grep -qx '/.claude/agents/worker.md' "$T/repo/.git/info/exclude" || no "setup: the line of worker.md"
 $DA agent remove worker --project alpha >/dev/null 2>&1
+{ [ ! -e "$T/repo/.claude/agents/worker.md" ] && ! grep -qx '/.claude/agents/worker.md' "$T/repo/.git/info/exclude" && grep -qx '/.claude/agents/smith.md' "$T/repo/.git/info/exclude"; } \
+  && ok "remove takes the member's line out of the exclude file with its file, and leaves the others" || no "remove exclude: $(cat "$T/repo/.git/info/exclude")"
+# a path the repository tracks is never written over: refused with checkout-tracked-conflict, and neither the file, its copy, its line nor
+# the record is written (a tracked file deleted from the work tree is still the repository's)
+G="git -c user.name=t -c user.email=t@example.net"
+echo theirs > "$T/repo/.claude/agents/held.md"; git -C "$T/repo" add -f .claude/agents/held.md; $G -C "$T/repo" commit -q -m held; rm "$T/repo/.claude/agents/held.md"
+cp "$T/repo/.git/info/exclude" "$T/x0"
+out=$($DA agent add held --roles build --project alpha 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q 'refused \[checkout-tracked-conflict\] agent add: the repository tracks .claude/agents/held.md; nothing was written over it' <<<"$out" \
+  && [ ! -e "$T/repo/.claude/agents/held.md" ] && [ ! -e "$T/c/agents/alpha/held.md" ] && cmp -s "$T/x0" "$T/repo/.git/info/exclude" && ! has_member held; } \
+  && ok "add over a tracked path is refused with checkout-tracked-conflict and writes nothing" || no "add tracked (rc=$rc): $out"
+git -C "$T/repo" rm -q --cached .claude/agents/held.md; $G -C "$T/repo" commit -q -m unheld
+# refresh would write the file again: a file the repository has started to track is refused the same way, and stays as it is
+git -C "$T/repo" add -f .claude/agents/smith.md; $G -C "$T/repo" commit -q -m smith; echo "# by hand" >> "$T/repo/.claude/agents/smith.md"; cp "$T/repo/.claude/agents/smith.md" "$T/smith.keep"
+out=$($DA agent refresh smith --project alpha 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q 'refused \[checkout-tracked-conflict\] agent refresh: the repository tracks .claude/agents/smith.md' <<<"$out" && cmp -s "$T/smith.keep" "$T/repo/.claude/agents/smith.md"; } \
+  && ok "refresh of a tracked file is refused and the file is untouched" || no "refresh tracked (rc=$rc): $out"
+git -C "$T/repo" rm -q --cached .claude/agents/smith.md; $G -C "$T/repo" commit -q -m unsmith; $DA agent refresh smith --project alpha >/dev/null 2>&1
 
 $DA agent rename forge anvil >/dev/null 2>&1 && [ -f "$A/anvil.md" ] && [ ! -e "$A/forge.md" ] && grep -q '^name: anvil$' "$A/anvil.md" && jq -e '.projects.pbase | has("anvil") and (has("forge") | not)' "$T/c/agents.json" >/dev/null && ok "rename moves the definition and the record" || no "rename"
 { [ -f "$C/anvil.md" ] && [ ! -e "$C/forge.md" ] && cmp -s "$C/anvil.md" "$A/anvil.md"; } && ok "and the copy in config" || no "rename copy: $(ls "$C")"
@@ -170,6 +189,7 @@ $DA agent list | grep 'tomler ' | grep -qw 'STALE' && no "tomler still STALE" ||
 $DA agent rename tomler smithy --project tomlp >/dev/null 2>&1; S=$T/repo-t/.fake/agents/smithy.toml
 { [ -f "$S" ] && [ ! -e "$F" ] && [ "$(toml "$S" | jq -r .name)" = smithy ]; } && ok "faketoml: rename renders the file again under the new name" || no "faketoml rename: $(ls "$T/repo-t/.fake/agents")"
 grep -qx '/.fake/agents/smithy.toml' "$T/repo-t/.git/info/exclude" && [ -z "$(git -C "$T/repo-t" status --porcelain)" ] && ok "and hides the new file from git" || no "rename exclude"
+! grep -qx '/.fake/agents/tomler.toml' "$T/repo-t/.git/info/exclude" && ok "and takes the line of the old file out" || no "rename left the old line: $(cat "$T/repo-t/.git/info/exclude")"
 $DA agent list | grep 'smithy ' | grep -q '(' && no "renamed member flagged: $($DA agent list | grep smithy)" || ok "and it is current under the new name"
 # a read-only member needs a barrier on a runtime that has none (the project must accept it), as ever
 $DA agent add toml-judge --roles review --project tomlp >/dev/null 2>&1; [ $? = 2 ] && ok "faketoml: a reviewing member is refused where the runtime has no barrier" || no "faketoml review"
