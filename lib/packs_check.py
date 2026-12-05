@@ -418,18 +418,18 @@ def content_hash(p, quiet=True, compat=None, bind_exec=None):
     t = tool_list_text(p)                            # a pack with no tool_list hashes as it always did
     if t:
         h = hashlib.sha256(("%s\ntool_list=%s\n" % (h, t)).encode("utf-8", "surrogateescape")).hexdigest()[:16]
-    if exec_bound(p) if bind_exec is None else bind_exec:
-        x = exec_files(p)                            # a pack with no executable file hashes as it always did
-        if x:
-            h = hashlib.sha256(("%s\nexec=%s\n" % (h, json.dumps(x, separators=(",", ":")))).encode("utf-8")).hexdigest()[:16]
+    if exec_bound(p) if bind_exec is None else bind_exec:  # the empty list too: an approval that binds the bit never hashes as one that does not
+        h = hashlib.sha256(("%s\nexec=%s\n" % (h, json.dumps(exec_files(p), separators=(",", ":")))).encode("utf-8")).hexdigest()[:16]
     return h
 
 
 # --- the executable bit
 # Whether a file is executable decides what the review calls a script and the mode a render or a member snapshot writes, so a new approval binds it:
 # the record keeps `exec`, the sorted list of the executable files, and the content hash of a pack whose record has that field covers the list of
-# the files that are executable now (when it is not empty). A chmod after the approval is then drift, as an edit is. A record without the field
+# the files that are executable now, an empty list included. A chmod after the approval is then drift, as an edit is. A record without the field
 # was approved before the bit was bound: its hash is the files alone, as it was, and `check` says so (exec-unbound) until the pack is sealed again.
+# The approval itself tells the two apart: a digest made with the bit bound covers an `exec=` line whatever the list holds, so a record that
+# loses its `exec` field (or a pack that gains an executable file with it) no longer matches its approval, which is drift and never the note.
 def exec_files(p):
     """The relative paths of the regular files of the directory pack P (its top-level .pack.json left out) that have an executable bit, sorted by
     their bytes (no locale): the `exec` list a new approval records. [] for a tool pack."""
@@ -1022,7 +1022,7 @@ def check(kind, packs, names):
                 if ln.startswith("FAIL"):
                     out("%s: %s\n" % (e, ln))
             rc = 1
-        x = [] if exec_bound(p) else exec_files(p)
+        x = [] if exec_bound(p) or not approved else exec_files(p)
         if x:                                        # approved before the bit was bound: its modes are delivered as the library has them
             shown = ", ".join(esc(f) for f in x[:3]) + (", +%d" % (len(x) - 3) if len(x) > 3 else "")
             out("NOTE %s: exec-unbound: the approval does not cover which files are executable (%s); seal it to bind them: qargi %s seal %s\n"

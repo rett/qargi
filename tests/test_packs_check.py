@@ -472,8 +472,9 @@ class Approval(unittest.TestCase):
 
 
 class ExecBit(unittest.TestCase):
-    """A record with `exec` binds which files are executable: the content hash covers the list of the executable files (when it is not empty), so a
-    mode-only change is drift. A record without it hashes the files alone, as before, and check says exec-unbound once."""
+    """A record with `exec` binds which files are executable: the content hash covers the list of the executable files, an empty one included, so a
+    mode-only change is drift and so is a record that loses the field. A record without it hashes the files alone, as before, and check says
+    exec-unbound once."""
     MD = "---\nname: %s\ndescription: Use for x.\n---\n"
 
     def packs(self, lib):
@@ -496,7 +497,7 @@ class ExecBit(unittest.TestCase):
             self.assertTrue(C.exec_bound(d["bound"]) and C.exec_bound(d["noexec"]) and not C.exec_bound(d["legacy"]))
             self.assertNotEqual(C.content_hash(d["bound"]), C.content_hash(d["bound"], bind_exec=False))
             self.assertEqual(C.content_hash(d["legacy"]), C.content_hash(d["legacy"], bind_exec=False))
-            self.assertEqual(C.content_hash(d["noexec"]), C.content_hash(d["noexec"], bind_exec=False), "no executable file: the hash is as before")
+            self.assertNotEqual(C.content_hash(d["noexec"]), C.content_hash(d["noexec"], bind_exec=False), "exec: [] is bound: it hashes as no unbound record")
             py = [sys.executable, "-I", os.path.join(ROOT, "lib", "packs_check.py")]
             self.assertEqual(subprocess.run(py + ["exec", d["legacy"]], stdout=subprocess.PIPE, check=True).stdout, b'["run.sh"]\n')
             self.assertEqual(subprocess.run(py + ["hash", d["legacy"], "--bind-exec"], stdout=subprocess.PIPE, check=True).stdout.decode(),
@@ -516,6 +517,27 @@ class ExecBit(unittest.TestCase):
             os.chmod(os.path.join(d["bound"], "bin", "tool"), 0o644)
             os.chmod(os.path.join(d["bound"], "run.sh"), 0o755)
             self.assertEqual(C.content_hash(d["bound"]), before["bound"], "the mode put back is the approved content again")
+        finally:
+            fx.close()
+
+    def test_a_record_that_loses_its_exec_field_is_drift_not_the_note(self):
+        """An approval recorded with exec: [] stays bound: when the field goes and a file becomes executable, the approval no longer matches (drift),
+        and check prints neither ok nor the exec-unbound note of a record that never had the field."""
+        fx = Fixture(extra=self.packs)
+        try:
+            d = os.path.join(fx.lib, "skills", "noexec")
+            approved = jload(os.path.join(d, ".pack.json"))["sha256"]
+            rec = jload(os.path.join(d, ".pack.json"))
+            del rec["exec"]
+            put(os.path.join(d, ".pack.json"), json.dumps(rec))
+            out, rc = qargi(fx.env, "skill", "check", "alpha", "build")
+            self.assertIn("FAIL skill:noexec: content changed since it was approved (drift: %s -> %s)" % (approved, C.content_hash(d)), out)
+            os.chmod(os.path.join(d, "run.sh"), 0o755)
+            out, rc = qargi(fx.env, "skill", "check", "alpha", "build")
+            self.assertEqual(rc, 1, out)
+            self.assertIn("FAIL skill:noexec: content changed since it was approved (drift: %s -> %s)" % (approved, C.content_hash(d)), out)
+            self.assertNotIn("ok   skill:noexec", out)
+            self.assertNotIn("NOTE skill:noexec", out)
         finally:
             fx.close()
 
