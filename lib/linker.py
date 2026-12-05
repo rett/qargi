@@ -1291,7 +1291,9 @@ def show_plan(facts, lk):
     if not path:
         return
     if add:
-        say("  exclude: apply adds the line of each path qargi writes here to %s, if it is not there yet (git status does not show them):" % path)
+        say("  exclude: apply adds the line of each path qargi writes here to %s, if it is not there yet (git status does not show them, "
+            "unless a .gitignore of the checkout negates the line; with core.ignoreCase true apply refuses while another case variant "
+            "exists):" % path)
         for line in lines[:len(add)]:
             say("    " + line)
     if gone:

@@ -11,7 +11,10 @@ takes that line out again when it removes the file. This module is the one place
              is read, written and renamed relative to that directory's descriptor: a link at info/ or at the file is refused
   the line   the path relative to the top of the checkout, anchored with a leading / and escaped: \\, *, ? and [ get a backslash, and so
              do the trailing spaces git would otherwise drop, so the line matches that one path and no other. A path with a control
-             character, an empty, . or .. part, or a first part .git has no line (a caller defect, ValueError)
+             character, an empty, . or .. part, or a first part .git has no line (a caller defect, ValueError). With core.ignoreCase
+             true git matches the line regardless of case: a line is then refused (a failure, nothing written) while another case
+             variant of the path, or of a directory on its way, exists in the work tree, as it would hide that one too. A .gitignore
+             of the work tree that negates the line still shows the path: git reads those after the exclude file
   add        the missing lines are appended; every other line of the file stays as it is, byte for byte, and a line already there is
              not written twice (a second add changes nothing, not even the file's time)
   remove     every line equal to one of the paths' lines goes, unless the path is there in another work tree of the repository (all
@@ -427,6 +430,31 @@ def _locked(where, create, act):
         raise Failure("cannot change %s: %s" % (where, e.strerror or e))
 
 
+def ignore_case(where):
+    """True when git matches the work tree's ignore rules regardless of case (core.ignoreCase)."""
+    rc, out, _ = run(where.top, "config", "--type=bool", "--get", "core.ignorecase")
+    return rc == 0 and out.strip() == b"true"
+
+
+def case_check(where, lines):
+    """Refuse (Failure) a line that would hide another case variant of its path: with core.ignoreCase true, a name at any level of the
+    path that differs from the path's own name by case only."""
+    if not lines or not ignore_case(where):
+        return
+    for line in lines:
+        d = where.top
+        for part in path_of(line).split("/"):
+            try:
+                names = os.listdir(d)
+            except OSError:
+                break
+            other = [n for n in names if n != part and n.casefold() == part.casefold()]
+            if other:
+                raise Failure("core.ignoreCase is true and %s exists beside %s: the line %s would hide it too; nothing was written"
+                              % (os.path.join(d, other[0]), part, line))
+            d = os.path.join(d, part)
+
+
 def edit_tx(where, add=(), remove=()):
     """Append the lines of add that are missing and drop every line equal to one of remove, in the exclude file of where (a Where), under
     its lock; a line whose path is there in another work tree of the repository is not dropped. The Change, with the bytes before and
@@ -434,6 +462,7 @@ def edit_tx(where, add=(), remove=()):
     add = [a for a in dict.fromkeys(add) if a not in set(remove)]
     if not add and not remove:
         return Change()
+    case_check(where, add)
 
     def act(dfd, fd, data):
         lines = data.split(b"\n")

@@ -179,6 +179,33 @@ class Lines(Base):
         self.assertIn(b"/one", raw(self.x).splitlines())
 
 
+class Case(Base):
+    """core.ignoreCase: git matches a line regardless of case, so a line must not be written while another case variant exists."""
+
+    def test_a_case_variant_refuses_the_line_when_git_ignores_case(self):
+        touch(os.path.join(self.repo, ".rt", "Agents", "theirs.md"))
+        with open(self.x, "wb") as f:
+            f.write(b"build/\n")
+        git(self.repo, "config", "core.ignorecase", "true")
+        r = cli("add", self.repo, ".rt/agents")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("core.ignoreCase is true", r.stderr)
+        self.assertEqual(raw(self.x), b"build/\n")
+        self.assertEqual(untracked(self.repo), [".rt/Agents/theirs.md"])
+
+    def test_a_variant_of_a_directory_on_the_way_counts_too(self):
+        touch(os.path.join(self.repo, ".RT", "agents"))
+        git(self.repo, "config", "core.ignorecase", "true")
+        self.assertEqual(cli("add", self.repo, ".rt/agents").returncode, 1)
+
+    def test_case_variants_do_not_matter_when_git_matches_case(self):
+        touch(os.path.join(self.repo, ".rt", "Agents", "theirs.md"))
+        git(self.repo, "config", "core.ignorecase", "false")
+        r = cli("add", self.repo, ".rt/agents")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(untracked(self.repo), [".rt/Agents/theirs.md"])
+
+
 class Where(Base):
     def test_a_linked_worktree_writes_the_file_git_resolves(self):
         touch(os.path.join(self.repo, "README"))
@@ -654,6 +681,16 @@ class Engine(Base):
         self.assertEqual(open(os.path.join(theirs, "keep.txt")).read(), "theirs\n", "the owner's directory at the name is not removed")
         self.assertEqual(raw(self.x), before)
         self.assertNotIn("/.rt/c/.qargi-copy.%d.1" % os.getpid(), self.lines())
+
+    def test_a_link_is_refused_where_its_line_would_hide_a_case_variant(self):
+        touch(os.path.join(self.repo, ".rt", "Agents", "theirs.md"))
+        git(self.repo, "config", "core.ignorecase", "true")
+        before = raw(self.x)
+        rc, out, err = self.go("link", self.link("dir-symlink"))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("core.ignoreCase is true", err)
+        self.assertFalse(os.path.lexists(os.path.join(self.repo, ".rt", "agents")))
+        self.assertEqual(raw(self.x), before)
 
     def test_scope_user_writes_no_line(self):
         home = os.path.join(self.t, "home")
