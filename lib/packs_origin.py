@@ -3,56 +3,67 @@
 
 Everything a source says is untrusted until the owner approves the review of what was staged, so nothing of it is acted on here:
 
+- Who may: acquire_git, acquire_dir and ls_remote first refuse a member run (require_lead: member-lead-verb, exit 2), before anything
+  is judged, looked up, started or made; so does the command line, before it reads its arguments.
 - The inputs are judged before any process starts and before the host is looked up. URL: `https://HOST[:PORT]/PATH` only, with no
   user or password, query or fragment, a host name of the plain form (lower case); the path of the URL is plain characters with no
   `.` or `..` segment. Ref: a strict ref name (`main`, `v1.2`, `refs/heads/x`, `HEAD`), no component starting with `-` or `.`, no
-  `..`, no `.lock`. Commit: 40 hex digits. Path in the source: relative, no `..`, no component starting with `-`, no control
-  character (`.` and empty components are dropped). A source that needs a credential is not supported.
-- The host must resolve to public addresses only, and git is pinned to the addresses that were checked (http.curloptResolve), so a
-  second lookup cannot lead it elsewhere; a git that cannot pin (older than 2.37, or without git-remote-https) is refused first. That is the transport of production (HttpsTransport); a caller may inject another one in
-  code (the tests serve a local bare repository through one): there is no environment variable or file:// URL that does it.
+  `..`, no `.lock`. Commit: 40 hex digits. Path in the source: relative, no `..`, no component starting with `-`, no control, bidi
+  or non-UTF-8 character (`.` and empty components are dropped). A source that needs a credential is not supported. The parent of
+  the stage must be a private directory of this user (mode 0700, not a link).
+- The host must resolve, within the operation's deadline, to public unicast addresses only (not private, reserved, loopback,
+  link-local, site-local or multicast, nor an IPv6 address that carries such an IPv4 address), and git is pinned to the addresses
+  that were checked (http.curloptResolve), so a second lookup cannot lead it elsewhere; a git that cannot pin (older than 2.37, or
+  without git-remote-https) is refused before it is asked anything of the origin. That is the transport of production
+  (HttpsTransport); a caller may inject another one in code (the tests serve a local bare repository through one): there is no
+  environment variable or file:// URL that does it.
 - Every git process is the absolute git found on the trusted search path (procenv.DEFAULT_PATH, never the caller's PATH), with an
   environment built from nothing (procenv.child_env with inherit=False, and PATH the same trusted path: the caller's
-  GIT_CONFIG_COUNT, GIT_DIR, GIT_EXEC_PATH, HOME, proxies and the rest do not reach it), no global or system
-  configuration, no prompt or askpass, an empty HOME, the configuration of HARDENING on its command line (no protocol but https, no
-  credential helper, no hooks, no fsmonitor, objects checked, no redirect, no submodule, no automatic maintenance), a fresh empty
-  working directory with GIT_CEILING_DIRECTORIES above it, a file size limit and its own process group. One deadline bounds the
-  operation (the lookup of the name included) besides each step's own time limit; the store is measured while it is fetched and
-  the fetch stopped once the whole is over STORE_MAX; a timeout, that, or any exception (an interrupt included) kills and reaps
-  the git's whole process group.
-- No checkout: a bare store, `fetch --depth 1 --no-tags` of the one ref or commit, then the listing of the tree (`ls-tree -r -l -z`) is
-  judged before any content is read: only modes 100644 and 100755 (a symbolic link, a gitlink or any other entry refuses the source),
-  no entry named `.git` or `..`, no control, bidi or non-UTF-8 character in a name, at most FILES_MAX files and BYTES_MAX bytes by the listed sizes, a
-  store of at most STORE_MAX bytes. Only then is each blob read with `cat-file blob` (no filter, no attribute, no hook is ever acted
-  on) and written to the stage, with the executable bit taken from the tree mode.
-- A local directory goes through the same confinement: the walk opens nothing by following a link (lstat, O_NOFOLLOW, relative to
-  the directory already opened), accepts only directories and regular files of one link, no empty directory (the review refuses
-  one, and a stage would not show it), the same limits and the same names, judged as the entries arrive (a directory is read as a
-  stream and the walk stops at the first entry over a limit), and reads a file only when it is still the one judged (device, inode, size, one link). The directory that holds the source is opened
-  as given; the source itself and every component of --path are opened from it without following a link, and none of them may be
-  named `.git`. A `.git` directory or file at the top of the source (the checkout of a repository the owner fetched) is skipped,
-  unread, and named in `skipped`; a `.git` of any other type, or one further down, refuses the source.
+  GIT_CONFIG_COUNT, GIT_DIR, GIT_EXEC_PATH, HOME, proxies and the rest do not reach it), no global or system configuration, no
+  prompt or askpass, an empty HOME, the configuration of HARDENING on its command line (no protocol but https, no credential helper,
+  no hooks, no fsmonitor, objects checked, no redirect, no submodule, no automatic maintenance), a fresh empty working directory
+  with GIT_CEILING_DIRECTORIES above it, a file size limit and its own process group. One deadline bounds the operation (the
+  lookup of the name included) besides each step's own time limit; the store is measured while it is fetched and the fetch
+  stopped once the whole is over STORE_MAX; a timeout, that, or any exception (an interrupt included) kills and reaps the git's
+  whole process group.
+- No checkout. git fetches the one ref or commit (`fetch --depth 1 --no-tags`) into a bare store and checks the objects as it
+  receives them (fetch.fsckObjects: git's own check parses some of their content, a .gitmodules among it; nothing of it reaches
+  the stage or is acted on). Then the whole listing of the selected tree (`ls-tree -r -l -z`) is judged before qargi extracts any
+  blob: only modes 100644 and 100755 (a symbolic link, a gitlink or any other entry refuses the source), no entry named `.git` or
+  `..`, no control, bidi or non-UTF-8 character in a name, at most FILES_MAX files and BYTES_MAX bytes by the listed sizes.
+  Only then is each blob extracted with `cat-file blob` (no filter, attribute or hook is ever acted on) and written to the stage,
+  with the executable bit taken from the tree mode.
+- A local directory goes through the same confinement. The directory that holds the source is opened as given; the source
+  itself and every component of --path are opened from it without following a link, and none of them may be named `.git`. The
+  walk opens nothing by following a link (lstat, O_NOFOLLOW, relative to the directory already opened) and accepts only
+  directories and regular files of one link, no empty directory (the review refuses one, and a stage would not show it), the
+  same limits and the same names, judged as the entries arrive (a directory is read as a stream, and the walk stops at the first
+  entry over a limit). It reads a file only while it is still the one judged (device, inode, size, one link). A `.git` directory
+  or file at the top of the source (the checkout of a repository the owner fetched) is skipped, unread, and named in `skipped`; a
+  `.git` of any other type, or one further down, refuses the source.
+- The stage is made in its private parent through the parent's descriptor and held by its own; every directory and file below it
+  is made relative to that descriptor, and a cleanup empties it the same way.
 
-Refusals (lib/refusals.json): import-url-form, import-path-form, import-tree-entry, import-too-large, origin-unreachable (the
-catalogue names no part for the path of a URL, so a bad one is reported as part `host`; an entry named `.git` is entry `gitlink`,
-another repository inside the source). A failure
-that is not a rule (git missing, a ref or commit the origin does not hold, a source that changed while it was read) is an OriginError.
-A refusal or a failure leaves no stage behind; the private work directory is always removed.
+Refusals (lib/refusals.json): member-lead-verb, import-url-form, import-path-form, import-tree-entry, import-too-large,
+origin-unreachable (the catalogue names no part for the path of a URL, so a bad one is reported as part `host`; an entry named
+`.git` is entry `gitlink`, another repository inside the source). A failure that is not a rule of the catalogue is an OriginError:
+git missing or unable to pin, a ref or commit the origin does not hold, a stage that exists or whose parent is not private, an
+empty directory in a local source, a source that changed while it was read. A refusal or a failure leaves no stage behind; the
+private work directory is always removed.
 
-Library: check_url, check_ref, check_commit, check_path, git_env, acquire_git, acquire_dir, ls_remote (each raises Refused or
-OriginError). acquire_git, acquire_dir and ls_remote first refuse a member run (require_lead: member-lead-verb, exit 2), before
-anything is judged, looked up, started or made; so does the command line, before it reads its arguments:
+Library: check_url, check_ref, check_commit, check_path, public_address, git_env, require_lead, acquire_git, acquire_dir, ls_remote
+(each raises Refused or OriginError). Command line (python3 -I):
 
   packs_origin.py acquire --verb VERB --name NAME --url URL [--ref REF | --commit SHA] [--path SUB] --stage DIR
   packs_origin.py acquire-dir --verb VERB --source DIR [--path SUB] --stage DIR
   packs_origin.py ls-remote --verb VERB --name NAME --url URL [--ref REF]
 
-DIR must not exist, and its parent must be a private directory of this user (mode 0700, not a link): the stage is made in it and
-written and removed through descriptors only. The result is one JSON object on standard output: for acquire {type: git, url, ref (as given; null with
---commit), ref_name (the full name at the origin), ref_kind (branch, tag, head, ref, or commit), commit, path, entry (tree or blob),
-tree (its object id), fetched, files {name: sha256}, exec [names], bytes}; for acquire-dir {type: dir, path, files, exec, bytes,
-skipped}; for ls-remote {ref, ref_name, ref_kind, commit}, the last three null when the origin does not hold the ref.
-Exit 0; a refusal prints its block and exits with its status; a failure says `qargi: VERB: ...` and exits 1; a usage error exits 2."""
+DIR must not exist, and its parent must be a private directory of this user. The result is one JSON object on standard output:
+for acquire {type: git, url, ref (as given; null with --commit), ref_name (the full name at the origin), ref_kind (branch, tag,
+head, ref, or commit), commit, path, entry (tree or blob), tree (its object id), fetched, files {name: sha256}, exec [names],
+bytes}; for acquire-dir {type: dir, path, files, exec, bytes, skipped}; for ls-remote {ref, ref_name, ref_kind, commit}, the last
+three null when the origin does not hold the ref. Exit 0; a refusal prints its block and exits with its status; a failure says
+`qargi: VERB: ...` and exits 1; a usage error exits 2."""
 import collections
 import hashlib
 import ipaddress
