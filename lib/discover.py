@@ -633,10 +633,11 @@ def cmd_install(args):
                 out = os.path.join(os.getcwd(), name + ".tool.json")
                 draft = json.dumps({"name": name, "url": inst.get("url", ""), "vault_ids": [], "tools": {"REPLACE_WITH_A_TOOL_NAME": "always_ask"}}, indent=2)
                 compat = pick_compat(e, opts, asking=False) or "LIST"
-                if not kept_draft(out, draft, compat):
+                kept = kept_draft(out, draft, compat)
+                if not kept:
                     publish_new_draft(out, draft, compat)
                 print("\nqargi does not know which tools this server exposes, and a tool pack must list them, each with a policy.")
-                print("Wrote a draft: %s" % out)
+                print(("Kept the draft already there (the one discover writes, unchanged): %s" if kept else "Wrote a draft: %s") % out)
                 print("Edit it (the server's tool names; write-like tools stay always_ask; credentials are vault ids, never secrets), then:")
                 print("  qargi tool import %s --compatible %s" % (out, pick_compat(e, opts, asking=False) or "LIST"))
                 print("  qargi tool link %s --scope S [--project P] [--role R]" % name)

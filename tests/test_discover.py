@@ -265,7 +265,7 @@ class Install(Env):
         self.assertIn("credential", r.stdout)
 
     def test_a_draft_edited_by_hand_is_never_written_over(self):
-        """A second install finds the draft the first wrote: unchanged, it is written again; edited by hand since (or another file there), it is
+        """A second install finds the draft the first wrote: unchanged, it is kept as it is; edited by hand since (or another file there), it is
         refused, named, and left byte for byte."""
         draft = os.path.join(self.t, "io-example-weather.tool.json")
         r = self.q(["install", "mcp-registry:io.example/weather"], answers=["y"])
@@ -287,9 +287,12 @@ class Install(Env):
         r = self.q(["install", "mcp-registry:io.example/weather"], answers=["y"])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         before = (os.stat(draft).st_ino, self.rd(draft))
+        self.assertIn("Wrote a draft: %s" % draft, r.stdout)
         r = self.q(["install", "mcp-registry:io.example/weather"], answers=["y"])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual((os.stat(draft).st_ino, self.rd(draft)), before)
+        self.assertNotIn("Wrote a draft", r.stdout)
+        self.assertIn("Kept the draft already there (the one discover writes, unchanged): %s" % draft, r.stdout)
 
     def test_a_draft_saved_by_hand_between_the_check_and_the_write_is_kept(self):
         """No draft is there when discover looks, and an editor saves one before discover writes its own: the new draft is published only where
