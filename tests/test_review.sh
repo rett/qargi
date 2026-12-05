@@ -1839,6 +1839,14 @@ o=$(PATH=$T/catshim:$PATH CAT_FAIL_FILE=$T/s/local-runs.jsonl CAT_FAIL_AT="$(rea
   && ok "review widen whose read of the registry fails midway leaves the registry byte for byte, the run and the audit log as they were and no temporary file" \
   || no "widen, failed read: rc=$r $o; registry: $(cmp "$T/wreg.before" "$T/s/local-runs.jsonl" 2>&1); left: $(find "$T/s" -maxdepth 1 -name 'local-runs.jsonl.tmp*')"
 rm -f "$T/wreg.before" "$T"/s/local-runs.jsonl.tmp*
+# a rewrite whose callback reaps the children of the shell (wait without a pid; under load bash itself loses the status of a reader that ends early) still
+# succeeds: no reader of the registry is waited for once the lines are handed over, so the status of none can be lost ("not a child of this shell")
+cp "$T/s/local-runs.jsonl" "$T/wreg.before"
+o=$(bash -c '. "$1/lib/lib.sh"; DA_STATE=$2; reap() { wait; hit=1; }; reg_rewrite --hit reap' _ "${DA%/bin/qargi}" "$T/s" 2>&1); r=$?
+{ [ $r = 0 ] && [ -z "$o" ] && cmp -s "$T/wreg.before" "$T/s/local-runs.jsonl" && [ -z "$(find "$T/s" -maxdepth 1 -name 'local-runs.jsonl.tmp*')" ]; } \
+  && ok "a registry rewrite whose callback reaps the shell's children succeeds and writes every line back, byte for byte" \
+  || no "rewrite, callback reaps: rc=$r $o; registry: $(cmp "$T/wreg.before" "$T/s/local-runs.jsonl" 2>&1); left: $(find "$T/s" -maxdepth 1 -name 'local-runs.jsonl.tmp*')"
+rm -f "$T/wreg.before" "$T"/s/local-runs.jsonl.tmp*
 # the widening: recorded with who, when, the old and the new scope and the reason; a path inside the scope already is named, not added
 out=$(QARGI_LEAD=lead-a widen "$RW1" --scope docs --scope ./man/a.1 --scope internal/a.go --why "the docs and the manual page describe the period rule"); rc=$?
 rec=$(regline "$RW1" | jq -c '.scope_widened')
