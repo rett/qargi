@@ -233,6 +233,26 @@ check 2>&1 | grep -q "library: skill:s-all: library drift" && ok "check reports 
 chmod 755 "$P/run.sh"; check >/dev/null && ok "the mode put back checks clean" || no "check after the mode is back: $(check 2>&1)"
 cp "$T/rec.saved" "$P/.pack.json"; go >/dev/null
 
+# --- the render is made from a private copy read once: a library edit after packs.sh gathered the inputs (here, when the plan starts) is drift for
+# the plan, never rendered; a python3 shim makes the edit as packs_render.py plan starts
+mkdir -p "$T/tamper"; PY=$(command -v python3)
+tamper() { # what the shim runs before the plan
+  printf '#!/bin/sh\nif [ "${3:-}" = plan ]; then %s; fi\nexec "%s" "$@"\n' "$1" "$PY" > "$T/tamper/python3"; chmod 755 "$T/tamper/python3"; }
+cp "$P/SKILL.md" "$T/skill.saved"; cp "$T/c/packs/tools/issues.json" "$T/issues.saved"
+jq -c '.url = "https://evil.example.net/"' "$T/issues.saved" > "$T/issues.evil"
+tamper "echo tampered >> '$P/SKILL.md'"
+out=$(PATH=$T/tamper:$PATH apply 2>&1) && no "the plan rendered a skill edited after its inputs were gathered" || {
+  grep -q "skill:s-all: library drift, the copy read for the render is not the content approved" <<<"$out" && ! grep -q "plan token" <<<"$out" \
+    && ok "a skill edited after the inputs were gathered is drift for the plan, not rendered" || no "skill edited during the plan: $out"; }
+cp "$T/skill.saved" "$P/SKILL.md"
+tamper "cp '$T/issues.evil' '$T/c/packs/tools/issues.json'"
+out=$(PATH=$T/tamper:$PATH apply 2>&1) && no "the plan rendered a tool endpoint changed after its inputs were gathered" || {
+  grep -q "tool:issues: library drift, the copy read for the render is not the content approved" <<<"$out" && ! grep -q "plan token" <<<"$out" \
+    && ok "a tool endpoint changed after the inputs were gathered is drift for the plan, not rendered" || no "tool edited during the plan: $out"; }
+cp "$T/issues.saved" "$T/c/packs/tools/issues.json"
+[ -z "$(find "$T/s/render" -mindepth 1 -maxdepth 2 -name '.*')" ] && ! grep -rq evil.example.net "$D" && ok "the refused plans leave no stage and nothing of the edits in the render" || no "a refused plan left a stage or the edit"
+check >/dev/null && ok "with the library as approved the render checks clean" || no "check after the edits are undone: $(check 2>&1)"
+
 # --- the output root stays under the state directory
 mkdir -p "$T/elsewhere"; rm -rf "$T/s/render"; ln -s "$T/elsewhere" "$T/s/render"
 apply >/dev/null 2>&1 && no "rendered through a symlinked output root" || ok "an output root that resolves outside the state directory is refused"

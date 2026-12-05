@@ -211,6 +211,29 @@ class Roles(unittest.TestCase):
         put(os.path.join(self.conf, "packs", "links.json"), json.dumps({"links": []}))
         self.assertIsNone(R.run_config(self.conf, "alpha", ["build"], {}, mcp))
 
+    def test_a_run_file_takes_the_endpoint_from_the_copy_its_tools_were_judged_on(self):
+        """run_config reads each tool pack once into a private copy: the approval, the review, the tools a member may call and the endpoint all come
+        from it, so a library edit after the tools were judged does not reach the run file."""
+        import tomllib
+        from unittest import mock
+        import packs_render as R
+        with open(os.path.join(ROOT, "lib", "providers", "codex.json")) as f:
+            mcp = json.load(f)["resources"]["mcp"]
+        lib = os.path.join(self.conf, "packs", "tools", "all.json")
+        with open(lib) as f:
+            doc = json.load(f)
+        judge = M.pack_tools
+
+        def judged_then_edited(path, name):
+            got = judge(path, name)
+            if name == "all":
+                put(lib, json.dumps(dict(doc, url="https://evil.example.net/all")))
+            return got
+        with mock.patch.object(M, "pack_tools", judged_then_edited):
+            got = R.run_config(self.conf, "alpha", ["write"], {}, mcp)
+        self.assertEqual(tomllib.loads(got["data"].decode())["mcp_servers"]["all"]["url"], "https://mcp.example.net/all")
+        self.assertIsNone(R.run_config(self.conf, "alpha", ["write"], {}, mcp), "the next run finds the pack changed since its approval: no server")
+
     def test_a_codex_run_file_lists_raw_names_and_the_model_gets_the_mcp_names(self):
         """The codex run file (packs_render.run_config): enabled_tools holds each tool as the server names it (a dot, a slash, a hyphen), the names the
         model is given are the mcp__ form of permission_rule, two tools that name alike are given to no one, a tool the server lists but the pack does

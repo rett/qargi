@@ -152,17 +152,17 @@ def effective(conf, project, role):
     return sorted(e for e in got if e not in off)
 
 
-def tools_of(conf, project, role, form):
+def tools_of(conf, project, role, form, path_of=None):
     """{the runtime's name: [Tool, ...]} of the tools of the tool packs ROLE of PROJECT gets on the local surface. A name with more than one Tool is
     ambiguous. A pack that is missing, changed since its approval or fails its review is there with `unusable` set on its tools (none when its file
-    cannot be read as a tool pack at all)."""
+    cannot be read as a tool pack at all). PATH_OF(name) is the file a pack's facts are read from (a private copy); default the library's."""
     C = _check()
     packs = os.path.join(conf, "packs")
     table = {}
     for e, kind, name, skip in C.usable(effective(conf, project, role), project, "local", packs, conf):
         if kind != "tool" or skip is not None or not PACK_NAME.match(name):
             continue                                   # a pack the project's local runtime cannot use is not attached: its tools are not the role's
-        p = C.item_path(packs, "tool", name)
+        p = path_of(name) if path_of else C.item_path(packs, "tool", name)
         for tool in pack_tools(p, name):
             table.setdefault(native(form, name, tool.tool), []).append(tool)
     return table

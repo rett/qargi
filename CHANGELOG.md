@@ -34,6 +34,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 - The `AGENTS.md` that `qargi project adopt` writes beside a repository's own `CLAUDE.md` ends the Development environment section at the next heading (outside a fenced block): a methodology whose `AGENTS.md` has a section after it had that section written too, everything to the end of the file.
 - `qargi skill|tool check` fails a pack whose record holds no approval (no `sha256`, an empty one or `false`) with `[library-unapproved]` and prints `ok` only for a pack whose approval and review both pass (a drifted pack whose content passed the review got both lines), and the local render (`qargi packs apply --target`, `packs check --target`) refuses a tool pack with no approval as it did a skill; both accepted one and compared nothing.
+- The local render (`qargi packs apply --target`) renders each pack from a private copy it reads once with bounded no-follow reads and checks again (the approval of its inputs, matched by the copy's content hash, and a passing review): it read the library again after those checks, so an edit in between was rendered with its bytes and modes. The MCP file of a member run takes each tool pack's endpoint from the copy its tools were judged on, where it read the library again.
 
 ## [0.3.20] - 2026-12-05
 
