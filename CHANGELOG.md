@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- The refusal catalogue (`lib/refusals.json`, `docs/reference/refusals.md`, `qargi help refusal CODE`) holds 21 live codes for the coming capability, research, import, pack review, run draft and checkout rules, from `capability-unknown` to `checkout-tracked-conflict`, each with the verbs that will raise it listed as its sites. No verb of this build raises them yet.
+
 ## [0.3.20] - 2026-12-05
 
 ### Fixed

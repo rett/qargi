@@ -1266,6 +1266,279 @@
       "fields": {"feature": "name"},
       "message": "the remote of the shared marshal records could not be asked (feature: {feature}), so nothing was changed and the answer is not known",
       "next": {"lead": "try again when the remote is reachable; if you know no other lead holds the feature, go on without the remote with --assume-unreachable-ok (audited as marshal:unreachable-ok)", "host": "try again when the remote is reachable; if you know no other lead holds the feature, go on without the remote with --assume-unreachable-ok (audited as marshal:unreachable-ok)"}
+    },
+    "capability-unknown": {
+      "rule": "A capability verb names a capability that the records of its project hold",
+      "why": "the id is the one key of a need and its decision: a verb that went on without a record would decide, brief or close against no need, or bind a plan to a capability that is not there",
+      "class": "capability",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "cap": "name", "project": "label"},
+      "message": "{verb}: the records of project {project} hold no capability {cap}",
+      "next": {"lead": "qargi capability list --project {project} lists the capabilities with their ids; run {verb} again with one of them; nothing was changed", "host": "qargi capability list --project {project} lists the capabilities with their ids; run {verb} again with one of them; nothing was changed"},
+      "sites": [
+        {"verbs": ["capability show", "capability interpret", "capability decide", "capability brief", "capability close", "discover install", "skill import", "tool import", "skill update", "tool update"], "text": "qargi: refused [capability-unknown] VERB: the records of project PROJECT hold no capability CAP"}
+      ]
+    },
+    "capability-state": {
+      "rule": "A capability verb runs only in the states it applies to",
+      "why": "a capability goes from open to decided and then to satisfied, declined or superseded, and a closed one is history: a decision taken again, or a brief or a closure before a decision, would rewrite what was decided",
+      "class": "capability",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "cap": "name", "state": "enum:open,decided,satisfied,declined,superseded"},
+      "message": "{verb} does not apply to capability {cap}, which is {state}",
+      "next": {"lead": "qargi capability show {cap} prints its state and its decision; a need that a closed capability does not cover is a new one (qargi capability need); nothing was changed", "host": "qargi capability show {cap} prints its state and its decision; a need that a closed capability does not cover is a new one (qargi capability need); nothing was changed"},
+      "sites": [
+        {"verbs": ["capability interpret", "capability decide", "capability brief", "capability close"], "text": "qargi: refused [capability-state] VERB does not apply to capability CAP, which is STATE"}
+      ]
+    },
+    "capability-action": {
+      "rule": "A capability decision takes an action its candidate allows, and a brief follows a decision to author",
+      "why": "a package or an agent tool is installed with a confirmation at the terminal and no review of its content, which only a candidate reviewed with the repository (the catalog) may skip; a candidate from a registry or from outside goes through an import and its review, and a brief is the task of an author",
+      "class": "capability",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "cap": "name", "action": "enum:link,install,import,author,package,agent-tool,decline", "candidate_class": "enum:library,catalog,registry,external,author"},
+      "message": "{verb}: the action {action} does not apply to the {candidate_class} candidate of capability {cap}",
+      "next": {"lead": "qargi capability interpret {cap} lists each candidate with its class; decide link, install, import or author for a candidate outside the catalog, or decline, and brief only after a decision to author; nothing was changed", "host": "qargi capability interpret {cap} lists each candidate with its class; decide link, install, import or author for a candidate outside the catalog, or decline, and brief only after a decision to author; nothing was changed"},
+      "sites": [
+        {"verbs": ["capability decide", "capability brief"], "text": "qargi: refused [capability-action] VERB: the action ACTION does not apply to the CLASS candidate of capability CAP"}
+      ]
+    },
+    "capability-not-met": {
+      "rule": "A capability is satisfied only when the pack is linked and eligible on every target",
+      "why": "a pack that reaches one runtime of a role and not another leaves part of the role without it, so closure is proved per role and runtime and never claimed for a target it cannot prove",
+      "class": "capability",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "cap": "name", "role": "label", "runtime": "label", "fact": "enum:linked,eligible"},
+      "message": "capability {cap} is not met for role {role} on runtime {runtime}: the pack is not {fact} there",
+      "next": {"lead": "qargi capability show {cap} prints the closure of each target; link the pack to the role, or decide on a candidate that runtime can take, then run qargi capability close {cap} again; the capability stays decided", "host": "qargi capability show {cap} prints the closure of each target; link the pack to the role, or decide on a candidate that runtime can take, then run qargi capability close {cap} again; the capability stays decided"},
+      "sites": [
+        {"verbs": ["capability close"], "text": "qargi: refused [capability-not-met] capability CAP is not met for role ROLE on runtime RUNTIME: the pack is not FACT there"}
+      ]
+    },
+    "research-online-needed": {
+      "rule": "A verb reaches the network only when it is given --online",
+      "why": "a request to an outside host sends the typed terms and is written to the fetch log; without the flag a verb works from the local cache, so nothing leaves the host that was not asked for",
+      "class": "research",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb"},
+      "message": "{verb} would reach the network and was not given --online, and the local cache does not answer it",
+      "next": {"lead": "run {verb} again with --online (each request is logged and sends only the typed terms), or with --online --dry-run to see the requests first; nothing was fetched", "host": "run {verb} again with --online (each request is logged and sends only the typed terms), or with --online --dry-run to see the requests first; nothing was fetched"},
+      "sites": [
+        {"verbs": ["capability interpret", "discover search", "discover show", "discover install", "discover research", "packs outdated"], "text": "qargi: refused [research-online-needed] VERB would reach the network and was not given --online, and the local cache does not answer it"}
+      ]
+    },
+    "research-host-not-listed": {
+      "rule": "Research and discovery reach only the hosts their source lists, at every hop",
+      "why": "a redirect or a link to another host would send the request where nobody reviewed; the destination is checked before the request is made, so a host that is not listed receives none",
+      "class": "research",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "source": "name", "host": "name"},
+      "message": "{verb}: the source {source} does not list the host {host}; no request was made to it",
+      "next": {"lead": "qargi discover sources lists each source with its hosts; the sections that needed this host stay unknown, and a source gains a host only by an edit of its entry that the owner reviews", "host": "qargi discover sources lists each source with its hosts; the sections that needed this host stay unknown, and a source gains a host only by an edit of its entry that the owner reviews"},
+      "sites": [
+        {"verbs": ["capability interpret", "discover search", "discover show", "discover install", "discover research", "packs outdated"], "text": "qargi: refused [research-host-not-listed] VERB: the source SOURCE does not list the host HOST; no request was made to it"}
+      ]
+    },
+    "research-address-refused": {
+      "rule": "A request goes only to a public address, the one that was checked",
+      "why": "a listed name that resolves to a loopback, private or link-local address would reach this host or its network instead of the source, so each hop is resolved, checked and pinned to the address that was checked",
+      "class": "research",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "host": "name", "range": "enum:loopback,private,link-local,multicast,reserved"},
+      "message": "{verb}: {host} resolves to a {range} address; no request was made to it",
+      "next": {"lead": "nothing was fetched from that host and its sections stay unknown; behind a proxy or a resolver that gives private addresses research fails closed: run it where the source is reached directly", "host": "nothing was fetched from that host and its sections stay unknown; behind a proxy or a resolver that gives private addresses research fails closed: run it where the source is reached directly"},
+      "sites": [
+        {"verbs": ["capability interpret", "discover search", "discover show", "discover install", "discover research", "packs outdated"], "text": "qargi: refused [research-address-refused] VERB: HOST resolves to a RANGE address; no request was made to it"}
+      ]
+    },
+    "research-budget": {
+      "rule": "A research operation stays within its budget of requests, bytes and time",
+      "why": "a source that answers without end, or a long chain of pages, would hold the verb and fill the cache; the budget ends the run and marks the sections it did not reach unknown instead of guessing them",
+      "class": "research",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "limit": "enum:requests,bytes,body,seconds", "sections": "label-list"},
+      "message": "{verb} reached its limit of {limit}; the sections it did not reach are unknown: {sections}",
+      "next": {"lead": "the report keeps what was fetched; read it as it is, or run {verb} again later with --refresh for the unknown sections", "host": "the report keeps what was fetched; read it as it is, or run {verb} again later with --refresh for the unknown sections"},
+      "sites": [
+        {"verbs": ["capability interpret", "discover search", "discover show", "discover install", "discover research", "packs outdated"], "text": "qargi: refused [research-budget] VERB reached its limit of LIMIT; the sections it did not reach are unknown: SECTIONS"}
+      ]
+    },
+    "research-entry-mismatch": {
+      "rule": "A research report selected at a gate describes the entry being imported",
+      "why": "the report is bound into the plan the owner approves, and a report of another entry, version or repository would put another candidate's signals in front of the owner",
+      "class": "research",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "report": "sha", "name": "name", "moved": "label-list"},
+      "message": "{verb}: research report {report} describes another entry than {name} (differs: {moved}); no plan was made",
+      "next": {"lead": "select a report of this entry with --research DIGEST (qargi discover research ID --online makes one), or go on with --research none", "host": "select a report of this entry with --research DIGEST (qargi discover research ID --online makes one), or go on with --research none"},
+      "sites": [
+        {"verbs": ["discover install", "skill import", "tool import", "skill update", "tool update"], "text": "qargi: refused [research-entry-mismatch] VERB: research report REPORT describes another entry than NAME (differs: PARTS); no plan was made"}
+      ]
+    },
+    "import-url-form": {
+      "rule": "An origin is an https URL with no user, query or fragment on a public host, with a ref and a commit of the strict forms",
+      "why": "the origin is recorded and fetched again by every update: a credential in it would be stored and printed, another scheme or a private host reaches what nobody reviewed, and a ref that starts with a dash would be read by git as an option; the form is checked before any process starts, and the URL is never printed",
+      "class": "acquisition",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "part": "enum:scheme,userinfo,query,fragment,host,ref,commit"},
+      "message": "{verb}: the origin was refused before anything was fetched: its {part} is not of the accepted form",
+      "next": {"lead": "give https://HOST/PATH with no user, password, query or fragment, a ref that does not start with '-', or --commit with 40 hex digits; a source that needs a credential is not supported", "host": "give https://HOST/PATH with no user, password, query or fragment, a ref that does not start with '-', or --commit with 40 hex digits; a source that needs a credential is not supported"},
+      "sites": [
+        {"verbs": ["skill import", "tool import", "skill update", "tool update"], "text": "qargi: refused [import-url-form] VERB: the origin was refused before anything was fetched: its PART is not of the accepted form"}
+      ]
+    },
+    "import-path-form": {
+      "rule": "The path of a pack in its source is relative and stays inside the source",
+      "why": "an absolute path or a `..` reads outside the source, a leading dash is taken by git as an option and a control character hides in what is printed; a run draft is read only under .qargi-drafts/",
+      "class": "acquisition",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "problem": "enum:absolute,parent,leading-dash,control,outside-drafts"},
+      "message": "{verb}: the path in the source was refused ({problem}); nothing was read",
+      "next": {"lead": "give --path relative to the source, with no '..', no leading '-' and no control character (for a run draft, under .qargi-drafts/)", "host": "give --path relative to the source, with no '..', no leading '-' and no control character (for a run draft, under .qargi-drafts/)"},
+      "sites": [
+        {"verbs": ["skill import", "tool import", "skill update", "tool update"], "text": "qargi: refused [import-path-form] VERB: the path in the source was refused (PROBLEM); nothing was read"}
+      ]
+    },
+    "import-tree-entry": {
+      "rule": "A source holds only regular files and directories",
+      "why": "a symbolic link, a gitlink or a special file reaches outside the pack or into another repository, and a file with a second hard link changes with a file outside the pack; the listing is judged before any content is read, as the library refuses links",
+      "class": "acquisition",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "entry": "enum:symbolic-link,gitlink,other-mode,hard-link,special-file"},
+      "message": "{verb}: the source holds an entry that is a {entry}; nothing of it was read",
+      "next": {"lead": "a pack is plain files and directories: remove the entry from the source, or import a path of the source that does not hold it", "host": "a pack is plain files and directories: remove the entry from the source, or import a path of the source that does not hold it"},
+      "sites": [
+        {"verbs": ["skill import", "tool import", "skill update", "tool update"], "text": "qargi: refused [import-tree-entry] VERB: the source holds an entry that is a ENTRY; nothing of it was read"}
+      ]
+    },
+    "import-too-large": {
+      "rule": "A source stays within the limits of a pack",
+      "why": "a pack is read whole by the review and delivered to every runtime that takes it, and the limits of its file count, its size and the store fetched for it are judged from the listing before any content is read",
+      "class": "acquisition",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "limit": "enum:files,bytes,store", "found": "count", "max": "count"},
+      "message": "{verb}: the source is over its limit of {limit} ({found}, at most {max}); nothing was read into the library",
+      "next": {"lead": "import a narrower path of the source with --path, or make the pack smaller", "host": "import a narrower path of the source with --path, or make the pack smaller"},
+      "sites": [
+        {"verbs": ["skill import", "tool import", "skill update", "tool update"], "text": "qargi: refused [import-too-large] VERB: the source is over its limit of LIMIT (FOUND, at most MAX); nothing was read into the library"}
+      ]
+    },
+    "skill-meta-invalid": {
+      "rule": "The front matter of a skill is the portable subset that the one strict reader reads",
+      "why": "two readers that disagree let a value reach a runtime that the review never saw; the portable subset reads the same everywhere, so a value a full reader would type, a duplicate key, a tab or an unclosed block fails with its file and line, and approved bytes are never rewritten by a check",
+      "class": "packs",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "name": "name", "file": "path", "line": "count", "rule": "label"},
+      "message": "{verb}: the front matter of skill {name} breaks {rule} at {file} line {line}",
+      "next": {"lead": "fix the front matter (quote a value that holds ': ' or that a full reader would type), check it with qargi skill lint DIR --name {name}, then seal the pack", "host": "fix the front matter (quote a value that holds ': ' or that a full reader would type), check it with qargi skill lint DIR --name {name}, then seal the pack"},
+      "sites": [
+        {"verbs": ["skill lint", "skill import", "skill update", "skill seal", "packs check", "packs link"], "text": "qargi: refused [skill-meta-invalid] VERB: the front matter of skill NAME breaks RULE at FILE line LINE"}
+      ]
+    },
+    "tool-unlisted-unattended": {
+      "rule": "A tool of a pack the owner did not create has a recorded listing before its policy is always_allow or auto",
+      "why": "an unattended policy lets a model call the tools a server offers without asking, which is safe only for a listing somebody has seen; without a recorded listing the tool stays always_ask",
+      "class": "packs",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "name": "name", "tool": "name"},
+      "message": "{verb}: tool {tool} of pack {name} has no recorded listing and a policy of always_allow or auto",
+      "next": {"lead": "record the listing with qargi tool seal {name} --tool-list FILE (its review shows the tools), or set the policy to always_ask", "host": "record the listing with qargi tool seal {name} --tool-list FILE (its review shows the tools), or set the policy to always_ask"},
+      "sites": [
+        {"verbs": ["tool import", "tool update", "tool seal", "packs check"], "text": "qargi: refused [tool-unlisted-unattended] VERB: tool TOOL of pack NAME has no recorded listing and a policy of always_allow or auto"}
+      ]
+    },
+    "draft-run-unverified": {
+      "rule": "A run draft is taken from a run the lead verified and applied, at the tip its apply recorded",
+      "why": "a draft read from a branch name or from a member's clone could be other bytes than those the take-in checked; only the lead's apply record with the status done names a tip that was verified, and the run's own applied file proves nothing",
+      "class": "draft",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "run": "name", "state": "enum:unregistered,unverified,unapplied,started,built,stale-generation,moved"},
+      "message": "{verb}: run {run} gives no draft to import ({state}); nothing was read",
+      "next": {"lead": "take the run in first (qargi local verify RUN, then qargi review apply RUN until it is done), then import from it again", "host": "take the run in first (qargi local verify RUN, then qargi review apply RUN until it is done), then import from it again"},
+      "sites": [
+        {"verbs": ["skill import", "tool import"], "text": "qargi: refused [draft-run-unverified] VERB: run RUN gives no draft to import (STATE); nothing was read"}
+      ]
+    },
+    "draft-binding": {
+      "rule": "A tool draft carries no vault binding",
+      "why": "a binding hands a secret to the server the draft names; a draft from a member, a registry or any other source starts with none, and the owner adds one afterwards by an edit and a seal whose review shows it",
+      "class": "draft",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "tool": "name"},
+      "message": "{verb}: the tool draft {tool} carries vault_ids",
+      "next": {"lead": "remove vault_ids from the draft and import it; add the binding afterwards by an edit and qargi tool seal, whose review shows the change", "host": "remove vault_ids from the draft and import it; add the binding afterwards by an edit and qargi tool seal, whose review shows the change"},
+      "sites": [
+        {"verbs": ["tool lint", "tool import", "discover install"], "text": "qargi: refused [draft-binding] VERB: the tool draft TOOL carries vault_ids"}
+      ]
+    },
+    "draft-write-ok": {
+      "rule": "A tool draft does not say write_ok",
+      "why": "write_ok lets a tool that writes run without asking; a draft from a member, a registry or any other source starts without it, and only the owner raises it, by an edit and a seal whose review shows it",
+      "class": "draft",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "tool": "name"},
+      "message": "{verb}: the tool draft {tool} says write_ok",
+      "next": {"lead": "remove write_ok from the draft and import it; raise it afterwards by an edit and qargi tool seal, whose review shows the change", "host": "remove write_ok from the draft and import it; raise it afterwards by an edit and qargi tool seal, whose review shows the change"},
+      "sites": [
+        {"verbs": ["tool lint", "tool import", "discover install"], "text": "qargi: refused [draft-write-ok] VERB: the tool draft TOOL says write_ok"}
+      ]
+    },
+    "draft-policy": {
+      "rule": "Every policy of a tool draft is always_ask",
+      "why": "an unattended policy lets a model call the tool without the owner seeing the call; a draft from a member, a registry or any other source starts by asking, and the owner raises a policy afterwards by an edit and a seal whose review shows it",
+      "class": "draft",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "tool": "name"},
+      "message": "{verb}: the tool draft {tool} has a policy other than always_ask",
+      "next": {"lead": "set every policy of the draft to always_ask and import it; raise a policy afterwards by an edit and qargi tool seal, whose review shows the change", "host": "set every policy of the draft to always_ask and import it; raise a policy afterwards by an edit and qargi tool seal, whose review shows the change"},
+      "sites": [
+        {"verbs": ["tool lint", "tool import", "discover install"], "text": "qargi: refused [draft-policy] VERB: the tool draft TOOL has a policy other than always_ask"}
+      ]
+    },
+    "draft-not-mergeable": {
+      "rule": "A branch that adds a path under .qargi-drafts/ is not merged",
+      "why": "a draft enters the library from its run by an import with its own review and plan; merged with the code it would ship pack content that nobody approved as a pack",
+      "class": "draft",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref", "files": "path-list"},
+      "message": "{verb}: {branch} adds {files} under .qargi-drafts/; nothing was merged",
+      "next": {"lead": "import the draft with qargi skill import or qargi tool import --from-run RUN, drop the draft from the branch (or delete the scratch branch), then run {verb} again", "host": "import the draft with qargi skill import or qargi tool import --from-run RUN, drop the draft from the branch (or delete the scratch branch), then run {verb} again"},
+      "sites": [
+        {"verbs": ["feature merge"], "text": "qargi: refused [draft-not-mergeable] VERB: BRANCH adds FILES under .qargi-drafts/; nothing was merged"}
+      ]
+    },
+    "checkout-tracked-conflict": {
+      "rule": "qargi writes a file of its own into a checkout only where the repository tracks nothing",
+      "why": "each file qargi writes in a checkout is hidden by its own line of the repository's exclude file, which cannot hide a tracked file; writing there would change the repository's own file",
+      "class": "checkout",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "path": "path"},
+      "message": "{verb}: the repository tracks {path}; nothing was written over it",
+      "next": {"lead": "leave the repository's file as it is (qargi packs check PROJECT reports it as tracked), or remove it from the repository in a commit of its own, then run {verb} again", "host": "leave the repository's file as it is (qargi packs check PROJECT reports it as tracked), or remove it from the repository in a commit of its own, then run {verb} again"},
+      "sites": [
+        {"verbs": ["packs link", "project link", "agent add", "agent rename", "agent refresh", "install.sh --project"], "text": "qargi: refused [checkout-tracked-conflict] VERB: the repository tracks PATH; nothing was written over it"}
+      ]
     }
   }
 }
