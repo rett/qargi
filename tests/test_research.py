@@ -7,7 +7,7 @@ runs the transport of production with a connect and a wrap the test gives in cod
 records every header line, while a curlrc, a netrc, proxy variables and a curl first on PATH are set up to show themselves if read.
 Run: python3 tests/test_research.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import http.server, io, json, os, pty, select, shutil, socket, stat, subprocess, sys, tempfile, threading, unittest
+import hashlib, http.server, io, json, os, pty, select, shutil, socket, stat, subprocess, sys, tempfile, threading, unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -172,8 +172,9 @@ class Report(Base):
         self.assertEqual(set(lines[0]), {"ts", "source", "url", "status", "bytes", "sha256"})
         with open(os.path.join(self.state, "audit.log")) as f:
             audit = [json.loads(x) for x in f]
-        self.assertEqual([a["verb"] for a in audit], ["research"])
-        self.assertIn("report=" + doc["digest"], audit[0]["detail"])
+        self.assertEqual([a["verb"] for a in audit], ["research", "research"])
+        self.assertEqual(audit[0]["detail"], "entry=%s start" % ENTRY, "the start, before the first request")
+        self.assertIn("report=" + doc["digest"], audit[1]["detail"])
         # a report whose content is not its name is not read
         with open(os.path.join(d, name), "r+b") as f:
             data = f.read().replace(b'"stars":412', b'"stars":413')
@@ -337,6 +338,50 @@ class Boundary(Base):
         self.assertIsNone(doc["maintenance"]["releases"])
         self.assertIn("source-unreachable", doc["flags"])
         self.assertIn("github releases (refused)", out)
+
+    def test_a_redirect_that_does_not_parse_is_a_fixed_refusal(self):
+        for location in ("https://[HOSTILE-MARK-LOC]/x", "https://[::1/x HOSTILE-MARK-LOC", "https://api.github.com:HOSTILE-MARK-LOC/x"):
+            with self.subTest(location=location):
+                table = routes()
+                table[url("mcp-registry", "entry", name="io.example/files")] = (302, location, b"")
+                t = FakeTransport(table)
+                rc, out, err = self.run_main("research", ENTRY, "--online", transport=t)
+                self.assertEqual(rc, 1)
+                self.assertIn("[research-host-not-listed]", err)
+                self.assertNotIn("HOSTILE", out + err)
+                self.assertEqual(len(t.log), 1)
+        with open(os.path.join(self.state, "audit.log")) as f:
+            self.assertEqual(len([x for x in f if '"research"' in x]) >= 3, True, "each attempt is audited")
+
+    def test_a_redirected_url_is_recorded_by_digest_only(self):
+        table = routes()
+        repo_url = url("github", "repo", owner="example-org", repo="files-server")
+        moved = "https://api.github.com/repositories/12345?signature=HOSTILE-MARK-SIG"
+        table[repo_url] = (301, moved, b"")
+        table[moved] = (200, None, fixture("repo.json"))
+        rc, out, err = self.run_main("research", ENTRY, "--online", transport=FakeTransport(table))
+        self.assertEqual(rc, 0, err)
+        self.assertIn("stars 412", out)
+        self.assertNotIn("HOSTILE-MARK-SIG", self.all_state_text())
+        with open(os.path.join(self.state, "research", "fetch.log")) as f:
+            lines = [json.loads(x) for x in f]
+        hop = [x for x in lines if x.get("redirect")]
+        self.assertEqual(len(hop), 1)
+        self.assertNotIn("url", hop[0])
+        self.assertEqual(hop[0]["url_sha256"], hashlib.sha256(moved.encode()).hexdigest())
+        quotes = [q for q in self.report()["quotes"]["items"] if q["field"] == "repository-description"]
+        self.assertEqual(quotes[0]["url"], repo_url, "a quote names the page asked for, not where it was sent")
+
+    def test_an_interrupted_run_is_audited_before_its_first_request(self):
+        class Interrupt(FakeTransport):
+            def request(self, *a, **k):
+                raise KeyboardInterrupt()
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_main("research", ENTRY, "--online", transport=Interrupt(routes()))
+        with open(os.path.join(self.state, "audit.log")) as f:
+            lines = [json.loads(x) for x in f]
+        self.assertEqual([x["verb"] for x in lines], ["research"])
+        self.assertIn("entry=" + ENTRY, lines[0]["detail"])
 
     def test_a_listed_redirect_is_followed_and_judged_at_each_hop(self):
         table = routes()

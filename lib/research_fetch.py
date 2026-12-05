@@ -22,7 +22,9 @@ Rules, each before the request it guards:
   request. A request over the count, a body over its limit or a clock past the end raises OverBudget(limit) and nothing more is
   fetched; the caller marks what it did not reach unknown.
 - Log: one JSON line per request in STATE/research/fetch.log (mode 600; ts, source, url, status, bytes, sha256 of the body), and a
-  line without a URL for a hop that was refused before its request.
+  line without a URL for a hop that was refused before its request. The URL of a hop a redirect named is logged by its sha256 only
+  (url_sha256, with the hop's number): a source chose it, and its query may carry a credential. A Location that does not parse is
+  refused as a host that is not listed, and no text of it reaches a message.
 
 A transport is injected by code (the tests pass a fake that logs every request): no environment variable selects a program or
 relaxes a rule. The interface: addresses(host, port, timeout) -> [address text] (TransportError when the name does not resolve), and
@@ -346,10 +348,11 @@ class HttpsTransport:
 # ---------------------------------------------------------------------------------------------------------------- the fetcher
 
 class Page:
-    """What a GET gave: the URL that answered (after the redirects), its status, its body and the sha256 of the body."""
+    """What a GET gave: the URL that was asked for (built from the source's template; never one a redirect named, which the source
+    chose and may carry a credential), how many redirects led to the answer, its status, its body and the sha256 of the body."""
 
-    def __init__(self, url, status, body):
-        self.url, self.status, self.body = url, status, body
+    def __init__(self, url, status, body, redirects=0):
+        self.url, self.status, self.body, self.redirects = url, status, body, redirects
         self.sha256 = hashlib.sha256(body).hexdigest()
 
 
@@ -382,6 +385,20 @@ class Fetcher:
         line = dict({"ts": PE.now()}, **line)
         PE.append_locked(path, (json.dumps(line, sort_keys=True) + "\n").encode("utf-8"))
 
+    def _refuse_hop(self, source_id):
+        self._write_log({"source": source_id, "status": "refused", "reason": "host-not-listed"})
+        return PO.Refused("research-host-not-listed", [("verb", self.verb), ("source", source_id)])
+
+    def _redirect(self, source_id, url, location):
+        """The URL a Location leads to from url, without its fragment. A Location that does not parse (a parser's error names the text
+        the source wrote) is the fixed refusal research-host-not-listed, with nothing of it in the message, the log or a traceback."""
+        try:
+            nxt = urllib.parse.urljoin(url, str(location).strip()).split("#", 1)[0]
+            urllib.parse.urlsplit(nxt).port     # a port or a bracketed host that does not parse raises here
+            return nxt
+        except (ValueError, TypeError, UnicodeError):
+            raise self._refuse_hop(source_id) from None
+
     def _hop(self, source_id, url):
         """(host, target) of url when it may be fetched for the source, else Refused research-host-not-listed (a URL that is not
         https on port 443, has a user, or names another host)."""
@@ -395,8 +412,7 @@ class Fetcher:
         ok = (parts is not None and parts.scheme == "https" and not parts.username and not parts.password and port in (None, PORT)
               and host in s["hosts"] and parts.netloc.lower() in (host, "%s:%d" % (host, PORT)))
         if not ok:
-            self._write_log({"source": source_id, "status": "refused", "reason": "host-not-listed"})
-            raise PO.Refused("research-host-not-listed", [("verb", self.verb), ("source", source_id)])
+            raise self._refuse_hop(source_id)
         target = parts.path or "/"
         if parts.query:
             target += "?" + parts.query
@@ -427,7 +443,10 @@ class Fetcher:
         """The Page of url, a page of the source, after at most REDIRECTS_MAX redirects each judged before it is requested. Raises
         Refused (a hop to a host that is not listed or to an address that is not public: no request was made to it), Failed (no
         answer, a redirect without a Location or too many) or OverBudget."""
-        for _hop in range(REDIRECTS_MAX + 1):
+        asked = url
+        for hop in range(REDIRECTS_MAX + 1):
+            # the URL a record holds: the one asked for, or a redirect's by its digest only (a source chose it)
+            named = {"url": url} if hop == 0 else {"redirect": hop, "url_sha256": hashlib.sha256(url.encode("utf-8", "replace")).hexdigest()}
             host, target = self._hop(source_id, url)
             addrs = self._addresses(source_id, host)
             self.budget.take_request()
@@ -437,13 +456,12 @@ class Fetcher:
                 status, location, body = self.transport.request(host, PORT, addrs, target, headers,
                                                                 min(REQUEST_SECONDS, max(self.budget.left(), 0.001)), most)
             except TransportError as e:
-                self._write_log({"source": source_id, "url": url, "status": "error", "reason": e.reason, "bytes": 0})
+                self._write_log(dict(named, source=source_id, status="error", reason=e.reason, bytes=0))
                 if self.budget.left() <= 0:
                     raise OverBudget("seconds")
                 raise Failed(e.reason)
             body = bytes(body)
-            self._write_log({"source": source_id, "url": url, "status": status, "bytes": len(body),
-                             "sha256": hashlib.sha256(body).hexdigest()})
+            self._write_log(dict(named, source=source_id, status=status, bytes=len(body), sha256=hashlib.sha256(body).hexdigest()))
             if len(body) > most:
                 raise OverBudget(which)
             self.budget.bytes += len(body)
@@ -451,7 +469,7 @@ class Fetcher:
             if status in REDIRECTS:
                 if not location:
                     raise Failed("redirect")
-                url = urllib.parse.urljoin(url, location.strip()).split("#", 1)[0]
+                url = self._redirect(source_id, url, location)
                 continue
-            return Page(url, status, body)
+            return Page(asked, status, body, hop)
         raise Failed("redirect")

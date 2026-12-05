@@ -12,8 +12,10 @@ report or a unique prefix of at least 8 hex digits.
 - Who may: `research` and `show` refuse a member run (member-lead-verb, exit 2) before they read their arguments; `sources` is a read.
 - Network: only with --online (research-online-needed otherwise; without it the newest report of the entry is printed, and nothing is
   fetched). --dry-run prints the first URL and the pages that follow from it, and fetches nothing. Every request goes through
-  lib/research_fetch.py (hosts of the source at every hop, public addresses only, the budget, the fetch log); an online run writes one
-  line in the audit log (`research`: the entry, the report, the sources, the request count). A page fetched less than its source's
+  lib/research_fetch.py (hosts of the source at every hop, public addresses only, the budget, the fetch log); an online run writes a
+  `research` line in the audit log before its first request (the entry, `start`) and one when it ends (the entry, the report or none,
+  the sources, the request count), so an interrupted run is on record. A fault reading a source's answer ends the run with a fixed
+  message that holds none of its text. A page fetched less than its source's
   ttl_hours ago is read from STATE/research/cache/ unless --refresh is given; the cache holds what the parsers kept, never a body (an
   entry not of that shape is fetched again), and is pruned of pages older than 30 days.
 - What is read: the entry (its version, the repository and remote it declares, whether it needs a secret), and for a repository on a
@@ -711,6 +713,7 @@ def research(ident, *, verb=VERB, transport=None, budget=None, refresh=False, no
     sid, name = parse_id(ident, sources)
     now = int(time.time()) if now is None else int(now)
     run = Run(sources, terms, verb=verb, transport=transport, budget=budget, refresh=refresh, now=now)
+    PE.audit("research", "entry=%s start" % ident)   # before the first request: an interrupted run is on record too
     prune_cache(now)
 
     status, result, _ = run.page(sid, "entry", run.fetcher.url(sid, "entry", name=name))
@@ -1137,6 +1140,10 @@ def main(argv=None, *, transport=None, budget=None, now=None, out=None, err=None
         return rc
     except LookupError as e:
         err.write("qargi: %s: %s; no report was made\n" % (VERB, vis(e)))
+        return 1
+    except (ValueError, TypeError, KeyError, AttributeError, UnicodeError, RecursionError) as e:
+        # a fault reading what a source sent: a fixed message, with nothing of the source's text (an error's text may quote it)
+        err.write("qargi: %s: research failed reading a source's answer (%s); no report was made\n" % (VERB, type(e).__name__))
         return 1
     rc = _print(doc, has, out, now, err)
     if stop:
