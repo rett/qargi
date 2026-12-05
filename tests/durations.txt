@@ -190,6 +190,7 @@
 20 bash tests/test_plan_record.sh
 12 python3 tests/test_plan_record.py
 2 python3 tests/test_skill_frontmatter.py
+4 python3 tests/test_skill_meta.py
 2 python3 tests/test_jsonkind.py
 0 python3 tests/test_json_registry.py
 5 python3 tests/test_json_registry.py --self-test
