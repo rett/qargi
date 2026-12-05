@@ -601,21 +601,22 @@ class Cli(Base):
         self.assertEqual(len(names), 2, "the same pages at the same second are two observations")
         self.assertNotEqual(self.report(names[0])["observation"], self.report(names[1])["observation"])
 
-    def test_quotes_need_a_terminal(self):
+    def test_quotes_go_to_a_private_file_and_never_to_output(self):
+        """No standard output receives quote text, a terminal (which a tool can hold) no more than a pipe: --quotes writes the quotes to
+        a file of the state directory, mode 600, and prints its path."""
         rc, _, err = self.run_main("research", HOSTILE, "--online",
                                    transport=FakeTransport(routes(entry="registry-hostile.json", repo="repo-hostile.json",
                                                                   name="shellcheck-gaet", advisories="advisories-hostile.json")))
         self.assertEqual(rc, 0, err)
         digest = self.report()["digest"]
+        quotes = os.path.join(self.state, "research", "quotes", digest + ".txt")
         env = dict(os.environ, QARGI_STATE=self.state, QARGI_CONF=self.conf)
         cmd = [sys.executable, "-I", os.path.join(LIB, "research.py"), "show", digest[:12], "--quotes"]
         r = subprocess.run(cmd, capture_output=True, text=True, env=env, cwd=self.tmp, stdin=subprocess.DEVNULL)
-        self.assertEqual(r.returncode, 1)
-        self.assertEqual(r.stdout, "")
-        self.assertIn("goes only to a terminal", r.stderr)
-        for m in MARKS:
-            self.assertNotIn(m, r.stderr)
-        # in a terminal the owner reads them, hidden characters written out
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(quotes, r.stdout)
+        self.assertIn("the owner opens it", r.stdout)
+        # a terminal gets the same: the path, not the text
         master, slave = pty.openpty()
         p = subprocess.Popen(cmd, stdout=slave, stderr=subprocess.PIPE, env=env, cwd=self.tmp, stdin=subprocess.DEVNULL)
         os.close(slave)
@@ -633,9 +634,19 @@ class Cli(Base):
             data += chunk
         p.wait(timeout=30)
         os.close(master)
-        self.assertEqual(p.returncode, 0, p.stderr.read())
+        err_text = p.stderr.read().decode("utf-8", "replace")
         p.stderr.close()
-        text = data.decode("utf-8", "replace")
+        self.assertEqual(p.returncode, 0, err_text)
+        rc2, out2, err2 = self.run_main("research", HOSTILE, "--quotes", tty=True)
+        self.assertEqual(rc2, 0, err2)
+        for text in (r.stdout, r.stderr, data.decode("utf-8", "replace"), err_text, out2, err2):
+            for m in MARKS + HIDDEN:
+                self.assertNotIn(m, text)
+        # the file: private, the text written out
+        self.assertEqual(stat.S_IMODE(os.stat(quotes).st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.dirname(quotes)).st_mode), 0o700)
+        with open(quotes, encoding="utf-8") as f:
+            text = f.read()
         self.assertIn("HOSTILE-MARK-1", text)
         self.assertIn("\\u200b", text)
         for h in HIDDEN:

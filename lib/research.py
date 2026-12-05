@@ -27,8 +27,10 @@ report or a unique prefix of at least 8 hex digits.
   tags removed, control, bidi and zero-width characters written out, secret-looking strings redacted, at most 40 a report), with its
   field, source, URL, time and the sha256 of its body. Text of a fixed pattern list gives a class (addresses-agent, asks-to-run,
   asks-to-approve, token-shaped, hidden-characters, pipe-to-interpreter) by quote index. The printed report and --json carry the classes,
-  the quote count and per quote its index, field and source, never its text. --quotes prints the text, and only to a terminal: in a pipe
-  or a tool call it is refused before any report is read.
+  the quote count and per quote its index, field and source, never its text. No standard output ever receives quote text: a tool can
+  hold a terminal as well as a pipe, so whether the reader is the owner cannot be told from it. --quotes writes the quotes of a stored
+  report to STATE/research/quotes/DIGEST.txt (directory 700, file 600; hidden characters written out) and prints only that path: the
+  owner opens the file; the lead never reads it into a prompt or a tool.
 - Flags, a fixed list from the signals, no score: archived, no-licence, stale (no push for a year), young (made less than 90 days
   before), single-release (at most one release), open-advisory (an advisory with no patched version), look-alike (the entry's last
   name part within edit distance 2 of a library, catalog or baseline pack name, the same name included; nothing the entry declares
@@ -41,8 +43,8 @@ report or a unique prefix of at least 8 hex digits.
 
 Exit: 0; a refusal prints its block (lib/refusal.py) and exits with its status: research-online-needed, research-source-unreachable (the
 entry page could not be had: no report), and after the report is written and printed, research-budget, research-host-not-listed or
-research-address-refused (the first rule that stopped a page); 1 for a failure that is no rule (no such entry, no such report, --quotes
-without a terminal); 2 for a usage error. Standard library only; run as python3 -I."""
+research-address-refused (the first rule that stopped a page); 1 for a failure that is no rule (no such entry, no such report, a
+quotes file that cannot be written); 2 for a usage error. Standard library only; run as python3 -I."""
 import calendar
 import hashlib
 import json
@@ -861,7 +863,7 @@ def checked(doc):
     """A copy of a report with each value that is printed checked again against its pattern: a value that is not of its form is null
     and a list item that is not is left out. A report's digest names whatever it holds, so a report written or edited by another
     hand passes load_report; what it holds still reaches the output only as numbers, dates, booleans, enumerations and identifiers.
-    The quote text is kept as it is: only --quotes prints it, written out."""
+    The quote text is kept as it is: only --quotes writes it, to a private file, written out."""
     def pat(v, rx):
         return v if isinstance(v, str) and rx.fullmatch(v) else None
 
@@ -1015,7 +1017,7 @@ def text(doc, now=None):
         row("budget", "the run reached its limit of %s; unknown: %s" % (doc["stopped"], ", ".join(doc.get("unknown", [])) or "none"))
     if doc.get("dropped"):
         row("dropped", "%d values that did not match their pattern" % doc["dropped"])
-    row("quotes", "%d kept, not shown (the owner may read them in a terminal: qargi discover research %s:%s --quotes)" % (
+    row("quotes", "%d kept, not shown (the owner may read them: qargi discover research %s:%s --quotes writes them to a private file)" % (
         doc["quotes"]["kept"], vis(ident["source"]), vis(ident["entry"])))
     row("digest", doc["digest"])
     return "\n".join(lines) + "\n"
@@ -1085,15 +1087,6 @@ def main(argv=None, *, transport=None, budget=None, now=None, out=None, err=None
         return _usage(err, "--refresh and --dry-run go with --online")
     if "--quotes" in has and "--online" in has:
         return _usage(err, "--quotes reads a stored report: run it without --online")
-    if "--quotes" in has:
-        try:
-            tty = out.isatty()
-        except (AttributeError, ValueError, OSError):
-            tty = False
-        if not tty:
-            err.write("qargi: %s --quotes prints text a source wrote and goes only to a terminal; standard output is not one, so nothing "
-                      "was read or printed (the report itself, without that text, is printed without --quotes)\n" % VERB)
-            return 1
     try:
         sources, terms = RF.load_sources()
     except RF.SourcesError as e:
@@ -1116,7 +1109,7 @@ def main(argv=None, *, transport=None, budget=None, now=None, out=None, err=None
         if doc is None:
             err.write("qargi: %s\n" % why)
             return 1
-        return _print(doc, has, out, now)
+        return _print(doc, has, out, now, err)
     try:
         sid, name = parse_id(args[0], sources)
     except ValueError as e:
@@ -1125,7 +1118,7 @@ def main(argv=None, *, transport=None, budget=None, now=None, out=None, err=None
         doc = latest_report(sid, name)
         if doc is None:
             return _refuse("research-online-needed", [("verb", VERB)], err)
-        return _print(doc, has, out, now)
+        return _print(doc, has, out, now, err)
     if "--dry-run" in has:
         out.write("Research of %s:%s would request (nothing was fetched):\n" % (sid, name))
         for s_id, page, url in plan_urls(sources, terms, sid, name):
@@ -1145,16 +1138,30 @@ def main(argv=None, *, transport=None, budget=None, now=None, out=None, err=None
     except LookupError as e:
         err.write("qargi: %s: %s; no report was made\n" % (VERB, vis(e)))
         return 1
-    rc = _print(doc, has, out, now)
+    rc = _print(doc, has, out, now, err)
     if stop:
         return _refuse(stop[0], stop[1], err)
     return rc
 
 
-def _print(doc, has, out, now):
+def write_quotes(doc):
+    """The path of STATE/research/quotes/DIGEST.txt, written (mode 600, replaced whole) with the quotes of the report."""
+    directory = research_dir("quotes")
+    write_replace(directory, doc["digest"] + ".txt", quotes_text(doc).encode("utf-8"))
+    return os.path.join(directory, doc["digest"] + ".txt")
+
+
+def _print(doc, has, out, now, err=None):
     doc = checked(doc)
     if "--quotes" in has:
-        out.write(quotes_text(doc))
+        try:
+            path = write_quotes(doc)
+        except OSError as e:
+            (err or sys.stderr).write("qargi: %s --quotes: the quotes file could not be written (%s); nothing was printed\n"
+                                      % (VERB, e.strerror or "error"))
+            return 1
+        out.write("The %d quotes of research %s (text a source wrote, untrusted) are in %s: the owner opens it; never read it into a "
+                  "prompt or a tool.\n" % (doc["quotes"]["kept"], doc["digest"], path))
     elif "--json" in has:
         out.write(json.dumps(projection(doc), sort_keys=True) + "\n")
     else:
