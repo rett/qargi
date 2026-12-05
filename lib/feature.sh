@@ -258,22 +258,31 @@ receipts_journal() {
   done < <(jq -r '.refs[] | [.ref, (.receipt.state // "unknown"), (.receipt.old // ""), (.receipt.new // ""), (.receipt.url // ""), (.receipt.why // "")] | join("\u001f")' "$f")
 }
 # finish_dests_have KEY ADDRESS... -> 0 when every push address of origin (ADDRESS..., which the caller compared with the ones the interrupted finish's plan covered)
-# holds each ref of the finish's record at the value the finish pushed, each address asked live on its own (git ls-remote ADDRESS, at most QARGI_REMOTE_TIMEOUT
-# seconds). The question of the resume (intent_probe) went to origin's fetch address, whose answer does not show that the push reached every push address. 1, with
-# FD_WHY, when an address cannot be asked as it is (url.*.insteadOf rewrites it for a question), does not answer, or lacks a ref.
+# holds each ref of the finish's record at the value the finish pushed, each address asked live on its own (git ls-remote, at most QARGI_REMOTE_TIMEOUT seconds).
+# The question of the resume (intent_probe) went to origin's fetch address, whose answer does not show that the push reached every push address. An address that is
+# origin's fetch address exactly is asked through origin by its name, so the settings of remote origin (remote.origin.*: a proxy, an upload-pack program) apply to
+# the question as they do to the push; any other address is asked by itself, without them, and FD_NOTE names those addresses for the plan (empty when there are none).
+# 1, with FD_WHY, when such an address cannot be asked as it is (url.*.insteadOf rewrites it for a question), an address does not answer, or one lacks a ref.
+FD_NOTE=''
 finish_dests_have() {
-  local f d to out rc ref new got
-  f=$(intent_file "$1"); shift; FD_WHY=''
+  local f d to out rc ref new got fa q how
+  f=$(intent_file "$1"); shift; FD_WHY='' FD_NOTE=''
+  fa=$(g remote get-url origin 2>/dev/null) || fa=''
   for d in "$@"; do
-    to=$(g ls-remote --get-url "$d" 2>/dev/null) || to=''
-    [ "$to" = "$d" ] || { FD_WHY="the push address $(od_spell "$d") cannot be asked as it is (url.*.insteadOf rewrites it for a question)"; return 1; }
+    if [ -n "$fa" ] && [ "$d" = "$fa" ]; then q=origin how=''
+    else
+      to=$(g ls-remote --get-url "$d" 2>/dev/null) || to=''
+      [ "$to" = "$d" ] || { FD_WHY="the push address $(od_spell "$d") cannot be asked as it is (url.*.insteadOf rewrites it for a question)"; return 1; }
+      q=$d how=' (asked by its address: the settings of remote origin do not apply to it)'
+      FD_NOTE+="${FD_NOTE:+ }$(od_spell "$d" | jq -Rr @sh)"
+    fi
     rc=0
     # shellcheck disable=SC2046  # the refs of the record are words
-    out=$(GIT_TERMINAL_PROMPT=0 timeout "${QARGI_REMOTE_TIMEOUT:-10}" git -C "$REPO" ls-remote "$d" $(jq -r '.refs[].ref' "$f") 2>&1 </dev/null) || rc=$?
-    [ "$rc" = 0 ] || { FD_WHY="the push address $(od_spell "$d") could not be asked"; return 1; }
+    out=$(GIT_TERMINAL_PROMPT=0 timeout "${QARGI_REMOTE_TIMEOUT:-10}" git -C "$REPO" ls-remote "$q" $(jq -r '.refs[].ref' "$f") 2>&1 </dev/null) || rc=$?
+    [ "$rc" = 0 ] || { FD_WHY="the push address $(od_spell "$d") could not be asked$how"; return 1; }
     while IFS='|' read -r ref new; do
       got=$(awk -v r="$ref" '$2 == r {print $1; exit}' <<<"$out")
-      [ "$got" = "$new" ] || { FD_WHY="the push address $(od_spell "$d") has $ref at ${got:-nothing}, not at ${new:0:12}"; return 1; }
+      [ "$got" = "$new" ] || { FD_WHY="the push address $(od_spell "$d") has $ref at ${got:-nothing}, not at ${new:0:12}$how"; return 1; }
     done < <(jq -r '.refs[] | "\(.ref)|\(.new)"' "$f")
   done
 }
@@ -446,6 +455,7 @@ feature_finish_resume() {
   echo "  merge into: develop; $([ -n "$pushd" ] && echo "push: yes, to origin/develop (origin holds the merge already)" || echo "push: no, develop stays local ($pushwhy)")"
   echo "  develop ${d0:0:7} -> ${MERGED:0:7}${KEEP:+; $BR is kept}$([ -n "$KEEP" ] || echo "; $BR is deleted")${rdel:+; origin/$BR is deleted (${rdel:0:7})}"
   echo "  steps already done: $(jq -r '.done | if length == 0 then "none" else join(", ") end' "$f")"
+  [ -z "$FD_NOTE" ] || echo "  asked by their address, without the settings of remote origin (remote.origin.*: a proxy, an upload-pack program), which do not apply to them: $FD_NOTE"
   # as in the plan of the finish: the commits made with git that the deletions still to come take into the journal
   [ -n "$KEEP" ] || intent_marked "$key" branch || [ "$(sha_of "$BR")" != "$h" ] || journal_reach_plan local "refs/heads/$BR" "$h"
   [ -z "$rdel" ] || journal_reach_plan remote "refs/heads/$BR" "$rdel"

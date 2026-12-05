@@ -82,4 +82,25 @@ out=$($REL finish 0.5.0 2>&1); rc=$?; t2=$(tok <<<"$out")
 [ $rc = 0 ] && [ -n "$t2" ] && grep -q "stopped before anything reached origin" <<<"$out" && [ -f "$INTENT/app-release-0.5.0.json" ] && [ "$(rev "$R" refs/tags/0.5.0)" != none ] && ok "the re-run finds origin unchanged and plans afresh (the plan alone keeps the tag and the record)" || no "release bad re-run: rc=$rc $out"
 out=$($REL finish 0.5.0 --plan "$t2" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(rev "$R" master)" = "$(rev "$O" refs/heads/master)" ] && [ "$(rev "$R" master)" != "$m0" ] && [ "$(rev "$O" refs/tags/0.5.0)" != none ] && [ ! -e "$INTENT/app-release-0.5.0.json" ] && ok "and that release goes through" || no "release bad apply: rc=$rc $out"
+# --- completing a cut-off finish asks the push address that is origin's fetch address through origin by its name, so the settings of remote origin apply to that
+# question as they do to the push (here an upload-pack and a receive-pack program without which the address does not answer); another push address is asked by
+# itself, and the plan says that the settings of remote origin do not apply to it
+V=$T/virt.git; M=$T/second.git; git init -q --bare "$M"
+printf '#!/bin/sh\ncase $1 in *virt.git) exec git-upload-pack %s;; *) exec git-upload-pack "$1";; esac\n' "$O" > "$T/up"
+printf '#!/bin/sh\ncase $1 in *virt.git) exec git-receive-pack %s;; *) exec git-receive-pack "$1";; esac\n' "$O" > "$T/rp"
+chmod +x "$T/up" "$T/rp"
+git -C "$R" config remote.origin.url "$V"; git -C "$R" config remote.origin.uploadpack "$T/up"; git -C "$R" config remote.origin.receivepack "$T/rp"
+git -C "$R" config remote.origin.pushurl "$V"; git -C "$R" config --add remote.origin.pushurl "$M"
+$F start px >/dev/null 2>&1; commit_on feature/px p1.txt; $F verify px >/dev/null 2>&1
+t=$($F finish px | tok); d0=$(rev "$R" develop)
+out=$(PUSH_MODE=lie $F finish px --plan "$t" --approved go 2>&1); rc=$?
+[ $rc != 0 ] && [ -f "$INTENT/app-feature-px.json" ] && [ "$(rev "$O" develop)" != "$d0" ] && [ "$(rev "$M" develop)" = "$(rev "$O" develop)" ] || no "(setup) the cut-off finish of px: rc=$rc $out"
+out=$($F finish px 2>&1); rc=$?; t2=$(tok <<<"$out")
+[ $rc = 0 ] && [ -n "$t2" ] && grep -q "was cut off" <<<"$out" \
+  && grep -qxF "  asked by their address, without the settings of remote origin (remote.origin.*: a proxy, an upload-pack program), which do not apply to them: '$M'" <<<"$out" \
+  && ok "completing a cut-off finish asks origin's fetch address through origin, with its settings, and says which push address was asked without them" || no "resume through origin's settings: rc=$rc $out"
+out=$($F finish px --plan "$t2" --approved go 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(rev "$R" develop)" = "$(rev "$O" develop)" ] && [ ! -e "$INTENT/app-feature-px.json" ] && ok "and the finish completes" || no "resume through origin's settings, apply: rc=$rc $out"
+git -C "$R" config --unset-all remote.origin.pushurl; git -C "$R" config --unset remote.origin.uploadpack; git -C "$R" config --unset remote.origin.receivepack
+git -C "$R" config remote.origin.url "$O"
 exit $fail
