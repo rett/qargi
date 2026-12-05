@@ -605,6 +605,32 @@ class Manifest(unittest.TestCase):
         self.assertIn(command, [c for _, c in whole])
         self.assertIn("python3 tests/test_site.py", [c for _, c in whole])
 
+    def test_a_change_of_release_layout_selects_the_steps_whose_tests_run_it(self):
+        """lib/release_layout.py (the changelog and manual-page layout, the fence reading and the whole writer with keep_metadata) is run by the release verbs
+        that read or rewrite the changelog (start, finish and its resume, the whole flow and the journal of a release), changelog renumber, attach, the checked writer of the packs scripts (packs_render,
+        which discover install uses) and test_help.py, which imports it: each of those steps is selected by a change of that file alone, whatever its tier."""
+        manifest = text(os.path.join(ROOT, "tests", "suite.txt"))
+        commands = ["bash tests/test_changelog_renumber.sh", "bash tests/test_attach.sh", "python3 tests/test_help.py", "python3 tests/test_discover.py",
+                    "bash tests/test_packs_render.sh", "bash tests/test_dry_run.sh", "bash tests/test_plan_record.sh", "bash tests/test_plan_record_sites.sh",
+                    "bash tests/test_resume.sh", "bash tests/test_resume_push.sh", "bash tests/test_backlog.sh", "bash tests/test_flow.sh",
+                    "bash tests/test_journal.sh"]
+        rows = [next(l for l in manifest.splitlines() if l.count("|") >= 4 and l.split("|")[4].strip() == c) for c in commands]
+        with tempfile.TemporaryDirectory() as scratch:
+            os.mkdir(os.path.join(scratch, "tests"))
+            shutil.copyfile(os.path.join(ROOT, "tests", "run.sh"), os.path.join(scratch, "tests", "run.sh"))
+            for c in commands:
+                name = c.split()[1]
+                shutil.copyfile(os.path.join(ROOT, name), os.path.join(scratch, name))
+            suite, changed = os.path.join(scratch, "tests", "suite.txt"), os.path.join(scratch, "changed.txt")
+            with open(suite, "w") as stream:
+                stream.write("".join("full |" + r.split("|", 1)[1] + "\n" for r in rows))
+            for path, selected in (("lib/release_layout.py", set(commands)), ("lib/unrelated.py", set()), ("", set())):
+                with self.subTest(path=path):
+                    with open(changed, "w") as stream:
+                        stream.write(path + "\n" if path else "")
+                    _, steps = plan("--tier", "fast", "--manifest", suite, "--changed-files", changed, root=scratch)
+                    self.assertEqual(set(c for _, c in steps), selected)
+
     def test_the_header_states_what_a_budget_is_and_not_that_it_only_shrinks(self):
         head = " ".join(l.lstrip("# ") for l in text(os.path.join(ROOT, "tests", "suite.txt")).splitlines() if l.startswith("#"))
         self.assertIn("a budget is the last recorded duration of the step on the reference machine, rounded up by a tenth; "

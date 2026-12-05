@@ -367,6 +367,18 @@ out=$( (trap '' XFSZ; ulimit -f 1; $PYA store accept "$ACC" project beta mine aa
 { [ $rc != 0 ] && [ "$(stat -c %s "$ACC")" -gt 1024 ] && cmp -s "$ACC" "$T/acc.before" && grep -q "cannot write $ACC" <<<"$out" && [ -z "$(find "$T/c/packs" -maxdepth 1 -name '.qargi-*')" ]; } \
   && ok "a store that hits the file size limit fails, keeps accepted.json byte for byte and leaves no temporary file" \
   || no "store size limit: rc=$rc $out; $(cmp "$ACC" "$T/acc.before" 2>&1); $(find "$T/c/packs" -maxdepth 1 -name '.qargi-*')"
+# a store is never a fresh file on purpose: it keeps the mode, owner, group and access ACL of the accepted.json it replaces, as a write in place would
+chmod 640 "$ACC"
+out=$($PYA store accept "$ACC" project beta mine aaaaaaaaaaaaaaaa "$CS/mine" x 2026-01-01T00:00:00Z 2>&1); rc=$?
+{ [ $rc = 0 ] && jq -e '.projects.beta.mine.sha256' "$ACC" >/dev/null && [ "$(stat -c '%a %u %g' "$ACC")" = "640 $(id -u) $(id -g)" ]; } \
+  && ok "a store keeps the mode, owner and group of accepted.json" || no "store mode: rc=$rc $out; $(stat -c '%a %u %g' "$ACC")"
+accmeta() { getfacl -cpn "$1" 2>&1; stat -c '%a %u %g' "$1"; }
+if command -v setfacl >/dev/null && setfacl -m u:65534:rw,g::---,m::rw "$ACC" 2>/dev/null; then
+  accmeta "$ACC" > "$T/acc.meta"
+  out=$($PYA store unaccept "$ACC" project beta mine 2>&1); rc=$?
+  { [ $rc = 0 ] && jq -e '.projects.beta | has("mine") | not' "$ACC" >/dev/null && accmeta "$ACC" | cmp -s - "$T/acc.meta"; } \
+    && ok "a store keeps the access ACL of accepted.json" || no "store ACL: rc=$rc $out; $(accmeta "$ACC")"
+else ok "(setfacl is missing, or the file system has no ACLs: the ACL case of accepted.json is skipped)"; fi
 rm -f "$ACC"
 
 # --- text a hand-edited accepted.json puts in the unaccept plan has no control character; a name is a name only in full

@@ -130,9 +130,15 @@ scrub_first_lines() {
 # no worktree entry, branch or tag is made in the repository itself, so no temporary ref is left behind. The policy is checked on the applied commits first;
 # then the command runs in the clone, checked out at the tip, with QARGI_SCRUB_BASE and QARGI_SCRUB_TIP set to the range. FILES is where the run's refs.before and
 # bare.git are (default RUN; the saved copy for a run applied with --from-saved, whose directory is gone).
+# scrub_tmp RUN -> a new temporary directory for a scrub of RUN in the state, scrub-wt.RUN-ID.XXXXXX (scrub-wt.XXXXXX for a RUN that is no run directory): one a killed
+# scrub leaves is told by its run's id, and clean --orphans removes it once that run is finished (apply_orphan_scan in local.sh)
+scrub_tmp() {
+  local id=${1%/}; id=${id##*/}
+  case $id in qargi.??????) mktemp -d "$DA_STATE/scrub-wt.$id.XXXXXX";; *) mktemp -d "$DA_STATE/scrub-wt.XXXXXX";; esac
+}
 scrub_run() {
   local tmp rc=0
-  tmp=$(mktemp -d "$DA_STATE/scrub-wt.XXXXXX") || { echo "scrub: FAIL could not make a temporary directory"; return 1; }
+  tmp=$(scrub_tmp "$1") || { echo "scrub: FAIL could not make a temporary directory"; return 1; }
   scrub_in "$1" "$2" "$tmp" "${3:-$1}" || rc=$?
   rm -rf -- "$tmp"
   return "$rc"
@@ -144,7 +150,7 @@ scrub_run() {
 scrub_check() {
   local tmp rc=0 p n=0
   local -a src=() cl=()
-  tmp=$(mktemp -d "$DA_STATE/scrub-wt.XXXXXX") || { echo "scrub: FAIL could not make a temporary directory"; return 1; }
+  tmp=$(scrub_tmp "$1") || { echo "scrub: FAIL could not make a temporary directory"; return 1; }
   if ! patch_list src "$2/patches" 2>/dev/null; then echo "scrub: FAIL could not list the patches of $2/patches"; rc=1
   elif ! mkdir -p "$tmp/in/patches"; then echo "scrub: FAIL could not make a directory for the copy of the patches"; rc=1
   else
@@ -686,17 +692,19 @@ apply_marked() { jq -e --arg s "$1" '.steps | index($s) != null' "$amark" >/dev/
 # apply_record -> the steps after the branch is built: the journal line, the audit line, the scrub record, the `applied` file of the run (and of its saved copy), the
 # snapshot the run is compared against; the marker is `done` last. Reads RUN SRC SAVED BRANCH sha tip AUTH_LINE npatch amark (set by the apply, or from the marker).
 apply_record() {
-  local rec
+  local rec aline
   apply_marked journal || { journal_line "$REPO" "refs/heads/$BRANCH" "" "$tip" review:apply '' "$AUTH_LINE"; apply_mark journal; }
   apply_marked audit || { audit_log "review:apply" "$RUN $BRANCH ${tip:0:12}: $AUTH_LINE"; apply_mark audit; }
   echo "applied $npatch patch(es) on $BRANCH, from ${sha:0:12} to ${tip:0:12}:"
   g log --reverse --format='  %h %s' "$sha..$tip"
   echo "$AUTH_LINE"
   scrub_ok_clear "$RUN"
-  # Stage the applied marker in the lead's state directory. mv -T replaces a link in the destination name.
+  # The applied marker, and each copy of it below, is staged in the apply's own lock directory and published by file_rewrite: through a temporary file in the
+  # directory of the marker, synced and renamed there (the rename replaces a link in the name), never by a mv across filesystems, which copies into the name
+  # itself and, cut off, leaves a partial marker for a retry or clean to trust. The lock directory is this apply's while it runs: gone, another verb took it.
+  [ -d "$amark.run" ] && [ ! -L "$amark.run" ] || die "the lock of this apply ($amark.run) is gone, so nothing more is recorded: $BRANCH was made at ${tip:0:12}; run qargi review apply again to finish it"
   if ! apply_marked run_file; then
-    rec=$(mktemp "$DA_STATE/apply-rec.XXXXXX") || die "could not record the application in $SRC: $BRANCH was made at ${tip:0:12}; write 'agent/... TIP NOW' to $SRC/applied by hand"
-    printf '%s %s %s\n' "$BRANCH" "$tip" "$(now)" > "$rec" && mv -T -- "$rec" "$SRC/applied" || { rm -f "$rec"; die "could not write $SRC/applied ($BRANCH was made at ${tip:0:12})"; }
+    file_rewrite "$SRC/applied" "$amark.run" fw_line "$BRANCH $tip $(now)" || die "could not write $SRC/applied ($BRANCH was made at ${tip:0:12}): run qargi review apply again to finish it"
     apply_mark run_file
   fi
   # the branch is a change `local verify` would report: record it in the snapshot the run is compared against. The new snapshot is staged in the apply's own lock
@@ -711,23 +719,44 @@ apply_record() {
     fi
     apply_mark snapshot
   fi
-  # a run applied from its directory: the saved copy records it too, so it is never applied twice
-  if [ -z "$SAVED" ] && [ -d "$DA_STATE/runs/${RUN##*/}" ] && [ ! -L "$DA_STATE/runs/${RUN##*/}" ]; then cp -- "$SRC/applied" "$DA_STATE/runs/${RUN##*/}/applied" 2>/dev/null || true; fi
-  if [ "$SRC" != "$RUN" ] && [ -d "$RUN" ] && [ ! -L "$RUN" ]; then
-    rec=$(mktemp "$DA_STATE/apply-rec.XXXXXX") || die "could not mirror apply"
-    cp -- "$SRC/applied" "$rec" && mv -T -- "$rec" "$RUN/applied" || die "could not mirror apply"
-  fi
+  # every applied marker the apply owes is there before the record says done: the saved copy's (so the copy is never applied twice, and a clean of the run, its
+  # directory gone, does not take the saved work for never applied) and the run directory's, each one that is there. Each is written from the record (BRANCH, tip),
+  # never copied from another marker: an apply resumed from another source than the one that was cut off (review apply --from-saved after the run directory was lost,
+  # or a live retry of a run with a lifecycle record, which resumes before it selects the saved copy) finds the marker it wrote missing. A marker that cannot be
+  # written stops the apply before it is done, and the retry writes it. The line written is the one of $SRC/applied when that names BRANCH at tip, so the markers
+  # agree byte for byte.
+  rec=$DA_STATE/runs/${RUN##*/}
+  aline="$BRANCH $tip $(now)"
+  ! apply_marker_ok "$SRC" || IFS= read -r aline < "$SRC/applied" || aline="$BRANCH $tip $(now)"
+  apply_marker "$rec" "$aline" || die "could not record the apply in the saved copy $rec/applied: run qargi review apply again to finish it"
+  apply_marker "$RUN" "$aline" || die "could not mirror apply in $RUN/applied: run qargi review apply again to finish it"
   json_update "$amark" '.status = "done"'
   echo "next:"
   echo "  qargi feature merge NAME $BRANCH    (NAME: the feature this task belongs to)"
   echo "  qargi local clean $RUN${SAVED:+   (its directory is gone: once the work is merged, clean drops its record and the saved copy)}"
 }
+# apply_marker_ok DIR: DIR/applied is a plain file whose first two words name BRANCH at tip, as the record of the apply says (reads BRANCH tip)
+apply_marker_ok() {
+  local ab='' at=''
+  [ -f "$1/applied" ] && [ ! -L "$1/applied" ] || return 1
+  read -r ab at _ < "$1/applied" 2>/dev/null || [ -n "$ab" ] || return 1
+  [ "$ab" = "$BRANCH" ] && [ "$at" = "$tip" ]
+}
+# apply_marker DIR LINE: DIR/applied names BRANCH at tip: one that does is left as it is; a missing one, or one that names anything else (a link, a part of a line),
+# is written with LINE (file_rewrite, staged in the apply's lock directory). Nothing for a DIR that is not a directory: a run directory or a saved copy that is gone.
+# Reads BRANCH tip amark; non-zero when the write fails.
+apply_marker() {
+  [ -d "$1" ] && [ ! -L "$1" ] || return 0
+  ! apply_marker_ok "$1" || return 0
+  file_rewrite "$1/applied" "$amark.run" fw_line "$2"
+}
 # snap_branch SNAPSHOT BRANCH TIP (a file_rewrite FN): the lines of the snapshot with refs/heads/BRANCH at TIP, its line made or replaced (the name compared
-# whole, never as a pattern): the local lines sorted, then the others as they were. Write each checked group with its embedded line feeds intact.
+# whole, never as a pattern): the local lines, then the others (those of the remote), each group sorted by its bytes (LC_ALL=C, as snapshot in local.sh sorts them;
+# a snapshot an earlier release wrote may hold either in the order of a locale). Write each checked group with its embedded line feeds intact.
 snap_branch() {
   local loc rest
-  loc=$(set -o pipefail; { awk -v p="local refs/heads/$2 " 'index($0, "local ") == 1 && index($0, p) != 1' "$1" && printf 'local refs/heads/%s %s\n' "$2" "$3"; } | sort) \
-    && rest=$(awk 'index($0, "local ") != 1' "$1") || return 1
+  loc=$(set -o pipefail; { awk -v p="local refs/heads/$2 " 'index($0, "local ") == 1 && index($0, p) != 1' "$1" && printf 'local refs/heads/%s %s\n' "$2" "$3"; } | LC_ALL=C sort) \
+    && rest=$(set -o pipefail; awk 'index($0, "local ") != 1' "$1" | LC_ALL=C sort) || return 1
   fw_line "$loc"
   [ -z "$rest" ] || fw_line "$rest"
 }
@@ -750,7 +779,7 @@ apply_resume() {
       cur=$(sha_of "$BRANCH")
       [ "$cur" = "$tip" ] || die "an earlier apply of $RUN built $BRANCH at ${tip:0:12} and was cut off before it finished, but $BRANCH is $([ -n "$cur" ] && echo "at ${cur:0:12}" || echo gone) now: look at it; when it is right, remove $amark (and write $SRC/applied) by hand. Nothing was changed"
       echo "an earlier apply of $RUN was cut off after $BRANCH was built at ${tip:0:12}: finishing it (the patches are not applied again)"
-      apply_record; exit 0;;
+      apply_record || exit 1; exit 0;;
     started)
       [ "$LC_SCHEMA" != true ] || die "unfinished apply: Git-child liveness is unknown; preserve its evidence"
       mbase=$(jq -r '.base' "$amark")
@@ -785,7 +814,9 @@ case $verb in
         reg_load
         if srun=$(reg_id "$SAVED") && [ ! -e "$srun" ] && [ ! -L "$srun" ]; then reg_val scl "$srun" cleaned; [ -n "$scl" ] || saved_recover "$SAVED" || exit 1; fi
       fi
-      [ -d "$SRC" ] && [ ! -L "$SRC" ] && [ -d "$SRC/out" ] && [ -f "$SRC/refs.before" ] || die "no saved copy of $SAVED in $DA_STATE/runs (local verify saves one when a run passes)"
+      # the lifecycle of a run it records is asked before the layout refusal: it says what to run next when it has no current saved copy (lc_saved_missing)
+      [ -d "$SRC" ] && [ ! -L "$SRC" ] && [ -d "$SRC/out" ] && [ -f "$SRC/refs.before" ] \
+        || { lc_saved_missing "$SAVED" || exit 3; die "no saved copy of $SAVED in $DA_STATE/runs (local verify saves one when a run passes)"; }
       reg_load; RUN=$(reg_id "$SAVED") || die "the lead's registry names no run $SAVED (or more than one): nothing was applied"
       [ ! -e "$RUN" ] || die "the run directory $RUN still exists: apply it (qargi review apply $RUN); nothing was applied"
     else
@@ -795,7 +826,7 @@ case $verb in
     fi
     [ -f "$SRC/refs.before" ] && [ -d "$SRC/out" ] || usage_die "apply needs a RUN dir made by qargi local prepare"
     lc_ready "$RUN" || exit 3
-    if [ -n "$SAVED" ] && [ "$LC_SCHEMA" = true ]; then lc saved-copy "$RUN" >/dev/null || exit 3; fi
+    if [ -n "$SAVED" ] && [ "$LC_SCHEMA" = true ]; then lc_saved_copy "$RUN" >/dev/null || exit 3; fi
     RCLASS=$(run_class "$RUN") || exit 3
     marshal_touch_run "$RUN"   # the lead's apply keeps its lease on the feature the run is based on
     [ "$RCLASS" != read-only ] \
@@ -838,7 +869,7 @@ case $verb in
     # copies, verifies and compares again.
     VSTAY="nothing was applied; the run stays verified, as local verify left it (the next apply checks, copies, verifies and compares again)"
     if [ "$LC_SCHEMA" = true ]; then
-      SRC=$(lc saved-copy "$RUN" | jq -er .) || die "re-verification required: no accepted product; nothing was applied"
+      SRC=$(lc_saved_copy "$RUN") || die "re-verification required: no accepted product; nothing was applied"
       # This is the lead-owned copy selected by private authority above. The
       # public/member check already guarded the live input; its marker names
       # that run, not this private copy.

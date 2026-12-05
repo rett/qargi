@@ -91,7 +91,7 @@ init_cloud() {
       environment_id: $d.environment_id,
       resources: ($d.resources // []), vault_ids: ($d.vault_ids // []),
       budget: ($d.budget.max_list_cost.amount // null)}')
-  json_update "$REG" '.[$n] = $v' --arg n "$name" --argjson v "$rec"
+  json_update "$REG" '.[$n] = $v' --arg n "$name" --argjson v "$rec" || fail "cloud instance $name was not registered: $REG could not be written"
   echo "registered cloud instance: $name"
   [ -n "$NOSESS" ] && return 0
   run=$(ant beta:deployments run --deployment-id "$DEP" 2>/dev/null) || die "deployments run failed; instance is registered, use: session.sh start $name"
@@ -129,7 +129,7 @@ init_local() {
   [ -z "$MODEL" ] || model=$MODEL
   rec=$(jq -n --arg f "$f" --arg s "$sha" --arg m "$model" --arg e "$EFFORT" --arg t "$(now)" \
     '{location: "local", created: $t, local: {agent_file: $f, sha256: $s, model: $m, effort: (if $e=="" then null else $e end)}}')
-  json_update "$REG" '.[$n] = $v' --arg n "$name" --argjson v "$rec"
+  json_update "$REG" '.[$n] = $v' --arg n "$name" --argjson v "$rec" || fail "local instance $name was not registered: $REG could not be written"
   echo "registered local instance: $name"
 }
 
@@ -226,7 +226,8 @@ normalize() {
   [ -z "$rid" ] || [ "$rname" = "$PROJECT-reference" ] || ant beta:memory-stores update --memory-store-id "$rid" --name "$PROJECT-reference" >/dev/null 2>&1 || die "reference store rename failed"
   [ "$(jq -r .name <<<"$dep")" = "$(res_name deployment)" ] || ant beta:deployments update --deployment-id "$did" --name "$(res_name deployment)" >/dev/null 2>&1 || die "deployment rename failed"
   dep=$(ant beta:deployments retrieve --deployment-id "$did" 2>/dev/null)
-  json_update "$REG" '.[$n].agent.version_pinned = $v' --arg n "$n" --argjson v "$(jq .agent.version <<<"$dep")"
+  json_update "$REG" '.[$n].agent.version_pinned = $v' --arg n "$n" --argjson v "$(jq .agent.version <<<"$dep")" \
+    || fail "renamed, but the pinned agent version of $n could not be recorded in $REG"
   echo "renamed; the deployment now pins agent v$(jq -r .agent.version <<<"$dep")"
 }
 
@@ -240,7 +241,7 @@ budget_set() {
   did=$(jq -r .deployment_id <<<"$i")
   ant beta:deployments update --deployment-id "$did" \
     --budget "{type: limit, max_list_cost: {amount: \"$cents\", currency: USD}}" >/dev/null 2>&1 || die "could not set the deployment budget"
-  json_update "$REG" '.[$n].budget = $b' --arg n "$n" --arg b "$cents"
+  json_update "$REG" '.[$n].budget = $b' --arg n "$n" --arg b "$cents" || fail "the deployment budget of $n is now $cents, but $REG could not record it"
   echo "$n: deployment budget is now $cents; sessions created from now on inherit it (a running session keeps its own: qargi budget NAME CENTS --session SID)"
   if [ -n "${SESSION_ARG:-}" ]; then
     ant beta:sessions update --session-id "$SESSION_ARG" --budget "{type: limit, max_list_cost: {amount: \"$cents\", currency: USD}}" >/dev/null 2>&1 \
@@ -299,7 +300,7 @@ refresh_prompt() {
   ant beta:agents update --agent-id "$aid" --version "$aver" --system "$new" ${mflag[@]+"${mflag[@]}"} </dev/null >/dev/null 2>&1 || die "agent update failed"
   ant beta:deployments update --deployment-id "$(jq -r .deployment_id <<<"$i")" --agent "$aid" </dev/null >/dev/null 2>&1 || die "agent updated but re-pointing the deployment failed"
   nv=$(ant beta:deployments retrieve --deployment-id "$(jq -r .deployment_id <<<"$i")" </dev/null 2>/dev/null | jq .agent.version)
-  json_update "$REG" '.[$n].agent.version_pinned = $v' --arg n "$n" --argjson v "$nv"
+  json_update "$REG" '.[$n].agent.version_pinned = $v' --arg n "$n" --argjson v "$nv" || fail "the prompt of $n was refreshed, but the pinned agent version could not be recorded in $REG"
   prompt_record "$n"
   echo "prompt refreshed$([ -z "$mdiff" ] || echo ", members re-pointed"); the deployment now pins agent v$nv"
 }
@@ -339,7 +340,7 @@ case $verb in
     inst_get "$ARG" >/dev/null
     live=$(jq -r --arg n "$ARG" '[to_entries[] | select(.value.instance==$n and .value.closed_at==null)] | length' "$TRK")
     [ "$live" = 0 ] || die "$live open session(s) for $ARG; close them first (the registry entry is all this removes)"
-    json_update "$REG" 'del(.[$n])' --arg n "$ARG"
+    json_update "$REG" 'del(.[$n])' --arg n "$ARG" || fail "registry entry $ARG was not removed: $REG could not be written"
     echo "removed registry entry $ARG (deployment, agent and environment untouched)";;
   *) usage_die "usage: registry.sh init|list|show|remove ...";;
 esac

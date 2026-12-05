@@ -537,7 +537,7 @@ states_note() { # STATES-JSON PROJECT-OR-EMPTY: keep what `list` read, for the l
       | {key: $p, value: {at: $at, members: ([.value | keys[] | . as $n | {key: $n, value: [($st[$p + "/" + $n] // [])[] | select(. == "STALE" or . == "DRIFT")]}] | from_entries)}}] | from_entries)' \
     "$MEMBERS_FILE" 2>/dev/null) || return 0
   [ -d "$DA_STATE" ] || return 0
-  [ -f "$f" ] || printf '{}\n' > "$f" 2>/dev/null || return 0
+  [ -f "$f" ] || ( umask 077; printf '{}\n' > "$f" ) 2>/dev/null || return 0   # made private (600); json_update keeps the mode of a file that is there
   json_update "$f" '.schema = 1 | .projects = (if $proj == "" then $upd else (.projects // {}) + $upd end)' --arg proj "$2" --argjson upd "$upd" 2>/dev/null || true
 }
 

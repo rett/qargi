@@ -883,6 +883,101 @@ out=$($DA project attach "$VR" --name idatt --url https://github.com/example/ida
 $DA project attach "$VR" --name idatt --url https://github.com/example/idatt --force --plan "$tok" --approved go >/dev/null 2>&1; rc=$?
 { [ $rc = 0 ] && [ "$(jq 'has("id")' $T/c/projects/idatt.json)" = false ]; } && vok "id: attach --force onto stored answers without an id leaves it unset" || vno "attach --force onto an id-less project (rc=$rc)"
 
+# the stored answers (init, new, attach, id, set, unset) and json_update are written by the checked writer: a temporary file .qargi-*.tmp beside the file,
+# synced, with the owner, group, mode and access ACL of the file it replaces, renamed over it; a step that fails says so and leaves the file as it was and
+# no temporary file
+WP=$T/c/projects
+leftover() { find "$1" -maxdepth 1 \( -name '.qargi-*' -o -name '.set.*' -o -name '*.tmp' -o -name '*.tmp*' \) -printf '%f '; }
+meta() { getfacl -cpn "$1" 2>&1; stat -c '%a %u %g' "$1"; }
+echo "$base" | jq '.project = "wr"' > $T/wr.json
+pq init wr --answers $T/wr.json >/dev/null 2>&1 || vno "setup: init wr"
+{ [ "$(stat -c %a $WP/wr.json)" = 600 ] && [ -z "$(leftover "$WP")" ]; } && vok "write: init stores new answers with mode 600 and leaves no temporary file" || vno "init wr: $(stat -c %a $WP/wr.json) $(leftover "$WP")"
+chmod 640 $WP/wr.json
+for step in "set wr budget_cents 610" "set wr backlog.file /srv/w.md" "unset wr backlog.file" "init wr --answers $T/wr.json --force"; do
+  # shellcheck disable=SC2086
+  msg=$(pq $step 2>&1); rc=$?
+  { [ $rc = 0 ] && [ "$(stat -c %a $WP/wr.json)" = 640 ] && [ -z "$(leftover "$WP")" ]; } && vok "write: $step keeps the mode of the stored answers and leaves no temporary file" \
+    || vno "write: $step (rc=$rc, mode $(stat -c %a $WP/wr.json), left: $(leftover "$WP"))" "$msg"
+done
+jq 'del(.id)' $WP/wr.json > $T/wr.tmp && cp $T/wr.tmp $WP/wr.json
+msg=$(pq id wr 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -Eq "$HEX" <<<"$msg" && [ "$(stat -c %a $WP/wr.json)" = 640 ] && [ -z "$(leftover "$WP")" ]; } && vok "write: project id keeps the mode of the stored answers" \
+  || vno "write: project id (rc=$rc, mode $(stat -c %a $WP/wr.json), left: $(leftover "$WP"))" "$msg"
+if command -v setfacl >/dev/null && setfacl -m u:65534:rw,g::---,m::rw $WP/wr.json 2>/dev/null; then
+  meta $WP/wr.json > $T/acl.before
+  msg=$(pq set wr budget_cents 611 2>&1); rc=$?
+  { [ $rc = 0 ] && [ "$(jq .budget_cents $WP/wr.json)" = 611 ] && meta $WP/wr.json | cmp -s - $T/acl.before; } && vok "write: set keeps the access ACL of the stored answers" || vno "write: ACL after set (rc=$rc): $(meta $WP/wr.json)" "$msg"
+  setfacl -b $WP/wr.json
+else vok "(setfacl is missing, or the file system has no ACLs: the ACL case of the answers is skipped)"; fi
+# answers you made read-only are refused, as a write in place would be, and stay as they were
+chmod 400 $WP/wr.json; cp $WP/wr.json $T/before.json
+msg=$(pq set wr budget_cents 612 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q 'could not write' <<<"$msg" && cmp -s $T/before.json $WP/wr.json && [ "$(stat -c %a $WP/wr.json)" = 400 ] && [ -z "$(leftover "$WP")" ]; } \
+  && vok "write: set of answers made read-only is refused, the file is as it was and no temporary file is left" || vno "write: read-only answers (rc=$rc, left: $(leftover "$WP"))" "$msg"
+chmod 600 $WP/wr.json
+# a step that fails: a jq that fails where the id is added (init) or the answer is set (set) stores nothing, says so and leaves no temporary file
+mkdir -p $T/fj; printf '#!/usr/bin/env bash\nfor a in "$@"; do case $a in *%s*) exit 5;; esac; done\nexec %s "$@"\n' '"$FJ_FAIL"' "$(command -v jq)" > $T/fj/jq; chmod 755 $T/fj/jq
+echo "$base" | jq '.project = "wr2"' > $T/wr2.json
+msg=$(FJ_FAIL='.id = $id end' PATH=$T/fj:$PATH pq init wr2 --answers $T/wr2.json 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q 'could not add the id' <<<"$msg" && ! grep -q 'stored in' <<<"$msg" && [ ! -e $WP/wr2.json ] && [ -z "$(leftover "$WP")" ]; } \
+  && vok "write: init whose jq fails while it adds the id stores nothing, says so and leaves no temporary file" || vno "write: init with a failing jq (rc=$rc, left: $(leftover "$WP"))" "$msg"
+cp $WP/wr.json $T/before.json
+msg=$(FJ_FAIL='setpath(' PATH=$T/fj:$PATH pq set wr budget_cents 613 2>&1); rc=$?
+{ [ $rc = 1 ] && cmp -s $T/before.json $WP/wr.json && [ -z "$(leftover "$WP")" ]; } && vok "write: set whose jq fails changes nothing and leaves no temporary file" || vno "write: set with a failing jq (rc=$rc, left: $(leftover "$WP"))" "$msg"
+# json_update (lib/lib.sh): the same writer, under its lock
+JU=$T/ju; mkdir -p $JU; echo '{"n":1}' > $JU/d.json; chmod 640 $JU/d.json
+ju() { bash -c '. lib/lib.sh; json_update "$@"' ju "$@"; }
+msg=$(ju $JU/d.json '.n = 2' 2>&1); rc=$?
+{ [ $rc = 0 ] && [ "$(jq -c . $JU/d.json)" = '{"n":2}' ] && [ "$(stat -c %a $JU/d.json)" = 640 ] && [ -z "$(leftover $JU)" ]; } && vok "write: json_update keeps the mode of the file and leaves no temporary file" \
+  || vno "write: json_update (rc=$rc, mode $(stat -c %a $JU/d.json), left: $(leftover $JU))" "$msg"
+if command -v setfacl >/dev/null && setfacl -m u:65534:rw,g::---,m::rw $JU/d.json 2>/dev/null; then
+  meta $JU/d.json > $T/acl.before
+  msg=$(ju $JU/d.json '.n = $v' --argjson v 3 2>&1); rc=$?
+  { [ $rc = 0 ] && [ "$(jq .n $JU/d.json)" = 3 ] && meta $JU/d.json | cmp -s - $T/acl.before; } && vok "write: json_update keeps the access ACL of the file" || vno "write: json_update ACL (rc=$rc): $(meta $JU/d.json)" "$msg"
+else vok "(setfacl is missing, or the file system has no ACLs: the ACL case of json_update is skipped)"; fi
+cp $JU/d.json $T/before.json
+msg=$(ju $JU/d.json '.n = ' 2>&1); rc=$?
+{ [ $rc != 0 ] && grep -q 'could not update' <<<"$msg" && cmp -s $T/before.json $JU/d.json && [ -z "$(leftover $JU)" ]; } && vok "write: json_update whose jq fails says so, leaves the file as it was and no temporary file" \
+  || vno "write: json_update with a failing jq (rc=$rc, left: $(leftover $JU))" "$msg"
+# a file that is a symbolic link (answers kept as a template elsewhere): the write replaces the link itself, the named entry, as the rename always did, and
+# the file it pointed at stays byte for byte
+echo "$base" | jq '.project = "wl"' > $T/wl.json
+pq init wl --answers $T/wl.json >/dev/null 2>&1 || vno "setup: init wl"
+mkdir -p $T/tpl; mv $WP/wl.json $T/tpl/wl.json; ln -s $T/tpl/wl.json $WP/wl.json; cp $T/tpl/wl.json $T/tpl.before
+msg=$(pq set wl budget_cents 620 2>&1); rc=$?
+{ [ $rc = 0 ] && cmp -s $T/tpl.before $T/tpl/wl.json && [ ! -L $WP/wl.json ] && [ "$(jq .budget_cents $WP/wl.json)" = 620 ] && [ -z "$(leftover "$WP")" ]; } \
+  && vok "write: set of answers that are a symbolic link replaces the link and leaves the file it pointed at as it was" || vno "write: set through a link (rc=$rc, link: $(ls -l $WP/wl.json))" "$msg"
+echo '{"n":1}' > $JU/tpl.json; cp $JU/tpl.json $T/tpl.before; ln -s $JU/tpl.json $JU/l.json
+msg=$(ju $JU/l.json '.n = 9' 2>&1); rc=$?
+{ [ $rc = 0 ] && cmp -s $T/tpl.before $JU/tpl.json && [ ! -L $JU/l.json ] && [ "$(jq .n $JU/l.json)" = 9 ] && [ -z "$(leftover $JU)" ]; } \
+  && vok "write: json_update of a symbolic link replaces the link and leaves the file it pointed at as it was" || vno "write: json_update through a link (rc=$rc, link: $(ls -l $JU/l.json))" "$msg"
+# new and attach: a temporary file that cannot be made in the projects directory stores nothing and leaves no copy of the answers in the temporary directory
+mkdir -p $T/fm $T/tmpd; printf '#!/usr/bin/env bash\nfor a in "$@"; do case $a in *.qargi-answers.*) exit 1;; esac; done\nexec %s "$@"\n' "$(type -P mktemp)" > $T/fm/mktemp; chmod 755 $T/fm/mktemp
+out=$($DA project attach "$VR" --name wat --url https://github.com/example/wat 2>&1); tok=$(vtok <<<"$out")
+msg=$(TMPDIR=$T/tmpd PATH=$T/fm:$PATH $DA project attach "$VR" --name wat --url https://github.com/example/wat --plan "$tok" --approved go 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q 'could not make a temporary file' <<<"$msg" && [ ! -e $WP/wat.json ] && [ -z "$(ls -A $T/tmpd)" ] && [ -z "$(leftover "$WP")" ]; } \
+  && vok "write: attach that cannot stage the answers stores nothing and leaves no copy of them in the temporary directory" || vno "write: attach staging fails (rc=$rc, left: $(ls -A $T/tmpd))" "$msg"
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
+out=$($DA project new wnew --dir "$T/wnew" --url https://github.com/example/wnew 2>&1); tok=$(vtok <<<"$out")
+msg=$(TMPDIR=$T/tmpd PATH=$T/fm:$PATH $DA project new wnew --dir "$T/wnew" --url https://github.com/example/wnew --plan "$tok" --approved go 2>&1); rc=$?
+unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
+{ [ $rc = 1 ] && grep -q 'could not make a temporary file' <<<"$msg" && [ ! -e $WP/wnew.json ] && [ -z "$(ls -A $T/tmpd)" ] && [ -z "$(leftover "$WP")" ]; } \
+  && vok "write: new that cannot stage the answers stores nothing and leaves no copy of them in the temporary directory" || vno "write: new staging fails (rc=$rc, left: $(ls -A $T/tmpd))" "$msg"
+# the id a first init makes: a generator that fails stores nothing (never an empty id)
+mkdir -p $T/fp; printf '#!/usr/bin/env bash\nfor a in "$@"; do case $a in *secrets.token_hex*) exit 1;; esac; done\nexec %s "$@"\n' "$(type -P python3)" > $T/fp/python3; chmod 755 $T/fp/python3
+echo "$base" | jq '.project = "wid"' > $T/wid.json
+msg=$(PATH=$T/fp:$PATH pq init wid --answers $T/wid.json 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q 'could not make a project id' <<<"$msg" && [ ! -e $WP/wid.json ] && [ -z "$(leftover "$WP")" ]; } \
+  && vok "write: init whose id generator fails stores nothing" || vno "write: init with a failing id generator (rc=$rc, stored: $(jq -c '.id' $WP/wid.json 2>&1))" "$msg"
+# instances remove: a registry it cannot write is a failure, not a removal it reports
+printf -- '---\nname: wreg\nmodel: m\n---\nbody\n' > $T/wreg.md
+(cd "$T" && "$PROJECT_TOOL" instances init --location local --agent $T/wreg.md --name wreg) >/dev/null 2>&1 || vno "setup: instances init wreg"
+chmod 400 $T/c/instances.json; cp $T/c/instances.json $T/before.json
+msg=$(cd "$T" && "$PROJECT_TOOL" instances remove wreg 2>&1); rc=$?
+{ [ $rc != 0 ] && ! grep -q 'removed registry entry' <<<"$msg" && cmp -s $T/before.json $T/c/instances.json && jq -e '.wreg' $T/c/instances.json >/dev/null; } \
+  && vok "write: instances remove that cannot write the registry fails and says nothing was removed" || vno "write: instances remove on a read-only registry (rc=$rc)" "$msg"
+chmod 600 $T/c/instances.json
+
 # a launcher upgrade is no change: the entry holds the hash of the declaration alone, so a raised LAUNCHER_VERSION refuses nothing. The hash stored (written
 # under version 1) must equal the hash the raised launcher computes for that declaration, while the id, which does carry the version, differs: so the case
 # fails if the hash ever takes the version in, which the comparison of the answers alone (it recomputes the stored side) would not show

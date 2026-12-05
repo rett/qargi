@@ -54,7 +54,7 @@ stepped() {
 # --- feature finish, cut off after the push
 $F start search >/dev/null 2>&1; commit_on feature/search s1.txt; $F verify search >/dev/null 2>&1
 t=$($F finish search | tok); d0=$(rev "$R" develop); s1=$(rev "$R" feature/search)
-DIE_AFTER="push -q --atomic" DIE_FLAG=$T/die-f $F finish search --plan "$t" --approved go >/dev/null 2>&1; rc=$?
+DIE_AFTER="push --porcelain --no-progress --atomic" DIE_FLAG=$T/die-f $F finish search --plan "$t" --approved go >/dev/null 2>&1; rc=$?
 [ $rc != 0 ] && [ -e "$T/die-f" ] && [ "$(rev "$O" develop)" != "$d0" ] && [ "$(rev "$R" develop)" = "$d0" ] && [ -f "$INTENT/app-feature-search.json" ] \
   && ok "(setup) the finish died after the push: origin has the merge, develop here does not, the intent record is there" || no "setup feature: rc=$rc origin=$(rev "$O" develop) local=$(rev "$R" develop) $(ls "$INTENT" 2>&1)"
 out=$($F finish search 2>&1); rc=$?; t2=$(tok <<<"$out")
@@ -68,8 +68,10 @@ out=$($F finish search --plan "$t2" --approved "go on" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(rev "$R" develop)" = "$(rev "$O" develop)" ] && [ "$(rev "$R" feature/search)" = none ] && [ ! -e "$INTENT/app-feature-search.json" ] \
   && ok "applying the plan moves develop to what origin has, deletes the feature branch and removes the record" || no "feature resume apply: rc=$rc $out"
 [ "$(jq -rs '[.[] | select(.verb == "feature:finish")] | length' "$T/s/audit.log")" = 1 ] && ok "and the audit line is written once" || no "audit: $(cat "$T/s/audit.log")"
-[ "$(jq -rs --arg r refs/heads/develop '[.[] | select(.ref == $r and .verb == "feature:finish" and .remote == "origin")] | length' "$T/s/ref-journal.jsonl")" = 1 ] \
-  && [ "$(jq -rs --arg r refs/heads/develop '[.[] | select(.ref == $r and .verb == "feature:finish" and .remote == null)] | length' "$T/s/ref-journal.jsonl")" = 1 ] && ok "the ref journal has the push and the local move, once each" || no "journal"
+[ "$(jq -rs --arg r refs/heads/develop '[.[] | select(.ref == $r and .verb == "feature:finish" and .remote == "origin")] | length' "$T/s/ref-journal.jsonl")" = 0 ] \
+  && [ "$(jq -rs --arg r refs/heads/develop '[.[] | select(.ref == $r and .verb == "feature:finish" and .remote == null)] | length' "$T/s/ref-journal.jsonl")" = 1 ] \
+  && grep -q "the push of refs/heads/develop is not journaled: this finish kept no report of it" <<<"$out" \
+  && ok "the ref journal has the local move, and no line for the push, whose report the finish cut off before it kept (it says so)" || no "journal: $out"
 [ "$(stepped feature/search "$d0" "$s1" feature:finish)" = 1 ] && ok "and the commit made with git on the feature branch, taken by the finish, once" || no "journal step of feature/search: $(grep feature/search "$T/s/ref-journal.jsonl")"
 
 # --- release finish, cut off after the push
@@ -79,7 +81,7 @@ p=$($REL start 0.2.0 --date 2026-01-02 2>&1); t=$(tok <<<"$p"); $REL start 0.2.0
 rb0=$(rev "$R" release/0.2.0); commit_on release/0.2.0 relfix.txt; rb1=$(rev "$R" release/0.2.0)   # a fix the lead commits with git; release push takes it to origin
 t=$($REL push 0.2.0 | tok); $REL push 0.2.0 --plan "$t" --approved go >/dev/null 2>&1
 t=$($REL finish 0.2.0 | tok); m0=$(rev "$R" master)
-DIE_AFTER="push -q --atomic" DIE_FLAG=$T/die-r $REL finish 0.2.0 --plan "$t" --approved go >/dev/null 2>&1; rc=$?
+DIE_AFTER="push --porcelain --no-progress --atomic" DIE_FLAG=$T/die-r $REL finish 0.2.0 --plan "$t" --approved go >/dev/null 2>&1; rc=$?
 [ $rc != 0 ] && [ -e "$T/die-r" ] && [ "$(rev "$O" refs/tags/0.2.0)" != none ] && [ "$(rev "$R" master)" = "$m0" ] && [ "$(rev "$R" refs/tags/0.2.0)" != none ] && [ -f "$INTENT/app-release-0.2.0.json" ] \
   && ok "(setup) the release finish died after the push: origin has master and the tag, master here does not, the record is there" || no "setup release: rc=$rc $(ls "$INTENT" 2>&1)"
 out=$($REL finish 0.2.0 2>&1); rc=$?; t2=$(tok <<<"$out")
@@ -94,7 +96,9 @@ nm=$(rev "$O" refs/heads/master)
   && ok "applying the plan moves master and develop to what origin has, deletes the release branch and removes the record" || no "release resume apply: rc=$rc $out"
 [ "$(rev "$R" "refs/tags/0.2.0^{commit}")" = "$nm" ] && ok "the tag stays on the merge origin has" || no "tag"
 [ "$(jq -rs '[.[] | select(.verb == "release:finish")] | length' "$T/s/audit.log")" = 1 ] && ok "and the audit line is written once" || no "audit: $(cat "$T/s/audit.log")"
-[ "$(jq -rs '[.[] | select(.ref == "refs/tags/0.2.0")] | length' "$T/s/ref-journal.jsonl")" = 2 ] && ok "the ref journal has the tag's push and its local line, once each" || no "journal: $(grep -c . "$T/s/ref-journal.jsonl")"
+[ "$(jq -rs '[.[] | select(.ref == "refs/tags/0.2.0")] | length' "$T/s/ref-journal.jsonl")" = 1 ] && [ "$(jq -rs '[.[] | select(.verb == "release:finish" and .remote == "origin" and (.ref == "refs/heads/master" or .ref == "refs/tags/0.2.0"))] | length' "$T/s/ref-journal.jsonl")" = 0 ] \
+  && grep -q "the push of refs/heads/master is not journaled: this finish kept no report of it" <<<"$out" \
+  && ok "the ref journal has the tag's local line and no line of the push, whose report the finish cut off before it kept: a resume journals no move it did not observe" || no "journal: $(grep -c . "$T/s/ref-journal.jsonl") $out"
 [ "$(stepped release/0.2.0 "$rb0" "$rb1" release:fix)" = 1 ] && [ "$(stepped release/0.2.0 "$rb0" "$rb1" release:finish)" = 0 ] \
   && ok "and the fix committed with git on the release branch, taken by release push as release:fix, once, and not again by the finish" || no "journal step of release/0.2.0: $(grep release/0.2.0 "$T/s/ref-journal.jsonl")"
 
@@ -104,7 +108,7 @@ $REL verify 0.3.0 >/dev/null 2>&1
 p=$($REL start 0.3.0 --date 2026-01-03 --allow-empty-notes 2>&1); t=$(tok <<<"$p"); $REL start 0.3.0 --date 2026-01-03 --allow-empty-notes --plan "$t" --approved go >/dev/null 2>&1
 t=$($REL push 0.3.0 | tok); $REL push 0.3.0 --plan "$t" --approved go >/dev/null 2>&1
 t=$($REL finish 0.3.0 | tok); m0=$(rev "$R" master); d0=$(rev "$R" develop)
-DIE_AFTER="push -q --atomic" DIE_FLAG=$T/die-r2 $REL finish 0.3.0 --plan "$t" --approved go >/dev/null 2>&1
+DIE_AFTER="push --porcelain --no-progress --atomic" DIE_FLAG=$T/die-r2 $REL finish 0.3.0 --plan "$t" --approved go >/dev/null 2>&1
 rm0=$(jq -r '.refs[0].origin_old' "$INTENT/app-release-0.3.0.json"); rd0=$(jq -r '.refs[1].origin_old' "$INTENT/app-release-0.3.0.json")
 git -C "$O" update-ref refs/heads/master "$(rev "$O" refs/heads/develop)"
 out=$($REL finish 0.3.0 2>&1); rc=$?

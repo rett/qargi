@@ -47,14 +47,14 @@ full | par | 1100 | 37 | bash tests/test_conformance_selftest.sh layouts
 full | par | 300 | 43 | python3 tests/test_tierplan.py | lib/tierplan.py
 fast | par | 300 | 22 | bash tests/test_tier_hook.sh
 full | par | 300 | 17 | bash tests/test_tier_packet.sh
-fast | par | 300 | 10 | python3 tests/test_help.py | bin/qargi lib/commands.py lib/help.py lib/refusals.json lib/rolecard.py man/qargi.1 completions/* skills/qargi-verify/SKILL.md
+fast | par | 300 | 10 | python3 tests/test_help.py | bin/qargi lib/commands.py lib/help.py lib/refusals.json lib/rolecard.py man/qargi.1 completions/* skills/qargi-verify/SKILL.md lib/release_layout.py
 full | par | 360 | 130 | python3 tests/test_startup.py | bin/qargi lib/help.py lib/commands.py lib/cloud.py lib/paths.py
 full | par | 300 | 46 | python3 tests/test_startup_modules.py | bin/qargi lib/lib.sh lib/provider.py lib/marshal_store.py lib/help.py lib/gates.py lib/lead_usage.py
 full | par | 300 | 2 | python3 tests/test_site.py Converter.test_the_changelog_converts_with_the_literal_option | CHANGELOG.md
 full | par | 600 | 140 | python3 tests/test_site.py | lib/site.py lib/site_md.py lib/site/*
 full | par | 300 | 42 | python3 tests/test_membackend.py | lib/membackend.py
 full | par | 300 | 31 | python3 tests/test_transfer.py | lib/transfer.py
-full | par | 300 | 19 | python3 tests/test_discover.py | lib/discover.py lib/procenv.py
+full | par | 300 | 19 | python3 tests/test_discover.py | lib/discover.py lib/procenv.py lib/release_layout.py
 full | par | 366 | 6 | bash tests/test_watch.sh | lib/watch.sh
 full | par | 300 | 35 | bash tests/test_session.sh | lib/session.sh
 full | par | 300 | 58 | bash tests/test_session_profiles.sh | lib/session*.sh
@@ -87,28 +87,29 @@ fast | par | 300 | 14 | bash tests/test_role.sh | lib/role.py roles/*/ROLE.md
 full | par | 300 | 38 | bash tests/test_cloud_bases.sh
 fast | par | 300 | 7 | bash tests/test_methodology.sh | lib/methodology.py methodologies/*
 full | par | 300 | 37 | bash tests/test_plain.sh | lib/methodology.py methodologies/* lib/project.sh lib/gitflow.sh lib/local.sh lib/attach.py lib/refusals.json lib/feature.sh lib/release.sh lib/branch.sh lib/upstream.sh lib/changelog.sh tests/fixtures/gitflow-same/*
-fast | par | 300 | 29 | bash tests/test_attach.sh | lib/attach.py
+fast | par | 300 | 29 | bash tests/test_attach.sh | lib/attach.py lib/release_layout.py
 fast | par | 300 | 6 | bash tests/test_new.sh
 full | par | 300 | 62 | bash tests/test_adopt.sh
 # Measured by a member on this host (not the reference machine), from a git worktree with a scratch HOME: 286 s alone (207 checks, load average 4 to 7, other members
 # working); beside other work 523 to 638 s once the feature of 0.3.15 added cases, past the 480 s timeout it had. Timeout 1200 s; budget ceil(286 * 1.1) = 315 s.
-full | par | 1200 | 315 | bash tests/test_flow.sh | lib/feature.sh lib/feature_purpose.py lib/gitflow.sh lib/lib.sh lib/lead_usage.py lib/merged.py lib/owned_refs.py
+full | par | 1200 | 315 | bash tests/test_flow.sh | lib/feature.sh lib/feature_purpose.py lib/gitflow.sh lib/lib.sh lib/lead_usage.py lib/merged.py lib/owned_refs.py lib/release_layout.py
 # NOT a measurement on the reference machine, an estimate to be re-recorded there at the next whole run: the queue checks (ten more verifies, waits of four seconds by the queue's own clock, two verifies of one name) roughly doubled this step. On the development host the step before the queue took 69s and with it 135s (alone, one after the other); the recorded 65s of the reference machine scaled by 135/69 gives 127s, recorded as 128s in tests/durations.txt, and the budget is that plus a tenth; the timeout is raised to keep the margin.
 full | par | 420 | 141 | bash tests/test_fverify.sh | lib/feature.sh lib/gitflow.sh lib/release.sh lib/history.py lib/suite_queue.sh lib/suite_queue.py
 fast | par | 300 | 2 | bash tests/test_changelog_section.sh | lib/changelog*.sh lib/changelog*.py lib/release_layout.py
-fast | par | 300 | 8 | bash tests/test_changelog_renumber.sh | lib/changelog*.sh lib/changelog*.py
+fast | par | 300 | 8 | bash tests/test_changelog_renumber.sh | lib/changelog*.sh lib/changelog*.py lib/release_layout.py
 fast | par | 300 | 4 | bash tests/test_verify_env.sh
 full | par | 700 | 105 | bash tests/test_release_preflight.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
 full | par | 300 | 30 | bash tests/test_release_publish.sh | lib/release*.sh lib/release*.py
 fast | par | 300 | 22 | bash tests/test_release_gh.sh | lib/release*.sh lib/release*.py
 full | par | 300 | 32 | bash tests/test_release_ci.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
+full | par | 300 | 102 | bash tests/test_release_push_dest.sh | lib/release*.sh lib/release*.py lib/feature.sh lib/gitflow.sh
 full | par | 300 | 30 | bash tests/test_release_checks.sh | lib/release*.sh lib/release*.py
 full | par | 300 | 32 | bash tests/test_release_unrelated.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
 full | par | 500 | 59 | bash tests/test_release_master_merge.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
 full | par | 300 | 9 | bash tests/test_release_snapshot_cycle.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
 full | par | 1100 | 180 | bash tests/test_release_cut.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
 full | par | 600 | 260 | bash tests/test_release_fix_record.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
-full | par | 500 | 116 | bash tests/test_dry_run.sh | lib/feature.sh lib/branch.sh lib/release*.sh lib/gitflow.sh lib/refusal.py lib/refusals.json lib/marshal_store.py lib/lead_usage.py lib/merged.py
+full | par | 500 | 116 | bash tests/test_dry_run.sh | lib/feature.sh lib/branch.sh lib/release*.sh lib/gitflow.sh lib/refusal.py lib/refusals.json lib/marshal_store.py lib/lead_usage.py lib/merged.py lib/release_layout.py
 full | par | 300 | 24 | bash tests/test_release_after_steps.sh | lib/release*.sh lib/release*.py
 full | par | 300 | 30 | bash tests/test_release_assets.sh | lib/release*.sh lib/release*.py
 # The whole-suite run at 66b0c75e stopped it at its 300s limit after the site cases of release 0.3.14 were added; alone on an idle machine it passed in 318s (122s in a whole run before them): budget ceil(318 * 1.1) = 350s, the timeout 900s for the contention of a whole run.
@@ -162,7 +163,7 @@ full | par | 300 | 79 | bash tests/test_packs_seed.sh | lib/packs*.sh lib/packs*
 full | par | 300 | 3 | python3 tests/test_skill_frontmatter.py | packs/skills/*/SKILL.md skills/*/SKILL.md
 fast | par | 300 | 9 | python3 tests/test_packs_check.py | lib/packs*.sh lib/packs*.py lib/conformance/review.py
 fast | par | 300 | 3 | python3 tests/test_packs_mcp.py | lib/packs_mcp.py lib/packs_check.py lib/packs.sh lib/providers/claude-code.json
-full | par | 882 | 204 | bash tests/test_packs_render.sh | lib/packs*.sh lib/packs*.py
+full | par | 882 | 204 | bash tests/test_packs_render.sh | lib/packs*.sh lib/packs*.py lib/release_layout.py
 # tests/test_pack_targets.py runs as three steps, one per class (its 28 cases are independent: each makes its own fixture in setUp). Measured alone on this host,
 # one class at a time with a scratch HOME, while other members worked on it (load average 5 to 8): TokensAndApproval 264 s, Cleanup 206 s, SecondaryTargets 178 s
 # (the whole file 714 s the same way at load 1 to 11). Budgets ceil(x * 1.1); timeouts at least 2.5x twice the measure (the time under heavy load).
@@ -201,7 +202,7 @@ full | par | 400 | 80 | bash tests/test_marshal_shape.sh | lib/marshal*.sh lib/m
 full | par | 300 | 39 | bash tests/test_marshal_remote.sh | lib/marshal*.sh lib/marshal*.py lib/instance_id.py lib/refusals.json
 # Isolate this long workflow test from the parallel pool.
 # Measured by a member on this host (not the reference machine): 286 s alone; beside other work 331 to 344 s (two more copies of the test running) and 381 to 409 s (a whole run, as the lead saw it), so the timeout is raised from 300 to 600 s. The budget stays at 108 s: the time limit of the CI jobs (.github/workflows/test.yml, checked by tests/test_ci.py) has no room for a larger one until the workflow follows.
-full | serial | 600 | 108 | bash tests/test_journal.sh | lib/merged.py lib/local.sh lib/ref.sh
+full | serial | 600 | 108 | bash tests/test_journal.sh | lib/merged.py lib/local.sh lib/ref.sh lib/release_layout.py
 full | par | 1200 | 185 | bash tests/test_runs_close.sh | lib/local.sh lib/local_run.py lib/procenv.py lib/lib.sh lib/ref.sh lib/feature.sh lib/review.sh lib/review_check.py lib/lead_usage.py lib/merged.py lib/owned_refs.py tests/class_cases.py tests/fixtures/run-classes.json
 fast | par | 300 | 19 | bash tests/test_upstream.sh | lib/upstream.sh
 fast | par | 300 | 21 | bash tests/test_team.sh | lib/team.sh
@@ -248,10 +249,10 @@ fast | par | 300 | 33 | python3 tests/test_backlog_graph.py | lib/backlog_graph.
 fast | par | 60 | 11 | python3 tests/test_campaign_doc.py | lib/campaign_doc.py lib/backlog_graph.py lib/backlog.py lib/paths.py tests/test_campaign_doc.py tests/hermetic.py tests/hermetic.sh
 full | par | 300 | 125 | python3 tests/test_campaign_store.py | lib/campaign_store.py lib/campaign_doc.py lib/backlog_graph.py lib/backlog.py lib/paths.py lib/marshal_refs.py tests/test_campaign_store.py tests/test_campaign_doc.py tests/hermetic.py tests/hermetic.sh
 fast | par | 60 | 19 | python3 tests/test_campaign.py | bin/qargi lib/campaign.py lib/campaign_doc.py lib/campaign_store.py lib/commands.py lib/guard.py lib/backlog_graph.py lib/backlog.py lib/paths.py lib/marshal_refs.py tests/test_campaign.py tests/test_campaign_doc.py tests/test_campaign_store.py tests/hermetic.py tests/hermetic.sh docs/reference/campaign-records.md
-full | par | 300 | 40 | bash tests/test_backlog.sh | lib/backlog.py lib/backlog.sh lib/gitflow.sh lib/feature.sh lib/release.sh lib/project.sh
+full | par | 300 | 40 | bash tests/test_backlog.sh | lib/backlog.py lib/backlog.sh lib/gitflow.sh lib/feature.sh lib/release.sh lib/project.sh lib/release_layout.py
 fast | par | 300 | 8 | bash tests/test_nested_plan.sh | lib/lib.sh lib/branch.sh lib/cred.sh lib/marshal.sh lib/project.sh lib/provider.sh lib/registry.sh
-full | par | 300 | 28 | bash tests/test_resume.sh | lib/release.sh lib/feature.sh lib/gitflow.sh lib/review.sh
-full | par | 300 | 29 | bash tests/test_resume_push.sh | lib/release.sh lib/feature.sh lib/gitflow.sh
+full | par | 300 | 28 | bash tests/test_resume.sh | lib/release.sh lib/feature.sh lib/gitflow.sh lib/review.sh lib/release_layout.py
+full | par | 300 | 29 | bash tests/test_resume_push.sh | lib/release.sh lib/feature.sh lib/gitflow.sh lib/release_layout.py
 fast | par | 300 | 1 | python3 tests/test_prose_lint.py | contract/*.md roles/*/*.md agents/*.md packs/skills/*/*.md skills/*/*.md provision/templates/*.md lib/providers/*/*.md tests/test_prose_lint.py
 fast | par | 300 | 14 | bash tests/test_audit_lock.sh | lib/lib.sh lib/procenv.py lib/transfer.py lib/conformance/library.py
 # Read-only first load: 20 cases measured 2.8s, 2.9s and 2.9s in a member run (not the reference machine); recorded 3s, budget ceil(3 * 1.10) = 4s.
@@ -272,10 +273,10 @@ full | par | 300 | 82 | bash tests/test_json_live.sh | lib/marshal*.sh lib/marsh
 full | par | 600 | 108 | bash tests/test_kinds_writes.sh | lib/marshal*.sh lib/marshal*.py lib/jsonkind.py lib/kinds/* lib/lib.sh lib/gitflow.sh tests/fixtures.sh docs/reference/json-output.md
 # The stored plan record: 23 unit cases measured 8.5s (python) and the five verbs of a scratch repository 20.9s (shell) in a member run (not the reference machine); budgets ceil(8.5 * 1.10) = 10s and ceil(20.9 * 1.10) = 24s.
 fast | par | 300 | 10 | python3 tests/test_plan_record.py | lib/refusal.py lib/plan.py lib/refusals.json lib/lib.sh bin/qargi lib/commands.py
-fast | par | 300 | 24 | bash tests/test_plan_record.sh | lib/refusal.py lib/plan.py lib/lib.sh lib/branch.sh lib/feature.sh lib/release.sh
+fast | par | 300 | 24 | bash tests/test_plan_record.sh | lib/refusal.py lib/plan.py lib/lib.sh lib/branch.sh lib/feature.sh lib/release.sh lib/release_layout.py
 # The stored plan record of the verbs of slice 2 (feature merge, upstream sync, release finish, publish and site, the waiver of a verify.environment part, project new, set and unset, provider accept,
 # instances, credential setup, skill accept and unaccept, marshal): 53 cases measured 54s in a member run (not the reference machine); recorded 55s, budget ceil(55 * 1.10) = 61s.
-fast | par | 500 | 61 | bash tests/test_plan_record_sites.sh | lib/refusal.py lib/plan.py lib/lib.sh lib/feature.sh lib/upstream.sh lib/release.sh lib/gitflow.sh lib/project.sh lib/provider.sh lib/registry.sh lib/cred.sh lib/packs.sh lib/marshal.sh
+fast | par | 500 | 61 | bash tests/test_plan_record_sites.sh | lib/refusal.py lib/plan.py lib/lib.sh lib/feature.sh lib/upstream.sh lib/release.sh lib/gitflow.sh lib/project.sh lib/provider.sh lib/registry.sh lib/cred.sh lib/packs.sh lib/marshal.sh lib/release_layout.py
 # Role cards: 40 tests measured 14.5s in a member run (not the reference machine); recorded 15s, budget ceil(15 * 1.10) = 17s.
 fast | par | 300 | 17 | python3 tests/test_rolecard.py | lib/rolecard.py lib/role.py lib/commands.py lib/guard.py lib/refusals.json lib/local.sh lib/hook.sh lib/agent.sh roles/*/ROLE.md agents/member.body.md agents/member.md tests/golden/rolecard/*
 # The run plan checker (lib/run_plan.py): 58 tests measured 5.5s alone in a member run (not the reference machine), most of it the checker and bin/qargi started as processes; recorded 6s, budget ceil(5.5 * 1.10) = 7s.

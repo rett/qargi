@@ -119,6 +119,13 @@ else ok "(setfacl is missing, or the file system has no ACLs: the ACL cases are 
 setcl "${HEAD0}- 1. dash item\n- 1. its twin (item 1)\n  - 7. indented, not an item\n\`\`\`\n1. inside a fence\n\`\`\`\n1. third\n"
 inwt $C renumber >/dev/null 2>&1
 [ "$(cat "$W/CHANGELOG.md")" = "$(printf '%b' "${HEAD0}- 1. dash item\n- 2. its twin (item 2)\n  - 7. indented, not an item\n\`\`\`\n1. inside a fence\n\`\`\`\n3. third\n")" ] && ok "items are 'N. ' or '- N. ' at the start of a line; indented lines and fenced code are not items" || no "dash format: $(cat "$W/CHANGELOG.md")"
+# the fences are read as the changelog headings read them (CommonMark): a fence of four backticks is not closed by a line of three, and a fence opened inside a list
+# item ends with the item, at a line that is not indented to the item's text; a toggle on every line that starts with three backticks or tildes read both the other way
+setcl "${HEAD0}### Added\n1. a\n\`\`\`\`\n\`\`\`\n1. inside a four-backtick fence\n\`\`\`\`\n- 1. b\n  \`\`\`\n1. c leaves the item and its fence\n"
+out=$(inwt $C renumber 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(cat "$W/CHANGELOG.md")" = "$(printf '%b' "${HEAD0}### Added\n1. a\n\`\`\`\`\n\`\`\`\n1. inside a four-backtick fence\n\`\`\`\`\n- 2. b\n  \`\`\`\n3. c leaves the item and its fence\n")" ] \
+  && ok "the items are read outside the fences as the changelog headings read them: by the fence's character and length, and a fence in a list item ends with the item" \
+  || no "CommonMark fences: rc=$rc $out; $(cat "$W/CHANGELOG.md")"
 
 setcl "# Changelog\n\n# Next\n\n5. x\n5. y\n\n# v1\n1. z\n1. w\n"
 cp "$T/c/projects/app.json" "$T/app.json.keep"

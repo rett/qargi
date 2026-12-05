@@ -4,11 +4,13 @@ file and the accepted high-water mark. Offline. Skips (with a message) when the 
 Run: python3 tests/test_marshal_sign_unit.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import contextlib, json, os, shutil, stat, subprocess, sys, tempfile, unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = os.path.join(HERE, '..', 'lib')
 sys.path.insert(0, LIB)
 import marshal_sign as M  # noqa: E402
+import release_layout  # noqa: E402
 
 REAL = shutil.which('ssh-keygen')
 OID1 = 'a' * 40
@@ -460,6 +462,50 @@ class HighWater(unittest.TestCase):
             M.hw_load(link)
         with self.assertRaises(M.SignError):
             M.hw_record(link, 'feat', 3, OID3)
+
+
+class Writer(unittest.TestCase):
+    """The writer of the signers file and the marks: a temporary file .qargi-*.tmp in the file's directory, and the owner, group, mode and
+    access ACL of the file it replaces kept (release_layout.keep_metadata); one it cannot keep refuses the write before anything is replaced."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix='wr.')
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.path = os.path.join(self.tmp, 'features', '.accepted-proj.json')
+        M.hw_record(self.path, 'feat', 1, OID1)
+        self.d = os.path.dirname(self.path)
+
+    def test_the_temporary_file_has_the_qargi_prefix_in_the_files_directory(self):
+        made, real = [], tempfile.mkstemp
+
+        def spy(*a, **k):
+            made.append((k.get('prefix'), k.get('dir')))
+            return real(*a, **k)
+        with mock.patch('tempfile.mkstemp', side_effect=spy):
+            M.hw_record(self.path, 'feat', 2, OID2)
+        self.assertEqual(made, [('.qargi-', self.d)])
+        self.assertEqual(M.hw_load(self.path), {'feat': [2, OID2]})
+
+    def test_a_new_file_is_0600_and_a_rewrite_keeps_the_mode_of_the_one_it_replaces(self):
+        self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
+        os.chmod(self.path, 0o640)
+        M.hw_record(self.path, 'feat', 2, OID2)
+        self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o640)
+
+    def test_a_rewrite_keeps_the_access_acl(self):
+        if not shutil.which('setfacl') or subprocess.run(['setfacl', '-m', 'u:65534:rw,g::---,m::rw', self.path], capture_output=True).returncode:
+            self.skipTest('setfacl is missing, or the file system has no ACLs')
+        acl = os.getxattr(self.path, 'system.posix_acl_access')
+        M.hw_record(self.path, 'feat', 2, OID2)
+        self.assertEqual(os.getxattr(self.path, 'system.posix_acl_access'), acl)
+
+    def test_metadata_it_cannot_keep_refuses_the_write_and_leaves_no_temporary_file(self):
+        with mock.patch.object(release_layout, 'keep_metadata', side_effect=PermissionError(1, 'its owner cannot be kept')):
+            with self.assertRaises(M.SignError) as cm:
+                M.hw_record(self.path, 'feat', 2, OID2)
+        self.assertIn('its owner cannot be kept', str(cm.exception))
+        self.assertEqual(M.hw_load(self.path), {'feat': [1, OID1]})
+        self.assertEqual(os.listdir(self.d), ['.accepted-proj.json'])
 
 
 class Cli(unittest.TestCase):
