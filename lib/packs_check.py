@@ -554,17 +554,15 @@ def cmdsub(text):
     return text.rstrip("\n")
 
 
-def sed_dot(line):
-    return "  " + line[2:] if line.startswith("./") else line
+def esc(text):
+    """An untrusted field (a file name, a value of a pack's document, a line it holds) as a review line prints it: control, escape and bidi
+    characters written out (R.vis) and a newline too, so that the field stays on the one line a label gives it and can make no line of its own."""
+    return R.vis(text).replace("\n", "\\n")
 
 
 def find_lines(rels):
-    """The lines `find` prints for these relative paths, then `sed 's#^\\./#  #'`: a name with a newline is several lines."""
-    res = []
-    for r in rels:
-        for ln in ("./" + to_s(r)).split("\n"):
-            res.append(sed_dot(ln))
-    return res
+    """The lines `find` prints for these relative paths, then `sed 's#^\\./#  #'`, one per path: a newline in a name is written out (esc)."""
+    return ["  " + esc(to_s(r)) for r in rels]
 
 
 def policy_text(p):
@@ -573,7 +571,7 @@ def policy_text(p):
         found = R.policy(p) if os.path.isdir(p) else R._policy_file(p, "the tool file")
     except Exception as e:           # the script printed a traceback and failed
         return 1, "Traceback: %s: %s" % (type(e).__name__, e)
-    text = "".join("FAIL: %s\n" % R.vis(m) for m in found)
+    text = "".join("FAIL: %s\n" % esc(m) for m in found)
     return (1 if found else 0), text
 
 
@@ -655,7 +653,7 @@ def skill_review(p, c, name=None):
         o.append(m + "\n")
         rc = 1
     for m in meta_lines(p, os.path.basename(os.path.abspath(p)) if name is None else name):
-        o.append(R.vis(m) + "\n")
+        o.append(esc(m) + "\n")
         if m.startswith("FAIL"):
             rc = 1
     prc, pol = policy_text(p)
@@ -667,7 +665,7 @@ def skill_review(p, c, name=None):
     nested = cmdsub("\n".join(nested))
     if nested:
         o.append("FAIL: .pack.json is qargi's own record and only the top level of a library pack holds it; remove or rename these:\n")
-        o.append(R.vis(nested + "\n"))
+        o.append(nested + "\n")
         rc = 1
     o.append("files: %d, %d bytes\n" % (n, size))
     if not (n <= 100 and size <= 2000000):
@@ -676,29 +674,29 @@ def skill_review(p, c, name=None):
     recs = walk(pb)
     listed = sorted(find_lines(r for r, st, _ in recs if stat.S_ISREG(st.st_mode) and r != b".pack.json"), key=lambda s: coll(s.encode("utf-8", "surrogateescape")))[:40]
     if listed:
-        o.append(R.vis("\n".join(listed) + "\n"))
+        o.append("\n".join(listed) + "\n")
     scripts = find_lines(r for r, st, _ in recs if stat.S_ISREG(st.st_mode) and r != b".pack.json"
                          and (st.st_mode & 0o111 or os.path.basename(r).endswith(SCRIPT_SUFFIX)))
     scripts = cmdsub("\n".join(scripts))
     if scripts:
         o.append("executable or script files (the agent may run these):\n")
-        o.append(R.vis(scripts + "\n"))
+        o.append(scripts + "\n")
     details = script_details(pb, recs)
     if details:
         o.append("script files (sha256, lines):\n")
-        o.append(R.vis("\n".join(details) + "\n"))
+        o.append("\n".join(details) + "\n")
     x = exec_files(p)
     if x:
         o.append("executable files (delivered with mode 755):\n")
-        o.append(R.vis("".join("  %s\n" % f for f in x)))
+        o.append("".join("  %s\n" % esc(f) for f in x))
     urls = urls_mentioned(p)
     if urls:
         o.append("URLs mentioned:\n")
-        o.append(R.vis("".join("  %s\n" % u for u in urls)))
+        o.append("".join("  %s\n" % esc(u) for u in urls))
     net = network_mentioned(p)
     if net:
         o.append("network commands mentioned:\n")
-        o.append(R.vis("".join("  %s\n" % ln for ln in net)))
+        o.append("".join("  %s\n" % esc(ln) for ln in net))
     if secret_in(p, SECRET_SKILL):
         o.append("FAIL: looks like a secret\n")
         rc = 1
@@ -766,7 +764,7 @@ def script_details(pb, recs):
         except OSError:
             continue
         lines = data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
-        res.append("  %s  sha256 %s  %d line%s" % (to_s(r), hashlib.sha256(data).hexdigest(), lines, "" if lines == 1 else "s"))
+        res.append("  %s  sha256 %s  %d line%s" % (esc(to_s(r)), hashlib.sha256(data).hexdigest(), lines, "" if lines == 1 else "s"))
     return res
 
 
@@ -852,7 +850,7 @@ def read_tool(p):
 
 def shown_value(v):
     """A value of a tool pack's document as a review line prints it: a string as it is, anything else as JSON."""
-    return v if isinstance(v, str) else json.dumps(v, ensure_ascii=True)
+    return esc(v) if isinstance(v, str) else json.dumps(v, ensure_ascii=True)
 
 
 def tool_facts(d, tl):
@@ -901,10 +899,10 @@ def unlisted_msgs(d, tl, origin, name):
             continue
         if origin is None:
             res.append("NOTE: tools.%s: its policy is %s and no tool listing is recorded; the record names no origin, and once it names one other "
-                       "than created this fails until the listing is recorded (qargi tool seal %s --tool-list FILE)" % (k, tools[k], name))
+                       "than created this fails until the listing is recorded (qargi tool seal %s --tool-list FILE)" % (k, tools[k], esc(name)))
         else:
             res.append("FAIL: [tool-unlisted-unattended] tools.%s: its policy is %s, the pack's origin is %s and no tool listing is recorded; record "
-                       "it with qargi tool seal %s --tool-list FILE, or set the policy to always_ask" % (k, tools[k], origin, name))
+                       "it with qargi tool seal %s --tool-list FILE, or set the policy to always_ask" % (k, tools[k], esc(origin), esc(name)))
     return res
 
 
@@ -926,23 +924,23 @@ def tool_review(p, c, tl=MISSING, origin=MISSING, name=None):
             return "".join(o), 1
     msgs = tool_msgs(d, tl)
     if msgs:
-        o.append(R.vis("\n".join(msgs) + "\n"))
+        o.append("".join(esc(m) + "\n" for m in msgs))
         if any(m.startswith("FAIL") for m in msgs):
             rc = 1
     wo = d.get("write_ok") if isinstance(d, dict) else MISSING
     if wo is True or wo == "true":
         o.append("NOTE: write_ok is set: write-like tools may run unattended\n")
     if isinstance(d, dict) and isinstance(d.get("tools"), dict) and all(isinstance(v, str) and isinstance(k, str) for k, v in d["tools"].items()):
-        line = "tools: " + ", ".join("%s=%s" % (k, v) for k, v in d["tools"].items())
+        line = "tools: " + ", ".join("%s=%s" % (esc(k), esc(v)) for k, v in d["tools"].items())
     else:
-        line = jq(["-r", JQ_TOOLS_LINE], p)[1]
+        line = esc(jq(["-r", JQ_TOOLS_LINE], p)[1])
     if line:
-        o.append(R.vis(line + "\n"))
+        o.append(line + "\n")
     if isinstance(d, dict):
-        o.append(R.vis("".join(ln + "\n" for ln in tool_facts(d, tl))))
+        o.append("".join(ln + "\n" for ln in tool_facts(d, tl)))
         unlisted = unlisted_msgs(d, tl, origin_of(p) if origin is MISSING else origin, name or tool_pack_name(p, d))
         if unlisted:
-            o.append(R.vis("\n".join(unlisted) + "\n"))
+            o.append("\n".join(unlisted) + "\n")
             if any(m.startswith("FAIL") for m in unlisted):
                 rc = 1
     vault_ok = None
@@ -976,7 +974,7 @@ def review(kind, p, c=None, tl=MISSING, name=None, origin=MISSING):
     declared = declared_of(c)
     bad = packs_compat.problem(declared)
     if bad:
-        head, rc = "FAIL: compatible_providers: %s\n" % bad, 1
+        head, rc = "FAIL: compatible_providers: %s\n" % esc(bad), 1
     else:
         head, rc = "compatible_providers: %s\n" % ", ".join(declared), 0
     body, brc = skill_review(p, c, name) if kind == "skill" else tool_review(p, c, tl, origin, name)
@@ -987,7 +985,7 @@ def review(kind, p, c=None, tl=MISSING, name=None, origin=MISSING):
 def check(kind, packs, names):
     rc = 0
     for n in names:
-        e = "%s:%s" % (kind, n)
+        e = esc("%s:%s" % (kind, n))
         p = item_path(packs, kind, n)
         if not os.path.exists(p):
             out("FAIL %s: linked but not in the library\n" % e)
@@ -995,15 +993,19 @@ def check(kind, packs, names):
             continue
         want = approved_of(p)
         have = content_hash(p, quiet=False)
+        approved = False
         if not want:                                 # no approval: nothing proves that what the pack holds is what was reviewed
-            out("FAIL %s: [library-unapproved] no approval is recorded; review it and approve it: qargi %s seal %s\n" % (e, kind, n))
-            rc = 1
+            out("FAIL %s: [library-unapproved] no approval is recorded; review it and approve it: qargi %s seal %s\n" % (e, kind, esc(n)))
         elif want != have:
-            out("FAIL %s: content changed since it was approved (drift: %s -> %s); review it and re-import\n" % (e, want, have))
+            out("FAIL %s: content changed since it was approved (drift: %s -> %s); review it and re-import\n" % (e, esc(want), have))
+        else:
+            approved = True
+        if not approved:
             rc = 1
         text, brc = review(kind, p)
         if brc == 0:
-            out("ok   %s\n" % e)
+            if approved:                             # ok only for a pack whose approval and review both pass
+                out("ok   %s\n" % e)
         else:
             for ln in cmdsub(text).split("\n"):
                 if ln.startswith("FAIL"):
@@ -1011,9 +1013,9 @@ def check(kind, packs, names):
             rc = 1
         x = [] if exec_bound(p) else exec_files(p)
         if x:                                        # approved before the bit was bound: its modes are delivered as the library has them
-            shown = ", ".join(R.vis(f) for f in x[:3]) + (", +%d" % (len(x) - 3) if len(x) > 3 else "")
+            shown = ", ".join(esc(f) for f in x[:3]) + (", +%d" % (len(x) - 3) if len(x) > 3 else "")
             out("NOTE %s: exec-unbound: the approval does not cover which files are executable (%s); seal it to bind them: qargi %s seal %s\n"
-                % (e, shown, kind, n))
+                % (e, shown, kind, esc(n)))
     return rc
 
 
