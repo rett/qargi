@@ -44,13 +44,15 @@ the entries in it), the backup of a real directory or file, beside the destinati
 link beside what it replaces (.qargi-link.PID or .qargi-unlink.PID) that is renamed into place or removed, and the repository's exclude
 file. Nothing is ever deleted except a symbolic link this tool made.
 
-The exclude file. Each path a link writes in a checkout (dir-symlink: the link; entry-symlinks: each entry; copy: each copy and the
-manifest) gets its own exact line of the exclude file git reads for the checkout, through lib/checkout_exclude.py (anchored, escaped, the
+The exclude file. Each path a link writes in a checkout (dir-symlink: the link, and the backup while there is one; entry-symlinks: each
+entry; copy: each copy and the manifest) gets its own exact line of the exclude file git reads for the checkout, through lib/checkout_exclude.py (anchored, escaped, the
 owner's lines kept; a linked worktree writes its repository's file). The plan shows the lines it adds and the lines it takes out (those
 of the paths it removes: the entries a link drops, everything an unlink removes). Apply edits the file first, so a stop never leaves a
 file of qargi's that git status shows, and puts it back as it was when the act fails with the checkout as it found it. A path the
 repository tracks is refused in the plan with checkout-tracked-conflict, and again before the edit, so nothing is written over it.
-Scope user has no exclude file.
+The temporary names an apply makes beside what it changes (.qargi-link.PID, .qargi-unlink.PID, .qargi-manifest.PID, .qargi-old.PID.N,
+.qargi-copy.PID.N) have their exact lines while it runs: they are added with the others and taken out once the names are gone, and a
+name a stop leaves behind (the message names it) keeps its line until it is removed. Scope user has no exclude file.
 
 Apply works through a file descriptor of the destination's parent directory (opened from the checkout one component at a time, never
 through a symbolic link) and renames and links relative to it, so a directory swapped for a symbolic link after the plan cannot
@@ -391,7 +393,7 @@ def classify_dir(verb, lk):
                 return facts
             die("%s is a symbolic link to %s, not to %s; refusing to replace it" % (link, os.readlink(link), w["source"]))
         if not lk.user:
-            refuse_tracked(lk, verb, base, [rel])
+            refuse_tracked(lk, verb, base, [rel, rel + BACKUP_SUFFIX])
         if os.path.lexists(backup):
             die("%s already exists; %s (qargi never overwrites or deletes a backup)"
                 % (backup, "%s moves it back to %s" % (w["unlink"], link) if not present else "move it away first"))
@@ -1204,8 +1206,27 @@ def apply_dir(verb, facts, lk, pfd):
 
 
 def exclude_dir(facts):
-    """(paths whose lines a link adds, paths whose lines go): the link, at link and at unlink."""
-    return ([facts["rel"]], []) if facts["verb"] == "link" else ([], [facts["rel"]])
+    """(paths whose lines a link adds, paths whose lines go): the link, and the backup of the real directory or file it moves aside; at
+    unlink the link, and the backup when it moves the backup back."""
+    rel, bk = facts["rel"], facts["rel"] + BACKUP_SUFFIX
+    if facts["verb"] == "link":
+        return ([rel, bk] if facts["state"] in ("dir", "file") else [rel]), []
+    return [], ([rel, bk] if facts.get("restore") else [rel])
+
+
+def temp_paths(facts, lk):
+    """The temporary names an apply of facts may make in the checkout, relative to it: beside the destination (dir-symlink's link and
+    unlink, copy's manifest) and inside it (entry-symlinks' relink, copy's old and new copies)."""
+    rel = facts["rel"]
+    up = rel.rsplit("/", 1)[0] + "/" if "/" in rel else ""
+    pid = os.getpid()
+    if lk.mode == "dir-symlink":
+        return [up + ".qargi-link.%d" % pid] if facts["verb"] == "link" else [up + ".qargi-unlink.%d" % pid]
+    if lk.mode == "entry-symlinks":
+        return [rel + "/.qargi-link.%d" % pid] if facts["verb"] == "link" else []
+    n = len(facts["entries"])
+    return ([up + ".qargi-manifest.%d" % pid] + [rel + "/.qargi-old.%d.%d" % (pid, i) for i in range(1, n + 1)]
+            + [rel + "/.qargi-copy.%d.%d" % (pid, i) for i in range(1, n + 1)])
 
 
 # mode -> (classify, show, apply, exclude): the plan's facts, their text, the act and the paths whose lines of git's exclude file it adds
@@ -1255,6 +1276,8 @@ def show_plan(facts, lk):
         say("  exclude: %s takes %s out of %s:" % ("apply" if not add else "and", "these lines" if len(gone) > 1 else "this line", path))
         for line in lines[len(add):]:
             say("    " + line)
+    if add or gone:
+        say("  exclude: the temporary names apply makes beside them (.qargi-*.PID) have their lines while it runs; they go with the names")
 
 
 def cmd_plan(verb, lk, tokenfile):
@@ -1303,6 +1326,18 @@ def footprint(pfd, lk):
         return None
 
 
+def drop_temps(facts, path, added, tlines):
+    """Take out the lines this apply added for its temporary names, except those of names still there (a stop left them; the message
+    names them, and the line keeps git status quiet until they are removed)."""
+    gone = [line for line in added if line in tlines and not os.path.lexists(os.path.join(facts["checkout"], tlines[line]))]
+    if not gone:
+        return
+    try:
+        checkout_exclude.edit(path, remove=gone)
+    except checkout_exclude.Failure as e:
+        print("qargi: note: the lines of the temporary names %s stay in %s (%s); they hide nothing" % (", ".join(gone), path, e), file=sys.stderr)
+
+
 def apply_planned(verb, lk, facts):
     """Act on facts, a plan that was just made and approved (the caller has checked its token). A caller that applies several links under
     one token (qargi project link) plans them all, checks the one token, then calls this for each. The exclude file is changed first, in
@@ -1316,14 +1351,17 @@ def apply_planned(verb, lk, facts):
     except Refused as e:
         die("%s; nothing was changed" % e)
     add, gone = exclude_paths(facts, lk)
-    path, added, removed = None, [], []
+    temps = [t for t in temp_paths(facts, lk) if checkout_exclude.has_line(t)] if add or gone else []
+    path, added, removed, tlines = None, [], [], {}
     try:
         if add or gone:
             try:
                 checkout_exclude.check(facts["checkout"], add, verb="%s %s" % (lk.words["cli"], verb), project=lk.project)
-                path, lines = checkout_exclude.lines_of(facts["checkout"], add + gone)
+                path, lines = checkout_exclude.lines_of(facts["checkout"], add + temps + gone)
                 if path:
-                    added, removed = checkout_exclude.edit(path, add=lines[:len(add)], remove=lines[len(add):])
+                    k = len(add) + len(temps)
+                    tlines = dict(zip(lines[len(add):k], temps))
+                    added, removed = checkout_exclude.edit(path, add=lines[:k], remove=lines[k:])
             except checkout_exclude.Failure as e:
                 die("%s; nothing was changed" % e)
         before = footprint(pfd, lk) if added or removed else None
@@ -1336,9 +1374,13 @@ def apply_planned(verb, lk, facts):
                 except checkout_exclude.Failure as e:
                     print("qargi: note: the exclude file %s was not put back as it was (%s): lines added %s, lines removed %s" % (
                         path, e, ", ".join(added) or "none", ", ".join(removed) or "none"), file=sys.stderr)
+            else:
+                drop_temps(facts, path, added, tlines)
             raise
+        drop_temps(facts, path, added, tlines)
     finally:
         os.close(pfd)
+    added = [a for a in added if a not in tlines]
     if added:
         say("excluded: %d line%s added to %s" % (len(added), "" if len(added) == 1 else "s", path))
     if removed:

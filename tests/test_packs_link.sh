@@ -132,7 +132,9 @@ rmdir "$bk"
 out=$(lk --plan "$tok" --approved x 2>&1) && [ -L "$S" ] && [ "$(readlink "$S")" = "$D/.claude/skills" ] && [ -f "$S/s-all/SKILL.md" ] && ok "apply moves the directory away and links" || no "apply real dir: $out"
 grep -q "backup: $bk" <<<"$out" && diff -r "$T/snapshot" "$bk" >/dev/null && [ -L "$bk/mine/rl" ] && ok "the backup holds everything, byte for byte" || no "backup differs"
 [ ! -e "$S/mine" ] && ok "unimported skills no longer load" || no "mine still visible"
+grep -qx "/.claude/skills.qargi-backup" "$X" && [ -z "$(git -C "$R" status --porcelain)" ] && ok "the backup has its own exclude line, so git status stays clean" || no "backup exclude: $(cat "$X")"
 ul --plan "$(ulplan)" --approved x 2>&1 | grep -q "restored from" && [ -d "$S" ] && [ ! -L "$S" ] && [ ! -e "$bk" ] && diff -r "$T/snapshot" "$S" >/dev/null && [ -L "$S/mine/rl" ] && ok "unlink restores the directory byte for byte" || no "restore differs"
+! grep -q "qargi-backup\|/\.claude/skills$" "$X" && ok "and the lines of the link and the backup are out again" || no "restore exclude: $(cat "$X")"
 out=$(ul 2>&1) && no "unlink touched a real directory" || { grep -q "is not a symbolic link" <<<"$out" && ok "unlink refuses a real .claude/skills" || no "unlink real dir: $out"; }
 [ -d "$S" ] && diff -r "$T/snapshot" "$S" >/dev/null && ok "the real directory is untouched by the refusal" || no "real dir changed"
 

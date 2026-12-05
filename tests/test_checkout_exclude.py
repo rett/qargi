@@ -384,6 +384,47 @@ class Engine(Base):
     def lines(self):
         return raw(self.x).decode().splitlines()
 
+    def temp_lines(self):
+        import re
+        return [l for l in self.lines() if re.search(r"/\.qargi-(link|unlink|manifest|old|copy)\.[0-9]", l)]
+
+    def test_the_backup_of_a_real_directory_is_hidden_while_it_is_there(self):
+        touch(os.path.join(self.repo, ".rt", "agents", "mine.md"), "mine\n")
+        self.assertEqual(untracked(self.repo), [".rt/agents/mine.md"])
+        rc, out, err = self.go("link", self.link("dir-symlink"))
+        self.assertEqual(rc, 0, err)
+        self.assertIn("    /.rt/agents.qargi-backup", out)
+        self.assertEqual(self.lines(), ["# mine", "build/", "/.rt/agents", "/.rt/agents.qargi-backup"])
+        self.assertTrue(os.path.isdir(os.path.join(self.repo, ".rt", "agents.qargi-backup")))
+        self.assertEqual(untracked(self.repo), [], "neither the link nor the backup shows in git status")
+        rc, out, err = self.go("unlink", self.link("dir-symlink"))
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.lines(), ["# mine", "build/"])
+        self.assertEqual(untracked(self.repo), [".rt/agents/mine.md"], "the directory is back, visible as before the link")
+
+    def test_no_line_of_a_temporary_name_outlives_a_whole_apply(self):
+        touch(os.path.join(self.repo, ".rt", "agents", "mine.md"), "mine\n")
+        for mode, dest in (("dir-symlink", ".rt/agents"), ("entry-symlinks", ".rt/e"), ("copy", ".rt/c")):
+            with self.subTest(mode=mode):
+                for verb in ("link", "unlink"):
+                    rc, out, err = self.go(verb, self.link(mode, dest=dest))
+                    self.assertEqual(rc, 0, err)
+                    self.assertEqual(self.temp_lines(), [], (mode, verb))
+                    self.assertIn("temporary names apply makes beside them", out)
+        self.assertEqual(self.lines(), ["# mine", "build/"])
+
+    def test_a_temporary_name_a_stop_leaves_behind_keeps_its_line(self):
+        touch(os.path.join(self.repo, ".rt", "agents", "mine.md"), "mine\n")
+        rc, out, err = self.go("link", self.link("dir-symlink"))
+        self.assertEqual(rc, 0, err)
+        os.environ["QARGI_TEST_FAULT"] = "after-restore"
+        rc, out, err = self.go("unlink", self.link("dir-symlink"))
+        self.assertEqual(rc, 1, out)
+        stray = ".rt/.qargi-unlink.%d" % os.getpid()
+        self.assertTrue(os.path.islink(os.path.join(self.repo, stray)), err)
+        self.assertEqual(self.lines(), ["# mine", "build/", "/" + stray])
+        self.assertEqual(untracked(self.repo), [".rt/agents/mine.md"], "the leftover name does not show; the restored directory does")
+
     def test_entries_each_link_has_its_line_and_the_owners_stay(self):
         touch(os.path.join(self.repo, ".rt", "agents", "axd.md"))          # the user's own file beside the links
         rc, out, err = self.go("link", self.link("entry-symlinks"))
