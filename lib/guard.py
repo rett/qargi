@@ -5623,7 +5623,7 @@ def sed_effects(script):
     A regular expression (an address, the pattern of s) ends at its delimiter outside a bracket expression: `/[/]/p` is the address [/] (sed_bracket)."""
     out, k, n, depth = [], 0, len(script), 0
     bad = "a sed script the guard cannot read"
-    unfound = set()                                          # the ends of [: [= [. forms searched for and not found (sed_bracket: a failed search is not repeated)
+    unfound = {}                                             # where sed_bracket found no end of a [: [= [. form up to, and the end of the line (a search is not repeated)
 
     def to_eol(k):
         e = script.find("\n", k)
@@ -5719,9 +5719,14 @@ def sed_bracket(script, k, d, unfound):
     after [^) is a member, so is a backslash, and the ] of a [:class:], [=c=] or [.c.] form closes no bracket. A bracket that a newline or the end of the
     script comes before its ] leaves the index there, so the regular expression is not ended. Unread when a form is in the bracket and the delimiter d
     or a [ stands between the first ] after the opening and the ] that closes it: a sed that does not know the forms (busybox's) ends the bracket at that
-    first ] and would read the rest of the script otherwise. unfound: the [: [= [. ends already searched for and not found, so a run of them costs its
+    first ] and would read the rest of the script otherwise. unfound: the end of the line the bracket is on ("nl"), and for each :] =] .] the end of a line
+    it is not on (a form's end is looked for up to the end of its line, and a failed search is not repeated on that line), so a run of forms costs its
     length."""
     n, j = len(script), k + 1
+    if unfound.get("nl", -1) < k:
+        e = script.find("\n", k)
+        unfound["nl"] = n if e < 0 else e
+    line = unfound["nl"]
     if j < n and script[j] == "^":
         j += 1
     if j < n and script[j] == "]":
@@ -5730,11 +5735,10 @@ def sed_bracket(script, k, d, unfound):
     while j < n and script[j] != "]":
         if script[j] == "\n":
             return j
-        if script[j] == "[" and script[j + 1:j + 2] in (":", "=", ".") and script[j + 1] not in unfound:
-            e = script.find(script[j + 1] + "]", j + 2)
+        if script[j] == "[" and script[j + 1:j + 2] in (":", "=", ".") and unfound.get(script[j + 1]) != line:
+            e = script.find(script[j + 1] + "]", j + 2, line)
             if e < 0:
-                unfound.add(script[j + 1])
-            if e < 0 or "\n" in script[j + 2:e]:
+                unfound[script[j + 1]] = line
                 j += 1
                 continue
             forms, j = True, e + 2
