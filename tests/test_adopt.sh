@@ -190,8 +190,9 @@ sum=$(sed -n '/^file VERSION:$/,/^$/p' <<<"$out" | sed -n 's/^  | //p' | sha256s
 grep -q "\"dest\": \"VERSION\"" <<<"$out" && grep -q "\"sha256\": \"$sum\"" <<<"$out" && ok "L: the sha256 in the basis the token covers is that of the content shown" || no "L sha: $sum"
 $DA project adopt lam --show --approved go >/dev/null 2>&1; [ $? = 2 ] && ok "L: --show with --approved is a usage error" || no "L show approved"
 $DA project adopt lam --plan "$tok" --approved go >/dev/null 2>&1 || no "L apply"
-c=$(git -C "$Lb" show agent/adopt-gitflow:CLAUDE.md); k=$(git -C "$Lb" show agent/adopt-gitflow:CHANGELOG.md)
-grep -q 'entry as the next numbered item under `Next`, in the same commit\.' <<<"$c" && ! grep -q 'Unreleased' <<<"$c" && grep -q '^## Next$' <<<"$k" && ! grep -q 'Unreleased' <<<"$k" && ok "L: the CLAUDE.md written says where entries go from the stored headings" || no "L claude: $c"
+c=$(git -C "$Lb" show agent/adopt-gitflow:AGENTS.md); k=$(git -C "$Lb" show agent/adopt-gitflow:CHANGELOG.md)
+grep -q 'entry as the next numbered item under `Next`, in the same commit\.' <<<"$c" && ! grep -q 'Unreleased' <<<"$c" && grep -q '^## Next$' <<<"$k" && ! grep -q 'Unreleased' <<<"$k" \
+  && [ "$(git -C "$Lb" show agent/adopt-gitflow:CLAUDE.md)" = "@AGENTS.md" ] && ok "L: the AGENTS.md written says where entries go from the stored headings, and CLAUDE.md imports it" || no "L agents: $c"
 jq 'del(.release)' "$T/c/projects/lam.json" > "$T/lam.json" && mv "$T/lam.json" "$T/c/projects/lam.json"
 M2=$T/m2; git init -q -b main "$M2"; printf '# Mu\n' > "$M2/README.md"; git -C "$M2" add -A; git -C "$M2" commit -q -m first
 attach mu "$M2"; out=$($DA project adopt mu --show 2>&1)
@@ -266,7 +267,8 @@ jq '.gates = [{name:"lint",command:"make lint",tier:"feature"},{name:"unit",comm
 out=$($DA project adopt gdemo 2>&1); tok=$(tokof "$out")
 $DA project adopt gdemo --plan "$tok" --approved go >/dev/null 2>&1 || no "gates: apply: $out"
 sh_() { git -C "$Gd" show "agent/adopt-gitflow:$1"; }
-for f in AGENTS.md CLAUDE.md CONTRIBUTING.md; do
+[ "$(sh_ CLAUDE.md)" = "@AGENTS.md" ] && ok "gates: CLAUDE.md is the import of AGENTS.md alone" || no "gates CLAUDE.md: $(sh_ CLAUDE.md)"
+for f in AGENTS.md CONTRIBUTING.md; do
   sh_ "$f" | grep -qx '  - `lint` (feature): `make lint`' && sh_ "$f" | grep -qx '  - `unit` (feature): `make check`' && sh_ "$f" | grep -qx '  - `pack` (release): `make pack`' && ! sh_ "$f" | grep -q 'make test' && ok "gates: $f lists the declared gates in order" || no "gates $f: $(sh_ "$f" | grep -n 'gate\|make')"
 done
 wf=$(sh_ .github/workflows/test.yml)

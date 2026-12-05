@@ -104,7 +104,7 @@ the `local`, `review` and `backlog` verbs work with `--base` set to its branch.
   unreleased section yet; the last release is X"), are printed apart as "noted, not gaps". The environment gaps are
   measured against the effective environment (`env.bootstrap_command`, `env.doctor_command` in the answers close the
   target gaps), and a file it writes never names a bootstrap, dry-run or doctor command the repository lacks. The
-  changelog sentence of `CLAUDE.md` and `CONTRIBUTING.md` and the heading of a new `CHANGELOG.md` follow
+  changelog sentence of `AGENTS.md` and `CONTRIBUTING.md` and the heading of a new `CHANGELOG.md` follow
   `release.changelog.unreleased` and `release.changelog.numbered`. A repository with its own `CLAUDE.md` or `AGENTS.md`
   gets a list of what adopt does about each (it edits neither; with a `CLAUDE.md` and no `AGENTS.md` it writes
   `AGENTS.md` with the Development environment section only, and the `@AGENTS.md` import line in `CLAUDE.md` is yours
