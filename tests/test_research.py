@@ -564,6 +564,15 @@ class Cli(Base):
         rc, out, err = self.run_main("research", ENTRY, "--online", transport=t, now=NOW + 2 * DAY)
         self.assertEqual(len(t.log), 3 * n + 1)
 
+    def test_two_refreshes_in_one_second_make_two_reports(self):
+        t = FakeTransport(routes())
+        for _ in range(2):
+            rc, out, err = self.run_main("research", ENTRY, "--online", "--refresh", transport=t)
+            self.assertEqual(rc, 0, err)
+        names = self.reports()
+        self.assertEqual(len(names), 2, "the same pages at the same second are two observations")
+        self.assertNotEqual(self.report(names[0])["observation"], self.report(names[1])["observation"])
+
     def test_quotes_need_a_terminal(self):
         rc, _, err = self.run_main("research", HOSTILE, "--online",
                                    transport=FakeTransport(routes(entry="registry-hostile.json", repo="repo-hostile.json",

@@ -33,7 +33,8 @@ report or a unique prefix of at least 8 hex digits.
   name is one too, unless a catalog entry of that name installs from the repository the entry declares), needs-secret,
   instruction-shaped-text, source-unreachable.
 - The report: STATE/research/reports/DIGEST.json (directory 700, file 600), named by the sha256 of its canonical form (sorted keys, no
-  spaces, ASCII), written once and never rewritten: a refresh makes a new one. A report whose content is not its name is not read,
+  spaces, ASCII) and holding a random observation id of its run, written once and never rewritten: a refresh makes a new one, even of
+  the same pages in the same second. A report whose content is not its name is not read,
   and what a report holds is checked against its patterns again before it is printed (its name proves its content, not its author).
   A report more than 7 days old says it is stale.
 
@@ -46,6 +47,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import sys
 import tempfile
 import time
@@ -794,8 +796,8 @@ def research(ident, *, verb=VERB, transport=None, budget=None, refresh=False, no
            "instruction_classes": classes, "quotes": {"kept": len(items), "items": items},
            "needs_secret": ent.get("needs_secret"), "look_alike": alike, "pages": run.pages, "dropped": dropped,
            "quotes_dropped": max(len(quotes) - QUOTES_MAX, 0), "unknown": unknown, "stopped": run.stopped,
-           "repository_listed": bool(forge)}
-    doc["digest"] = digest_of(doc)
+           "repository_listed": bool(forge), "observation": secrets.token_hex(16)}
+    doc["digest"] = digest_of(doc)          # the observation id makes each run its own report, even of the same pages in the same second
     write_new(research_dir("reports"), doc["digest"] + ".json", canonical(doc))
     PE.audit("research", "entry=%s report=%s sources=%s requests=%d" % (
         ident, doc["digest"], ",".join(sorted({p["source"] for p in run.pages})), doc["requests"]))
