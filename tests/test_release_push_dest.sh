@@ -116,6 +116,10 @@ out=$($REL push 0.2.0 --plan "$t" --approved go 2>&1); rc=$?; rm -f "$T/flag.adv
 jq -e --arg o "$(git -C "$R" rev-parse release/0.2.0~1)" --arg n "$(git -C "$R" rev-parse release/0.2.0)" -s \
   'map(select(.verb == "release:push" and .ref == "refs/heads/release/0.2.0" and .remote == "origin")) | length == 1 and .[0].old == $o and .[0].new == $n' "$T/s/ref-journal.jsonl" >/dev/null \
   && ok "the push of release push is journaled from where the push itself found origin's branch to the head it pushed" || no "release push journal: $(grep release:push "$T/s/ref-journal.jsonl")"
+# a push that moves nothing (origin has the head already) needs no journal line and warns of none
+t=$($REL push 0.2.0 2>&1 | tok); out=$($REL push 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 0 ] && ! grep -q "not journaled" <<<"$out" && [ "$(jq -c 'select(.verb == "release:push")' "$T/s/ref-journal.jsonl" | wc -l)" = 1 ] \
+  && ok "a release push that moves nothing journals nothing and does not say a run will not verify" || no "push that moves nothing: rc=$rc $out"
 
 # --- release finish: the token covers the push addresses (none without an origin), and origin is read again right before the push
 M0=$(git -C "$R" rev-parse master); OM0=$("$RG" -C "$T/origin.git" rev-parse refs/heads/master)
@@ -268,6 +272,33 @@ lb=$($DA plan show "$t1" --json 2>/dev/null | jq -r '[.lines[].label] | join(" "
 t=$($F finish fb --keep 2>&1 | tok); git -C "$R" config remote.origin.pushurl "$T/other.git"
 out=$($F finish fb --keep --plan "$t" --approved go 2>&1); rc=$?; git -C "$R" config --unset remote.origin.pushurl
 [ $rc = 0 ] && ! grep -q "push-dest" <<<"$out" && ok "and its apply goes on with another push address, as it pushes nothing" || no "local-only feature finish apply: rc=$rc $out"
+
+# --- origin with two push addresses: the push of feature finish goes to both and succeeds, and no journal line is written for it (one line names one repository),
+# and it says so
+jq 'del(.branches)' "$T/c/projects/pd.json" > "$T/x.json" && mv "$T/x.json" "$T/c/projects/pd.json"
+git init -q --bare "$T/other2.git"
+git -C "$R" config remote.origin.pushurl "$T/origin.git"; git -C "$R" config --add remote.origin.pushurl "$T/other2.git"
+$F start fc >/dev/null 2>&1; task tc; $F merge fc agent/tc >/dev/null 2>&1; $F verify fc >/dev/null 2>&1 || no "(setup) feature fc"
+jn0=$(jq -c 'select(.verb == "feature:finish" and .ref == "refs/heads/develop" and has("remote"))' "$T/s/ref-journal.jsonl" | wc -l)
+t=$($F finish fc 2>&1 | tok); out=$($F finish fc --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 0 ] && [ "$("$RG" -C "$T/other2.git" rev-parse refs/heads/develop)" = "$(git -C "$R" rev-parse develop)" ] && [ "$("$RG" -C "$T/origin.git" rev-parse refs/heads/develop)" = "$(git -C "$R" rev-parse develop)" ] \
+  && [ "$(jq -c 'select(.verb == "feature:finish" and .ref == "refs/heads/develop" and has("remote"))' "$T/s/ref-journal.jsonl" | wc -l)" = "$jn0" ] \
+  && grep -q "the push of refs/heads/develop is not journaled (the push went to 2 push addresses of origin, and a journal line names one repository)" <<<"$out" \
+  && ok "a push to two push addresses is not journaled, and the finish says why" || no "two push addresses: rc=$rc $out"
+# one of the two refuses the push of the next finish: it stops with its record; the next run finds origin's fetch address holding the merge, but the finish is not
+# taken as complete until every push address holds it
+git init -q --bare "$T/other3.git"; printf '#!/bin/sh\necho "this repository refuses the push" >&2\nexit 1\n' > "$T/other3.git/hooks/pre-receive"; chmod +x "$T/other3.git/hooks/pre-receive"
+git -C "$R" config --unset-all remote.origin.pushurl
+git -C "$R" config remote.origin.pushurl "$T/origin.git"; git -C "$R" config --add remote.origin.pushurl "$T/other3.git"
+$F start fd >/dev/null 2>&1; task td; $F merge fd agent/td >/dev/null 2>&1; $F verify fd >/dev/null 2>&1 || no "(setup) feature fd"
+D3=$(git -C "$R" rev-parse develop)
+t=$($F finish fd 2>&1 | tok); out=$($F finish fd --plan "$t" --approved go 2>&1); rc=$?
+[ $rc != 0 ] && [ -f "$T/s/finish-intent/pd-feature-fd.json" ] && [ "$("$RG" -C "$T/origin.git" rev-parse refs/heads/develop)" != "$D3" ] || no "(setup) the finish of fd stopped at the refusing address: rc=$rc $out"
+out=$($F finish fd 2>&1); rc=$?
+[ $rc = 1 ] && grep -qF "is not complete at every push address of origin: the push address $T/other3.git has refs/heads/develop at nothing" <<<"$out" && ! grep -q "plan token" <<<"$out" \
+  && [ "$(git -C "$R" rev-parse develop)" = "$D3" ] && [ -f "$T/s/finish-intent/pd-feature-fd.json" ] \
+  && ok "a finish cut short with one push address refusing is not completed from the answer of origin's fetch address: every push address must hold the push" || no "resume with a refusing push address: rc=$rc $out"
+git -C "$R" config --unset-all remote.origin.pushurl
 
 # --- the deletion of the released branch on origin is leased to the tip the finish fetched: a commit another writer put on origin's release branch after that
 # fetch (a git in front of the real one does it in origin itself right after the push of the release) is not deleted, and no deletion is journaled

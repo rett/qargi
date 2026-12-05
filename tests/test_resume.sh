@@ -68,8 +68,10 @@ out=$($F finish search --plan "$t2" --approved "go on" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(rev "$R" develop)" = "$(rev "$O" develop)" ] && [ "$(rev "$R" feature/search)" = none ] && [ ! -e "$INTENT/app-feature-search.json" ] \
   && ok "applying the plan moves develop to what origin has, deletes the feature branch and removes the record" || no "feature resume apply: rc=$rc $out"
 [ "$(jq -rs '[.[] | select(.verb == "feature:finish")] | length' "$T/s/audit.log")" = 1 ] && ok "and the audit line is written once" || no "audit: $(cat "$T/s/audit.log")"
-[ "$(jq -rs --arg r refs/heads/develop '[.[] | select(.ref == $r and .verb == "feature:finish" and .remote == "origin")] | length' "$T/s/ref-journal.jsonl")" = 1 ] \
-  && [ "$(jq -rs --arg r refs/heads/develop '[.[] | select(.ref == $r and .verb == "feature:finish" and .remote == null)] | length' "$T/s/ref-journal.jsonl")" = 1 ] && ok "the ref journal has the push and the local move, once each" || no "journal"
+[ "$(jq -rs --arg r refs/heads/develop '[.[] | select(.ref == $r and .verb == "feature:finish" and .remote == "origin")] | length' "$T/s/ref-journal.jsonl")" = 0 ] \
+  && [ "$(jq -rs --arg r refs/heads/develop '[.[] | select(.ref == $r and .verb == "feature:finish" and .remote == null)] | length' "$T/s/ref-journal.jsonl")" = 1 ] \
+  && grep -q "the push of refs/heads/develop is not journaled: this finish kept no report of it" <<<"$out" \
+  && ok "the ref journal has the local move, and no line for the push, whose report the finish cut off before it kept (it says so)" || no "journal: $out"
 [ "$(stepped feature/search "$d0" "$s1" feature:finish)" = 1 ] && ok "and the commit made with git on the feature branch, taken by the finish, once" || no "journal step of feature/search: $(grep feature/search "$T/s/ref-journal.jsonl")"
 
 # --- release finish, cut off after the push
@@ -94,7 +96,9 @@ nm=$(rev "$O" refs/heads/master)
   && ok "applying the plan moves master and develop to what origin has, deletes the release branch and removes the record" || no "release resume apply: rc=$rc $out"
 [ "$(rev "$R" "refs/tags/0.2.0^{commit}")" = "$nm" ] && ok "the tag stays on the merge origin has" || no "tag"
 [ "$(jq -rs '[.[] | select(.verb == "release:finish")] | length' "$T/s/audit.log")" = 1 ] && ok "and the audit line is written once" || no "audit: $(cat "$T/s/audit.log")"
-[ "$(jq -rs '[.[] | select(.ref == "refs/tags/0.2.0")] | length' "$T/s/ref-journal.jsonl")" = 2 ] && ok "the ref journal has the tag's push and its local line, once each" || no "journal: $(grep -c . "$T/s/ref-journal.jsonl")"
+[ "$(jq -rs '[.[] | select(.ref == "refs/tags/0.2.0")] | length' "$T/s/ref-journal.jsonl")" = 1 ] && [ "$(jq -rs '[.[] | select(.verb == "release:finish" and .remote == "origin" and (.ref == "refs/heads/master" or .ref == "refs/tags/0.2.0"))] | length' "$T/s/ref-journal.jsonl")" = 0 ] \
+  && grep -q "the push of refs/heads/master is not journaled: this finish kept no report of it" <<<"$out" \
+  && ok "the ref journal has the tag's local line and no line of the push, whose report the finish cut off before it kept: a resume journals no move it did not observe" || no "journal: $(grep -c . "$T/s/ref-journal.jsonl") $out"
 [ "$(stepped release/0.2.0 "$rb0" "$rb1" release:fix)" = 1 ] && [ "$(stepped release/0.2.0 "$rb0" "$rb1" release:finish)" = 0 ] \
   && ok "and the fix committed with git on the release branch, taken by release push as release:fix, once, and not again by the finish" || no "journal step of release/0.2.0: $(grep release/0.2.0 "$T/s/ref-journal.jsonl")"
 

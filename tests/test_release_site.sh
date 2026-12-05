@@ -165,7 +165,7 @@ P2=$(git -C "$R" rev-parse gh-pages)
 ! grep -q "^push it with:\|^preview it before you push" "$T/o" && ok "it prints no push command and no preview hint any more" || no "old hints: $(cat "$T/o")"
 # the push is journaled once it has been made (verb release:site, from what origin had to the new commit, with the origin's URL), so a run prepared before it verifies after it
 jn=$(jq -c --arg o "$P1" --arg n "$P2" 'select(.verb == "release:site" and .ref == "refs/heads/gh-pages" and .remote == "origin" and .old == $o and .new == $n)' "$T/s/ref-journal.jsonl" 2>/dev/null | wc -l)
-[ "$jn" = 1 ] && grep -q "^journaled the push of gh-pages to origin (${P1:0:7} to ${P2:0:7}, as the push reported it), so a run prepared before it still verifies" "$T/o" && ok "with an origin the push is journaled after it is made: origin's value to the new commit, verb release:site" || no "push journal ($jn): $(grep journal "$T/o"; tail -3 "$T/s/ref-journal.jsonl")"
+[ "$jn" = 1 ] && grep -q "^journaled the push of gh-pages to origin (${P1:0:7} to ${P2:0:7}, as the push reported it; origin's one push address is its fetch address, which the line names), so a run prepared before it still verifies" "$T/o" && ok "with an origin the push is journaled after it is made: origin's value to the new commit, verb release:site" || no "push journal ($jn): $(grep journal "$T/o"; tail -3 "$T/s/ref-journal.jsonl")"
 [ "$(jq -c 'select(.verb == "release:site") | has("ahead")' "$T/s/ref-journal.jsonl" | sort -u | paste -sd' ')" = false ] && ok "no release:site line carries an \"ahead\" field: not the push, not the move of the branch" || no "ahead field: $(grep release:site "$T/s/ref-journal.jsonl")"
 # origin does not answer and the push fails: nothing is journaled for it, the message does not say it was (it does not promise what it cannot know), the commit stays on the local branch,
 # the verb says so and prints the manual push command, and exits non-zero
@@ -729,16 +729,18 @@ GP=$(git -C "$R" rev-parse gh-pages)
   && ok "a journal that cannot be written: the push is made, the warning is printed, and the verb says the push could not be journaled, not that it was" || no "journal append failure: rc=$rc $(cat "$T/o")"
 [ "$(jq -c 'select(.verb == "release:site" and .project == "jfail" and has("remote"))' "$T/s/ref-journal.jsonl" 2>/dev/null | grep -c . || true)" = 0 ] && ok "(and no line of that push is in the journal)" || no "a journal line of the push exists: $(grep '"project":"jfail"' "$T/s/ref-journal.jsonl")"
 
-# origin is not asked (its fetch address does not answer) but takes the push (its push address works): the line starts where the push itself reported origin's branch, as
-# for every push, so the question that went unanswered changes nothing in it
+# origin is not asked (its fetch address does not answer) but takes the push (its push address works): a journal line names the fetch address, which is not where the
+# push went, so none is written, and the verb says why and promises nothing about a run prepared before it
 mkcut unasked
 git -C "$R" config remote.origin.pushurl "$O"; git -C "$R" remote set-url origin "$T/nowhere.git"
 out=$($REL site 0.5.0 2>&1); t=$(tok <<<"$out")
 $REL site 0.5.0 --plan "$t" --approved go > "$T/o" 2>&1; rc=$?
 GP=$(git -C "$R" rev-parse gh-pages)
-[ $rc = 0 ] && [ "$GP" != "$G0" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GP" ] && grep -q "^journaled the push of gh-pages to origin (${G0:0:7} to ${GP:0:7}, as the push reported it), so a run prepared before it still verifies" "$T/o" \
-  && ok "origin that does not answer but takes the push: the push is journaled from what the push reported" || no "unasked: rc=$rc $(cat "$T/o")"
-[ "$(jq -c --arg o "$G0" --arg n "$GP" 'select(.verb == "release:site" and .project == "unasked" and has("remote") and .old == $o and .new == $n)' "$T/s/ref-journal.jsonl" | wc -l)" = 1 ] && ok "(and the line is there)" || no "the journal line of the unasked push: $(grep unasked "$T/s/ref-journal.jsonl")"
+[ $rc = 0 ] && [ "$GP" != "$G0" ] && [ "$(git -C "$O" rev-parse gh-pages)" = "$GP" ] \
+  && grep -q "^the push of gh-pages to origin is not journaled (origin's push address is not its fetch address, which a journal line names, so the line would not stand for the repository the push went to): a run prepared before the push will not verify and must be prepared again" "$T/o" \
+  && ! grep -q "still verifies" "$T/o" \
+  && ok "origin whose push address is not its fetch address takes the push: nothing is journaled, and the verb says why and promises no verification" || no "unasked: rc=$rc $(cat "$T/o")"
+[ "$(jq -c 'select(.verb == "release:site" and .project == "unasked" and has("remote"))' "$T/s/ref-journal.jsonl" | wc -l)" = 0 ] && ok "(and no line of that push is in the journal)" || no "a journal line of the unasked push: $(grep unasked "$T/s/ref-journal.jsonl")"
 
 # the push of the site branch moves that branch only: with push.followTags set, an annotated tag on a commit of the site branch that origin lacks is not pushed with it
 mkcut follow
