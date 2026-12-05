@@ -892,12 +892,16 @@ def hash_at(dfd, name):
     return h.hexdigest()[:32]
 
 
-def copy_entry(sfd, sname, dfd, dname):
+def copy_entry(sfd, sname, dfd, dname, made=None):
     """Copy the file or directory sname of the directory sfd to dname of the directory dfd (which must not have it); the executable
-    bit is kept. Nothing is followed; anything but regular files and directories is an error."""
+    bit is kept. Nothing is followed; anything but regular files and directories is an error. dname is made exclusively (mkdir, or
+    O_EXCL): a name that is there already is an error and is left alone. made, a list, gets True once dname is this call's own: only
+    then may a caller remove it."""
     st = os.lstat(sname, dir_fd=sfd)
     if stat.S_ISDIR(st.st_mode):
         os.mkdir(dname, 0o777, dir_fd=dfd)
+        if made is not None:
+            made.append(True)
         s2 = os.open(sname, DIRFLAGS, dir_fd=sfd)
         try:
             d2 = os.open(dname, DIRFLAGS, dir_fd=dfd)
@@ -912,6 +916,8 @@ def copy_entry(sfd, sname, dfd, dname):
         fin = os.open(sname, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=sfd)
         try:
             fout = os.open(dname, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o777 if st.st_mode & 0o111 else 0o666, dir_fd=dfd)
+            if made is not None:
+                made.append(True)
             try:
                 while True:
                     chunk = os.read(fin, 65536)
@@ -1163,14 +1169,15 @@ def apply_copy(verb, facts, lk, pfd):
                             lambda n=n, aside=aside: rename_new(dfd, aside, n))
             if a in ("update", "new"):
                 tmp = ".qargi-copy.%d.%d" % (os.getpid(), i)
+                made = []
                 try:
-                    copy_entry(sfd, n, dfd, tmp)
+                    copy_entry(sfd, n, dfd, tmp, made)
                     fault("after-copy")
                     if hash_at(dfd, tmp) != hs:
                         raise OSError(errno.EIO, "the copy of %s is not what was read" % n)
                     rename_new(dfd, tmp, n)
                 except BaseException:
-                    if kind_of(dfd, tmp) != "absent":
+                    if made and kind_of(dfd, tmp) != "absent":        # only what this call made; a name that was there is someone else's
                         try:
                             remove_entry(dfd, tmp)
                         except OSError:
@@ -1384,7 +1391,10 @@ def apply_planned(verb, lk, facts):
         die("%s; nothing was changed" % e)
     every = sum(touched_paths(facts, lk), [])
     add, gone = exclude_paths(facts, lk)
-    temps = [t for t in temp_paths(facts, lk) if checkout_exclude.has_line(t)] if add or gone else []
+    # the temporary names get lines only when they are free now: a name that is there already is someone else's (the act refuses to use
+    # it, as every temporary name is made exclusively), and its line is not qargi's to add
+    temps = [t for t in temp_paths(facts, lk) if checkout_exclude.has_line(t) and not os.path.lexists(os.path.join(facts["checkout"], t))] \
+        if add or gone else []
     where, change, tlines, glines = None, checkout_exclude.Change(), {}, {}
     try:
         if every:

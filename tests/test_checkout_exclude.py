@@ -644,6 +644,17 @@ class Engine(Base):
         self.assertIn("the repository tracks .rt/agents.qargi-backup", err)
         self.assertTrue(os.path.islink(os.path.join(self.repo, ".rt", "agents")))
 
+    def test_a_temporary_name_that_is_someone_elses_is_left_alone_and_gets_no_line(self):
+        dest = os.path.join(self.repo, ".rt", "c")
+        theirs = os.path.join(dest, ".qargi-copy.%d.1" % os.getpid())
+        touch(os.path.join(theirs, "keep.txt"), "theirs\n")
+        before = raw(self.x)
+        rc, out, err = self.go("link", self.link("copy", dest=".rt/c"))
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(open(os.path.join(theirs, "keep.txt")).read(), "theirs\n", "the owner's directory at the name is not removed")
+        self.assertEqual(raw(self.x), before)
+        self.assertNotIn("/.rt/c/.qargi-copy.%d.1" % os.getpid(), self.lines())
+
     def test_scope_user_writes_no_line(self):
         home = os.path.join(self.t, "home")
         os.makedirs(home)
