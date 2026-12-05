@@ -5677,7 +5677,7 @@ class GlobBound(HookCase):
             @staticmethod
             def translate(p):
                 raise AssertionError("fnmatch.translate given a pattern of %d characters" % len(p))
-        G.glob_matcher.cache_clear()
+        G._glob_matcher.cache_clear()
         G.fnmatch = NoTranslate
         try:
             for pattern, name, hit in (("[a-" + "xyz-" * 20000 + "]", "y", True), ("[" + "zya-" * 20000 + "b]", "a", True), ("x[b-a]", "xb", False),
@@ -5685,7 +5685,7 @@ class GlobBound(HookCase):
                 self.assertEqual(G.glob_match(name, pattern), hit, pattern[:20])
         finally:
             G.fnmatch = real
-            G.glob_matcher.cache_clear()
+            G._glob_matcher.cache_clear()
         rng = random.Random(5)
         alpha = "ab[]!-*?^\\&~|z"
         for _ in range(20000):
@@ -5715,7 +5715,7 @@ class GlobBound(HookCase):
         for c in ("rm -rf build/[[:digit:]]*", "ls src/[^.]*", "cat %s/[[:alpha:]]*" % self.clone):
             r = self.bash(c)
             self.assertEqual(r.returncode, 0, (c, r.stderr))
-        G.glob_matcher.cache_clear()
+        G._glob_matcher.cache_clear()
         for p in ("[" + "[:a" * 50000 + "]", "[" + "[=" * 50000, "[[:alpha:]" * 20000 + "]", "[[=" * 30000 + "=]"):    # each [: [= [. looks for its end once: linear
             with self.budget(READINGS):
                 G.glob_translate(p, True)
@@ -5735,6 +5735,31 @@ class GlobBound(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
         for c in ("rm -rf ~/.claude/skill[^a]", "echo x > ~/.claude/s[^a]ills/x/a", "rm -rf ~/.claude/[^a]kills", "rm -rf ~/.claude/[^a]*"):
             self.assertEqual(self.bash(c).returncode, 2, c)
+
+    def test_an_escaped_or_quoted_caret_after_a_bracket_is_a_member_as_bash_reads_it(self):
+        """bash reads `[\\^s]` (and `['^'s]`, `["^"s]`, `[$'\\x5e's]`) as the set of ^ and s, a literal caret, and `[\\!s]` as the set of ! and s. The guard's
+        words carry no backslash or quote, so it read `skill[^s]` and `[!s]`: the negation, which never matches skills, and `rm -rf ~/.claude/skill[\\^s]`,
+        which bash expands to the skills directory, was allowed, by the protected roots and by the walk of a directory that holds a project's skills
+        alike. When a text of the call escapes or quotes what follows a [, or a ^ or a !, a bracket's leading ^ or ! is read as a member too, so no name
+        bash may match is lost; a line without one keeps the negation alone (test_a_caret_class_is_a_negation_as_bash_reads_it)."""
+        G = self.J.m
+        refused = ("rm -rf ~/.claude/skill[\\^s]", "rm -rf ~/.claude/skill['^'s]", "rm -rf ~/.claude/skill[\"^\"s]", "rm -rf ~/.claude/skill[$'\\x5e's]",
+                   "rm -rf ~/.claude/[\\^s]kills", "echo x > ~/.claude/s[\\^k]ills/x/a", "rm -rf ~/.claude/skill[\\!s]", "rm -rf ~/.claude/skill[\\^[:digit:]s]",
+                   "sh -c 'rm -rf ~/.claude/skill[\\\\^s]'", "ls; rm -rf ~/.claude/skill[^s] x[\\^a]",
+                   "rm -rf %s/p[\\^r]oj" % self.t, "rm -rf %s/[\\!p]roj" % self.t, "rm -rf %s/p['^'r]o*" % self.t)
+        wrong = [(c, r.stderr[:160]) for c in refused for r in [self.bash(c)] if r.returncode != 2]
+        self.assertEqual(wrong, [])
+        for c in ("rm -rf ~/.claude/skill[^s]", "rm -rf %s/p[^r]oj" % self.t, "rm -rf %s/[!p]roj" % self.t, "rm -rf build/x[^a]; echo 'a ^ b'"):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+        G._QUOTED_LEAD[0] = True
+        try:
+            for name, pattern, hit in (("itema", "item[^a]", True), ("item^", "item[^a]", True), ("itemb", "item[^a]", True), ("a", "[!a]", True),
+                                       ("^", "[^]", True), ("x", "[^]", False), ("^", "[^]a]", True), ("b", "[^-c]", True), ("5", "[^[:digit:]]", True)):
+                self.assertEqual(G.glob_match(name, pattern), hit, (name, pattern))
+        finally:
+            G._QUOTED_LEAD[0] = False
+        self.assertFalse(G.glob_match("itema", "item[^a]"))
 
     def test_an_escaped_hyphen_in_a_caret_class_keeps_what_bash_matches(self):
         """bash reads `[^a\\-z]ocs` as any one character but a, - and z, then ocs, so it matches docs; the guard's words carry no backslash, so it reads
@@ -8790,6 +8815,26 @@ class StartedPrograms(HookCase):
         wrong = [(c, r.stderr[:160]) for c, r in self.table(ok) if r.returncode != 0]
         self.assertEqual(wrong, [])
 
+    def test_a_value_parallel_reads_from_its_input_is_judged_where_an_interpreter_takes_it(self):
+        """A value its input or a file gives was refused anywhere in an interpreter's line, so `parallel sed -n 1p -- {} :::: list`, which prints the first
+        line of each file named, was refused although the program and the script are written out and `--` makes the value a file name. It is refused only
+        where it can be the program or its text: the program word, a word before it, a word before the `--` that ends the interpreter's options (it may be
+        an option such as -e or -i), the program text after that `--` (awk's and sed's first operand), and the script of perl, ruby or python given no -e or
+        -c; and wherever a shell's or eval's line holds it, as before."""
+        ok = ("parallel sed -n 1p -- {} :::: paths.txt", "cat f | parallel sed -n 1p -- {}", "parallel -q awk '{print $1}' -- {} :::: f", "parallel perl -ne print -- {} :::: f",
+              "parallel -j4 sed -e s/a/b/ -- {} :::: f", "parallel -q python3 -c 'print(1)' -- {} :::: f", "parallel awk -f prog.awk -- {} :::: f",
+              "parallel sed -n 1p -- {} x.txt :::: f", "parallel -I @@ sed -n 1p -- @@ :::: f", "parallel sed -n 1p -- :::: f", "parallel 'sed -n 1p' -- {} :::: f",
+              "parallel perl -e 'print -- 1' {} :::: f")
+        wrong = [(c, r.stderr[:160]) for c, r in self.table(ok) if r.returncode != 0]
+        self.assertEqual(wrong, [])
+        bad = ("parallel sed -n 1p {} :::: f", "parallel sed -n 1p :::: f", "parallel sed {} -- x :::: f", "parallel sed -n -- {} x :::: f", "parallel awk -- {} x :::: f",
+               "parallel sed -f {} -- x :::: f", "parallel sed -e {} -- x :::: f", "parallel perl -- {} :::: f", "parallel perl -n -- {} :::: f",
+               "cat f | parallel python3 -- {}", "parallel ruby -- {} :::: f", "parallel env X={} perl -ne print -- f :::: f", "parallel -q perl -e 'print -- 1' {} :::: f",
+               "parallel awk '{print $1}' -- {} :::: f", "parallel python3 -c 'print(1)' -- {} :::: f", "parallel sed -n 1p -- 'a;{}' :::: f", "parallel sed -n '{= s/a/b/ =}' -- {} :::: f", "parallel {} -n 1p -- x :::: f", "parallel sh -c 'sed -n 1p -- \"$1\"' _ {} :::: f",
+               "parallel sed -i s/a/b/ -- {} :::: f", "parallel sed -n --expression={} -- x :::: f", "parallel sed -n 1p -- {} :::: f; parallel perl -e {} :::: f")
+        wrong = [(c, r.stderr[:120]) for c, r in self.table(bad) if r.returncode != 2]
+        self.assertEqual(wrong, [])
+
     def test_the_readings_of_parallel_and_xargs_are_bounded(self):
         """Every combination of the values of parallel's sources is a reading, and every line xargs -I puts into a shell's -c string: past MAX_PARALLEL
         combinations, or MAX_XARGS lines, the command is refused, since the values past a cut would not be read (they were read as an unknown value, or
@@ -8901,6 +8946,22 @@ class ProgramTexts(HookCase):
               "python3 -c 'import subprocess; subprocess.run([\"sort\"], input=\"b\", text=True)'",
               "python3 -c 'import subprocess; subprocess.run([\"ls\"], stdin=subprocess.DEVNULL)'", "ruby -e 'IO.popen(\"sort\", \"w\") { |f| f.puts 1 }'",
               "perl -e 'open(F, \"ls |\"); print <F>'")
+
+    def test_a_sed_delimiter_inside_a_bracket_expression_does_not_end_the_regular_expression(self):
+        """GNU sed (busybox's and BSD's too) ends an address or the pattern of s at its delimiter outside a bracket expression only: `sed -n '/[/]/p'` prints
+        the lines that hold a slash. The guard ended the address at the slash inside [/], read ] as a command it did not know and refused the script as one it
+        could not read. A bracket is read as GNU sed reads it (a ] first in it is a member, a [:class:] form holds its own ]); the replacement of s and y's
+        sets hold none. A script whose bracket a sed that does not know the forms would end elsewhere, around a delimiter, is still refused, and a command
+        after the regular expression is judged as before."""
+        ok = ("sed -n '/[/]/p' src/a.go", "sed 's/[/]/x/' src/a.go", "sed -n '\\,[,],p' src/a.go", "sed -n '/[]/]/p' src/a.go", "sed -n '/[^/]/p' src/a.go",
+              "sed -n '/a/,/[/]/p' src/a.go", "sed -n '/[/w x/]/p' src/a.go", "sed -n '/[[:space:]]/p' src/a.go", "sed 's/[[:space:]]\\+/ /g' src/a.go",
+              "sed 'y/[/]/' src/a.go", "sed -n '\\[a[p' src/a.go")
+        for cls in (None, "read-only"):
+            self.assertEqual(self.allowed(self.cmds(ok), cls=cls), [], cls)
+        bad = ("sed -n '/[/p' src/a.go", "sed 's/a/[/]/' src/a.go", "sed -n '/[[:alpha:]/]/p' src/a.go", "sed -n '/[[:x:][]/w x/]/p' src/a.go",
+               "sed -n '/[[.-.]/]/p' src/a.go")
+        self.assertEqual(self.refused(self.cmds(bad)), [])
+        self.assertEqual(self.refused(self.cmds(("sed -n '/[/]/w PROJ/x' src/a.go", "sed '/[/]/e qargi upgrade' src/a.go", "sed 's/[/]/x/w PROJ/x' src/a.go"))), [])
 
     def test_a_shell_a_program_writes_its_commands_into_is_refused(self):
         """A program that writes into the standard input of a command it runs (awk's print | CMD, perl's open of |- or |CMD, python's os.popen(CMD, "w") and

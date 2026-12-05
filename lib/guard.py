@@ -266,8 +266,8 @@ A NUL byte, a command over 262144 characters, checks that take over BUDGET secon
 once per segment), a brace word that stands for more than MAX_BRACE words (or MAX_BRACE_WORK in all) and a glob that needs more than GLOB_DIRS directories
 looked into, GLOB_LINKS links followed or GLOB_ENTRIES directory entries read to be expanded (glob_walk) are refused, since a hook that times out does not block.
 A glob pattern is matched in time linear in its length (glob_matcher, glob_translate: a [ that nothing closes is a plain [, a class is translated by the
-guard itself, bash's [^...], [[:class:]], [[=c=]] and [[.c.]] read as bash reads them (bash_bracket, never narrower; [^a] never matches a), and a pattern longer than any name
-matches none), and
+guard itself, bash's [^...], [[:class:]], [[=c=]] and [[.c.]] read as bash reads them (bash_bracket, never narrower; [^a] never matches a, unless a text of the
+call escapes or quotes what follows a [, `[\\^a]`, whose ^ and ! are then read as literals too: QUOTED_LEAD), and a pattern longer than any name matches none), and
 the budget is read before each pattern is compiled.
 Write targets (write_targets()): a redirection (> >> >| <> &> >&FILE, N-prefixed, stuck to its word or not, alone or in front of the program), tee, cp mv ln
 install rsync ditto (every operand of mv: the sources are removed; -t DIR, also in a cluster: -rt DIR), the files a wrapper writes (strace, ltrace and time -o,
@@ -894,6 +894,18 @@ def split_words(seg):
     return tuple(shlex.split(ansi_c(seg)))
 
 
+QUOTED_LEAD = re.compile(r"\[[\\'\"$`]|\\[!^]|['\"][!^]")   # a [ whose next character is escaped, quoted or expanded, or an escaped or quoted ^ or !
+_QUOTED_LEAD = [False]                                       # a text of this call holds one (QUOTED_LEAD): a bracket's leading ^ or ! may be a literal (glob_readings)
+
+
+def note_quoted_lead(seg):
+    """Mark the call when the text seg holds a bracket whose first character the shell may take as a literal (QUOTED_LEAD): the words carry no backslash or
+    quote, so `[\\^a]` and `['!'a]`, the set of ^ (or !) and a for bash, reach the guard as `[^a]` and `[!a]`, its negation; glob_readings then reads such a
+    bracket both ways for every word of the call. Every text the guard takes words from passes here (_parsed, lex), before any of its words is matched."""
+    if not _QUOTED_LEAD[0] and ("\\" in seg or "'" in seg or '"' in seg or "$" in seg or "`" in seg) and QUOTED_LEAD.search(ansi_c(seg) if "$'" in seg else seg):
+        _QUOTED_LEAD[0] = True
+
+
 def tokens(seg):
     try:
         toks = list(split_words(seg))
@@ -1017,8 +1029,14 @@ def parsed(seg):
     return toks, i
 
 
-@functools.cache
 def _parsed(seg):
+    """_parsed_text of seg, the text noted for a bracket whose first character may be a literal (note_quoted_lead) on every call, cached or not."""
+    note_quoted_lead(seg)
+    return _parsed_text(seg)
+
+
+@functools.cache
+def _parsed_text(seg):
     """parsed() with the indices of the wrapper options the guard cannot read and of those whose value may be a word that reads as a redirection
     (skip_wrappers), once per text."""
     toks = list(_cmd_tokens(seg))
@@ -2131,14 +2149,14 @@ MKTEMP_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz01
 MKTEMP_LEAST = 3                                                    # the fewest X a template of mktemp has
 
 
-def glob_staged(pattern, starts):
+def glob_staged(pattern, starts, lead=False):
     """The first of starts such that the glob pattern matches a name made of it and MKTEMP_LEAST or more characters mktemp writes (MKTEMP_CHARS: the names
     file_rewrite stages under, whatever the length of its template), else None. Each reading of the pattern (glob_matcher's: fnmatch's and bash's) is read
     once into pieces of one character or a star, followed over the characters of each start (a star staying where it is as well as moving on), and what is
     left must take that many of those characters: each of its pieces matches one of them, and its pieces of one character are at most that many unless a
-    star is among them. A glob such as `*.o` names none, so it is not refused for that."""
+    star is among them. A glob such as `*.o` names none, so it is not refused for that. lead: as for glob_readings."""
     seen = {}
-    for reading, bash in glob_readings(pattern):
+    for reading, bash in glob_readings(pattern, lead):
         tick()
         toks = []                                            # "*", a character (a piece of text), or the compiled expression of one character
         for kind, value in glob_parts(reading, bash):
@@ -2185,12 +2203,17 @@ def glob_staged(pattern, starts):
     return None
 
 
-@functools.lru_cache(maxsize=1024)
 def staged_hit(base):
     """The staged record name (RECORD_STAGING, as a glob) that the word base, a glob or a name, could be, else None."""
+    return _staged_hit(base, _QUOTED_LEAD[0])
+
+
+@functools.lru_cache(maxsize=1024)
+def _staged_hit(base, lead):
+    """staged_hit of base; lead: as for glob_readings."""
     if not has_glob(base):
         return next((st + "*" for st in RECORD_STAGING if base.startswith(st)), None)
-    st = glob_staged(base, RECORD_STAGING)
+    st = glob_staged(base, RECORD_STAGING, lead)
     return st and st + "*"
 
 
@@ -4512,14 +4535,20 @@ def glob_translate(pattern, bash=False):
     return r"(?s:%s)\Z" % "".join(out), least
 
 
-@functools.lru_cache(maxsize=1024)
 def glob_matcher(pattern):
     """The match function of a glob pattern for one name, true for a name fnmatch.fnmatchcase matches and for one bash matches (its [^...], POSIX classes,
-    equivalence and collating forms: glob_translate with bash; a bracket that starts with ^ is bash's negation in both readings, never fnmatch's set of ^), or None when no name matches it (it needs more characters than NAME_MAX). Its translation
-    costs the length of the pattern (glob_translate), and the budget is read before each pattern is compiled; a pattern is compiled once (the walk, the
-    protected roots and the records of the run ask about the same ones)."""
+    equivalence and collating forms: glob_translate with bash; a bracket that starts with ^ is bash's negation in both readings, never fnmatch's set of ^, unless
+    a text of the call escaped or quoted what follows a [: glob_readings), or None when no name matches it (it needs more characters than NAME_MAX). Its
+    translation costs the length of the pattern (glob_translate), and the budget is read before each pattern is compiled; a pattern is compiled once for
+    each reading of a leading ^ or ! (the walk, the protected roots and the records of the run ask about the same ones)."""
+    return _glob_matcher(pattern, _QUOTED_LEAD[0])
+
+
+@functools.lru_cache(maxsize=1024)
+def _glob_matcher(pattern, lead):
+    """glob_matcher of pattern; lead: a text of the call escaped or quoted what follows a [ (note_quoted_lead), so a leading ^ or ! may be a literal."""
     tick()
-    readings = [glob_translate(p, bash) for p, bash in glob_readings(pattern)]
+    readings = [glob_translate(p, bash) for p, bash in glob_readings(pattern, lead)]
     found = [re.compile(regex).match for regex, least in dict.fromkeys(readings) if least <= NAME_MAX]
     if not found:
         return None
@@ -4528,17 +4557,26 @@ def glob_matcher(pattern):
     return lambda name: next((m for m in (f(name) for f in found) if m is not None), None)
 
 
-def glob_readings(pattern):
+def glob_readings(pattern, lead=False):
     """[(pattern, bash)] the guard reads a glob pattern as: fnmatch's reading, bash's (bash_bracket) when a bracket may hold its syntax, and, when a bracket
     that starts with ^ holds a range, that pattern with the hyphens of each such bracket literal (caret_hyphens): the words carry no backslash, so `[^a\\-z]`
-    reaches the guard as `[^a-z]`, and the literal reading, which takes out only a, - and z, is the widest of what an escape could have made it."""
+    reaches the guard as `[^a-z]`, and the literal reading, which takes out only a, - and z, is the widest of what an escape could have made it. lead: a
+    text of the call escaped or quoted what follows a [ (note_quoted_lead), so `[^a]` and `[!a]` may have been `[\\^a]` and `[\\!a]`, the set of ^ (or !)
+    and a for bash: then also both readings of the pattern with a backslash before each ^ or ! that follows a [ (`[\\^a]`: fnmatch and bash_bracket read
+    a backslash in a bracket as a member, so the leading character is a member too, and the backslash adds a name no less)."""
     out = [(pattern, False)]
     if "[" in pattern and any(c in pattern for c in "^:=."):
         out.append((pattern, True))
     lit = caret_hyphens(pattern) if "[^" in pattern and "-" in pattern else None
     if lit and lit != pattern:
         out.append((lit, True))
+    if lead and ("[^" in pattern or "[!" in pattern):
+        lit = LEAD_MEMBER.sub(r"[\\\1", pattern)
+        out += [(lit, False), (lit, True)]
     return out
+
+
+LEAD_MEMBER = re.compile(r"\[([!^])")                       # a ^ or ! that follows a [ (glob_readings: read as a member behind a backslash)
 
 
 def caret_hyphens(pattern):
@@ -4974,8 +5012,14 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
     return unreadable_project_verb(command) or unread_text
 
 
-@functools.cache
 def lex(seg):
+    """_lex of seg, the text noted for a bracket whose first character may be a literal (note_quoted_lead) on every call, cached or not."""
+    note_quoted_lead(seg)
+    return _lex(seg)
+
+
+@functools.cache
+def _lex(seg):
     """The words of a command segment as the shell would cut them, each with whether the shell expands it: [(word, bool)]. Quotes are taken off and a
     backslash makes the next character plain; a variable or a substitution expands outside single quotes, a brace or a glob outside any quote."""
     seg = ansi_c(seg)
@@ -5165,7 +5209,7 @@ def split_file(words):
     return dests[0] if len(dests) == 1 else "*"
 
 
-def parallel_readings(template, between, after):
+def parallel_readings(template, between, after, template_words=None):
     """The command lines GNU parallel runs for the template (its words joined) with its options between and the words after it (:::, :::+ VALUES; ::::,
     ::::+ FILES): each combination of the values of the sources put in the replacement strings ({}, {.}, {1} ...; -I REPL; a {=perl=} string is a
     value the line does not show), or after the template when it has none. A source the line does not show (its input when no source is given, -a
@@ -5173,8 +5217,9 @@ def parallel_readings(template, between, after):
     refused (TooManyItems): the ones past a cut would run unread.
     --pipe and --pipepart give the input to the command's standard input and put no value in the line. With no template each value is the command.
     Returns (the command lines, the reason or None): a value the line does not show where it is the program (no template, a replacement string as the
-    program, or in the string of a shell, eval or an interpreter's program) cannot be read, and neither can the replacement strings --plus, --rpl and the
-    options that rename one define (PARALLEL_OWN_STRINGS). -I REPL, -IREPL, -i and --replace[=REPL] give REPL ({} without one)."""
+    program, or in the string of a shell, eval or an interpreter's program: parallel_input_program) cannot be read, and neither can the replacement strings
+    --plus, --rpl and the options that rename one define (PARALLEL_OWN_STRINGS). -I REPL, -IREPL, -i and --replace[=REPL] give REPL ({} without one).
+    template_words: the words of the template as the shell cut them (template joins them), which tell where a value stands."""
     if any(t in ("--pipe", "--pipepart") for t in between):
         return [], None
     own = next((t for t in between if t.split("=")[0] in PARALLEL_OWN_STRINGS), None)
@@ -5218,13 +5263,63 @@ def parallel_readings(template, between, after):
         for r in repl:
             text = text.replace(r, " ".join(values))
         out.append(text)
+    quoted = any(t in ("-q", "--quote") for t in between)
     for text in out if unread else ():                      # a value the guard does not see, where it is the command
-        words = text.split()
-        k = skip_wrappers(list(words))[0] if words else 0
-        prog = os.path.basename(words[k]) if k < len(words) else ""
-        if k >= len(words) or PARALLEL_INPUT in words[k] or (prog in SHELLS or prog == "eval" or interpreter_of(prog)) and PARALLEL_INPUT in text:
+        if parallel_input_program(text, template, template_words, repl, quoted, between):
             return out, "parallel runs a command its input or a file gives (%s), which the guard does not see" % text.strip()
     return out, None
+
+
+PARALLEL_PLAIN = re.compile(r"[\w./,:=+@%~-]*")              # a word a shell cuts at its blanks alone: parallel_input_program reads such a template by its blanks
+
+
+def parallel_input_program(text, template, template_words, repl, quoted, between):
+    """True when a value the line does not show (PARALLEL_INPUT) can be the command of the line text that parallel runs for the template: no program, the
+    program word, a word before it (a wrapper's option, an assignment), anything of a shell's or eval's line, and for an interpreter (interpreter_of) a word
+    where it reads its options or its program: before a `--` that ends its options, the program text after that `--` (awk's and sed's first operand when
+    no -e or -f gave one), and for perl, ruby and python with no -e or -c program the script after it. A value after such a `--`, behind a program and a
+    script written out (`parallel sed -n 1p -- {} :::: list`), is a file name, and is allowed. Where the value stands is read from the template's words
+    (template_words), each value one word: with -q (quoted) parallel hands them on as they are, else a shell cuts their joined text again, which is read
+    by its blanks only when every word is plain (PARALLEL_PLAIN: no quote, backslash, $, separator or glob a shell would read). Otherwise, with a
+    {=perl=} string, which may span words, when the words are not known (template_words None: the segment was cut inside a quoted string), and when a word
+    before the template that parallel's options were read from is a wrapper, an assignment or holds a replacement string (`parallel env X={} perl ...`:
+    it may be part of the command), any value in an interpreter's line is refused, as it is in a shell's."""
+    words = text.split()
+    k = skip_wrappers(list(words))[0] if words else 0
+    prog = os.path.basename(words[k]) if k < len(words) else ""
+    if k >= len(words) or PARALLEL_INPUT in words[k]:
+        return True
+    if prog in SHELLS or prog == "eval":
+        return PARALLEL_INPUT in text
+    lang = interpreter_of(prog)
+    if lang is None or PARALLEL_INPUT not in text:
+        return False
+    def holds(w):
+        return PARALLEL_REPLACE.search(w) or any(r in w for r in repl)
+
+    if template_words is None or "{=" in template or any(not t.startswith("-") and t not in repl and (holds(t) or assignment(t) or os.path.basename(t) in WRAP) for t in between):
+        return True
+
+    def plain_of(w):                                         # the word without its replacement strings (each a quoted value)
+        w = PARALLEL_REPLACE.sub("", w)
+        for r in repl:
+            w = w.replace(r, "")
+        return w
+    pieces = template_words if quoted else [p for w in template_words for p in w.split()]
+    if not quoted and not all(PARALLEL_PLAIN.fullmatch(plain_of(p)) for p in pieces):
+        return True
+    words = [PARALLEL_INPUT if holds(p) else p for p in pieces] + ([] if any(holds(p) for p in pieces) else [PARALLEL_INPUT])
+    k = skip_wrappers(list(words))[0]
+    if k >= len(words) or os.path.basename(words[k]) != prog:
+        return True
+    rest = words[k + 1:]
+    end = rest.index("--") if "--" in rest else len(rest)
+    if any(PARALLEL_INPUT in w for w in words[:k] + rest[:end]):
+        return True
+    texts = program_words(lang, [(w, True) for w in rest])
+    if any(PARALLEL_INPUT in t for t, _ in texts):
+        return True
+    return lang in ("perl", "ruby", "python") and not texts and end + 1 < len(rest) and PARALLEL_INPUT in rest[end + 1]
 
 
 def handed_strings(seg):
@@ -5280,7 +5375,11 @@ def handed_strings(seg):
                 if tail:
                     add(text, x, name)
                 if name == "parallel":                       # with its values put in; with no template each value is the command
-                    readings, why = parallel_readings(text, between, [t for t, _ in after])
+                    try:
+                        whole = bool(split_words(seg))           # an unbalanced quote: the segment was cut inside a quoted string, and the words are not all here
+                    except ValueError:
+                        whole = False
+                    readings, why = parallel_readings(text, between, [t for t, _ in after], [t for t, _ in tail] if whole else None)
                     if why:
                         out.append((why, None, name))
                     for v in readings:
@@ -5520,18 +5619,23 @@ def as_effect(kind, paths):
 
 def sed_effects(script):
     """The effects of a sed script (program_effects), read command by command as GNU sed reads it: e COMMAND runs COMMAND, w FILE and W FILE and the w
-    flag of s write FILE; e without a command and the e flag of s run the pattern space, which cannot be read. A script that does not parse cannot be read."""
+    flag of s write FILE; e without a command and the e flag of s run the pattern space, which cannot be read. A script that does not parse cannot be read.
+    A regular expression (an address, the pattern of s) ends at its delimiter outside a bracket expression: `/[/]/p` is the address [/] (sed_bracket)."""
     out, k, n, depth = [], 0, len(script), 0
     bad = "a sed script the guard cannot read"
+    unfound = {}                                             # where sed_bracket found no end of a [: [= [. form up to, and the end of the line (a search is not repeated)
 
     def to_eol(k):
         e = script.find("\n", k)
         return (script[k:], n) if e < 0 else (script[k:e], e)
 
-    def delimited(k, d):
+    def delimited(k, d, regex=False):
         while k < n and script[k] != d:
             if script[k] == "\n" and d != "\n":
                 break
+            if regex and script[k] == "[" and d not in "[]":
+                k = sed_bracket(script, k, d, unfound)
+                continue
             k += 2 if script[k] == "\\" else 1
         if k >= n or script[k] != d:
             raise Unread(bad)
@@ -5545,7 +5649,7 @@ def sed_effects(script):
             k += 1
         elif k < n and script[k] in "/\\":
             d = "/" if script[k] == "/" else script[k + 1:k + 2]
-            k = delimited(k + (1 if script[k] == "/" else 2), d or "\n")
+            k = delimited(k + (1 if script[k] == "/" else 2), d or "\n", True)
             while k < n and script[k] in "IM":
                 k += 1
         return k
@@ -5596,7 +5700,7 @@ def sed_effects(script):
             out.append(cmd.strip())
         elif c in "sy" and k < n and script[k] not in "\n\\":
             d = script[k]
-            k = delimited(delimited(k + 1, d), d)
+            k = delimited(delimited(k + 1, d, c == "s"), d)
             while c == "s" and k < n and script[k] in "gpiImMe0123456789w":
                 if script[k] == "e":
                     raise Unread("the e flag of sed's s command runs the pattern space, which the guard cannot read")
@@ -5608,6 +5712,43 @@ def sed_effects(script):
         else:
             raise Unread("%s (%s)" % (bad, c))
     return out
+
+
+def sed_bracket(script, k, d, unfound):
+    """The index past the bracket expression that opens at script[k] in a regular expression of a sed script, as GNU sed reads it: a ] right after the [ (or
+    after [^) is a member, so is a backslash, and the ] of a [:class:], [=c=] or [.c.] form closes no bracket. A bracket that a newline or the end of the
+    script comes before its ] leaves the index there, so the regular expression is not ended. Unread when a form is in the bracket and the delimiter d
+    or a [ stands between the first ] after the opening and the ] that closes it: a sed that does not know the forms (busybox's) ends the bracket at that
+    first ] and would read the rest of the script otherwise. unfound: the end of the line the bracket is on ("nl"), and for each :] =] .] the end of a line
+    it is not on (a form's end is looked for up to the end of its line, and a failed search is not repeated on that line), so a run of forms costs its
+    length."""
+    n, j = len(script), k + 1
+    if unfound.get("nl", -1) < k:
+        e = script.find("\n", k)
+        unfound["nl"] = n if e < 0 else e
+    line = unfound["nl"]
+    if j < n and script[j] == "^":
+        j += 1
+    if j < n and script[j] == "]":
+        j += 1
+    first, forms = j, False
+    while j < n and script[j] != "]":
+        if script[j] == "\n":
+            return j
+        if script[j] == "[" and script[j + 1:j + 2] in (":", "=", ".") and unfound.get(script[j + 1]) != line:
+            e = script.find(script[j + 1] + "]", j + 2, line)
+            if e < 0:
+                unfound[script[j + 1]] = line
+                j += 1
+                continue
+            forms, j = True, e + 2
+            continue
+        j += 1
+    if j >= n:
+        return n
+    if forms and any(c in script[script.find("]", first) + 1:j] for c in (d, "[")):
+        raise Unread("a sed bracket expression that sed versions end at different places")
+    return j + 1
 
 
 AWK_TOKEN = re.compile(r'(?:[ \t\r]|\\\n)*(?:(\n)|(#[^\n]*)|("(?:\\.|[^"\\\n])*")|([A-Za-z_]\w*)|(\d[\w.]*)|(\|\||\|&|&&|>>|>=|<=|==|!=|!~|\+\+|--|[-+*%^/]=|.))', re.S)
@@ -7739,6 +7880,7 @@ def clear_caches():
     """Forget what was read from the files and the environment: a call is judged from one reading of them (a hook is one call; a test judges many)."""
     _BRACE_WORK[0] = 0
     _HOLD[0] = HOLD_DIRS
+    _QUOTED_LEAD[0] = False
     for cache in (_RESOURCE_DIRS, _ROOTS, _KEY_DIRS, _STATE):          # read from the library, the environment and the state: a judge that outlives one call must not keep them
         cache.clear()
     for f in (line_assignments, real_dir, resolve, run_like, in_a_clone, run_dir, protected, key_named, ability_of, run_class, brace_expand, run_tmps, tmp_run, pass_writes,
@@ -7788,6 +7930,7 @@ def judge(call):
                 "Run it in smaller parts." % BUDGET)
     finally:
         _DEADLINE[0] = _OUT[0] = None
+        _QUOTED_LEAD[0] = False
 
 
 QUOTED = re.compile(r"[\"']|<<")
