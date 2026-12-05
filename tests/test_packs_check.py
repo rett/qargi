@@ -192,6 +192,7 @@ GOLD_SKILL_CHECK = ((
     'FAIL skill:recnest: content changed since it was approved (drift: 0123456789abcdef -> 879634e150c10c1e); review it and re-import\n'
     "skill:recnest: FAIL: .pack.json is qargi's own record and only the top level of a library pack holds it; remove or rename these:\n"
     'ok   skill:scripts\n'
+    'NOTE skill:scripts: exec-unbound: the approval does not cover which files are executable (bin/tool); seal it to bind them: qargi skill seal scripts\n'
     'FAIL skill:secret: content changed since it was approved (drift: 0123456789abcdef -> 10a58ef6e464b491); review it and re-import\n'
     'skill:secret: FAIL: looks like a secret\n'
     'skill:special: FAIL: empty/inner is an empty directory, which a pack may not hold\n'
@@ -427,6 +428,55 @@ class Approval(unittest.TestCase):
             self.assertEqual((out, rc), ("FAIL tool:t-empty: [library-unapproved] no approval is recorded; review it and approve it: qargi tool seal t-empty\n"
                                          "ok   tool:t-empty\nok   tool:t-ok\n", 1))
             self.assertEqual(library_state(fx.lib), before, "a failed check changed the library")
+        finally:
+            fx.close()
+
+
+class ExecBit(unittest.TestCase):
+    """A record with `exec` binds which files are executable: the content hash covers the list of the executable files (when it is not empty), so a
+    mode-only change is drift. A record without it hashes the files alone, as before, and check says exec-unbound once."""
+    MD = "---\nname: %s\ndescription: Use for x.\n---\n"
+
+    def packs(self, lib):
+        for n in ("bound", "legacy", "noexec"):
+            skill(lib, n, {"run.sh": "#!/bin/sh\necho run\n", "bin/tool": "x\n"}, md=self.MD % n)
+        for n in ("bound", "legacy"):
+            os.chmod(os.path.join(lib, "skills", n, "run.sh"), 0o755)
+        for n, field in (("bound", ["run.sh"]), ("noexec", [])):
+            rec = os.path.join(lib, "skills", n, ".pack.json")
+            put(rec, json.dumps(dict(jload(rec), exec=field)))
+        for n in ("bound", "legacy", "noexec"):
+            approve(os.path.join(lib, "skills", n))
+
+    def test_the_hash_binds_the_executable_files_of_a_record_with_exec(self):
+        fx = Fixture(extra=self.packs)
+        try:
+            d = {n: os.path.join(fx.lib, "skills", n) for n in ("bound", "legacy", "noexec")}
+            self.assertEqual(C.exec_files(d["bound"]), ["run.sh"])
+            self.assertEqual(C.exec_files(os.path.join(fx.lib, "tools")), [])
+            self.assertTrue(C.exec_bound(d["bound"]) and C.exec_bound(d["noexec"]) and not C.exec_bound(d["legacy"]))
+            self.assertNotEqual(C.content_hash(d["bound"]), C.content_hash(d["bound"], bind_exec=False))
+            self.assertEqual(C.content_hash(d["legacy"]), C.content_hash(d["legacy"], bind_exec=False))
+            self.assertEqual(C.content_hash(d["noexec"]), C.content_hash(d["noexec"], bind_exec=False), "no executable file: the hash is as before")
+            py = [sys.executable, "-I", os.path.join(ROOT, "lib", "packs_check.py")]
+            self.assertEqual(subprocess.run(py + ["exec", d["legacy"]], stdout=subprocess.PIPE, check=True).stdout, b'["run.sh"]\n')
+            self.assertEqual(subprocess.run(py + ["hash", d["legacy"], "--bind-exec"], stdout=subprocess.PIPE, check=True).stdout.decode(),
+                             C.content_hash(d["legacy"], bind_exec=True) + "\n")
+            out, rc = qargi(fx.env, "skill", "check", "alpha", "build")
+            self.assertEqual((out, rc), ("ok   skill:bound\nok   skill:legacy\nNOTE skill:legacy: exec-unbound: the approval does not cover which files are "
+                                         "executable (run.sh); seal it to bind them: qargi skill seal legacy\nok   skill:noexec\n", 0))
+            before = {n: C.content_hash(p) for n, p in d.items()}
+            for n, mode in (("bound", 0o644), ("legacy", 0o644), ("noexec", 0o755)):
+                os.chmod(os.path.join(d[n], "run.sh"), mode)
+            os.chmod(os.path.join(d["bound"], "bin", "tool"), 0o755)
+            out, rc = qargi(fx.env, "skill", "check", "alpha", "build")
+            self.assertEqual(rc, 1, out)
+            for n in ("bound", "noexec"):
+                self.assertIn("FAIL skill:%s: content changed since it was approved (drift: %s -> %s)" % (n, before[n], C.content_hash(d[n])), out)
+            self.assertIn("ok   skill:legacy\n", out)         # the bytes alone were approved: a mode change is no drift, as before
+            os.chmod(os.path.join(d["bound"], "bin", "tool"), 0o644)
+            os.chmod(os.path.join(d["bound"], "run.sh"), 0o755)
+            self.assertEqual(C.content_hash(d["bound"]), before["bound"], "the mode put back is the approved content again")
         finally:
             fx.close()
 

@@ -207,6 +207,17 @@ for pk in skills/s-build/.pack.json tools/issues.pack.json; do
 done
 check >/dev/null && ok "with its approval back the render checks clean" || no "check after the approval is back: $(check 2>&1)"
 
+# --- a record with exec binds the executable bit: a mode-only change of the library copy is drift for apply and check
+P=$T/c/packs/skills/s-all; cp "$P/.pack.json" "$T/rec.saved"
+jq --arg h "$(python3 -I lib/packs_check.py hash "$P" --bind-exec)" '.exec = ["run.sh"] | .sha256 = $h' "$T/rec.saved" > "$P/.pack.json"
+go >/dev/null; check >/dev/null && ok "a record that binds the executable bit renders and checks clean" || no "exec-bound render: $(check 2>&1)"
+chmod 644 "$P/run.sh"
+out=$(apply 2>&1) && no "apply planned a pack whose mode changed after its approval" || { grep -q "skill:s-all: library drift" <<<"$out" && ok "apply refuses a mode-only change of a pack whose approval binds the bit" || no "mode drift: $out"; }
+check 2>&1 | grep -q "library: skill:s-all: library drift" && ok "check reports the mode-only change as library drift" || no "check, mode drift: $(check 2>&1)"
+[ -x "$D/.claude/skills/s-all/run.sh" ] && ok "the live render keeps the approved mode" || no "the refused mode reached the render"
+chmod 755 "$P/run.sh"; check >/dev/null && ok "the mode put back checks clean" || no "check after the mode is back: $(check 2>&1)"
+cp "$T/rec.saved" "$P/.pack.json"; go >/dev/null
+
 # --- the output root stays under the state directory
 mkdir -p "$T/elsewhere"; rm -rf "$T/s/render"; ln -s "$T/elsewhere" "$T/s/render"
 apply >/dev/null 2>&1 && no "rendered through a symlinked output root" || ok "an output root that resolves outside the state directory is refused"

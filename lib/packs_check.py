@@ -20,7 +20,9 @@ pack (the approval hash of the library is stored with every pack, so it may not 
   packs_check.py audit PACKS CCINPUTS SCAN OUTFILE
                                               the render inputs plus every skill the scan found (packs_audit.py scan) with the library's
                                               hash and approval of the same name: the inputs of the audit of the skills a session would load
-  packs_check.py hash PATH                    the content hash of one pack (what the shell function content_hash printed)
+  packs_check.py hash PATH [--bind-exec]      the content hash of one pack (what the shell function content_hash printed); the executable files count
+                                              when its record has exec, or with --bind-exec (the hash a new approval, which records exec, stores)
+  packs_check.py exec PATH                    the exec list a new approval records: the executable files of the pack, sorted, as one JSON array
   packs_check.py toolmsgs PATH [TOOL_LIST]    the findings of the review about a tool pack file: its name, its URL, its tools map, the name and the
                                               policy of each tool, a write-like tool that would run unattended (a line starts with FAIL), and what the
                                               server's tool listing says of its tools (FAIL and NOTE lines). The review of lib/packs.sh prints them: the
@@ -364,9 +366,10 @@ def sha256sum_name(name):
     return False, name
 
 
-def content_hash(p, quiet=True, compat=None):
+def content_hash(p, quiet=True, compat=None, bind_exec=None):
     """content_hash of the shell for the pack at P with its record's declaration, or with COMPAT (the text of compat_of) when it is given: the hash a
-    shipped pack, which has no record, would be stored with."""
+    shipped pack, which has no record, would be stored with. The executable files count when the record has `exec` (below), or when BIND_EXEC is
+    True: the hash a new approval, which records `exec`, stores."""
     pb = to_b(p)
     if os.path.isdir(p):
         recs = walk(pb)
@@ -408,7 +411,30 @@ def content_hash(p, quiet=True, compat=None):
     t = tool_list_text(p)                            # a pack with no tool_list hashes as it always did
     if t:
         h = hashlib.sha256(("%s\ntool_list=%s\n" % (h, t)).encode("utf-8", "surrogateescape")).hexdigest()[:16]
+    if exec_bound(p) if bind_exec is None else bind_exec:
+        x = exec_files(p)                            # a pack with no executable file hashes as it always did
+        if x:
+            h = hashlib.sha256(("%s\nexec=%s\n" % (h, json.dumps(x, separators=(",", ":")))).encode("utf-8")).hexdigest()[:16]
     return h
+
+
+# --- the executable bit
+# Whether a file is executable decides what the review calls a script and the mode a render or a member snapshot writes, so a new approval binds it:
+# the record keeps `exec`, the sorted list of the executable files, and the content hash of a pack whose record has that field covers the list of
+# the files that are executable now (when it is not empty). A chmod after the approval is then drift, as an edit is. A record without the field
+# was approved before the bit was bound: its hash is the files alone, as it was, and `check` says so (exec-unbound) until the pack is sealed again.
+def exec_files(p):
+    """The relative paths of the regular files of the directory pack P (its top-level .pack.json left out) that have an executable bit, sorted by
+    their bytes (no locale): the `exec` list a new approval records. [] for a tool pack."""
+    if not os.path.isdir(p):
+        return []
+    return [to_s(r) for r in sorted(r for r, st, _ in walk(to_b(p)) if stat.S_ISREG(st.st_mode) and r != b".pack.json" and st.st_mode & 0o111)]
+
+
+def exec_bound(p):
+    """True when the record of the pack P has an `exec` field: its approval covers which files are executable."""
+    d = _record(p)
+    return isinstance(d, dict) and "exec" in d
 
 
 # --- the name and the description of a skill, as the cloud skills API takes them
@@ -792,6 +818,11 @@ def check(kind, packs, names):
                 if ln.startswith("FAIL"):
                     out("%s: %s\n" % (e, ln))
             rc = 1
+        x = [] if exec_bound(p) else exec_files(p)
+        if x:                                        # approved before the bit was bound: its modes are delivered as the library has them
+            shown = ", ".join(R.vis(f) for f in x[:3]) + (", +%d" % (len(x) - 3) if len(x) > 3 else "")
+            out("NOTE %s: exec-unbound: the approval does not cover which files are executable (%s); seal it to bind them: qargi %s seal %s\n"
+                % (e, shown, kind, n))
     return rc
 
 
@@ -968,8 +999,11 @@ def main(argv):
             return rows(*argv[1:])
         if verb == "audit" and len(argv) == 5:
             return audit(*argv[1:])
-        if verb == "hash" and len(argv) == 2:
-            out(content_hash(argv[1], quiet=False) + "\n")
+        if verb == "hash" and (len(argv) == 2 or (len(argv) == 3 and argv[2] == "--bind-exec")):
+            out(content_hash(argv[1], quiet=False, bind_exec=True if len(argv) == 3 else None) + "\n")
+            return 0
+        if verb == "exec" and len(argv) == 2:
+            out(json.dumps(exec_files(argv[1]), separators=(",", ":")) + "\n")
             return 0
         if verb == "toolmsgs" and len(argv) in (2, 3):
             tl = tool_list_of(argv[1]) if len(argv) == 2 else parse_tool_list(argv[2])
@@ -999,7 +1033,7 @@ def main(argv):
     except IndexError:
         pass
     print("usage: packs_check.py check KIND PACKS NAME... | list KIND PACKS [--attached TEXT --label P/R] | filter PROJECT SURFACES PACKS CONF | "
-          "rows PACKS OUTFILE | audit PACKS CCINPUTS SCAN OUTFILE | hash PATH | toolmsgs PATH [TOOL_LIST] | skillmsgs PATH | stale SHIPPED PACKS | toollist LISTING PATH", file=sys.stderr)
+          "rows PACKS OUTFILE | audit PACKS CCINPUTS SCAN OUTFILE | hash PATH [--bind-exec] | exec PATH | toolmsgs PATH [TOOL_LIST] | skillmsgs PATH | stale SHIPPED PACKS | toollist LISTING PATH", file=sys.stderr)
     return 2
 
 
