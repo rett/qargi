@@ -111,6 +111,16 @@ for v in "remove smith" "rename smith smithson"; do
     && ok "agent ${v%% *} of a tracked file is refused and changes nothing" || no "${v%% *} tracked (rc=$rc): $out"
 done
 git -C "$T/repo" rm -q --cached .claude/agents/smith.md; $G -C "$T/repo" commit -q -m unsmith; $DA agent refresh smith --project alpha >/dev/null 2>&1
+# refresh writes the file on record, wherever today's layout would put the member: a recorded file the repository tracks is refused, even
+# when the render's own path is free, and the old copy in config is not dropped before that
+echo "# by hand, old place" > "$T/repo/.claude/agents/old-smith.md"; git -C "$T/repo" add -f .claude/agents/old-smith.md; $G -C "$T/repo" commit -q -m old
+cp "$T/repo/.claude/agents/old-smith.md" "$T/old.keep"; cp "$T/c/agents/alpha/smith.md" "$T/c/agents/alpha/old-smith.md"; cp "$T/c/agents.json" "$T/agents.keep"
+jq --arg f "$T/repo/.claude/agents/old-smith.md" '.projects.alpha.smith.file = $f | .projects.alpha.smith.render.path = "old-smith.md"' "$T/c/agents.json" > "$T/a.json" && mv "$T/a.json" "$T/c/agents.json"
+out=$($DA agent refresh smith --project alpha 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q 'refused \[checkout-tracked-conflict\] agent refresh: the repository tracks .claude/agents/old-smith.md' <<<"$out" \
+  && cmp -s "$T/old.keep" "$T/repo/.claude/agents/old-smith.md" && [ -f "$T/c/agents/alpha/old-smith.md" ]; } \
+  && ok "refresh checks the recorded file, not only today's path, and drops no copy before the refusal" || no "refresh recorded file (rc=$rc): $out"
+mv "$T/agents.keep" "$T/c/agents.json"; rm -f "$T/c/agents/alpha/old-smith.md"; git -C "$T/repo" rm -q .claude/agents/old-smith.md; $G -C "$T/repo" commit -q -m unold
 
 $DA agent rename forge anvil >/dev/null 2>&1 && [ -f "$A/anvil.md" ] && [ ! -e "$A/forge.md" ] && grep -q '^name: anvil$' "$A/anvil.md" && jq -e '.projects.pbase | has("anvil") and (has("forge") | not)' "$T/c/agents.json" >/dev/null && ok "rename moves the definition and the record" || no "rename"
 { [ -f "$C/anvil.md" ] && [ ! -e "$C/forge.md" ] && cmp -s "$C/anvil.md" "$A/anvil.md"; } && ok "and the copy in config" || no "rename copy: $(ls "$C")"
@@ -199,6 +209,12 @@ $DA agent rename tomler smithy --project tomlp >/dev/null 2>&1; S=$T/repo-t/.fak
 grep -qx '/.fake/agents/smithy.toml' "$T/repo-t/.git/info/exclude" && [ -z "$(git -C "$T/repo-t" status --porcelain)" ] && ok "and hides the new file from git" || no "rename exclude"
 ! grep -qx '/.fake/agents/tomler.toml' "$T/repo-t/.git/info/exclude" && ok "and takes the line of the old file out" || no "rename left the old line: $(cat "$T/repo-t/.git/info/exclude")"
 $DA agent list | grep 'smithy ' | grep -q '(' && no "renamed member flagged: $($DA agent list | grep smithy)" || ok "and it is current under the new name"
+# a member's file is written below a verified directory: an agents directory that is a link out of the checkout is refused, nothing goes there
+mv "$T/repo-t/.fake/agents" "$T/fake-agents.real"; mkdir -p "$T/outside-agents"; ln -s "$T/outside-agents" "$T/repo-t/.fake/agents"
+out=$($DA agent add symmy --roles build --project tomlp 2>&1); rc=$?
+{ [ $rc != 0 ] && [ -z "$(ls -A "$T/outside-agents")" ] && ! jq -e '.projects.tomlp | has("symmy")' "$T/c/agents.json" >/dev/null && [ ! -e "$T/c/agents/tomlp/symmy.toml" ]; } \
+  && ok "a member's file is never written through a link in the checkout, and no copy is left" || no "agents link (rc=$rc): $out; $(ls -A "$T/outside-agents")"
+rm "$T/repo-t/.fake/agents"; mv "$T/fake-agents.real" "$T/repo-t/.fake/agents"
 # a read-only member needs a barrier on a runtime that has none (the project must accept it), as ever
 $DA agent add toml-judge --roles review --project tomlp >/dev/null 2>&1; [ $? = 2 ] && ok "faketoml: a reviewing member is refused where the runtime has no barrier" || no "faketoml review"
 # a runtime that claims read_only_barrier, attested, with barrier kind none and no read-only arguments has no barrier either: a reviewing member is refused

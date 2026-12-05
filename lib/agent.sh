@@ -51,6 +51,10 @@ AGENT_PY=$(cat <<'PYEOF'
 #                                                     the member file the runtime of PROV renders: {runtime, path, content, sha256, inputs_hash, notes, agents}
 #                                                     With a PROJECT the runtime is the one composed with the extensions the project enabled (its
 #                                                     renderer and agents resource, and the extensions in the inputs hash); without, the runtime's own
+#   put BASE FILE                                     standard input into FILE, below the directory BASE: every directory between them is
+#                                                     opened (or made) without following a link, the bytes go to a temporary name made
+#                                                     exclusively in FILE's directory and that is renamed onto FILE (a link at FILE is
+#                                                     replaced, never written through)
 #   states MEMBERS_FILE ROLE_CLASSES_JSON COPIES_DIR  {"PROJECT/NAME": [MISSING | STALE | DRIFT ...]}: the runtime's file against the render on
 #                                                     record, the copy under COPIES_DIR/PROJECT against it, and the record against what the
 #                                                     runtime would render today
@@ -217,6 +221,39 @@ def states(members_file, rc, copies):
     return out
 
 
+def put(base, path, data):
+    import linker
+    rel = os.path.relpath(path, base)
+    if rel == "." or rel == ".." or rel.startswith("../") or os.path.isabs(rel):
+        raise Fail("%s is not below %s; nothing was written" % (path, base))
+    parts = rel.split("/")
+    try:
+        pfd = linker.open_parent(os.path.realpath(base), parts[:-1], create=True)
+    except (linker.Refused, OSError) as e:
+        raise Fail("cannot write %s: %s; nothing was written" % (path, e))
+    tmp, made = ".%s.qargi-tmp.%d" % (parts[-1], os.getpid()), False
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o666, dir_fd=pfd)
+        made = True
+        try:
+            view = memoryview(data)
+            while view:
+                view = view[os.write(fd, view):]
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.rename(tmp, parts[-1], src_dir_fd=pfd, dst_dir_fd=pfd)
+    except OSError as e:
+        if made:
+            try:
+                os.unlink(tmp, dir_fd=pfd)
+            except OSError:
+                pass
+        raise Fail("cannot write %s: %s" % (path, e.strerror or e))
+    finally:
+        os.close(pfd)
+
+
 def main(argv):
     verb, a = argv[2], argv[3:]
     try:
@@ -233,6 +270,8 @@ def main(argv):
             print((P.composed(a[0], "local", (a[1] if len(a) == 2 else "") or None).get("dispatch") or {}).get("mode") or "")
         elif verb == "render" and len(a) in (6, 7):
             print(json.dumps(render_member(a[0], a[1], [x for x in a[2].split(",") if x], a[3], a[4], a[5], (a[6] if len(a) == 7 else "") or None)))
+        elif verb == "put" and len(a) == 2:
+            put(a[0], a[1], sys.stdin.buffer.read())
         elif verb == "states" and len(a) == 3:
             print(json.dumps(states(a[0], json.loads(a[1]), a[2])))
         else:
@@ -433,10 +472,19 @@ copy_of() { # project path -> the copy of that member's render in the configurat
   echo "$COPIES/$1/$2"
 }
 
-put_file() { # rendered-json file: the render's bytes, replacing whatever was there whole
-  local r=$1 f=$2
-  mkdir -p "$(dirname "$f")"
-  jq -j .content <<<"$r" > "$f.tmp.$$" && mv -f "$f.tmp.$$" "$f"
+put_file() { # rendered-json file project: the render's bytes, replacing whatever was there whole, written below the root it belongs to (the
+  # copies in config, the state directory, or the project's checkout) without following a link on the way (apy put); a file below none of
+  # them is refused
+  local r=$1 f=$2 base='' repo
+  case $f in
+    "$COPIES"/*) base=$COPIES;;
+    "$DA_STATE"/*) base=$DA_STATE;;
+    *) repo=$(repo_path "$3" 2>/dev/null) || repo=''
+       if [ -n "$repo" ]; then case $f in "$repo"/*) base=$repo;; esac; fi;;
+  esac
+  [ -n "$base" ] || die "$f is neither in the checkout of $3 nor in qargi's own directories; nothing was written"
+  mkdir -p "$base"
+  jq -j .content <<<"$r" | apy put "$base" "$f" || exit 1
 }
 
 drop_copy() { # project path-or-empty: remove the copy of a render (and the project's directory once it is empty)
@@ -448,8 +496,8 @@ drop_copy() { # project path-or-empty: remove the copy of a render (and the proj
 write_member() { # project rendered-json file: say what the runtime could not express, then write the copy in config and the runtime's file
   local p=$1 r=$2 f=$3
   jq -r '.notes[] | "qargi: note: " + .' <<<"$r" >&2
-  put_file "$r" "$(copy_of "$p" "$(jq -r .path <<<"$r")")"
-  put_file "$r" "$f"
+  put_file "$r" "$f" "$p"                              # the runtime's file first: a refusal there leaves no copy behind
+  put_file "$r" "$(copy_of "$p" "$(jq -r .path <<<"$r")")" "$p"
 }
 
 same_bytes() { # file sha256 -> 0 when the file exists and is those bytes
@@ -1017,13 +1065,18 @@ case $verb in
     # and the output says so; a missing file comes back)
     drift=''; want=$(jq -r '.render.hash // ""' <<<"$rec"); c=$(copy_of "$mproj" "$(jq -r .path <<<"$r")"); sha=$(jq -r .sha256 <<<"$r")
     [ -z "$want" ] || [ ! -f "$f" ] || same_bytes "$f" "$want" || drift=1
-    oldp=$(jq -r '.render.path // ""' <<<"$rec"); [ "$oldp" = "$(jq -r .path <<<"$r")" ] || drop_copy "$mproj" "$oldp"   # a copy under another path goes
+    oldp=$(jq -r '.render.path // ""' <<<"$rec")
     if same_bytes "$f" "$sha"; then
-      same_bytes "$c" "$sha" || put_file "$r" "$c"
+      [ "$oldp" = "$(jq -r .path <<<"$r")" ] || drop_copy "$mproj" "$oldp"   # a copy under another path goes
+      same_bytes "$c" "$sha" || put_file "$r" "$c" "$mproj"
       json_update "$MEMBERS_FILE" '.projects[$p][$n] += {provider: $v, surface: "local", render: $r}' --arg p "$mproj" --arg n "$n" --arg v "$prov" --argjson r "$(member_record "$r")"
       echo "member $n is current ($f)"; exit 0
     fi
+    # the file refresh writes is the stored one, whatever the runtime's layout says today: that file is checked, and so is the render's
+    # path (hide_in_git), before anything is written or dropped
+    refuse_if_tracked "agent refresh" "$mproj" "$f"
     hide_in_git "agent refresh" "$mproj" "$r"
+    [ "$oldp" = "$(jq -r .path <<<"$r")" ] || drop_copy "$mproj" "$oldp"   # a copy under another path goes
     write_member "$mproj" "$r" "$f"
     json_update "$MEMBERS_FILE" '.projects[$p][$n] += {provider: $v, surface: "local", render: $r}' --arg p "$mproj" --arg n "$n" --arg v "$prov" --argjson r "$(member_record "$r")"
     echo "refreshed member $n ($f); sessions started afterwards use it${drift:+; the edits made to the file by hand are gone}"
