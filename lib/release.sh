@@ -618,26 +618,52 @@ finish_dests_have() {
 # push_hold REF SHA -> 0 with REF held at SHA until push_unhold: a ref transaction of git update-ref that only verifies REF at SHA is prepared and left open, so git holds
 # the ref's lock and no other process moves it while git pushes it by its name (the release branch with -u, the tag of a release: the names a pre-push hook and the
 # upstream setting see, as before). The push then sends SHA, and its report is read against it (push_outcome). 1, with nothing held, when REF is not at SHA now or its
-# lock is taken. A run that ends while holding it releases it: git aborts an open transaction when its input closes. The answers of git are read from its standard
+# lock is taken; PH_LOCK is then REF's lock file when it is there (another git process holds it, or a hold that was killed left it), else empty. A run that ends
+# while holding it releases it: git aborts an open transaction when its input closes. The answers of git are read from its standard
 # output alone: its standard error (a trace that GIT_TRACE sends there, say) stays the verb's, for diagnostics, and is never read as an answer.
-PH_PID='' PH_IN='' PH_OUT=''
+PH_PID='' PH_IN='' PH_OUT='' PH_REF='' PH_HELD='' PH_LOCK=''
 push_hold() {
   local a='' b=''
+  PH_REF=$1 PH_HELD='' PH_LOCK=''
   coproc PUSH_HOLD { exec git -C "$REPO" update-ref --stdin; }
   PH_PID=$PUSH_HOLD_PID PH_OUT=${PUSH_HOLD[0]} PH_IN=${PUSH_HOLD[1]}
   { printf 'start\nverify %s %s\nprepare\n' "$1" "$2" 1>&"$PH_IN"; } 2>/dev/null   # a git that ended already: the reads below see the end
   IFS= read -r a <&"$PH_OUT"; IFS= read -r b <&"$PH_OUT"
-  [ "$a/$b" = "start: ok/prepare: ok" ] && return 0
+  if [ "$a/$b" = "start: ok/prepare: ok" ]; then PH_HELD=1; return 0; fi
   push_unhold
+  PH_LOCK=$(ref_lock_path "$1"); [ -n "$PH_LOCK" ] && [ -e "$PH_LOCK" ] || PH_LOCK=''
   return 1
 }
-# push_unhold -> ends the transaction of push_hold (abort: it changed nothing) and waits for it; nothing when none is open
+# push_unhold -> ends the transaction of push_hold (abort: it changed nothing) and waits for it; nothing when none is open. A hold whose git ended otherwise (killed)
+# cannot have removed the ref's lock file: when it is there, the verb says so, naming the file and the safe step (ref_lock_step), as the hold of the site branch does
 push_unhold() {
+  local rc=0 lk
   [ -n "$PH_PID" ] || return 0
   ( printf 'abort\n' 1>&"$PH_IN" ) 2>/dev/null   # a subshell: a git that ended leaves a pipe with no reader
   { exec {PH_IN}>&- {PH_OUT}<&-; } 2>/dev/null
-  wait "$PH_PID" 2>/dev/null || true
-  PH_PID='' PH_IN='' PH_OUT=''
+  wait "$PH_PID" 2>/dev/null || rc=$?
+  if [ "$rc" != 0 ] && [ -n "$PH_HELD" ]; then
+    lk=$(ref_lock_path "$PH_REF")
+    if [ -n "$lk" ] && [ -e "$lk" ]; then
+      echo "qargi: warning: the hold of ${PH_REF#refs/*/} ended abnormally and left its lock file $(lock_q "$lk") (git update-ref, process $PH_PID, status $rc): no git command can move ${PH_REF#refs/*/} until it is removed. $(ref_lock_step "$lk")" >&2
+    fi
+  fi
+  PH_PID='' PH_IN='' PH_OUT='' PH_HELD=''
+}
+# ref_lock_path REF -> the lock file git takes for REF (REF.lock in the common git directory), as an absolute path
+ref_lock_path() { g rev-parse --path-format=absolute --git-path "$1.lock" 2>/dev/null; }
+# lock_q FILE -> FILE quoted as the shell quotes it, for a message that names it
+lock_q() { jq -rn --arg l "$1" '$l | @sh'; }
+# ref_lock_step FILE -> the safe step for a lock file that no hold of this run holds: another git writer may hold that path by now, so every git command that writes to the
+# repository is stopped first, and the file is removed only then and only if it is still there. The verb never removes a lock file itself.
+ref_lock_step() { printf 'Stop every git command that writes to %s; then, if the lock file is still there, remove it (rm -- %s)' "$REPO" "$(lock_q "$1")"; }
+# ref_lock_check REF COMMAND -> nothing when REF has no lock file. Else it ends the verb (exit 1) before anything is changed, naming the lock file and the safe step: a git
+# command running in the repository holds it, or one that was killed left it (the hold of a release push or finish, which keeps no record of its holder, say).
+# COMMAND is the verb to run again once it is gone.
+ref_lock_check() {
+  local lk
+  lk=$(ref_lock_path "$1"); [ -n "$lk" ] && [ -e "$lk" ] || return 0
+  fail "${1#refs/*/} is locked by $(lock_q "$lk"): a git command running in $REPO holds it, or one that was killed left it (a release push or finish cut off while it held ${1#refs/*/}, say). Nothing was changed, and the lock file is left as it is. $(ref_lock_step "$lk"), and run $2 again"
 }
 # push_dest_held BOUND WHAT -> 0 when a push to origin goes where the plan of the verb showed it (BOUND: SD_DEST as site_dest spelled it for the token, or as the cut
 # recorded it; empty when the repository had no origin). The push of release push, of finish and the deletion of the released branch go to origin by its name, so origin
@@ -2039,6 +2065,7 @@ case $verb in
     rel_valid
     h=$(sha_of "$BR"); [ -n "$h" ] || die "no branch $BR (qargi release start $VER${HOTFIX:+ --hotfix})"
     g remote get-url origin >/dev/null 2>&1 || die "the repository has no origin remote to push $BR to"
+    ref_lock_check "refs/heads/$BR" "qargi release push $VER${HOTFIX:+ --hotfix}"   # a lock file a killed hold left: named before anything is planned
     join='' msha=''; if branch_exists master && no_merge_base master "$BR"; then join=1; msha=$(sha_of master); fi   # the plan joins the history of master first (the master it shows)
     site_dest; pdest=$SD_DEST   # the push addresses of origin: the token covers them, and they are read again right before the push
     tok=$( { printf '%s\n%s\n%s\n%s\n' "$PROJ" "$BR" "$h" "$pdest"; [ -z "$join" ] || printf 'join\n%s\n' "$msha"; } | tee "$PSF" | plan_token --basis "project:name branch:ref head:sha push-dest:name join:label master:sha" --verb "release push" --target "$PROJ:$VER")
@@ -2082,6 +2109,9 @@ case $verb in
     # the branch is pushed by its name with -u, as before (a pre-push hook sees its ref, and git sets the upstream), and held at the head the plan showed while git
     # pushes it (push_hold), so the push sends that head and the report is read against it (push_outcome)
     if ! push_hold "refs/heads/$BR" "$h"; then
+      if [ -n "$PH_LOCK" ] && [ "$(sha_of "$BR")" = "$h" ]; then   # at the head the plan showed, and locked: a git process holds it, or a killed one left its lock file
+        fail "$BR is at ${h:0:7}, the head the plan showed, and is locked by $(lock_q "$PH_LOCK"): a git command running in $REPO holds it, or one that was killed left it. Nothing was pushed, and the lock file is left as it is. $(ref_lock_step "$PH_LOCK"), and run this again"
+      fi
       REFUSE_MORE="$BR is not at ${h:0:7}, the head the plan showed, or another git process holds it: nothing was pushed; run qargi release push $VER${HOTFIX:+ --hotfix} again for a plan of the branch as it is now"
       refuse plan-stale moved=head
     fi
@@ -2112,6 +2142,8 @@ case $verb in
     echo "when its checks pass: qargi release finish $VER${HOTFIX:+ --hotfix}"
     cut_next;;
   finish)
+    # a lock file of the tag (one a finish killed while it held the tag left, say) is named before anything is read or dropped: the drop of a stale record deletes the tag
+    ref_lock_check "refs/tags/$VER" "qargi release finish $VER${HOTFIX:+ --hotfix}"
     # a finish that was cut off after its push left a record (gitflow.sh, intent_*): complete it, or drop it when the push never happened
     intent_lock "$KIND-$VER"
     if intent_has "$KIND-$VER"; then
@@ -2294,7 +2326,10 @@ case $verb in
       # lost), so the record and the local tag stay: the next run asks origin and completes the finish, or drops the tag and starts over
       # the tag of the release by its name, held at the object this run made while git pushes it (push_hold); no other tag goes along
       push_journal_url ${SD_RAW[@]+"${SD_RAW[@]}"}   # the repository the journal lines name, read with the push addresses right before the push
-      push_hold "refs/tags/$VER" "$tagsha" || fail "the tag $VER is not the one this run made (${tagsha:0:7}) any more, or another git process holds it: nothing was pushed; the tag and the record of this finish are kept, and the next run asks origin"
+      if ! push_hold "refs/tags/$VER" "$tagsha"; then
+        [ -z "$PH_LOCK" ] || fail "the tag $VER is locked by $(lock_q "$PH_LOCK"): a git command running in $REPO holds it, or one that was killed left it. Nothing was pushed; the tag and the record of this finish are kept, and the lock file is left as it is. $(ref_lock_step "$PH_LOCK"), and run qargi release finish $VER${HOTFIX:+ --hotfix} again: it asks origin"
+        fail "the tag $VER is not the one this run made (${tagsha:0:7}) any more, or another git process holds it: nothing was pushed; the tag and the record of this finish are kept, and the next run asks origin"
+      fi
       prc=0; pout=$(g push --porcelain --no-progress --atomic --no-follow-tags origin "$nm:refs/heads/master" "$ns:refs/heads/$second" "refs/tags/$VER") || prc=$?
       push_unhold
       # the receipts of the push go into the record before anything is journaled, whatever its exit status: the moves it reported (updated), and what it did not

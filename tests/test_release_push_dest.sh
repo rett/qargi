@@ -68,6 +68,7 @@ cat > "$T/pre.sh" <<EOF
 #!/usr/bin/env bash
 [ ! -f "$T/flag.pre" ] || "$RG" -C "$R" config remote.origin.pushurl "$T/other.git"
 [ ! -f "$T/flag.adv" ] || "$RG" -C "$R" push -q origin "refs/heads/release/0.2.0~1:refs/heads/release/0.2.0"
+[ ! -f "$T/flag.lock" ] || : > "\$(cat "$T/flag.lock")"
 EOF
 jq -n --arg p "$R" --arg s "$T/pre.sh" '{schema:1, project:"pd", methodology:"gitflow", repo:{url:"https://github.com/acme/pd.git", path:$p, long_lived:["master","develop"]},
   test_command:"true", release:{preflight:["bash", $s, "{version}"]}}' > "$T/c/projects/pd.json"
@@ -124,9 +125,45 @@ t=$($REL push 0.2.0 2>&1 | tok); out=$($REL push 0.2.0 --plan "$t" --approved go
 t=$($REL push 0.2.0 2>&1 | tok); out=$(GIT_TRACE=2 $REL push 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && ! grep -q "plan-stale" <<<"$out" && grep -q "trace: built-in: git update-ref --stdin" <<<"$out" \
   && ok "a release push with git's trace on standard error holds the branch and pushes (the trace stays on standard error)" || no "push with GIT_TRACE: rc=$rc $out"
+# the git update-ref that holds the branch is killed while git pushes it (SIGKILL: a git in front of the real one kills it when the push starts), so it leaves the
+# branch's lock file: the run says so, naming the file and the safe step; the next run names it before anything is planned, and never removes it itself
+BLK=$R/.git/refs/heads/release/0.2.0.lock; mkdir -p "$T/shimk"
+cat > "$T/shimk/git" <<EOF
+#!/usr/bin/env bash
+case " \$* " in *" push --porcelain --no-progress --no-follow-tags -u origin "*)
+  for p in /proc/[0-9]*; do case "\$(tr '\0' ' ' 2>/dev/null < "\$p/cmdline")" in *"git -C $R update-ref --stdin ") kill -9 "\${p#/proc/}";; esac; done 2>/dev/null;;
+esac
+exec "$RG" "\$@"
+EOF
+chmod +x "$T/shimk/git"
+t=$($REL push 0.2.0 2>&1 | tok); out=$(PATH=$T/shimk:$PATH $REL push 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 0 ] && [ -e "$BLK" ] && grep -qF "qargi: warning: the hold of release/0.2.0 ended abnormally and left its lock file '$BLK' (git update-ref, process " <<<"$out" \
+  && grep -qF "Stop every git command that writes to $R; then, if the lock file is still there, remove it (rm -- '$BLK')" <<<"$out" \
+  && ok "a hold of the release branch whose git is killed: the run says it left the lock file, which, and how to remove it safely" || no "release push, hold killed: rc=$rc $out; lock $(ls "$BLK" 2>&1)"
+out=$($REL push 0.2.0 2>&1); rc=$?
+[ $rc = 1 ] && grep -qF "release/0.2.0 is locked by '$BLK': a git command running in $R holds it, or one that was killed left it" <<<"$out" \
+  && grep -qF "remove it (rm -- '$BLK'), and run qargi release push 0.2.0 again" <<<"$out" && ! grep -q "plan token" <<<"$out" && [ -e "$BLK" ] \
+  && ok "the next release push names the lock file the killed hold left and the safe step, before it plans anything, and leaves the file" || no "release push after a killed hold: rc=$rc $out"
+rm -f "$BLK"
+# the lock file appears after the plan and before the hold (the preflight, which runs after the gate, makes it): the push is refused naming it, not as a moved branch
+"$RG" -C "$T/origin.git" update-ref -d refs/heads/release/0.2.0
+t=$($REL push 0.2.0 2>&1 | tok); echo "$BLK" > "$T/flag.lock"
+out=$($REL push 0.2.0 --plan "$t" --approved go 2>&1); rc=$?; rm -f "$T/flag.lock"
+[ $rc = 1 ] && grep -qF "release/0.2.0 is at $(git -C "$R" rev-parse release/0.2.0 | cut -c1-7), the head the plan showed, and is locked by '$BLK'" <<<"$out" && grep -qF "(rm -- '$BLK'), and run this again" <<<"$out" \
+  && ! grep -q "plan-stale" <<<"$out" && ! has "$T/origin.git" refs/heads/release/0.2.0 \
+  && ok "a lock file of the release branch taken after the plan: nothing pushed, and the refusal names the file and the safe step" || no "release push, lock taken before the hold: rc=$rc $out"
+rm -f "$BLK"
+t=$($REL push 0.2.0 2>&1 | tok); $REL push 0.2.0 --plan "$t" --approved go >/dev/null 2>&1 && has "$T/origin.git" refs/heads/release/0.2.0 || no "(setup) the push of release/0.2.0 again"
 
 # --- release finish: the token covers the push addresses (none without an origin), and origin is read again right before the push
 M0=$(git -C "$R" rev-parse master); OM0=$("$RG" -C "$T/origin.git" rev-parse refs/heads/master)
+# a lock file of the tag (a finish killed while it held the tag leaves one) is named, with the safe step, before anything is planned or an earlier record is dropped
+TLK=$R/.git/refs/tags/0.2.0.lock; : > "$TLK"
+out=$($REL finish 0.2.0 2>&1); rc=$?
+[ $rc = 1 ] && grep -qF "0.2.0 is locked by '$TLK': a git command running in $R holds it, or one that was killed left it" <<<"$out" \
+  && grep -qF "remove it (rm -- '$TLK'), and run qargi release finish 0.2.0 again" <<<"$out" && ! grep -q "plan token" <<<"$out" && [ -e "$TLK" ] \
+  && ok "a lock file of the tag is named with the safe step before release finish plans anything, and left" || no "release finish with a tag lock: rc=$rc $out"
+rm -f "$TLK"
 out=$($REL finish 0.2.0 2>&1); t=$(tok <<<"$out")
 [ -n "$t" ] && grep -qxF "push addresses: '$T/origin.git' (the approval covers these; the push, and the deletion of origin/release/0.2.0, are refused if a push to origin goes elsewhere when they are made)" <<<"$out" \
   && ok "the plan of release finish names the push addresses of origin" || no "finish plan: $out"
