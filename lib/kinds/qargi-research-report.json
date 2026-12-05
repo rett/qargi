@@ -1,0 +1,115 @@
+{
+  "registry": 2,
+  "kind": "qargi-research-report",
+  "schema": 1,
+  "status": "draft",
+  "since": "0.3.21",
+  "stream": "stdout",
+  "verbs": ["discover research ID --json"],
+  "about": "A research report on one candidate, as `qargi discover research ID --json` prints it from the cache: signals only. Registered ahead of its verb: no verb of this build prints it yet. The report is named by the full SHA-256 of its canonical form (`digest`) and is never rewritten; a refresh makes a new one. Every value is a number, a date, a boolean, an enumeration or an identifier that matched a strict pattern; a section whose pages failed or were not reached is null (unknown), never a default. No text a source wrote is in the document: of the quotes kept from free text only their count and, per quote, its index, field and source are given, and the classes of instruction-shaped text name quote indices, never their text. There is no score.",
+  "writes": {
+    "discover research ID --json": [
+      {"target": "qargi-setup", "when": "the first load of qargi makes the directories and files of its setup that are missing"}
+    ]
+  },
+  "forms": {"ignore": [], "precedence": []},
+  "document": {
+    "type": "object",
+    "required": ["schema", "kind", "digest", "identity", "fetched", "requests", "failed", "maintenance", "adoption", "security", "licence", "flags", "instruction_classes", "quotes"],
+    "properties": {
+      "schema": {"const": 1},
+      "kind": {"const": "qargi-research-report"},
+      "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The SHA-256 of the canonical form of the report: its name."},
+      "identity": {"$ref": "#/$defs/identity", "description": "The structured identity of the candidate the report describes; a gate compares it with the entry being imported."},
+      "fetched": {"type": "string", "x-text": true, "description": "When the pages were fetched, in UTC."},
+      "requests": {"type": "integer", "description": "The requests the research made."},
+      "failed": {"type": "integer", "description": "The requests that failed."},
+      "maintenance": {"$ref": "#/$defs/maintenance", "description": "Null when unknown."},
+      "adoption": {"$ref": "#/$defs/adoption", "description": "Null when unknown."},
+      "security": {"$ref": "#/$defs/security", "description": "Null when unknown."},
+      "licence": {"type": ["string", "null"], "description": "The licence identifier the repository declares; null when unknown or none."},
+      "flags": {"type": "array", "items": {"enum": ["archived", "no-licence", "stale", "young", "single-release", "open-advisory", "look-alike", "needs-secret", "instruction-shaped-text", "source-unreachable"], "x-open": true}, "description": "The fixed flags the signals raise; empty when none."},
+      "instruction_classes": {"type": "array", "items": {"$ref": "#/$defs/instruction"}, "description": "The classes of instruction-shaped text found, each with the indices of the quotes that hold it."},
+      "quotes": {"$ref": "#/$defs/quotes", "description": "The quotes kept, without their text."}
+    },
+    "$defs": {
+      "identity": {
+        "type": "object",
+        "required": ["source", "entry", "version", "repository", "remote_url"],
+        "properties": {
+          "source": {"type": "string", "description": "The id of the source in catalog/sources.json."},
+          "entry": {"type": "string", "description": "The name of the entry in that source."},
+          "version": {"type": ["string", "null"]},
+          "repository": {"type": ["string", "null"], "description": "The repository the entry declares (its ownership is not verified)."},
+          "remote_url": {"type": ["string", "null"]}
+        }
+      },
+      "maintenance": {
+        "type": ["object", "null"],
+        "required": ["created", "last_push", "archived", "releases", "latest_release"],
+        "properties": {
+          "created": {"type": ["string", "null"]},
+          "last_push": {"type": ["string", "null"]},
+          "archived": {"type": ["boolean", "null"]},
+          "releases": {"type": ["integer", "null"]},
+          "latest_release": {"type": ["string", "null"]}
+        }
+      },
+      "adoption": {
+        "type": ["object", "null"],
+        "required": ["stars", "forks", "open_issues", "issues"],
+        "properties": {
+          "stars": {"type": ["integer", "null"]},
+          "forks": {"type": ["integer", "null"]},
+          "open_issues": {"type": ["integer", "null"]},
+          "issues": {"type": ["integer", "null"], "description": "Open and closed issues together."}
+        }
+      },
+      "security": {
+        "type": ["object", "null"],
+        "required": ["advisories", "policy_file", "issue_terms"],
+        "properties": {
+          "advisories": {"type": "array", "items": {"$ref": "#/$defs/advisory"}},
+          "policy_file": {"type": ["boolean", "null"], "description": "Whether the repository has a security policy file."},
+          "issue_terms": {"type": "object", "additionalProperties": {"type": "integer"}, "description": "For each term of a fixed list, the count of issues that hold it."}
+        }
+      },
+      "advisory": {
+        "type": "object",
+        "required": ["id", "severity", "patched", "date"],
+        "properties": {
+          "id": {"type": "string"},
+          "severity": {"enum": ["low", "moderate", "high", "critical", "unknown"], "x-open": true},
+          "patched": {"type": ["string", "null"], "description": "The version that fixes it; null when none does."},
+          "date": {"type": ["string", "null"]}
+        }
+      },
+      "instruction": {
+        "type": "object",
+        "required": ["class", "quotes"],
+        "properties": {
+          "class": {"enum": ["addresses-agent", "asks-to-run", "asks-to-approve", "token-shaped", "hidden-characters", "pipe-to-interpreter"], "x-open": true},
+          "quotes": {"type": "array", "items": {"type": "integer"}, "description": "The indices of the quotes that hold text of the class."}
+        }
+      },
+      "quotes": {
+        "type": "object",
+        "required": ["kept", "items"],
+        "properties": {
+          "kept": {"type": "integer", "description": "How many quotes the report keeps (at most 40)."},
+          "items": {"type": "array", "items": {"$ref": "#/$defs/quote"}, "x-ordered": true}
+        }
+      },
+      "quote": {
+        "type": "object",
+        "required": ["index", "field", "source"],
+        "properties": {
+          "index": {"type": "integer"},
+          "field": {"type": "string", "description": "The field of the page the quote comes from, such as description or issue-title."},
+          "source": {"type": "string", "description": "The id of the source."}
+        }
+      }
+    }
+  },
+  "history": [{"schema": 1, "since": "0.3.21", "change": "first draft"}]
+}

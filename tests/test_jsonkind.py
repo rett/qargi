@@ -15,6 +15,8 @@ import jsonkind as J  # noqa: E402
 PY = [sys.executable, "-B", "-I", os.path.join(LIB, "jsonkind.py")]
 FIRST_KINDS = ("qargi-refusal", "qargi-handoff", "qargi-marshal-status", "qargi-marshal-check")
 DRAFT_KINDS = ("qargi-local-list", "qargi-run-plan", "qargi-run-plan-check", "qargi-history", "qargi-history-entry", "qargi-suite-queue")      # registered, not pinned: no fixtures yet (tests/test_json_registry.py skips them)
+CAPABILITY_KINDS = ("qargi-capability", "qargi-capability-list", "qargi-research-report", "qargi-packs-outdated", "qargi-skill-check",
+                    "qargi-checkout-inventory")      # drafts of 0.3.21, registered ahead of the verbs that print them; fixtures come with a pin
 MAX_NEST = J.MAX_DEPTH
 RULE_NAMES = list(J.RULES)
 DOC_RULES = RULE_NAMES[:RULE_NAMES.index("registry-not-object")]
@@ -45,6 +47,43 @@ INSTANCE = "0123456789abcdef0123456789abcdef"
 LEAD = {"id": "lead-a", "instance": INSTANCE, "since": "2026-01-02T03:04:05Z"}
 WHO = {"instance": INSTANCE, "instance_state": "ok"}       # the fields of every status, check and handoff document about this machine's instance
 SOURCE = {"observed_at": "2026-01-02T03:04:05Z", "snapshot": "5" * 64, "fetched_at": "2026-01-02T03:00:00Z", "project_id": "00112233445566778899aabbccddeeff"}      # where a status or a check comes from (schema 4)
+
+
+# ---- a document of each draft kind of 0.3.21 (no fixtures: these are the test's own) ----------------------------------------------------
+
+CAP = "cap-3f9a12c0"
+CAPABILITY_DOCS = {
+    "qargi-capability": lambda: {
+        "schema": 1, "kind": "qargi-capability", "id": CAP, "project": "acme", "state": "decided", "need": "render the manual page",
+        "terms": ["man", "roff"], "roles": ["write"], "kind_wanted": "skill", "targets": [{"role": "write", "runtime": "rt-a", "surface": "local"}],
+        "source": {"type": "owner", "ref": None, "at": "2026-01-02T03:04:05Z"}, "evidence": [{"type": "noticed", "ref": "n-81c2"}],
+        "candidates": [{"id": "library:skill:man-pages", "class": "library", "eligible": {"rt-a": True}}],
+        "research": {"report": "7" * 64, "candidate": "library:skill:man-pages"},
+        "decision": {"candidate": "library:skill:man-pages", "action": "link", "why": "it is owned", "at": "2026-01-02T03:04:05Z"},
+        "closure": [{"role": "write", "runtime": "rt-a", "linked": True, "eligible": True, "delivered": "unknown"}]},
+    "qargi-capability-list": lambda: {
+        "schema": 1, "kind": "qargi-capability-list", "project": "acme",
+        "capabilities": [{"id": CAP, "state": "open", "need": "render the manual page", "kind_wanted": None, "action": None}]},
+    "qargi-research-report": lambda: {
+        "schema": 1, "kind": "qargi-research-report", "digest": "7" * 64,
+        "identity": {"source": "registry-a", "entry": "io.example/files", "version": "1.4.2", "repository": None, "remote_url": None},
+        "fetched": "2026-01-02T03:04:05Z", "requests": 7, "failed": 0,
+        "maintenance": {"created": "2025-03-02", "last_push": None, "archived": False, "releases": 14, "latest_release": "2026-11-20"},
+        "adoption": None, "security": {"advisories": [{"id": "ADV-1", "severity": "high", "patched": "1.4.2", "date": None}], "policy_file": True,
+                                       "issue_terms": {"security": 3}},
+        "licence": "MIT", "flags": ["look-alike"], "instruction_classes": [{"class": "asks-to-approve", "quotes": [7]}],
+        "quotes": {"kept": 1, "items": [{"index": 7, "field": "description", "source": "registry-a"}]}},
+    "qargi-packs-outdated": lambda: {
+        "schema": 1, "kind": "qargi-packs-outdated", "checked_at": None, "age_seconds": None,
+        "packs": [{"name": "pdf", "pack_kind": "skill", "state": "origin-unknown", "advisories": []}]},
+    "qargi-skill-check": lambda: {
+        "schema": 1, "kind": "qargi-skill-check", "name": "pdf", "ok": False,
+        "findings": [{"severity": "fail", "file": "SKILL.md", "line": 3, "rule": "duplicate-key", "text": "description is written twice"}]},
+    "qargi-checkout-inventory": lambda: {
+        "schema": 1, "kind": "qargi-checkout-inventory", "project": "acme",
+        "items": [{"runtime": "rt-a", "place": "skills", "type": "skills", "reads": "yes", "path": "skills/x/SKILL.md", "ownership": "unmanaged",
+                   "outside_link": False}]},
+}
 
 
 def feature_row(**over):
@@ -628,7 +667,7 @@ class RegistryFormat(Tmp):
             self.assertTrue(J.RULES[r].strip(), r)
 
     def test_the_four_first_kinds_are_pinned_at_the_first_release_and_named_after_their_files(self):
-        self.assertEqual(J.kind_names(), sorted(FIRST_KINDS + DRAFT_KINDS))
+        self.assertEqual(J.kind_names(), sorted(FIRST_KINDS + DRAFT_KINDS + CAPABILITY_KINDS))
         for kind in FIRST_KINDS:
             r = registry(kind)
             schema = {"qargi-marshal-status": 4, "qargi-marshal-check": 4, "qargi-handoff": 2}.get(kind, 1)      # 0.3.10: the required `integrity`; 0.3.11: the lead is {id, instance, since}; 0.3.12: observed_at, snapshot, fetched_at, project_id
@@ -639,13 +678,42 @@ class RegistryFormat(Tmp):
             r = registry(kind)
             self.assertEqual((r["registry"], r["schema"], r["status"], r["since"]), (2, 1, "draft", "0.3.10"), kind)
 
+    def test_the_kinds_of_the_capability_verbs_are_drafts_of_0_3_21_with_no_fixtures_and_a_document_of_each_is_valid(self):
+        """Registered as drafts ahead of their verbs: well formed, no fixture directory (fixtures come when a kind is pinned), a document of each is
+        valid, and the same document with one required field removed is not. A report of research holds no text a source wrote."""
+        for kind in CAPABILITY_KINDS:
+            with self.subTest(kind=kind):
+                r = registry(kind)
+                self.assertEqual((r["registry"], r["schema"], r["status"], r["since"], r["stream"]), (2, 1, "draft", "0.3.21", "stdout"))
+                self.assertEqual(r["history"], [{"schema": 1, "since": "0.3.21", "change": "first draft"}])
+                self.assertEqual(J.check_registry(r), [])
+                self.assertFalse(os.path.exists(os.path.join(ROOT, "tests", "fixtures", "json", kind)), "a draft has no fixtures")
+                doc = CAPABILITY_DOCS[kind]()
+                self.assertEqual([f.line() for f in J.validate(os.path.join(KINDS, kind + ".json"), dump(doc))], [])
+                for field in r["document"]["required"]:
+                    short = {k: v for k, v in doc.items() if k != field}
+                    self.assertIn("required-missing" if field not in ("schema", "kind") else field + "-missing",
+                                  [f.rule for f in J.validate(os.path.join(KINDS, kind + ".json"), dump(short))], field)
+        names, texts = set(), set()
+        def walk(node):
+            for name, sub in (node.get("properties") or {}).items():
+                names.add(name)
+                if sub.get("x-text"):
+                    texts.add(name)
+                walk(sub)
+            for sub in (node.get("$defs") or {}).values():
+                walk(sub)
+        walk(registry("qargi-research-report")["document"])
+        self.assertEqual(texts, {"fetched"}, "the one text field of a research report is the time of the fetch")
+        self.assertFalse(names & {"text", "summary", "title", "body", "description"}, "no field of a research report carries text a source wrote")
+
 
 
 class CommandLine(Tmp):
     def test_check_of_the_directory(self):
         rc, out, err = run("check")
         self.assertEqual((rc, err), (0, ""), err)
-        self.assertTrue(out.startswith("ok: %d registry files" % len(FIRST_KINDS + DRAFT_KINDS)), out)
+        self.assertTrue(out.startswith("ok: %d registry files" % len(FIRST_KINDS + DRAFT_KINDS + CAPABILITY_KINDS)), out)
 
     def test_check_file_and_stdin(self):
         p = os.path.join(KINDS, "qargi-handoff.json")
