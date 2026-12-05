@@ -22,12 +22,13 @@ Everything a source says is untrusted until the owner approves the review of wha
   the git's whole process group.
 - No checkout: a bare store, `fetch --depth 1 --no-tags` of the one ref or commit, then the listing of the tree (`ls-tree -r -l -z`) is
   judged before any content is read: only modes 100644 and 100755 (a symbolic link, a gitlink or any other entry refuses the source),
-  no entry named `.git` or `..`, no control character in a name, at most FILES_MAX files and BYTES_MAX bytes by the listed sizes, a
+  no entry named `.git` or `..`, no control, bidi or non-UTF-8 character in a name, at most FILES_MAX files and BYTES_MAX bytes by the listed sizes, a
   store of at most STORE_MAX bytes. Only then is each blob read with `cat-file blob` (no filter, no attribute, no hook is ever acted
   on) and written to the stage, with the executable bit taken from the tree mode.
 - A local directory goes through the same confinement: the walk opens nothing by following a link (lstat, O_NOFOLLOW, relative to
-  the directory already opened), accepts only directories and regular files of one link, the same limits and the same names, and
-  reads a file only when it is still the one judged (device, inode, size, one link). The directory that holds the source is opened
+  the directory already opened), accepts only directories and regular files of one link, no empty directory (the review refuses
+  one, and a stage would not show it), the same limits and the same names, judged as the entries arrive (a directory is read as a
+  stream and the walk stops at the first entry over a limit), and reads a file only when it is still the one judged (device, inode, size, one link). The directory that holds the source is opened
   as given; the source itself and every component of --path are opened from it without following a link, and none of them may be
   named `.git`. A `.git` directory or file at the top of the source (the checkout of a repository the owner fetched) is skipped,
   unread, and named in `skipped`; a `.git` of any other type, or one further down, refuses the source.
@@ -92,7 +93,9 @@ HARDENING = ("protocol.allow=never", "protocol.https.allow=always", "credential.
              "init.defaultBranch=main", "advice.defaultBranchName=false")
 STORE_REF = "refs/qargi/acquired"
 
-CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+# a name or a path in a source: no control character, no bidi or line-separator character and no byte that is not UTF-8 (read as a
+# surrogate), the characters the review (lib/conformance/review.py) refuses in a file name
+CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ud800-\udfff]")
 HOST_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 HOST_RE = re.compile(r"^%s(?:\.%s)*$" % (HOST_LABEL, HOST_LABEL))
 URL_PATH_RE = re.compile(r"^(?:/[A-Za-z0-9_~+@-][A-Za-z0-9._~+@-]*)+/?$")
@@ -825,7 +828,7 @@ def acquire_dir(source, *, path="", stage, verb, limits=LIMITS):
         name = parts[-1]
         plan, skipped = [], []
         if stat.S_ISDIR(st.st_mode):
-            _walk(fds[-1], "", plan, skipped, verb, limits, [0])
+            _walk(fds[-1], "", plan, skipped, verb, limits, [0, 0])
         else:                                      # a source that is one file (a tool's JSON): judged as an entry of its own
             kind = _entry_kind(st)
             if kind:
@@ -834,9 +837,7 @@ def acquire_dir(source, *, path="", stage, verb, limits=LIMITS):
             plan.append((name, st.st_dev, st.st_ino, st.st_size, bool(st.st_mode & 0o100)))
         opener = fds[-1]                           # the directory the plan's paths are relative to
         total = sum(e[3] for e in plan)
-        if len(plan) > limits.files:
-            raise _too_large(verb, "files", len(plan), limits.files)
-        if total > limits.bytes:
+        if total > limits.bytes:                   # a source of one file: the walk judged the limits of a directory as it went
             raise _too_large(verb, "bytes", total, limits.bytes)
         # judged as a whole: now the files are read, each only while it is still the file that was judged
         out_stage.make()
@@ -861,30 +862,47 @@ def acquire_dir(source, *, path="", stage, verb, limits=LIMITS):
 
 
 def _walk(dfd, rel, plan, skipped, verb, limits, seen):
-    """Judge every entry below the open directory dfd (rel: its path in the pack) into plan [(rel, dev, ino, size, exec)]."""
-    for n in sorted(os.listdir(dfd)):
-        seen[0] += 1
-        if seen[0] > WALK_MAX:
-            raise _too_large(verb, "files", max(len(plan), limits.files + 1), limits.files)
-        r = rel + "/" + n if rel else n
-        st = os.stat(n, dir_fd=dfd, follow_symlinks=False)
-        if not rel and _git_name(n) and (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):
-            skipped.append(n)               # the repository (or the gitdir file) of a checkout the owner fetched: not part of the pack, never read
-            continue
-        kind = None if stat.S_ISDIR(st.st_mode) else _entry_kind(st)
-        if kind:                            # the type first: a link named .git is a link
-            raise Refused("import-tree-entry", [("verb", verb), ("entry", kind)])
-        check_entry(r, verb)
-        if stat.S_ISDIR(st.st_mode):
-            sub = os.open(n, NOFOLLOW_DIR, dir_fd=dfd)
-            try:
-                if (os.fstat(sub).st_dev, os.fstat(sub).st_ino) != (st.st_dev, st.st_ino):
-                    raise OriginError("the source changed while it was read")
-                _walk(sub, r, plan, skipped, verb, limits, seen)
-            finally:
-                os.close(sub)
-            continue
-        plan.append((r, st.st_dev, st.st_ino, st.st_size, bool(st.st_mode & 0o100)))
+    """Judge every entry below the open directory dfd (rel: its path in the pack) into plan [(rel, dev, ino, size, exec)], as the
+    entries arrive: the directory is read as a stream, never listed whole, and the walk stops at the first entry over a limit (seen:
+    [entries looked at, bytes of the files so far]). A directory with nothing in it is refused, as the review refuses it."""
+    empty = True
+    with os.scandir(dfd) as entries:
+        for entry in entries:
+            empty = False
+            _walk_one(dfd, entry.name, rel, plan, skipped, verb, limits, seen)
+    if empty and rel:
+        raise OriginError("the source holds an empty directory (%s), which a pack may not hold" % rel)
+
+
+def _walk_one(dfd, n, rel, plan, skipped, verb, limits, seen):
+    """Judge the entry n of the open directory dfd (see _walk)."""
+    seen[0] += 1
+    if seen[0] > WALK_MAX:
+        raise _too_large(verb, "files", max(len(plan), limits.files + 1), limits.files)
+    r = rel + "/" + n if rel else n
+    st = os.stat(n, dir_fd=dfd, follow_symlinks=False)
+    if not rel and _git_name(n) and (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):
+        skipped.append(n)               # the repository (or gitdir file) of a checkout the owner fetched: not in the pack, never read
+        return
+    kind = None if stat.S_ISDIR(st.st_mode) else _entry_kind(st)
+    if kind:                            # the type first: a link named .git is a link
+        raise Refused("import-tree-entry", [("verb", verb), ("entry", kind)])
+    check_entry(r, verb)
+    if stat.S_ISDIR(st.st_mode):
+        sub = os.open(n, NOFOLLOW_DIR, dir_fd=dfd)
+        try:
+            if (os.fstat(sub).st_dev, os.fstat(sub).st_ino) != (st.st_dev, st.st_ino):
+                raise OriginError("the source changed while it was read")
+            _walk(sub, r, plan, skipped, verb, limits, seen)
+        finally:
+            os.close(sub)
+        return
+    plan.append((r, st.st_dev, st.st_ino, st.st_size, bool(st.st_mode & 0o100)))
+    seen[1] += st.st_size
+    if len(plan) > limits.files:
+        raise _too_large(verb, "files", len(plan), limits.files)
+    if seen[1] > limits.bytes:
+        raise _too_large(verb, "bytes", seen[1], limits.bytes)
 
 
 def _read_open(fd, dev, ino, size):

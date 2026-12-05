@@ -902,8 +902,58 @@ class LocalDir(Scratch):
     def test_the_limits(self):
         for i in range(PO.FILES_MAX):
             open(os.path.join(self.src, "f%03d" % i), "w").close()
-        self.assertRefused("import-too-large", {"limit": "files", "found": str(PO.FILES_MAX + 2)}, self.take)
+        self.assertRefused("import-too-large", {"limit": "files", "found": str(PO.FILES_MAX + 1)}, self.take)
         self.assertRefused("import-too-large", {"limit": "bytes"}, self.take, limits=PO.LIMITS._replace(files=1000, bytes=10))
+        self.assertFalse(os.path.lexists(self.path("stage")))
+
+    def test_the_limits_hold_as_the_entries_arrive(self):
+        """The walk stops at the first entry over a limit: a wide directory is not listed whole, nor every entry looked at."""
+        wide = os.path.join(self.src, "wide")
+        os.mkdir(wide)
+        for i in range(400):
+            open(os.path.join(wide, "f%03d" % i), "w").close()
+        seen = []
+        real_stat, real_listdir = os.stat, os.listdir
+
+        def counted(*a, **k):
+            seen.append(a[0])
+            return real_stat(*a, **k)
+
+        def listdir(*a, **k):
+            raise AssertionError("a directory was listed whole")
+        with mock.patch.object(PO.os, "stat", counted), mock.patch.object(PO.os, "listdir", listdir):
+            self.assertRefused("import-too-large", {"limit": "files", "found": "6", "max": "5"}, self.take,
+                               limits=PO.LIMITS._replace(files=5))
+            self.assertLess(len(seen), 20, "every entry was looked at")
+            del seen[:]
+            with open(os.path.join(wide, "f000"), "w") as f:
+                f.write("x" * 100)
+            self.assertRefused("import-too-large", {"limit": "bytes"}, self.take, limits=PO.LIMITS._replace(files=1000, bytes=50))
+            self.assertLess(len(seen), 420)
+        self.assertFalse(os.path.lexists(self.path("stage")))
+
+    def test_an_empty_directory_is_refused(self):
+        """As the review of BASE refuses it: the staged tree would not show it, so it is refused before anything is staged."""
+        os.makedirs(os.path.join(self.src, "scripts", "empty"))
+        with self.assertRaises(PO.OriginError) as cm:
+            self.take()
+        self.assertIn("empty directory", str(cm.exception))
+        self.assertIn("scripts/empty", str(cm.exception))
+        self.assertFalse(os.path.lexists(self.path("stage")))
+
+    def test_a_name_with_a_bidi_character_is_refused(self):
+        """The names the review of BASE refuses (control, bidi, and an undecodable byte) are refused here too."""
+        for n in ("a\u202eb.md", "a\u2066b", "x\u200fy"):
+            with self.subTest(name=n):
+                p = os.path.join(self.src, n)
+                open(p, "w").close()
+                self.assertRefused("import-path-form", {"problem": "control"}, self.take)
+                os.unlink(p)
+        p = os.path.join(os.fsencode(self.src), b"bad\xff")
+        open(p, "w").close()
+        self.assertRefused("import-path-form", {"problem": "control"}, self.take)
+        os.unlink(p)
+        self.assertRefused("import-path-form", {"problem": "control"}, self.take, path="a\u202eb")
         self.assertFalse(os.path.lexists(self.path("stage")))
 
 
