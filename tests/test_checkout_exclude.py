@@ -214,7 +214,83 @@ class Where(Base):
         r = cli("add", plain, "one")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(os.listdir(plain), [])
-        self.assertEqual(cli("file", plain).returncode, 1)
+        self.assertEqual(cli("file", plain).returncode, 3, "in no work tree: exit 3, not a failure")
+
+
+class Trust(Base):
+    """The exclude file written is the one of the work tree's own repository, reached without following a link."""
+
+    def other(self):
+        o = os.path.join(self.t, "other")
+        git(self.t, "init", "-q", o)
+        ox = os.path.join(o, ".git", "info", "exclude")
+        with open(ox, "wb") as f:
+            f.write(b"# theirs\n")
+        return o, ox
+
+    def test_info_that_is_a_link_into_another_repository_is_refused(self):
+        o, ox = self.other()
+        subprocess.run(["rm", "-rf", os.path.dirname(self.x)])
+        os.symlink(os.path.dirname(ox), os.path.dirname(self.x))
+        r = cli("add", self.repo, "one")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("symbolic link or not a directory", r.stderr)
+        self.assertEqual(raw(ox), b"# theirs\n")
+        self.assertEqual(cli("file", self.repo).returncode, 1)
+
+    def test_a_git_file_naming_a_repository_that_does_not_register_the_tree_is_refused(self):
+        o, ox = self.other()
+        stray = os.path.join(self.t, "stray")
+        os.makedirs(stray)
+        with open(os.path.join(stray, ".git"), "w") as f:
+            f.write("gitdir: %s\n" % os.path.join(o, ".git"))
+        r = cli("add", stray, "one")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("does not record", r.stderr)
+        self.assertEqual(raw(ox), b"# theirs\n")
+
+    def test_a_worktree_whose_registration_points_elsewhere_is_refused(self):
+        touch(os.path.join(self.repo, "README"))
+        git(self.repo, "add", "README")
+        git(self.repo, "commit", "-q", "-m", "one")
+        wt = os.path.join(self.t, "wt")
+        git(self.repo, "worktree", "add", "-q", wt)
+        reg = os.path.join(self.repo, ".git", "worktrees", "wt", "gitdir")
+        with open(reg, "w") as f:
+            f.write(os.path.join(self.t, "elsewhere", ".git") + "\n")
+        before = raw(self.x) if os.path.exists(self.x) else b""
+        r = cli("add", wt, "one")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("does not register the worktree", r.stderr)
+        self.assertEqual(raw(self.x) if os.path.exists(self.x) else b"", before)
+
+    def test_a_path_with_a_unicode_line_separator_is_read_whole(self):
+        odd = os.path.join(self.t, "r\u2028x")
+        git(self.t, "init", "-q", odd)
+        touch(os.path.join(odd, "README"))
+        git(odd, "add", "README")
+        git(odd, "commit", "-q", "-m", "one")
+        wt = os.path.join(self.t, "wt2")
+        git(odd, "worktree", "add", "-q", wt)
+        path, added = CE.add(wt, ["one"])
+        self.assertEqual((path, added), (os.path.join(odd, ".git", "info", "exclude"), ["/one"]))
+        r = cli("file", wt)
+        self.assertEqual((r.returncode, r.stdout), (0, os.path.join(odd, ".git", "info", "exclude") + "\n"), r.stderr)
+
+    def test_inside_a_git_directory_is_a_failure_not_a_missing_repository(self):
+        r = cli("add", os.path.join(self.repo, ".git"), "one")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(cli("file", os.path.join(self.repo, ".git")).returncode, 1)
+
+    def test_file_refuses_an_exclude_file_that_is_a_link_and_writes_nothing(self):
+        target = os.path.join(self.t, "elsewhere")
+        with open(target, "wb") as f:
+            f.write(b"theirs\n")
+        os.unlink(self.x) if os.path.lexists(self.x) else None
+        os.symlink(target, self.x)
+        r = cli("file", self.repo)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertEqual(raw(target), b"theirs\n")
 
 
 class Tracked(Base):

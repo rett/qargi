@@ -5,8 +5,10 @@ Every qargi writer of a file or link in a checkout (the link engine, lib/linker.
 refresh and remove in lib/agent.sh; install.sh --project) hides it from git with its own line of the repository's exclude file, and
 takes that line out again when it removes the file. This module is the one place that line is made, written and removed:
 
-  the file   the one git reads for the checkout: `git rev-parse --git-path info/exclude`, so a linked worktree writes the file of its
-             repository (the one every worktree reads), not a file of its own. A file that is a symbolic link is refused, never followed
+  the file   the one git reads for the checkout, info/exclude in the repository's common git directory, so a linked worktree writes
+             the file of its repository (the one every worktree reads), not a file of its own. The common directory is taken only once
+             the work tree's own registration confirms it (see locate), info/ is opened from it without following a link, and the file
+             is read, written and renamed relative to that directory's descriptor: a link at info/ or at the file is refused
   the line   the path relative to the top of the checkout, anchored with a leading / and escaped: \\, *, ? and [ get a backslash, and so
              do the trailing spaces git would otherwise drop, so the line matches that one path and no other. A path with a control
              character, an empty, . or .. part, or a first part .git has no line (a caller defect, ValueError)
@@ -21,8 +23,14 @@ The file is locked while it is read and rewritten: an exclusive flock on the ope
 file while this one waited, and the new text goes to a temporary file beside it that is renamed over it, so a reader sees the old file
 or the new one, never half of it. The file is never opened through a symbolic link, and one that is not a regular file is refused.
 
+Not a repository and a failure are told apart: a directory git confirms is in no work tree has no exclude file (check, add and remove do
+nothing there), while a work tree whose git directory cannot be resolved or confirmed, or whose info/ or exclude file is unsafe, is a
+failure (exit 1) and nothing is written.
+
   checkout_exclude.py line REL...                                 the line of each path, one per line
-  checkout_exclude.py file CHECKOUT                               the exclude file git reads for CHECKOUT (exit 1 outside a work tree)
+  checkout_exclude.py file CHECKOUT                               the exclude file git reads for CHECKOUT, once its git directory is
+                                                                  confirmed and info/ and the file are safe to write (nothing is
+                                                                  written); exit 3 when CHECKOUT is in no git work tree, 1 on a failure
   checkout_exclude.py check [--verb V] [--project P] CHECKOUT REL...   refuses (exit 1) when the repository tracks one of the paths
   checkout_exclude.py add [--verb V] [--project P] CHECKOUT REL...     the same check, then the missing lines
   checkout_exclude.py remove CHECKOUT REL...                      the lines of the paths go
@@ -54,16 +62,28 @@ class Failure(Exception):
     """The file could not be read, locked or written: nothing was written."""
 
 
-def git(checkout, *args):
-    """(exit status, stdout bytes) of a git command in checkout, with no repository override from the environment."""
+def _env():
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_LITERAL_PATHSPECS",
-                                                             "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS")}
+                                                             "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS", "GIT_CEILING_DIRECTORIES",
+                                                             "GIT_DISCOVERY_ACROSS_FILESYSTEM", "LANGUAGE")}
+    env["LC_ALL"] = "C"                                      # git's messages are read below (not a repository)
+    return env
+
+
+def run(checkout, *args):
+    """(exit status, stdout bytes, stderr bytes) of a git command in checkout, with no repository override from the environment."""
     try:
         r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", checkout] + list(args), capture_output=True,
-                           stdin=subprocess.DEVNULL, env=env)
+                           stdin=subprocess.DEVNULL, env=_env())
     except OSError as e:
         raise Failure("cannot run git: %s" % (e.strerror or e))
-    return r.returncode, r.stdout
+    return r.returncode, r.stdout, r.stderr
+
+
+def git(checkout, *args):
+    """(exit status, stdout bytes) of a git command in checkout."""
+    rc, out, _ = run(checkout, *args)
+    return rc, out
 
 
 def parts_of(rel):
@@ -96,29 +116,153 @@ def line_of(rel):
     return "/" + body
 
 
+class Where(str):
+    """The exclude file of a work tree: its path (a str, for messages) with what opening it safely needs: the top of the work tree, the
+    confirmed common git directory and the path of the caller's directory below the top ("" at the top, else ending in /)."""
+
+    def __new__(cls, path, top, common, prefix):
+        w = str.__new__(cls, path)
+        w.top, w.common, w.prefix = top, common, prefix
+        return w
+
+
+def _one_path(checkout, what, *args):
+    """The one path a git query prints, read whole: a path with a newline or a NUL in it cannot be told from git's own separators, so it
+    is a failure, never cut (splitting on line breaks would also cut at the other line separators a file name may hold)."""
+    rc, out, err = run(checkout, *args)
+    if rc != 0:
+        raise Failure("git cannot tell the %s of %s: %s" % (what, checkout, os.fsdecode(err).strip().splitlines()[-1:] or "no reason given"))
+    if not out.endswith(b"\n") or b"\n" in out[:-1] or b"\0" in out or len(out) < 2:
+        raise Failure("git reported a %s for %s that qargi cannot read as one path" % (what, checkout))
+    return os.fsdecode(out[:-1])
+
+
+def _read_small(path):
+    with open(path, "rb") as f:
+        return f.read(65536)
+
+
+def _confirm(top, gitdir, common):
+    """Refuse (Failure) a git directory the work tree at top does not own: top/.git is the directory itself (the main work tree), or a
+    file naming gitdir, which then either is a worktree its common directory registers (common/worktrees/NAME, whose gitdir file names
+    top/.git back) or records top as its core.worktree. A link at top/.git is refused."""
+    dotgit = os.path.join(top, ".git")
+    try:
+        st = os.lstat(dotgit)
+    except OSError:
+        raise Failure("%s has no .git of its own, so its git directory cannot be confirmed" % top)
+    if stat.S_ISDIR(st.st_mode):
+        if os.path.realpath(dotgit) == gitdir == common:
+            return
+        raise Failure("the git directory git reports for %s is not %s" % (top, dotgit))
+    if not stat.S_ISREG(st.st_mode):
+        raise Failure("%s is a symbolic link or not a regular file; the git directory it leads to is not trusted" % dotgit)
+    try:
+        text = os.fsdecode(_read_small(dotgit))
+    except OSError as e:
+        raise Failure("cannot read %s: %s" % (dotgit, e.strerror or e))
+    named = text[len("gitdir: "):].rstrip("\n") if text.startswith("gitdir: ") else ""
+    if not named or "\n" in named or os.path.realpath(os.path.join(top, named)) != gitdir:
+        raise Failure("%s does not name the git directory git reports for it" % dotgit)
+    if gitdir != common:
+        try:
+            back = os.fsdecode(_read_small(os.path.join(gitdir, "gitdir"))).rstrip("\n")
+        except OSError:
+            back = ""
+        if os.path.dirname(gitdir) != os.path.join(common, "worktrees") or not back or os.path.realpath(back) != os.path.realpath(dotgit):
+            raise Failure("the repository at %s does not register the worktree %s" % (common, top))
+        return
+    rc, out, _ = run(top, "config", "--file", os.path.join(gitdir, "config"), "--get", "core.worktree")
+    wt = os.fsdecode(out).rstrip("\n") if rc == 0 else ""
+    if not wt or os.path.realpath(os.path.join(gitdir, wt)) != top:
+        raise Failure("the git directory %s does not record %s as its work tree" % (gitdir, top))
+
+
 def locate(checkout):
-    """(top, exclude file, prefix) of the work tree checkout is in: its top, the absolute path of the exclude file git reads for it and
-    the path of checkout below the top ("" at the top, else ending in /), or None when checkout is not in a git work tree."""
-    # --git-path without --path-format=absolute: that form resolves symbolic links, and the file's own link must stay visible (it is
-    # refused, not written through). A relative answer is relative to the directory git ran in.
-    rc, out = git(checkout, "rev-parse", "--show-toplevel", "--git-path", "info/exclude")
-    lines = os.fsdecode(out).splitlines() if rc == 0 else []
-    if len(lines) != 2 or not os.path.isabs(lines[0]) or not lines[1]:
-        return None
-    top = os.path.realpath(lines[0])
-    path = os.path.normpath(os.path.join(os.path.realpath(checkout), lines[1]))
-    here = os.path.relpath(os.path.realpath(checkout), top)
-    if here == ".":
-        return top, path, ""
-    if here == ".." or here.startswith("../"):
+    """The Where of the work tree checkout is in, or None when git confirms checkout is in no work tree. Any other doubt is a Failure: git
+    cannot be asked, checkout is inside a git directory, a reported path cannot be read whole, or the work tree's registration does not
+    confirm the git directory (_confirm)."""
+    rc, out, err = run(checkout, "rev-parse", "--is-inside-work-tree")
+    if rc != 0:
+        if b"not a git repository" in err:
+            return None
+        raise Failure("git cannot tell whether %s is in a work tree: %s" % (checkout, os.fsdecode(err).strip().splitlines()[-1:] or "no reason given"))
+    if out != b"true\n":
+        raise Failure("%s is inside a git directory, not in a work tree" % checkout)
+    here = os.path.realpath(checkout)
+    top = os.path.realpath(_one_path(checkout, "top of the work tree", "rev-parse", "--show-toplevel"))
+    gitdir = os.path.realpath(_one_path(checkout, "git directory", "rev-parse", "--absolute-git-dir"))
+    common = os.path.realpath(os.path.join(here, _one_path(checkout, "common git directory", "rev-parse", "--git-common-dir")))
+    _confirm(top, gitdir, common)
+    rel = os.path.relpath(here, top)
+    if rel == ".." or rel.startswith("../"):
         raise Failure("%s is not inside the work tree of %s" % (checkout, top))
-    return top, path, here + "/"
+    return Where(os.path.join(common, "info", "exclude"), top, common, "" if rel == "." else rel + "/")
 
 
 def exclude_file(checkout):
-    """The absolute path of the exclude file git reads for checkout, or None when checkout is not in a git work tree."""
-    where = locate(checkout)
-    return where[1] if where else None
+    """The absolute path of the exclude file git reads for checkout, or None when checkout is in no git work tree."""
+    return locate(checkout)
+
+
+DIRFLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+def _walk(path):
+    """A descriptor of the directory path (absolute, already free of links), opened one component at a time without following one."""
+    fd = os.open("/", DIRFLAGS)
+    try:
+        for part in [p for p in path.split("/") if p]:
+            nfd = os.open(part, DIRFLAGS, dir_fd=fd)
+            os.close(fd)
+            fd = nfd
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _info(where, create):
+    """A descriptor of info/ in the common git directory, opened without following a link (made when create), or None when it is absent."""
+    try:
+        cfd = _walk(where.common)
+    except OSError as e:
+        raise Failure("cannot open the git directory %s without following a link: %s" % (where.common, e.strerror or e))
+    try:
+        try:
+            return os.open("info", DIRFLAGS, dir_fd=cfd)
+        except FileNotFoundError:
+            if not create:
+                return None
+            os.mkdir("info", 0o777, dir_fd=cfd)
+            return os.open("info", DIRFLAGS, dir_fd=cfd)
+        except OSError as e:
+            if e.errno in (errno.ELOOP, errno.ENOTDIR):
+                raise Failure("%s is a symbolic link or not a directory; qargi does not write through it" % os.path.join(where.common, "info"))
+            raise
+    finally:
+        os.close(cfd)
+
+
+def preflight(where):
+    """Refuse (Failure) an exclude file that could not be written safely, writing nothing: info/ or the file is a link or of the wrong
+    type. Absent ones are fine (add makes them)."""
+    try:
+        dfd = _info(where, create=False)
+    except OSError as e:
+        raise Failure("cannot open %s: %s" % (os.path.dirname(where), e.strerror or e))
+    if dfd is None:
+        return
+    try:
+        st = os.stat("exclude", dir_fd=dfd, follow_symlinks=False)
+    except FileNotFoundError:
+        return
+    finally:
+        os.close(dfd)
+    if stat.S_ISLNK(st.st_mode):
+        raise Failure("%s is a symbolic link; qargi does not write through it" % where)
+    if not stat.S_ISREG(st.st_mode):
+        raise Failure("%s is not a regular file" % where)
 
 
 def tracked(checkout, rels):
@@ -155,38 +299,36 @@ def check(checkout, rels, verb=None, project=None):
         refuse_tracked(t[0], verb, project)
 
 
-def _open_locked(path, create):
-    """A descriptor of the exclude file at path, open and locked, or None when it is absent and create is false. Taken again when the
-    file was replaced while this writer waited for the lock (a rename by another writer)."""
+def _open_locked(dfd, label, create):
+    """A descriptor of the file exclude in the directory dfd, open and locked, or None when it is absent and create is false. Taken again
+    when the file was replaced while this writer waited for the lock (a rename by another writer)."""
     deadline = time.monotonic() + LOCK_WAIT
     flags = os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK | (os.O_CREAT if create else 0)
     while True:
-        if create:
-            os.makedirs(os.path.dirname(path), exist_ok=True)
         try:
-            fd = os.open(path, flags, 0o666)
+            fd = os.open("exclude", flags, 0o666, dir_fd=dfd)
         except FileNotFoundError:
             if create:
                 raise
             return None
         except OSError as e:
             if e.errno == errno.ELOOP:
-                raise Failure("%s is a symbolic link; qargi does not write through it" % path)
+                raise Failure("%s is a symbolic link; qargi does not write through it" % label)
             raise
         try:
             st = os.fstat(fd)
             if not stat.S_ISREG(st.st_mode):
-                raise Failure("%s is not a regular file" % path)
+                raise Failure("%s is not a regular file" % label)
             while True:
                 try:
                     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     break
                 except BlockingIOError:
                     if time.monotonic() > deadline:
-                        raise Failure("another writer holds %s (a lock for longer than %d seconds); try again once it is done" % (path, LOCK_WAIT))
+                        raise Failure("another writer holds %s (a lock for longer than %d seconds); try again once it is done" % (label, LOCK_WAIT))
                     time.sleep(0.05)
             try:
-                now = os.lstat(path)
+                now = os.stat("exclude", dir_fd=dfd, follow_symlinks=False)
             except FileNotFoundError:
                 now = None
         except BaseException:
@@ -197,7 +339,7 @@ def _open_locked(path, create):
         os.close(fd)
 
 
-def _read(fd, path):
+def _read(fd, label):
     chunks, size = [], 0
     while True:
         b = os.read(fd, 65536)
@@ -205,15 +347,15 @@ def _read(fd, path):
             return b"".join(chunks)
         size += len(b)
         if size > MAX_BYTES:
-            raise Failure("%s is larger than %d bytes; it is not read" % (path, MAX_BYTES))
+            raise Failure("%s is larger than %d bytes; it is not read" % (label, MAX_BYTES))
         chunks.append(b)
 
 
-def _replace(path, fd, data):
-    """Write data to a temporary file beside path and rename it over path (the mode of the file stays)."""
+def _replace(dfd, fd, data):
+    """Write data to a temporary file beside the exclude file (in the directory dfd) and rename it over it; the mode of the file stays."""
     mode = stat.S_IMODE(os.fstat(fd).st_mode)
-    tmp = os.path.join(os.path.dirname(path), ".%s.qargi-tmp.%d" % (os.path.basename(path), os.getpid()))
-    tfd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, mode)
+    tmp = ".exclude.qargi-tmp.%d" % os.getpid()
+    tfd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, mode, dir_fd=dfd)
     try:
         try:
             view = memoryview(data)
@@ -223,46 +365,52 @@ def _replace(path, fd, data):
             os.fsync(tfd)
         finally:
             os.close(tfd)
-        os.rename(tmp, path)
+        os.rename(tmp, "exclude", src_dir_fd=dfd, dst_dir_fd=dfd)
     except BaseException:
         try:
-            os.unlink(tmp)
+            os.unlink(tmp, dir_fd=dfd)
         except OSError:
             pass
         raise
 
 
-def edit(path, add=(), remove=()):
-    """Append the lines of add that are missing and drop every line equal to one of remove, in the file at path, under its lock.
-    (added, removed): the lines that were appended and the lines that were dropped. The file is rewritten only when it changes."""
+def edit(where, add=(), remove=()):
+    """Append the lines of add that are missing and drop every line equal to one of remove, in the exclude file of where (a Where), under
+    its lock. (added, removed): the lines that were appended and the lines that were dropped. The file is rewritten only when it changes."""
     add = [a for a in dict.fromkeys(add) if a not in set(remove)]
     if not add and not remove:
         return [], []
     try:
-        fd = _open_locked(path, create=bool(add))
-        if fd is None:
+        dfd = _info(where, create=bool(add))
+        if dfd is None:
             return [], []
         try:
-            data = _read(fd, path)
-            lines = data.split(b"\n")
-            drop = {os.fsencode(r) for r in remove}
-            gone = [os.fsdecode(l) for l in lines if l in drop]
-            kept = [l for l in lines if l not in drop]
-            have = set(kept)
-            new = [a for a in add if os.fsencode(a) not in have]
-            if not new and not gone:
+            fd = _open_locked(dfd, where, create=bool(add))
+            if fd is None:
                 return [], []
-            text = b"\n".join(kept)
-            if new:
-                if text and not text.endswith(b"\n"):
-                    text += b"\n"
-                text += b"".join(os.fsencode(a) + b"\n" for a in new)
-            _replace(path, fd, text)
-            return new, list(dict.fromkeys(gone))
+            try:
+                data = _read(fd, where)
+                lines = data.split(b"\n")
+                drop = {os.fsencode(r) for r in remove}
+                gone = [os.fsdecode(l) for l in lines if l in drop]
+                kept = [l for l in lines if l not in drop]
+                have = set(kept)
+                new = [a for a in add if os.fsencode(a) not in have]
+                if not new and not gone:
+                    return [], []
+                text = b"\n".join(kept)
+                if new:
+                    if text and not text.endswith(b"\n"):
+                        text += b"\n"
+                    text += b"".join(os.fsencode(a) + b"\n" for a in new)
+                _replace(dfd, fd, text)
+                return new, list(dict.fromkeys(gone))
+            finally:
+                os.close(fd)
         finally:
-            os.close(fd)
+            os.close(dfd)
     except OSError as e:
-        raise Failure("cannot change %s: %s" % (path, e.strerror or e))
+        raise Failure("cannot change %s: %s" % (where, e.strerror or e))
 
 
 def lines_of(checkout, rels):
@@ -274,7 +422,7 @@ def lines_of(checkout, rels):
     where = locate(checkout)
     if where is None:
         return None, []
-    return where[1], [line_of(where[2] + r) for r in rels]
+    return where, [line_of(where.prefix + r) for r in rels]
 
 
 def add(checkout, rels, verb=None, project=None):
@@ -320,11 +468,12 @@ def main(argv):
                 print(line_of(r))
             return 0
         if cmd == "file" and len(rest) == 1:
-            path = exclude_file(rest[0])
-            if path is None:
+            where = locate(rest[0])
+            if where is None:
                 print("qargi: %s is not in a git work tree" % rest[0], file=sys.stderr)
-                return 1
-            print(path)
+                return 3
+            preflight(where)
+            print(where)
             return 0
         if cmd in ("check", "add", "remove") and len(rest) >= 2:
             co, rels = rest[0], rest[1:]
