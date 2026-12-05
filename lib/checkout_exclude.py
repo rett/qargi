@@ -37,7 +37,8 @@ failure (exit 1) and nothing is written.
                                                                   written); exit 3 when CHECKOUT is in no git work tree, 1 on a failure
   checkout_exclude.py check [--verb V] [--project P] CHECKOUT REL...   refuses (exit 1) when the repository tracks one of the paths
   checkout_exclude.py add [--verb V] [--project P] CHECKOUT REL...     the same check, then the missing lines
-  checkout_exclude.py remove CHECKOUT REL...                      the lines of the paths go
+  checkout_exclude.py remove [--if-gone] CHECKOUT REL...          the lines of the paths go; with --if-gone only those of paths that are
+                                                                  not there (a writer that removed its files first)
 
 CHECKOUT is a directory of a work tree (its top, or a directory below it) and each REL a path relative to it; the line is anchored at
 the top, so it carries the directory's own path below the top (`line` takes REL relative to the top). Outside a git work tree check, add
@@ -509,11 +510,15 @@ def add(checkout, rels, verb=None, project=None):
     return path, edit(path, add=lines)[0]
 
 
-def remove(checkout, rels):
-    """Drop the lines of rels. (exclude file, lines removed); (None, []) outside a work tree."""
+def remove(checkout, rels, if_gone=False):
+    """Drop the lines of rels; with if_gone only of those that are not there in checkout. (exclude file, lines removed); (None, [])
+    outside a work tree."""
+    rels = list(rels)
+    if if_gone:
+        rels = [r for r in rels if not os.path.lexists(os.path.join(checkout, r))]
     path, lines = lines_of(checkout, rels)
-    if path is None:
-        return None, []
+    if path is None or not lines:
+        return path, []
     return path, edit(path, remove=lines)[1]
 
 
@@ -527,6 +532,9 @@ def main(argv):
         return 2
     cmd, rest = argv[0], list(argv[1:])
     opts = {"verb": None, "project": None}
+    gone_only = False
+    if cmd == "remove" and rest[:1] == ["--if-gone"]:
+        gone_only, rest = True, rest[1:]
     while cmd in ("check", "add") and rest and rest[0] in ("--verb", "--project"):
         if len(rest) < 2:
             print("checkout_exclude.py: %s needs a value" % rest[0], file=sys.stderr)
@@ -556,7 +564,7 @@ def main(argv):
             elif cmd == "add":
                 add(co, rels, **opts)
             else:
-                remove(co, rels)
+                remove(co, rels, if_gone=gone_only)
             return 0
     except ValueError as e:
         print("checkout_exclude.py: %s" % e, file=sys.stderr)

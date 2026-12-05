@@ -103,9 +103,18 @@ mfile() { if [ "$mode" = user ]; then printf '%s' "$rdir/runtime-$1.manifest"; e
 
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 
+# the exclude file of DIR, confirmed and checked safe to write before anything is written (lib/checkout_exclude.py file): empty when git
+# confirms DIR is in no work tree (nothing to hide from, nothing tracked); any other doubt (a git directory the work tree's registration
+# does not confirm, a path git reports that cannot be read whole, a link at info/ or at the file) stops the run here, so the tracked
+# checks below are never skipped
 exclude_file=
 if [ "$mode" = project ] && [ -d "$proj" ]; then
-  exclude_file=$(excl file "$proj" 2>/dev/null) || exclude_file=''   # empty: DIR is in no git work tree, so there is nothing to hide from
+  xrc=0; exclude_file=$(excl file "$proj") || xrc=$?
+  case $xrc in
+    0) ;;
+    3) exclude_file='';;
+    *) echo "qargi: install.sh: the exclude file of $proj cannot be used safely (see above); nothing was changed" >&2; exit 1;;
+  esac
 fi
 
 # hold the lock of the records for the rest of the run: another install.sh waits a few seconds for it, then gives up. The lock file is never
@@ -172,18 +181,17 @@ if [ -n "$uninstall" ]; then
   if [ "$mode" = project ]; then
     for f in "${files[@]}"; do records excludes "$f" >> "$tmp/excl" || exit 1; done
   fi
-  # the lines go while the lock is held: the engine removes the lock file with the last record, and a run that took the lock at once could
-  # add its lines between the removal here and the end of this run. The removal itself holds the exclude file's own lock against every
-  # other writer. A refused uninstall puts the lines back.
+  # nothing the repository tracks is removed (install_record.py asks again, line by line). The lines go after the files, and only the
+  # lines of paths that are gone by then (remove --if-gone): a stop never shows a file that is still there, a refused uninstall leaves
+  # the exclude file as it was, and an install that took the lock once the engine removed it and linked the skills again keeps its lines
   rels=()
   while IFS= read -r l; do [ -z "$l" ] || rels+=("${l#/}"); done < "$tmp/excl"
   if [ -n "$exclude_file" ] && [ ${#rels[@]} -gt 0 ]; then
-    excl check "$proj" "${rels[@]}" || exit 1     # nothing the repository tracks is removed (install_record.py asks again, line by line)
-    excl remove "$proj" "${rels[@]}" || exit 1
+    excl check "$proj" "${rels[@]}" || exit 1
   fi
-  if ! records uninstall --conf "$liveconf" ${last:+--drop-record} "${files[@]}"; then
-    if [ -n "$exclude_file" ] && [ ${#rels[@]} -gt 0 ]; then excl add "$proj" "${rels[@]}" || true; fi
-    exit 1
+  records uninstall --conf "$liveconf" ${last:+--drop-record} "${files[@]}" || exit 1
+  if [ -n "$exclude_file" ] && [ ${#rels[@]} -gt 0 ]; then
+    excl remove --if-gone "$proj" "${rels[@]}" || echo "qargi: note: the exclude lines of the removed skills stay in $exclude_file (see above)" >&2
   fi
   # shellcheck disable=SC2086
   [ -z "$left" ] || echo "still installed$where: $(commas $left)"
