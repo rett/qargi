@@ -431,21 +431,21 @@ reg_rewrite() {
   ( flock 9 || exit 1; file_rewrite "$f" "$DA_STATE" _reg_lines "$f" "$@" ) 9> "$f.lock"
 }
 _reg_lines() { # FILE [--hit] FN [ARGS...]
-  local f=$1 need=0 hits=0 line drop hit in rd rc=0; shift
+  local f=$1 need=0 hits=0 line drop hit regtext reglines=(); shift
   if [ "$1" = --hit ]; then need=1; shift; fi
-  # read takes a read error for the end of the file, so the lines come from cat, whose status is checked once they are read: a registry read only in part is
-  # never written back as the whole of it
-  exec {in}< <(cat -- "$f") || return 1
-  rd=$!
-  while IFS= read -r line || [ -n "$line" ]; do
+  # read takes a read error for the end of the file, so the whole registry comes from cat, whose status is checked before FN sees a line: a registry read only
+  # in part is never written back as the whole of it. No reader is left to wait for after the lines: bash can lose the status of a process substitution that
+  # ends early (its wait then fails with "not a child of this shell"), and FN may start or reap processes of its own
+  regtext=$(cat -- "$f" && printf .) || return 1   # the dot keeps the line breaks at the end, which $(...) would remove
+  regtext=${regtext%.}
+  # the lines as read gives them: none for an empty file, and a last line without a line break is a line
+  [ -z "$regtext" ] || mapfile -t reglines <<<"${regtext%$'\n'}" || return 1
+  for line in "${reglines[@]}"; do
     drop=0 hit=0
-    "$@" || { rc=1; break; }
+    "$@" || return 1
     hits=$((hits + hit))
     [ "$drop" = 1 ] || fw_line "$line"
-  done <&"$in" || rc=1
-  exec {in}<&-
-  wait "$rd" || rc=1
-  [ "$rc" = 0 ] || return 1
+  done
   [ "$need" = 0 ] || [ "$hits" -gt 0 ]
 }
 # _reg_run_of -> the run a registry line names (a string), or nothing (a line that is no JSON object, or has no run)
