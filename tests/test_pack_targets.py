@@ -312,7 +312,8 @@ class TokensAndApproval(Targets):
         self.assertEqual(json.loads(accepted.read_text()), data)
 
     def test_missing_approval_never_grants_tools(self):
-        # Exercise rendering itself, beyond the member selector: either role can receive this pack on either runtime.
+        # Exercise rendering itself, beyond the member selector: either role can receive this pack on either runtime. A tool pack with no
+        # approval refuses the render ([library-unapproved]), and nothing of it reaches the live render.
         for rt in ("first", "second"):
             for role in ("build", "review"):
                 for approval in (None, ""):
@@ -323,7 +324,7 @@ class TokensAndApproval(Targets):
                         if approval is not None:
                             record["sha256"] = approval
                         put(self.conf / "packs" / "tools" / "remote.pack.json", record)
-                        self.apply(*self.render(rt))
+                        self.assertIn("[library-unapproved]", self.cli(*self.render(rt), ok=False))
                         path = self.live(rt) / "mcp.json"
                         servers = json.loads(path.read_text())["mcpServers"] if path.exists() else {}
                         self.assertNotIn("remote", servers)  # an empty allow list can mean unrestricted access to a runtime
