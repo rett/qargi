@@ -171,6 +171,71 @@ bad=''; for s in $CURRENT; do ! grep -qx -F "/.claude/skills/$s" "$X" || bad="$b
 left=''; for s in $CURRENT; do [ ! -e "$P/.claude/skills/$s" ] && [ ! -L "$P/.claude/skills/$s" ] || left="$left $s"; done
 [ -z "$left" ] && ok "project uninstall removes the skills" || no "project skills left:$left"
 
+# --- a path the repository tracks is never written over: refused with checkout-tracked-conflict before anything is written, --force or
+# not (a tracked file named like a skill, where the install would put its link, and a tracked file inside a skill directory)
+G="git -c user.name=t -c user.email=t@example.net"
+P5=$T/proj-tracked; mkdir -p "$P5/.claude/skills"; git init -q "$P5"; echo theirs > "$P5/.claude/skills/qargi-flow"
+git -C "$P5" add -f .claude/skills/qargi-flow; $G -C "$P5" commit -q -m flow; echo "build/" > "$P5/.git/info/exclude"
+for force in '' --force; do
+  out=$(bash "$INSTALL" --project "$P5" $force 2>&1); rc=$?
+  { [ "$rc" = 1 ] && echo "$out" | grep -q 'refused \[checkout-tracked-conflict\] this verb: the repository tracks .claude/skills/qargi-flow; nothing was written over it' \
+    && [ "$(cat "$P5/.claude/skills/qargi-flow")" = theirs ] && [ -z "$(find "$P5/.claude/skills" -type l)" ] && [ "$(cat "$P5/.git/info/exclude")" = "build/" ] \
+    && [ -z "$(find "$QARGI_CONF/install.d" -name 'project-*' 2>/dev/null)" ]; } \
+    && ok "a tracked skill path is refused${force:+ with $force}: no link, no line, no record" || no "tracked path ${force}(rc=$rc): $out"
+done
+git -C "$P5" rm -q --cached .claude/skills/qargi-flow; rm -rf "$P5/.claude/skills"   # (links an install that went wrong made go too)
+mkdir -p "$P5/.claude/skills/qargi-task"; echo theirs > "$P5/.claude/skills/qargi-task/SKILL.md"; git -C "$P5" add -f .claude/skills; $G -C "$P5" commit -q -m task
+out=$(bash "$INSTALL" --project "$P5" 2>&1); rc=$?
+{ [ "$rc" = 1 ] && echo "$out" | grep -q 'refused \[checkout-tracked-conflict\] this verb: the repository tracks .claude/skills/qargi-task;' \
+  && [ ! -L "$P5/.claude/skills/qargi-flow" ] && [ "$(cat "$P5/.git/info/exclude")" = "build/" ]; } \
+  && ok "a tracked file inside a skill directory is refused the same way" || no "tracked inside (rc=$rc): $out"
+
+# --- the uninstall removes nothing the repository tracks: a copied skill file the owner started to track and edit stays, and so does
+# everything else (install.sh asks first; install_record.py asks again for each line it would remove)
+P7b=$T/proj-untrack; mkdir -p "$P7b"; git init -q "$P7b"
+bash "$INSTALL" --project "$P7b" --copy >/dev/null 2>&1 || no "setup: a --copy project install"
+echo "owner edit" >> "$P7b/.claude/skills/qargi-task/SKILL.md"; git -C "$P7b" add -f .claude/skills/qargi-task/SKILL.md; $G -C "$P7b" commit -q -m mine
+cp "$P7b/.git/info/exclude" "$T/x7b"
+out=$(bash "$INSTALL" --project "$P7b" --uninstall 2>&1); rc=$?
+{ [ "$rc" = 1 ] && echo "$out" | grep -q 'refused \[checkout-tracked-conflict\]' && grep -q "owner edit" "$P7b/.claude/skills/qargi-task/SKILL.md" \
+  && [ -d "$P7b/.claude/skills/qargi-flow" ] && cmp -s "$T/x7b" "$P7b/.git/info/exclude"; } \
+  && ok "an uninstall over a tracked copied file is refused and removes nothing" || no "uninstall tracked (rc=$rc): $out"
+M7b=$(grep -l -F "proj-untrack" "$QARGI_CONF"/install.d/project-*.manifest | head -1)
+out=$(python3 -I "$ROOT/lib/install_record.py" uninstall --conf "$QARGI_CONF" "$M7b" 2>&1); rc=$?
+{ [ "$rc" = 1 ] && echo "$out" | grep -q 'refused \[checkout-tracked-conflict\]' && grep -q "owner edit" "$P7b/.claude/skills/qargi-task/SKILL.md" && [ -f "$M7b" ]; } \
+  && ok "and install_record.py refuses it on its own" || no "records uninstall tracked (rc=$rc): $out"
+git -C "$P7b" rm -q --cached .claude/skills/qargi-task/SKILL.md; $G -C "$P7b" commit -q -m unmine
+bash "$INSTALL" --project "$P7b" --uninstall --force >/dev/null 2>&1
+
+# --- a repository whose exclude file cannot be used safely is refused before anything is written, never taken for "no repository" (which
+# would skip the tracked checks): a worktree whose registration points elsewhere, and an exclude file that is a symbolic link
+P8=$T/proj-reg; mkdir -p "$P8"; git init -q "$P8"; echo x > "$P8/README"; git -C "$P8" add README; $G -C "$P8" commit -q -m one
+git -C "$P8" worktree add -q "$T/proj-reg-wt"; echo "$T/elsewhere/.git" > "$P8/.git/worktrees/proj-reg-wt/gitdir"
+out=$(bash "$INSTALL" --project "$T/proj-reg-wt" 2>&1); rc=$?
+{ [ "$rc" = 1 ] && echo "$out" | grep -q "cannot be used safely" && [ ! -e "$T/proj-reg-wt/.claude" ] && ! grep -qs proj-reg "$QARGI_CONF"/install.d/project-*; } \
+  && ok "an unconfirmed git directory is refused before anything is written" || no "unconfirmed (rc=$rc): $out"
+P9=$T/proj-xlink; mkdir -p "$P9"; git init -q "$P9"; echo theirs > "$T/x-target"; rm -f "$P9/.git/info/exclude"; ln -s "$T/x-target" "$P9/.git/info/exclude"
+out=$(bash "$INSTALL" --project "$P9" 2>&1); rc=$?
+{ [ "$rc" = 1 ] && echo "$out" | grep -q "symbolic link" && [ ! -e "$P9/.claude" ] && [ "$(cat "$T/x-target")" = theirs ]; } \
+  && ok "an exclude file that is a symbolic link is refused before the skills are linked" || no "exclude link (rc=$rc): $out"
+
+# --- a linked worktree writes the exclude file git resolves for it (its repository's), and a directory below the top of a work tree gets
+# lines anchored at the top, so git status stays clean in both
+P6=$T/proj-main; mkdir -p "$P6"; git init -q "$P6"; echo x > "$P6/README"; git -C "$P6" add README; $G -C "$P6" commit -q -m one
+git -C "$P6" worktree add -q "$T/proj-wt"
+out=$(bash "$INSTALL" --project "$T/proj-wt" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -qx "/.claude/skills/qargi-task" "$P6/.git/info/exclude" && [ -L "$T/proj-wt/.claude/skills/qargi-task" ] \
+  && [ -z "$(git -C "$T/proj-wt" status --porcelain)" ] && echo "$out" | grep -q "hidden from git via $P6/.git/info/exclude"; } \
+  && ok "a linked worktree: the lines go to its repository's exclude file and git status is clean" || no "worktree (rc=$rc): $out $(git -C "$T/proj-wt" status --porcelain)"
+bash "$INSTALL" --project "$T/proj-wt" --uninstall >/dev/null 2>&1
+! grep -q "qargi-" "$P6/.git/info/exclude" && ok "and its uninstall takes them out of that file" || no "worktree uninstall: $(cat "$P6/.git/info/exclude")"
+mkdir -p "$P6/sub"
+out=$(bash "$INSTALL" --project "$P6/sub" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -qx "/sub/.claude/skills/qargi-task" "$P6/.git/info/exclude" && [ -z "$(git -C "$P6" status --porcelain)" ]; } \
+  && ok "a directory below the top: the lines carry its path and git status is clean" || no "subdirectory (rc=$rc): $out $(git -C "$P6" status --porcelain)"
+bash "$INSTALL" --project "$P6/sub" --uninstall >/dev/null 2>&1
+! grep -q "qargi-" "$P6/.git/info/exclude" && ok "and its uninstall takes them out" || no "subdirectory uninstall: $(cat "$P6/.git/info/exclude")"
+
 # --- --copy: a skill is copied as a whole directory, so its reference files come with SKILL.md ---
 # (a skill loads its reference files only when its SKILL.md tells it to, so a copy without them would break that skill)
 refs=$(cd "$ROOT/skills" && find . -type f ! -name SKILL.md | sed 's#^\./##' | sort)
@@ -313,9 +378,9 @@ inst4 --project "$P4" --uninstall >/dev/null 2>&1
 rm -rf "$H4/.qargi"; mkdir -p "$H4/.qargi/config"
 inst4 --project "$P4" >/dev/null 2>&1; inst4 --project "$P4" --uninstall >/dev/null 2>&1
 [ -d "$H4/.qargi/config" ] && ok "an empty config directory the install did not make is kept" || no "uninstall removed a config directory it did not make"
-# --- the exclude file is rewritten while the lock is held: the engine removes install.lock with the last record, and a run that took the lock
-# at once could append to the file between the rewrite and the mv. Ordering, not timing: a copy of the tool whose engine records, at the moment
-# it removes the lock file, what the exclude file holds (a failing uninstall of it puts the removed lines back).
+# --- the exclude lines go after the files: a stop never shows a skill link that is still there, and a refused uninstall leaves the exclude
+# file as it was. Ordering, not timing: a copy of the tool whose engine records, at the moment it removes the lock file (after the links),
+# what the exclude file holds.
 TE=$T/tool-excl; copy_tool "$ROOT" "$TE"; cp "$ROOT/install.sh" "$TE/"; mkdir -p "$TE/completions" "$TE/man"; cp "$ROOT"/completions/* "$TE/completions/"; cp "$ROOT/man/qargi.1" "$TE/man/"
 mv "$TE/lib/install_record.py" "$TE/lib/install_record_real.py"
 cat > "$TE/lib/install_record.py" <<'PY'
@@ -337,14 +402,14 @@ PY
 H7=$T/h7; P7=$T/proj7; mkdir -p "$H7" "$P7"; git init -q "$P7"; X7=$P7/.git/info/exclude; mkdir -p "$P7/.git/info"; echo "build/" > "$X7"
 inst7() { env -u QARGI_CONF -u QARGI_HOME HOME="$H7" EXCL_FILE="$X7" EXCL_SNAPSHOT="$T/excl-snap" bash "$TE/install.sh" "$@"; }
 inst7 --project "$P7" >/dev/null 2>&1
-n=$(grep -c "^/.claude/skills/qargi-" "$X7")
+n=$(grep -c "^/.claude/skills/qargi-" "$X7"); cp "$X7" "$T/x7.before"
 out=$(EXCL_FAIL=1 inst7 --project "$P7" --uninstall 2>&1); rc=$?
-{ [ "$rc" = 1 ] && [ "$(grep -c "^/.claude/skills/qargi-" "$X7")" = "$n" ] && grep -qx "build/" "$X7" && [ -L "$P7/.claude/skills/qargi-task" ]; } \
-  && ok "a refused project uninstall puts its exclude lines back" || no "refused uninstall (rc=$rc): $out $(cat "$X7")"
+{ [ "$rc" = 1 ] && cmp -s "$T/x7.before" "$X7" && [ -L "$P7/.claude/skills/qargi-task" ]; } \
+  && ok "a refused project uninstall leaves the exclude file byte for byte as it was" || no "refused uninstall (rc=$rc): $out $(cat "$X7")"
 out=$(inst7 --project "$P7" --uninstall 2>&1); rc=$?
-{ [ "$rc" = 0 ] && [ -f "$T/excl-snap" ] && ! grep -q "qargi-" "$T/excl-snap" && grep -qx "build/" "$T/excl-snap" && ! grep -q "qargi-" "$X7" && grep -qx "build/" "$X7" \
+{ [ "$rc" = 0 ] && [ -f "$T/excl-snap" ] && [ "$(grep -c "^/.claude/skills/qargi-" "$T/excl-snap")" = "$n" ] && ! grep -q "qargi-" "$X7" && grep -qx "build/" "$X7" \
   && [ ! -e "$H7/.qargi" ]; } \
-  && ok "project uninstall rewrites the exclude file before the engine removes the lock file" || no "exclude order (rc=$rc): $out snapshot: $(cat "$T/excl-snap" 2>&1)"
+  && ok "project uninstall takes the lines out only after the engine removed the links" || no "exclude order (rc=$rc): $out snapshot: $(cat "$T/excl-snap" 2>&1)"
 
 out=$(HOME=$H3 bash "$INSTALL" --user --runtime claude-platform 2>&1); rc=$?
 { [ "$rc" != 0 ] && echo "$out" | grep -q "no user skills directory" && echo "$out" | grep -q "cannot take user_skills_dir"; } && ok "a runtime with no skills directory is refused, with the reason" || no "runtime without a skills directory: rc=$rc $out"

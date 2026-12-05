@@ -175,6 +175,7 @@ full | par | 1100 | 227 | python3 tests/test_pack_targets.py Cleanup | lib/provi
 full | par | 900 | 196 | python3 tests/test_pack_targets.py SecondaryTargets | lib/provider.py lib/packs.sh lib/packs_render.py lib/packs_link.py lib/packs_audit.py lib/packs_compat.py lib/packs_check.py lib/packs_mcp.py lib/linker.py lib/paths.py lib/project_link.py lib/commands.py lib/providers/claude-code.json
 full | par | 804 | 214 | bash tests/test_packs_link.sh | lib/packs*.sh lib/packs*.py
 fast | par | 300 | 20 | bash tests/test_linker.sh | lib/linker.py
+fast | par | 300 | 6 | python3 tests/test_checkout_exclude.py | lib/checkout_exclude.py lib/linker.py
 full | par | 1038 | 313 | bash tests/test_packs_audit.sh | lib/packs*.sh lib/packs*.py
 full | par | 612 | 108 | bash tests/test_packs_claude_hostile.sh | lib/packs*.sh lib/packs*.py
 # tests/test_review.sh runs as four parts beside each other (PART: apply, author, scrub, project; see the header of the file): it took 626 s alone on this host, the longest

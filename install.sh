@@ -28,9 +28,11 @@
 # is user-level either way, so install --user first). An existing real file or
 # directory, or a link no install recorded, is never replaced without --force; a link already pointing where the install would point it is
 # left as it is (and recorded).
-# A --project install never touches the repository's committed files: the paths
-# are hidden through the repository's local .git/info/exclude, and the install
-# is refused if any of them is already tracked. The instance registry, session
+# A --project install never touches the repository's committed files: each skill path
+# it writes gets its own exact line of the exclude file git reads for DIR (lib/checkout_exclude.py:
+# anchored, escaped, the owner's lines kept; in a linked worktree the file of its repository), and the
+# uninstall takes those lines out again. A path the repository already tracks is refused
+# (checkout-tracked-conflict) before anything is written. The instance registry, session
 # tracker and profiles are always per user (~/.qargi). The user install and the installs in projects stand side by side, each with its
 # own records, installed and removed on its own.
 #
@@ -72,6 +74,7 @@ done
 [ -n "$mode" ] || { echo "choose --user or --project DIR" >&2; exit 2; }
 
 records() { python3 -I "$here/lib/install_record.py" "$@"; }
+excl() { python3 -I "$here/lib/checkout_exclude.py" "$@"; }   # the exclude line of each path written in a checkout
 # where a runtime keeps its skills: the layout of its definition, never a path written here
 layout_of() {   # layout_of NAME FIELD: the field, or a clear refusal (no such runtime, or the runtime has no such directory) and status 1
   python3 "$here/lib/provider.py" layout "$1" "$2" --would "install the skills" || { echo "qargi: install.sh: cannot take $2 from the definition of runtime '$1' (--runtime NAME chooses another)" >&2; return 1; }
@@ -100,10 +103,18 @@ mfile() { if [ "$mode" = user ]; then printf '%s' "$rdir/runtime-$1.manifest"; e
 
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 
+# the exclude file of DIR, confirmed and checked safe to write before anything is written (lib/checkout_exclude.py file): empty when git
+# confirms DIR is in no work tree (nothing to hide from, nothing tracked); any other doubt (a git directory the work tree's registration
+# does not confirm, a path git reports that cannot be read whole, a link at info/ or at the file) stops the run here, so the tracked
+# checks below are never skipped
 exclude_file=
-if [ "$mode" = project ] && git -C "$proj" rev-parse --git-dir >/dev/null 2>&1; then
-  exclude_file=$(git -C "$proj" rev-parse --git-path info/exclude)
-  case $exclude_file in /*) ;; *) exclude_file=$proj/$exclude_file;; esac
+if [ "$mode" = project ] && [ -d "$proj" ]; then
+  xrc=0; exclude_file=$(excl file "$proj") || xrc=$?
+  case $xrc in
+    0) ;;
+    3) exclude_file='';;
+    *) echo "qargi: install.sh: the exclude file of $proj cannot be used safely (see above); nothing was changed" >&2; exit 1;;
+  esac
 fi
 
 # hold the lock of the records for the rest of the run: another install.sh waits a few seconds for it, then gives up. The lock file is never
@@ -170,18 +181,17 @@ if [ -n "$uninstall" ]; then
   if [ "$mode" = project ]; then
     for f in "${files[@]}"; do records excludes "$f" >> "$tmp/excl" || exit 1; done
   fi
-  # the exclude file is rewritten while the lock is held: the engine removes the lock file with the last record, and a run that took the
-  # lock at once could append to the file between the read and the mv here, and the mv would drop its lines. A refused uninstall puts the
-  # lines back.
-  if [ -n "$exclude_file" ] && [ -f "$exclude_file" ]; then
-    grep -v -x -F -f "$tmp/excl" "$exclude_file" > "$exclude_file.tmp" || true
-    mv "$exclude_file.tmp" "$exclude_file"
+  # nothing the repository tracks is removed (install_record.py asks again, line by line). The lines go after the files, and only the
+  # lines of paths that are gone by then (remove --if-gone): a stop never shows a file that is still there, a refused uninstall leaves
+  # the exclude file as it was, and an install that took the lock once the engine removed it and linked the skills again keeps its lines
+  rels=()
+  while IFS= read -r l; do [ -z "$l" ] || rels+=("${l#/}"); done < "$tmp/excl"
+  if [ -n "$exclude_file" ] && [ ${#rels[@]} -gt 0 ]; then
+    excl check "$proj" "${rels[@]}" || exit 1
   fi
-  if ! records uninstall --conf "$liveconf" ${last:+--drop-record} "${files[@]}"; then
-    if [ -n "$exclude_file" ] && [ -f "$exclude_file" ]; then
-      while IFS= read -r l; do grep -q -x -F -e "$l" "$exclude_file" || printf '%s\n' "$l" >> "$exclude_file"; done < "$tmp/excl"
-    fi
-    exit 1
+  records uninstall --conf "$liveconf" ${last:+--drop-record} "${files[@]}" || exit 1
+  if [ -n "$exclude_file" ] && [ ${#rels[@]} -gt 0 ]; then
+    excl remove --if-gone "$proj" "${rels[@]}" || echo "qargi: note: the exclude lines of the removed skills stay in $exclude_file (see above)" >&2
   fi
   # shellcheck disable=SC2086
   [ -z "$left" ] || echo "still installed$where: $(commas $left)"
@@ -235,13 +245,17 @@ for r in $runs; do
 done
 runs=$keep
 
+# a path the repository tracks is never written over: each skill path this run writes, and (as before) any tracked file under the skills or
+# project agents directory named after one of the skills, is refused with checkout-tracked-conflict before anything is written
 if [ -n "$exclude_file" ]; then
   pat=$(printf '%s|' $skills); pat=${pat%|}
+  want=()
   for r in $runs; do
+    for s in $skills; do want+=("${skdir[$r]}/$s"); done
     pagents=$(python3 "$here/lib/provider.py" layout "$r" project_agents_dir 2>/dev/null || true)
-    tracked=$(git -C "$proj" ls-files -- "${skdir[$r]}" ${pagents:+"$pagents"} | grep -E "(^|/)($pat)(/|\\.md\$)" || true)
-    [ -z "$tracked" ] || refuse "refusing: qargi paths are tracked in $proj; remove them from the repository first"
+    while IFS= read -r -d '' t; do want+=("$t"); done < <(git -C "$proj" ls-files -z -- "${skdir[$r]}" ${pagents:+"$pagents"} | grep -z -E "(^|/)($pat)(/|\\.md\$)" || true)
   done
+  [ ${#want[@]} -eq 0 ] || excl check "$proj" "${want[@]}" || { undo_conf; exit 1; }
 fi
 
 # the plan: every part this run installs, each path it writes and where it comes from (lib/install_record.py apply reads it)
@@ -311,12 +325,8 @@ echo "next: create the members that do the work, with names you choose, for exam
 echo "  qargi agent add worker --project NAME    (and reviewer: qargi agent add reviewer --project NAME)"
 
 if [ -n "$exclude_file" ]; then
-  mkdir -p "$(dirname "$exclude_file")"; touch "$exclude_file"
-  for r in $runs; do
-    for s in $skills; do
-      line=/${skdir[$r]#"$proj"/}/$s
-      grep -qx -F "$line" "$exclude_file" || printf '%s\n' "$line" >> "$exclude_file"
-    done
-  done
+  rels=()
+  for r in $runs; do for s in $skills; do rels+=("${skdir[$r]#"$proj"/}/$s"); done; done
+  [ ${#rels[@]} -eq 0 ] || excl add "$proj" "${rels[@]}" || exit 1
   echo "hidden from git via $exclude_file (local only, nothing committed)"
 fi
