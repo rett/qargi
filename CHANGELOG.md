@@ -20,6 +20,10 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - `qargi help` wraps its text without breaking a word at a hyphen: in `qargi help json`, whose name column widens with the longest kind name, `sign-ins` printed as `sign-` and `ins` on two lines. The manual page is unchanged.
+### Fixed
+- `qargi project remove` no longer stops now and then on a loaded host with `wait: pid N is not a child of this shell` when it removes the members' entries from `agents.json` (it said the entries could not be removed and left them there): the file without the project is read whole from jq, the read checked, before the first line is written, and no reader is waited for. A read that fails still stops the removal with `agents.json` as it was.
+- `qargi review check`, its take-in scrub and `qargi review apply` no longer refuse now and then on a loaded host with `could not list the patches of ...` (`wait: pid N is not a child of this shell`): the list of the patches is read whole, the read checked, before any is taken, and no reader is waited for. A listing that fails part way is still refused.
+- A take-in scrub declared as a list of words (`review.scrub` as an array) no longer fails now and then on a loaded host with `scrub: FAIL could not read review.scrub` (`wait: pid N is not a child of this shell`): the words are read whole, the read checked, before the command runs, and no reader is waited for. A read that fails part way still fails the scrub, and so does a word that holds a NUL character (which `qargi project validate` refuses already), where it was split in two.
 
 ## [0.3.20] - 2026-12-05
 

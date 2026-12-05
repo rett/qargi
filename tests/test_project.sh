@@ -1205,4 +1205,30 @@ $DA agent add jones --roles build --project lc >/dev/null 2>&1
 { [ -f "$CR/.claude/agents/jones.md" ] || [ -f "$CR/.claude/skills/../agents/jones.md" ]; } && ok "claude: a project member is still written into the checkout's agents directory, as before (its definition does not link agents)" || no "claude member location"
 lgo unlink lc >/dev/null 2>&1
 { [ ! -e "$CR/.claude/skills" ] && [ ! -e "$CD" ] && [ -d "$CRD/s1" ] && [ -f "$CM/b.md" ]; } && ok "claude: unlink with no resource named undoes every one that is linked" || no "claude unlink"
+
+# --- project remove writes agents.json back from jq's output read whole, its status checked before the first line is written
+RM=$T/rmrepo; git init -q -b main "$RM"; echo x > "$RM/README"; $G -C "$RM" add -A; $G -C "$RM" commit -q -m one
+lproj rmw "$RM" fakelink
+$DA agent add hob --roles build --project rmw >/dev/null 2>&1 || no "setup rmw: agent add"
+cp "$T/c/agents.json" "$T/agents.rmw"; jq 'del(.projects.rmw)' "$T/agents.rmw" > "$T/agents.without"
+# a jq that prints the first line of agents.json without the project and then fails (a read cut off) stops the removal: agents.json is as it was
+mkdir -p "$T/jqcut"
+printf '#!/usr/bin/env bash\nfor a; do [ "$a" = %s ] && { %q "$@" | head -n 1; exit 3; }; done\nexec %q "$@"\n' "'del(.projects[\$p])'" "$(command -v jq)" "$(command -v jq)" > "$T/jqcut/jq"
+chmod 755 "$T/jqcut/jq"
+tok=$($DA project remove rmw | tokp)
+out=$(PATH=$T/jqcut:$PATH $DA project remove rmw --plan "$tok" --approved "retire rmw" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "project remove stopped: the entries of the members in $T/c/agents.json could not be removed" <<<"$out" && cmp -s "$T/agents.rmw" "$T/c/agents.json" \
+  && [ -f "$T/c/projects/rmw.json" ] && [ -z "$(find "$T/c" -maxdepth 1 -name 'agents.json.tmp*')" ]; } \
+  && ok "project remove: a read of agents.json without the project that fails part way stops the removal; agents.json is as it was, no temporary file" \
+  || no "project remove, jq cut off: rc=$rc $out; $(cmp "$T/agents.rmw" "$T/c/agents.json" 2>&1)"
+# under load bash can lose the status of a process substitution that ends early, and a wait for it then fails ("not a child of this shell"): the removal
+# stopped with the entries left in agents.json. The fixture is a shell in which that status is always gone by the time it is waited for: a wait for one
+# pid, with no job of the shell running, first reaps every child (a plain wait). The removal waits for no reader, so it goes through.
+printf '%s\n' 'wait() { if [ $# = 1 ] && [ -z "$(jobs -p)" ]; then builtin wait; fi; builtin wait "$@"; }' > "$T/reap.sh"
+tok=$($DA project remove rmw | tokp)
+out=$(BASH_ENV=$T/reap.sh $DA project remove rmw --plan "$tok" --approved "retire rmw, again" 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q '^removed project rmw' <<<"$out" && cmp -s "$T/agents.without" "$T/c/agents.json" && [ ! -e "$T/c/projects/rmw.json" ] \
+  && [ -z "$(find "$T/c" -maxdepth 1 -name 'agents.json.tmp*')" ]; } \
+  && ok "project remove: a shell that has lost the status of a reader that ended early still removes the members' entries, every other line of agents.json written back byte for byte" \
+  || no "project remove, reaped reader: rc=$rc $out; $(cmp "$T/agents.without" "$T/c/agents.json" 2>&1)"
 exit $fail

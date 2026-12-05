@@ -97,19 +97,19 @@ scrub_trailer_hit() {
   done
   return 0
 }
-# patch_list VAR DIR -> VAR holds the regular files *.patch directly in DIR, sorted by the bytes of their names (find -print0 | LC_ALL=C sort -z, the order
-# review_check.py checks the numbering in, whatever the lead's locale; a name with a space or a line break in it stays one name); returns 1 when find or sort
-# fails: a list read in part, or not at all, is never taken for the whole (the caller refuses, with nothing changed)
+# patch_list VAR DIR -> VAR holds the regular files *.patch directly in DIR, sorted by the bytes of their names (LC_ALL=C sort -z, the order
+# review_check.py checks the numbering in, whatever the lead's locale; a name with a space or a line break in it stays one name); returns 1 when find, sort
+# or tr fails: a list read in part, or not at all, is never taken for the whole (the caller refuses, with nothing changed)
 patch_list() {
   local -n _pl=$1
-  local _p _fd _pid _rc=0
+  local _t _pre=$2/
   _pl=()
-  exec {_fd}< <(set -o pipefail; find "$2" -maxdepth 1 -name '*.patch' -type f -print0 | LC_ALL=C sort -z) || return 1
-  _pid=$!
-  while IFS= read -r -d '' _p; do _pl+=("$_p"); done <&"$_fd"
-  exec {_fd}<&-
-  wait "$_pid" || _rc=1
-  return "$_rc"
+  # the list is read whole by a command substitution whose status is checked before a name is taken: no reader is left to wait for (bash can lose the
+  # status of a process substitution that ends early, and its wait then fails with "not a child of this shell"). $(...) drops a NUL, so each name is
+  # printed alone (%f) and ended by a '/', the one byte besides NUL that no name holds; the names sort as the paths that share DIR's prefix would
+  _t=$(set -o pipefail; find "$2" -maxdepth 1 -name '*.patch' -type f -printf '%f\0' | LC_ALL=C sort -z | tr '\0' /) || return 1
+  [[ $2 != */ ]] || _pre=$2   # the path as find prints it below DIR
+  while [ -n "$_t" ]; do _pl+=("$_pre${_t%%/*}"); _t=${_t#*/}; done
 }
 # same_as_copy DIR LABEL -> the patches of DIR are the copy apply made before local verify ($AP/patches, $n of them) byte for byte: the same names, each file
 # the same; else it refuses (exit 1, nothing applied yet; the message ends with $VSTAY, what the refusal leaves of the verify). LABEL names DIR's output in the message.
@@ -219,14 +219,18 @@ scrub_in() {
   fi
   if [ -n "$SCRUB_CMD" ]; then
     # the command is read whole, each read checked, before it runs: a read that fails is a failed scrub, never a shorter or an empty command that passes
-    local ctype cfd cpid
+    local ctype words w
+    local -a wl=()
     ctype=$(jq -r 'type' <<<"$SCRUB_CMD" 2>/dev/null) || { echo "scrub: FAIL could not read review.scrub"; return 1; }
     if [ "$ctype" = array ]; then
-      # each word ends in its own NUL (.[] | (., NUL)): '.[], NUL' printed the words joined into one, ended by one NUL
-      exec {cfd}< <(jq -j '.[] | (., "\u0000")' <<<"$SCRUB_CMD" 2>/dev/null) || { echo "scrub: FAIL could not read review.scrub"; return 1; }
-      cpid=$!
-      mapfile -d '' -t cmd <&"$cfd"; exec {cfd}<&-
-      wait "$cpid" || { echo "scrub: FAIL could not read review.scrub"; return 1; }
+      # the words are read whole by a command substitution whose status is checked: no reader is left to wait for (bash can lose the status of a process
+      # substitution that ends early, and its wait then fails with "not a child of this shell"). $(...) drops a NUL, so each word is one line, its
+      # backslashes doubled and its line breaks written \n, which printf %b reads back; a word that holds a NUL (project validate refuses one) fails the scrub
+      words=$(jq -r '.[] | tostring | if (explode | any(. == 0)) then error("a word holds a NUL") else gsub("\\\\"; "\\\\") | gsub("\n"; "\\n") end' \
+        <<<"$SCRUB_CMD" 2>/dev/null && printf .) || { echo "scrub: FAIL could not read review.scrub"; return 1; }   # the dot keeps an empty last word
+      words=${words%.}; cmd=()
+      [ -z "$words" ] || mapfile -t wl <<<"${words%$'\n'}" || { echo "scrub: FAIL could not read review.scrub"; return 1; }
+      for w in "${wl[@]}"; do printf -v w '%b' "$w"; cmd+=("$w"); done
       # run by a fixed executable, the words its arguments: env takes a first word with a '=' in it for an assignment, runs nothing and exits 0
       cmd=(bash -c 'exec -- "$@"' _ "${cmd[@]}")
     else
