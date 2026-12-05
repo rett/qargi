@@ -1180,19 +1180,29 @@ release_finish_tail() {
   cut_next
 }
 # finish_resume_dests KEY -> before a finish that was cut off after its push is completed: origin's push addresses are the ones its plan covered (ctx.dest of the
-# record), and each holds what the finish pushed (finish_dests_have). Otherwise it fails with nothing changed: the release is not complete at every address its
+# record, compared through ctx.dest_fp: a record with ctx.dest and no ctx.dest_fp names none that binds, and is refused), and each holds what the finish pushed
+# (finish_dests_have). A record without ctx.dest (written before the push addresses were bound to the approval of a finish) names no addresses: RD_FRESH is then
+# set, and the plan of the completion shows the push addresses origin has now, each asked here, and its token covers them (release_finish_resume); origin's
+# release branch is not deleted (the record names no addresses its approval covered). A cut, whose approval did not see those addresses, does not cover that
+# completion: it takes a plan of its own. Otherwise it fails with nothing changed: the release is not complete at every address its
 # approval covered, and the next step is the lead's (push what is missing there, then run finish again).
+RD_FRESH=''
 finish_resume_dests() {
   local f bound bfp
-  f=$(intent_file "$1")
+  f=$(intent_file "$1"); RD_FRESH=''
   bound=$(jq -r 'if (.ctx.dest | type) == "string" then .ctx.dest else "-" end' "$f"); bfp=$(jq -r 'if (.ctx.dest_fp | type) == "string" then .ctx.dest_fp else "-" end' "$f")
   site_dest_read || fail "$SD_ERR"
-  [ "$bfp" = "$SD_FP" ] || fail "the interrupted finish of $VER pushed to origin at $(dest_show "$bound") (its record), and a push to origin goes to ${SD_SHOW:-nothing}$(dest_alike "$bound" "$SD_DEST") now: whether every address it pushed to took its push cannot be asked. Nothing was changed; set origin's push addresses back, or look at each address and then $(intent_remove_advice "$1")"
+  if [ "$bound" = - ]; then
+    [ -z "$CUT" ] || fail "the record of the interrupted finish of $VER does not name the push addresses its plan covered, so the cut does not cover its completion for the push addresses origin has now (${SD_SHOW:-none}): nothing was changed. Complete it with a plan of its own, which shows them: qargi release finish $VER${HOTFIX:+ --hotfix}"
+    RD_FRESH=1
+  else [ "$bfp" = "$SD_FP" ] || fail "the interrupted finish of $VER pushed to origin at $(dest_show "$bound") (its record), and a push to origin goes to ${SD_SHOW:-nothing}$(dest_alike "$bound" "$SD_DEST") now: whether every address it pushed to took its push cannot be asked. Nothing was changed; set origin's push addresses back, or look at each address and then $(intent_remove_advice "$1")"
+  fi
   finish_dests_have "$1" ${SD_RAW[@]+"${SD_RAW[@]}"} \
     || fail "the interrupted finish of $VER is not complete at every push address of origin: $FD_WHY. Nothing was changed: push what is missing there (or look at each address), then run qargi release finish $VER${HOTFIX:+ --hotfix} again"
 }
 # release_finish_resume -> a finish of VER that was cut off after its push (intent_probe said so): shows what is left, and with --plan and --approved
-# does it (release_finish_tail). The values are the record's, not the command line's; the plan token covers the record.
+# does it (release_finish_tail). The values are the record's, not the command line's; the plan token covers the record, and for a record that names no push
+# addresses (RD_FRESH) the push addresses origin has now too (SD_LINE).
 release_finish_resume() {
   local key=$KIND-$VER f tok
   f=$(intent_file "$key")
@@ -1202,11 +1212,12 @@ release_finish_resume() {
   rb0=$(jq -r '.ctx.rb0' "$f"); k1=$(jq -r '.ctx.k1' "$f"); k2=$(jq -r '.ctx.k2' "$f"); PUSHED=''; [ "$(jq -r '.pushed' "$f")" != true ] || PUSHED=1
   # the push addresses the plan of the finish covered and their fingerprint, for the deletion still to come (a record without the fingerprint names none that binds)
   PDEST=$(jq -r 'if (.ctx.dest | type) == "string" and (.ctx.dest_fp | type) == "string" then .ctx.dest else "-" end' "$f"); PFP=$(jq -r '.ctx.dest_fp // ""' "$f")
-  tok=$(jq -S -c 'del(.done)' "$f" | plan_token --basis "record:name" --verb "release finish" --target "$PROJ:$VER")
+  tok=$( { jq -S -c 'del(.done)' "$f"; [ -z "$RD_FRESH" ] || printf '%s\n' "$SD_LINE"; } | plan_token --basis "record:name${RD_FRESH:+ push-dest:name}" --verb "release finish" --target "$PROJ:$VER")
   echo "finish $KIND $VER of $PROJ was cut off$([ -n "$PUSHED" ] && echo ": origin holds the release (master, $second and the tag, asked just now)" || echo " (no origin)"); finishing it:"
   echo "  merge into: master (tag $VER), then the tag into $second; $([ -n "$PUSHED" ] && echo "push: yes, to origin/master, origin/$second and the tag $VER (origin holds them already)" || echo "push: no, master and $second stay local (no origin)")"
   echo "  master ${m0:0:7} -> ${nm:0:7}; $second ${s0:0:7} -> ${ns:0:7}; tag $VER ${tagsha:0:7}${KEEP:+; $BR is kept}$([ -n "$KEEP" ] || echo "; $BR is deleted")"
   echo "  steps already done: $(jq -r '.done | if length == 0 then "none" else join(", ") end' "$f")"
+  [ -z "$RD_FRESH" ] || echo "  push addresses: $SD_SHOW (the record of the interrupted finish does not name the push addresses its plan covered: these are origin's now, each asked just now and holding what the finish pushed; the approval covers them$([ -n "$KEEP" ] || [ -z "$rb0" ] || echo ", and origin/$BR is not deleted"))"
   [ -z "$FD_NOTE" ] || echo "  asked by their address, without the settings of remote origin (remote.origin.*: a proxy, an upload-pack program), which do not apply to them: $FD_NOTE"
   ! site_with_finish || echo "  then the site step of the cut $PLAN_ARG: build the site of $VER on $SITE_BR and push $SITE_BR to origin$([ -n "$PUSHED" ] || echo " (no origin: nothing is pushed)")"
   # as in the plan of the finish: the commits made with git that the deletions still to come take into the journal

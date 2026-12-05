@@ -103,4 +103,39 @@ out=$($F finish px --plan "$t2" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(rev "$R" develop)" = "$(rev "$O" develop)" ] && [ ! -e "$INTENT/app-feature-px.json" ] && ok "and the finish completes" || no "resume through origin's settings, apply: rc=$rc $out"
 git -C "$R" config --unset-all remote.origin.pushurl; git -C "$R" config --unset remote.origin.uploadpack; git -C "$R" config --unset remote.origin.receivepack
 git -C "$R" config remote.origin.url "$O"
+# --- the record of a finish cut off after its push that does not name the push addresses its plan covered (no ctx.dest, as a qargi before they were bound wrote
+# it) is completed with a plan of its own: the plan shows the push addresses origin has now, each asked and holding what the finish pushed, and its token covers
+# them; origin's release branch is not deleted, as the record names no addresses its approval covered
+rel_ready 0.6.0
+t=$($REL finish 0.6.0 | tok); m0=$(rev "$R" master)
+out=$(PUSH_MODE=lie $REL finish 0.6.0 --plan "$t" --approved go 2>&1); rc=$?
+RF=$INTENT/app-release-0.6.0.json
+[ $rc != 0 ] && [ -f "$RF" ] && jq 'del(.ctx.dest, .ctx.dest_fp)' "$RF" > "$T/x.json" && mv "$T/x.json" "$RF" || no "(setup) the cut-off finish of 0.6.0: rc=$rc $out"
+out=$($REL finish 0.6.0 2>&1); rc=$?; t2=$(tok <<<"$out")
+[ $rc = 0 ] && [ -n "$t2" ] && grep -q "was cut off" <<<"$out" \
+  && grep -qxF "  push addresses: '$O' (the record of the interrupted finish does not name the push addresses its plan covered: these are origin's now, each asked just now and holding what the finish pushed; the approval covers them, and origin/release/0.6.0 is not deleted)" <<<"$out" \
+  && ok "a cut-off finish whose record names no push addresses is planned for the push addresses origin has now, which the plan shows" || no "resume of a record without push addresses: rc=$rc $out"
+git clone -q --bare "$O" "$T/mirror.git"; git -C "$R" config remote.origin.pushurl "$T/mirror.git"
+out=$($REL finish 0.6.0 --plan "$t2" --approved go 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "plan-stale" <<<"$out" && [ "$(rev "$R" master)" = "$m0" ] && [ -f "$RF" ] \
+  && ok "its token covers those push addresses: with another push address (one that holds the push too) the completion is refused, nothing moved" || no "resume of a record without push addresses, address changed: rc=$rc $out"
+git -C "$R" config --unset remote.origin.pushurl
+t3=$($REL finish 0.6.0 2>&1 | tok); out=$($REL finish 0.6.0 --plan "$t3" --approved go 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(rev "$R" master)" = "$(rev "$O" refs/heads/master)" ] && [ "$(rev "$R" master)" != "$m0" ] && [ ! -e "$RF" ] && [ "$(rev "$O" refs/heads/release/0.6.0)" != none ] \
+  && grep -qF "note: the record of this finish does not name the push addresses of origin its plan covered: origin/release/0.6.0 is not deleted" <<<"$out" \
+  && ok "and with origin as the plan showed it the finish completes, leaving origin's release branch for the lead to delete" || no "resume of a record without push addresses, apply: rc=$rc $out"
+# the same for a feature finish whose record names no push addresses
+$F start fy >/dev/null 2>&1; commit_on feature/fy y1.txt; $F verify fy >/dev/null 2>&1
+t=$($F finish fy | tok); d0=$(rev "$R" develop)
+out=$(PUSH_MODE=lie $F finish fy --plan "$t" --approved go 2>&1); rc=$?
+FF=$INTENT/app-feature-fy.json
+[ $rc != 0 ] && [ -f "$FF" ] && jq 'del(.ctx.dest, .ctx.dest_fp)' "$FF" > "$T/x.json" && mv "$T/x.json" "$FF" || no "(setup) the cut-off finish of fy: rc=$rc $out"
+out=$($F finish fy 2>&1); rc=$?; t2=$(tok <<<"$out")
+[ $rc = 0 ] && [ -n "$t2" ] && grep -qxF "  push addresses: '$O' (the record of the interrupted finish does not name the push addresses its plan covered: these are origin's now, each asked just now and holding what the finish pushed; the approval covers them)" <<<"$out" \
+  && ok "a cut-off feature finish whose record names no push addresses is planned for the push addresses origin has now" || no "feature resume of a record without push addresses: rc=$rc $out"
+git -C "$R" config remote.origin.pushurl "$T/mirror.git"; git -C "$T/mirror.git" fetch -q "$O" "+refs/heads/*:refs/heads/*"
+out=$($F finish fy --plan "$t2" --approved go 2>&1); rc=$?; git -C "$R" config --unset remote.origin.pushurl
+[ $rc = 1 ] && grep -q "plan-stale" <<<"$out" && [ "$(rev "$R" develop)" = "$d0" ] && [ -f "$FF" ] && ok "its token covers them: with another push address the completion is refused" || no "feature resume, address changed: rc=$rc $out"
+t3=$($F finish fy 2>&1 | tok); out=$($F finish fy --plan "$t3" --approved go 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(rev "$R" develop)" = "$(rev "$O" develop)" ] && [ ! -e "$FF" ] && ok "and with origin as the plan showed it the feature finish completes" || no "feature resume of a record without push addresses, apply: rc=$rc $out"
 exit $fail

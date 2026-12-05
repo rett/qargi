@@ -431,18 +431,25 @@ marshal_dry() {
   echo "qargi: warning: the marshal could not be asked (status $rc); going on" >&2
 }
 # feat_resume_dests KEY -> before a finish that was cut off after its push is completed: origin's push addresses are the ones its plan covered (ctx.dest of the
-# record), and each holds what the finish pushed (finish_dests_have). Otherwise it fails with nothing changed.
+# record, compared through ctx.dest_fp: a record with ctx.dest and no ctx.dest_fp names none that binds, and is refused), and each holds what the finish pushed
+# (finish_dests_have). A record without ctx.dest (written before the push addresses were bound to the approval of a finish) names no addresses: RD_FRESH is then
+# set, and the plan of the completion shows the push addresses origin has now, each asked here, and its token covers them (feature_finish_resume); origin's
+# feature branch is not deleted. Otherwise it fails with nothing changed.
+RD_FRESH=''
 feat_resume_dests() {
   local f bound bfp
-  f=$(intent_file "$1")
+  f=$(intent_file "$1"); RD_FRESH=''
   bound=$(jq -r 'if (.ctx.dest | type) == "string" then .ctx.dest else "-" end' "$f"); bfp=$(jq -r 'if (.ctx.dest_fp | type) == "string" then .ctx.dest_fp else "-" end' "$f")
   origin_dest_read || fail "$OD_ERR"
-  [ "$bfp" = "$OD_FP" ] || fail "the interrupted finish of $NAME_ARG pushed to origin at $bound (its record), and a push to origin goes to ${OD_SHOW:-nothing}$(od_alike "$bound" "$OD_DEST") now: whether every address it pushed to took its push cannot be asked. Nothing was changed; set origin's push addresses back, or look at each address and then $(intent_remove_advice "$1")"
+  if [ "$bound" = - ]; then RD_FRESH=1
+  else [ "$bfp" = "$OD_FP" ] || fail "the interrupted finish of $NAME_ARG pushed to origin at $bound (its record), and a push to origin goes to ${OD_SHOW:-nothing}$(od_alike "$bound" "$OD_DEST") now: whether every address it pushed to took its push cannot be asked. Nothing was changed; set origin's push addresses back, or look at each address and then $(intent_remove_advice "$1")"
+  fi
   finish_dests_have "$1" ${OD_RAW[@]+"${OD_RAW[@]}"} \
     || fail "the interrupted finish of $NAME_ARG is not complete at every push address of origin: $FD_WHY. Nothing was changed: push what is missing there (or look at each address), then run qargi feature finish $NAME_ARG again"
 }
 # feature_finish_resume -> a finish of the feature that was cut off after its push (intent_probe said so): shows what is left, and with --plan and --approved
-# does it (feature_finish_tail). The values are the record's, not the command line's; the plan token covers the record.
+# does it (feature_finish_tail). The values are the record's, not the command line's; the plan token covers the record, and for a record that names no push
+# addresses (RD_FRESH) the push addresses origin has now too (OD_LINE).
 feature_finish_resume() {
   local key=feature-$NAME_ARG f tok
   f=$(intent_file "$key")
@@ -450,17 +457,18 @@ feature_finish_resume() {
   h=$(jq -r '.ctx.head' "$f"); KEEP=$(jq -r '.ctx.keep' "$f"); pushd=$(jq -r '.ctx.pushd' "$f"); pushwhy=$(jq -r '.ctx.pushwhy' "$f"); rdel=$(jq -r '.ctx.rdel' "$f"); k=$(jq -r '.ctx.k' "$f")
   # the push addresses the plan of the finish covered and their fingerprint, for the deletion still to come (a record without the fingerprint names none that binds)
   PDEST=$(jq -r 'if (.ctx.dest | type) == "string" and (.ctx.dest_fp | type) == "string" then .ctx.dest else "-" end' "$f"); PFP=$(jq -r '.ctx.dest_fp // ""' "$f")
-  tok=$(jq -S -c 'del(.done)' "$f" | tee "$PSF" | plan_token --basis "record:name" --verb "feature finish" --target "$PROJ:$NAME_ARG")
+  tok=$( { jq -S -c 'del(.done)' "$f"; [ -z "$RD_FRESH" ] || printf '%s\n' "$OD_LINE"; } | tee "$PSF" | plan_token --basis "record:name${RD_FRESH:+ push-dest:name}" --verb "feature finish" --target "$PROJ:$NAME_ARG")
   echo "finish feature $NAME_ARG of $PROJ was cut off$([ -n "$pushd" ] && echo ": origin holds the merge into develop (asked just now)" || echo " (develop was not to be pushed)"); finishing it:"
   echo "  merge into: develop; $([ -n "$pushd" ] && echo "push: yes, to origin/develop (origin holds the merge already)" || echo "push: no, develop stays local ($pushwhy)")"
   echo "  develop ${d0:0:7} -> ${MERGED:0:7}${KEEP:+; $BR is kept}$([ -n "$KEEP" ] || echo "; $BR is deleted")${rdel:+; origin/$BR is deleted (${rdel:0:7})}"
   echo "  steps already done: $(jq -r '.done | if length == 0 then "none" else join(", ") end' "$f")"
+  [ -z "$RD_FRESH" ] || echo "  push addresses: $OD_SHOW (the record of the interrupted finish does not name the push addresses its plan covered: these are origin's now, each asked just now and holding what the finish pushed; the approval covers them${rdel:+, and origin/$BR is not deleted})"
   [ -z "$FD_NOTE" ] || echo "  asked by their address, without the settings of remote origin (remote.origin.*: a proxy, an upload-pack program), which do not apply to them: $FD_NOTE"
   # as in the plan of the finish: the commits made with git that the deletions still to come take into the journal
   [ -n "$KEEP" ] || intent_marked "$key" branch || [ "$(sha_of "$BR")" != "$h" ] || journal_reach_plan local "refs/heads/$BR" "$h"
   [ -z "$rdel" ] || journal_reach_plan remote "refs/heads/$BR" "$rdel"
   if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG --plan $tok --approved \"...\")"; [ -n "$DRY_RUN" ] || exit 0; fi
-  [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "record" feat_resume_checks
+  [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "record${RD_FRESH:+ push-dest}" feat_resume_checks
   need_plan "$tok"
   feat_resume_checks
   hold_begin "$NAME_ARG"
