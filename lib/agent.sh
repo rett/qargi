@@ -482,7 +482,7 @@ put_file() { # rendered-json file project: the render's bytes, replacing whateve
     *) repo=$(repo_path "$3" 2>/dev/null) || repo=''
        if [ -n "$repo" ]; then case $f in "$repo"/*) base=$repo;; esac; fi;;
   esac
-  [ -n "$base" ] || die "$f is neither in the checkout of $3 nor in qargi's own directories; nothing was written"
+  [ -n "$base" ] || fail "$f is neither in the checkout of $3 nor in qargi's own directories; nothing was written"
   mkdir -p "$base"
   jq -j .content <<<"$r" | apy put "$base" "$f" || exit 1
 }
