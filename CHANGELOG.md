@@ -11,6 +11,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The refusal catalogue holds seven more live codes of those rules, each exit 1 with its sites: `research-source-unreachable`, and for the pack library `origin-none`, `origin-unconfirmed`, `origin-unreachable`, `library-drift`, `library-local-fork` and `library-unapproved`. `tests/test_refusals.py` checks that every code of these classes is live and lists the verbs that raise it.
 - Six draft JSON kinds are registered in `lib/kinds/` ahead of the verbs that will print them, so `qargi help json KIND` shows their fields: `qargi-capability`, `qargi-capability-list`, `qargi-research-report`, `qargi-packs-outdated`, `qargi-skill-check` and `qargi-checkout-inventory`. No verb of this build prints them, and as drafts they have no fixtures until they are pinned.
 
+### Fixed
+- `qargi help` wraps its text without breaking a word at a hyphen: in `qargi help json`, whose name column widens with the longest kind name, `sign-ins` printed as `sign-` and `ins` on two lines. The manual page is unchanged.
+
 ## [0.3.20] - 2026-12-05
 
 ### Fixed
