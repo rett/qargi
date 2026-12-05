@@ -55,6 +55,9 @@ class Scratch(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, True)
+        cwd = os.getcwd()                    # a test works in its own directory: a run directory above the caller's is a member run
+        os.chdir(self.tmp)
+        self.addCleanup(os.chdir, cwd)
         self.work = os.path.join(self.tmp, "work")
         os.mkdir(self.work)
 
@@ -662,6 +665,52 @@ class LocalDir(Scratch):
 
 
 # ------------------------------------------------------------------------------------------------- the command line
+
+class MemberRun(Scratch):
+    """The native refusal of a member run is at each entry point of the library, before anything is judged, looked up, started or
+    made: a caller in-process gets it as well as the command line."""
+
+    def setUp(self):
+        super().setUp()
+        self.started = []
+        p = mock.patch.object(PO.subprocess, "Popen", side_effect=lambda *a, **k: self.started.append(a) or self.fail("a process started"))
+        p.start()
+        self.addCleanup(p.stop)
+        self.lookups = []
+        self.transport = PO.HttpsTransport(resolve=lambda *a, **k: self.lookups.append(a) or self.fail("the host was looked up"))
+        os.mkdir(self.path("src"))
+
+    def calls(self):
+        yield PO.acquire_git, (URL,), dict(ref="main", stage=self.path("stage"), verb=VERB, name=NAME, transport=self.transport,
+                                             work_parent=self.work)
+        yield PO.ls_remote, (URL, "main"), dict(verb=VERB, name=NAME, transport=self.transport, work_parent=self.work)
+        yield PO.acquire_dir, (self.path("src"),), dict(stage=self.path("stage"), verb=VERB)
+
+    def all_refused(self):
+        for fn, a, kw in self.calls():
+            with self.subTest(fn=fn.__name__):
+                self.assertRefused("member-lead-verb", {}, fn, *a, **kw)
+        self.assertEqual((self.started, self.lookups), ([], []))
+        self.assertFalse(os.path.lexists(self.path("stage")))
+        self.assertEqual(os.listdir(self.work), [])
+
+    def test_the_variable_of_a_member_run(self):
+        with mock.patch.dict(os.environ, {"QARGI_MEMBER_RUN": "1"}):
+            self.all_refused()
+
+    def test_a_working_directory_inside_a_run(self):
+        run = self.path("run")
+        os.makedirs(os.path.join(run, "clone"))
+        for n in ("ability", "refs.before"):
+            open(os.path.join(run, n), "w").close()
+        os.chdir(os.path.join(run, "clone"))
+        self.all_refused()
+
+    def test_a_check_that_cannot_be_made_refuses(self):
+        import marshal_refs
+        with mock.patch.object(marshal_refs, "in_member_run", side_effect=OSError("no")):
+            self.all_refused()
+
 
 class Cli(Scratch):
     def run_cli(self, *args, env=None):

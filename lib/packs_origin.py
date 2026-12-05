@@ -35,7 +35,8 @@ that is not a rule (git missing, a ref or commit the origin does not hold, a sou
 A refusal or a failure leaves no stage behind; the private work directory is always removed.
 
 Library: check_url, check_ref, check_commit, check_path, git_env, acquire_git, acquire_dir, ls_remote (each raises Refused or
-OriginError). Command line (python3 -I; refused in a member run, before anything else, with member-lead-verb):
+OriginError). acquire_git, acquire_dir and ls_remote first refuse a member run (require_lead: member-lead-verb, exit 2), before
+anything is judged, looked up, started or made; so does the command line, before it reads its arguments:
 
   packs_origin.py acquire --verb VERB --name NAME --url URL [--ref REF | --commit SHA] [--path SUB] --stage DIR
   packs_origin.py acquire-dir --verb VERB --source DIR [--path SUB] --stage DIR
@@ -110,6 +111,21 @@ class OriginError(Exception):
 
 
 Origin = collections.namedtuple("Origin", "url host port")
+
+
+# ---------------------------------------------------------------------------------------------------------------- who may
+
+def require_lead():
+    """Refused member-lead-verb in a member run (QARGI_MEMBER_RUN, or a working directory inside a run directory: the test of
+    marshal_refs.in_member_run that `packs member-skills` uses). A test that cannot be made refuses too. Every entry point of the
+    library calls it first, before anything is judged, looked up, started or made."""
+    try:
+        import marshal_refs
+        member = marshal_refs.in_member_run()
+    except Exception:  # noqa: BLE001  a test that cannot be made refuses
+        member = True
+    if member:
+        raise Refused("member-lead-verb", [])
 
 
 # ---------------------------------------------------------------------------------------------------------------- the inputs
@@ -402,6 +418,7 @@ def ls_remote(url, ref, *, verb, name, transport=None, limits=LIMITS, work_paren
     """{ref, ref_name, ref_kind, commit} of ref (default HEAD) at the origin: ref as given, ref_name the full name the origin holds;
     ref_name, ref_kind and commit are None when it does not hold it. Refused origin-unreachable when it does not answer. The inputs are
     judged first, as for acquire_git."""
+    require_lead()
     origin = check_url(url, verb)
     ref = check_ref("HEAD" if ref is None else ref, verb)
     transport = transport or HttpsTransport()
@@ -463,6 +480,7 @@ def acquire_git(url, *, ref=None, commit=None, path="", stage, verb, name, trans
     """Fetch ref (default HEAD) or the pinned commit of the origin into a private bare store, judge the listing of path, then write
     its files into stage (a directory this makes; it must not exist). The result: see the module's text. Refused or OriginError
     otherwise, with no stage left behind."""
+    require_lead()
     if ref is not None and commit is not None:
         raise ValueError("give a ref or a commit, not both")
     origin = check_url(url, verb)
@@ -609,6 +627,7 @@ def _entry_kind(st):
 def acquire_dir(source, *, path="", stage, verb, limits=LIMITS):
     """Judge the directory (or file) source/path as a whole, then copy its files into stage (a directory this makes; it must not
     exist). The result: see the module's text. Refused or OriginError otherwise, with no stage left behind."""
+    require_lead()
     sub = check_path(path, verb)
     if os.path.lexists(stage):
         raise OriginError("the stage %s exists already" % stage)
@@ -760,23 +779,11 @@ def _usage(msg=None):
     return 2
 
 
-def _member_refusal():
-    """The exit status of the native refusal of a member run (before anything else), or None when this is not one."""
-    import refusal
-    try:
-        import marshal_refs
-        member = marshal_refs.in_member_run()
-    except Exception:  # noqa: BLE001  a test that cannot be made refuses
-        sys.stderr.write("qargi: could not tell whether this is a member run; refused before anything was fetched or read\n")
-        return 2
-    if member:
-        return refusal.refuse("member-lead-verb", [])
-    return None
-
-
 def _refuse(e):
     """Print the refusal e and return its exit status. A literal refusal.refuse("CODE", ...) for each code (the catalogue's lint reads them)."""
     import refusal
+    if e.code == "member-lead-verb":
+        return refusal.refuse("member-lead-verb", e.pairs)
     if e.code == "import-url-form":
         return refusal.refuse("import-url-form", e.pairs)
     if e.code == "import-path-form":
@@ -794,9 +801,10 @@ def main(argv=None):
     if not argv or argv[0] not in OPTIONS:
         return _usage()
     verb_cmd, rest = argv[0], argv[1:]
-    rc = _member_refusal()
-    if rc is not None:
-        return rc
+    try:
+        require_lead()                       # before the arguments are read
+    except Refused as e:
+        return _refuse(e)
     opts = {}
     while rest:
         flag = rest.pop(0)
