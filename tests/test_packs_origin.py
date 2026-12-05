@@ -46,7 +46,7 @@ class LocalTransport:
         self.path = path
         self.calls = 0
 
-    def remote(self, origin, verb, name):
+    def remote(self, origin, verb, name, run):
         self.calls += 1
         return self.path, ["protocol.file.allow=always"]
 
@@ -202,13 +202,8 @@ class Inputs(Scratch):
                                    name=NAME, transport=t, work_parent=self.work)
         mixed = PO.HttpsTransport(resolve=lambda *a, **k: [(0, 0, 0, "", ("192.0.2.1", 443)), (0, 0, 0, "", ("10.0.0.1", 443)),
                                                            (0, 0, 0, "", ("8.8.8.8", 443))])
-        self.assertRefused("import-url-form", {"part": "host"}, mixed.remote, PO.check_url(URL, VERB), VERB, NAME)
+        self.assertRefused("import-url-form", {"part": "host"}, mixed.remote, PO.check_url(URL, VERB), VERB, NAME, None)
         self.assertEqual(self.started, [])
-
-    def test_a_public_host_is_pinned_to_the_addresses_checked(self):
-        t = PO.HttpsTransport(resolve=lambda *a, **k: [(0, 0, 0, "", ("8.8.8.8", 443)), (0, 0, 0, "", ("2001:4860:4860::8888", 443, 0, 0))])
-        remote, extra = t.remote(PO.check_url(URL, VERB), VERB, NAME)
-        self.assertEqual((remote, extra), (URL, ["http.curloptResolve=forge.example:443:[2001:4860:4860::8888],8.8.8.8"]))
 
     def test_a_host_that_does_not_resolve_is_unreachable(self):
         def fail(*a, **k):
@@ -358,7 +353,11 @@ class Hostile(Scratch):
 
 
 class Auth401(http.server.BaseHTTPRequestHandler):
+    hosts = None                             # a list a test gives: the Host header of every request is put in it
+
     def do_GET(self):
+        if self.hosts is not None:
+            self.hosts.append(self.headers.get("Host"))
         self.send_response(401)
         self.send_header("WWW-Authenticate", 'Basic realm="x"')
         self.send_header("Content-Length", "0")
@@ -374,7 +373,7 @@ class HttpTransport:
     def __init__(self, url):
         self.url = url
 
-    def remote(self, origin, verb, name):
+    def remote(self, origin, verb, name, run):
         return self.url, ["protocol.http.allow=always"]
 
 
@@ -399,6 +398,84 @@ class Credential(Hostile):
                                name=NAME, transport=HttpTransport(self.url), work_parent=self.work)
         self.assertEqual(self.marked(), [])
         self.assertFalse(os.path.lexists(self.path("stage")))
+
+
+class PinnedLoopback(PO.HttpsTransport):
+    """The production pinning (HttpsTransport.pinned: the git and transport checks and the configuration) on a name that does not
+    resolve, pinned to the loopback server. Only the public-address rule is left out, and the scheme is http: no certificate here."""
+
+    def __init__(self, port):
+        super().__init__()
+        self.port = port
+
+    def remote(self, origin, verb, name, run):
+        loop = PO.Origin("http://forge.invalid:%d/r.git" % self.port, "forge.invalid", self.port)
+        url, extra = self.pinned(loop, ["127.0.0.1"], verb, name, run)
+        return url, extra + ["protocol.http.allow=always"]
+
+
+class Pinning(Scratch):
+    """git connects to the addresses that were checked, whatever the name resolves to when git looks it up; a git that cannot pin
+    is refused before it is asked anything."""
+
+    def setUp(self):
+        super().setUp()
+        self.hosts = []
+        handler = type("Recording", (Auth401,), {"hosts": self.hosts})
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.port = self.server.server_address[1]
+
+    def test_the_configuration_names_every_checked_address(self):
+        self.assertEqual(PO.pin_config("forge.example", 443, ["2001:4860:4860::8888", "8.8.8.8"]),
+                         "http.curloptResolve=forge.example:443:[2001:4860:4860::8888],8.8.8.8")
+
+    def test_git_connects_to_the_pinned_address(self):
+        """forge.invalid resolves nowhere: the server sees the request only because git honours the pin."""
+        self.assertRefused("origin-unreachable", {}, PO.ls_remote, URL, "main", verb=VERB, name=NAME, transport=PinnedLoopback(self.port),
+                           work_parent=self.work)
+        self.assertTrue(self.hosts, "git did not connect to the pinned address")
+        self.assertEqual(set(self.hosts), {"forge.invalid:%d" % self.port})
+
+    def fake_git(self, version="2.36.1", exec_path=None):
+        calls = self.path("calls")
+        fake = script(self.path("fake-git"), 'for a; do last=$a; done\necho "$*" >> "%s"\ncase "$last" in\n'
+                                             '  version) echo "git version %s"; exit 0;;\n  --exec-path) echo "%s"; exit 0;;\nesac\nexit 1'
+                      % (calls, version, exec_path or os.path.dirname(subprocess.run([REAL_GIT, "--exec-path"], capture_output=True,
+                                                                                      text=True).stdout.strip() + "/x")))
+        return fake, calls
+
+    def assert_refused_before_the_origin(self, fake, calls):
+        t = PO.HttpsTransport(resolve=lambda *a, **k: [(0, 0, 0, "", ("8.8.8.8", 443))])
+        with mock.patch.object(PO, "trusted_git", return_value=fake):
+            for fn, a, kw in ((PO.ls_remote, (URL, "main"), {}), (PO.acquire_git, (URL,), {"ref": "main", "stage": self.path("stage")})):
+                with self.assertRaises(PO.OriginError):
+                    fn(*a, verb=VERB, name=NAME, transport=t, work_parent=self.work, **kw)
+        with open(calls) as f:
+            asked = f.read()
+        self.assertIn(" version", asked)
+        self.assertNotIn(" ls-remote ", asked)
+        self.assertNotIn(" fetch ", asked)
+        self.assertFalse(os.path.lexists(self.path("stage")))
+
+    def test_a_git_older_than_2_37_is_refused(self):
+        self.assert_refused_before_the_origin(*self.fake_git(version="2.36.1"))
+
+    def test_a_version_that_cannot_be_read_is_refused(self):
+        self.assert_refused_before_the_origin(*self.fake_git(version="unknown"))
+
+    def test_a_git_without_its_https_transport_is_refused(self):
+        empty = self.path("empty-exec")
+        os.mkdir(empty)
+        self.assert_refused_before_the_origin(*self.fake_git(version="2.56.1", exec_path=empty))
+
+    def test_the_versions_that_pin(self):
+        for text, ok in (("git version 2.37.0", True), ("git version 2.56.1", True), ("git version 3.0.0", True),
+                         ("git version 2.37.0.windows.1", True), ("git version 2.36.9", False), ("git version 1.99.0", False),
+                         ("", False), ("git version x", False)):
+            self.assertEqual(PO.version_pins(text), ok, text)
 
 
 # ------------------------------------------------------------------------------------------------- the tree is judged first

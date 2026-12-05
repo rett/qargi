@@ -9,7 +9,7 @@ Everything a source says is untrusted until the owner approves the review of wha
   `..`, no `.lock`. Commit: 40 hex digits. Path in the source: relative, no `..`, no component starting with `-`, no control
   character (`.` and empty components are dropped). A source that needs a credential is not supported.
 - The host must resolve to public addresses only, and git is pinned to the addresses that were checked (http.curloptResolve), so a
-  second lookup cannot lead it elsewhere. That is the transport of production (HttpsTransport); a caller may inject another one in
+  second lookup cannot lead it elsewhere; a git that cannot pin (older than 2.37, or without git-remote-https) is refused first. That is the transport of production (HttpsTransport); a caller may inject another one in
   code (the tests serve a local bare repository through one): there is no environment variable or file:// URL that does it.
 - Every git process is the absolute git found on the trusted search path (procenv.DEFAULT_PATH, never the caller's PATH), with an
   environment built from nothing (procenv.child_env with inherit=False, and PATH the same trusted path: the caller's
@@ -220,15 +220,30 @@ def _too_large(verb, limit, found, most):
 
 # ---------------------------------------------------------------------------------------------------------------- the transport
 
+PIN_VERSION = (2, 37)                 # the first git whose http.curloptResolve reaches its transport
+
+
+def version_pins(text):
+    """True when the output of git's version command names a version of at least PIN_VERSION; a text that cannot be read is False."""
+    m = re.match(r"^git version ([0-9]+)\.([0-9]+)(?:\.|$)", text.strip())
+    return bool(m) and (int(m.group(1)), int(m.group(2))) >= PIN_VERSION
+
+
+def pin_config(host, port, addrs):
+    """The configuration that makes git's https transport connect to addrs (and nothing else) for host:port."""
+    return "http.curloptResolve=%s:%d:%s" % (host, port, ",".join("[%s]" % a if ":" in a else a for a in addrs))
+
+
 class HttpsTransport:
-    """The transport of production: the host resolves to public addresses only, and git is pinned to them. resolve is
-    socket.getaddrinfo unless a caller gives another (the tests do)."""
+    """The transport of production: the host resolves to public addresses only (addresses), and git is pinned to them (pinned).
+    resolve is socket.getaddrinfo unless a caller gives another (the tests do). The interface of a transport:
+    remote(origin, verb, name, run) -> (the URL git fetches, the configuration it adds to HARDENING); run is the _Git of the operation."""
 
     def __init__(self, resolve=None):
         self.resolve = resolve or socket.getaddrinfo
 
-    def remote(self, origin, verb, name):
-        """(the URL git fetches, the configuration it adds to HARDENING)."""
+    def addresses(self, origin, verb, name):
+        """The sorted addresses origin.host resolves to, each a public one; else Refused (unreachable, or the host's form)."""
         try:
             infos = self.resolve(origin.host, origin.port, type=socket.SOCK_STREAM)
         except (OSError, UnicodeError):
@@ -239,8 +254,27 @@ class HttpsTransport:
         for a in addrs:
             if not public_address(a):
                 raise _url_refused(verb, "host")
-        pinned = ",".join("[%s]" % a if ":" in a else a for a in addrs)
-        return origin.url, ["http.curloptResolve=%s:%d:%s" % (origin.host, origin.port, pinned)]
+        return addrs
+
+    def pinned(self, origin, addrs, verb, name, run):
+        """(origin.url, [the pin]) once this git is shown to pin: version PIN_VERSION or later, with its https transport (git-remote-https
+        in its exec path). A git that cannot pin would look the name up again and could connect elsewhere: OriginError, before it is
+        asked anything of the origin."""
+        rc, out, _ = run(["version"], run.limits.local_seconds, store=False)
+        text = _read(out, 200).decode("utf-8", "replace") if rc == 0 else ""
+        if not version_pins(text):
+            raise OriginError("git %d.%d or newer is needed to keep it to the checked addresses (this one says: %s)"
+                              % (PIN_VERSION + (text.strip()[:60] or "nothing",)))
+        rc, out, _ = run(["--exec-path"], run.limits.local_seconds, store=False)
+        exec_path = _read(out, 4096).decode("utf-8", "replace").strip() if rc == 0 else ""
+        helper = os.path.join(exec_path, "git-remote-https")
+        if not exec_path or not os.path.isabs(exec_path) or not (os.path.isfile(helper) and os.access(helper, os.X_OK)):
+            raise OriginError("git has no https transport (git-remote-https) to pin to the checked addresses")
+        return origin.url, [pin_config(origin.host, origin.port, addrs)]
+
+    def remote(self, origin, verb, name, run):
+        """(the URL git fetches, the configuration it adds to HARDENING): the checked addresses first, then the pin."""
+        return self.pinned(origin, self.addresses(origin, verb, name), verb, name, run)
 
 
 NAT64 = ipaddress.ip_network("64:ff9b::/96")         # the well-known prefix: the last 32 bits are an IPv4 address
@@ -314,7 +348,7 @@ class _Timeout(Exception):
 class _Git:
     """Runs git in the private work directory: output into files there, a time limit, a file size limit, its own process group."""
 
-    def __init__(self, work, extra, limits):
+    def __init__(self, work, limits):
         self.git = trusted_git()
         self.work = work
         self.home = os.path.join(work, "home")
@@ -323,7 +357,7 @@ class _Git:
         for d in (self.home, self.cwd):
             os.mkdir(d, 0o700)
         self.env = git_env(self.home, work)
-        self.config = list(HARDENING) + list(extra)
+        self.config = list(HARDENING)           # and what the transport adds
         self.limits = limits
         self.n = 0
 
@@ -424,8 +458,9 @@ def ls_remote(url, ref, *, verb, name, transport=None, limits=LIMITS, work_paren
     transport = transport or HttpsTransport()
     work = tempfile.mkdtemp(prefix="qargi-origin.", dir=work_parent)
     try:
-        remote, extra = transport.remote(origin, verb, name)
-        run = _Git(work, extra, limits)
+        run = _Git(work, limits)
+        remote, extra = transport.remote(origin, verb, name, run)
+        run.config += list(extra)
         try:
             ok, got = _remote_ref(lambda a, t: run(a, t, store=False), remote, ref, limits.remote_seconds)
         except _Timeout:
@@ -495,8 +530,9 @@ def acquire_git(url, *, ref=None, commit=None, path="", stage, verb, name, trans
     work = tempfile.mkdtemp(prefix="qargi-origin.", dir=work_parent)
     made = False
     try:
-        remote, extra = transport.remote(origin, verb, name)
-        run = _Git(work, extra, limits)
+        run = _Git(work, limits)
+        remote, extra = transport.remote(origin, verb, name, run)
+        run.config += list(extra)
         unreachable = Refused("origin-unreachable", [("verb", verb), ("name", name)])
         rc, _, err = run(["init", "--bare", "--quiet", "--template=", run.store], limits.local_seconds, store=False)
         if rc != 0:
