@@ -24,9 +24,10 @@ Everything a source says is untrusted until the owner approves the review of wha
   on) and written to the stage, with the executable bit taken from the tree mode.
 - A local directory goes through the same confinement: the walk opens nothing by following a link (lstat, O_NOFOLLOW, relative to
   the directory already opened), accepts only directories and regular files of one link, the same limits and the same names, and
-  reads a file only when it is still the one judged (device, inode, size, one link). The directory given is followed; nothing below
-  it is. A `.git` at the top of the directory (the checkout of a repository the owner fetched) is skipped and named in `skipped`;
-  one further down refuses the source as a gitlink.
+  reads a file only when it is still the one judged (device, inode, size, one link). The directory that holds the source is opened
+  as given; the source itself and every component of --path are opened from it without following a link, and none of them may be
+  named `.git`. A `.git` directory or file at the top of the source (the checkout of a repository the owner fetched) is skipped,
+  unread, and named in `skipped`; a `.git` of any other type, or one further down, refuses the source.
 
 Refusals (lib/refusals.json): import-url-form, import-path-form, import-tree-entry, import-too-large, origin-unreachable (the
 catalogue names no part for the path of a URL, so a bad one is reported as part `host`; an entry named `.git` is entry `gitlink`,
@@ -667,23 +668,25 @@ def acquire_dir(source, *, path="", stage, verb, limits=LIMITS):
     sub = check_path(path, verb)
     if os.path.lexists(stage):
         raise OriginError("the stage %s exists already" % stage)
-    try:
-        fd = os.open(source, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)   # the source the owner gave is followed; nothing below it is
+    top = os.path.abspath(source)
+    base = os.path.basename(top)
+    if not base:
+        raise OriginError("the source is a directory of its own, not /")
+    try:   # the directory that holds the source is the trusted descriptor: the source and everything below it are opened from it, nothing followed
+        fd = os.open(os.path.dirname(top), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     except OSError as e:
-        raise OriginError("cannot open the source: %s" % (e.strerror or e))
+        raise OriginError("cannot open the directory of the source: %s" % (e.strerror or e))
     fds = [fd]
     made = False
     try:
-        st = os.fstat(fd)
-        parts = sub.split("/") if sub else []
-        name = os.path.basename(os.path.normpath(source))
-        for i, p in enumerate(parts):              # the path in the source, one component at a time, nothing followed
-            if not stat.S_ISDIR(st.st_mode):
-                raise OriginError("the source holds no path %s" % sub)
+        parts = [base] + (sub.split("/") if sub else [])
+        for i, p in enumerate(parts):              # the source, then the path in it, one component at a time, nothing followed
+            if _git_name(p):                       # a repository's own directory is never what is selected
+                raise Refused("import-tree-entry", [("verb", verb), ("entry", "gitlink")])
             try:
                 st = os.stat(p, dir_fd=fds[-1], follow_symlinks=False)
             except FileNotFoundError:
-                raise OriginError("the source holds no path %s" % sub)
+                raise OriginError("the source holds no path %s" % sub if i else "no such source")
             if stat.S_ISLNK(st.st_mode):
                 raise Refused("import-tree-entry", [("verb", verb), ("entry", "symbolic-link")])
             if stat.S_ISDIR(st.st_mode):
@@ -692,18 +695,17 @@ def acquire_dir(source, *, path="", stage, verb, limits=LIMITS):
                     raise OriginError("the source changed while it was read")
             elif i != len(parts) - 1:
                 raise OriginError("the source holds no path %s" % sub)
-            name = p
+        name = parts[-1]
         plan, skipped = [], []
         if stat.S_ISDIR(st.st_mode):
             _walk(fds[-1], "", plan, skipped, verb, limits, [0])
-            opener = fds[-1]
         else:                                      # a source that is one file (a tool's JSON): judged as an entry of its own
             kind = _entry_kind(st)
             if kind:
                 raise Refused("import-tree-entry", [("verb", verb), ("entry", kind)])
             check_entry(name, verb)
             plan.append((name, st.st_dev, st.st_ino, st.st_size, bool(st.st_mode & 0o100)))
-            opener = fds[-1] if parts else None
+        opener = fds[-1]                           # the directory the plan's paths are relative to
         total = sum(e[3] for e in plan)
         if len(plan) > limits.files:
             raise _too_large(verb, "files", len(plan), limits.files)
@@ -714,7 +716,7 @@ def acquire_dir(source, *, path="", stage, verb, limits=LIMITS):
         made = True
         files, execs = {}, []
         for rel, dev, ino, size, exe in sorted(plan):
-            data = _read_below(opener, rel, dev, ino, size) if opener is not None else _read_open(fd, dev, ino, size)
+            data = _read_below(opener, rel, dev, ino, size)
             files[rel] = _write(stage, rel, data, 0o755 if exe else 0o644)
             if exe:
                 execs.append(rel)
@@ -737,11 +739,14 @@ def _walk(dfd, rel, plan, skipped, verb, limits, seen):
         if seen[0] > WALK_MAX:
             raise _too_large(verb, "files", max(len(plan), limits.files + 1), limits.files)
         r = rel + "/" + n if rel else n
-        if not rel and _git_name(n):
-            skipped.append(n)               # the repository of a checkout the owner fetched: not part of the pack, never read
-            continue
-        check_entry(r, verb)
         st = os.stat(n, dir_fd=dfd, follow_symlinks=False)
+        if not rel and _git_name(n) and (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):
+            skipped.append(n)               # the repository (or the gitdir file) of a checkout the owner fetched: not part of the pack, never read
+            continue
+        kind = None if stat.S_ISDIR(st.st_mode) else _entry_kind(st)
+        if kind:                            # the type first: a link named .git is a link
+            raise Refused("import-tree-entry", [("verb", verb), ("entry", kind)])
+        check_entry(r, verb)
         if stat.S_ISDIR(st.st_mode):
             sub = os.open(n, NOFOLLOW_DIR, dir_fd=dfd)
             try:
@@ -751,9 +756,6 @@ def _walk(dfd, rel, plan, skipped, verb, limits, seen):
             finally:
                 os.close(sub)
             continue
-        kind = _entry_kind(st)
-        if kind:
-            raise Refused("import-tree-entry", [("verb", verb), ("entry", kind)])
         plan.append((r, st.st_dev, st.st_ino, st.st_size, bool(st.st_mode & 0o100)))
 
 

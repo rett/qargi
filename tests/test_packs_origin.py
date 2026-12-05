@@ -719,6 +719,40 @@ class LocalDir(Scratch):
         os.makedirs(os.path.join(self.src, "scripts", ".git"))
         self.refused("gitlink")
 
+    def test_a_source_that_is_a_link_is_refused(self):
+        """The source itself is opened without following a link, through its directory: a link supplies nothing."""
+        os.symlink(self.src, self.path("dir-link"))
+        os.symlink(os.path.join(self.src, "SKILL.md"), self.path("file-link"))
+        for link in ("dir-link", "file-link"):
+            with self.subTest(link=link):
+                self.assertRefused("import-tree-entry", {"entry": "symbolic-link"}, PO.acquire_dir, self.path(link), stage=self.path("stage"),
+                                   verb=VERB)
+        self.assertFalse(os.path.lexists(self.path("stage")))
+
+    def test_a_selected_component_named_git_is_refused(self):
+        """The repository of a checkout is never selected: not by --path, not as the source, not below the top."""
+        os.makedirs(os.path.join(self.src, ".git", "hooks"))
+        with open(os.path.join(self.src, ".git", "config"), "w") as f:
+            f.write("[core]\n")
+        os.makedirs(os.path.join(self.src, "scripts", ".GIT"))
+        for path in (".git", ".git/config", ".git/hooks", "scripts/.GIT", "./.git"):
+            with self.subTest(path=path):
+                self.assertRefused("import-tree-entry", {"entry": "gitlink"}, self.take, path=path)
+        self.assertRefused("import-tree-entry", {"entry": "gitlink"}, PO.acquire_dir, os.path.join(self.src, ".git"),
+                           stage=self.path("stage"), verb=VERB)
+        self.assertFalse(os.path.lexists(self.path("stage")))
+
+    def test_a_top_level_git_is_skipped_only_when_it_is_a_directory_or_a_file(self):
+        os.symlink(self.tmp, os.path.join(self.src, ".git"))
+        self.refused("symbolic-link")
+        os.unlink(os.path.join(self.src, ".git"))
+        os.mkfifo(os.path.join(self.src, ".git"))
+        self.refused("special-file")
+        os.unlink(os.path.join(self.src, ".git"))
+        with open(os.path.join(self.src, ".git"), "w") as f:
+            f.write("gitdir: elsewhere\n")              # the file of a linked worktree
+        self.assertEqual(self.take()["skipped"], [".git"])
+
     def test_a_path_through_a_link_is_refused(self):
         os.symlink("scripts", os.path.join(self.src, "alias"))
         self.assertRefused("import-tree-entry", {"entry": "symbolic-link"}, self.take, path="alias")
