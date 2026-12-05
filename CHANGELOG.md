@@ -14,6 +14,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - The description of the `qargi-provision` skill names its resources `PROJECT-ROLE` and `PROJECT-deployment-ROLE` in place of `<project>-<role>`, text a reader of skill metadata takes for a tag.
+- `install.sh --project` refuses a skill path the repository tracks with `checkout-tracked-conflict` before it writes anything, with or without `--force` (with it a tracked file of a skill's name was replaced), and writes and removes its exclude lines through `lib/checkout_exclude.py`, under that file's lock and anchored at the top of the work tree, so an install into a directory below the top is hidden from git status too.
 ### Added
 - The refusal catalogue (`lib/refusals.json`, `docs/reference/refusals.md`, `qargi help refusal CODE`) holds 21 live codes for the coming capability, research, import, pack review, run draft and checkout rules, from `capability-unknown` to `checkout-tracked-conflict`, each with the verbs that will raise it listed as its sites. No verb of this build raises them yet.
 - The refusal catalogue holds seven more live codes of those rules, each exit 1 with its sites: `research-source-unreachable`, and for the pack library `origin-none`, `origin-unconfirmed`, `origin-unreachable`, `library-drift`, `library-local-fork` and `library-unapproved`. `tests/test_refusals.py` checks that every code of these classes is live and lists the verbs that raise it.

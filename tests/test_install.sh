@@ -171,6 +171,42 @@ bad=''; for s in $CURRENT; do ! grep -qx -F "/.claude/skills/$s" "$X" || bad="$b
 left=''; for s in $CURRENT; do [ ! -e "$P/.claude/skills/$s" ] && [ ! -L "$P/.claude/skills/$s" ] || left="$left $s"; done
 [ -z "$left" ] && ok "project uninstall removes the skills" || no "project skills left:$left"
 
+# --- a path the repository tracks is never written over: refused with checkout-tracked-conflict before anything is written, --force or
+# not (a tracked file named like a skill, where the install would put its link, and a tracked file inside a skill directory)
+G="git -c user.name=t -c user.email=t@example.net"
+P5=$T/proj-tracked; mkdir -p "$P5/.claude/skills"; git init -q "$P5"; echo theirs > "$P5/.claude/skills/qargi-flow"
+git -C "$P5" add -f .claude/skills/qargi-flow; $G -C "$P5" commit -q -m flow; echo "build/" > "$P5/.git/info/exclude"
+for force in '' --force; do
+  out=$(bash "$INSTALL" --project "$P5" $force 2>&1); rc=$?
+  { [ "$rc" = 1 ] && echo "$out" | grep -q 'refused \[checkout-tracked-conflict\] this verb: the repository tracks .claude/skills/qargi-flow; nothing was written over it' \
+    && [ "$(cat "$P5/.claude/skills/qargi-flow")" = theirs ] && [ -z "$(find "$P5/.claude/skills" -type l)" ] && [ "$(cat "$P5/.git/info/exclude")" = "build/" ] \
+    && [ -z "$(find "$QARGI_CONF/install.d" -name 'project-*' 2>/dev/null)" ]; } \
+    && ok "a tracked skill path is refused${force:+ with $force}: no link, no line, no record" || no "tracked path ${force}(rc=$rc): $out"
+done
+git -C "$P5" rm -q --cached .claude/skills/qargi-flow; rm -rf "$P5/.claude/skills"   # (links an install that went wrong made go too)
+mkdir -p "$P5/.claude/skills/qargi-task"; echo theirs > "$P5/.claude/skills/qargi-task/SKILL.md"; git -C "$P5" add -f .claude/skills; $G -C "$P5" commit -q -m task
+out=$(bash "$INSTALL" --project "$P5" 2>&1); rc=$?
+{ [ "$rc" = 1 ] && echo "$out" | grep -q 'refused \[checkout-tracked-conflict\] this verb: the repository tracks .claude/skills/qargi-task;' \
+  && [ ! -L "$P5/.claude/skills/qargi-flow" ] && [ "$(cat "$P5/.git/info/exclude")" = "build/" ]; } \
+  && ok "a tracked file inside a skill directory is refused the same way" || no "tracked inside (rc=$rc): $out"
+
+# --- a linked worktree writes the exclude file git resolves for it (its repository's), and a directory below the top of a work tree gets
+# lines anchored at the top, so git status stays clean in both
+P6=$T/proj-main; mkdir -p "$P6"; git init -q "$P6"; echo x > "$P6/README"; git -C "$P6" add README; $G -C "$P6" commit -q -m one
+git -C "$P6" worktree add -q "$T/proj-wt"
+out=$(bash "$INSTALL" --project "$T/proj-wt" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -qx "/.claude/skills/qargi-task" "$P6/.git/info/exclude" && [ -L "$T/proj-wt/.claude/skills/qargi-task" ] \
+  && [ -z "$(git -C "$T/proj-wt" status --porcelain)" ] && echo "$out" | grep -q "hidden from git via $P6/.git/info/exclude"; } \
+  && ok "a linked worktree: the lines go to its repository's exclude file and git status is clean" || no "worktree (rc=$rc): $out $(git -C "$T/proj-wt" status --porcelain)"
+bash "$INSTALL" --project "$T/proj-wt" --uninstall >/dev/null 2>&1
+! grep -q "qargi-" "$P6/.git/info/exclude" && ok "and its uninstall takes them out of that file" || no "worktree uninstall: $(cat "$P6/.git/info/exclude")"
+mkdir -p "$P6/sub"
+out=$(bash "$INSTALL" --project "$P6/sub" 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -qx "/sub/.claude/skills/qargi-task" "$P6/.git/info/exclude" && [ -z "$(git -C "$P6" status --porcelain)" ]; } \
+  && ok "a directory below the top: the lines carry its path and git status is clean" || no "subdirectory (rc=$rc): $out $(git -C "$P6" status --porcelain)"
+bash "$INSTALL" --project "$P6/sub" --uninstall >/dev/null 2>&1
+! grep -q "qargi-" "$P6/.git/info/exclude" && ok "and its uninstall takes them out" || no "subdirectory uninstall: $(cat "$P6/.git/info/exclude")"
+
 # --- --copy: a skill is copied as a whole directory, so its reference files come with SKILL.md ---
 # (a skill loads its reference files only when its SKILL.md tells it to, so a copy without them would break that skill)
 refs=$(cd "$ROOT/skills" && find . -type f ! -name SKILL.md | sed 's#^\./##' | sort)
