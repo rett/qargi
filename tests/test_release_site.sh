@@ -557,6 +557,12 @@ out=$(PATH=$T/shim6:$PATH $REL site 0.6.0 --plan "$t" --approved "record the bui
   && [ ! -e "$R/.git/refs/heads/gh-pages.lock" ] && grep -q "already: it was built to check it, and nothing was committed or pushed$" <<<"$out" \
   && ok "the retry holds the site branch at the head it built while it records the step: another run cannot move it meanwhile, and the lock is gone after it" \
   || no "record-only retry holding the branch: rc=$rc $out; $(cutstate); gh-pages $(git -C "$R" rev-parse gh-pages); move rc $(cat "$T/hold.rc" 2>/dev/null)"
+# git's trace on its standard error (GIT_TRACE=2) is not read as the answer of the hold: the retry holds the branch and records the step
+jq 'del(.done.site)' "$CRH" > "$T/x.json" && mv "$T/x.json" "$CRH"
+out=$($REL site 0.6.0 2>&1); t=$(tok <<<"$out")
+out=$(GIT_TRACE=2 $REL site 0.6.0 --plan "$t" --approved "record the build" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(cutstate)" = "start:done finish:done site:done" ] && grep -q "trace: built-in: git update-ref --stdin" <<<"$out" && [ ! -e "$R/.git/refs/heads/gh-pages.lock" ] \
+  && ok "the hold of the site branch with git's trace on standard error: the step is recorded (the trace stays on standard error)" || no "record-only retry with GIT_TRACE: rc=$rc $out; $(cutstate)"
 # the git update-ref that holds the site branch is killed (SIGKILL: a jq in front of the real one kills it while the record is written), so it leaves the branch's lock
 # file: the run ends with its record written and says so; the next run says that the recorded holder has ended, and that the lock file is removed only once every git
 # command that writes to the repository has stopped and only if it is still there (another writer may hold that path by then); it never removes it itself; once it is
