@@ -53,6 +53,7 @@
             "memory": {"$ref": "#/$defs/res_memory"},
             "transcripts": {"$ref": "#/$defs/res_transcripts"},
             "shell": {"$ref": "#/$defs/res_shell"},
+            "checkout": {"$ref": "#/$defs/res_checkout"},
             "contract_addenda": {
               "description": "Text files in the definition's own directory that are added to the member contract of a cloud agent's prompt, in this order (a cloud runtime's rules about its own surface). Each is a relative file name inside the directory, plain text (UTF-8, no control, format, private-use or unassigned characters), at most 16384 bytes; `provider check` fails on one that is missing or is not. Not available to an extension.",
               "type": "array",
@@ -467,6 +468,25 @@
         "user_dir": {"type": ["string", "null"]},
         "checkout_key": {"enum": ["nonalnum-dash", "sha256-16", "none", null]},
         "link": {"$ref": "#/$defs/link"}
+      }
+    },
+    "res_checkout": {
+      "description": "every place in a checkout the runtime reads, or could read, in a session or a run started there: the inventory of the checkout and the exclusion of what qargi writes there read this list. Each entry: path, relative to the checkout (a file or a directory, as normpath writes it: no leading / or ~, no .. , no . or empty part); type, what the runtime takes from it; surface, the definition's own surface; reads, yes, no (an explicit absence: the runtime does not read a place of that name, which another runtime does) or unknown (not established); condition, the trust or mode under which alone the runtime reads it (absent or null: no condition); verified_on, the date of the check that showed it, or null; source, where the fact comes from. A path is listed once per type; the places in the checkout another resource names (resources.skills.project_dir, resources.agents.project_dir, resources.instructions.project_file, a settings file of a scope other than user) belong in it too, which the shipped definitions keep and a check does not hold. An empty list says the runtime reads no checkout (a hosted runtime); absent or null: not declared.",
+      "type": ["array", "null"],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "type", "surface", "reads", "verified_on", "source"],
+        "properties": {
+          "path": {"type": "string", "minLength": 1},
+          "type": {"enum": ["instructions", "skills", "agents", "settings", "mcp", "hooks"]},
+          "surface": {"enum": ["local", "cloud"]},
+          "condition": {"type": ["string", "null"]},
+          "reads": {"enum": ["yes", "no", "unknown"]},
+          "verified_on": {"$ref": "#/$defs/date"},
+          "source": {"type": "string", "minLength": 1},
+          "note": {"type": "string"}
+        }
       }
     },
     "res_shell": {

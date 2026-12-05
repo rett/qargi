@@ -61,6 +61,21 @@
   },
   "resources": {
     "contract_addenda": ["local-run.md"],
+    "checkout": [
+      {"path": "CLAUDE.md", "type": "instructions", "surface": "local", "reads": "yes", "verified_on": null, "source": "the Claude Code documentation of memory files: the project instructions at the checkout root (and those of each directory above it) load when a session starts", "note": "a CLAUDE.md in a directory below the root loads when the session reads a file there; a line @PATH imports another file"},
+      {"path": ".claude/CLAUDE.md", "type": "instructions", "surface": "local", "reads": "yes", "verified_on": null, "source": "the Claude Code documentation of memory files: the project instructions may stand here in place of the checkout root"},
+      {"path": "CLAUDE.local.md", "type": "instructions", "surface": "local", "reads": "yes", "verified_on": null, "source": "the Claude Code documentation of memory files: the project instructions of one user, loaded beside CLAUDE.md"},
+      {"path": ".claude/rules", "type": "instructions", "surface": "local", "reads": "yes", "verified_on": null, "source": "the Claude Code documentation of memory files: each .md file below the directory is a project instruction file", "note": "a rule whose front matter names paths loads only when the session works on a file that matches them"},
+      {"path": "AGENTS.md", "type": "instructions", "surface": "local", "reads": "no", "verified_on": null, "source": "the Claude Code documentation of memory files: a session reads CLAUDE.md files, not AGENTS.md", "note": "read only when a CLAUDE.md imports it with the line @AGENTS.md"},
+      {"path": ".claude/skills", "type": "skills", "surface": "local", "reads": "yes", "verified_on": null, "source": "the notes of this definition (skills-dir) and resources.skills.project_dir"},
+      {"path": ".claude/commands", "type": "skills", "surface": "local", "reads": "yes", "verified_on": null, "source": "the Claude Code documentation of skills: the .md files of the directory are commands, read like the skills"},
+      {"path": ".claude/agents", "type": "agents", "surface": "local", "reads": "yes", "verified_on": null, "source": "resources.agents.project_dir: the Claude Code documentation of subagents names the project's agent files here"},
+      {"path": ".claude/settings.json", "type": "settings", "surface": "local", "reads": "yes", "verified_on": null, "source": "resources.settings.files (scope project)"},
+      {"path": ".claude/settings.local.json", "type": "settings", "surface": "local", "reads": "yes", "verified_on": null, "source": "resources.settings.files (scope project-local)"},
+      {"path": ".claude/settings.json", "type": "hooks", "surface": "local", "reads": "yes", "verified_on": null, "source": "the Claude Code documentation of hooks: the hooks key of a project settings file"},
+      {"path": ".claude/settings.local.json", "type": "hooks", "surface": "local", "reads": "yes", "verified_on": null, "source": "the Claude Code documentation of hooks: the hooks key of a project settings file"},
+      {"path": ".mcp.json", "type": "mcp", "surface": "local", "condition": "a server of the file starts only once the user has approved it (when asked, or by enableAllProjectMcpServers or enabledMcpjsonServers in a settings file)", "reads": "yes", "verified_on": null, "source": "the Claude Code documentation of MCP: the servers of the project scope"}
+    ],
     "skills": {
       "project_dir": ".claude/skills",
       "user_dir": "~/.claude/skills",
