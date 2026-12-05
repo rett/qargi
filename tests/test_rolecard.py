@@ -191,6 +191,15 @@ class RoleText(unittest.TestCase):
             self.assertIn("Protection depends on selected runtime contract addenda. Hookless runtimes enforce no qargi guard.", text)
             self.assertNotIn("refuses the usual ways", text)
 
+    def test_the_member_texts_name_the_heading_the_task_block_has(self):
+        """The task block carries the role's text under ABILITY: (taskblock_write in lib/local.sh); a member told to look for ROLE_TEXT looks for a heading that is not there."""
+        with open(os.path.join(LIB, "local.sh"), encoding="utf-8") as f:
+            self.assertRegex(f.read(), r"printf 'ROLE: %s \(class %s\)\\n\\nABILITY:\\n'", "the heading the task block writes")
+        for rel in ("agents/member.body.md", "agents/member.md"):
+            text = self.read(rel)
+            self.assertIn("carries the role's instructions (ABILITY)", text, rel)
+            self.assertNotIn("ROLE_TEXT", text, rel)
+
 
 class Commands(unittest.TestCase):
     """Every command a card shows is one it has been checked on, and every qargi command is one the tool has."""

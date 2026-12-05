@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- The member's instructions (`agents/member.body.md`, and `agents/member.md` for a session agent) call the role's text in the task block by its heading, `ABILITY`; they said `ROLE_TEXT`, which no task block has.
+
 ## [0.3.20] - 2026-12-05
 
 ### Fixed
