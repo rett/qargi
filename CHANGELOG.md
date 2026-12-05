@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.20] - 2026-12-05
+
 ### Fixed
 - The member guard reads a glob bracket that starts with `^` as the negation bash reads it: `[^a]` matched `a` as well (fnmatch's set of `^` and `a`), so `rm -rf ~/.claude/skill[^s]`, which never names the skills directory, was refused for taking it. A caret that the line escapes or quotes right after the `[` (`skill[\^s]`, `skill['^'s]`) is the literal bash reads, so in such a line the bracket is read both ways.
 - Under the read-only class the member guard allows `split`, `csplit`, `patch` and `unzip` given only `--help` or `--version` (and `patch -v`, `unzip -h`): they write nothing, and were refused as writes into the clone.
