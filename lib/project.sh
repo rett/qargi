@@ -1505,13 +1505,13 @@ PY
     # the audit line is written before the first removal, so a removal that stops part way is in the log; the steps below stop with a second line that says where
     audit_log "project:remove" "$n ($nmt member(s)) begun: the members are removed one by one, then the approved declaration, then the stored answers"
     members_without() { # FILE PROJECT (a file_rewrite FN): the lines of agents.json without the members of PROJECT; a jq that fails, or a write, fails it
-      local in rd line rc=0
-      exec {in}< <(jq --arg p "$2" 'del(.projects[$p])' "$1") || return 1
-      rd=$!
-      while IFS= read -r line || [ -n "$line" ]; do fw_line "$line"; done <&"$in" || rc=1
-      exec {in}<&-
-      wait "$rd" || rc=1
-      return "$rc"
+      # jq's output is taken whole, its status checked, before the first line is written: no reader is left to wait for (bash can lose the status of a
+      # process substitution that ends early, and its wait then fails with "not a child of this shell"), and a read in part is never written back
+      local text line lines=()
+      text=$(jq --arg p "$2" 'del(.projects[$p])' "$1" && printf .) || return 1   # the dot keeps the line breaks at the end, which $(...) would remove
+      text=${text%.}
+      [ -z "$text" ] || mapfile -t lines <<<"${text%$'\n'}" || return 1
+      for line in "${lines[@]}"; do fw_line "$line"; done
     }
     remove_stopped() { # WHAT: the removal stopped; what was already removed stays removed, the stored answers stay, and the audit log says so
       audit_log "project:remove" "$n stopped after $nm of $nmt member(s): $1; the stored answers of $n are still there"

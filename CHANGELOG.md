@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- `qargi project remove` no longer stops now and then on a loaded host with `wait: pid N is not a child of this shell` when it removes the members' entries from `agents.json` (it said the entries could not be removed and left them there): the file without the project is read whole from jq, the read checked, before the first line is written, and no reader is waited for. A read that fails still stops the removal with `agents.json` as it was.
+
 ## [0.3.20] - 2026-12-05
 
 ### Fixed
