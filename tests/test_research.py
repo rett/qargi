@@ -622,10 +622,13 @@ class State(Base):
                     with open(target, "w") as f:
                         f.write("kept")
                     os.symlink(target, os.path.join(research, setup))
-                rc, out, err = self.run_main("research", ENTRY, "--online", transport=FakeTransport(routes()))
+                t = FakeTransport(routes())
+                rc, out, err = self.run_main("research", ENTRY, "--online", transport=t)
                 if setup == "quotes":
                     self.assertEqual(rc, 0, err)
                     rc, out, err = self.run_main("research", ENTRY, "--quotes")
+                else:
+                    self.assertEqual(t.log + t.lookups, [], "refused before any request")
                 self.assertEqual(rc, 1, err)
                 self.assertIn("not a private", err)
                 for n in os.listdir(out_dir):
