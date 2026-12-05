@@ -4,8 +4,10 @@ process (its own bounded HTTP/1.1 over ssl, standard library only), never by a p
 
 Rules, each before the request it guards:
 
-- Who may: a Fetcher refuses a member run when it is made (member-lead-verb, exit 2; the test of lib/packs_origin.py require_lead),
-  before any source is read, any name looked up or any request made.
+- Who may: the network is reached only with a Grant, which online_grant() alone makes: it refuses a member run (member-lead-verb,
+  exit 2; the test of lib/packs_origin.py require_lead) and writes the operation's audit line before any request. A Fetcher, the
+  transport's lookup and its request each take the grant and check it again (research-online-needed without one, member-lead-verb
+  in a member run), before any source is read, any name looked up or any connection opened.
 - What may be sent: a URL is built from a template of its source, and each value put into it is checked against the strict
   pattern of its placeholder (PLACEHOLDERS) and percent-encoded whole. The values are the typed terms of a record and identifiers a
   source returned; nothing else has a placeholder, so a need, a project, a path or a branch cannot be put into a request. The only
@@ -34,14 +36,15 @@ Rules, each before the request it guards:
   refused as a host that is not listed, and no text of it reaches a message.
 
 A transport is injected by code (the tests pass a fake that logs every request): no environment variable selects a program or
-relaxes a rule. The interface: addresses(host, port, timeout) -> [address text] (TransportError when the name does not resolve), and
-request(host, port, addresses, target, headers, deadline, limit, charge) -> (status, location or None, body bytes of at most limit + 1)
+relaxes a rule. The interface: addresses(host, port, timeout, *, grant) -> [address text] (TransportError when the name does not
+resolve), and request(host, port, addresses, target, headers, deadline, limit, charge, *, grant) -> (status, location or None, body bytes of at most limit + 1)
 (TransportError on a network or protocol failure): deadline is an absolute time.monotonic() that bounds the whole request, header and
 body, and charge(n) is called with every count of bytes read as they arrive (it raises OverBudget past the budget), so a request that
 fails is charged what it read. HttpsTransport is the transport of production: a small HTTP/1.1 client of its own (no http.client),
 whose header block, lines, chunk sizes and trailers are bounded.
 
-Library: load_sources, check_sources, build_url, Budget, Fetcher (url, get), HttpsTransport, address_range; for the research state
+Library: load_sources, check_sources, build_url, online_grant, Grant, require_grant, Budget, Fetcher (url, get), HttpsTransport,
+address_range; for the research state
 open_dir, StateDir, check_file, read_file, write_new, write_replace, append_line. Errors: packs_origin.Refused (a rule,
 rendered by lib/refusal.py), Failed (a page that did not answer), OverBudget (the budget is spent), SourcesError (catalog/sources.json is
 not of its form), StateError (a place of the research state is a link, another's, or of the wrong type). Standard library
@@ -264,6 +267,36 @@ def address_range(text):
     return "reserved"
 
 
+# ---------------------------------------------------------------------------------------------------------------- the grant
+
+class Grant:
+    """The authorization of one online operation. Only online_grant() makes one: it refuses a member run and writes the operation's
+    audit line before any request. A Fetcher and the transport's lookup and request each take it and check it again (require_grant),
+    so no entry of this module reaches the network without the decision and the record of the verb that asked for it."""
+
+    _KEY = object()
+
+    def __init__(self, key, verb, detail):
+        if key is not Grant._KEY:
+            raise TypeError("a Grant is made by research_fetch.online_grant")
+        self.verb, self.detail, self.pid = verb, detail, os.getpid()
+
+
+def online_grant(verb, detail, audit_verb="research"):
+    """The Grant of an online operation of verb: refuses a member run (member-lead-verb), then writes the audit line (audit_verb,
+    detail) before anything is fetched."""
+    PO.require_lead()
+    PE.audit(audit_verb, detail)
+    return Grant(Grant._KEY, verb, detail)
+
+
+def require_grant(grant, verb="discover research"):
+    """Refused research-online-needed unless grant is a Grant of this process; then the member test again (member-lead-verb)."""
+    if not isinstance(grant, Grant) or grant.pid != os.getpid():
+        raise PO.Refused("research-online-needed", [("verb", verb)])
+    PO.require_lead()
+
+
 # ---------------------------------------------------------------------------------------------------------------- the transport
 
 STATUS_RE = re.compile(rb"^HTTP/1\.[01] ([1-5][0-9][0-9])(?: [\x20-\x7e\t]*)?$")
@@ -402,9 +435,10 @@ class HttpsTransport:
     def _tls(self, sock, host):
         return self._context().wrap_socket(sock, server_hostname=host)
 
-    def addresses(self, host, port, timeout):
-        """The sorted addresses host resolves to; TransportError("lookup") when it does not within timeout. The lookup runs in a thread
+    def addresses(self, host, port, timeout, *, grant):
+        """The sorted addresses host resolves to (grant: the operation's Grant, checked first); TransportError("lookup") when it does not within timeout. The lookup runs in a thread
         of its own (a resolver that does not answer is left to end; it holds nothing)."""
+        require_grant(grant)
         got = {}
 
         def look():
@@ -420,12 +454,14 @@ class HttpsTransport:
             raise TransportError("lookup")
         return sorted({info[4][0] for info in infos})
 
-    def request(self, host, port, addresses, target, headers, deadline, limit, charge):
+    def request(self, host, port, addresses, target, headers, deadline, limit, charge, *, grant):
         """(status, Location or None, at most limit + 1 bytes of the body) of GET target at the first of addresses that connects. One
         absolute deadline (time.monotonic) bounds the connect, the TLS handshake, the header and the body: each step and each recv is
         given what is left of it, and a timer shuts the connection down at the deadline whatever step it is in. Every byte read is
         charged (charge(n)) as it arrives, also when the request then fails. HTTP/1.1 with Connection: close; a body is read by its
-        Content-Length, by bounded chunks (Transfer-Encoding chunked, nothing else) or to the end. TransportError on a failure."""
+        Content-Length, by bounded chunks (Transfer-Encoding chunked, nothing else) or to the end. TransportError on a failure. grant is the operation's Grant, checked before anything is opened."""
+        require_grant(grant)
+
         def left():
             rest = deadline - time.monotonic()
             if rest <= 0:
@@ -687,8 +723,9 @@ class Fetcher:
     """GET of the pages of the sources, by the rules of this module. verb names the verb in a refusal; budget a Budget; transport an
     HttpsTransport unless code gives another. The fetch log is STATE/research/fetch.log, appended through append_line."""
 
-    def __init__(self, sources, *, verb, transport=None, budget=None):
-        PO.require_lead()                    # before anything else: no source read, no lookup, no request
+    def __init__(self, sources, *, verb, grant=None, transport=None, budget=None):
+        require_grant(grant, verb)           # before anything else: no source read, no lookup, no request
+        self.grant = grant
         self.sources = sources
         self.verb = verb
         self.transport = transport or HttpsTransport()
@@ -747,7 +784,7 @@ class Fetcher:
         resolve in time."""
         self.budget.need_time()
         try:
-            addrs = self.transport.addresses(host, PORT, min(REQUEST_SECONDS, self.budget.left()))
+            addrs = self.transport.addresses(host, PORT, min(REQUEST_SECONDS, self.budget.left()), grant=self.grant)
         except TransportError as e:
             if self.budget.left() <= 0:
                 raise OverBudget("seconds")
@@ -780,7 +817,8 @@ class Fetcher:
                 got[0] += n
                 self.budget.charge(n)
             try:
-                status, location, body = self.transport.request(host, PORT, addrs, target, headers, self.budget.deadline(), most, charge)
+                status, location, body = self.transport.request(host, PORT, addrs, target, headers, self.budget.deadline(), most, charge,
+                                                                grant=self.grant)
             except TransportError as e:
                 self._write_log(dict(named, source=source_id, status="error", reason=e.reason, bytes=got[0]))
                 if self.budget.left() <= 0:

@@ -535,9 +535,9 @@ def look_alikes(entry, repository=None):
 class Run:
     """One research operation on one entry: the pages in order, each from the cache or the fetcher, and what they gave."""
 
-    def __init__(self, sources, terms, *, verb, transport, budget, refresh, now):
+    def __init__(self, sources, terms, *, verb, grant, transport, budget, refresh, now):
         self.sources, self.terms, self.verb = sources, terms, verb
-        self.fetcher = RF.Fetcher(sources, verb=verb, transport=transport, budget=budget)
+        self.fetcher = RF.Fetcher(sources, verb=verb, grant=grant, transport=transport, budget=budget)
         self.refresh = refresh
         self.now = now
         self.pages = []
@@ -690,20 +690,20 @@ def plan_urls(sources, terms, sid, name):
     return out
 
 
-def research(ident, *, verb=VERB, transport=None, budget=None, refresh=False, now=None, sources=None):
-    """(the stored report, the refusal (code, pairs) that stopped a page or the budget, or None) of an online research of ident. The
-    member test comes first; Refused research-source-unreachable (or the rule that stopped it) when the entry page could not be had;
-    LookupError when the source does not list the entry."""
-    PO.require_lead()
+def research(ident, *, grant=None, verb=VERB, transport=None, budget=None, refresh=False, now=None, sources=None):
+    """(the stored report, the refusal (code, pairs) that stopped a page or the budget, or None) of an online research of ident. grant
+    is the Grant of research_fetch.online_grant (the online decision, its member test and its audit line); without one it is Refused
+    research-online-needed, and the member test is made again. Refused research-source-unreachable (or the rule that stopped it) when
+    the entry page could not be had; LookupError when the source does not list the entry."""
+    RF.require_grant(grant, verb)
     if sources is None:
         sources, terms = RF.load_sources()
     else:
         sources, terms = sources
     sid, name = parse_id(ident, sources)
     now = int(time.time()) if now is None else int(now)
-    run = Run(sources, terms, verb=verb, transport=transport, budget=budget, refresh=refresh, now=now)
+    run = Run(sources, terms, verb=verb, grant=grant, transport=transport, budget=budget, refresh=refresh, now=now)
     check_state()                                    # a place to write that is a link: refused before anything is sent
-    PE.audit("research", "entry=%s start" % ident)   # before the first request: an interrupted run is on record too
 
     status, result, _ = run.page(sid, "entry", run.fetcher.url(sid, "entry", name=name))
     if status == "ok":
@@ -1131,7 +1131,9 @@ def _main(argv, *, transport, budget, now, out, err):
                   "(owner and repo are the ones it declares), each hop on the hosts of its source.\n")
         return 0
     try:
-        doc, stop = research(args[0], transport=transport, budget=budget, refresh="--refresh" in has, now=now,
+        # the online decision: the grant refuses a member and writes the audit line before the first request
+        grant = RF.online_grant(VERB, "entry=%s start" % args[0])
+        doc, stop = research(args[0], grant=grant, transport=transport, budget=budget, refresh="--refresh" in has, now=now,
                              sources=(sources, terms))
     except PO.Refused as e:
         rc = _refuse(e.code, e.pairs, err)

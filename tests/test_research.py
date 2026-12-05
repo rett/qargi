@@ -73,12 +73,15 @@ class FakeTransport:
         self.step = step
         self.lookups = []
         self.log = []
+        self.grants = []
 
-    def addresses(self, host, port, timeout):
+    def addresses(self, host, port, timeout, *, grant):
+        self.grants.append(grant)
         self.lookups.append(host)
         return list(self.addrs.get(host, [PUBLIC]))
 
-    def request(self, host, port, addresses, target, headers, deadline, limit, charge):
+    def request(self, host, port, addresses, target, headers, deadline, limit, charge, *, grant):
+        self.grants.append(grant)
         u = "https://%s%s" % (host, target)
         self.log.append({"url": u, "headers": list(headers), "addresses": list(addresses), "port": port})
         if self.clock:
@@ -541,7 +544,7 @@ class Boundary(Base):
                                       connect=lambda addr, p, timeout: socket.create_connection(("127.0.0.1", port), timeout=timeout),
                                       wrap=lambda sock, host: sock)
         with mock.patch.dict(os.environ, env):
-            f = RF.Fetcher(SOURCES[0], verb=R.VERB, transport=transport)
+            f = RF.Fetcher(SOURCES[0], verb=R.VERB, transport=transport, grant=RF.online_grant(R.VERB, "test"))
             page = f.get("github", url("github", "repo", owner="example-org", repo="files-server"))
         self.assertEqual(page.status, 200)
         self.assertEqual(page.body, fixture("repo.json"))
@@ -571,7 +574,7 @@ class Boundary(Base):
                                       wrap=lambda sock, host: sock)
         charged = []
         status, location, body = transport.request("api.github.com", 443, [PUBLIC], "/x", [("Host", "api.github.com")],
-                                                   time.monotonic() + 10, 1000, charged.append)
+                                                   time.monotonic() + 10, 1000, charged.append, grant=RF.online_grant(R.VERB, "test"))
         self.assertEqual(status, 200)
         self.assertEqual(len(body), 1001)
         self.assertLessEqual(sum(charged), 1001 + RF.CHUNK + 200, "it stops reading at the limit")
@@ -698,7 +701,7 @@ class Transport(Base):
         charged = []
         try:
             got = transport.request("api.github.com", 443, [PUBLIC], "/x", [("Host", "api.github.com")], time.monotonic() + seconds,
-                                    limit, charged.append)
+                                    limit, charged.append, grant=RF.online_grant(R.VERB, "test"))
             return got, sum(charged), None
         except RF.TransportError as e:
             return None, sum(charged), e.reason
@@ -747,7 +750,7 @@ class Transport(Base):
         self.assertGreaterEqual(charged, 3000)
         # through the fetcher: the budget and the log count it
         budget = RF.Budget()
-        f = RF.Fetcher(SOURCES[0], verb=R.VERB, transport=self.serve(script), budget=budget)
+        f = RF.Fetcher(SOURCES[0], verb=R.VERB, transport=self.serve(script), budget=budget, grant=RF.online_grant(R.VERB, "test"))
         with self.assertRaises(RF.Failed):
             f.get("github", url("github", "repo", owner="example-org", repo="files-server"))
         self.assertGreaterEqual(budget.bytes, 3000)
@@ -755,7 +758,7 @@ class Transport(Base):
             self.assertGreaterEqual(json.loads(fh.readlines()[-1])["bytes"], 3000)
         # and the total ends the run while the bytes come in, not after
         budget = RF.Budget(total=2000)
-        f = RF.Fetcher(SOURCES[0], verb=R.VERB, transport=self.serve(script), budget=budget)
+        f = RF.Fetcher(SOURCES[0], verb=R.VERB, transport=self.serve(script), budget=budget, grant=RF.online_grant(R.VERB, "test"))
         with self.assertRaises(RF.OverBudget) as cm:
             f.get("github", url("github", "repo", owner="example-org", repo="files-server"))
         self.assertEqual(cm.exception.limit, "bytes")
@@ -945,6 +948,41 @@ class Cli(Base):
                            text=True, env=dict(os.environ, QARGI_MEMBER_RUN="1"), cwd=self.tmp, stdin=subprocess.DEVNULL)
         self.assertEqual(r.returncode, 2)
         self.assertIn("[member-lead-verb]", r.stderr)
+
+    def test_no_network_entry_works_without_an_online_grant(self):
+        """research(), a Fetcher and the transport's lookup and request each need the grant that online_grant() makes (it refuses a
+        member and writes the audit line), and check it again: a library caller cannot reach the network past the command line."""
+        t = FakeTransport(routes())
+        with self.assertRaises(PO.Refused) as cm:
+            R.research(ENTRY, transport=t)
+        self.assertEqual(cm.exception.code, "research-online-needed")
+        with self.assertRaises(PO.Refused):
+            RF.Fetcher(SOURCES[0], verb=R.VERB, transport=t)
+        self.assertEqual(t.log + t.lookups, [])
+        with self.assertRaises(TypeError):
+            RF.Grant(object(), R.VERB, "forged")
+        calls = []
+        prod = RF.HttpsTransport(resolve=lambda *a, **k: calls.append("resolve") or [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (PUBLIC, 443))],
+                                 connect=lambda *a: calls.append("connect"), wrap=lambda sock, host: sock)
+        for call in (lambda g: prod.addresses("api.github.com", 443, 1, grant=g),
+                     lambda g: prod.request("api.github.com", 443, [PUBLIC], "/x", [], time.monotonic() + 1, 10, len, grant=g)):
+            with self.assertRaises(PO.Refused):
+                call(None)
+            with self.assertRaises(PO.Refused):
+                call("a grant")
+        grant = RF.online_grant(R.VERB, "entry=%s start" % ENTRY)
+        with mock.patch.dict(os.environ, {"QARGI_MEMBER_RUN": "1"}):
+            with self.assertRaises(PO.Refused) as cm:
+                prod.addresses("api.github.com", 443, 1, grant=grant)
+            self.assertEqual(cm.exception.code, "member-lead-verb", "a grant is checked again where it is used")
+        self.assertEqual(calls, [])
+        with open(os.path.join(self.state, "audit.log")) as f:
+            self.assertIn("entry=%s start" % ENTRY, f.read())
+        # the command line passes its grant down to the transport
+        rc, out, err = self.run_main("research", ENTRY, "--online", transport=t)
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(t.grants and all(isinstance(g, RF.Grant) for g in t.grants))
+        self.assertEqual(len({id(g) for g in t.grants}), 1, "one grant for the whole operation")
 
     def test_an_unreachable_entry_makes_no_report(self):
         table = routes()
