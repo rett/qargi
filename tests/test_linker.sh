@@ -132,8 +132,12 @@ mkdir -p "$T/sub"; git init -q -b main "$T/unrelated"; mkdir -p "$T/wt/deep/er"
 rc_of() { jq -n --arg r "$1" --arg c "$2" '{repo:$r,cwd:$c}' > "$T/rc.json"; drv checkout x "$T/rc.json"; }
 [ "$(rc_of "$R" "$T/wt")" = "$(realpath "$T/wt")" ] && [ "$(rc_of "$R" "$T/wt/deep/er")" = "$(realpath "$T/wt")" ] && ok "worktree: the checkout is the top of the worktree the cwd is in" || no "checkout of a worktree: $(rc_of "$R" "$T/wt")"
 [ "$(rc_of "$R" "$R")" = "$(realpath "$R")" ] && [ "$(rc_of "$R" "$T/sub")" = "$R" ] && [ "$(rc_of "$R" "$T/unrelated")" = "$R" ] && ok "worktree: outside any worktree of the project, or in another repository, it is the project's own checkout" || no "checkout fallback"
-# the repository's own files, less its exclude file (info/), which a link in any worktree writes: git reads that one file for them all
-gsnap() { local e a=(); for e in "$R"/.git/*; do [ "$e" = "$R/.git/info" ] || a+=("$e"); done; snap "${a[@]}" "$R/README"; }
+# the repository's own files, less its exclude file, which a link in any worktree writes (git reads that one file for them all); every other
+# entry of .git and of .git/info counts, dot files included
+gsnap() { local e a=(); for e in "$R"/.git/* "$R"/.git/.[!.]* "$R"/.git/info/* "$R"/.git/info/.[!.]*; do
+            [ -e "$e" ] || [ -L "$e" ] || continue
+            case $e in "$R/.git/info"|"$R/.git/info/exclude") ;; *) a+=("$e");; esac
+          done; snap "${a[@]}" "$R/README"; }
 state_before=$(snap "$STATE"); main_before=$(gsnap); wl=$(git -C "$R" worktree list)
 CO=$T/wt; out=$(go link 2>&1)
 [ -L "$T/wt/$DEST" ] && [ ! -e "$R/.rt" ] && [ ! -e "$T/wt 2/.rt" ] && ok "worktree: the link lands in that worktree only" || no "worktree link: $out"

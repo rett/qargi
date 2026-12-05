@@ -40,6 +40,14 @@ $DA skill link s-all --scope project --project alpha >/dev/null
 $DA skill link s-build --scope project --project alpha >/dev/null
 git init -q -b main "$R"; echo x > "$R/README"; $G -C "$R" add -A; $G -C "$R" commit -q -m one
 
+# --- the help says what link does to the exclude file
+flat() { tr '\n' ' ' | tr -s ' '; }   # the help wraps its lines: a phrase is read across the breaks
+out=$($DA help packs link 2>&1 | flat)
+{ ! grep -q "never edits that file" <<<"$out" && grep -q "apply edits the repository's local exclude file" <<<"$out" && grep -q "checkout-tracked-conflict" <<<"$out"; } \
+  && ok "help packs link says apply writes the exclude lines" || no "help packs link: $out"
+out=$($DA help packs unlink 2>&1 | flat)
+grep -q "Takes the exclude lines of the link and the backup out" <<<"$out" && ok "help packs unlink says it takes them out" || no "help packs unlink: $out"
+
 # --- refusals before anything exists
 out=$(lk 2>&1) && no "linked without a render" || { grep -q "packs apply --target claude-code alpha first" <<<"$out" && ok "a missing render is refused and the message names the fix" || no "no-render message: $out"; }
 [ ! -e "$R/.claude" ] && ok "a refused link writes nothing" || no "wrote .claude"
@@ -173,9 +181,13 @@ rm "$R/.claude"; printf 'file\n' > "$R/.claude"; lk >/dev/null 2>&1 && no ".clau
 rm "$R/.claude"
 
 # --- the whole round trip writes nothing outside the checkout's .claude
-before=$(snap "$T/c" "$D" "$R/README" "$T/other"); cp "$X" "$T/x.before"
+# the repository's own files: every entry of .git/info but the exclude file (checked line by line below), and the rest of .git's top level
+infos() { local e; for e in "$R"/.git/info/* "$R"/.git/info/.[!.]* "$R"/.git/HEAD "$R"/.git/config "$R"/.git/refs; do
+            { [ -e "$e" ] || [ -L "$e" ]; } && [ "$e" != "$X" ] && printf '%s\n' "$e"; done; }
+mapfile -t own < <(infos)
+before=$(snap "$T/c" "$D" "$R/README" "$T/other" "${own[@]}"); cp "$X" "$T/x.before"
 lgo >/dev/null; ulgo >/dev/null; lgo >/dev/null
-[ "$before" = "$(snap "$T/c" "$D" "$R/README" "$T/other")" ] && ok "link and unlink leave the library, the render and the repository's own files alone" || no "outside changed"
+[ "$before" = "$(snap "$T/c" "$D" "$R/README" "$T/other" "${own[@]}")" ] && ok "link and unlink leave the library, the render and the repository's own files alone" || no "outside changed"
 { [ "$(grep -c -x "/.claude/skills" "$X")" = 1 ] && [ "$(grep -v -x "/.claude/skills" "$X")" = "$(cat "$T/x.before")" ]; } && ok "and change the exclude file by their one line only, written once" || no "exclude round trip: $(cat "$X")"
 [ -z "$(git -C "$R" status --porcelain)" ] && ok "git sees nothing change" || no "git status: $(git -C "$R" status --porcelain)"
 
