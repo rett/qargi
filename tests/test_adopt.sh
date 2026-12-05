@@ -206,6 +206,16 @@ grep -q "the repository's own instructions (adopt edits no existing file):" <<<"
 $DA project adopt lcc --plan "$tok" --approved go >/dev/null 2>&1 || no "L apply lcc"
 a=$(git -C "$Lc" show agent/adopt-gitflow:AGENTS.md)
 grep -q '^## Development environment$' <<<"$a" && ! grep -q 'Instructions for coding agents' <<<"$a" && [ "$(git -C "$Lc" show agent/adopt-gitflow:CLAUDE.md)" = "$(printf '# Mine\n\nmy rules')" ] && ok "L: that AGENTS.md is the environment section only, and CLAUDE.md is as it was" || no "L agents: $a"
+# a methodology whose AGENTS.md has a section after the environment section: beside a CLAUDE.md of its own, adopt writes the environment section and stops at the next heading
+Tm=$T/c/methodologies/tailed; mkdir -p "$Tm"; cp -r "${DA%/bin/qargi}/methodologies/gitflow/scaffold" "$Tm/scaffold"
+jq '.name = "tailed"' "${DA%/bin/qargi}/methodologies/gitflow/methodology.json" > "$Tm/methodology.json"
+printf '\n## After the environment\n\n- a rule of the methodology\n' >> "$Tm/scaffold/AGENTS.md"
+Lt=$T/lt; git init -q -b main "$Lt"; printf '# Mine\n\nmy rules\n' > "$Lt/CLAUDE.md"; git -C "$Lt" add -A; git -C "$Lt" commit -q -m first
+attach ltt "$Lt"; out=$($DA project adopt ltt --methodology tailed 2>&1); tok=$(tokof "$out")
+$DA project adopt ltt --methodology tailed --plan "$tok" --approved go >/dev/null 2>&1 || no "L apply ltt: $out"
+a=$(git -C "$Lt" show agent/adopt-tailed:AGENTS.md 2>&1)
+grep -q '^## Development environment$' <<<"$a" && grep -q '^- Tests: ' <<<"$a" && ! grep -q 'After the environment\|a rule of the methodology' <<<"$a" \
+  && ok "L: the environment section written beside an own CLAUDE.md ends at the next heading; a later section is not written" || no "L tailed agents: $a"
 # an AGENTS.md of its own, CLAUDE.md missing / both present
 Ld=$T/ld; git init -q -b main "$Ld"; printf '# Mine\n\n## Development environment\n\nmake bootstrap\n' > "$Ld/AGENTS.md"; git -C "$Ld" add -A; git -C "$Ld" commit -q -m first
 attach ldd "$Ld"; out=$($DA project adopt ldd 2>&1)

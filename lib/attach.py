@@ -509,12 +509,21 @@ def drop_absent(text):
 
 
 def section_only(text):
-    """An AGENTS.md reduced to its title and the Development environment section (the part the environment detection reads)."""
+    """An AGENTS.md reduced to its title and the Development environment section (the part the environment detection reads): the section
+    ends at the next heading of level one or two outside a fenced block, so a section after it is not written."""
     lines = text.splitlines(True)
     at = next((i for i, l in enumerate(lines) if re.match(r"## +Development environment\s*$", l)), None)
     if at is None:
         return text
-    return "".join(lines[:1] + ["\n"] + lines[at:]) if lines and lines[0].startswith("# ") else "".join(lines[at:])
+    end, fence = len(lines), False
+    for i in range(at + 1, len(lines)):
+        if lines[i].lstrip().startswith("```"):
+            fence = not fence
+        elif not fence and re.match(r"##? ", lines[i]):
+            end = i
+            break
+    section = "".join(lines[at:end]).rstrip("\n") + "\n"
+    return "".join(lines[:1]) + "\n" + section if lines and lines[0].startswith("# ") else section
 
 
 def instruction_notes(tree, written):
