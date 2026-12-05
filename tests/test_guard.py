@@ -8947,6 +8947,22 @@ class ProgramTexts(HookCase):
               "python3 -c 'import subprocess; subprocess.run([\"ls\"], stdin=subprocess.DEVNULL)'", "ruby -e 'IO.popen(\"sort\", \"w\") { |f| f.puts 1 }'",
               "perl -e 'open(F, \"ls |\"); print <F>'")
 
+    def test_a_sed_delimiter_inside_a_bracket_expression_does_not_end_the_regular_expression(self):
+        """GNU sed (busybox's and BSD's too) ends an address or the pattern of s at its delimiter outside a bracket expression only: `sed -n '/[/]/p'` prints
+        the lines that hold a slash. The guard ended the address at the slash inside [/], read ] as a command it did not know and refused the script as one it
+        could not read. A bracket is read as GNU sed reads it (a ] first in it is a member, a [:class:] form holds its own ]); the replacement of s and y's
+        sets hold none. A script whose bracket a sed that does not know the forms would end elsewhere, around a delimiter, is still refused, and a command
+        after the regular expression is judged as before."""
+        ok = ("sed -n '/[/]/p' src/a.go", "sed 's/[/]/x/' src/a.go", "sed -n '\\,[,],p' src/a.go", "sed -n '/[]/]/p' src/a.go", "sed -n '/[^/]/p' src/a.go",
+              "sed -n '/a/,/[/]/p' src/a.go", "sed -n '/[/w x/]/p' src/a.go", "sed -n '/[[:space:]]/p' src/a.go", "sed 's/[[:space:]]\\+/ /g' src/a.go",
+              "sed 'y/[/]/' src/a.go", "sed -n '\\[a[p' src/a.go")
+        for cls in (None, "read-only"):
+            self.assertEqual(self.allowed(self.cmds(ok), cls=cls), [], cls)
+        bad = ("sed -n '/[/p' src/a.go", "sed 's/a/[/]/' src/a.go", "sed -n '/[[:alpha:]/]/p' src/a.go", "sed -n '/[[:x:][]/w x/]/p' src/a.go",
+               "sed -n '/[[.-.]/]/p' src/a.go")
+        self.assertEqual(self.refused(self.cmds(bad)), [])
+        self.assertEqual(self.refused(self.cmds(("sed -n '/[/]/w PROJ/x' src/a.go", "sed '/[/]/e qargi upgrade' src/a.go", "sed 's/[/]/x/w PROJ/x' src/a.go"))), [])
+
     def test_a_shell_a_program_writes_its_commands_into_is_refused(self):
         """A program that writes into the standard input of a command it runs (awk's print | CMD, perl's open of |- or |CMD, python's os.popen(CMD, "w") and
         subprocess with input= or stdin=, ruby's IO.popen(CMD, "w") and Open3) hands CMD a text the guard does not read: CMD was judged alone, so a shell

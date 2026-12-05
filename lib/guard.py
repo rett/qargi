@@ -5619,18 +5619,23 @@ def as_effect(kind, paths):
 
 def sed_effects(script):
     """The effects of a sed script (program_effects), read command by command as GNU sed reads it: e COMMAND runs COMMAND, w FILE and W FILE and the w
-    flag of s write FILE; e without a command and the e flag of s run the pattern space, which cannot be read. A script that does not parse cannot be read."""
+    flag of s write FILE; e without a command and the e flag of s run the pattern space, which cannot be read. A script that does not parse cannot be read.
+    A regular expression (an address, the pattern of s) ends at its delimiter outside a bracket expression: `/[/]/p` is the address [/] (sed_bracket)."""
     out, k, n, depth = [], 0, len(script), 0
     bad = "a sed script the guard cannot read"
+    unfound = set()                                          # the ends of [: [= [. forms searched for and not found (sed_bracket: a failed search is not repeated)
 
     def to_eol(k):
         e = script.find("\n", k)
         return (script[k:], n) if e < 0 else (script[k:e], e)
 
-    def delimited(k, d):
+    def delimited(k, d, regex=False):
         while k < n and script[k] != d:
             if script[k] == "\n" and d != "\n":
                 break
+            if regex and script[k] == "[" and d not in "[]":
+                k = sed_bracket(script, k, d, unfound)
+                continue
             k += 2 if script[k] == "\\" else 1
         if k >= n or script[k] != d:
             raise Unread(bad)
@@ -5644,7 +5649,7 @@ def sed_effects(script):
             k += 1
         elif k < n and script[k] in "/\\":
             d = "/" if script[k] == "/" else script[k + 1:k + 2]
-            k = delimited(k + (1 if script[k] == "/" else 2), d or "\n")
+            k = delimited(k + (1 if script[k] == "/" else 2), d or "\n", True)
             while k < n and script[k] in "IM":
                 k += 1
         return k
@@ -5695,7 +5700,7 @@ def sed_effects(script):
             out.append(cmd.strip())
         elif c in "sy" and k < n and script[k] not in "\n\\":
             d = script[k]
-            k = delimited(delimited(k + 1, d), d)
+            k = delimited(delimited(k + 1, d, c == "s"), d)
             while c == "s" and k < n and script[k] in "gpiImMe0123456789w":
                 if script[k] == "e":
                     raise Unread("the e flag of sed's s command runs the pattern space, which the guard cannot read")
@@ -5707,6 +5712,39 @@ def sed_effects(script):
         else:
             raise Unread("%s (%s)" % (bad, c))
     return out
+
+
+def sed_bracket(script, k, d, unfound):
+    """The index past the bracket expression that opens at script[k] in a regular expression of a sed script, as GNU sed reads it: a ] right after the [ (or
+    after [^) is a member, so is a backslash, and the ] of a [:class:], [=c=] or [.c.] form closes no bracket. A bracket that a newline or the end of the
+    script comes before its ] leaves the index there, so the regular expression is not ended. Unread when a form is in the bracket and the delimiter d
+    or a [ stands between the first ] after the opening and the ] that closes it: a sed that does not know the forms (busybox's) ends the bracket at that
+    first ] and would read the rest of the script otherwise. unfound: the [: [= [. ends already searched for and not found, so a run of them costs its
+    length."""
+    n, j = len(script), k + 1
+    if j < n and script[j] == "^":
+        j += 1
+    if j < n and script[j] == "]":
+        j += 1
+    first, forms = j, False
+    while j < n and script[j] != "]":
+        if script[j] == "\n":
+            return j
+        if script[j] == "[" and script[j + 1:j + 2] in (":", "=", ".") and script[j + 1] not in unfound:
+            e = script.find(script[j + 1] + "]", j + 2)
+            if e < 0:
+                unfound.add(script[j + 1])
+            if e < 0 or "\n" in script[j + 2:e]:
+                j += 1
+                continue
+            forms, j = True, e + 2
+            continue
+        j += 1
+    if j >= n:
+        return n
+    if forms and any(c in script[script.find("]", first) + 1:j] for c in (d, "[")):
+        raise Unread("a sed bracket expression that sed versions end at different places")
+    return j + 1
 
 
 AWK_TOKEN = re.compile(r'(?:[ \t\r]|\\\n)*(?:(\n)|(#[^\n]*)|("(?:\\.|[^"\\\n])*")|([A-Za-z_]\w*)|(\d[\w.]*)|(\|\||\|&|&&|>>|>=|<=|==|!=|!~|\+\+|--|[-+*%^/]=|.))', re.S)
