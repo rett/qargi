@@ -44,7 +44,8 @@
 # protection is separate. Verify compares observed snapshots and rejects unaccepted differences;
 # it cannot expose transient pushes, other destinations or a remote unavailable at both observations.
 # The run directory records the task's ability (RUN/ability, default build) and, under --profile, the profile (RUN/profile); under review the guard
-# (qargi __guard) checks supported tool requests in runtimes that install it. Read-only members are instructed to write reports only to OUT; runtime protection is separate.
+# (qargi __guard) checks supported tool requests in runtimes that install it. The card in the task block tells a member where it may write and where its report goes
+# (OUT, or its final message on a runtime that publishes that as OUT/report.md: taskblock_write); runtime protection is separate.
 # Under a coordinator label (QARGI_ACTOR, lib/help.py actor_gate: bin/qargi refuses what is not a coordinator's before any verb) prepare also records the label (actor) and
 # the feature it names (feature) in the run's registry line; a run prepared without a label has neither. The record is the lead's, never read from the run directory.
 # A run based on feature/X of a stored project first asks the marshal (marshal_check): another live lead holds X -> refused, no run
@@ -1388,13 +1389,15 @@ taskblock_check() {
 # taskblock_write RUN ROLE CLASS REPO URL BASE BSHA TMP DONE TASKFILE SCOPE...: RUN/task.md, the sections in a fixed order: ROLE, ABILITY (the role's text), TASK,
 # DONE, PROFILE (the repository's profile, CONFIG/profiles/<repository>.md, when there is one), BASE, BASE_SHA, SCOPE (paths comma separated; none without any), then the paths,
 # SUBMODULES (the submodules checked out for the role, when there are any) and CARD: the role's card (lib/rolecard.py, with the run's real paths), what the guard and the
-# verbs hold the role to, so that a member reads a limit before it is refused by it. The card is one block with no blank line in it (the memory packet, when prepare adds one,
+# verbs hold the role to, so that a member reads a limit before it is refused by it. The card is chosen by the runtime the run is prepared for (R, empty for a repository
+# in no project) and the role's class, from the runtime's definition as the project (CPJ) composes it: a read-only role whose runtime returns the member's final message as
+# the report is told so, and to write nothing (rolecard.py run-card). The card is one block with no blank line in it (the memory packet, when prepare adds one,
 # follows as a block of its own), and none of its lines reads as SCOPE or DONE to review check.
 taskblock_write() {
   local run=$1 role=$2 class=$3 repo=$4 url=$5 base=$6 bsha=$7 tmpd=$8 done=$9 f=${10} name pf rd out s card sc=''; shift 10
   for s in "$@"; do s=${s#./}; sc+="${sc:+, }$s"; done
   rd=$(role_dir "$role"); out=$run/task.md.new
-  card=$(python3 -I "$(dirname "$0")/rolecard.py" card "$role" --run "$run" </dev/null) || { echo "qargi: could not make the card of role $role" >&2; return 1; }
+  card=$(python3 -I "$(dirname "$0")/rolecard.py" run-card "$role" "$run" "${R:-}" "${CPJ:-}" </dev/null) || { echo "qargi: could not make the card of role $role" >&2; return 1; }
   if [ -n "$repo" ]; then name=$(basename -- "$repo"); else name=${url%/}; name=${name##*/}; name=${name%.git}; fi
   pf=$DA_CONF/profiles/$name.md
   {

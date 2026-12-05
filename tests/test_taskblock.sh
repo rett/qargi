@@ -41,6 +41,39 @@ prep --slug goldrev --role review --task-file "$T/task.txt" --done 'bash tests/c
 golden taskblock-review.md "$RUN/task.md"
 grep -q '^SCOPE: none$' "$RUN/task.md" && ok "without --scope the block says SCOPE: none" || no "scope none"
 
+# --- the card is chosen by the runtime the run is prepared for and the role's class: a read-only run of a runtime that returns the member's final message as the
+# report (the shipped codex: -o {final_message}, a read-only sandbox) gets the card that says so and asks for no write, OUT and TMP included; a write run of it gets the
+# write card with the final message as the report; every run of the runtime held by the guard's hook (the golden files above) gets the card of its class. The copy of the tool moves the place codex's sandbox hides (/dev) to a
+# directory of the test, so a review run can be prepared wherever this test's directory lies, and declares the members' sign-in as a plain link to a fake one
+# (a run is prepared, never started: nothing reaches the vendor).
+CXHID=$(realpath "$T")/cxhid; copy_tool . "$T/tool"
+jq --arg h "$CXHID" 'del(.dispatch.home.link[0].private) | .dispatch.hidden_paths.prefixes = [$h]' lib/providers/codex.json > "$T/tool/lib/providers/codex.json"
+mkdir -p "$HOME/.codex-members" && printf '{"token": "fake"}\n' > "$HOME/.codex-members/auth.json"
+R2=$T/cxrepo; git init -q -b main "$R2" && mkdir -p "$R2/tests" && cp "$R/tests/check.sh" "$R2/tests/" && git -C "$R2" add -A && git -C "$R2" -c user.name=t -c user.email=t@example.net commit -q -m one
+jq -n --arg p "$R2" '{schema:1,project:"cxproj",repo:{url:"https://github.com/example/cxproj",path:$p,long_lived:["main"]},roles:{build:{base:"main",push:{mode:"none"}}},models:{provider:{local:"codex",cloud:"claude-platform"}},memory:{},budget_cents:500}' > "$T/c/projects/cxproj.json"
+cxprep() { local out; out=$("$T/tool/bin/qargi" local prepare --repo "$R2" --base main --scratch "$T" --task-file "$T/task.txt" --done 'bash tests/check.sh' "$@" 2>&1) || { echo "$out"; return 1; }
+  RUN=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); }
+cardof() { sed -n '/^CARD:$/,$p' "$1" | tail -n +2; }
+if cxprep --slug cxrev --role review; then
+  card=$(cardof "$RUN/task.md")
+  [ "$card" = "$(python3 -I lib/rolecard.py run-card review "$RUN" codex cxproj)" ] && ok "a review run of codex carries the card of its runtime and class" || no "codex review card: $card"
+  { grep -qF 'Your final message is the report, published as OUT/report.md' <<<"$card" && grep -qF 'write nothing, not even in OUT or TMP' <<<"$card" \
+    && ! grep -qF -e 'write only OUT' -e 'qargi local report' -e 'cp -a' -e "$RUN/out" -e 'TMP/' <<<"$card"; } \
+    && ok "that card names the final message as the report and asks for no write to OUT or TMP" || no "codex review card text: $card"
+  [ "$card" != "$(python3 -I lib/rolecard.py card review --run "$RUN")" ] && ok "and it is not the card of the guard's read-only class" || no "codex review card is the guard's"
+else no "prepare of a codex review run failed"; fi
+if cxprep --slug cxbuild --role build; then
+  card=$(cardof "$RUN/task.md")
+  [ "$card" = "$(python3 -I lib/rolecard.py run-card build "$RUN" codex cxproj)" ] && ok "a build run of codex carries the write card of its runtime" || no "codex build card: $card"
+  { grep -qF 'Your final message is the report: qargi publishes it as OUT/report.md when the run ends, over any report.md there' <<<"$card" \
+    && grep -qF 'patches and manifest go in OUT' <<<"$card" && ! grep -qF 'patches, report and manifest' <<<"$card"; } \
+    && ok "that card says the final message is the report and patches still go in OUT" || no "codex build card text: $card"
+else no "prepare of a codex build run failed"; fi
+prep --slug ccrev --role review --task-file "$T/task.txt" --done 'bash tests/check.sh' || no "prepare of a claude-code review run failed"
+[ "$(cardof "$RUN/task.md")" = "$(python3 -I lib/rolecard.py card review --run "$RUN")" ] && ok "a review run of the runtime held by the guard's hook carries the read-only card of its class, unchanged" || no "guard review card: $(cardof "$RUN/task.md")"
+prep --slug ccbuild --role build --task-file "$T/task.txt" --done 'bash tests/check.sh' || no "prepare of a claude-code build run failed"
+[ "$(cardof "$RUN/task.md")" = "$(python3 -I lib/rolecard.py card build --run "$RUN")" ] && ok "a build run of the runtime held by the guard's hook carries the write card of its class, unchanged" || no "guard build card: $(cardof "$RUN/task.md")"
+
 # --- a run without the flags is as before: no task.md
 prep --slug plain || no "plain prepare failed"
 [ ! -e "$RUN/task.md" ] && ok "without --task-file there is no task.md (as before)" || no "task.md without the flag"

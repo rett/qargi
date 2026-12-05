@@ -31,6 +31,12 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - The `AGENTS.md` that `qargi project adopt` writes beside a repository's own `CLAUDE.md` ends the Development environment section at the next heading (outside a fenced block): a methodology whose `AGENTS.md` has a section after it had that section written too, everything to the end of the file.
+### Fixed
+- The member's instructions (`agents/member.body.md`, and `agents/member.md` for a session agent) call the role's text in the task block by its heading, `ABILITY`; they said `ROLE_TEXT`, which no task block has.
+- The card in the task block of a read-only run is chosen by the runtime the run is prepared for: a runtime that returns the member's final message as its report (Codex) gets a card that says so and asks for no write, OUT and TMP included, where it told the member to write OUT/report.md and to copy into TMP, which its sandbox refuses. A write run, and a run of a runtime held by the guard's hook, keep the card of their class.
+- The member contract (`contract/contract.md`) says a local task block gives the role's text under `ABILITY`; it said `ROLE_TEXT`.
+- The member's instructions leave where a member may write and where its report goes to the card in its task block; they told every member to write its outputs to OUT and called the card the guard's limits, which contradicted the card of a read-only Codex run.
+- The card of a write run on a runtime that publishes the member's final message as OUT/report.md (Codex) says the final message is the report and that patches and manifest go in OUT; it said the report goes in OUT, where a report file is replaced by the final message. The write card of the runtime held by the guard's hook is unchanged.
 
 ## [0.3.20] - 2026-12-05
 
