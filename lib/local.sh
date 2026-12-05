@@ -44,7 +44,8 @@
 # protection is separate. Verify compares observed snapshots and rejects unaccepted differences;
 # it cannot expose transient pushes, other destinations or a remote unavailable at both observations.
 # The run directory records the task's ability (RUN/ability, default build) and, under --profile, the profile (RUN/profile); under review the guard
-# (qargi __guard) checks supported tool requests in runtimes that install it. Read-only members are instructed to write reports only to OUT; runtime protection is separate.
+# (qargi __guard) checks supported tool requests in runtimes that install it. The card in the task block tells a member where it may write and where its report goes
+# (OUT, or its final message on a runtime that publishes that as OUT/report.md: taskblock_write); runtime protection is separate.
 # Under a coordinator label (QARGI_ACTOR, lib/help.py actor_gate: bin/qargi refuses what is not a coordinator's before any verb) prepare also records the label (actor) and
 # the feature it names (feature) in the run's registry line; a run prepared without a label has neither. The record is the lead's, never read from the run directory.
 # A run based on feature/X of a stored project first asks the marshal (marshal_check): another live lead holds X -> refused, no run

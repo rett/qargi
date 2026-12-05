@@ -258,9 +258,20 @@ class RoleText(unittest.TestCase):
     def test_the_member_body_names_the_card_and_keeps_its_opening(self):
         for rel in ("agents/member.body.md", "agents/member.md"):
             text = self.read(rel)
-            self.assertIn("Your CARD lists the guard's limits.", text)
+            self.assertIn("your CARD names your limits and where you may write and report.", text)
             self.assertIn("Protection depends on selected runtime contract addenda. Hookless runtimes enforce no qargi guard.", text)
             self.assertNotIn("refuses the usual ways", text)
+
+    def test_the_member_texts_leave_where_to_write_and_report_to_the_card(self):
+        """The card of a read-only run whose runtime publishes the final message says: write nothing, OUT included, the final message is the report. A member
+        text that says to write outputs to OUT, or that the card lists the guard's limits (no guard runs there), would contradict it."""
+        self.assertIn("write nothing, not even in OUT or TMP", RC.card("review", runtime="codex")["card"])
+        for rel in ("agents/member.body.md", "agents/member.md"):
+            text = self.read(rel)
+            for gone in ("write outputs only to OUT", "lists the guard's limits", "report.md"):
+                self.assertNotIn(gone, text, rel)
+        with open(os.path.join(LIB, "local.sh"), encoding="utf-8") as f:
+            self.assertNotIn("Read-only members are instructed to write reports only to OUT", f.read())
 
     def test_the_member_texts_name_the_heading_the_task_block_has(self):
         """The task block carries the role's text under ABILITY: (taskblock_write in lib/local.sh); a member told to look for ROLE_TEXT looks for a heading that is not there."""
