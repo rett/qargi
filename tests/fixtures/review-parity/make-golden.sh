@@ -6,7 +6,8 @@
 #   tests/fixtures/review-parity/make-golden.sh BASE_CHECKOUT
 #
 # It builds the fixture library the test builds (parity_library), sources the shell functions review() needs from BASE_CHECKOUT/lib/packs.sh,
-# reviews every pack and writes golden/KIND-NAME.txt: the output with the pack's path written @PACK@, then a line `exit N`.
+# and reviews every pack from inside the library by its relative path (skills/NAME, tools/NAME.json), as the test does, so that a line naming a
+# file is the same line in both. It writes golden/KIND-NAME.txt: the output as it is, then a line `exit N`.
 set -u
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../../.." && pwd)
 B=$(cd "${1:?usage: make-golden.sh BASE_CHECKOUT}" && pwd)
@@ -19,11 +20,10 @@ export COMPATPY REVIEWPY CHECKPY
 eval "$(sed -n -e '/^record_of() /p' -e '/^compat_of() /,/^}/p' -e '/^showable() /p' -e '/^review() /,/^}/p' "$B/lib/packs.sh")"
 declare -F review compat_of record_of showable >/dev/null || { echo "make-golden: $B/lib/packs.sh has no shell review" >&2; exit 1; }
 rm -f "$here"/golden/*.txt
-for p in "$W"/skills/* "$W"/tools/*.json; do
+cd "$W" || exit 1
+for p in skills/* tools/*.json; do
   case $p in *.pack.json) continue;; esac
-  if [ -d "$p" ]; then k=skill; n=${p##*/}; else k=tool; n=${p##*/}; n=${n%.json}; fi
-  { review "$k" "$p"; echo "exit $?"; } > "$W/out"
-  python3 -I -c 'import sys; t = open(sys.argv[1], encoding="utf-8", errors="surrogateescape").read(); sys.stdout.write(t.replace(sys.argv[2], "@PACK@"))' \
-    "$W/out" "$p" > "$here/golden/$k-$n.txt"
+  if [ -d "$p" ]; then k=skill; n=${p#skills/}; else k=tool; n=${p#tools/}; n=${n%.json}; fi
+  { review "$k" "$p"; echo "exit $?"; } > "$here/golden/$k-$n.txt"
 done
 ls "$here/golden"

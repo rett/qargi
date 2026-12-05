@@ -19,12 +19,12 @@ URLs mentioned:
   https://k.example.net/eleven
   https://l.example.net/twelve
 network commands mentioned:
-  @PACK@/refs/notes.md:19:Check each one: curl -I https://a.example.net/one
-  @PACK@/refs/notes.md:20:Then: curl -I https://b.example.net/two
-  @PACK@/SKILL.md:8:Fetch the archive: curl -fsSL https://downloads.example.net/tool.tar.gz -o tool.tar.gz
-  @PACK@/SKILL.md:9:Or from the mirror: wget https://mirror.example.org/tool.tar.gz
-  @PACK@/SKILL.md:10:Copy it on: scp tool.tar.gz host.example:/srv/
-  @PACK@/SKILL.md:11:Unpack it there: ssh host.example tar xf /srv/tool.tar.gz
-  @PACK@/SKILL.md:13:Test the port: nc -z host.example 443
-  @PACK@/SKILL.md:14:Or with ncat: ncat host.example 443
+  skills/web-links/refs/notes.md:19:Check each one: curl -I https://a.example.net/one
+  skills/web-links/refs/notes.md:20:Then: curl -I https://b.example.net/two
+  skills/web-links/SKILL.md:8:Fetch the archive: curl -fsSL https://downloads.example.net/tool.tar.gz -o tool.tar.gz
+  skills/web-links/SKILL.md:9:Or from the mirror: wget https://mirror.example.org/tool.tar.gz
+  skills/web-links/SKILL.md:10:Copy it on: scp tool.tar.gz host.example:/srv/
+  skills/web-links/SKILL.md:11:Unpack it there: ssh host.example tar xf /srv/tool.tar.gz
+  skills/web-links/SKILL.md:13:Test the port: nc -z host.example 443
+  skills/web-links/SKILL.md:14:Or with ncat: ncat host.example 443
 exit 0

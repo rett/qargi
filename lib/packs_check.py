@@ -704,15 +704,17 @@ def skill_review(p, c, name=None):
 
 
 # --- what a pack mentions: the lists the shell review printed with grep (URLs, network commands), and the scripts in full
-# grep -r reads every regular file under the pack (its record too) that it takes for text (no NUL byte, UTF-8) in the order of the directory;
-# the URLs are sorted (sort -u) and cut at 15, the lines naming a network command are the first 8 as `PATH:LINE:text`, cut at 150 bytes.
+# grep -r reads every regular file under the pack (its record too) in the order of the directory and prints nothing of a file with a NUL byte. Of
+# a file with bytes that are not UTF-8 it still prints what it matched, except an output line that holds such bytes: every URL (the match alone is
+# printed, and a URL is ASCII), and the lines naming a network command that are UTF-8. The URLs are sorted (sort -u) and cut at 15; the lines
+# naming a network command are the first 8 as `PATH:LINE:text`, cut at 150 characters (cut -c, which counts characters in a UTF-8 locale).
 URL_RE = re.compile(rb"https?://[A-Za-z0-9._~:/?#@!$&*+,;=%-]+")
 NET_RE = re.compile(r"\b(curl|wget|ssh|scp|nc|ncat)\b")
 MAX_URLS, MAX_NET, NET_CUT = 15, 8, 150
 
 
 def grep_texts(p):
-    """[(the path grep -r prints, the bytes)] of every file under P that grep reads as text, in the order it reads them."""
+    """[(the path grep -r prints, the bytes)] of every file under P that grep prints matches of (no NUL byte), in the order it reads them."""
     pb = to_b(p)
     if os.path.isdir(p):
         items = [(pb + b"/" + r, os.path.join(pb, r)) for r, st, _ in walk(pb) if stat.S_ISREG(st.st_mode)]
@@ -723,12 +725,10 @@ def grep_texts(p):
         try:
             with open(path, "rb") as f:
                 data = f.read()
-            if b"\0" in data:
-                continue
-            data.decode("utf-8")
-        except (OSError, UnicodeDecodeError):
+        except OSError:
             continue
-        res.append((shown, data))
+        if b"\0" not in data:
+            res.append((shown, data))
     return res
 
 
@@ -739,15 +739,20 @@ def urls_mentioned(p):
 
 
 def network_mentioned(p):
-    """The first MAX_NET lines of the files of P that name a network command, as `PATH:LINE:text` cut at NET_CUT bytes."""
+    """The first MAX_NET lines of the files of P that name a network command, as `PATH:LINE:text` cut at NET_CUT characters; a line that is not
+    UTF-8 is left out, as grep leaves it out."""
     res = []
     for shown, data in grep_texts(p):
         lines = data.split(b"\n")
         if lines and lines[-1] == b"":
             lines.pop()
         for n, line in enumerate(lines, 1):
-            if NET_RE.search(line.decode("utf-8")):
-                res.append(to_s((shown + b":" + str(n).encode() + b":" + line)[:NET_CUT]))
+            try:
+                text = line.decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            if NET_RE.search(text):
+                res.append((to_s(shown) + ":%d:" % n + text)[:NET_CUT])
                 if len(res) == MAX_NET:
                     return res
     return res

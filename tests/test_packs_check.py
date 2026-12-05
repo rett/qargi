@@ -1135,9 +1135,11 @@ class StaleCopies(unittest.TestCase):
 
 
 # --- one canonical review: tests/fixtures/review-parity holds packs (skills/, tools/) and, in golden/, what the review of lib/packs.sh printed for
-# each of them at the base the canonical review replaced (tests/fixtures/review-parity/make-golden.sh made the files, with @PACK@ for the pack's
-# path and a last line `exit N`). The library is the fixtures plus what no file in the repository should hold (a credential), the records with
-# their origin and tool listing, and approvals of the content.
+# each of them at the base the canonical review replaced (tests/fixtures/review-parity/make-golden.sh made the files, each with a last line
+# `exit N`). Both reviews are given the pack by its path relative to the library (skills/NAME, tools/NAME.json), so a line that names a file
+# (`PATH:LINE:text`, cut at 150 characters) is the same line in both and the golden is compared as it is. The library is the fixtures plus what
+# no file in the repository should hold (a credential, bytes that are not UTF-8), the records with their origin and tool listing, and approvals of
+# the content.
 PARITY = os.path.join(HERE, "fixtures", "review-parity")
 PARITY_ORIGIN = {"tool-external": {"type": "git"}, "tool-listed": {"type": "git"}, "tool-created": {"type": "created"}}
 PARITY_LISTED = {"tool-listed": {"sha256": "ab" * 32, "tools": {"get_item": "read-only", "search": "read-only"}}}
@@ -1149,6 +1151,8 @@ def parity_library(lib):
         shutil.rmtree(os.path.join(lib, kind), ignore_errors=True)
         shutil.copytree(os.path.join(PARITY, kind), os.path.join(lib, kind))
     put(os.path.join(lib, "skills", "has-secret", "notes.txt"), "key: sk-ant-" + "0" * 12 + "\n")
+    put(os.path.join(lib, "skills", "bad-utf8", "notes.md"), b"see https://c.example.org/ok \xff\ncurl https://d.example.org/x\n"
+                                                             b"bad \xff curl https://e.example.org/y\nthen wget https://f.example.org/z\n")
     doc = jload(os.path.join(lib, "tools", "tool-secret.json"))
     put(os.path.join(lib, "tools", "tool-secret.json"), json.dumps(dict(doc, token="Bearer " + "x" * 24)))
     packs = [("skill", os.path.join(lib, "skills", n), n) for n in sorted(os.listdir(os.path.join(lib, "skills")))]
@@ -1161,11 +1165,6 @@ def parity_library(lib):
             rec["tool_list"] = PARITY_LISTED[n]
         put(C.record_of(path), json.dumps(rec))
         approve(path)
-
-
-def to_cut(line):
-    """A golden line `  PATH:LINE:text` as the shell printed it for a longer PATH: the part after the two blanks cut at 150 bytes."""
-    return "  " + line[2:].encode("utf-8")[:150].decode("utf-8", "ignore")
 
 
 class ReviewParity(unittest.TestCase):
@@ -1184,13 +1183,11 @@ class ReviewParity(unittest.TestCase):
         res = []
         for g in sorted(os.listdir(os.path.join(PARITY, "golden"))):
             kind, name = g[:-4].split("-", 1)
-            path = os.path.join(self.fx.lib, kind + "s", name if kind == "skill" else name + ".json")
+            rel = os.path.join(kind + "s", name if kind == "skill" else name + ".json")
             with open(os.path.join(PARITY, "golden", g), encoding="utf-8") as f:
                 lines = f.read().split("\n")
             self.assertEqual((lines[-1], lines[-2][:5]), ("", "exit "), g)
-            # a network command line is `PATH:LINE:text` cut at 150 bytes: with this library's path in it, cut as the shell cut it here
-            want = [to_cut(ln.replace("@PACK@", path)) if "@PACK@" in ln else ln for ln in lines[:-2]]
-            res.append((g[:-4], kind, name, path, want, int(lines[-2][5:])))
+            res.append((g[:-4], kind, name, os.path.join(self.fx.lib, rel), rel, lines[:-2], int(lines[-2][5:])))
         return res
 
     def sha(self, rel):
@@ -1204,8 +1201,11 @@ class ReviewParity(unittest.TestCase):
 
     def test_the_shell_review_is_a_subset_of_the_canonical_one(self):
         before = library_state(self.fx.lib)
-        for key, kind, name, path, want, status in self.goldens():
-            text, rc = C.review(kind, path)
+        here = os.getcwd()
+        self.addCleanup(os.chdir, here)
+        os.chdir(self.fx.lib)
+        for key, kind, name, path, rel, want, status in self.goldens():
+            text, rc = C.review(kind, rel)
             got = text.split("\n")
             self.assertEqual([ln for ln in want if ln not in got], [], "%s: lines of the shell review that the canonical one lacks\n%s" % (key, text))
             self.assertGreaterEqual(rc, status, "%s: the shell review failed it and the canonical one passes it" % key)
@@ -1263,7 +1263,7 @@ class ReviewParity(unittest.TestCase):
     def test_check_the_render_inputs_and_the_review_verb_say_what_the_review_says(self):
         py = [sys.executable, "-I", os.path.join(ROOT, "lib", "packs_check.py")]
         rows_in, rows_out = [], os.path.join(self.fx.dir, "rows.jsonl")
-        for key, kind, name, path, _, _ in self.goldens():
+        for key, kind, name, path, _, _, _ in self.goldens():
             text, rc = C.review(kind, path)
             p = subprocess.run(py + ["review", kind, path], stdout=subprocess.PIPE)
             self.assertEqual((p.stdout.decode("utf-8", "surrogateescape"), p.returncode), (text, rc), key)
@@ -1275,7 +1275,7 @@ class ReviewParity(unittest.TestCase):
         subprocess.run(py + ["rows", self.fx.lib, rows_out], input="\n".join(rows_in).encode(), check=True)
         with open(rows_out, encoding="utf-8") as f:
             rows = {"%s-%s" % (r["kind"], r["name"]): r["review_ok"] for r in map(json.loads, f)}
-        self.assertEqual(rows, {key: C.review(kind, path)[1] == 0 for key, kind, _, path, _, _ in self.goldens()})
+        self.assertEqual(rows, {key: C.review(kind, path)[1] == 0 for key, kind, _, path, _, _, _ in self.goldens()})
 
 
 if __name__ == "__main__":
