@@ -178,6 +178,7 @@ if [ -n "$uninstall" ]; then
   rels=()
   while IFS= read -r l; do [ -z "$l" ] || rels+=("${l#/}"); done < "$tmp/excl"
   if [ -n "$exclude_file" ] && [ ${#rels[@]} -gt 0 ]; then
+    excl check "$proj" "${rels[@]}" || exit 1     # nothing the repository tracks is removed (install_record.py asks again, line by line)
     excl remove "$proj" "${rels[@]}" || exit 1
   fi
   if ! records uninstall --conf "$liveconf" ${last:+--drop-record} "${files[@]}"; then

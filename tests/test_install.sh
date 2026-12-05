@@ -190,6 +190,23 @@ out=$(bash "$INSTALL" --project "$P5" 2>&1); rc=$?
   && [ ! -L "$P5/.claude/skills/qargi-flow" ] && [ "$(cat "$P5/.git/info/exclude")" = "build/" ]; } \
   && ok "a tracked file inside a skill directory is refused the same way" || no "tracked inside (rc=$rc): $out"
 
+# --- the uninstall removes nothing the repository tracks: a copied skill file the owner started to track and edit stays, and so does
+# everything else (install.sh asks first; install_record.py asks again for each line it would remove)
+P7b=$T/proj-untrack; mkdir -p "$P7b"; git init -q "$P7b"
+bash "$INSTALL" --project "$P7b" --copy >/dev/null 2>&1 || no "setup: a --copy project install"
+echo "owner edit" >> "$P7b/.claude/skills/qargi-task/SKILL.md"; git -C "$P7b" add -f .claude/skills/qargi-task/SKILL.md; $G -C "$P7b" commit -q -m mine
+cp "$P7b/.git/info/exclude" "$T/x7b"
+out=$(bash "$INSTALL" --project "$P7b" --uninstall 2>&1); rc=$?
+{ [ "$rc" = 1 ] && echo "$out" | grep -q 'refused \[checkout-tracked-conflict\]' && grep -q "owner edit" "$P7b/.claude/skills/qargi-task/SKILL.md" \
+  && [ -d "$P7b/.claude/skills/qargi-flow" ] && cmp -s "$T/x7b" "$P7b/.git/info/exclude"; } \
+  && ok "an uninstall over a tracked copied file is refused and removes nothing" || no "uninstall tracked (rc=$rc): $out"
+M7b=$(grep -l -F "proj-untrack" "$QARGI_CONF"/install.d/project-*.manifest | head -1)
+out=$(python3 -I "$ROOT/lib/install_record.py" uninstall --conf "$QARGI_CONF" "$M7b" 2>&1); rc=$?
+{ [ "$rc" = 1 ] && echo "$out" | grep -q 'refused \[checkout-tracked-conflict\]' && grep -q "owner edit" "$P7b/.claude/skills/qargi-task/SKILL.md" && [ -f "$M7b" ]; } \
+  && ok "and install_record.py refuses it on its own" || no "records uninstall tracked (rc=$rc): $out"
+git -C "$P7b" rm -q --cached .claude/skills/qargi-task/SKILL.md; $G -C "$P7b" commit -q -m unmine
+bash "$INSTALL" --project "$P7b" --uninstall --force >/dev/null 2>&1
+
 # --- a linked worktree writes the exclude file git resolves for it (its repository's), and a directory below the top of a work tree gets
 # lines anchored at the top, so git status stays clean in both
 P6=$T/proj-main; mkdir -p "$P6"; git init -q "$P6"; echo x > "$P6/README"; git -C "$P6" add README; $G -C "$P6" commit -q -m one

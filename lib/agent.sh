@@ -346,6 +346,16 @@ hide_in_git() { # verb project rendered-json: a definition the runtime reads in 
   python3 -I "$root/lib/checkout_exclude.py" add --verb "$1" --project "$2" "$(repo_path "$2")" "$(jq -r '.agents.project_dir + "/" + .path' <<<"$3")" || exit $?
 }
 
+refuse_if_tracked() { # verb project file: a file in the checkout that the repository tracks is neither removed nor written over
+  # (checkout-tracked-conflict, exit 1, before anything changes); a file outside the checkout has nothing to ask
+  local repo rel
+  [ -n "$3" ] || return 0
+  repo=$(repo_path "$2" 2>/dev/null) || return 0
+  case $3 in "$repo"/*) rel=${3#"$repo"/};; *) return 0;; esac
+  while [ "${rel#/}" != "$rel" ]; do rel=${rel#/}; done
+  python3 -I "$root/lib/checkout_exclude.py" check --verb "$1" --project "$2" "$repo" "$rel" || exit $?
+}
+
 unhide_in_git() { # project file: once a definition file in the checkout is gone, its line of the exclude file goes too (a file kept, or one
   # outside the checkout, keeps everything as it is). The member is already removed or renamed: a line that cannot be removed is a note
   local repo rel
@@ -980,6 +990,7 @@ case $verb in
     [ "$(link_mode "$r")" = none ] || base=$(agents_dir "$mproj" "$r") || exit 1
     nf=$base/$(jq -r .path <<<"$r")
     [ ! -e "$nf" ] || die "$nf exists already"
+    refuse_if_tracked "agent rename" "$mproj" "$f"     # the old file goes below: never the repository's own
     hide_in_git "agent rename" "$mproj" "$r"
     write_member "$mproj" "$r" "$nf"
     drop_copy "$mproj" "$oldrel"                   # the old copy is qargi's render, never a hand edit: it goes with the name
@@ -1022,7 +1033,7 @@ case $verb in
     n=${POS[0]:-}; [ -n "$n" ] || usage_die "usage: qargi agent remove NAME [--project P]"
     mproj=$(member_project "$n") || exit $?
     rec=$(jq -ce --arg p "$mproj" --arg n "$n" '.projects[$p][$n]' "$MEMBERS_FILE")
-    f=$(jq -r .file <<<"$rec"); [ ! -f "$f" ] || rm -f "$f"
+    f=$(jq -r .file <<<"$rec"); refuse_if_tracked "agent remove" "$mproj" "$f"; [ ! -f "$f" ] || rm -f "$f"
     drop_copy "$mproj" "$(jq -r '.render.path // ""' <<<"$rec")"
     json_update "$MEMBERS_FILE" 'del(.projects[$p][$n]) | if (.projects[$p] | length) == 0 then del(.projects[$p]) else . end' --arg p "$mproj" --arg n "$n"
     unhide_in_git "$mproj" "$f"

@@ -102,6 +102,14 @@ git -C "$T/repo" add -f .claude/agents/smith.md; $G -C "$T/repo" commit -q -m sm
 out=$($DA agent refresh smith --project alpha 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q 'refused \[checkout-tracked-conflict\] agent refresh: the repository tracks .claude/agents/smith.md' <<<"$out" && cmp -s "$T/smith.keep" "$T/repo/.claude/agents/smith.md"; } \
   && ok "refresh of a tracked file is refused and the file is untouched" || no "refresh tracked (rc=$rc): $out"
+# remove and rename delete the old file: a file the repository tracks is refused the same way, and stays
+git -C "$T/repo" add -f .claude/agents/smith.md; $G -C "$T/repo" commit -q -m smith2
+for v in "remove smith" "rename smith smithson"; do
+  out=$($DA agent $v --project alpha 2>&1); rc=$?
+  { [ $rc = 1 ] && grep -q "refused \[checkout-tracked-conflict\] agent ${v%% *}: the repository tracks .claude/agents/smith.md" <<<"$out" && cmp -s "$T/smith.keep" "$T/repo/.claude/agents/smith.md" \
+    && jq -e '.projects.alpha | has("smith") and (has("smithson") | not)' "$T/c/agents.json" >/dev/null && [ ! -e "$T/repo/.claude/agents/smithson.md" ]; } \
+    && ok "agent ${v%% *} of a tracked file is refused and changes nothing" || no "${v%% *} tracked (rc=$rc): $out"
+done
 git -C "$T/repo" rm -q --cached .claude/agents/smith.md; $G -C "$T/repo" commit -q -m unsmith; $DA agent refresh smith --project alpha >/dev/null 2>&1
 
 $DA agent rename forge anvil >/dev/null 2>&1 && [ -f "$A/anvil.md" ] && [ ! -e "$A/forge.md" ] && grep -q '^name: anvil$' "$A/anvil.md" && jq -e '.projects.pbase | has("anvil") and (has("forge") | not)' "$T/c/agents.json" >/dev/null && ok "rename moves the definition and the record" || no "rename"

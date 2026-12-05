@@ -415,6 +415,8 @@ def classify_dir(verb, lk):
             die("%s is a symbolic link to %s, not to %s; refusing to remove it" % (link, os.readlink(link), w["source"]))
         facts["state"] = "ours"
         facts["restore"] = os.path.lexists(backup)
+        if not lk.user:                    # what unlink removes or moves back must not be the repository's own file
+            refuse_tracked(lk, verb, base, [rel] + ([rel + BACKUP_SUFFIX] if facts["restore"] else []))
         return facts
     if present:
         die("%s is not a symbolic link (a real %s has taken its place); refusing to touch it" % (link, rel))
@@ -422,6 +424,8 @@ def classify_dir(verb, lk):
         if not os.path.islink(backup) and (os.path.isdir(backup) or os.path.isfile(backup)):
             facts["state"] = "backup"     # a link that stopped half way: the link is gone, what it replaced is in the backup
             facts["restore"] = True
+            if not lk.user:
+                refuse_tracked(lk, verb, base, [rel, rel + BACKUP_SUFFIX])
             return facts
         die("%s exists and is not a directory; refusing to move it to %s" % (backup, link))
     die("%s is not linked to the %s of %s; nothing to unlink" % (link, w["source_word"], lk.project))
@@ -687,6 +691,8 @@ def classify_entries(verb, lk):
             die("%s has no entry linked to the %s of %s; nothing to unlink" % (link, w["source_word"], lk.project))
         facts["state"] = "ours"
         facts["entries"] = [[n, "remove", own[n]] for n in sorted(own)]
+        if not lk.user:                    # each link unlink removes, whatever its name
+            refuse_tracked(lk, verb, base, [rel + "/" + n for n in sorted(own)])
         return facts
     lk.source_ready()
     entries, facts["skipped"] = source_entries(lk)
@@ -1027,6 +1033,8 @@ def classify_copy(verb, lk):
                 else:
                     facts["entries"].append([n, "remove", "", cur])
             facts["state"] = "ours"
+            if not lk.user:                # each copy unlink removes, and the manifest
+                refuse_tracked(lk, verb, base, [rel + "/" + n for n, a, _, _ in facts["entries"] if a == "remove"] + [rel + COPY_SUFFIX])
             return facts
         lk.source_ready()
         entries, facts["skipped"] = source_entries(lk)
@@ -1252,12 +1260,17 @@ def plan(verb, lk):
     return facts
 
 
-def exclude_paths(facts, lk):
-    """(paths whose exclude lines the act adds, paths whose lines it removes); none for scope user, and none for a name that has no line
-    (a control character in it: only a stale link of ours can have one, as the source's such names are skipped)."""
+def touched_paths(facts, lk):
+    """(paths the act makes or keeps, paths it removes), every one of them, whatever its name; none for scope user."""
     if facts.get("user") or lk.user:
         return [], []
-    add, gone = _mode(lk)[3](facts)
+    return _mode(lk)[3](facts)
+
+
+def exclude_paths(facts, lk):
+    """touched_paths without a name that has no line (a control character in it: only a stale link of ours can have one, as the
+    source's such names are skipped)."""
+    add, gone = touched_paths(facts, lk)
     return [r for r in add if checkout_exclude.has_line(r)], [r for r in gone if checkout_exclude.has_line(r)]
 
 
@@ -1369,13 +1382,14 @@ def apply_planned(verb, lk, facts):
         pfd = open_parent(facts["checkout"], lk.parts[:-1], create=verb == "link" and facts["state"] == "absent")
     except Refused as e:
         die("%s; nothing was changed" % e)
+    every = sum(touched_paths(facts, lk), [])
     add, gone = exclude_paths(facts, lk)
     temps = [t for t in temp_paths(facts, lk) if checkout_exclude.has_line(t)] if add or gone else []
     where, change, tlines, glines = None, checkout_exclude.Change(), {}, {}
     try:
-        if add or gone:
-            try:
-                checkout_exclude.check(facts["checkout"], add, verb="%s %s" % (lk.words["cli"], verb), project=lk.project)
+        if every:
+            try:                            # every path the act makes, keeps or removes, again just before the first change
+                checkout_exclude.check(facts["checkout"], every, verb="%s %s" % (lk.words["cli"], verb), project=lk.project)
                 where, lines = checkout_exclude.lines_of(facts["checkout"], add + temps + gone)
                 if where:
                     k = len(add) + len(temps)

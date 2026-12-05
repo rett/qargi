@@ -618,6 +618,32 @@ class Engine(Base):
         self.assertEqual(rc, 0, err)
         self.assertEqual(self.lines(), ["# mine", "build/"])
 
+    def test_unlink_refuses_a_path_the_repository_started_to_track(self):
+        for mode, dest, tracked_rel in (("dir-symlink", ".rt/d", ".rt/d"), ("entry-symlinks", ".rt/e", ".rt/e/a.md"),
+                                        ("copy", ".rt/c", ".rt/c/a.md")):
+            with self.subTest(mode=mode):
+                rc, out, err = self.go("link", self.link(mode, dest=dest))
+                self.assertEqual(rc, 0, err)
+                git(self.repo, "add", "-f", tracked_rel)
+                git(self.repo, "commit", "-q", "-m", "track " + mode)
+                before = raw(self.x)
+                rc, out, err = self.go("unlink", self.link(mode, dest=dest))
+                self.assertEqual(rc, 1, out)
+                self.assertIn("refused [checkout-tracked-conflict] packs unlink: the repository tracks %s" % tracked_rel, err)
+                self.assertTrue(os.path.lexists(os.path.join(self.repo, tracked_rel)))
+                self.assertEqual(raw(self.x), before)
+
+    def test_a_tracked_backup_is_not_moved_back(self):
+        touch(os.path.join(self.repo, ".rt", "agents", "mine.md"), "mine\n")
+        rc, out, err = self.go("link", self.link("dir-symlink"))
+        self.assertEqual(rc, 0, err)
+        git(self.repo, "add", "-f", ".rt/agents.qargi-backup/mine.md")
+        git(self.repo, "commit", "-q", "-m", "track the backup")
+        rc, out, err = self.go("unlink", self.link("dir-symlink"))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("the repository tracks .rt/agents.qargi-backup", err)
+        self.assertTrue(os.path.islink(os.path.join(self.repo, ".rt", "agents")))
+
     def test_scope_user_writes_no_line(self):
         home = os.path.join(self.t, "home")
         os.makedirs(home)

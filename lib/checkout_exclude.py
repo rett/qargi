@@ -294,9 +294,10 @@ def refuse_tracked(path, verb=None, project=None):
 
 
 def check(checkout, rels, verb=None, project=None):
-    """Refuse (exit) when the repository tracks one of rels; nothing is written either way."""
+    """Refuse (exit) when the repository tracks one of rels, whatever their names (a name with no line is asked about too); nothing is
+    written either way."""
     rels = list(rels)
-    if lines_of(checkout, rels)[0] is None:
+    if not rels or locate(checkout) is None:
         return
     t = tracked(checkout, rels)
     if t:
