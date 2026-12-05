@@ -1048,6 +1048,24 @@ class StaleCopies(unittest.TestCase):
         finally:
             fx.close()
 
+    def test_a_copy_whose_record_binds_the_executable_bit_is_compared_as_it_is_hashed(self):
+        """The shipped pack is hashed as the copy's record hashes it: a copy with exec and the shipped files and modes is not stale, a chmod is."""
+        d = tempfile.mkdtemp(prefix="pc.")
+        try:
+            lib, ship = os.path.join(d, "lib"), os.path.join(d, "ship")
+            put(os.path.join(ship, "baseline.json"), json.dumps({"schema": 1, "packs": [{"kind": "skill", "name": "a-pack", "compatible_providers": ["any"]}]}))
+            for root in (os.path.join(ship, "skills"), os.path.join(lib, "skills")):
+                put(os.path.join(root, "a-pack", "SKILL.md"), "---\nname: a-pack\ndescription: Shipped text.\n---\n")
+                put(os.path.join(root, "a-pack", "run.sh"), "#!/bin/sh\n", 0o755)
+            put(os.path.join(lib, "skills", "a-pack", ".pack.json"), json.dumps({"kind": "skill", "source": "qargi-baseline 0.0.1", "sha256": "",
+                                                                                 "compatible_providers": ["any"], "exec": ["run.sh"]}))
+            self.seal(lib, "a-pack", "qargi-baseline 0.0.1")
+            self.assertEqual(C.stale(ship, lib), [])
+            os.chmod(os.path.join(lib, "skills", "a-pack", "run.sh"), 0o644)
+            self.assertEqual(len(C.stale(ship, lib)), 1)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
     def test_the_verb_reads_only_and_ignores_what_is_not_a_baseline(self):
         d = tempfile.mkdtemp(prefix="pc.")
         try:

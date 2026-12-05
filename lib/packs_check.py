@@ -533,7 +533,8 @@ def stale(shipped, packs):
             continue
         if not os.path.isdir(mine) or os.path.islink(mine) or not os.path.isfile(os.path.join(theirs, "SKILL.md")) or os.path.exists(item_path(packs, "tool", n)):
             continue
-        want = content_hash(theirs, compat=json.dumps(sorted(set(c)), separators=(",", ":")))
+        # the shipped pack hashed as the copy's record hashes it: with its executable files when that record binds them (exec)
+        want = content_hash(theirs, compat=json.dumps(sorted(set(c)), separators=(",", ":")), bind_exec=exec_bound(mine))
         have = content_hash(mine)
         if have == want:
             continue
