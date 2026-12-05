@@ -618,11 +618,12 @@ finish_dests_have() {
 # push_hold REF SHA -> 0 with REF held at SHA until push_unhold: a ref transaction of git update-ref that only verifies REF at SHA is prepared and left open, so git holds
 # the ref's lock and no other process moves it while git pushes it by its name (the release branch with -u, the tag of a release: the names a pre-push hook and the
 # upstream setting see, as before). The push then sends SHA, and its report is read against it (push_outcome). 1, with nothing held, when REF is not at SHA now or its
-# lock is taken. A run that ends while holding it releases it: git aborts an open transaction when its input closes.
+# lock is taken. A run that ends while holding it releases it: git aborts an open transaction when its input closes. The answers of git are read from its standard
+# output alone: its standard error (a trace that GIT_TRACE sends there, say) stays the verb's, for diagnostics, and is never read as an answer.
 PH_PID='' PH_IN='' PH_OUT=''
 push_hold() {
   local a='' b=''
-  coproc PUSH_HOLD { exec git -C "$REPO" update-ref --stdin 2>&1; }
+  coproc PUSH_HOLD { exec git -C "$REPO" update-ref --stdin; }
   PH_PID=$PUSH_HOLD_PID PH_OUT=${PUSH_HOLD[0]} PH_IN=${PUSH_HOLD[1]}
   { printf 'start\nverify %s %s\nprepare\n' "$1" "$2" 1>&"$PH_IN"; } 2>/dev/null   # a git that ended already: the reads below see the end
   IFS= read -r a <&"$PH_OUT"; IFS= read -r b <&"$PH_OUT"
@@ -791,7 +792,8 @@ cut_site_recordable() {
 # site_head_hold S0 -> 0 with the site branch held at S0 until site_head_release: a ref transaction of git update-ref that only verifies refs/heads/SITE_BR at S0 is
 # prepared and left open, so git holds the ref's lock and no other run moves the branch meanwhile (its update-ref fails, as a racing `release site` does on the
 # moved branch). 1, with nothing held, when the branch is not at S0 now or the transaction could not be prepared. A run that ends while holding it releases
-# it: git aborts an open transaction when its input closes. git is the coproc itself (exec), so SH_PID is its process; while it holds the branch, the hold record
+# it: git aborts an open transaction when its input closes. Its answers are read from its standard output alone (its standard error, a trace say, stays the verb's).
+# git is the coproc itself (exec), so SH_PID is its process; while it holds the branch, the hold record
 # (site_holder, one for each lock file) names that process, its start time and the lock file, so a later run can tell a lock it left (killed, it cannot remove it) from
 # one a live process holds. SH_REC is the record this hold wrote, the one its release may remove. A record that a killed hold left stays until the next hold of the
 # branch replaces it: the new record is written beside it and renamed over it, and when it cannot be written the old one is removed, so a record never names a
@@ -799,7 +801,7 @@ cut_site_recordable() {
 SH_PID='' SH_IN='' SH_OUT='' SH_REC=''
 site_head_hold() {
   local a='' b=''
-  coproc SITE_HOLD { exec git -C "$REPO" update-ref --stdin 2>&1; }
+  coproc SITE_HOLD { exec git -C "$REPO" update-ref --stdin; }
   SH_PID=$SITE_HOLD_PID SH_OUT=${SITE_HOLD[0]} SH_IN=${SITE_HOLD[1]}
   { printf 'start\nverify refs/heads/%s %s\nprepare\n' "$SITE_BR" "$1" 1>&"$SH_IN"; } 2>/dev/null   # a git that ended already: the reads below see the end
   IFS= read -r a <&"$SH_OUT"; IFS= read -r b <&"$SH_OUT"

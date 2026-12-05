@@ -120,6 +120,10 @@ jq -e --arg o "$(git -C "$R" rev-parse release/0.2.0~1)" --arg n "$(git -C "$R" 
 t=$($REL push 0.2.0 2>&1 | tok); out=$($REL push 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && ! grep -q "not journaled" <<<"$out" && [ "$(jq -c 'select(.verb == "release:push")' "$T/s/ref-journal.jsonl" | wc -l)" = 1 ] \
   && ok "a release push that moves nothing journals nothing and does not say a run will not verify" || no "push that moves nothing: rc=$rc $out"
+# git's trace on its standard error (GIT_TRACE=2) is not read as the answer of the hold of the branch: the push goes on
+t=$($REL push 0.2.0 2>&1 | tok); out=$(GIT_TRACE=2 $REL push 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 0 ] && ! grep -q "plan-stale" <<<"$out" && grep -q "trace: built-in: git update-ref --stdin" <<<"$out" \
+  && ok "a release push with git's trace on standard error holds the branch and pushes (the trace stays on standard error)" || no "push with GIT_TRACE: rc=$rc $out"
 
 # --- release finish: the token covers the push addresses (none without an origin), and origin is read again right before the push
 M0=$(git -C "$R" rev-parse master); OM0=$("$RG" -C "$T/origin.git" rev-parse refs/heads/master)
