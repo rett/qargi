@@ -451,7 +451,10 @@ tools_of() { sed -n 's/^tools: //p' "$A/$1.md"; }
 hook_of() { sed -n 's/^ *command: //p' "$A/$1.md"; }
 BASE_TOOLS='Bash, Read, Edit, Write, Grep, Glob, Monitor, TaskStop, ToolSearch, Skill'
 printf '%s' '{"name":"kb","url":"https://mcp.example.net/kb","write_ok":true,"tools":{"platform.list_items":"always_allow","getStatus":"always_allow","platform.delete_knowledge":"always_allow","repo/push":"auto","issue-close":"always_ask"}}' > "$T/kb.json"
-ktok=$($DA tool import "$T/kb.json" --compatible any | tok_of); $DA tool import "$T/kb.json" --compatible any --plan "$ktok" --approved test >/dev/null
+# the server's tool listing the pack is approved with: an unattended tool of a pack whose origin is not created needs one, and only it makes a declared read
+printf '%s' '{"tools":[{"name":"platform.list_items","annotations":{"readOnlyHint":true}},{"name":"getStatus","annotations":{"readOnlyHint":true}},{"name":"platform.delete_knowledge"},{"name":"repo/push"},{"name":"issue-close"}]}' > "$T/kb.list.json"
+ktok=$($DA tool import "$T/kb.json" --compatible any --tool-list "$T/kb.list.json" | tok_of)
+$DA tool import "$T/kb.json" --compatible any --tool-list "$T/kb.list.json" --plan "$ktok" --approved test >/dev/null
 $DA agent add mcp0 --project pbase --roles build >/dev/null 2>&1
 [ "$(tools_of mcp0)" = "$BASE_TOOLS" ] && [ "$(hook_of mcp0)" = "qargi __guard" ] && ok "a tool pack nobody linked gives a member nothing" || no "unlinked pack: $(tools_of mcp0) / $(hook_of mcp0)"
 $DA tool link kb --scope project --project pbase >/dev/null
