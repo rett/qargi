@@ -75,6 +75,12 @@ compares them with that page.
 | [`member-push`](#member-push) | guard | 2 | live | A member never pushes |
 | [`member-lead-verb`](#member-lead-verb) | guard | 2 | live | A member does not run the lead's verbs |
 | [`member-run-record`](#member-run-record) | guard | 2 | live | A member does not write the lead's run records |
+| [`origin-none`](#origin-none) | library | 1 | live | An update or an origin check needs a pack whose origin can be fetched again |
+| [`origin-unconfirmed`](#origin-unconfirmed) | library | 1 | live | The origin of a pack is contacted only once the owner confirmed it |
+| [`origin-unreachable`](#origin-unreachable) | library | 1 | live | An origin that does not answer changes nothing and is reported as not known |
+| [`library-drift`](#library-drift) | library | 1 | live | A pack is updated or delivered only while its content is the content that was approved |
+| [`library-local-fork`](#library-local-fork) | library | 1 | live | An update replaces the local changes of a pack only when told to |
+| [`library-unapproved`](#library-unapproved) | library | 1 | live | Every delivery of a pack needs a present approval that matches its content |
 | [`marshal-feature-unknown`](#marshal-feature-unknown) | marshal | 1 | live | A feature the marshal is asked about exists |
 | [`marshal-feature-held`](#marshal-feature-held) | marshal | 1 | live | A feature another live lead holds is not changed or taken |
 | [`marshal-handoff-file`](#marshal-handoff-file) | marshal | 1 | live | A handoff note is written only to a new file outside every repository and the qargi directories, and never by a member |
@@ -120,6 +126,7 @@ compares them with that page.
 | [`research-address-refused`](#research-address-refused) | research | 1 | live | A request goes only to a public address, the one that was checked |
 | [`research-budget`](#research-budget) | research | 1 | live | A research operation stays within its budget of requests, bytes and time |
 | [`research-entry-mismatch`](#research-entry-mismatch) | research | 1 | live | A research report selected at a gate describes the entry being imported |
+| [`research-source-unreachable`](#research-source-unreachable) | research | 1 | live | A source that does not answer leaves its sections unknown, never filled in |
 | [`seated-project`](#seated-project) | seat-door | 1 | planned | A marshal claim, take or release is not run on a seated project (R27) |
 | [`assignment-invalid`](#assignment-invalid) | seat-door | 1 | planned | An assignment is well formed and names nothing reserved or unsafe (R4, R5, R18, R19, R28, R89) |
 | [`transfer-open`](#transfer-open) | seat-door | 1 | planned | A new assignment waits while a transfer is open (R43) |
@@ -461,6 +468,68 @@ compares them with that page.
 - Message: `a member may not write this run record`
 - Next, for a lead: write your outputs in OUT and report; the lead's registry records the run
 - Printed at 4 sites; `qargi help guard` says what a member's guard refuses.
+
+## Class library
+
+### origin-none
+
+- Rule: An update or an origin check needs a pack whose origin can be fetched again.
+- Why: a pack that was created here, copied from a local directory or authored from a run has no source to fetch a newer version from, so an update of it has nothing to compare with.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name), `origin` (enum:created,dir,authored).
+- Message: `{verb}: pack {name} has the origin {origin}, which has nothing to fetch again`
+- Next, for a lead: change the pack by an edit and a seal; if it does come from a repository, record that with qargi skill update {name} --set-origin URL --ref REF (qargi tool update for a tool); nothing was changed
+- Printed at 1 site; the catalogue lists them.
+
+### origin-unconfirmed
+
+- Rule: The origin of a pack is contacted only once the owner confirmed it.
+- Why: a record written before origins were recorded, and a record restored from an archive, name a source that nobody confirmed; it is shown as a hint and never contacted, parsed or used as a baseline until --set-origin binds it to a fetched tree.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name), `origin` (enum:unknown,restored).
+- Message: `{verb}: the origin of pack {name} is {origin}, and it is not contacted until it is confirmed`
+- Next, for a lead: confirm it with qargi skill update {name} --set-origin URL --ref REF (qargi tool update for a tool): a plan, its token and the owner's words; nothing was fetched
+- Printed at 1 site; the catalogue lists them.
+
+### origin-unreachable
+
+- Rule: An origin that does not answer changes nothing and is reported as not known.
+- Why: a repository that does not answer gives no commit to compare with or to fetch, so the pack stays as it was approved and its state is not known, never current.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name).
+- Message: `{verb}: the origin of pack {name} could not be reached; nothing was changed and its state is not known`
+- Next, for a lead: run {verb} again when the origin answers; the pack stays as it was approved
+- Printed at 1 site; the catalogue lists them.
+
+### library-drift
+
+- Rule: A pack is updated or delivered only while its content is the content that was approved.
+- Why: the content hash of the library copy is what the owner approved; a copy that differs would deliver, or be replaced by, bytes that nobody reviewed.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name).
+- Message: `{verb}: pack {name} is not the content that was approved: it changed after its approval`
+- Next, for a lead: qargi packs check PROJECT names the pack; seal it to approve the edit (a review, a plan and the owner's words), or put the approved content back, then run {verb} again
+- Printed at 1 site; the catalogue lists them.
+
+### library-local-fork
+
+- Rule: An update replaces the local changes of a pack only when told to.
+- Why: the approved files differ from the files fetched at the origin, so an update from the origin would drop the local edits; the update lists them and goes on only with --replace-local.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name), `files` (path-list).
+- Message: `{verb}: pack {name} has local changes to {files}`
+- Next, for a lead: run {verb} again with --replace-local to replace them with the content of the origin, or keep the pack as it is; nothing was changed
+- Printed at 1 site; the catalogue lists them.
+
+### library-unapproved
+
+- Rule: Every delivery of a pack needs a present approval that matches its content.
+- Why: a pack with no approval has no reviewed content to compare with, so nothing proves what a runtime would receive; link, check, render, load and the member snapshot all require one.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name).
+- Message: `{verb}: pack {name} has no approval`
+- Next, for a lead: review it and approve it with qargi skill seal {name} or qargi tool seal {name} (a plan, its token and the owner's words), then run {verb} again
+- Printed at 1 site; the catalogue lists them.
 
 ## Class marshal
 
@@ -897,6 +966,16 @@ compares them with that page.
 - Fields: `verb` (verb), `report` (sha), `name` (name), `moved` (label-list).
 - Message: `{verb}: research report {report} describes another entry than {name} (differs: {moved}); no plan was made`
 - Next, for a lead: select a report of this entry with --research DIGEST (qargi discover research ID --online makes one), or go on with --research none
+- Printed at 1 site; the catalogue lists them.
+
+### research-source-unreachable
+
+- Rule: A source that does not answer leaves its sections unknown, never filled in.
+- Why: a page that failed says nothing about the candidate; a default in its place would read as a fact, so the sections it would have given are unknown and the report says which source failed.
+- Exit 1, live.
+- Fields: `verb` (verb), `source` (name), `sections` (label-list).
+- Message: `{verb}: the source {source} could not be reached; these sections are unknown: {sections}`
+- Next, for a lead: run {verb} again later with --online --refresh; the report keeps what the other sources gave
 - Printed at 1 site; the catalogue lists them.
 
 ## Class seat-door
