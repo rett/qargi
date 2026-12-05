@@ -55,9 +55,12 @@ def skill(lib, name, files=None, compat='["any"]', approved=WRONG, md=GOOD, reco
     return d
 
 
-def tool(lib, name, doc=None, raw=None, compat='["any"]', approved=WRONG):
+def tool(lib, name, doc=None, raw=None, compat='["any"]', approved=WRONG, origin=None):
+    """A tool pack and its record; ORIGIN is the origin type the record names (none by default: such a pack's unattended tools need a listing)."""
     put(os.path.join(lib, "tools", name + ".json"), raw if raw is not None else json.dumps(doc))
     rec = {"kind": "tool", "source": "created", "sha256": approved, "stored": "2026-01-01T00:00:00Z", "compatible_providers": json.loads(compat)}
+    if origin is not None:
+        rec["origin"] = {"type": origin}
     put(os.path.join(lib, "tools", name + ".pack.json"), json.dumps(rec))
 
 
@@ -217,14 +220,19 @@ GOLD_TOOL_CHECK = ((
     'tool:t-array: FAIL: vault_ids must be vault ids (vlt_...), never secrets\n'
     'tool:t-badjson: FAIL: not valid JSON\n'
     'tool:t-badurl: FAIL: url: a real https URL\n'
+    "tool:t-badurl: FAIL: [tool-unlisted-unattended] tools.read_x: its policy is always_allow, the pack's origin is not recorded and no tool listing is recorded; record it with qargi tool seal t-badurl --tool-list FILE, or set the policy to always_ask\n"
     'tool:t-keynl: FAIL: tools.a\\nFAIL: forged: the key has a control or bidi character (U+000A), which can change what a reader sees; a definition holds plain one-line text\n'
     'tool:t-keynl: FAIL: tools."a\\nFAIL: forged": not a tool name (letters, digits, _ . - /, at most 128 characters, no blank)\n'
-    'ok   tool:t-ok\n'
+    "tool:t-ok: FAIL: [tool-unlisted-unattended] tools.read_x: its policy is always_allow, the pack's origin is not recorded and no tool listing is recorded; record it with qargi tool seal t-ok --tool-list FILE, or set the policy to always_ask\n"
+    "tool:t-secret: FAIL: [tool-unlisted-unattended] tools.read_x: its policy is always_allow, the pack's origin is not recorded and no tool listing is recorded; record it with qargi tool seal t-secret --tool-list FILE, or set the policy to always_ask\n"
     'tool:t-secret: FAIL: looks like a secret (credentials belong in a vault)\n'
     'tool:t-toolsarr: FAIL: tools: an explicit allowlist of tool names with a policy each\n'
+    "tool:t-vault: FAIL: [tool-unlisted-unattended] tools.read_x: its policy is always_allow, the pack's origin is not recorded and no tool listing is recorded; record it with qargi tool seal t-vault --tool-list FILE, or set the policy to always_ask\n"
     'tool:t-vault: FAIL: vault_ids must be vault ids (vlt_...), never secrets\n'
     'tool:t-write: FAIL: tools.create_y: a write-like tool may not run unattended (use always_ask) unless write_ok is true on the pack, on purpose\n'
-    'tool:t-write: FAIL: tools.post_z: a write-like tool may not run unattended (use always_ask) unless write_ok is true on the pack, on purpose\n'), 1)
+    'tool:t-write: FAIL: tools.post_z: a write-like tool may not run unattended (use always_ask) unless write_ok is true on the pack, on purpose\n'
+    "tool:t-write: FAIL: [tool-unlisted-unattended] tools.create_y: its policy is always_allow, the pack's origin is not recorded and no tool listing is recorded; record it with qargi tool seal t-write --tool-list FILE, or set the policy to always_ask\n"
+    "tool:t-write: FAIL: [tool-unlisted-unattended] tools.post_z: its policy is auto, the pack's origin is not recorded and no tool listing is recorded; record it with qargi tool seal t-write --tool-list FILE, or set the policy to always_ask\n"), 1)
 GOLD_LIST = (
     'badcompat   links: project:alpha   compatible: a\n'
     'binary   links: project:alpha   compatible: any\n'
@@ -424,7 +432,7 @@ class Approval(unittest.TestCase):
                 put(os.path.join(d, ".pack.json"), json.dumps(rec))
             approve(os.path.join(lib, "skills", "s-ok"))
             for n in ("t-empty", "t-ok"):
-                tool(lib, n, dict(TOOL, name=n), approved="")
+                tool(lib, n, dict(TOOL, name=n), approved="", origin="created")
             approve(os.path.join(lib, "tools", "t-ok.json"))
         fx = Fixture(extra=packs)
         try:
@@ -614,10 +622,11 @@ class ToolNames(unittest.TestCase):
         """`tool check` (this file's review) and `tool show` (the review of lib/packs.sh) print the same findings for names in every spelling, and the
         write words are written down in one place."""
         def packs(lib):
-            tool(lib, "t-spell", dict(TOOL, name="t-spell", tools={n: "always_allow" for n in WRITES[:8] + READS[:14]}))
-            tool(lib, "t-reads", dict(TOOL, name="t-reads", tools={n: "always_allow" for n in READS}))
-            tool(lib, "t-meant", dict(TOOL, name="t-meant", write_ok=True, tools={n: "auto" for n in WRITES}))
-            tool(lib, "t-key", dict(TOOL, name="t-key", tools={"a b": "always_ask", "ok.name/x": "always_ask"}))
+            # made by the owner (origin created): the listing rule, which the shell review does not hold, is no part of what the two compare
+            tool(lib, "t-spell", dict(TOOL, name="t-spell", tools={n: "always_allow" for n in WRITES[:8] + READS[:14]}), origin="created")
+            tool(lib, "t-reads", dict(TOOL, name="t-reads", tools={n: "always_allow" for n in READS}), origin="created")
+            tool(lib, "t-meant", dict(TOOL, name="t-meant", write_ok=True, tools={n: "auto" for n in WRITES}), origin="created")
+            tool(lib, "t-key", dict(TOOL, name="t-key", tools={"a b": "always_ask", "ok.name/x": "always_ask"}), origin="created")
         fx = Fixture(extra=packs)
         try:
             for n in ("t-spell", "t-reads", "t-meant", "t-key"):
@@ -1165,7 +1174,8 @@ class StaleCopies(unittest.TestCase):
 PARITY = os.path.join(HERE, "fixtures", "review-parity")
 PARITY_ORIGIN = {"tool-external": {"type": "git"}, "tool-listed": {"type": "git"}, "tool-created": {"type": "created"}}
 PARITY_LISTED = {"tool-listed": {"sha256": "ab" * 32, "tools": {"get_item": "read-only", "search": "read-only"}}}
-STRICTER = ("skill-name-mismatch", "skill-body-description", "skill-unquoted-colon", "skill-typed-value", "tool-tool-external")
+STRICTER = ("skill-name-mismatch", "skill-body-description", "skill-unquoted-colon", "skill-typed-value", "tool-tool-external", "tool-tool-plain",
+            "tool-tool-writeok")
 
 
 def parity_library(lib):
@@ -1267,8 +1277,10 @@ class ReviewParity(unittest.TestCase):
                           "FAIL: [tool-unlisted-unattended] tools.search: its policy is always_allow"])
         self.assertIn("tool listing: recorded (%s, 2 tools)" % ("ab" * 8), lines("tool", "tool-listed"))
         self.assertEqual([ln for ln in lines("tool", "tool-created") + lines("tool", "tool-listed") if "unlisted" in ln or ln.startswith("FAIL")], [])
-        got = lines("tool", "tool-plain")                # a record that names no origin: a note, until it names one
-        self.assertEqual([ln.split(" and ")[0] for ln in got if ln.startswith(("NOTE", "FAIL"))], ["NOTE: tools.list_items: its policy is always_allow"])
+        got = lines("tool", "tool-plain")                # a record that names no origin is no exception: only created is
+        self.assertEqual([ln.split(",")[0] for ln in got if ln.startswith(("NOTE", "FAIL"))],
+                         ["FAIL: [tool-unlisted-unattended] tools.list_items: its policy is always_allow"])
+        self.assertIn("the pack's origin is not recorded", [ln for ln in got if ln.startswith("FAIL")][0])
         plain = os.path.join(lib, "tools", "tool-plain.json")
         self.assertEqual((C.review("tool", plain, origin="registry")[1], C.review("tool", plain, origin="created")[1]), (1, 0))
         # an import stages the pack under another directory name: the name of the pack is given

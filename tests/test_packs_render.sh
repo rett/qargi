@@ -137,8 +137,14 @@ check 2>&1 | grep -q "no longer enabled" && ok "a stale manifest after unlinking
 go >/dev/null; $DA skill enable alpha write s-write >/dev/null; go >/dev/null
 
 # --- tool pack -> mcp.json, settings.json
+# A tool pack whose origin is not created needs the server's tool listing before a tool may run unattended (tool-unlisted-unattended), and only the
+# listing makes a tool a declared read: every pack here is imported with one (FILE.list.json), which marks a tool read-only unless its name is write-like.
+listing() { python3 -I -c 'import json, sys; sys.path.insert(0, sys.argv[2]); import packs_check as C
+d = json.load(open(sys.argv[1]))
+print(json.dumps({"tools": [{"name": k, "annotations": {} if C.write_like(k) else {"readOnlyHint": True}} for k in d["tools"]]}))' "$1" "$PWD/lib" > "${1%.json}.list.json"; }
 printf '%s' '{"name":"issues","url":"https://mcp.example.net/","vault_ids":["vlt_abc123"],"tools":{"list_issues":"always_allow","create_issue":"always_ask","other":"auto"}}' > "$T/t.json"
-itok=$($DA tool import "$T/t.json" --compatible any | tok_of); $DA tool import "$T/t.json" --compatible any --plan "$itok" --approved test >/dev/null
+listing "$T/t.json"; itok=$($DA tool import "$T/t.json" --compatible any --tool-list "$T/t.list.json" | tok_of)
+$DA tool import "$T/t.json" --compatible any --tool-list "$T/t.list.json" --plan "$itok" --approved test >/dev/null
 $DA tool link issues --scope project-role --project alpha --role build >/dev/null
 out=$(apply); grep -q "needs credentials you configure yourself.*issues" <<<"$out" && ok "the plan lists tools that need credentials" || no "credentials note: $out"
 out=$(go)
@@ -148,11 +154,20 @@ grep -q "^launch: claude --add-dir $D --mcp-config $D/mcp.json --settings $D/set
 check >/dev/null && ok "check passes with a tool pack" || no "check with tool: $(check)"
 echo '{}' > "$D/mcp.json"; check 2>&1 | grep -q "differs from the manifest: mcp.json" && ok "a tampered mcp.json is reported" || no "mcp.json tamper"
 go >/dev/null
+# a pack with no recorded listing whose record names no origin (as every record before origins were recorded): its always_allow tool fails the
+# review (tool-unlisted-unattended), so the render refuses the pack, whatever its tool is called
+printf '%s' '{"name":"bare","url":"https://mcp.example.net/bare","tools":{"list_bare":"always_allow"}}' > "$T/bare.json"
+btok=$($DA tool import "$T/bare.json" --compatible any | tok_of); $DA tool import "$T/bare.json" --compatible any --plan "$btok" --approved test >/dev/null
+$DA tool link bare --scope project-role --project alpha --role build >/dev/null
+out=$(apply 2>&1) && no "apply planned an unlisted tool pack with no origin" || { grep -q "tool:bare: fails its review" <<<"$out" && ! grep -q "plan token" <<<"$out" && ok "an unlisted always_allow tool of a pack with no recorded origin is refused by the render" || no "unlisted tool: $out"; }
+$DA tool unlink bare --scope project-role --project alpha --role build >/dev/null; $DA tool remove bare >/dev/null
+check >/dev/null && ok "without it the render checks clean" || no "check after removing bare: $(check 2>&1)"
 
 # --- a rule names a tool as the runtime does: the tool names a server publishes (dotted, slashed, hyphenated, camelCase) are written by the name_key of
 # the runtime's definition (Claude Code: every character but a letter, a digit, _ and - is _), and two tools that get one rule are refused
 printf '%s' '{"name":"kb","url":"https://mcp.example.net/kb","tools":{"platform.list_items":"always_allow","getStatus":"always_allow","repo/read":"always_allow","a_a":"always_allow","issue-close":"always_ask","repo/push":"always_ask","other.auto":"auto"}}' > "$T/kb.json"
-ktok=$($DA tool import "$T/kb.json" --compatible any | tok_of); $DA tool import "$T/kb.json" --compatible any --plan "$ktok" --approved test >/dev/null
+listing "$T/kb.json"; ktok=$($DA tool import "$T/kb.json" --compatible any --tool-list "$T/kb.list.json" | tok_of)
+$DA tool import "$T/kb.json" --compatible any --tool-list "$T/kb.list.json" --plan "$ktok" --approved test >/dev/null
 $DA tool link kb --scope project-role --project alpha --role build >/dev/null
 go >/dev/null
 jq -e '.permissions.allow==["mcp__issues__list_issues","mcp__kb__a_a","mcp__kb__getStatus","mcp__kb__platform_list_items","mcp__kb__repo_read"] and .permissions.ask==["mcp__issues__create_issue","mcp__kb__issue-close","mcp__kb__repo_push"]' "$D/settings.json" >/dev/null \
@@ -301,7 +316,8 @@ $FX packs apply --target claude-code delta >/dev/null 2>&1; [ $? != 0 ] && ok "a
 jq 'del(.models.extensions)' "$T/c/projects/delta.json" > "$T/p.tmp" && mv "$T/p.tmp" "$T/c/projects/delta.json"
 # its definition has no name_key: a name goes into a rule as written, so only a plain name does (a slash is refused, not guessed at)
 printf '%s' '{"name":"sl","url":"https://mcp.example.net/sl","tools":{"repo/read":"always_allow"}}' > "$T/sl.json"
-stok=$($DA tool import "$T/sl.json" --compatible any | tok_of); $DA tool import "$T/sl.json" --compatible any --plan "$stok" --approved test >/dev/null
+listing "$T/sl.json"; stok=$($DA tool import "$T/sl.json" --compatible any --tool-list "$T/sl.list.json" | tok_of)
+$DA tool import "$T/sl.json" --compatible any --tool-list "$T/sl.list.json" --plan "$stok" --approved test >/dev/null
 $DA tool link sl --scope project --project delta >/dev/null
 out=$(fapply 2>&1); rc=$?
 [ "$rc" != 0 ] && grep -q "tool sl: tool name 'repo/read' is not a plain name (letters, digits, _ . -, 1-64 characters), and FakeRT writes a name into a rule as it is" <<<"$out" \
@@ -368,7 +384,8 @@ eps() { jq -n --arg p "$1" '{schema:1,project:"eps",repo:{url:"https://github.co
   roles:{build:{base:"@dispatcher",push:{mode:"none"},model:"gpt-6.1-terra",effort:"high",apt:[],skills:[]},
          review:{base:"@dispatcher",push:{mode:"none"},model:"gpt-6.1-terra",effort:"high",apt:[],skills:[]}},
   models:{provider:$p},memory:{memory_store:"",reference_store:""},budget_cents:500}' > "$T/c/projects/eps.json"; }
-mktool() { printf '%s' "$2" > "$T/$1.json"; local t; t=$($DA tool import "$T/$1.json" --compatible any | tok_of); $DA tool import "$T/$1.json" --compatible any --plan "$t" --approved test >/dev/null || no "import $1"; }
+mktool() { printf '%s' "$2" > "$T/$1.json"; listing "$T/$1.json"; local t; t=$($DA tool import "$T/$1.json" --compatible any --tool-list "$T/$1.list.json" | tok_of)
+  $DA tool import "$T/$1.json" --compatible any --tool-list "$T/$1.list.json" --plan "$t" --approved test >/dev/null || no "import $1"; }
 mktool cx '{"name":"cx","url":"https://mcp.example.net/cx","write_ok":true,"tools":{"platform.list_items":"always_allow","getStatus":"always_allow","repo/push":"auto","issue-close":"always_ask"}}'
 mktool rox '{"name":"rox","url":"https://mcp.example.net/rox","write_ok":true,"tools":{"lookup":"always_allow","fetch":"auto","deleteAll":"always_allow"}}'
 mktool askx '{"name":"askx","url":"https://mcp.example.net/askx","tools":{"approve":"always_ask"}}'

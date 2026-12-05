@@ -899,22 +899,15 @@ def tool_pack_name(p, d):
 
 def unlisted_msgs(d, tl, origin, name):
     """[tool-unlisted-unattended]: a tool that would run unattended (always_allow or auto) needs a recorded tool listing unless the owner made the
-    pack (origin created): somebody has seen what the server offers. A record that names no origin (ORIGIN None) gets a NOTE instead: its origin
-    is not known until it is set, and the rule applies once it is."""
+    pack (origin created): somebody has seen what the server offers. A record that names no origin (ORIGIN None) is no exception: its origin is
+    not known, and only created is exempt."""
     tools = d.get("tools")
     if tl is not None or not isinstance(tools, dict) or origin == "created":
         return []
-    res = []
-    for k in tools:
-        if not (TOOL_KEY.match(k) and tools[k] in UNATTENDED):
-            continue
-        if origin is None:
-            res.append("NOTE: tools.%s: its policy is %s and no tool listing is recorded; the record names no origin, and once it names one other "
-                       "than created this fails until the listing is recorded (qargi tool seal %s --tool-list FILE)" % (k, tools[k], esc(name)))
-        else:
-            res.append("FAIL: [tool-unlisted-unattended] tools.%s: its policy is %s, the pack's origin is %s and no tool listing is recorded; record "
-                       "it with qargi tool seal %s --tool-list FILE, or set the policy to always_ask" % (k, tools[k], esc(origin), esc(name)))
-    return res
+    shown = "not recorded" if origin is None else esc(origin)
+    return ["FAIL: [tool-unlisted-unattended] tools.%s: its policy is %s, the pack's origin is %s and no tool listing is recorded; record it with "
+            "qargi tool seal %s --tool-list FILE, or set the policy to always_ask" % (k, tools[k], shown, esc(name))
+            for k in tools if TOOL_KEY.match(k) and tools[k] in UNATTENDED]
 
 
 def tool_review(p, c, tl=MISSING, origin=MISSING, name=None):
