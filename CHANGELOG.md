@@ -8,6 +8,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - `qargi project remove` no longer stops now and then on a loaded host with `wait: pid N is not a child of this shell` when it removes the members' entries from `agents.json` (it said the entries could not be removed and left them there): the file without the project is read whole from jq, the read checked, before the first line is written, and no reader is waited for. A read that fails still stops the removal with `agents.json` as it was.
+- `qargi review check`, its take-in scrub and `qargi review apply` no longer refuse now and then on a loaded host with `could not list the patches of ...` (`wait: pid N is not a child of this shell`): the list of the patches is read whole, the read checked, before any is taken, and no reader is waited for. A listing that fails part way is still refused.
 
 ## [0.3.20] - 2026-12-05
 

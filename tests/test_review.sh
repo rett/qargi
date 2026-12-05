@@ -1237,6 +1237,17 @@ setans '.review.scrub = ["sh", "-c", "test a = b"]'; R35F=$(newrun scrublistfail
 out=$($DA review check "$R35F/out" 2>&1); rc=$?
 { [ $rc = 1 ] && grep -qx 'scrub: FAIL exit 1, no output' <<<"$out"; } && ok "and a list command that fails fails the scrub" || no "scrub list fail: rc=$rc $out"
 $DA local clean "$R35F" --discard >/dev/null 2>&1 || rm -rf "$R35F"
+# under load bash can lose the status of a process substitution that ends early, and a wait for it then fails ("not a child of this shell"). The fixture
+# is a shell in which that status is always gone by the time it is waited for: a wait for one pid, with no job of the shell running, first reaps every
+# child (a plain wait). The list of the patches is read with no reader to wait for, so the check, its scrub and the apply go through
+printf '%s\n' 'wait() { if [ $# = 1 ] && [ -z "$(jobs -p)" ]; then builtin wait; fi; builtin wait "$@"; }' > "$T/reap.sh"
+setans '.review.scrub = "exit 0"'; R35R=$(newrun scrubreap)
+out=$(BASH_ENV=$T/reap.sh $DA review check "$R35R/out" 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -qx 'scrub: ok' <<<"$out" && [ -e "$T/s/scrub_ok/${R35R##*/}" ]; } \
+  && ok "a shell that has lost the status of a reader that ended early still lists the patches: review check and its scrub pass" || no "scrub, reaped reader: rc=$rc $out"
+out=$(BASH_ENV=$T/reap.sh $DA review apply "$R35R" 2>&1); rc=$?
+{ [ $rc = 0 ] && [ "$(git -C "$A" rev-list --count "$dev..agent/scrubreap")" = 2 ]; } && ok "and so does review apply, which lists them again" || no "apply, reaped reader: rc=$rc $out"
+git -C "$A" branch -D agent/scrubreap >/dev/null 2>&1; $DA local clean "$R35R" --discard >/dev/null 2>&1 || rm -rf "$R35R"
 # a series that fails the check is not scrubbed, and the line says so
 setans '.review.scrub = "exit 0"'; R36=$(newrun scrubskip); rm -f "$R36/out/manifest.json"
 out=$($DA review check "$R36/out" 2>&1); rc=$?

@@ -97,19 +97,19 @@ scrub_trailer_hit() {
   done
   return 0
 }
-# patch_list VAR DIR -> VAR holds the regular files *.patch directly in DIR, sorted by the bytes of their names (find -print0 | LC_ALL=C sort -z, the order
-# review_check.py checks the numbering in, whatever the lead's locale; a name with a space or a line break in it stays one name); returns 1 when find or sort
-# fails: a list read in part, or not at all, is never taken for the whole (the caller refuses, with nothing changed)
+# patch_list VAR DIR -> VAR holds the regular files *.patch directly in DIR, sorted by the bytes of their names (LC_ALL=C sort -z, the order
+# review_check.py checks the numbering in, whatever the lead's locale; a name with a space or a line break in it stays one name); returns 1 when find, sort
+# or tr fails: a list read in part, or not at all, is never taken for the whole (the caller refuses, with nothing changed)
 patch_list() {
   local -n _pl=$1
-  local _p _fd _pid _rc=0
+  local _t _pre=$2/
   _pl=()
-  exec {_fd}< <(set -o pipefail; find "$2" -maxdepth 1 -name '*.patch' -type f -print0 | LC_ALL=C sort -z) || return 1
-  _pid=$!
-  while IFS= read -r -d '' _p; do _pl+=("$_p"); done <&"$_fd"
-  exec {_fd}<&-
-  wait "$_pid" || _rc=1
-  return "$_rc"
+  # the list is read whole by a command substitution whose status is checked before a name is taken: no reader is left to wait for (bash can lose the
+  # status of a process substitution that ends early, and its wait then fails with "not a child of this shell"). $(...) drops a NUL, so each name is
+  # printed alone (%f) and ended by a '/', the one byte besides NUL that no name holds; the names sort as the paths that share DIR's prefix would
+  _t=$(set -o pipefail; find "$2" -maxdepth 1 -name '*.patch' -type f -printf '%f\0' | LC_ALL=C sort -z | tr '\0' /) || return 1
+  [[ $2 != */ ]] || _pre=$2   # the path as find prints it below DIR
+  while [ -n "$_t" ]; do _pl+=("$_pre${_t%%/*}"); _t=${_t#*/}; done
 }
 # same_as_copy DIR LABEL -> the patches of DIR are the copy apply made before local verify ($AP/patches, $n of them) byte for byte: the same names, each file
 # the same; else it refuses (exit 1, nothing applied yet; the message ends with $VSTAY, what the refusal leaves of the verify). LABEL names DIR's output in the message.
