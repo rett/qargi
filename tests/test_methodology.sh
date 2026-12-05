@@ -28,7 +28,7 @@ jq -r '.[].content' <<<"$out" | grep -qiE '(^|[^[:alnum:]])qargi([^[:alnum:]]|$)
 jq -r '.[].content' <<<"$out" | grep -q '{{[a-z_]*}}' && no "an unfilled placeholder remains" || ok "no declared placeholder is left"
 # the entry files: CLAUDE.md is the one import line, AGENTS.md holds the commands and rules every runtime reads, and every path they name exists
 doc() { jq -r --arg f "$2" '.[] | select(.dest == $f) | .content' <<<"$1"; }
-[ "$(doc "$out" CLAUDE.md | od -c)" = "$(printf '@AGENTS.md\n' | od -c)" ] && ok "CLAUDE.md is the one line @AGENTS.md" || no "CLAUDE.md: $(doc "$out" CLAUDE.md)"
+[ "$(jq -j '.[] | select(.dest == "CLAUDE.md") | .content' <<<"$out" | od -c)" = "$(printf '@AGENTS.md\n' | od -c)" ] && ok "CLAUDE.md is the one line @AGENTS.md" || no "CLAUDE.md: $(doc "$out" CLAUDE.md)"
 ag=$(doc "$out" AGENTS.md)
 [ "$(grep '^## ' <<<"$ag" | tr '\n' '|')" = '## Commands|## Rules|## Development environment|' ] && grep -qx -- '- Whole test suite: `make check`. Run it once after a set of related changes is merged, not after every edit.' <<<"$ag" \
   && grep -q '^- Branches follow git-flow: `master` (releases, tagged), `develop` (integration)' <<<"$ag" && grep -qx -- '- Every user-visible change gets a changelog entry under `\[Unreleased\]`, in the same commit.' <<<"$ag" \
