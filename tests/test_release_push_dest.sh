@@ -273,6 +273,21 @@ t=$($F finish fb --keep 2>&1 | tok); git -C "$R" config remote.origin.pushurl "$
 out=$($F finish fb --keep --plan "$t" --approved go 2>&1); rc=$?; git -C "$R" config --unset remote.origin.pushurl
 [ $rc = 0 ] && ! grep -q "push-dest" <<<"$out" && ok "and its apply goes on with another push address, as it pushes nothing" || no "local-only feature finish apply: rc=$rc $out"
 
+# --- a push address that the ref journal spells as it spells the fetch address (it drops .git) is still another repository: $T/twin and $T/twin.git are two, so
+# the push of feature finish to the one is not journaled as a move of the other
+jq 'del(.branches)' "$T/c/projects/pd.json" > "$T/x.json" && mv "$T/x.json" "$T/c/projects/pd.json"
+git clone -q --bare "$T/origin.git" "$T/twin.git"; git clone -q --bare "$T/origin.git" "$T/twin"
+git -C "$R" remote set-url origin "$T/twin.git"; git -C "$R" config remote.origin.pushurl "$T/twin"; git -C "$R" fetch -q origin
+$F start fj >/dev/null 2>&1; task tj; $F merge fj agent/tj >/dev/null 2>&1; $F verify fj >/dev/null 2>&1 || no "(setup) feature fj"
+TD0=$("$RG" -C "$T/twin.git" rev-parse refs/heads/develop)
+jn0=$(jq -c 'select(.verb == "feature:finish" and .ref == "refs/heads/develop" and has("remote"))' "$T/s/ref-journal.jsonl" | wc -l)
+t=$($F finish fj 2>&1 | tok); out=$($F finish fj --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 0 ] && [ "$("$RG" -C "$T/twin" rev-parse refs/heads/develop)" = "$(git -C "$R" rev-parse develop)" ] && [ "$("$RG" -C "$T/twin.git" rev-parse refs/heads/develop)" = "$TD0" ] \
+  && [ "$(jq -c 'select(.verb == "feature:finish" and .ref == "refs/heads/develop" and has("remote"))' "$T/s/ref-journal.jsonl" | wc -l)" = "$jn0" ] \
+  && grep -q "the push of refs/heads/develop is not journaled (origin's push address is not its fetch address" <<<"$out" \
+  && ok "a push address that differs from the fetch address only by .git is another repository: the push is not journaled as a move of the fetch address" || no "push address and fetch address alike in the journal: rc=$rc $out"
+git -C "$R" config --unset remote.origin.pushurl; git -C "$R" remote set-url origin "$T/origin.git"; git -C "$R" fetch -q origin
+
 # --- origin with two push addresses: the push of feature finish goes to both and succeeds, and no journal line is written for it (one line names one repository),
 # and it says so
 jq 'del(.branches)' "$T/c/projects/pd.json" > "$T/x.json" && mv "$T/x.json" "$T/c/projects/pd.json"

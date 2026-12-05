@@ -222,14 +222,15 @@ push_full() {
 }
 # push_journal_url ADDRESS... -> PJ_URL: the key (url_key) of origin's fetch address, which the journal line of a push names, read right before the push with the push
 # addresses it goes to (ADDRESS..., read for the check before it), never after it. Empty, with PJ_WHY, when such a line would not stand for the repository the push went
-# to: origin has several push addresses, its push address is not its fetch address, or the fetch address carries a query string (which the line does not keep).
+# to: origin has several push addresses, its push address is not its fetch address (compared as git gives them, byte for byte: the key drops .git, a trailing / and
+# credentials, so /x/docs and /x/docs.git, two repositories, have one key), or the fetch address carries a query string (which the line does not keep).
 push_journal_url() {
   local f
   PJ_URL='' PJ_WHY=''
   f=$(g remote get-url origin 2>/dev/null) || f=''
   if [ $# != 1 ] || [ -z "$f" ]; then PJ_WHY="origin has $# push addresses, and a journal line names one repository"
   elif [[ $f == *\?* ]]; then PJ_WHY="origin's fetch address carries a query string, which a journal line does not keep"
-  elif [ "$(url_key "$1")" != "$(url_key "$f")" ]; then PJ_WHY="origin's push address is not its fetch address, which a journal line names, so the line would not stand for the repository the push went to"
+  elif [ "$1" != "$f" ]; then PJ_WHY="origin's push address is not its fetch address, which a journal line names, so the line would not stand for the repository the push went to"
   else PJ_URL=$(url_key "$f"); fi
 }
 # push_receipt OUT REF OLD NEW -> the receipt of REF, as JSON {state, old, new, url, why}: push_outcome, with url PJ_URL for a move; a move no journal line can stand
