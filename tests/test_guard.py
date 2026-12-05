@@ -8049,8 +8049,12 @@ class McpTools(HookCase):
             doc["write_ok"] = True
         self.put(p, json.dumps(doc))
         rec = {"kind": "tool", "source": "created", "stored": "2026-01-01T00:00:00Z", "compatible_providers": ["any"]}
-        if listing is not None:
-            rec["tool_list"] = {"sha256": "ab" * 32, "tools": listing}
+        if listing is None:      # approved with the server's tool listing: without one an unattended tool fails the review and nothing is a declared read
+            if LIBDIR not in sys.path:
+                sys.path.insert(0, LIBDIR)
+            import packs_check
+            listing = {k: "write" if packs_check.write_like(k) else "read-only" for k in tools}
+        rec["tool_list"] = {"sha256": "ab" * 32, "tools": listing}
         self.put(p[:-5] + ".pack.json", json.dumps(rec))
         if approved is None:
             approved = subprocess.run([sys.executable, "-I", os.path.join(LIBDIR, "packs_check.py"), "hash", p], capture_output=True, text=True, check=True).stdout.strip()

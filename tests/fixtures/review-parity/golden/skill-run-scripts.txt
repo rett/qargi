@@ -1,0 +1,13 @@
+compatible_providers: any
+files: 5, 247 bytes
+  SKILL.md
+  bin/helper
+  lib/util.rb
+  scripts/run.sh
+  tool.py
+executable or script files (the agent may run these):
+  tool.py
+  lib/util.rb
+  bin/helper
+  scripts/run.sh
+exit 0

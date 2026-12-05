@@ -1,0 +1,14 @@
+compatible_providers: any
+FAIL: notes.md is not UTF-8 text: a pack holds only text files (scripts you can read)
+files: 2, 250 bytes
+  SKILL.md
+  notes.md
+URLs mentioned:
+  https://c.example.org/ok
+  https://d.example.org/x
+  https://e.example.org/y
+  https://f.example.org/z
+network commands mentioned:
+  skills/bad-utf8/notes.md:2:curl https://d.example.org/x
+  skills/bad-utf8/notes.md:4:then wget https://f.example.org/z
+exit 1

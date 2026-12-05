@@ -566,6 +566,27 @@ class MemberSkills(unittest.TestCase):
         file.write_text(json.dumps(self.answers))
         self.cmd('project', 'init', 'demo', '--answers', file, '--force')
 
+    def test_a_mode_change_is_drift_once_the_approval_binds_the_bit(self):
+        """A record with exec binds which files are executable: the snapshot's copy keeps the bit, so a chmod after the approval no longer
+        qualifies. A record without exec was approved on the bytes alone, and its modes are delivered as the library has them."""
+        self.configure()
+        p = self.pack('fixture')
+        script = p / 'run.sh'
+        script.write_text('#!/bin/sh\necho run\n')
+        script.chmod(0o755)
+        rec = json.loads((p / '.pack.json').read_text())
+        (p / '.pack.json').write_text(json.dumps(dict(rec, exec=['run.sh'])))
+        self.seal(p)
+        self.cmd('packs', 'member-skills', 'demo', '--enable')
+        script.chmod(0o644)
+        self.assertIn('content/approval drift: fixture', self.cmd('packs', 'member-skills', 'demo', '--enable', code=2))
+        script.chmod(0o755)
+        self.cmd('packs', 'member-skills', 'demo', '--enable')
+        (p / '.pack.json').write_text(json.dumps(rec))
+        self.seal(p)
+        script.chmod(0o644)
+        self.cmd('packs', 'member-skills', 'demo', '--enable')
+
     def test_missing_empty_approval_bad_review_and_unsupported_links(self):
         self.configure()
         p = self.pack('fixture')
@@ -577,14 +598,19 @@ class MemberSkills(unittest.TestCase):
             else:
                 d['sha256'] = approval
             (p / '.pack.json').write_text(json.dumps(d))
-            self.assertIn('approval', self.cmd('packs', 'member-skills', 'demo', '--enable', code=2))
+            self.assertIn('approval [library-unapproved]', self.cmd('packs', 'member-skills', 'demo', '--enable', code=2))
         (p / '.pack.json').write_text(json.dumps(rec))
         (p / 'SKILL.md').write_text('no front matter')
         self.seal(p)
         self.assertIn('review', self.cmd('packs', 'member-skills', 'demo', '--enable', code=2))
-        (p / 'SKILL.md').write_text('---\nname: different\ndescription: Valid description\n---\nText.\n')
-        self.seal(p)
-        self.assertIn('canonical skill name', self.cmd('packs', 'member-skills', 'demo', '--enable', code=2))
+        # the canonical review reads the front matter strictly (lib/skill_meta.py): another name, an unquoted ': ' and a description only the body
+        # holds fail it before the snapshot's own front matter check is reached
+        for md in ('---\nname: different\ndescription: Valid description\n---\nText.\n',
+                   '---\nname: fixture\ndescription: Use for: a fixture\n---\nText.\n',
+                   '---\nname: fixture\n---\ndescription: Valid description\n'):
+            (p / 'SKILL.md').write_text(md)
+            self.seal(p)
+            self.assertIn('fails review: fixture', self.cmd('packs', 'member-skills', 'demo', '--enable', code=2))
         for entry in ('unknown:fixture', 'skill:../fixture', 'skill:/escape'):
             (self.conf / 'packs/links.json').write_text(json.dumps({'links': [{'scope': 'project', 'project': 'demo', 'pack': entry}]}))
             self.assertIn('unsupported', self.cmd('packs', 'member-skills', 'demo', '--enable', code=2))

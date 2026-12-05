@@ -1,0 +1,10 @@
+compatible_providers: any
+files: 1, 698 bytes
+  SKILL.md
+URLs mentioned:
+  https://wide.example.net/a
+  https://wide.example.net/b
+network commands mentioned:
+  skills/wide-text/SKILL.md:7:éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé then curl https://wide.example.
+  skills/wide-text/SKILL.md:8:èèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèè
+exit 0

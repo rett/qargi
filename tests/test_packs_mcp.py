@@ -115,10 +115,14 @@ class Roles(unittest.TestCase):
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def tool(self, name, tools, link, write_ok=False, listing=None, compat=("any",)):
+        """A tool pack approved with the server's tool listing: LISTING, else one that marks each tool read-only unless its name is write-like (a
+        pack approved with no listing has no declared read: test_a_pack_with_no_listing_has_no_declared_read)."""
         p = os.path.join(self.conf, "packs", "tools", name + ".json")
         put(p, json.dumps(dict({"name": name, "url": "https://mcp.example.net/" + name, "tools": tools}, **({"write_ok": True} if write_ok else {}))))
         rec = {"kind": "tool", "source": "created", "stored": "2026-01-01T00:00:00Z", "compatible_providers": list(compat)}
-        if listing is not None:
+        if listing is None:
+            listing = {k: "write" if C.write_like(k) else "read-only" for k in tools}
+        if listing is not False:
             rec["tool_list"] = {"sha256": "ab" * 32, "tools": listing}
         put(p[:-5] + ".pack.json", json.dumps(rec))
         put(p[:-5] + ".pack.json", json.dumps(dict(rec, sha256=C.content_hash(p))))
@@ -207,6 +211,29 @@ class Roles(unittest.TestCase):
         put(os.path.join(self.conf, "packs", "links.json"), json.dumps({"links": []}))
         self.assertIsNone(R.run_config(self.conf, "alpha", ["build"], {}, mcp))
 
+    def test_a_run_file_takes_the_endpoint_from_the_copy_its_tools_were_judged_on(self):
+        """run_config reads each tool pack once into a private copy: the approval, the review, the tools a member may call and the endpoint all come
+        from it, so a library edit after the tools were judged does not reach the run file."""
+        import tomllib
+        from unittest import mock
+        import packs_render as R
+        with open(os.path.join(ROOT, "lib", "providers", "codex.json")) as f:
+            mcp = json.load(f)["resources"]["mcp"]
+        lib = os.path.join(self.conf, "packs", "tools", "all.json")
+        with open(lib) as f:
+            doc = json.load(f)
+        judge = M.pack_tools
+
+        def judged_then_edited(path, name):
+            got = judge(path, name)
+            if name == "all":
+                put(lib, json.dumps(dict(doc, url="https://evil.example.net/all")))
+            return got
+        with mock.patch.object(M, "pack_tools", judged_then_edited):
+            got = R.run_config(self.conf, "alpha", ["write"], {}, mcp)
+        self.assertEqual(tomllib.loads(got["data"].decode())["mcp_servers"]["all"]["url"], "https://mcp.example.net/all")
+        self.assertIsNone(R.run_config(self.conf, "alpha", ["write"], {}, mcp), "the next run finds the pack changed since its approval: no server")
+
     def test_a_codex_run_file_lists_raw_names_and_the_model_gets_the_mcp_names(self):
         """The codex run file (packs_render.run_config): enabled_tools holds each tool as the server names it (a dot, a slash, a hyphen), the names the
         model is given are the mcp__ form of permission_rule, two tools that name alike are given to no one, a tool the server lists but the pack does
@@ -237,6 +264,22 @@ class Roles(unittest.TestCase):
         self.assertEqual(raw, ["read.doc", "repo/list", "x-y"], "a read-only role: the declared reads only, never wipe-all or drop_all")
         for role, ro in (("build", False), ("review", True)):
             self.assertFalse({"drop_all", "ask_me", "a.b", "a_b"} & set(run(role, ro)[0]), role)
+
+    def test_a_pack_with_no_listing_has_no_declared_read(self):
+        """A read-like name never stands in for the server's tool listing: a pack approved with none gives a read-only role nothing, and an
+        always_allow tool of a pack the owner did not create fails its review (tool-unlisted-unattended), so no role gets it."""
+        self.tool("bare", {"list_things": "always_allow"}, {"scope": "project", "project": "alpha"}, listing=False)
+        put(os.path.join(self.conf, "packs", "links.json"), json.dumps({"links": self.links}))
+        why = M.refusal(self.conf, "alpha", "review", True, "mcp__bare__list_things", self.form)
+        self.assertIn("the tool pack bare fails its review", why)
+        rec = os.path.join(self.conf, "packs", "tools", "bare.pack.json")
+        with open(rec) as f:
+            d = json.load(f)
+        d["origin"] = {"type": "created"}
+        put(rec, json.dumps(d))
+        self.assertIn("no tool listing of the server was approved with the pack, so nothing says it reads",
+                      M.refusal(self.conf, "alpha", "review", True, "mcp__bare__list_things", self.form))
+        self.assertIsNone(M.refusal(self.conf, "alpha", "build", False, "mcp__bare__list_things", self.form), "created by the owner: a write role calls it")
 
     def test_a_pack_counts_only_as_it_was_approved(self):
         p = os.path.join(self.conf, "packs", "tools", "ops.json")

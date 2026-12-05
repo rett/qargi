@@ -291,19 +291,29 @@ $DA packs render mp build "$T/om2" >/dev/null 2>&1; [ "$(paste -sd, "$T/om2/cust
 proj cpj
 mkp cpy any; $DA skill link cpy --scope project --project cpj >/dev/null
 rm -rf "$T/src/cpy"; cp -r "$T/c/packs/skills/cpy" "$T/src/cpy"; [ -f "$T/src/cpy/.pack.json" ] || no "setup: the copy has no record"
-# under a new name
-out=$($DA skill import "$T/src/cpy" --name cpy2 --compatible any 2>&1); rc=$?
+# under a new name: the copy's front matter names it cpy2, the name of the pack it becomes (the strict reader wants the two to agree)
+rm -rf "$T/src/cpy2"; cp -r "$T/src/cpy" "$T/src/cpy2"; sed -i 's/^name: cpy$/name: cpy2/' "$T/src/cpy2/SKILL.md"
+grep -qx 'name: cpy2' "$T/src/cpy2/SKILL.md" || no "setup: the copy's front matter does not name cpy2"
+out=$($DA skill import "$T/src/cpy2" --name cpy2 --compatible any 2>&1); rc=$?
 { [ $rc = 0 ] && grep -q "^note: the source's top-level .pack.json is qargi's own record" <<<"$out" && grep -q "^plan token" <<<"$out"; } && ok "importing a pack copied out of the library says that its record is ignored" || no "copy import review (rc=$rc): $out"
 ctok=$(sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$out")
-$DA skill import "$T/src/cpy" --name cpy2 --compatible any --plan "$ctok" --approved x >/dev/null 2>&1 && ok "and it is stored under the new name" || no "copy import under a new name"
-[ ! -e "$T/c/packs/skills/cpy2/refs/.pack.json" ] && [ "$(rec skill source cpy2)" = "\"$T/src/cpy\"" ] && [ "$(rec skill sha256 cpy2)" = "$(rec skill sha256 cpy)" ] && ok "the new pack has a record of its own (this source, the hash of the same content)" || no "cpy2 record: $(cat "$T/c/packs/skills/cpy2/.pack.json")"
+$DA skill import "$T/src/cpy2" --name cpy2 --compatible any --plan "$ctok" --approved x >/dev/null 2>&1 && ok "and it is stored under the new name" || no "copy import under a new name"
+[ ! -e "$T/c/packs/skills/cpy2/refs/.pack.json" ] && [ "$(rec skill source cpy2)" = "\"$T/src/cpy2\"" ] && [ "$(rec skill sha256 cpy2)" = "\"$(python3 -I lib/packs_check.py hash "$T/c/packs/skills/cpy2")\"" ] && ok "the new pack has a record of its own (this source, the hash of its content)" || no "cpy2 record: $(cat "$T/c/packs/skills/cpy2/.pack.json")"
 [ -z "$(find "$T/c/packs/skills/cpy2" -mindepth 2 -name .pack.json)" ] && ok "no .pack.json is copied below the top level" || no "nested record in cpy2"
 $DA skill link cpy2 --scope project --project cpj >/dev/null && $DA skill check cpj build 2>&1 | grep -q "^ok   skill:cpy2" && ok "the imported copy passes check (review and drift agree with the hash)" || no "cpy2 check: $($DA skill check cpj build 2>&1)"
 $DA packs render cpj build "$T/ocp" >/dev/null 2>&1 && [ -z "$(find "$T/ocp" -name .pack.json)" ] && ok "the render of both copies holds no .pack.json" || no "render of the copies"
+# under a new name whose front matter still names the original: the canonical review's strict reader fails it (name-mismatch), so check refuses it
+out=$($DA skill import "$T/src/cpy" --name cpy4 --compatible any 2>&1); ctok=$(sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$out")
+$DA skill import "$T/src/cpy" --name cpy4 --compatible any --plan "$ctok" --approved x >/dev/null 2>&1; $DA skill link cpy4 --scope project --project cpj >/dev/null 2>&1
+out=$($DA skill check cpj build 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "^skill:cpy4: FAIL: \[skill-meta-invalid\] SKILL.md line 2 breaks name-mismatch: the name 'cpy' is not the name of the pack, 'cpy4'$" <<<"$out" && grep -q "^ok   skill:cpy2$" <<<"$out"; } \
+  && ok "a copy whose front matter names another pack fails check with the strict reader's name-mismatch" || no "name-mismatch check (rc=$rc): $out"
+$DA skill unlink cpy4 --scope project --project cpj >/dev/null 2>&1; $DA skill remove cpy4 >/dev/null 2>&1; [ ! -e "$T/c/packs/skills/cpy4" ] || no "setup: cpy4 not removed"
 # under the same name, after the original is removed
+hcpy=$(rec skill sha256 cpy)
 $DA skill unlink cpy --scope project --project cpj >/dev/null && $DA skill remove cpy >/dev/null
 out=$($DA skill import "$T/src/cpy" --compatible any 2>&1); ctok=$(sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$out")
-$DA skill import "$T/src/cpy" --compatible any --plan "$ctok" --approved x >/dev/null 2>&1 && [ "$(rec skill sha256 cpy)" = "$(rec skill sha256 cpy2)" ] && ok "a pack copied out of the library is imported again under the same name" || no "same-name re-import: $out"
+$DA skill import "$T/src/cpy" --compatible any --plan "$ctok" --approved x >/dev/null 2>&1 && [ "$(rec skill sha256 cpy)" = "$hcpy" ] && ok "a pack copied out of the library is imported again under the same name" || no "same-name re-import: $out"
 # the review of a pack under a path with pattern characters counts its files and bytes as it does under a plain one: the record is no part of either
 # (find "$p" ! -path "$p/.pack.json" took the [ of the path for a pattern, so the exclusion failed and the record was counted)
 ODDC="$T/[sq]*odd/c"; mkdir -p "$ODDC/projects"

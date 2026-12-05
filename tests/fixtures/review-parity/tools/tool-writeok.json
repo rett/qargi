@@ -1,0 +1,1 @@
+{"name": "tool-writeok", "url": "https://mcp.example.net/writeok", "write_ok": true, "tools": {"delete_item": "always_allow"}}

@@ -77,6 +77,10 @@ class Targets(unittest.TestCase):
     def save_answers(self, project="alpha"):
         put(self.conf / "projects" / (project + ".json"), self.answers | {"project": project})
 
+    # the server's tool listing the tool packs are approved with: without one an always_allow or auto tool of a pack whose origin is not created
+    # fails its review (tool-unlisted-unattended), and only the listing makes a tool a declared read
+    LISTING = {"sha256": "ab" * 32, "tools": {"lookup": "read-only", "deleteItem": "destructive", "ask": "read-only"}}
+
     def pack(self, name, compatible, kind="skill", role=None):
         path = self.conf / "packs" / ("skills" if kind == "skill" else "tools") / (name if kind == "skill" else name + ".json")
         if kind == "skill":
@@ -87,8 +91,9 @@ class Targets(unittest.TestCase):
             put(path, {"name": name, "url": "https://mcp.example.net/", "write_ok": True,
                        "tools": {"lookup": "always_allow", "deleteItem": "auto", "ask": "always_ask"}})
             record = path.with_suffix(".pack.json")
-        put(record, {"compatible_providers": compatible})
-        put(record, {"compatible_providers": compatible, "sha256": C.content_hash(str(path))})
+        rec = {"compatible_providers": compatible} if kind == "skill" else {"compatible_providers": compatible, "tool_list": self.LISTING}
+        put(record, rec)
+        put(record, dict(rec, sha256=C.content_hash(str(path))))
         self.links.append({"pack": kind + ":" + name, "scope": "project-role" if role else "project", "project": "alpha", **({"role": role} if role else {})})
         put(self.conf / "packs" / "links.json", {"links": self.links})
 
@@ -312,18 +317,19 @@ class TokensAndApproval(Targets):
         self.assertEqual(json.loads(accepted.read_text()), data)
 
     def test_missing_approval_never_grants_tools(self):
-        # Exercise rendering itself, beyond the member selector: either role can receive this pack on either runtime.
+        # Exercise rendering itself, beyond the member selector: either role can receive this pack on either runtime. A tool pack with no
+        # approval refuses the render ([library-unapproved]), and nothing of it reaches the live render.
         for rt in ("first", "second"):
             for role in ("build", "review"):
                 for approval in (None, ""):
                     with self.subTest(runtime=rt, role=role, approval=approval):
                         links = [{"pack": "tool:remote", "scope": "project-role", "project": "alpha", "role": role}]
                         put(self.conf / "packs" / "links.json", {"links": links})
-                        record = {"compatible_providers": ["any"]}
+                        record = {"compatible_providers": ["any"], "tool_list": self.LISTING}
                         if approval is not None:
                             record["sha256"] = approval
                         put(self.conf / "packs" / "tools" / "remote.pack.json", record)
-                        self.apply(*self.render(rt))
+                        self.assertIn("[library-unapproved]", self.cli(*self.render(rt), ok=False))
                         path = self.live(rt) / "mcp.json"
                         servers = json.loads(path.read_text())["mcpServers"] if path.exists() else {}
                         self.assertNotIn("remote", servers)  # an empty allow list can mean unrestricted access to a runtime

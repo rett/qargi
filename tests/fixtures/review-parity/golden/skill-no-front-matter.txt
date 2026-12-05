@@ -1,0 +1,5 @@
+compatible_providers: any
+FAIL: SKILL.md has no front matter
+files: 1, 91 bytes
+  SKILL.md
+exit 1

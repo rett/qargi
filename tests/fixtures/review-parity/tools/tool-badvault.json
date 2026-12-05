@@ -1,0 +1,1 @@
+{"name": "tool-badvault", "url": "https://mcp.example.net/vault", "vault_ids": ["notavault"], "tools": {"get_item": "always_ask"}}
