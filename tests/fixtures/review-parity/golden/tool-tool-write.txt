@@ -1,0 +1,4 @@
+compatible_providers: any
+FAIL: tools.create_item: a write-like tool may not run unattended (use always_ask) unless write_ok is true on the pack, on purpose
+tools: create_item=auto, list_items=always_ask
+exit 1

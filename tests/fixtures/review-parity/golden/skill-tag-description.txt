@@ -1,0 +1,5 @@
+compatible_providers: any
+FAIL: SKILL.md description holds an XML-like tag, which the cloud skills API refuses (the upload would fail with a 400)
+files: 1, 85 bytes
+  SKILL.md
+exit 1

@@ -1,0 +1,4 @@
+compatible_providers: any
+tools: get_item=always_ask
+FAIL: vault_ids must be vault ids (vlt_...), never secrets
+exit 1

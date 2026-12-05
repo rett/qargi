@@ -11,9 +11,11 @@ The findings about a tool pack's document are no longer the shell's: lib/packs_c
 write, which names a tools map may hold) and the shell review asks it. ToolNames below is its table; the lines of t-array, t-keynl and t-toolsarr in
 GOLD_TOOL_CHECK are what that definition says (a file that is not an object, or a tools map that is not one, fails; the shell's jq program ended in an
 error on them and said nothing).
+The review is the canonical one now (ReviewParity): GOLD_SKILL_CHECK also holds what the strict reader of the front matter (lib/skill_meta.py) says
+of the awkward packs, whose SKILL.md names the skill x, the line [library-unapproved] of the pack with no record and the NOTE exec-unbound.
 Run: python3 tests/test_packs_check.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import json, locale, os, shutil, stat, subprocess, sys, tempfile, unittest
+import hashlib, json, locale, os, shutil, stat, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, ".."))
@@ -171,30 +173,39 @@ GOLD_HASH = {
 GOLD_SKILL_CHECK = ((
     'skip skill badcompat: not compatible with claude-code, claude-platform (it declares a)\n'
     'skip skill other: not compatible with claude-code, claude-platform (it declares other-provider)\n'
+    "skill:binary: FAIL: [skill-meta-invalid] SKILL.md line 2 breaks name-mismatch: the name 'x' is not the name of the pack, 'binary'\n"
     'skill:binary: FAIL: b.bin is an ELF executable: a pack holds only text files (scripts you can read)\n'
     'skill:binary: FAIL: t.txt is not UTF-8 text: a pack holds only text files (scripts you can read)\n'
     'FAIL skill:controls: content changed since it was approved (drift: 0123456789abcdef -> d6483fdcddd4399c); review it and re-import\n'
+    "skill:controls: FAIL: [skill-meta-invalid] SKILL.md line 2 breaks name-mismatch: the name 'x' is not the name of the pack, 'controls'\n"
     'skill:controls: FAIL: bidi.md:1 has a control or bidi character (U+202E), which can change what a reader sees; a pack holds plain text\n'
     'skill:controls: FAIL: c.md:1 has a control or bidi character (U+0001), which can change what a reader sees; a pack holds plain text\n'
     'skill:controls: FAIL: r.md:1 has a control or bidi character (U+000D), which can change what a reader sees; a pack holds plain text\n'
     'skill:frontmatter: FAIL: SKILL.md has no front matter\n'
-    'ok   skill:multi\n'
-    'ok   skill:nested\n'
+    "skill:multi: FAIL: [skill-meta-invalid] SKILL.md line 2 breaks name-mismatch: the name 'x' is not the name of the pack, 'multi'\n"
+    "skill:nested: FAIL: [skill-meta-invalid] SKILL.md line 2 breaks name-mismatch: the name 'x' is not the name of the pack, 'nested'\n"
     'skill:nocompat: FAIL: compatible_providers: not declared; every pack declares the providers that can use it (a list of runtime or family names, or ["any"])\n'
+    "skill:nocompat: FAIL: [skill-meta-invalid] SKILL.md line 2 breaks name-mismatch: the name 'x' is not the name of the pack, 'nocompat'\n"
     'skill:nodesc: FAIL: SKILL.md front matter has no real description\n'
     'skill:nodesc: FAIL: SKILL.md description holds an XML-like tag, which the cloud skills API refuses (the upload would fail with a 400)\n'
+    "skill:nodesc: FAIL: [skill-meta-invalid] SKILL.md line 2 breaks name-mismatch: the name 'x' is not the name of the pack, 'nodesc'\n"
     'skill:nomd: FAIL: no SKILL.md\n'
     'FAIL skill:norecord: [library-unapproved] no approval is recorded; review it and approve it: qargi skill seal norecord\n'
     'skill:norecord: FAIL: compatible_providers: not declared; every pack declares the providers that can use it (a list of runtime or family names, or ["any"])\n'
+    "skill:norecord: FAIL: [skill-meta-invalid] SKILL.md line 2 breaks name-mismatch: the name 'x' is not the name of the pack, 'norecord'\n"
+    "skill:oddnames: FAIL: [skill-meta-invalid] SKILL.md line 2 breaks name-mismatch: the name 'x' is not the name of the pack, 'oddnames'\n"
     'skill:oddnames: FAIL: new\n'
     'skill:oddnames: FAIL: tab\tname: the file name has a control or bidi character, which can change what a reader sees\n'
-    'ok   skill:plain\n'
+    "skill:plain: FAIL: [skill-meta-invalid] SKILL.md line 2 breaks name-mismatch: the name 'x' is not the name of the pack, 'plain'\n"
     'FAIL skill:recnest: content changed since it was approved (drift: 0123456789abcdef -> 879634e150c10c1e); review it and re-import\n'
+    "skill:recnest: FAIL: [skill-meta-invalid] SKILL.md line 2 breaks name-mismatch: the name 'x' is not the name of the pack, 'recnest'\n"
     "skill:recnest: FAIL: .pack.json is qargi's own record and only the top level of a library pack holds it; remove or rename these:\n"
-    'ok   skill:scripts\n'
+    "skill:scripts: FAIL: [skill-meta-invalid] SKILL.md line 2 breaks name-mismatch: the name 'x' is not the name of the pack, 'scripts'\n"
     'NOTE skill:scripts: exec-unbound: the approval does not cover which files are executable (bin/tool); seal it to bind them: qargi skill seal scripts\n'
     'FAIL skill:secret: content changed since it was approved (drift: 0123456789abcdef -> 10a58ef6e464b491); review it and re-import\n'
+    "skill:secret: FAIL: [skill-meta-invalid] SKILL.md line 2 breaks name-mismatch: the name 'x' is not the name of the pack, 'secret'\n"
     'skill:secret: FAIL: looks like a secret\n'
+    "skill:special: FAIL: [skill-meta-invalid] SKILL.md line 2 breaks name-mismatch: the name 'x' is not the name of the pack, 'special'\n"
     'skill:special: FAIL: empty/inner is an empty directory, which a pack may not hold\n'
     'skill:special: FAIL: SKILL.md has 2 names (a hard link), which a pack may not hold\n'
     'skill:special: FAIL: hard.md has 2 names (a hard link), which a pack may not hold\n'
@@ -358,7 +369,7 @@ class Verbs(unittest.TestCase):
         self.assertEqual(qargi(self.fx.env, "skill", "list", "alpha", "build")[0] + qargi(self.fx.env, "tool", "list", "alpha", "build")[0], GOLD_LIST_ROLE)
 
     def test_a_pack_linked_but_gone_and_a_clean_role(self):
-        fx = Fixture(extra=lambda lib: skill(lib, "solo"))
+        fx = Fixture(extra=lambda lib: skill(lib, "solo", md=GOOD.replace("name: x", "name: solo")))
         try:
             h = C.content_hash(os.path.join(fx.lib, "skills", "solo"))
             rec = os.path.join(fx.lib, "skills", "solo", ".pack.json")
@@ -778,7 +789,7 @@ class Processes(unittest.TestCase):
     def count(self, n):
         def many(lib):
             for i in range(n):
-                skill(lib, "p-%02d" % i, {"refs/a.md": "x"})
+                skill(lib, "p-%02d" % i, {"refs/a.md": "x"}, md=GOOD.replace("name: x", "name: p-%02d" % i))
         fx = Fixture(extra=many)
         try:
             for i in range(n):
@@ -847,18 +858,18 @@ class SkillFields(unittest.TestCase):
     def test_the_review_fails_and_check_and_show_say_the_same(self):
         def packs(lib):
             skill(lib, "t-tag", md="---\nname: t-tag\ndescription: Work on agent/<slug> here.\n---\n")
-            skill(lib, "t-word", md="---\nname: t-claude\ndescription: Use for x.\n---\n")
+            skill(lib, "t-claude", md="---\nname: t-claude\ndescription: Use for x.\n---\n")
             skill(lib, "t-fine", md="---\nname: t-fine\ndescription: Work on agent/SLUG here.\n---\n")
         fx = Fixture(extra=packs)
         try:
-            for n in ("t-tag", "t-word", "t-fine"):
+            for n in ("t-tag", "t-claude", "t-fine"):
                 p = os.path.join(fx.lib, "skills", n)
                 rec = jload(os.path.join(p, ".pack.json"))
                 rec["sha256"] = C.content_hash(p)
                 put(os.path.join(p, ".pack.json"), json.dumps(rec))
             out, rc = qargi(fx.env, "skill", "check", "alpha", "build")
-            self.assertEqual((out, rc), ("ok   skill:t-fine\nskill:t-tag: " + self.TAG % "description" + "\nskill:t-word: " + self.WORD + "\n", 1))
-            for n, want in (("t-tag", [self.TAG % "description"]), ("t-word", [self.WORD]), ("t-fine", [])):
+            self.assertEqual((out, rc), ("skill:t-claude: " + self.WORD + "\nok   skill:t-fine\nskill:t-tag: " + self.TAG % "description" + "\n", 1))
+            for n, want in (("t-tag", [self.TAG % "description"]), ("t-claude", [self.WORD]), ("t-fine", [])):
                 shown, _ = qargi(fx.env, "skill", "show", n)
                 self.assertEqual([ln for ln in shown.split("\n") if ln.startswith("FAIL")], want, n)
         finally:
@@ -1012,7 +1023,7 @@ class StaleCopies(unittest.TestCase):
             shutil.copytree(os.path.join(self.SHIPPED, "skills", "gitflow-member"), os.path.join(lib, "skills", "gitflow-member"))
             put(os.path.join(lib, "skills", "gitflow-member", ".pack.json"), json.dumps({"kind": "skill", "source": "qargi-baseline 0.0.1", "sha256": "0", "compatible_providers": ["any"]}))
             self.seal(lib, "gitflow-member", "qargi-baseline 0.0.1")
-            skill(lib, "my-own-pack")
+            skill(lib, "my-own-pack", md=GOOD.replace("name: x", "name: my-own-pack"))
             self.seal(lib, "my-own-pack", "created", shipped=False)
             tool(lib, "t-ok", TOOL)
         fx = Fixture(extra=packs)
@@ -1058,6 +1069,141 @@ class StaleCopies(unittest.TestCase):
             self.assertEqual(C.stale(ship, lib), [])
         finally:
             shutil.rmtree(d, ignore_errors=True)
+
+
+# --- one canonical review: tests/fixtures/review-parity holds packs (skills/, tools/) and, in golden/, what the review of lib/packs.sh printed for
+# each of them at the base the canonical review replaced (tests/fixtures/review-parity/make-golden.sh made the files, with @PACK@ for the pack's
+# path and a last line `exit N`). The library is the fixtures plus what no file in the repository should hold (a credential), the records with
+# their origin and tool listing, and approvals of the content.
+PARITY = os.path.join(HERE, "fixtures", "review-parity")
+PARITY_ORIGIN = {"tool-external": {"type": "git"}, "tool-listed": {"type": "git"}, "tool-created": {"type": "created"}}
+PARITY_LISTED = {"tool-listed": {"sha256": "ab" * 32, "tools": {"get_item": "read-only", "search": "read-only"}}}
+STRICTER = ("skill-name-mismatch", "skill-body-description", "skill-unquoted-colon", "skill-typed-value", "tool-tool-external")
+
+
+def parity_library(lib):
+    for kind in ("skills", "tools"):
+        shutil.rmtree(os.path.join(lib, kind), ignore_errors=True)
+        shutil.copytree(os.path.join(PARITY, kind), os.path.join(lib, kind))
+    put(os.path.join(lib, "skills", "has-secret", "notes.txt"), "key: sk-ant-" + "0" * 12 + "\n")
+    doc = jload(os.path.join(lib, "tools", "tool-secret.json"))
+    put(os.path.join(lib, "tools", "tool-secret.json"), json.dumps(dict(doc, token="Bearer " + "x" * 24)))
+    packs = [("skill", os.path.join(lib, "skills", n), n) for n in sorted(os.listdir(os.path.join(lib, "skills")))]
+    packs += [("tool", os.path.join(lib, "tools", n), n[:-5]) for n in sorted(os.listdir(os.path.join(lib, "tools")))]
+    for kind, path, n in packs:
+        rec = {"kind": kind, "source": "created", "sha256": "", "stored": "2026-01-01T00:00:00Z", "compatible_providers": ["any"]}
+        if n in PARITY_ORIGIN:
+            rec["origin"] = PARITY_ORIGIN[n]
+        if n in PARITY_LISTED:
+            rec["tool_list"] = PARITY_LISTED[n]
+        put(C.record_of(path), json.dumps(rec))
+        approve(path)
+
+
+def to_cut(line):
+    """A golden line `  PATH:LINE:text` as the shell printed it for a longer PATH: the part after the two blanks cut at 150 bytes."""
+    return "  " + line[2:].encode("utf-8")[:150].decode("utf-8", "ignore")
+
+
+class ReviewParity(unittest.TestCase):
+    """The canonical review (packs_check.review) holds every line the shell review printed of each fixture, fails each fixture the shell review
+    failed, and fails more where the stricter rules say so; check, the render inputs and the review verb say what it says."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.fx = Fixture(extra=parity_library)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.fx.close()
+
+    def goldens(self):
+        res = []
+        for g in sorted(os.listdir(os.path.join(PARITY, "golden"))):
+            kind, name = g[:-4].split("-", 1)
+            path = os.path.join(self.fx.lib, kind + "s", name if kind == "skill" else name + ".json")
+            with open(os.path.join(PARITY, "golden", g), encoding="utf-8") as f:
+                lines = f.read().split("\n")
+            self.assertEqual((lines[-1], lines[-2][:5]), ("", "exit "), g)
+            # a network command line is `PATH:LINE:text` cut at 150 bytes: with this library's path in it, cut as the shell cut it here
+            want = [to_cut(ln.replace("@PACK@", path)) if "@PACK@" in ln else ln for ln in lines[:-2]]
+            res.append((g[:-4], kind, name, path, want, int(lines[-2][5:])))
+        return res
+
+    def sha(self, rel):
+        with open(os.path.join(self.fx.lib, rel), "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+
+    def test_every_fixture_has_a_golden(self):
+        packs = ["skill-" + n for n in os.listdir(os.path.join(PARITY, "skills"))] + ["tool-" + n[:-5] for n in os.listdir(os.path.join(PARITY, "tools"))]
+        self.assertEqual(sorted(g[0] for g in self.goldens()), sorted(packs))
+        self.assertGreaterEqual(len(packs), 18)
+
+    def test_the_shell_review_is_a_subset_of_the_canonical_one(self):
+        before = library_state(self.fx.lib)
+        for key, kind, name, path, want, status in self.goldens():
+            text, rc = C.review(kind, path)
+            got = text.split("\n")
+            self.assertEqual([ln for ln in want if ln not in got], [], "%s: lines of the shell review that the canonical one lacks\n%s" % (key, text))
+            self.assertGreaterEqual(rc, status, "%s: the shell review failed it and the canonical one passes it" % key)
+            self.assertEqual(rc, 1 if status or key in STRICTER else 0, "%s\n%s" % (key, text))
+        self.assertEqual(library_state(self.fx.lib), before, "a review changed the library")
+
+    def test_what_the_canonical_review_adds(self):
+        lib = self.fx.lib
+
+        def lines(kind, n, **kw):
+            return C.review(kind, os.path.join(lib, kind + "s", n if kind == "skill" else n + ".json"), **kw)[0].split("\n")
+        got = lines("skill", "run-scripts")
+        i = got.index("script files (sha256, lines):")
+        self.assertEqual(got[i + 1:i + 5], ["  bin/helper  sha256 %s  2 lines" % self.sha("skills/run-scripts/bin/helper"),
+                                            "  lib/util.rb  sha256 %s  1 line" % self.sha("skills/run-scripts/lib/util.rb"),
+                                            "  scripts/run.sh  sha256 %s  3 lines" % self.sha("skills/run-scripts/scripts/run.sh"),
+                                            "  tool.py  sha256 %s  1 line" % self.sha("skills/run-scripts/tool.py")])
+        i = got.index("executable files (delivered with mode 755):")
+        self.assertEqual(got[i + 1:i + 3], ["  bin/helper", "  scripts/run.sh"])
+        self.assertIn("FAIL: [skill-meta-invalid] SKILL.md line 2 breaks name-mismatch: the name 'other-name' is not the name of the pack, 'name-mismatch'",
+                      lines("skill", "name-mismatch"))
+        self.assertIn("FAIL: [skill-meta-invalid] SKILL.md breaks description-missing: the front matter has no description", lines("skill", "body-description"))
+        got = lines("tool", "tool-external")
+        self.assertEqual([ln for ln in got if ln.startswith(("endpoint:", "vault bindings:", "tool listing:"))],
+                         ["endpoint: https://mcp.example.net/external", "vault bindings: vlt_one, vlt_two", "tool listing: none recorded"])
+        self.assertEqual([ln.split(",")[0] for ln in got if "tool-unlisted-unattended" in ln],
+                         ["FAIL: [tool-unlisted-unattended] tools.get_item: its policy is auto",
+                          "FAIL: [tool-unlisted-unattended] tools.search: its policy is always_allow"])
+        self.assertIn("tool listing: recorded (%s, 2 tools)" % ("ab" * 8), lines("tool", "tool-listed"))
+        self.assertEqual([ln for ln in lines("tool", "tool-created") + lines("tool", "tool-listed") if "unlisted" in ln or ln.startswith("FAIL")], [])
+        got = lines("tool", "tool-plain")                # a record that names no origin: a note, until it names one
+        self.assertEqual([ln.split(" and ")[0] for ln in got if ln.startswith(("NOTE", "FAIL"))], ["NOTE: tools.list_items: its policy is always_allow"])
+        plain = os.path.join(lib, "tools", "tool-plain.json")
+        self.assertEqual((C.review("tool", plain, origin="registry")[1], C.review("tool", plain, origin="created")[1]), (1, 0))
+        # an import stages the pack under another directory name: the name of the pack is given
+        stage = os.path.join(self.fx.dir, "stage")
+        shutil.copytree(os.path.join(lib, "skills", "plain-skill"), stage)
+        self.assertEqual((C.review("skill", stage)[1], C.review("skill", stage, name="plain-skill")[1]), (1, 0))
+        py = [sys.executable, "-I", os.path.join(ROOT, "lib", "packs_check.py"), "review"]
+        self.assertEqual(subprocess.run(py + ["skill", stage, "--name", "plain-skill", "--compat", '["any"]']).returncode, 0)
+        self.assertEqual(subprocess.run(py + ["tool", plain, "--origin", "git"], stdout=subprocess.DEVNULL).returncode, 1)
+        self.assertEqual(subprocess.run(py + ["tool", plain, "--origin", "git", "--tool-list", json.dumps(PARITY_LISTED["tool-listed"])],
+                                        stdout=subprocess.DEVNULL).returncode, 1)          # the listing does not name list_items: not read-only
+        self.assertEqual(subprocess.run(py + ["tool", plain, "--bogus", "x"], stderr=subprocess.DEVNULL).returncode, 2)
+
+    def test_check_the_render_inputs_and_the_review_verb_say_what_the_review_says(self):
+        py = [sys.executable, "-I", os.path.join(ROOT, "lib", "packs_check.py")]
+        rows_in, rows_out = [], os.path.join(self.fx.dir, "rows.jsonl")
+        for key, kind, name, path, _, _ in self.goldens():
+            text, rc = C.review(kind, path)
+            p = subprocess.run(py + ["review", kind, path], stdout=subprocess.PIPE)
+            self.assertEqual((p.stdout.decode("utf-8", "surrogateescape"), p.returncode), (text, rc), key)
+            p = subprocess.run(py + ["check", kind, self.fx.lib, name], stdout=subprocess.PIPE)
+            want = "".join("%s:%s: %s\n" % (kind, name, ln) for ln in text.split("\n") if ln.startswith("FAIL")) if rc else "ok   %s:%s\n" % (kind, name)
+            notes = [ln for ln in p.stdout.decode("utf-8", "surrogateescape").split("\n") if ln.startswith("NOTE")]
+            self.assertEqual(p.stdout.decode("utf-8", "surrogateescape"), want + "".join(n + "\n" for n in notes), key)
+            rows_in.append("build %s:%s" % (kind, name))
+        subprocess.run(py + ["rows", self.fx.lib, rows_out], input="\n".join(rows_in).encode(), check=True)
+        with open(rows_out, encoding="utf-8") as f:
+            rows = {"%s-%s" % (r["kind"], r["name"]): r["review_ok"] for r in map(json.loads, f)}
+        self.assertEqual(rows, {key: C.review(kind, path)[1] == 0 for key, kind, _, path, _, _ in self.goldens()})
 
 
 if __name__ == "__main__":

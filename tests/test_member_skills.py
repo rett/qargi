@@ -603,9 +603,14 @@ class MemberSkills(unittest.TestCase):
         (p / 'SKILL.md').write_text('no front matter')
         self.seal(p)
         self.assertIn('review', self.cmd('packs', 'member-skills', 'demo', '--enable', code=2))
-        (p / 'SKILL.md').write_text('---\nname: different\ndescription: Valid description\n---\nText.\n')
-        self.seal(p)
-        self.assertIn('canonical skill name', self.cmd('packs', 'member-skills', 'demo', '--enable', code=2))
+        # the canonical review reads the front matter strictly (lib/skill_meta.py): another name, an unquoted ': ' and a description only the body
+        # holds fail it before the snapshot's own front matter check is reached
+        for md in ('---\nname: different\ndescription: Valid description\n---\nText.\n',
+                   '---\nname: fixture\ndescription: Use for: a fixture\n---\nText.\n',
+                   '---\nname: fixture\n---\ndescription: Valid description\n'):
+            (p / 'SKILL.md').write_text(md)
+            self.seal(p)
+            self.assertIn('fails review: fixture', self.cmd('packs', 'member-skills', 'demo', '--enable', code=2))
         for entry in ('unknown:fixture', 'skill:../fixture', 'skill:/escape'):
             (self.conf / 'packs/links.json').write_text(json.dumps({'links': [{'scope': 'project', 'project': 'demo', 'pack': entry}]}))
             self.assertIn('unsupported', self.cmd('packs', 'member-skills', 'demo', '--enable', code=2))

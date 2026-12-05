@@ -22,6 +22,9 @@ pack (the approval hash of the library is stored with every pack, so it may not 
                                               hash and approval of the same name: the inputs of the audit of the skills a session would load
   packs_check.py hash PATH [--bind-exec]      the content hash of one pack (what the shell function content_hash printed); the executable files count
                                               when its record has exec, or with --bind-exec (the hash a new approval, which records exec, stores)
+  packs_check.py review KIND PATH [--compat JSON] [--tool-list JSON] [--name NAME] [--origin TYPE|none]
+                                              the canonical review of one pack (review below): its lines, exit 1 when one fails. Without an option the
+                                              record's declaration, tool_list and origin; --name is the pack's name when PATH is a staged copy
   packs_check.py exec PATH                    the exec list a new approval records: the executable files of the pack, sorted, as one JSON array
   packs_check.py toolmsgs PATH [TOOL_LIST]    the findings of the review about a tool pack file: its name, its URL, its tools map, the name and the
                                               policy of each tool, a write-like tool that would run unattended (a line starts with FAIL), and what the
@@ -41,9 +44,12 @@ pack (the approval hash of the library is stored with every pack, so it may not 
 The things the shell computed with the locale (sort, a glob) are computed with the same C library calls (strcoll), so the answer is the
 same in every locale. Where the shell used jq on a record or a pack file in a way that has more cases than this script handles in plain
 Python (a value of an unexpected type, text that is not strict JSON) the script runs the same jq program, so the answer cannot differ.
-Not reproduced: the lists `URLs mentioned` and `network commands mentioned` of the review (they are text for a person; check keeps only
-the lines that start with FAIL, and the render only whether the review passed). The findings about a tool pack's document (tool_msgs) are this
-file's own and the shell asks for them (toolmsgs): a file that is not one JSON object, or whose tools map is not an object, fails."""
+The review here is the canonical one (review): every line the review of lib/packs.sh printed, the lists of URLs and network commands
+included, and more (the strict reader of a skill's front matter, lib/skill_meta.py; script hashes; the executable files; a tool's endpoint,
+vault bindings and listing). check keeps only its lines that start with FAIL, the render and the member snapshot only whether it passed.
+tests/fixtures/review-parity holds the shell review's output of its fixtures at the base this replaced; each line of it is a line of this one.
+The findings about a tool pack's document (tool_msgs) are this file's own and the shell asks for them (toolmsgs): a file that is not one JSON
+object, or whose tools map is not an object, fails."""
 import hashlib
 import json
 import locale
@@ -70,6 +76,7 @@ class _Lazy:
 
 packs_compat = _Lazy("packs_compat")
 R = _Lazy("conformance.review")
+skill_meta = _Lazy("skill_meta")
 subprocess = _Lazy("subprocess")
 
 try:
@@ -618,8 +625,9 @@ def secret_in(root, pattern):
     return False
 
 
-def skill_review(p, c):
-    """The lines review() of the shell printed for a skill, and its status."""
+def skill_review(p, c, name=None):
+    """The review of a skill: the lines review() of the shell printed, the findings of the strict reader of its front matter under the pack name
+    NAME (default: the base name of P), the scripts with their hashes and line counts, the executable files; and its status."""
     o = []
     rc = 0
     pb = to_b(p)
@@ -645,6 +653,10 @@ def skill_review(p, c):
     for m in skill_field_msgs(text):
         o.append(m + "\n")
         rc = 1
+    for m in meta_lines(p, os.path.basename(os.path.abspath(p)) if name is None else name):
+        o.append(R.vis(m) + "\n")
+        if m.startswith("FAIL"):
+            rc = 1
     prc, pol = policy_text(p)
     if prc:
         o.append(cmdsub(pol) + "\n")
@@ -670,10 +682,114 @@ def skill_review(p, c):
     if scripts:
         o.append("executable or script files (the agent may run these):\n")
         o.append(R.vis(scripts + "\n"))
+    details = script_details(pb, recs)
+    if details:
+        o.append("script files (sha256, lines):\n")
+        o.append(R.vis("\n".join(details) + "\n"))
+    x = exec_files(p)
+    if x:
+        o.append("executable files (delivered with mode 755):\n")
+        o.append(R.vis("".join("  %s\n" % f for f in x)))
+    urls = urls_mentioned(p)
+    if urls:
+        o.append("URLs mentioned:\n")
+        o.append(R.vis("".join("  %s\n" % u for u in urls)))
+    net = network_mentioned(p)
+    if net:
+        o.append("network commands mentioned:\n")
+        o.append(R.vis("".join("  %s\n" % ln for ln in net)))
     if secret_in(p, SECRET_SKILL):
         o.append("FAIL: looks like a secret\n")
         rc = 1
     return "".join(o), rc
+
+
+# --- what a pack mentions: the lists the shell review printed with grep (URLs, network commands), and the scripts in full
+# grep -r reads every regular file under the pack (its record too) that it takes for text (no NUL byte, UTF-8) in the order of the directory;
+# the URLs are sorted (sort -u) and cut at 15, the lines naming a network command are the first 8 as `PATH:LINE:text`, cut at 150 bytes.
+URL_RE = re.compile(rb"https?://[A-Za-z0-9._~:/?#@!$&*+,;=%-]+")
+NET_RE = re.compile(r"\b(curl|wget|ssh|scp|nc|ncat)\b")
+MAX_URLS, MAX_NET, NET_CUT = 15, 8, 150
+
+
+def grep_texts(p):
+    """[(the path grep -r prints, the bytes)] of every file under P that grep reads as text, in the order it reads them."""
+    pb = to_b(p)
+    if os.path.isdir(p):
+        items = [(pb + b"/" + r, os.path.join(pb, r)) for r, st, _ in walk(pb) if stat.S_ISREG(st.st_mode)]
+    else:
+        items = [(pb, pb)]
+    res = []
+    for shown, path in items:
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+            if b"\0" in data:
+                continue
+            data.decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        res.append((shown, data))
+    return res
+
+
+def urls_mentioned(p):
+    """The URLs the files of P mention, each once, in the order of sort, the first MAX_URLS."""
+    found = {u for _, data in grep_texts(p) for u in URL_RE.findall(data)}
+    return [to_s(u) for u in sorted(found, key=coll)[:MAX_URLS]]
+
+
+def network_mentioned(p):
+    """The first MAX_NET lines of the files of P that name a network command, as `PATH:LINE:text` cut at NET_CUT bytes."""
+    res = []
+    for shown, data in grep_texts(p):
+        lines = data.split(b"\n")
+        if lines and lines[-1] == b"":
+            lines.pop()
+        for n, line in enumerate(lines, 1):
+            if NET_RE.search(line.decode("utf-8")):
+                res.append(to_s((shown + b":" + str(n).encode() + b":" + line)[:NET_CUT]))
+                if len(res) == MAX_NET:
+                    return res
+    return res
+
+
+def script_details(pb, recs):
+    """`  PATH  sha256 HEX  N lines` for every script of the pack (an executable file, or a name ending in a script suffix), sorted by name."""
+    res = []
+    for r in sorted(r for r, st, _ in recs if stat.S_ISREG(st.st_mode) and r != b".pack.json"
+                    and (st.st_mode & 0o111 or os.path.basename(r).endswith(SCRIPT_SUFFIX))):
+        try:
+            with open(os.path.join(pb, r), "rb") as f:
+                data = f.read()
+        except OSError:
+            continue
+        lines = data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
+        res.append("  %s  sha256 %s  %d line%s" % (to_s(r), hashlib.sha256(data).hexdigest(), lines, "" if lines == 1 else "s"))
+    return res
+
+
+# --- the front matter, read by the one strict reader (lib/skill_meta.py). The review keeps its own lines too, so that nothing it said is lost;
+# the findings of the reader that say what one of those lines says (no front matter, a rule of packs/skill-rules.json, the size) are left out.
+META_SAID = ("no-front-matter", "field-rule", "size")
+
+
+def meta_lines(p, name):
+    """The FAIL and NOTE lines of the strict reader for the skill directory P under the pack name NAME."""
+    try:
+        found = skill_meta.check(p, name)
+    except Exception as e:                   # a review that cannot read the front matter fails
+        return ["FAIL: [skill-meta-invalid] the front matter of SKILL.md could not be read (%s: %s)" % (type(e).__name__, e)]
+    res = []
+    for f in found:
+        if f["rule"] in META_SAID:
+            continue
+        where = f["file"] if f["line"] is None else "%s line %d" % (f["file"], f["line"])
+        if f["severity"] == "fail":
+            res.append("FAIL: [skill-meta-invalid] %s breaks %s: %s" % (where, f["rule"], f["text"]))
+        else:
+            res.append("NOTE: %s, %s: %s" % (where, f["rule"], f["text"]))
+    return res
 
 
 def tool_msgs(d, tl=None):
@@ -731,8 +847,67 @@ def read_tool(p):
         return BAD
 
 
-def tool_review(p, c, tl=MISSING):
-    """The review of a tool pack. TL is the tool_list to judge by (None: none; BAD: not a tool_list); left out, it is the one of the pack's record."""
+def shown_value(v):
+    """A value of a tool pack's document as a review line prints it: a string as it is, anything else as JSON."""
+    return v if isinstance(v, str) else json.dumps(v, ensure_ascii=True)
+
+
+def tool_facts(d, tl):
+    """What a person approves a tool pack for, one line each: the endpoint, every vault binding, and whether a tool listing is recorded."""
+    v = d.get("vault_ids")
+    if v is None or v == []:
+        bindings = "none"
+    elif isinstance(v, list):
+        bindings = ", ".join(shown_value(x) for x in v)
+    else:
+        bindings = shown_value(v)
+    if tl is None:
+        listing = "none recorded"
+    elif tl is BAD:
+        listing = "not what qargi wrote"
+    else:
+        listing = "recorded (%s, %d tools)" % (tl["sha256"][:16], len(tl["tools"]))
+    return ["endpoint: %s" % shown_value(d.get("url")), "vault bindings: %s" % bindings, "tool listing: %s" % listing]
+
+
+def origin_of(p):
+    """The origin type the record of the pack P names: None when the record has no origin field, `unknown` when it is not a type."""
+    d = _record(p)
+    if not isinstance(d, dict) or "origin" not in d:
+        return None
+    o = d["origin"]
+    return o["type"] if isinstance(o, dict) and isinstance(o.get("type"), str) and o["type"] else "unknown"
+
+
+def tool_pack_name(p, d):
+    """The name of a tool pack for a message: its document's name, else the file's."""
+    n = d.get("name")
+    return n if isinstance(n, str) and TOOL_NAME.match(n) else os.path.basename(p)[:-5] if p.endswith(".json") else os.path.basename(p)
+
+
+def unlisted_msgs(d, tl, origin, name):
+    """[tool-unlisted-unattended]: a tool that would run unattended (always_allow or auto) needs a recorded tool listing unless the owner made the
+    pack (origin created): somebody has seen what the server offers. A record that names no origin (ORIGIN None) gets a NOTE instead: its origin
+    is not known until it is set, and the rule applies once it is."""
+    tools = d.get("tools")
+    if tl is not None or not isinstance(tools, dict) or origin == "created":
+        return []
+    res = []
+    for k in tools:
+        if not (TOOL_KEY.match(k) and tools[k] in UNATTENDED):
+            continue
+        if origin is None:
+            res.append("NOTE: tools.%s: its policy is %s and no tool listing is recorded; the record names no origin, and once it names one other "
+                       "than created this fails until the listing is recorded (qargi tool seal %s --tool-list FILE)" % (k, tools[k], name))
+        else:
+            res.append("FAIL: [tool-unlisted-unattended] tools.%s: its policy is %s, the pack's origin is %s and no tool listing is recorded; record "
+                       "it with qargi tool seal %s --tool-list FILE, or set the policy to always_ask" % (k, tools[k], origin, name))
+    return res
+
+
+def tool_review(p, c, tl=MISSING, origin=MISSING, name=None):
+    """The review of a tool pack. TL is the tool_list to judge by (None: none; BAD: not a tool_list); left out, it is the one of the pack's record.
+    ORIGIN is the origin type the pack has (None: none recorded); left out, the one of its record. NAME is the pack's name for the messages."""
     o = []
     rc = 0
     if tl is MISSING:
@@ -760,6 +935,13 @@ def tool_review(p, c, tl=MISSING):
         line = jq(["-r", JQ_TOOLS_LINE], p)[1]
     if line:
         o.append(R.vis(line + "\n"))
+    if isinstance(d, dict):
+        o.append(R.vis("".join(ln + "\n" for ln in tool_facts(d, tl))))
+        unlisted = unlisted_msgs(d, tl, origin_of(p) if origin is MISSING else origin, name or tool_pack_name(p, d))
+        if unlisted:
+            o.append(R.vis("\n".join(unlisted) + "\n"))
+            if any(m.startswith("FAIL") for m in unlisted):
+                rc = 1
     vault_ok = None
     if isinstance(d, dict):
         v = d.get("vault_ids")
@@ -778,8 +960,14 @@ def tool_review(p, c, tl=MISSING):
     return "".join(o), rc
 
 
-def review(kind, p, c=None):
-    """(text, status): what review() of the shell printed (the lists of URLs and network commands left out) and returned."""
+def review(kind, p, c=None, tl=MISSING, name=None, origin=MISSING):
+    """(text, status): the canonical review of the pack at P, one for every path that takes a pack in or delivers it. It holds every line the
+    review of lib/packs.sh printed (the declaration, the front matter, the text policy, nested records, the file count and size, the file list,
+    scripts, URLs and network commands mentioned, secrets; for a tool the document's findings, write_ok, the tools and their policies, the vault id
+    form, secrets) and adds the strict reader's findings, script hashes and line counts, the executable files, and for a tool the endpoint, the
+    vault bindings, whether a listing is recorded and [tool-unlisted-unattended]. C is the declaration (default: the record's), TL the tool_list
+    (default: the record's), NAME the pack's name (default: the base name of P; an import stages a pack under another name), ORIGIN the origin type
+    (default: the record's)."""
     if c is None:
         c = compat_of(p)
     declared = declared_of(c)
@@ -788,7 +976,7 @@ def review(kind, p, c=None):
         head, rc = "FAIL: compatible_providers: %s\n" % bad, 1
     else:
         head, rc = "compatible_providers: %s\n" % ", ".join(declared), 0
-    body, brc = skill_review(p, c) if kind == "skill" else tool_review(p, c)
+    body, brc = skill_review(p, c, name) if kind == "skill" else tool_review(p, c, tl, origin, name)
     return head + body, 1 if (rc or brc) else 0
 
 
@@ -1002,6 +1190,18 @@ def main(argv):
         if verb == "hash" and (len(argv) == 2 or (len(argv) == 3 and argv[2] == "--bind-exec")):
             out(content_hash(argv[1], quiet=False, bind_exec=True if len(argv) == 3 else None) + "\n")
             return 0
+        if verb == "review" and len(argv) >= 3 and argv[1] in ("skill", "tool"):
+            opts, i = {}, 3
+            while i < len(argv):
+                if argv[i] in ("--compat", "--tool-list", "--name", "--origin") and i + 1 < len(argv) and argv[i] not in opts:
+                    opts[argv[i]], i = argv[i + 1], i + 2
+                else:
+                    raise IndexError
+            tl = parse_tool_list(opts["--tool-list"]) if "--tool-list" in opts else MISSING
+            origin = opts.get("--origin", MISSING)
+            text, rc = review(argv[1], argv[2], opts.get("--compat"), tl, opts.get("--name"), None if origin == "none" else origin)
+            out(text)
+            return rc
         if verb == "exec" and len(argv) == 2:
             out(json.dumps(exec_files(argv[1]), separators=(",", ":")) + "\n")
             return 0
@@ -1033,7 +1233,7 @@ def main(argv):
     except IndexError:
         pass
     print("usage: packs_check.py check KIND PACKS NAME... | list KIND PACKS [--attached TEXT --label P/R] | filter PROJECT SURFACES PACKS CONF | "
-          "rows PACKS OUTFILE | audit PACKS CCINPUTS SCAN OUTFILE | hash PATH [--bind-exec] | exec PATH | toolmsgs PATH [TOOL_LIST] | skillmsgs PATH | stale SHIPPED PACKS | toollist LISTING PATH", file=sys.stderr)
+          "rows PACKS OUTFILE | audit PACKS CCINPUTS SCAN OUTFILE | hash PATH [--bind-exec] | exec PATH | review KIND PATH [OPTIONS] | toolmsgs PATH [TOOL_LIST] | skillmsgs PATH | stale SHIPPED PACKS | toollist LISTING PATH", file=sys.stderr)
     return 2
 
 

@@ -1,0 +1,3 @@
+compatible_providers: any
+tools: list_items=always_allow, create_item=always_ask
+exit 0
