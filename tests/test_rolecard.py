@@ -270,6 +270,9 @@ class RoleText(unittest.TestCase):
             text = self.read(rel)
             self.assertIn("carries the role's instructions (ABILITY)", text, rel)
             self.assertNotIn("ROLE_TEXT", text, rel)
+        text = self.read("contract/contract.md")
+        self.assertIn("ROLE (system prompt in the cloud, ABILITY locally)", text, "the contract names the heading too")
+        self.assertNotIn("ROLE_TEXT", text)
 
 
 class Commands(unittest.TestCase):
