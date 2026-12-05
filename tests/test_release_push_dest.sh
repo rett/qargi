@@ -69,6 +69,7 @@ cat > "$T/pre.sh" <<EOF
 [ ! -f "$T/flag.pre" ] || "$RG" -C "$R" config remote.origin.pushurl "$T/other.git"
 [ ! -f "$T/flag.adv" ] || "$RG" -C "$R" push -q origin "refs/heads/release/0.2.0~1:refs/heads/release/0.2.0"
 [ ! -f "$T/flag.lock" ] || : > "\$(cat "$T/flag.lock")"
+[ ! -f "$T/flag.frag" ] || "$RG" -C "$R" config remote.origin.pushurl "\$(cat "$T/flag.frag")"
 EOF
 jq -n --arg p "$R" --arg s "$T/pre.sh" '{schema:1, project:"pd", methodology:"gitflow", repo:{url:"https://github.com/acme/pd.git", path:$p, long_lived:["master","develop"]},
   test_command:"true", release:{preflight:["bash", $s, "{version}"]}}' > "$T/c/projects/pd.json"
@@ -98,6 +99,23 @@ git -C "$R" config remote.origin.pushurl "$T/other.git"
 out=$($REL push 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "plan-stale" <<<"$out" && grep -q "push-dest" <<<"$out" && ! has "$T/origin.git" refs/heads/release/0.2.0 && ! has "$T/other.git" refs/heads/release/0.2.0 \
   && ok "a push address of origin changed after the plan of release push: refused (plan-stale, push-dest), nothing pushed" || no "push, address changed after the plan: rc=$rc $out"
+git -C "$R" config --unset remote.origin.pushurl
+# two addresses that read alike once their parts that are not shown are left out (they differ after a literal # of a file:// path, which the plan does not show) are two
+# destinations: the approval binds the addresses exactly as git gives them (their fingerprint), not as the plan shows them
+git init -q --bare "$T/h#1.git"; git init -q --bare "$T/h#2.git"
+git -C "$R" config remote.origin.pushurl "file://$T/h#1.git"
+out=$($REL push 0.2.0 2>&1); t=$(tok <<<"$out")
+grep -qxF "push addresses: 'file://$T/h' (the approval covers these; the push is refused if a push to origin goes elsewhere when it is made)" <<<"$out" || no "(setup) the plan with a # in the push address: $out"
+git -C "$R" config remote.origin.pushurl "file://$T/h#2.git"
+out=$($REL push 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "plan-stale" <<<"$out" && grep -q "push-dest" <<<"$out" && ! has "$T/h#1.git" refs/heads/release/0.2.0 && ! has "$T/h#2.git" refs/heads/release/0.2.0 \
+  && ok "a push address that differs from the approved one only in a part the plan does not show: release push refused (plan-stale, push-dest), nothing pushed" || no "push, address differing after a #: rc=$rc $out"
+git -C "$R" config remote.origin.pushurl "file://$T/h#1.git"
+out=$($REL push 0.2.0 2>&1); t=$(tok <<<"$out"); echo "file://$T/h#2.git" > "$T/flag.frag"
+out=$($REL push 0.2.0 --plan "$t" --approved go 2>&1); rc=$?; rm -f "$T/flag.frag"
+[ $rc = 1 ] && grep -qF "qargi: the plan covered the push of release/0.2.0 to origin at 'file://$T/h', and a push to origin goes to 'file://$T/h' (which reads as the approved addresses: an address differs from them in a part that is not shown" <<<"$out" \
+  && ! has "$T/h#1.git" refs/heads/release/0.2.0 && ! has "$T/h#2.git" refs/heads/release/0.2.0 \
+  && ok "and changed so right before the push: nothing pushed, and the refusal says the addresses differ in a part that is not shown" || no "push, address differing after a # before the push: rc=$rc $out"
 git -C "$R" config --unset remote.origin.pushurl
 # changed right before the push (the preflight, which runs after the gate, changes it): nothing is pushed, and the verb says where origin goes now
 out=$($REL push 0.2.0 2>&1); t=$(tok <<<"$out"); touch "$T/flag.pre"
@@ -224,7 +242,8 @@ grep -qF "   the push and finish steps push to origin at '$T/origin.git' (its pu
 out=$($REL plan 0.3.0 --date 2026-01-03 --allow-empty-notes --plan "$CT" --approved "the cut" 2>&1) || no "(setup) the approval of the cut: $out"
 out=$($REL start 0.3.0 --plan "$CT" 2>&1) || no "(setup) start under the cut: $out"
 CR=$T/s/release/pd-0.3.0.cut.json
-[ "$(jq -c .push_dest "$CR")" = "$(jq -nc --arg o "$T/origin.git" '[$o]')" ] && ok "the cut record keeps the push addresses of origin (push_dest)" || no "cut record: $(cat "$CR")"
+[ "$(jq -c .push_dest "$CR")" = "$(jq -nc --arg o "$T/origin.git" '[$o]')" ] && [ "$(jq -r .push_dest_fp "$CR")" = "sha256:$(printf '%s\n' "$T/origin.git" | sha256sum | cut -c1-64)" ] \
+  && ok "the cut record keeps the push addresses of origin (push_dest) and their fingerprint (push_dest_fp)" || no "cut record: $(cat "$CR")"
 git -C "$R" config remote.origin.pushurl "$T/other.git"
 out=$($REL push 0.3.0 --plan "$CT" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "cut-not-covering" <<<"$out" && grep -qF "the cut approved the push to origin at '$T/origin.git', and a push to origin goes to '$T/other.git' now" <<<"$out" && ! has "$T/origin.git" refs/heads/release/0.3.0 \
@@ -234,9 +253,13 @@ jq 'del(.push_dest)' "$CR" > "$T/x.json" && mv "$T/x.json" "$CR"
 out=$($REL push 0.3.0 --plan "$CT" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "cut-not-covering" <<<"$out" && grep -q "does not name the push addresses of origin that the approval covered (push_dest)" <<<"$out" && ! has "$T/origin.git" refs/heads/release/0.3.0 \
   && ok "a cut record without push_dest does not cover a push" || no "cut push without push_dest: rc=$rc $out"
+cp "$CR" "$T/cut.keep"; jq --arg o "$T/origin.git" '.push_dest = [$o] | del(.push_dest_fp)' "$CR" > "$T/x.json" && mv "$T/x.json" "$CR"
+out=$($REL push 0.3.0 --plan "$CT" 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "cut-not-covering" <<<"$out" && grep -q "names the push addresses of origin only as its plan showed them (push_dest), not their fingerprint (push_dest_fp)" <<<"$out" && ! has "$T/origin.git" refs/heads/release/0.3.0 \
+  && ok "a cut record that names the push addresses only as its plan showed them, without their fingerprint, does not cover a push" || no "cut push without push_dest_fp: rc=$rc $out"
 # the check right before the push holds origin to what the cut approved, not to what this run saw first: a push address of the other repository is read when the
 # step starts and right before its push, and the approved one only when the gate reads it (a git in front of the real one answers the second question with it)
-jq --arg o "$T/origin.git" '.push_dest = [$o]' "$CR" > "$T/x.json" && mv "$T/x.json" "$CR"
+jq --arg o "$T/origin.git" --slurpfile k "$T/cut.keep" '.push_dest = [$o] | .push_dest_fp = $k[0].push_dest_fp' "$CR" > "$T/x.json" && mv "$T/x.json" "$CR"
 mkdir -p "$T/shim5"
 cat > "$T/shim5/git" <<EOF
 #!/usr/bin/env bash
@@ -278,6 +301,11 @@ git -C "$R" config --unset remote.origin.pushurl
 [ -n "$ta" ] && [ -n "$tb" ] && [ "$ta" != "$tb" ] && grep -qF "push addresses: 'ssh://bob@pd.example.invalid/x.git'" <<<"$out" \
   && [ -n "$tc" ] && ! grep -q "secret-tok\|fixture-only\|someone" <<<"$out2" && ! grep -q "secret-tok\|fixture-only" "$T/s/plans/$tc.json" \
   && ok "feature finish keeps the ssh account of a push address and neither shows nor stores its credentials" || no "feature finish push address spelling: $ta $tb $out $out2"
+git -C "$R" config remote.origin.pushurl "file://$T/h#1.git"; t=$($F finish fa 2>&1 | tok)
+git -C "$R" config remote.origin.pushurl "file://$T/h#2.git"; out=$($F finish fa --plan "$t" --approved go 2>&1); rc=$?
+git -C "$R" config --unset remote.origin.pushurl
+[ $rc = 1 ] && grep -q "plan-stale" <<<"$out" && grep -q "push-dest" <<<"$out" && [ "$(git -C "$R" rev-parse develop)" = "$D0" ] && ! has "$T/h#2.git" refs/heads/develop \
+  && ok "a push address that differs from the approved one only in a part the plan does not show: feature finish refused (plan-stale, push-dest), develop not moved" || no "feature finish, address differing after a #: rc=$rc $out"
 git -C "$R" config remote.origin.pushurl "$T/other.git"
 out=$($F finish fa --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "plan-stale" <<<"$out" && grep -q "push-dest" <<<"$out" && [ "$(git -C "$R" rev-parse develop)" = "$D0" ] \

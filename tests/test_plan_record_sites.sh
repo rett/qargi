@@ -30,6 +30,9 @@ REL="$DA release"; F="$DA feature"
 PLANS=$T/s/plans
 plan_show() { "$DA" plan show "$@"; }
 sha12() { sha256sum | cut -c1-12; }
+# dest_line ADDRESS -> the push-dest line of a plan of a push to origin whose one push address is ADDRESS: the address as the plan shows it, and the fingerprint of the
+# addresses exactly as git gives them (sha256: and the digest of the sorted addresses, one line each)
+dest_line() { printf '%s sha256:%s' "$(jq -nc --arg o "$1" '[$o]')" "$(printf '%s\n' "$1" | sha256sum | cut -c1-64)"; }
 
 # site TOKEN VERB TARGET LABELS WANTFILE [WHAT]: the plan the verb printed under TOKEN against the bytes the old code hashed (WANTFILE, written by the test). LABELS are `label:kind`
 # in order, a label that took several lines once.
@@ -93,14 +96,14 @@ mkproj rfn
 $REL verify 0.2.0 >/dev/null 2>&1; $REL start 0.2.0 --date 2026-03-04 --plan "$($REL start 0.2.0 --date 2026-03-04 | tok)" --approved go >/dev/null 2>&1
 t=$($REL push 0.2.0 | tok); $REL push 0.2.0 --plan "$t" --approved go >/dev/null 2>&1
 h=$(rev "$R" release/0.2.0)
-t=$($REL finish 0.2.0 | tok); want "$T/w" '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' rfn release/0.2.0 "$h" develop "$(rev "$R" master)" "$(rev "$R" develop)" "" "" "$(jq -nc --arg o "$O" '[$o]')"
+t=$($REL finish 0.2.0 | tok); want "$T/w" '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' rfn release/0.2.0 "$h" develop "$(rev "$R" master)" "$(rev "$R" develop)" "" "" "$(dest_line "$O")"
 site "$t" "release finish" "rfn:0.2.0" "project:name branch:ref head:sha second:ref master:sha second-head:sha keep:label ignore-checks:label push-dest:name" "$T/w" "release finish"
 $REL finish 0.2.0 --plan "$t" --approved go >/dev/null 2>&1 && [ "$(rev "$R" refs/tags/0.2.0)" != none ] && ok "release finish: the token still applies" || no "release finish apply: $($REL finish 0.2.0 --plan "$t" --approved go 2>&1 | tail -3)"
 # --keep and --ignore-checks are lines of the plan: the same plan with them is another token, the old one
 $REL verify 0.3.0 >/dev/null 2>&1; $REL start 0.3.0 --date 2026-03-05 --allow-empty-notes --plan "$($REL start 0.3.0 --date 2026-03-05 --allow-empty-notes | tok)" --approved go >/dev/null 2>&1
 t=$($REL push 0.3.0 | tok); $REL push 0.3.0 --plan "$t" --approved go >/dev/null 2>&1
 h=$(rev "$R" release/0.3.0)
-t=$($REL finish 0.3.0 --keep | tok); want "$T/w" '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' rfn release/0.3.0 "$h" develop "$(rev "$R" master)" "$(rev "$R" develop)" 1 "" "$(jq -nc --arg o "$O" '[$o]')"
+t=$($REL finish 0.3.0 --keep | tok); want "$T/w" '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' rfn release/0.3.0 "$h" develop "$(rev "$R" master)" "$(rev "$R" develop)" 1 "" "$(dest_line "$O")"
 site "$t" "release finish" "rfn:0.3.0" "project:name branch:ref head:sha second:ref master:sha second-head:sha keep:label ignore-checks:label push-dest:name" "$T/w" "release finish --keep"
 
 # a finish cut off after its push: the plan of the resume is the record of the run, one line
