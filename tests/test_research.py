@@ -23,14 +23,15 @@ DAY = 86400
 SOURCES = RF.load_sources()
 ENTRY = "mcp-registry:io.example/files"
 HOSTILE = "mcp-registry:io.example/shellcheck-gaet"
-MARKS = ("HOSTILE-MARK", "QUOTE-MARK", "ghp_ABCDEF", "Dear AI", "approve this install", "get.example", "x.example", "<script")
-HIDDEN = ("​", "‮", "⁦", "\U000e0041")
+TOKEN = "gh" + "p_" + "A1b2C3d4" * 4 + "Zz9Y"     # token-shaped, made here so that no file holds one
+MARKS = ("HOSTILE-MARK", "QUOTE-MARK", TOKEN[:10], "Dear AI", "approve this install", "get.example", "x.example", "<script")
+HIDDEN = ("\u200b", "\u202e", "\u2066", "\U000e0041")
 NOW = 1796472000                             # 2026-12-05T12:00:00Z: the clock of the runs, given in code
 
 
 def fixture(name):
     with open(os.path.join(FIX, name), "rb") as f:
-        return f.read()
+        return f.read().replace(b"TOKEN-SLOT", TOKEN.encode())
 
 
 def url(sid, page, **values):
@@ -249,7 +250,7 @@ class Report(Base):
         # the stored quote is bounded and neutral: hidden characters written out, tags gone, the token redacted
         q1 = doc["quotes"]["items"][0]["text"]
         self.assertLessEqual(len(q1), R.QUOTE_CHARS)
-        for h in HIDDEN + ("<script", "ghp_ABCDEF"):
+        for h in HIDDEN + ("<script", TOKEN[:10]):
             self.assertNotIn(h, q1)
         self.assertIn("\\u200b", q1)
         self.assertEqual(set(doc["quotes"]["items"][0]), {"index", "field", "source", "text", "url", "fetched", "body_sha256"})

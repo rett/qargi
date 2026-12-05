@@ -153,7 +153,7 @@ def neutral(raw):
     t = "".join(written_out(c) if hidden(c) else c for c in t)
     t = " ".join(t.split())
     t = SECRET.sub("[redacted]", t)
-    return t if len(t) <= QUOTE_CHARS else t[:QUOTE_CHARS - 1] + "…"
+    return t if len(t) <= QUOTE_CHARS else t[:QUOTE_CHARS - 1] + "\u2026"
 
 
 class Reader:
