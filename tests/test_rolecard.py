@@ -74,6 +74,7 @@ class Cards(unittest.TestCase):
         write_states(state, "acme", "2026-11-21T10:00:00Z", {"forge": ["STALE"], "scribe": ["DRIFT", "STALE"], "ok": []})
         golden(self, "lead-live-stale.txt", RC.card("lead", project="acme", root=root, state=state)["card"])
         golden(self, "read-only-final.txt", RC.card("review", runtime="codex")["card"], FINAL_GOLD)
+        golden(self, "write-final.txt", RC.card("build", runtime="codex")["card"], FINAL_GOLD)
 
     def test_a_read_only_run_whose_runtime_publishes_the_final_message_is_told_so_and_to_write_nothing(self):
         """The shipped command runtime returns a read-only member's report as its final message, and its read-only member may write nothing (lib/local_run.py,
@@ -89,10 +90,24 @@ class Cards(unittest.TestCase):
     def test_the_card_of_a_guard_held_or_unknown_runtime_and_every_write_card_is_the_card_of_the_class(self):
         for runtime in (None, "claude-code"):
             self.assertEqual(RC.card("review", runtime=runtime)["card"], RC.card("review")["card"], runtime)
-        for runtime in (None, "claude-code", "codex"):
+        for runtime in (None, "claude-code"):
             for role in ("build", "write", "test"):
                 self.assertEqual(RC.card(role, runtime=runtime)["card"], RC.card("build")["card"], (role, runtime))
         self.assertEqual(RC.card("lead", runtime="codex")["card"], RC.card("lead")["card"], "the lead card has no runtime")
+
+    def test_a_write_run_whose_runtime_publishes_the_final_message_is_told_its_final_message_is_the_report(self):
+        """qargi local run publishes the final message as OUT/report.md over any report.md there, for a write run too: the card says the final message is the
+        report and keeps patches and manifest in OUT; every other line of the write card, and the commands it stands on, stay as they are."""
+        text = RC.card("build", runtime="codex")["card"]
+        self.assertIn("Work in CLONE; patches and manifest go in OUT, scratch files in TMP.", text)
+        self.assertIn("Your final message is the report: qargi publishes it as OUT/report.md when the run ends, over any report.md there", text)
+        self.assertNotIn("patches, report and manifest go in OUT", text)
+        write = RC.card("build")["card"].split("\n")
+        final = text.split("\n")
+        self.assertEqual(final[:1] + final[3:], write[:1] + write[2:], "the other lines are the write card's")
+        self.assertEqual(RC.probes("final-write"), RC.probes("write"))
+        for role in ("write", "test"):
+            self.assertEqual(RC.card(role, runtime="codex")["card"], text, role)
 
     def test_the_choice_is_read_from_the_dispatch_of_the_definition(self):
         cmd = lambda argv, **kw: {"dispatch": dict({"mode": "command", "argv": argv}, **kw)}
@@ -166,6 +181,7 @@ class Cards(unittest.TestCase):
             c = RC.card(role)
             self.assertLessEqual(c["words"], RC.CEILING[cls], (role, c["words"]))
         self.assertLessEqual(RC.card("review", runtime="codex")["words"], RC.CEILING["final"])
+        self.assertLessEqual(RC.card("build", runtime="codex")["words"], RC.CEILING["final-write"])
         state = os.path.join(self.t, "state")
         write_states(state, "acme", "2026-11-21T10:00:00Z", {"member%d" % i: ["STALE"] for i in range(40)})
         c = RC.card("lead", project="acme", state=state)
@@ -197,7 +213,8 @@ class Cards(unittest.TestCase):
     def test_a_card_names_no_runtime(self):
         root = live_root()
         self.addCleanup(shutil.rmtree, root, True)
-        for text in (RC.card("build")["card"], RC.card("review")["card"], RC.card("review", runtime="codex")["card"], RC.card("lead", root=root)["card"]):
+        for text in (RC.card("build")["card"], RC.card("review")["card"], RC.card("review", runtime="codex")["card"], RC.card("build", runtime="codex")["card"],
+                     RC.card("lead", root=root)["card"]):
             self.assertIsNone(re.search(r"(?i)claude|codex|anthropic|openai|gemini|cursor|copilot", text), text)
 
     def test_a_line_waits_for_its_code_to_be_live(self):
@@ -293,7 +310,7 @@ class Commands(unittest.TestCase):
         return re.findall(r"`([^`\n]+)`", text)
 
     def test_every_git_or_cp_command_on_a_card_is_a_probe(self):
-        for role, cls, runtime in (("build", "write", None), ("review", "read-only", None), ("review", "final", "codex")):
+        for role, cls, runtime in (("build", "write", None), ("review", "read-only", None), ("review", "final", "codex"), ("build", "final-write", "codex")):
             card = RC.card(role, runtime=runtime)["card"]
             p = RC.probes(cls)
             known = set(p["allowed"]) | set(p["refused"])
@@ -308,7 +325,8 @@ class Commands(unittest.TestCase):
     def test_every_qargi_command_on_a_card_is_in_the_command_table(self):
         root = live_root()
         self.addCleanup(shutil.rmtree, root, True)
-        for text in (RC.card("build")["card"], RC.card("review")["card"], RC.card("review", runtime="codex")["card"], RC.card("lead", root=root)["card"]):
+        for text in (RC.card("build")["card"], RC.card("review")["card"], RC.card("review", runtime="codex")["card"], RC.card("build", runtime="codex")["card"],
+                     RC.card("lead", root=root)["card"]):
             for span in self.spans(text):
                 m = re.match(r"qargi ([a-z][a-z-]*)(?: ([a-z][a-z-]*))?", span)
                 if not m:
@@ -321,7 +339,8 @@ class Commands(unittest.TestCase):
     def test_no_line_of_a_card_reads_as_a_line_of_the_task_block(self):
         root = live_root()
         self.addCleanup(shutil.rmtree, root, True)
-        for text in (RC.card("build")["card"], RC.card("review")["card"], RC.card("review", runtime="codex")["card"], RC.card("lead", root=root)["card"]):
+        for text in (RC.card("build")["card"], RC.card("review")["card"], RC.card("review", runtime="codex")["card"], RC.card("build", runtime="codex")["card"],
+                     RC.card("lead", root=root)["card"]):
             for line in text.split("\n"):
                 self.assertIsNone(SCOPE_LINE.match(line), line)
                 self.assertIsNone(TB_LINE.match(line), line)
@@ -576,7 +595,9 @@ class Cli(unittest.TestCase):
             r = rc("review", run_dir, *args)
             self.assertEqual((r.returncode, r.stdout, r.stderr), (0, want["card"] + "\n", ""), args)
         self.assertIn("Your final message is the report", rc("review", run_dir, "codex").stdout)
-        self.assertEqual(rc("build", run_dir, "codex").stdout, RC.card("build", run=run_dir)["card"] + "\n")
+        self.assertEqual(rc("build", run_dir, "codex").stdout, RC.card("build", run=run_dir, runtime="codex")["card"] + "\n")
+        self.assertIn("Your final message is the report", rc("build", run_dir, "codex").stdout)
+        self.assertEqual(rc("build", run_dir, "claude-code").stdout, RC.card("build", run=run_dir)["card"] + "\n")
         for args, code, words in ((["review"], 2, "usage:"), ([], 2, "usage:"), (["", run_dir], 2, "usage:"), (["review", ""], 2, "usage:"),
                                   (["review", run_dir, "codex", "p", "x"], 2, "usage:"), (["lead", run_dir], 2, "the lead has none"),
                                   (["review", run_dir, "Bad"], 2, "not a runtime name"), (["review", run_dir, "codex", "Bad/x"], 2, "not a project name"),

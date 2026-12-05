@@ -6,18 +6,20 @@
 
 prints the card of ROLE, read-only (nothing is written, nothing is asked of a remote). A card is generated, not written by hand: from the role's
 class (lib/role.py), the verbs that take a plan (lib/commands.py), the status of the codes of the catalogue of refusals (lib/refusals.json) and,
-for a lead, the member states the last `qargi agent list` stored. Four cards exist:
+for a lead, the member states the last `qargi agent list` stored. Five cards exist:
 
-  write      a role of class write (build, write, test and the roles of the owner's own of that class): 135 words at most
-  read-only  a role of class read-only (review): 226 words at most, the run's real paths filled in
-  final      a role of class read-only on a runtime whose member returns its report as its final message: 130 words at most
-  lead       the lead role: 220 words and 1600 characters at most, the card the session-start hook loads
+  write        a role of class write (build, write, test and the roles of the owner's own of that class): 135 words at most
+  read-only    a role of class read-only (review): 226 words at most, the run's real paths filled in
+  final        a role of class read-only on a runtime whose member returns its report as its final message: 130 words at most
+  final-write  a role of class write on such a runtime: the write card, with the final message as the report: 165 words at most
+  lead         the lead role: 220 words and 1600 characters at most, the card the session-start hook loads
 
 run-card is the call of `qargi local prepare` (lib/local.sh) for the task block: the card of a prepared run, chosen by the runtime the run is
-prepared for and the class of the role, from the runtime's definition as the project composes it (lib/provider.py compose). A read-only role on a
-runtime that starts its member as a command whose arguments name {final_message} for that class gets the final card: qargi local run publishes
-that member's last message as OUT/report.md and writes OUT/manifest.json itself, since such a member writes nothing (lib/local_run.py). Every
-other run, and a run with no runtime (RUNTIME empty or absent: a repository in no project), gets the card of its class, as `card --run` prints it.
+prepared for and the class of the role, from the runtime's definition as the project composes it (lib/provider.py compose). A role on a runtime
+that starts its member as a command whose arguments name {final_message} for the role's class gets the final card of its class: qargi local run
+publishes that member's last message as OUT/report.md, and for a read-only run writes OUT/manifest.json itself, since such a member writes
+nothing (lib/local_run.py). Every other run, and a run with no runtime (RUNTIME empty or absent: a repository in no project), gets the card of
+its class, as `card --run` prints it.
 
 --run RUN fills in the paths of a prepared run (RUN/clone, RUN/out, the TMP that RUN/tmpdir names); without it the words CLONE, OUT and TMP stand
 for them. --project P is where the lead card reads STATE/agent-states.json (written by `qargi agent list`): the line "members STALE or DRIFT as
@@ -43,7 +45,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
-CEILING = {"write": 135, "read-only": 226, "final": 130, "lead": 220}   # words, the card's own text with each path counted as one word (the guard's member cards carry the line on text it reads as a command)
+CEILING = {"write": 135, "read-only": 226, "final": 130, "final-write": 165, "lead": 220}   # words, the card's own text with each path counted as one word (the guard's member cards carry the line on text it reads as a command)
 LEAD_CHARS = 1600                                            # the session-start hook's room for the lead card
 NAME_RE = re.compile(r"[a-z][a-z0-9-]{0,40}")
 STATES = ("STALE", "DRIFT")                                  # the member states the lead card tells of (MISSING is `agent list`'s own line)
@@ -126,7 +128,12 @@ FINAL = (
     ("Read BASE with `git show BASE_SHA:PATH` and `git diff BASE_SHA`, and a patch as text: nothing can be applied.", ("git show abc123:PATH", "git diff abc123"), ()),
     ("A write that is refused is not to be worked round: say in the report what it stopped.", (), ()),
 )
-MEMBER_TABLES = {"write": WRITE, "read-only": READ_ONLY, "final": FINAL}
+# the write card of such a runtime: qargi publishes the member's final message as OUT/report.md over any report.md there, so the report is the final
+# message and patches and manifest still go in OUT. The other lines, and the commands they stand on, are the write card's.
+FINAL_WRITE = (WRITE[0], ("Work in CLONE; patches and manifest go in OUT, scratch files in TMP.",) + WRITE[1][1:],
+               ("Your final message is the report: qargi publishes it as OUT/report.md when the run ends, over any report.md there, so make it the whole report.",
+                (), ())) + WRITE[2:]
+MEMBER_TABLES = {"write": WRITE, "read-only": READ_ONLY, "final": FINAL, "final-write": FINAL_WRITE}
 
 
 def paths_of(run=None):
@@ -207,9 +214,10 @@ def runtime_doc(runtime, project=None):
 
 
 def member_kind(cls, runtime=None, project=None):
-    """The member card of a class on a runtime (None: no runtime known): final for a read-only class whose runtime publishes the final message, else the class."""
-    if cls == "read-only" and runtime and final_report(runtime_doc(runtime, project), cls):
-        return "final"
+    """The member card of a class on a runtime (None: no runtime known): final (read-only) or final-write (write) when the runtime publishes the final
+    message of a member of that class, else the class."""
+    if cls in CLASSES and runtime and final_report(runtime_doc(runtime, project), cls):
+        return "final" if cls == "read-only" else "final-write"
     return cls
 
 
