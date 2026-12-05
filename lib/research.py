@@ -29,9 +29,8 @@ report or a unique prefix of at least 8 hex digits.
   or a tool call it is refused before any report is read.
 - Flags, a fixed list from the signals, no score: archived, no-licence, stale (no push for a year), young (made less than 90 days
   before), single-release (at most one release), open-advisory (an advisory with no patched version), look-alike (the entry's last
-  name part within edit distance 2 of a library, catalog or baseline pack name: 1 for a name of 3 or 4 characters, 0 below; the same
-  name is one too, unless a catalog entry of that name installs from the repository the entry declares), needs-secret,
-  instruction-shaped-text, source-unreachable.
+  name part within edit distance 2 of a library, catalog or baseline pack name, the same name included; nothing the entry declares
+  exempts it), needs-secret, instruction-shaped-text, source-unreachable.
 - The report: STATE/research/reports/DIGEST.json (directory 700, file 600), named by the sha256 of its canonical form (sorted keys, no
   spaces, ASCII) and holding a random observation id of its run, written once and never rewritten: a refresh makes a new one, even of
   the same pages in the same second. A report whose content is not its name is not read,
@@ -70,6 +69,7 @@ CACHE_DAYS = 30
 STALE_DAYS = 365
 YOUNG_DAYS = 90
 STALE_REPORT_DAYS = 7               # a report older than this says so
+LOOK_ALIKE = 2                      # edits within which a name is a look-alike of a known one
 REPORT_MAX = 4 * 1024 * 1024        # a stored report or cache entry is read up to this size
 ITEMS_MAX = 200                     # entries of a listing, releases, advisories read from one page
 SECTIONS = ("maintenance", "adoption", "security", "licence")
@@ -496,18 +496,17 @@ def known_names():
     return out
 
 
-def look_alikes(entry, repository):
-    """[{name, of}] of the known names the entry's last name part is near: within 2 edits (1 for a name of 3 or 4 characters, 0 below),
-    separators ignored as well. An exact name is one too, unless a catalog entry of that name installs from the same repository."""
+def look_alikes(entry, repository=None):
+    """[{name, of}] of the known names the entry's last name part is within 2 edits of (the same name included), separators ignored as
+    well. Nothing the candidate declares exempts it: its repository is a claim whose ownership is not verified (repository is unused,
+    and kept for the callers that pass it)."""
     short = entry.split("/")[-1].lower()
     flat = re.sub(r"[-_.]", "", short)
     out, seen = [], set()
-    for name, where, repo in known_names():
+    for name, where, _repo in known_names():
         n = name.lower()
-        k = min(len(short), len(n))
-        most = 2 if k >= 5 else 1 if k >= 3 else 0
-        d = min(distance(short, n, most), distance(flat, re.sub(r"[-_.]", "", n), most))
-        if d > most or (d == 0 and repo and repository and repo.rstrip("/") == repository):
+        d = min(distance(short, n, LOOK_ALIKE), distance(flat, re.sub(r"[-_.]", "", n), LOOK_ALIKE))
+        if d > LOOK_ALIKE:
             continue
         if (name, where) not in seen:
             seen.add((name, where))

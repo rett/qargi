@@ -667,10 +667,19 @@ class Cli(Base):
         self.assertEqual(rc, 0, err)
         doc = self.report()
         self.assertEqual(doc["identity"]["repository"], "https://github.com/anthropics/skills")
-        self.assertNotIn("look-alike", doc["flags"], "the catalog's own pack of that name and repository is no look-alike")
+        self.assertIn("look-alike", doc["flags"], "a candidate's own declaration of a repository exempts it from nothing")
+        self.assertIn({"name": "pdf", "of": "catalog"}, doc["look_alike"])
         rc, out, err = self.run_main("research", "anthropic-skills:docs", "--online", transport=FakeTransport(table))
         self.assertEqual(rc, 1)
         self.assertIn("lists no entry", err)
+
+    def test_look_alike_is_within_two_edits_and_declares_no_exemption(self):
+        names = lambda entry, repo=None: {(a["name"], a["of"]) for a in R.look_alikes(entry, repo)}
+        self.assertIn(("pdf", "catalog"), names("io.example/pdf", "https://github.com/anthropics/skills"),
+                      "an entry that declares the catalog's repository is still measured")
+        self.assertIn(("pdf", "catalog"), names("io.example/pxdq"), "two edits from a short name")
+        self.assertIn(("shellcheck-gate", "baseline"), names("io.example/shellcheck-gaet"))
+        self.assertNotIn(("pdf", "catalog"), names("io.example/webcrawler"))
 
     def test_usage(self):
         for argv in (("research",), ("research", "nosuch:x"), ("research", "github:o/r"), ("research", ENTRY, "--json", "--quotes"),
