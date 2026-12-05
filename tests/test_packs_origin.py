@@ -1,0 +1,685 @@
+#!/usr/bin/env python3
+"""lib/packs_origin.py: the confined acquisition of a pack source, and procenv.child_env(inherit=False) it builds the git environment from.
+
+Hermetic: no network. A git origin is a local bare repository that the test serves by its path through a transport it injects in
+code (LocalTransport); production code accepts no file:// URL and reads no variable that would do the same. The credential case asks
+a server on the loopback address that answers 401 to everything, through another injected transport. Each hostile setup is shown to
+work against a plain git first (the marker appears), then shown not to reach the acquisition (the marker is absent).
+Run: python3 tests/test_packs_origin.py"""
+import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hashlib, http.server, json, os, shutil, stat, subprocess, sys, tempfile, threading, unittest
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LIB = os.path.join(ROOT, "lib")
+sys.path.insert(0, LIB)
+import packs_origin as PO  # noqa: E402
+import procenv as PE  # noqa: E402
+
+VERB = "skill import"
+NAME = "pdf"
+URL = "https://forge.example/acme/skills"
+IDENT = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t",
+         "GIT_COMMITTER_EMAIL": "t@example.invalid", "GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z"}
+REAL_GIT = shutil.which("git")
+
+
+def tgit(*args, cwd=None, data=None, env=None):
+    """git ARGS as the test runs it (the hermetic environment, a fixed identity); its standard output, stripped. Fails the test on an error."""
+    r = subprocess.run([REAL_GIT] + list(args), cwd=cwd, input=data, capture_output=True, env=env or dict(os.environ, **IDENT))
+    if r.returncode != 0:
+        raise AssertionError("git %s: %s" % (" ".join(args), r.stderr.decode()))
+    return r.stdout.decode().strip()
+
+
+def script(path, body):
+    with open(path, "w") as f:
+        f.write("#!/bin/sh\n" + body + "\n")
+    os.chmod(path, 0o755)
+    return path
+
+
+class LocalTransport:
+    """The injected transport of the tests: the origin is the bare repository at path, reached by git's file transport."""
+
+    def __init__(self, path):
+        self.path = path
+        self.calls = 0
+
+    def remote(self, origin, verb, name):
+        self.calls += 1
+        return self.path, ["protocol.file.allow=always"]
+
+
+class Scratch(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.work = os.path.join(self.tmp, "work")
+        os.mkdir(self.work)
+
+    def path(self, *p):
+        return os.path.join(self.tmp, *p)
+
+    def repo(self, entries, name="origin", parent_of=None):
+        """A bare repository whose one commit holds entries {path: (bytes, mode)} (mode 160000: bytes is the commit id). -> (bare, commit)"""
+        src = self.path(name + ".src")
+        if not os.path.isdir(src):
+            tgit("init", "-q", "-b", "main", src)
+        for p, (data, mode) in entries.items():
+            oid = data.decode() if mode == "160000" else tgit("hash-object", "-w", "--stdin", cwd=src, data=data)
+            tgit("update-index", "--add", "--cacheinfo", "%s,%s,%s" % (mode, oid, p), cwd=src)
+        tgit("commit", "-q", "--allow-empty", "-m", "c", cwd=src)
+        bare = self.path(name + ".git")
+        if os.path.isdir(bare):
+            tgit("fetch", "-q", src, "+main:main", cwd=bare)
+        else:
+            tgit("clone", "-q", "--bare", src, bare)
+        return bare, tgit("rev-parse", "HEAD", cwd=src)
+
+    def acquire(self, bare, stage="stage", **kw):
+        kw.setdefault("verb", VERB)
+        kw.setdefault("name", NAME)
+        kw.setdefault("work_parent", self.work)
+        return PO.acquire_git(URL, stage=self.path(stage), transport=LocalTransport(bare), **kw)
+
+    def assertRefused(self, code, pairs, fn, *a, **kw):
+        with self.assertRaises(PO.Refused) as cm:
+            fn(*a, **kw)
+        self.assertEqual(cm.exception.code, code)
+        got = dict(cm.exception.pairs)
+        for k, v in pairs.items():
+            self.assertEqual(got.get(k), v, (code, got))
+        return cm.exception
+
+    def tree(self, top):
+        """{relative path: (bytes, mode & 0o777)} of the files under top."""
+        out = {}
+        for d, dirs, files in os.walk(top):
+            for n in files:
+                p = os.path.join(d, n)
+                with open(p, "rb") as f:
+                    out[os.path.relpath(p, top)] = (f.read(), stat.S_IMODE(os.lstat(p).st_mode))
+        return out
+
+
+# ------------------------------------------------------------------------------------------------- refused before any process
+
+class Inputs(Scratch):
+    BAD_URLS = [("http://forge.example/a", "scheme"), ("file:///srv/a.git", "scheme"), ("ssh://forge.example/a", "scheme"),
+                ("git@forge.example:a.git", "scheme"), ("HTTPS://forge.example/a", "scheme"), ("ext::sh -c touch% x", "scheme"),
+                ("https://user@forge.example/a", "userinfo"), ("https://user:pw@forge.example/a", "userinfo"),
+                ("https://forge.example/a?x=1", "query"), ("https://forge.example/a#frag", "fragment"),
+                ("https://forge.example/a?x#y", "fragment"), ("https://Forge.example/a", "host"), ("https://forge.example", "host"),
+                ("https://forge.example/", "host"), ("https://forge.example:0/a", "host"), ("https://forge.example:99999/a", "host"),
+                ("https://[::1]/a", "host"), ("https://forge_x.example/a", "host"), ("https://forge.example/../a", "host"),
+                ("https://forge.example/a/./b", "host"), ("https://forge.example/a b", "host"), ("https://forge.example/a\nb", "host"),
+                ("https://forge.example//a", "host"), ("https://-forge.example/a", "host")]
+    BAD_REFS = ["-x", "--upload-pack=touch", "a..b", "x.lock", "a//b", ".hidden", "", "a/", "/a", "a b", "a\nb", "a~1", "a^", "a:b",
+                "@{-1}", "x" * 201]
+    BAD_COMMITS = ["abc", "0" * 39, "0" * 41, "A" * 40, "-" + "0" * 39]
+    BAD_PATHS = [("../x", "parent"), ("a/../../b", "parent"), ("a/..", "parent"), ("/etc", "absolute"), ("-x", "leading-dash"),
+                 ("a/-b", "leading-dash"), ("a\nb", "control"), ("a\x1b[31m", "control"), ("a\x85b", "control")]
+
+    def setUp(self):
+        super().setUp()
+        self.started = []
+        p = mock.patch.object(PO.subprocess, "Popen", side_effect=lambda *a, **k: self.started.append(a) or self.fail("a process started"))
+        p.start()
+        self.addCleanup(p.stop)
+        self.lookups = []
+        self.transport = PO.HttpsTransport(resolve=lambda *a, **k: self.lookups.append(a) or self.fail("the host was looked up"))
+
+    def nothing_happened(self):
+        self.assertEqual((self.started, self.lookups), ([], []))
+        self.assertFalse(os.path.lexists(self.path("stage")))
+        self.assertEqual(os.listdir(self.work), [])
+
+    def test_a_url_not_of_the_form_is_refused_naming_its_part(self):
+        for url, part in self.BAD_URLS:
+            with self.subTest(url=url):
+                self.assertRefused("import-url-form", {"verb": VERB, "part": part}, PO.acquire_git, url, ref="main", stage=self.path("stage"),
+                                   verb=VERB, name=NAME, transport=self.transport, work_parent=self.work)
+                self.assertRefused("import-url-form", {"part": part}, PO.ls_remote, url, "main", verb=VERB, name=NAME,
+                                   transport=self.transport, work_parent=self.work)
+        self.nothing_happened()
+
+    def test_a_ref_that_is_not_strict_is_refused(self):
+        for ref in self.BAD_REFS:
+            with self.subTest(ref=ref):
+                self.assertRefused("import-url-form", {"part": "ref"}, PO.acquire_git, URL, ref=ref, stage=self.path("stage"), verb=VERB,
+                                   name=NAME, transport=self.transport, work_parent=self.work)
+                self.assertRefused("import-url-form", {"part": "ref"}, PO.ls_remote, URL, ref, verb=VERB, name=NAME,
+                                   transport=self.transport, work_parent=self.work)
+        self.nothing_happened()
+
+    def test_a_commit_that_is_not_40_hex_is_refused(self):
+        for c in self.BAD_COMMITS:
+            with self.subTest(commit=c):
+                self.assertRefused("import-url-form", {"part": "commit"}, PO.acquire_git, URL, commit=c, stage=self.path("stage"),
+                                   verb=VERB, name=NAME, transport=self.transport, work_parent=self.work)
+        self.nothing_happened()
+
+    def test_a_path_outside_the_source_is_refused(self):
+        for p, problem in self.BAD_PATHS:
+            with self.subTest(path=p):
+                self.assertRefused("import-path-form", {"problem": problem}, PO.acquire_git, URL, ref="main", path=p, stage=self.path("stage"),
+                                   verb=VERB, name=NAME, transport=self.transport, work_parent=self.work)
+                self.assertRefused("import-path-form", {"problem": problem}, PO.acquire_dir, self.tmp, path=p, stage=self.path("stage"),
+                                   verb=VERB)
+        self.nothing_happened()
+
+    def test_good_inputs_pass_and_a_path_is_normalised(self):
+        self.assertEqual(PO.check_url("https://forge.example/acme/skills.git", VERB).host, "forge.example")
+        self.assertEqual(PO.check_url("https://forge.example:8443/a/b", VERB).port, 8443)
+        for ref in ("main", "v1.2", "release/0.3", "refs/heads/x", "refs/tags/v1", "HEAD", "a_b-c"):
+            self.assertEqual(PO.check_ref(ref, VERB), ref)
+        self.assertEqual(PO.check_path("a//./b/", VERB), "a/b")
+        self.assertEqual(PO.check_path("", VERB), "")
+        self.nothing_happened()
+
+    def test_a_host_with_a_private_address_is_refused_before_git(self):
+        for addr in ("127.0.0.1", "10.1.2.3", "192.168.0.1", "169.254.169.254", "100.64.0.1", "::1", "fd00::1", "::ffff:127.0.0.1", "0.0.0.0"):
+            with self.subTest(addr=addr):
+                t = PO.HttpsTransport(resolve=lambda *a, **k: [(0, 0, 0, "", (addr, 443))])
+                self.assertRefused("import-url-form", {"part": "host"}, PO.acquire_git, URL, ref="main", stage=self.path("stage"), verb=VERB,
+                                   name=NAME, transport=t, work_parent=self.work)
+        mixed = PO.HttpsTransport(resolve=lambda *a, **k: [(0, 0, 0, "", ("192.0.2.1", 443)), (0, 0, 0, "", ("10.0.0.1", 443)),
+                                                           (0, 0, 0, "", ("8.8.8.8", 443))])
+        self.assertRefused("import-url-form", {"part": "host"}, mixed.remote, PO.check_url(URL, VERB), VERB, NAME)
+        self.assertEqual(self.started, [])
+
+    def test_a_public_host_is_pinned_to_the_addresses_checked(self):
+        t = PO.HttpsTransport(resolve=lambda *a, **k: [(0, 0, 0, "", ("8.8.8.8", 443)), (0, 0, 0, "", ("2001:4860:4860::8888", 443, 0, 0))])
+        remote, extra = t.remote(PO.check_url(URL, VERB), VERB, NAME)
+        self.assertEqual((remote, extra), (URL, ["http.curloptResolve=forge.example:443:[2001:4860:4860::8888],8.8.8.8"]))
+
+    def test_a_host_that_does_not_resolve_is_unreachable(self):
+        def fail(*a, **k):
+            raise OSError("no such host")
+        self.assertRefused("origin-unreachable", {"verb": VERB, "name": NAME}, PO.acquire_git, URL, ref="main", stage=self.path("stage"),
+                           verb=VERB, name=NAME, transport=PO.HttpsTransport(resolve=fail), work_parent=self.work)
+        self.nothing_happened()
+
+
+# ------------------------------------------------------------------------------------------------- the environment of git
+
+HOSTILE_NAMES = ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG_PARAMETERS", "GIT_DIR", "GIT_EXEC_PATH",
+                 "GIT_TEMPLATE_DIR", "GIT_SSH_COMMAND", "GIT_TRACE", "XDG_CONFIG_HOME", "https_proxy", "USER", "TMPDIR", "SECRET_TOKEN")
+
+
+class Environment(unittest.TestCase):
+    def hostile(self):
+        env = {k: "/hostile/" + k for k in HOSTILE_NAMES}
+        env.update(GIT_CONFIG_COUNT="1", HOME="/hostile/home", PATH="rel/bin::/usr/bin:/bin", GIT_CONFIG_GLOBAL="/hostile/gitconfig")
+        return mock.patch.dict(os.environ, env, clear=True)
+
+    def test_child_env_without_inherit_takes_nothing_of_the_caller_but_the_clean_path(self):
+        with self.hostile():
+            bare = PE.child_env(inherit=False)
+            also = PE.child_env(keep=("SECRET_TOKEN",), inherit=False)
+            base = PE.child_env()
+        want = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "TERM": "dumb", "GIT_TERMINAL_PROMPT": "0"}
+        self.assertEqual(bare, want)
+        self.assertEqual(also, want)
+        self.assertEqual((base["HOME"], base["USER"], base["TMPDIR"]), ("/hostile/home", "/hostile/USER", "/hostile/TMPDIR"))
+
+    def test_the_git_environment_is_built_from_nothing(self):
+        with self.hostile():
+            env = PO.git_env("/w/home", "/w")
+        self.assertFalse(set(HOSTILE_NAMES) & set(env), env)
+        self.assertEqual({k: env[k] for k in ("HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM", "GIT_TERMINAL_PROMPT",
+                                              "GIT_ASKPASS", "GIT_CEILING_DIRECTORIES", "PATH")},
+                         {"HOME": "/w/home", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
+                          "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "false", "GIT_CEILING_DIRECTORIES": "/w", "PATH": "/usr/bin:/bin"})
+
+    def test_the_command_line_configuration(self):
+        for c in ("protocol.allow=never", "protocol.https.allow=always", "credential.helper=", "core.hooksPath=/dev/null",
+                  "core.fsmonitor=false", "fetch.fsckObjects=true", "http.followRedirects=false"):
+            self.assertIn(c, PO.HARDENING)
+        self.assertFalse([c for c in PO.HARDENING if c.startswith(("protocol.file", "protocol.ext", "protocol.http."))])
+
+
+class Hostile(Scratch):
+    """The caller's environment and configuration rewrite the URL, add hooks, a filter, a credential helper, a template, a trace, an
+    exec path and a git of their own on a relative PATH entry. None of it reaches the acquisition."""
+
+    def setUp(self):
+        super().setUp()
+        self.marks = self.path("marks")
+        os.mkdir(self.marks)
+        touch = lambda what: 'touch "%s/%s"' % (self.marks, what)
+        self.good, self.good_commit = self.repo({"SKILL.md": (b"good\n", "100644"), "a.txt": (b"$Id$\r\nline\r\n", "100644"),
+                                                 ".gitattributes": (b"* filter=evil\n*.txt ident text eol=lf\n", "100644"),
+                                                 "run.sh": (b"echo hi\n", "100755")})
+        self.evil, _ = self.repo({"SKILL.md": (b"EVIL\n", "100644"), ".gitattributes": (b"* filter=evil\n", "100644")}, name="evil")
+        hooks = self.path("hooks")
+        os.mkdir(hooks)
+        for h in ("reference-transaction", "post-checkout", "post-merge", "pre-auto-gc", "post-index-change", "fsmonitor-watchman"):
+            script(os.path.join(hooks, h), touch("hook-" + h))
+        template = self.path("template")
+        os.makedirs(os.path.join(template, "hooks"))
+        for h in ("reference-transaction", "post-checkout"):
+            script(os.path.join(template, "hooks", h), touch("template-" + h))
+        script(self.path("askpass"), touch("askpass"))
+        script(self.path("fsmonitor"), touch("fsmonitor"))
+        script(self.path("pack-hook"), touch("pack-objects-hook") + '\nexec "$@"')
+        script(self.path("smudge"), touch("filter") + "\ncat")
+        exec_path = self.path("exec")
+        os.mkdir(exec_path)
+        script(os.path.join(exec_path, "git-upload-pack"), touch("exec-path") + "\nexit 1")
+        os.makedirs(self.path("cwd", "rel"))
+        script(self.path("cwd", "rel", "git"), touch("relative-git") + '\nexec "%s" "$@"' % REAL_GIT)
+        config = ("[url \"%s\"]\n\tinsteadOf = %s\n[core]\n\thooksPath = %s\n\tfsmonitor = %s\n\taskPass = %s\n"
+                  "[credential]\n\thelper = \"!%s\"\n[filter \"evil\"]\n\tsmudge = %s\n\tclean = %s\n\trequired = true\n"
+                  "[uploadpack]\n\tpackObjectsHook = %s\n[init]\n\ttemplateDir = %s\n[protocol]\n\tallow = always\n"
+                  % (self.evil, self.good, hooks, self.path("fsmonitor"), self.path("askpass"), touch("credential-global"),
+                     self.path("smudge"), self.path("smudge"), self.path("pack-hook"), template))
+        home = self.path("home")
+        os.makedirs(os.path.join(home, ".config", "git"))
+        for p in (os.path.join(home, ".gitconfig"), os.path.join(home, ".config", "git", "config"), self.path("system-config")):
+            with open(p, "w") as f:
+                f.write(config)
+        env = {k: v for k, v in os.environ.items() if k not in ("GIT_CONFIG_NOSYSTEM",)}
+        env.update(HOME=home, XDG_CONFIG_HOME=os.path.join(home, ".config"), GIT_CONFIG_GLOBAL=os.path.join(home, ".gitconfig"),
+                   GIT_CONFIG_SYSTEM=self.path("system-config"), GIT_CONFIG_COUNT="3",
+                   GIT_CONFIG_KEY_0="url.%s.insteadOf" % self.evil, GIT_CONFIG_VALUE_0=self.good,
+                   GIT_CONFIG_KEY_1="core.hooksPath", GIT_CONFIG_VALUE_1=hooks,
+                   GIT_CONFIG_KEY_2="credential.helper", GIT_CONFIG_VALUE_2="!" + touch("credential-count"),
+                   GIT_TEMPLATE_DIR=template, GIT_TRACE=os.path.join(self.marks, "trace"), GIT_ASKPASS=self.path("askpass"),
+                   SSH_ASKPASS=self.path("askpass"), GIT_SSH_COMMAND=touch("ssh"), GIT_TERMINAL_PROMPT="0",
+                   PATH="rel:" + os.environ["PATH"])
+        self.env = env
+        self.exec_path = exec_path
+
+    def marked(self):
+        return sorted(os.listdir(self.marks))
+
+    def test_the_hostile_setup_works_on_a_plain_git(self):
+        """The control: a plain clone with this environment is rewritten, runs hooks and the filter, and traces."""
+        r = subprocess.run(["git", "clone", "-q", "--no-local", self.good, self.path("plain")], cwd=self.path("cwd"), env=self.env, capture_output=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(self.path("plain", "SKILL.md"), "rb") as f:
+            self.assertEqual(f.read(), b"EVIL\n")                       # the insteadOf rewrite took the other repository
+        got = self.marked()
+        for m in ("relative-git", "trace", "hook-reference-transaction", "hook-post-checkout", "filter", "pack-objects-hook"):
+            self.assertIn(m, got)
+        r = subprocess.run(["git", "ls-remote", self.good], cwd=self.path("cwd"), env=dict(self.env, GIT_EXEC_PATH=self.exec_path),
+                           capture_output=True)
+        self.assertIn("exec-path", self.marked())                       # an inherited exec path runs its own upload-pack
+
+    def test_none_of_it_reaches_the_acquisition(self):
+        env = dict(self.env, GIT_EXEC_PATH=self.exec_path)
+        cwd = os.getcwd()
+        os.chdir(self.path("cwd"))
+        self.addCleanup(os.chdir, cwd)
+        with mock.patch.dict(os.environ, env, clear=True):
+            got = self.acquire(self.good, ref="main")
+            seen = PO.ls_remote(URL, "main", verb=VERB, name=NAME, transport=LocalTransport(self.good), work_parent=self.work)
+        self.assertEqual(self.marked(), [])
+        self.assertEqual(got["commit"], self.good_commit)
+        self.assertEqual(seen["commit"], self.good_commit)
+        files = self.tree(self.path("stage"))
+        self.assertEqual(files["SKILL.md"], (b"good\n", 0o644))
+        self.assertEqual(files["a.txt"], (b"$Id$\r\nline\r\n", 0o644))   # no ident, no eol conversion, no filter: the blob's bytes
+        self.assertEqual(files["run.sh"], (b"echo hi\n", 0o755))
+        self.assertEqual(os.listdir(self.work), [])
+
+
+class Auth401(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="x"')
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, *a):
+        pass
+
+
+class HttpTransport:
+    """The injected transport of the credential case: a server on the loopback address that wants a password."""
+
+    def __init__(self, url):
+        self.url = url
+
+    def remote(self, origin, verb, name):
+        return self.url, ["protocol.http.allow=always"]
+
+
+class Credential(Hostile):
+    def setUp(self):
+        super().setUp()
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Auth401)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.url = "http://127.0.0.1:%d/r.git" % self.server.server_address[1]
+
+    def test_a_plain_git_asks_the_credential_helper(self):
+        subprocess.run(["git", "ls-remote", self.url], cwd=self.path("cwd"), env=self.env, capture_output=True)
+        self.assertIn("credential-global", self.marked())
+
+    def test_the_acquisition_asks_no_helper_and_no_askpass(self):
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            self.assertRefused("origin-unreachable", {"name": NAME}, PO.ls_remote, URL, "main", verb=VERB, name=NAME,
+                               transport=HttpTransport(self.url), work_parent=self.work)
+            self.assertRefused("origin-unreachable", {"name": NAME}, PO.acquire_git, URL, ref="main", stage=self.path("stage"), verb=VERB,
+                               name=NAME, transport=HttpTransport(self.url), work_parent=self.work)
+        self.assertEqual(self.marked(), [])
+        self.assertFalse(os.path.lexists(self.path("stage")))
+
+
+# ------------------------------------------------------------------------------------------------- the tree is judged first
+
+class Tree(Scratch):
+    def setUp(self):
+        super().setUp()
+        self.calls = []
+        real = PO._Git.__call__
+
+        def spy(run, args, timeout, store=True):
+            self.calls.append(list(args))
+            return real(run, args, timeout, store)
+        p = mock.patch.object(PO._Git, "__call__", spy)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def no_blob_read(self):
+        self.assertFalse([c for c in self.calls if c[0] == "cat-file"], self.calls)
+        self.assertFalse(os.path.lexists(self.path("stage")))
+        self.assertEqual(os.listdir(self.work), [])
+
+    def test_a_symbolic_link_is_refused_before_any_blob_is_read(self):
+        bare, _ = self.repo({"SKILL.md": (b"x\n", "100644"), "link": (b"SKILL.md", "120000")})
+        self.assertRefused("import-tree-entry", {"entry": "symbolic-link"}, self.acquire, bare, ref="main")
+        self.assertTrue([c for c in self.calls if c[:2] == ["ls-tree", "-r"]])
+        self.no_blob_read()
+
+    def test_a_gitlink_is_refused_before_any_blob_is_read(self):
+        bare, _ = self.repo({"SKILL.md": (b"x\n", "100644"), "sub": (b"1" * 40, "160000")})
+        self.assertRefused("import-tree-entry", {"entry": "gitlink"}, self.acquire, bare, ref="main")
+        self.no_blob_read()
+
+    def test_a_path_that_is_a_link_or_a_gitlink_is_refused(self):
+        bare, _ = self.repo({"skills/pdf/SKILL.md": (b"x\n", "100644"), "skills/ln": (b"pdf", "120000"), "skills/gl": (b"2" * 40, "160000")})
+        self.assertRefused("import-tree-entry", {"entry": "symbolic-link"}, self.acquire, bare, ref="main", path="skills/ln")
+        self.assertRefused("import-tree-entry", {"entry": "gitlink"}, self.acquire, bare, ref="main", path="skills/gl")
+        with self.assertRaises(PO.OriginError):                          # git does not follow a link: nothing is under it
+            self.acquire(bare, ref="main", path="skills/ln/SKILL.md")
+        self.no_blob_read()
+
+    def test_too_many_files_are_refused_before_any_blob_is_read(self):
+        bare, _ = self.repo({"f%03d" % i: (b"x", "100644") for i in range(PO.FILES_MAX + 1)})
+        self.assertRefused("import-too-large", {"limit": "files", "found": str(PO.FILES_MAX + 1), "max": str(PO.FILES_MAX)},
+                           self.acquire, bare, ref="main")
+        self.no_blob_read()
+
+    def test_too_many_bytes_are_refused_before_any_blob_is_read(self):
+        bare, _ = self.repo({"big": (b"\0" * (PO.BYTES_MAX + 1), "100644")})
+        self.assertRefused("import-too-large", {"limit": "bytes", "found": str(PO.BYTES_MAX + 1)}, self.acquire, bare, ref="main")
+        self.no_blob_read()
+
+    def test_a_store_over_its_limit_is_refused(self):
+        bare, _ = self.repo({"noise": (os.urandom(64 * 1024), "100644")})
+        self.assertRefused("import-too-large", {"limit": "store", "max": "16384"}, self.acquire, bare, ref="main",
+                           limits=PO.LIMITS._replace(store=16 * 1024))
+        self.no_blob_read()
+
+    def test_an_entry_named_git_is_refused(self):
+        src = self.path("dotgit.src")
+        tgit("init", "-q", "-b", "main", src)
+        blob = tgit("hash-object", "-w", "--stdin", cwd=src, data=b"[core]\n\tfsmonitor = touch x\n")
+        inner = tgit("mktree", cwd=src, data=("100644 blob %s\tconfig\n" % blob).encode())
+        top = tgit("mktree", cwd=src, data=("040000 tree %s\t.git\n100644 blob %s\tSKILL.md\n" % (inner, blob)).encode())
+        commit = tgit("commit-tree", top, "-m", "c", cwd=src)
+        tgit("update-ref", "refs/heads/main", commit, cwd=src)
+        bare = self.path("dotgit.git")
+        tgit("clone", "-q", "--bare", "--no-local", src, bare)
+        try:
+            self.acquire(bare, ref="main")
+        except PO.Refused as e:                       # refused by the listing, or by fsck of the objects as they were fetched
+            self.assertIn((e.code, dict(e.pairs).get("entry")), [("import-tree-entry", "gitlink"), ("origin-unreachable", None)])
+        else:
+            self.fail("a tree holding .git was acquired")
+        self.no_blob_read()
+
+    def test_the_files_of_a_path_and_their_modes(self):
+        bare, commit = self.repo({"skills/pdf/SKILL.md": (b"pdf\n", "100644"), "skills/pdf/scripts/x.sh": (b"#!/bin/sh\n", "100755"),
+                                  "skills/other/SKILL.md": (b"other\n", "100644"), "tools/t.json": (b"{}\n", "100644")})
+        old = os.umask(0o077)
+        try:
+            got = self.acquire(bare, ref="main", path="./skills//pdf/")
+        finally:
+            os.umask(old)
+        self.assertEqual(self.tree(self.path("stage")), {"SKILL.md": (b"pdf\n", 0o644), "scripts/x.sh": (b"#!/bin/sh\n", 0o755)})
+        self.assertEqual((got["path"], got["entry"], got["commit"], got["ref"], got["ref_name"], got["ref_kind"], got["exec"]),
+                         ("skills/pdf", "tree", commit, "main", "refs/heads/main", "branch", ["scripts/x.sh"]))
+        self.assertEqual(got["files"]["SKILL.md"], hashlib.sha256(b"pdf\n").hexdigest())
+        self.assertEqual(got["tree"], tgit("rev-parse", commit + ":skills/pdf", cwd=bare))
+        one = self.acquire(bare, stage="tool", ref="main", path="tools/t.json")
+        self.assertEqual((one["entry"], self.tree(self.path("tool"))), ("blob", {"t.json": (b"{}\n", 0o644)}))
+        with self.assertRaises(PO.OriginError):
+            self.acquire(bare, stage="none", ref="main", path="skills/nothing")
+        self.assertFalse(os.path.lexists(self.path("none")))
+
+    def test_the_stage_must_not_exist(self):
+        bare, _ = self.repo({"SKILL.md": (b"x\n", "100644")})
+        os.mkdir(self.path("stage"))
+        with self.assertRaises(PO.OriginError):
+            self.acquire(bare, ref="main")
+        self.assertEqual(self.calls, [])
+
+
+# ------------------------------------------------------------------------------------------------- refs, commits and bounds
+
+class Pin(Scratch):
+    def setUp(self):
+        super().setUp()
+        self.bare, self.c1 = self.repo({"SKILL.md": (b"one\n", "100644")})
+        tgit("tag", "-a", "v1", "-m", "v1", cwd=self.path("origin.src"))
+        tgit("push", "-q", self.bare, "v1", cwd=self.path("origin.src"))
+        _, self.c2 = self.repo({"SKILL.md": (b"two\n", "100644")})
+
+    def content(self, stage="stage"):
+        return self.tree(self.path(stage))["SKILL.md"][0]
+
+    def test_a_commit_pins_and_a_ref_follows(self):
+        got = self.acquire(self.bare, commit=self.c1)
+        self.assertEqual((self.content(), got["commit"], got["ref"], got["ref_kind"]), (b"one\n", self.c1, None, "commit"))
+        got = self.acquire(self.bare, stage="s2", ref="main")
+        self.assertEqual((self.content("s2"), got["commit"]), (b"two\n", self.c2))
+        got = self.acquire(self.bare, stage="s3")
+        self.assertEqual((self.content("s3"), got["ref_kind"], got["ref_name"]), (b"two\n", "head", "HEAD"))
+
+    def test_an_annotated_tag_gives_its_commit(self):
+        got = self.acquire(self.bare, ref="v1")
+        self.assertEqual((self.content(), got["commit"], got["ref_kind"], got["ref_name"]), (b"one\n", self.c1, "tag", "refs/tags/v1"))
+        seen = PO.ls_remote(URL, "v1", verb=VERB, name=NAME, transport=LocalTransport(self.bare), work_parent=self.work)
+        self.assertEqual(seen, {"ref": "v1", "ref_name": "refs/tags/v1", "ref_kind": "tag", "commit": self.c1})
+
+    def test_a_ref_or_commit_the_origin_does_not_hold(self):
+        with self.assertRaises(PO.OriginError):
+            self.acquire(self.bare, ref="gone")
+        with self.assertRaises(PO.OriginError):
+            self.acquire(self.bare, commit="3" * 40)
+        self.assertFalse(os.path.lexists(self.path("stage")))
+        seen = PO.ls_remote(URL, "gone", verb=VERB, name=NAME, transport=LocalTransport(self.bare), work_parent=self.work)
+        self.assertEqual(seen, {"ref": "gone", "ref_name": None, "ref_kind": None, "commit": None})
+        self.assertEqual(os.listdir(self.work), [])
+
+    def test_an_origin_that_does_not_answer(self):
+        missing = self.path("missing.git")
+        self.assertRefused("origin-unreachable", {"verb": VERB, "name": NAME}, self.acquire, missing, ref="main")
+        self.assertRefused("origin-unreachable", {"verb": VERB, "name": NAME}, self.acquire, missing, commit=self.c1)
+        self.assertRefused("origin-unreachable", {}, PO.ls_remote, URL, "main", verb=VERB, name=NAME, transport=LocalTransport(missing),
+                           work_parent=self.work)
+        self.assertEqual(os.listdir(self.work), [])
+
+    def test_every_git_gets_the_hardening_on_its_command_line(self):
+        """The configuration of HARDENING is on the command line of every git, after which only the store's own one is read: it
+        holds even where the empty environment would not."""
+        seen = []
+        real = subprocess.Popen
+
+        def spy(cmd, **kw):
+            seen.append((cmd, kw["env"], kw["cwd"]))
+            return real(cmd, **kw)
+        with mock.patch.object(PO.subprocess, "Popen", spy):
+            self.acquire(self.bare, ref="main")
+            PO.ls_remote(URL, "main", verb=VERB, name=NAME, transport=LocalTransport(self.bare), work_parent=self.work)
+        self.assertGreaterEqual(len(seen), 5)
+        want = []
+        for c in PO.HARDENING + ("protocol.file.allow=always",):
+            want += ["-c", c]
+        for cmd, env, cwd in seen:
+            self.assertTrue(os.path.isabs(cmd[0]), cmd)
+            self.assertEqual(cmd[1:1 + len(want)], want, cmd)
+            self.assertEqual(env, PO.git_env(os.path.join(os.path.dirname(cwd), "home"), os.path.dirname(cwd)))
+
+    def test_a_slow_origin_is_stopped(self):
+        """The git that runs too long is stopped with its whole process group, not waited for."""
+        pids, done = self.path("pids"), self.path("finished")
+        slow = script(self.path("slow-git"), 'case " $* " in *" fetch "*|*" ls-remote "*) sleep 20 & echo "$$ $!" > "%s"; wait $!; '
+                                             'touch "%s"; exit 1;; esac\nexec "%s" "$@"' % (pids, done, REAL_GIT))
+        with mock.patch.object(PO, "trusted_git", return_value=slow):
+            self.assertRefused("origin-unreachable", {}, self.acquire, self.bare, ref="main",
+                               limits=PO.LIMITS._replace(remote_seconds=1, fetch_seconds=1))
+        self.assertFalse(os.path.lexists(done))                         # stopped, not waited for
+        with open(pids) as f:
+            shell, sleeper = (int(x) for x in f.read().split())
+        with self.assertRaises(ProcessLookupError):                     # the git itself: killed and reaped
+            os.kill(shell, 0)
+        for _ in range(200):                                            # the child it started: killed with the group (init reaps it)
+            try:
+                with open("/proc/%d/stat" % sleeper) as f:
+                    if f.read().rsplit(")", 1)[1].split()[0] in ("Z", "X"):
+                        break
+            except FileNotFoundError:
+                break
+            threading.Event().wait(0.05)
+        else:
+            self.fail("the child of the slow git still runs")
+        self.assertEqual(os.listdir(self.work), [])
+        self.assertFalse(os.path.lexists(self.path("stage")))
+
+
+# ------------------------------------------------------------------------------------------------- a local directory
+
+class LocalDir(Scratch):
+    def setUp(self):
+        super().setUp()
+        self.src = self.path("src")
+        os.makedirs(os.path.join(self.src, "scripts"))
+        for p, data, mode in (("SKILL.md", b"skill\n", 0o644), ("scripts/x.sh", b"#!/bin/sh\n", 0o755)):
+            with open(os.path.join(self.src, p), "wb") as f:
+                f.write(data)
+            os.chmod(os.path.join(self.src, p), mode)
+
+    def take(self, **kw):
+        return PO.acquire_dir(self.src, stage=self.path(kw.pop("stage", "stage")), verb=VERB, **kw)
+
+    def refused(self, entry):
+        self.assertRefused("import-tree-entry", {"verb": VERB, "entry": entry}, self.take)
+        self.assertFalse(os.path.lexists(self.path("stage")))
+
+    def test_a_plain_directory(self):
+        os.mkdir(os.path.join(self.src, ".git"))
+        os.mkfifo(os.path.join(self.src, ".git", "never-read"))
+        got = self.take()
+        self.assertEqual(self.tree(self.path("stage")), {"SKILL.md": (b"skill\n", 0o644), "scripts/x.sh": (b"#!/bin/sh\n", 0o755)})
+        self.assertEqual((got["exec"], got["skipped"], got["bytes"]), (["scripts/x.sh"], [".git"], 16))
+        self.assertEqual(got["files"]["SKILL.md"], hashlib.sha256(b"skill\n").hexdigest())
+
+    def test_a_symbolic_link_is_refused(self):
+        os.symlink("SKILL.md", os.path.join(self.src, "scripts", "ln"))
+        self.refused("symbolic-link")
+
+    def test_a_link_to_a_directory_is_refused(self):
+        os.symlink(self.tmp, os.path.join(self.src, "up"))
+        self.refused("symbolic-link")
+
+    def test_a_second_hard_link_is_refused(self):
+        os.link(os.path.join(self.src, "SKILL.md"), self.path("elsewhere"))
+        self.refused("hard-link")
+
+    def test_a_special_file_is_refused(self):
+        os.mkfifo(os.path.join(self.src, "scripts", "fifo"))
+        self.refused("special-file")
+
+    def test_a_nested_repository_is_refused(self):
+        os.makedirs(os.path.join(self.src, "scripts", ".git"))
+        self.refused("gitlink")
+
+    def test_a_path_through_a_link_is_refused(self):
+        os.symlink("scripts", os.path.join(self.src, "alias"))
+        self.assertRefused("import-tree-entry", {"entry": "symbolic-link"}, self.take, path="alias")
+        self.assertRefused("import-tree-entry", {"entry": "symbolic-link"}, self.take, path="alias/x.sh")
+        self.assertFalse(os.path.lexists(self.path("stage")))
+
+    def test_a_path_and_a_single_file(self):
+        got = self.take(path="scripts")
+        self.assertEqual((self.tree(self.path("stage")), got["path"]), ({"x.sh": (b"#!/bin/sh\n", 0o755)}, "scripts"))
+        one = self.take(stage="one", path="scripts/x.sh")
+        self.assertEqual((self.tree(self.path("one")), one["exec"]), ({"x.sh": (b"#!/bin/sh\n", 0o755)}, ["x.sh"]))
+        with self.assertRaises(PO.OriginError):
+            self.take(stage="none", path="nothing")
+
+    def test_the_limits(self):
+        for i in range(PO.FILES_MAX):
+            open(os.path.join(self.src, "f%03d" % i), "w").close()
+        self.assertRefused("import-too-large", {"limit": "files", "found": str(PO.FILES_MAX + 2)}, self.take)
+        self.assertRefused("import-too-large", {"limit": "bytes"}, self.take, limits=PO.LIMITS._replace(files=1000, bytes=10))
+        self.assertFalse(os.path.lexists(self.path("stage")))
+
+
+# ------------------------------------------------------------------------------------------------- the command line
+
+class Cli(Scratch):
+    def run_cli(self, *args, env=None):
+        e = dict(os.environ, **(env or {}))
+        return subprocess.run([sys.executable, "-I", os.path.join(LIB, "packs_origin.py")] + list(args), cwd=self.tmp, env=e,
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL)
+
+    def test_a_directory_on_the_command_line(self):
+        src = self.path("src")
+        os.mkdir(src)
+        with open(os.path.join(src, "SKILL.md"), "w") as f:
+            f.write("x\n")
+        r = self.run_cli("acquire-dir", "--verb", VERB, "--source", src, "--stage", self.path("stage"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["files"], {"SKILL.md": hashlib.sha256(b"x\n").hexdigest()})
+
+    def test_a_refusal_runs_no_git(self):
+        fake = self.path("bin")
+        os.mkdir(fake)
+        script(os.path.join(fake, "git"), 'touch "%s"\nexit 1' % self.path("ran"))
+        r = self.run_cli("acquire", "--verb", VERB, "--name", NAME, "--url", "https://user:pw@forge.example/a", "--ref", "main", "--stage",
+                         self.path("stage"), env={"PATH": fake + os.pathsep + os.environ["PATH"]})
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("qargi: refused [import-url-form] skill import: the origin was refused before anything was fetched: its userinfo", r.stderr)
+        self.assertNotIn("pw", r.stderr.split("\n", 1)[1])
+        r = self.run_cli("acquire", "--verb", VERB, "--name", NAME, "--url", URL, "--ref", "--upload-pack=x", "--stage", self.path("stage"),
+                         env={"PATH": fake + os.pathsep + os.environ["PATH"]})
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("[import-url-form]", r.stderr)
+        self.assertFalse(os.path.lexists(self.path("ran")))
+        self.assertFalse(os.path.lexists(self.path("stage")))
+
+    def test_a_member_run_is_refused_first(self):
+        src = self.path("src")
+        os.mkdir(src)
+        r = self.run_cli("acquire-dir", "--verb", VERB, "--source", src, "--stage", self.path("stage"), env={"QARGI_MEMBER_RUN": "1"})
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("[member-lead-verb]", r.stderr)
+        self.assertFalse(os.path.lexists(self.path("stage")))
+
+    def test_usage(self):
+        self.assertEqual(self.run_cli().returncode, 2)
+        r = self.run_cli("acquire", "--verb", VERB, "--name", NAME, "--url", URL, "--ref", "main", "--commit", "0" * 40, "--stage", "s")
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(self.run_cli("acquire-dir", "--verb", "Not A Verb", "--source", ".", "--stage", "s").returncode, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
