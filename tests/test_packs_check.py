@@ -189,6 +189,7 @@ GOLD_SKILL_CHECK = ((
     'skill:nodesc: FAIL: SKILL.md front matter has no real description\n'
     'skill:nodesc: FAIL: SKILL.md description holds an XML-like tag, which the cloud skills API refuses (the upload would fail with a 400)\n'
     "skill:nodesc: FAIL: [skill-meta-invalid] SKILL.md line 2 breaks name-mismatch: the name 'x' is not the name of the pack, 'nodesc'\n"
+    'skill:nodesc: FAIL: [skill-meta-invalid] SKILL.md line 3 breaks field-rule: the description holds an XML-like tag, which the skills API of a cloud runtime refuses\n'
     'skill:nomd: FAIL: no SKILL.md\n'
     'FAIL skill:norecord: [library-unapproved] no approval is recorded; review it and approve it: qargi skill seal norecord\n'
     'skill:norecord: FAIL: compatible_providers: not declared; every pack declares the providers that can use it (a list of runtime or family names, or ["any"])\n'
@@ -868,7 +869,10 @@ class SkillFields(unittest.TestCase):
                 rec["sha256"] = C.content_hash(p)
                 put(os.path.join(p, ".pack.json"), json.dumps(rec))
             out, rc = qargi(fx.env, "skill", "check", "alpha", "build")
-            self.assertEqual((out, rc), ("skill:t-claude: " + self.WORD + "\nok   skill:t-fine\nskill:t-tag: " + self.TAG % "description" + "\n", 1))
+            strict = "FAIL: [skill-meta-invalid] SKILL.md line %d breaks field-rule: the %s holds %s, which the skills API of a cloud runtime refuses"
+            self.assertEqual((out, rc), ("skill:t-claude: " + self.WORD + "\nskill:t-claude: " + strict % (2, "name", "a reserved word (claude or anthropic)")
+                                         + "\nok   skill:t-fine\nskill:t-tag: " + self.TAG % "description" + "\nskill:t-tag: "
+                                         + strict % (3, "description", "an XML-like tag") + "\n", 1))
             for n, want in (("t-tag", [self.TAG % "description"]), ("t-claude", [self.WORD]), ("t-fine", [])):
                 shown, _ = qargi(fx.env, "skill", "show", n)
                 self.assertEqual([ln for ln in shown.split("\n") if ln.startswith("FAIL")], want, n)
@@ -933,6 +937,20 @@ class SkillFields(unittest.TestCase):
                             if "claude|anthropic" in fh.read():
                                 held.append(os.path.relpath(os.path.join(dp, f), ROOT))
         self.assertEqual(held, [], "the words are in packs/skill-rules.json and in no program")
+
+    def test_a_rule_broken_only_by_the_decoded_value_fails_the_review(self):
+        """An escape in a double-quoted scalar decodes to a tag: the raw text has none, the strict reader reads the value and fails it, and the
+        canonical review keeps that finding."""
+        d = tempfile.mkdtemp(prefix="pc.")
+        try:
+            p = os.path.join(d, "esc-tag")
+            put(os.path.join(p, "SKILL.md"), '---\nname: esc-tag\ndescription: "Work on agent/\\x3cslug> here."\n---\nBody.\n')
+            self.assertEqual(C.skill_field_msgs(open(os.path.join(p, "SKILL.md")).read()), [])
+            text, rc = C.review("skill", p, '["any"]')
+            self.assertEqual(rc, 1, text)
+            self.assertIn("FAIL: [skill-meta-invalid] SKILL.md line 3 breaks field-rule: the description holds an XML-like tag", text)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
 
     def test_a_review_that_cannot_read_its_rules_fails(self):
         saved = C.RULES_FILE, list(C._rules)

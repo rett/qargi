@@ -771,8 +771,10 @@ def script_details(pb, recs):
 
 
 # --- the front matter, read by the one strict reader (lib/skill_meta.py). The review keeps its own lines too, so that nothing it said is lost;
-# the findings of the reader that say what one of those lines says (no front matter, a rule of packs/skill-rules.json, the size) are left out.
-META_SAID = ("no-front-matter", "field-rule", "size")
+# the findings of the reader that say exactly what one of those lines says (no front matter, the size) are left out. A rule of
+# packs/skill-rules.json is kept: the reader applies it to the value a YAML reader decodes (an escape in a quoted scalar), which the review's own
+# reading of the raw text does not see.
+META_SAID = ("no-front-matter", "size")
 
 
 def meta_lines(p, name):
