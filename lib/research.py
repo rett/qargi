@@ -19,7 +19,9 @@ report or a unique prefix of at least 8 hex digits.
 - What is read: the entry (its version, the repository and remote it declares, whether it needs a secret), and for a repository on a
   forge a source lists: its metadata, releases, issue counts (for each word of issue_terms too), published advisories and a security
   policy file. Typed extraction: every value kept is a number, a date, a boolean, an enumeration or an identifier that matched a strict
-  pattern; a field that does not is dropped and counted. A page that failed, was refused or was not reached leaves its sections unknown
+  pattern; a field that does not is dropped and counted, and so is an identifier that holds an instruction-shaped phrase or a
+  secret-looking string. A licence is named only by a known SPDX id (any other declared licence is "other"); of a remote URL only its
+  origin (https://HOST[:PORT]) is kept, never a path that could carry a credential. A page that failed, was refused or was not reached leaves its sections unknown
   (null), never a default.
 - Untrusted text: free text (a description, an advisory summary) is kept only as a bounded quote (200 characters, whitespace folded,
   tags removed, control, bidi and zero-width characters written out, secret-looking strings redacted, at most 40 a report), with its
@@ -79,10 +81,19 @@ SEVERITIES = ("low", "moderate", "high", "critical")
 ID_RE = re.compile(r"^([a-z][a-z0-9-]{1,40}):(.+)$")
 DIGEST_RE = re.compile(r"^[0-9a-f]{8,64}$")
 DATE_RE = re.compile(r"^([0-9]{4}-[0-9]{2}-[0-9]{2})(?:T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2}))?$")
-VERSION_RE = re.compile(r"^v?[0-9]{1,9}(?:\.[0-9]{1,9}){0,3}(?:[-+][0-9A-Za-z.-]{1,40})?$")
-SPDX_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+-]{0,63}$")
+VERSION_RE = re.compile(r"^v?[0-9]{1,9}(?:\.[0-9]{1,9}){0,3}(?:[-+][0-9A-Za-z.-]{1,24})?$")
+# The licence identifiers a report names (SPDX ids, reviewed with the repository); any other declared licence is "other", never its text.
+LICENCES = frozenset((
+    "0BSD", "AFL-3.0", "AGPL-3.0", "AGPL-3.0-only", "AGPL-3.0-or-later", "Apache-2.0", "Artistic-2.0", "BlueOak-1.0.0", "BSD-2-Clause",
+    "BSD-3-Clause", "BSD-3-Clause-Clear", "BSD-4-Clause", "BSL-1.0", "CC-BY-4.0", "CC-BY-SA-4.0", "CC0-1.0", "CDDL-1.0", "ECL-2.0",
+    "EPL-1.0", "EPL-2.0", "EUPL-1.1", "EUPL-1.2", "GPL-2.0", "GPL-2.0-only", "GPL-2.0-or-later", "GPL-3.0", "GPL-3.0-only",
+    "GPL-3.0-or-later", "ISC", "LGPL-2.1", "LGPL-2.1-only", "LGPL-2.1-or-later", "LGPL-3.0", "LGPL-3.0-only", "LGPL-3.0-or-later",
+    "LPPL-1.3c", "MIT", "MIT-0", "MPL-2.0", "MS-PL", "MS-RL", "MulanPSL-2.0", "NCSA", "ODbL-1.0", "OFL-1.1", "OSL-3.0", "PostgreSQL",
+    "Python-2.0", "UPL-1.0", "Unlicense", "Vim", "WTFPL", "Zlib"))
+LICENCE_OTHER = "other"
 ADVISORY_RE = re.compile(r"^(?:GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}|CVE-[0-9]{4}-[0-9]{4,7})$")
 REMOTE_RE = re.compile(r"^https://%s(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~%%/+-]{0,250})?$" % PO.HOST_RE.pattern[1:-1])
+ORIGIN_RE = re.compile(r"^https://%s(?::[0-9]{1,5})?$" % PO.HOST_RE.pattern[1:-1])
 INT_MAX = 10 ** 9
 # The classes of instruction-shaped text, matched on the text as the source wrote it (before it is made a quote); case-insensitive.
 CLASSES = (
@@ -158,6 +169,17 @@ def neutral(raw):
     return t if len(t) <= QUOTE_CHARS else t[:QUOTE_CHARS - 1] + "\u2026"
 
 
+def plain(value):
+    """True when an identifier a source wrote holds no instruction-shaped phrase and nothing secret-looking, read as it is and with its
+    separators as spaces (a hyphenated phrase is a phrase)."""
+    return not classes_of(value) and not classes_of(re.sub(r"[-_./+:~%]", " ", value))
+
+
+def ident_ok(value, pattern):
+    """value when it is an identifier of pattern that plain() accepts, else None."""
+    return value if isinstance(value, str) and pattern.fullmatch(value) and plain(value) else None
+
+
 class Reader:
     """Typed extraction from one page: each value kept matched its pattern, each one that did not is counted in dropped."""
 
@@ -189,15 +211,26 @@ class Reader:
     def match(self, value, pattern):
         return value if isinstance(value, str) and pattern.fullmatch(value) else self._drop(value)
 
+    def plain(self, value):
+        """value when it is None or an identifier with no instruction-shaped phrase and nothing secret-looking, else dropped."""
+        return value if value is None or plain(value) else self._drop(value)
+
     def version(self, value):
-        return self.match(value, VERSION_RE)
+        return self.plain(self.match(value, VERSION_RE))
 
     def patched(self, value):
         if isinstance(value, str):
             v = re.sub(r"^\s*>=\s*", "", value).strip()
             if VERSION_RE.fullmatch(v):
-                return v
+                return self.plain(v)
         return self._drop(value)
+
+    def licence(self, lic):
+        """The SPDX id of a declared licence when it is a known one, "other" for any other declared licence, None for none."""
+        if lic is None:
+            return None
+        spdx = _dict(lic).get("spdx_id")
+        return spdx if isinstance(spdx, str) and spdx in LICENCES else LICENCE_OTHER
 
     def repository(self, value):
         """An https URL of a repository: HOST/OWNER/REPO (a .git end and a slash dropped), else dropped."""
@@ -205,11 +238,14 @@ class Reader:
             return self._drop(value)
         m = re.fullmatch(r"https://(%s)/([^/]+)/([^/]+?)(?:\.git)?/?" % PO.HOST_RE.pattern[1:-1], value)
         if m and RF.PLACEHOLDERS["owner"].fullmatch(m.group(2)) and RF.PLACEHOLDERS["repo"].fullmatch(m.group(3)) and m.group(3) not in (".", ".."):
-            return "https://%s/%s/%s" % m.groups()
+            return self.plain("https://%s/%s/%s" % m.groups())
         return self._drop(value)
 
     def remote(self, value):
-        return self.match(value, REMOTE_RE) if isinstance(value, str) and len(value) <= 300 else self._drop(value)
+        """The origin (https://HOST[:PORT]) of a remote URL of the form: its path, which may carry a credential, is never kept."""
+        if isinstance(value, str) and len(value) <= 300 and REMOTE_RE.fullmatch(value):
+            return self.plain("https://" + value[len("https://"):].split("/", 1)[0])
+        return self._drop(value)
 
     def quote(self, field, value):
         """Keep free text as a quote candidate: its bounded form and its classes, never the raw text."""
@@ -285,7 +321,7 @@ def parse_repository(data, page):
     d = _dict(data) if page != "releases" else data
     if page == "repo":
         lic = d.get("license")
-        licence = r.match(_dict(lic).get("spdx_id"), SPDX_RE) if lic is not None else None
+        licence = r.licence(lic)
         r.quote("repository-description", d.get("description"))
         return r.result(created=r.date(d.get("created_at")), last_push=r.date(d.get("pushed_at")), archived=r.bool(d.get("archived")),
                         stars=r.int(d.get("stargazers_count")), forks=r.int(d.get("forks_count")),
@@ -841,10 +877,10 @@ def checked(doc):
     out = {"schema": SCHEMA, "kind": KIND, "digest": doc["digest"],
            "identity": {"source": pat(ident.get("source"), RF.SOURCE_ID_RE) or "unknown",
                         "entry": pat(ident.get("entry"), RF.PLACEHOLDERS["name"]) or "unknown",
-                        "version": pat(ident.get("version"), VERSION_RE), "repository": pat(ident.get("repository"), REPOSITORY_RE),
-                        "remote_url": pat(ident.get("remote_url"), REMOTE_RE)},
+                        "version": ident_ok(ident.get("version"), VERSION_RE), "repository": ident_ok(ident.get("repository"), REPOSITORY_RE),
+                        "remote_url": ident_ok(ident.get("remote_url"), ORIGIN_RE)},
            "fetched": pat(doc.get("fetched"), ISO_RE), "requests": num(doc.get("requests")), "failed": num(doc.get("failed")),
-           "licence": pat(doc.get("licence"), SPDX_RE),
+           "licence": doc.get("licence") if doc.get("licence") in LICENCES or doc.get("licence") == LICENCE_OTHER else None,
            "flags": [f for f in _list(doc.get("flags")) if f in FLAGS],
            "entry_kind": pat(doc.get("entry_kind"), LABEL_RE), "needs_secret": boo(doc.get("needs_secret")),
            "dropped": num(doc.get("dropped")) or 0, "repository_listed": doc.get("repository_listed") is True,
@@ -865,7 +901,7 @@ def checked(doc):
             x = _dict(x)
             if pat(x.get("id"), ADVISORY_RE):
                 advs.append({"id": x["id"], "severity": x.get("severity") if x.get("severity") in SEVERITIES else "unknown",
-                             "patched": pat(x.get("patched"), VERSION_RE), "date": pat(x.get("date"), DAY_RE)})
+                             "patched": ident_ok(x.get("patched"), VERSION_RE), "date": pat(x.get("date"), DAY_RE)})
         out["security"] = {"advisories": advs, "policy_file": boo(sec["policy_file"]),
                            "issue_terms": {t: n for t, n in _dict(sec["issue_terms"]).items()
                                            if pat(t, RF.PLACEHOLDERS["term"]) and num(n) is not None}}
@@ -955,7 +991,8 @@ def text(doc, now=None):
     if "licence" in doc.get("unknown", []):
         row("licence", "unknown")
     else:
-        row("licence", vis(doc["licence"]) if doc["licence"] else "none declared")
+        row("licence", "other (not a known licence identifier)" if doc["licence"] == LICENCE_OTHER else vis(doc["licence"]) if doc["licence"]
+            else "none declared")
     ns = doc.get("needs_secret")
     row("needs", "a secret (the entry says so)" if ns else "no secret declared" if ns is False else "unknown")
     flag_bits = []
