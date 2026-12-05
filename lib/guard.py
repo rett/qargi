@@ -266,8 +266,8 @@ A NUL byte, a command over 262144 characters, checks that take over BUDGET secon
 once per segment), a brace word that stands for more than MAX_BRACE words (or MAX_BRACE_WORK in all) and a glob that needs more than GLOB_DIRS directories
 looked into, GLOB_LINKS links followed or GLOB_ENTRIES directory entries read to be expanded (glob_walk) are refused, since a hook that times out does not block.
 A glob pattern is matched in time linear in its length (glob_matcher, glob_translate: a [ that nothing closes is a plain [, a class is translated by the
-guard itself, bash's [^...], [[:class:]], [[=c=]] and [[.c.]] read as bash reads them (bash_bracket, never narrower; [^a] never matches a), and a pattern longer than any name
-matches none), and
+guard itself, bash's [^...], [[:class:]], [[=c=]] and [[.c.]] read as bash reads them (bash_bracket, never narrower; [^a] never matches a, unless a text of the
+call escapes or quotes what follows a [, `[\\^a]`, whose ^ and ! are then read as literals too: QUOTED_LEAD), and a pattern longer than any name matches none), and
 the budget is read before each pattern is compiled.
 Write targets (write_targets()): a redirection (> >> >| <> &> >&FILE, N-prefixed, stuck to its word or not, alone or in front of the program), tee, cp mv ln
 install rsync ditto (every operand of mv: the sources are removed; -t DIR, also in a cluster: -rt DIR), the files a wrapper writes (strace, ltrace and time -o,
@@ -894,6 +894,18 @@ def split_words(seg):
     return tuple(shlex.split(ansi_c(seg)))
 
 
+QUOTED_LEAD = re.compile(r"\[[\\'\"$`]|\\[!^]|['\"][!^]")   # a [ whose next character is escaped, quoted or expanded, or an escaped or quoted ^ or !
+_QUOTED_LEAD = [False]                                       # a text of this call holds one (QUOTED_LEAD): a bracket's leading ^ or ! may be a literal (glob_readings)
+
+
+def note_quoted_lead(seg):
+    """Mark the call when the text seg holds a bracket whose first character the shell may take as a literal (QUOTED_LEAD): the words carry no backslash or
+    quote, so `[\\^a]` and `['!'a]`, the set of ^ (or !) and a for bash, reach the guard as `[^a]` and `[!a]`, its negation; glob_readings then reads such a
+    bracket both ways for every word of the call. Every text the guard takes words from passes here (_parsed, lex), before any of its words is matched."""
+    if not _QUOTED_LEAD[0] and ("\\" in seg or "'" in seg or '"' in seg or "$" in seg or "`" in seg) and QUOTED_LEAD.search(ansi_c(seg) if "$'" in seg else seg):
+        _QUOTED_LEAD[0] = True
+
+
 def tokens(seg):
     try:
         toks = list(split_words(seg))
@@ -1017,8 +1029,14 @@ def parsed(seg):
     return toks, i
 
 
-@functools.cache
 def _parsed(seg):
+    """_parsed_text of seg, the text noted for a bracket whose first character may be a literal (note_quoted_lead) on every call, cached or not."""
+    note_quoted_lead(seg)
+    return _parsed_text(seg)
+
+
+@functools.cache
+def _parsed_text(seg):
     """parsed() with the indices of the wrapper options the guard cannot read and of those whose value may be a word that reads as a redirection
     (skip_wrappers), once per text."""
     toks = list(_cmd_tokens(seg))
@@ -2131,14 +2149,14 @@ MKTEMP_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz01
 MKTEMP_LEAST = 3                                                    # the fewest X a template of mktemp has
 
 
-def glob_staged(pattern, starts):
+def glob_staged(pattern, starts, lead=False):
     """The first of starts such that the glob pattern matches a name made of it and MKTEMP_LEAST or more characters mktemp writes (MKTEMP_CHARS: the names
     file_rewrite stages under, whatever the length of its template), else None. Each reading of the pattern (glob_matcher's: fnmatch's and bash's) is read
     once into pieces of one character or a star, followed over the characters of each start (a star staying where it is as well as moving on), and what is
     left must take that many of those characters: each of its pieces matches one of them, and its pieces of one character are at most that many unless a
-    star is among them. A glob such as `*.o` names none, so it is not refused for that."""
+    star is among them. A glob such as `*.o` names none, so it is not refused for that. lead: as for glob_readings."""
     seen = {}
-    for reading, bash in glob_readings(pattern):
+    for reading, bash in glob_readings(pattern, lead):
         tick()
         toks = []                                            # "*", a character (a piece of text), or the compiled expression of one character
         for kind, value in glob_parts(reading, bash):
@@ -2185,12 +2203,17 @@ def glob_staged(pattern, starts):
     return None
 
 
-@functools.lru_cache(maxsize=1024)
 def staged_hit(base):
     """The staged record name (RECORD_STAGING, as a glob) that the word base, a glob or a name, could be, else None."""
+    return _staged_hit(base, _QUOTED_LEAD[0])
+
+
+@functools.lru_cache(maxsize=1024)
+def _staged_hit(base, lead):
+    """staged_hit of base; lead: as for glob_readings."""
     if not has_glob(base):
         return next((st + "*" for st in RECORD_STAGING if base.startswith(st)), None)
-    st = glob_staged(base, RECORD_STAGING)
+    st = glob_staged(base, RECORD_STAGING, lead)
     return st and st + "*"
 
 
@@ -4512,14 +4535,20 @@ def glob_translate(pattern, bash=False):
     return r"(?s:%s)\Z" % "".join(out), least
 
 
-@functools.lru_cache(maxsize=1024)
 def glob_matcher(pattern):
     """The match function of a glob pattern for one name, true for a name fnmatch.fnmatchcase matches and for one bash matches (its [^...], POSIX classes,
-    equivalence and collating forms: glob_translate with bash; a bracket that starts with ^ is bash's negation in both readings, never fnmatch's set of ^), or None when no name matches it (it needs more characters than NAME_MAX). Its translation
-    costs the length of the pattern (glob_translate), and the budget is read before each pattern is compiled; a pattern is compiled once (the walk, the
-    protected roots and the records of the run ask about the same ones)."""
+    equivalence and collating forms: glob_translate with bash; a bracket that starts with ^ is bash's negation in both readings, never fnmatch's set of ^, unless
+    a text of the call escaped or quoted what follows a [: glob_readings), or None when no name matches it (it needs more characters than NAME_MAX). Its
+    translation costs the length of the pattern (glob_translate), and the budget is read before each pattern is compiled; a pattern is compiled once for
+    each reading of a leading ^ or ! (the walk, the protected roots and the records of the run ask about the same ones)."""
+    return _glob_matcher(pattern, _QUOTED_LEAD[0])
+
+
+@functools.lru_cache(maxsize=1024)
+def _glob_matcher(pattern, lead):
+    """glob_matcher of pattern; lead: a text of the call escaped or quoted what follows a [ (note_quoted_lead), so a leading ^ or ! may be a literal."""
     tick()
-    readings = [glob_translate(p, bash) for p, bash in glob_readings(pattern)]
+    readings = [glob_translate(p, bash) for p, bash in glob_readings(pattern, lead)]
     found = [re.compile(regex).match for regex, least in dict.fromkeys(readings) if least <= NAME_MAX]
     if not found:
         return None
@@ -4528,17 +4557,26 @@ def glob_matcher(pattern):
     return lambda name: next((m for m in (f(name) for f in found) if m is not None), None)
 
 
-def glob_readings(pattern):
+def glob_readings(pattern, lead=False):
     """[(pattern, bash)] the guard reads a glob pattern as: fnmatch's reading, bash's (bash_bracket) when a bracket may hold its syntax, and, when a bracket
     that starts with ^ holds a range, that pattern with the hyphens of each such bracket literal (caret_hyphens): the words carry no backslash, so `[^a\\-z]`
-    reaches the guard as `[^a-z]`, and the literal reading, which takes out only a, - and z, is the widest of what an escape could have made it."""
+    reaches the guard as `[^a-z]`, and the literal reading, which takes out only a, - and z, is the widest of what an escape could have made it. lead: a
+    text of the call escaped or quoted what follows a [ (note_quoted_lead), so `[^a]` and `[!a]` may have been `[\\^a]` and `[\\!a]`, the set of ^ (or !)
+    and a for bash: then also both readings of the pattern with a backslash before each ^ or ! that follows a [ (`[\\^a]`: fnmatch and bash_bracket read
+    a backslash in a bracket as a member, so the leading character is a member too, and the backslash adds a name no less)."""
     out = [(pattern, False)]
     if "[" in pattern and any(c in pattern for c in "^:=."):
         out.append((pattern, True))
     lit = caret_hyphens(pattern) if "[^" in pattern and "-" in pattern else None
     if lit and lit != pattern:
         out.append((lit, True))
+    if lead and ("[^" in pattern or "[!" in pattern):
+        lit = LEAD_MEMBER.sub(r"[\\\1", pattern)
+        out += [(lit, False), (lit, True)]
     return out
+
+
+LEAD_MEMBER = re.compile(r"\[([!^])")                       # a ^ or ! that follows a [ (glob_readings: read as a member behind a backslash)
 
 
 def caret_hyphens(pattern):
@@ -4974,8 +5012,14 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
     return unreadable_project_verb(command) or unread_text
 
 
-@functools.cache
 def lex(seg):
+    """_lex of seg, the text noted for a bracket whose first character may be a literal (note_quoted_lead) on every call, cached or not."""
+    note_quoted_lead(seg)
+    return _lex(seg)
+
+
+@functools.cache
+def _lex(seg):
     """The words of a command segment as the shell would cut them, each with whether the shell expands it: [(word, bool)]. Quotes are taken off and a
     backslash makes the next character plain; a variable or a substitution expands outside single quotes, a brace or a glob outside any quote."""
     seg = ansi_c(seg)
@@ -7739,6 +7783,7 @@ def clear_caches():
     """Forget what was read from the files and the environment: a call is judged from one reading of them (a hook is one call; a test judges many)."""
     _BRACE_WORK[0] = 0
     _HOLD[0] = HOLD_DIRS
+    _QUOTED_LEAD[0] = False
     for cache in (_RESOURCE_DIRS, _ROOTS, _KEY_DIRS, _STATE):          # read from the library, the environment and the state: a judge that outlives one call must not keep them
         cache.clear()
     for f in (line_assignments, real_dir, resolve, run_like, in_a_clone, run_dir, protected, key_named, ability_of, run_class, brace_expand, run_tmps, tmp_run, pass_writes,
@@ -7788,6 +7833,7 @@ def judge(call):
                 "Run it in smaller parts." % BUDGET)
     finally:
         _DEADLINE[0] = _OUT[0] = None
+        _QUOTED_LEAD[0] = False
 
 
 QUOTED = re.compile(r"[\"']|<<")

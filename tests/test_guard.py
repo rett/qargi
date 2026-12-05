@@ -5677,7 +5677,7 @@ class GlobBound(HookCase):
             @staticmethod
             def translate(p):
                 raise AssertionError("fnmatch.translate given a pattern of %d characters" % len(p))
-        G.glob_matcher.cache_clear()
+        G._glob_matcher.cache_clear()
         G.fnmatch = NoTranslate
         try:
             for pattern, name, hit in (("[a-" + "xyz-" * 20000 + "]", "y", True), ("[" + "zya-" * 20000 + "b]", "a", True), ("x[b-a]", "xb", False),
@@ -5685,7 +5685,7 @@ class GlobBound(HookCase):
                 self.assertEqual(G.glob_match(name, pattern), hit, pattern[:20])
         finally:
             G.fnmatch = real
-            G.glob_matcher.cache_clear()
+            G._glob_matcher.cache_clear()
         rng = random.Random(5)
         alpha = "ab[]!-*?^\\&~|z"
         for _ in range(20000):
@@ -5715,7 +5715,7 @@ class GlobBound(HookCase):
         for c in ("rm -rf build/[[:digit:]]*", "ls src/[^.]*", "cat %s/[[:alpha:]]*" % self.clone):
             r = self.bash(c)
             self.assertEqual(r.returncode, 0, (c, r.stderr))
-        G.glob_matcher.cache_clear()
+        G._glob_matcher.cache_clear()
         for p in ("[" + "[:a" * 50000 + "]", "[" + "[=" * 50000, "[[:alpha:]" * 20000 + "]", "[[=" * 30000 + "=]"):    # each [: [= [. looks for its end once: linear
             with self.budget(READINGS):
                 G.glob_translate(p, True)
@@ -5735,6 +5735,31 @@ class GlobBound(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
         for c in ("rm -rf ~/.claude/skill[^a]", "echo x > ~/.claude/s[^a]ills/x/a", "rm -rf ~/.claude/[^a]kills", "rm -rf ~/.claude/[^a]*"):
             self.assertEqual(self.bash(c).returncode, 2, c)
+
+    def test_an_escaped_or_quoted_caret_after_a_bracket_is_a_member_as_bash_reads_it(self):
+        """bash reads `[\\^s]` (and `['^'s]`, `["^"s]`, `[$'\\x5e's]`) as the set of ^ and s, a literal caret, and `[\\!s]` as the set of ! and s. The guard's
+        words carry no backslash or quote, so it read `skill[^s]` and `[!s]`: the negation, which never matches skills, and `rm -rf ~/.claude/skill[\\^s]`,
+        which bash expands to the skills directory, was allowed, by the protected roots and by the walk of a directory that holds a project's skills
+        alike. When a text of the call escapes or quotes what follows a [, or a ^ or a !, a bracket's leading ^ or ! is read as a member too, so no name
+        bash may match is lost; a line without one keeps the negation alone (test_a_caret_class_is_a_negation_as_bash_reads_it)."""
+        G = self.J.m
+        refused = ("rm -rf ~/.claude/skill[\\^s]", "rm -rf ~/.claude/skill['^'s]", "rm -rf ~/.claude/skill[\"^\"s]", "rm -rf ~/.claude/skill[$'\\x5e's]",
+                   "rm -rf ~/.claude/[\\^s]kills", "echo x > ~/.claude/s[\\^k]ills/x/a", "rm -rf ~/.claude/skill[\\!s]", "rm -rf ~/.claude/skill[\\^[:digit:]s]",
+                   "sh -c 'rm -rf ~/.claude/skill[\\\\^s]'", "ls; rm -rf ~/.claude/skill[^s] x[\\^a]",
+                   "rm -rf %s/p[\\^r]oj" % self.t, "rm -rf %s/[\\!p]roj" % self.t, "rm -rf %s/p['^'r]o*" % self.t)
+        wrong = [(c, r.stderr[:160]) for c in refused for r in [self.bash(c)] if r.returncode != 2]
+        self.assertEqual(wrong, [])
+        for c in ("rm -rf ~/.claude/skill[^s]", "rm -rf %s/p[^r]oj" % self.t, "rm -rf %s/[!p]roj" % self.t, "rm -rf build/x[^a]; echo 'a ^ b'"):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+        G._QUOTED_LEAD[0] = True
+        try:
+            for name, pattern, hit in (("itema", "item[^a]", True), ("item^", "item[^a]", True), ("itemb", "item[^a]", True), ("a", "[!a]", True),
+                                       ("^", "[^]", True), ("x", "[^]", False), ("^", "[^]a]", True), ("b", "[^-c]", True), ("5", "[^[:digit:]]", True)):
+                self.assertEqual(G.glob_match(name, pattern), hit, (name, pattern))
+        finally:
+            G._QUOTED_LEAD[0] = False
+        self.assertFalse(G.glob_match("itema", "item[^a]"))
 
     def test_an_escaped_hyphen_in_a_caret_class_keeps_what_bash_matches(self):
         """bash reads `[^a\\-z]ocs` as any one character but a, - and z, then ocs, so it matches docs; the guard's words carry no backslash, so it reads
