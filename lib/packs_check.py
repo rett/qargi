@@ -7,7 +7,8 @@ sha256sum, jq, python3) per pack and several times over, once per step of the lo
 one process, and says exactly what the shell said: the same lines in the same order, the same exit status, and the same hash for the same
 pack (the approval hash of the library is stored with every pack, so it may not change by a bit).
 
-  packs_check.py check KIND PACKS NAME...     the lines of `qargi KIND check`: drift, review failures or "ok   KIND:NAME" per pack; exit 1 on a failure
+  packs_check.py check KIND PACKS NAME...     the lines of `qargi KIND check`: no approval, drift, review failures or "ok   KIND:NAME" per pack; exit 1
+                                              on a failure
   packs_check.py list KIND PACKS [--attached TEXT --label PROJECT/ROLE]
                                               the lines of `qargi KIND list`; TEXT is `effective` of that project and role
   packs_check.py filter PROJECT SURFACES PACKS CONF
@@ -777,7 +778,10 @@ def check(kind, packs, names):
             continue
         want = approved_of(p)
         have = content_hash(p, quiet=False)
-        if want and want != have:
+        if not want:                                 # no approval: nothing proves that what the pack holds is what was reviewed
+            out("FAIL %s: [library-unapproved] no approval is recorded; review it and approve it: qargi %s seal %s\n" % (e, kind, n))
+            rc = 1
+        elif want != have:
             out("FAIL %s: content changed since it was approved (drift: %s -> %s); review it and re-import\n" % (e, want, have))
             rc = 1
         text, brc = review(kind, p)

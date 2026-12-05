@@ -577,7 +577,7 @@ class MemberSkills(unittest.TestCase):
             else:
                 d['sha256'] = approval
             (p / '.pack.json').write_text(json.dumps(d))
-            self.assertIn('approval', self.cmd('packs', 'member-skills', 'demo', '--enable', code=2))
+            self.assertIn('approval [library-unapproved]', self.cmd('packs', 'member-skills', 'demo', '--enable', code=2))
         (p / '.pack.json').write_text(json.dumps(rec))
         (p / 'SKILL.md').write_text('no front matter')
         self.seal(p)

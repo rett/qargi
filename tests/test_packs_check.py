@@ -184,6 +184,7 @@ GOLD_SKILL_CHECK = ((
     'skill:nodesc: FAIL: SKILL.md front matter has no real description\n'
     'skill:nodesc: FAIL: SKILL.md description holds an XML-like tag, which the cloud skills API refuses (the upload would fail with a 400)\n'
     'skill:nomd: FAIL: no SKILL.md\n'
+    'FAIL skill:norecord: [library-unapproved] no approval is recorded; review it and approve it: qargi skill seal norecord\n'
     'skill:norecord: FAIL: compatible_providers: not declared; every pack declares the providers that can use it (a list of runtime or family names, or ["any"])\n'
     'skill:oddnames: FAIL: new\n'
     'skill:oddnames: FAIL: tab\tname: the file name has a control or bidi character, which can change what a reader sees\n'
@@ -370,6 +371,62 @@ class Verbs(unittest.TestCase):
             os.remove(os.path.join(fx.lib, "links.json"))
             put(os.path.join(fx.lib, "links.json"), json.dumps({"links": []}))
             self.assertEqual(qargi(fx.env, "skill", "check", "alpha", "build"), ("no pack is linked to any role of alpha\n", 0))
+        finally:
+            fx.close()
+
+
+def library_state(lib):
+    """{path: (mode, bytes or None)} of everything under LIB: what a verb that only reads leaves as it was."""
+    got = {}
+    for dp, dns, fns in os.walk(lib):
+        for f in dns + fns:
+            st = os.lstat(os.path.join(dp, f))
+            data = None
+            if stat.S_ISREG(st.st_mode):
+                with open(os.path.join(dp, f), "rb") as fh:
+                    data = fh.read()
+            got[os.path.join(dp, f)] = (stat.S_IMODE(st.st_mode), data)
+    return got
+
+
+def approve(path):
+    """Set the approval of the pack at PATH (a skill directory or a tool file) to its content hash."""
+    rec = C.record_of(path)
+    d = jload(rec)
+    d["sha256"] = C.content_hash(path)
+    put(rec, json.dumps(d))
+
+
+class Approval(unittest.TestCase):
+    """`skill|tool check` needs a present approval that matches the content: a record with no sha256, an empty one or false is no approval
+    ([library-unapproved]), for a skill and for a tool pack alike. The check only reads: the library is the same, bytes and modes, after it failed."""
+
+    def test_an_absent_approval_fails_check(self):
+        def packs(lib):
+            for n, a in (("s-none", None), ("s-empty", ""), ("s-false", False), ("s-ok", "")):
+                skill(lib, n, md="---\nname: %s\ndescription: Use for x.\n---\n" % n)
+                d = os.path.join(lib, "skills", n)
+                rec = jload(os.path.join(d, ".pack.json"))
+                rec["sha256"] = a
+                if a is None:
+                    del rec["sha256"]
+                put(os.path.join(d, ".pack.json"), json.dumps(rec))
+            approve(os.path.join(lib, "skills", "s-ok"))
+            for n in ("t-empty", "t-ok"):
+                tool(lib, n, dict(TOOL, name=n), approved="")
+            approve(os.path.join(lib, "tools", "t-ok.json"))
+        fx = Fixture(extra=packs)
+        try:
+            before = library_state(fx.lib)
+            out, rc = qargi(fx.env, "skill", "check", "alpha", "build")
+            self.assertEqual(rc, 1, out)
+            for n in ("s-empty", "s-false", "s-none"):
+                self.assertIn("FAIL skill:%s: [library-unapproved] no approval is recorded; review it and approve it: qargi skill seal %s\n" % (n, n), out)
+            self.assertIn("ok   skill:s-ok\n", out)
+            out, rc = qargi(fx.env, "tool", "check", "alpha", "build")
+            self.assertEqual((out, rc), ("FAIL tool:t-empty: [library-unapproved] no approval is recorded; review it and approve it: qargi tool seal t-empty\n"
+                                         "ok   tool:t-empty\nok   tool:t-ok\n", 1))
+            self.assertEqual(library_state(fx.lib), before, "a failed check changed the library")
         finally:
             fx.close()
 

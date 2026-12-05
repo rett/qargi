@@ -195,7 +195,7 @@ def selection(project, role, runtime, comp=None):
             packs.append(dict(name=name, approved=None, files=[], dirs=[], included=False, compatibility=declared))
             continue
         approval = rec.get('sha256')
-        need(isinstance(approval, str) and re.fullmatch(r'[0-9a-f]{16}', approval), "missing/empty content approval: " + name)
+        need(isinstance(approval, str) and re.fullmatch(r'[0-9a-f]{16}', approval), "missing/empty content approval [library-unapproved]: " + name)
         budget[0] += 1  # The pack directory is part of the cross-pack inventory.
         need(budget[0] <= MAX_ENTRIES, 'too many entries')
         files, subdirs = collect(root, budget, name + '/')

@@ -198,6 +198,15 @@ check 2>&1 | grep -q "library: skill:s-build: library drift" && ok "check report
 cmp -s "$D/.claude/skills/s-build/SKILL.md" "$T/c/packs/skills/s-build/SKILL.md" && no "the drifted file was rendered" || ok "the live render is untouched by the refusal"
 sed -i '$d' "$T/c/packs/skills/s-build/SKILL.md"
 
+# --- a pack with no approval (an empty one, as a record can hold) is refused by apply and reported by check: a tool pack as well as a skill
+for pk in skills/s-build/.pack.json tools/issues.pack.json; do
+  cp "$T/c/packs/$pk" "$T/rec.saved"; jq '.sha256 = ""' "$T/rec.saved" > "$T/c/packs/$pk"
+  out=$(apply 2>&1) && no "apply planned a pack with no approval ($pk)" || { grep -q "has no content approval \[library-unapproved\]" <<<"$out" && ! grep -q "plan token" <<<"$out" && ok "apply refuses a pack with no approval ($pk)" || no "no approval ($pk): $out"; }
+  check 2>&1 | grep -q "library: .*: has no content approval \[library-unapproved\]" && ok "check reports a pack with no approval ($pk)" || no "check, no approval ($pk): $(check 2>&1)"
+  cp "$T/rec.saved" "$T/c/packs/$pk"
+done
+check >/dev/null && ok "with its approval back the render checks clean" || no "check after the approval is back: $(check 2>&1)"
+
 # --- the output root stays under the state directory
 mkdir -p "$T/elsewhere"; rm -rf "$T/s/render"; ln -s "$T/elsewhere" "$T/s/render"
 apply >/dev/null 2>&1 && no "rendered through a symlinked output root" || ok "an output root that resolves outside the state directory is refused"
