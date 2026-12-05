@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- The repository's own `CLAUDE.md` is the `@AGENTS.md` import alone: its lines on where rules live, the skills and the generated manual page are in `AGENTS.md` under "Working on qargi", where every runtime reads them, and its copy of the suite command is dropped for the one in the Development environment section.
+
 ## [0.3.20] - 2026-12-05
 
 ### Fixed
