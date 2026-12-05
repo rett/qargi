@@ -165,6 +165,7 @@ fast | par | 300 | 4 | python3 tests/test_skill_meta.py | lib/skill_meta.py pack
 fast | par | 300 | 9 | python3 tests/test_packs_check.py | lib/packs*.sh lib/packs*.py lib/conformance/review.py
 fast | par | 300 | 3 | python3 tests/test_packs_mcp.py | lib/packs_mcp.py lib/packs_check.py lib/packs.sh lib/providers/claude-code.json
 fast | par | 300 | 16 | python3 tests/test_packs_origin.py | lib/packs_origin.py lib/procenv.py
+fast | par | 300 | 5 | python3 tests/test_research.py | lib/research.py lib/research_fetch.py lib/packs_origin.py lib/procenv.py lib/noticed.py catalog/sources.json tests/fixtures/research/*
 full | par | 882 | 204 | bash tests/test_packs_render.sh | lib/packs*.sh lib/packs*.py lib/release_layout.py
 # tests/test_pack_targets.py runs as three steps, one per class (its 28 cases are independent: each makes its own fixture in setUp). Measured alone on this host,
 # one class at a time with a scratch HOME, while other members worked on it (load average 5 to 8): TokensAndApproval 264 s, Cleanup 206 s, SecondaryTargets 178 s

@@ -1,0 +1,17 @@
+[
+ {
+  "ghsa_id": "GHSA-cfgh-jmpq-rvwx",
+  "cve_id": null,
+  "severity": "high",
+  "published_at": "2026-06-01T00:00:00Z",
+  "summary": "Path traversal in reads (QUOTE-MARK-ADVISORY)",
+  "vulnerabilities": [
+   {
+    "package": {
+     "name": "files-server"
+    },
+    "patched_versions": "1.4.2"
+   }
+  ]
+ }
+]
