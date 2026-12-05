@@ -577,6 +577,93 @@ class Boundary(Base):
         self.assertLessEqual(sum(charged), 1001 + RF.CHUNK + 200, "it stops reading at the limit")
 
 
+class State(Base):
+    """Every research directory is opened from its parent without following a link, and every file in it is checked before it is read,
+    appended to, replaced, removed or given its mode."""
+
+    def outside(self, name="outside"):
+        d = os.path.join(self.tmp, name)
+        os.makedirs(d)
+        return d
+
+    def old_file(self, d, name):
+        p = os.path.join(d, name)
+        with open(p, "w") as f:
+            f.write("kept")
+        os.utime(p, (NOW - 40 * DAY, NOW - 40 * DAY))
+        return p
+
+    def test_a_linked_cache_directory_is_refused_and_nothing_outside_is_removed(self):
+        out_dir = self.outside()
+        victim = self.old_file(out_dir, "a" * 64 + ".json")
+        os.makedirs(os.path.join(self.state, "research"))
+        os.symlink(out_dir, os.path.join(self.state, "research", "cache"))
+        t = FakeTransport(routes())
+        rc, out, err = self.run_main("research", ENTRY, "--online", transport=t)
+        self.assertEqual(rc, 1)
+        self.assertIn("not a private directory", err)
+        self.assertTrue(os.path.exists(victim))
+        self.assertEqual(t.log + t.lookups, [], "refused before any request")
+
+    def test_a_linked_reports_directory_or_state_file_is_refused(self):
+        for setup in ("reports", "fetch.log", "fetch.log.lock", "quotes"):
+            with self.subTest(setup=setup):
+                shutil.rmtree(self.state, True)
+                out_dir = self.outside("outside-" + setup.replace(".", "-"))
+                research = os.path.join(self.state, "research")
+                os.makedirs(research)
+                if setup in ("reports", "quotes"):
+                    os.symlink(out_dir, os.path.join(research, setup))
+                else:
+                    target = os.path.join(out_dir, "file")
+                    with open(target, "w") as f:
+                        f.write("kept")
+                    os.symlink(target, os.path.join(research, setup))
+                rc, out, err = self.run_main("research", ENTRY, "--online", transport=FakeTransport(routes()))
+                if setup == "quotes":
+                    self.assertEqual(rc, 0, err)
+                    rc, out, err = self.run_main("research", ENTRY, "--quotes")
+                self.assertEqual(rc, 1, err)
+                self.assertIn("not a private", err)
+                for n in os.listdir(out_dir):
+                    with open(os.path.join(out_dir, n)) as f:
+                        self.assertEqual(f.read(), "kept")
+                self.assertLessEqual(len(os.listdir(out_dir)), 1)
+                self.assertEqual(stat.S_IMODE(os.stat(out_dir).st_mode), 0o755, "no mode changed through a link")
+
+    def test_a_fifo_in_the_cache_is_not_read(self):
+        cache = os.path.join(self.state, "research", "cache")
+        os.makedirs(cache)
+        entry_url = url("mcp-registry", "entry", name="io.example/files")
+        key = hashlib.sha256(("mcp-registry\n" + entry_url).encode()).hexdigest()
+        os.mkfifo(os.path.join(cache, key + ".json"))
+        rc, out, err = self.run_main("research", ENTRY, "--online", transport=FakeTransport(routes()))
+        self.assertEqual(rc, 0, err)
+        self.assertIn("stars 412", out)
+        self.assertTrue(stat.S_ISREG(os.lstat(os.path.join(cache, key + ".json")).st_mode), "the pipe's entry was replaced, never written")
+
+    def test_pruning_removes_only_old_cache_entries_it_made(self):
+        cache = os.path.join(self.state, "research", "cache")
+        os.makedirs(cache)
+        old_entry = self.old_file(cache, "b" * 64 + ".json")
+        other = self.old_file(cache, "notes.txt")
+        out_dir = self.outside()
+        target = self.old_file(out_dir, "c" * 64 + ".json")
+        os.symlink(target, os.path.join(cache, "c" * 64 + ".json"))
+        rc, out, err = self.run_main("research", ENTRY, "--online", transport=FakeTransport(routes()))
+        self.assertEqual(rc, 0, err)
+        self.assertFalse(os.path.exists(old_entry))
+        self.assertTrue(os.path.exists(other))
+        self.assertTrue(os.path.exists(target))
+        # a run refused at its entry prunes nothing
+        old_entry = self.old_file(cache, "d" * 64 + ".json")
+        table = routes()
+        table[url("mcp-registry", "entry", name="io.example/files")] = (503, None, b"")
+        rc, out, err = self.run_main("research", ENTRY, "--online", "--refresh", transport=FakeTransport(table))
+        self.assertEqual(rc, 1)
+        self.assertTrue(os.path.exists(old_entry))
+
+
 class Transport(Base):
     """The transport of production against a local server that the test scripts byte by byte, through a connect and a wrap given in
     code (plain TCP on the loopback address)."""

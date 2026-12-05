@@ -17,7 +17,10 @@ report or a unique prefix of at least 8 hex digits.
   the sources, the request count), so an interrupted run is on record. A fault reading a source's answer ends the run with a fixed
   message that holds none of its text. A page fetched less than its source's
   ttl_hours ago is read from STATE/research/cache/ unless --refresh is given; the cache holds what the parsers kept, never a body (an
-  entry not of that shape is fetched again), and is pruned of pages older than 30 days.
+  entry not of that shape is fetched again), and once the entry page has answered, the entries it wrote (digest names, regular files)
+  older than 30 days are removed. Every place under STATE/research is reached through its directory's descriptor without following a
+  link (lib/research_fetch.py StateDir): an online run first checks the directories it writes and the fetch log, and a link, a pipe or
+  another owner's file there ends it, before any request, with a message naming the place.
 - What is read: the entry (its version, the repository and remote it declares, whether it needs a secret), and for a repository on a
   forge a source lists: its metadata, releases, issue counts (for each word of issue_terms too), published advisories and a security
   policy file. Typed extraction: every value kept is a number, a date, a boolean, an enumeration or an identifier that matched a strict
@@ -54,7 +57,6 @@ import os
 import re
 import secrets
 import sys
-import tempfile
 import time
 import unicodedata
 
@@ -375,17 +377,13 @@ def state_dir():
     return paths.state()
 
 
-def research_dir(*parts):
+DIGEST_NAME_RE = re.compile(r"^[0-9a-f]{64}\.json$")      # the names research writes in reports/ and cache/
+STATE_ERRORS = (RF.StateError,)
+
+
+def research_path(*parts):
+    """The path of a research place, for a message only: every access goes through a descriptor (research_fetch.StateDir)."""
     return os.path.join(state_dir(), "research", *parts)
-
-
-def private_dir(path):
-    os.makedirs(path, mode=0o700, exist_ok=True)
-    try:
-        os.chmod(path, 0o700)
-    except OSError:
-        pass
-    return path
 
 
 def canonical(doc):
@@ -396,55 +394,9 @@ def digest_of(doc):
     return hashlib.sha256(canonical({k: v for k, v in doc.items() if k != "digest"})).hexdigest()
 
 
-def write_new(directory, name, data):
-    """Publish data at directory/name, mode 600, never over a file that is there (a temporary file linked into place). False when the
-    name was there already (the same content: a report is named by its content)."""
-    private_dir(directory)
-    fd, tmp = tempfile.mkstemp(prefix=".", suffix=".tmp", dir=directory)
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
-        try:
-            os.link(tmp, os.path.join(directory, name))
-            return True
-        except FileExistsError:
-            return False
-    finally:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-
-
-def write_replace(directory, name, data):
-    """Write data at directory/name, mode 600, replacing it whole (a temporary file renamed into place): a cache entry."""
-    private_dir(directory)
-    fd, tmp = tempfile.mkstemp(prefix=".", suffix=".tmp", dir=directory)
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-        os.replace(tmp, os.path.join(directory, name))
-    finally:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-
-
-def read_json(path):
-    """The JSON object at path (a regular file, not a link, of at most REPORT_MAX bytes), else None."""
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
-    except OSError:
-        return None
-    try:
-        with os.fdopen(fd, "rb") as f:
-            data = f.read(REPORT_MAX + 1)
-    except OSError:
-        return None
-    if len(data) > REPORT_MAX:
+def parse_json(data):
+    """The JSON object of data (bytes of at most REPORT_MAX), else None."""
+    if data is None or len(data) > REPORT_MAX:
         return None
     try:
         doc = json.loads(data)
@@ -453,20 +405,44 @@ def read_json(path):
     return doc if isinstance(doc, dict) else None
 
 
+def read_json(path):
+    """The JSON object of a file of the repository (the catalog, the baseline) at path: a regular file, not a link and not a pipe, of at
+    most REPORT_MAX bytes; else None."""
+    try:
+        fd = os.open(path, os.O_RDONLY | RF.FILE_FLAGS)
+    except OSError:
+        return None
+    try:
+        if not RF.stat_regular(os.fstat(fd)):
+            return None
+        os.set_blocking(fd, True)
+        data = os.read(fd, REPORT_MAX + 1)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    return parse_json(data)
+
+
+def read_state_json(part, name):
+    """The JSON object of STATE/research/PART/NAME, read through the directory's descriptor without following a link (None when it is
+    not a regular file or not JSON); StateError when the directory is not a private one."""
+    with RF.StateDir(part) as d:
+        return parse_json(RF.read_file(d, name, REPORT_MAX))
+
+
 def load_report(name):
     """The stored report whose digest is name (64 hex), checked against its content; None when there is none or it is not its name."""
-    doc = read_json(research_dir("reports", name + ".json"))
+    doc = read_state_json("reports", name + ".json")
     if doc is None or doc.get("kind") != KIND or doc.get("digest") != name or digest_of(doc) != name:
         return None
     return doc
 
 
 def report_names():
-    try:
-        names = os.listdir(research_dir("reports"))
-    except OSError:
-        return []
-    return sorted(n[:-5] for n in names if n.endswith(".json") and re.fullmatch(r"[0-9a-f]{64}", n[:-5]))
+    with RF.StateDir("reports") as d:
+        names = os.listdir(d)
+    return sorted(n[:-5] for n in names if DIGEST_NAME_RE.fullmatch(n))
 
 
 def find_report(prefix):
@@ -570,7 +546,7 @@ class Run:
         self.reason = None            # why the last page that failed did (a label of research_fetch.Failed)
 
     def _cache_read(self, key, ttl_hours):
-        doc = read_json(research_dir("cache", key + ".json"))
+        doc = read_state_json("cache", key + ".json")
         if not doc or doc.get("schema") != 1 or not isinstance(doc.get("epoch"), int):
             return None
         if self.now - doc["epoch"] > ttl_hours * 3600 or doc["epoch"] > self.now + 300:
@@ -627,7 +603,8 @@ class Run:
         rec["status"] = status
         entry = {"schema": 1, "source": sid, "page": page, "url": url, "epoch": int(self.now), "fetched": rec["fetched"],
                  "status": status, "sha256": got.sha256, "result": result}
-        write_replace(research_dir("cache"), key + ".json", canonical(entry))
+        with RF.StateDir("cache") as d:
+            RF.write_replace(d, key + ".json", canonical(entry), "STATE/research/cache/" + key + ".json")
         return status, result, rec
 
 
@@ -645,18 +622,30 @@ def _shape_ok(result):
 
 
 def prune_cache(now):
-    d = research_dir("cache")
-    try:
-        names = os.listdir(d)
-    except OSError:
-        return
-    for n in names:
-        p = os.path.join(d, n)
-        try:
-            if now - os.lstat(p).st_mtime > CACHE_DAYS * 86400:
-                os.unlink(p)
-        except OSError:
+    """Remove the cache entries research wrote (a digest name, a regular file) older than CACHE_DAYS, through the cache directory's
+    descriptor: a link, a pipe or any other name is left alone, and nothing outside the directory is reached."""
+    with RF.StateDir("cache") as d:
+        for n in os.listdir(d):
+            if not DIGEST_NAME_RE.fullmatch(n):
+                continue
+            try:
+                st = os.stat(n, dir_fd=d, follow_symlinks=False)
+                if RF.stat_regular(st) and now - st.st_mtime > CACHE_DAYS * 86400:
+                    os.unlink(n, dir_fd=d)
+            except OSError:
+                pass
+
+
+def check_state():
+    """StateError unless every place an online run writes is what it must be: the research, cache and reports directories (private
+    directories of this user, reached without a link) and the fetch log and its lock (regular files of this user, when there). Run
+    before the first request, so a run that would write through a link is refused before it reaches the network."""
+    for part in ("cache", "reports"):
+        with RF.StateDir(part):
             pass
+    with RF.StateDir() as d:
+        RF.check_file(d, "fetch.log", "STATE/research/fetch.log")
+        RF.check_file(d, "fetch.log.lock", "STATE/research/fetch.log.lock")
 
 
 def parse_id(ident, sources):
@@ -713,11 +702,13 @@ def research(ident, *, verb=VERB, transport=None, budget=None, refresh=False, no
     sid, name = parse_id(ident, sources)
     now = int(time.time()) if now is None else int(now)
     run = Run(sources, terms, verb=verb, transport=transport, budget=budget, refresh=refresh, now=now)
+    check_state()                                    # a place to write that is a link: refused before anything is sent
     PE.audit("research", "entry=%s start" % ident)   # before the first request: an interrupted run is on record too
-    prune_cache(now)
 
     status, result, _ = run.page(sid, "entry", run.fetcher.url(sid, "entry", name=name))
-    if status != "ok":
+    if status == "ok":
+        prune_cache(now)                             # only once the entry answered: a refused run removes nothing
+    else:
         PE.audit("research", "entry=%s report=none sources=%s requests=%d" % (ident, sid, run.fetcher.budget.made))
         if run.refusal:
             raise PO.Refused(*run.refusal)
@@ -838,7 +829,8 @@ def research(ident, *, verb=VERB, transport=None, budget=None, refresh=False, no
            "quotes_dropped": max(len(quotes) - QUOTES_MAX, 0), "unknown": unknown, "stopped": run.stopped,
            "repository_listed": bool(forge), "observation": secrets.token_hex(16)}
     doc["digest"] = digest_of(doc)          # the observation id makes each run its own report, even of the same pages in the same second
-    write_new(research_dir("reports"), doc["digest"] + ".json", canonical(doc))
+    with RF.StateDir("reports") as d:
+        RF.write_new(d, doc["digest"] + ".json", canonical(doc))
     PE.audit("research", "entry=%s report=%s sources=%s requests=%d" % (
         ident, doc["digest"], ",".join(sorted({p["source"] for p in run.pages})), doc["requests"]))
     stop = None
@@ -1066,10 +1058,19 @@ def _refuse(code, pairs, err):
 
 
 def main(argv=None, *, transport=None, budget=None, now=None, out=None, err=None):
-    """The command line. transport, budget and now are for code that runs it in process (the tests); the command line takes none."""
+    """The command line. transport, budget and now are for code that runs it in process (the tests); the command line takes none. A
+    place of the research state that is a link, another's or of the wrong type ends it with a message naming that place."""
     argv = sys.argv[1:] if argv is None else list(argv)
     out = out or sys.stdout
     err = err or sys.stderr
+    try:
+        return _main(argv, transport=transport, budget=budget, now=now, out=out, err=err)
+    except RF.StateError as e:
+        err.write("qargi: %s: %s; nothing was read, written or removed through it\n" % (VERB, e))
+        return 1
+
+
+def _main(argv, *, transport, budget, now, out, err):
     if not argv or argv[0] not in FLAGS_OF:
         return _usage(err)
     verb_cmd, rest = argv[0], argv[1:]
@@ -1153,9 +1154,10 @@ def main(argv=None, *, transport=None, budget=None, now=None, out=None, err=None
 
 def write_quotes(doc):
     """The path of STATE/research/quotes/DIGEST.txt, written (mode 600, replaced whole) with the quotes of the report."""
-    directory = research_dir("quotes")
-    write_replace(directory, doc["digest"] + ".txt", quotes_text(doc).encode("utf-8"))
-    return os.path.join(directory, doc["digest"] + ".txt")
+    name = doc["digest"] + ".txt"
+    with RF.StateDir("quotes") as d:
+        RF.write_replace(d, name, quotes_text(doc).encode("utf-8"), "STATE/research/quotes/" + name)
+    return research_path("quotes", name)
 
 
 def _print(doc, has, out, now, err=None):

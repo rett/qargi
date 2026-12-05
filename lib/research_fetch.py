@@ -25,6 +25,9 @@ Rules, each before the request it guards:
   request. Bytes are counted as they are read, header and failed answers included, and one deadline (the operation's end, or
   REQUEST_SECONDS) bounds each request from its connect to its last byte. A request over the count, bytes or a body over their limit
   or a clock past the end raises OverBudget(limit) and nothing more is fetched; the caller marks what it did not reach unknown.
+- State: every directory under STATE/research is opened from its parent's descriptor without following a link and must be a
+  directory of this user (mode 700); every file there is opened without following a link and without blocking, and checked to be a
+  regular file of this user before it is read, appended to, replaced or given its mode (StateError otherwise).
 - Log: one JSON line per request in STATE/research/fetch.log (mode 600; ts, source, url, status, bytes, sha256 of the body), and a
   line without a URL for a hop that was refused before its request. The URL of a hop a redirect named is logged by its sha256 only
   (url_sha256, with the hop's number): a source chose it, and its query may carry a credential. A Location that does not parse is
@@ -38,9 +41,11 @@ body, and charge(n) is called with every count of bytes read as they arrive (it 
 fails is charged what it read. HttpsTransport is the transport of production: a small HTTP/1.1 client of its own (no http.client),
 whose header block, lines, chunk sizes and trailers are bounded.
 
-Library: load_sources, check_sources, build_url, Budget, Fetcher (url, get), HttpsTransport, address_range. Errors: packs_origin.Refused (a rule,
+Library: load_sources, check_sources, build_url, Budget, Fetcher (url, get), HttpsTransport, address_range; for the research state
+open_dir, StateDir, check_file, read_file, write_new, write_replace, append_line. Errors: packs_origin.Refused (a rule,
 rendered by lib/refusal.py), Failed (a page that did not answer), OverBudget (the budget is spent), SourcesError (catalog/sources.json is
-not of its form). Standard library only."""
+not of its form), StateError (a place of the research state is a link, another's, or of the wrong type). Standard library
+only."""
 import hashlib
 import ipaddress
 import json
@@ -48,6 +53,7 @@ import os
 import re
 import socket
 import ssl
+import stat
 import threading
 import time
 import urllib.parse
@@ -499,6 +505,173 @@ def _shut(sock):
         pass
 
 
+# ---------------------------------------------------------------------------------------------------------------- research state
+
+class StateError(Exception):
+    """A place of the research state is not what it must be (a link, another owner's, not a directory or not a regular file): the
+    message names it relative to the state directory, and nothing was read, written or removed through it."""
+
+
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+FILE_FLAGS = os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+
+
+def open_dir(*parts):
+    """A descriptor of STATE/research[/PART...], each component opened from its parent's descriptor without following a link (made
+    0700 when it is not there), each a directory of this user, given mode 0700 through its descriptor. The state directory itself is
+    the one qargi uses (made when missing). StateError otherwise. The caller closes the descriptor."""
+    import paths
+    state = paths.state()
+    os.makedirs(state, mode=0o700, exist_ok=True)
+    fd = os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    rel = "STATE"
+    try:
+        for part in ("research",) + tuple(parts):
+            rel += "/" + part
+            try:
+                os.mkdir(part, 0o700, dir_fd=fd)
+            except FileExistsError:
+                pass
+            try:
+                nfd = os.open(part, DIR_FLAGS, dir_fd=fd)
+            except OSError:
+                raise StateError("%s is not a private directory of this user (a link, or not a directory)" % rel)
+            os.close(fd)
+            fd = nfd
+            if os.fstat(fd).st_uid != os.getuid():
+                raise StateError("%s is not a private directory of this user (another owner's)" % rel)
+            os.fchmod(fd, 0o700)
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+class StateDir:
+    """A context manager: the descriptor of a research directory (open_dir), closed at the end."""
+
+    def __init__(self, *parts):
+        self.parts = parts
+
+    def __enter__(self):
+        self.fd = open_dir(*self.parts)
+        return self.fd
+
+    def __exit__(self, *exc):
+        os.close(self.fd)
+
+
+def stat_regular(st):
+    return stat.S_ISREG(st.st_mode)
+
+
+def _regular(fd, rel):
+    st = os.fstat(fd)
+    if not stat_regular(st) or st.st_uid != os.getuid():
+        os.close(fd)
+        raise StateError("%s is not a private regular file of this user" % rel)
+
+
+def check_file(dfd, name, rel):
+    """StateError when name in the directory dfd is there and is not a regular file of this user (a link, a pipe, another's)."""
+    try:
+        st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+    except FileNotFoundError:
+        return
+    if not stat_regular(st) or st.st_uid != os.getuid():
+        raise StateError("%s is not a private regular file of this user" % rel)
+
+
+def read_file(dfd, name, most):
+    """The bytes of name in dfd, at most most + 1 of them, or None when it is not there or is not a regular file (a link or a pipe
+    is never opened through: no-follow, non-blocking, and the type checked on the open descriptor)."""
+    try:
+        fd = os.open(name, os.O_RDONLY | FILE_FLAGS, dir_fd=dfd)
+    except OSError:
+        return None
+    try:
+        if not stat_regular(os.fstat(fd)):
+            return None
+        os.set_blocking(fd, True)
+        out = bytearray()
+        while len(out) <= most:
+            part = os.read(fd, min(1 << 20, most + 1 - len(out)))
+            if not part:
+                break
+            out += part
+        return bytes(out)
+    finally:
+        os.close(fd)
+
+
+def _temp(dfd, data):
+    """A new temporary file in dfd (mode 600, never through a link) holding data, synced: its name."""
+    import secrets
+    name = ".tmp-" + secrets.token_hex(8)
+    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | FILE_FLAGS, 0o600, dir_fd=dfd)
+    try:
+        os.set_blocking(fd, True)
+        view = memoryview(data)
+        while view:
+            view = view[os.write(fd, view):]
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    return name
+
+
+def write_new(dfd, name, data):
+    """Publish data as name in dfd (mode 600) only where nothing is: False when something is there (it is left as it is)."""
+    tmp = _temp(dfd, data)
+    try:
+        os.link(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd, follow_symlinks=False)
+        return True
+    except FileExistsError:
+        return False
+    finally:
+        os.unlink(tmp, dir_fd=dfd)
+
+
+def write_replace(dfd, name, data, rel):
+    """Write data as name in dfd (mode 600), replacing whatever entry is there whole: a rename replaces a link or a pipe as an entry of
+    the directory and never writes through it. StateError when it cannot (a directory is there)."""
+    tmp = _temp(dfd, data)
+    try:
+        os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
+    except OSError:
+        os.unlink(tmp, dir_fd=dfd)
+        raise StateError("%s cannot be replaced (a directory is there)" % rel)
+
+
+def append_line(dfd, name, data, rel):
+    """Append data (whole lines) to name in dfd under an exclusive flock of name.lock beside it; both are opened without following a
+    link, must be regular files of this user, and get mode 600 through their descriptors. StateError otherwise."""
+    import fcntl
+    try:
+        lfd = os.open(name + ".lock", os.O_WRONLY | os.O_CREAT | FILE_FLAGS, 0o600, dir_fd=dfd)
+    except OSError:
+        raise StateError("%s.lock is not a private regular file of this user" % rel)
+    _regular(lfd, rel + ".lock")
+    try:
+        os.fchmod(lfd, 0o600)
+        fcntl.flock(lfd, fcntl.LOCK_EX)
+        try:
+            fd = os.open(name, os.O_WRONLY | os.O_APPEND | os.O_CREAT | FILE_FLAGS, 0o600, dir_fd=dfd)
+        except OSError:
+            raise StateError("%s is not a private regular file of this user" % rel)
+        _regular(fd, rel)
+        try:
+            os.fchmod(fd, 0o600)
+            os.set_blocking(fd, True)
+            view = memoryview(data)
+            while view:
+                view = view[os.write(fd, view):]
+        finally:
+            os.close(fd)
+    finally:
+        os.close(lfd)
+
+
 # ---------------------------------------------------------------------------------------------------------------- the fetcher
 
 class Page:
@@ -511,16 +684,15 @@ class Page:
 
 
 class Fetcher:
-    """GET of the pages of the sources, by the rules of this module. verb names the verb in a refusal; log is the fetch log (default
-    STATE/research/fetch.log); budget a Budget; transport an HttpsTransport unless code gives another."""
+    """GET of the pages of the sources, by the rules of this module. verb names the verb in a refusal; budget a Budget; transport an
+    HttpsTransport unless code gives another. The fetch log is STATE/research/fetch.log, appended through append_line."""
 
-    def __init__(self, sources, *, verb, transport=None, budget=None, log=None):
+    def __init__(self, sources, *, verb, transport=None, budget=None):
         PO.require_lead()                    # before anything else: no source read, no lookup, no request
         self.sources = sources
         self.verb = verb
         self.transport = transport or HttpsTransport()
         self.budget = budget or Budget()
-        self.log = log
 
     # the URL ---------------------------------------------------------------------------------------------------------------------
 
@@ -531,13 +703,9 @@ class Fetcher:
     # one page --------------------------------------------------------------------------------------------------------------------
 
     def _write_log(self, line):
-        path = self.log
-        if path is None:
-            import paths
-            path = os.path.join(paths.state(), "research", "fetch.log")
-        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
         line = dict({"ts": PE.now()}, **line)
-        PE.append_locked(path, (json.dumps(line, sort_keys=True) + "\n").encode("utf-8"))
+        with StateDir() as d:
+            append_line(d, "fetch.log", (json.dumps(line, sort_keys=True) + "\n").encode("utf-8"), "STATE/research/fetch.log")
 
     def _refuse_hop(self, source_id):
         self._write_log({"source": source_id, "status": "refused", "reason": "host-not-listed"})
