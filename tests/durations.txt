@@ -87,7 +87,7 @@
 18 bash tests/conformance.sh claude-code
 19 bash tests/test_team.sh
 18 bash tests/test_linker.sh
-2 python3 tests/test_checkout_exclude.py
+5 python3 tests/test_checkout_exclude.py
 12 bash tests/test_role.sh
 20 bash tests/test_release_gh.sh
 26 bash tests/test_attach.sh

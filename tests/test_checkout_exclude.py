@@ -2,8 +2,10 @@
 """lib/checkout_exclude.py, the exclude line of each file qargi writes in a checkout: the exact anchored, escaped line, which hides that
 one path and no other; the owner's lines kept byte for byte; a second add or remove changes nothing; the line removed again; a linked
 worktree writes the file git resolves for it (its repository's); a tracked path refused with checkout-tracked-conflict and nothing
-written; the file locked against writers at the same time; no write through a symbolic link. Offline, temporary directories only.
-Run: python3 tests/test_checkout_exclude.py"""
+written; the file locked against writers at the same time; no write through a symbolic link. And the writer the link engine
+(lib/linker.py, behind packs link and project link) is, in each of its modes: the plan shows the lines, link adds them first and a failed
+link that put everything back takes them out again, the lines of removed entries and of an unlink go, a tracked path is refused in the
+plan, and scope user writes none. Offline, temporary directories only. Run: python3 tests/test_checkout_exclude.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import fcntl
 import os
@@ -17,6 +19,7 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 import checkout_exclude as CE  # noqa: E402
+import linker  # noqa: E402
 
 TOOL = os.path.join(ROOT, "lib", "checkout_exclude.py")
 
@@ -245,6 +248,11 @@ class Tracked(Base):
         self.assertEqual(cli("add", self.repo, ".rt/agents/t.md").returncode, 1)
         self.assertEqual(raw(self.x), b"build/\n")
 
+    def test_a_name_with_a_control_character_has_no_line_but_is_asked_about(self):
+        self.assertFalse(CE.has_line("a\x1bb"))
+        self.assertTrue(CE.has_line("a b"))
+        self.assertEqual(CE.tracked(self.repo, ["a\x1bb", ".rt/agents"]), [".rt/agents"])
+
     def test_a_path_is_literal_not_a_pattern(self):
         self.assertEqual(CE.tracked(self.repo, ["x*", "x?", ".rt/agent*"]), [])
         self.assertEqual(CE.tracked(self.repo, [".rt", "xy"]), [".rt", "xy"])
@@ -328,6 +336,142 @@ class Safety(Base):
         self.assertEqual(p.wait(timeout=30), 0, p.stderr.read())
         p.stderr.close()
         self.assertEqual(raw(self.x), b"# mine\n/early\n/late\n")
+
+
+class Engine(Base):
+    """The link engine as packs link and project link drive it: plan, then apply that plan."""
+
+    def setUp(self):
+        super().setUp()
+        touch(os.path.join(self.repo, "README"))
+        git(self.repo, "add", "README")
+        git(self.repo, "commit", "-q", "-m", "one")
+        with open(self.x, "wb") as f:
+            f.write(b"# mine\nbuild/\n")
+        self.state = os.path.join(self.t, "state")
+        self.src = os.path.join(self.state, "render", "alpha", "rt", "agents")
+        for n in ("a.md", "b.md", "c*d.md"):
+            touch(os.path.join(self.src, n))
+        self.here = os.getcwd()
+        os.chdir(self.t)                    # the engine refuses to apply in a member run, which the working directory may be
+        self.env = mock.patch.dict(os.environ, {"QARGI_TEST_FAULT": ""})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+        os.chdir(self.here)
+        super().tearDown()
+
+    def link(self, mode, checkout=None, dest=".rt/agents", root=None):
+        return linker.Link("agents", "alpha", checkout or self.repo, dest, self.src, mode, self.state, root=root)
+
+    def go(self, verb, lk):
+        """(exit status, stdout, stderr) of plan then apply."""
+        import contextlib
+        import io
+        out, err = io.StringIO(), io.StringIO()
+        rc = 0
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                facts = linker.plan(verb, lk)
+                linker.show_plan(facts, lk)
+                if facts["state"] != "linked":
+                    linker.cmd_apply(verb, lk, linker.token_of(facts))
+        except SystemExit as e:
+            rc = e.code
+        return rc, out.getvalue(), err.getvalue()
+
+    def lines(self):
+        return raw(self.x).decode().splitlines()
+
+    def test_entries_each_link_has_its_line_and_the_owners_stay(self):
+        touch(os.path.join(self.repo, ".rt", "agents", "axd.md"))          # the user's own file beside the links
+        rc, out, err = self.go("link", self.link("entry-symlinks"))
+        self.assertEqual(rc, 0, err)
+        want = ["/.rt/agents/a.md", "/.rt/agents/b.md", "/.rt/agents/c\\*d.md"]
+        self.assertIn("    " + want[2], out)
+        self.assertEqual(self.lines(), ["# mine", "build/"] + want)
+        self.assertEqual(untracked(self.repo), [".rt/agents/axd.md"])
+        os.unlink(os.path.join(self.src, "b.md"))
+        touch(os.path.join(self.src, "e.md"))
+        rc, out, err = self.go("link", self.link("entry-symlinks"))
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.lines(), ["# mine", "build/", "/.rt/agents/a.md", "/.rt/agents/c\\*d.md", "/.rt/agents/e.md"])
+        rc, out, err = self.go("unlink", self.link("entry-symlinks"))
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.lines(), ["# mine", "build/"])
+
+    def test_copy_each_copy_and_the_manifest_have_their_line(self):
+        rc, out, err = self.go("link", self.link("copy"))
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(sorted(self.lines()[2:]), sorted(["/.rt/agents/a.md", "/.rt/agents/b.md", "/.rt/agents/c\\*d.md",
+                                                           "/.rt/agents" + linker.COPY_SUFFIX]))
+        self.assertEqual(untracked(self.repo), [])
+        rc, out, err = self.go("unlink", self.link("copy"))
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.lines(), ["# mine", "build/"])
+
+    def test_dir_symlink_in_a_linked_worktree_writes_the_repositorys_file(self):
+        wt = os.path.join(self.t, "wt")
+        git(self.repo, "worktree", "add", "-q", wt)
+        rc, out, err = self.go("link", self.link("dir-symlink", checkout=wt))
+        self.assertEqual(rc, 0, err)
+        self.assertIn("excluded: 1 line added to %s" % self.x, out)
+        self.assertEqual(self.lines(), ["# mine", "build/", "/.rt/agents"])
+        self.assertEqual(untracked(wt), [])
+        rc, out, err = self.go("unlink", self.link("dir-symlink", checkout=wt))
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.lines(), ["# mine", "build/"])
+
+    def test_a_link_that_put_everything_back_takes_its_lines_out(self):
+        os.environ["QARGI_TEST_FAULT"] = "after-entry-2"
+        rc, out, err = self.go("link", self.link("entry-symlinks"))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("put back; nothing was changed", err)
+        self.assertEqual(self.lines(), ["# mine", "build/"])
+
+    def test_a_link_stopped_half_way_keeps_its_lines(self):
+        os.environ["QARGI_TEST_FAULT"] = "after-entry-2,rollback"
+        rc, out, err = self.go("link", self.link("entry-symlinks"))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("Run the same command again to finish it", err)
+        self.assertEqual(len(self.lines()), 5)
+        self.assertEqual(untracked(self.repo), [])
+        os.environ["QARGI_TEST_FAULT"] = ""
+        rc, out, err = self.go("link", self.link("entry-symlinks"))
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(len(self.lines()), 5, "the run that finishes it writes no line twice")
+
+    def test_a_tracked_entry_is_refused_in_the_plan_and_nothing_is_written(self):
+        touch(os.path.join(self.repo, ".rt", "agents", "a.md"), "theirs\n")
+        git(self.repo, "add", "-f", ".rt/agents/a.md")
+        git(self.repo, "commit", "-q", "-m", "a")
+        os.unlink(os.path.join(self.repo, ".rt", "agents", "a.md"))
+        for mode in ("entry-symlinks", "copy"):
+            with self.subTest(mode=mode):
+                rc, out, err = self.go("link", self.link(mode))
+                self.assertEqual(rc, 1, out)
+                self.assertIn("refused [checkout-tracked-conflict] packs link: the repository tracks .rt/agents/a.md; nothing was written over it", err)
+                self.assertEqual(self.lines(), ["# mine", "build/"])
+                self.assertEqual(sorted(os.listdir(os.path.join(self.repo, ".rt", "agents"))), [])
+
+    def test_a_stale_link_with_a_control_character_in_its_name_is_removed_and_has_no_line(self):
+        rc, out, err = self.go("link", self.link("entry-symlinks"))
+        self.assertEqual(rc, 0, err)
+        esc = "\x1b[31mred.md"
+        os.symlink(os.path.join(self.src, esc), os.path.join(self.repo, ".rt", "agents", esc))   # a link of ours whose entry is gone
+        rc, out, err = self.go("link", self.link("entry-symlinks"))
+        self.assertEqual(rc, 0, err)
+        self.assertFalse(os.path.lexists(os.path.join(self.repo, ".rt", "agents", esc)))
+        self.assertEqual(self.lines(), ["# mine", "build/", "/.rt/agents/a.md", "/.rt/agents/b.md", "/.rt/agents/c\\*d.md"])
+
+    def test_scope_user_writes_no_line(self):
+        home = os.path.join(self.t, "home")
+        os.makedirs(home)
+        rc, out, err = self.go("link", self.link("dir-symlink", checkout="", root=home))
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("exclude", out)
+        self.assertEqual(self.lines(), ["# mine", "build/"])
 
 
 class Refusal(unittest.TestCase):

@@ -31,7 +31,7 @@ CHECKOUT is a directory of a work tree (its top, or a directory below it) and ea
 the top, so it carries the directory's own path below the top (`line` takes REL relative to the top). Outside a git work tree check, add
 and remove do nothing (exit 0): there is no repository to keep the file out of. A failure (a file that cannot be read or written, a lock
 another writer holds for longer than LOCK_WAIT seconds) is exit 1 with the reason and nothing written; a usage error exit 2. Library use:
-line_of, locate, exclude_file, lines_of, tracked, check, add, remove and edit."""
+has_line, line_of, locate, exclude_file, lines_of, tracked, check, add, remove and edit."""
 import errno
 import fcntl
 import os
@@ -76,6 +76,16 @@ def parts_of(rel):
     return parts
 
 
+def has_line(rel):
+    """True when rel is a path that has a line (see parts_of): a writer hides only those, and a name with a control character in it
+    (a stale link a caller removes, say) is left out."""
+    try:
+        parts_of(rel)
+    except ValueError:
+        return False
+    return True
+
+
 def line_of(rel):
     """The anchored, escaped line that matches the path rel and nothing else."""
     parts_of(rel)
@@ -112,11 +122,14 @@ def exclude_file(checkout):
 
 
 def tracked(checkout, rels):
-    """The paths of rels (relative to checkout) the repository tracks, the path itself or a file below it, in the order given."""
+    """The paths of rels (relative to checkout) the repository tracks, the path itself or a file below it, in the order given. A path is
+    any relative one without a NUL, .. or an empty part, control characters allowed: git is asked whether it tracks it, whether or not
+    the path has a line."""
     if not rels:
         return []
     for r in rels:
-        parts_of(r)
+        if not isinstance(r, str) or not r or r.startswith("/") or "\0" in r or any(p in ("", "..") for p in r.split("/")):
+            raise ValueError("not a path relative to the checkout: %r" % (r,))
     rc, out = git(checkout, "--literal-pathspecs", "ls-files", "-z", "--", *rels)
     if rc != 0:
         raise Failure("cannot ask git which files %s tracks" % checkout)
