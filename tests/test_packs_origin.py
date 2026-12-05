@@ -486,9 +486,9 @@ class Tree(Scratch):
         self.calls = []
         real = PO._Git.__call__
 
-        def spy(run, args, timeout, store=True):
+        def spy(run, args, timeout, store=True, watch=None):
             self.calls.append(list(args))
-            return real(run, args, timeout, store)
+            return real(run, args, timeout, store, watch)
         p = mock.patch.object(PO._Git, "__call__", spy)
         p.start()
         self.addCleanup(p.stop)
@@ -644,6 +644,82 @@ class Pin(Scratch):
             self.assertTrue(os.path.isabs(cmd[0]), cmd)
             self.assertEqual(cmd[1:1 + len(want)], want, cmd)
             self.assertEqual(env, PO.git_env(os.path.join(os.path.dirname(cwd), "home"), os.path.dirname(cwd)))
+
+    def gone(self, pid):
+        """True once pid has exited (reaped, or a zombie for init to reap), polled for a while."""
+        for _ in range(200):
+            try:
+                with open("/proc/%d/stat" % pid) as f:
+                    if f.read().rsplit(")", 1)[1].split()[0] in ("Z", "X"):
+                        return True
+            except FileNotFoundError:
+                return True
+            threading.Event().wait(0.05)
+        return False
+
+    def fetching_git(self, body):
+        """A git that runs body (with $store, the --git-dir it was given) for fetch and is the real git otherwise."""
+        return script(self.path("fetching-git"), 'store=; prev=; for a; do [ "$prev" = --git-dir ] && store=$a; prev=$a; done\n'
+                                                 'case " $* " in *" fetch "*) %s;; esac\nexec "%s" "$@"' % (body, REAL_GIT))
+
+    def test_the_store_is_bounded_while_it_is_fetched(self):
+        """The fetch is stopped once the store as a whole is over its limit, though no single file reaches it."""
+        done = self.path("finished")
+        fake = self.fetching_git('i=0; while [ $i -lt 64 ]; do head -c 4096 /dev/zero > "$store/objects/f$i"; i=$((i+1)); done; '
+                                 'sleep 20; touch "%s"; exit 1' % done)
+        with mock.patch.object(PO, "trusted_git", return_value=fake):
+            self.assertRefused("import-too-large", {"limit": "store", "max": "65536"}, self.acquire, self.bare, commit=self.c1,
+                               limits=PO.LIMITS._replace(store=64 * 1024, fetch_seconds=60))
+        self.assertFalse(os.path.lexists(done))                         # stopped, not waited for
+        self.assertEqual(os.listdir(self.work), [])
+
+    def test_an_interrupted_fetch_is_stopped_with_its_group(self):
+        """Any exception while git runs (here an interrupt) kills and reaps its process group before it goes on."""
+        pids = self.path("pids")
+        fake = self.fetching_git('sleep 20 & echo "$$ $!" > "%s"; wait $!; exit 1' % pids)
+
+        class Interrupted(subprocess.Popen):
+            """The fetch's first wait is interrupted once the fake has started its child."""
+            hit = False
+
+            def wait(self, timeout=None):
+                if not Interrupted.hit and " fetch " in " %s " % " ".join(self.args):
+                    for _ in range(200):
+                        if os.path.exists(pids) and os.path.getsize(pids):
+                            break
+                        threading.Event().wait(0.05)
+                    Interrupted.hit = True
+                    raise KeyboardInterrupt()
+                return super().wait(timeout)
+        with mock.patch.object(PO, "trusted_git", return_value=fake), mock.patch.object(PO.subprocess, "Popen", Interrupted):
+            with self.assertRaises(KeyboardInterrupt):
+                self.acquire(self.bare, commit=self.c1)
+        with open(pids) as f:
+            shell, sleeper = (int(x) for x in f.read().split())
+        self.assertTrue(self.gone(shell), "the git still runs")
+        self.assertTrue(self.gone(sleeper), "the child of the git still runs")
+        self.assertEqual(os.listdir(self.work), [])
+        self.assertFalse(os.path.lexists(self.path("stage")))
+
+    def test_a_lookup_that_does_not_answer_is_bounded(self):
+        """The name is looked up within the operation's deadline: a resolver that hangs is an unreachable origin."""
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def hang(*a, **k):
+            release.wait(20)
+            return [(0, 0, 0, "", ("10.0.0.1", 443))]                     # what a late answer would have been: a refused address
+        t = PO.HttpsTransport(resolve=hang)
+        self.assertRefused("origin-unreachable", {}, PO.ls_remote, URL, "main", verb=VERB, name=NAME, transport=t, work_parent=self.work,
+                           limits=PO.LIMITS._replace(remote_seconds=1))
+        self.assertEqual(os.listdir(self.work), [])
+
+    def test_the_operation_has_one_deadline(self):
+        """Every git of an operation stops at its deadline, whatever time each step would still have."""
+        fake = self.fetching_git('exec sleep 20')
+        with mock.patch.object(PO, "trusted_git", return_value=fake):
+            self.assertRefused("origin-unreachable", {}, self.acquire, self.bare, commit=self.c1,
+                               limits=PO.LIMITS._replace(fetch_seconds=60, total_seconds=2))
 
     def test_a_slow_origin_is_stopped(self):
         """The git that runs too long is stopped with its whole process group, not waited for."""

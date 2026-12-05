@@ -16,7 +16,10 @@ Everything a source says is untrusted until the owner approves the review of wha
   GIT_CONFIG_COUNT, GIT_DIR, GIT_EXEC_PATH, HOME, proxies and the rest do not reach it), no global or system
   configuration, no prompt or askpass, an empty HOME, the configuration of HARDENING on its command line (no protocol but https, no
   credential helper, no hooks, no fsmonitor, objects checked, no redirect, no submodule, no automatic maintenance), a fresh empty
-  working directory with GIT_CEILING_DIRECTORIES above it, a time limit, a file size limit and its own process group.
+  working directory with GIT_CEILING_DIRECTORIES above it, a file size limit and its own process group. One deadline bounds the
+  operation (the lookup of the name included) besides each step's own time limit; the store is measured while it is fetched and
+  the fetch stopped once the whole is over STORE_MAX; a timeout, that, or any exception (an interrupt included) kills and reaps
+  the git's whole process group.
 - No checkout: a bare store, `fetch --depth 1 --no-tags` of the one ref or commit, then the listing of the tree (`ls-tree -r -l -z`) is
   judged before any content is read: only modes 100644 and 100755 (a symbolic link, a gitlink or any other entry refuses the source),
   no entry named `.git` or `..`, no control character in a name, at most FILES_MAX files and BYTES_MAX bytes by the listed sizes, a
@@ -61,6 +64,8 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import procenv as PE  # noqa: E402
@@ -71,10 +76,12 @@ STORE_MAX = 50 * 1024 * 1024        # the fetched store, and the largest file a 
 FETCH_SECONDS = 300                 # a fetch
 REMOTE_SECONDS = 60                 # an ls-remote
 LOCAL_SECONDS = 60                  # init, ls-tree, rev-parse, cat-file
+TOTAL_SECONDS = 600                 # one operation as a whole: the lookup of the name and every git it starts
+WATCH_SECONDS = 0.1                 # how often the store is measured while it is fetched
 WALK_MAX = 10000                    # entries a walk of a local directory looks at before it stops counting
 
-Limits = collections.namedtuple("Limits", "files bytes store fetch_seconds remote_seconds local_seconds")
-LIMITS = Limits(FILES_MAX, BYTES_MAX, STORE_MAX, FETCH_SECONDS, REMOTE_SECONDS, LOCAL_SECONDS)
+Limits = collections.namedtuple("Limits", "files bytes store fetch_seconds remote_seconds local_seconds total_seconds")
+LIMITS = Limits(FILES_MAX, BYTES_MAX, STORE_MAX, FETCH_SECONDS, REMOTE_SECONDS, LOCAL_SECONDS, TOTAL_SECONDS)
 
 # The configuration every git process gets on its command line. With GIT_CONFIG_GLOBAL and GIT_CONFIG_SYSTEM at /dev/null and an
 # environment built from nothing, these and git's defaults are all it reads (the store's own config is the one init wrote).
@@ -246,15 +253,28 @@ class HttpsTransport:
     def __init__(self, resolve=None):
         self.resolve = resolve or socket.getaddrinfo
 
-    def addresses(self, origin, verb, name):
-        """The sorted addresses origin.host resolves to, each a public one; else Refused (unreachable, or the host's form)."""
-        try:
-            infos = self.resolve(origin.host, origin.port, type=socket.SOCK_STREAM)
-        except (OSError, UnicodeError):
-            raise Refused("origin-unreachable", [("verb", verb), ("name", name)])
+    def addresses(self, origin, verb, name, run=None):
+        """The sorted addresses origin.host resolves to, each a public one; else Refused (unreachable, or the host's form). The lookup
+        runs in a thread of its own and is given what is left of the operation's deadline (run's), at most its remote_seconds: a
+        resolver that does not answer in time is an unreachable origin (the thread is left to end on its own; it holds nothing)."""
+        unreachable = Refused("origin-unreachable", [("verb", verb), ("name", name)])
+        wait = REMOTE_SECONDS if run is None else min(run.limits.remote_seconds, run.left())
+        got = {}
+
+        def look():
+            try:
+                got["infos"] = self.resolve(origin.host, origin.port, type=socket.SOCK_STREAM)
+            except (OSError, UnicodeError):
+                got["infos"] = None
+        t = threading.Thread(target=look, name="qargi-origin-lookup", daemon=True)
+        t.start()
+        t.join(max(wait, 0))
+        infos = got.get("infos")
+        if t.is_alive() or infos is None:
+            raise unreachable
         addrs = sorted({info[4][0] for info in infos})
         if not addrs:
-            raise Refused("origin-unreachable", [("verb", verb), ("name", name)])
+            raise unreachable
         for a in addrs:
             if not public_address(a):
                 raise _url_refused(verb, "host")
@@ -278,7 +298,7 @@ class HttpsTransport:
 
     def remote(self, origin, verb, name, run):
         """(the URL git fetches, the configuration it adds to HARDENING): the checked addresses first, then the pin."""
-        return self.pinned(origin, self.addresses(origin, verb, name), verb, name, run)
+        return self.pinned(origin, self.addresses(origin, verb, name, run), verb, name, run)
 
 
 NAT64 = ipaddress.ip_network("64:ff9b::/96")         # the well-known prefix: the last 32 bits are an IPv4 address
@@ -349,8 +369,19 @@ class _Timeout(Exception):
     pass
 
 
+class _TooLarge(Exception):
+    """The store grew over its limit while git wrote it; size is what it measured."""
+
+    def __init__(self, size):
+        super().__init__(size)
+        self.size = size
+
+
 class _Git:
-    """Runs git in the private work directory: output into files there, a time limit, a file size limit, its own process group."""
+    """Runs git in the private work directory: output into files there, its own process group, a file size limit, a time limit that
+    is the shorter of the step's and what is left of the operation's deadline (limits.total_seconds from the start), and, for a fetch,
+    the store measured as it grows. A git that runs too long, a store over its limit and any exception while git runs (an interrupt
+    included) kill the whole group and reap the git before anything else happens."""
 
     def __init__(self, work, limits):
         self.git = trusted_git()
@@ -363,7 +394,12 @@ class _Git:
         self.env = git_env(self.home, work)
         self.config = list(HARDENING)           # and what the transport adds
         self.limits = limits
+        self.end = time.monotonic() + limits.total_seconds
         self.n = 0
+
+    def left(self):
+        """The seconds left of the operation's deadline."""
+        return self.end - time.monotonic()
 
     def _limit(self):
         import resource
@@ -371,8 +407,13 @@ class _Git:
         resource.setrlimit(resource.RLIMIT_FSIZE, (self.limits.store + 1, self.limits.store + 1))
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
-    def __call__(self, args, timeout, store=True):
-        """(exit status, path of the standard output, standard error text) of git ARGS; _Timeout when it ran too long."""
+    def __call__(self, args, timeout, store=True, watch=None):
+        """(exit status, path of the standard output, standard error text) of git ARGS; _Timeout when it ran too long; with watch
+        (path, most), _TooLarge as soon as the files under path hold more than most bytes."""
+        left = min(timeout, self.left())
+        if left <= 0:
+            raise _Timeout()
+        end = time.monotonic() + left
         self.n += 1
         out = os.path.join(self.work, "out.%d" % self.n)
         err = os.path.join(self.work, "err.%d" % self.n)
@@ -386,10 +427,22 @@ class _Git:
             p = subprocess.Popen(cmd, cwd=self.cwd, env=self.env, stdin=subprocess.DEVNULL, stdout=fo, stderr=fe,
                                  start_new_session=True, preexec_fn=self._limit, close_fds=True)
             try:
-                rc = p.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
+                while True:
+                    left = end - time.monotonic()
+                    if left <= 0:
+                        raise _Timeout()
+                    try:
+                        rc = p.wait(timeout=min(left, WATCH_SECONDS) if watch else left)
+                        break
+                    except subprocess.TimeoutExpired:
+                        pass
+                    if watch:
+                        size = _size_of(watch[0])
+                        if size > watch[1]:
+                            raise _TooLarge(size)
+            except BaseException:
                 _kill(p)
-                raise _Timeout()
+                raise
         with open(err, "rb") as fe:
             text = fe.read(4096).decode("utf-8", "replace")
         return rc, out, text
@@ -556,9 +609,11 @@ def acquire_git(url, *, ref=None, commit=None, path="", stage, verb, name, trans
                 full, kind, want = got
             src = want if full is None else "+%s" % full
             rc, _, err = run(["fetch", "--quiet", "--depth", "1", "--no-tags", "--no-recurse-submodules", remote,
-                              "%s:%s" % (src, STORE_REF)], limits.fetch_seconds)
+                              "%s:%s" % (src, STORE_REF)], limits.fetch_seconds, watch=(run.store, limits.store))
         except _Timeout:
             raise unreachable
+        except _TooLarge as e:
+            raise _too_large(verb, "store", e.size, limits.store)
         size = _size_of(run.store)
         if size > limits.store or rc == -signal.SIGXFSZ:
             raise _too_large(verb, "store", max(size, limits.store + 1), limits.store)
