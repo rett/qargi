@@ -43,7 +43,8 @@ anything is judged, looked up, started or made; so does the command line, before
   packs_origin.py acquire-dir --verb VERB --source DIR [--path SUB] --stage DIR
   packs_origin.py ls-remote --verb VERB --name NAME --url URL [--ref REF]
 
-DIR must not exist. The result is one JSON object on standard output: for acquire {type: git, url, ref (as given; null with
+DIR must not exist, and its parent must be a private directory of this user (mode 0700, not a link): the stage is made in it and
+written and removed through descriptors only. The result is one JSON object on standard output: for acquire {type: git, url, ref (as given; null with
 --commit), ref_name (the full name at the origin), ref_kind (branch, tag, head, ref, or commit), commit, path, entry (tree or blob),
 tree (its object id), fetched, files {name: sha256}, exec [names], bytes}; for acquire-dir {type: dir, path, files, exec, bytes,
 skipped}; for ls-remote {ref, ref_name, ref_kind, commit}, the last three null when the origin does not hold the ref.
@@ -94,6 +95,8 @@ COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 REF_MAX = 200
 URL_MAX = 2048
 MODES = {"100644": 0o644, "100755": 0o755}
+NOFOLLOW_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+NOFOLLOW_FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 SPECIAL_MODES = {"120000": "symbolic-link", "160000": "gitlink"}
 
 
@@ -525,10 +528,13 @@ def acquire_git(url, *, ref=None, commit=None, path="", stage, verb, name, trans
     else:
         ref = check_ref("HEAD" if ref is None else ref, verb)
     sub = check_path(path, verb)
-    if os.path.lexists(stage):
-        raise OriginError("the stage %s exists already" % stage)
+    out_stage = _Stage(stage)                   # its parent is judged before anything starts
     transport = transport or HttpsTransport()
-    work = tempfile.mkdtemp(prefix="qargi-origin.", dir=work_parent)
+    try:
+        work = tempfile.mkdtemp(prefix="qargi-origin.", dir=work_parent)
+    except BaseException:
+        out_stage.close()
+        raise
     made = False
     try:
         run = _Git(work, limits)
@@ -598,7 +604,7 @@ def acquire_git(url, *, ref=None, commit=None, path="", stage, verb, name, trans
         else:
             entries = [(mode, typ, oid, size, os.path.basename(sub))]
         # the listing passed: now, and only now, the blobs are read
-        os.mkdir(stage, 0o755)
+        out_stage.make()
         made = True
         files, execs, total = {}, [], 0
         for mode, typ, boid, bsize, rel in sorted(entries, key=lambda e: e[4]):
@@ -606,7 +612,7 @@ def acquire_git(url, *, ref=None, commit=None, path="", stage, verb, name, trans
             if rc != 0 or os.path.getsize(out) != bsize:
                 raise OriginError("git could not read the content of %s" % rel)
             data = _read(out, bsize)
-            files[rel] = _write(stage, rel, data, MODES[mode])
+            files[rel] = out_stage.write(rel, data, MODES[mode])
             total += bsize
             if mode == "100755":
                 execs.append(rel)
@@ -617,41 +623,106 @@ def acquire_git(url, *, ref=None, commit=None, path="", stage, verb, name, trans
         return result
     except BaseException as e:
         if made:
-            shutil.rmtree(stage, ignore_errors=True)
+            out_stage.remove()
         if isinstance(e, _Timeout):           # a git of the store (init, rev-parse, ls-tree, cat-file) ran too long
             raise OriginError("git did not finish in time") from None
         raise
     finally:
+        out_stage.close()
         shutil.rmtree(work, ignore_errors=True)
 
 
-def _write(stage, rel, data, mode):
-    """Write data at stage/rel (directories made as needed, nothing followed, nothing overwritten) with mode exactly; its sha256."""
-    parts = rel.split("/")
-    d = stage
-    for p in parts[:-1]:
-        d = os.path.join(d, p)
+class _Stage:
+    """The stage, made in a private parent and held by descriptors. The parent must be a directory of this user that no one else may
+    change (not a link, mode 0700 or narrower), opened once; the stage is made in it, opened without following a link, and every
+    directory and file below is made relative to the stage's descriptor (nothing followed, nothing overwritten). remove() empties the
+    stage through its descriptor and removes its name from the parent only while that name is still the stage."""
+
+    def __init__(self, stage):
+        top = os.path.abspath(stage)
+        parent, self.name = os.path.split(top)
+        if not self.name:
+            raise OriginError("the stage is a directory of its own, not /")
         try:
-            os.mkdir(d, 0o755)
+            self.pfd = os.open(parent, NOFOLLOW_DIR)
+        except OSError as e:
+            raise OriginError("the parent of the stage %s cannot be opened as a directory that is not a link: %s" % (parent, e.strerror or e))
+        self.fd = None
+        st = os.fstat(self.pfd)
+        if st.st_uid != os.geteuid() or st.st_mode & 0o077:
+            self.close()
+            raise OriginError("the parent of the stage %s must be a private directory of this user (mode 0700)" % parent)
+        try:
+            os.stat(self.name, dir_fd=self.pfd, follow_symlinks=False)
+        except FileNotFoundError:
+            return
+        self.close()
+        raise OriginError("the stage %s exists already" % top)
+
+    def make(self):
+        try:
+            os.mkdir(self.name, 0o755, dir_fd=self.pfd)
         except FileExistsError:
-            if not stat.S_ISDIR(os.lstat(d).st_mode):
-                raise OriginError("the stage holds %s twice" % rel)
-    fd = os.open(os.path.join(d, parts[-1]), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-    try:
-        rest = memoryview(data)
-        while rest:
-            rest = rest[os.write(fd, rest):]
-        os.fchmod(fd, mode)
-    finally:
-        os.close(fd)
-    return hashlib.sha256(data).hexdigest()
+            raise OriginError("the stage %s exists already" % self.name)
+        self.fd = os.open(self.name, NOFOLLOW_DIR, dir_fd=self.pfd)
+        self.ino = os.fstat(self.fd)[stat.ST_DEV], os.fstat(self.fd)[stat.ST_INO]
+
+    def write(self, rel, data, mode):
+        """Write data at rel below the stage with mode exactly; its sha256."""
+        parts = rel.split("/")
+        opened = []
+        try:
+            d = self.fd
+            for p in parts[:-1]:
+                try:
+                    os.mkdir(p, 0o755, dir_fd=d)
+                except FileExistsError:
+                    pass
+                try:
+                    d = os.open(p, NOFOLLOW_DIR, dir_fd=d)
+                except OSError:
+                    raise OriginError("the stage holds %s twice" % rel)
+                opened.append(d)
+            fd = os.open(parts[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=d)
+        finally:
+            for f in opened:
+                os.close(f)
+        try:
+            rest = memoryview(data)
+            while rest:
+                rest = rest[os.write(fd, rest):]
+            os.fchmod(fd, mode)
+        finally:
+            os.close(fd)
+        return hashlib.sha256(data).hexdigest()
+
+    def remove(self):
+        """Empty the stage through its descriptor, then remove its name while the name is still the stage."""
+        if self.fd is None:
+            return
+        for n in os.listdir(self.fd):
+            try:
+                if stat.S_ISDIR(os.stat(n, dir_fd=self.fd, follow_symlinks=False).st_mode):
+                    shutil.rmtree(n, dir_fd=self.fd)
+                else:
+                    os.unlink(n, dir_fd=self.fd)
+            except OSError:
+                pass
+        try:
+            st = os.stat(self.name, dir_fd=self.pfd, follow_symlinks=False)
+            if stat.S_ISDIR(st.st_mode) and (st.st_dev, st.st_ino) == self.ino:
+                os.rmdir(self.name, dir_fd=self.pfd)
+        except OSError:
+            pass
+
+    def close(self):
+        for f in (self.fd, self.pfd):
+            if f is not None:
+                os.close(f)
+        self.fd = self.pfd = None
 
 
 # ---------------------------------------------------------------------------------------------------------------- a local directory
-
-NOFOLLOW_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-NOFOLLOW_FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
-
 
 def _entry_kind(st):
     if stat.S_ISLNK(st.st_mode):
@@ -666,15 +737,16 @@ def acquire_dir(source, *, path="", stage, verb, limits=LIMITS):
     exist). The result: see the module's text. Refused or OriginError otherwise, with no stage left behind."""
     require_lead()
     sub = check_path(path, verb)
-    if os.path.lexists(stage):
-        raise OriginError("the stage %s exists already" % stage)
+    out_stage = _Stage(stage)
     top = os.path.abspath(source)
     base = os.path.basename(top)
     if not base:
+        out_stage.close()
         raise OriginError("the source is a directory of its own, not /")
     try:   # the directory that holds the source is the trusted descriptor: the source and everything below it are opened from it, nothing followed
         fd = os.open(os.path.dirname(top), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     except OSError as e:
+        out_stage.close()
         raise OriginError("cannot open the directory of the source: %s" % (e.strerror or e))
     fds = [fd]
     made = False
@@ -712,12 +784,12 @@ def acquire_dir(source, *, path="", stage, verb, limits=LIMITS):
         if total > limits.bytes:
             raise _too_large(verb, "bytes", total, limits.bytes)
         # judged as a whole: now the files are read, each only while it is still the file that was judged
-        os.mkdir(stage, 0o755)
+        out_stage.make()
         made = True
         files, execs = {}, []
         for rel, dev, ino, size, exe in sorted(plan):
             data = _read_below(opener, rel, dev, ino, size)
-            files[rel] = _write(stage, rel, data, 0o755 if exe else 0o644)
+            files[rel] = out_stage.write(rel, data, 0o755 if exe else 0o644)
             if exe:
                 execs.append(rel)
         result = {"type": "dir", "path": sub, "files": files, "exec": sorted(execs), "bytes": total, "skipped": skipped}
@@ -725,9 +797,10 @@ def acquire_dir(source, *, path="", stage, verb, limits=LIMITS):
         return result
     except BaseException:
         if made:
-            shutil.rmtree(stage, ignore_errors=True)
+            out_stage.remove()
         raise
     finally:
+        out_stage.close()
         for f in fds:
             os.close(f)
 

@@ -767,6 +767,62 @@ class LocalDir(Scratch):
         with self.assertRaises(PO.OriginError):
             self.take(stage="none", path="nothing")
 
+    def test_the_stage_is_made_in_a_private_directory_only(self):
+        """The parent of the stage must be a directory of this user that nobody else may change (mode 0700, not a link)."""
+        open_dir = self.path("open")
+        os.mkdir(open_dir, 0o755)
+        os.chmod(open_dir, 0o755)
+        os.mkdir(self.path("private"), 0o700)
+        os.symlink(self.path("private"), self.path("private-link"))
+        bare, _ = self.repo({"SKILL.md": (b"x\n", "100644")})
+        for parent in (open_dir, self.path("private-link")):
+            with self.subTest(parent=parent):
+                stage = os.path.join(parent, "stage")
+                with self.assertRaises(PO.OriginError):
+                    PO.acquire_dir(self.src, stage=stage, verb=VERB)
+                with mock.patch.object(PO.subprocess, "Popen", side_effect=AssertionError("a process started")):
+                    with self.assertRaises(PO.OriginError):
+                        PO.acquire_git(URL, ref="main", stage=stage, verb=VERB, name=NAME, transport=LocalTransport(bare), work_parent=self.work)
+                self.assertFalse(os.path.lexists(stage))
+        self.take(stage="private/stage")
+        self.assertEqual(sorted(os.listdir(self.path("private", "stage"))), ["SKILL.md", "scripts"])
+
+    def swap_stage_on_first_read(self, fail_second=False):
+        """Read the files of the source; on the first read the stage is moved away and a link to another directory put in its place."""
+        outside = self.path("outside")
+        os.mkdir(outside)
+        real = PO._read_below
+        n = [0]
+
+        def read(*a):
+            n[0] += 1
+            if n[0] == 1:
+                os.rename(self.path("stage"), self.path("stage.moved"))
+                os.symlink(outside, self.path("stage"))
+            elif fail_second:
+                raise PO.OriginError("the source changed while it was read")
+            return real(*a)
+        with mock.patch.object(PO, "_read_below", read):
+            if fail_second:
+                with self.assertRaises(PO.OriginError):
+                    self.take()
+            else:
+                self.take()
+        return outside
+
+    def test_every_write_is_made_through_the_stage_descriptor(self):
+        outside = self.swap_stage_on_first_read()
+        self.assertEqual(os.listdir(outside), [])
+        self.assertEqual(self.tree(self.path("stage.moved")), {"SKILL.md": (b"skill\n", 0o644), "scripts/x.sh": (b"#!/bin/sh\n", 0o755)})
+
+    def test_the_cleanup_is_made_through_the_stage_descriptor(self):
+        outside = self.swap_stage_on_first_read(fail_second=True)
+        with open(os.path.join(outside, "keep"), "w") as f:
+            f.write("x")
+        self.assertEqual(os.listdir(outside), ["keep"])
+        self.assertTrue(os.path.islink(self.path("stage")))            # the name that is no longer the stage is left alone
+        self.assertEqual(os.listdir(self.path("stage.moved")), [])     # what was written into the stage is removed
+
     def test_the_limits(self):
         for i in range(PO.FILES_MAX):
             open(os.path.join(self.src, "f%03d" % i), "w").close()
