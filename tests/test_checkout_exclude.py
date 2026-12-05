@@ -1,0 +1,342 @@
+#!/usr/bin/env python3
+"""lib/checkout_exclude.py, the exclude line of each file qargi writes in a checkout: the exact anchored, escaped line, which hides that
+one path and no other; the owner's lines kept byte for byte; a second add or remove changes nothing; the line removed again; a linked
+worktree writes the file git resolves for it (its repository's); a tracked path refused with checkout-tracked-conflict and nothing
+written; the file locked against writers at the same time; no write through a symbolic link. Offline, temporary directories only.
+Run: python3 tests/test_checkout_exclude.py"""
+import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import fcntl
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "lib"))
+import checkout_exclude as CE  # noqa: E402
+
+TOOL = os.path.join(ROOT, "lib", "checkout_exclude.py")
+
+
+def git(repo, *args):
+    r = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.net", "-C", repo] + list(args), capture_output=True, text=True)
+    if r.returncode != 0:
+        raise AssertionError("git %s: %s" % (" ".join(args), r.stderr))
+    return r.stdout
+
+
+def cli(*args):
+    return subprocess.run([sys.executable, "-I", TOOL] + list(args), capture_output=True, text=True)
+
+
+def touch(path, text="x\n"):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(text)
+
+
+def raw(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def untracked(repo):
+    """The untracked paths git status shows, each file on its own."""
+    out = subprocess.run(["git", "-C", repo, "status", "--porcelain", "-z", "-uall"], capture_output=True).stdout
+    return sorted(os.fsdecode(e[3:]) for e in out.split(b"\0") if e.startswith(b"?? "))
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.t = os.path.realpath(tempfile.mkdtemp())
+        self.repo = os.path.join(self.t, "repo")
+        git(self.t, "init", "-q", self.repo)
+        self.x = os.path.join(self.repo, ".git", "info", "exclude")
+        os.makedirs(os.path.dirname(self.x), exist_ok=True)
+
+    def tearDown(self):
+        subprocess.run(["rm", "-rf", self.t])
+
+
+class Line(unittest.TestCase):
+    def test_the_line_is_anchored_and_escaped(self):
+        self.assertEqual(CE.line_of(".claude/skills"), "/.claude/skills")
+        self.assertEqual(CE.line_of("a*b"), "/a\\*b")
+        self.assertEqual(CE.line_of("q?x/[ab]"), "/q\\?x/\\[ab]")
+        self.assertEqual(CE.line_of("b\\c"), "/b\\\\c")
+        self.assertEqual(CE.line_of("#h"), "/#h")
+        self.assertEqual(CE.line_of("!n"), "/!n")
+        self.assertEqual(CE.line_of("tr  "), "/tr\\ \\ ")
+        self.assertEqual(CE.line_of("a b/c"), "/a b/c")
+
+    def test_a_path_that_has_no_line_is_a_caller_defect(self):
+        for bad in ("", "/abs", "a//b", "a/./b", "../x", "a/..", ".", ".git/info/exclude", "a\nb", "a\tb", "x/"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                CE.line_of(bad)
+        r = cli("line", "../x")
+        self.assertEqual(r.returncode, 2, r.stderr)
+
+    def test_the_command_prints_the_lines(self):
+        r = cli("line", "a*b", ".rt/agents")
+        self.assertEqual((r.returncode, r.stdout), (0, "/a\\*b\n/.rt/agents\n"))
+
+
+class Exact(Base):
+    def test_each_line_hides_its_path_and_no_other(self):
+        names = ["a*b", "axb", "q?x", "qyx", "[ab]", "a", "b\\c", "bc", "tr ", "tr", "t\t", "t", "#h", "!n", "d/e f", "d/ef"]
+        for n in names:
+            touch(os.path.join(self.repo, n))
+        hide = ["a*b", "q?x", "[ab]", "b\\c", "tr ", "#h", "!n", "d/e f"]
+        path, added = CE.add(self.repo, [n for n in hide if "\t" not in n])
+        self.assertEqual(path, self.x)
+        self.assertEqual(len(added), len(hide))
+        self.assertEqual(untracked(self.repo), sorted(["axb", "qyx", "a", "bc", "tr", "t\t", "t", "d/ef"]))
+
+    def test_a_directory_line_hides_what_is_below_it(self):
+        touch(os.path.join(self.repo, ".rt", "agents", "a.md"))
+        touch(os.path.join(self.repo, ".rt", "other.md"))
+        CE.add(self.repo, [".rt/agents"])
+        self.assertEqual(untracked(self.repo), [".rt/other.md"])
+
+    def test_a_link_is_hidden_by_its_line(self):
+        os.makedirs(os.path.join(self.repo, ".rt"))
+        os.symlink(self.t, os.path.join(self.repo, ".rt", "skills"))
+        CE.add(self.repo, [".rt/skills"])
+        self.assertEqual(untracked(self.repo), [])
+
+
+class Lines(Base):
+    def test_the_owners_lines_stay_byte_for_byte(self):
+        mine = b"# mine\nbuild/\n\n*.log\r\n/x\n"
+        with open(self.x, "wb") as f:
+            f.write(mine)
+        CE.add(self.repo, [".rt/agents"])
+        self.assertEqual(raw(self.x), mine + b"/.rt/agents\n")
+        CE.remove(self.repo, [".rt/agents"])
+        self.assertEqual(raw(self.x), mine)
+
+    def test_a_file_without_a_last_newline_gets_one_before_the_line(self):
+        with open(self.x, "wb") as f:
+            f.write(b"build/")
+        CE.add(self.repo, ["one"])
+        self.assertEqual(raw(self.x), b"build/\n/one\n")
+
+    def test_a_second_add_changes_nothing(self):
+        with open(self.x, "wb") as f:
+            f.write(b"build/\n")
+        self.assertEqual(CE.add(self.repo, ["one", "two"])[1], ["/one", "/two"])
+        before = os.stat(self.x)
+        self.assertEqual(CE.add(self.repo, ["two", "one"])[1], [])
+        after = os.stat(self.x)
+        self.assertEqual((before.st_ino, before.st_mtime_ns), (after.st_ino, after.st_mtime_ns))
+        self.assertEqual(raw(self.x), b"build/\n/one\n/two\n")
+
+    def test_a_line_already_there_is_not_written_again(self):
+        with open(self.x, "wb") as f:
+            f.write(b"/one\n")
+        self.assertEqual(CE.add(self.repo, ["one", "one"])[1], [])
+        self.assertEqual(raw(self.x), b"/one\n")
+
+    def test_remove_takes_only_its_lines_and_a_second_remove_changes_nothing(self):
+        with open(self.x, "wb") as f:
+            f.write(b"/one\nbuild/\n/two\n/one\n")
+        self.assertEqual(CE.remove(self.repo, ["one"])[1], ["/one"])
+        self.assertEqual(raw(self.x), b"build/\n/two\n")
+        before = os.stat(self.x)
+        self.assertEqual(CE.remove(self.repo, ["one"])[1], [])
+        self.assertEqual(os.stat(self.x).st_mtime_ns, before.st_mtime_ns)
+
+    def test_remove_without_a_file_makes_none(self):
+        os.unlink(self.x) if os.path.exists(self.x) else None
+        self.assertEqual(CE.remove(self.repo, ["one"])[1], [])
+        self.assertFalse(os.path.lexists(self.x))
+
+    def test_add_makes_the_file_and_its_directory(self):
+        subprocess.run(["rm", "-rf", os.path.dirname(self.x)])
+        CE.add(self.repo, ["one"])
+        self.assertEqual(raw(self.x), b"/one\n")
+
+    def test_the_mode_of_the_file_stays(self):
+        with open(self.x, "wb") as f:
+            f.write(b"build/\n")
+        os.chmod(self.x, 0o640)
+        CE.add(self.repo, ["one"])
+        self.assertEqual(os.stat(self.x).st_mode & 0o777, 0o640)
+
+    def test_the_command_adds_and_removes(self):
+        r = cli("add", "--verb", "agent add", "--project", "alpha", self.repo, "one", "two")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(raw(self.x).splitlines()[-2:], [b"/one", b"/two"])
+        r = cli("remove", self.repo, "two")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn(b"/two", raw(self.x).splitlines())
+        self.assertIn(b"/one", raw(self.x).splitlines())
+
+
+class Where(Base):
+    def test_a_linked_worktree_writes_the_file_git_resolves(self):
+        touch(os.path.join(self.repo, "README"))
+        git(self.repo, "add", "README")
+        git(self.repo, "commit", "-q", "-m", "one")
+        wt = os.path.join(self.t, "wt")
+        git(self.repo, "worktree", "add", "-q", wt)
+        os.makedirs(os.path.join(wt, ".rt"))
+        os.symlink(self.t, os.path.join(wt, ".rt", "skills"))
+        self.assertEqual(CE.exclude_file(wt), self.x)
+        path, added = CE.add(wt, [".rt/skills"])
+        self.assertEqual((path, added), (self.x, ["/.rt/skills"]))
+        self.assertIn(b"/.rt/skills", raw(self.x).splitlines())
+        own = subprocess.run(["git", "-C", wt, "rev-parse", "--path-format=absolute", "--git-dir"], capture_output=True, text=True).stdout.strip()
+        self.assertFalse(os.path.exists(os.path.join(own, "info", "exclude")), "the worktree has no exclude file of its own")
+        self.assertEqual(untracked(wt), [])
+        CE.remove(wt, [".rt/skills"])
+        self.assertNotIn(b"/.rt/skills", raw(self.x).splitlines())
+
+    def test_a_directory_below_the_top_anchors_at_the_top(self):
+        sub = os.path.join(self.repo, "sub")
+        touch(os.path.join(sub, ".rt", "skills", "s"))
+        touch(os.path.join(self.repo, ".rt", "skills", "s"))
+        CE.add(sub, [".rt/skills"])
+        self.assertIn(b"/sub/.rt/skills", raw(self.x).splitlines())
+        self.assertEqual(untracked(self.repo), [".rt/skills/s"])
+
+    def test_outside_a_work_tree_nothing_is_written(self):
+        plain = os.path.join(self.t, "plain")
+        os.makedirs(plain)
+        self.assertEqual(CE.add(plain, ["one"]), (None, []))
+        self.assertEqual(CE.remove(plain, ["one"]), (None, []))
+        r = cli("add", plain, "one")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(os.listdir(plain), [])
+        self.assertEqual(cli("file", plain).returncode, 1)
+
+
+class Tracked(Base):
+    def setUp(self):
+        super().setUp()
+        touch(os.path.join(self.repo, ".rt", "agents", "t.md"))
+        touch(os.path.join(self.repo, "xy"))
+        git(self.repo, "add", "-f", ".rt/agents/t.md", "xy")
+        git(self.repo, "commit", "-q", "-m", "track")
+        with open(self.x, "wb") as f:
+            f.write(b"build/\n")
+
+    def test_a_tracked_path_is_refused_and_nothing_written(self):
+        for verb, rel in (("packs link", ".rt/agents"), ("agent add", ".rt/agents/t.md")):
+            with self.subTest(rel=rel):
+                r = cli("add", "--verb", verb, "--project", "alpha", self.repo, "other", rel)
+                self.assertEqual(r.returncode, 1, r.stderr)
+                self.assertIn("qargi: refused [checkout-tracked-conflict] %s: the repository tracks %s; nothing was written over it" % (verb, rel), r.stderr)
+                self.assertTrue(r.stderr.startswith('qargi-refusal/1 {"code":"checkout-tracked-conflict"'), r.stderr)
+                self.assertEqual(raw(self.x), b"build/\n")
+
+    def test_check_refuses_the_same_and_writes_nothing(self):
+        r = cli("check", "--verb", "agent refresh", self.repo, ".rt/agents/t.md")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("[checkout-tracked-conflict]", r.stderr)
+        self.assertEqual(cli("check", self.repo, ".rt/agents/new.md").returncode, 0)
+        self.assertEqual(raw(self.x), b"build/\n")
+
+    def test_a_tracked_file_deleted_from_the_work_tree_is_still_tracked(self):
+        os.unlink(os.path.join(self.repo, ".rt", "agents", "t.md"))
+        self.assertEqual(cli("add", self.repo, ".rt/agents/t.md").returncode, 1)
+        self.assertEqual(raw(self.x), b"build/\n")
+
+    def test_a_path_is_literal_not_a_pattern(self):
+        self.assertEqual(CE.tracked(self.repo, ["x*", "x?", ".rt/agent*"]), [])
+        self.assertEqual(CE.tracked(self.repo, [".rt", "xy"]), [".rt", "xy"])
+        path, added = CE.add(self.repo, ["x*"])
+        self.assertEqual(added, ["/x\\*"])
+
+    def test_a_verb_that_is_not_a_verb_is_left_out_of_the_message(self):
+        r = cli("add", "--verb", "install.sh --project", self.repo, "xy")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("refused [checkout-tracked-conflict] this verb: the repository tracks xy", r.stderr)
+
+
+class Safety(Base):
+    def test_a_symbolic_link_is_not_written_through(self):
+        target = os.path.join(self.t, "elsewhere")
+        with open(target, "wb") as f:
+            f.write(b"theirs\n")
+        os.unlink(self.x) if os.path.lexists(self.x) else None
+        os.symlink(target, self.x)
+        r = cli("add", self.repo, "one")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("is a symbolic link", r.stderr)
+        self.assertEqual(raw(target), b"theirs\n")
+        self.assertTrue(os.path.islink(self.x))
+        r = cli("remove", self.repo, "one")
+        self.assertEqual(r.returncode, 1, r.stderr)
+
+    def test_a_held_lock_stops_the_writer_and_nothing_is_written(self):
+        with open(self.x, "wb") as f:
+            f.write(b"build/\n")
+        fd = os.open(self.x, os.O_RDWR)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            with mock.patch.object(CE, "LOCK_WAIT", 0.2), self.assertRaises(CE.Failure) as e:
+                CE.add(self.repo, ["one"])
+            self.assertIn("another writer holds", str(e.exception))
+        finally:
+            os.close(fd)
+        self.assertEqual(raw(self.x), b"build/\n")
+        self.assertEqual(sorted(os.listdir(os.path.dirname(self.x))), ["exclude"])
+
+    def test_writers_at_the_same_time_lose_no_line(self):
+        with open(self.x, "wb") as f:
+            f.write(b"# mine\n")
+        procs = [subprocess.Popen([sys.executable, "-I", TOOL, "add", self.repo] + ["p%d-%d" % (i, j) for j in range(5)],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) for i in range(8)]
+        errs = [p.communicate()[1] for p in procs]
+        self.assertEqual([p.returncode for p in procs], [0] * 8, errs)
+        lines = raw(self.x).splitlines()
+        self.assertEqual(lines[0], b"# mine")
+        self.assertEqual(sorted(lines[1:]), sorted(("/p%d-%d" % (i, j)).encode() for i in range(8) for j in range(5)))
+        self.assertEqual(sorted(os.listdir(os.path.dirname(self.x))), ["exclude"], "no temporary file is left")
+
+    def opened(self, pid):
+        """True once the process pid holds the exclude file open (it then waits for the lock), within 20 seconds."""
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            fds = os.path.join("/proc", str(pid), "fd")
+            try:
+                if any(os.readlink(os.path.join(fds, n)) == self.x for n in os.listdir(fds)):
+                    return True
+            except OSError:
+                pass
+            time.sleep(0.02)
+        return False
+
+    def test_a_writer_that_waited_takes_the_file_that_replaced_the_one_it_waited_on(self):
+        with open(self.x, "wb") as f:
+            f.write(b"# mine\n")
+        old = os.open(self.x, os.O_RDWR)
+        fcntl.flock(old, fcntl.LOCK_EX)
+        p = subprocess.Popen([sys.executable, "-I", TOOL, "add", self.repo, "late"], stderr=subprocess.PIPE)
+        try:
+            self.assertTrue(self.opened(p.pid), "the writer opened the file and waits for its lock")
+            tmp = self.x + ".new"
+            with open(tmp, "wb") as f:
+                f.write(b"# mine\n/early\n")
+            os.rename(tmp, self.x)                      # another writer replaced the file while p waited on the old one
+        finally:
+            os.close(old)
+        self.assertEqual(p.wait(timeout=30), 0, p.stderr.read())
+        p.stderr.close()
+        self.assertEqual(raw(self.x), b"# mine\n/early\n/late\n")
+
+
+class Refusal(unittest.TestCase):
+    def test_the_code_is_raised_here_and_live(self):
+        r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "lib", "refusal.py"), "check"], capture_output=True, text=True)
+        self.assertNotIn("checkout-tracked-conflict", "\n".join(l for l in r.stdout.splitlines() if l.startswith("fail:")))
+        with open(os.path.join(ROOT, "lib", "checkout_exclude.py")) as f:
+            self.assertIn('refusal.refuse("checkout-tracked-conflict"', f.read())
+
+
+if __name__ == "__main__":
+    unittest.main()
