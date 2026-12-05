@@ -469,7 +469,7 @@ mkdir -p "$T/elsewhere/qargi-run.abcdef"; touch "$T/elsewhere/qargi-run.abcdef/p
 err=$(./bin/qargi local clean "$C6" --discard 2>&1 >/dev/null); rc=$?
 [ "$rc" != 0 ] && [ -d "$C6" ] && [ -d "$TM6" ] && [ -f "$T/elsewhere/qargi-run.abcdef/precious" ] && grep -q 'prepared ownership disagree' <<<"$err" \
   && ok "a foreign registry TMP claim refuses cleanup and preserves RUN and both temporary directories" || no "foreign tmpdir: $err"
-settmp "$C6" "$TM6"; ./bin/qargi local clean "$C6" --discard >/dev/null 2>&1 || no "discard restored c6 ownership"
+settmp "$C6" "$TM6"; out=$(./bin/qargi local clean "$C6" --discard 2>&1) || no "discard restored c6 ownership (rc=$?): $out"
 rm -rf "$TM6" "$T/elsewhere"
 # a recorded temporary directory is never followed: a link to another directory (also written with a trailing slash, which makes rm -rf empty what the
 # link leads to), a link inside its path, and a run directory that is itself a link all leave that other directory as it was
@@ -516,7 +516,7 @@ out=$(./bin/qargi local clean "$CI" 2>&1); rc=$?
   && ok "clean refuses a linked Git directory" || no "linked git directory: rc=$rc $out"
 rm -f "$CI/clone/.git"; mv "$CI/clone/git.saved" "$CI/clone/.git"
 [ "$(git -C "$T/r2" show-ref)" = "$external_before" ] && ok "inspection did not change the external repository refs" || no "external refs changed"
-./bin/qargi local clean "$CI" --discard >/dev/null 2>&1 || no "discard indirect test run"
+out=$(./bin/qargi local clean "$CI" --discard 2>&1) || no "discard indirect test run (rc=$?): $out"
 ln -s "$VIC" "$T/qargi-run.abcde"; ln -s "$VIC" "$T/qargi-run.abcdef"
 mkdir -p "$T/realroot/qargi-run.ghijkl"; touch "$T/realroot/qargi-run.ghijkl/precious"; ln -s "$T/realroot" "$T/linkroot"
 n=0
@@ -529,7 +529,7 @@ for form in 'T/qargi-run.abcde/' 'T/qargi-run.abcde' 'T/qargi-run.abcdef' 'T/qar
   settmp "$CV" "$rec"
   ./bin/qargi local clean "$CV" --discard >/dev/null 2>&1; rc=$?
   [ "$rc" != 0 ] && [ -f "$VIC/sub/precious" ] && [ -f "$T/realroot/qargi-run.ghijkl/precious" ] && [ -d "$CV" ] && [ -d "$TV" ] && ok "a recorded tmpdir '$form' refuses cleanup: RUN, TMP and link targets are untouched" || no "tmpdir '$form' damaged something"
-  settmp "$CV" "$TV"; ./bin/qargi local clean "$CV" --discard >/dev/null 2>&1 || no "discard restored link-test ownership"
+  settmp "$CV" "$TV"; out=$(./bin/qargi local clean "$CV" --discard 2>&1) || no "discard restored link-test ownership (rc=$?): $out"
   rm -rf "$TV"
 done
 read -r CV TV <<<"$(mkc lk-slash)"; touch "$TV/x"; settmp "$CV" "$TV/"
