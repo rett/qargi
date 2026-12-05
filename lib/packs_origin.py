@@ -11,8 +11,9 @@ Everything a source says is untrusted until the owner approves the review of wha
 - The host must resolve to public addresses only, and git is pinned to the addresses that were checked (http.curloptResolve), so a
   second lookup cannot lead it elsewhere. That is the transport of production (HttpsTransport); a caller may inject another one in
   code (the tests serve a local bare repository through one): there is no environment variable or file:// URL that does it.
-- Every git process is the absolute git found on the clean PATH, with an environment built from nothing (procenv.child_env with
-  inherit=False: the caller's GIT_CONFIG_COUNT, GIT_DIR, GIT_EXEC_PATH, HOME, proxies and the rest do not reach it), no global or system
+- Every git process is the absolute git found on the trusted search path (procenv.DEFAULT_PATH, never the caller's PATH), with an
+  environment built from nothing (procenv.child_env with inherit=False, and PATH the same trusted path: the caller's
+  GIT_CONFIG_COUNT, GIT_DIR, GIT_EXEC_PATH, HOME, proxies and the rest do not reach it), no global or system
   configuration, no prompt or askpass, an empty HOME, the configuration of HARDENING on its command line (no protocol but https, no
   credential helper, no hooks, no fsmonitor, objects checked, no redirect, no submodule, no automatic maintenance), a fresh empty
   working directory with GIT_CEILING_DIRECTORIES above it, a time limit, a file size limit and its own process group.
@@ -270,18 +271,20 @@ def public_address(text):
 # ---------------------------------------------------------------------------------------------------------------- git
 
 def trusted_git():
-    """The absolute path of git on the clean PATH (no relative or empty entry), else OriginError."""
-    git = shutil.which("git", path=PE.clean_path())
+    """The absolute path of git on the trusted search path (procenv.DEFAULT_PATH, the system's directories), else OriginError. The
+    caller's PATH is not read: an absolute directory on it (a checkout's bin, a tool's) is not where the git of an untrusted source comes
+    from."""
+    git = shutil.which("git", path=PE.DEFAULT_PATH)
     if not git or not os.path.isabs(git):
-        raise OriginError("git is not on PATH")
+        raise OriginError("git is not in %s" % PE.DEFAULT_PATH)
     return git
 
 
 def git_env(home, ceiling):
-    """The environment of every git child: built from nothing (no name of the caller's environment but the clean PATH), no
-    configuration of the user or the system, no prompt, an empty HOME, no discovery above ceiling."""
+    """The environment of every git child: built from nothing (no name of the caller's environment; PATH is the trusted search path),
+    no configuration of the user or the system, no prompt, an empty HOME, no discovery above ceiling."""
     env = PE.child_env(inherit=False)
-    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0",
+    env.update(PATH=PE.DEFAULT_PATH, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0",
                GIT_ASKPASS="false", SSH_ASKPASS="false", HOME=home, GIT_CEILING_DIRECTORIES=ceiling, GIT_LITERAL_PATHSPECS="1",
                GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1", GIT_PROTOCOL_FROM_USER="0", GIT_OPTIONAL_LOCKS="0",
                GIT_ATTR_NOSYSTEM="1")

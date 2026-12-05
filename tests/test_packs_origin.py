@@ -224,7 +224,7 @@ HOSTILE_NAMES = ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "
 class Environment(unittest.TestCase):
     def hostile(self):
         env = {k: "/hostile/" + k for k in HOSTILE_NAMES}
-        env.update(GIT_CONFIG_COUNT="1", HOME="/hostile/home", PATH="rel/bin::/usr/bin:/bin", GIT_CONFIG_GLOBAL="/hostile/gitconfig")
+        env.update(GIT_CONFIG_COUNT="1", HOME="/hostile/home", PATH="/hostile/bin:rel/bin::/usr/bin:/bin", GIT_CONFIG_GLOBAL="/hostile/gitconfig")
         return mock.patch.dict(os.environ, env, clear=True)
 
     def test_child_env_without_inherit_takes_nothing_of_the_caller_but_the_clean_path(self):
@@ -232,7 +232,7 @@ class Environment(unittest.TestCase):
             bare = PE.child_env(inherit=False)
             also = PE.child_env(keep=("SECRET_TOKEN",), inherit=False)
             base = PE.child_env()
-        want = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "TERM": "dumb", "GIT_TERMINAL_PROMPT": "0"}
+        want = {"PATH": "/hostile/bin:/usr/bin:/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "TERM": "dumb", "GIT_TERMINAL_PROMPT": "0"}
         self.assertEqual(bare, want)
         self.assertEqual(also, want)
         self.assertEqual((base["HOME"], base["USER"], base["TMPDIR"]), ("/hostile/home", "/hostile/USER", "/hostile/TMPDIR"))
@@ -244,7 +244,20 @@ class Environment(unittest.TestCase):
         self.assertEqual({k: env[k] for k in ("HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM", "GIT_TERMINAL_PROMPT",
                                               "GIT_ASKPASS", "GIT_CEILING_DIRECTORIES", "PATH")},
                          {"HOME": "/w/home", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
-                          "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "false", "GIT_CEILING_DIRECTORIES": "/w", "PATH": "/usr/bin:/bin"})
+                          "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "false", "GIT_CEILING_DIRECTORIES": "/w", "PATH": PE.DEFAULT_PATH})
+
+    def test_git_is_looked_up_on_the_trusted_path_only(self):
+        """An absolute directory of the caller's PATH, such as a checkout's bin, is not where git is taken from."""
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        script(os.path.join(d, "git"), "exit 1")
+        with mock.patch.dict(os.environ, {"PATH": d + os.pathsep + os.environ["PATH"]}):
+            got = PO.trusted_git()
+            env = PO.git_env("/w/home", "/w")
+        self.assertEqual(os.path.dirname(got), next(p for p in PE.DEFAULT_PATH.split(":") if os.path.isfile(os.path.join(p, "git"))))
+        self.assertEqual(env["PATH"], PE.DEFAULT_PATH)
+        with mock.patch.object(PO.PE, "DEFAULT_PATH", d + "-none"), self.assertRaises(PO.OriginError):
+            PO.trusted_git()
 
     def test_the_command_line_configuration(self):
         for c in ("protocol.allow=never", "protocol.https.allow=always", "credential.helper=", "core.hooksPath=/dev/null",
@@ -283,6 +296,8 @@ class Hostile(Scratch):
         script(os.path.join(exec_path, "git-upload-pack"), touch("exec-path") + "\nexit 1")
         os.makedirs(self.path("cwd", "rel"))
         script(self.path("cwd", "rel", "git"), touch("relative-git") + '\nexec "%s" "$@"' % REAL_GIT)
+        os.mkdir(self.path("absbin"))
+        script(self.path("absbin", "git"), touch("absolute-git") + '\nexec "%s" "$@"' % REAL_GIT)
         config = ("[url \"%s\"]\n\tinsteadOf = %s\n[core]\n\thooksPath = %s\n\tfsmonitor = %s\n\taskPass = %s\n"
                   "[credential]\n\thelper = \"!%s\"\n[filter \"evil\"]\n\tsmudge = %s\n\tclean = %s\n\trequired = true\n"
                   "[uploadpack]\n\tpackObjectsHook = %s\n[init]\n\ttemplateDir = %s\n[protocol]\n\tallow = always\n"
@@ -301,7 +316,7 @@ class Hostile(Scratch):
                    GIT_CONFIG_KEY_2="credential.helper", GIT_CONFIG_VALUE_2="!" + touch("credential-count"),
                    GIT_TEMPLATE_DIR=template, GIT_TRACE=os.path.join(self.marks, "trace"), GIT_ASKPASS=self.path("askpass"),
                    SSH_ASKPASS=self.path("askpass"), GIT_SSH_COMMAND=touch("ssh"), GIT_TERMINAL_PROMPT="0",
-                   PATH="rel:" + os.environ["PATH"])
+                   PATH=self.path("absbin") + ":rel:" + os.environ["PATH"])
         self.env = env
         self.exec_path = exec_path
 
@@ -315,7 +330,7 @@ class Hostile(Scratch):
         with open(self.path("plain", "SKILL.md"), "rb") as f:
             self.assertEqual(f.read(), b"EVIL\n")                       # the insteadOf rewrite took the other repository
         got = self.marked()
-        for m in ("relative-git", "trace", "hook-reference-transaction", "hook-post-checkout", "filter", "pack-objects-hook"):
+        for m in ("absolute-git", "trace", "hook-reference-transaction", "hook-post-checkout", "filter", "pack-objects-hook"):
             self.assertIn(m, got)
         r = subprocess.run(["git", "ls-remote", self.good], cwd=self.path("cwd"), env=dict(self.env, GIT_EXEC_PATH=self.exec_path),
                            capture_output=True)
