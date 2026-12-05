@@ -18,11 +18,12 @@ Every pack declares the providers that can use it (compatible_providers: runtime
 say so (its compatible_providers); install takes it from there, from --compatible LIST, or asks. recommend leaves out, with a note, an
 entry whose declaration the project's provider is not on, and install refuses it for a project it does not fit.
 """
-import getpass, glob, json, os, re, subprocess, sys, tempfile, urllib.parse
+import errno, getpass, glob, json, os, re, subprocess, sys, tempfile, urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import paths as P  # noqa: E402  where the data lives
 import packs_compat as C  # noqa: E402  whether a project's provider can use a pack
+import linker  # noqa: E402  renameat2, the rename that does not replace
 import packs_render as PR  # noqa: E402  the checked writer (write_whole)
 import procenv as PE  # noqa: E402  the time stamp
 from procenv import die  # noqa: E402
@@ -89,22 +90,68 @@ def kept_draft(path, draft, compat):
     return True
 
 
+AT_FDCWD = -100   # renameat2's "relative to the current directory" (the paths given to it are absolute)
+UNSUPPORTED = (errno.EPERM, errno.EOPNOTSUPP, errno.EINVAL, errno.ENOSYS)   # a file system without the call (exFAT, FAT and some FUSE or network
+#                                                                            mounts refuse a hard link with EPERM), not a refusal of this write
+
+
+def create_new(path, data):
+    """Create path, which must not exist (O_CREAT|O_EXCL never follows a link and fails when anything is there), and write and sync data (bytes)
+    into it. A write that fails removes the file it created (if it is still the one at path) and raises."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o666)
+    try:
+        view = memoryview(data)
+        while view:
+            view = view[os.write(fd, view):]
+        os.fsync(fd)
+    except OSError:
+        try:
+            if os.path.samestat(os.fstat(fd), os.lstat(path)):
+                os.unlink(path)
+        except OSError:
+            pass
+        raise
+    finally:
+        os.close(fd)
+
+
 def publish_new_draft(path, draft, compat):
     """Write the draft (text) where nothing is: a temporary file .qargi-*.tmp beside path, written, flushed and synced (the mode open would give a new
-    file), then linked to path, which fails when something is there by then (a draft an editor saved meanwhile stays and stops the install, named);
-    the temporary name is removed whatever happens. A write that fails stops the install with the reason, and path is as it was."""
-    d = os.path.dirname(os.path.abspath(path))
+    file), then published at path in a way that fails when something is there by then (a draft an editor saved meanwhile stays and stops the
+    install, named), the first of these the file system supports:
+      - renamed to path with renameat2(RENAME_NOREPLACE): atomic, path is the whole draft or nothing;
+      - linked to path (os.link): atomic too;
+      - (no hard links and no such rename, as on exFAT) path created with O_CREAT|O_EXCL and the draft written into it: it still never
+        replaces anything, but it is not atomic: until the write is done path holds part of the draft (a write that fails removes it).
+    The temporary name is removed whatever happens. A write that fails stops the install with the reason, and path is as it was."""
+    path = os.path.abspath(path)
+    data = draft.encode("utf-8")
     tmp = None
     try:
-        fd, tmp = tempfile.mkstemp(prefix=".qargi-", suffix=".tmp", dir=d)
+        fd, tmp = tempfile.mkstemp(prefix=".qargi-", suffix=".tmp", dir=os.path.dirname(path))
         with os.fdopen(fd, "wb") as fh:
             mask = os.umask(0)
             os.umask(mask)
             os.fchmod(fh.fileno(), 0o666 & ~mask)
-            fh.write(draft.encode("utf-8"))
+            fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
-        os.link(tmp, path)
+        try:
+            renamed = linker.renameat2(AT_FDCWD, tmp, path, 1)   # 1: RENAME_NOREPLACE
+        except OSError as e:
+            if e.errno not in UNSUPPORTED:
+                raise
+            renamed = None
+        if renamed:
+            tmp = None   # it is path now
+            return
+        try:
+            os.link(tmp, path)
+            return
+        except OSError as e:
+            if e.errno not in UNSUPPORTED:
+                raise
+        create_new(path, data)
     except FileExistsError:
         draft_refused(path, compat)
     except OSError as e:
