@@ -564,5 +564,203 @@ $PYT store accept "$ACC" project ptk sk-c aaaaaaaaaaaaaaaa x x 2026-01-01T00:00:
 jq -e '.projects["ptk"] | keys == ["sk-c"] and ."sk-c".sha256 == "aaaaaaaaaaaaaaaa"' "$ACC" >/dev/null && ok "accepting again replaces the record of the same provider" || no "re-accept: $(cat "$ACC")"
 rm -f "$ACC"
 
+# --- the checkout inventory: every place resources.checkout of each local runtime of the project lists, observed whatever the render
+# qualification (a skills claim that is not verified) or the trust of the checkout; each file found there with its ownership
+PA="python3 -I $ROOT/lib/packs_audit.py"
+R4=$T/repo4; git init -q -b main "$R4"; echo x > "$R4/CLAUDE.md"; mk "$R4/.claude/skills" tracked-skill
+$G -C "$R4" add -A; $G -C "$R4" commit -q -m one
+setmodels() { jq --argjson m "$2" '.models = $m' "$T/c/projects/$1.json" > "$T/p.tmp" && mv "$T/p.tmp" "$T/c/projects/$1.json"; }
+proj inv "$R4"; setmodels inv '{"provider": {"local": "claude-code", "cloud": "claude-platform"}, "extra_runtimes": {"local": ["codex"]}}'
+proj cx "$R4"; setmodels cx '{"provider": {"local": "codex"}}'
+inv_in() { jq -n --arg p "$1" --arg r "$R4" --arg s "$T/s" '{project: $p, checkout: $r, state: $s}' > "$T/inv-$1.json"; }
+for p in inv cx unv; do inv_in "$p"; done
+# what each file found is, by the records of who owns it
+mk "$R4/.claude/skills" loose; mk "$R4/.claude/skills" hidden; mk "$R4/.claude/skills" 'we*rd'; mk "$R4/.claude/skills" glob1; mk "$R4/.claude/skills" unanch
+EXF=$(git -C "$R4" rev-parse --git-path info/exclude); case $EXF in /*) ;; *) EXF=$R4/$EXF;; esac
+printf '%s\n' '# a comment' '/.claude/skills/hidden' '/.claude/skills/we\*rd' '/.claude/skills/glob*' '.claude/skills/unanch' >> "$EXF"
+mk "$T/s/render/inv/claude-code/.claude/skills" rendered; ln -s "$T/s/render/inv/claude-code/.claude/skills/rendered" "$R4/.claude/skills/rendered"
+mk "$T/elsewhere-inv" out; echo private > "$T/elsewhere-inv/out/secret-name.md"; ln -s "$T/elsewhere-inv/out" "$R4/.claude/skills/outside"
+mk "$R4/.claude/skills" acc-path; mk "$R4/.claude/skills" acc-name
+mkdir -p "$R4/.claude/agents" "$R4/cmds-real"; echo m > "$R4/.claude/agents/member.md"; echo c > "$R4/.claude/agents/copied.md"; echo y > "$R4/.claude/agents/stray.md"
+printf '{"schema": 1, "kind": "agents", "source": "/nowhere", "entries": {"copied.md": {"type": "file", "hash": "x"}}}\n' > "$R4/.claude/agents.qargi-copy.json"
+jq -n --arg f "$R4/.claude/agents/member.md" '{schema: 2, projects: {inv: {member: {file: $f, roles: ["build"]}}}}' > "$T/c/agents.json"
+mkdir -p "$T/c/install.d"; ln -s "$ROOT/skills/qargi-flow" "$R4/.claude/skills/qargi-flow"
+printf '#qargi-manifest\t2\tkind=project\tname=claude-code\tproject=%s\troot=%s\nL\t%s\t%s\n' "$R4" "$R4/.claude/skills" "$R4/.claude/skills/qargi-flow" "$ROOT/skills/qargi-flow" > "$T/c/install.d/project-1-claude-code.manifest"
+mkdir -p "$(dirname "$ACC")"; jq -n --arg p "$R4/.claude/skills/acc-path" --arg h "$(chash "$R4/.claude/skills/acc-name")" \
+  '{user: {}, projects: {inv: {"acc-x": {sha256: "0123456789abcdef", path: $p, resource: "skills", provider: "claude-code"},
+                                "acc-name": {sha256: $h, path: "elsewhere", resource: "skills", provider: "claude-code"}}}}' > "$ACC"
+ln -s ../cmds-real "$R4/.claude/commands"; echo z > "$R4/cmds-real/x.md"
+mkdir -p "$R4/.agents/skills/stale" "$R4/.codex/agents"; echo s > "$R4/.agents/skills/stale/SKILL.md"; echo 'a = 1' > "$R4/.codex/config.toml"; echo 'b = 1' > "$R4/.codex/agents/a.toml"
+snapinv() { find "$R4" "$T/s" "$T/elsewhere-inv" -path "$R4/.git/objects" -prune -o \( -type f -o -type l \) -print0 2>/dev/null | sort -z | xargs -0 -r sha256sum 2>/dev/null | sha256sum; find "$R4" "$T/s" -print 2>/dev/null | sort | sha256sum; }
+before=$(snapinv)
+$PA inventory "$T/inv-inv.json" > "$T/inv.txt" 2>&1; rc=$?; out=$(cat "$T/inv.txt")
+$PA inventory "$T/inv-inv.json" --json > "$T/inv.json"; jrc=$?
+[ "$rc" = 0 ] && [ "$jrc" = 0 ] && grep -q "^places the runtimes read in the checkout $R4:" <<<"$out" && ok "inventory: the section of the places the runtimes read, exit 0 with unmanaged files" || no "inventory: rc=$rc json=$jrc $out"
+python3 -I "$ROOT/lib/jsonkind.py" validate qargi-checkout-inventory "$T/inv.json" && ok "inventory --json is a valid qargi-checkout-inventory document" || no "inventory json: $(head -c 600 "$T/inv.json")"
+[ "$before" = "$(snapinv)" ] && ok "the inventory reads only: nothing in the checkout or the state changed" || no "the inventory changed something"
+places_of() { jq -r '.resources.checkout[] | "\(.path)\t\(.type)\t\(.reads)"' "$ROOT/lib/providers/$1.json" | sort; }
+rows_of() { jq -r --arg rt "$2" '[.items[] | select(.runtime == $rt) | "\(.place)\t\(.type)\t\(.reads)"] | unique[]' "$1"; }
+for rt in claude-code codex; do
+  [ -n "$(places_of $rt)" ] && [ "$(places_of $rt)" = "$(rows_of "$T/inv.json" $rt)" ] && ok "inventory: every place $rt lists is observed, with its type and reads" || no "places of $rt: $(rows_of "$T/inv.json" $rt)"
+done
+own() { jq -r --arg p "$2" '[.items[] | select(.path == $p) | .ownership] | unique | join(",")' "$1"; }
+for pair in "tracked:.claude/skills/tracked-skill" "tracked:CLAUDE.md" "unmanaged:.claude/skills/loose" "managed:.claude/skills/hidden" 'managed:.claude/skills/we*rd' \
+            "unmanaged:.claude/skills/glob1" "unmanaged:.claude/skills/unanch" "managed:.claude/skills/rendered" "unmanaged:.claude/skills/outside" \
+            "accepted:.claude/skills/acc-path" "accepted:.claude/skills/acc-name" "managed:.claude/agents/member.md" "managed:.claude/agents/copied.md" \
+            "unmanaged:.claude/agents/stray.md" "managed:.claude/skills/qargi-flow" "unmanaged:.agents/skills/stale" "unmanaged:.codex/config.toml" \
+            "unmanaged:.codex/agents/a.toml" "unmanaged:.claude/commands/x.md"; do
+  [ "$(own "$T/inv.json" "${pair#*:}")" = "${pair%%:*}" ] && ok "inventory: ${pair#*:} is ${pair%%:*}" || no "inventory: ${pair#*:} is '$(own "$T/inv.json" "${pair#*:}")', not ${pair%%:*}"
+done
+grep -qE '^    unmanaged  \.claude/skills/loose  \(directory\)$' <<<"$out" && grep -qE '^    managed    \.claude/skills/hidden  \(directory; an exact line of the exclude file names it\)$' <<<"$out" \
+  && ok "inventory text: one line per file, its ownership and the evidence" || no "inventory text: $out"
+jq -e '[.items[] | select(.path == ".claude/skills/outside")] | length > 0 and all(.outside_link and .form == "link")' "$T/inv.json" >/dev/null \
+  && grep -q "outside  (link; to $T/elsewhere-inv/out, outside the checkout: not followed)" <<<"$out" && ok "a link that leads outside the checkout is reported with its target" || no "outside link: $out"
+! grep -q "secret-name" "$T/inv.txt" "$T/inv.json" && ! jq -e '.items[] | select(.path // "" | startswith(".claude/skills/outside/"))' "$T/inv.json" >/dev/null \
+  && ok "and not followed: nothing below it is listed" || no "the outside link was followed"
+jq -e '.items[] | select(.path == ".claude/skills/rendered") | .outside_link and .ownership == "managed"' "$T/inv.json" >/dev/null && ok "a link into qargi's state is managed (and still outside the checkout)" || no "rendered link"
+jq -e '.items[] | select(.path == ".claude/commands/x.md") | .through_link' "$T/inv.json" >/dev/null && ok "a file reached through a link inside the checkout says so" || no "through link"
+jq -e '[.items[] | select(.place == ".mcp.json")] | length == 1 and .[0].path == null and .[0].ownership == null and (.[0].condition | length > 0)' "$T/inv.json" >/dev/null \
+  && ok "a place that holds nothing is one row with no path, and carries its condition" || no "empty place: $(jq -c '.items[] | select(.place == ".mcp.json")' "$T/inv.json")"
+grep -q "^  legend: tracked: " <<<"$out" && grep -q "unmanaged paths: reported only; qargi packs check inv --archive-unmanaged" <<<"$out" && ok "inventory text: the legend and the archive hint" || no "legend: $out"
+# a runtime that reads its .codex places only in a trusted checkout: the same rows whether the user's configuration trusts the checkout or not
+$PA inventory "$T/inv-cx.json" --json > "$T/cx-untrusted.json" || no "codex inventory (untrusted)"
+mkdir -p "$HOME/.codex"; printf '[projects."%s"]\ntrust_level = "trusted"\n' "$R4" > "$HOME/.codex/config.toml"
+$PA inventory "$T/inv-cx.json" --json > "$T/cx-trusted.json" || no "codex inventory (trusted)"
+rm -f "$HOME/.codex/config.toml"
+[ "$(places_of codex)" = "$(rows_of "$T/cx-untrusted.json" codex)" ] && [ "$(places_of codex)" = "$(rows_of "$T/cx-trusted.json" codex)" ] \
+  && ok "codex: every place is observed in an untrusted and in a trusted checkout" || no "codex places: $(rows_of "$T/cx-untrusted.json" codex)"
+jq -e --slurpfile t "$T/cx-trusted.json" '.items == $t[0].items' "$T/cx-untrusted.json" >/dev/null && ok "codex: the rows do not depend on the trust of the checkout" || no "codex trust changed the rows"
+jq -e '[.items[] | select(.place == ".codex/config.toml" or .place == ".codex/agents")] | length == 4 and all(.path != null and .ownership == "unmanaged" and (.condition | test("trusted")))' "$T/cx-untrusted.json" >/dev/null \
+  && ok "codex: the trusted-only places are observed in an untrusted checkout, with their condition" || no "codex trusted-only: $(jq -c '.items[] | select(.place | startswith(".codex"))' "$T/cx-untrusted.json")"
+# a runtime whose skills claim is not verified: the audit of the skills is refused, the inventory is not
+mkprov unverif '.capabilities.skills.verified_on = null'
+proj unv "$R4"; setmodels unv '{"provider": "unverif"}'
+out=$($FX skill accept unv loose 2>&1); rc=$?
+[ "$rc" = 3 ] && grep -q "has no skills support" <<<"$out" && ok "(an unverified skills claim refuses the skills audit)" || no "unverified claim setup: rc=$rc $out"
+python3 -I "$TOOL/lib/packs_audit.py" inventory "$T/inv-unv.json" --json > "$T/unv.json"; rc=$?
+[ "$rc" = 0 ] && [ "$(places_of claude-code)" = "$(rows_of "$T/unv.json" unverif)" ] && ok "inventory: every place is observed while the runtime's skills claim is unverified" || no "unverified inventory: rc=$rc $(head -c 400 "$T/unv.json")"
+
+# --- the archive of unmanaged files: a plan of the untracked, unmanaged paths; the token and the owner's words; a move to the state, never a delete
+moved_list() { sed -n 's/^  move  \(.*\)  (.*/\1/p' <<<"$1"; }
+before=$(snapinv)
+out=$($PA archive-plan "$T/inv-inv.json" "$T/arch.tok" 2>&1); rc=$?; tok=$(cat "$T/arch.tok")
+want=$(printf '%s\n' .agents/skills/stale .claude/agents/stray.md .claude/skills/glob1 .claude/skills/loose .claude/skills/outside .claude/skills/unanch .codex/agents/a.toml .codex/config.toml | sort)
+[ "$rc" = 0 ] && [[ $tok =~ ^[0-9a-f]{12}$ ]] && [ "$(moved_list "$out" | sort)" = "$want" ] && ok "the archive plan lists exactly the untracked, unmanaged paths, and a token" || no "archive plan: rc=$rc tok=$tok $out"
+grep -q "^  keep  .claude/commands/x.md  (unmanaged, reached through a link: not archived)" <<<"$out" && ok "an unmanaged file reached through a link is kept, and the plan says so" || no "through-link keep: $out"
+grep -q "into $T/s/backups/checkout/inv/<the time of the apply>/files/ (nothing is deleted" <<<"$out" && ok "the plan names the archive directory under the state" || no "plan dest: $out"
+[ "$before" = "$(snapinv)" ] && ok "a plan moves nothing" || no "the plan changed something"
+out=$($PA archive-apply "$T/inv-inv.json" 000000000000 "go" 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q "refused \[plan-stale\]" <<<"$out" && [ "$before" = "$(snapinv)" ] && ok "a wrong token is refused [plan-stale] and nothing moves" || no "wrong token: rc=$rc $out"
+out=$($PA archive-apply "$T/inv-inv.json" "$tok" "  " 2>&1); rc=$?
+[ "$rc" != 0 ] && grep -q "owner's words" <<<"$out" && [ "$before" = "$(snapinv)" ] && ok "no owner's words: refused, nothing moves" || no "no words: rc=$rc $out"
+out=$(cd "$T/run/out" && $PA archive-apply "$T/inv-inv.json" "$tok" "go" 2>&1); rc=$?
+[ "$rc" != 0 ] && grep -q "member run" <<<"$out" && [ "$before" = "$(snapinv)" ] && ok "a member run is refused, nothing moves" || no "member run: rc=$rc $out"
+echo late >> "$R4/.claude/skills/loose/SKILL.md"
+out=$($PA archive-apply "$T/inv-inv.json" "$tok" "go" 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q "refused \[plan-stale\]" <<<"$out" && [ -d "$R4/.claude/skills/loose" ] && [ -d "$R4/.claude/skills/glob1" ] && [ ! -e "$T/s/backups" ] \
+  && ok "content that changed after the plan is refused, nothing moves" || no "changed content: rc=$rc $out"
+$PA archive-plan "$T/inv-inv.json" "$T/arch.tok" >/dev/null; tok=$(cat "$T/arch.tok")
+for p in $want; do [ -L "$R4/$p" ] && echo "L $p $(readlink "$R4/$p")" || echo "$p $(chash "$R4/$p" 2>/dev/null) $(sha256sum < "$R4/$p" 2>/dev/null)"; done > "$T/arch.before"
+keepers=".claude/skills/tracked-skill .claude/skills/hidden .claude/skills/rendered .claude/skills/acc-path .claude/agents/member.md CLAUDE.md cmds-real/x.md"
+out=$($PA archive-apply "$T/inv-inv.json" "$tok" "archive them, I saw the list" 2>&1); rc=$?
+D=$(find "$T/s/backups/checkout/inv" -mindepth 1 -maxdepth 1 -type d | head -1)
+gone=1; for p in $want; do { [ -e "$R4/$p" ] || [ -L "$R4/$p" ]; } && gone=0; done
+[ "$rc" = 0 ] && [ -n "$D" ] && [ "$gone" = 1 ] && grep -q "^archived $(wc -l <<<"$want") paths of $R4 into $D" <<<"$out" && ok "apply moves every planned path out of the checkout" || no "apply: rc=$rc $out"
+for p in $want; do [ -L "$D/files/$p" ] && echo "L $p $(readlink "$D/files/$p")" || echo "$p $(chash "$D/files/$p" 2>/dev/null) $(sha256sum < "$D/files/$p" 2>/dev/null)"; done > "$T/arch.after"
+cmp -s "$T/arch.before" "$T/arch.after" && ok "each moved path is in the archive under the state, with the same content (nothing is deleted)" || no "archive content: $(diff "$T/arch.before" "$T/arch.after")"
+allkept=1; for p in $keepers; do [ -e "$R4/$p" ] || allkept=0; done
+[ "$allkept" = 1 ] && [ -f "$T/elsewhere-inv/out/secret-name.md" ] && [ "$(git -C "$R4" status --porcelain -- CLAUDE.md .claude/skills/tracked-skill)" = "" ] \
+  && ok "tracked, managed and accepted files stay, and the target of a moved outside link is untouched" || no "kept: $(ls -la "$R4/.claude/skills")"
+jq -e --arg t "$tok" --arg c "$(cd "$R4" && pwd -P)" '.schema == 1 and .project == "inv" and .token == $t and .approved == "archive them, I saw the list" and .checkout == $c and (.items | length > 0 and all(.moved))' "$D/archive.json" >/dev/null \
+  && [ "$(stat -c %a "$D/archive.json")" = 600 ] && ok "the record holds the token, the owner's words and every move (mode 600)" || no "record: $(cat "$D/archive.json")"
+out=$($PA archive-plan "$T/inv-inv.json" "$T/arch.tok" 2>&1)
+[ ! -s "$T/arch.tok" ] && grep -q "nothing to archive" <<<"$out" && ok "after the archive, the plan has nothing to move and no token" || no "replan: $out"
+out=$($PA archive-apply "$T/inv-inv.json" "$tok" "again" 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q "refused \[plan-stale\]" <<<"$out" && ok "the applied token does not apply again" || no "reapply: rc=$rc $out"
+# an apply that stops part way: what moved is recorded, the rest stays, and a new plan lists only the rest
+mk "$R4/.claude/skills" i1; mk "$R4/.claude/skills" i2; mk "$R4/.claude/skills" i3
+python3 -I - "$ROOT" "$T/inv-inv.json" <<'PY' >"$T/py.out" 2>&1 && ok "an interrupted apply records what moved, keeps the rest, and the next plan lists only the rest" || no "interrupted apply: $(cat "$T/py.out")"
+import json, os, sys
+sys.path.insert(0, sys.argv[1] + "/lib")
+import packs_audit as A
+inp = json.load(open(sys.argv[2]))
+real, n = A.move_item, [0]
+def flaky(src, dst, d):
+    n[0] += 1
+    if n[0] == 2:
+        raise OSError(5, "injected")
+    real(src, dst, d)
+A.move_item = flaky
+facts = A.archive_facts(inp)[0]
+assert [p for p, _ in facts["items"]] == [".claude/skills/i1", ".claude/skills/i2", ".claude/skills/i3"], facts
+assert A.cmd_archive_apply(inp, A.token_of(facts), "go") == 1
+co = inp["checkout"]
+assert not os.path.exists(co + "/.claude/skills/i1") and os.path.isdir(co + "/.claude/skills/i2") and os.path.isdir(co + "/.claude/skills/i3")
+root = A.archive_root(inp)
+recs = [r for r in (json.load(open(os.path.join(root, d, "archive.json"))) for d in os.listdir(root)) if [x["path"] for x in r["items"]] == [p for p, _ in facts["items"]]]
+assert len(recs) == 1 and [x["moved"] for x in recs[0]["items"]] == [True, False, False], recs
+A.move_item = real
+left = A.archive_facts(inp)[0]
+assert [p for p, _ in left["items"]] == [".claude/skills/i2", ".claude/skills/i3"], left
+assert A.cmd_archive_apply(inp, A.token_of(left), "the rest") == 0
+assert not os.path.exists(co + "/.claude/skills/i2") and not os.path.exists(co + "/.claude/skills/i3")
+PY
+# a state on another file system: the path is copied, the copy checked, then the original removed (rename fails with EXDEV)
+mk "$R4/.claude/skills" xdev; ln -s SKILL.md "$R4/.claude/skills/xdev/lnk"; printf '#!/bin/sh\n' > "$R4/.claude/skills/xdev/run.sh"; chmod 755 "$R4/.claude/skills/xdev/run.sh"
+HX=$(chash "$R4/.claude/skills/xdev")
+python3 -I - "$ROOT" "$T/inv-inv.json" "$HX" <<'PY' >"$T/py.out" 2>&1 && ok "across file systems the archive copies, checks the copy (links and executable bits kept), then removes the original" || no "cross-device move: $(cat "$T/py.out")"
+import errno, glob, json, os, sys
+sys.path.insert(0, sys.argv[1] + "/lib")
+import packs_audit as A
+inp = json.load(open(sys.argv[2]))
+real = os.rename
+def rename(src, dst, *a, **k):
+    if not str(src).endswith(".part") and ".claude/skills/" in str(src):
+        raise OSError(errno.EXDEV, "cross-device link")
+    return real(src, dst, *a, **k)
+A.os.rename = rename
+facts = A.archive_facts(inp)[0]
+assert [p for p, _ in facts["items"]] == [".claude/skills/xdev"], facts
+assert A.cmd_archive_apply(inp, A.token_of(facts), "go") == 0
+A.os.rename = real
+co = inp["checkout"]
+assert not os.path.lexists(co + "/.claude/skills/xdev")
+got = glob.glob(A.archive_root(inp) + "/*/files/.claude/skills/xdev")
+assert len(got) == 1 and A.strict_hash(got[0]) == sys.argv[3], got
+assert not glob.glob(A.archive_root(inp) + "/*/files/.claude/skills/xdev.part")
+PY
+# a place inside another one (an extension may list both): a path that holds a managed or tracked one is kept whole, never moved with it
+mkdir -p "$R4/nest/inner/kept" "$R4/nest/inner/loose2" "$R4/nest/other"; echo k > "$R4/nest/inner/kept/f"; echo l > "$R4/nest/inner/loose2/f"; echo o > "$R4/nest/other/f"
+printf '%s\n' '/nest/inner/kept' >> "$EXF"
+python3 -I - "$ROOT" "$T/inv-inv.json" <<'PY' >"$T/py.out" 2>&1 && ok "a path that holds a managed one is kept; one place inside another archives the inner path once" || no "nested places: $(cat "$T/py.out")"
+import json, sys
+sys.path.insert(0, sys.argv[1] + "/lib")
+import packs_audit as A
+inp = dict(json.load(open(sys.argv[2])), runtimes=["claude-code"])
+A.checkout_places = lambda rt, project, notes: [{"path": "nest", "type": "skills", "reads": "yes"}, {"path": "nest/inner", "type": "skills", "reads": "yes"}]
+facts, held, rows, co = A.archive_facts(inp)
+assert [p for p, _ in facts["items"]] == ["nest/inner/loose2", "nest/other"], facts["items"]
+assert ("nest/inner", "holds a path that is not unmanaged") in held, held
+assert {r["path"]: r["ownership"] for r in rows if r["path"] == "nest/inner/kept"} == {"nest/inner/kept": "managed"}, rows
+PY
+rm -rf "$R4/nest"
+# names the checkout gives are printed escaped (a newline, an escape, a byte that is not UTF-8), never as they are, and still archived exactly
+mk "$R4/.claude/skills" "$(printf 'nl\nname')"; mk "$R4/.claude/skills" "$(printf 'esc\033[31m')"; mkdir -p "$R4/.claude/skills/$(printf 'bad\377')"
+out=$($PA inventory "$T/inv-inv.json" 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -qF '.claude/skills/nl\x0aname' <<<"$out" && grep -qF '.claude/skills/esc\x1b[31m' <<<"$out" && grep -qF '.claude/skills/bad\xff' <<<"$out" \
+  && ! LC_ALL=C tr -d '\n' <<<"$out" | grep -q '[[:cntrl:]]' && ok "unusual names are printed with \\xNN, no control character reaches the terminal" || no "unusual names: rc=$rc $out"
+$PA inventory "$T/inv-inv.json" --json > "$T/odd.json" && python3 -I "$ROOT/lib/jsonkind.py" validate qargi-checkout-inventory "$T/odd.json" && ok "(and the JSON document stays valid)" || no "odd json"
+out=$($PA archive-plan "$T/inv-inv.json" "$T/arch.tok" 2>&1); tok=$(cat "$T/arch.tok")
+[ "$(grep -c '^  move  ' <<<"$out")" = 3 ] && $PA archive-apply "$T/inv-inv.json" "$tok" "odd names" >/dev/null 2>&1 \
+  && [ -z "$(find "$R4/.claude/skills" -mindepth 1 -maxdepth 1 \( -name 'nl*' -o -name 'esc*' -o -name 'bad*' \) -printf 'x\n')" ] \
+  && [ "$(find "$T/s/backups/checkout/inv" -mindepth 5 -maxdepth 5 -path '*/files/.claude/skills/*' \( -name 'nl*' -o -name 'esc*' -o -name 'bad*' \) -printf 'x\n' | wc -l)" = 3 ] \
+  && ok "the archive moves the unusual names exactly" || no "odd archive: $out"
+# a project with no checkout here: a note, no row, nothing to archive
+jq -n --arg s "$T/s" '{project: "inv", checkout: "/nonexistent/qargi-test", state: $s}' > "$T/inv-none.json"
+out=$($PA inventory "$T/inv-none.json" 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -q "note: inv has no checkout here" <<<"$out" && $PA archive-plan "$T/inv-none.json" "$T/arch.tok" | grep -q "nothing to archive" && [ ! -s "$T/arch.tok" ] \
+  && ok "no checkout: the inventory says so and the archive has nothing to move" || no "no checkout: rc=$rc $out"
+rm -f "$ACC" "$T/c/agents.json"; rm -rf "$T/c/install.d"
+
 rm -rf "$T"
 exit $fail
