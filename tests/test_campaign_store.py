@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import selectors
+import shutil
 import signal
 import stat
 import subprocess
@@ -1334,15 +1335,22 @@ import campaign_store as S
 with patch.object(S.marshal_refs, "in_member_run", return_value=False):
     print(json.dumps(S.Store(sys.argv[2]).show()))
 '''
-        source = Path(S.__file__).parent
-        before = sorted(source.rglob("*.pyc"))
+        # The launch reads a private copy of the source tree, made without
+        # bytecode: another step that compiles the shared tree meanwhile cannot
+        # change what this test sees, and a *.pyc in the copy is the launch's.
+        source = self.root / "lib"
+        shutil.copytree(Path(S.__file__).parent, source,
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        self.assertEqual(sorted(source.rglob("*.pyc")), [])
+        code += "print(S.__file__, file=sys.stderr)\n"
         env = dict(os.environ)
         env.pop("PYTHONDONTWRITEBYTECODE", None)
         process = subprocess.run([sys.executable, "-B", "-I", "-c", code, str(source), CAMPAIGN],
                                  env=env, capture_output=True, text=True, timeout=20)
         self.assertEqual(process.returncode, 0, process.stderr)
         self.assertEqual(json.loads(process.stdout)["revision"]["digest"], first)
-        self.assertEqual(sorted(source.rglob("*.pyc")), before)
+        self.assertEqual(process.stderr.strip(), str(source / "campaign_store.py"))
+        self.assertEqual(sorted(source.rglob("*.pyc")), [])
 
 
 if __name__ == "__main__":
