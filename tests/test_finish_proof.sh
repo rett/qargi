@@ -123,7 +123,7 @@ feat tk
 $F finish tk > "$T/p1" 2>&1; $F finish tk > "$T/p2" 2>&1
 [ -n "$(tok < "$T/p1")" ] && [ "$(tok < "$T/p1")" = "$(tok < "$T/p2")" ] && grep -q '^proof line: \[qargi-proof\] v1 tree ' "$T/p1" && ok "a plan twice in a row with nothing changed has the same token and prints the line" || no "two plans: $(cat "$T/p1" "$T/p2")"
 $F finish tk --dry-run > "$T/dry" 2>&1
-grep -q '^proof line: \[qargi-proof\] v1 tree ' "$T/dry" && grep -q '^invalidated by: project, branch, head, develop, keep, delete-merged, origin-branch, push, proof$' "$T/dry" && [ "$(tok < "$T/dry")" = "$(tok < "$T/p1")" ] \
+grep -q '^proof line: \[qargi-proof\] v1 tree ' "$T/dry" && grep -q '^invalidated by: project, branch, head, develop, keep, delete-merged, origin-branch, push, proof, push-dest$' "$T/dry" && [ "$(tok < "$T/dry")" = "$(tok < "$T/p1")" ] \
   && ok "the dry run prints the line, ends its invalidated-by list in push, proof, and has the plan's token" || no "dry run: $(cat "$T/dry")"
 t1=$(tok < "$T/p1"); tick=$(date +%s); wait_until "[ \"\$(date +%s)\" != $tick ]" 5
 $F verify tk >/dev/null 2>&1

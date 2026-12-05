@@ -361,10 +361,14 @@ file_rewrite() {
   )
 }
 fw_line() { local LC_ALL=C; printf '%s\n' "$1" >&8 || exit 1; _fw_size=$((_fw_size + ${#1} + 1)); }   # LC_ALL=C: ${#1} counts bytes
+# fw_file FILE writes the bytes of FILE, a file of the lead's: a read or a write that fails ends the rewrite, and a FILE that changes while it is copied fails the size check
+fw_file() { local n; n=$(stat -c %s -- "$1") && [[ $n =~ ^[0-9]+$ ]] && cat -- "$1" >&8 || exit 1; _fw_size=$((_fw_size + n)); }
 # dir_exchange A B: swap the two directories A and B in one step of the kernel (renameat2 with RENAME_EXCHANGE): a process killed at any moment leaves
 # each name holding one of them whole. 0 when they were swapped; 3 when libc, the kernel or the file system cannot exchange (nothing moved: the caller
-# falls back to two renames); 1 for any other failure (nothing moved).
+# falls back to two renames); 1 for any other failure (nothing moved). Once swapped, the directory that holds each name and the two directories are synced,
+# so a crash after the exchange does not lose it; a sync that fails is said on stderr and the exchange stands (0).
 dir_exchange() {
+  local rc=0
   python3 -I -c '
 import ctypes, errno, os, sys
 try:
@@ -373,12 +377,25 @@ except (OSError, AttributeError):
     sys.exit(3)
 if fn(-100, os.fsencode(sys.argv[1]), -100, os.fsencode(sys.argv[2]), 2) == 0:
     sys.exit(0)
-sys.exit(3 if ctypes.get_errno() in (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP) else 1)' "$1" "$2"
+sys.exit(3 if ctypes.get_errno() in (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP) else 1)' "$1" "$2" || rc=$?
+  [ "$rc" = 0 ] || return "$rc"
+  dir_sync "$1" "$2" || echo "qargi: warning: $1 and $2 were exchanged, but the exchange could not be synced to disk" >&2
+  return 0
+}
+# dir_sync PATH...: sync each PATH and the directory that holds it (the name a rename made or exchanged is durable once its directory is synced)
+dir_sync() {
+  local p d ps=()
+  for p in "$@"; do
+    d=.; [[ $p != */* ]] || { d=${p%/*}; d=${d:-/}; }
+    ps+=("$p" "$d")
+  done
+  sync -- "${ps[@]}"
 }
 # saved_recover ID: put back the saved copy of the run ID ($DA_STATE/runs/ID) that a save of local verify, cut off between its two renames, left aside: on a
 # file system that cannot exchange two directories (dir_exchange) save_run renames the previous copy to runs/.retired.ID.XXXXXX and then the new one into
 # place, and only a whole copy ever carries that name. Only when runs/ID is not there; of several such copies, the one last changed. Says on stderr what it put
 # back. 0 when there was nothing to put back too; 1 when a copy is aside and cannot be put back. The caller decides that the run is one the copy may come back for.
+# Callers: save_run (local verify), review apply --from-saved and local clean RUN, each before it reads or removes the saved copy.
 saved_recover() {
   local id=$1 d c best='' bt=-1 t
   case $id in qargi.??????) ;; *) return 0;; esac
@@ -392,6 +409,19 @@ saved_recover() {
   [ -n "$best" ] || return 0
   mv -T -- "$best" "$d" 2>/dev/null || { echo "qargi: the saved copy of $id that a save of local verify, cut off, left in $best could not be put back in $d" >&2; return 1; }
   echo "qargi: note: put back the saved copy of $id that a save of local verify, cut off, left in $best" >&2
+  # the rename is durable once runs/ is synced; a sync that fails is said and the copy stays put back
+  dir_sync "$d" || echo "qargi: warning: the saved copy put back in $d could not be synced to disk" >&2
+}
+# saved_aside ID -> prints a copy of the run ID that saved_recover would put back (runs/ID is not there, and a directory of this user runs/.retired.ID.XXXXXX is) and
+# succeeds; 1 when there is none. It only reads: a plan names such a run instead of planning without the copy.
+saved_aside() {
+  local c
+  case $1 in qargi.??????) ;; *) return 1;; esac
+  [ ! -e "$DA_STATE/runs/$1" ] && [ ! -L "$DA_STATE/runs/$1" ] || return 1
+  for c in "$DA_STATE/runs/.retired.$1".??????; do
+    [ -d "$c" ] && [ ! -L "$c" ] && [ -O "$c" ] && { printf '%s\n' "$c"; return 0; }
+  done
+  return 1
 }
 # reg_rewrite [--hit] FN [ARGS...] -> the lead's registry rewritten under its lock (file_rewrite): FN ARGS... is called for each line with `line` set to it, and
 # the line written is `line` as FN leaves it, none when FN sets drop=1; FN sets hit=1 on a line it changed. A non-zero status of FN, a read of the registry
@@ -401,21 +431,21 @@ reg_rewrite() {
   ( flock 9 || exit 1; file_rewrite "$f" "$DA_STATE" _reg_lines "$f" "$@" ) 9> "$f.lock"
 }
 _reg_lines() { # FILE [--hit] FN [ARGS...]
-  local f=$1 need=0 hits=0 line drop hit in rd rc=0; shift
+  local f=$1 need=0 hits=0 line drop hit regtext reglines=(); shift
   if [ "$1" = --hit ]; then need=1; shift; fi
-  # read takes a read error for the end of the file, so the lines come from cat, whose status is checked once they are read: a registry read only in part is
-  # never written back as the whole of it
-  exec {in}< <(cat -- "$f") || return 1
-  rd=$!
-  while IFS= read -r line || [ -n "$line" ]; do
+  # read takes a read error for the end of the file, so the whole registry comes from cat, whose status is checked before FN sees a line: a registry read only
+  # in part is never written back as the whole of it. No reader is left to wait for after the lines: bash can lose the status of a process substitution that
+  # ends early (its wait then fails with "not a child of this shell"), and FN may start or reap processes of its own
+  regtext=$(cat -- "$f" && printf .) || return 1   # the dot keeps the line breaks at the end, which $(...) would remove
+  regtext=${regtext%.}
+  # the lines as read gives them: none for an empty file, and a last line without a line break is a line
+  [ -z "$regtext" ] || mapfile -t reglines <<<"${regtext%$'\n'}" || return 1
+  for line in "${reglines[@]}"; do
     drop=0 hit=0
-    "$@" || { rc=1; break; }
+    "$@" || return 1
     hits=$((hits + hit))
     [ "$drop" = 1 ] || fw_line "$line"
-  done <&"$in" || rc=1
-  exec {in}<&-
-  wait "$rd" || rc=1
-  [ "$rc" = 0 ] || return 1
+  done
   [ "$need" = 0 ] || [ "$hits" -gt 0 ]
 }
 # _reg_run_of -> the run a registry line names (a string), or nothing (a line that is no JSON object, or has no run)
@@ -493,6 +523,31 @@ lc_ready() {
   LC_SCHEMA=$(lc "${2:-ready}" "$1") || return 1
 }
 lc_base_sha() { lc base-sha "$1" | jq -er .; }
+# lc_saved_copy RUN -> the path of the run's current verified saved copy, the one the lifecycle accepted (lc saved-copy). When there is none, it says which run, the path
+# it looked for and the next command, after the lifecycle's own reason, and returns 3: a run whose directory is there is verified again (local verify saves a new copy);
+# one whose directory is gone cannot be, and local list shows what is left of it
+lc_saved_copy() {
+  local p
+  if p=$(set -o pipefail; lc saved-copy "$1" | jq -er .); then printf '%s\n' "$p"; return 0; fi
+  if [ -d "$1" ]; then
+    echo "qargi: $1 has no current verified saved copy: looked for $DA_STATE/runs/${1##*/}. Next: qargi local verify $1 (a passing verify saves one)" >&2
+  else
+    echo "qargi: $1 has no current verified saved copy: looked for $DA_STATE/runs/${1##*/}, and the run directory is gone, so it cannot be verified again. Next: qargi local list shows what is left of it; qargi local clean $1 --discard drops it" >&2
+  fi
+  return 3
+}
+# lc_saved_missing ID: the saved copy runs/ID is not there to read (gone, a link, or not laid out as a saved copy). For a run with a lifecycle record that the registry
+# names, the lifecycle is asked first (lc_saved_copy, under the run's lock): when it has no current verified saved copy, that says which run, the path and the next
+# command, and this returns 3. Otherwise 0, and the caller refuses by the layout as it did.
+lc_saved_missing() {
+  local srun
+  reg_load
+  srun=$(reg_id "$1") || return 0
+  reg_is "$srun" 'has("lifecycle")' || return 0
+  lc_ready "$srun" || return 3
+  lc_saved_copy "$srun" >/dev/null || return 3
+  return 0
+}
 reg_record() {
   RUN_REPO='' RUN_URL='' RUN_CRED='' RUN_ANS=''
   reg_has "$1" || { echo "qargi: $1 is not in the lead's registry ($DA_STATE/local-runs.jsonl): only a run made by qargi local prepare on this machine is trusted" >&2; return 1; }
@@ -806,13 +861,30 @@ need_asked() {
   [ -n "${ASKED:-}" ] || die "cloud verbs need --asked \"<the user's request that names this cloud instance>\"; cloud is never chosen automatically"
 }
 
-# json_update FILE JQ_FILTER [jq args...]: atomic, locked in-place update.
+# json_update FILE JQ_FILTER [jq args...]: atomic, locked in-place update. Under the lock FILE.lock, jq's whole output is taken and written by the checked
+# writer (lib/packs_render.py write_whole): a temporary file .qargi-*.tmp in the directory of FILE, written, synced and given the owner, group, mode and
+# extended attributes (the access ACL among them) of FILE, then renamed over the name FILE, the name the lock is taken for: a symbolic link there is
+# replaced, never written through. A step that fails (the lock, jq, the write) says so and leaves FILE as it was and no temporary file; the status is then
+# not 0.
 json_update() {
   dry_stop json_update
   local file=$1 filter=$2; shift 2
   (
-    flock 9
-    jq "$@" "$filter" "$file" > "$file.tmp" && chmod 600 "$file.tmp" && mv "$file.tmp" "$file"
+    flock 9 || { echo "qargi: could not take the lock $file.lock; $file is as it was" >&2; exit 1; }
+    python3 -I -c 'import os, subprocess, sys
+sys.path.insert(0, sys.argv[1])
+import packs_render as PR
+f = sys.argv[2]
+try:
+    r = subprocess.run(["jq"] + sys.argv[4:] + [sys.argv[3], f], stdout=subprocess.PIPE)
+except OSError as e:
+    sys.exit("qargi: could not update %s (jq did not run: %s): it is as it was" % (f, e.strerror or e))
+if r.returncode:
+    sys.exit("qargi: could not update %s (jq ended with %d): it is as it was" % (f, r.returncode))
+try:
+    PR.write_whole(f, r.stdout, None if os.path.exists(f) else 0o600)
+except OSError as e:
+    sys.exit("qargi: could not write %s (%s): it is as it was" % (f, e.strerror or e))' "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" "$file" "$filter" "$@"
   ) 9> "$file.lock"
 }
 

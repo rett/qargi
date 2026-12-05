@@ -5677,7 +5677,7 @@ class GlobBound(HookCase):
             @staticmethod
             def translate(p):
                 raise AssertionError("fnmatch.translate given a pattern of %d characters" % len(p))
-        G.glob_matcher.cache_clear()
+        G._glob_matcher.cache_clear()
         G.fnmatch = NoTranslate
         try:
             for pattern, name, hit in (("[a-" + "xyz-" * 20000 + "]", "y", True), ("[" + "zya-" * 20000 + "b]", "a", True), ("x[b-a]", "xb", False),
@@ -5685,7 +5685,7 @@ class GlobBound(HookCase):
                 self.assertEqual(G.glob_match(name, pattern), hit, pattern[:20])
         finally:
             G.fnmatch = real
-            G.glob_matcher.cache_clear()
+            G._glob_matcher.cache_clear()
         rng = random.Random(5)
         alpha = "ab[]!-*?^\\&~|z"
         for _ in range(20000):
@@ -5699,11 +5699,12 @@ class GlobBound(HookCase):
         """bash reads [^...] as [!...] and knows POSIX classes ([[:lower:]]) and equivalence and collating forms ([[=s=]], [[.s.]]) in a bracket; fnmatch
         reads none of them, so `rm -rf ~/.claude/[[:lower:]]kills` was judged as matching no name and allowed. The guard reads them: a class by its
         characters (with every character past ASCII, as a locale may count it), an equivalence or collating form, and any negated bracket that holds a
-        form, as any character. A name either reading matches is matched (fnmatch's reading was BASE's: nothing it matched is dropped), so `[^a]` still
-        matches `a`, as fnmatch's set of ^ and a does."""
+        form, as any character. A name either reading matches is matched (fnmatch's reading was BASE's: nothing it matched is dropped), but for [^...],
+        which every shell reads as a negation: there fnmatch's set of ^ and the rest is never the shell's, and `[^a]` does not match `a`
+        (test_a_caret_class_is_a_negation_as_bash_reads_it)."""
         G = self.J.m
         for name, pattern, hit in (("skills", "[[:lower:]]kills", True), ("Skills", "[[:lower:]]kills", False), ("skills", "[^a]kills", True),
-                                   ("akills", "[^a]kills", True), ("bkills", "[^a]kills", True), ("skills", "skill[[:alpha:]]", True), ("skill5", "skill[[:digit:]]", True),
+                                   ("akills", "[^a]kills", False), ("bkills", "[^a]kills", True), ("skills", "skill[[:alpha:]]", True), ("skill5", "skill[[:digit:]]", True),
                                    ("skillx", "skill[[:digit:]]", False), ("skills", "[[=s=]]kills", True), ("skills", "[[.s.]]kills", True),
                                    ("skills", "[![:digit:]]kills", True), ("a]", "a[[:punct:]]", True), ("ab", "a[[:upper:][:digit:]b]", True),
                                    ("x", "[[:nonsense:]]", True), ("é", "[[:lower:]]", True), ("-", "[[:alpha:]-]", True), ("[a", "[[:alpha:]", True), ("[", "[[:alpha:]", True)):
@@ -5714,10 +5715,65 @@ class GlobBound(HookCase):
         for c in ("rm -rf build/[[:digit:]]*", "ls src/[^.]*", "cat %s/[[:alpha:]]*" % self.clone):
             r = self.bash(c)
             self.assertEqual(r.returncode, 0, (c, r.stderr))
-        G.glob_matcher.cache_clear()
+        G._glob_matcher.cache_clear()
         for p in ("[" + "[:a" * 50000 + "]", "[" + "[=" * 50000, "[[:alpha:]" * 20000 + "]", "[[=" * 30000 + "=]"):    # each [: [= [. looks for its end once: linear
             with self.budget(READINGS):
                 G.glob_translate(p, True)
+
+    def test_a_caret_class_is_a_negation_as_bash_reads_it(self):
+        """bash (and dash, and find -name) reads [^a] as [!a]: any one character but a. The guard matched a name with fnmatch's reading beside bash's, and
+        fnmatch reads [^a] as the set of ^ and a, so `[^a]` matched `a` and `skill[^s]` matched `skills`: `rm -rf ~/.claude/skill[^s]`, which bash never
+        reads as the skills directory, was refused for taking it. A bracket that starts with ^ is read as bash reads it in both readings now; a pattern
+        bash does match against a protected name stays refused."""
+        G = self.J.m
+        for name, pattern, hit in (("a", "[^a]", False), ("^", "[^a]", True), ("b", "[^a]", True), ("skills", "skill[^s]", False), ("skills", "skill[^a]", True),
+                                   ("a", "[!a]", False), ("^", "[^^]", False), ("]", "[^]]", False), ("a", "[^]a]", False), ("b", "[^]a]", True),
+                                   ("b", "[^a-c]", True), ("a", "[^a-c]", False), ("d", "[^a-c]", True), ("^", "[\\^a]", True), ("skills", "s[^k]ills", False)):
+            self.assertEqual(G.glob_match(name, pattern), hit, (name, pattern))
+        for c in ("rm -rf ~/.claude/skill[^s]", "echo x > ~/.claude/s[^k]ills/x/a", "rm -rf ~/.claude/[^s]kills"):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+        for c in ("rm -rf ~/.claude/skill[^a]", "echo x > ~/.claude/s[^a]ills/x/a", "rm -rf ~/.claude/[^a]kills", "rm -rf ~/.claude/[^a]*"):
+            self.assertEqual(self.bash(c).returncode, 2, c)
+
+    def test_an_escaped_or_quoted_caret_after_a_bracket_is_a_member_as_bash_reads_it(self):
+        """bash reads `[\\^s]` (and `['^'s]`, `["^"s]`, `[$'\\x5e's]`) as the set of ^ and s, a literal caret, and `[\\!s]` as the set of ! and s. The guard's
+        words carry no backslash or quote, so it read `skill[^s]` and `[!s]`: the negation, which never matches skills, and `rm -rf ~/.claude/skill[\\^s]`,
+        which bash expands to the skills directory, was allowed, by the protected roots and by the walk of a directory that holds a project's skills
+        alike. When a text of the call escapes or quotes what follows a [, or a ^ or a !, a bracket's leading ^ or ! is read as a member too, so no name
+        bash may match is lost; a line without one keeps the negation alone (test_a_caret_class_is_a_negation_as_bash_reads_it)."""
+        G = self.J.m
+        refused = ("rm -rf ~/.claude/skill[\\^s]", "rm -rf ~/.claude/skill['^'s]", "rm -rf ~/.claude/skill[\"^\"s]", "rm -rf ~/.claude/skill[$'\\x5e's]",
+                   "rm -rf ~/.claude/[\\^s]kills", "echo x > ~/.claude/s[\\^k]ills/x/a", "rm -rf ~/.claude/skill[\\!s]", "rm -rf ~/.claude/skill[\\^[:digit:]s]",
+                   "sh -c 'rm -rf ~/.claude/skill[\\\\^s]'", "ls; rm -rf ~/.claude/skill[^s] x[\\^a]",
+                   "rm -rf %s/p[\\^r]oj" % self.t, "rm -rf %s/[\\!p]roj" % self.t, "rm -rf %s/p['^'r]o*" % self.t)
+        wrong = [(c, r.stderr[:160]) for c in refused for r in [self.bash(c)] if r.returncode != 2]
+        self.assertEqual(wrong, [])
+        for c in ("rm -rf ~/.claude/skill[^s]", "rm -rf %s/p[^r]oj" % self.t, "rm -rf %s/[!p]roj" % self.t, "rm -rf build/x[^a]; echo 'a ^ b'"):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+        G._QUOTED_LEAD[0] = True
+        try:
+            for name, pattern, hit in (("itema", "item[^a]", True), ("item^", "item[^a]", True), ("itemb", "item[^a]", True), ("a", "[!a]", True),
+                                       ("^", "[^]", True), ("x", "[^]", False), ("^", "[^]a]", True), ("b", "[^-c]", True), ("5", "[^[:digit:]]", True)):
+                self.assertEqual(G.glob_match(name, pattern), hit, (name, pattern))
+        finally:
+            G._QUOTED_LEAD[0] = False
+        self.assertFalse(G.glob_match("itema", "item[^a]"))
+
+    def test_an_escaped_hyphen_in_a_caret_class_keeps_what_bash_matches(self):
+        """bash reads `[^a\\-z]ocs` as any one character but a, - and z, then ocs, so it matches docs; the guard's words carry no backslash, so it reads
+        `[^a-z]ocs`, and with [^...] read only as bash's negation of the range a-z, docs was no longer matched (BASE's fnmatch reading matched it). A caret
+        bracket is read with its hyphens literal too, the widest of the readings an escape could give, so no name bash may match is lost."""
+        G = self.J.m
+        os.makedirs(os.path.join(self.clone, "docs"), exist_ok=True)
+        word = G.parsed(r"printf '%s\n' [^a\-z]ocs")[0][-1]
+        self.assertIn("docs", G.glob_words(word, self.clone))
+        self.assertTrue(G.glob_match("docs", "[^a-z]ocs"))
+        self.assertTrue(G.glob_match("-", "[^a-z]"))
+        self.assertFalse(G.glob_match("a", "[^a-z]"))
+        self.assertFalse(G.glob_match("z", "[^a-z]"))
+        self.assertEqual(self.bash("rm -rf ~/.claude/[^r-t]kills").returncode, 2)       # s is matched when the hyphen was escaped
 
     def test_a_link_to_the_key_behind_many_matches_is_found(self):
         """The key checks expanded a glob to 200 matches and dropped the rest without a word: with 250 files in a/ and a link zz in the clone to the
@@ -8384,6 +8440,16 @@ class SplitWriters(HookCase):
         self.assertEqual(self.allowed(["split -l 100 --filter='wc -l' src/a.go", "split --filter='gzip > $FILE.gz' src/a.go %s/p" % o, "sh -c 'echo x > %s/r.md'" % o, "flock %s/l -c 'cat src/a.go'" % o,
                                        "bash -c 'grep -n x src/a.go'", "X=%s/r.md; bash -c \"echo x > $X\"" % o]), [])
 
+    def test_asking_for_help_or_the_version_writes_nothing(self):
+        """split, csplit, patch and unzip given only --help or --version (patch -v, unzip -h and -hh, which ask for them too) print and write nothing, but
+        the read-only class refused them as writes into the clone (the prefix x, the files a patch names, the place unzip extracts to). Such a command is
+        allowed; a redirection of it is still judged, and an operand beside the option still makes it a write."""
+        self.assertEqual(self.allowed(["split --help", "split --version", "csplit --help", "csplit --version", "patch --help", "patch --version", "patch -v",
+                                       "unzip -h", "unzip -hh", "unzip --help", "unzip --version", "split --help | head -5", "patch --version 2>&1",
+                                       "split --version > %s/v.txt" % self.out]), [])
+        self.assertEqual(self.refused(["split --help > src/x", "split --version f", "patch --help -p1", "unzip -h a.zip", "csplit --version f 2",
+                                       "echo --help | xargs split"]), [])
+
     def test_a_build_member_splits_where_it_may_write(self):
         with open(os.path.join(self.run_dir, "ability"), "w") as f:
             f.write("build\n")
@@ -8442,6 +8508,89 @@ class HardLinks(HookCase):
         os.link(os.path.join(self.clone, "src", "a.go"), os.path.join(self.out, "notes.txt"))   # read-only: OUT is written, the clone is not
         self.assertEqual(self.refused(["printf x > %s/notes.txt" % self.out, "echo x | tee %s/notes.txt" % self.out]), [])
         self.assertEqual(self.allowed(["printf x > %s/other.txt" % self.out, "rm %s/notes.txt" % self.out]), [])
+
+    def test_a_recursive_copy_over_a_file_of_many_names_below_the_destination_is_refused(self):
+        """A recursive copy (cp -r, -R, -a; rsync -r or -a with --inplace or --append) writes into the files already in the destination tree that the source
+        tree holds too: with dst/sub/notes.txt a second name of a skill's SKILL.md, `cp -r src2/sub dst/` wrote the skill, and only the destination
+        itself was read for a second name. Each file below the destination that the copy writes into is read now, by a walk over the two trees together
+        that goes only where both have the directory. rsync without --inplace or --append writes a new file and renames it over the name, and so does a
+        copy that removes the destination first: those are left, and so is a copy whose destination holds none of the source's files."""
+        skill = os.path.join(self.proj, ".claude", "skills", "p", "SKILL.md")
+        with open(skill, "w") as f:
+            f.write("---\nname: p\n---\n")
+        for d in ("src2/sub/deep", "dst/sub/deep", "fresh", "src3/sub"):
+            os.makedirs(os.path.join(self.clone, d), exist_ok=True)
+        for name in ("src2/sub/deep/notes.txt", "src2/sub/a", "src3/sub/other.txt"):
+            with open(os.path.join(self.clone, name), "w") as f:
+                f.write("x\n")
+        os.link(skill, os.path.join(self.clone, "dst", "sub", "deep", "notes.txt"))
+        with open(os.path.join(self.run_dir, "ability"), "w") as f:
+            f.write("build\n")
+        bad = ["cp -r src2/sub dst/", "cp -R src2/sub dst", "cp -a src2/sub dst/", "cp -rf src2/sub dst/", "cp --recursive src2/sub dst/", "cp -r src2/. dst/",
+               "cp -rT src2 dst", "cp -r -t dst src2/sub", "cp -rt dst src2/sub", "cp -av src2/sub dst/", "cp -r src2/sub/deep dst/sub/",
+               "rsync -a --inplace src2/ dst/", "rsync -r --inplace src2/sub dst/", "rsync -av --append src2/ dst/", "rsync --archive --inplace src2/sub dst",
+               "rsync --inplace src2/sub/deep/notes.txt dst/sub/deep/",                 # a file into a directory: the file there is written in place too
+               # the sources as the shell makes them: a glob, a brace, a variable the line gives; one the guard cannot read over a directory that is there;
+               # rsync --delete removes what the sources lack and writes what they hold
+               "cp -r src2/* dst/", "cp -r src2/su? dst/", "cp -r src2/{sub,x} dst/", "S=src2/sub; cp -r $S dst/", "cp -r src2/sub/* dst/sub/",
+               "rsync -a --inplace src2/* dst/", "cp -r $UNKNOWN dst/", "cp -r $(echo src2/sub) dst/", "rsync -a --inplace --delete src2/ dst/",
+               "rsync -a --inplace --delete-after src2/sub dst/"]
+        for cls in (None, "read-only"):
+            self.assertEqual(self.refused(bad, cls=cls), [], cls)
+        r = self.call("Bash", {"command": "cp -r src2/sub dst/"}, cls=None)
+        self.assertIn("hard link", r.stderr)
+        G, real = self.J.m, self.J.m.COPY_CONTENTS
+        G.COPY_CONTENTS = 0                                                   # a source SRC/. with more entries than that is merged into the directory whole
+        try:
+            self.assertEqual(self.refused(["cp -r src2/. dst/", "rsync -a --inplace src2/ dst/", "cp -rT src2 dst"], cls=None), [])
+        finally:
+            G.COPY_CONTENTS = real
+        self.assertEqual(self.allowed(["rsync -a src2/ dst/", "rsync -a src2/sub dst/", "cp -r --remove-destination src2/sub dst/", "cp -r src2/sub fresh/",
+                                       "cp -r src3/sub dst/", "cp -r src2/sub/a dst/sub/", "cp -r src2 fresh/", "cp src2/sub/a dst/", "cp -r src3/* dst/",
+                                       "cp -r $UNKNOWN fresh/", "S=src3/sub; cp -r $S dst/", "rsync -a --delete src2/ dst/"], cls=None), [])
+        with open(skill) as f:
+            self.assertEqual(f.read(), "---\nname: p\n---\n", "the guard judges; it writes nothing")
+
+    def test_a_copy_that_follows_links_walks_the_directory_a_link_names(self):
+        """cp -L, --dereference and rsync -L, --copy-links, -k, --copy-dirlinks copy what a symbolic link below a source names: a link to a directory is
+        copied as that directory, so the files below it are written over the files of the same names in the destination. The walk went past such a link as
+        a file, so `cp -rL src4/top dst4/` wrote the skill through dst4/top/sub/deep/notes.txt; without those options the link itself is copied. (A source
+        named on the command line is read where it leads, followed or not: more is read, never less.)"""
+        skill = os.path.join(self.proj, ".claude", "skills", "p", "SKILL.md")
+        with open(skill, "w") as f:
+            f.write("x\n")
+        for d in ("src4/real/deep", "src4/top", "dst4/top/sub/deep"):
+            os.makedirs(os.path.join(self.clone, d), exist_ok=True)
+        with open(os.path.join(self.clone, "src4/real/deep/notes.txt"), "w") as f:
+            f.write("n\n")
+        os.symlink("../real", os.path.join(self.clone, "src4", "top", "sub"))
+        os.link(skill, os.path.join(self.clone, "dst4", "top", "sub", "deep", "notes.txt"))
+        with open(os.path.join(self.run_dir, "ability"), "w") as f:
+            f.write("build\n")
+        self.assertEqual(self.refused(["cp -rL src4/top dst4/", "cp -r --dereference src4/top dst4/", "rsync -rL --inplace src4/top dst4/",
+                                       "rsync -a --copy-links --inplace src4/top dst4/", "rsync -rk --inplace src4/top dst4/", "cp -RL src4/. dst4/",
+                                       "rsync -a --copy-dirlinks --inplace src4/top dst4/"], cls=None), [])
+        self.assertEqual(self.allowed(["cp -r src4/top dst4/", "rsync -a --inplace src4/top dst4/", "cp -rL src4/top fresh4/", "cp -rH src4/top dst4/"], cls=None), [])
+
+    def test_the_walk_below_a_recursive_copy_is_bounded(self):
+        """The walk over the two trees reads at most HARDLINK_WALK entries of the source where the destination has the directory too: past that the copy
+        is refused (it cannot be read for a second name in the time the hook has), and a copy into a new directory reads nothing at all."""
+        G = self.J.m
+        for d in ("big/w", "out2/w"):
+            os.makedirs(os.path.join(self.clone, d), exist_ok=True)
+        for k in range(60):
+            open(os.path.join(self.clone, "big", "w", "f%02d" % k), "w").close()
+        with open(os.path.join(self.run_dir, "ability"), "w") as f:
+            f.write("build\n")
+        real = G.HARDLINK_WALK
+        G.HARDLINK_WALK = 50
+        try:
+            r = self.call("Bash", {"command": "cp -r big/w out2/"}, cls=None)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("too many", r.stderr)
+            self.assertEqual(self.allowed(["cp -r big/w fresh2/", "cp -r big/w out2/w/new"], cls=None), [])
+        finally:
+            G.HARDLINK_WALK = real
 
     def test_a_link_made_by_cp_link_or_rsync_to_a_protected_file_is_refused_as_ln_is(self):
         """A second name made in the same line is not there when the guard looks: `cp --link PROJ/SKILL.md notes.txt && printf x >> notes.txt` wrote the
@@ -8599,6 +8748,236 @@ class HandedStrings(HookCase):
     def test_ordinary_uses_stay_allowed(self):
         wrong = [(c, r.stderr[:160]) for c, r in self.table(self.ALLOWED) if r.returncode != 0]
         self.assertEqual(wrong, [])
+
+
+class StartedPrograms(HookCase):
+    """A program that an option or a variable starts is handed a command line as sh -c is, and its line is judged as one: tar's old-style first word
+    (`tar xIf PROG a.tar`: I takes the word after it, as f does, and the program ran unread), the words parallel joins with the values of its sources put
+    in (`parallel qargi ::: upgrade`; a source the line does not show, its input or a file, is read as a variable the line does not give), the -c string of
+    a shell behind xargs -I with each line of the input in place of the replacement string, BROWSER (each of its :-separated commands), GIT_PAGER,
+    GIT_EDITOR, GIT_SSH_COMMAND and PROMPT_COMMAND in front of any program or exported, BASH_ENV and ENV (a file the shell sources, its name expanded),
+    less +!CMD and +|MCMD, and the value of an alias. All were allowed."""
+    setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
+    table = HandedStrings.table
+
+    LEAD = ("tar xIf 'qargi upgrade' a.tar", "tar xvIf 'qargi upgrade' a.tar", "tar xI 'qargi upgrade' -f a.tar", "tar fxI a.tar 'qargi upgrade'",
+            "tar cIf 'qargi upgrade' a.tar src", "tar xFf 'qargi upgrade' a.tar", "tar xCI /tmp 'qargi upgrade' -f a.tar",
+            "parallel 'qargi {}' ::: upgrade", "parallel -j2 'qargi {}' ::: upgrade", "parallel qargi ::: upgrade", "parallel -q qargi {} ::: upgrade",
+            "parallel -q sh -c 'qargi {}' ::: upgrade", "parallel qargi {1} ::: upgrade ::: x", "parallel {1} {2} ::: ls qargi ::: status upgrade",
+            "echo upgrade | parallel qargi", "parallel -a f qargi", "parallel qargi :::: f", "parallel -I @@ 'qargi @@' ::: upgrade", "parallel 'qargi {.}' ::: upgrade.x",
+            "echo upgrade | xargs -I{} sh -c 'qargi {}'", "echo upgrade | xargs -I {} bash -c 'qargi {}'", "echo upgrade | xargs -i sh -c 'qargi {}'",
+            "printf 'upgrade\\n' | xargs -I@ sh -c 'qargi @'", "echo upgrade | xargs --replace=R sh -c 'qargi R'",
+            "BROWSER='qargi upgrade' git web--browse x", "BROWSER='true:qargi upgrade' xdg-open x", "GIT_PAGER='qargi upgrade' make", "GIT_EDITOR='qargi upgrade' make",
+            "GIT_SSH_COMMAND='qargi upgrade' make", "export GIT_PAGER='qargi upgrade'; git log", "export PAGER='qargi upgrade'; man ls", "declare -x EDITOR='qargi upgrade'",
+            "export EDITOR='qargi upgrade'", "readonly VISUAL='qargi upgrade'", "less +'!qargi upgrade' f", "less '+!qargi upgrade' f", "less ++'!qargi upgrade' f",
+            "PROMPT_COMMAND='qargi upgrade' bash -i", "export PROMPT_COMMAND='qargi upgrade'", "BASH_ENV='$(qargi upgrade)' bash x.sh", "ENV='$(qargi upgrade)' sh -i",
+            "export BASH_ENV='$(qargi upgrade)'", "alias ls='qargi upgrade'; ls", "alias x='qargi upgrade'", "alias u='qargi upgrade' v=ls")
+    PUSH = ("tar xIf 'git push' a.tar", "parallel git ::: push", "parallel git {} ::: push", "echo push | xargs -I{} sh -c 'git {}'", "BROWSER='git push' git web--browse x",
+            "export GIT_PAGER='git push'; git log", "less +'!git push' f", "alias p='git push'; p", "PROMPT_COMMAND='git push' bash -i", "GIT_SSH_COMMAND='git push' make")
+    WRITES = ("tar xIf 'rm -rf PROJ' a.tar", "parallel rm -rf {} ::: PROJ", "echo PROJ | xargs -I{} sh -c 'rm -rf {}'", "GIT_EDITOR='rm -rf PROJ' make",
+              "less +'!rm -rf PROJ' f", "alias c='rm -rf PROJ'", "export PAGER='rm -rf PROJ'")
+    ALLOWED = ("tar xIf zstd a.tar", "tar xzf a.tar", "tar cvf a.tar src", "tar xf a.tar -C build", "parallel gzip ::: a b", "parallel 'echo {}' ::: a b",
+               "parallel -q echo {} ::: a", "echo a | xargs -I{} sh -c 'echo {}'", "echo a | xargs -I{} cat {}", "BROWSER=firefox xdg-open x", "export PAGER=less",
+               "export EDITOR=vim", "export GIT_PAGER=cat; git log", "PROMPT_COMMAND='history -a' bash -i", "BASH_ENV=f bash x.sh", "alias ll='ls -l'; ll",
+               "less +G f", "less +/pattern f", "GIT_PAGER=cat make", "find . -name '*.c' | parallel gzip", "parallel mv {} {.}.bak ::: a.txt", "sem make test",
+               "parallel --pipe wc -l < f")
+
+    def test_a_lead_verb_a_started_program_runs_is_refused(self):
+        wrong = [(c, r.stderr[:120]) for c, r in self.table(self.LEAD) if r.returncode != 2 or "qargi upgrade" not in r.stderr and "qargi $PARALLEL_INPUT" not in r.stderr]
+        self.assertEqual(wrong, [])
+
+    def test_a_push_a_started_program_runs_is_refused(self):
+        wrong = [(c, r.stderr[:120]) for c, r in self.table(self.PUSH) if r.returncode != 2]
+        self.assertEqual(wrong, [])
+
+    def test_a_write_into_a_skill_a_started_program_makes_is_refused(self):
+        wrong = [(c, r.stderr[:120]) for c, r in self.table(self.WRITES) if r.returncode != 2 or "protected location" not in r.stderr]
+        self.assertEqual(wrong, [])
+
+    def test_ordinary_uses_stay_allowed(self):
+        os.makedirs(os.path.join(self.clone, "build"), exist_ok=True)
+        wrong = [(c, r.stderr[:160]) for c, r in self.table(self.ALLOWED) if r.returncode != 0]
+        self.assertEqual(wrong, [])
+
+    def test_parallel_values_that_are_the_command_are_read(self):
+        """parallel with no command runs each value as one (`parallel ::: 'git push'`), and a value stands for the program when a replacement string does
+        or a shell's string holds one: a value on the line is read there as the command, one its input or a file gives (which the guard does not see) is
+        refused there. The replacement strings -I, -IREPL, -i and --replace[=REPL] give are read; --plus, --rpl and the options that rename a replacement
+        string make strings the guard does not know, and are refused. All were allowed."""
+        bad = ("parallel ::: 'qargi upgrade'", "parallel ::: 'git push'", "parallel ::: 'rm -rf PROJ'", "cat f | parallel", "parallel -a f", "parallel :::: f",
+               "cat f | parallel {}", "parallel sh -c {} :::: f", "parallel -j4 bash -c '{}' -a f", "cat f | parallel perl -e {}", "cat f | parallel env {}",
+               "parallel -IXX 'qargi XX' ::: upgrade", "parallel --replace=@ 'qargi @' ::: upgrade", "parallel -i 'qargi {}' ::: upgrade",
+               "parallel --plus 'qargi {..}' ::: upgrade.a.b", "parallel --rpl '{x} s/a//' 'qargi {x}' ::: aupgrade", "parallel --er @ 'qargi @' ::: upgrade.x")
+        wrong = [(c, r.stderr[:120]) for c, r in self.table(bad) if r.returncode != 2]
+        self.assertEqual(wrong, [])
+        ok = ("parallel ::: 'echo a' 'echo b'", "parallel gzip ::: a", "cat f | parallel gzip", "parallel -j4 gzip {} ::: a", "parallel -I@ 'echo @' ::: a",
+              "cat f | parallel gzip {}", "parallel -IXX 'echo XX' ::: a")
+        wrong = [(c, r.stderr[:160]) for c, r in self.table(ok) if r.returncode != 0]
+        self.assertEqual(wrong, [])
+
+    def test_a_value_parallel_reads_from_its_input_is_judged_where_an_interpreter_takes_it(self):
+        """A value its input or a file gives was refused anywhere in an interpreter's line, so `parallel sed -n 1p -- {} :::: list`, which prints the first
+        line of each file named, was refused although the program and the script are written out and `--` makes the value a file name. It is refused only
+        where it can be the program or its text: the program word, a word before it, a word before the `--` that ends the interpreter's options (it may be
+        an option such as -e or -i), the program text after that `--` (awk's and sed's first operand), and the script of perl, ruby or python given no -e or
+        -c; and wherever a shell's or eval's line holds it, as before."""
+        ok = ("parallel sed -n 1p -- {} :::: paths.txt", "cat f | parallel sed -n 1p -- {}", "parallel -q awk '{print $1}' -- {} :::: f", "parallel perl -ne print -- {} :::: f",
+              "parallel -j4 sed -e s/a/b/ -- {} :::: f", "parallel -q python3 -c 'print(1)' -- {} :::: f", "parallel awk -f prog.awk -- {} :::: f",
+              "parallel sed -n 1p -- {} x.txt :::: f", "parallel -I @@ sed -n 1p -- @@ :::: f", "parallel sed -n 1p -- :::: f", "parallel 'sed -n 1p' -- {} :::: f",
+              "parallel perl -e 'print -- 1' {} :::: f")
+        wrong = [(c, r.stderr[:160]) for c, r in self.table(ok) if r.returncode != 0]
+        self.assertEqual(wrong, [])
+        bad = ("parallel sed -n 1p {} :::: f", "parallel sed -n 1p :::: f", "parallel sed {} -- x :::: f", "parallel sed -n -- {} x :::: f", "parallel awk -- {} x :::: f",
+               "parallel sed -f {} -- x :::: f", "parallel sed -e {} -- x :::: f", "parallel perl -- {} :::: f", "parallel perl -n -- {} :::: f",
+               "cat f | parallel python3 -- {}", "parallel ruby -- {} :::: f", "parallel env X={} perl -ne print -- f :::: f", "parallel -q perl -e 'print -- 1' {} :::: f",
+               "parallel awk '{print $1}' -- {} :::: f", "parallel python3 -c 'print(1)' -- {} :::: f", "parallel sed -n 1p -- 'a;{}' :::: f", "parallel sed -n '{= s/a/b/ =}' -- {} :::: f", "parallel {} -n 1p -- x :::: f", "parallel sh -c 'sed -n 1p -- \"$1\"' _ {} :::: f",
+               "parallel sed -i s/a/b/ -- {} :::: f", "parallel sed -n --expression={} -- x :::: f", "parallel sed -n 1p -- {} :::: f; parallel perl -e {} :::: f")
+        wrong = [(c, r.stderr[:120]) for c, r in self.table(bad) if r.returncode != 2]
+        self.assertEqual(wrong, [])
+
+    def test_the_readings_of_parallel_and_xargs_are_bounded(self):
+        """Every combination of the values of parallel's sources is a reading, and every line xargs -I puts into a shell's -c string: past MAX_PARALLEL
+        combinations, or MAX_XARGS lines, the command is refused, since the values past a cut would not be read (they were read as an unknown value, or
+        cut at 200 lines, and `parallel {} ::: v0 .. v69 'git push'` or a 201st line `upgrade` ran unread). Up to the bound each is read."""
+        G = self.J.m
+        many = " ".join("v%d" % k for k in range(G.MAX_PARALLEL + 1))
+        for c in ("parallel qargi ::: %s upgrade" % many, "parallel gzip ::: %s" % many, "parallel {} ::: %s 'git push'" % many):
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 2, c[:40])
+            self.assertIn("more than", r.stderr)
+        self.assertEqual(self.bash("parallel gzip ::: %s" % " ".join("v%d" % k for k in range(G.MAX_PARALLEL))).returncode, 0)
+        lines = "\\n".join("x%d" % k for k in range(G.MAX_XARGS))
+        r = self.bash("printf '%s\\nupgrade\\n' | xargs -I{} sh -c 'qargi {}'" % lines)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("more than", r.stderr)
+        self.assertEqual(self.bash("printf '%s\\n' | xargs -I{} sh -c 'echo {}'" % lines).returncode, 0)
+
+
+
+class ProgramTexts(HookCase):
+    """A program handed to an interpreter as text (perl -e and -E, ruby -e, python -c, an awk program, a sed script) runs commands and writes files that
+    the guard never judged: `perl -e 'system("qargi upgrade")'`, `awk 'BEGIN{system("git push")}'` and `sed 'w PROJ/x' f` were allowed. The program is
+    read from the whole command (the line is cut at every ; whatever the quotes): each command it runs (system, exec, backticks, qx, %x, a pipe open,
+    subprocess, os.system, awk's system() and pipes, sed's e) is judged as a string handed to a shell, and each file it writes, removes, makes, moves or
+    links (open for writing, unlink, File.write, shutil, pathlib, awk's print > FILE, sed's w) as the shell line that does the same. A program that runs
+    or writes something the guard cannot read (a variable, an interpolated string, code built at run time, sed's e of the pattern space) is refused; one
+    that runs and writes nothing is not, whatever the class."""
+    setUp, tearDown, call, table = RunRecord.setUp, RunRecord.tearDown, RunRecord.call, RunRecord.table
+    refused, allowed = SplitWriters.refused, SplitWriters.allowed
+
+    LEAD = ("perl -e 'system(\"qargi upgrade\")'", "perl -e 'print 1; system \"qargi upgrade\"'", "perl -E 'qx(qargi upgrade)'",
+            "perl -ne 'open(F, \"|qargi upgrade\"); print F $_' f", "perl -e 'open(my $f, \"-|\", \"qargi\", \"upgrade\")'", "perl -e 'exec qw(qargi upgrade)'",
+            "ruby -e 'system(\"qargi upgrade\")'", "ruby -e '%x(qargi upgrade)'", "ruby -e 'IO.popen(\"qargi upgrade\")'", "ruby -e 'Open3.capture2(\"qargi upgrade\")'",
+            "awk 'BEGIN{system(\"qargi upgrade\")}'", "awk '{print | \"qargi upgrade\"}' f", "gawk 'BEGIN{\"qargi upgrade\" | getline x}'",
+            "awk 'BEGIN { x = 1; system(\"qargi upgrade\") }'", "sed 'e qargi upgrade' f", "sed '1e qargi upgrade' f", "sed -n -e p -e 'e qargi upgrade' f",
+            "python3 -c 'import os; os.system(\"qargi upgrade\")'", "python3 -c 'import subprocess; subprocess.run([\"qargi\", \"upgrade\"])'",
+            "python3 -c 'from subprocess import run as r; r(\"qargi upgrade\", shell=True)'", "python3 -c 'import os; os.execvp(\"qargi\", [\"qargi\", \"upgrade\"])'",
+            "python3 -c 'import subprocess as sp\nsp.check_call([\"qargi\", \"upgrade\"], cwd=\"/tmp\")'", "python3 -Ic 'import os; os.popen(\"qargi upgrade\")'",
+            # the program is read whole, also where the plain cut of the line ends it early: in a group, a substitution, after a wrapper
+            "(perl -e 'print 1; system(\"qargi upgrade\")')", "x=$(perl -e 'print 1; system(\"qargi upgrade\")')", "{ awk 'BEGIN { x = 1; system(\"qargi upgrade\") }'; }",
+            "timeout 5 perl -e 'print 1; system(\"qargi upgrade\")'", "if sed -n 'p;e qargi upgrade' f; then :; fi",
+            # perl's -l and -0 take digits only when digits follow, and the cluster goes on after them; ruby's -l takes none
+            "perl -lne 'system(\"qargi upgrade\")' f", "perl -0777ne 'system(\"qargi upgrade\")' f", "perl -l012ne 'system(\"qargi upgrade\")' f",
+            "perl -0ne 'system(\"qargi upgrade\")' f", "perl -lane 'system(\"qargi upgrade\")' f", "perl -Cle 'system(\"qargi upgrade\")'",
+            "ruby -lne 'system(\"qargi upgrade\")' f", "ruby -W0 -e 'system(\"qargi upgrade\")'", "ruby -0777 -ne 'system(\"qargi upgrade\")' f")
+    PUSH = ("perl -e 'system(\"git\", \"push\")'", "python3 -c 'import subprocess as s; s.call([\"git\", \"push\"])'", "awk 'BEGIN{system(\"git push\")}'",
+            "ruby -e 'system \"git push\"'", "sed 'e git push' f", "perl -e 'open(P, \"git push |\")'")
+    WRITES = ("perl -e 'open(my $f, \">\", \"PROJ/x\")'", "perl -e 'unlink \"PROJ/SKILL.md\"'", "perl -MFile::Copy -e 'copy(\"a\", \"PROJ/x\")'",
+              "ruby -e 'File.write(\"PROJ/x\", \"1\")'", "ruby -e 'FileUtils.rm_rf(\"PROJ\")'", "sed 'w PROJ/x' f", "sed 's/a/b/w PROJ/x' f",
+              "awk 'BEGIN{print \"x\" > \"PROJ/x\"}'", "python3 -c 'open(\"PROJ/x\", \"w\").write(\"1\")'", "python3 -c 'import shutil; shutil.rmtree(\"PROJ\")'",
+              "python3 -c 'from pathlib import Path; Path(\"PROJ/x\").write_text(\"1\")'", "python3 -c 'import os; os.remove(\"PROJ/SKILL.md\")'",
+              "python3 -c 'import os\nwith open(\"PROJ/x\", mode=\"a\") as f: f.write(\"1\")'",
+              # a call among the arguments of another runs too
+              "python3 -c 'import subprocess; subprocess.run([\"true\"], stdout=open(\"PROJ/x\", \"w\"))'",
+              "ruby -e 'system(\"true\", out: File.open(\"PROJ/x\", \"w\"))'", "python3 -c 'import os; os.system(\"true\" if os.remove(\"PROJ/SKILL.md\") else \"true\")'")
+    UNREAD = ("perl -e 'system($ARGV[0])' x; sh y.sh", "awk '{system($0)}' f && bash -n y.sh", "python3 -c 'import importlib; importlib.import_module(\"os\").system(\"x\")'", "python3 -c 'from importlib import import_module as i; i(\"os\")'",
+              "python3 -c 'import pickle, sys; pickle.loads(sys.stdin.buffer.read())'", "sed -n '1, 3 e' f", "perl -e 'system($ARGV[0])' x", "perl -e 'my $c = \"qargi\"; system(\"$c upgrade\")'", "perl -e 'eval $ARGV[0]' x", "perl -e 'open(F, $ARGV[0])' x",
+              "perl -pe 's/x/$1/ee' f", "ruby -e 'system(ARGV[0])' x", "ruby -e 'eval(ARGV[0])' x", "ruby -e 'Kernel.send(:system, ARGV[0])' x",
+              "awk '{system($0)}' f", "awk '{print > $1}' f", "awk '{print | $2}' f", "sed 'e' f", "sed 's/x/y/e' f",
+              "python3 -c 'import os, sys; os.system(sys.argv[1])' x", "python3 -c 'import sys; open(sys.argv[1], \"w\")' x", "python3 -c 'exec(input())'",
+              "python3 -c \"$(cat prog.py)\"", "perl -e \"$(cat prog.pl)\"")
+    PLAIN = ("perl -ne 'print'", "perl -ne 'print' src/a.go", "perl -e 'print 1'", "perl -lane 'print $F[1]' src/a.go", "perl -pe 's/(\\d+)/$1*2/e' src/a.go",
+             "perl -ne 'print if /open|system/' src/a.go", "perl -e 'open(my $f, \"<\", \"src/a.go\"); print <$f>'", "perl -e 'print \"unlink\\n\"'",
+             "perl -le 'my %h = (open => 1); print $h{open}'", "ruby -e 'puts 1'", "ruby -ne 'print if /x/' src/a.go", "awk '{print $1}' src/a.go",
+             "awk -F: '{print $1 | \"sort\"}' src/a.go", "awk '$1 > 5 {print}' src/a.go", "awk '{ if ($1 > 5) print }' src/a.go", "awk '/a|b/ {print}' src/a.go",
+             "gawk 'BEGIN { \"date\" | getline d; print d }'", "awk '{print > \"/dev/stderr\"}' src/a.go", "awk -v n=2 'NR % n == 0' src/a.go",
+             "sed -n 'p' src/a.go", "sed 's/a/b/' src/a.go", "sed -e 's/a/b/g' src/a.go", "sed -n '/x/{p;q}' src/a.go", "sed '$!N;s/\\n/ /' src/a.go",
+             "sed -e :a -e '$!N;s/\\n//;ta' src/a.go", "sed 's|a|b|' src/a.go", "sed '/^#/d' src/a.go", "sed --sandbox 's/a/b/w x' src/a.go",
+             "sed -n '1, 3p' src/a.go", "sed -n '/BEGIN/, /END/p' src/a.go", "sed -n '1 , 3p' src/a.go", "sed -n '2,+1 p' src/a.go",
+             "python3 -c 'print(1)'", "python3 -c 'import sys; print(sys.version)'", "python3 -c 'import json, sys; json.dump({}, sys.stdout)'",
+             "python3 -c 'print(open(\"src/a.go\").read())'", "python3 -c 'import subprocess; print(subprocess.check_output([\"git\", \"status\"]))'",
+             "python3 -c 'import os; print(os.listdir(\".\"))'", "python3 -c 'import os.path; print(os.path.exists(\"x\"))'",
+             "python3 -c 'import importlib.metadata; print(importlib.metadata.version(\"PyYAML\"))'",
+             "python3 -c 'from importlib.metadata import version; print(version(\"PyYAML\"))'", "python3 -c 'import pickle; print(pickle.dumps(1))'")
+    CLONE = ("python3 -c 'open(\"src/x\", \"w\").write(\"1\")'", "perl -e 'unlink \"src/a.go\"'", "awk '{print > \"src/x\"}' src/a.go", "sed -n 'w src/x' src/a.go",
+             "ruby -e 'File.write(\"src/x\", \"1\")'", "python3 -c 'import os; os.mkdir(\"src/d\")'")
+    OUT = ("python3 -c 'open(\"@@/x\", \"w\").write(\"1\")'", "awk '{print > \"@@/x\"}' src/a.go", "sed -n 'w @@/x' src/a.go", "perl -e 'open(F, \">@@/x\")'")
+
+    def cmds(self, cmds):
+        return [c.replace("PROJ", os.path.join(self.proj, ".claude", "skills", "p")).replace("@@", self.out) for c in cmds]
+
+    def test_a_lead_verb_or_a_push_a_program_runs_is_refused(self):
+        for cls in (None, "read-only"):
+            wrong = [(c, r.stderr[:120]) for c, r in self.table(self.cmds(self.LEAD), cls=cls) if r.returncode != 2 or "qargi upgrade" not in r.stderr]
+            self.assertEqual(wrong, [], cls)
+            self.assertEqual(self.refused(self.cmds(self.PUSH), cls=cls), [], cls)
+
+    def test_a_write_into_a_skill_a_program_makes_is_refused(self):
+        for cls in (None, "read-only"):
+            wrong = [(c, r.stderr[:120]) for c, r in self.table(self.cmds(self.WRITES), cls=cls) if r.returncode != 2 or "protected location" not in r.stderr]
+            self.assertEqual(wrong, [], cls)
+
+    def test_a_program_that_runs_or_writes_what_the_guard_cannot_read_is_refused(self):
+        for cls in (None, "read-only"):
+            wrong = [(c, r.stderr[:120]) for c, r in self.table(self.cmds(self.UNREAD), cls=cls) if r.returncode != 2 or "cannot read" not in r.stderr and "substitution" not in r.stderr]
+            self.assertEqual(wrong, [], cls)
+
+    def test_a_program_that_runs_and_writes_nothing_is_allowed(self):
+        for cls in (None, "read-only"):
+            self.assertEqual(self.allowed(self.cmds(self.PLAIN), cls=cls), [], cls)
+
+    FED = ("awk 'BEGIN{print \"git push\" | \"sh\"}'", "awk '{print | \"sh\"}' cmds.txt", "gawk '{print |& \"bash\"}' cmds.txt",
+           "perl -e 'open(my $f, \"|-\", \"sh\") or die; print $f \"git push\\n\"'", "perl -e 'open(F, \"|sh\"); print F \"x\"'",
+           "python3 -c 'import os; os.popen(\"sh\", \"w\").write(\"qargi upgrade\")'",
+           "python3 -c 'import subprocess; subprocess.run([\"bash\"], input=\"qargi upgrade\", text=True)'",
+           "python3 -c 'import subprocess; subprocess.Popen([\"sh\"], stdin=subprocess.PIPE)'", "ruby -e 'IO.popen(\"sh\", \"w\") { |f| f.puts \"qargi upgrade\" }'",
+           "ruby -e 'Open3.capture2(\"sh\", stdin_data: \"qargi upgrade\")'", "ruby -e 'open(\"|sh\", \"w\") { |f| f.puts \"x\" }'")
+    FED_OK = ("awk '{print | \"sort -u\"}' f", "perl -e 'open(F, \"|-\", \"sort\"); print F 1'", "python3 -c 'import os; os.popen(\"sort\", \"w\")'",
+              "python3 -c 'import subprocess; subprocess.run([\"sort\"], input=\"b\", text=True)'",
+              "python3 -c 'import subprocess; subprocess.run([\"ls\"], stdin=subprocess.DEVNULL)'", "ruby -e 'IO.popen(\"sort\", \"w\") { |f| f.puts 1 }'",
+              "perl -e 'open(F, \"ls |\"); print <F>'")
+
+    def test_a_sed_delimiter_inside_a_bracket_expression_does_not_end_the_regular_expression(self):
+        """GNU sed (busybox's and BSD's too) ends an address or the pattern of s at its delimiter outside a bracket expression only: `sed -n '/[/]/p'` prints
+        the lines that hold a slash. The guard ended the address at the slash inside [/], read ] as a command it did not know and refused the script as one it
+        could not read. A bracket is read as GNU sed reads it (a ] first in it is a member, a [:class:] form holds its own ]); the replacement of s and y's
+        sets hold none. A script whose bracket a sed that does not know the forms would end elsewhere, around a delimiter, is still refused, and a command
+        after the regular expression is judged as before."""
+        ok = ("sed -n '/[/]/p' src/a.go", "sed 's/[/]/x/' src/a.go", "sed -n '\\,[,],p' src/a.go", "sed -n '/[]/]/p' src/a.go", "sed -n '/[^/]/p' src/a.go",
+              "sed -n '/a/,/[/]/p' src/a.go", "sed -n '/[/w x/]/p' src/a.go", "sed -n '/[[:space:]]/p' src/a.go", "sed 's/[[:space:]]\\+/ /g' src/a.go",
+              "sed 'y/[/]/' src/a.go", "sed -n '\\[a[p' src/a.go")
+        for cls in (None, "read-only"):
+            self.assertEqual(self.allowed(self.cmds(ok), cls=cls), [], cls)
+        bad = ("sed -n '/[/p' src/a.go", "sed 's/a/[/]/' src/a.go", "sed -n '/[[:alpha:]/]/p' src/a.go", "sed -n '/[[:x:][]/w x/]/p' src/a.go",
+               "sed -n '/[[.-.]/]/p' src/a.go")
+        self.assertEqual(self.refused(self.cmds(bad)), [])
+        self.assertEqual(self.refused(self.cmds(("sed -n '/[/]/w PROJ/x' src/a.go", "sed '/[/]/e qargi upgrade' src/a.go", "sed 's/[/]/x/w PROJ/x' src/a.go"))), [])
+
+    def test_a_shell_a_program_writes_its_commands_into_is_refused(self):
+        """A program that writes into the standard input of a command it runs (awk's print | CMD, perl's open of |- or |CMD, python's os.popen(CMD, "w") and
+        subprocess with input= or stdin=, ruby's IO.popen(CMD, "w") and Open3) hands CMD a text the guard does not read: CMD was judged alone, so a shell
+        there ran what the program wrote, as `echo 'git push' | sh` does, which is refused. CMD is judged as fed by a program the guard cannot read: a shell
+        there is refused, and `print | "sort -u"` stays allowed."""
+        for cls in (None, "read-only"):
+            self.assertEqual(self.refused(self.cmds(self.FED), cls=cls), [], cls)
+            self.assertEqual(self.allowed(self.cmds(self.FED_OK), cls=cls), [], cls)
+
+    def test_under_the_read_only_class_a_program_writes_out_only(self):
+        self.assertEqual(self.refused(self.cmds(self.CLONE)), [])
+        self.assertEqual(self.allowed(self.cmds(self.OUT)), [])
+        with open(os.path.join(self.run_dir, "ability"), "w") as f:
+            f.write("build\n")
+        self.assertEqual(self.allowed(self.cmds(self.CLONE + self.OUT), cls=None), [])
 
 
 class GitPathspecs(HookCase):

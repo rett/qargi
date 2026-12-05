@@ -2,6 +2,7 @@
 """qargi export / import: offline, with a fake ant, real gpg in a throwaway home and scripted terminal answers."""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import fcntl, hashlib, io, json, os, shutil, stat, subprocess, sys, tarfile, tempfile, unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "bin", "qargi")
@@ -932,6 +933,51 @@ class Hostile(Env):
         p = os.path.join(self.t, "junk")
         self.write(p, "not an archive")
         self.assertNotEqual(self.dry(p).returncode, 0)
+
+
+class WriteFile(unittest.TestCase):
+    """transfer.write_file, the writer of every file an import stores: synced before the rename, and a write that fails leaves the file as it was and no
+    temporary file."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, os.path.join(ROOT, "lib"))
+        import transfer
+        cls.X = transfer
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d, True)
+        self.f = os.path.join(self.d, "f.json")
+        with open(self.f, "wb") as f:
+            f.write(b"old\n")
+
+    def test_the_new_file_is_synced_before_it_is_renamed(self):
+        calls, fsync, replace = [], os.fsync, os.replace
+        with mock.patch("os.fsync", side_effect=lambda fd: (calls.append("fsync"), fsync(fd))[1]), \
+                mock.patch("os.replace", side_effect=lambda a, b: (calls.append("replace"), replace(a, b))[1]):
+            self.X.write_file(self.f, b"new\n")
+        self.assertEqual(calls, ["fsync", "replace"])
+        self.assertEqual(rd(self.f), "new\n")
+
+    def test_a_write_that_fails_leaves_the_file_as_it_was_and_no_temporary_file(self):
+        import resource
+        soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (1024, hard))   # python ignores SIGXFSZ: the write past the limit fails with EFBIG
+        try:
+            with self.assertRaises(OSError):
+                self.X.write_file(self.f, b"x" * 4096)
+        finally:
+            resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
+        self.assertEqual(rd(self.f), "old\n")
+        self.assertEqual(os.listdir(self.d), ["f.json"])
+
+    def test_a_sync_that_fails_leaves_the_file_as_it_was_and_no_temporary_file(self):
+        with mock.patch("os.fsync", side_effect=OSError(28, "No space left on device")):
+            with self.assertRaises(OSError):
+                self.X.write_file(self.f, b"new\n")
+        self.assertEqual(rd(self.f), "old\n")
+        self.assertEqual(os.listdir(self.d), ["f.json"])
 
 
 if __name__ == "__main__":

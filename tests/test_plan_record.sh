@@ -74,7 +74,7 @@ before=$(find "$PLANS" -type f 2>/dev/null | sort | md5sum)
 $F finish fa --dry-run >"$T/do" 2>&1; dt=$(tok < "$T/do")
 [ -n "$dt" ] && [ ! -e "$PLANS/$dt.json" ] && [ "$before" = "$(find "$PLANS" -type f 2>/dev/null | sort | md5sum)" ] && ok "feature finish --dry-run keeps no record" || no "finish dry run: $dt"
 ft=$($F finish fa | tok)
-chk "$ft" "feature finish" "fin:fa" "project:name branch:ref head:sha develop:sha keep:label delete-merged:label origin-branch:sha push:label proof:sha"
+chk "$ft" "feature finish" "fin:fa" "project:name branch:ref head:sha develop:sha keep:label delete-merged:label origin-branch:sha push:label proof:sha push-dest:name"
 [ "$ft" = "$dt" ] && [ "$(jq -r '.lines | map(.value) | .[1]' "$PLANS/$ft.json")" = feature/fa ] && ok "the dry run's token is the plain plan's, and the branch line holds the branch" || no "finish: $ft $dt"
 # a finish that was cut off: its plan is the record, one line
 fh=$(git -C "$R" rev-parse feature/fa); dv=$(git -C "$R" rev-parse develop)
@@ -92,14 +92,14 @@ $REL plan 0.2.0 --date 2026-03-04 --dry-run >"$T/do" 2>&1; dt=$(tok < "$T/do")
 [ ! -e "$PLANS/$dt.json" ] && ok "release plan --dry-run keeps no record of its own" || no "release plan dry run: $dt"
 $REL plan 0.2.0 --date 2026-03-04 >"$T/do" 2>&1; ct=$(tok < "$T/do")
 [ -n "$ct" ] || no "(setup) release plan: $(cat "$T/do")"
-chk "$ct" "release plan" "rel:0.2.0" "project:name kind:label version:name date:label keep:label allow-empty:label branch:ref base:ref head:sha master:sha second:ref steps:label start-plan:sha fix-paths:path"
+chk "$ct" "release plan" "rel:0.2.0" "project:name kind:label version:name date:label keep:label allow-empty:label branch:ref base:ref head:sha master:sha second:ref steps:label start-plan:sha fix-paths:path push-dest:name"
 st=$(jq -r '.lines[] | select(.label == "start-plan") | .value' "$PLANS/$ct.json")
 chk "$st" "release start" "rel:0.2.0" "project:name kind:label branch:ref base:ref head:sha version:name date:label files:path" "release start (planned by the cut)"
 [ "$(jq -r '[.lines[] | select(.label == "files") | .value] | join(",")' "$PLANS/$st.json")" = "CHANGELOG.md,VERSION" ] && ok "the files of the start are one entry each" || no "start files: $(jq -c '.lines' "$PLANS/$st.json")"
 $REL plan 0.2.0 --date 2026-03-04 --plan "$ct" --approved "go ahead" >/dev/null 2>&1; $REL start 0.2.0 --plan "$ct" >/dev/null 2>&1
 git -C "$R" rev-parse -q --verify refs/heads/release/0.2.0 >/dev/null || no "(setup) the cut did not start the release: $($REL status 0.2.0 2>&1)"
 pt=$($REL push 0.2.0 | tok)
-chk "$pt" "release push" "rel:0.2.0" "project:name branch:ref head:sha"
+chk "$pt" "release push" "rel:0.2.0" "project:name branch:ref head:sha push-dest:name"
 git -C "$R" push -q origin release/0.2.0 2>/dev/null
 mkproj relj
 $REL verify 0.3.0 >/dev/null 2>&1

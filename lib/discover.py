@@ -18,11 +18,12 @@ Every pack declares the providers that can use it (compatible_providers: runtime
 say so (its compatible_providers); install takes it from there, from --compatible LIST, or asks. recommend leaves out, with a note, an
 entry whose declaration the project's provider is not on, and install refuses it for a project it does not fit.
 """
-import getpass, glob, json, os, re, subprocess, sys, tempfile, urllib.parse
+import errno, getpass, glob, json, os, re, subprocess, sys, tempfile, urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import paths as P  # noqa: E402  where the data lives
 import packs_compat as C  # noqa: E402  whether a project's provider can use a pack
+import linker  # noqa: E402  renameat2, the rename that does not replace
 import packs_render as PR  # noqa: E402  the checked writer (write_whole)
 import procenv as PE  # noqa: E402  the time stamp
 from procenv import die  # noqa: E402
@@ -65,6 +66,102 @@ def write_or_die(path, data, edited=()):
         PR.write_whole(os.path.realpath(path), data)
     except OSError as e:
         die("cannot write %s: %s; it is unchanged%s" % (path, e.strerror or e, "; edited before it: " + ", ".join(edited) if edited else ""))
+
+
+def draft_refused(path, compat):
+    die("%s is already there and is not the draft discover writes (edited by hand since, or another file): it is left as it is and nothing "
+        "was written. Import it with: qargi tool import %s --compatible %s; or move it aside to get a new draft" % (path, path, compat))
+
+
+def kept_draft(path, draft, compat):
+    """True when the draft discover writes (draft, text) is at path already: nothing is written then. False when nothing is there. Anything else
+    (a draft edited by hand since discover wrote it, or another file) stops the install, naming path, and is left as it is."""
+    if not os.path.lexists(path):
+        return False
+    same = False
+    if os.path.isfile(path):   # a regular file (a link to one is followed, as the write follows it): a pipe or a directory is never read
+        try:
+            with open(path, "rb") as f:
+                same = f.read(len(draft.encode("utf-8")) + 1) == draft.encode("utf-8")
+        except OSError:
+            pass
+    if not same:
+        draft_refused(path, compat)
+    return True
+
+
+AT_FDCWD = -100   # renameat2's "relative to the current directory" (the paths given to it are absolute)
+UNSUPPORTED = (errno.EPERM, errno.EOPNOTSUPP, errno.EINVAL, errno.ENOSYS)   # a file system without the call (exFAT, FAT and some FUSE or network
+#                                                                            mounts refuse a hard link with EPERM), not a refusal of this write
+
+
+def create_new(path, data):
+    """Create path, which must not exist (O_CREAT|O_EXCL never follows a link and fails when anything is there), and write and sync data (bytes)
+    into it. A write that fails removes the file it created (if it is still the one at path) and raises."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o666)
+    try:
+        view = memoryview(data)
+        while view:
+            view = view[os.write(fd, view):]
+        os.fsync(fd)
+    except OSError:
+        try:
+            if os.path.samestat(os.fstat(fd), os.lstat(path)):
+                os.unlink(path)
+        except OSError:
+            pass
+        raise
+    finally:
+        os.close(fd)
+
+
+def publish_new_draft(path, draft, compat):
+    """Write the draft (text) where nothing is: a temporary file .qargi-*.tmp beside path, written, flushed and synced (the mode open would give a new
+    file), then published at path in a way that fails when something is there by then (a draft an editor saved meanwhile stays and stops the
+    install, named), the first of these the file system supports:
+      - renamed to path with renameat2(RENAME_NOREPLACE): atomic, path is the whole draft or nothing;
+      - linked to path (os.link): atomic too;
+      - (no hard links and no such rename, as on exFAT) path created with O_CREAT|O_EXCL and the draft written into it: it still never
+        replaces anything, but it is not atomic: until the write is done path holds part of the draft (a write that fails removes it).
+    The temporary name is removed whatever happens. A write that fails stops the install with the reason, and path is as it was."""
+    path = os.path.abspath(path)
+    data = draft.encode("utf-8")
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(prefix=".qargi-", suffix=".tmp", dir=os.path.dirname(path))
+        with os.fdopen(fd, "wb") as fh:
+            mask = os.umask(0)
+            os.umask(mask)
+            os.fchmod(fh.fileno(), 0o666 & ~mask)
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        try:
+            renamed = linker.renameat2(AT_FDCWD, tmp, path, 1)   # 1: RENAME_NOREPLACE
+        except OSError as e:
+            if e.errno not in UNSUPPORTED:
+                raise
+            renamed = None
+        if renamed:
+            tmp = None   # it is path now
+            return
+        try:
+            os.link(tmp, path)
+            return
+        except OSError as e:
+            if e.errno not in UNSUPPORTED:
+                raise
+        create_new(path, data)
+    except FileExistsError:
+        draft_refused(path, compat)
+    except OSError as e:
+        die("cannot write %s: %s; it is unchanged" % (path, e.strerror or e))
+    finally:
+        if tmp is not None:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
 
 
 QARGI = os.path.join(ROOT, "bin", "qargi")
@@ -534,9 +631,13 @@ def cmd_install(args):
         else:
             if not inst.get("tools"):
                 out = os.path.join(os.getcwd(), name + ".tool.json")
-                write_or_die(out, json.dumps({"name": name, "url": inst.get("url", ""), "vault_ids": [], "tools": {"REPLACE_WITH_A_TOOL_NAME": "always_ask"}}, indent=2))
+                draft = json.dumps({"name": name, "url": inst.get("url", ""), "vault_ids": [], "tools": {"REPLACE_WITH_A_TOOL_NAME": "always_ask"}}, indent=2)
+                compat = pick_compat(e, opts, asking=False) or "LIST"
+                kept = kept_draft(out, draft, compat)
+                if not kept:
+                    publish_new_draft(out, draft, compat)
                 print("\nqargi does not know which tools this server exposes, and a tool pack must list them, each with a policy.")
-                print("Wrote a draft: %s" % out)
+                print(("Kept the draft already there (the one discover writes, unchanged): %s" if kept else "Wrote a draft: %s") % out)
                 print("Edit it (the server's tool names; write-like tools stay always_ask; credentials are vault ids, never secrets), then:")
                 print("  qargi tool import %s --compatible %s" % (out, pick_compat(e, opts, asking=False) or "LIST"))
                 print("  qargi tool link %s --scope S [--project P] [--role R]" % name)

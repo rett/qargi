@@ -92,7 +92,7 @@ plain=$($F finish fa 2>&1); pt=$(tok <<<"$plain")
 # the marshal lease is renewed by a verb of the lead once a third of it has passed: with the clock ten minutes on, a plain verb would write the record, a dry run must not
 fclock=$(( $(date +%s) + 600 ))
 dry env QARGI_MARSHAL_NOW=$fclock $F finish fa --dry-run
-[ "$rc" = 0 ] && [ "$(lastline)" = "dry-run: 0 would refuse; nothing was changed" ] && [ "$s0" = "$s1" ] && grep -q "^invalidated by: project, branch, head, develop, keep, delete-merged, origin-branch, push, proof$" "$T/do" && grep -q "^not fetched: origin is asked with ls-remote" "$T/do" \
+[ "$rc" = 0 ] && [ "$(lastline)" = "dry-run: 0 would refuse; nothing was changed" ] && [ "$s0" = "$s1" ] && grep -q "^invalidated by: project, branch, head, develop, keep, delete-merged, origin-branch, push, proof, push-dest$" "$T/do" && grep -q "^not fetched: origin is asked with ls-remote" "$T/do" \
   && ok "feature finish --dry-run: the plan, what invalidates it, 0 would refuse, exit 0; the lease is not renewed and nothing is fetched or changed" || no "finish dry run: rc=$rc $(cat "$T/do" "$T/de")"
 s0=$(snap); env QARGI_MARSHAL_NOW=$fclock $F finish fa >/dev/null 2>&1; [ "$s0" != "$(snap)" ] && ok "(control) the same moment, without --dry-run, renews the lease: the snapshot does see a write" || no "(control) the plain finish plan left the snapshot as it was"
 [ "$(tok < "$T/do")" = "$pt" ] && ok "the token of the dry run is the plain plan's" || no "finish dry token: $(tok < "$T/do") against $pt"

@@ -205,8 +205,11 @@ fi
 # --- 5. the queue of the whole-suite runs: one slot for each user, first in, first out (lib/suite_queue.py)
 # A tiny fake suite: it says it started (its pid, one line of FAKE_STARTS), then waits, bounded, for the file FAKE_GO. No fixed sleep decides what the test sees: it polls for
 # the lines and the files the runs write.
+# QW: the bound, in seconds, of every wait of this part (the polls, reap and the fake suites, which also end once the test's directory is gone). A loaded host can take
+# long to start a verb, so the bound is generous; only a failure waits that long.
+QW=300
 SQ="python3 -I ${DA%/bin/qargi}/lib/suite_queue.py"
-printf '#!/bin/bash\necho "$$" >> "$FAKE_STARTS"\n for _ in $(seq 1500); do [ -e "$FAKE_GO" ] && break; sleep 0.02; done\n' > "$T/fake.sh"
+printf '#!/bin/bash\necho "$$" >> "$FAKE_STARTS"\nend=$((SECONDS + %s))\nwhile [ ! -e "$FAKE_GO" ] && [ -d "${FAKE_GO%%/*}" ] && [ "$SECONDS" -lt "$end" ]; do sleep 0.02; done\n' "$QW" > "$T/fake.sh"
 setcmd "bash $T/fake.sh"
 nstarts() { if [ -f "$T/starts" ]; then wc -l < "$T/starts"; else echo 0; fi; }
 started() { [ "$(nstarts)" -ge "$1" ]; }
@@ -214,18 +217,18 @@ qstatus() { $SQ status --state "$T/s" --json; }
 waited_for() { qstatus | jq -e --argjson n "$1" '.waiting[0].waiting_seconds >= $n' >/dev/null 2>&1; }       # the first waiter has waited N seconds, by the queue's own clock
 no_waiters() { [ "$(qstatus | jq '.waiting | length')" = 0 ]; }
 reap() { # PID: waits, bounded, for a background verb; its status in rc_ (KILLED when it had to be stopped)
-  local i
-  for i in $(seq 1200); do kill -0 "$1" 2>/dev/null || break; sleep 0.05; done
+  local end=$((SECONDS + QW))
+  while kill -0 "$1" 2>/dev/null && [ "$SECONDS" -lt "$end" ]; do sleep 0.05; done
   if kill -0 "$1" 2>/dev/null; then kill -9 "$1" 2>/dev/null; rc_=KILLED; else wait "$1"; rc_=$?; fi
 }
 for n in qa qb qc qd; do $F start $n >/dev/null 2>&1; task "i$n"; $F merge $n "agent/i$n" >/dev/null 2>&1; done
 rm -f "$T/starts" "$T/go"
 FAKE_STARTS=$T/starts FAKE_GO=$T/go $F verify qa > "$T/qa.out" 2>&1 & pa=$!
-wait_until 'started 1' 30 && ok "the first verify's suite is running" || no "the first suite did not start: $(cat "$T/qa.out")"
+wait_until 'started 1' "$QW" && ok "the first verify's suite is running" || no "the first suite did not start: $(cat "$T/qa.out")"
 FAKE_STARTS=$T/starts FAKE_GO=$T/go $F verify qb > "$T/qb.out" 2>&1 & pb=$!
 on_line() { grep -q '^qargi: suite queue: position 1, holder is app feature verify qa (running ' "$T/qb.out"; }
-wait_until on_line 30 && ok "a second verify, started while the first's suite runs, waits and prints the holder and its place" || no "no queue line: $(cat "$T/qb.out")"
-wait_until 'waited_for 4' 30 && ok "it has waited four seconds by the queue's clock" || no "no waiter: $(qstatus)"
+wait_until on_line "$QW" && ok "a second verify, started while the first's suite runs, waits and prints the holder and its place" || no "no queue line: $(cat "$T/qb.out")"
+wait_until 'waited_for 4' "$QW" && ok "it has waited four seconds by the queue's clock" || no "no waiter: $(qstatus)"
 [ "$(cat "$T/s/busy/app.verify.qb.pid" 2>/dev/null)" = "$pb" ] && ok "its busy mark stands while it waits (a second verify of this name is seen, a compact is not safe)" || no "no busy mark of the waiting verify: $(ls "$T/s/busy" 2>&1)"
 doc=$(qstatus)
 { [ "$(nstarts)" = 1 ] && jq -e --argjson p "$pa" '.state == "held" and .holder.pid == $p and .holder.project == "app" and .holder.verb == "feature verify" and .holder.name == "qa" and (.waiting | length) == 1
@@ -249,7 +252,7 @@ jq -e '.queue_wait_s | type == "number"' <<<"$(hq '.[] | select(.name == "qb")')
 # --queue-wait: the bound ends the wait with a refusal and records nothing
 rm -f "$T/starts" "$T/go"
 FAKE_STARTS=$T/starts FAKE_GO=$T/go $F verify qc > "$T/qc.out" 2>&1 & pc=$!
-wait_until 'started 1' 30 || no "the holder did not start: $(cat "$T/qc.out")"
+wait_until 'started 1' "$QW" || no "the holder did not start: $(cat "$T/qc.out")"
 nh=$(hq 'length')
 out=$($F verify qd --queue-wait 0 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q '"code":"suite-queue-busy"' <<<"$out" && grep -q '"exit":1' <<<"$out" && grep -q '"verb":"feature verify"' <<<"$out" \
@@ -269,20 +272,20 @@ $F verify qd >/dev/null 2>&1
 # a waiter that is killed leaves nothing in the way; a holder that is killed leaves no stale lock, but its suite is still running, so the slot stays taken until that suite ends
 rm -f "$T/starts" "$T/go"
 FAKE_STARTS=$T/starts FAKE_GO=$T/go $F verify qa > "$T/qa.out" 2>&1 & pa=$!
-wait_until 'started 1' 30 || no "the holder did not start: $(cat "$T/qa.out")"
+wait_until 'started 1' "$QW" || no "the holder did not start: $(cat "$T/qa.out")"
 FAKE_STARTS=$T/starts FAKE_GO=$T/go $F verify qb > "$T/qb.out" 2>&1 & pb=$!
-wait_until on_line 30 || no "no queue line: $(cat "$T/qb.out")"
+wait_until on_line "$QW" || no "no queue line: $(cat "$T/qb.out")"
 kill -9 "$pb"; wait "$pb" 2>/dev/null
-wait_until no_waiters 30 && ok "a waiter killed with SIGKILL is no longer in the queue" || no "the dead waiter stays: $(qstatus)"
+wait_until no_waiters "$QW" && ok "a waiter killed with SIGKILL is no longer in the queue" || no "the dead waiter stays: $(qstatus)"
 kill -9 "$pa"; wait "$pa" 2>/dev/null
 FAKE_STARTS=$T/starts FAKE_GO=$T/go $F verify qc > "$T/qc.out" 2>&1 & pc=$!
 on_gone() { grep -q '^qargi: suite queue: position 1, holder is app feature verify qa, whose verb is gone' "$T/qc.out"; }
-wait_until on_gone 30 && ok "a holder killed with SIGKILL: its suite still runs, so the next verify waits, and the line says whose verb is gone" || no "no line for a killed holder: $(cat "$T/qc.out")"
+wait_until on_gone "$QW" && ok "a holder killed with SIGKILL: its suite still runs, so the next verify waits, and the line says whose verb is gone" || no "no line for a killed holder: $(cat "$T/qc.out")"
 { [ "$(nstarts)" = 1 ] && jq -e '.state == "held" and .holder == null and (.waiting | length) == 1 and .waiting[0].name == "qc"' <<<"$(qstatus)" >/dev/null; } && ok "nothing overlaps: the second suite has not started, and the queue shows the lock held with its waiter" || no "orphaned holder: starts=$(nstarts) $(qstatus)"
 touch "$T/go"; reap "$pc"
 { [ "$rc_" = 0 ] && [ "$(nstarts)" = 2 ] && grep -q '^full suite: pass' "$T/qc.out"; } && ok "the slot is free when the orphaned suite has ended, and the waiter then runs and passes" || no "qc rc=$rc_ starts=$(nstarts): $(cat "$T/qc.out")"
 fake_alive() { local p; while read -r p; do kill -0 "$p" 2>/dev/null && return 0; done < "$T/starts"; return 1; }
-wait_until '! fake_alive' 30 && ok "no fake suite is left running" || no "a fake suite is still running"
+wait_until '! fake_alive' "$QW" && ok "no fake suite is left running" || no "a fake suite is still running"
 # two verifies of one name: the second waits for the slot, and the first has read the log, the gate list and the reports of its suite (history entry, record of the branch) before the
 # slot is let go, because the second rewrites them as soon as it holds it. The suite of the second says, when it starts, what it finds: the entries of the history of this name, and
 # whether the record of the branch is there.
@@ -292,17 +295,18 @@ $F start qe >/dev/null 2>&1; task iqe; $F merge qe agent/iqe >/dev/null 2>&1
   echo 'echo "$$" >> "$FAKE_STARTS"'
   echo '{ jq -s "[.[] | select(.name == \"qe\")] | length" "$FAKE_HIST"; [ ! -f "$FAKE_REC" ] || echo record; } >> "$FAKE_SEEN"'
   echo 'echo "FAIL the check of qe"'
-  echo 'for _ in $(seq 1500); do [ -e "$FAKE_GO" ] && break; sleep 0.02; done'
+  echo 'end=$((SECONDS + '"$QW"'))'
+  echo 'while [ ! -e "$FAKE_GO" ] && [ -d "${FAKE_GO%/*}" ] && [ "$SECONDS" -lt "$end" ]; do sleep 0.02; done'
   echo 'exit 1'
 } > "$T/fake2.sh"
 setcmd "bash $T/fake2.sh"
 rm -f "$T/starts" "$T/go" "$T/seen"
 export FAKE_STARTS=$T/starts FAKE_GO=$T/go FAKE_HIST=$HF FAKE_SEEN=$T/seen FAKE_REC=$T/s/releases/app-feature_qe.json
 $F verify qe > "$T/qe1.out" 2>&1 & pe1=$!
-wait_until 'started 1' 30 || no "the first verify of qe did not start: $(cat "$T/qe1.out")"
+wait_until 'started 1' "$QW" || no "the first verify of qe did not start: $(cat "$T/qe1.out")"
 $F verify qe > "$T/qe2.out" 2>&1 & pe2=$!
 on_line_qe() { grep -q '^qargi: suite queue: position 1, holder is app feature verify qe (running ' "$T/qe2.out"; }
-wait_until on_line_qe 30 || no "the second verify of qe did not wait: $(cat "$T/qe2.out")"
+wait_until on_line_qe "$QW" || no "the second verify of qe did not wait: $(cat "$T/qe2.out")"
 touch "$T/go"
 reap "$pe1"; r1=$rc_; reap "$pe2"; r2=$rc_
 unset FAKE_STARTS FAKE_GO FAKE_HIST FAKE_SEEN FAKE_REC
@@ -314,10 +318,10 @@ setcmd "bash $T/fake.sh"
 # a tests/run.sh below a run of the queue (qargi suite run -- ...) is named by the queue, not warned about as another suite in the repository (the one that no queue holds is, above)
 if [ -d /proc/$$ ]; then
   mkdir -p "$R/sleeper2/tests"
-  printf '#!/bin/bash\n for _ in $(seq 1500); do [ -e "%s" ] && break; sleep 0.02; done\n' "$T/stop2" > "$R/sleeper2/tests/run.sh"
+  printf '#!/bin/bash\nend=$((SECONDS + %s))\nwhile [ ! -e "%s" ] && [ -d "%s" ] && [ "$SECONDS" -lt "$end" ]; do sleep 0.02; done\n' "$QW" "$T/stop2" "$T" > "$R/sleeper2/tests/run.sh"
   (cd "$R/sleeper2" && exec "$DA" suite run -- bash tests/run.sh) & qpid=$!
   held_by_run() { qstatus | jq -e '.holder.verb == "suite run"' >/dev/null; }
-  wait_until held_by_run 30 || no "the suite run did not take the slot: $(qstatus)"
+  wait_until held_by_run "$QW" || no "the suite run did not take the slot: $(qstatus)"
   out=$($F verify qd --queue-wait 0 2>&1); rc=$?
   { [ $rc = 1 ] && grep -q 'qargi: refused \[suite-queue-busy\] the suite queue is busy: app suite run bash run.sh holds the slot' <<<"$out" && [ "$(warns "$out")" = 0 ]; } \
     && ok "a tests/run.sh below a run of the queue is named by the queue (suite run bash run.sh) and not warned about" || no "queued run.sh: rc=$rc $out"

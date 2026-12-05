@@ -568,6 +568,14 @@ class AgentStates(Fixture):
         self.assertEqual(self.stored()["projects"]["fixproj"]["members"], {"forge": []})
         self.assertIsNone(RC.stale_members("fixproj", self.state))
 
+    def test_a_list_keeps_the_mode_of_a_stored_file(self):
+        self.qargi("agent", "add", "forge", "--project", "fixproj")
+        write_states(self.state, "fixproj", "2026-01-01T00:00:00Z", {})
+        os.chmod(self.states, 0o640)
+        self.assertEqual(self.qargi("agent", "list", "--project", "fixproj").returncode, 0)
+        self.assertEqual(self.stored()["projects"]["fixproj"]["members"], {"forge": []})
+        self.assertEqual(oct(os.stat(self.states).st_mode & 0o777), "0o640", "a file that is there keeps its mode")
+
     def test_a_list_of_one_project_keeps_the_reading_of_the_others(self):
         self.qargi("agent", "add", "forge", "--project", "fixproj")
         write_states(self.state, "elsewhere", "2026-01-01T00:00:00Z", {"old": ["STALE"]})

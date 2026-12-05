@@ -46,7 +46,8 @@ resource, provider}). It is stored under NAME; when that slot holds another prov
 project, and projects differ in provider), under "resource/provider/NAME". A record that lacks its resource or its provider is
 nobody's: it accepts nothing (the skill shows as not accepted, `acceptance` and `unaccept` say so), and is left as it is.
 
-Settings files are only ever read. accepted.json is written atomically (temporary file, then rename), mode 600. `store` refuses in a
+Settings files are only ever read. accepted.json is written atomically (temporary file, then rename): a new one mode 600, a rewrite
+with the owner, group, mode and access ACL of the file it replaces (or refused before anything is replaced). `store` refuses in a
 member run (a directory `qargi local prepare` made, at or above the working directory) and writes only <conf>/packs/accepted.json,
 the configuration directory being the environment's (paths.conf(), as the shell's DA_CONF): another FILE is refused.
 """
@@ -580,10 +581,12 @@ def read_for_write(path):
 
 
 def write_atomic(path, data):
-    """accepted.json whole, mode 600, through the checked writer of the packs scripts (packs_render.write_whole); a failed write leaves it as it was."""
+    """accepted.json whole, through the checked writer of the packs scripts (packs_render.write_whole); a failed write leaves it as it was. It is
+    never a fresh file on purpose: a rewrite keeps the owner, group, mode and extended attributes (the access ACL among them) of the file it
+    replaces, as a write in place would, or is refused before anything is replaced (keep); a new file is mode 600."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     try:
-        packs_render.write_whole(path, json.dumps(data, indent=2, sort_keys=True) + "\n", 0o600, keep=False)   # replaced whole, as it always was
+        packs_render.write_whole(path, json.dumps(data, indent=2, sort_keys=True) + "\n", None if os.path.exists(path) else 0o600)
     except OSError as e:
         die("cannot write %s: %s; it is unchanged" % (path, e.strerror or e))
 

@@ -61,6 +61,27 @@ command at a time, so it refuses to `export` (or `declare -x`, `readonly`) `GIT_
 `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY` or `GIT_COMMON_DIR`, and a `git -c` or `git config` of `core.worktree`: give
 the place to the command. The guard reads the text of a command and is a best-effort check, not a sandbox.
 
+A command line that a program hands a shell is judged as the string of `sh -c` is: the value of an option such as
+`split --filter`, `tar -I` or `--to-command` (and `I` or `F` in the old-style first word, `tar xIf PROG a.tar`), `PAGER`,
+`EDITOR`, `VISUAL`, `BROWSER`, `GIT_PAGER`, `GIT_EDITOR`, `GIT_SSH_COMMAND` and `PROMPT_COMMAND` set in front of a
+program or with `export`, `BASH_ENV` and `ENV` (the file a starting shell sources), the value of an `alias`,
+`less +!CMD`, the words `parallel` joins with the values of its sources put in (with no command each value is the
+command; a value that its input or a file gives is read as a variable the line does not set, and refused where it is
+the command, in a shell's string, or where an interpreter such as `sed` or `perl` reads its options, its program or
+its script; after the `--` that ends the options of a program and script written out it is a file name, so
+`parallel sed -n 1p -- {} :::: list` runs; the replacement strings `--plus`, `--rpl` and the like define are refused), and the `-c` string of a shell behind `xargs -I` with each line the
+command shows on its input in place of the replacement string. More than 256 combinations of `parallel`'s values, or
+more than 200 distinct replacement values (input lines, a repeated line counted once) into `xargs -I`, are refused
+rather than read in part.
+
+A program handed to an interpreter as text (`perl -e`, `ruby -e`, `python -c`, an `awk` program, a `sed` script) is
+read for the commands it runs (`system`, backticks, a pipe, `subprocess`, awk's `system()` and `|`, sed's `e`), each
+judged in the same way (a command the program writes into, such as awk's `print | "sh"`, as one fed by text the guard
+cannot read, so a shell there is refused), and for the files it writes or removes (`open` for writing, `unlink`, `shutil`, awk's
+`print > FILE`, sed's `w`), each judged as the shell command that does the same. When such a command or file is not
+written out in the program (a variable, an interpolated string, code the program builds), the program is refused; a
+program that runs and writes nothing, such as `awk '{print $1}'`, is not.
+
 It also makes review read-only as a
 rule rather than a missing tool: a member that only reviews names its class in the hook
 command of its definition, and `qargi local prepare --role review` records the role
