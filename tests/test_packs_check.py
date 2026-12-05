@@ -1231,6 +1231,15 @@ class ReviewParity(unittest.TestCase):
         got = lines("tool", "tool-external")
         self.assertEqual([ln for ln in got if ln.startswith(("endpoint:", "vault bindings:", "tool listing:"))],
                          ["endpoint: https://mcp.example.net/external", "vault bindings: vlt_one, vlt_two", "tool listing: none recorded"])
+        # a binding that is no vault id may be a credential in the wrong field: named by its index, its value never printed
+        got = lines("tool", "tool-badvault")
+        self.assertIn("vault bindings: #1 (not a vault id; its value is not shown)", got)
+        self.assertFalse([ln for ln in got if "notavault" in ln], got)
+        self.assertEqual(C.tool_facts({"url": "https://x.example/", "vault_ids": ["vlt_a1", "sk-ant-0123", 7, "vlt_b\n"]}, None)[1],
+                         "vault bindings: vlt_a1, #2 (not a vault id; its value is not shown), #3 (not a vault id; its value is not shown), "
+                         "#4 (not a vault id; its value is not shown)")
+        self.assertEqual(C.tool_facts({"vault_ids": "sk-ant-0123"}, None)[1], "vault bindings: not a list of vault ids (its value is not shown)")
+        got = lines("tool", "tool-external")
         self.assertEqual([ln.split(",")[0] for ln in got if "tool-unlisted-unattended" in ln],
                          ["FAIL: [tool-unlisted-unattended] tools.get_item: its policy is auto",
                           "FAIL: [tool-unlisted-unattended] tools.search: its policy is always_allow"])

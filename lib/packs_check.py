@@ -853,15 +853,21 @@ def shown_value(v):
     return esc(v) if isinstance(v, str) else json.dumps(v, ensure_ascii=True)
 
 
+def vault_id(x):
+    """True when X is a vault id (vlt_ and letters and digits), the one form of a binding a review prints."""
+    return isinstance(x, str) and re.fullmatch(r"vlt_[A-Za-z0-9]+", x) is not None
+
+
 def tool_facts(d, tl):
-    """What a person approves a tool pack for, one line each: the endpoint, every vault binding, and whether a tool listing is recorded."""
+    """What a person approves a tool pack for, one line each: the endpoint, every vault binding, and whether a tool listing is recorded. A binding
+    that is not a vault id may be a credential put in the wrong field: it is named by its index, and its value is never printed."""
     v = d.get("vault_ids")
-    if v is None or v == []:
+    if v is None or v is False or v == []:
         bindings = "none"
     elif isinstance(v, list):
-        bindings = ", ".join(shown_value(x) for x in v)
+        bindings = ", ".join(x if vault_id(x) else "#%d (not a vault id; its value is not shown)" % i for i, x in enumerate(v, 1))
     else:
-        bindings = shown_value(v)
+        bindings = "not a list of vault ids (its value is not shown)"
     if tl is None:
         listing = "none recorded"
     elif tl is BAD:
