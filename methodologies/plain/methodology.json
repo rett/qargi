@@ -57,6 +57,10 @@
       "env": "section"
     },
     {
+      "src": "CLAUDE.md",
+      "dest": "CLAUDE.md"
+    },
+    {
       "src": "artifacts/.gitkeep",
       "dest": "artifacts/.gitkeep"
     },

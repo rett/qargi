@@ -190,8 +190,9 @@ sum=$(sed -n '/^file VERSION:$/,/^$/p' <<<"$out" | sed -n 's/^  | //p' | sha256s
 grep -q "\"dest\": \"VERSION\"" <<<"$out" && grep -q "\"sha256\": \"$sum\"" <<<"$out" && ok "L: the sha256 in the basis the token covers is that of the content shown" || no "L sha: $sum"
 $DA project adopt lam --show --approved go >/dev/null 2>&1; [ $? = 2 ] && ok "L: --show with --approved is a usage error" || no "L show approved"
 $DA project adopt lam --plan "$tok" --approved go >/dev/null 2>&1 || no "L apply"
-c=$(git -C "$Lb" show agent/adopt-gitflow:CLAUDE.md); k=$(git -C "$Lb" show agent/adopt-gitflow:CHANGELOG.md)
-grep -q 'entry as the next numbered item under `Next`, in the same commit\.' <<<"$c" && ! grep -q 'Unreleased' <<<"$c" && grep -q '^## Next$' <<<"$k" && ! grep -q 'Unreleased' <<<"$k" && ok "L: the CLAUDE.md written says where entries go from the stored headings" || no "L claude: $c"
+c=$(git -C "$Lb" show agent/adopt-gitflow:AGENTS.md); k=$(git -C "$Lb" show agent/adopt-gitflow:CHANGELOG.md)
+grep -q 'entry as the next numbered item under `Next`, in the same commit\.' <<<"$c" && ! grep -q 'Unreleased' <<<"$c" && grep -q '^## Next$' <<<"$k" && ! grep -q 'Unreleased' <<<"$k" \
+  && [ "$(git -C "$Lb" show agent/adopt-gitflow:CLAUDE.md)" = "@AGENTS.md" ] && ok "L: the AGENTS.md written says where entries go from the stored headings, and CLAUDE.md imports it" || no "L agents: $c"
 jq 'del(.release)' "$T/c/projects/lam.json" > "$T/lam.json" && mv "$T/lam.json" "$T/c/projects/lam.json"
 M2=$T/m2; git init -q -b main "$M2"; printf '# Mu\n' > "$M2/README.md"; git -C "$M2" add -A; git -C "$M2" commit -q -m first
 attach mu "$M2"; out=$($DA project adopt mu --show 2>&1)
@@ -205,13 +206,25 @@ grep -q "the repository's own instructions (adopt edits no existing file):" <<<"
 $DA project adopt lcc --plan "$tok" --approved go >/dev/null 2>&1 || no "L apply lcc"
 a=$(git -C "$Lc" show agent/adopt-gitflow:AGENTS.md)
 grep -q '^## Development environment$' <<<"$a" && ! grep -q 'Instructions for coding agents' <<<"$a" && [ "$(git -C "$Lc" show agent/adopt-gitflow:CLAUDE.md)" = "$(printf '# Mine\n\nmy rules')" ] && ok "L: that AGENTS.md is the environment section only, and CLAUDE.md is as it was" || no "L agents: $a"
+# a methodology whose AGENTS.md has a section after the environment section: beside a CLAUDE.md of its own, adopt writes the environment section and stops at the next heading
+Tm=$T/c/methodologies/tailed; mkdir -p "$Tm"; cp -r "${DA%/bin/qargi}/methodologies/gitflow/scaffold" "$Tm/scaffold"
+jq '.name = "tailed"' "${DA%/bin/qargi}/methodologies/gitflow/methodology.json" > "$Tm/methodology.json"
+printf '\n## After the environment\n\n- a rule of the methodology\n' >> "$Tm/scaffold/AGENTS.md"
+Lt=$T/lt; git init -q -b main "$Lt"; printf '# Mine\n\nmy rules\n' > "$Lt/CLAUDE.md"; git -C "$Lt" add -A; git -C "$Lt" commit -q -m first
+attach ltt "$Lt"; out=$($DA project adopt ltt --methodology tailed 2>&1); tok=$(tokof "$out")
+$DA project adopt ltt --methodology tailed --plan "$tok" --approved go >/dev/null 2>&1 || no "L apply ltt: $out"
+a=$(git -C "$Lt" show agent/adopt-tailed:AGENTS.md 2>&1)
+grep -q '^## Development environment$' <<<"$a" && grep -q '^- Tests: ' <<<"$a" && ! grep -q 'After the environment\|a rule of the methodology' <<<"$a" \
+  && ok "L: the environment section written beside an own CLAUDE.md ends at the next heading; a later section is not written" || no "L tailed agents: $a"
 # an AGENTS.md of its own, CLAUDE.md missing / both present
 Ld=$T/ld; git init -q -b main "$Ld"; printf '# Mine\n\n## Development environment\n\nmake bootstrap\n' > "$Ld/AGENTS.md"; git -C "$Ld" add -A; git -C "$Ld" commit -q -m first
 attach ldd "$Ld"; out=$($DA project adopt ldd 2>&1)
 grep -q "    - AGENTS.md: exists and is not edited; adopt writes CLAUDE.md, which imports it (@AGENTS.md)" <<<"$out" && ! grep -q "import line" <<<"$out" && ok "L: an AGENTS.md of its own is named, and the CLAUDE.md written imports it" || no "L agents only: $out"
+grep -q '    - AGENTS.md: the gitflow rules reach agents through CONTRIBUTING.md (its Branches and Changes sections), not this AGENTS.md: point to CONTRIBUTING.md from it if agents should follow them$' <<<"$out" \
+  && ok "L: and the plan says the methodology's rules reach agents through CONTRIBUTING.md" || no "L agents only, rules pointer: $out"
 Le=$T/le; git init -q -b main "$Le"; printf '# A\n' > "$Le/AGENTS.md"; printf '@AGENTS.md\n' > "$Le/CLAUDE.md"; git -C "$Le" add -A; git -C "$Le" commit -q -m first
 attach lee "$Le"; out=$($DA project adopt lee 2>&1)
-grep -q "    - AGENTS.md, CLAUDE.md: both exist: adopt writes neither and edits neither" <<<"$out" && ! grep -q "import line" <<<"$out" && ok "L: with both present adopt says it writes neither, and an existing import line is not asked for" || no "L both: $out"
+grep -q "    - AGENTS.md, CLAUDE.md: both exist: adopt writes neither and edits neither" <<<"$out" && ! grep -q "import line" <<<"$out" && ! grep -q "reach agents through" <<<"$out" && ok "L: with both present adopt says it writes neither, and an existing import line is not asked for" || no "L both: $out"
 out=$($DA project adopt alpha 2>&1); ! grep -q "own instructions" <<<"$out" && ok "L: a repository with neither file gets no instructions list" || no "L neither: $out"
 
 # --- O: accepted deviations (methodology_accepted, the lead's): apart from the open gaps, left out of what adopt writes, and a gone gap says so ---
@@ -266,7 +279,8 @@ jq '.gates = [{name:"lint",command:"make lint",tier:"feature"},{name:"unit",comm
 out=$($DA project adopt gdemo 2>&1); tok=$(tokof "$out")
 $DA project adopt gdemo --plan "$tok" --approved go >/dev/null 2>&1 || no "gates: apply: $out"
 sh_() { git -C "$Gd" show "agent/adopt-gitflow:$1"; }
-for f in AGENTS.md CLAUDE.md CONTRIBUTING.md; do
+[ "$(sh_ CLAUDE.md)" = "@AGENTS.md" ] && ok "gates: CLAUDE.md is the import of AGENTS.md alone" || no "gates CLAUDE.md: $(sh_ CLAUDE.md)"
+for f in AGENTS.md CONTRIBUTING.md; do
   sh_ "$f" | grep -qx '  - `lint` (feature): `make lint`' && sh_ "$f" | grep -qx '  - `unit` (feature): `make check`' && sh_ "$f" | grep -qx '  - `pack` (release): `make pack`' && ! sh_ "$f" | grep -q 'make test' && ok "gates: $f lists the declared gates in order" || no "gates $f: $(sh_ "$f" | grep -n 'gate\|make')"
 done
 wf=$(sh_ .github/workflows/test.yml)
