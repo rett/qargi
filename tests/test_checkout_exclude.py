@@ -582,6 +582,42 @@ class Engine(Base):
         self.assertFalse(os.path.lexists(os.path.join(self.repo, ".rt", "agents", esc)))
         self.assertEqual(self.lines(), ["# mine", "build/", "/.rt/agents/a.md", "/.rt/agents/b.md", "/.rt/agents/c\\*d.md"])
 
+    def test_a_failed_link_that_changed_nothing_gives_back_the_exact_bytes(self):
+        mine = b"/.rt/agents/a.md\n!/.rt/agents/a.md\n# owner\n/x\n/x\nbuild/"   # a negation after the line, a duplicate, no last newline
+        with open(self.x, "wb") as f:
+            f.write(mine)
+        os.environ["QARGI_TEST_FAULT"] = "after-entry-2"
+        rc, out, err = self.go("link", self.link("entry-symlinks"))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("put back; nothing was changed", err)
+        self.assertEqual(raw(self.x), mine)
+
+    def test_an_unlink_stopped_half_way_keeps_the_lines_of_the_links_left(self):
+        rc, out, err = self.go("link", self.link("entry-symlinks"))
+        self.assertEqual(rc, 0, err)
+        os.environ["QARGI_TEST_FAULT"] = "after-entry-1,rollback"
+        rc, out, err = self.go("unlink", self.link("entry-symlinks"))
+        self.assertEqual(rc, 1, out)
+        left = sorted(n for n in os.listdir(os.path.join(self.repo, ".rt", "agents")))
+        self.assertEqual(len(left), 2, left)
+        self.assertEqual(sorted(self.lines()[2:]), sorted("/.rt/agents/" + n.replace("*", "\\*") for n in left))
+        self.assertEqual(untracked(self.repo), [], "the links still there stay hidden")
+
+    def test_a_line_another_worktree_still_needs_stays(self):
+        wt = os.path.join(self.t, "wt")
+        git(self.repo, "worktree", "add", "-q", wt)
+        for co in (self.repo, wt):
+            rc, out, err = self.go("link", self.link("dir-symlink", checkout=co))
+            self.assertEqual(rc, 0, err)
+        self.assertEqual(self.lines(), ["# mine", "build/", "/.rt/agents"])
+        rc, out, err = self.go("unlink", self.link("dir-symlink", checkout=wt))
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.lines(), ["# mine", "build/", "/.rt/agents"], "the main work tree's link still needs it")
+        self.assertEqual(untracked(self.repo), [])
+        rc, out, err = self.go("unlink", self.link("dir-symlink"))
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.lines(), ["# mine", "build/"])
+
     def test_scope_user_writes_no_line(self):
         home = os.path.join(self.t, "home")
         os.makedirs(home)

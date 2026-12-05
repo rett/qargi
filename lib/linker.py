@@ -47,8 +47,10 @@ file. Nothing is ever deleted except a symbolic link this tool made.
 The exclude file. Each path a link writes in a checkout (dir-symlink: the link, and the backup while there is one; entry-symlinks: each
 entry; copy: each copy and the manifest) gets its own exact line of the exclude file git reads for the checkout, through lib/checkout_exclude.py (anchored, escaped, the
 owner's lines kept; a linked worktree writes its repository's file). The plan shows the lines it adds and the lines it takes out (those
-of the paths it removes: the entries a link drops, everything an unlink removes). Apply edits the file first, so a stop never leaves a
-file of qargi's that git status shows, and puts it back as it was when the act fails with the checkout as it found it. A path the
+of the paths it removes: the entries a link drops, everything an unlink removes). Apply adds lines before it changes the checkout, so
+a stop never leaves a file of qargi's that git status shows, and takes a line out only once its path no longer holds what qargi made;
+when the act fails with the checkout as it found it, the file gets back its exact bytes. All worktrees of a repository read one
+exclude file: a line another worktree still needs is kept. A path the
 repository tracks is refused in the plan with checkout-tracked-conflict, and again before the edit, so nothing is written over it.
 The temporary names an apply makes beside what it changes (.qargi-link.PID, .qargi-unlink.PID, .qargi-manifest.PID, .qargi-old.PID.N,
 .qargi-copy.PID.N) have their exact lines while it runs: they are added with the others and taken out once the names are gone, and a
@@ -1326,25 +1328,42 @@ def footprint(pfd, lk):
         return None
 
 
-def drop_temps(facts, path, added, tlines):
-    """Take out the lines this apply added for its temporary names, except those of names still there (a stop left them; the message
-    names them, and the line keeps git status quiet until they are removed)."""
-    gone = [line for line in added if line in tlines and not os.path.lexists(os.path.join(facts["checkout"], tlines[line]))]
+def still_ours(facts, lk, rel):
+    """True when the path rel (relative to the checkout) still holds what this link made: its line must stay. dir-symlink: the link to the
+    source, or the backup while it is there; entry-symlinks: a link of ours; copy: anything there (a copy cannot be told from an edit
+    without hashing it, so the line stays)."""
+    p = os.path.join(facts["checkout"], rel)
+    if lk.mode == "dir-symlink":
+        return linked(p, lk.source) if rel == facts["rel"] else os.path.lexists(p)
+    if lk.mode == "entry-symlinks":
+        return os.path.islink(p) and is_own(lk, facts["link"], os.readlink(p))
+    return os.path.lexists(p)
+
+
+def finish(facts, lk, where, change, tlines, glines, done):
+    """After the act, take out the lines whose paths are gone: those of the paths the act removes (all of them when it is done, else
+    each one that no longer holds what qargi made) and those of the temporary names this apply added that are not there (a name a stop
+    left keeps its line until it is removed). The lines of a path another work tree still has stay (checkout_exclude.edit_tx). The
+    lines taken out."""
+    gone = [line for line, rel in glines.items() if done or not still_ours(facts, lk, rel)]
+    gone += [line for line in change.added if line in tlines and not os.path.lexists(os.path.join(facts["checkout"], tlines[line]))]
     if not gone:
-        return
+        return []
     try:
-        checkout_exclude.edit(path, remove=gone)
+        return checkout_exclude.edit_tx(where, remove=gone).removed
     except checkout_exclude.Failure as e:
-        print("qargi: note: the lines of the temporary names %s stay in %s (%s); they hide nothing" % (", ".join(gone), path, e), file=sys.stderr)
+        print("qargi: note: the lines %s stay in %s (%s)" % (", ".join(gone), where, e), file=sys.stderr)
+        return []
 
 
 def apply_planned(verb, lk, facts):
     """Act on facts, a plan that was just made and approved (the caller has checked its token). A caller that applies several links under
-    one token (qargi project link) plans them all, checks the one token, then calls this for each. The exclude file is changed first, in
-    one locked edit: the lines of the paths the act makes or keeps are added (a path the repository tracks is refused there, before any
-    write), the lines of the paths it removes go. A failed act that left the checkout as it found it puts the exclude file back as it was
-    (the lines it added go, the ones it removed come back); a failed act that changed the checkout keeps them, and the same command run
-    again finishes it."""
+    one token (qargi project link) plans them all, checks the one token, then calls this for each. The exclude file is changed in two
+    locked edits around the act: before it, the lines of the paths the act makes or keeps, and of its temporary names, are added (a path
+    the repository tracks is refused there, before any write); after it, the lines of the paths it removed go, once those paths are
+    gone (finish). A failed act that left the checkout as it found it puts the exclude file back to its exact bytes from before the
+    first edit (checkout_exclude.restore); a failed act that changed the checkout keeps the lines of what is still there, and the same
+    command run again finishes it."""
     hold()
     try:
         pfd = open_parent(facts["checkout"], lk.parts[:-1], create=verb == "link" and facts["state"] == "absent")
@@ -1352,36 +1371,37 @@ def apply_planned(verb, lk, facts):
         die("%s; nothing was changed" % e)
     add, gone = exclude_paths(facts, lk)
     temps = [t for t in temp_paths(facts, lk) if checkout_exclude.has_line(t)] if add or gone else []
-    path, added, removed, tlines = None, [], [], {}
+    where, change, tlines, glines = None, checkout_exclude.Change(), {}, {}
     try:
         if add or gone:
             try:
                 checkout_exclude.check(facts["checkout"], add, verb="%s %s" % (lk.words["cli"], verb), project=lk.project)
-                path, lines = checkout_exclude.lines_of(facts["checkout"], add + temps + gone)
-                if path:
+                where, lines = checkout_exclude.lines_of(facts["checkout"], add + temps + gone)
+                if where:
                     k = len(add) + len(temps)
-                    tlines = dict(zip(lines[len(add):k], temps))
-                    added, removed = checkout_exclude.edit(path, add=lines[:k], remove=lines[k:])
+                    tlines, glines = dict(zip(lines[len(add):k], temps)), dict(zip(lines[k:], gone))
+                    change = checkout_exclude.edit_tx(where, add=lines[:k])
             except checkout_exclude.Failure as e:
                 die("%s; nothing was changed" % e)
-        before = footprint(pfd, lk) if added or removed else None
+        before = footprint(pfd, lk) if where else None
         try:
             _mode(lk)[2](verb, facts, lk, pfd)
         except BaseException:
             if before is not None and footprint(pfd, lk) == before:
                 try:
-                    checkout_exclude.edit(path, add=removed, remove=added)
+                    checkout_exclude.restore(where, change)
                 except checkout_exclude.Failure as e:
-                    print("qargi: note: the exclude file %s was not put back as it was (%s): lines added %s, lines removed %s" % (
-                        path, e, ", ".join(added) or "none", ", ".join(removed) or "none"), file=sys.stderr)
-            else:
-                drop_temps(facts, path, added, tlines)
+                    print("qargi: note: the exclude file %s was not put back as it was (%s): lines added %s" % (
+                        where, e, ", ".join(change.added) or "none"), file=sys.stderr)
+            elif where:
+                finish(facts, lk, where, change, tlines, glines, done=False)
             raise
-        drop_temps(facts, path, added, tlines)
+        removed = finish(facts, lk, where, change, tlines, glines, done=True) if where else []
     finally:
         os.close(pfd)
-    added = [a for a in added if a not in tlines]
+    added = [a for a in change.added if a not in tlines]
+    removed = [r for r in removed if r not in tlines]
     if added:
-        say("excluded: %d line%s added to %s" % (len(added), "" if len(added) == 1 else "s", path))
+        say("excluded: %d line%s added to %s" % (len(added), "" if len(added) == 1 else "s", where))
     if removed:
-        say("excluded: %d line%s taken out of %s" % (len(removed), "" if len(removed) == 1 else "s", path))
+        say("excluded: %d line%s taken out of %s" % (len(removed), "" if len(removed) == 1 else "s", where))

@@ -214,7 +214,7 @@ tok=$(ulplan)
 out=$(QARGI_TEST_FAULT=after-aside ul --plan "$tok" --approved x 2>&1); rc=$?
 [ "$rc" != 0 ] && grep -q "The link is in place and nothing was changed" <<<"$out" && [ "$(readlink "$S")" = "$D/.claude/skills" ] && same_as_snapshot "$bk" && nostray \
   && ok "unlink: a stop after the link was moved aside puts it back" || no "unlink after-aside: rc=$rc $out; $(ls -A "$R/.claude")"
-[ "$(grep -c -x "/.claude/skills" "$X")" = 1 ] && ok "unlink: and the line it took out first comes back" || no "unlink after-aside exclude: $(cat "$X")"
+[ "$(grep -c -x "/.claude/skills" "$X")" = 1 ] && ok "unlink: and its line stays, as the link does" || no "unlink after-aside exclude: $(cat "$X")"
 out=$(QARGI_TEST_FAULT=after-aside,rollback ul --plan "$tok" --approved x 2>&1); rc=$?
 [ "$rc" != 0 ] && grep -q "your skills are in $bk" <<<"$out" && grep -q "it is at $R/.claude/.qargi-unlink\.[0-9]* and $S does not exist" <<<"$out" && ! grep -q "nothing was changed" <<<"$out" \
   && [ ! -e "$S" ] && [ ! -L "$S" ] && [ -n "$(strays)" ] && same_as_snapshot "$bk" \

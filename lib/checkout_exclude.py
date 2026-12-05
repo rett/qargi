@@ -14,7 +14,11 @@ takes that line out again when it removes the file. This module is the one place
              character, an empty, . or .. part, or a first part .git has no line (a caller defect, ValueError)
   add        the missing lines are appended; every other line of the file stays as it is, byte for byte, and a line already there is
              not written twice (a second add changes nothing, not even the file's time)
-  remove     every line equal to one of the paths' lines goes; the rest stays as it is
+  remove     every line equal to one of the paths' lines goes, unless the path is there in another work tree of the repository (all
+             of them read the one file: a link another worktree still has keeps the line it needs); the rest stays as it is. The
+             decision is made under the file's lock, from the worktree list git keeps
+  restore    a writer whose act failed with nothing changed puts the file back to the exact bytes it had before its edit (order,
+             duplicates, a missing last newline), when no one else wrote the file since; otherwise it takes out only the lines it added
   tracked    a path the repository tracks (the path itself, or a file below it) cannot be hidden: add refuses it with
              checkout-tracked-conflict (exit 1) before anything is written, and so does check, which a writer calls before it writes
              the file itself
@@ -374,43 +378,109 @@ def _replace(dfd, fd, data):
         raise
 
 
-def edit(where, add=(), remove=()):
-    """Append the lines of add that are missing and drop every line equal to one of remove, in the exclude file of where (a Where), under
-    its lock. (added, removed): the lines that were appended and the lines that were dropped. The file is rewritten only when it changes."""
-    add = [a for a in dict.fromkeys(add) if a not in set(remove)]
-    if not add and not remove:
-        return [], []
+def path_of(line):
+    """The path, relative to the top of the work tree, that a line made by line_of matches: the inverse of line_of."""
+    out, i, body = [], 0, line[1:] if line.startswith("/") else line
+    while i < len(body):
+        if body[i] == "\\" and i + 1 < len(body):
+            i += 1
+        out.append(body[i])
+        i += 1
+    return "".join(out)
+
+
+def other_trees(where):
+    """The tops of the other work trees of where's repository (git worktree list), read whole."""
+    rc, out, _ = run(where.top, "worktree", "list", "--porcelain", "-z")
+    if rc != 0:
+        raise Failure("git cannot list the work trees of %s" % where.top)
+    tops = [os.fsdecode(f[len(b"worktree "):]) for f in out.split(b"\0") if f.startswith(b"worktree ")]
+    return [t for t in tops if os.path.realpath(t) != where.top]
+
+
+class Change:
+    """What one edit did: the lines added and removed, and the file's bytes before and after (None: the file was not there)."""
+
+    def __init__(self, added=(), removed=(), before=None, after=None):
+        self.added, self.removed, self.before, self.after = list(added), list(removed), before, after
+
+
+def _locked(where, create, act):
+    """Run act(dfd, fd, data) under the exclude file's lock; None when the file (or info/) is absent and create is false."""
     try:
-        dfd = _info(where, create=bool(add))
+        dfd = _info(where, create=create)
         if dfd is None:
-            return [], []
+            return None
         try:
-            fd = _open_locked(dfd, where, create=bool(add))
+            fd = _open_locked(dfd, where, create=create)
             if fd is None:
-                return [], []
+                return None
             try:
-                data = _read(fd, where)
-                lines = data.split(b"\n")
-                drop = {os.fsencode(r) for r in remove}
-                gone = [os.fsdecode(l) for l in lines if l in drop]
-                kept = [l for l in lines if l not in drop]
-                have = set(kept)
-                new = [a for a in add if os.fsencode(a) not in have]
-                if not new and not gone:
-                    return [], []
-                text = b"\n".join(kept)
-                if new:
-                    if text and not text.endswith(b"\n"):
-                        text += b"\n"
-                    text += b"".join(os.fsencode(a) + b"\n" for a in new)
-                _replace(dfd, fd, text)
-                return new, list(dict.fromkeys(gone))
+                return act(dfd, fd, _read(fd, where))
             finally:
                 os.close(fd)
         finally:
             os.close(dfd)
     except OSError as e:
         raise Failure("cannot change %s: %s" % (where, e.strerror or e))
+
+
+def edit_tx(where, add=(), remove=()):
+    """Append the lines of add that are missing and drop every line equal to one of remove, in the exclude file of where (a Where), under
+    its lock; a line whose path is there in another work tree of the repository is not dropped. The Change, with the bytes before and
+    after; the file is rewritten only when it changes."""
+    add = [a for a in dict.fromkeys(add) if a not in set(remove)]
+    if not add and not remove:
+        return Change()
+
+    def act(dfd, fd, data):
+        lines = data.split(b"\n")
+        drop = {os.fsencode(r) for r in remove}
+        if drop & set(lines):
+            others = other_trees(where)
+            drop = {d for d in drop if not any(os.path.lexists(os.path.join(t, path_of(os.fsdecode(d)))) for t in others)}
+        gone = [os.fsdecode(l) for l in lines if l in drop]
+        kept = [l for l in lines if l not in drop]
+        have = set(kept)
+        new = [a for a in add if os.fsencode(a) not in have]
+        if not new and not gone:
+            return Change(before=data, after=data)
+        text = b"\n".join(kept)
+        if new:
+            if text and not text.endswith(b"\n"):
+                text += b"\n"
+            text += b"".join(os.fsencode(a) + b"\n" for a in new)
+        _replace(dfd, fd, text)
+        return Change(new, list(dict.fromkeys(gone)), data, text)
+
+    return _locked(where, bool(add), act) or Change()
+
+
+def edit(where, add=(), remove=()):
+    """edit_tx as (added, removed)."""
+    c = edit_tx(where, add, remove)
+    return c.added, c.removed
+
+
+def restore(where, change):
+    """Undo change, under the lock: the exact bytes from before it when the file still holds what change wrote (True); otherwise, as
+    someone else wrote it since, only the lines change added come out (False). An exclude file change made was absent before is left
+    empty rather than removed."""
+    if not change.added and not change.removed:
+        return True
+
+    def act(dfd, fd, data):
+        if data == change.after:
+            _replace(dfd, fd, change.before or b"")
+            return True
+        lines = data.split(b"\n")
+        others = other_trees(where)
+        drop = {os.fsencode(a) for a in change.added if not any(os.path.lexists(os.path.join(t, path_of(a))) for t in others)}
+        _replace(dfd, fd, b"\n".join(l for l in lines if l not in drop))
+        return False
+
+    done = _locked(where, False, act)
+    return True if done is None else done
 
 
 def lines_of(checkout, rels):
