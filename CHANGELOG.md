@@ -8,6 +8,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 - The repository's own `CLAUDE.md` is the `@AGENTS.md` import alone: its lines on where rules live, the skills and the generated manual page are in `AGENTS.md` under "Working on qargi", where every runtime reads them, and its copy of the suite command is dropped for the one in the Development environment section.
+- The descriptions of the `qargi-session` and `qargi-flow` skills say only when to load them and what they get done, in about two thirds of the words; the steps stay in the skills.
 
 ### Fixed
 - The description of the `qargi-provision` skill names its resources `PROJECT-ROLE` and `PROJECT-deployment-ROLE` in place of `<project>-<role>`, text a reader of skill metadata takes for a tag.
