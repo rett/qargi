@@ -862,11 +862,11 @@ compares them with that page.
 ### research-host-not-listed
 
 - Rule: Research and discovery reach only the hosts their source lists, at every hop.
-- Why: a redirect or a link to another host would send the request where nobody reviewed; the destination is checked before the request is made, so a host that is not listed receives none.
+- Why: a redirect or a link to another host would send the request where nobody reviewed; the destination is checked before the request is made, so a host that is not listed receives none, and the refusal does not print that host, which is text the source chose.
 - Exit 1, live.
-- Fields: `verb` (verb), `source` (name), `host` (name).
-- Message: `{verb}: the source {source} does not list the host {host}; no request was made to it`
-- Next, for a lead: qargi discover sources lists each source with its hosts; the sections that needed this host stay unknown, and a source gains a host only by an edit of its entry that the owner reviews
+- Fields: `verb` (verb), `source` (name).
+- Message: `{verb}: a redirect or a link of the source {source} leads to a host it does not list; no request was made to that host`
+- Next, for a lead: qargi discover sources lists each source with its hosts; the sections that needed the other host stay unknown, and a source gains a host only by an edit of its entry that the owner reviews
 - Printed at 1 site; the catalogue lists them.
 
 ### research-address-refused
