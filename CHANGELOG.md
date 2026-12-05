@@ -8,6 +8,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 - The `plain` methodology's scaffold adds `CLAUDE.md`, the one line `@AGENTS.md`, so `qargi project new --methodology plain` writes six files and every runtime reads the same instructions; `project adopt` keeps a `CLAUDE.md` the repository already has. Its `AGENTS.md` puts the rules before the Development environment section, so the `AGENTS.md` adopt writes beside a repository's own `CLAUDE.md` is that section alone, as documented, where it carried the rules too.
+- The `gitflow` methodology's `CLAUDE.md` is the one line `@AGENTS.md`, and its commands and rules (the git-flow branches, the changelog entry, no private names) moved to `AGENTS.md`, before the Development environment section, where every runtime reads them. The scaffold's `README.md` names no branch a release goes to and links the Branches section of `CONTRIBUTING.md` instead, where it said a release branch is merged into `develop` through a pull request.
 
 ## [0.3.20] - 2026-12-05
 

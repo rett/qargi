@@ -17,4 +17,4 @@ The declared gates, run in order; stop at the first failure:
 
 ## Releases
 
-Work happens on short-lived branches; a release branch collects them and is merged into `develop` through a pull request, then into `master` and tagged. See `CONTRIBUTING.md`.
+How work becomes a release, which branch each pull request goes to and how a release is tagged: see [Branches in CONTRIBUTING.md](CONTRIBUTING.md#branches).
