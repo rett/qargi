@@ -8815,6 +8815,26 @@ class StartedPrograms(HookCase):
         wrong = [(c, r.stderr[:160]) for c, r in self.table(ok) if r.returncode != 0]
         self.assertEqual(wrong, [])
 
+    def test_a_value_parallel_reads_from_its_input_is_judged_where_an_interpreter_takes_it(self):
+        """A value its input or a file gives was refused anywhere in an interpreter's line, so `parallel sed -n 1p -- {} :::: list`, which prints the first
+        line of each file named, was refused although the program and the script are written out and `--` makes the value a file name. It is refused only
+        where it can be the program or its text: the program word, a word before it, a word before the `--` that ends the interpreter's options (it may be
+        an option such as -e or -i), the program text after that `--` (awk's and sed's first operand), and the script of perl, ruby or python given no -e or
+        -c; and wherever a shell's or eval's line holds it, as before."""
+        ok = ("parallel sed -n 1p -- {} :::: paths.txt", "cat f | parallel sed -n 1p -- {}", "parallel -q awk '{print $1}' -- {} :::: f", "parallel perl -ne print -- {} :::: f",
+              "parallel -j4 sed -e s/a/b/ -- {} :::: f", "parallel -q python3 -c 'print(1)' -- {} :::: f", "parallel awk -f prog.awk -- {} :::: f",
+              "parallel sed -n 1p -- {} x.txt :::: f", "parallel -I @@ sed -n 1p -- @@ :::: f", "parallel sed -n 1p -- :::: f", "parallel 'sed -n 1p' -- {} :::: f",
+              "parallel perl -e 'print -- 1' {} :::: f")
+        wrong = [(c, r.stderr[:160]) for c, r in self.table(ok) if r.returncode != 0]
+        self.assertEqual(wrong, [])
+        bad = ("parallel sed -n 1p {} :::: f", "parallel sed -n 1p :::: f", "parallel sed {} -- x :::: f", "parallel sed -n -- {} x :::: f", "parallel awk -- {} x :::: f",
+               "parallel sed -f {} -- x :::: f", "parallel sed -e {} -- x :::: f", "parallel perl -- {} :::: f", "parallel perl -n -- {} :::: f",
+               "cat f | parallel python3 -- {}", "parallel ruby -- {} :::: f", "parallel env X={} perl -ne print -- f :::: f", "parallel -q perl -e 'print -- 1' {} :::: f",
+               "parallel awk '{print $1}' -- {} :::: f", "parallel python3 -c 'print(1)' -- {} :::: f", "parallel sed -n 1p -- 'a;{}' :::: f", "parallel sed -n '{= s/a/b/ =}' -- {} :::: f", "parallel {} -n 1p -- x :::: f", "parallel sh -c 'sed -n 1p -- \"$1\"' _ {} :::: f",
+               "parallel sed -i s/a/b/ -- {} :::: f", "parallel sed -n --expression={} -- x :::: f", "parallel sed -n 1p -- {} :::: f; parallel perl -e {} :::: f")
+        wrong = [(c, r.stderr[:120]) for c, r in self.table(bad) if r.returncode != 2]
+        self.assertEqual(wrong, [])
+
     def test_the_readings_of_parallel_and_xargs_are_bounded(self):
         """Every combination of the values of parallel's sources is a reading, and every line xargs -I puts into a shell's -c string: past MAX_PARALLEL
         combinations, or MAX_XARGS lines, the command is refused, since the values past a cut would not be read (they were read as an unknown value, or

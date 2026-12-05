@@ -5209,7 +5209,7 @@ def split_file(words):
     return dests[0] if len(dests) == 1 else "*"
 
 
-def parallel_readings(template, between, after):
+def parallel_readings(template, between, after, template_words=None):
     """The command lines GNU parallel runs for the template (its words joined) with its options between and the words after it (:::, :::+ VALUES; ::::,
     ::::+ FILES): each combination of the values of the sources put in the replacement strings ({}, {.}, {1} ...; -I REPL; a {=perl=} string is a
     value the line does not show), or after the template when it has none. A source the line does not show (its input when no source is given, -a
@@ -5217,8 +5217,9 @@ def parallel_readings(template, between, after):
     refused (TooManyItems): the ones past a cut would run unread.
     --pipe and --pipepart give the input to the command's standard input and put no value in the line. With no template each value is the command.
     Returns (the command lines, the reason or None): a value the line does not show where it is the program (no template, a replacement string as the
-    program, or in the string of a shell, eval or an interpreter's program) cannot be read, and neither can the replacement strings --plus, --rpl and the
-    options that rename one define (PARALLEL_OWN_STRINGS). -I REPL, -IREPL, -i and --replace[=REPL] give REPL ({} without one)."""
+    program, or in the string of a shell, eval or an interpreter's program: parallel_input_program) cannot be read, and neither can the replacement strings
+    --plus, --rpl and the options that rename one define (PARALLEL_OWN_STRINGS). -I REPL, -IREPL, -i and --replace[=REPL] give REPL ({} without one).
+    template_words: the words of the template as the shell cut them (template joins them), which tell where a value stands."""
     if any(t in ("--pipe", "--pipepart") for t in between):
         return [], None
     own = next((t for t in between if t.split("=")[0] in PARALLEL_OWN_STRINGS), None)
@@ -5262,13 +5263,63 @@ def parallel_readings(template, between, after):
         for r in repl:
             text = text.replace(r, " ".join(values))
         out.append(text)
+    quoted = any(t in ("-q", "--quote") for t in between)
     for text in out if unread else ():                      # a value the guard does not see, where it is the command
-        words = text.split()
-        k = skip_wrappers(list(words))[0] if words else 0
-        prog = os.path.basename(words[k]) if k < len(words) else ""
-        if k >= len(words) or PARALLEL_INPUT in words[k] or (prog in SHELLS or prog == "eval" or interpreter_of(prog)) and PARALLEL_INPUT in text:
+        if parallel_input_program(text, template, template_words, repl, quoted, between):
             return out, "parallel runs a command its input or a file gives (%s), which the guard does not see" % text.strip()
     return out, None
+
+
+PARALLEL_PLAIN = re.compile(r"[\w./,:=+@%~-]*")              # a word a shell cuts at its blanks alone: parallel_input_program reads such a template by its blanks
+
+
+def parallel_input_program(text, template, template_words, repl, quoted, between):
+    """True when a value the line does not show (PARALLEL_INPUT) can be the command of the line text that parallel runs for the template: no program, the
+    program word, a word before it (a wrapper's option, an assignment), anything of a shell's or eval's line, and for an interpreter (interpreter_of) a word
+    where it reads its options or its program: before a `--` that ends its options, the program text after that `--` (awk's and sed's first operand when
+    no -e or -f gave one), and for perl, ruby and python with no -e or -c program the script after it. A value after such a `--`, behind a program and a
+    script written out (`parallel sed -n 1p -- {} :::: list`), is a file name, and is allowed. Where the value stands is read from the template's words
+    (template_words), each value one word: with -q (quoted) parallel hands them on as they are, else a shell cuts their joined text again, which is read
+    by its blanks only when every word is plain (PARALLEL_PLAIN: no quote, backslash, $, separator or glob a shell would read). Otherwise, with a
+    {=perl=} string, which may span words, when the words are not known (template_words None: the segment was cut inside a quoted string), and when a word
+    before the template that parallel's options were read from is a wrapper, an assignment or holds a replacement string (`parallel env X={} perl ...`:
+    it may be part of the command), any value in an interpreter's line is refused, as it is in a shell's."""
+    words = text.split()
+    k = skip_wrappers(list(words))[0] if words else 0
+    prog = os.path.basename(words[k]) if k < len(words) else ""
+    if k >= len(words) or PARALLEL_INPUT in words[k]:
+        return True
+    if prog in SHELLS or prog == "eval":
+        return PARALLEL_INPUT in text
+    lang = interpreter_of(prog)
+    if lang is None or PARALLEL_INPUT not in text:
+        return False
+    def holds(w):
+        return PARALLEL_REPLACE.search(w) or any(r in w for r in repl)
+
+    if template_words is None or "{=" in template or any(not t.startswith("-") and t not in repl and (holds(t) or assignment(t) or os.path.basename(t) in WRAP) for t in between):
+        return True
+
+    def plain_of(w):                                         # the word without its replacement strings (each a quoted value)
+        w = PARALLEL_REPLACE.sub("", w)
+        for r in repl:
+            w = w.replace(r, "")
+        return w
+    pieces = template_words if quoted else [p for w in template_words for p in w.split()]
+    if not quoted and not all(PARALLEL_PLAIN.fullmatch(plain_of(p)) for p in pieces):
+        return True
+    words = [PARALLEL_INPUT if holds(p) else p for p in pieces] + ([] if any(holds(p) for p in pieces) else [PARALLEL_INPUT])
+    k = skip_wrappers(list(words))[0]
+    if k >= len(words) or os.path.basename(words[k]) != prog:
+        return True
+    rest = words[k + 1:]
+    end = rest.index("--") if "--" in rest else len(rest)
+    if any(PARALLEL_INPUT in w for w in words[:k] + rest[:end]):
+        return True
+    texts = program_words(lang, [(w, True) for w in rest])
+    if any(PARALLEL_INPUT in t for t, _ in texts):
+        return True
+    return lang in ("perl", "ruby", "python") and not texts and end + 1 < len(rest) and PARALLEL_INPUT in rest[end + 1]
 
 
 def handed_strings(seg):
@@ -5324,7 +5375,11 @@ def handed_strings(seg):
                 if tail:
                     add(text, x, name)
                 if name == "parallel":                       # with its values put in; with no template each value is the command
-                    readings, why = parallel_readings(text, between, [t for t, _ in after])
+                    try:
+                        whole = bool(split_words(seg))           # an unbalanced quote: the segment was cut inside a quoted string, and the words are not all here
+                    except ValueError:
+                        whole = False
+                    readings, why = parallel_readings(text, between, [t for t, _ in after], [t for t, _ in tail] if whole else None)
                     if why:
                         out.append((why, None, name))
                     for v in readings:

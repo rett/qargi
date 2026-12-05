@@ -67,7 +67,9 @@ A command line that a program hands a shell is judged as the string of `sh -c` i
 program or with `export`, `BASH_ENV` and `ENV` (the file a starting shell sources), the value of an `alias`,
 `less +!CMD`, the words `parallel` joins with the values of its sources put in (with no command each value is the
 command; a value that its input or a file gives is read as a variable the line does not set, and refused where it is
-the command or in a shell's string; the replacement strings `--plus`, `--rpl` and the like define are refused), and the `-c` string of a shell behind `xargs -I` with each line the
+the command, in a shell's string, or where an interpreter such as `sed` or `perl` reads its options, its program or
+its script; after the `--` that ends the options of a program and script written out it is a file name, so
+`parallel sed -n 1p -- {} :::: list` runs; the replacement strings `--plus`, `--rpl` and the like define are refused), and the `-c` string of a shell behind `xargs -I` with each line the
 command shows on its input in place of the replacement string. More than 256 combinations of `parallel`'s values, or
 more than 200 lines into `xargs -I`, are refused rather than read in part.
 
