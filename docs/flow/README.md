@@ -108,7 +108,8 @@ the `local`, `review` and `backlog` verbs work with `--base` set to its branch.
   `release.changelog.unreleased` and `release.changelog.numbered`. A repository with its own `CLAUDE.md` or `AGENTS.md`
   gets a list of what adopt does about each (it edits neither; with a `CLAUDE.md` and no `AGENTS.md` it writes
   `AGENTS.md` with the Development environment section only, and the `@AGENTS.md` import line in `CLAUDE.md` is yours
-  to add). `qargi project adopt PROJECT --show` prints everything the plan token covers: the refs, the branches, and the
+  to add; with an `AGENTS.md` and no `CLAUDE.md` the gitflow rules reach agents through `CONTRIBUTING.md` only, and the
+  list says so). `qargi project adopt PROJECT --show` prints everything the plan token covers: the refs, the branches, and the
   full content of each file to write.
 
   A deviation you accept on purpose is recorded by the lead in the answer `methodology_accepted`, a list of

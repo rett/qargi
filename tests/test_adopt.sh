@@ -220,9 +220,11 @@ grep -q '^## Development environment$' <<<"$a" && grep -q '^- Tests: ' <<<"$a" &
 Ld=$T/ld; git init -q -b main "$Ld"; printf '# Mine\n\n## Development environment\n\nmake bootstrap\n' > "$Ld/AGENTS.md"; git -C "$Ld" add -A; git -C "$Ld" commit -q -m first
 attach ldd "$Ld"; out=$($DA project adopt ldd 2>&1)
 grep -q "    - AGENTS.md: exists and is not edited; adopt writes CLAUDE.md, which imports it (@AGENTS.md)" <<<"$out" && ! grep -q "import line" <<<"$out" && ok "L: an AGENTS.md of its own is named, and the CLAUDE.md written imports it" || no "L agents only: $out"
+grep -q '    - AGENTS.md: the gitflow rules reach agents through CONTRIBUTING.md (its Branches and Changes sections), not this AGENTS.md: point to CONTRIBUTING.md from it if agents should follow them$' <<<"$out" \
+  && ok "L: and the plan says the methodology's rules reach agents through CONTRIBUTING.md" || no "L agents only, rules pointer: $out"
 Le=$T/le; git init -q -b main "$Le"; printf '# A\n' > "$Le/AGENTS.md"; printf '@AGENTS.md\n' > "$Le/CLAUDE.md"; git -C "$Le" add -A; git -C "$Le" commit -q -m first
 attach lee "$Le"; out=$($DA project adopt lee 2>&1)
-grep -q "    - AGENTS.md, CLAUDE.md: both exist: adopt writes neither and edits neither" <<<"$out" && ! grep -q "import line" <<<"$out" && ok "L: with both present adopt says it writes neither, and an existing import line is not asked for" || no "L both: $out"
+grep -q "    - AGENTS.md, CLAUDE.md: both exist: adopt writes neither and edits neither" <<<"$out" && ! grep -q "import line" <<<"$out" && ! grep -q "reach agents through" <<<"$out" && ok "L: with both present adopt says it writes neither, and an existing import line is not asked for" || no "L both: $out"
 out=$($DA project adopt alpha 2>&1); ! grep -q "own instructions" <<<"$out" && ok "L: a repository with neither file gets no instructions list" || no "L neither: $out"
 
 # --- O: accepted deviations (methodology_accepted, the lead's): apart from the open gaps, left out of what adopt writes, and a gone gap says so ---
