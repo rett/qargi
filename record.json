@@ -4,19 +4,14 @@
  "goal": "0.3.20 backlog: guard, review, release, writers, test flake",
  "plan": "",
  "note": "",
- "status": "active",
- "lead": {
-  "id": "d58d54383df2ace617bc21e9ee9b73f8",
-  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
-  "since": "2026-12-04T18:37:44Z",
-  "worktree": "2cdb56d93550c225"
- },
+ "status": "finished",
+ "lead": null,
  "renewed_at": "2026-12-05T11:40:56Z",
- "finished_at": null,
+ "finished_at": "2026-12-05T11:41:47Z",
  "updated_by": "d58d54383df2ace617bc21e9ee9b73f8",
  "record": 2,
- "rev": 25,
- "updated_at": "2026-12-05T11:40:56Z",
+ "rev": 26,
+ "updated_at": "2026-12-05T11:41:47Z",
  "feature": "release-0320",
  "project": "qargi"
 }
