@@ -1,0 +1,105 @@
+{
+  "registry": 2,
+  "kind": "qargi-capability",
+  "schema": 1,
+  "status": "draft",
+  "since": "0.3.21",
+  "stream": "stdout",
+  "verbs": ["capability show CAP --json"],
+  "about": "One capability of a project: a need that the owner, the lead, the project's init or a member's noticed note stated, folded from the events of `STATE/capabilities/PROJECT.jsonl` into its current state. Registered ahead of its verb: no verb of this build prints it yet. `state` goes from `open` to `decided` and then to `satisfied`, `declined` or `superseded`; research is an attribute, not a state. `need`, the `why` of a decision and evidence text are written by the owner or the lead and stored cleaned; a reader never parses them. `terms` are the only text that may leave the host in a research query, and are typed, never derived from the need. `targets` are derived from the project's runtimes, one for each role and runtime. `closure` says per target whether the pack is linked and eligible, and whether it was delivered (`yes`, `no`, or `unknown` where qargi has no record); `satisfied` needs linked and eligible on every target, and delivery does not gate it.",
+  "writes": {
+    "capability show CAP --json": [
+      {"target": "qargi-setup", "when": "the first load of qargi makes the directories and files of its setup that are missing"}
+    ]
+  },
+  "forms": {"ignore": [], "precedence": []},
+  "document": {
+    "type": "object",
+    "required": ["schema", "kind", "id", "project", "state", "need", "terms", "roles", "kind_wanted", "targets", "source", "evidence", "candidates", "research", "decision", "closure"],
+    "properties": {
+      "schema": {"const": 1},
+      "kind": {"const": "qargi-capability"},
+      "id": {"type": "string", "pattern": "^cap-[0-9a-f]{8}$", "description": "The id of the capability, unique in its project."},
+      "project": {"type": "string", "pattern": "^[a-z][a-z0-9]{0,23}$", "description": "The stored project the capability belongs to."},
+      "state": {"enum": ["open", "decided", "satisfied", "declined", "superseded"], "description": "Where the capability stands: see `about`."},
+      "need": {"type": "string", "x-text": true, "description": "The need in words, cleaned (whitespace folded, at most 300 characters, secret-looking strings redacted)."},
+      "terms": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9-]{1,40}$"}, "description": "The typed search terms: at most six, letters, digits and hyphens. Empty when none were given."},
+      "roles": {"type": "array", "items": {"type": "string"}, "description": "The roles that need the capability."},
+      "kind_wanted": {"enum": ["skill", "mcp", "package", "agent-tool", null], "description": "The kind of answer asked for; null when the need named none."},
+      "targets": {"type": "array", "items": {"$ref": "#/$defs/target"}, "description": "One entry for each role and each runtime that serves it on a surface of the project."},
+      "source": {"$ref": "#/$defs/source", "description": "Who stated the need, and when."},
+      "evidence": {"type": "array", "items": {"$ref": "#/$defs/evidence"}, "description": "What supports the need; empty when nothing does."},
+      "candidates": {"type": "array", "items": {"$ref": "#/$defs/candidate"}, "x-ordered": true, "description": "The candidates `capability interpret` listed, library first and author last; empty before an interpretation."},
+      "research": {"$ref": "#/$defs/research", "description": "The research report selected for the capability; null when none is."},
+      "decision": {"$ref": "#/$defs/decision", "description": "The decision; null while the capability is open."},
+      "closure": {"type": "array", "items": {"$ref": "#/$defs/closure"}, "description": "One entry for each target as the last `capability close` found it; empty before one."}
+    },
+    "$defs": {
+      "target": {
+        "type": "object",
+        "required": ["role", "runtime", "surface"],
+        "properties": {
+          "role": {"type": "string"},
+          "runtime": {"type": "string", "description": "The name of the runtime definition."},
+          "surface": {"enum": ["local", "cloud"]}
+        }
+      },
+      "source": {
+        "type": "object",
+        "required": ["type", "ref", "at"],
+        "properties": {
+          "type": {"enum": ["owner", "init", "lead", "member"]},
+          "ref": {"type": ["string", "null"], "description": "The id of the noticed note of a member's need; null for the others."},
+          "at": {"type": "string", "x-text": true, "description": "When the need was stated, in UTC."}
+        }
+      },
+      "evidence": {
+        "type": "object",
+        "required": ["type", "ref"],
+        "properties": {
+          "type": {"enum": ["noticed", "owner", "lead"], "x-open": true},
+          "ref": {"type": ["string", "null"], "x-text": true, "description": "The note id for `noticed`; the cleaned text otherwise."}
+        }
+      },
+      "candidate": {
+        "type": "object",
+        "required": ["id", "class", "eligible"],
+        "properties": {
+          "id": {"type": "string", "description": "The candidate's id, such as library:skill:NAME."},
+          "class": {"enum": ["library", "catalog", "registry", "external", "author"]},
+          "eligible": {"type": "object", "additionalProperties": {"type": "boolean"}, "description": "For each runtime of the targets, whether the candidate fits it."}
+        }
+      },
+      "research": {
+        "type": ["object", "null"],
+        "required": ["report", "candidate"],
+        "properties": {
+          "report": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The digest of the report (kind qargi-research-report)."},
+          "candidate": {"type": "string", "description": "The id of the candidate the report is about."}
+        }
+      },
+      "decision": {
+        "type": ["object", "null"],
+        "required": ["candidate", "action", "why", "at"],
+        "properties": {
+          "candidate": {"type": ["string", "null"], "description": "The id of the chosen candidate; null for `decline`."},
+          "action": {"enum": ["link", "install", "import", "author", "package", "agent-tool", "decline"]},
+          "why": {"type": "string", "x-text": true},
+          "at": {"type": "string", "x-text": true}
+        }
+      },
+      "closure": {
+        "type": "object",
+        "required": ["role", "runtime", "linked", "eligible", "delivered"],
+        "properties": {
+          "role": {"type": "string"},
+          "runtime": {"type": "string"},
+          "linked": {"type": "boolean"},
+          "eligible": {"type": ["boolean", "null"], "description": "Null where the kind has no eligibility (a package, an agent tool)."},
+          "delivered": {"enum": ["yes", "no", "unknown"], "description": "Whether a record shows the approved pack delivered; `unknown` where qargi keeps no record."}
+        }
+      }
+    }
+  },
+  "history": [{"schema": 1, "since": "0.3.21", "change": "first draft"}]
+}

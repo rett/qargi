@@ -47,7 +47,7 @@ def width():
 
 def fill(text, width_, initial_indent, subsequent_indent):
     import textwrap
-    return textwrap.fill(text, width_, initial_indent=initial_indent, subsequent_indent=subsequent_indent)
+    return textwrap.fill(text, width_, initial_indent=initial_indent, subsequent_indent=subsequent_indent, break_on_hyphens=False)
 
 
 def wrap(text, indent=0, first=None):

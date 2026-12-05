@@ -1,0 +1,48 @@
+{
+  "registry": 2,
+  "kind": "qargi-packs-outdated",
+  "schema": 1,
+  "status": "draft",
+  "since": "0.3.21",
+  "stream": "stdout",
+  "verbs": ["packs outdated --json"],
+  "about": "Whether the packs of the library are behind their origin, as `qargi packs outdated --json` shows it offline: the last result of an online check with its age. Registered ahead of its verb: no verb of this build prints it yet. One row for each pack, with one state: `current`, `behind`, `ref-gone`, `origin-unreachable`, `local-fork`, `drift` or `origin-unknown`, and the advisories found for its repository. `checked_at` and `age_seconds` are null when no online check has run.",
+  "writes": {
+    "packs outdated --json": [
+      {"target": "qargi-setup", "when": "the first load of qargi makes the directories and files of its setup that are missing, and the first run of a packs verb makes the packs library"}
+    ]
+  },
+  "forms": {"ignore": [], "precedence": []},
+  "document": {
+    "type": "object",
+    "required": ["schema", "kind", "checked_at", "age_seconds", "packs"],
+    "properties": {
+      "schema": {"const": 1},
+      "kind": {"const": "qargi-packs-outdated"},
+      "checked_at": {"type": ["string", "null"], "x-text": true, "description": "When the last online check ran, in UTC; null when none has."},
+      "age_seconds": {"type": ["integer", "null"], "description": "Whole seconds since that check; null when none has run."},
+      "packs": {"type": "array", "items": {"$ref": "#/$defs/pack"}, "description": "One row for each pack of the library."}
+    },
+    "$defs": {
+      "pack": {
+        "type": "object",
+        "required": ["name", "pack_kind", "state", "advisories"],
+        "properties": {
+          "name": {"type": "string"},
+          "pack_kind": {"enum": ["skill", "tool"]},
+          "state": {"enum": ["current", "behind", "ref-gone", "origin-unreachable", "local-fork", "drift", "origin-unknown"], "x-open": true},
+          "advisories": {"type": "array", "items": {"$ref": "#/$defs/advisory"}, "description": "Empty when none was found or the pack has no repository."}
+        }
+      },
+      "advisory": {
+        "type": "object",
+        "required": ["id", "severity"],
+        "properties": {
+          "id": {"type": "string"},
+          "severity": {"enum": ["low", "moderate", "high", "critical", "unknown"], "x-open": true}
+        }
+      }
+    }
+  },
+  "history": [{"schema": 1, "since": "0.3.21", "change": "first draft"}]
+}

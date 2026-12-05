@@ -47,12 +47,26 @@ compares them with that page.
 
 | Code | Class | Exit | Status | Rule |
 | --- | --- | --- | --- | --- |
+| [`import-url-form`](#import-url-form) | acquisition | 1 | live | An origin is an https URL with no user, query or fragment on a public host, with a ref and a commit of the strict forms |
+| [`import-path-form`](#import-path-form) | acquisition | 1 | live | The path of a pack in its source is relative and stays inside the source |
+| [`import-tree-entry`](#import-tree-entry) | acquisition | 1 | live | A source holds only regular files and directories |
+| [`import-too-large`](#import-too-large) | acquisition | 1 | live | A source stays within the limits of a pack |
 | [`approval-missing`](#approval-missing) | approval | 1 | planned | An apply that the owner must approve is given the owner's own words with --approved |
 | [`approval-inside-run`](#approval-inside-run) | approval | 1 | planned | A member run, or a verb called inside an approved apply, never gives --approved |
+| [`capability-unknown`](#capability-unknown) | capability | 1 | live | A capability verb names a capability that the records of its project hold |
+| [`capability-state`](#capability-state) | capability | 1 | live | A capability verb runs only in the states it applies to |
+| [`capability-action`](#capability-action) | capability | 1 | live | A capability decision takes an action its candidate allows, and a brief follows a decision to author |
+| [`capability-not-met`](#capability-not-met) | capability | 1 | live | A capability is satisfied only when the pack is linked and eligible on every target |
+| [`checkout-tracked-conflict`](#checkout-tracked-conflict) | checkout | 1 | live | qargi writes a file of its own into a checkout only where the repository tracks nothing |
 | [`cut-not-covering`](#cut-not-covering) | cut | 1 | live | The approval of a release cut covers only the steps its plan listed, while what the cut fixed still holds |
 | [`cut-lead-changed`](#cut-lead-changed) | cut | 1 | live | A release cut belongs to the lead that approved it |
 | [`cut-branch-moved`](#cut-branch-moved) | cut | 1 | live | A release cut stands only while its branch is where the cut left it |
 | [`cut-fix-outside`](#cut-fix-outside) | cut | 1 | live | A fix recorded on a release branch goes on under the cut's approval only when it stays inside the paths the cut named |
+| [`draft-run-unverified`](#draft-run-unverified) | draft | 1 | live | A run draft is taken from a run the lead verified and applied, at the tip its apply recorded |
+| [`draft-binding`](#draft-binding) | draft | 1 | live | A tool draft carries no vault binding |
+| [`draft-write-ok`](#draft-write-ok) | draft | 1 | live | A tool draft does not say write_ok |
+| [`draft-policy`](#draft-policy) | draft | 1 | live | Every policy of a tool draft is always_ask |
+| [`draft-not-mergeable`](#draft-not-mergeable) | draft | 1 | live | A branch that adds a path under .qargi-drafts/ is not merged |
 | [`feature-runs-open`](#feature-runs-open) | feature | 1 | live | A feature is finished when none of its runs is open |
 | [`feature-merge-unverified`](#feature-merge-unverified) | feature | 1 | live | A task branch is merged into a feature only when each of its runs passed local verify |
 | [`ro-write-outside`](#ro-write-outside) | guard | 2 | live | A read-only run writes only OUT and TMP |
@@ -61,6 +75,12 @@ compares them with that page.
 | [`member-push`](#member-push) | guard | 2 | live | A member never pushes |
 | [`member-lead-verb`](#member-lead-verb) | guard | 2 | live | A member does not run the lead's verbs |
 | [`member-run-record`](#member-run-record) | guard | 2 | live | A member does not write the lead's run records |
+| [`origin-none`](#origin-none) | library | 1 | live | An update or an origin check needs a pack whose origin can be fetched again |
+| [`origin-unconfirmed`](#origin-unconfirmed) | library | 1 | live | The origin of a pack is contacted only once the owner confirmed it |
+| [`origin-unreachable`](#origin-unreachable) | library | 1 | live | An origin that does not answer changes nothing and is reported as not known |
+| [`library-drift`](#library-drift) | library | 1 | live | A pack is updated or delivered only while its content is the content that was approved |
+| [`library-local-fork`](#library-local-fork) | library | 1 | live | An update replaces the local changes of a pack only when told to |
+| [`library-unapproved`](#library-unapproved) | library | 1 | live | Every delivery of a pack needs a present approval that matches its content |
 | [`marshal-feature-unknown`](#marshal-feature-unknown) | marshal | 1 | live | A feature the marshal is asked about exists |
 | [`marshal-feature-held`](#marshal-feature-held) | marshal | 1 | live | A feature another live lead holds is not changed or taken |
 | [`marshal-handoff-file`](#marshal-handoff-file) | marshal | 1 | live | A handoff note is written only to a new file outside every repository and the qargi directories, and never by a member |
@@ -73,6 +93,8 @@ compares them with that page.
 | [`marshal-remote-unfetched`](#marshal-remote-unfetched) | marshal | 1 | live | A verb that fetches nothing answers only from records this machine has fetched from the switch's remote |
 | [`marshal-remote-unreachable`](#marshal-remote-unreachable) | marshal-remote | 3 | live | A verb that needs the answer of the shared records does not go on from a cache without being told to |
 | [`methodology-no-flow`](#methodology-no-flow) | methodology | 2 | live | A verb of the git-flow shape runs only on a project whose methodology has that flow |
+| [`skill-meta-invalid`](#skill-meta-invalid) | packs | 1 | live | The front matter of a skill is the portable subset that the one strict reader reads |
+| [`tool-unlisted-unattended`](#tool-unlisted-unattended) | packs | 1 | live | A tool of a pack the owner did not create has a recorded listing before its policy is always_allow or auto |
 | [`plan-missing`](#plan-missing) | plan | 1 | live | A token covers the plan the person saw |
 | [`plan-stale`](#plan-stale) | plan | 1 | live | A token covers the plan the person saw |
 | [`plan-unknown`](#plan-unknown) | plan | 1 | live | qargi plan show answers for a plan that this build kept a record of |
@@ -99,6 +121,12 @@ compares them with that page.
 | [`runtime-hidden-path`](#runtime-hidden-path) | project-rule | 1 | planned | A member sees its clone, contract and OUT |
 | [`release-notes-empty`](#release-notes-empty) | release | 1 | live | A release has notes |
 | [`release-fragments-unfolded`](#release-fragments-unfolded) | release | 1 | live | A release branch holds no unfolded changelog fragment when it is pushed or finished |
+| [`research-online-needed`](#research-online-needed) | research | 1 | live | A verb reaches the network only when it is given --online |
+| [`research-host-not-listed`](#research-host-not-listed) | research | 1 | live | Research and discovery reach only the hosts their source lists, at every hop |
+| [`research-address-refused`](#research-address-refused) | research | 1 | live | A request goes only to a public address, the one that was checked |
+| [`research-budget`](#research-budget) | research | 1 | live | A research operation stays within its budget of requests, bytes and time |
+| [`research-entry-mismatch`](#research-entry-mismatch) | research | 1 | live | A research report selected at a gate describes the entry being imported |
+| [`research-source-unreachable`](#research-source-unreachable) | research | 1 | live | A source that does not answer leaves its sections unknown, never filled in |
 | [`seated-project`](#seated-project) | seat-door | 1 | planned | A marshal claim, take or release is not run on a seated project (R27) |
 | [`assignment-invalid`](#assignment-invalid) | seat-door | 1 | planned | An assignment is well formed and names nothing reserved or unsafe (R4, R5, R18, R19, R28, R89) |
 | [`transfer-open`](#transfer-open) | seat-door | 1 | planned | A new assignment waits while a transfer is open (R43) |
@@ -153,6 +181,48 @@ compares them with that page.
 | [`verify-env-waive-used`](#verify-env-waive-used) | verify-environment | 1 | live | A waiver token is good for one run at its head |
 | [`verify-env-waiver-dir`](#verify-env-waiver-dir) | verify-environment | 1 | live | A waiver is claimed in a directory of the state, with a count of the tokens used at the head, before the run starts |
 
+## Class acquisition
+
+### import-url-form
+
+- Rule: An origin is an https URL with no user, query or fragment on a public host, with a ref and a commit of the strict forms.
+- Why: the origin is recorded and fetched again by every update: a credential in it would be stored and printed, another scheme or a private host reaches what nobody reviewed, and a ref that starts with a dash would be read by git as an option; the form is checked before any process starts, and the URL is never printed.
+- Exit 1, live.
+- Fields: `verb` (verb), `part` (enum:scheme,userinfo,query,fragment,host,ref,commit).
+- Message: `{verb}: the origin was refused before anything was fetched: its {part} is not of the accepted form`
+- Next, for a lead: give https://HOST/PATH with no user, password, query or fragment, a ref that does not start with '-', or --commit with 40 hex digits; a source that needs a credential is not supported
+- Printed at 1 site; the catalogue lists them.
+
+### import-path-form
+
+- Rule: The path of a pack in its source is relative and stays inside the source.
+- Why: an absolute path or a `..` reads outside the source, a leading dash is taken by git as an option and a control character hides in what is printed; a run draft is read only under .qargi-drafts/.
+- Exit 1, live.
+- Fields: `verb` (verb), `problem` (enum:absolute,parent,leading-dash,control,outside-drafts).
+- Message: `{verb}: the path in the source was refused ({problem}); nothing was read`
+- Next, for a lead: give --path relative to the source, with no '..', no leading '-' and no control character (for a run draft, under .qargi-drafts/)
+- Printed at 1 site; the catalogue lists them.
+
+### import-tree-entry
+
+- Rule: A source holds only regular files and directories.
+- Why: a symbolic link, a gitlink or a special file reaches outside the pack or into another repository, and a file with a second hard link changes with a file outside the pack; the listing is judged before any content is read, as the library refuses links.
+- Exit 1, live.
+- Fields: `verb` (verb), `entry` (enum:symbolic-link,gitlink,other-mode,hard-link,special-file).
+- Message: `{verb}: the source holds an entry that is a {entry}; nothing of it was read`
+- Next, for a lead: a pack is plain files and directories: remove the entry from the source, or import a path of the source that does not hold it
+- Printed at 1 site; the catalogue lists them.
+
+### import-too-large
+
+- Rule: A source stays within the limits of a pack.
+- Why: a pack is read whole by the review and delivered to every runtime that takes it, and the limits of its file count, its size and the store fetched for it are judged from the listing before any content is read.
+- Exit 1, live.
+- Fields: `verb` (verb), `limit` (enum:files,bytes,store), `found` (count), `max` (count).
+- Message: `{verb}: the source is over its limit of {limit} ({found}, at most {max}); nothing was read into the library`
+- Next, for a lead: import a narrower path of the source with --path, or make the pack smaller
+- Printed at 1 site; the catalogue lists them.
+
 ## Class approval
 
 ### approval-missing
@@ -172,6 +242,60 @@ compares them with that page.
 - Fields: `verb` (verb).
 - Message: `{verb} was given --approved inside a member run or a nested call`
 - Next, for a lead: report the refusal and the plan token in your report; the lead applies the plan after the owner approves it
+
+## Class capability
+
+### capability-unknown
+
+- Rule: A capability verb names a capability that the records of its project hold.
+- Why: the id is the one key of a need and its decision: a verb that went on without a record would decide, brief or close against no need, or bind a plan to a capability that is not there.
+- Exit 1, live.
+- Fields: `verb` (verb), `cap` (name), `project` (label).
+- Message: `{verb}: the records of project {project} hold no capability {cap}`
+- Next, for a lead: qargi capability list --project {project} lists the capabilities with their ids; run {verb} again with one of them; nothing was changed
+- Printed at 1 site; the catalogue lists them.
+
+### capability-state
+
+- Rule: A capability verb runs only in the states it applies to.
+- Why: a capability goes from open to decided and then to satisfied, declined or superseded, and a closed one is history: a decision taken again, or a brief or a closure before a decision, would rewrite what was decided.
+- Exit 1, live.
+- Fields: `verb` (verb), `cap` (name), `state` (enum:open,decided,satisfied,declined,superseded).
+- Message: `{verb} does not apply to capability {cap}, which is {state}`
+- Next, for a lead: qargi capability show {cap} prints its state and its decision; a need that a closed capability does not cover is a new one (qargi capability need); nothing was changed
+- Printed at 1 site; the catalogue lists them.
+
+### capability-action
+
+- Rule: A capability decision takes an action its candidate allows, and a brief follows a decision to author.
+- Why: a package or an agent tool is installed with a confirmation at the terminal and no review of its content, which only a candidate reviewed with the repository (the catalog) may skip; a candidate from a registry or from outside goes through an import and its review, and a brief is the task of an author.
+- Exit 1, live.
+- Fields: `verb` (verb), `cap` (name), `action` (enum:link,install,import,author,package,agent-tool,decline), `candidate_class` (enum:library,catalog,registry,external,author).
+- Message: `{verb}: the action {action} does not apply to the {candidate_class} candidate of capability {cap}`
+- Next, for a lead: qargi capability interpret {cap} lists each candidate with its class; decide link, install, import or author for a candidate outside the catalog, or decline, and brief only after a decision to author; nothing was changed
+- Printed at 1 site; the catalogue lists them.
+
+### capability-not-met
+
+- Rule: A capability is satisfied only when the pack is linked and eligible on every target.
+- Why: a pack that reaches one runtime of a role and not another leaves part of the role without it, so closure is proved per role and runtime and never claimed for a target it cannot prove.
+- Exit 1, live.
+- Fields: `verb` (verb), `cap` (name), `role` (label), `runtime` (label), `fact` (enum:linked,eligible).
+- Message: `capability {cap} is not met for role {role} on runtime {runtime}: the pack is not {fact} there`
+- Next, for a lead: qargi capability show {cap} prints the closure of each target; link the pack to the role, or decide on a candidate that runtime can take, then run qargi capability close {cap} again; the capability stays decided
+- Printed at 1 site; the catalogue lists them.
+
+## Class checkout
+
+### checkout-tracked-conflict
+
+- Rule: qargi writes a file of its own into a checkout only where the repository tracks nothing.
+- Why: each file qargi writes in a checkout is hidden by its own line of the repository's exclude file, which cannot hide a tracked file; writing there would change the repository's own file.
+- Exit 1, live.
+- Fields: `verb` (verb), `path` (path).
+- Message: `{verb}: the repository tracks {path}; nothing was written over it`
+- Next, for a lead: leave the repository's file as it is (qargi packs check PROJECT reports it as tracked), or remove it from the repository in a commit of its own, then run {verb} again
+- Printed at 1 site; the catalogue lists them.
 
 ## Class cut
 
@@ -210,6 +334,58 @@ compares them with that page.
 - Fields: `verb` (verb), `commits` (sha-list).
 - Message: `the commits {commits} leave the paths the cut covers`
 - Next, for a lead: run qargi release push VER without the cut's token: its own plan lists every commit and takes the owner's approval
+
+## Class draft
+
+### draft-run-unverified
+
+- Rule: A run draft is taken from a run the lead verified and applied, at the tip its apply recorded.
+- Why: a draft read from a branch name or from a member's clone could be other bytes than those the take-in checked; only the lead's apply record with the status done names a tip that was verified, and the run's own applied file proves nothing.
+- Exit 1, live.
+- Fields: `verb` (verb), `run` (name), `state` (enum:unregistered,unverified,unapplied,started,built,stale-generation,moved).
+- Message: `{verb}: run {run} gives no draft to import ({state}); nothing was read`
+- Next, for a lead: take the run in first (qargi local verify RUN, then qargi review apply RUN until it is done), then import from it again
+- Printed at 1 site; the catalogue lists them.
+
+### draft-binding
+
+- Rule: A tool draft carries no vault binding.
+- Why: a binding hands a secret to the server the draft names; a draft from a member, a registry or any other source starts with none, and the owner adds one afterwards by an edit and a seal whose review shows it.
+- Exit 1, live.
+- Fields: `verb` (verb), `tool` (name).
+- Message: `{verb}: the tool draft {tool} carries vault_ids`
+- Next, for a lead: remove vault_ids from the draft and import it; add the binding afterwards by an edit and qargi tool seal, whose review shows the change
+- Printed at 1 site; the catalogue lists them.
+
+### draft-write-ok
+
+- Rule: A tool draft does not say write_ok.
+- Why: write_ok lets a tool that writes run without asking; a draft from a member, a registry or any other source starts without it, and only the owner raises it, by an edit and a seal whose review shows it.
+- Exit 1, live.
+- Fields: `verb` (verb), `tool` (name).
+- Message: `{verb}: the tool draft {tool} says write_ok`
+- Next, for a lead: remove write_ok from the draft and import it; raise it afterwards by an edit and qargi tool seal, whose review shows the change
+- Printed at 1 site; the catalogue lists them.
+
+### draft-policy
+
+- Rule: Every policy of a tool draft is always_ask.
+- Why: an unattended policy lets a model call the tool without the owner seeing the call; a draft from a member, a registry or any other source starts by asking, and the owner raises a policy afterwards by an edit and a seal whose review shows it.
+- Exit 1, live.
+- Fields: `verb` (verb), `tool` (name).
+- Message: `{verb}: the tool draft {tool} has a policy other than always_ask`
+- Next, for a lead: set every policy of the draft to always_ask and import it; raise a policy afterwards by an edit and qargi tool seal, whose review shows the change
+- Printed at 1 site; the catalogue lists them.
+
+### draft-not-mergeable
+
+- Rule: A branch that adds a path under .qargi-drafts/ is not merged.
+- Why: a draft enters the library from its run by an import with its own review and plan; merged with the code it would ship pack content that nobody approved as a pack.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `files` (path-list).
+- Message: `{verb}: {branch} adds {files} under .qargi-drafts/; nothing was merged`
+- Next, for a lead: import the draft with qargi skill import or qargi tool import --from-run RUN, drop the draft from the branch (or delete the scratch branch), then run {verb} again
+- Printed at 1 site; the catalogue lists them.
 
 ## Class feature
 
@@ -292,6 +468,68 @@ compares them with that page.
 - Message: `a member may not write this run record`
 - Next, for a lead: write your outputs in OUT and report; the lead's registry records the run
 - Printed at 4 sites; `qargi help guard` says what a member's guard refuses.
+
+## Class library
+
+### origin-none
+
+- Rule: An update or an origin check needs a pack whose origin can be fetched again.
+- Why: a pack that was created here, copied from a local directory or authored from a run has no source to fetch a newer version from, so an update of it has nothing to compare with.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name), `origin` (enum:created,dir,authored).
+- Message: `{verb}: pack {name} has the origin {origin}, which has nothing to fetch again`
+- Next, for a lead: change the pack by an edit and a seal; if it does come from a repository, record that with qargi skill update {name} --set-origin URL --ref REF (qargi tool update for a tool); nothing was changed
+- Printed at 1 site; the catalogue lists them.
+
+### origin-unconfirmed
+
+- Rule: The origin of a pack is contacted only once the owner confirmed it.
+- Why: a record written before origins were recorded, and a record restored from an archive, name a source that nobody confirmed; it is shown as a hint and never contacted, parsed or used as a baseline until --set-origin binds it to a fetched tree.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name), `origin` (enum:unknown,restored).
+- Message: `{verb}: the origin of pack {name} is {origin}, and it is not contacted until it is confirmed`
+- Next, for a lead: confirm it with qargi skill update {name} --set-origin URL --ref REF (qargi tool update for a tool): a plan, its token and the owner's words; nothing was fetched
+- Printed at 1 site; the catalogue lists them.
+
+### origin-unreachable
+
+- Rule: An origin that does not answer changes nothing and is reported as not known.
+- Why: a repository that does not answer gives no commit to compare with or to fetch, so the pack stays as it was approved and its state is not known, never current.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name).
+- Message: `{verb}: the origin of pack {name} could not be reached; nothing was changed and its state is not known`
+- Next, for a lead: run {verb} again when the origin answers; the pack stays as it was approved
+- Printed at 1 site; the catalogue lists them.
+
+### library-drift
+
+- Rule: A pack is updated or delivered only while its content is the content that was approved.
+- Why: the content hash of the library copy is what the owner approved; a copy that differs would deliver, or be replaced by, bytes that nobody reviewed.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name).
+- Message: `{verb}: pack {name} is not the content that was approved: it changed after its approval`
+- Next, for a lead: qargi packs check PROJECT names the pack; seal it to approve the edit (a review, a plan and the owner's words), or put the approved content back, then run {verb} again
+- Printed at 1 site; the catalogue lists them.
+
+### library-local-fork
+
+- Rule: An update replaces the local changes of a pack only when told to.
+- Why: the approved files differ from the files fetched at the origin, so an update from the origin would drop the local edits; the update lists them and goes on only with --replace-local.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name), `files` (path-list).
+- Message: `{verb}: pack {name} has local changes to {files}`
+- Next, for a lead: run {verb} again with --replace-local to replace them with the content of the origin, or keep the pack as it is; nothing was changed
+- Printed at 1 site; the catalogue lists them.
+
+### library-unapproved
+
+- Rule: Every delivery of a pack needs a present approval that matches its content.
+- Why: a pack with no approval has no reviewed content to compare with, so nothing proves what a runtime would receive; link, check, render, load and the member snapshot all require one.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name).
+- Message: `{verb}: pack {name} has no approval`
+- Next, for a lead: review it and approve it with qargi skill seal {name} or qargi tool seal {name} (a plan, its token and the owner's words), then run {verb} again
+- Printed at 1 site; the catalogue lists them.
 
 ## Class marshal
 
@@ -406,6 +644,28 @@ compares them with that page.
 - Fields: `verb` (verb), `methodology` (label).
 - Message: `{verb} is refused: the project follows the {methodology} methodology, which has no feature, release or hotfix flow (its flow is plain, or cannot be read: qargi methodology check)`
 - Next, for a lead: work goes on a branch cut from the project's one long-lived branch: qargi local prepare, run and verify with --base BRANCH, qargi review check, save and apply, qargi local close and clean, and qargi backlog; the feature, release and hotfix verbs belong to a methodology of the git-flow shape
+
+## Class packs
+
+### skill-meta-invalid
+
+- Rule: The front matter of a skill is the portable subset that the one strict reader reads.
+- Why: two readers that disagree let a value reach a runtime that the review never saw; the portable subset reads the same everywhere, so a value a full reader would type, a duplicate key, a tab or an unclosed block fails with its file and line, and approved bytes are never rewritten by a check.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name), `file` (path), `line` (count), `rule` (label).
+- Message: `{verb}: the front matter of skill {name} breaks {rule} at {file} line {line}`
+- Next, for a lead: fix the front matter (quote a value that holds ': ' or that a full reader would type), check it with qargi skill lint DIR --name {name}, then seal the pack
+- Printed at 1 site; the catalogue lists them.
+
+### tool-unlisted-unattended
+
+- Rule: A tool of a pack the owner did not create has a recorded listing before its policy is always_allow or auto.
+- Why: an unattended policy lets a model call the tools a server offers without asking, which is safe only for a listing somebody has seen; without a recorded listing the tool stays always_ask.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name), `tool` (name).
+- Message: `{verb}: tool {tool} of pack {name} has no recorded listing and a policy of always_allow or auto`
+- Next, for a lead: record the listing with qargi tool seal {name} --tool-list FILE (its review shows the tools), or set the policy to always_ask
+- Printed at 1 site; the catalogue lists them.
 
 ## Class plan
 
@@ -655,6 +915,68 @@ compares them with that page.
 - Fields: `verb` (verb), `count` (count).
 - Message: `{count} changelog fragments are left unfolded, or the released section of the changelog is empty`
 - Next, for a lead: fold them in the fix worktree, commit, then run qargi release fix VER --record
+
+## Class research
+
+### research-online-needed
+
+- Rule: A verb reaches the network only when it is given --online.
+- Why: a request to an outside host sends the typed terms and is written to the fetch log; without the flag a verb works from the local cache, so nothing leaves the host that was not asked for.
+- Exit 1, live.
+- Fields: `verb` (verb).
+- Message: `{verb} would reach the network and was not given --online, and the local cache does not answer it`
+- Next, for a lead: run {verb} again with --online (each request is logged and sends only the typed terms), or with --online --dry-run to see the requests first; nothing was fetched
+- Printed at 1 site; the catalogue lists them.
+
+### research-host-not-listed
+
+- Rule: Research and discovery reach only the hosts their source lists, at every hop.
+- Why: a redirect or a link to another host would send the request where nobody reviewed; the destination is checked before the request is made, so a host that is not listed receives none, and the refusal does not print that host, which is text the source chose.
+- Exit 1, live.
+- Fields: `verb` (verb), `source` (name).
+- Message: `{verb}: a redirect or a link of the source {source} leads to a host it does not list; no request was made to that host`
+- Next, for a lead: qargi discover sources lists each source with its hosts; the sections that needed the other host stay unknown, and a source gains a host only by an edit of its entry that the owner reviews
+- Printed at 1 site; the catalogue lists them.
+
+### research-address-refused
+
+- Rule: A request goes only to a public address, the one that was checked.
+- Why: a listed name that resolves to a loopback, private or link-local address would reach this host or its network instead of the source, so each hop is resolved, checked and pinned to the address that was checked.
+- Exit 1, live.
+- Fields: `verb` (verb), `host` (name), `range` (enum:loopback,private,link-local,multicast,reserved).
+- Message: `{verb}: {host} resolves to a {range} address; no request was made to it`
+- Next, for a lead: nothing was fetched from that host and its sections stay unknown; behind a proxy or a resolver that gives private addresses research fails closed: run it where the source is reached directly
+- Printed at 1 site; the catalogue lists them.
+
+### research-budget
+
+- Rule: A research operation stays within its budget of requests, bytes and time.
+- Why: a source that answers without end, or a long chain of pages, would hold the verb and fill the cache; the budget ends the run and marks the sections it did not reach unknown instead of guessing them.
+- Exit 1, live.
+- Fields: `verb` (verb), `limit` (enum:requests,bytes,body,seconds), `sections` (label-list).
+- Message: `{verb} reached its limit of {limit}; the sections it did not reach are unknown: {sections}`
+- Next, for a lead: the report keeps what was fetched; read it as it is, or run {verb} again later with --refresh for the unknown sections
+- Printed at 1 site; the catalogue lists them.
+
+### research-entry-mismatch
+
+- Rule: A research report selected at a gate describes the entry being imported.
+- Why: the report is bound into the plan the owner approves, and a report of another entry, version or repository would put another candidate's signals in front of the owner.
+- Exit 1, live.
+- Fields: `verb` (verb), `report` (sha), `name` (name), `moved` (label-list).
+- Message: `{verb}: research report {report} describes another entry than {name} (differs: {moved}); no plan was made`
+- Next, for a lead: select a report of this entry with --research DIGEST (qargi discover research ID --online makes one), or go on with --research none
+- Printed at 1 site; the catalogue lists them.
+
+### research-source-unreachable
+
+- Rule: A source that does not answer leaves its sections unknown, never filled in.
+- Why: a page that failed says nothing about the candidate; a default in its place would read as a fact, so the sections it would have given are unknown and the report says which source failed.
+- Exit 1, live.
+- Fields: `verb` (verb), `source` (name), `sections` (label-list).
+- Message: `{verb}: the source {source} could not be reached; these sections are unknown: {sections}`
+- Next, for a lead: run {verb} again later with --online --refresh; the report keeps what the other sources gave
+- Printed at 1 site; the catalogue lists them.
 
 ## Class seat-door
 
