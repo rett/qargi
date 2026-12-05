@@ -226,15 +226,45 @@ class HttpsTransport:
         return origin.url, ["http.curloptResolve=%s:%d:%s" % (origin.host, origin.port, pinned)]
 
 
+NAT64 = ipaddress.ip_network("64:ff9b::/96")         # the well-known prefix: the last 32 bits are an IPv4 address
+COMPATIBLE = ipaddress.ip_network("::/96")           # the IPv4-compatible form (deprecated): the same
+
+
+def _embedded_ipv4(ip):
+    """The IPv4 address an IPv6 address carries (mapped, 6to4, Teredo server and client, NAT64, compatible), else None."""
+    if ip.ipv4_mapped:
+        return ip.ipv4_mapped
+    if ip.sixtofour:
+        return ip.sixtofour
+    if ip.teredo:
+        return ip.teredo[1]
+    if ip in NAT64 or ip in COMPATIBLE:
+        return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    return None
+
+
+def _unicast_public(ip):
+    return (ip.is_global and not (ip.is_multicast or ip.is_private or ip.is_reserved or ip.is_loopback or ip.is_link_local
+                                  or ip.is_unspecified or getattr(ip, "is_site_local", False)))
+
+
 def public_address(text):
-    """True when the address is a public unicast one (an IPv4 address mapped into IPv6 is judged as the IPv4 address)."""
+    """True only for a public unicast address: python's is_global, and none of private, reserved, loopback, link-local,
+    unspecified, multicast or site-local (fec0::/10, which python also calls global). An IPv6 address that carries an IPv4 address is
+    judged as that address too (for Teredo, the server and the client)."""
     try:
         ip = ipaddress.ip_address(text.split("%", 1)[0])
     except ValueError:
         return False
-    if ip.version == 6 and ip.ipv4_mapped:
-        ip = ip.ipv4_mapped
-    return ip.is_global and not ip.is_multicast
+    if not _unicast_public(ip):
+        return False
+    if ip.version == 6:
+        if ip.teredo:
+            return all(_unicast_public(a) for a in ip.teredo)
+        inner = _embedded_ipv4(ip)
+        if inner is not None:
+            return _unicast_public(inner)
+    return True
 
 
 # ---------------------------------------------------------------------------------------------------------------- git

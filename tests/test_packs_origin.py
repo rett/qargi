@@ -178,6 +178,19 @@ class Inputs(Scratch):
         self.assertEqual(PO.check_path("", VERB), "")
         self.nothing_happened()
 
+    def test_only_a_truly_public_address_passes(self):
+        """Site-local IPv6 (fec0::/10, which python also calls global) fails, and an IPv4 address carried inside IPv6 (mapped, 6to4,
+        Teredo, NAT64, compatible) is judged as that IPv4 address; any reserved, multicast or unspecified address fails."""
+        refused = ("fec0::1", "feff::1", "fe80::1", "ff02::1", "::", "::ffff:10.0.0.1", "2002:a00:1::", "2002:7f00:1::",
+                   "2001:0:4136:e378:8000:63bf:f5ff:fffe", "64:ff9b::a00:1", "64:ff9b::7f00:1", "::7f00:1", "::a00:1", "240.0.0.1",
+                   "255.255.255.255", "224.0.0.1", "198.18.0.1", "192.0.2.1", "2001:db8::1", "100::1", "not-an-address", "")
+        for addr in refused:
+            self.assertFalse(PO.public_address(addr), addr)
+        for addr in ("2002:808:808::", "64:ff9b::808:808"):        # 6to4 and NAT64 are not globally reachable as such: refused whatever they carry
+            self.assertFalse(PO.public_address(addr), addr)
+        for addr in ("8.8.8.8", "2001:4860:4860::8888", "::ffff:8.8.8.8", "1.1.1.1"):
+            self.assertTrue(PO.public_address(addr), addr)
+
     def test_a_host_with_a_private_address_is_refused_before_git(self):
         for addr in ("127.0.0.1", "10.1.2.3", "192.168.0.1", "169.254.169.254", "100.64.0.1", "::1", "fd00::1", "::ffff:127.0.0.1", "0.0.0.0"):
             with self.subTest(addr=addr):
