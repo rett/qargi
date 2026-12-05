@@ -1248,6 +1248,22 @@ out=$(BASH_ENV=$T/reap.sh $DA review check "$R35R/out" 2>&1); rc=$?
 out=$(BASH_ENV=$T/reap.sh $DA review apply "$R35R" 2>&1); rc=$?
 { [ $rc = 0 ] && [ "$(git -C "$A" rev-list --count "$dev..agent/scrubreap")" = 2 ]; } && ok "and so does review apply, which lists them again" || no "apply, reaped reader: rc=$rc $out"
 git -C "$A" branch -D agent/scrubreap >/dev/null 2>&1; $DA local clean "$R35R" --discard >/dev/null 2>&1 || rm -rf "$R35R"
+# the words of a list command are read the same way: under the fixture the scrub runs, each word as it was declared (a backslash, a line break, \n and %b
+# written out, a line break at the end), where a wait for the reader of the words failed the scrub (could not read review.scrub)
+MK4=$T/scrub-words; rm -f "$MK4"; W4=$'two\\nwords\nand a line, \\\\ %b \\c\n'
+jq --arg m "$MK4" --arg w "$W4" '.review.scrub = ["sh", "-c", "printf %s \"$2\" > \"$1\"", "x", $m, $w]' "$AF0" > "$AF.new" && mv "$AF.new" "$AF"
+R35W=$(newrun scrubwords)
+out=$(BASH_ENV=$T/reap.sh $DA review check "$R35W/out" 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -qx 'scrub: ok' <<<"$out" && [ "$(cat "$MK4"; printf .)" = "$W4." ]; } \
+  && ok "a shell that has lost the status of a reader that ended early still reads the words of a list command, each as it was declared" \
+  || no "scrub words, reaped reader: rc=$rc $out; wrote: $(od -c "$MK4" 2>&1 | head -n 5)"
+$DA local clean "$R35W" --discard >/dev/null 2>&1 || rm -rf "$R35W"
+# and a read of the words that fails part way (a jq that prints the first word and fails) fails the scrub; nothing of the command runs
+rm -f "$MK4"; R35W=$(newrun scrubwordsfail)
+out=$(PATH="$T/failshim:$PATH" FAIL_JQ='explode | any' $DA review check "$R35W/out" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -qx 'scrub: FAIL could not read review.scrub' <<<"$out" && [ ! -e "$MK4" ] && [ ! -e "$T/s/scrub_ok/${R35W##*/}" ]; } \
+  && ok "a read of the words of a list command that fails part way fails the scrub, and nothing of the command runs" || no "scrub words, read cut off: rc=$rc $out"
+$DA local clean "$R35W" --discard >/dev/null 2>&1 || rm -rf "$R35W"
 # a series that fails the check is not scrubbed, and the line says so
 setans '.review.scrub = "exit 0"'; R36=$(newrun scrubskip); rm -f "$R36/out/manifest.json"
 out=$($DA review check "$R36/out" 2>&1); rc=$?

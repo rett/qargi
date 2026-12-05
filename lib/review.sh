@@ -219,14 +219,18 @@ scrub_in() {
   fi
   if [ -n "$SCRUB_CMD" ]; then
     # the command is read whole, each read checked, before it runs: a read that fails is a failed scrub, never a shorter or an empty command that passes
-    local ctype cfd cpid
+    local ctype words w
+    local -a wl=()
     ctype=$(jq -r 'type' <<<"$SCRUB_CMD" 2>/dev/null) || { echo "scrub: FAIL could not read review.scrub"; return 1; }
     if [ "$ctype" = array ]; then
-      # each word ends in its own NUL (.[] | (., NUL)): '.[], NUL' printed the words joined into one, ended by one NUL
-      exec {cfd}< <(jq -j '.[] | (., "\u0000")' <<<"$SCRUB_CMD" 2>/dev/null) || { echo "scrub: FAIL could not read review.scrub"; return 1; }
-      cpid=$!
-      mapfile -d '' -t cmd <&"$cfd"; exec {cfd}<&-
-      wait "$cpid" || { echo "scrub: FAIL could not read review.scrub"; return 1; }
+      # the words are read whole by a command substitution whose status is checked: no reader is left to wait for (bash can lose the status of a process
+      # substitution that ends early, and its wait then fails with "not a child of this shell"). $(...) drops a NUL, so each word is one line, its
+      # backslashes doubled and its line breaks written \n, which printf %b reads back; a word that holds a NUL (project validate refuses one) fails the scrub
+      words=$(jq -r '.[] | tostring | if (explode | any(. == 0)) then error("a word holds a NUL") else gsub("\\\\"; "\\\\") | gsub("\n"; "\\n") end' \
+        <<<"$SCRUB_CMD" 2>/dev/null && printf .) || { echo "scrub: FAIL could not read review.scrub"; return 1; }   # the dot keeps an empty last word
+      words=${words%.}; cmd=()
+      [ -z "$words" ] || mapfile -t wl <<<"${words%$'\n'}" || { echo "scrub: FAIL could not read review.scrub"; return 1; }
+      for w in "${wl[@]}"; do printf -v w '%b' "$w"; cmd+=("$w"); done
       # run by a fixed executable, the words its arguments: env takes a first word with a '=' in it for an assignment, runs nothing and exits 0
       cmd=(bash -c 'exec -- "$@"' _ "${cmd[@]}")
     else
