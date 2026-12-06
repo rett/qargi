@@ -531,12 +531,12 @@ os.rename = rename
 sys.exit(T.main(sys.argv[3:]))' "$ROOT/lib" "$1" snapshot skill demo --packs "$PK" --state "$S" --verb "packs load"; }
 rm -rf "$VR"/skill-demo-*
 out=$(race good 2>&1); rc=$?
-{ [ $rc = 0 ] && [ "$out" = "$(ls -d "$VR"/skill-demo-*)" ] && [ -z "$(ls -A "$VR" | grep '^\.scratch\.')" ]; } \
+{ [ $rc = 0 ] && [ "$out" = "$(ls -d "$VR"/skill-demo-*)" ] && ! compgen -G "$VR/.scratch.*" >/dev/null; } \
   && ok "a second first snapshot of a pack uses the generation the first published" || no "snapshot race (rc=$rc): $out"
 rm -rf "$VR"/skill-demo-*
 out=$(race broken 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q "^qargi: attached pack skill:demo: its verified generation could not be published at " <<<"$out" && ! grep -q Traceback <<<"$out" \
-  && [ -z "$(ls -A "$VR" | grep '^\.scratch\.')" ]; } && ok "and one that does not verify is refused cleanly, its scratch copy removed" || no "snapshot race, broken (rc=$rc): $out"
+  && ! compgen -G "$VR/.scratch.*" >/dev/null; } && ok "and one that does not verify is refused cleanly, its scratch copy removed" || no "snapshot race, broken (rc=$rc): $out"
 rm -rf "$VR"/skill-demo-*
 # the cloud render checks its copy of each skill: a copy that fails ends the render (exit 1), the skill not listed as rendered
 "$DA" packs render dl build "$T/rout0" >/dev/null 2>&1; grep -qx demo "$T/rout0/custom_skills.txt" 2>/dev/null || no "setup: the render of dl has no skill demo"
