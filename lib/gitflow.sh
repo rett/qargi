@@ -1130,7 +1130,7 @@ merge_step() {
     if out=$(git -C "$WT" -c rerere.enabled=false merge -q --no-ff -m "$msg" "$from" 2>&1); then MERGED=$(git -C "$WT" rev-parse HEAD); cleanup; return 0; fi
     files=$(git -C "$WT" diff --name-only --diff-filter=U)
   fi
-  if [ -z "$files" ]; then cleanup; die "merging $from failed without a conflict: $out"; fi
+  if [ -z "$files" ]; then cleanup; die "merging $label failed without a conflict: $out"; fi
   mkdir -p "$DA_STATE/conflicts"
   g worktree move "$WT" "$dir" >/dev/null 2>&1 || { cleanup; die "the merge of $label conflicts, and the worktree to resolve it in could not be kept; nothing was changed"; }
   WT=''
@@ -1141,6 +1141,38 @@ merge_step() {
   exit 3
 }
 merge_forget() { local k; for k in "$@"; do rm -f "$DA_STATE/conflicts/$PROJ-$k.done"; done; }   # after the refs moved
+# draft_diff_gate VERB BRANCH WHAT REV... -> refuses (draft-not-mergeable, exit 1) when git diff --name-only REV... (a rename counted as the path it adds, a deletion
+# not counted) names a path under .qargi-drafts/: a member's draft enters the library through qargi skill|tool import --from-run, with its own review and plan, never
+# with the code of a merge. WHAT says what the diff is, for the message of a diff that cannot be listed. The names are read NUL-separated (a line feed in one is
+# shown as ?); the refusal names at most twenty, each one line of at most 200 characters with no comma or control character. REFUSE_MORE, when set, is kept.
+# shellcheck disable=SC2034  # REFUSE_MORE is read by refuse
+draft_diff_gate() {
+  local verb=$1 branch=$2 what=$3 raw f n=0 files=''
+  shift 3
+  raw=$(set -o pipefail; g diff --name-only --no-renames --diff-filter=d -z "$@" -- | tr '\n\000' '?\n') \
+    || fail "could not list what $what changes, so it is not known whether it carries a draft (.qargi-drafts/): nothing was changed"
+  while IFS= read -r f; do
+    case $f in .qargi-drafts|.qargi-drafts/*) ;; *) continue;; esac
+    n=$((n + 1))
+    [ "$n" -gt 20 ] || files+=${files:+,}$(printf '%s' "$f" | tr -d '[:cntrl:]' | tr ',' '_' | cut -c1-200)
+  done <<<"$raw"
+  [ "$n" = 0 ] && return 0
+  [ "$n" -le 20 ] || REFUSE_MORE="$n paths under .qargi-drafts/ in all; the first twenty are named${REFUSE_MORE:+. $REFUSE_MORE}"
+  refuse draft-not-mergeable verb="$verb" branch="$branch" files="$files"
+}
+# merge_draft_gate INTO MERGED VERB LABEL KEY -> the draft gate on the RESULT of a merge, after merge_step built it and before any ref is updated, tagged or published:
+# refuses (draft-not-mergeable, exit 1) when the tree of the merge commit MERGED adds or changes a path under .qargi-drafts/ against INTO, the destination commit it
+# was built on. Both inputs may pass the gate on the branch (draft_gate) while a conflict resolved by hand stages a draft, so the merge is held to the rule itself.
+# LABEL names the branch merged; KEY is merge_step's: a resolution kept for --resolved (its .done file) is named, to be removed for a resolution anew. A merge that
+# is INTO itself (nothing merged) passes. Nothing is moved: the merge commit stays an unreferenced object.
+merge_draft_gate() {
+  local into=$1 m=$2 donef=$DA_STATE/conflicts/$PROJ-$5.done
+  [ "$m" != "$into" ] || return 0
+  REFUSE_MORE="the merge of $4 as built (a conflict resolution included) adds them to ${into:0:12}; no ref was moved, tagged or pushed"
+  [ ! -f "$donef" ] || REFUSE_MORE+=". The merge you resolved by hand is kept ($donef) and is used again by --resolved: remove that file to merge anew"
+  draft_diff_gate "$3" "$4" "the merge of $4 into ${into:0:12}" "$into" "$m"
+  REFUSE_MORE=''
+}
 
 # ---- the intent record of a finishing verb (release finish, feature finish)
 # A finish pushes origin in one atomic push and moves the local branches after it, so a death between the two leaves origin finished and the

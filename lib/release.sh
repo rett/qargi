@@ -1299,23 +1299,11 @@ finish_changelog() {
 
 # rel_valid: the release answers of the project must be valid before a verb relies on them
 rel_valid() { python3 -I "$RS" config "$af" || die "the release answers of $PROJ are not valid (qargi project validate $PROJ)"; }
-# draft_gate BRANCH INTO VERB: refuses (draft-not-mergeable, exit 1, nothing changed) when BRANCH adds or changes a path under .qargi-drafts/ since it parted from INTO,
-# as lib/feature.sh does for feature merge and feature finish: a draft enters the library from its run, and merged into master it would ship pack content that
-# nobody approved as a pack. A release or a hotfix is held to master, which is what it delivers; at most twenty paths are named
-# shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
-draft_gate() {
-  local raw f n=0 files=''
-  raw=$(set -o pipefail; g diff --name-only --no-renames --diff-filter=d -z "$2...$1" -- | tr '\n\000' '?\n') \
-    || fail "could not list what $1 changes since it parted from $2, so it is not known whether it carries a draft (.qargi-drafts/): nothing was changed"
-  while IFS= read -r f; do
-    case $f in .qargi-drafts|.qargi-drafts/*) ;; *) continue;; esac
-    n=$((n + 1))
-    [ "$n" -gt 20 ] || files+=${files:+,}$(printf '%s' "$f" | tr -d '[:cntrl:]' | tr ',' '_' | cut -c1-200)
-  done <<<"$raw"
-  [ "$n" = 0 ] && return 0
-  [ "$n" -le 20 ] || REFUSE_MORE="$n paths under .qargi-drafts/ in all; the first twenty are named"
-  refuse draft-not-mergeable verb="$3" branch="$1" files="$files"
-}
+# draft_gate BRANCH INTO VERB [LABEL]: refuses (draft-not-mergeable, exit 1, nothing changed) when BRANCH adds or changes a path under .qargi-drafts/ since it
+# parted from INTO, as lib/feature.sh does for feature merge and feature finish (lib/gitflow.sh draft_diff_gate): a draft enters the library from its run, and
+# merged into master it would ship pack content that nobody approved as a pack. A release or a hotfix is held to master, which is what it delivers; LABEL
+# (default BRANCH) is the name the refusal gives. Each merge finish builds is held to the rule too (merge_draft_gate), a resolution by hand included.
+draft_gate() { draft_diff_gate "$3" "${4:-$1}" "${4:-$1} since it parted from $2" "$2...$1"; }
 # man_pages_at REF: the manual pages a release dates, one per line: release.man_pages, else the man/*.1 files tracked at REF
 man_pages_at() {
   if jq -e '(.release? // {}) | has("man_pages")' "$af" >/dev/null 2>&1; then jq -r '.release.man_pages[]' "$af"
@@ -2275,7 +2263,7 @@ case $verb in
       fi
       die "$second and $BR share no history (no merge base): git would refuse to merge them (unrelated histories). Usually the first release is not finished yet, and its push joins the history of master (qargi release push VERSION): finish that release first, or join them by hand. Nothing was changed"
     fi
-    draft_gate "$BR" master "release finish"   # a release or hotfix branch that carries a draft (.qargi-drafts/) is not merged
+    draft_gate "$h" master "release finish" "$BR"   # a release or hotfix branch that carries a draft (.qargi-drafts/) is not merged
     site_dest; pdest=$SD_DEST pfp=$SD_FP   # the push addresses of origin (none without one): the token covers them (their fingerprint too), and they are read again right before the push
     tok=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$BR" "$h" "$second" "$(sha_of master)" "$(sha_of "$second")" "$KEEP" "$IGNORE_CHECKS" "$SD_LINE" | plan_token --basis "project:name branch:ref head:sha second:ref master:sha second-head:sha keep:label ignore-checks:label push-dest:name" --verb "release finish" --target "$PROJ:$VER")
     echo "merge into: master (tag $VER on the merge commit), then the tag into $second"
@@ -2348,10 +2336,12 @@ case $verb in
       if read -r mi mh mm < "$mfile" && [ "$mi" = "$m0" ] && [ "$mh" = "$h" ] && [ "$(g rev-list --parents -n 1 "$mm" 2>/dev/null)" = "$mm $m0 $h" ]; then nm=$mm
       else rm -f -- "$mfile"; fi
     fi
-    if [ -z "$nm" ]; then merge_step "$m0" "refs/heads/$BR" "$k1" "Merge branch '$BR'"; nm=$MERGED; fi
+    # the head the plan covered (h) is the one merged, not what the branch holds by now
+    if [ -z "$nm" ]; then merge_step "$m0" "$h" "$k1" "Merge branch '$BR'" "refs/heads/$BR"; nm=$MERGED; fi
     # the tag carries the released section of the head that is released: a merge that changes it is refused before anything is recorded (finish_changelog)
     FC_DROP=''   # no bookkeeping file of this run yet: a refusal of the master merge removes nothing
     finish_changelog master "$nm" "$h" refuse
+    merge_draft_gate "$m0" "$nm" "release finish" "$BR" "$k1"   # the merge as built carries no draft into master, a resolution by hand included
     [ -f "$mfile" ] || FC_DROP=$mfile
     mkdir -p "$DA_STATE/conflicts"; printf '%s %s %s\n' "$m0" "$h" "$nm" > "$mfile"
     merge_step "$s0" "$nm" "$k2" "Merge tag '$VER' into $second" "tag $VER (the master merge commit ${nm:0:7})"
@@ -2361,6 +2351,7 @@ case $verb in
     ns=$MERGED
     if [ "$second" = develop ]; then finish_changelog develop "$MERGED" "$nm" move; ns=$FC_COMMIT
     else finish_changelog "$second" "$MERGED" "$nm" refuse; fi
+    merge_draft_gate "$s0" "$ns" "release finish" "$BR" "$k2"   # nor into the second target (the refusal removes this run's FC_DROP, as rel_exit does)
     # FC_DROP stays this run's until the push addresses are checked right before the push: a refusal there removes the bookkeeping file with the tag and the record
     # the intent record comes before the tag and the push: a death after the push is finished by the next run (release_finish_resume)
     PUSHED=''; [ -z "$pdest" ] || PUSHED=1   # the approved destination decides, not another reading of origin: the check right before the push holds origin to it
