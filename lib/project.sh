@@ -909,9 +909,10 @@ verify_env_gate() {
     VENV_LOOSE="${oid:-off} -> ${nid:-off}: $why"
     return 0
   fi
-  echo "qargi: verify-env-change-unapproved: $2 would loosen the approved verify.environment ($why); it takes a plan token and the owner's words" >&2
+  echo "qargi: verify-env-change-unapproved: $2 would loosen the approved verify.environment ($why); it takes a plan token and the owner's words; nothing changed" >&2
   if [ -n "$PLAN_ARG$APPROVED" ]; then echo "qargi: the plan token or the approval given does not cover this change (both --plan and --approved are needed, and the token is for this declaration)" >&2; fi
-  echo "plan token: $tok   (apply with: qargi project $verb $1 $2$([ "$verb" = set ] && echo ' VALUE') --plan $tok --approved \"<the owner's words>\"); nothing changed" >&2
+  # the token is the last line of standard output, a line of its own, so that --json (lib/jsonplan.py) reads it; the refusal stays on standard error
+  echo "plan token: $tok   (apply with: qargi project $verb $1 $2$([ "$verb" = set ] && echo ' VALUE') --plan $tok --approved \"<the owner's words>\")"
   return 1
 }
 verify_env_record() { # NAME PATH VERB: after the answers are stored, the approved declaration follows them, and a loosening is audited with the owner's words

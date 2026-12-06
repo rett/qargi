@@ -597,6 +597,11 @@ msg=$(vset vdemo verify.environment '{"ci_fds":[1,2]}' 2>&1); rc=$?
 t1=$(vset vdemo verify.environment '{"fds":"close"}' 2>&1 | vtok); t1b=$(vset vdemo verify.environment '{"fds":"close"}' 2>&1 | vtok)
 t2=$(vset vdemo verify.environment '{"env_pass":["LANG"]}' 2>&1 | vtok)
 { [ -n "$t1" ] && [ "$t1" = "$t1b" ] && [ "$t1" != "$t2" ]; } && vok "the token is stable for one change and differs for another" || vno "tokens: $t1 $t1b $t2"
+# the token is a line of its own, the last of standard output, so --json reads it; the refusal and "nothing changed" stay on standard error
+before=$(vsnap vdemo); out=$(vset vdemo verify.environment '{"fds":"close"}' 2>/dev/null); rc=$?
+js=$(vset vdemo verify.environment '{"fds":"close"}' --json 2>/dev/null); rcj=$?
+{ [ $rc = 1 ] && [ $rcj = 1 ] && [ "$(tail -n1 <<<"$out" | vtok)" = "$t1" ] && [ "$(jq -r '.token + " " + (.exit | tostring)' <<<"$js")" = "$t1 1" ] \
+  && [ "$before" = "$(vsnap vdemo)" ]; } && vok "the loosening's token is the last line of standard output, and --json reads it" || vno "token line (rc=$rc/$rcj)" "$out / $js"
 for args in "--plan $t2 --approved words" "--plan 000000000000 --approved words" "--plan $t1" "--approved words" "--plan $t1 --approved"; do
   before=$(vsnap vdemo)
   # shellcheck disable=SC2086
@@ -650,7 +655,7 @@ msg=$(vset vdemo verify.environment null 2>&1); tok=$(vtok <<<"$msg")
 grep -q "apply with: qargi project set vdemo verify.environment VALUE --plan $tok " <<<"$msg" && vok "set: the apply hint names a VALUE" || vno "set apply hint" "$msg"
 msg=$(project_unset vdemo verify.environment 2>&1); utok=$(vtok <<<"$msg")
 # (the whole line, anchored at its end: nothing, no VALUE and no ellipsis, stands between the key and --plan)
-grep -q "apply with: qargi project unset vdemo verify.environment --plan $utok --approved \"<the owner's words>\"); nothing changed\$" <<<"$msg" && vok "unset: the apply hint takes no value" || vno "unset apply hint" "$msg"
+grep -q "apply with: qargi project unset vdemo verify.environment --plan $utok --approved \"<the owner's words>\")\$" <<<"$msg" && vok "unset: the apply hint takes no value" || vno "unset apply hint" "$msg"
 
 # a member run never changes the declaration, with the token or without: the token is printed to whoever asks, so the owner's words are the only barrier
 # and an agent's words are no one's approval (as unset, and as the guard's refusal of project set of verify)
