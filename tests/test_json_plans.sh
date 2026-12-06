@@ -86,7 +86,9 @@ case " $* " in
         *) printf '{"token": "abcdefabcdef", "verb": "skill import", "state": "planned"}\n' >"$P";;
       esac
     fi
-    echo "plan token: 222222222222   (store it with: --plan 222222222222 --approved \"...\")";;
+    echo "plan token: 222222222222   (store it with: --plan 222222222222 --approved \"...\")"
+    case " $* " in *" more-after "*) echo "scratch branch: agent/x holds the draft and is never merged";; esac
+    case " $* " in *" fails "*) exit 1;; esac;;
   *" exit3 "*) echo "plan token: abcdef012345"; echo "to stderr" >&2; exit 3;;
   *" plain "*) echo "hello";;
   *" gated "*) echo "plan token: 111111111111   (apply with: ...)";;
@@ -128,6 +130,22 @@ OUT=$(jp skill import ./pack structured nothing --compatible any --json)
 [ "$(j .token)" = null ] && ok "a result that planned nothing gives no token" || { no "nothing planned"; echo "$OUT"; }
 OUT=$(jp skill import ./pack structured no-file --compatible any --json)
 [ "$(j .token)" = null ] && ok "no result written: no token, though the last line is a token line" || { no "no file"; echo "$OUT"; }
+
+# a --plan-out FILE the caller gives is the structured result too: only a fresh one, of a call that succeeded, never a token of the text
+PO=$T/po; mkdir -m 700 "$PO"
+OUT=$(jp skill import ./pack structured --plan-out "$PO/given.json" --compatible any --json)
+{ [ "$(j .token)" = abcdefabcdef ] && [ "$(sed -n 2p "$MINI_LOG")" = "$PO/given.json" ]; } && ok "a --plan-out FILE of the caller's: the token of the result written there" || { no "caller's plan-out"; echo "$OUT"; }
+OUT=$(jp skill import ./pack structured more-after --plan-out "$PO/more.json" --compatible any --json)
+[ "$(j .token)" = abcdefabcdef ] && ok "a plan that prints more after its token line (a run draft's scratch branch) still gives the token of its result" || { no "more after the token line"; echo "$OUT"; }
+OUT=$(jp skill import ./pack structured no-file --plan-out "$PO/none.json" --compatible any --json)
+{ [ "$(j .token)" = null ] && grep -q 'plan token: 222222222222' <<<"$(j .output)"; } && ok "a caller's --plan-out with no result written: no token, though the text ends with a token line" || { no "caller's plan-out, no file"; echo "$OUT"; }
+printf '{"token": "abcdefabcdef", "verb": "skill import", "state": "planned"}\n' >"$T/po/stale.json"
+OUT=$(jp skill import ./pack structured no-file --plan-out "$PO/stale.json" --compatible any --json)
+[ "$(j .token)" = null ] && ok "a result that was there before the call and was not written again gives no token" || { no "stale result"; echo "$OUT"; }
+OUT=$(jp skill import ./pack structured fails --compatible any --json); RC=$?
+{ [ "$RC" = 1 ] && [ "$(j .exit)" = 1 ] && [ "$(j .token)" = null ]; } && ok "a call that fails gives no token, though it wrote a result" || { no "failing call (rc=$RC)"; echo "$OUT"; }
+OUT=$(jp skill import ./pack structured fails --plan-out "$PO/fails.json" --compatible any --json)
+[ "$(j .token)" = null ] && ok "and so does a failing call with the caller's --plan-out" || { no "failing call, caller's plan-out"; echo "$OUT"; }
 
 # --- 10. the real import of a skill whose SKILL.md holds a token-like line: the review prints it, the token is the plan's own
 mkdir -p "$T/sk/tokdemo"

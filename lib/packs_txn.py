@@ -605,7 +605,16 @@ def audited(lib, tid):
 def finish(lib, it):
     if not audited(lib, it["id"]):
         a = it["audit"]
-        procenv.audit(a["verb"], a["detail"], asked=a.get("asked", ""), approved=a.get("approved", ""), state=lib.state)
+        cap = a.get("capability")
+        if isinstance(cap, str) and CAPABILITY.match(cap):
+            # the capability the import or update serves, in a field of its own: qargi capability close matches it exactly, never a word of the
+            # detail, which holds a source path (the line is the one procenv.audit writes, with that field beside the others)
+            line = {"ts": procenv.now(), "verb": a["verb"], "detail": a["detail"], "asked": a.get("asked", ""), "approved": a.get("approved", ""),
+                    "nested": False, "capability": cap, "pack": it["name"]}
+            os.makedirs(lib.state, exist_ok=True)
+            procenv.append_locked(os.path.join(lib.state, "audit.log"), (json.dumps(line) + "\n").encode())
+        else:
+            procenv.audit(a["verb"], a["detail"], asked=a.get("asked", ""), approved=a.get("approved", ""), state=lib.state)
     shutil.rmtree(gen_paths(lib, it)["dir"], ignore_errors=True)
     try:
         os.unlink(intent_path(lib, it["id"]))
@@ -630,6 +639,8 @@ def start(lib, kind, name, old_exists, old, verb, detail, opts):
     os.mkdir(where, 0o700)
     it = {"schema": 1, "id": tid, "kind": kind, "name": name, "old_exists": old_exists, "old": old, "created": now(),
           "audit": {"verb": verb, "detail": "%s txn %s" % (detail, tid), "asked": opts.asked or "", "approved": opts.approved or ""}}
+    if getattr(opts, "capability", None):
+        it["audit"]["capability"] = opts.capability        # written as a field of the audit line (finish), for qargi capability close
     return it, where
 
 
@@ -750,14 +761,22 @@ def research_check(o, verb, name, url=None, endpoint=None, kind=None, path=None,
     tool's endpoint (scheme, host and port: research.same_origin; the report keeps no path, so the endpoint's path is printed for the owner
     and not compared), and where it names neither, its entry is the pack's name. For a skill (kind skill, acquired from path) its entry is
     bound too: every entry of a skills index shares its repository (research.skill_entry_moved). With --registry-entry (registry: the
-    entry read at the gate) the report is of that entry: its source and entry name. A report of another entry is refused before any plan. A match prints the report's signals (flags), never its quote text."""
+    entry read at the gate) the report is of that entry as the gate read it now: its source and entry name, the repository it names (a
+    report that names one must name the entry's, there being no git URL to compare with a local draft) and, where both give one, its
+    version; the endpoint is still compared on its own. A report of another entry is refused before any plan. A match prints the report's
+    signals (flags), never its quote text."""
     doc = getattr(o, "research_doc", None)
     if not doc:
         return
     import research as R
     ident = doc.get("identity") if isinstance(doc.get("identity"), dict) else {}
     differs, checked = [], False
-    if ident.get("repository"):
+    if registry is not None:
+        if ident.get("repository") and norm_url(ident["repository"]) != norm_url(registry.get("repository") or ""):
+            differs.append("repository")
+        if ident.get("version") and registry.get("version") and ident["version"] != registry["version"]:
+            differs.append("version")
+    elif ident.get("repository"):
         checked = True
         if not url or norm_url(ident["repository"]) != norm_url(url):
             differs.append("repository")

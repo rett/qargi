@@ -2093,7 +2093,8 @@ COMMANDS = {
                              opt("--role", "the role, for the role scopes", "ROLE", ROLES),
                              opt("--dry-run", "print the plan and stop; changes nothing (an online ID from the local cache; with --online, the request "
                                  "it would make, and nothing is fetched)"),
-                             opt("--online", "ask an online ID's source for its entry; an install of an online ID needs it (research-online-needed)"),
+                             opt("--online", "ask an online ID's source for its entry; an install of an online ID, or of a skill whose source is a "
+                                 "repository URL (its import fetches it), needs it (research-online-needed)"),
                              opt("--research", "the stored research report that goes with the import (its full digest), or none; a report of another "
                                  "entry is refused (research-entry-mismatch) before anything is planned or written", "DIGEST"),
                              opt("--capability", "the capability this serves (an id of qargi capability list, as capability decide --action install "
@@ -2131,20 +2132,22 @@ COMMANDS = {
                           opt("--terms", "the search terms, at most six words of letters, digits and hyphens: the only words a later research sends out", "WORDS"),
                           opt("--source", "who states it (default owner; noticed with --from-noticed)", "SOURCE", ("init", "lead", "noticed", "owner")),
                           opt("--evidence", "what supports it, in words (repeatable)", "TEXT"),
-                          opt("--from-noticed", "make the need from this noticed note (qargi noticed list): its id decides the capability's id, so a second call, or one after a call that "
-                              "stopped half way, ends with one capability and the note resolved followup", "NOTE")],
+                          opt("--from-noticed", "make the capability from this noticed note (qargi noticed list): its id decides the capability's id, so a second call, or one after a call that "
+                              "stopped half way, ends with one capability and the note resolved followup. The note is evidence only: the need is TEXT, given then "
+                              "or by the same call with TEXT later, and capability brief refuses until there is one", "NOTE")],
                          desc=("The need is stored cleaned: whitespace folded, at most 300 characters, secret-looking strings redacted. Terms are only what --terms gives: they are never "
                                "taken from the need. Targets are derived from models.provider (local and cloud) and the extra local runtimes; a project that names no runtime is refused. "
                                "Writes an audit line, capability-need."),
                          examples=["qargi capability need \"render the man page\" --role write --terms \"man roff\"",
-                                   "qargi capability need --from-noticed 1a2b3c4d5e --role write"]),
+                                   "qargi capability need \"render the man page\" --from-noticed 1a2b3c4d5e --role write"]),
             "list": verb("List the capabilities of a project", [], [PROJECT_OPT, opt("--json", "print the list as a document of kind qargi-capability-list")]),
             "show": verb("Show one capability: need, targets, candidates, decision and closure", [("CAP", "none")],
                          [PROJECT_OPT, opt("--json", "print the capability as a document of kind qargi-capability")]),
             "interpret": verb("List the candidates for a need: library, catalog, registry, external, author", [("CAP", "none")],
                               [PROJECT_OPT,
                                opt("--terms", "replace the terms of the need with these (the only words sent with --online)", "WORDS"),
-                               opt("--online", "also ask the registries and skills indexes of catalog/sources.json for the terms (audited; without terms nothing is asked)"),
+                               opt("--online", "also ask the registries and skills indexes of catalog/sources.json for the terms (audited; without terms nothing is asked); "
+                                   "the --candidate lookups and that search share one budget of 25 requests, 8 MB and 90 seconds"),
                                opt("--candidate", "name a candidate: an ID of qargi discover search, an https URL, or a directory (a path that starts with /, ./, ../ or ~); repeatable. "
                                    "An online ID is answered from the local cache, else research-online-needed", "ID_OR_URL_OR_DIR")],
                               desc=("Decides nothing, and the capability stays open. The classes come in this fixed order: library (packs the library holds), catalog (catalog/tools.json), "
@@ -2159,7 +2162,9 @@ COMMANDS = {
                                 "ACTION", ("link", "install", "import", "author", "package", "agent-tool", "decline")),
                             opt("--why", "the reason, in words", "TEXT")],
                            desc=("Changes only the record: nothing is installed, linked or imported. An action that does not fit the candidate's class, or package and agent-tool for a candidate that is not a catalog "
-                                 "entry of that kind, is refused (capability-action). A capability is decided once (capability-state afterwards); decline closes it. Writes an audit line, capability-decide.")),
+                                 "entry of that kind, is refused (capability-action). A capability is decided once (capability-state afterwards, also for a call that "
+                                 "read it open while another decided it); decline closes it. Writes an audit line, capability-decide, naming the decision's transition id: "
+                                 "a call stopped before that line is finished by the same decide again, which writes it once.")),
             "brief": verb("Print the task that has a member draft the pack of an author decision", [("CAP", "none")],
                           [PROJECT_OPT,
                            opt("--name", "the pack to draft: lower-case letters and digits in words joined by hyphens, at most 40 characters", "NAME"),
@@ -2169,11 +2174,13 @@ COMMANDS = {
                                 "DONE check, qargi skill lint or qargi tool lint --draft, which qargi makes from the validated name; no research and no candidate text is in it. Only after a decision to author "
                                 "(capability-action otherwise).")),
             "close": verb("Check that the pack serves every target and close the capability", [("CAP", "none")], [PROJECT_OPT],
-                          desc=("For each target (role, runtime, surface): linked (a link reaches the role and it has not disabled the pack; the packages in its apt list; the tool on every member's tools line), "
+                          desc=("For each target (role, runtime, surface): linked (a link reaches the role and it has not disabled the pack; the packages in its apt list; the tool on the tools line of every registered member of the role, "
+                                "a member whose definition file is not there counting as one without it), "
                                 "eligible (the pack's providers include the runtime, its approval is present and matches its content) and delivered. The packs looked at are the one of the decided candidate and those "
-                                "imported or updated with --capability CAP. delivered is yes when the render manifest of the runtime for the project names the pack at the approved hash for the role, no when it names another "
-                                "hash or does not name it, and unknown where qargi keeps no such record (the cloud surface, a runtime never rendered); it is printed and does not gate. A target that is not linked, or not "
-                                "eligible, is refused with capability-not-met naming the runtime and the capability stays decided; otherwise it is satisfied. Writes an audit line, capability-close.")),
+                                "imported or updated with --capability CAP. delivered is yes when the render manifest of the runtime for the project, or for a skill the newest member-skill snapshot of a run prepared for the role on that runtime "
+                                "(packs.member_skills), names the pack at the approved hash, no when such a record names another hash or does not name it, and unknown where qargi keeps no such record (the cloud surface, a runtime never rendered); it is printed and does not gate. A target that is not linked, or not "
+                                "eligible, is refused with capability-not-met naming the runtime and the capability stays decided; otherwise it is satisfied. Writes an audit line, capability-close, naming the closure's "
+                                "transition id: a close stopped before that line is finished by the next close, which writes it once.")),
         },
     },
     "export": {
@@ -2446,7 +2453,8 @@ TOOL_VERBS["import"] = dict(PACK_VERBS["import"], opts=PACK_VERBS["import"]["opt
           "the scheme, the host and the port are compared, the path is printed for you to review (another server: research-entry-mismatch). The "
           "plan binds the entry's id, version and digest, so an entry that changes before the apply makes it stale, and the record keeps the origin "
           "registry (source, entry, id, version, remote URL, fetch time, entry digest) as read then: an edit of the draft does not change it. A "
-          "research report given with --research must be of that entry."),
+          "research report given with --research must be of that entry as read then: its source and name, the repository it names and, where both "
+          "give one, its version (another: research-entry-mismatch)."),
     examples=["qargi tool import x.tool.json --registry-entry mcp-registry:io.example/x --online --compatible any"])
 TOOL_VERBS["update"] = dict(PACK_VERBS["update"], opts=PACK_VERBS["update"]["opts"] + [TOOL_LIST],
     desc=(PACK_VERBS["update"]["desc"] + "\nWith --tool-list FILE the tools are judged by the server's own listing (see tool import); without it the record's listing stands only while "
@@ -2558,7 +2566,7 @@ TOPICS = {
         "Add --json to any verb to get the plan as one JSON object instead of text: {verb, plan, token, apply, exit}, where apply is the command "
         "line to run once the person has agreed (the call as given, without --json, plus --plan TOKEN and --approved with a placeholder for the person's own words). "
         "The token is never searched for in the text: skill|tool import, seal and update write it to a structured result (--plan-out, in a private directory "
-        "--json makes), and any other verb gives one only when its last line is the token line in full. "
+        "--json makes, or the FILE the call gives), read only when the call succeeded and wrote it then, and any other verb gives one only when its last line is the token line in full. "
         "A verb that gave no token (it ran, or refused, or printed the token elsewhere) gives {verb, plan: null, token: null, output, exit}; the exit status is the verb's and its error "
         "messages stay on stderr. --json never supplies --plan or --approved, and a call that carries them runs as it would without --json, wrapped the same way "
         "with a null token. A verb that describes a --json option of its own keeps it.",

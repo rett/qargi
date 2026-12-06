@@ -576,6 +576,7 @@ class CapabilityAtInstall(Env):
         lines = [a for a in self.audit() if a.get("verb") == "skill-import"]
         self.assertTrue(lines, self.audit())
         self.assertIn(" capability %s" % self.CAP, lines[-1]["detail"])
+        self.assertEqual((lines[-1]["capability"], lines[-1]["pack"]), (self.CAP, "demo"))     # the field qargi capability close matches
 
     def test_the_draft_command_and_the_dry_run_name_it(self):
         r = self.q(["install", "mcp-demo", "--capability", self.CAP], answers=["y"])
@@ -594,6 +595,40 @@ class CapabilityAtInstall(Env):
         self.assertEqual(json.loads(self.rd(os.path.join(self.conf, "projects", "alpha.json")))["roles"]["build"]["apt"], ["groff"])
         self.assertEqual(self.rd(self.agent), "---\nname: x\ntools: Bash, Read, Edit\n---\nbody\n")
         self.assertFalse(os.path.exists(os.path.join(self.conf, "packs", "skills", "demo")))
+
+
+class RemoteSource(Env):
+    """install of a catalog skill whose source is a repository URL: its import would fetch it, so --online is needed whatever its ID looks
+    like (an ID of the catalog, not SOURCE:NAME); a local directory needs none, and --dry-run stays offline."""
+
+    def setUp(self):
+        super().setUp()
+        cat = json.loads(self.rd(self.catalog))
+        cat["tools"].append({"id": "skill-remote", "kind": "skill", "name": "remote", "summary": "A skill in a repository", "tags": ["remote"], "roles": {},
+                             "stack": [], "risk": "medium", "install": {"url": "https://forge.example/acme/skills", "path": "skills/remote", "name": "remote"},
+                             "scope_hint": "project-role", "compatible_providers": ["any"]})
+        self.w(self.catalog, json.dumps(cat))
+
+    def test_a_repository_source_needs_online_before_anything_is_asked(self):
+        r = self.q(["install", "skill-remote", "--project", "alpha", "--role", "write"], answers=["n"])
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("[research-online-needed] discover install would reach the network and was not given --online", r.stderr)
+        self.assertNotIn("Continue?", self.rd(os.path.join(self.t, "out")))         # refused before the terminal is asked anything
+        self.assertFalse(os.path.exists(os.path.join(self.conf, "packs", "skills", "remote")))
+        self.assertEqual(self.audit(), [])
+
+    def test_with_online_it_goes_on_and_a_dry_run_or_a_directory_needs_none(self):
+        r = self.q(["install", "skill-remote", "--online", "--project", "alpha", "--role", "write"], answers=["n"])
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("Nothing changed.", r.stdout)                                  # the gate let it reach the question, declined here
+        self.assertNotIn("research-online-needed", r.stderr)
+        r = self.q(["install", "skill-remote", "--dry-run"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("(dry run: nothing changed)", r.stdout)
+        r = self.q(["install", "skill-demo", "--project", "alpha", "--role", "write"], answers=["n"])
+        self.assertIn("Nothing changed.", r.stdout)
+        self.assertNotIn("research-online-needed", r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.conf, "packs", "skills", "remote")))
 
 
 class Install(Env):

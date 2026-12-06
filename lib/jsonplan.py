@@ -11,9 +11,11 @@ Where the token comes from, never from a search of the printed text (a review pr
 looks like a token):
 
 - a pack verb that writes a structured result (skill|tool import, seal and update, which take --plan-out FILE; PLAN_OUT_VERBS): the call is
-  run with --plan-out in a private directory made for it, and the token is the one of the JSON object the verb writes there ({token, verb,
-  state}: the verb this call names, the state planned, a token of 12 hex digits). TEXT is the output without its last line when that line is
-  the token line of that token;
+  run with --plan-out in a private directory made for it (or with the --plan-out FILE the call gives itself), and the token is the one of the
+  JSON object the verb writes there ({token, verb, state}: the verb this call names, the state planned, a token of 12 hex digits), only when
+  the call succeeded (exit 0) and wrote that file in this call (a FILE that was there before and was not written again gives none). Nothing
+  else ever gives such a verb a token, not even a last line of its text that is the token line. TEXT is the output without its last line
+  when that line is the token line of that token;
 - any other verb: the last line of the output that is not blank, when that whole line is the token line (`plan token: HEX`, then at most a
   hint in parentheses); TEXT is the output without it. A token printed anywhere else (inside a longer line, or followed by more output) is
   no token: the call is wrapped with a null token and its whole text in output.
@@ -128,6 +130,26 @@ def read_plan_out(path, verb):
     return token if isinstance(token, str) and PLAN_TOKEN.match(token) else None
 
 
+def plan_out_given(args):
+    """(whether the call gives --plan-out itself, the FILE it gives or None when the option has no value)."""
+    for i, a in enumerate(args):
+        if a == "--plan-out":
+            return True, args[i + 1] if i + 1 < len(args) else None
+        if a.startswith("--plan-out="):
+            return True, a[len("--plan-out="):] or None
+    return False, None
+
+
+def file_identity(path):
+    """What tells one file at path from the next (device, inode, change times, size), None when there is none: a verb writes its result
+    beside the file and renames it over, so a result written by the call has another identity than whatever was there before it."""
+    try:
+        st = os.lstat(path)
+    except (OSError, ValueError):
+        return None
+    return (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+
+
 def main(argv):
     qargi, given = os.path.join(os.path.dirname(HERE), "bin", "qargi"), argv
     args = [a for a in given if a != "--json"]
@@ -136,16 +158,21 @@ def main(argv):
     area, verb = (args[0] if args else ""), (args[1] if len(args) > 1 else "")
     if has_own_json(spec, vspec, args[2:], (area, verb)):
         os.execve(qargi, [qargi] + given, env)
-    structured = (area, verb) in PLAN_OUT_VERBS and not carries_gate(args) and not any(a == "--plan-out" or a.startswith("--plan-out=") for a in args)
-    work = plan_out_dir() if structured else None
+    converted = (area, verb) in PLAN_OUT_VERBS and not carries_gate(args)
+    given, path = plan_out_given(args) if converted else (False, None)
+    work = plan_out_dir() if converted and not given else None
+    if work:
+        path = os.path.join(work, "plan.json")
+    before = file_identity(path) if given and path else None
     try:
-        extra = ["--plan-out", os.path.join(work, "plan.json")] if work else []
+        extra = ["--plan-out", path] if work else []
         r = subprocess.run([qargi] + args + extra, stdout=subprocess.PIPE, env=env)
         out = r.stdout.decode("utf-8", "replace")
         if carries_gate(args):
             token = None
-        elif work:
-            token = read_plan_out(os.path.join(work, "plan.json"), "%s %s" % (area, verb))
+        elif converted:              # the structured result alone: of a call that succeeded, written by this call
+            after = file_identity(path) if path else None
+            token = read_plan_out(path, "%s %s" % (area, verb)) if r.returncode == 0 and after is not None and after != before else None
         else:
             token = token_line(out)
     finally:

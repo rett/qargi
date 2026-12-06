@@ -484,6 +484,24 @@ run "$DA" project remove eps --plan "$(tokof)" --approved "retire eps"; rc=$?
 { [ $rc = 0 ] && [ ! -e "$SF" ] && grep -q "touched only by the member files listed in the plan" "$T/o" && [ "$repo_e" = "$(repo_state "$T/reps")" ] && [ ! -e "$T/c/projects/eps.json" ] \
   && [ "$(grep -vxF "$SL" <<<"$ex0")" = "$(cat "$T/reps/.git/info/exclude")" ] && grep -qxF '/kept-by-the-owner' "$T/reps/.git/info/exclude"; } \
   && ok "the apply deletes the member file in the checkout and its exact exclude line, nothing else: the same refs, a clean tree, the other lines stay" || no "link none apply: rc=$rc $(out); $(cat "$T/reps/.git/info/exclude")"
+
+# --- the tracked-file check reads the exact member file agents.json holds: a 216-character path, which the plan's text cuts inside its last part
+make_repo "$T/repz"; lproj zeta "$T/repz"; jq '.models.provider = "fakein"' "$T/c/projects/zeta.json" > "$T/zeta.json" && mv "$T/zeta.json" "$T/c/projects/zeta.json"
+$DA agent add scout --roles build --project zeta >/dev/null 2>&1; ZF=$(jq -r '.projects.zeta.scout.file' "$T/c/agents.json")
+ZP=$(dirname "$ZF")/; ZN=$((216 - ${#ZP} - 5)); LF=$ZP$(printf 'z%.0s' $(seq "$ZN")).toml
+if [ "${#LF}" = 216 ] && [ "${#ZP}" -lt 190 ]; then
+  mv "$ZF" "$LF"; jq --arg f "$LF" '.projects.zeta.scout.file = $f' "$T/c/agents.json" > "$T/agents.json" && mv "$T/agents.json" "$T/c/agents.json"
+  ok "setup: the member file of zeta is a 216-character path in the checkout"
+else no "setup zeta: the member file path is ${#LF} characters (dir ${#ZP})"; fi
+run "$DA" project remove zeta; rc=$?; ztok=$(tokof)
+git -C "$T/repz" add -f "${LF#"$T/repz/"}" && git -C "$T/repz" commit -q -m "track the long member file"
+run "$DA" project remove zeta; rc2=$?
+grep -q '\[checkout-tracked-conflict\] project remove' "$T/e"; seen=$?
+run "$DA" project remove zeta --plan "$ztok" --approved "retire zeta"; rc3=$?
+{ [ $rc = 0 ] && [ -n "$ztok" ] && [ $rc2 = 1 ] && [ $seen = 0 ] && [ $rc3 = 1 ] && grep -q '\[checkout-tracked-conflict\] project remove' "$T/e" && [ -f "$LF" ] \
+  && [ -f "$T/c/projects/zeta.json" ] && jq -e '.projects.zeta.scout' "$T/c/agents.json" >/dev/null && [ -z "$(git -C "$T/repz" status --porcelain)" ]; } \
+  && ok "a tracked member file whose path the plan shows cut refuses the plan and the apply by its exact name, and nothing is deleted" || no "long tracked member file: rc=$rc/$rc2/$rc3 $(out)"
+
 before=$(alpha_all)
 
 # --- nobody but the lead: a member's run, a member mark, a coordinator label

@@ -162,11 +162,20 @@ d = os.path.join(sys.argv[2], "research", "reports"); os.makedirs(d, mode=0o700,
 doc = {"schema": 1, "kind": R.KIND, "identity": json.loads(sys.argv[3]), "flags": []}; doc["digest"] = R.digest_of(doc)
 p = os.path.join(d, doc["digest"] + ".json"); open(p, "w").write(json.dumps(doc)); os.chmod(p, 0o600); print(doc["digest"])' "$ROOT/lib" "$S" "$1"; }
 jq '.name = "weather-b" | .url = "https://mcp.example.net/weather/v1"' "$DRAFT" > "$T/w/weather-b.tool.json"
-R1=$(mkrep '{"source": "mcp-registry", "entry": "io.example/weather", "remote_url": "https://mcp.example.net"}')
+# the reports carry what a research of the entry records (lib/research.py): its version and its repository beside its source, name and server
+R1=$(mkrep '{"source": "mcp-registry", "entry": "io.example/weather", "version": "1.3.0", "repository": "https://github.com/example/weather", "remote_url": "https://mcp.example.net"}')
 R2=$(mkrep '{"source": "mcp-registry", "entry": "io.example/weather-two", "remote_url": "https://mcp.example.net"}')
+R3=$(mkrep '{"source": "mcp-registry", "entry": "io.example/weather", "version": "1.2.0", "repository": "https://github.com/example/weather", "remote_url": "https://mcp.example.net"}')
+R4=$(mkrep '{"source": "mcp-registry", "entry": "io.example/weather", "version": "1.3.0", "repository": "https://github.com/example/other", "remote_url": "https://mcp.example.net"}')
 out=$(X import tool "$T/w/weather-b.tool.json" --registry-entry "$ID" --online --research "$R1" --compat '["any"]' 2>&1); rc=$?
 { [ $rc = 0 ] && [ -n "$(tok <<<"$out")" ] && grep -q "^research report ${R1:0:16}: entry io.example/weather of mcp-registry" <<<"$out"; } \
-  && ok "a research report of the entry goes with the import" || no "report of the entry (rc=$rc): $out"
+  && ok "a research report of the entry, its version and its repository goes with the import (the repository is compared with the entry's, not a git URL)" || no "report of the entry (rc=$rc): $out"
+out=$(X import tool "$T/w/weather-b.tool.json" --registry-entry "$ID" --online --research "$R3" --compat '["any"]' 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q '\[research-entry-mismatch\]' <<<"$out" && grep -q 'differs: version' <<<"$out" && [ -z "$(tok <<<"$out")" ]; } \
+  && ok "a report of version 1.2.0 does not support a plan for the entry now at 1.3.0" || no "report of another version (rc=$rc): $out"
+out=$(X import tool "$T/w/weather-b.tool.json" --registry-entry "$ID" --online --research "$R4" --compat '["any"]' 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q '\[research-entry-mismatch\]' <<<"$out" && grep -q 'differs: repository' <<<"$out" && [ -z "$(tok <<<"$out")" ]; } \
+  && ok "a report that names another repository than the entry's is refused" || no "report of another repository (rc=$rc): $out"
 out=$(X import tool "$T/w/weather-b.tool.json" --registry-entry "$ID" --online --research "$R2" --compat '["any"]' 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q '\[research-entry-mismatch\]' <<<"$out" && grep -q 'differs: entry' <<<"$out" && [ -z "$(tok <<<"$out")" ]; } \
   && ok "a report of another entry on the same server is refused" || no "report of another entry (rc=$rc): $out"

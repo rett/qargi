@@ -593,6 +593,75 @@ def deliver(store, prepared):
     launch_ready(store, prepared)
 
 
+RUN_ID = re.compile(r'qargi\.[A-Za-z0-9]{6}\Z')
+FACT_KEYS = set('project role runtime composition destination delivery_root links exclusions packs skipped'.split())
+PACK_KEYS = {'name', 'approved', 'files', 'dirs', 'included', 'compatibility'}
+
+
+def _snapshot_facts(path):
+    """(the facts of the snapshot manifest at path, its mtime) when it is one: a regular file of this user, read without following a link, at
+    most MAX_MANIFEST bytes, of the shape manifest() checks; else (None, 0). Read only."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return None, 0
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_size > MAX_MANIFEST:
+            return None, 0
+        data = os.read(fd, MAX_MANIFEST + 1)
+    except OSError:
+        return None, 0
+    finally:
+        os.close(fd)
+    try:
+        doc = json.loads(data.decode('utf-8'))
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        return None, 0
+    if not (type(doc) is dict and set(doc) == {'schema', 'facts', 'files', 'dirs'} and doc['schema'] == 1 and type(doc['facts']) is dict
+            and set(doc['facts']) == FACT_KEYS and all(isinstance(doc['facts'][k], str) for k in ('project', 'role', 'runtime'))
+            and type(doc['facts']['packs']) is list and len(doc['facts']['packs']) <= MAX_SKILLS):
+        return None, 0
+    for p in doc['facts']['packs']:
+        if not (type(p) is dict and set(p) == PACK_KEYS and isinstance(p['name'], str) and type(p['included']) is bool
+                and (not p['included'] or (isinstance(p['approved'], str) and re.fullmatch(r'[0-9a-f]{16}', p['approved'])))):
+            return None, 0
+    return doc['facts'], st.st_mtime_ns
+
+
+def snapshot_approval(project, role, runtime, name, state=None):
+    """What the newest member-skill snapshot of a run prepared for the project's role on runtime says of the skill name: the approved hash it
+    froze when it includes the skill (the bytes deliver() hands the member), "" when it does not, None when there is no such snapshot or
+    member skills are not enabled for the project. The snapshots are the manifests (skills.json) of the lifecycle store STATE/attempts/RUN
+    and of the saved copies STATE/runs/RUN; one that does not read is no evidence. Read only."""
+    try:
+        if not enabled(project):
+            return None
+    except (Invalid, OSError, ValueError, P.ProviderError):
+        return None
+    root = state or paths.state()
+    best = None
+    for area in ('attempts', 'runs'):
+        try:
+            names = os.listdir(os.path.join(root, area))
+        except OSError:
+            continue
+        for n in names:
+            if not RUN_ID.fullmatch(n):
+                continue
+            facts, mtime = _snapshot_facts(os.path.join(root, area, n, 'skills.json'))
+            if facts is None or (facts['project'], facts['role'], facts['runtime']) != (project, role, runtime):
+                continue
+            if best is None or mtime > best[0]:
+                best = (mtime, facts)
+    if best is None:
+        return None
+    for p in best[1]['packs']:
+        if p['name'] == name:
+            return p['approved'] if p['included'] else ''
+    return ''
+
+
 def role_inventory(answers):
     """Inventory prepare's catalogue, without granting or restricting access."""
     declarations = answers.get('roles') or {}
