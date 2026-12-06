@@ -2395,7 +2395,9 @@ FROM_RUN_NOTE = ("With --from-run RUN and no SOURCE it takes a member's draft: -
                  "policy other than always_ask is refused (draft-binding, draft-write-ok, draft-policy). The review, the plan and its token are those of any import; "
                  "the plan also binds the run, its generation and the tip. The record's origin is authored, with the run, generation, tip, branch and path and the "
                  "requested and the observed member, runtime and model kept apart (unknown where no lead-owned record says). It prints the scratch branch to delete "
-                 "once the draft is stored: a draft is never merged.")
+                 "once the draft is stored: a draft is never merged. With --capability CAP and no --research, a research report the capability records is of the "
+                 "registry or index candidate it was interpreted with, never of the draft: it is refused (research-entry-mismatch, differs: entry) before the run "
+                 "is read, until --research names a report, held to the draft as any import holds it, or none.")
 COMMIT_OPT = opt("--commit", "pin the origin at this commit, its full 40-digit id, instead of a ref (not together with --ref)", "SHA")
 RESEARCH_OPT = opt("--research", "the stored research report that goes with the plan (its full 64-digit digest; qargi discover research ID --online makes one), or none; a report of another "
                    "candidate, or of entries of another kind than the pack (an MCP server's for a skill), is refused (research-entry-mismatch) before anything is planned", "DIGEST")

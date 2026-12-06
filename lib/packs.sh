@@ -813,10 +813,11 @@ case "$VERB" in
       # it takes the run's lifecycle lock on that one
       [ "${#ARGS[@]}" = 0 ] || usage_die "import --from-run RUN takes no SOURCE: the draft is read from the run (--path .qargi-drafts/...)"
       [ -n "$SUBPATH" ] || usage_die "import --from-run RUN needs --path: .qargi-drafts/skills/NAME or .qargi-drafts/tools/NAME.tool.json"
-      [ -z "$NAME$REF$COMMIT$RESEARCH$TOOL_LIST$REGISTRY_ENTRY" ] || usage_die "import --from-run takes no --name, --ref, --commit, --research, --tool-list or --registry-entry: the path names the pack, and a tool's listing is the draft's own NAME.tools-list.json"
+      [ -z "$NAME$REF$COMMIT$TOOL_LIST$REGISTRY_ENTRY" ] || usage_die "import --from-run takes no --name, --ref, --commit, --tool-list or --registry-entry: the path names the pack, and a tool's listing is the draft's own NAME.tools-list.json"
       COMPAT=$(compat_need) || exit 1
+      # --research DIGEST|none goes with it: a report the capability records is of another candidate than the draft (research-entry-mismatch)
       python3 -I "$(dirname "$(readlink -f "$0")")/packs_run_draft.py" import "$KIND" --from-run "$FROM_RUN" --path "$SUBPATH" --compat "$COMPAT" \
-        ${CAPABILITY:+--capability "$CAPABILITY"} --packs "$PACKS" --state "$DA_STATE" --conf "$DA_CONF" ${PLAN_ARG:+--plan "$PLAN_ARG"} \
+        ${CAPABILITY:+--capability "$CAPABILITY"} ${RESEARCH:+--research "$RESEARCH"} --packs "$PACKS" --state "$DA_STATE" --conf "$DA_CONF" ${PLAN_ARG:+--plan "$PLAN_ARG"} \
         ${APPROVED:+--approved "$APPROVED"} ${ASKED:+--asked "$ASKED"} ${PLAN_OUT:+--plan-out "$PLAN_OUT"} 7>&-
       exit $?
     fi
