@@ -30,6 +30,10 @@ researched() { [ -f "$S/audit.log" ] || { echo 0; return; }; jq -s '[.[] | selec
 cat > "$T/fake_transport.py" <<'PY'
 import json, os
 
+# the registry's host is the one catalog/sources.json lists for its source (the test names no outside host of its own)
+with open("@SOURCES@") as f:
+    REGISTRY_HOST = next(s["hosts"][0] for s in json.load(f)["sources"] if s["kind"] == "registry")
+
 
 class Fake:
     def __init__(self):
@@ -45,13 +49,14 @@ class Fake:
 
     def request(self, host, port, addresses, target, headers, deadline, limit, charge, *, grant):
         self.log("request", "https://%s%s" % (host, target))
-        if host != "registry.modelcontextprotocol.io":
+        if host != REGISTRY_HOST:
             return 404, None, b"{}"
         with open(os.path.join(self.d, "registry.json"), "rb") as f:
             body = f.read()
         charge(len(body))
         return 200, None, body
 PY
+sed -i "s|@SOURCES@|$ROOT/catalog/sources.json|" "$T/fake_transport.py"
 # registry VERSION REMOTE: the registry's page of the entry (an entry of another name beside it)
 registry() {
   jq -n --arg v "$1" --arg r "$2" '{servers: [
