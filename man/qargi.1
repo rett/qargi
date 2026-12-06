@@ -1792,6 +1792,18 @@ Delete a pack.
 .br
 Refused while it is linked.
 .RE
+.RS
+.TP
+.BI "lint " "FILE"
+Review one tool pack file; with \-\-draft also the rules of a tool draft (read only).
+.br
+Prints the review an import gives the file, for a pack whose origin is not recorded (the document, the tools and their policies, the endpoint, the vault bindings, secrets), and exits 1 when it fails. With \-\-draft each draft rule the file breaks is printed as its refusal: draft\-binding (vault_ids holds a binding), draft\-write\-ok (write_ok is set) and draft\-policy (a policy other than always_ask). The owner adds a binding or raises a policy afterwards by an edit and qargi tool seal, whose review shows the change. It reads the one file, which it does not follow if it is a link, and changes nothing, so a member may run it: it is the check of a tool draft's task (.qargi\-drafts/tools/NAME.tool.json).
+.RS
+.TP
+.B \-\-draft
+also apply the rules every tool draft starts with: no vault_ids, no write_ok and every policy always_ask.
+.RE
+.RE
 .TP
 .B qargi packs
 Render, load or apply the skills and tools a role gets.

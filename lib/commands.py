@@ -2263,6 +2263,14 @@ TOOL_VERBS["import"] = dict(PACK_VERBS["import"], opts=PACK_VERBS["import"]["opt
 TOOL_VERBS["seal"] = dict(PACK_VERBS["seal"], opts=PACK_VERBS["seal"]["opts"] + [TOOL_LIST],
     desc=(PACK_VERBS["seal"]["desc"] + " --tool-list FILE judges the tools by the server's tool listing (see tool import) and replaces what the record "
           "keeps of it; without the option the record's stands, and a tool added since then counts as not listed."))
+TOOL_VERBS["lint"] = verb("Review one tool pack file; with --draft also the rules of a tool draft (read only)", [("FILE", "file")],
+    [opt("--draft", "also apply the rules every tool draft starts with: no vault_ids, no write_ok and every policy always_ask")],
+    desc=("Prints the review an import gives the file, for a pack whose origin is not recorded (the document, the tools and their policies, the endpoint, the "
+          "vault bindings, secrets), and exits 1 when it fails. With --draft each draft rule the file breaks is printed as its refusal: draft-binding (vault_ids "
+          "holds a binding), draft-write-ok (write_ok is set) and draft-policy (a policy other than always_ask). The owner adds a binding or raises a policy "
+          "afterwards by an edit and qargi tool seal, whose review shows the change. It reads the one file, which it does not follow if it is a link, and "
+          "changes nothing, so a member may run it: it is the check of a tool draft's task (.qargi-drafts/tools/NAME.tool.json)."),
+    examples=["qargi tool lint .qargi-drafts/tools/NAME.tool.json --draft"])
 COMMANDS["tool"]["verbs"] = TOOL_VERBS
 
 # The coordinator label (QARGI_ACTOR): a session that carries a valid one is of coordinator class. It may run the verbs listed here and no other: a
