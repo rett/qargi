@@ -1550,7 +1550,7 @@
       "message": "{verb}: the repository tracks {path}; nothing was written over it",
       "next": {"lead": "leave the repository's file as it is (qargi packs check PROJECT reports it as tracked), or remove it from the repository in a commit of its own, then run {verb} again", "host": "leave the repository's file as it is (qargi packs check PROJECT reports it as tracked), or remove it from the repository in a commit of its own, then run {verb} again"},
       "sites": [
-        {"verbs": ["packs link", "project link", "agent add", "agent rename", "agent refresh", "install.sh --project"], "text": "qargi: refused [checkout-tracked-conflict] VERB: the repository tracks PATH; nothing was written over it"}
+        {"verbs": ["packs link", "packs unlink", "project link", "project unlink", "agent add", "agent rename", "agent refresh", "agent remove", "project remove", "install.sh --project"], "text": "qargi: refused [checkout-tracked-conflict] VERB: the repository tracks PATH; nothing was written over it"}
       ]
     },
     "research-source-unreachable": {

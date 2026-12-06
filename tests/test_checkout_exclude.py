@@ -708,6 +708,17 @@ class Refusal(unittest.TestCase):
         with open(os.path.join(ROOT, "lib", "checkout_exclude.py")) as f:
             self.assertIn('refusal.refuse("checkout-tracked-conflict"', f.read())
 
+    def test_the_sites_name_every_verb_that_raises_it(self):
+        # the removals refuse a tracked member file (lib/agent.sh refuse_if_tracked, lib/project.sh remove_refuse_tracked) and the unlinks a
+        # tracked link or backup (lib/linker.py refuse_tracked), as the adds and links do
+        import json
+        with open(os.path.join(ROOT, "lib", "refusals.json"), encoding="utf-8") as f:
+            sites = json.load(f)["codes"]["checkout-tracked-conflict"]["sites"]
+        named = {v for s in sites for v in s["verbs"]}
+        want = {"agent add", "agent rename", "agent refresh", "agent remove", "project link", "project unlink", "project remove",
+                "packs link", "packs unlink", "install.sh --project"}
+        self.assertEqual(sorted(want - named), [])
+
 
 if __name__ == "__main__":
     unittest.main()

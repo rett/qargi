@@ -8,6 +8,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - A tool pack whose record came back through `qargi import` with a `created` origin (marked `restored`) no longer skips the `tool-unlisted-unattended` check: its review names the origin restored and asks for a tool listing. The `qargi-packs-outdated` kind lists the `restored` state `packs outdated --json` prints.
+- The refusal catalogue names every verb that raises `checkout-tracked-conflict` among its sites: `agent remove`, `project remove`, `packs unlink` and `project unlink` were missing.
 
 ## [0.3.21] - 2026-12-06
 
