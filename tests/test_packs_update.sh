@@ -538,6 +538,12 @@ out=$(race broken 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q "^qargi: attached pack skill:demo: its verified generation could not be published at " <<<"$out" && ! grep -q Traceback <<<"$out" \
   && [ -z "$(ls -A "$VR" | grep '^\.scratch\.')" ]; } && ok "and one that does not verify is refused cleanly, its scratch copy removed" || no "snapshot race, broken (rc=$rc): $out"
 rm -rf "$VR"/skill-demo-*
+# the cloud render checks its copy of each skill: a copy that fails ends the render (exit 1), the skill not listed as rendered
+"$DA" packs render dl build "$T/rout0" >/dev/null 2>&1; grep -qx demo "$T/rout0/custom_skills.txt" 2>/dev/null || no "setup: the render of dl has no skill demo"
+mkdir -p "$T/cpfail"; printf '#!/bin/sh\ncase "$*" in *skills/demo*) echo "cp: failed" >&2; exit 1;; esac\nexec %s "$@"\n' "$(command -v cp)" > "$T/cpfail/cp"; chmod +x "$T/cpfail/cp"
+out=$(PATH=$T/cpfail:$PATH "$DA" packs render dl build "$T/rout" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "could not copy skill demo into the render" <<<"$out" && ! grep -qx demo "$T/rout/custom_skills.txt" 2>/dev/null; } \
+  && ok "a skill the cloud render could not copy ends the render (exit 1), not listed as rendered" || no "render cp (rc=$rc): $out"
 
 # --- 17. outdated keeps each observation with the origin it was made of and its own time
 jq '.links += [{"pack":"tool:issues","scope":"project","project":"pa"}]' "$PK/links.json" > "$T/links.tmp" && cp "$T/links.tmp" "$PK/links.json"

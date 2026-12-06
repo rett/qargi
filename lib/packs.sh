@@ -588,8 +588,13 @@ if [ "$KIND" = packs ]; then
       for e in ${CP_OK[@]+"${CP_OK[@]}"}; do
         k=${e%%:*}; n=${e#*:}
         SNAP=$(python3 -I "$TXNPY" snapshot "$k" "$n" --packs "$PACKS" --state "$DA_STATE" --verb "packs render") || exit $?
-        if [ "$k" = skill ]; then cp -r "$SNAP/$n" "$OUT/skills/$n"; rm -f "$OUT/skills/$n/.pack.json"; echo "$n" >> "$OUT/custom_skills.txt"
-        else jq -c --slurpfile t "$SNAP/$n.json" '. + $t' "$OUT/mcp.json" > "$OUT/mcp.json.tmp" && mv "$OUT/mcp.json.tmp" "$OUT/mcp.json"; fi
+        if [ "$k" = skill ]; then
+          cp -r "$SNAP/$n" "$OUT/skills/$n" && rm -f "$OUT/skills/$n/.pack.json" || fail "could not copy skill $n into the render $OUT; the render is incomplete, do not upload it"
+          echo "$n" >> "$OUT/custom_skills.txt" || fail "could not write $OUT/custom_skills.txt; the render is incomplete, do not upload it"
+        else
+          { jq -c --slurpfile t "$SNAP/$n.json" '. + $t' "$OUT/mcp.json" > "$OUT/mcp.json.tmp" && mv "$OUT/mcp.json.tmp" "$OUT/mcp.json"; } \
+            || fail "could not add tool $n to the render $OUT; the render is incomplete, do not upload it"
+        fi
       done
       # The lead's GitHub tool, when the project grants a cloud push: a fixed allowlist, read tools and
       # branch/commit/pull-request writes unattended, merges asked of the person, nothing destructive.

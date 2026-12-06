@@ -16,6 +16,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The lock of the locked JSON update in `lib/lib.sh` (`json_update`) is opened without truncating it and refused when it is a symbolic link or not a regular file of this user with one name, as the pack library's locks are; a planted lock no longer empties the file it names.
 - A snapshot of a pack's verified generation (`packs render`, `packs load`) removes old generations of that pack only, no longer those of a pack whose name begins with its name and a hyphen.
 - Two first snapshots of one pack at the same time no longer end the second with a traceback: it uses the generation the first published when that verifies, and otherwise refuses (exit 1) and delivers nothing.
+- `packs render` ends with exit 1 when it cannot copy a skill or add a tool into the render, instead of listing the skill and ending 0 with an incomplete render.
 
 ## [0.3.21] - 2026-12-06
 
