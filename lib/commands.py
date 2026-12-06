@@ -1303,8 +1303,11 @@ COMMANDS = {
                                "(add, update, current or kept) and a plan token. A pack you edited and sealed, or one of your own with the same name, is kept and "
                                "never overwritten; an untouched shipped copy is updated when qargi ships a newer text. Seeding never links a pack: nothing "
                                "reaches a project or an agent until you link it.")),
-            "check": verb("Check a render for drift (read only)", [("PROJECT", "project")], [TARGET],
-                          desc=("Needs --target claude-code for that runtime, or another eligible local target selected as for apply. Writes nothing and exits 1 on any finding: library drift (a pack changed or failed review since it "
+            "check": verb("Check a render for drift, or list what the runtimes read in the checkout (read only)", [("PROJECT", "project")], [TARGET],
+                          desc=("Without --target it prints the places the project's runtimes read in its checkout and what each file found there is (tracked, "
+                                "managed, accepted or unmanaged), reads only and exits 0; --archive-unmanaged plans moving the untracked, unmanaged paths to "
+                                "STATE/backups/checkout/PROJECT/, and with --plan and --approved moves them. "
+                                "With --target claude-code for that runtime, or another eligible local target selected as for apply, it checks that render: it writes nothing and exits 1 on any finding: library drift (a pack changed or failed review since it "
                                 "was rendered), rendered tampering (a file differs from the manifest, or an extra or missing file), enablement drift (a pack "
                                 "enabled or disabled, or its roles changed, since the render), shadowing of a rendered skill by ~/.claude/skills or by the "
                                 "checkout's .claude/skills (another runtime uses the corresponding paths of its resources), and a render directory that has no manifest (a broken render). A project with no render at all is not a failure: "
