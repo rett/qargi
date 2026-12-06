@@ -6,8 +6,6 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Fixed
-- The finding-tools page and the research page of the packs skill name `--online` where `qargi discover install` needs it: for a registry entry and for a skill from a repository URL.
 ### Added
 - `qargi discover search|show|recommend --json` and `qargi capability need|interpret|decide|brief|close --json` print a document of their own instead of the wrapper's object: the draft kinds `qargi-discover-search`, `qargi-discover-entry`, `qargi-discover-recommend`, `qargi-capability-transition` (what the call did, with the capability after it) and `qargi-capability-brief`, whose text fields a reader never parses; `--json` does not go with `--dry-run`, and the vocabulary of what a form writes gains `capability-record`, `noticed-events` and `research-cache`.
 - `qargi packs outdated --online` checks the registry origin of a tool imported with `--registry-entry ID`: the entry is read again through `lib/research.py` and compared by the digest of its identity, so the tool is `current`, `behind` (with the version the registry gives now), `ref gone`, `origin unreachable` or `origin refused`; `qargi tool update NAME --online` reads its draft again through the import's registry gate and shows the diff and review as for a git origin, binding the entry into the plan.
@@ -17,6 +15,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi capability close` also finds the packs whose record carries the capability (the field `capability`, which `skill|tool import|update --capability CAP` now writes into the pack record and every rewrite keeps), so a rotated audit log loses no pack; on the cloud surface `delivered` is read from the instance's last apply record, `STATE/packs/applied/INSTANCE.json`, which `qargi packs apply INSTANCE` now writes with each pack and its approved hash (`unknown` while there is none).
 
 ### Fixed
+- The finding-tools page and the research page of the packs skill name `--online` where `qargi discover install` needs it: for a registry entry and for a skill from a repository URL.
 - A research report that names an entry is refused for a tool imported or updated without `--registry-entry` (`research-entry-mismatch`, moved `entry`), and for a catalog MCP server at `qargi discover install --research`: the tool has no entry id to compare and its server alone cannot tell two entries of one server apart; a report that names no entry keeps the server rule.
 - A tool pack whose record came back through `qargi import` with a `created` origin (marked `restored`) no longer skips the `tool-unlisted-unattended` check: its review names the origin restored and asks for a tool listing. The `qargi-packs-outdated` kind lists the `restored` state `packs outdated --json` prints.
 - The refusal catalogue names every verb that raises `checkout-tracked-conflict` among its sites: `agent remove`, `project remove`, `packs unlink` and `project unlink` were missing.
