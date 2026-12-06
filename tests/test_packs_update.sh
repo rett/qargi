@@ -299,13 +299,32 @@ out=$("$DA" skill seal demo 2>&1); { grep -q "rolled back the unfinished skill-s
 jq --arg h "$h" '.sha256 = $h' "$PK/skills/demo/.pack.json" > "$T/r" && cp "$T/r" "$PK/skills/demo/.pack.json"
 
 # --- 10. a competing update and seal: the lock serializes them and the second is stale
+# The seal must change the approval (a different --compatible list than the current one), or whichever takes the lock second would find nothing
+# changed and apply too: the outcome would depend on which process wins the lock. With a changed approval and a changed library copy, exactly one
+# of the two is stale in either order.
+cc=$(rec demo '.compatible_providers | join(",")'); c1=claude; [ "$cc" != claude ] || c1=any
 mkskill skills/demo demo "body, sixth version"; push six >/dev/null
-tUp=$(X -- update skill demo --replace-local | tok); tSe=$("$DA" skill seal demo --compatible claude | tok)
+tUp=$(X -- update skill demo --replace-local | tok); tSe=$("$DA" skill seal demo --compatible "$c1" | tok)
 X -- update skill demo --replace-local --plan "$tUp" --approved go > "$T/u.out" 2>&1 & pu=$!
-"$DA" skill seal demo --compatible claude --plan "$tSe" --approved go > "$T/s.out" 2>&1 & ps=$!
+"$DA" skill seal demo --compatible "$c1" --plan "$tSe" --approved go > "$T/s.out" 2>&1 & ps=$!
 wait $pu; ru=$?; wait $ps; rs=$?
 { [ $((ru + rs)) = 1 ] && grep -q '\[plan-stale\]' "$T/u.out" "$T/s.out" && pcheck skill demo >/dev/null && [ -z "$(intent)" ]; } \
   && ok "a competing update and seal: one applies, the other is stale, and the pair is consistent" || no "competing (update $ru, seal $rs): $(cat "$T/u.out" "$T/s.out")"
+# the order the race may take either way, made explicit: the seal first (the update then finds the approval changed), then the update first
+cc=$(rec demo '.compatible_providers | join(",")'); c1=claude; [ "$cc" != claude ] || c1=any
+mkskill skills/demo demo "body, sixth and a half version"; push sixh >/dev/null
+tUp=$(X -- update skill demo --replace-local | tok); tSe=$("$DA" skill seal demo --compatible "$c1" | tok)
+"$DA" skill seal demo --compatible "$c1" --plan "$tSe" --approved go > "$T/s.out" 2>&1; rs=$?
+X -- update skill demo --replace-local --plan "$tUp" --approved go > "$T/u.out" 2>&1; ru=$?
+{ [ $rs = 0 ] && [ $ru = 1 ] && grep -q '\[plan-stale\]' "$T/u.out" && [ "$(rec demo '.compatible_providers | join(",")')" = "$c1" ] && pcheck skill demo >/dev/null; } \
+  && ok "the seal first: it applies and the update planned before it is stale" || no "seal first (seal $rs, update $ru): $(cat "$T/s.out" "$T/u.out")"
+cc=$(rec demo '.compatible_providers | join(",")'); c1=claude; [ "$cc" != claude ] || c1=any
+mkskill skills/demo demo "body, sixth and three quarters version"; push sixq >/dev/null
+tUp=$(X -- update skill demo --replace-local | tok); tSe=$("$DA" skill seal demo --compatible "$c1" | tok)
+X -- update skill demo --replace-local --plan "$tUp" --approved go > "$T/u.out" 2>&1; ru=$?
+"$DA" skill seal demo --compatible "$c1" --plan "$tSe" --approved go > "$T/s.out" 2>&1; rs=$?
+{ [ $ru = 0 ] && [ $rs = 1 ] && grep -q '\[plan-stale\]' "$T/s.out" && pcheck skill demo >/dev/null; } \
+  && ok "the update first: it applies and the seal planned before it is stale" || no "update first (update $ru, seal $rs): $(cat "$T/u.out" "$T/s.out")"
 mkskill skills/demo demo "body, seventh version"; C7=$(push seven)
 tUp=$(X -- update skill demo --replace-local | tok); tSe=$("$DA" skill seal demo --compatible any | tok)
 X --kill staged -- update skill demo --replace-local --plan "$tUp" --approved go >/dev/null 2>&1; id=$(intent)

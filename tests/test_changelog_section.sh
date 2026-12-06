@@ -365,8 +365,55 @@ if command -v setfacl >/dev/null && page && setfacl -m u:65534:rw,g::---,m::rw "
   out=$(python3 -IB "$L" manpage "$KP" page.1 0.2.0 2026-03-04 0.1.0 2>&1); rc=$?; setfacl -k "$K"
   [ $rc = 0 ] && rewritten && ok "manpage: a page without an ACL gets none from the default ACL of its directory" || no "inherited ACL: rc=$rc $out; $(meta "$KP")"
 else ok "(setfacl is missing, or the file system has no ACLs: the ACL cases are skipped)"; fi
-# the Unreleased section of the real changelog: a blank line stands before a header, never between two entries
-blank=$(awk '/^## /{u = ($0 ~ /^## \[Unreleased\]/)} u && prev == "" && /^- /{print NR} {prev = $0}' CHANGELOG.md)
-[ -z "$blank" ] && ok "CHANGELOG.md [Unreleased] has no blank line before an entry" || no "CHANGELOG.md [Unreleased]: a blank line before the entry at line $blank"
+# the Unreleased section of a changelog: a blank line stands before a header, never before an entry, between a heading and its first entry or
+# between two headings; a category heading and an entry line each stand once (what a damaged merge produced twice in 0.3.21). One line per fault: LINE: why
+unreleased_faults() {
+  awk '/^## /{u = ($0 ~ /^## \[Unreleased\]/); prev = ""; last = ""; split("", heads); split("", entries); next}
+       u && /^### /{ if (prev == "" && last ~ /^### /) print NR ": a blank line between two category headings"
+                     if ($0 in heads) print NR ": a repeated category heading (" $0 ")"
+                     heads[$0] = 1 }
+       u && /^- /{ if (prev == "") print NR ": a blank line " (last ~ /^### / ? "between a heading and its first entry" : "before an entry")
+                   if ($0 in entries) print NR ": a repeated entry line"
+                   entries[$0] = 1 }
+       { prev = $0; if ($0 != "") last = $0 }' "$1"
+}
+faults=$(unreleased_faults CHANGELOG.md)
+[ -z "$faults" ] && ok "CHANGELOG.md [Unreleased] has no blank line before an entry or after a heading, no repeated heading or entry line" || no "CHANGELOG.md [Unreleased]: $faults"
+cat > "$T/u-good.md" <<'MD'
+# Changelog
+
+## [Unreleased]
+
+### Added
+- one
+- two
+
+### Fixed
+- three
+
+## [1.0.0] - 2026-01-01
+
+### Added
+- one
+- two
+
+### Fixed
+- three
+MD
+[ -z "$(unreleased_faults "$T/u-good.md")" ] && ok "a well-formed Unreleased section (its entries repeated in a released one) has no fault" || no "good Unreleased: $(unreleased_faults "$T/u-good.md")"
+# each damage of a merge, made from the good file, is named: damage NAME AFTER-LINE TEXT puts TEXT after the first line AFTER-LINE of the Unreleased section
+damage() {
+  awk -v find="$2" -v text="$3" '/^## /{u = ($0 ~ /^## \[Unreleased\]/)} {print} u && !done && $0 == find {printf "%s", text; done = 1}' "$T/u-good.md" > "$T/u-$1.md"
+}
+damage heading '- three' $'\n### Added\n- four\n'
+damage entry '- two' $'- two\n'
+damage headblank '### Added' $'\n'
+damage twoheads '- two' $'\n\n### Changed\n\n### Removed\n'
+damage entryblank '- one' $'\n'
+for c in "heading:a repeated category heading" "entry:a repeated entry line" "headblank:a blank line between a heading and its first entry" \
+         "twoheads:a blank line between two category headings" "entryblank:a blank line before an entry"; do
+  f=${c%%:*}; want=${c#*:}; out=$(unreleased_faults "$T/u-$f.md")
+  grep -q ": $want" <<<"$out" && ok "an Unreleased section with $want is refused" || no "damage $f not named ($want): [$out]"
+done
 shellcheck -x -S warning lib/changelog_section.sh tests/test_changelog_section.sh >/dev/null 2>&1 && ok "shellcheck clean" || no "shellcheck"
 exit $fail

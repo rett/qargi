@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- The finding-tools page and the research page of the packs skill name `--online` where `qargi discover install` needs it: for a registry entry and for a skill from a repository URL.
+
 ## [0.3.21] - 2026-12-06
 
 ### Added
