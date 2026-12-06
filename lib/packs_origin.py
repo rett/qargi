@@ -345,6 +345,8 @@ def public_address(text):
         ip = ipaddress.ip_address(text.split("%", 1)[0])
     except ValueError:
         return False
+    if ip.version == 6 and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped         # some python versions call the whole ::ffff:0:0/96 range private: judge the IPv4 address it carries
     if not _unicast_public(ip):
         return False
     if ip.version == 6:

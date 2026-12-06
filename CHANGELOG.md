@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.21] - 2026-12-06
+
 ### Added
 - The refusal catalogue (`lib/refusals.json`, `docs/reference/refusals.md`, `qargi help refusal CODE`) holds 21 live codes for the capability, research, import, pack review, run draft and checkout rules, from `capability-unknown` to `checkout-tracked-conflict`, each with the verbs that raise it listed as its sites.
 - The refusal catalogue holds seven more live codes of those rules, each exit 1 with its sites: `research-source-unreachable`, and for the pack library `origin-none`, `origin-unconfirmed`, `origin-unreachable`, `library-drift`, `library-local-fork` and `library-unapproved`. `tests/test_refusals.py` checks that every code of these classes is live and lists the verbs that raise it.
@@ -107,6 +109,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi feature merge` of a branch that shares no history with its target (a task cut from develop into a detached branch) no longer stops with git's `no merge base` in the draft check: the paths are compared with the empty tree then, so a draft in the branch is still refused and the refusal of the unrelated history is printed as before; `feature finish` and `release finish` check the same way.
 - `qargi capability decide ... --action install` prints `--online` in its `next:` line for a registry entry and for a catalog skill whose source is a repository URL, as `qargi discover install` requires it (`research-online-needed` otherwise).
 - The `dispatch:` line of `qargi capability brief` names every input `qargi local prepare` requires (`--repo REPO --base BASE --scratch SCRATCH`, with the role, slug, task file, done check and scope it had) and a line below says what to put in each placeholder.
+- The check for a public address judges an IPv4-mapped IPv6 address (`::ffff:8.8.8.8`) as the IPv4 address it carries, whatever the Python version says of the mapped range, so a public mapped address is accepted and a private or loopback one is still refused.
 
 ### Security
 - A member's guard refuses the entry points of capabilities, research and pack origins: `qargi capability need|interpret|decide|brief|close`, `qargi research` and `qargi discover research`, any qargi verb given `--online`, `qargi skill|tool update|set-origin`, and, run by name, `lib/capability.py` (but for `list` and `show`), `lib/research.py`, `lib/research_fetch.py`, `lib/packs_origin.py`, `lib/packs_txn.py`, `lib/packs_run_draft.py`, `lib/checkout_exclude.py` and `lib/packs_audit.py archive-plan|archive-apply`; `capability list|show`, `packs outdated` without `--online`, `packs_audit.py inventory` and `skill|tool lint` stay open.
