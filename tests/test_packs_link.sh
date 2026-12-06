@@ -379,7 +379,7 @@ out=$($FX packs check --target claude-code gamma 2>&1); rc=$?
 out=$($FX packs apply --target claude-code beta 2>&1); rc=$?
 [ "$rc" != 0 ] && [ "$rc" != 3 ] && grep -q "render target 'claude-code' needs exactly one local runtime" <<<"$out" && ok "an ambiguous secondary render target refuses rather than guessing among the copied definitions" || no "wrong target: rc=$rc $out"
 out=$($FX packs check beta 2>&1); rc=$?
-[ "$rc" = 1 ] && [ "$out" = "qargi: --target is agentx-render (or managed-agents / none for a cloud instance); check needs --target agentx-render" ] && ok "check without --target names the project's provider's render target, not claude-code" || no "no target message: rc=$rc $out"
+[ "$rc" = 0 ] && grep -q "^places the runtimes read in the checkout" <<<"$out" && ok "check without --target prints the checkout inventory (packs check PROJECT)" || no "no target inventory: rc=$rc $out"
 out=$($FX packs apply --target none beta 2>&1); rc=$?
 [ "$rc" = 1 ] && grep -q "^qargi: --target is agentx-render (or managed-agents" <<<"$out" && ! grep -q claude <<<"$out" && ok "--target none names the provider's render target too" || no "target none message: rc=$rc $out"
 out=$($FX packs apply --target agentx-render beta 2>&1); rc=$?

@@ -213,7 +213,7 @@ lib/commands.py:With --target claude-code it takes
 lib/commands.py:\(claude-code for this target\)
 lib/commands.py:`claude --add-dir
 lib/commands.py:Skills render under \.claude/skills
-lib/commands.py:Needs --target claude-code
+lib/commands.py:With --target claude-code
 lib/commands.py:by ~/\.claude/skills or by the
 lib/commands.py:checkout's \.claude/skills
 lib/commands.py:for Claude Code \.claude/skills
@@ -252,7 +252,6 @@ lib/paths.py:the ant CLI keeps its login
 # ======================================================================================================================================
 
 # secret patterns that scrub or refuse a pack, a memory note or a canon note: the prefix of a vendor's API key is the thing looked for
-lib/packs.sh:sk-ant-
 lib/packs_check.py:sk-ant-
 lib/memory.sh:sk-ant-
 lib/canon.py:sk-ant-

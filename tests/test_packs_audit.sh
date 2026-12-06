@@ -685,11 +685,11 @@ sys.path.insert(0, sys.argv[1] + "/lib")
 import packs_audit as A
 inp = json.load(open(sys.argv[2]))
 real, n = A.move_item, [0]
-def flaky(src, dst, d):
+def flaky(*a):
     n[0] += 1
     if n[0] == 2:
         raise OSError(5, "injected")
-    real(src, dst, d)
+    real(*a)
 A.move_item = flaky
 facts = A.archive_facts(inp)[0]
 assert [p for p, _ in facts["items"]] == [".claude/skills/i1", ".claude/skills/i2", ".claude/skills/i3"], facts
@@ -715,7 +715,7 @@ import packs_audit as A
 inp = json.load(open(sys.argv[2]))
 real = os.rename
 def rename(src, dst, *a, **k):
-    if not str(src).endswith(".part") and ".claude/skills/" in str(src):
+    if not str(src).endswith(".part") and (".claude/skills/" in str(src) or str(src) == "xdev"):   # the move by path, or by its name in a pinned directory
         raise OSError(errno.EXDEV, "cross-device link")
     return real(src, dst, *a, **k)
 A.os.rename = rename
@@ -755,6 +755,50 @@ out=$($PA archive-plan "$T/inv-inv.json" "$T/arch.tok" 2>&1); tok=$(cat "$T/arch
   && [ -z "$(find "$R4/.claude/skills" -mindepth 1 -maxdepth 1 \( -name 'nl*' -o -name 'esc*' -o -name 'bad*' \) -printf 'x\n')" ] \
   && [ "$(find "$T/s/backups/checkout/inv" -mindepth 5 -maxdepth 5 -path '*/files/.claude/skills/*' \( -name 'nl*' -o -name 'esc*' -o -name 'bad*' \) -printf 'x\n' | wc -l)" = 3 ] \
   && ok "the archive moves the unusual names exactly" || no "odd archive: $out"
+# what the repository tracks must be known: with an index git cannot read, the archive plans nothing and moves nothing
+mk "$R4/.claude/skills" lsf; cp "$R4/.git/index" "$T/index.saved"; printf 'not an index' > "$R4/.git/index"; rm -f "$T/arch.tok"
+out=$($PA archive-plan "$T/inv-inv.json" "$T/arch.tok" 2>&1); rc=$?
+{ [ "$rc" != 0 ] && grep -q "git ls-files failed" <<<"$out" && [ ! -s "$T/arch.tok" ] && [ -d "$R4/.claude/skills/lsf" ]; } \
+  && ok "an index git cannot read: the archive refuses to plan (a tracked file could pass for unmanaged)" || no "unreadable index: rc=$rc $(cat "$T/arch.tok" 2>/dev/null) $out"
+cp "$T/index.saved" "$R4/.git/index"; rm -rf "$R4/.claude/skills/lsf"
+# a repository git cannot open at all (here a broken HEAD): what it tracks is not known either, so the archive plans nothing and moves nothing
+cp "$R4/.git/HEAD" "$T/HEAD.saved"; printf 'garbage\n' > "$R4/.git/HEAD"; rm -f "$T/arch.tok"
+out=$($PA archive-plan "$T/inv-inv.json" "$T/arch.tok" 2>&1); rc=$?
+out2=$($PA archive-apply "$T/inv-inv.json" 0123456789ab "go" 2>&1); rc2=$?
+cp "$T/HEAD.saved" "$R4/.git/HEAD"
+{ [ "$rc" != 0 ] && [ "$rc2" != 0 ] && grep -q "git cannot read" <<<"$out" && [ ! -s "$T/arch.tok" ] && [ -f "$R4/.claude/skills/tracked-skill/SKILL.md" ] \
+  && [ -z "$(git -C "$R4" status --porcelain -- .claude/skills/tracked-skill)" ]; } \
+  && ok "a repository git cannot open: the archive refuses to plan or apply, and the tracked skill stays" || no "unopenable repository: rc=$rc/$rc2 $out $out2"
+# a parent replaced by a link between the checks and the move: the move goes through the directory that was checked, never the link
+mk "$R4/.claude/skills" racer; mkdir -p "$T/outside-race/racer"; echo outside > "$T/outside-race/racer/SKILL.md"
+python3 -I - "$ROOT" "$T/inv-inv.json" "$T/outside-race" <<'PY' >"$T/py.out" 2>&1 && ok "a parent swapped for a link during the archive moves the checked entry, not the link's target" || no "pinned move: $(cat "$T/py.out")"
+import glob, json, os, sys
+sys.path.insert(0, sys.argv[1] + "/lib")
+import packs_audit as A
+inp = json.load(open(sys.argv[2]))
+co, outside = inp["checkout"], sys.argv[3]
+real, done = os.rename, []
+def rename(src, dst, *a, **k):
+    if "racer" in str(src) and not done:     # the moment of the move: the parent becomes a link to a directory outside the checkout
+        done.append(1)
+        real(co + "/.claude/skills", co + "/.claude/skills.real")
+        os.symlink(outside, co + "/.claude/skills")
+    return real(src, dst, *a, **k)
+facts = A.archive_facts(inp)[0]
+assert [p for p, _ in facts["items"]] == [".claude/skills/racer"], facts
+A.os.rename = rename
+try:
+    A.cmd_archive_apply(inp, A.token_of(facts), "go")
+finally:
+    A.os.rename = real
+    if os.path.islink(co + "/.claude/skills"):
+        os.unlink(co + "/.claude/skills")
+        real(co + "/.claude/skills.real", co + "/.claude/skills")
+assert done, "the swap did not happen"
+assert open(outside + "/racer/SKILL.md").read() == "outside\n", "the link's target was moved"
+got = glob.glob(A.archive_root(inp) + "/*/files/.claude/skills/racer/SKILL.md")
+assert len(got) == 1 and open(got[0]).read() != "outside\n", got
+PY
 # a project with no checkout here: a note, no row, nothing to archive
 jq -n --arg s "$T/s" '{project: "inv", checkout: "/nonexistent/qargi-test", state: $s}' > "$T/inv-none.json"
 out=$($PA inventory "$T/inv-none.json" 2>&1); rc=$?

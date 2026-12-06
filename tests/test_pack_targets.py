@@ -702,7 +702,10 @@ class SecondaryTargets(Targets):
         # The default routes still use the member runtime, including the combined project linker.
         self.assertIn("already linked", self.cli("packs", "link", "alpha"))
         self.assertIn("already linked", self.cli("project", "link", "alpha", "--resource", "skills"))
-        self.cli("packs", "check", "alpha", ok=False)
+        # packs check PROJECT without a target reads the checkout inventory, of every local runtime, and plans nothing
+        inv = self.cli("packs", "check", "alpha")
+        self.assertIn("places the runtimes read in the checkout", inv)
+        self.assertNotIn("plan token:", inv)
         self.cli("packs", "apply", "alpha", ok=False)  # omitted target still selects the cloud verb
         self.apply("packs", "unlink", "alpha", "--target", "second-view")
         self.assertFalse((self.repo / ".second" / "skills").exists())

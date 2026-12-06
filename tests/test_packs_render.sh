@@ -157,8 +157,13 @@ go >/dev/null
 # a pack with no recorded listing whose record names no origin (as every record before origins were recorded): its always_allow tool fails the
 # review (tool-unlisted-unattended), so the render refuses the pack, whatever its tool is called
 printf '%s' '{"name":"bare","url":"https://mcp.example.net/bare","tools":{"list_bare":"always_allow"}}' > "$T/bare.json"
-btok=$($DA tool import "$T/bare.json" --compatible any | tok_of); $DA tool import "$T/bare.json" --compatible any --plan "$btok" --approved test >/dev/null
-$DA tool link bare --scope project-role --project alpha --role build >/dev/null
+# an import records an origin (dir here), and refuses the unlisted tool itself; the pack is put in the library by hand, with a record that names
+# no origin and the approval of its content
+$DA tool import "$T/bare.json" --compatible any >/dev/null 2>&1 && no "an unlisted always_allow tool was imported" || ok "the import refuses an unlisted always_allow tool"
+cp "$T/bare.json" "$T/c/packs/tools/bare.json"; printf '{"kind":"tool","source":"by hand","compatible_providers":["any"]}\n' > "$T/c/packs/tools/bare.pack.json"
+jq --arg h "$(python3 -I lib/packs_check.py hash "$T/c/packs/tools/bare.json")" '.sha256 = $h' "$T/c/packs/tools/bare.pack.json" > "$T/bare.rec" && cp "$T/bare.rec" "$T/c/packs/tools/bare.pack.json"
+$DA tool link bare --scope project-role --project alpha --role build >/dev/null 2>&1 && no "link took an unlisted always_allow tool" || ok "link refuses it (the canonical review)"
+jq '.links += [{"pack":"tool:bare","scope":"project-role","project":"alpha","role":"build"}]' "$T/c/packs/links.json" > "$T/links.tmp" && cp "$T/links.tmp" "$T/c/packs/links.json"   # linked by hand
 out=$(apply 2>&1) && no "apply planned an unlisted tool pack with no origin" || { grep -q "tool:bare: fails its review" <<<"$out" && ! grep -q "plan token" <<<"$out" && ok "an unlisted always_allow tool of a pack with no recorded origin is refused by the render" || no "unlisted tool: $out"; }
 $DA tool unlink bare --scope project-role --project alpha --role build >/dev/null; $DA tool remove bare >/dev/null
 check >/dev/null && ok "without it the render checks clean" || no "check after removing bare: $(check 2>&1)"
@@ -263,7 +268,7 @@ apply >/dev/null 2>&1 && no "rendered through a symlinked project directory" || 
 [ -z "$(ls -A "$T/elsewhere")" ] && ok "nothing was written through it" || no "wrote through the project link"
 rm -rf "$T/s/render"
 $DA packs apply --target nope alpha >/dev/null 2>&1 && no "unknown target accepted" || ok "an unknown target is refused"
-$DA packs check alpha >/dev/null 2>&1 && no "check without a target" || ok "check needs a target"
+out=$($DA packs check alpha 2>&1) && grep -q "^places the runtimes read in the checkout" <<<"$out" && ok "check without a target prints the checkout inventory (packs check PROJECT)" || no "check without a target: $out"
 
 # --- compatible_providers: a pack the project's provider cannot use is left out of the render, with a note, never rendered silently
 mkp() { $DA skill new "$1" --compatible "$2" >/dev/null; sed -i "s/^description: .*/description: Use for $1./" "$T/c/packs/skills/$1/SKILL.md"; seal "$1"; $DA skill link "$1" --scope project --project alpha >/dev/null; }

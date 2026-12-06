@@ -763,11 +763,14 @@ class ToolListing(unittest.TestCase):
     def test_import_and_seal_judge_keep_and_hash_the_listing(self):
         lib = os.path.join(self.conf, "packs")
         stored, rec = os.path.join(lib, "tools", "t-listed.json"), os.path.join(lib, "tools", "t-listed.pack.json")
+        # imported from a directory (origin dir), a tool that runs unattended needs a recorded listing: refused without one
         plain, rc = qargi(self.env, "tool", "import", self.pack, "--compatible", "any")
-        self.assertEqual(rc, 0, plain)
-        # a tool the listing does not mark read-only, unattended: refused with the listing, not without
+        self.assertEqual(rc, 1, plain)
+        self.assertIn("[tool-unlisted-unattended] tools.platform.list_items", plain)
+        self.assertNotIn("plan token", plain)
+        # a tool the listing does not mark read-only, unattended: refused with the listing too
         put(self.pack, json.dumps(dict(LISTED, tools=dict(LISTED["tools"], fetch_all="always_allow"))))
-        self.assertEqual(qargi(self.env, "tool", "import", self.pack, "--compatible", "any")[1], 0)
+        self.assertEqual(qargi(self.env, "tool", "import", self.pack, "--compatible", "any")[1], 1)
         out, rc = qargi(self.env, "tool", "import", self.pack, "--compatible", "any", "--tool-list", self.listing)
         self.assertEqual(rc, 1, out)
         self.assertIn(NOT_READ_ONLY % "fetch_all" + "\n", out)
@@ -780,13 +783,19 @@ class ToolListing(unittest.TestCase):
                      "NOTE: tool listing %s: it marks 2 of the pack's 5 tools read-only" % self.sha(self.listing)[:16]):
             self.assertIn(line + "\n", out)
         tok = self.token(out)
-        self.assertNotEqual(tok, self.token(plain), "the listing is part of what the token approves")
+        # the same pack with another listing (one more tool of the server's, none of the pack's hints changed): another token
+        other = os.path.join(self.dir, "listing-more.json")
+        put(other, json.dumps(dict(LISTING, tools=LISTING["tools"] + [{"name": "server_only_tool"}])))
+        out2, rc = qargi(self.env, "tool", "import", self.pack, "--compatible", "any", "--tool-list", other)
+        self.assertEqual(rc, 0, out2)
+        self.assertNotEqual(tok, self.token(out2), "the listing is part of what the token approves")
         self.assertFalse(os.path.exists(stored))
         out, rc = qargi(self.env, "tool", "import", self.pack, "--compatible", "any", "--tool-list", self.listing, "--plan", tok, "--approved", "test")
         self.assertEqual(rc, 0, out)
         r = jload(rec)
         self.assertEqual(r["tool_list"], {"sha256": self.sha(self.listing), "tools": HINTS})
-        self.assertEqual((r["sha256"], C.content_hash(stored)), (tok, tok), "the shell and this file hash the pack with its tool_list alike")
+        self.assertEqual(r["sha256"], C.content_hash(stored), "the transaction and this file hash the pack with its tool_list alike")
+        self.assertRegex(tok, r"\A[0-9a-f]{12}\Z")      # the token is the plan record's, no longer the content hash
         self.assertEqual(C.tool_list_of(stored), r["tool_list"])
         put(os.path.join(lib, "links.json"), json.dumps({"links": [{"pack": "tool:t-listed", "scope": "project", "project": "alpha"}]}))
         self.assertEqual(qargi(self.env, "tool", "check", "alpha", "build"), ("ok   tool:t-listed\n", 0))
@@ -797,7 +806,7 @@ class ToolListing(unittest.TestCase):
         put(rec, json.dumps(dict(r, tool_list={"sha256": r["tool_list"]["sha256"], "tools": dict(HINTS, fetch_all="read-only")})))
         out, rc = qargi(self.env, "tool", "check", "alpha", "build")
         self.assertEqual(rc, 1, out)
-        self.assertIn("FAIL tool:t-listed: content changed since it was approved (drift: %s -> " % tok, out)
+        self.assertIn("FAIL tool:t-listed: content changed since it was approved (drift: %s -> " % r["sha256"], out)
         put(rec, json.dumps(dict(r, tool_list={"sha256": "nope", "tools": {}})))
         out, rc = qargi(self.env, "tool", "check", "alpha", "build")
         self.assertEqual(rc, 1, out)
@@ -821,7 +830,10 @@ class ToolListing(unittest.TestCase):
         self.assertEqual(r2["sha256"], C.content_hash(stored))
         # a later seal without the option keeps it
         out, rc = qargi(self.env, "tool", "seal", "t-listed")
-        self.assertEqual((rc, self.token(out)), (0, r2["sha256"]), out)
+        self.assertEqual(rc, 0, out)
+        # the plan's new content is the approved hash (the listing kept), and the plan names that listing
+        self.assertIn("  new-content: %s\n" % r2["sha256"], out)
+        self.assertIn("  tool-listing: %s\n" % self.sha(new)[:16], out)
         self.assertEqual(qargi(self.env, "tool", "check", "alpha", "build"), ("ok   tool:t-listed\n", 0))
 
     def test_the_option_goes_with_tool_import_and_seal_and_names_a_file(self):
@@ -829,7 +841,7 @@ class ToolListing(unittest.TestCase):
                      ("tool", "check", "alpha", "build"), ("packs", "seed")):
             out, rc = qargi(self.env, *args, "--tool-list", self.listing)
             self.assertEqual(rc, 2, args)
-            self.assertIn("--tool-list FILE (the server's own tool listing) goes with qargi tool import and qargi tool seal", out)
+            self.assertIn("--tool-list FILE (the server's own tool listing) goes with qargi tool import, seal and update", out)
         out, rc = qargi(self.env, "tool", "import", self.pack, "--compatible", "any", "--tool-list", os.path.join(self.dir, "nosuch.json"))
         self.assertEqual(rc, 1, out)
         self.assertIn("cannot be read", out)
@@ -931,7 +943,9 @@ class SkillFields(unittest.TestCase):
             self.assertEqual((out, rc), ("skill:t-claude: " + self.WORD + "\nskill:t-claude: " + strict % (2, "name", "a reserved word (claude or anthropic)")
                                          + "\nok   skill:t-fine\nskill:t-tag: " + self.TAG % "description" + "\nskill:t-tag: "
                                          + strict % (3, "description", "an XML-like tag") + "\n", 1))
-            for n, want in (("t-tag", [self.TAG % "description"]), ("t-claude", [self.WORD]), ("t-fine", [])):
+            # show prints the canonical review too, the strict reader's line included: the same FAIL lines as check
+            for n, want in (("t-tag", [self.TAG % "description", strict % (3, "description", "an XML-like tag")]),
+                            ("t-claude", [self.WORD, strict % (2, "name", "a reserved word (claude or anthropic)")]), ("t-fine", [])):
                 shown, _ = qargi(fx.env, "skill", "show", n)
                 self.assertEqual([ln for ln in shown.split("\n") if ln.startswith("FAIL")], want, n)
         finally:
