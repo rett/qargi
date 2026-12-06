@@ -104,7 +104,7 @@ AT_FDCWD = -100
 LABELS = [("operation", "label"), ("kind", "label"), ("name", "name"), ("origin", "label"), ("origin-url", "name"), ("ref", "ref"),
           ("ref-kind", "label"), ("path", "path"), ("commit", "sha"), ("tree", "sha"), ("baseline", "sha"), ("old-approval", "sha"), ("old-origin", "sha"),
           ("new-content", "sha"), ("declaration", "name"), ("tool-listing", "sha"), ("exec", "name"), ("endpoint", "name"),
-          ("vault-bindings", "name"), ("policies", "name"), ("write-ok", "label"), ("research", "sha"), ("replace-local", "label")]
+          ("vault-bindings", "name"), ("policies", "name"), ("write-ok", "label"), ("research", "sha"), ("replace-local", "label"), ("capability", "name")]
 # the lines a plan of an import from a run (lib/packs_run_draft.py) adds after LABELS: the run, its verified generation and the tip its apply recorded
 DRAFT_LABELS = [("run", "name"), ("generation", "name"), ("tip", "sha")]
 # the lines a plan of an import with --registry-entry adds after LABELS: the entry's id, its version and the digest of its identity as read at the gate
@@ -821,6 +821,24 @@ def check_capability(o):
         fail("--capability takes a capability id", 2)
 
 
+def select_research(o, verb):
+    """--capability CAP without --research selects the research report the capability's record holds (the one its last interpretation
+    recorded, lib/capability.py selected_research), as if --research named it: check_research loads it, research_check holds it to the
+    candidate and prints its flags in the review, and the plan binds it. A capability that no record holds, or that records no report, selects
+    none, and the review says so. An update --set-origin changes no content and takes no report: nothing is selected for it."""
+    if o.research is not None or o.capability is None or o.set_origin or not o.state:
+        return
+    import capability as CAPS
+    found, r = CAPS.selected_research(o.capability, os.path.abspath(o.state))
+    if not found:
+        say("research: none (capability %s is in no project's record)" % esc(o.capability))
+    elif r is None:
+        say("research: none (capability %s records no research report)" % esc(o.capability))
+    else:
+        o.research = r["report"]
+        say("research: report %s, which capability %s records for %s, goes with this %s" % (o.research[:16], esc(o.capability), esc(r["candidate"]), verb))
+
+
 def capabilities_with(rec, cap):
     """The capability field of a record after an import or update that served cap (None: none given): the ids the record holds, of the form of
     an id, then cap when it is not among them, the newest CAPABILITIES_MAX; None when there are none (the field is left out)."""
@@ -887,7 +905,7 @@ def plan_for(opts, op, verb, g, old_exists, old, origin, research, replace_local
     return Plan(opts, verb, g.kind, g.name, labels=labels, operation=op, old_approval=old if old_exists else None,
                 old_origin=origin_digest(old_origin), new_content=g.hash,
                 declaration=rec.get("compatible_providers"), tool_listing=tl.get("sha256", "")[:16] if isinstance(tl, dict) else None,
-                exec=rec.get("exec", []), research=research, replace_local=replace_local, **fields, **extra)
+                exec=rec.get("exec", []), research=research, replace_local=replace_local, capability=getattr(opts, "capability", None), **fields, **extra)
 
 
 def acquire(o, verb, name, url=None, source=None, ref=None, commit=None, path=""):
@@ -1079,8 +1097,9 @@ def cmd_import(o):
         fail("--draft goes with qargi tool import FILE (a tool draft, as qargi discover install prints it)", 2)
     live_draft(o, verb, src)                     # before anything is read: a member's draft comes from its run, never from a working copy
     compat = compat_given(o)
-    research = check_research(o, verb)
     check_capability(o)
+    select_research(o, verb)                     # --capability CAP without --research: the report its record holds
+    research = check_research(o, verb)
     if o.url_like(src):
         stage, res = acquire(o, verb, o.name, url=src, ref=o.ref, commit=o.commit, path=o.path)
         srcrec = "%s@%s%s" % (res["url"], res["commit"], " path %s" % res["path"] if res.get("path") else "")
@@ -1466,8 +1485,9 @@ def cmd_update(o):
     require_lead(verb)
     if not SLUG.match(name):
         fail("not a pack name: %s" % esc(name), 2)
-    research = check_research(o, verb)
     check_capability(o)
+    select_research(o, verb)                     # --capability CAP without --research: the report its record holds
+    research = check_research(o, verb)
     if o.set_origin:
         return set_origin(o, kind, name, verb)
     if o.path:

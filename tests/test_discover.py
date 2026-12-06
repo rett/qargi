@@ -620,6 +620,32 @@ class ResearchAtInstall(Env):
         self.assert_mismatch(r, "entry")
         self.assertFalse(os.path.exists(os.path.join(self.t, "demo-mcp.tool.json")))
 
+    def test_capability_selects_the_report_its_record_holds(self):
+        """install --capability CAP without --research takes the report the capability records (its last interpretation's): held to the entry
+        before anything is written, and given to the import as --research; a capability without one selects none."""
+        d, other = self.report_of(ONLINE_ID), self.report_of("anthropic-skills:pdf")
+        caps = os.path.join(self.state, "capabilities")
+        os.makedirs(caps, mode=0o700)
+        lines = []
+        for cid, rep in (("cap-0000aaaa", d), ("cap-0000bbbb", other), ("cap-0000cccc", None)):
+            lines += [{"ev": "need", "id": cid, "need": "a need", "roles": ["write"]},
+                      {"ev": "interpret", "id": cid, "candidates": [], "research": rep and {"report": rep, "candidate": ONLINE_ID}}]
+        self.w(os.path.join(caps, "alpha.jsonl"), "".join(json.dumps(x) + "\n" for x in lines))
+        os.chmod(os.path.join(caps, "alpha.jsonl"), 0o600)
+        r = self.qd(["install", ONLINE_ID, "--online", "--capability", "cap-0000aaaa"], answers=["y"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("Research: report %s, which capability cap-0000aaaa records for %s, goes with the import" % (d, ONLINE_ID), r.stdout)
+        draft = os.path.join(self.t, "io-example-weather.tool.json")
+        self.assertIn("  qargi tool import %s --registry-entry %s --online --research %s --compatible LIST --capability cap-0000aaaa\n" % (draft, ONLINE_ID, d), r.stdout)
+        os.unlink(draft)
+        r = self.qd(["install", ONLINE_ID, "--online", "--capability", "cap-0000bbbb"], answers=["y"])
+        self.assert_mismatch(r, "source, entry")
+        self.assertFalse(os.path.exists(draft))
+        r = self.qd(["install", ONLINE_ID, "--online", "--capability", "cap-0000cccc"], answers=["y"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("Research: none (capability cap-0000cccc records no research report)", r.stdout)
+        self.assertIn("  qargi tool import %s --registry-entry %s --online --compatible LIST --capability cap-0000cccc\n" % (draft, ONLINE_ID), r.stdout)
+
     def test_a_report_of_another_version_of_an_online_entry_stops_the_install(self):
         """An online entry and a report that both give a version must give the same one: the registry moved on since the report (differs: version)."""
         d = self.report_of(ONLINE_ID)

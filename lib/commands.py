@@ -2122,7 +2122,8 @@ COMMANDS = {
                                  "anything is planned or written", "DIGEST"),
                              opt("--capability", "the capability this serves (an id of qargi capability list, as capability decide --action install "
                                  "prints it): a skill's import writes it into its audit line and the pack's record, where qargi capability close finds the pack, and an MCP "
-                                 "server's draft prints it in the tool import command; refused (exit 2) for a package or an agent tool", "CAP"),
+                                 "server's draft prints it in the tool import command; refused (exit 2) for a package or an agent tool. Without --research it selects the "
+                                 "research report the capability records (capability interpret --candidate ID), held to the entry and given to the import as --research", "CAP"),
                              opt("--compatible", "the providers the pack works with (default: the catalog entry's, else asked)", "LIST")],
                             desc="Interactive: it asks at the terminal, and your answers are the recorded approvals.",
                             examples=["qargi discover install skill-pdf --project acme --role write"]),
@@ -2175,7 +2176,8 @@ COMMANDS = {
                                opt("--online", "also ask the registries and skills indexes of catalog/sources.json for the terms (audited; without terms nothing is asked); "
                                    "the --candidate lookups and that search share one budget of 25 requests, 8 MB and 90 seconds"),
                                opt("--candidate", "name a candidate: an ID of qargi discover search, an https URL, or a directory (a path that starts with /, ./, ../ or ~); repeatable. "
-                                   "An online ID is answered from the local cache, else research-online-needed", "ID_OR_URL_OR_DIR"),
+                                   "An online ID is answered from the local cache, else research-online-needed. When one online ID is named, the newest stored research report of it "
+                                   "(made by discover research) is recorded on the capability, nothing more being fetched; an interpretation that names none, or more than one, records none", "ID_OR_URL_OR_DIR"),
                                opt("--json", "print what the call did as one document of kind qargi-capability-transition (with the capability after the call) instead of its text")],
                               desc=("Decides nothing, and the capability stays open. The classes come in this fixed order: library (packs the library holds), catalog (catalog/tools.json), "
                                     "registry (only with --online), external (what you named) and author (always last). Library and catalog entries are matched here against the terms, or when there are none against the "
@@ -2397,7 +2399,9 @@ FROM_RUN_NOTE = ("With --from-run RUN and no SOURCE it takes a member's draft: -
 COMMIT_OPT = opt("--commit", "pin the origin at this commit, its full 40-digit id, instead of a ref (not together with --ref)", "SHA")
 RESEARCH_OPT = opt("--research", "the stored research report that goes with the plan (its full 64-digit digest; qargi discover research ID --online makes one), or none; a report of another "
                    "candidate is refused (research-entry-mismatch) before anything is planned", "DIGEST")
-CAPABILITY_OPT = opt("--capability", "the capability this serves (an id of qargi capability list): it is written into the audit line and into the pack's record, and qargi capability close looks at the pack", "CAP")
+CAPABILITY_OPT = opt("--capability", "the capability this serves (an id of qargi capability list): it is written into the audit line and into the pack's record, and qargi capability close looks at the pack. "
+                     "Without --research it selects the research report the capability records (capability interpret --candidate ID), which is then checked and bound as --research is; "
+                     "it is a line of the plan, so another capability makes the token stale", "CAP")
 PLAN_OUT_OPT = opt("--plan-out", "also write the plan's token, as one JSON object {token, verb, state}, to FILE, a file in a private directory (mode 700) of yours: the structured result "
                    "qargi --json reads the token from, never the review text", "FILE", "file")
 IMPORT_NOTE = ("SOURCE is an https URL of a git repository (userinfo, a query, a scheme other than https, a ref that starts with - and a path with .. are refused before any process starts) or a local "

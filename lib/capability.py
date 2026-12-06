@@ -32,7 +32,9 @@ library holds), catalog (catalog/tools.json), registry (only with --online), ext
 (always, last). Each carries `eligible` for each runtime of the targets (evaluated for that runtime and surface alone), `have` for each role
 and `risk`. The only words that leave the host are the typed terms of --terms: never the need, a project name, a role or a path. A candidate
 given with --candidate is an ID of catalog/tools.json, of the library or of a source of catalog/sources.json (an online ID is answered from the
-local cache, else research-online-needed, unless --online asks its source), an https URL or a local directory. decide changes only the record;
+local cache, else research-online-needed, unless --online asks its source), an https URL or a local directory. When one online ID is named,
+the newest stored research report of that entry is the capability's research ({report, candidate}; nothing more is fetched), which skill|tool
+import|update and discover install with --capability CAP and no --research select; an interpretation that names none records none. decide changes only the record;
 package and agent-tool are taken only for a catalog candidate of that kind. brief prints the task that has a member draft the pack and dispatches
 nothing. close computes, for each target (a role on a runtime and surface), whether the pack is linked, eligible and delivered, and refuses with
 capability-not-met when it is not linked and eligible on every target. The packs it looks at are the decided candidate's and those an import or
@@ -60,6 +62,7 @@ import refusal  # noqa: E402
 
 PROJECT_RE = re.compile(r"[a-z][a-z0-9]{0,23}\Z")
 CAP_RE = re.compile(r"cap-[0-9a-f]{8}\Z")
+DIGEST_RE = re.compile(r"[0-9a-f]{64}\Z")         # the name of a research report
 NOTE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 TERM_RE = re.compile(r"[A-Za-z0-9-]{1,40}\Z")
 NAME_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")      # the name of a pack to author: a skill name and a tool name both take it
@@ -302,6 +305,33 @@ def as_dict(v):
     return v if isinstance(v, dict) else {}
 
 
+def research_of(v):
+    """The research of an interpret event as the record keeps it, {report: 64 hex, candidate: ID}, or None for anything else."""
+    if isinstance(v, dict) and isinstance(v.get("report"), str) and DIGEST_RE.fullmatch(v["report"]) and isinstance(v.get("candidate"), str) and v["candidate"]:
+        return {"report": v["report"], "candidate": v["candidate"]}
+    return None
+
+
+def selected_research(cid, state_dir):
+    """(found, research) for the capability cid in the records under state_dir/capabilities: found is False when no project's record holds
+    it; research is the report its last interpretation recorded ({report, candidate}) or None. skill|tool import|update and discover install
+    with --capability CAP and without --research take that report (the design's 2.4). A capability id is unique within its project; one that
+    two projects hold selects nothing (found, None)."""
+    d = os.path.join(state_dir, "capabilities")
+    try:
+        names = sorted(n for n in os.listdir(d) if n.endswith(".jsonl") and PROJECT_RE.fullmatch(n[:-6]))
+    except OSError:
+        return False, None
+    hits = []
+    for n in names:
+        c = fold(n[:-6], data=read_bytes(os.path.join(d, n))).get(cid)
+        if c is not None:
+            hits.append(c)
+    if not hits:
+        return False, None
+    return True, (hits[0]["research"] if len(hits) == 1 else None)
+
+
 def fold(project, data=None, txns=None):
     """{id: capability document} of the project's events (of its bytes, data, when given), in the order they were first recorded (kind
     qargi-capability, schema 1). txns, a dict, gets {id: {"need"|"decide"|"close"|"supersede": txn}}: the transition id of each need in words, decision,
@@ -324,6 +354,7 @@ def fold(project, data=None, txns=None):
                 c["candidates"] = as_list(e.get("candidates"))
                 if isinstance(e.get("terms"), list):
                     c["terms"] = e["terms"]
+                c["research"] = research_of(e.get("research"))     # each interpretation says which report, if any, goes with it
             elif ev == "decide" and c["state"] == "open" and e.get("state") in ("decided", "declined"):
                 c["decision"], c["state"] = as_dict(e.get("decision")), e["state"]
                 if txns is not None:
@@ -814,6 +845,25 @@ def cmd_show(pos, opts, multi):
     return 0
 
 
+def interpreted_research(named_online):
+    """(research, note) of an interpretation: the newest stored research report (qargi discover research ID --online) of the one online
+    candidate named with --candidate, as {report, candidate}; None with a note when there is no such report, or more than one online
+    candidate is named (which one the report is for is then not said). Nothing is fetched: reports are read from STATE/research."""
+    if not named_online:
+        return None, None
+    if len(named_online) > 1:
+        return None, "no research report goes with the capability: name one online candidate with --candidate to have its report recorded"
+    e = named_online[0]
+    try:
+        doc = D.R.latest_report(e["source"], e["name"])
+    except (OSError, D.RF.StateError) as x:
+        fail("cannot read the research reports: %s; nothing was changed" % vis(x))
+    if not doc:
+        return None, ("there is no stored research report of %s: qargi discover research %s --online makes one; interpret again with "
+                      "--candidate %s to record it" % (vis(e["id"]), vis(e["id"]), vis(e["id"])))
+    return {"report": doc["digest"], "candidate": e["id"]}, None
+
+
 def cmd_interpret(pos, opts, multi, transport=None):
     project, answers = project_of(opts, "interpret")
     c = find(project, pos[0], "interpret")
@@ -824,7 +874,7 @@ def cmd_interpret(pos, opts, multi, transport=None):
     named = multi.get("--candidate", [])
     budget = D.RF.Budget() if online else None      # one operation: every candidate lookup and the terms search share its requests, bytes and seconds
     notes, pools = [], {k: [] for k in CLASSES}
-    external = []
+    external, named_online = [], []
     for ref in named:        # a directory (a path that starts with / ./ ../ or ~), an https URL, or an ID of the catalog, the library or a source
         if ref.startswith(("/", "./", "../", "~")):
             if not os.path.isdir(os.path.expanduser(ref)):
@@ -837,6 +887,8 @@ def cmd_interpret(pos, opts, multi, transport=None):
             if e is None:
                 fail("no entry '%s' (a candidate is an ID that qargi discover search shows, an https URL or a directory)" % vis(ref), 2)
             pools[class_of(e)].append(e)
+            if e.get("online"):
+                named_online.append(e)
     words = terms or need_words(c["need"])      # the terms the owner typed, else the words of the need (matched here only)
     base = [e for e in D.load_catalog() + D.library_entries() if not c["kind_wanted"] or e["kind"] == c["kind_wanted"]]
     for e in scored(base, words):
@@ -862,7 +914,10 @@ def cmd_interpret(pos, opts, multi, transport=None):
                 if e["id"] not in seen:
                     seen.add(e["id"])
                     cands.append(candidate_of(e, cls, project, answers, targets, roles))
-    ev = {"ev": "interpret", "id": c["id"], "at": now(), "candidates": cands}
+    research, rnote = interpreted_research(named_online)
+    if rnote:
+        notes.append(rnote)
+    ev = {"ev": "interpret", "id": c["id"], "at": now(), "candidates": cands, "research": research}
     if "--terms" in opts:
         ev["terms"] = terms
     append(project, [ev], check=state_is(c["id"], ("open",), "interpret"))
@@ -871,6 +926,9 @@ def cmd_interpret(pos, opts, multi, transport=None):
         say("  (only %s entries of the library, the catalog and the registries)" % c["kind_wanted"])
     for d in cands:
         say(candidate_line(d))
+    if research:
+        say("research: report %s of %s goes with the capability: an import, update or discover install with --capability %s and no --research takes it"
+            % (research["report"], vis(research["candidate"]), c["id"]))
     for n in notes:
         print("note: " + n, file=sys.stderr)
     step = "qargi capability decide %s --candidate ID --action ACTION --why \"...\" --project %s" % (c["id"], project)
