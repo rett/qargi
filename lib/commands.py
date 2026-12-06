@@ -434,7 +434,9 @@ COMMANDS = {
                                 "release, hotfix or feature branches: a merge between them, in either direction and by name or by history, is refused here, in sync, in finish and in release finish. "
                                 "For a feature, --plan and --approved are not used. When the registry of local runs names a run of BRANCH (its slug) that still exists and has no passing "
                                 "local verify, the merge is refused (exit 1, code feature-merge-unverified, with the runs and the qargi local verify command for each) and nothing is changed; "
-                                "a run that is cleaned or whose directory is gone does not count. " + FLOW_UNREACHABLE_NOTE)),
+                                "a run that is cleaned or whose directory is gone does not count. A BRANCH that adds or changes a path under .qargi-drafts/ since it parted from "
+                                "the target is refused (exit 1, code draft-not-mergeable, the paths named) and nothing is changed: a member's draft enters the library through "
+                                "qargi skill|tool import --from-run, and a branch that deletes the draft again merges. " + FLOW_UNREACHABLE_NOTE)),
             "status": verb("Show the feature: commits ahead of develop and whether the whole suite passed at its head", [("NAME", "none")], [PROJECT_OPT],
                            desc=REMOTE_NOTE + " With declared gates a 'gates:' line lists each with its result at the last run. Flags worktrees outside the worktree root like list. When the whole-suite result is for an older head it says why (the commits on the branch since the run, a merge of a task branch or of develop named as such) and that the next step is qargi feature verify NAME."),
             "verify": verb("Run the project's whole test suite on the feature's head and record the result", [("NAME", "none")], [PROJECT_OPT, FLOW_UNREACHABLE_OPT, WAIVE_ENV_OPT, QUEUE_WAIT_OPT, PLAN, APPROVED],
@@ -451,7 +453,8 @@ COMMANDS = {
                                  "nothing: the merge is left in progress in a worktree under the state directory (exit 3), you or the lead resolve and commit it there, "
                                  "and the same command with --resolved applies exactly that merge. It is refused first (exit 1, nothing changed) while a run prepared against feature/NAME is open, and lists "
                                  "each one: prepared and not verified, verified and not applied, or applied and not merged. A run that was cleaned, discarded (local clean --discard), closed "
-                                 "(local close --applied-by-am) or applied and merged is not open. "
+                                 "(local close --applied-by-am) or applied and merged is not open. A feature that adds or changes a path under .qargi-drafts/ since it parted from develop "
+                                 "is refused too (exit 1, code draft-not-mergeable), before the plan. "
                                  "The plan prints a proof line, 'proof line: [qargi-proof] v1 tree ...', which finish writes into the body of its merge into develop (the message is exactly five lines, whatever merge.log says), "
                                  "or 'proof line: none (the reason)' when the verify record is not one qargi stands behind (it names no tree, another tree than the head's, or another command or verify.environment); "
                                  "the plan token covers the line. CI runs only the fast tier for that push when .github/proof.py accepts a line that says run command and names a command listed in .github/proof-commands.txt, "
@@ -2211,11 +2214,24 @@ COMMANDS = {
                 "scripts": [], "usage": []},
 }
 
+FROM_RUN_NOTE = ("With --from-run RUN and no SOURCE it takes a member's draft: --path .qargi-drafts/skills/NAME (a skill) or .qargi-drafts/tools/NAME.tool.json "
+                 "(a tool, with the server's tool listing beside it as NAME.tools-list.json when the draft has one). The run must be in the lead's registry, verified, "
+                 "and applied by qargi review apply with its apply record done (refused otherwise, exit 1, code draft-run-unverified naming the state: unregistered, "
+                 "unverified, unapplied, started, built, stale-generation when the series of the verified generation is not the one the apply built, moved when the "
+                 "branch the apply made is no longer at its tip); the run's own applied file is never read. The draft is read from the tip the apply recorded, never "
+                 "from a branch name or the member's clone: its listing is judged first (a symbolic link, a gitlink or another entry refuses it, import-tree-entry; "
+                 "up to 100 files and 2 MB), and every file must lie inside the run's SCOPE (import-path-form otherwise). A tool draft with vault_ids, write_ok or a "
+                 "policy other than always_ask is refused (draft-binding, draft-write-ok, draft-policy). The review, the plan and its token are those of any import; "
+                 "the plan also binds the run, its generation and the tip. The record's origin is authored, with the run, generation, tip, branch and path and the "
+                 "requested and the observed member, runtime and model kept apart (unknown where no lead-owned record says). It prints the scratch branch to delete "
+                 "once the draft is stored: a draft is never merged.")
 # skill and tool share one set of verbs
 PACK_VERBS = {
     "new": verb("Create a pack from a template", [("NAME", "none")], [opt("--compatible", "the providers the pack works with: runtime or family names, comma separated, or any", "LIST")]),
-    "import": verb("Import a pack from a directory, file or pinned git URL, after a review (a top-level .pack.json in the source is qargi's own record: ignored, not copied)", [("SOURCE", "file")],
-                   [opt("--compatible", "the providers the pack works with: runtime or family names, comma separated, or any", "LIST"), opt("--name", "store it under this name", "NAME"), opt("--ref", "the git ref to pin", "REF"), opt("--path", "a subdirectory of the source", "SUB"), PLAN, APPROVED]),
+    "import": verb("Import a pack from a directory, file or pinned git URL, after a review (a top-level .pack.json in the source is qargi's own record: ignored, not copied)", [("SOURCE", "file", True)],
+                   [opt("--compatible", "the providers the pack works with: runtime or family names, comma separated, or any", "LIST"), opt("--name", "store it under this name", "NAME"), opt("--ref", "the git ref to pin", "REF"), opt("--path", "a subdirectory of the source", "SUB"),
+                    opt("--from-run", "take a member's draft from this run (a run directory or its id) instead of a SOURCE: --path names it under .qargi-drafts/", "RUN", "dir"), PLAN, APPROVED],
+                   desc=FROM_RUN_NOTE),
     "list": verb("List the library, or what a project and role get", [("PROJECT", "project", True), ("ROLE", "role", True)]),
     "show": verb("Show a pack", [("NAME", "pack")]),
     "seal": verb("Approve the current content of a pack (after you edited it)", [("NAME", "pack")], [opt("--compatible", "the providers the pack works with: runtime or family names, comma separated, or any", "LIST"), PLAN, APPROVED],
@@ -2256,13 +2272,21 @@ COMMANDS["skill"]["verbs"] = SKILL_VERBS
 TOOL_LIST = opt("--tool-list", "the server's own tool listing, saved to a file (the JSON result of MCP tools/list): the review also judges the pack's tools by it", "FILE", "file")
 TOOL_VERBS = dict(PACK_VERBS)
 TOOL_VERBS["import"] = dict(PACK_VERBS["import"], opts=PACK_VERBS["import"]["opts"] + [TOOL_LIST],
-    desc=("With --tool-list FILE a tool that the listing does not annotate readOnlyHint true, or does not name, may not be always_allow or auto unless "
+    desc=(FROM_RUN_NOTE + " With --tool-list FILE a tool that the listing does not annotate readOnlyHint true, or does not name, may not be always_allow or auto unless "
           "the pack sets write_ok; a tool annotated destructiveHint true is reported. The sha256 of the listing and what it says of each tool of the "
           "pack are kept in the pack's record (tool_list) and are part of the content hash and of the plan token. qargi reads the file and never "
           "contacts a server."))
 TOOL_VERBS["seal"] = dict(PACK_VERBS["seal"], opts=PACK_VERBS["seal"]["opts"] + [TOOL_LIST],
     desc=(PACK_VERBS["seal"]["desc"] + " --tool-list FILE judges the tools by the server's tool listing (see tool import) and replaces what the record "
           "keeps of it; without the option the record's stands, and a tool added since then counts as not listed."))
+TOOL_VERBS["lint"] = verb("Review one tool pack file; with --draft also the rules of a tool draft (read only)", [("FILE", "file")],
+    [opt("--draft", "also apply the rules every tool draft starts with: no vault_ids, no write_ok and every policy always_ask")],
+    desc=("Prints the review an import gives the file, for a pack whose origin is not recorded (the document, the tools and their policies, the endpoint, the "
+          "vault bindings, secrets), and exits 1 when it fails. With --draft each draft rule the file breaks is printed as its refusal: draft-binding (vault_ids "
+          "holds a binding), draft-write-ok (write_ok is set) and draft-policy (a policy other than always_ask). The owner adds a binding or raises a policy "
+          "afterwards by an edit and qargi tool seal, whose review shows the change. It reads the one file, which it does not follow if it is a link, and "
+          "changes nothing, so a member may run it: it is the check of a tool draft's task (.qargi-drafts/tools/NAME.tool.json)."),
+    examples=["qargi tool lint .qargi-drafts/tools/NAME.tool.json --draft"])
 COMMANDS["tool"]["verbs"] = TOOL_VERBS
 
 # The coordinator label (QARGI_ACTOR): a session that carries a valid one is of coordinator class. It may run the verbs listed here and no other: a

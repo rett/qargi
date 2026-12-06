@@ -13,6 +13,9 @@
 #   packs.sh skill|tool new     NAME --compatible LIST
 #   packs.sh skill|tool import  SOURCE --compatible LIST [--name N] [--ref REF | --commit SHA] [--path SUB] [--research DIGEST|none] [--capability CAP]
 #                               [--plan TOKEN --approved "..."]   SOURCE: an https git URL or a local directory (a file for a tool), acquired confined (lib/packs_origin.py)
+#   packs.sh skill|tool import  --from-run RUN --path .qargi-drafts/... --compatible LIST [--capability CAP] [--plan TOKEN --approved "..."]
+#                               a member's draft, read from the tip the lead's apply of RUN recorded (lib/packs_run_draft.py); no SOURCE
+#   packs.sh tool lint          FILE [--draft]     the review of one tool pack file; --draft adds the rules of a tool draft (lib/tool_lint.py; read only, open to a member)
 #   packs.sh skill|tool list    [PROJECT [ROLE]]
 #   packs.sh skill|tool show    NAME
 #   packs.sh skill|tool seal    NAME [--compatible LIST] [--plan TOKEN --approved "..."]    approve the current content (after you edited it)
@@ -59,13 +62,13 @@
 # does not mark readOnlyHint true is then refused as always_allow or auto without write_ok, one it marks destructiveHint true is
 # reported, and the record keeps the listing's sha256 and what it says of the pack's tools (tool_list). tool_list is covered by the
 # content hash like compatible_providers, so it is approved with the pack; a seal without --tool-list keeps the record's.
-[ "${1:-}:${2:-}" != packs:member-skills ] || export DA_NOSETUP=1
+case ${1:-}:${2:-} in packs:member-skills|tool:lint) export DA_NOSETUP=1;; esac   # read-only verbs open to a member: nothing of the state is made
 . "$(dirname "$0")/lib.sh"
 
 PACKS=$DA_CONF/packs; LINKS=$PACKS/links.json
 KIND=${1:-}; VERB=${2:-}; shift 2 || true
 COMPAT_ARG='' INSTALL='' USER_SCOPE='' RENDER_ONLY='' TARGET='' SCOPE='' PROJECT='' ROLE='' NAME='' REF='' SUBPATH='' APPROVED='' PLAN_ARG='' TOOL_LIST='' ARGS=()
-COMMIT='' REPLACE_LOCAL='' RESEARCH='' CAPABILITY='' SET_ORIGIN='' ONLINE='' JSON_OUT='' ARCHIVE='' PLAN_OUT=''
+COMMIT='' REPLACE_LOCAL='' RESEARCH='' CAPABILITY='' SET_ORIGIN='' ONLINE='' JSON_OUT='' ARCHIVE='' PLAN_OUT='' FROM_RUN='' DRAFT=''
 MEMBER_CHOICE=status
 while [ $# -gt 0 ]; do
   case $1 in
@@ -86,6 +89,8 @@ while [ $# -gt 0 ]; do
     --capability) need_val "$1" $#; CAPABILITY=$2; shift 2;;
     --set-origin) need_val "$1" $#; SET_ORIGIN=$2; shift 2;;
     --plan-out) need_val "$1" $#; PLAN_OUT=$2; shift 2;;
+    --from-run) need_val "$1" $#; FROM_RUN=$2; shift 2;;
+    --draft) DRAFT=1; shift;;
     --replace-local) REPLACE_LOCAL=1; shift;;
     --online) ONLINE=1; shift;;
     --json) [ "$KIND:$VERB" = packs:outdated ] || usage_die "unknown option $1"; JSON_OUT=1; shift;;   # another verb takes no --json (bin/qargi wraps it)
@@ -102,6 +107,13 @@ done
 need_words() { [ -z "$APPROVED" ] || [ -n "${APPROVED//[[:space:]]/}" ] || usage_die "--approved needs the owner's words; blanks are none (nothing was changed)"; }
 need_words
 export PLAN_ARG ASKED
+[ -z "$DRAFT" ] || [ "${KIND:-}:${VERB:-}" = tool:lint ] || usage_die "--draft goes with qargi tool lint FILE"
+if [ "$KIND:$VERB" = tool:lint ]; then
+  # read only, and open to a member (the DONE of a tool draft's task): the review of the one file and, with --draft, the rules of a draft. It reads no
+  # library, state or project, so it runs before anything of them is made
+  [ "${#ARGS[@]}" = 1 ] || usage_die "usage: qargi tool lint FILE [--draft]"
+  exec python3 -I "$(dirname "$(readlink -f "$0")")/tool_lint.py" "${ARGS[0]}" ${DRAFT:+--draft}
+fi
 if [ "$KIND:$VERB" = packs:member-skills ]; then
   [ "${#ARGS[@]}" = 1 ] || usage_die "qargi packs member-skills PROJECT [--enable|--disable] [--plan TOKEN --approved WORDS]"
   [ "$MEMBER_CHOICE" != status ] || [ -z "$PLAN_ARG$APPROVED" ] || usage_die "member-skills status takes no plan or approval"
@@ -159,6 +171,7 @@ esac
 [ -z "$COMMIT$RESEARCH$CAPABILITY" ] || case $KIND:$VERB in skill:import|tool:import|skill:update|tool:update) ;; *) usage_die "--commit, --research and --capability go with qargi skill|tool import and update";; esac
 [ -z "$SET_ORIGIN$REPLACE_LOCAL" ] || case $KIND:$VERB in skill:update|tool:update) ;; *) usage_die "--set-origin and --replace-local go with qargi skill|tool update";; esac
 [ -z "$PLAN_OUT" ] || case $KIND:$VERB in skill:import|tool:import|skill:seal|tool:seal|skill:update|tool:update) ;; *) usage_die "--plan-out goes with qargi skill|tool import, seal and update";; esac
+[ -z "$FROM_RUN" ] || case $KIND:$VERB in skill:import|tool:import) ;; *) usage_die "--from-run goes with qargi skill|tool import";; esac
 [ -z "$ONLINE$JSON_OUT" ] || [ "$KIND:$VERB" = packs:outdated ] || usage_die "--online and --json go with qargi packs outdated"
 [ -z "$ARCHIVE" ] || [ "$KIND:$VERB" = packs:check ] || usage_die "--archive-unmanaged goes with qargi packs check PROJECT"
 # txn VERB ARGS...: lib/packs_txn.py with the library, the state, and the plan, the words, the request and --plan-out of this call
@@ -759,6 +772,19 @@ case "$VERB" in
     COMPAT=$(compat_need) || exit 1
     txn new "$KIND" "$NAME" --compat "$COMPAT"; exit $?;;
   import)
+    if [ -n "$FROM_RUN" ]; then
+      # a member's draft: lib/packs_run_draft.py resolves the run through the lead's state (verified, applied: done), reads the draft from the tip the
+      # apply recorded, confined, and hands it to the same transaction (one review, the plan token, the owner's words). Descriptor 7 is closed for it:
+      # it takes the run's lifecycle lock on that one
+      [ "${#ARGS[@]}" = 0 ] || usage_die "import --from-run RUN takes no SOURCE: the draft is read from the run (--path .qargi-drafts/...)"
+      [ -n "$SUBPATH" ] || usage_die "import --from-run RUN needs --path: .qargi-drafts/skills/NAME or .qargi-drafts/tools/NAME.tool.json"
+      [ -z "$NAME$REF$COMMIT$RESEARCH$TOOL_LIST" ] || usage_die "import --from-run takes no --name, --ref, --commit, --research or --tool-list: the path names the pack, and a tool's listing is the draft's own NAME.tools-list.json"
+      COMPAT=$(compat_need) || exit 1
+      python3 -I "$(dirname "$(readlink -f "$0")")/packs_run_draft.py" import "$KIND" --from-run "$FROM_RUN" --path "$SUBPATH" --compat "$COMPAT" \
+        ${CAPABILITY:+--capability "$CAPABILITY"} --packs "$PACKS" --state "$DA_STATE" --conf "$DA_CONF" ${PLAN_ARG:+--plan "$PLAN_ARG"} \
+        ${APPROVED:+--approved "$APPROVED"} ${ASKED:+--asked "$ASKED"} ${PLAN_OUT:+--plan-out "$PLAN_OUT"} 7>&-
+      exit $?
+    fi
     # the source is acquired confined (lib/packs_origin.py: an https git URL, or a local directory, a file for a tool), reviewed, planned and stored as
     # one transaction of lib/packs_txn.py, with its origin recorded
     SRC=${ARGS[0]:-}; [ -n "$SRC" ] || usage_die "import needs a SOURCE (a directory or file, or an https git URL)"
@@ -844,5 +870,5 @@ case "$VERB" in
     lib_lock
     [ "$(jq -r --arg k "$KIND:$NAME" '[.links[] | select(.pack==$k)] | length' "$LINKS")" = 0 ] || die "$NAME is linked; unlink it from every scope first (qargi $KIND show $NAME)"
     audit_log "$KIND-remove" "$NAME"; rm -rf "$P" "$(record_of "$P")"; echo "removed $KIND $NAME";;
-  *) usage_die "usage: packs.sh skill|tool new|import|list|show|seal|update|link|unlink|enable|disable|effective|check|remove ...; skill accept|unaccept PROJECT NAME";;
+  *) usage_die "usage: packs.sh skill|tool new|import|list|show|seal|update|link|unlink|enable|disable|effective|check|remove ...; skill accept|unaccept PROJECT NAME; tool lint FILE [--draft]";;
 esac

@@ -111,6 +111,7 @@ merge_detached() {
   case $EXTRA in agent/*) ;; *) die "only an agent/* task branch is merged into the detached branch $d (not $EXTRA)";; esac
   t=$(sha_of "$EXTRA"); [ -n "$t" ] || die "no local branch $EXTRA (apply the verified series to a branch first: /qargi-verify)"
   g merge-base --is-ancestor "$t" "$h" && die "$EXTRA is already in $d"
+  draft_gate "$EXTRA" "$d" "feature merge"
   run_verified_gate "$EXTRA" "feature merge"
   detached_mix "$EXTRA" "$d"
   tok=$(printf '%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$d" "$h" "$EXTRA" "$t" | plan_token --basis "project:name detached:ref head:sha task:ref task-head:sha" --verb "feature merge" --target "$PROJ:$d")
@@ -127,6 +128,24 @@ merge_detached() {
   echo "merged $EXTRA into the detached branch $d ($(g rev-parse --short "$d"))"
 }
 
+# draft_gate BRANCH INTO VERB -> refuses (draft-not-mergeable, exit 1, nothing changed) when BRANCH adds or changes a path under .qargi-drafts/ since it parted from INTO
+# (git diff INTO...BRANCH, a rename counted as the path it adds): a member's draft enters the library through qargi skill|tool import --from-run, with its own
+# review and plan, never with the code of a merge. A branch that deletes a draft again changes nothing there and is not refused. The names are read NUL-separated
+# (a line feed in one is shown as ?); the refusal names at most twenty, each one line of at most 200 characters with no comma or control character.
+# shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
+draft_gate() {
+  local raw f n=0 files=''
+  raw=$(set -o pipefail; g diff --name-only --no-renames --diff-filter=d -z "$2...$1" -- | tr '\n\000' '?\n') \
+    || fail "could not list what $1 changes since it parted from $2, so it is not known whether it carries a draft (.qargi-drafts/): nothing was changed"
+  while IFS= read -r f; do
+    case $f in .qargi-drafts|.qargi-drafts/*) ;; *) continue;; esac
+    n=$((n + 1))
+    [ "$n" -gt 20 ] || files+=${files:+,}$(printf '%s' "$f" | tr -d '[:cntrl:]' | tr ',' '_' | cut -c1-200)
+  done <<<"$raw"
+  [ "$n" = 0 ] && return 0
+  [ "$n" -le 20 ] || REFUSE_MORE="$n paths under .qargi-drafts/ in all; the first twenty are named"
+  refuse draft-not-mergeable verb="$3" branch="$1" files="$files"
+}
 # run_verified_gate BRANCH VERB -> refuses (feature-merge-unverified, exit 1: the count and the names of the runs, and a `more:` line with the command that verifies each) when a run
 # of BRANCH (an agent/SLUG branch: the registry's line with that slug, of this repository, not cleaned, its directory still there) has no passing verify (neither the
 # registry's mark nor RUN/verified): its refs were never checked. Nothing is changed; a branch with no such run passes.
@@ -547,6 +566,7 @@ case $verb in
     [ -n "$EXTRA" ] || usage_die "usage: qargi feature merge $NAME_ARG BRANCH"
     t=$(g rev-parse -q --verify "refs/heads/$EXTRA" || true); [ -n "$t" ] || die "no local branch $EXTRA (apply the verified series to a branch first: /qargi-verify)"
     g merge-base --is-ancestor "$t" "$h" && die "$EXTRA is already in $BR"
+    draft_gate "$EXTRA" "$BR" "feature merge"
     run_verified_gate "$EXTRA" "feature merge"
     detached_mix "$EXTRA" "$BR"
     need_free_wt "$BR"
@@ -657,6 +677,8 @@ case $verb in
       ov=$(comm -12 <(g diff --name-only --no-renames "develop...$BR" | sort) <(g diff --name-only --no-renames "$BR...develop" | sort))
       [ -z "$ov" ] || die "$BR is behind develop, and both changed these files since they parted:"$'\n'"$(printf '%s\n' "$ov" | head -20 | sed 's/^/  /')"$'\n'"run qargi feature sync $NAME_ARG first (resolve any conflict), verify again, then finish. Nothing was changed."
     fi
+    # a draft that reached the feature some other way (a merge from before this rule, a commit made on the branch) is not carried into develop either
+    if branch_exists develop; then draft_gate "$BR" develop "feature finish"; fi
     cdups=$(changelog_check "$BR") || die "$BR has duplicate changelog item numbers (release.changelog.numbered):"$'\n'"$(printf '%s\n' "$cdups" | sed 's/^/  /')"$'\n'"Nothing was changed."
     [ "$(verified "$BR")" = "$h pass" ] || die "the whole suite has no passing run at the head of $BR (qargi feature verify $NAME_ARG); the branch must not move after it"
     d0=$(sha_of develop); [ -n "$d0" ] || die "no develop branch"
