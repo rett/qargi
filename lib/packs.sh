@@ -11,10 +11,14 @@
 # that role (roles.<role>.packs_off). There is no precedence to learn: names cannot collide.
 #
 #   packs.sh skill|tool new     NAME --compatible LIST
-#   packs.sh skill|tool import  SOURCE --compatible LIST [--name N] [--ref REF] [--path SUB] [--plan TOKEN --approved "..."]
+#   packs.sh skill|tool import  SOURCE --compatible LIST [--name N] [--ref REF | --commit SHA] [--path SUB] [--research DIGEST|none] [--capability CAP]
+#                               [--plan TOKEN --approved "..."]   SOURCE: an https git URL or a local directory (a file for a tool), acquired confined (lib/packs_origin.py)
 #   packs.sh skill|tool list    [PROJECT [ROLE]]
 #   packs.sh skill|tool show    NAME
 #   packs.sh skill|tool seal    NAME [--compatible LIST] [--plan TOKEN --approved "..."]    approve the current content (after you edited it)
+#   packs.sh skill|tool update  NAME [--ref REF | --commit SHA] [--replace-local] [--research DIGEST|none] [--capability CAP] [--plan TOKEN --approved "..."]
+#   packs.sh skill|tool update  NAME --set-origin URL (--ref REF | --commit SHA) [--path SUB] [--plan TOKEN --approved "..."]
+#                               (import, seal and update take --plan-out FILE: the token as JSON in a file of a private directory)
 #   packs.sh tool import|seal   ... --tool-list FILE    judge the pack's tools by the server's own tool listing too (below)
 #   packs.sh skill|tool link    NAME --scope S [--project P] [--role R]      unlink: the same
 #   packs.sh skill|tool enable|disable PROJECT ROLE NAME                     (role-level opt-out)
@@ -28,6 +32,7 @@
 #   packs.sh packs apply INSTANCE --asked "..." [--plan TOKEN --approved "..."]   (existing cloud agent)
 #   packs.sh packs apply --target T PROJECT [--plan TOKEN --approved "..."]   render for a local session of the project's runtime
 #   packs.sh packs check --target T PROJECT                                  drift of that render, then the skills a session would load (read only)
+#   packs.sh packs outdated [PROJECT] [--online] [--json]               whether the packs are behind their origin (online only with --online, audited)
 #                      (T is the render target of the project's local runtime, session.render_target in lib/providers/NAME.json: claude-code for Claude Code)
 #   packs.sh packs link|unlink PROJECT [--plan TOKEN --approved "..."]   make the checkout's project skills directory a symlink to that render, or undo it
 #                                                                       (link plans also list the skills a session would load)
@@ -40,7 +45,10 @@
 #
 # Imported content is untrusted instructions: it is shown (files, scripts, URLs, secret findings),
 # hashed and approved before it is stored, and any later change fails `check` and provisioning
-# until it is reviewed again.
+# until it is reviewed again. The review is the canonical one (lib/packs_check.py review), the content hash the one of lib/packs_check.py
+# (hash: the executable files count once a record has exec), and import, seal, update and new are the library transaction of
+# lib/packs_txn.py: a plan record and its 12-hex token, the exclusive lock CONF/packs/.lock, a recoverable publication, a record that keeps
+# its origin and research. Every verb here that changes the library takes the same lock.
 #
 # A tool pack names the tools of an MCP server it allows and a policy for each. The review refuses a tool whose name says it writes
 # as always_allow or auto unless the pack says write_ok (lib/packs_check.py has the rule). `tool import|seal --tool-list FILE` also
@@ -54,6 +62,7 @@
 PACKS=$DA_CONF/packs; LINKS=$PACKS/links.json
 KIND=${1:-}; VERB=${2:-}; shift 2 || true
 COMPAT_ARG='' INSTALL='' USER_SCOPE='' RENDER_ONLY='' TARGET='' SCOPE='' PROJECT='' ROLE='' NAME='' REF='' SUBPATH='' APPROVED='' PLAN_ARG='' TOOL_LIST='' ARGS=()
+COMMIT='' REPLACE_LOCAL='' RESEARCH='' CAPABILITY='' SET_ORIGIN='' ONLINE='' JSON_OUT='' PLAN_OUT=''
 MEMBER_CHOICE=status
 while [ $# -gt 0 ]; do
   case $1 in
@@ -69,6 +78,14 @@ while [ $# -gt 0 ]; do
     --compatible) need_val "$1" $#; COMPAT_ARG=$2; shift 2;;
     --target) need_val "$1" $#; TARGET=$2; shift 2;;
     --tool-list) need_val "$1" $#; TOOL_LIST=$2; shift 2;;
+    --commit) need_val "$1" $#; COMMIT=$2; shift 2;;
+    --research) need_val "$1" $#; RESEARCH=$2; shift 2;;
+    --capability) need_val "$1" $#; CAPABILITY=$2; shift 2;;
+    --set-origin) need_val "$1" $#; SET_ORIGIN=$2; shift 2;;
+    --plan-out) need_val "$1" $#; PLAN_OUT=$2; shift 2;;
+    --replace-local) REPLACE_LOCAL=1; shift;;
+    --online) ONLINE=1; shift;;
+    --json) [ "$KIND:$VERB" = packs:outdated ] || usage_die "unknown option $1"; JSON_OUT=1; shift;;   # another verb takes no --json (bin/qargi wraps it)
     --install) INSTALL=1; shift;;
     --enable|--disable) [ "$MEMBER_CHOICE" = status ] || usage_die "choose --enable or --disable, once"; MEMBER_CHOICE=${1#--}; shift;;
     --user) USER_SCOPE=1; shift;;
@@ -107,8 +124,49 @@ if [ "$KIND:$VERB" = packs:member-skills ]; then
 fi
 [ "$MEMBER_CHOICE" = status ] || usage_die "--enable|--disable goes with packs member-skills"
 COMPATPY=$(dirname "$(readlink -f "$0")")/packs_compat.py
-REVIEWPY=$(dirname "$(readlink -f "$0")")/conformance/review.py
 CHECKPY=$(dirname "$(readlink -f "$0")")/packs_check.py   # the per-pack work of check and list in one process: hash, review, compatibility
+TXNPY=$(dirname "$(readlink -f "$0")")/packs_txn.py       # the library transaction: import, seal, update, new, the shipped packs, outdated, the verified copy
+# shellcheck disable=SC2034  # read by refuse (lib.sh) as the verb of the refusal
+verb="$KIND $VERB"
+
+# Native refusal, on every runtime (a member's runtime may have no guard hook): a verb that changes the library, the links, a render or a checkout, or
+# that goes online, ends here in a member's run (QARGI_MEMBER_RUN, else a working directory in a run directory), before anything is read, planned or
+# fetched. A test that cannot be made refuses too.
+member_refuse() {
+  local mrc=0
+  if [ -z "${QARGI_MEMBER_RUN:-}" ]; then
+    python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 3)' "$(dirname "$(readlink -f "$0")")" 2>/dev/null || mrc=$?
+  fi
+  [ "$mrc" != 3 ] || return 0
+  echo "qargi: $KIND $VERB is not available in a member run; nothing was planned or changed" >&2
+  refuse member-lead-verb
+}
+case $KIND:$VERB in
+  skill:new|tool:new|skill:import|tool:import|skill:seal|tool:seal|skill:update|tool:update|skill:link|tool:link|skill:unlink|tool:unlink) member_refuse;;
+  skill:remove|tool:remove|skill:enable|tool:enable|skill:disable|tool:disable|skill:accept|skill:unaccept) member_refuse;;
+  packs:seed|packs:apply|packs:link|packs:unlink) member_refuse;;
+  packs:outdated) [ -z "$ONLINE" ] || member_refuse;;
+esac
+# the options of the transaction's verbs go with those verbs only
+[ -z "$COMMIT$RESEARCH$CAPABILITY" ] || case $KIND:$VERB in skill:import|tool:import|skill:update|tool:update) ;; *) usage_die "--commit, --research and --capability go with qargi skill|tool import and update";; esac
+[ -z "$SET_ORIGIN$REPLACE_LOCAL" ] || case $KIND:$VERB in skill:update|tool:update) ;; *) usage_die "--set-origin and --replace-local go with qargi skill|tool update";; esac
+[ -z "$PLAN_OUT" ] || case $KIND:$VERB in skill:import|tool:import|skill:seal|tool:seal|skill:update|tool:update) ;; *) usage_die "--plan-out goes with qargi skill|tool import, seal and update";; esac
+[ -z "$ONLINE$JSON_OUT" ] || [ "$KIND:$VERB" = packs:outdated ] || usage_die "--online and --json go with qargi packs outdated"
+# txn VERB ARGS...: lib/packs_txn.py with the library, the state, and the plan, the words, the request and --plan-out of this call
+txn() {
+  local v=$1; shift
+  python3 -I "$TXNPY" "$v" "$@" --packs "$PACKS" --state "$DA_STATE" --conf "$DA_CONF" ${PLAN_ARG:+--plan "$PLAN_ARG"} ${APPROVED:+--approved "$APPROVED"} \
+    ${ASKED:+--asked "$ASKED"} ${PLAN_OUT:+--plan-out "$PLAN_OUT"}
+}
+# lib_lock: the library lock of the verbs of this script that change it (lib/packs_txn.py takes the same one for its own verbs), then an unfinished
+# transaction of an earlier verb is completed or rolled back. Held on descriptor 7 until the script ends.
+lib_lock() {
+  [ ! -L "$PACKS/.lock" ] || fail "$PACKS/.lock is a symbolic link; nothing was changed"
+  exec 7>>"$PACKS/.lock" || fail "cannot open the lock file $PACKS/.lock"
+  flock 7 || fail "cannot lock $PACKS/.lock"
+  python3 -I "$TXNPY" recover --held --packs "$PACKS" --state "$DA_STATE" --conf "$DA_CONF" || exit $?
+}
+phash() { python3 -I "$CHECKPY" hash "$1"; }   # the content hash of a library pack, as its record binds it (lib/packs_check.py)
 
 # The provider of a project serves a verb only when its descriptor says so (lib/provider.py layout, require-skills): a null layout
 # field or an unverified skills capability ends the verb here with exit 3 and "provider NAME has no FACILITY: WOULD".
@@ -134,9 +192,6 @@ mkdir -p "$PACKS/skills" "$PACKS/tools"; [ -f "$LINKS" ] || echo '{"links":[]}' 
 
 item_path() { if [ "$1" = skill ]; then echo "$PACKS/skills/$2"; else echo "$PACKS/tools/$2.json"; fi; }
 record_of() { if [ -d "$1" ]; then echo "$1/.pack.json"; else echo "${1%.json}.pack.json"; fi; }
-compat_of() { # path -> the compatible_providers of the pack's record as compact sorted JSON; empty when the record has none
-  jq -cS '.compatible_providers | select(. != null) | if type == "array" then unique else . end' "$(record_of "$1")" 2>/dev/null
-}
 compat_parse() { # LIST (names separated by commas, or a JSON array) -> compact, sorted JSON on stdout; status 1 and the problem on stderr
   local j why
   case $1 in
@@ -150,92 +205,15 @@ compat_need() { # the --compatible of a verb that makes a pack: parsed, or the v
   [ -n "${COMPAT_ARG:-}" ] || usage_die "$VERB needs --compatible LIST: the providers that can use this pack, runtime or family names separated by commas, or any (it is kept with the pack and approved with its content)"
   compat_parse "$COMPAT_ARG" || exit 1
 }
-# The content hash of a pack: its files, and compatible_providers (given as the second argument, else the record's own; a pack with no
-# declaration hashes as its files alone, and fails its review). The hash is what approval stores, so the declaration is approved with the content.
-# A directory pack's hash also covers what is not a regular file of one name: a link, a pipe, a socket, an empty directory, a file with a second name
-# (with its type, link count and link target). They fail the review, and a pack that gains one after approval is drift. A pack with none of them
-# hashes as its files alone, so every hash made without them is unchanged.
-tl_of() { # path -> the tool_list of a tool pack's record (what the server's tool listing said of its tools, kept at approval) as compact sorted JSON; empty when the record has none, and for a skill
-  [ -d "$1" ] || jq -cS '.tool_list | select(. != null)' "$(record_of "$1")" 2>/dev/null
-  return 0
-}
-# A tool pack's hash also covers the tool_list of its record (given as the third argument, else the record's own), so what the listing said is
-# approved with the pack and a change of it is drift. A pack with none hashes as before.
-content_hash() { # path [compat-json [tool-list-json]]
-  local h c x t
-  if [ -d "$1" ]; then
-    h=$(cd "$1" && find . -type f ! -path ./.pack.json -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)
-    x=$(cd "$1" && find . ! -path . ! -path ./.pack.json \( \( ! -type f ! -type d \) -o \( -type d -empty \) -o \( -type f -links +1 \) \) -printf '%y %n %P -> %l\0' | LC_ALL=C sort -z | tr '\0' '\n')
-    [ -z "$x" ] || h=$({ printf '%s\nnon-regular entries\n' "$h"; printf '%s\n' "$x"; } | sha256sum | cut -c1-16)
-  else h=$(sha256sum < "$1" | cut -c1-16); fi
-  if [ $# -ge 2 ]; then c=$2; else c=$(compat_of "$1"); fi
-  if [ $# -ge 3 ]; then t=$3; else t=$(tl_of "$1"); fi
-  [ -z "$c" ] || h=$(printf '%s\ncompatible_providers=%s\n' "$h" "$c" | sha256sum | cut -c1-16)
-  [ -z "$t" ] || h=$(printf '%s\ntool_list=%s\n' "$h" "$t" | sha256sum | cut -c1-16)
-  echo "$h"
-}
-write_record() { # path kind source compat-json [tool-list-json]: a record made here has the tool_list it is given, or none
-  jq -n --arg k "$2" --arg src "$3" --arg h "$(content_hash "$1" "$4" "${5-}")" --arg t "$(now)" --argjson c "$4" --argjson tl "${5:-null}" \
-    '{kind:$k, source:$src, sha256:$h, stored:$t, compatible_providers:$c} + (if $tl == null then {} else {tool_list:$tl} end)' > "$(record_of "$1")"
-}
-# The tool_list of --tool-list FILE for the tool pack at a path: lib/packs_check.py reads the listing (a file; no server is contacted) and prints what
-# it says of the pack's tools. The verb ends when FILE is no listing.
-tl_need() { # path -> the tool_list JSON on stdout; status 1 and the reason on stderr when FILE is no listing
-  python3 -I "$CHECKPY" toollist "$TOOL_LIST" "$1"
-}
-
-showable() { python3 -I "$REVIEWPY" vis; }   # stdin with control, escape and bidi characters written out: what a pack holds never reaches the terminal raw
-
-# What a reviewer needs to see before trusting a pack; prints findings, returns 1 on a FAIL.
-review() { # kind path [compat-json [tool-list-json]]: the declaration is the third argument while the pack has no record yet (import, seed), else the record's; so is the tool_list of a tool pack, the fourth
-  local p=$2 rc=0 n size c cw tl=()
-  [ $# -lt 4 ] || tl=("$4")
-  if [ $# -ge 3 ]; then c=$3; else c=$(compat_of "$p"); fi
-  if cw=$(python3 -I "$COMPATPY" valid "$c"); then echo "compatible_providers: $(jq -r 'join(", ")' <<<"$c")"
-  else echo "FAIL: compatible_providers: $cw"; rc=1; fi
-  if [ "$1" = skill ]; then
-    [ -f "$p/SKILL.md" ] || { echo "FAIL: no SKILL.md"; return 1; }
-    head -1 "$p/SKILL.md" | grep -qx -- '---' || { echo "FAIL: SKILL.md has no front matter"; rc=1; }
-    grep -q '^name: *[a-z0-9]' "$p/SKILL.md" || { echo "FAIL: SKILL.md front matter has no name"; rc=1; }
-    grep -q '^description: *[^< ]' "$p/SKILL.md" || { echo "FAIL: SKILL.md front matter has no real description"; rc=1; }
-    # the name and the description as the cloud skills API takes them (an XML-like tag, the reserved words in the name): one table, in lib/packs_check.py
-    local fm; fm=$(python3 -I "$CHECKPY" skillmsgs "$p/SKILL.md") || { echo "FAIL: the front matter of SKILL.md could not be checked (lib/packs_check.py skillmsgs failed)"; rc=1; }
-    [ -z "$fm" ] || { echo "$fm" | showable; rc=1; }
-    # the owner's policy for every pack: only text (no binary, archive, special file or symbolic link, no NUL byte, invalid UTF-8, control or
-    # bidi character in a file or its name); the failures come escaped, from the same rules as the provider packs (conformance/review.py)
-    pol=$(python3 -I "$REVIEWPY" policy "$p" 2>&1) || { echo "$pol"; rc=1; }
-    # the pack is entered, so that its own path (which may hold [, * or ?) is no part of the pattern the record is left out by
-    n=$(cd -- "$p" && find . -type f ! -path ./.pack.json | wc -l); size=$(cd -- "$p" && find . -type f ! -path ./.pack.json -exec cat {} + | wc -c)
-    # the top-level .pack.json is qargi's own record of a library pack and no part of the skill; one deeper is skill content that nothing
-    # reads as a record (it would pass for an approval), so it is a finding, and it counts in the content hash like any file
-    local nested; nested=$(cd "$p" && find . -mindepth 2 -name .pack.json | sed 's#^\./#  #' | sort)
-    [ -z "$nested" ] || { echo "FAIL: .pack.json is qargi's own record and only the top level of a library pack holds it; remove or rename these:"; echo "$nested" | showable; rc=1; }
-    echo "files: $n, $size bytes"
-    { [ "$n" -le 100 ] && [ "$size" -le 2000000 ]; } || { echo "FAIL: more than 100 files or 2 MB"; rc=1; }
-    (cd "$p" && find . -type f ! -path ./.pack.json | sed 's#^\./#  #' | sort | head -40) | showable
-    local scripts; scripts=$(cd "$p" && find . -type f ! -path ./.pack.json \( -perm /111 -o -name '*.sh' -o -name '*.py' -o -name '*.js' -o -name '*.rb' \) | sed 's#^\./#  #')
-    [ -z "$scripts" ] || { echo "executable or script files (the agent may run these):"; echo "$scripts" | showable; }
-    local urls; urls=$(grep -rhoE 'https?://[A-Za-z0-9._~:/?#@!$&*+,;=%-]+' "$p" 2>/dev/null | sort -u | head -15)
-    [ -z "$urls" ] || { echo "URLs mentioned:"; echo "$urls" | sed 's/^/  /' | showable; }
-    local net; net=$(grep -rnE '\b(curl|wget|ssh|scp|nc|ncat)\b' "$p" 2>/dev/null | head -8 | cut -c1-150)
-    [ -z "$net" ] || { echo "network commands mentioned:"; echo "$net" | sed 's/^/  /' | showable; }
-    if grep -rqE 'sk-ant-|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|BEGIN [A-Z ]*PRIVATE KEY' "$p"; then echo "FAIL: looks like a secret"; rc=1; fi
-  else
-    # the owner's policy for every pack, tool packs too: only UTF-8 text, and no control or bidi character in the file or, after the JSON
-    # escapes are decoded, in any key or string (\u001b is plain ASCII on disk); everything below is printed through showable
-    pol=$(python3 -I "$REVIEWPY" policy "$p" 2>&1) || { echo "$pol"; rc=1; }
-    jq -e . "$p" >/dev/null 2>&1 || { echo "FAIL: not valid JSON"; return 1; }
-    # the findings about the document: its name, its URL, the tools map, the name and the policy of each tool, a write-like tool that would run
-    # unattended, and what the server's tool listing says of the tools (the tool_list given, else the record's). One definition of them, in
-    # lib/packs_check.py (tool_msgs); a review that cannot ask it fails. The NOTE lines among them are for the person and fail nothing
-    local msg; msg=$(python3 -I "$CHECKPY" toolmsgs "$p" ${tl[@]+"${tl[@]}"}) || { echo "FAIL: the findings about the tool pack could not be worked out (lib/packs_check.py toolmsgs failed)"; rc=1; }
-    if [ -n "$msg" ]; then echo "$msg" | showable; ! grep -q '^FAIL' <<<"$msg" || rc=1; fi
-    [ "$(jq -r '.write_ok // false' "$p")" != true ] || echo "NOTE: write_ok is set: write-like tools may run unattended"
-    jq -r '"tools: " + ((.tools // {}) | to_entries | map(.key + "=" + (.value|tostring)) | join(", "))' "$p" | showable
-    jq -e '(.vault_ids // []) | all(test("^vlt_[A-Za-z0-9]+$"))' "$p" >/dev/null 2>&1 || { echo "FAIL: vault_ids must be vault ids (vlt_...), never secrets"; rc=1; }
-    if grep -qE 'sk-ant-|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|Bearer [A-Za-z0-9._-]{20,}' "$p"; then echo "FAIL: looks like a secret (credentials belong in a vault)"; rc=1; fi
-  fi
-  return $rc
+# The content hash of a pack is the one of lib/packs_check.py (phash above, and `hash PATH --compat JSON` of lib/packs_txn.py for a pack that has no
+# record yet): its files, the entries that are not a regular file of one name, its compatible_providers, the tool_list of a tool pack, and the list of
+# its executable files once its record has exec (every new approval records it). The record is written by lib/packs_txn.py.
+# What a reviewer needs to see before trusting a pack; prints findings, returns 1 on a FAIL. The canonical review of lib/packs_check.py, and no
+# check of its own: one review for every path that takes a pack in or delivers it.
+review() { # kind path [compat-json]: the declaration given while the pack has no record (seed), else the record's
+  local a=("$1" "$2")
+  [ $# -lt 3 ] || a+=(--compat "$3")
+  python3 -I "$CHECKPY" review "${a[@]}"
 }
 
 # The packs a role gets: every pack linked at a scope that reaches it, minus its disable list.
@@ -520,6 +498,12 @@ if [ "$KIND" = packs ]; then
     apply:*|check:*) rt_main "$VERB";;
   esac
   case $VERB in
+    outdated)
+      # whether the packs are behind their origin: offline the last online check and what the library itself shows (drift, a local fork, an
+      # origin that is unknown); --online asks each confirmed origin (lib/packs_txn.py, audited)
+      [ "${#ARGS[@]}" -le 1 ] || usage_die "packs outdated [PROJECT] [--online] [--json]"
+      [ -z "${ARGS[0]:-}" ] || valid_project "${ARGS[0]}" || die "not a project name: ${ARGS[0]}"
+      txn outdated ${ARGS[0]:+--project "${ARGS[0]}"} ${ONLINE:+--online} ${JSON_OUT:+--json}; exit $?;;
     render)
       PRJ=${ARGS[0]:-}; ROL=${ARGS[1]:-}; OUT=${ARGS[2]:-}; [ -n "$OUT" ] || usage_die "render needs PROJECT ROLE OUTDIR"
       rm -rf "$OUT"; mkdir -p "$OUT/skills"; : > "$OUT/custom_skills.txt"; echo '[]' > "$OUT/mcp.json"
@@ -529,7 +513,7 @@ if [ "$KIND" = packs ]; then
         [ -e "$P" ] || die "attached pack $e is not in the library"
         review "$k" "$P" >/dev/null || die "attached pack $e fails its review (qargi $k check $PRJ $ROL)"
         want=$(jq -r '.sha256 // ""' "$(record_of "$P")" 2>/dev/null)
-        { [ -z "$want" ] || [ "$want" = "$(content_hash "$P")" ]; } || die "attached pack $e changed since it was approved (drift); review it and re-import"
+        { [ -z "$want" ] || [ "$want" = "$(phash "$P")" ]; } || die "attached pack $e changed since it was approved (drift); review it and re-import"
         if [ "$k" = skill ]; then cp -r "$P" "$OUT/skills/$n"; rm -f "$OUT/skills/$n/.pack.json"; echo "$n" >> "$OUT/custom_skills.txt"
         else jq -c --slurpfile t "$P" '. + $t' "$OUT/mcp.json" > "$OUT/mcp.json.tmp" && mv "$OUT/mcp.json.tmp" "$OUT/mcp.json"; fi
       done
@@ -553,6 +537,8 @@ if [ "$KIND" = packs ]; then
       [ -f "$SHIP/baseline.json" ] || die "no baseline packs shipped at $SHIP"
       jq -e '.schema == 1 and (.packs | type == "array")' "$SHIP/baseline.json" >/dev/null 2>&1 || die "$SHIP/baseline.json is not a baseline manifest"
       SRC="qargi-baseline $(cat "$ROOT/VERSION" 2>/dev/null || echo unknown)"
+      # an apply (and --install) plans under the library lock, so what it stores is what it planned
+      [ -z "$APPROVED$INSTALL" ] || lib_lock
       ST=() PL=() NOTE='' CMP=()   # ST: "name|status|hs|old" in manifest order; PL: add/update plan lines; CMP: the declaration of each, in the same order
       cmp_of() { local x; for x in "${CMP[@]}"; do [ "${x%% *}" != "$1" ] || { jq -r 'join(",")' <<<"${x#* }"; return; }; done; }
       while IFS=$'\t' read -r k n c; do
@@ -561,12 +547,12 @@ if [ "$KIND" = packs ]; then
         { c=$(jq -cS 'if type == "array" then unique else . end' <<<"$c" 2>/dev/null) && python3 -I "$COMPATPY" valid "$c" >/dev/null; } || die "the baseline manifest gives the pack $n no valid compatible_providers (a list of runtime or family names, or [\"any\"])"
         D=$SHIP/skills/$n; [ -f "$D/SKILL.md" ] || die "the shipped pack $n is missing at $D"
         review skill "$D" "$c" >/dev/null 2>&1 || die "the shipped pack $n fails its review (qargi skill show cannot reach it; run it through review by hand)"
-        hs=$(content_hash "$D" "$c"); P=$PACKS/skills/$n; old=''; CMP+=("$n $c")
+        hs=$(python3 -I "$TXNPY" hash "$D" --compat "$c") || exit 1; P=$PACKS/skills/$n; old=''; CMP+=("$n $c")
         if [ -e "$PACKS/tools/$n.json" ]; then
           st=belongs
         elif [ ! -e "$P" ]; then st=add
         else
-          rec=$P/.pack.json; src=$(jq -r '.source // ""' "$rec" 2>/dev/null); old=$(content_hash "$P")
+          rec=$P/.pack.json; src=$(jq -r '.source // ""' "$rec" 2>/dev/null); old=$(phash "$P")
           case $src in
             qargi-baseline*)
               if [ "$(jq -r '.shipped // ""' "$rec")" != "$old" ] || [ "$(jq -r '.sha256 // ""' "$rec")" != "$old" ]; then st=edited
@@ -592,22 +578,20 @@ if [ "$KIND" = packs ]; then
           belongs) [ -n "$INSTALL" ] || printf '%-8s skill %s: the name belongs to a pack you created or imported\n' kept "$n"; NOTE=1;;
         esac
       done
-      seed_one() { # name hs: stage, swap in, write the record
-        local n=$1 hs=$2 stage=$PACKS/skills/.seed-$1 x
-        rm -rf "$stage"; cp -r "$SHIP/skills/$n" "$stage"; rm -f "$stage/.pack.json"
-        rm -rf "${PACKS:?}/skills/$n"; mv "$stage" "$PACKS/skills/$n"
-        write_record "$PACKS/skills/$n" skill "$SRC" "$(for x in "${CMP[@]}"; do [ "${x%% *}" != "$n" ] || echo "${x#* }"; done)"
-        jq --arg s "$hs" '. + {shipped:$s}' "$PACKS/skills/$n/.pack.json" > "$PACKS/skills/$n/.pack.json.tmp" && mv "$PACKS/skills/$n/.pack.json.tmp" "$PACKS/skills/$n/.pack.json"
+      seed_one() { # name hs why: the shipped pack published as a new generation of the library (lib/packs_txn.py seed-one, which writes the audit line
+        # packs-seed WHY NAME), under the library lock the verb holds since it planned
+        local n=$1 hs=$2 x
+        python3 -I "$TXNPY" seed-one "$n" "$SHIP/skills/$n" --held --compat "$(for x in "${CMP[@]}"; do [ "${x%% *}" != "$n" ] || echo "${x#* }"; done)" \
+          --source "$SRC" --version "$(cat "$ROOT/VERSION" 2>/dev/null || echo unknown)" --hash "$hs" --detail "$3" --packs "$PACKS" --state "$DA_STATE" --conf "$DA_CONF" || exit $?
       }
       if [ -n "$INSTALL" ]; then
         names=''
         for e in "${ST[@]}"; do
           IFS='|' read -r n st hs old <<<"$e"
           [ "$st" = add ] || continue
-          printf '%-8s skill %s (content %s)\n' add "$n" "$hs"; seed_one "$n" "$hs"; names="$names $n"
+          printf '%-8s skill %s (content %s)\n' add "$n" "$hs"; seed_one "$n" "$hs" install; names="$names $n"
           echo "seeded skill $n (content $hs)"
         done
-        [ -z "$names" ] || audit_log packs-seed "install$names"
         for e in "${ST[@]}"; do
           case $e in *"|update|"*) NOTE=1;; esac
         done
@@ -620,8 +604,6 @@ if [ "$KIND" = packs ]; then
       tok=$(printf '%s\n' "${PL[@]}" | sort | plan_token)
       if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: --plan $tok --approved \"<the user's go-ahead>\")"; exit 0; fi
       need_token "$tok"
-      names=''; for e in "${ST[@]}"; do IFS='|' read -r n st hs old <<<"$e"; case $st in add|update) names="$names $n";; esac; done
-      audit_log packs-seed "$tok$names"
       reached=''
       for e in "${ST[@]}"; do
         IFS='|' read -r n st hs old <<<"$e"
@@ -630,7 +612,7 @@ if [ "$KIND" = packs ]; then
           reached="$reached $(jq -r --arg k "skill:$n" --arg all "$(ls "$DA_CONF/projects" 2>/dev/null | sed -n 's/\.json$//p' | paste -sd' ')" \
             '.links[] | select(.pack==$k) | if .scope=="project" or .scope=="project-role" then .project else ($all | split(" ")[]) end' "$LINKS" | paste -sd' ')"
         fi
-        seed_one "$n" "$hs"; echo "seeded skill $n (content $hs)"
+        seed_one "$n" "$hs" "$tok"; echo "seeded skill $n (content $hs)"
       done
       for prj in $(printf '%s\n' $reached | sort -u); do
         rt=$(pymod provider layout "$(pymod provider of "$prj" --conf "$DA_CONF" --surface local 2>/dev/null)" render_target 2>/dev/null) && echo "next: qargi packs apply --target $rt $prj"
@@ -648,7 +630,7 @@ if [ "$KIND" = packs ]; then
         P=$(item_path "$1" "$2"); [ -e "$P" ] || die "attached pack $1:$2 is not in the library"
         review "$1" "$P" >/dev/null || die "pack $1:$2 fails its review (qargi $1 check $PRJ $ROL)"
         want=$(jq -r '.sha256 // ""' "$(record_of "$P")" 2>/dev/null)
-        { [ -z "$want" ] || [ "$want" = "$(content_hash "$P")" ]; } || die "pack $1:$2 changed since it was approved (drift); it is not loaded"
+        { [ -z "$want" ] || [ "$want" = "$(phash "$P")" ]; } || die "pack $1:$2 changed since it was approved (drift); it is not loaded"
       }
       if [ -z "$LN" ]; then
         echo "enabled for $PRJ/$ROL (qargi packs load NAME --role $ROL --project $PRJ prints one):"
@@ -716,53 +698,24 @@ if [ "$KIND" = packs ]; then
       nv=$(ant beta:deployments retrieve --deployment-id "$did" </dev/null 2>/dev/null | jq .agent.version)
       json_update "$REG" '.[$n].agent.version_pinned = $v' --arg n "$INST" --argjson v "$nv"
       echo "applied; the deployment now pins agent v$nv";;
-    *) usage_die "usage: packs.sh packs render|load|apply|link|unlink|check|seed ...";;
+    *) usage_die "usage: packs.sh packs render|load|apply|link|unlink|check|seed|outdated ...";;
   esac
   exit 0
 fi
-
-TEMPLATE_TOOL='{"name":"NAME","url":"https://mcp.example.invalid/","vault_ids":[],"tools":{"read_item":"always_allow"}}'
 
 case "$VERB" in
   new)
     NAME=${NAME:-${ARGS[0]:-}}; valid_slug "$NAME" || usage_die "new needs a NAME (lower-case letters, digits, -)"
     COMPAT=$(compat_need) || exit 1
-    P=$(item_path "$KIND" "$NAME"); [ ! -e "$P" ] || die "$NAME already exists in the library (names are unique)"
-    [ -z "$(ls "$PACKS/skills/$NAME" "$PACKS/tools/$NAME.json" 2>/dev/null)" ] || die "$NAME is already used by another pack (skills and tools share one namespace)"
-    if [ "$KIND" = skill ]; then
-      mkdir -p "$P"; printf -- '---\nname: %s\ndescription: <when to use this skill, in one or two sentences>\n---\n\n# %s\n\n<the instructions the agent follows>\n' "$NAME" "$NAME" > "$P/SKILL.md"
-    else printf '%s\n' "${TEMPLATE_TOOL//NAME/$NAME}" | jq . > "$P"; fi
-    write_record "$P" "$KIND" created "$COMPAT"; audit_log "$KIND-new" "$NAME"
-    echo "created $KIND $NAME: $P (compatible_providers: $(jq -r 'join(", ")' <<<"$COMPAT"))"; echo "edit it, then link it: qargi $KIND link $NAME --scope S ...";;
+    txn new "$KIND" "$NAME" --compat "$COMPAT"; exit $?;;
   import)
+    # the source is acquired confined (lib/packs_origin.py: an https git URL, or a local directory, a file for a tool), reviewed, planned and stored as
+    # one transaction of lib/packs_txn.py, with its origin recorded
     SRC=${ARGS[0]:-}; [ -n "$SRC" ] || usage_die "import needs a SOURCE (a directory or file, or an https git URL)"
     COMPAT=$(compat_need) || exit 1   # before anything is fetched: the declaration is part of what is approved
-    T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; SRCREC=$SRC
-    if [[ $SRC == https://* ]]; then
-      git clone -q --depth 1 ${REF:+--branch "$REF"} "$SRC" "$T/repo" </dev/null 2>/dev/null || die "could not clone $SRC"
-      SRCREC="$SRC@$(git -C "$T/repo" rev-parse HEAD)${SUBPATH:+ path $SUBPATH}"; rm -rf "$T/repo/.git"; WORK=$T/repo${SUBPATH:+/$SUBPATH}
-    else WORK=$SRC; [ -e "$WORK" ] || die "no such source: $SRC"; fi
-    if [ "$KIND" = skill ]; then
-      [ -d "$WORK" ] || die "a skill source is a directory with SKILL.md"
-      NAME=${NAME:-$(sed -n 's/^name: *//p' "$WORK/SKILL.md" 2>/dev/null | head -1)}
-      # a top-level .pack.json in the source is qargi's own record (a pack copied out of the library, or made by qargi): not copied, and said so
-      cp -r "$WORK" "$T/stage"; if [ -e "$T/stage/.pack.json" ] || [ -L "$T/stage/.pack.json" ]; then IGNORED_REC=1; rm -rf "$T/stage/.pack.json"; fi
-    else
-      [ -f "$WORK" ] || die "a tool source is a JSON file"
-      NAME=${NAME:-$(jq -r .name "$WORK" 2>/dev/null)}; cp "$WORK" "$T/stage"
-    fi
-    valid_slug "$NAME" || usage_die "cannot work out a valid name; pass --name"
-    [ -z "$(ls "$PACKS/skills/$NAME" "$PACKS/tools/$NAME.json" 2>/dev/null)" ] || die "$NAME already exists in the library (names are unique; pass --name or remove the old one)"
-    echo "== review of $KIND $NAME from $SRCREC"
-    [ -z "${IGNORED_REC:-}" ] || echo "note: the source's top-level .pack.json is qargi's own record of a library pack: it is ignored and not copied (the pack gets a new record from this import)"
-    # the server's own tool listing, when it is given: what it says of the pack's tools is judged in the review, covered by the token and kept in the record
-    TL=''; [ -z "$TOOL_LIST" ] || { TL=$(tl_need "$T/stage") || exit 1; }
-    review "$KIND" "$T/stage" "$COMPAT" "$TL" || { echo "refused: fix the source first" >&2; exit 1; }
-    TOK=$(content_hash "$T/stage" "$COMPAT" "$TL")
-    if [ -z "$APPROVED" ]; then echo "plan token: $TOK   (store it with: --plan $TOK --approved \"<the user's go-ahead after reading the review>\")"; exit 0; fi
-    need_token "$TOK"; audit_log "$KIND-import" "$NAME from $SRCREC"
-    P=$(item_path "$KIND" "$NAME"); mv "$T/stage" "$P"; write_record "$P" "$KIND" "$SRCREC" "$COMPAT" "$TL"
-    echo "stored $KIND $NAME (content $TOK); link it to a scope to attach it";;
+    txn import "$KIND" "$SRC" --compat "$COMPAT" ${NAME:+--name "$NAME"} ${REF:+--ref "$REF"} ${COMMIT:+--commit "$COMMIT"} ${SUBPATH:+--path "$SUBPATH"} \
+      ${TOOL_LIST:+--tool-list-file "$TOOL_LIST"} ${RESEARCH:+--research "$RESEARCH"} ${CAPABILITY:+--capability "$CAPABILITY"}
+    exit $?;;
   list)
     PRJ=${ARGS[0]:-}; ROL=${ARGS[1]:-}; lopts=()
     # one process lists them all (packs_check.py list); the packs the role gets are asked of effective once, not once per pack
@@ -770,31 +723,36 @@ case "$VERB" in
     python3 -I "$CHECKPY" list "$KIND" "$PACKS" ${lopts[@]+"${lopts[@]}"};;
   show)
     NAME=${ARGS[0]:-}; P=$(item_path "$KIND" "$NAME"); [ -e "$P" ] || die "no such $KIND in the library"
-    echo "path: $P"; jq . "$(record_of "$P")" 2>/dev/null; jq -r --arg k "$KIND:$NAME" '.links[] | select(.pack==$k) | "link: " + tostring' "$LINKS"; review "$KIND" "$P" || true;;
+    echo "path: $P"; jq . "$(record_of "$P")" 2>/dev/null
+    # the origin, and the last origin check (packs outdated --online): a record made before origins were recorded is origin unknown, its source a hint
+    jq -r '(.origin // null) as $o | if $o == null or ($o | type) != "object" then "origin: unknown (a source hint only: " + ((.source // "none") | tostring) + "; confirm it with update --set-origin)"
+      else "origin: " + (($o.type // "unknown") | tostring) + (if $o.url then " " + ($o.url | tostring) else "" end) + (if $o.ref then " ref " + ($o.ref | tostring) else "" end)
+      + (if $o.commit then " commit " + ($o.commit | tostring) else "" end) + (if ($o.path // "") != "" then " path " + ($o.path | tostring) else "" end) end' "$(record_of "$P")" 2>/dev/null \
+      | python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import packs_check as C; sys.stdout.write("".join(C.esc(l.rstrip("\n")) + "\n" for l in sys.stdin))' "$(dirname "$(readlink -f "$0")")"
+    jq -r --arg k "$KIND:$NAME" '.packs[$k] // empty | "last origin check: \(.state) \(.detail // "")"' "$DA_STATE/packs/origin-check.json" 2>/dev/null || true
+    jq -r --arg k "$KIND:$NAME" '.links[] | select(.pack==$k) | "link: " + tostring' "$LINKS"; review "$KIND" "$P" || true;;
   seal)
-    NAME=${ARGS[0]:-}; P=$(item_path "$KIND" "$NAME"); [ -e "$P" ] || die "no such $KIND in the library"
-    # the declaration is approved with the content: --compatible changes it, else the record's stands, and a pack with none must be given one
-    if [ -n "$COMPAT_ARG" ]; then COMPAT=$(compat_parse "$COMPAT_ARG") || exit 1
-    else COMPAT=$(compat_of "$P"); [ -n "$COMPAT" ] || die "$NAME declares no compatible_providers; seal it with --compatible LIST (the providers that can use it: runtime or family names separated by commas, or any)"; fi
-    # the server's tool listing is approved with the content too: --tool-list FILE replaces what the record keeps of it, else the record's stands
-    curtl=$(tl_of "$P"); if [ -n "$TOOL_LIST" ]; then TL=$(tl_need "$P") || exit 1; else TL=$curtl; fi
-    echo "== review of $KIND $NAME"; review "$KIND" "$P" "$COMPAT" "$TL" || { echo "refused: fix it first" >&2; exit 1; }
-    cur=$(compat_of "$P"); [ -z "$COMPAT_ARG" ] || [ "$COMPAT" = "$cur" ] || echo "compatible_providers changes: ${cur:-(none)} -> $COMPAT"
-    if [ -n "$TOOL_LIST" ] && [ "$TL" != "$curtl" ]; then
-      was='(none)'; [ -z "$curtl" ] || was=$(jq -r '.sha256[0:16]' <<<"$curtl" 2>/dev/null) || was='(unreadable)'
-      echo "tool listing changes: $was -> $(jq -r '.sha256[0:16]' <<<"$TL")"
-    fi
-    TOK=$(content_hash "$P" "$COMPAT" "$TL")
-    if [ -z "$APPROVED" ]; then echo "plan token: $TOK   (approve this content with: --plan $TOK --approved \"<the user's go-ahead after reading the review>\")"; exit 0; fi
-    need_token "$TOK"; audit_log "$KIND-seal" "$NAME $TOK"
-    src=$(jq -r '.source // "created"' "$(record_of "$P")" 2>/dev/null); write_record "$P" "$KIND" "$src" "$COMPAT" "$TL"; echo "sealed $KIND $NAME (content $TOK)";;
+    # the declaration and the server's tool listing are approved with the content: --compatible and --tool-list FILE replace them, else the record's stand;
+    # origin and research are kept, exec is the list of the executable files approved
+    NAME=${ARGS[0]:-}; valid_slug "$NAME" || usage_die "seal needs a NAME"
+    COMPAT=''; [ -z "$COMPAT_ARG" ] || { COMPAT=$(compat_parse "$COMPAT_ARG") || exit 1; }
+    txn seal "$KIND" "$NAME" ${COMPAT:+--compat "$COMPAT"} ${TOOL_LIST:+--tool-list-file "$TOOL_LIST"}; exit $?;;
+  update)
+    # a new commit of the pack's confirmed origin, shown as a diff review and planned against the old and the new approval; or, with --set-origin, the
+    # origin itself (the content is not changed): lib/packs_txn.py
+    NAME=${ARGS[0]:-}; valid_slug "$NAME" || usage_die "update needs a NAME: qargi $KIND update NAME [--ref REF | --commit SHA] [--replace-local] or update NAME --set-origin URL (--ref REF | --commit SHA)"
+    [ -z "$SUBPATH" ] || [ -n "$SET_ORIGIN" ] || usage_die "--path goes with --set-origin (an update keeps the path of its origin)"
+    txn update "$KIND" "$NAME" ${REF:+--ref "$REF"} ${COMMIT:+--commit "$COMMIT"} ${REPLACE_LOCAL:+--replace-local} ${RESEARCH:+--research "$RESEARCH"} \
+      ${CAPABILITY:+--capability "$CAPABILITY"} ${SET_ORIGIN:+--set-origin "$SET_ORIGIN"} ${SUBPATH:+--path "$SUBPATH"}
+    exit $?;;
   link|unlink)
     NAME=${ARGS[0]:-}; P=$(item_path "$KIND" "$NAME"); [ -e "$P" ] || die "no such $KIND in the library"
     L=$(link_args "$KIND:$NAME") || exit $?   # a usage error in the scope ends the verb with its status, not only the substitution
+    lib_lock
     if [ "$VERB" = link ]; then
       review "$KIND" "$P" >/dev/null || die "the pack fails its review: qargi $KIND show $NAME"
       want=$(jq -r '.sha256 // ""' "$(record_of "$P")" 2>/dev/null)
-      [ "$want" = "$(content_hash "$P")" ] || die "$NAME changed since it was approved; review and approve it: qargi $KIND seal $NAME"
+      [ "$want" = "$(phash "$P")" ] || die "$NAME changed since it was approved; review and approve it: qargi $KIND seal $NAME"
       json_update "$LINKS" '.links = ((.links + [$l]) | unique)' --argjson l "$L"
     else json_update "$LINKS" '.links = (.links | map(select(. != $l)))' --argjson l "$L"; fi
     audit_log "$KIND-$VERB" "$L"; echo "$VERB: $L";;
@@ -826,8 +784,9 @@ case "$VERB" in
     [ "$KIND" != skill ] || python3 -I "$CHECKPY" stale "$(dirname "$(dirname "$(readlink -f "$0")")")/packs" "$PACKS" || true
     exit $rc;;
   remove)
-    NAME=${NAME:-${ARGS[0]:-}}; P=$(item_path "$KIND" "$NAME"); [ -e "$P" ] || die "no such $KIND in the library"
+    NAME=${NAME:-${ARGS[0]:-}}; valid_slug "$NAME" || usage_die "remove needs a NAME"; P=$(item_path "$KIND" "$NAME"); [ -e "$P" ] || die "no such $KIND in the library"
+    lib_lock
     [ "$(jq -r --arg k "$KIND:$NAME" '[.links[] | select(.pack==$k)] | length' "$LINKS")" = 0 ] || die "$NAME is linked; unlink it from every scope first (qargi $KIND show $NAME)"
     audit_log "$KIND-remove" "$NAME"; rm -rf "$P" "$(record_of "$P")"; echo "removed $KIND $NAME";;
-  *) usage_die "usage: packs.sh skill|tool new|import|list|show|seal|link|unlink|enable|disable|effective|check|remove ...; skill accept|unaccept PROJECT NAME";;
+  *) usage_die "usage: packs.sh skill|tool new|import|list|show|seal|update|link|unlink|enable|disable|effective|check|remove ...; skill accept|unaccept PROJECT NAME";;
 esac

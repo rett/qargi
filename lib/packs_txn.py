@@ -1,0 +1,1500 @@
+#!/usr/bin/env python3
+"""The pack library's plans and its one transaction: import, seal, update and --set-origin of a skill or a tool, `new`, the shipped packs of
+`packs seed`, and the origin check of `packs outdated`.
+
+lib/packs.sh parses the options and calls this script for those verbs; the review is the canonical one (lib/packs_check.py review), the
+acquisition the confined one (lib/packs_origin.py), the content hash the one of lib/packs_check.py (the executable files bound).
+
+The record of a pack (.pack.json beside or inside it) keeps what approval stores (sha256: the content hash of the files, the declaration
+compatible_providers, the tool_list of a tool and the sorted list `exec` of the executable files) and, outside that hash, where the pack comes from:
+
+  origin    {type: git, url, ref, ref_kind, commit, path, tree, fetched, baseline}   imported from an https repository (packs_origin acquire)
+            {type: dir, source, path, fetched, baseline}                             imported from a local directory or file
+            {type: created} (`new`), {type: baseline, version} (`packs seed`), {type: unknown} or no field at all: a record made before origins
+            were recorded is `origin unknown`; its `source` is shown as a hint and never contacted, parsed or used as a baseline until
+            `update NAME --set-origin` binds it to a fetched tree
+  baseline  {files_sha, files: {path: sha256}, exec}: the files as they were fetched; the approved files that differ from it are a local fork
+  research  {report: DIGEST}: the research report selected for the import or the update
+  txn       the transaction that wrote this generation of the pack
+
+Every rewrite keeps the fields it does not set (a seal keeps origin and research; its exec is the list of the files it approves).
+
+Plans. A plan is one line per label (operation, kind, name, origin, origin-url, ref, ref-kind, path, commit, tree, baseline, old-approval,
+new-content, declaration, tool-listing, exec, endpoint, vault-bindings, policies, write-ok, research, replace-local); its token is the first 12
+hex digits of the sha256 of those lines, kept as the plan record `qargi plan show TOKEN` prints. Identical bytes under another name, origin, ref,
+report or replace intent give another token. With --plan-out FILE (a file in a private directory of this user) the verb also writes one JSON
+object {token, verb, state} there: the structured result a caller reads the token from, never the review text. Apply needs --plan TOKEN and the
+owner's words (--approved); no environment variable stands in for the token.
+
+The transaction. Every mutation takes the exclusive lock CONF/packs/.lock and first completes or rolls back an unfinished one it finds in
+CONF/packs/.txn/. Under the lock the plan is made again from the library as it is, so an apply whose old approval moved is plan-stale.
+A skill's new generation (content and record) is built in .txn/ID/ and published with one exchange rename (two renames where the file
+system has no exchange); a tool is two sibling files, so an intent file .txn/ID.json names the staged pair and the pending audit line, then
+the content and the record are renamed in, in that order: a reader between the two sees content that does not match its record, which is
+drift and fails closed. Recovery goes forward while the staged generation is there and the library still holds the generation the plan was
+made against (or the publication had begun), back otherwise, and writes the pending audit line once (the line names the transaction).
+
+  packs_txn.py import KIND SOURCE --compat JSON [--name N] [--ref REF | --commit SHA] [--path SUB] [--tool-list-file F] [--research D|none]
+                       [--capability CAP] [OPTIONS]
+  packs_txn.py seal KIND NAME [--compat JSON] [--tool-list-file F] [OPTIONS]
+  packs_txn.py update KIND NAME [--ref REF | --commit SHA] [--replace-local] [--research D|none] [--capability CAP] [OPTIONS]
+  packs_txn.py update KIND NAME --set-origin URL (--ref REF | --commit SHA) [--path SUB] [OPTIONS]
+  packs_txn.py new KIND NAME --compat JSON [OPTIONS]
+  packs_txn.py outdated [--project P] [--online] [--json] [OPTIONS]
+  packs_txn.py recover [--held] [OPTIONS]
+  packs_txn.py seed-one NAME SHIPPED_DIR --compat JSON --source TEXT --version V --hash H [--held] [OPTIONS]
+  packs_txn.py hash PATH --compat JSON          the content hash a new approval of the pack at PATH (no record) stores: the executable files bound
+  OPTIONS: --packs DIR --state DIR [--conf DIR] [--plan TOKEN] [--approved WORDS] [--asked WORDS] [--plan-out FILE]
+
+The mutating and online verbs refuse a member's run (member-lead-verb) before anything is read, planned or fetched."""
+import ctypes
+import difflib
+import errno
+import fcntl
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import stat
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import packs_check as C  # noqa: E402
+import procenv  # noqa: E402
+import refusal  # noqa: E402
+
+SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,40}\Z")
+DIGEST = re.compile(r"[0-9a-f]{64}\Z")
+CAPABILITY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
+DIFF_MAX = 400                      # diff lines an update prints before it keeps the staged tree for reading instead
+STAGED_DAYS = 7                     # how long a kept staged tree lives (the life of a plan)
+NOFOLLOW_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+NOFOLLOW_FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+RENAME_EXCHANGE = 2
+AT_FDCWD = -100
+LABELS = [("operation", "label"), ("kind", "label"), ("name", "name"), ("origin", "label"), ("origin-url", "name"), ("ref", "ref"),
+          ("ref-kind", "label"), ("path", "path"), ("commit", "sha"), ("tree", "sha"), ("baseline", "sha"), ("old-approval", "sha"),
+          ("new-content", "sha"), ("declaration", "name"), ("tool-listing", "sha"), ("exec", "name"), ("endpoint", "name"),
+          ("vault-bindings", "name"), ("policies", "name"), ("write-ok", "label"), ("research", "sha"), ("replace-local", "label")]
+TEMPLATE_SKILL = "---\nname: %s\ndescription: <when to use this skill, in one or two sentences>\n---\n\n# %s\n\n<the instructions the agent follows>\n"
+TEMPLATE_TOOL = {"name": "NAME", "url": "https://mcp.example.invalid/", "vault_ids": [], "tools": {"read_item": "always_allow"}}
+UNFETCHABLE = ("created", "dir", "authored")     # origin-none: nothing to fetch again
+UNCONFIRMED = ("unknown", "restored")            # origin-unconfirmed: contacted only once --set-origin confirms it
+
+
+def _point(name):
+    """A named point of the transaction (staged, between, published). Nothing happens here; the tests replace this function in their own
+    process to stop the transaction at that point."""
+
+
+class Stop(Exception):
+    """The verb ends with this exit status; what it says is already printed."""
+
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+def say(text=""):
+    sys.stdout.write(text + "\n")
+    sys.stdout.flush()
+
+
+def fail(msg, code=1):
+    sys.stdout.flush()
+    sys.stderr.write("qargi: %s\n" % msg)
+    raise Stop(code)
+
+
+def refuse(code, pairs, verb):
+    sys.stdout.flush()
+    raise Stop(refusal.refuse(code, pairs, verb=verb))
+
+
+def esc(text):
+    return C.esc(text if isinstance(text, str) else str(text))
+
+
+def now():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def canon(v):
+    return json.dumps(v, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+
+
+def sha_file(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def member_run():
+    """True in a member's run (QARGI_MEMBER_RUN, else a working directory in a run directory); a test that cannot be made counts as one."""
+    try:
+        import marshal_refs
+        return marshal_refs.in_member_run()
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def require_lead(verb):
+    if member_run():
+        refuse("member-lead-verb", [], verb)
+
+
+# ------------------------------------------------------------------------------------------------------------------------------ the library
+
+class Library:
+    def __init__(self, packs, state, conf=None):
+        self.packs, self.state = os.path.abspath(packs), os.path.abspath(state)
+        self.conf = os.path.abspath(conf) if conf else os.path.dirname(self.packs)
+        for d in ("skills", "tools"):
+            os.makedirs(os.path.join(self.packs, d), exist_ok=True)
+        self.lock_fd = None
+
+    def item(self, kind, name):
+        return os.path.join(self.packs, "skills", name) if kind == "skill" else os.path.join(self.packs, "tools", name + ".json")
+
+    def txn_root(self):
+        d = os.path.join(self.packs, ".txn")
+        try:
+            st = os.lstat(d)
+        except FileNotFoundError:
+            os.mkdir(d, 0o700)
+            st = os.lstat(d)
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+            fail("%s is not a directory of this user; nothing was changed" % esc(d))
+        if stat.S_IMODE(st.st_mode) & 0o077:
+            os.chmod(d, 0o700)
+        return d
+
+    def lock(self):
+        """The exclusive library lock, then the unfinished transaction of an earlier verb completed or rolled back."""
+        path = os.path.join(self.packs, ".lock")
+        try:
+            fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        except OSError as e:
+            fail("cannot open the lock file %s (%s); nothing was changed" % (esc(path), e.strerror or e))
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        except OSError as e:
+            os.close(fd)
+            fail("cannot lock %s (%s); nothing was changed" % (esc(path), e.strerror or e))
+        self.lock_fd = fd
+        recover(self)
+
+    def unlock(self):
+        if self.lock_fd is not None:
+            os.close(self.lock_fd)
+            self.lock_fd = None
+
+
+def record(p):
+    d = C._record(p)
+    return d if isinstance(d, dict) else {}
+
+
+def txn_in(record_file):
+    """The transaction named in a record file (None when it names none or cannot be read)."""
+    try:
+        with open(record_file, "rb") as f:
+            d = json.loads(f.read().decode("utf-8"))
+    except (OSError, ValueError):
+        return None
+    return d.get("txn") if isinstance(d, dict) else None
+
+
+def txn_of(p):
+    return txn_in(C.record_of(p))
+
+
+def files_of(p):
+    """{path: sha256} of the pack's files: every regular file of a skill directory but its top-level record; the one file of a tool."""
+    if not os.path.isdir(p):
+        return {os.path.basename(p): sha_file(p)}
+    out = {}
+    for rel, st, _ in C.walk(C.to_b(p)):
+        if stat.S_ISREG(st.st_mode) and rel != b".pack.json":
+            out[C.to_s(rel)] = sha_file(os.path.join(p, C.to_s(rel)))
+    return out
+
+
+def baseline_of(files, execs):
+    return {"files_sha": hashlib.sha256(canon(files).encode()).hexdigest()[:16], "files": files, "exec": sorted(execs)}
+
+
+def fork_files(kind, cur, cur_exec, base):
+    """The files of the library copy that differ from the baseline (added, removed, changed, or of another mode); [] when there is none."""
+    if not isinstance(base, dict) or not isinstance(base.get("files"), dict):
+        return []
+    bf, bx = base["files"], set(base.get("exec") or [])
+    if kind == "tool":
+        a, b = list(cur.values()), list(bf.values())
+        return [] if a == b else list(cur)
+    out = sorted(set(cur) ^ set(bf)) + sorted(k for k in set(cur) & set(bf) if cur[k] != bf[k] or ((k in cur_exec) != (k in bx)))
+    return sorted(set(out))
+
+
+def origin_type(rec):
+    o = rec.get("origin")
+    if o is None:
+        return "unknown"
+    if not isinstance(o, dict) or not isinstance(o.get("type"), str) or not o["type"]:
+        return "unknown"
+    return "restored" if o.get("restored") else o["type"]
+
+
+def tool_doc(p):
+    d = C.read_tool(p)
+    return d if isinstance(d, dict) else {}
+
+
+def bindings_shown(d):
+    v = d.get("vault_ids")
+    if not isinstance(v, list):
+        return [] if v in (None, False) else ["not a list"]
+    return [x if isinstance(x, str) and re.match(C.VAULT_ID, x) else "binding %d (not a vault id; not shown)" % i for i, x in enumerate(v)]
+
+
+# ------------------------------------------------------------------------------------------------------------------------------ copies
+
+def plain_copy(src, dst, drop_record=True):
+    """Copy the pack at src (a directory, or one file) to dst, which this makes: only directories and regular files of one name, nothing
+    followed, each file read through a descriptor that is still the entry judged. Returns None, or what is not plain (the review says more)."""
+    st = os.lstat(src)
+    if stat.S_ISREG(st.st_mode):
+        if st.st_nlink != 1:
+            return "a file with a second name"
+        fd = os.open(src, NOFOLLOW_FILE)
+        try:
+            data = _read_fd(fd, st)
+        finally:
+            os.close(fd)
+        if data is None:
+            return "a file that changed while it was read"
+        _write(dst, data, 0o755 if st.st_mode & 0o111 else 0o644)
+        return None
+    if not stat.S_ISDIR(st.st_mode):
+        return "not a regular file or a directory"
+    top = os.open(src, NOFOLLOW_DIR)
+    try:
+        os.mkdir(dst, 0o755)
+        return _copy_dir(top, dst, drop_record, True)
+    finally:
+        os.close(top)
+
+
+def _read_fd(fd, st):
+    got = os.fstat(fd)
+    if (got.st_dev, got.st_ino) != (st.st_dev, st.st_ino) or not stat.S_ISREG(got.st_mode):
+        return None
+    os.set_blocking(fd, True)
+    chunks = []
+    while True:
+        b = os.read(fd, 1 << 20)
+        if not b:
+            break
+        chunks.append(b)
+    return b"".join(chunks)
+
+
+def _write(path, data, mode):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, mode)
+    try:
+        view = memoryview(data)
+        while view:
+            view = view[os.write(fd, view):]
+        os.fchmod(fd, mode)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _copy_dir(dfd, dst, drop_record, top):
+    names = sorted(os.listdir(dfd))
+    if not names and not top:
+        return "an empty directory"
+    for n in names:
+        if top and drop_record and n == ".pack.json":
+            continue
+        st = os.stat(n, dir_fd=dfd, follow_symlinks=False)
+        if stat.S_ISDIR(st.st_mode):
+            sub = os.open(n, NOFOLLOW_DIR, dir_fd=dfd)
+            try:
+                os.mkdir(os.path.join(dst, n), 0o755)
+                why = _copy_dir(sub, os.path.join(dst, n), drop_record, False)
+            finally:
+                os.close(sub)
+            if why:
+                return why
+        elif stat.S_ISREG(st.st_mode) and st.st_nlink == 1:
+            fd = os.open(n, NOFOLLOW_FILE, dir_fd=dfd)
+            try:
+                data = _read_fd(fd, st)
+            finally:
+                os.close(fd)
+            if data is None:
+                return "a file that changed while it was read"
+            _write(os.path.join(dst, n), data, 0o755 if st.st_mode & 0o111 else 0o644)
+        elif stat.S_ISREG(st.st_mode):
+            return "a file with a second name"
+        elif stat.S_ISLNK(st.st_mode):
+            return "a symbolic link"
+        else:
+            return "not a regular file or a directory"
+    return None
+
+
+def write_json(path, obj):
+    """The record: written whole to a temporary file beside it, synced, renamed over the name."""
+    tmp = "%s.tmp.%d" % (path, os.getpid())
+    try:
+        os.unlink(tmp)
+    except FileNotFoundError:
+        pass
+    _write(tmp, (json.dumps(obj, indent=2, sort_keys=False) + "\n").encode(), 0o600)
+    os.replace(tmp, path)
+
+
+def sync_dir(d):
+    try:
+        fd = os.open(d, NOFOLLOW_DIR)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def private_dir(prefix):
+    return tempfile.mkdtemp(prefix=prefix)
+
+
+# ------------------------------------------------------------------------------------------------------------------------------ a generation
+
+class Gen:
+    """A new generation of a pack (its content and its record) built in a directory: path is the pack (a skill's directory, a tool's file)."""
+
+    def __init__(self, where, kind, name, content, rec, txn=None, bind_exec=True):
+        self.kind, self.name = kind, name
+        self.path = os.path.join(where, name) if kind == "skill" else os.path.join(where, name + ".json")
+        why = plain_copy(content, self.path)
+        if why:
+            raise NotPlain(why)
+        rec = dict(rec)
+        rec.pop("sha256", None)
+        rec["kind"] = kind
+        if bind_exec:
+            rec["exec"] = C.exec_files(self.path)
+        else:                                # a record approved before the bit was bound keeps its approval where nothing else changes
+            rec.pop("exec", None)
+        if txn:
+            rec["txn"] = txn
+        else:
+            rec.pop("txn", None)
+        write_json(C.record_of(self.path), rec)
+        rec["sha256"] = C.content_hash(self.path)
+        write_json(C.record_of(self.path), rec)
+        self.rec, self.hash = rec, rec["sha256"]
+
+
+class NotPlain(Exception):
+    pass
+
+
+def new_record(old, **fields):
+    """The record a rewrite writes: every field of the old one, those given set, those given as None removed."""
+    rec = dict(old)
+    for k, v in fields.items():
+        if v is None:
+            rec.pop(k, None)
+        else:
+            rec[k] = v
+    rec["stored"] = now()
+    return rec
+
+
+# ------------------------------------------------------------------------------------------------------------------------------ plans
+
+def value_of(v):
+    if v is None:
+        return "none"
+    if isinstance(v, bool):
+        return "yes" if v else "no"
+    if isinstance(v, str) and v and re.fullmatch(r"[\x21-\x7e]+", v):
+        return v
+    return canon(v)
+
+
+def plan_text(**kw):
+    return "".join(value_of(kw.get(label.replace("-", "_"))) + "\n" for label, _ in LABELS)
+
+
+class Plan:
+    def __init__(self, opts, verb, kind, name, **kw):
+        self.verb, self.kind, self.name = verb, kind, name
+        self.text = plan_text(kind=kind, name=name, **kw)
+        self.token = hashlib.sha256(self.text.encode("utf-8")).hexdigest()[:12]
+        self.opts = opts
+
+    def show(self):
+        say("plan of %s %s:" % (self.verb, self.name))
+        for (label, _), value in zip(LABELS, self.text.split("\n")):
+            say("  %s: %s" % (label, value))
+
+    def keep(self):
+        try:
+            refusal.basis_store(self.token, LABELS, self.text, verb=self.verb, target=("library", "%s:%s" % (self.kind, self.name)),
+                                state=self.opts.state)
+        except (refusal.Defect, OSError, ValueError):
+            sys.stderr.write("qargi: note: the plan was not kept, so a stale token will not say what moved\n")
+
+    def gate(self, hint="apply it with"):
+        """True when the verb applies: --approved with the token of this plan. Without --approved the token is printed (and written to
+        --plan-out) and the verb ends; a missing or another token is refused, with the labels that moved."""
+        o = self.opts
+        self.keep()
+        if not o.approved:
+            say("plan token: %s   (%s: --plan %s --approved \"<the user's go-ahead after reading the review>\")" % (self.token, hint, self.token))
+            plan_out(o, {"token": self.token, "verb": self.verb, "state": "planned"})
+            return False
+        if not o.plan:
+            refuse("plan-missing", [("verb", self.verb), ("token", self.token)], self.verb)
+        if o.plan != self.token:
+            moved = None
+            try:
+                moved = refusal.basis_moved(o.plan, self.token, o.state)
+            except (OSError, ValueError):
+                pass
+            refuse("plan-stale", [("verb", self.verb), ("moved", ",".join(moved) if moved else "unrecorded"), ("token", self.token)], self.verb)
+        return True
+
+
+def plan_out(o, obj):
+    """The structured result of a plan: one JSON object in --plan-out FILE, a file in a private directory of this user (the caller made it)."""
+    if not o.plan_out:
+        return
+    path = os.path.abspath(o.plan_out)
+    d = os.path.dirname(path)
+    try:
+        st = os.lstat(d)
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) & 0o077:
+            fail("--plan-out: %s is not a private directory of this user (mode 700); no result was written" % esc(d))
+        if os.path.lexists(path):
+            fs = os.lstat(path)
+            if not stat.S_ISREG(fs.st_mode) or fs.st_uid != os.getuid() or fs.st_nlink != 1:
+                fail("--plan-out: %s is not a plain file of this user; no result was written" % esc(path))
+        tmp = os.path.join(d, ".plan-out.%d.%s" % (os.getpid(), secrets.token_hex(4)))
+        _write(tmp, (json.dumps(obj, sort_keys=True) + "\n").encode(), 0o600)
+        os.replace(tmp, path)
+    except OSError as e:
+        fail("--plan-out: %s cannot be written (%s)" % (esc(path), e.strerror or e))
+
+
+def nothing_out(o, verb):
+    plan_out(o, {"token": None, "verb": verb, "state": "nothing"})
+
+
+# ------------------------------------------------------------------------------------------------------------------------------ publication
+
+def exchange(a, b):
+    """renameat2(RENAME_EXCHANGE): a and b swap names in one step. OSError (EINVAL, ENOSYS) where the system or the file system cannot."""
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        fn = libc.renameat2
+    except (OSError, AttributeError):
+        raise OSError(errno.ENOSYS, "renameat2 is not available")
+    fn.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    fn.restype = ctypes.c_int
+    if fn(AT_FDCWD, os.fsencode(a), AT_FDCWD, os.fsencode(b), RENAME_EXCHANGE) != 0:
+        e = ctypes.get_errno()
+        raise OSError(e, os.strerror(e))
+
+
+def intent_path(lib, tid):
+    return os.path.join(lib.txn_root(), tid + ".json")
+
+
+def gen_paths(lib, it):
+    d = os.path.join(lib.txn_root(), it["id"])
+    if it["kind"] == "skill":
+        return {"dir": d, "gen": os.path.join(d, it["name"]), "aside": os.path.join(d, "old")}
+    return {"dir": d, "content": os.path.join(d, it["name"] + ".json"), "record": os.path.join(d, it["name"] + ".pack.json"),
+            "old_content": os.path.join(d, "old.json"), "old_record": os.path.join(d, "old.pack.json")}
+
+
+def publish(lib, it):
+    """Put the staged generation of the intent in place (the steps that are left: this is also the forward half of recovery)."""
+    live = lib.item(it["kind"], it["name"])
+    g = gen_paths(lib, it)
+    parent = os.path.dirname(live)
+    if it["kind"] == "skill":
+        if os.path.lexists(live):
+            try:
+                exchange(g["gen"], live)
+            except OSError as e:
+                if e.errno not in (errno.EINVAL, errno.ENOSYS, errno.ENOTSUP, errno.EPERM):
+                    raise
+                os.rename(live, g["aside"])
+                sync_dir(parent)
+                _point("between")
+                os.rename(g["gen"], live)
+        else:
+            os.rename(g["gen"], live)
+        sync_dir(parent)
+        return
+    lr = C.record_of(live)
+    for src, dst in ((live, g["old_content"]), (lr, g["old_record"])):
+        if os.path.lexists(src) and not os.path.lexists(dst):
+            shutil.copyfile(src, dst, follow_symlinks=False)
+    if os.path.lexists(g["content"]):
+        os.rename(g["content"], live)
+        sync_dir(parent)
+    _point("between")
+    os.rename(g["record"], lr)
+    sync_dir(parent)
+
+
+def audited(lib, tid):
+    """True when the audit log already holds the line of the transaction."""
+    mark = ("txn %s" % tid).encode()
+    try:
+        with open(os.path.join(lib.state, "audit.log"), "rb") as f:
+            tail = b""
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                if mark in tail + chunk:
+                    return True
+                tail = chunk[-64:]
+    except OSError:
+        return False
+    return False
+
+
+def finish(lib, it):
+    if not audited(lib, it["id"]):
+        a = it["audit"]
+        procenv.audit(a["verb"], a["detail"], asked=a.get("asked", ""), approved=a.get("approved", ""), state=lib.state)
+    shutil.rmtree(gen_paths(lib, it)["dir"], ignore_errors=True)
+    try:
+        os.unlink(intent_path(lib, it["id"]))
+    except FileNotFoundError:
+        pass
+    sync_dir(lib.txn_root())
+
+
+def transact(lib, gen_where, it):
+    """Publish the generation built in gen_where (the directory .txn/ID) for the intent it, under the lock the caller holds."""
+    write_json(intent_path(lib, it["id"]), it)
+    sync_dir(lib.txn_root())
+    _point("staged")
+    publish(lib, it)
+    _point("published")
+    finish(lib, it)
+
+
+def start(lib, kind, name, old_exists, old, verb, detail, opts):
+    tid = secrets.token_hex(8)
+    where = os.path.join(lib.txn_root(), tid)
+    os.mkdir(where, 0o700)
+    it = {"schema": 1, "id": tid, "kind": kind, "name": name, "old_exists": old_exists, "old": old, "created": now(),
+          "audit": {"verb": verb, "detail": "%s txn %s" % (detail, tid), "asked": opts.asked or "", "approved": opts.approved or ""}}
+    return it, where
+
+
+def recover(lib):
+    """Complete or roll back every transaction an earlier verb left (its intent in .txn/), and remove staging nobody owns."""
+    root = lib.txn_root()
+    names = sorted(os.listdir(root))
+    intents = [n[:-5] for n in names if n.endswith(".json") and re.fullmatch(r"[0-9a-f]{16}", n[:-5])]
+    for tid in intents:
+        try:
+            with open(os.path.join(root, tid + ".json"), encoding="utf-8") as f:
+                it = json.load(f)
+            if not (isinstance(it, dict) and it.get("id") == tid and it.get("kind") in ("skill", "tool") and SLUG.match(str(it.get("name")))):
+                raise ValueError("not an intent")
+        except (OSError, ValueError):
+            os.replace(os.path.join(root, tid + ".json"), os.path.join(root, tid + ".bad"))
+            sys.stderr.write("qargi: note: %s is not a transaction this can read; it was set aside as %s.bad\n" % (esc(tid + ".json"), tid))
+            continue
+        recover_one(lib, it)
+    for n in os.listdir(root):
+        p = os.path.join(root, n)
+        if re.fullmatch(r"[0-9a-f]{16}", n) and n not in intents and os.path.isdir(p) and not os.path.islink(p):
+            shutil.rmtree(p, ignore_errors=True)        # staging of a verb that stopped before its intent was written: nothing was published
+
+
+def recover_one(lib, it):
+    live = lib.item(it["kind"], it["name"])
+    g = gen_paths(lib, it)
+    tid = it["id"]
+    if txn_of(live) == tid:
+        finish(lib, it)
+        sys.stderr.write("qargi: note: completed the unfinished %s of %s %s (transaction %s): it was published, its audit line is written\n"
+                         % (it["audit"]["verb"], it["kind"], it["name"], tid))
+        return
+    staged = g["gen"] if it["kind"] == "skill" else g["content"]
+    staged_rec = C.record_of(g["gen"]) if it["kind"] == "skill" else g["record"]
+    begun = False
+    if it["kind"] == "skill":
+        begun = not os.path.lexists(live) and os.path.lexists(g["aside"])
+    else:
+        begun = os.path.lexists(g["record"]) and not os.path.lexists(g["content"])
+    as_planned = (os.path.lexists(live) == bool(it["old_exists"]) and (C.approved_of(live) if os.path.lexists(live) else "") == (it["old"] or ""))
+    if txn_in(staged_rec) == tid and (begun or (os.path.lexists(staged) and as_planned)):
+        publish(lib, it)
+        sys.stderr.write("qargi: note: completed the unfinished %s of %s %s (transaction %s)\n" % (it["audit"]["verb"], it["kind"], it["name"], tid))
+        finish(lib, it)
+        return
+    # back: the library keeps the generation it holds (an aside or a replaced content is put back)
+    if it["kind"] == "skill" and not os.path.lexists(live) and os.path.lexists(g["aside"]):
+        os.rename(g["aside"], live)
+    if it["kind"] == "tool" and not os.path.lexists(g["content"]) and os.path.lexists(g["old_content"]):
+        os.replace(g["old_content"], live)
+        if os.path.lexists(g["old_record"]):
+            os.replace(g["old_record"], C.record_of(live))
+    shutil.rmtree(g["dir"], ignore_errors=True)
+    os.unlink(intent_path(lib, tid))
+    sync_dir(lib.txn_root())
+    sys.stderr.write("qargi: note: rolled back the unfinished %s of %s %s (transaction %s); nothing of it was published\n"
+                     % (it["audit"]["verb"], it["kind"], it["name"], tid))
+
+
+# ------------------------------------------------------------------------------------------------------------------------------ the verbs
+
+def taken(lib, name):
+    return os.path.lexists(lib.item("skill", name)) or os.path.lexists(lib.item("tool", name))
+
+
+def check_research(o, verb):
+    if o.research in (None, "none"):
+        return None
+    if not DIGEST.match(o.research):
+        fail("--research takes the full digest of a research report (64 hex digits) or none", 2)
+    try:
+        import research
+        doc = research.load_report(o.research)
+    except Exception:  # noqa: BLE001
+        doc = None
+    if doc is None:
+        fail("%s: there is no stored research report %s (qargi discover research ... --online makes one); nothing was planned" % (verb, o.research))
+    return o.research
+
+
+def check_capability(o):
+    if o.capability is not None and not CAPABILITY.match(o.capability):
+        fail("--capability takes a capability id", 2)
+
+
+def compat_given(o):
+    try:
+        c = json.loads(o.compat)
+    except (TypeError, ValueError):
+        fail("--compat is the declaration as JSON", 2)
+    return c
+
+
+def review(kind, path, name, prefix_old=None):
+    """Print the canonical review of the pack at path (its record's declaration, listing and origin); return its status. With prefix_old (the
+    lines of the review of the approved content) each line is marked `new` when the approved content's review lacked it."""
+    text, rc = C.review(kind, path, name=name)
+    for ln in text.rstrip("\n").split("\n") if text else []:
+        say(ln if prefix_old is None else ("     " if ln in prefix_old else "new  ") + ln)
+    return rc
+
+
+def tool_fields(path):
+    d = tool_doc(path)
+    tools = d.get("tools") if isinstance(d.get("tools"), dict) else {}
+    return {"endpoint": d.get("url") if isinstance(d.get("url"), str) else None, "vault_bindings": bindings_shown(d),
+            "policies": {k: v for k, v in tools.items() if isinstance(k, str) and isinstance(v, str)},
+            "write_ok": d.get("write_ok") is True or d.get("write_ok") == "true"}
+
+
+def origin_fields(origin):
+    o = origin if isinstance(origin, dict) else {}
+    t = o.get("type") if isinstance(o.get("type"), str) else "unknown"
+    return {"origin": t, "origin_url": o.get("url") or o.get("source"), "ref": o.get("ref"), "ref_kind": o.get("ref_kind"),
+            "path": o.get("path") or None, "commit": o.get("commit"), "tree": o.get("tree"),
+            "baseline": (o.get("baseline") or {}).get("files_sha") if isinstance(o.get("baseline"), dict) else None}
+
+
+def plan_for(opts, op, verb, g, old_exists, old, origin, research, replace_local=False):
+    rec = g.rec
+    fields = origin_fields(origin)
+    tl = rec.get("tool_list")
+    extra = tool_fields(g.path) if g.kind == "tool" else {}
+    return Plan(opts, verb, g.kind, g.name, operation=op, old_approval=old if old_exists else None, new_content=g.hash,
+                declaration=rec.get("compatible_providers"), tool_listing=tl.get("sha256", "")[:16] if isinstance(tl, dict) else None,
+                exec=rec.get("exec", []), research=research, replace_local=replace_local, **fields, **extra)
+
+
+def acquire(o, verb, name, url=None, source=None, ref=None, commit=None, path=""):
+    """(stage, result) of the confined acquisition into a new private directory; the refusals of lib/packs_origin.py end the verb."""
+    import packs_origin as PO
+    work = private_dir("qargi-packs.")
+    stage = os.path.join(work, "stage")
+    try:
+        if url is not None:
+            res = PO.acquire_git(url, ref=ref, commit=commit, path=path or "", stage=stage, verb=verb, name=name or "-")
+        else:
+            res = PO.acquire_dir(source, path=path or "", stage=stage, verb=verb)
+    except PO.Refused as e:
+        shutil.rmtree(work, ignore_errors=True)
+        sys.stdout.flush()
+        raise Stop(PO._refuse(e))
+    except PO.OriginError as e:
+        shutil.rmtree(work, ignore_errors=True)
+        fail("%s: %s" % (verb, e))
+    except OSError as e:
+        shutil.rmtree(work, ignore_errors=True)
+        fail("%s: %s" % (verb, e.strerror or e))
+    o.cleanup.append(work)
+    return stage, res
+
+
+def content_of(kind, stage, res, verb):
+    """The pack in the stage: a skill is the stage directory with SKILL.md; a tool is the one JSON file of it."""
+    if kind == "skill":
+        if res.get("entry") == "blob" or not os.path.isfile(os.path.join(stage, "SKILL.md")):
+            fail("a skill source is a directory with SKILL.md")
+        return stage
+    names = os.listdir(stage)
+    if res.get("entry") == "tree" or len(names) != 1 or not os.path.isfile(os.path.join(stage, names[0])):
+        fail("a tool source is a JSON file")
+    return os.path.join(stage, names[0])
+
+
+def name_in(kind, content):
+    if kind == "skill":
+        try:
+            with open(os.path.join(content, "SKILL.md"), encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    m = re.match(r"name: *(.*)$", line.rstrip("\n"))
+                    if m:
+                        return m.group(1)
+        except OSError:
+            return ""
+        return ""
+    v = tool_doc(content).get("name")
+    return v if isinstance(v, str) else ""
+
+
+def tool_listing(o, content):
+    if not o.tool_list_file:
+        return None
+    try:
+        tl, notes = C.read_listing(o.tool_list_file, content)
+    except C.ListingError as e:
+        fail(C.R.vis(str(e)))
+    for n in notes:
+        sys.stderr.write("note: %s\n" % n)
+    return tl
+
+
+def git_origin(res, baseline):
+    return {"type": "git", "url": res["url"], "ref": res.get("ref"), "ref_kind": res.get("ref_kind"), "commit": res["commit"],
+            "path": res.get("path") or "", "tree": res.get("tree"), "fetched": res.get("fetched") or now(), "baseline": baseline}
+
+
+def cmd_import(o):
+    kind, src = o.args
+    verb = "%s import" % kind
+    require_lead(verb)
+    compat = compat_given(o)
+    research = check_research(o, verb)
+    check_capability(o)
+    if o.url_like(src):
+        stage, res = acquire(o, verb, o.name, url=src, ref=o.ref, commit=o.commit, path=o.path)
+        srcrec = "%s@%s%s" % (res["url"], res["commit"], " path %s" % res["path"] if res.get("path") else "")
+    else:
+        if o.ref or o.commit:
+            fail("--ref and --commit go with an https source", 2)
+        stage, res = acquire(o, verb, o.name, source=src, path=o.path)
+        srcrec = src + (" path %s" % o.path if o.path else "")
+    content = content_of(kind, stage, res, verb)
+    ignored = False
+    if kind == "skill" and os.path.lexists(os.path.join(content, ".pack.json")):
+        ignored = True                       # qargi's own record of a library pack: not copied
+    name = o.name or name_in(kind, content)
+    if not SLUG.match(name or ""):
+        fail("cannot work out a valid name; pass --name", 2)
+    lib = o.lib()
+    tl = tool_listing(o, content)
+    if kind == "skill" and ignored:
+        os.unlink(os.path.join(content, ".pack.json"))
+    files = res.get("files") or {}
+    if kind == "skill":
+        files = {k: v for k, v in files.items() if k != ".pack.json"}
+    execs = [x for x in (res.get("exec") or []) if x != ".pack.json"]
+    base = baseline_of(files, execs)
+    if res.get("type") == "git":
+        origin = git_origin(res, base)
+    else:
+        origin = {"type": "dir", "source": os.path.abspath(src), "path": res.get("path") or "", "fetched": now(), "baseline": base}
+    rec = new_record({}, source=srcrec, compatible_providers=compat, tool_list=tl, origin=origin,
+                     research={"report": research} if research else None)
+    lib.lock()
+    try:
+        if taken(lib, name):
+            fail("%s already exists in the library (names are unique; pass --name or remove the old one)" % name)
+        work = private_dir("qargi-packs-plan.")
+        o.cleanup.append(work)
+        try:
+            g = Gen(work, kind, name, content, rec)
+        except NotPlain as e:
+            fail("%s: the staged source holds %s; nothing was stored" % (verb, e))
+        say("== review of %s %s from %s" % (kind, name, esc(srcrec)))
+        if ignored:
+            say("note: the source's top-level .pack.json is qargi's own record of a library pack: it is ignored and not copied (the pack gets a new record from this import)")
+        if review(kind, g.path, name):
+            sys.stderr.write("refused: fix the source first\n")
+            raise Stop(1)
+        plan = plan_for(o, "import", verb, g, False, None, origin, research)
+        plan.show()
+        if not plan.gate("store it with"):
+            return 0
+        it, where = start(lib, kind, name, False, None, "%s-import" % kind,
+                          "%s from %s token %s%s%s" % (name, srcrec, plan.token, " research %s" % research if research else "",
+                                                     " capability %s" % o.capability if o.capability else ""), o)
+        g2 = Gen(where, kind, name, content, rec, txn=it["id"])
+        if g2.hash != g.hash:
+            refuse("plan-stale", [("verb", verb), ("moved", "new-content"), ("token", plan.token)], verb)
+        it["new"] = g2.hash
+        transact(lib, where, it)
+        say("stored %s %s (content %s); link it to a scope to attach it" % (kind, name, g2.hash))
+        return 0
+    finally:
+        lib.unlock()
+
+
+def live_state(lib, kind, name, verb):
+    p = lib.item(kind, name)
+    if not os.path.lexists(p):
+        fail("no such %s in the library" % kind)
+    rec = record(p)
+    return p, rec, C.approved_of(p), C.content_hash(p)
+
+
+def cmd_seal(o):
+    kind, name = o.args
+    verb = "%s seal" % kind
+    require_lead(verb)
+    lib = o.lib()
+    lib.lock()
+    try:
+        p, rec, old, have = live_state(lib, kind, name, verb)
+        old_exists = True
+        if o.compat is not None:
+            compat = compat_given(o)
+        else:
+            cur = C.compat_of(p)
+            if not cur:
+                fail("%s declares no compatible_providers; seal it with --compatible LIST (the providers that can use it: runtime or family names "
+                     "separated by commas, or any)" % name)
+            compat = json.loads(cur)
+        curtl = rec.get("tool_list") if kind == "tool" else None
+        tl = tool_listing(o, p) if o.tool_list_file else curtl
+        work = private_dir("qargi-packs-plan.")
+        o.cleanup.append(work)
+        say("== review of %s %s" % (kind, name))
+        try:
+            g = Gen(work, kind, name, p, new_record(rec, compatible_providers=compat, tool_list=tl))
+        except NotPlain:
+            review(kind, p, name)                     # the review of the library copy says what is not a plain file
+            sys.stderr.write("refused: fix it first\n")
+            raise Stop(1)
+        if review(kind, g.path, name):
+            sys.stderr.write("refused: fix it first\n")
+            raise Stop(1)
+        curc = C.compat_of(p)
+        newc = canon(sorted(set(compat))) if isinstance(compat, list) else canon(compat)
+        if o.compat is not None and newc != curc:
+            say("compatible_providers changes: %s -> %s" % (curc or "(none)", newc))
+        if o.tool_list_file and tl != curtl:
+            was = curtl.get("sha256", "")[:16] if isinstance(curtl, dict) else "(none)"
+            say("tool listing changes: %s -> %s" % (was, tl.get("sha256", "")[:16]))
+        if kind == "tool":
+            tool_changes(p, g.path, curtl, tl)
+        plan = plan_for(o, "seal", verb, g, old_exists, old, rec.get("origin"), (rec.get("research") or {}).get("report") if isinstance(rec.get("research"), dict) else None)
+        plan.show()
+        if not plan.gate("approve this content with"):
+            return 0
+        it, where = start(lib, kind, name, True, old, "%s-seal" % kind, "%s %s token %s" % (name, g.hash, plan.token), o)
+        try:
+            g2 = Gen(where, kind, name, p, new_record(rec, compatible_providers=compat, tool_list=tl), txn=it["id"])
+        except NotPlain:
+            refuse("plan-stale", [("verb", verb), ("moved", "new-content"), ("token", plan.token)], verb)
+        if g2.hash != g.hash:
+            refuse("plan-stale", [("verb", verb), ("moved", "new-content"), ("token", plan.token)], verb)
+        it["new"] = g2.hash
+        transact(lib, where, it)
+        say("sealed %s %s (content %s)" % (kind, name, g2.hash))
+        return 0
+    finally:
+        lib.unlock()
+
+
+def tool_changes(old_path, new_path, old_tl=None, new_tl=None):
+    """Every change of the endpoint, a binding, a policy, a hint of the listing or the listing itself, one line each."""
+    a, b = tool_fields(old_path), tool_fields(new_path)
+    lines = []
+    if a["endpoint"] != b["endpoint"]:
+        lines.append("endpoint: %s -> %s" % (esc(a["endpoint"] or "none"), esc(b["endpoint"] or "none")))
+    if a["vault_bindings"] != b["vault_bindings"]:
+        lines.append("vault bindings: %s -> %s" % (esc(", ".join(a["vault_bindings"]) or "none"), esc(", ".join(b["vault_bindings"]) or "none")))
+    for k in sorted(set(a["policies"]) | set(b["policies"])):
+        if a["policies"].get(k) != b["policies"].get(k):
+            lines.append("policy %s: %s -> %s" % (esc(k), esc(a["policies"].get(k) or "none"), esc(b["policies"].get(k) or "none")))
+    if a["write_ok"] != b["write_ok"]:
+        lines.append("write_ok: %s -> %s" % (a["write_ok"], b["write_ok"]))
+    ta = (old_tl or {}).get("tools") if isinstance(old_tl, dict) else None
+    tb = (new_tl or {}).get("tools") if isinstance(new_tl, dict) else None
+    if ta != tb:
+        for k in sorted(set(ta or {}) | set(tb or {})):
+            if (ta or {}).get(k) != (tb or {}).get(k):
+                lines.append("listing hints of %s: %s -> %s" % (esc(k), esc(canon((ta or {}).get(k))), esc(canon((tb or {}).get(k)))))
+    if lines:
+        say("tool changes:")
+        for ln in lines:
+            say("  " + ln)
+
+
+def update_refusals(lib, kind, name, verb, o, set_origin=False):
+    """The refusals of an update, before anything is fetched: drift, an origin that cannot be fetched or is not confirmed, a local fork."""
+    p, rec, old, have = live_state(lib, kind, name, verb)
+    if not old:
+        refuse("library-unapproved", [("verb", verb), ("name", name)], verb)
+    if old != have:
+        refuse("library-drift", [("verb", verb), ("name", name)], verb)
+    if set_origin:
+        return p, rec, old, []
+    t = origin_type(rec)
+    if t in UNFETCHABLE:
+        refuse("origin-none", [("verb", verb), ("name", name), ("origin", t)], verb)
+    if t in UNCONFIRMED:
+        refuse("origin-unconfirmed", [("verb", verb), ("name", name), ("origin", t)], verb)
+    if t == "baseline":
+        fail("%s: %s is a pack qargi ships; qargi packs seed updates it" % (verb, name))
+    if t != "git" or not isinstance(rec["origin"].get("url"), str):
+        fail("%s: an origin of type %s is not updated by this verb; nothing was changed" % (verb, esc(t)))
+    fork = fork_files(kind, files_of(p), C.exec_files(p), rec["origin"].get("baseline"))
+    if fork and not o.replace_local:
+        refuse("library-local-fork", [("verb", verb), ("name", name), ("files", ",".join(fork))], verb)
+    return p, rec, old, fork
+
+
+def text_diff(old_path, new_path, kind):
+    """Unified diff lines of the text files that differ, scripts first; every line escaped."""
+    def files(p):
+        if kind == "tool":
+            return {"(the tool)": p}
+        return {C.to_s(r): os.path.join(p, C.to_s(r)) for r, st, _ in C.walk(C.to_b(p)) if stat.S_ISREG(st.st_mode) and r != b".pack.json"}
+    a, b = files(old_path), files(new_path)
+    scripts = set(C.exec_files(new_path)) | {k for k in b if k.endswith((".sh", ".py", ".js", ".rb"))}
+    out = []
+
+    def read(path):
+        with open(path, "rb") as f:
+            return f.read()
+    for k in sorted(set(a) | set(b), key=lambda k: (k not in scripts, k)):
+        x = read(a[k]) if k in a else b""
+        y = read(b[k]) if k in b else b""
+        if x == y:
+            continue
+        xs = x.decode("utf-8", "replace").splitlines()
+        ys = y.decode("utf-8", "replace").splitlines()
+        for ln in difflib.unified_diff(xs, ys, "a/" + k if k in a else "/dev/null", "b/" + k if k in b else "/dev/null", lineterm=""):
+            out.append("  " + esc(ln))
+    return out
+
+
+def file_changes(kind, old_path, new_path):
+    a, b = files_of(old_path), files_of(new_path)
+    if kind == "tool":
+        a, b = {"(the tool)": list(a.values())[0]}, {"(the tool)": list(b.values())[0]}
+    ax, bx = set(C.exec_files(old_path)), set(C.exec_files(new_path))
+    lines = []
+    scripts = bx | {k for k in b if k.endswith((".sh", ".py", ".js", ".rb"))}
+    for k in sorted(set(a) | set(b), key=lambda k: (k not in scripts, k)):
+        if k not in a:
+            lines.append("added    %s%s" % (esc(k), " (executable)" if k in bx else ""))
+        elif k not in b:
+            lines.append("removed  %s" % esc(k))
+        else:
+            if a[k] != b[k]:
+                lines.append("changed  %s" % esc(k))
+            if (k in ax) != (k in bx):
+                lines.append("mode     %s: %s" % (esc(k), "now executable" if k in bx else "no longer executable"))
+    return lines
+
+
+def keep_staged(lib, token, path):
+    """The staged tree, kept for reading at a private path until the plan expires; older ones are removed."""
+    root = os.path.join(lib.state, "packs", "staged")
+    os.makedirs(root, mode=0o700, exist_ok=True)
+    os.chmod(root, 0o700)
+    cutoff = time.time() - STAGED_DAYS * 86400
+    for n in os.listdir(root):
+        q = os.path.join(root, n)
+        try:
+            if os.lstat(q).st_mtime < cutoff:
+                shutil.rmtree(q, ignore_errors=True)
+        except OSError:
+            pass
+    dest = os.path.join(root, token)
+    if not os.path.lexists(dest):
+        os.mkdir(dest, 0o700)
+        plain_copy(path, os.path.join(dest, os.path.basename(path)))
+    return dest
+
+
+def cmd_update(o):
+    kind, name = o.args
+    verb = "%s update" % kind
+    require_lead(verb)
+    if not SLUG.match(name):
+        fail("not a pack name: %s" % esc(name), 2)
+    research = check_research(o, verb)
+    check_capability(o)
+    if o.set_origin:
+        return set_origin(o, kind, name, verb)
+    if o.path:
+        fail("--path goes with --set-origin (an update keeps the path of its origin)", 2)
+    lib = o.lib()
+    p, rec, old, fork = update_refusals(lib, kind, name, verb, o)
+    origin = rec["origin"]
+    ref = o.ref if o.ref else (None if o.commit else origin.get("ref"))
+    if not o.commit and not ref and not origin.get("ref") and origin.get("commit"):
+        fail("%s: %s is pinned to commit %s; give --ref REF or --commit SHA" % (verb, name, origin["commit"]), 2)
+    if o.ref and o.ref != origin.get("ref"):
+        say("ref: %s -> %s" % (esc(origin.get("ref") or "none"), esc(o.ref)))
+    stage, res = acquire(o, verb, name, url=origin["url"], ref=ref, commit=o.commit, path=origin.get("path") or "")
+    content = content_of(kind, stage, res, verb)
+    lib.lock()
+    try:
+        p, rec, old, fork = update_refusals(lib, kind, name, verb, o)
+        same = files_of(content) == files_of(p) if kind == "skill" else list(files_of(content).values()) == list(files_of(p).values())
+        if res["commit"] == origin.get("commit") and same and C.exec_files(content) == C.exec_files(p):
+            say("nothing to update: %s %s is at commit %s of its origin, with the same content" % (kind, name, res["commit"]))
+            nothing_out(o, verb)
+            return 0
+        files = res.get("files") or {}
+        base = baseline_of(files, res.get("exec") or [])
+        neworigin = dict(origin)
+        neworigin.update(git_origin(res, base))
+        if not o.ref and not o.commit:
+            neworigin["ref"] = origin.get("ref")
+        rec2 = new_record(rec, source="%s@%s%s" % (res["url"], res["commit"], " path %s" % res["path"] if res.get("path") else ""), origin=neworigin,
+                          research={"report": research} if research else None)
+        work = private_dir("qargi-packs-plan.")
+        o.cleanup.append(work)
+        try:
+            g = Gen(work, kind, name, content, rec2)
+        except NotPlain as e:
+            fail("%s: the staged source holds %s; nothing was changed" % (verb, e))
+        say("== update of %s %s" % (kind, name))
+        say("origin: %s ref %s (%s) commit %s -> %s" % (esc(origin["url"]), esc(neworigin.get("ref") or "none"), esc(res.get("ref_kind") or "commit"),
+                                                     esc(origin.get("commit") or "none"), res["commit"]))
+        if fork:
+            say("local changes replaced (--replace-local): %s" % ", ".join(esc(f) for f in fork))
+        changes = file_changes(kind, p, g.path)
+        say("files:" if changes else "files: none changed")
+        for ln in changes:
+            say("  " + ln)
+        if kind == "tool":
+            tool_changes(p, g.path, rec.get("tool_list"), g.rec.get("tool_list"))
+        say("== review of the new content (new: what the review of the approved content did not say)")
+        oldtext, _ = C.review(kind, p, name=name)
+        if review(kind, g.path, name, prefix_old=set(oldtext.split("\n"))):
+            sys.stderr.write("refused: the new content fails its review; nothing was changed\n")
+            raise Stop(1)
+        diff = text_diff(p, g.path, kind)
+        plan = plan_for(o, "update", verb, g, True, old, neworigin, research, replace_local=bool(o.replace_local))
+        if len(diff) > DIFF_MAX:
+            where = keep_staged(lib, plan.token, g.path)
+            say("diff: %d lines, more than %d: not printed; the new content is kept for reading at %s until the plan expires" % (len(diff), DIFF_MAX, esc(where)))
+        elif diff:
+            say("diff:")
+            for ln in diff:
+                say(ln)
+        plan.show()
+        if not plan.gate():
+            return 0
+        it, where = start(lib, kind, name, True, old, "%s-update" % kind,
+                          "%s commit %s token %s%s%s" % (name, res["commit"], plan.token, " research %s" % research if research else "",
+                                                       " capability %s" % o.capability if o.capability else ""), o)
+        g2 = Gen(where, kind, name, content, rec2, txn=it["id"])
+        if g2.hash != g.hash:
+            refuse("plan-stale", [("verb", verb), ("moved", "new-content"), ("token", plan.token)], verb)
+        it["new"] = g2.hash
+        transact(lib, where, it)
+        say("updated %s %s to commit %s (content %s); its links are kept" % (kind, name, res["commit"], g2.hash))
+        follow_ups(lib, kind, name)
+        return 0
+    finally:
+        lib.unlock()
+
+
+def set_origin(o, kind, name, verb):
+    if not (o.ref or o.commit):
+        fail("--set-origin needs --ref REF or --commit SHA", 2)
+    if o.replace_local or o.research not in (None, "none"):
+        fail("--set-origin changes no content: it takes no --replace-local or --research", 2)
+    lib = o.lib()
+    update_refusals(lib, kind, name, verb, o, set_origin=True)
+    stage, res = acquire(o, verb, name, url=o.set_origin, ref=o.ref, commit=o.commit, path=o.path)
+    content = content_of(kind, stage, res, verb)
+    lib.lock()
+    try:
+        p, rec, old, _ = update_refusals(lib, kind, name, verb, o, set_origin=True)
+        files = res.get("files") or {}
+        base = baseline_of(files, res.get("exec") or [])
+        origin = git_origin(res, base)
+        differs = fork_files(kind, files_of(p), C.exec_files(p), base)
+        work = private_dir("qargi-packs-plan.")
+        o.cleanup.append(work)
+        g = Gen(work, kind, name, p, new_record(rec, origin=origin), bind_exec="exec" in rec)
+        if g.hash != old:
+            refuse("library-drift", [("verb", verb), ("name", name)], verb)
+        say("== origin of %s %s" % (kind, name))
+        hint = rec.get("source")
+        say("was: %s%s" % (origin_type(rec), " (source hint: %s)" % esc(hint) if hint and origin_type(rec) in UNCONFIRMED else ""))
+        say("origin: %s ref %s (%s) commit %s path %s" % (esc(res["url"]), esc(res.get("ref") or "none"), esc(res.get("ref_kind") or "commit"),
+                                                       res["commit"], esc(res.get("path") or "(top)")))
+        if differs:
+            say("comparison: differs: the library copy is a local fork of that tree in %s" % ", ".join(esc(f) for f in differs))
+        else:
+            say("comparison: matches: the library copy is that tree; the baseline is established")
+        say("content: unchanged (%s)" % old)
+        plan = plan_for(o, "set-origin", verb, g, True, old, origin, (rec.get("research") or {}).get("report") if isinstance(rec.get("research"), dict) else None)
+        plan.show()
+        if not plan.gate():
+            return 0
+        it, where = start(lib, kind, name, True, old, "%s-set-origin" % kind, "%s %s commit %s token %s" % (name, res["url"], res["commit"], plan.token), o)
+        g2 = Gen(where, kind, name, p, new_record(rec, origin=origin), txn=it["id"], bind_exec="exec" in rec)
+        if g2.hash != old:
+            refuse("plan-stale", [("verb", verb), ("moved", "new-content"), ("token", plan.token)], verb)
+        it["new"] = g2.hash
+        transact(lib, where, it)
+        say("origin of %s %s set (%s)" % (kind, name, "a local fork" if differs else "matches"))
+        return 0
+    finally:
+        lib.unlock()
+
+
+def follow_ups(lib, kind, name):
+    """The projects whose roles the pack reaches by a link, and what renders them again (as packs seed prints it)."""
+    try:
+        with open(os.path.join(lib.packs, "links.json"), encoding="utf-8") as f:
+            links = json.load(f).get("links", [])
+    except (OSError, ValueError, AttributeError):
+        return
+    try:
+        allp = sorted(n[:-5] for n in os.listdir(os.path.join(lib.conf, "projects")) if n.endswith(".json"))
+    except OSError:
+        allp = []
+    reached = set()
+    for ln in links if isinstance(links, list) else []:
+        if isinstance(ln, dict) and ln.get("pack") == "%s:%s" % (kind, name):
+            reached.update([ln["project"]] if ln.get("project") else allp)
+    for prj in sorted(reached):
+        try:
+            import provider
+            rt = provider.layout(provider.provider_of_project(prj, lib.conf, "local")).get("render_target")
+        except Exception:  # noqa: BLE001
+            rt = None
+        if rt:
+            say("next: qargi packs apply --target %s %s" % (rt, prj))
+
+
+def cmd_new(o):
+    kind, name = o.args
+    verb = "%s new" % kind
+    require_lead(verb)
+    compat = compat_given(o)
+    lib = o.lib()
+    lib.lock()
+    try:
+        if os.path.lexists(lib.item(kind, name)):
+            fail("%s already exists in the library (names are unique)" % name)
+        if taken(lib, name):
+            fail("%s is already used by another pack (skills and tools share one namespace)" % name)
+        work = private_dir("qargi-packs-new.")
+        o.cleanup.append(work)
+        if kind == "skill":
+            src = os.path.join(work, "src")
+            os.mkdir(src, 0o755)
+            _write(os.path.join(src, "SKILL.md"), (TEMPLATE_SKILL % (name, name)).encode(), 0o644)
+        else:
+            src = os.path.join(work, "src.json")
+            _write(src, (json.dumps(dict(TEMPLATE_TOOL, name=name), indent=2) + "\n").encode(), 0o644)
+        it, where = start(lib, kind, name, False, None, "%s-new" % kind, name, o)
+        g = Gen(where, kind, name, src, new_record({}, source="created", compatible_providers=compat, origin={"type": "created"}), txn=it["id"])
+        it["new"] = g.hash
+        transact(lib, where, it)
+        say("created %s %s: %s (compatible_providers: %s)" % (kind, name, lib.item(kind, name), ", ".join(compat) if isinstance(compat, list) else compat))
+        say("edit it, then link it: qargi %s link %s --scope S ..." % (kind, name))
+        return 0
+    finally:
+        lib.unlock()
+
+
+def cmd_seed_one(o):
+    name, shipped = o.args
+    require_lead("packs seed")
+    compat = compat_given(o)
+    lib = o.lib()
+    if not o.held:
+        lib.lock()
+    try:
+        live = lib.item("skill", name)
+        old_exists = os.path.lexists(live)
+        old = C.approved_of(live) if old_exists else None
+        it, where = start(lib, "skill", name, old_exists, old, "packs-seed", "%s %s (content %s)" % (o.detail or "seed", name, o.hash), o)
+        rec = new_record(record(live) if old_exists else {}, source=o.source, compatible_providers=compat,
+                         origin={"type": "baseline", "version": o.version}, shipped=o.hash, research=None)
+        rec = {k: v for k, v in rec.items() if k in ("kind", "source", "compatible_providers", "origin", "shipped", "stored")}
+        try:
+            g = Gen(where, "skill", name, shipped, rec, txn=it["id"])
+        except NotPlain as e:
+            shutil.rmtree(where, ignore_errors=True)
+            fail("the shipped pack %s holds %s" % (name, e))
+        if g.hash != o.hash:
+            shutil.rmtree(where, ignore_errors=True)
+            fail("the shipped pack %s hashes as %s, not as its plan said (%s); nothing was stored" % (name, g.hash, o.hash))
+        it["new"] = g.hash
+        transact(lib, where, it)
+        return 0
+    finally:
+        if not o.held:
+            lib.unlock()
+
+
+def cmd_hash(o):
+    path, = o.args
+    compat = o.compat if o.compat is not None else None
+    say(C.content_hash(path, compat=compat, bind_exec=True))
+    return 0
+
+
+def cmd_recover(o):
+    require_lead("packs recover")
+    lib = o.lib()
+    if o.held:
+        recover(lib)
+    else:
+        lib.lock()
+        lib.unlock()
+    return 0
+
+
+# ------------------------------------------------------------------------------------------------------------------------------ outdated
+
+def library_packs(lib):
+    out = []
+    for n in sorted(os.listdir(os.path.join(lib.packs, "skills"))):
+        if SLUG.match(n) and os.path.isdir(os.path.join(lib.packs, "skills", n)):
+            out.append(("skill", n))
+    for n in sorted(os.listdir(os.path.join(lib.packs, "tools"))):
+        if n.endswith(".json") and not n.endswith(".pack.json") and SLUG.match(n[:-5]):
+            out.append(("tool", n[:-5]))
+    return out
+
+
+def project_packs(lib, project):
+    try:
+        with open(os.path.join(lib.packs, "links.json"), encoding="utf-8") as f:
+            links = json.load(f).get("links", [])
+    except (OSError, ValueError, AttributeError):
+        links = []
+    keys = set()
+    for ln in links if isinstance(links, list) else []:
+        if isinstance(ln, dict) and isinstance(ln.get("pack"), str) and (ln.get("project") in (None, project)):
+            keys.add(ln["pack"])
+    return keys
+
+
+def local_state(lib, kind, name):
+    """(state, detail) known without the network: drift, origin unknown or none, a local fork; else None and the origin."""
+    p = lib.item(kind, name)
+    rec = record(p)
+    want, have = C.approved_of(p), C.content_hash(p)
+    if not want or want != have:
+        return "drift", "the content is not the approved content (qargi %s check)" % kind
+    t = origin_type(rec)
+    if t in UNCONFIRMED:
+        hint = rec.get("source")
+        return "origin-unknown", "confirm it with qargi %s update %s --set-origin URL --ref REF%s" % (kind, name, " (source hint: %s)" % esc(hint) if hint else "")
+    if t != "git":
+        return "origin-%s" % ("none" if t in UNFETCHABLE else t), "origin %s: nothing to fetch again" % esc(t)
+    fork = fork_files(kind, files_of(p), C.exec_files(p), rec["origin"].get("baseline"))
+    if fork:
+        return "local-fork", "local changes to %s" % ", ".join(esc(f) for f in fork)
+    return None, rec["origin"]
+
+
+def cmd_outdated(o):
+    verb = "packs outdated"
+    if o.online:
+        require_lead(verb)
+    lib = o.lib()
+    path = os.path.join(lib.state, "packs", "origin-check.json")
+    keys = project_packs(lib, o.project) if o.project else None
+    packs = [(k, n) for k, n in library_packs(lib) if keys is None or "%s:%s" % (k, n) in keys]
+    last = {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            last = json.load(f)
+        if not isinstance(last, dict):
+            last = {}
+    except (OSError, ValueError):
+        last = {}
+    rows, rc = [], 0
+    checked = {}
+    if o.online:
+        import packs_origin as PO
+        for kind, name in packs:
+            st, origin = local_state(lib, kind, name)
+            if st is not None and st != "local-fork":
+                continue
+            if st == "local-fork":
+                origin = record(lib.item(kind, name))["origin"]
+            ref = origin.get("ref")
+            if not ref:
+                checked["%s:%s" % (kind, name)] = {"state": "current", "detail": "pinned to commit %s" % origin.get("commit")}
+                continue
+            try:
+                got = PO.ls_remote(origin["url"], ref, verb=verb, name=name)
+            except PO.Refused as e:
+                checked["%s:%s" % (kind, name)] = {"state": "origin-unreachable" if e.code == "origin-unreachable" else "origin-refused", "detail": e.code}
+                continue
+            except PO.OriginError as e:
+                checked["%s:%s" % (kind, name)] = {"state": "origin-unreachable", "detail": str(e)[:200]}
+                continue
+            if got["commit"] is None:
+                checked["%s:%s" % (kind, name)] = {"state": "ref-gone", "detail": "the origin holds no ref %s" % ref}
+            elif got["commit"] == origin.get("commit"):
+                checked["%s:%s" % (kind, name)] = {"state": "current", "detail": "commit %s" % got["commit"]}
+            else:
+                checked["%s:%s" % (kind, name)] = {"state": "behind", "detail": "%s -> %s (qargi %s update %s)" % (origin.get("commit"), got["commit"], kind, name),
+                                                   "remote": got["commit"]}
+        prev = last.get("packs") if isinstance(last.get("packs"), dict) else {}
+        prev.update(checked)
+        last = {"schema": 1, "checked_at": now(), "packs": prev}
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        write_json(path, last)
+        procenv.audit("packs-outdated", "online %d origin(s)%s" % (len(checked), " of %s" % o.project if o.project else ""), state=lib.state)
+    when = last.get("checked_at") if isinstance(last.get("checked_at"), str) else None
+    age = None
+    if when:
+        try:
+            age = max(0, int(time.time() - __import__("calendar").timegm(time.strptime(when, "%Y-%m-%dT%H:%M:%SZ"))))
+        except ValueError:
+            when, age = None, None
+    stored = last.get("packs") if isinstance(last.get("packs"), dict) else {}
+    for kind, name in packs:
+        st, detail = local_state(lib, kind, name)
+        if st is None:
+            r = stored.get("%s:%s" % (kind, name))
+            if isinstance(r, dict) and isinstance(r.get("state"), str):
+                st, detail = r["state"], str(r.get("detail") or "")
+            else:
+                st, detail = "not-checked", "no online check yet: qargi packs outdated --online"
+        rows.append((kind, name, st, detail))
+        if st == "origin-unreachable":
+            rc = 3
+        elif st in ("behind",) and rc == 0:
+            rc = 1
+    if o.json:
+        say(json.dumps({"schema": 1, "kind": "qargi-packs-outdated", "checked_at": when, "age_seconds": age,
+                        "packs": [{"name": n, "pack_kind": k, "state": s, "advisories": []} for k, n, s, _ in rows]}, indent=1))
+        return rc
+    say("origin check: %s" % ("last online check %s (%d seconds ago)" % (when, age) if when else "no online check has run (qargi packs outdated --online)"))
+    for kind, name, st, detail in rows:
+        say("%s %s %s: %s" % (st.replace("-", " "), kind, name, detail))
+    if not rows:
+        say("no packs")
+    return rc
+
+
+# ------------------------------------------------------------------------------------------------------------------------------ the command line
+
+class Opts:
+    VALUED = ("packs", "state", "conf", "plan", "approved", "asked", "plan-out", "compat", "name", "ref", "commit", "path", "tool-list-file",
+              "research", "capability", "set-origin", "project", "source", "version", "hash", "verb", "detail")
+    FLAGS = ("replace-local", "online", "json", "held")
+
+    def __init__(self, argv):
+        self.args, self.cleanup = [], []
+        for k in self.VALUED + self.FLAGS:
+            setattr(self, k.replace("-", "_"), None)
+        i = 0
+        while i < len(argv):
+            a = argv[i]
+            if a.startswith("--") and a[2:] in self.VALUED:
+                if i + 1 >= len(argv) or getattr(self, a[2:].replace("-", "_")) is not None:
+                    fail("%s needs a value, once" % a, 2)
+                setattr(self, a[2:].replace("-", "_"), argv[i + 1])
+                i += 2
+            elif a.startswith("--") and a[2:] in self.FLAGS:
+                setattr(self, a[2:].replace("-", "_"), True)
+                i += 1
+            elif a.startswith("--"):
+                fail("unknown option %s" % a, 2)
+            else:
+                self.args.append(a)
+                i += 1
+        if self.ref and self.commit:
+            fail("give --ref or --commit, not both", 2)
+
+    @staticmethod
+    def url_like(src):
+        return src.startswith("https://") or "://" in src or src.startswith("git@")
+
+    def lib(self):
+        if not self.packs or not self.state:
+            fail("internal: --packs and --state are needed", 70)
+        return Library(self.packs, self.state, self.conf)
+
+
+VERBS = {"import": (cmd_import, 2), "seal": (cmd_seal, 2), "update": (cmd_update, 2), "new": (cmd_new, 2), "outdated": (cmd_outdated, 0),
+         "recover": (cmd_recover, 0), "seed-one": (cmd_seed_one, 2), "hash": (cmd_hash, 1)}
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if not argv or argv[0] not in VERBS:
+        sys.stderr.write(__doc__.split("\n\n")[-2] + "\n")
+        return 2
+    fn, n = VERBS[argv[0]]
+    o = None
+    try:
+        o = Opts(argv[1:])
+        if len(o.args) != n:
+            fail("%s takes %d argument(s)" % (argv[0], n), 2)
+        if argv[0] in ("import", "seal", "update", "new") and o.args[0] not in ("skill", "tool"):
+            fail("KIND is skill or tool", 2)
+        if argv[0] in ("seal", "update", "new") and not SLUG.match(o.args[1]):
+            fail("not a pack name: %s" % esc(o.args[1]), 2)
+        if argv[0] == "seed-one" and not SLUG.match(o.args[0]):
+            fail("not a pack name: %s" % esc(o.args[0]), 2)
+        return fn(o)
+    except Stop as e:
+        return e.code
+    finally:
+        for d in (o.cleanup if o else []):
+            shutil.rmtree(d, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    code = main()
+    sys.stdout.flush()
+    sys.exit(code)

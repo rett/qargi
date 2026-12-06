@@ -26,8 +26,10 @@ manifest() { # names of the shipped packs
   local n; for n in "$@"; do jq -n --arg n "$n" '{kind:"skill",name:$n,propose:"tracked *.sh",compatible_providers:["any"]}'; done | jq -s '{schema:1,packs:.}' > "$T/tool/packs/baseline.json"; }
 shipped() { rm -rf "${SK:?}"/*; local n; for n in $NAMES; do mkpack "$n" "first text of $n"; done; manifest $NAMES; }
 files_hash() { (cd "$1" && find . -type f ! -name .pack.json -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16); }
-# the content hash covers the declaration: every pack here declares ["any"]
-hash_of() { printf '%s\ncompatible_providers=%s\n' "$(files_hash "$1")" '["any"]' | sha256sum | cut -c1-16; }
+# the content hash covers the declaration (every pack here declares ["any"]) and, since a seeded record binds the executable bit (exec), the sorted list
+# of the executable files, the empty list too
+exec_of() { (cd "$1" && find . -type f -perm /111 ! -path ./.pack.json | sed 's#^\./##' | LC_ALL=C sort | jq -R . | jq -sc .); }
+hash_of() { printf '%s\nexec=%s\n' "$(printf '%s\ncompatible_providers=%s\n' "$(files_hash "$1")" '["any"]' | sha256sum | cut -c1-16)" "$(exec_of "$1")" | sha256sum | cut -c1-16; }
 fresh() { rm -rf "$T/c" "$T/s"; export QARGI_CONF=$T/c QARGI_STATE=$T/s; mkdir -p "$T/c/projects" "$T/s"; LIB=$T/c/packs; shipped; }
 proj() { jq -n --arg p "$1" '{schema:1,project:$p,repo:{url:"https://github.com/example/x",path:"",long_lived:["main"]},
   roles:{build:{base:"@dispatcher",push:{mode:"none"},model:"claude-sonnet-5-5",effort:"high",apt:[],skills:[]}},
@@ -126,7 +128,7 @@ has "kept +skill beta-pack: the name belongs to a pack you created or imported" 
 
 # --- 9. a tool under a baseline name is not replaced either
 fresh
-printf '%s' '{"name":"gamma-pack","url":"https://mcp.example.net/","tools":{"list_things":"always_allow"}}' > "$T/tool.json"
+printf '%s' '{"name":"gamma-pack","url":"https://mcp.example.net/","tools":{"list_things":"always_ask"}}' > "$T/tool.json"
 ttok=$($DA tool import "$T/tool.json" --compatible any | tok_of); $DA tool import "$T/tool.json" --compatible any --plan "$ttok" --approved test >/dev/null 2>&1
 [ -f "$LIB/tools/gamma-pack.json" ] || no "setup: the fixture tool was not stored"
 plan
@@ -217,11 +219,12 @@ else
   no "this repository ships no packs/ directory with baseline.json and skills/"
 fi
 
-# --- 14. a baseline pack seeded before packs declared compatible_providers is updated by the next seed (its record gets the field)
+# --- 14. a baseline pack seeded before packs declared compatible_providers (and before a record bound the executable bit) is updated by the next
+#         seed (its record gets the fields)
 fresh; apply
 for n in $NAMES; do
   lh=$(files_hash "$LIB/skills/$n")
-  jq --arg h "$lh" 'del(.compatible_providers) | .sha256 = $h | .shipped = $h' "$LIB/skills/$n/.pack.json" > "$T/rec.tmp" && cp "$T/rec.tmp" "$LIB/skills/$n/.pack.json"
+  jq --arg h "$lh" 'del(.compatible_providers, .exec, .origin, .txn) | .sha256 = $h | .shipped = $h' "$LIB/skills/$n/.pack.json" > "$T/rec.tmp" && cp "$T/rec.tmp" "$LIB/skills/$n/.pack.json"
 done
 plan
 { has "update +skill alpha-pack \(content [0-9a-f]+ -> $(hash_of "$SK/alpha-pack"); links: none\)  compatible_providers any" && [ -n "$TOK" ]; } && ok "an unedited pack with no declaration is an update that brings it" || { no "legacy update plan (rc=$RC)"; shown; }
