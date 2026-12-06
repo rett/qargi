@@ -268,7 +268,7 @@ apply >/dev/null 2>&1 && no "rendered through a symlinked project directory" || 
 [ -z "$(ls -A "$T/elsewhere")" ] && ok "nothing was written through it" || no "wrote through the project link"
 rm -rf "$T/s/render"
 $DA packs apply --target nope alpha >/dev/null 2>&1 && no "unknown target accepted" || ok "an unknown target is refused"
-$DA packs check alpha >/dev/null 2>&1 && no "check without a target" || ok "check needs a target"
+out=$($DA packs check alpha 2>&1) && grep -q "^places the runtimes read in the checkout" <<<"$out" && ok "check without a target prints the checkout inventory (packs check PROJECT)" || no "check without a target: $out"
 
 # --- compatible_providers: a pack the project's provider cannot use is left out of the render, with a note, never rendered silently
 mkp() { $DA skill new "$1" --compatible "$2" >/dev/null; sed -i "s/^description: .*/description: Use for $1./" "$T/c/packs/skills/$1/SKILL.md"; seal "$1"; $DA skill link "$1" --scope project --project alpha >/dev/null; }
