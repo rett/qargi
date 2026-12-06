@@ -809,22 +809,22 @@ def cmd_brief(pos, opts, multi):
 # ---- closure ------------------------------------------------------------------------------------------------------------------
 
 def audit_packs(cap):
-    """[{kind, name}] of the packs an import or update recorded with --capability CAP (the audit line of the library's transaction names them)."""
+    """[{kind, name}] of the packs an import or update recorded with --capability CAP: the audit line of the library's transaction holds the
+    capability id in a field of its own (capability) and the pack's name in another (pack), matched exactly; the free text of its detail,
+    which holds a source path, is never searched."""
     out = []
-    mark = (" capability %s " % cap)
     try:
         with open(os.path.join(P.state(), "audit.log"), "rb") as f:
             for line in f:
-                if b"-import" not in line and b"-update" not in line:
+                if cap.encode() not in line:
                     continue
                 try:
                     j = json.loads(line.decode("utf-8"))
-                except (ValueError, UnicodeDecodeError):
+                except (ValueError, UnicodeDecodeError, RecursionError):
                     continue
-                m = re.fullmatch(r"(skill|tool)-(?:import|update)", j.get("verb", "")) if isinstance(j, dict) else None
-                det = j.get("detail") if m else None
-                if isinstance(det, str) and mark in det + " ":
-                    p = {"kind": m.group(1), "name": det.split(" ", 1)[0]}
+                m = re.fullmatch(r"(skill|tool)-(?:import|update)", j.get("verb", "")) if isinstance(j, dict) and isinstance(j.get("verb"), str) else None
+                if m and j.get("capability") == cap and isinstance(j.get("pack"), str) and NAME_RE.fullmatch(j["pack"]):
+                    p = {"kind": m.group(1), "name": j["pack"]}
                     if p not in out:
                         out.append(p)
     except OSError:

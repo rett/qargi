@@ -630,11 +630,46 @@ class Closure(Env):
         self.ok(self.q(["interpret", cap]))
         self.ok(self.q(["decide", cap, "--candidate", "author:new", "--action", "author", "--why", "write it"]))
         self.refused(self.q(["close", cap]), "capability-not-met")                                   # no pack is known for it yet
+        with open(os.path.join(self.state, "audit.log"), "a") as f:                                  # the marker in a source path is no attribution
+            f.write(json.dumps({"ts": "2026-12-01T00:00:00Z", "verb": "skill-import", "detail": "drafted from /src/x capability %s y/ token 0123456789ab txn abc" % cap,
+                                "asked": "", "approved": "x", "nested": False}) + "\n")
+        self.ok(self.run_q(["skill", "link", "drafted", "--scope", "project-role", "--project", "alpha", "--role", "write"]))
+        self.refused(self.q(["close", cap]), "capability-not-met")                                   # linked, and still no pack is known for it
+        self.ok(self.run_q(["skill", "unlink", "drafted", "--scope", "project-role", "--project", "alpha", "--role", "write"]))
         with open(os.path.join(self.state, "audit.log"), "a") as f:
             f.write(json.dumps({"ts": "2026-12-01T00:00:00Z", "verb": "skill-import", "detail": "drafted from run token 0123456789ab capability %s txn abc" % cap,
-                                "asked": "", "approved": "x", "nested": False}) + "\n")
+                                "asked": "", "approved": "x", "nested": False, "capability": cap, "pack": "drafted"}) + "\n")
         self.refused(self.q(["close", cap]), "capability-not-met")                                   # known now, and not linked
         self.ok(self.run_q(["skill", "link", "drafted", "--scope", "project-role", "--project", "alpha", "--role", "write"]))
+        self.ok(self.q(["close", cap]))
+
+
+class Attribution(Env):
+    def test_an_import_with_capability_writes_it_in_a_field_of_its_own(self):
+        cap = self.need()
+        d = os.path.join(self.src, "capability %s x" % cap, "made")                              # the marker in the source path
+        self.w(os.path.join(d, "SKILL.md"), "---\nname: made\ndescription: Use to render the manual page and check it.\n---\n\n# made\n\nSteps.\n")
+        args = ["skill", "import", d, "--compatible", "any", "--capability", cap]
+        token = re.search(r"plan token: ([0-9a-f]{12})", self.ok(self.run_q(args)).stdout).group(1)
+        self.ok(self.run_q(args + ["--plan", token, "--approved", "the owner said so"]))
+        line = [a for a in self.audit() if a["verb"] == "skill-import"][-1]
+        self.assertEqual((line["capability"], line["pack"]), (cap, "made"))
+        other = self.need("another need")
+        d2 = os.path.join(self.src, "capability %s y" % other, "elsewhere")                      # a path that names a capability, imported without one
+        self.w(os.path.join(d2, "SKILL.md"), "---\nname: elsewhere\ndescription: Use to render the manual page and check it.\n---\n\n# elsewhere\n\nSteps.\n")
+        args = ["skill", "import", d2, "--compatible", "any"]
+        token = re.search(r"plan token: ([0-9a-f]{12})", self.ok(self.run_q(args)).stdout).group(1)
+        self.ok(self.run_q(args + ["--plan", token, "--approved", "the owner said so"]))
+        self.assertNotIn("capability", [a for a in self.audit() if a["verb"] == "skill-import"][-1])
+        self.ok(self.q(["interpret", other]))
+        self.ok(self.q(["decide", other, "--candidate", "author:new", "--action", "author", "--why", "write it"]))
+        self.ok(self.run_q(["skill", "link", "elsewhere", "--scope", "project", "--project", "alpha"]))
+        r = self.q(["close", other])
+        self.refused(r, "capability-not-met")                                                       # the path is no attribution
+        self.ok(self.q(["interpret", cap]))
+        self.ok(self.q(["decide", cap, "--candidate", "author:new", "--action", "author", "--why", "write it"]))
+        self.refused(self.q(["close", cap]), "capability-not-met")                                   # known, not linked
+        self.ok(self.run_q(["skill", "link", "made", "--scope", "project", "--project", "alpha"]))
         self.ok(self.q(["close", cap]))
 
 

@@ -576,6 +576,7 @@ class CapabilityAtInstall(Env):
         lines = [a for a in self.audit() if a.get("verb") == "skill-import"]
         self.assertTrue(lines, self.audit())
         self.assertIn(" capability %s" % self.CAP, lines[-1]["detail"])
+        self.assertEqual((lines[-1]["capability"], lines[-1]["pack"]), (self.CAP, "demo"))     # the field qargi capability close matches
 
     def test_the_draft_command_and_the_dry_run_name_it(self):
         r = self.q(["install", "mcp-demo", "--capability", self.CAP], answers=["y"])

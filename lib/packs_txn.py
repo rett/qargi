@@ -605,7 +605,16 @@ def audited(lib, tid):
 def finish(lib, it):
     if not audited(lib, it["id"]):
         a = it["audit"]
-        procenv.audit(a["verb"], a["detail"], asked=a.get("asked", ""), approved=a.get("approved", ""), state=lib.state)
+        cap = a.get("capability")
+        if isinstance(cap, str) and CAPABILITY.match(cap):
+            # the capability the import or update serves, in a field of its own: qargi capability close matches it exactly, never a word of the
+            # detail, which holds a source path (the line is the one procenv.audit writes, with that field beside the others)
+            line = {"ts": procenv.now(), "verb": a["verb"], "detail": a["detail"], "asked": a.get("asked", ""), "approved": a.get("approved", ""),
+                    "nested": False, "capability": cap, "pack": it["name"]}
+            os.makedirs(lib.state, exist_ok=True)
+            procenv.append_locked(os.path.join(lib.state, "audit.log"), (json.dumps(line) + "\n").encode())
+        else:
+            procenv.audit(a["verb"], a["detail"], asked=a.get("asked", ""), approved=a.get("approved", ""), state=lib.state)
     shutil.rmtree(gen_paths(lib, it)["dir"], ignore_errors=True)
     try:
         os.unlink(intent_path(lib, it["id"]))
@@ -630,6 +639,8 @@ def start(lib, kind, name, old_exists, old, verb, detail, opts):
     os.mkdir(where, 0o700)
     it = {"schema": 1, "id": tid, "kind": kind, "name": name, "old_exists": old_exists, "old": old, "created": now(),
           "audit": {"verb": verb, "detail": "%s txn %s" % (detail, tid), "asked": opts.asked or "", "approved": opts.approved or ""}}
+    if getattr(opts, "capability", None):
+        it["audit"]["capability"] = opts.capability        # written as a field of the audit line (finish), for qargi capability close
     return it, where
 
 
