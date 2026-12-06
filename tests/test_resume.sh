@@ -139,10 +139,13 @@ out=$($F finish busy 2>&1); rc=$?
 [ $rc != 0 ] && ! grep -q "another finish" <<<"$out" && [ ! -d "$INTENT/app-feature-busy.json.run" ] && ok "and once that process is gone the lock is taken over and removed at exit" || no "lock dead: rc=$rc $out"
 # --- two takers of a stale lock cannot both get it: twelve verbs find a lock whose process is gone, at the same moment; one holds it (the others find its live
 # pid and stop), and none enters while another holds it. The functions are the ones of lib/gitflow.sh (from intent_file to intent_unlock), run as they are.
-sed -n '/^intent_file()/,/^intent_unlock()/p' lib/gitflow.sh > "$T/lockfns.sh"
+# with the opening and the checks of a lock (lib/lib.sh), which pid_lock calls
+{ sed -n '/^intent_file()/,/^intent_unlock()/p' lib/gitflow.sh
+  sed -n '/^lock_check()/,/^}/p; /^lock_held()/p; /^lock_ok()/,/^}/p; /^lock_open()/,/^}/p; /^lock_open9()/p' lib/lib.sh; } > "$T/lockfns.sh"
 cat > "$T/racer.sh" <<'R'
 set -u
 die() { exit 7; }
+fail() { exit 7; }
 DA_STATE=$1; PROJ=app; . "$2"
 : > "$3.up.$$"
 while [ ! -e "$3" ]; do :; done

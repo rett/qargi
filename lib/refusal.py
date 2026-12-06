@@ -22,6 +22,7 @@ and a `next` for a lead and for the owner's own session (`host`). A message and 
                                         reads the plan on standard input, one labelled line per label, into STATE/plans/TOKEN.json: the record
                                         `qargi.plan/0` (LABELS are `label` or `label:kind`; qargi plan show prints it)
   refusal.py basis scratch TOKEN LABELS the same without them: the scratch copy of a dry run, only {token, basis}, which `plan show` does not know
+                                        (store and scratch write: a member's run is refused, member-lead-verb, exit 2, before anything is read)
   refusal.py basis moved OLD NEW        the labels whose lines differ between two stored plans, comma separated; exit 1 when either is unknown
 
 The environment names the state directory (QARGI_STATE, else the layout of lib/paths.py). Library use: load, render, check, page_text."""
@@ -285,10 +286,31 @@ def target_of(spec):
     return project, obj
 
 
+class MemberRefused(Exception):
+    """A plan record asked for in a member's run: refused member-lead-verb, nothing written."""
+
+
+def require_lead():
+    """MemberRefused in a member's run (QARGI_MEMBER_RUN, or a working directory inside a run directory: the test of marshal_refs.in_member_run that
+    `packs member-skills` uses); a test that cannot be made refuses too. The record names its context `lead` and `qargi plan show` presents it as the
+    lead's evidence, so only the lead writes one."""
+    try:
+        sys.path.insert(0, HERE)
+        import marshal_refs
+        member = marshal_refs.in_member_run()
+    except Exception:  # noqa: BLE001  a test that cannot be made refuses
+        member = True
+    if member:
+        raise MemberRefused()
+
+
 def basis_store(token, specs, text, verb=None, target=None, state=None):
     """Keep the plan as the record qargi.plan/0 in STATE/plans/TOKEN.json: mode 600, in a directory of mode 700, by a temporary file and a rename.
     specs is [(label, kind)], target (project, object). The old `basis` key, which `basis moved` reads, stays. With no verb it keeps only {token, basis}: the scratch copy
-    a dry run compares a token with, which `plan show` does not know (plan-unknown)."""
+    a dry run compares a token with, which `plan show` does not know (plan-unknown); the lead's dry runs keep it in a scratch state of their own (QARGI_STATE set to a
+    new temporary directory), never in the lead's state. Both are the lead's: a member's run is refused (require_lead, MemberRefused) before anything is read or
+    written, whatever state directory it names."""
+    require_lead()
     state = state or state_dir()
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
     if verb is not None and token != digest[:12]:
@@ -793,6 +815,11 @@ def main(argv):
             for path, n in die_sites(root).items():
                 print("%d %s" % (n, path))
             return 0
+        if cmd == "basis" and len(argv) >= 2 and argv[1] in ("store", "scratch"):
+            try:
+                require_lead()          # the writers of STATE/plans are the lead's: a member's run is refused before the arguments, the input or the state are read
+            except MemberRefused:
+                return refuse("member-lead-verb", verb=os.environ.get("QARGI_VERB") or None)
         if cmd == "basis" and len(argv) >= 4 and argv[1] in ("store", "scratch"):
             if not TOKEN_RE.fullmatch(argv[2]):
                 raise Defect("%r is not a plan token" % argv[2])

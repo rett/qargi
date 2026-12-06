@@ -1537,7 +1537,7 @@
       "message": "{verb}: {branch} adds {files} under .qargi-drafts/; nothing was merged",
       "next": {"lead": "import the draft with qargi skill import or qargi tool import --from-run RUN, drop the draft from the branch (or delete the scratch branch), then run {verb} again", "host": "import the draft with qargi skill import or qargi tool import --from-run RUN, drop the draft from the branch (or delete the scratch branch), then run {verb} again"},
       "sites": [
-        {"verbs": ["feature merge", "feature sync", "feature finish", "release push", "release finish", "upstream sync"], "text": "qargi: refused [draft-not-mergeable] VERB: BRANCH adds FILES under .qargi-drafts/; nothing was merged"}
+        {"verbs": ["feature merge", "feature sync", "feature finish", "feature park", "release push", "release finish", "upstream sync"], "text": "qargi: refused [draft-not-mergeable] VERB: BRANCH adds FILES under .qargi-drafts/; nothing was merged"}
       ]
     },
     "checkout-tracked-conflict": {

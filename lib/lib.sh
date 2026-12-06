@@ -428,7 +428,7 @@ saved_aside() {
 # that fails, or with --hit no line hit, leaves the registry as it was (non-zero). The caller sees that the registry exists: a missing one is a failure here.
 reg_rewrite() {
   local f=$DA_STATE/local-runs.jsonl
-  ( lock_open9 "$f.lock"; flock 9 || exit 1; file_rewrite "$f" "$DA_STATE" _reg_lines "$f" "$@" )
+  ( lock_open9 "$f.lock"; flock 9 || exit 1; lock_ok 9 "$f.lock"; file_rewrite "$f" "$DA_STATE" _reg_lines "$f" "$@" )
 }
 _reg_lines() { # FILE [--hit] FN [ARGS...]
   local f=$1 need=0 hits=0 line drop hit regtext reglines=(); shift
@@ -784,7 +784,7 @@ audit_log() { # verb [detail]
     '{ts:$t, verb:$v, detail:$d, asked:$a, approved:$p, nested:($n != "")} + (if $o == "" then {} else {origin:$o} end)') || return 1
   # one whole line, appended under an exclusive flock on audit.log.lock beside the log (the python writers take the same lock); a flock
   # that failed (or is not installed) took no lock: say so and write nothing, as pid_lock does
-  ( umask 077; lock_open9 "$f.lock"; flock 9 || exit 4; printf '%s\n' "$line" >> "$f" ) || rc=$?
+  ( umask 077; lock_open9 "$f.lock"; flock 9 || exit 4; lock_ok 9 "$f.lock"; printf '%s\n' "$line" >> "$f" ) || rc=$?
   case $rc in
     0) ;;
     4) command -v flock >/dev/null 2>&1 || die "could not take the lock $f.lock: the flock command (util-linux) is not installed, so two writers of the audit log could not be kept apart; nothing was written"
@@ -861,34 +861,104 @@ need_asked() {
   [ -n "${ASKED:-}" ] || die "cloud verbs need --asked \"<the user's request that names this cloud instance>\"; cloud is never chosen automatically"
 }
 
-# lock_ok FD PATH: the lock opened on FD (for appending: an open never truncates it) is a regular file of this user with one name, else the verb ends
+# The locks of the shell code. lock_open FD PATH opens a lock without following a link and without blocking, checks the open file, and leaves it on
+# descriptor FD; the caller takes flock FD on it as before, then calls lock_ok FD PATH, which checks it again and that PATH still names the file it holds
+# locked, before the critical section. The checks read the open descriptor with python3's fstat (the type, the owner and the link count as numbers) and
+# the name with lstat, never what a stat command prints: GNU stat's %F is translated in a non-English locale (a valid lock read as another kind of file
+# there), and another platform's stat has other options and output.
+# lock_check FD PATH -> one word: ok (descriptor FD is open on a regular file of this user with one name, and PATH, not followed, names that file), type
+# (not such a file: a FIFO, a directory, a second name of another file), gone (the file has no name left, or PATH names another file or nothing: renamed
+# over, removed and made again) or unread (the descriptor cannot be read, or python3 did not run)
+lock_check() {
+  python3 -I -c 'import os, stat, sys
+fd, p = int(sys.argv[1]), sys.argv[2]
+try:
+    st = os.fstat(fd)
+except OSError:
+    sys.exit(print("unread"))
+if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_nlink > 1:
+    print("type")
+elif st.st_nlink == 0:
+    print("gone")
+else:
+    try:
+        lt = os.lstat(p)
+    except OSError:
+        lt = None
+    print("ok" if lt is not None and (lt.st_dev, lt.st_ino) == (st.st_dev, st.st_ino) else "gone")' "$1" "$2" 2>/dev/null || echo unread
+}
+# lock_held FD PATH -> status 0 when PATH (not followed) still names the regular file open on descriptor FD (lock_check ok)
+lock_held() { [ "$(lock_check "$1" "$2")" = ok ]; }
+# lock_ok FD PATH: lock_check FD PATH is ok, else the verb ends with nothing done. After flock FD a PATH that no longer names the
+# file it holds is refused: a second writer that opened the new file would hold a lock of its own beside this one.
 lock_ok() {
-  local st; st=$(stat -L -c '%F|%u|%h' "/proc/self/fd/$1" 2>/dev/null) || fail "cannot read the lock $2; nothing was done"
-  case $st in "regular file|$(id -u)|1"|"regular empty file|$(id -u)|1") ;;
-    *) fail "the lock $2 is not a regular file of this user with one name; nothing was done";; esac
+  case $(lock_check "$1" "$2") in
+    ok) ;;
+    type) fail "the lock $2 is not a regular file of this user with one name; nothing was done";;
+    gone) fail "the lock $2 was replaced or removed after it was opened, so it is not the file that is locked; nothing was done";;
+    *) fail "cannot read the lock $2; nothing was done";;
+  esac
 }
-# lock_open9 PATH: the lock PATH opened on descriptor 9 of the calling shell (run it in the subshell that holds the lock) for appending, so the open
-# never truncates it, and checked: a symbolic link there, or a file that is not a regular file of this user with one name (lock_ok: a hard link of
-# another file), ends the shell before anything is written. The caller then takes flock 9 on it as before.
-lock_open9() {
-  [ ! -L "$1" ] || fail "the lock $1 is a symbolic link; nothing was done"
-  exec 9>>"$1" || fail "could not open the lock $1; nothing was done"
-  lock_ok 9 "$1"
+# lock_open FD PATH: the lock PATH (made, mode 600 under the umask, when missing) opened for appending, so the open never truncates it, on descriptor FD
+# (one digit) of the calling shell; run it in the shell that holds the lock. A shell redirection follows a symbolic link and blocks on a FIFO with no
+# reader, so a python3 helper opens PATH (O_WRONLY|O_APPEND|O_CREAT|O_NOFOLLOW|O_NONBLOCK) and checks the open file: a symbolic link there, a FIFO, a
+# device, a directory or a file that is not a regular file of this user with one name is refused at once. The helper keeps that file open while the
+# shell opens /proc/PID/fd/N of it, which names the file the helper holds and never PATH again, then exits (the handshake of lc_lock); the shell's
+# descriptor is checked to be that file (test -ef, no process), and the caller's lock_ok under flock checks it again, by name. A refusal ends the shell before anything is written. With no flock command
+# it opens nothing and returns 4: the caller's flock FD then fails, and the caller says that flock is not installed, as it always did.
+lock_open() {
+  local fd=$1 p=$2 lo_read lo_write lo_pid st pid n dev ino rc=0
+  local -a QARGI_LOCK_OPEN
+  local QARGI_LOCK_OPEN_PID
+  [[ $fd =~ ^[0-9]$ ]] || fail "internal error: lock_open takes a descriptor 0 to 9, not $fd"
+  command -v flock >/dev/null 2>&1 || return 4
+  coproc QARGI_LOCK_OPEN { exec python3 -I -c 'import errno, os, stat, sys
+p = sys.argv[1]
+try:
+    fd = os.open(p, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, 0o600)
+except OSError as e:
+    try:
+        st = os.lstat(p)
+    except OSError:
+        st = None
+    link = e.errno == errno.ELOOP or (st is not None and stat.S_ISLNK(st.st_mode))
+    print("link" if link else "type" if st is not None and not stat.S_ISREG(st.st_mode) else "err", flush=True)
+else:
+    st = os.fstat(fd)
+    ok = stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and st.st_nlink == 1
+    print("ok %d %d %d %d" % (os.getpid(), fd, st.st_dev, st.st_ino) if ok else "type", flush=True)
+sys.stdin.buffer.read(1)' "$p"; }
+  lo_pid=$QARGI_LOCK_OPEN_PID lo_read=${QARGI_LOCK_OPEN[0]} lo_write=${QARGI_LOCK_OPEN[1]}
+  read -r st pid n dev ino <&"$lo_read" || st=''
+  if [ "$st" = ok ] && [[ $pid =~ ^[0-9]+$ && $n =~ ^[0-9]+$ && $dev =~ ^[0-9]+$ && $ino =~ ^[0-9]+$ ]]; then
+    eval "exec $fd>>\"/proc/$pid/fd/$n\"" && [ "/proc/self/fd/$fd" -ef "/proc/$pid/fd/$n" ] || rc=1   # the file the helper holds (test's own stat: no process)
+  else rc=1; fi
+  exec {lo_write}>&-   # the helper reads to the end of its input and exits, on an error too
+  exec {lo_read}<&-
+  wait "$lo_pid" || rc=1
+  case $st in
+    link) fail "the lock $p is a symbolic link; nothing was done";;
+    type) fail "the lock $p is not a regular file of this user with one name; nothing was done";;
+    ok) [ "$rc" = 0 ] || fail "could not open the lock $p; nothing was done";;
+    *) fail "could not open the lock $p; nothing was done";;
+  esac
 }
+# lock_open9 PATH: lock_open 9 PATH, the descriptor of the subshells that hold a lock for a write
+lock_open9() { lock_open 9 "$1"; }
 # json_update FILE JQ_FILTER [jq args...]: atomic, locked in-place update. Under the lock FILE.lock, jq's whole output is taken and written by the checked
 # writer (lib/packs_render.py write_whole): a temporary file .qargi-*.tmp in the directory of FILE, written, synced and given the owner, group, mode and
 # extended attributes (the access ACL among them) of FILE, then renamed over the name FILE, the name the lock is taken for: a symbolic link there is
 # replaced, never written through. A step that fails (the lock, jq, the write) says so and leaves FILE as it was and no temporary file; the status is then
-# not 0. The lock is opened for appending, so the open never truncates it, and it must be a regular file of this user with one name (lock_ok): a
-# symbolic link there, or a second name of another file, is refused before anything is written.
+# not 0. The lock is opened by lock_open9, so the open never truncates it, follows no link and never blocks, and it must be a regular file of this user with
+# one name: a symbolic link there, a FIFO, or a second name of another file, is refused before anything is written, and so is a lock that no longer names
+# the file flock holds (lock_ok after the flock).
 json_update() {
   dry_stop json_update
   local file=$1 filter=$2; shift 2
   (
-    [ ! -L "$file.lock" ] || fail "the lock $file.lock is a symbolic link; $file is as it was"
-    exec 9>>"$file.lock" || fail "could not open the lock $file.lock; $file is as it was"
-    lock_ok 9 "$file.lock"
+    lock_open9 "$file.lock"
     flock 9 || { echo "qargi: could not take the lock $file.lock; $file is as it was" >&2; exit 1; }
+    lock_ok 9 "$file.lock"
     python3 -I -c 'import os, subprocess, sys
 sys.path.insert(0, sys.argv[1])
 import packs_render as PR

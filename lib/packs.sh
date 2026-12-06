@@ -206,10 +206,9 @@ txn() {
 # lib_lock: the library lock of the verbs of this script that change it (lib/packs_txn.py takes the same one for its own verbs), then an unfinished
 # transaction of an earlier verb is completed or rolled back. Held on descriptor 7 until the script ends.
 lib_lock() {
-  [ ! -L "$PACKS/.lock" ] || fail "$PACKS/.lock is a symbolic link; nothing was changed"
-  exec 7>>"$PACKS/.lock" || fail "cannot open the lock file $PACKS/.lock"
-  lock_ok 7 "$PACKS/.lock"
+  lock_open 7 "$PACKS/.lock"
   flock 7 || fail "cannot lock $PACKS/.lock"
+  lock_ok 7 "$PACKS/.lock"
   python3 -I "$TXNPY" recover --held --packs "$PACKS" --state "$DA_STATE" --conf "$DA_CONF" || exit $?
 }
 phash() { python3 -I "$CHECKPY" hash "$1"; }   # the content hash of a library pack, as its record binds it (lib/packs_check.py)
@@ -386,10 +385,9 @@ rn_lock() { # project: exclusive lock for plan+swap on render/.PROJECT.lock; the
   RN_LK=$RTOP/.$1.lock
   while :; do
     [ ! -L "$RN_LK" ] || rm -f "$RN_LK"
-    exec 9>>"$RN_LK" || die "cannot open the lock file $RN_LK"
-    lock_ok 9 "$RN_LK"
+    lock_open 9 "$RN_LK"
     flock 9 || die "cannot lock $RN_LK"
-    [ /proc/self/fd/9 -ef "$RN_LK" ] && break
+    lock_held 9 "$RN_LK" && break
   done
 }
 # --target names an eligible local runtime's render target (session.render_target of its definition). The renderer is the
@@ -502,10 +500,9 @@ ac_main() { # verb: accept|unaccept
   else PROV=$(project_provider "$prj" local 2>/dev/null) || PROV=''; fi
   AUPY=$(dirname "$(readlink -f "$0")")/packs_audit.py; ACC=$PACKS/accepted.json
   RN_W=$(mktemp -d); RN_LK=''; trap rn_cleanup EXIT
-  [ ! -L "$ACC.lock" ] || fail "the lock $ACC.lock is a symbolic link; nothing was done"
-  exec 8>>"$ACC.lock" || die "cannot open the lock file $ACC.lock"
-  lock_ok 8 "$ACC.lock"
+  lock_open 8 "$ACC.lock"
   flock 8 || die "cannot lock $ACC.lock"
+  lock_ok 8 "$ACC.lock"
   if [ "$1" = accept ]; then
     rn_inputs "$prj" "$RN_W/cc.json"
     au_inputs "$RN_W/cc.json" "$RN_W/au.json" || exit 1
