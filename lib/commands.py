@@ -2132,13 +2132,14 @@ COMMANDS = {
                           opt("--terms", "the search terms, at most six words of letters, digits and hyphens: the only words a later research sends out", "WORDS"),
                           opt("--source", "who states it (default owner; noticed with --from-noticed)", "SOURCE", ("init", "lead", "noticed", "owner")),
                           opt("--evidence", "what supports it, in words (repeatable)", "TEXT"),
-                          opt("--from-noticed", "make the need from this noticed note (qargi noticed list): its id decides the capability's id, so a second call, or one after a call that "
-                              "stopped half way, ends with one capability and the note resolved followup", "NOTE")],
+                          opt("--from-noticed", "make the capability from this noticed note (qargi noticed list): its id decides the capability's id, so a second call, or one after a call that "
+                              "stopped half way, ends with one capability and the note resolved followup. The note is evidence only: the need is TEXT, given then "
+                              "or by the same call with TEXT later, and capability brief refuses until there is one", "NOTE")],
                          desc=("The need is stored cleaned: whitespace folded, at most 300 characters, secret-looking strings redacted. Terms are only what --terms gives: they are never "
                                "taken from the need. Targets are derived from models.provider (local and cloud) and the extra local runtimes; a project that names no runtime is refused. "
                                "Writes an audit line, capability-need."),
                          examples=["qargi capability need \"render the man page\" --role write --terms \"man roff\"",
-                                   "qargi capability need --from-noticed 1a2b3c4d5e --role write"]),
+                                   "qargi capability need \"render the man page\" --from-noticed 1a2b3c4d5e --role write"]),
             "list": verb("List the capabilities of a project", [], [PROJECT_OPT, opt("--json", "print the list as a document of kind qargi-capability-list")]),
             "show": verb("Show one capability: need, targets, candidates, decision and closure", [("CAP", "none")],
                          [PROJECT_OPT, opt("--json", "print the capability as a document of kind qargi-capability")]),

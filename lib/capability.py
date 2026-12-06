@@ -21,8 +21,9 @@ working records, not configuration: they are not exported. Free text (the need, 
 redacted) and printed with its control, escape and bidirectional characters written out.
 
 States: open, then decided, then satisfied; declined from open (decide --action decline). A decision is taken once, and a closed capability is history.
-need records a capability (open); with --from-noticed NOTE the capability is made from a member's noticed note: its id comes from the note and
-the project, the capability event is appended first, the audit line second and the note is given the disposition followup last, and a call that
+need records a capability (open); with --from-noticed NOTE the capability is made from a member's noticed note, which is evidence only: the
+need is TEXT, the lead's words, given with it or by the same call again later (a note's text never becomes the need, and brief refuses a
+capability whose need has no words of the lead). Its id comes from the note and the project, the capability event is appended first, the audit line second and the note is given the disposition followup last, and a call that
 meets the capability already there completes whatever of those is missing and changes nothing else, so twice, or after a call that stopped half
 way, ends with one capability and one resolved note. interpret lists the candidates and decides nothing, in this order: library (packs the
 library holds), catalog (catalog/tools.json), registry (only with --online), external (a candidate the owner or the lead named) and author
@@ -288,7 +289,9 @@ def fold(project, data=None, txns=None):
                          "candidates": [], "research": None, "decision": None, "closure": []}
         elif cid in caps:
             c = caps[cid]
-            if ev == "interpret" and c["state"] == "open":
+            if ev == "need-text" and not c["need"] and c["state"] in ("open", "decided"):
+                c["need"] = str(e.get("need") or "")       # the lead's words for a need made from a note without them
+            elif ev == "interpret" and c["state"] == "open":
                 c["candidates"] = as_list(e.get("candidates"))
                 if isinstance(e.get("terms"), list):
                     c["terms"] = e["terms"]
@@ -597,7 +600,7 @@ def need_state(c, verb, allowed=("open",)):
 
 def show_text(c):
     out = ["capability %s   project %s   state %s" % (c["id"], c["project"], c["state"]),
-           "  need: %s" % vis(c["need"]),
+           "  need: %s" % (vis(c["need"]) if c["need"] else "none in the lead's words yet (the note is evidence)"),
            "  roles: %s   kind: %s   terms: %s" % (", ".join(c["roles"]) or "none", c["kind_wanted"] or "any", ", ".join(vis(t) for t in c["terms"]) or "none"),
            "  source: %s%s at %s" % (vis(c["source"].get("type", "?")), " (note %s)" % vis(c["source"]["ref"]) if c["source"].get("ref") else "", vis(c["source"].get("at", "?")))]
     for ev in c["evidence"]:
@@ -681,8 +684,8 @@ def cmd_need(pos, opts, multi):
         note = N.fold(N.read_events()).get(note_id)
         if note is None:
             fail("no note %s (qargi noticed list --all)" % vis(note_id))
-    text = clean(pos[0]) if pos else (clean(note["text"]) if note else "")
-    if not text:
+    text = clean(pos[0]) if pos else ""          # the lead's words only: a member's note is evidence, never the need
+    if not text and not note:
         usage("need", "a need is given in words (TEXT), or by --from-noticed ID")
     caps = fold(project)
     if note:
@@ -710,11 +713,25 @@ def cmd_need(pos, opts, multi):
     if note and N.fold(N.read_events()).get(note_id, {}).get("disposition") == "open":
         N.append({"kind": "noticed_disposition", "id": note_id, "ts": N.now(), "disposition": "followup", "why": None})
         resolved = True
+    worded = False
+    if note and text and not made and not c["need"]:
+        # the lead's words for a capability made from the note without them: recorded once, while it is open or decided
+        worded = append(project, [{"ev": "need-text", "id": cid, "at": now(), "need": text}],
+                        check=lambda caps: cid in caps and not caps[cid]["need"] and caps[cid]["state"] in ("open", "decided"))
+        if worded:
+            PE.audit("capability-need", "%s project=%s need=lead" % (cid, project))
+    c = fold(project)[cid]
     if made or resolved:
-        print("capability %s recorded for project %s: open%s" % (cid, project, "; note %s resolved (followup)" % note_id if note and resolved else ""))
-        print("next: qargi capability interpret %s --project %s" % (cid, project))
-    else:
+        print("capability %s recorded for project %s: %s%s" % (cid, project, c["state"], "; note %s resolved (followup)" % note_id if note and resolved else ""))
+    if worded:
+        print("capability %s: the need in the lead's words is recorded" % cid)
+    if not (made or resolved or worded):
         print("capability %s is recorded already (%s); nothing was changed" % (cid, c["state"]))
+    if note and not c["need"]:
+        print("the need has no words of the lead yet: note %s is evidence only, and a brief needs them: qargi capability need \"TEXT\" --from-noticed %s "
+              "--project %s" % (note_id, note_id, project))
+    if made or resolved or worded:
+        print("next: qargi capability interpret %s --project %s" % (cid, project))
     return 0
 
 
@@ -874,6 +891,10 @@ def cmd_brief(pos, opts, multi):
         refuse("capability-action", [("verb", "capability brief"), ("cap", c["id"]), ("action", d.get("action", "decline")), ("candidate_class", chosen.get("class", "author"))], "brief")
     if "--scripts" in opts and kind != "skill":
         usage("brief", "--scripts goes with --kind skill (a tool pack is one JSON file)")
+    if not c["need"]:
+        note = c["source"].get("ref") or "NOTE"
+        fail("capability %s has no need in the lead's words: note %s is evidence only, and the brief gives the member the lead's words. Write "
+             "them with: qargi capability need \"TEXT\" --from-noticed %s --project %s; nothing was printed" % (c["id"], vis(note), vis(note), project), 2)
     role = "build" if "--scripts" in opts else "write"
     if kind == "skill":
         scope, done = ".qargi-drafts/skills/%s/**" % name, "qargi skill lint .qargi-drafts/skills/%s --name %s" % (name, name)
