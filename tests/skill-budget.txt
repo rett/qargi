@@ -21,6 +21,7 @@ packs/skills/release-docs-review/SKILL.md 249 # raised: inspect complete shared 
 packs/skills/review-findings/SKILL.md 215 # raised: require evidence-based cohesion review, supporting tests/docs/changelog, buildable boundaries, one patch per actual commit and independent source acceptance while retaining every finding obligation
 packs/skills/secrets-scan/SKILL.md 93
 packs/skills/shellcheck-gate/SKILL.md 358 # raised: two lines of guidance (a disable names the shellcheck version that introduced the code; the project's own lint severity wins); for the lead's review
+packs/skills/skill-authoring/SKILL.md 563
 provision/templates/base-system.md 89
 provision/templates/cloud-preamble.md 139
 roles/build/ROLE.md 135 # lowered: the role delegates check cadence to the contract

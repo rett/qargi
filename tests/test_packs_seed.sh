@@ -191,12 +191,12 @@ if [ -d "$PK/skills" ] && [ -f "$PK/baseline.json" ]; then
   done
   listed=$(jq -r '.packs[].name' "$PK/baseline.json" | sort); present=$(ls "$PK/skills" | sort)
   [ "$listed" = "$present" ] && ok "every packs/skills directory is listed in baseline.json and the reverse" || no "listed [$listed] vs present [$present]"
-  # the ten shipped packs: three process packs and seven practice packs, each text-only (a SKILL.md and nothing else)
-  want=$(printf '%s\n' bubble-tea campaign-coordination docs-site-member gitflow-member keep-a-changelog qargi-contributing release-docs-review review-findings secrets-scan shellcheck-gate)
-  [ "$listed" = "$want" ] && ok "the baseline ships exactly the ten expected packs (count $(wc -l <<<"$listed"))" || no "baseline packs are [$listed], expected [$want]"
+  # the eleven shipped packs: three process packs and eight practice packs, each text-only (a SKILL.md and nothing else)
+  want=$(printf '%s\n' bubble-tea campaign-coordination docs-site-member gitflow-member keep-a-changelog qargi-contributing release-docs-review review-findings secrets-scan shellcheck-gate skill-authoring)
+  [ "$listed" = "$want" ] && ok "the baseline ships exactly the eleven expected packs (count $(wc -l <<<"$listed"))" || no "baseline packs are [$listed], expected [$want]"
   textonly=1; for d in "$PK"/skills/*/; do [ "$(find "$d" -type f | wc -l)" = 1 ] && [ -f "${d}SKILL.md" ] || { textonly=0; echo "       | not text-only: $d"; }; done
   [ "$textonly" = 1 ] && ok "every shipped pack is a single SKILL.md" || no "a shipped pack holds more than SKILL.md"
-  for n in review-findings secrets-scan docs-site-member qargi-contributing bubble-tea campaign-coordination release-docs-review; do
+  for n in review-findings secrets-scan docs-site-member qargi-contributing bubble-tea campaign-coordination release-docs-review skill-authoring; do
     jq -e --arg n "$n" '.packs[] | select(.name==$n) | .kind=="skill" and (.propose|length>0) and .compatible_providers==["any"]' "$PK/baseline.json" >/dev/null \
       && ok "baseline.json lists $n with a propose value and [\"any\"]" || no "baseline.json entry for $n"
   done
@@ -211,7 +211,9 @@ if [ -d "$PK/skills" ] && [ -f "$PK/baseline.json" ]; then
     { [ "$(wc -l <<<"$fm")" = 2 ] && grep -q '^description: ' <<<"$fm"; } || bad="$bad front-matter-not-name+description"
     awk 'NR>1 && /^---$/{f=1} END{exit !f}' "$f" || bad="$bad unclosed-front-matter"
     grep -Eiqw 'curl|wget|ssh|scp|nc|ncat' "$f" && bad="$bad network-word"
-    grep -Eq 'qargi (skill|tool|packs|project|local|memory|discover|review|feature)' "$f" && bad="$bad names-a-qargi-verb"
+    # skill-authoring alone names a verb: the two read-only lints, open to a member, that check the draft it teaches
+    text=$(cat "$f"); [ "$n" != skill-authoring ] || text=$(sed -E 's/qargi (skill|tool) lint//g' "$f")
+    grep -Eq 'qargi (skill|tool|packs|project|local|memory|discover|review|feature)' <<<"$text" && bad="$bad names-a-qargi-verb"
     [ -z "$(find "$d" -type l)" ] || bad="$bad symlink"
     [ -z "$bad" ] && ok "shipped pack $n: front matter, name and wording" || no "shipped pack $n:$bad"
     fresh; out=$($DA skill import "$d" --compatible any 2>&1); rc=$?
