@@ -920,6 +920,46 @@ def research(ident, *, grant=None, verb=VERB, transport=None, budget=None, refre
     return doc, stop
 
 
+def registry_entry(ident, *, grant, verb, transport=None, budget=None, now=None, sources=None):
+    """The identity of the entry ID of a registry, read again at a gate (tool import --registry-entry): its source's entry page fetched now
+    (not from the cache) by the Run of this module, so through lib/research_fetch.py, under grant (online_grant: the member test and the audit
+    line). Returns {source, entry, id, version, repository, remote_url, needs_secret, fetched, digest, requests}: typed values only, each
+    checked against its pattern again (None when it does not match), remote_url the origin the parser kept; digest is the sha256 of the
+    canonical identity (source, entry, version, repository, remote_url, needs_secret), not of the page, which lists other entries too.
+    ValueError for an ID that is not one of a registry; Refused as research() is when the page cannot be had (the rule, the budget, or
+    research-source-unreachable); LookupError when the registry does not list the entry. One audit line closes the read."""
+    RF.require_grant(grant, verb)
+    if sources is None:
+        sources, terms = RF.load_sources()
+    else:
+        sources, terms = sources
+    sid, name = parse_id(ident, sources)
+    if sources[sid]["kind"] != "registry" or sources[sid].get("entry_kind") != "mcp":
+        raise ValueError("%s is not an entry of a registry of MCP servers (research.py sources lists the sources)" % ident)
+    now = int(time.time()) if now is None else int(now)
+    run = Run(sources, terms, verb=verb, grant=grant, transport=transport, budget=budget, refresh=True, now=now)
+    check_state()
+    try:
+        status, result, rec = run.page(sid, "entry", run.fetcher.url(sid, "entry", name=name))
+    finally:
+        PE.audit("research", "%s entry=%s read again sources=%s requests=%d" % (verb, ident, sid, run.fetcher.budget.made))
+    if status != "ok":
+        if run.refusal:
+            raise PO.Refused(*run.refusal)
+        if run.stopped:
+            raise PO.Refused("research-budget", [("verb", verb), ("limit", run.stopped), ("sections", "identity")])
+        raise PO.Refused("research-source-unreachable", [("verb", verb), ("source", sid), ("sections", "identity")])
+    matches = [e for e in result.get("entries", []) if isinstance(e, dict) and e.get("name") == name]
+    if not matches:
+        raise LookupError("the source %s lists no entry %s" % (sid, name))
+    ent = next((e for e in matches if e.get("latest") is True), matches[0])
+    values = {"source": sid, "entry": name, "version": ident_ok(ent.get("version"), VERSION_RE),
+              "repository": ident_ok(ent.get("repository"), REPOSITORY_RE), "remote_url": ident_ok(ent.get("remote_url"), ORIGIN_RE),
+              "needs_secret": ent.get("needs_secret") if isinstance(ent.get("needs_secret"), bool) else None}
+    return dict(values, id=ident, fetched=rec.get("fetched") or PE.now(now), digest=hashlib.sha256(canonical(values)).hexdigest(),
+                requests=run.fetcher.budget.made)
+
+
 # ---------------------------------------------------------------------------------------------------------------- output
 
 CLASS_NAMES = ("addresses-agent", "asks-to-run", "asks-to-approve", "token-shaped", "hidden-characters", "pipe-to-interpreter")

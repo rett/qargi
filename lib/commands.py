@@ -2293,11 +2293,24 @@ SKILL_VERBS["check"] = dict(PACK_VERBS["check"], desc=(
 COMMANDS["skill"]["verbs"] = SKILL_VERBS
 TOOL_LIST = opt("--tool-list", "the server's own tool listing, saved to a file (the JSON result of MCP tools/list): the review also judges the pack's tools by it", "FILE", "file")
 TOOL_VERBS = dict(PACK_VERBS)
-TOOL_VERBS["import"] = dict(PACK_VERBS["import"], opts=PACK_VERBS["import"]["opts"] + [TOOL_LIST],
+TOOL_VERBS["import"] = dict(PACK_VERBS["import"], opts=PACK_VERBS["import"]["opts"] + [
+    TOOL_LIST,
+    opt("--registry-entry", "the registry entry the draft FILE was written for (SOURCE:NAME, as qargi discover install prints it): the entry is read again "
+        "and its server compared with the draft's endpoint", "ID", "entry"),
+    opt("--online", "with --registry-entry: let the import read the entry from its registry (research-online-needed without it)")],
     desc=(FROM_RUN_NOTE + " With --tool-list FILE a tool that the listing does not annotate readOnlyHint true, or does not name, may not be always_allow or auto unless "
           "the pack sets write_ok; a tool annotated destructiveHint true is reported. The sha256 of the listing and what it says of each tool of the "
           "pack are kept in the pack's record (tool_list) and are part of the content hash and of the plan token. qargi reads the file and never "
-          "contacts a server."))
+          "contacts a server. "
+          "With --registry-entry ID --online it takes the draft of a registry's MCP server that qargi discover install wrote, the command that "
+          "install prints: a member's run is refused, then a call without --online (research-online-needed), then a draft with vault_ids, write_ok "
+          "or a policy other than always_ask (draft-binding, draft-write-ok, draft-policy), each before any request. The entry is then read again "
+          "from its registry (the hosts of catalog/sources.json only, audited), and the draft's endpoint must be on the server the entry gives: "
+          "the scheme, the host and the port are compared, the path is printed for you to review (another server: research-entry-mismatch). The "
+          "plan binds the entry's id, version and digest, so an entry that changes before the apply makes it stale, and the record keeps the origin "
+          "registry (source, entry, id, version, remote URL, fetch time, entry digest) as read then: an edit of the draft does not change it. A "
+          "research report given with --research must be of that entry."),
+    examples=["qargi tool import x.tool.json --registry-entry mcp-registry:io.example/x --online --compatible any"])
 TOOL_VERBS["seal"] = dict(PACK_VERBS["seal"], opts=PACK_VERBS["seal"]["opts"] + [TOOL_LIST],
     desc=(PACK_VERBS["seal"]["desc"] + " --tool-list FILE judges the tools by the server's tool listing (see tool import) and replaces what the record "
           "keeps of it; without the option the record's stands, and a tool added since then counts as not listed."))
