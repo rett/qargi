@@ -433,6 +433,8 @@ COMMANDS = {
                                "branch when missing. Refused for tracked working tree changes, colliding untracked or ignored files, or when the parking branch has commits develop lacks (they are listed; re-implement "
                                "them with an agent task based on develop, or keep them on a branch of their own). After feature finish, release finish and hotfix finish moved "
                                "develop, a main checkout on the parking branch with no tracked changes or commits of its own is fast-forwarded to develop if no untracked or ignored files collide, and one status line says why it was not. "
+                               "A develop whose tree adds or changes a path under .qargi-drafts/ against the parking branch (every path of develop when there is no parking branch yet) is refused "
+                               "by park before the branch moves (exit 1, code draft-not-mergeable) and is not followed after a finish (the status line names the paths): a draft reaches no branch that is not an agent branch. "
                                "The parking branch is never pushed or merged.")),
             "sync": verb("Merge develop into the feature (after another feature landed, before this one's checkpoint)", [("NAME", "none")], [PROJECT_OPT, RESOLVED_OPT, FLOW_UNREACHABLE_OPT],
                          desc=("With the answer release.changelog.numbered true it then checks the changelog for duplicate item numbers and warns (exit status unchanged); "

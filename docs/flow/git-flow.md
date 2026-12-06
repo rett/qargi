@@ -600,3 +600,5 @@ main checkout, refused when tracked files are dirty, a checkout would collide wi
 agent task based on develop). After `feature finish`, `release finish` and `release finish --hotfix` moved develop, a tracked-clean main
 checkout on the parking branch with no commits of its own is fast-forwarded to develop; otherwise one line says why not. The parking
 branch is never pushed or merged. Noncolliding untracked and ignored files are preserved; a collision can leave the branch behind with the generic reason `the fast-forward failed`.
+The parking branch takes no draft: a develop whose tree adds or changes a path under `.qargi-drafts/` against it is refused by
+`feature park` (`draft-not-mergeable`, exit 1, before the branch moves) and is not followed after a finish (the line names the paths).
