@@ -448,10 +448,14 @@ X -- outdated pa --online >/dev/null 2>&1
   && [ "$(jq -r '.packs["skill:demo"] | [.url, .ref] | join(" ")' "$S/packs/origin-check.json")" = "$(rec demo '.origin | [.url, .ref] | join(" ")')" ]; } \
   && ok "a check of one project's packs keeps the others' observations with their own time, each with the origin it was made of" || no "observation times: $(cat "$S/packs/origin-check.json")"
 grep -q "^behind tool issues" <<<"$("$DA" packs outdated 2>&1)" || no "setup: issues is not behind"
+"$DA" tool show issues 2>&1 | grep -q "^last origin check: behind" && ok "tool show prints the last origin check of the pack's origin" || no "show before: $("$DA" tool show issues 2>&1 | grep -i 'origin')"
 tO2=$(X -- update tool issues --set-origin "$URL2" --ref main --path tools/issues.json | tok)
 X -- update tool issues --set-origin "$URL2" --ref main --path tools/issues.json --plan "$tO2" --approved go >/dev/null 2>&1
 out=$("$DA" packs outdated 2>&1)
 { [ "$(trec issues .origin.url)" = "$URL2" ] && grep -q "^not checked tool issues: its origin changed since the last check" <<<"$out"; } \
   && ok "after the origin changed, the old observation is not reported as the pack's state" || no "changed origin read as checked: $out"
+out=$("$DA" tool show issues 2>&1)
+{ ! grep -q "^last origin check: behind" <<<"$out" && grep -q "^last origin check: none of this origin" <<<"$out"; } \
+  && ok "tool show does not print an origin check made of another origin" || no "show after set-origin: $(grep -i 'origin' <<<"$out")"
 
 exit $fail

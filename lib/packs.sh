@@ -776,7 +776,12 @@ case "$VERB" in
       else "origin: " + (($o.type // "unknown") | tostring) + (if $o.url then " " + ($o.url | tostring) else "" end) + (if $o.ref then " ref " + ($o.ref | tostring) else "" end)
       + (if $o.commit then " commit " + ($o.commit | tostring) else "" end) + (if ($o.path // "") != "" then " path " + ($o.path | tostring) else "" end) end' "$(record_of "$P")" 2>/dev/null \
       | python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import packs_check as C; sys.stdout.write("".join(C.esc(l.rstrip("\n")) + "\n" for l in sys.stdin))' "$(dirname "$(readlink -f "$0")")"
-    jq -r --arg k "$KIND:$NAME" '.packs[$k] // empty | "last origin check: \(.state) \(.detail // "")"' "$DA_STATE/packs/origin-check.json" 2>/dev/null || true
+    # the last origin check only while it was made of the origin the pack has now (its URL, ref and commit), as packs outdated reports it
+    jq -r --arg k "$KIND:$NAME" --slurpfile r "$(record_of "$P")" '(.packs[$k] // null) as $c | ($r[0].origin // {}) as $o
+      | if $c == null or ($c | type) != "object" then empty
+        elif $c.url == $o.url and $c.ref == $o.ref and $c.commit == $o.commit then "last origin check: \($c.state) \($c.detail // "") (checked \($c.checked_at // "at a time not recorded"))"
+        else "last origin check: none of this origin (the last one was made of another origin)" end' "$DA_STATE/packs/origin-check.json" 2>/dev/null \
+      | python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import packs_check as C; sys.stdout.write("".join(C.esc(l.rstrip("\n")) + "\n" for l in sys.stdin))' "$(dirname "$(readlink -f "$0")")" || true
     jq -r --arg k "$KIND:$NAME" '.links[] | select(.pack==$k) | "link: " + tostring' "$LINKS"; review "$KIND" "$P" || true;;
   seal)
     # the declaration and the server's tool listing are approved with the content: --compatible and --tool-list FILE replace them, else the record's stand;
