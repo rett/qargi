@@ -20,7 +20,7 @@
       "id": {"type": "string", "pattern": "^cap-[0-9a-f]{8}$", "description": "The id of the capability, unique in its project."},
       "project": {"type": "string", "pattern": "^[a-z][a-z0-9]{0,23}$", "description": "The stored project the capability belongs to."},
       "state": {"enum": ["open", "decided", "satisfied", "declined", "superseded"], "description": "Where the capability stands: see `about`."},
-      "need": {"type": "string", "x-text": true, "description": "The need in words, cleaned (whitespace folded, at most 300 characters, secret-looking strings redacted)."},
+      "need": {"type": "string", "x-text": true, "description": "The need in words, cleaned (whitespace folded, at most 300 characters, secret-looking strings redacted). Empty for a capability made from a noticed note until the lead writes the words (`capability need TEXT --from-noticed NOTE`); `capability brief` refuses while it is empty."},
       "terms": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9-]{1,40}$"}, "description": "The typed search terms: at most six, letters, digits and hyphens. Empty when none were given."},
       "roles": {"type": "array", "items": {"type": "string"}, "description": "The roles that need the capability."},
       "kind_wanted": {"enum": ["skill", "mcp", "package", "agent-tool", null], "description": "The kind of answer asked for; null when the need named none."},
