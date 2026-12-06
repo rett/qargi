@@ -131,6 +131,9 @@ mkdir -p "$R4/clone/.qargi-drafts/skills/linked" "$R4/clone/.qargi-drafts/skills
 printf '%b' "${SKILL_MD//demo/linked}" > "$R4/clone/.qargi-drafts/skills/linked/SKILL.md"; ln -s SKILL.md "$R4/clone/.qargi-drafts/skills/linked/also.md"
 printf '%b' "${SKILL_MD//demo/hard}" > "$R4/clone/.qargi-drafts/skills/hard/SKILL.md"
 echo "committed text" > "$T/outside.txt"; ln "$T/outside.txt" "$R4/clone/.qargi-drafts/skills/hard/notes.md"
+# and a draft directory that holds two names of one file of its own, before the commit
+mkdir -p "$R4/clone/.qargi-drafts/skills/twin"; printf '%b' "${SKILL_MD//demo/twin}" > "$R4/clone/.qargi-drafts/skills/twin/SKILL.md"
+echo "twin text" > "$R4/clone/.qargi-drafts/skills/twin/notes.md"; ln "$R4/clone/.qargi-drafts/skills/twin/notes.md" "$R4/clone/.qargi-drafts/skills/twin/copy.md"
 draft "$R4" && apply "$R4" || no "setup: the hostile run was not applied"
 
 # --- refusals before anything is read
@@ -268,5 +271,17 @@ out=$(IMP skill "$R4" .qargi-drafts/skills/hard 2>&1); rc=$?; t=$(tok <<<"$out")
 IMP skill "$R4" .qargi-drafts/skills/hard --plan "$t" --approved go >/dev/null 2>&1
 [ "$(cat "$(lib_skill hard)/notes.md" 2>&1)" = "committed text" ] \
   && ok "a file that was a hard link in the clone is the committed blob: no second name is followed, the outside file is not read" || no "hard link: $(cat "$(lib_skill hard)/notes.md" 2>&1)"
+# What is refused and what is not. A hard link on the producer's side is NOT refused: the import reads the committed tree, and a git tree cannot hold a
+# hard link (it records each name as an entry of its own, with the blob's mode), so by the time the draft is read the second name is gone. The two
+# cases here, a name that was linked to a file outside the clone (above) and two names of one file inside the draft directory (below), are taken in as
+# regular files with the committed text, each with one link, and nothing outside is read or written. What IS refused is what a tree can hold that
+# reads another file: a symbolic link, a gitlink or any entry that is not a regular file or a directory (import-tree-entry, the case above); and a
+# pack in the library that gains a second name for a file is refused by the seal (tests/test_packs.sh), so the library never keeps one.
+out=$(IMP skill "$R4" .qargi-drafts/skills/twin 2>&1); rc=$?; t=$(tok <<<"$out")
+IMP skill "$R4" .qargi-drafts/skills/twin --plan "$t" --approved go >/dev/null 2>&1; d=$(lib_skill twin)
+{ [ $rc = 0 ] && [ -n "$t" ] && [ "$(cat "$d/notes.md" 2>&1)" = "twin text" ] && [ "$(cat "$d/copy.md" 2>&1)" = "twin text" ] \
+  && [ "$(stat -c %h "$d/notes.md" 2>&1)" = 1 ] && [ "$(stat -c %h "$d/copy.md" 2>&1)" = 1 ] && [ "$(stat -c %i "$d/notes.md")" != "$(stat -c %i "$d/copy.md")" ]; } \
+  && ok "two names of one file in a draft directory reach the library as two regular files, each with one link: a hard link is not refused, it does not survive the commit" \
+  || no "twin hard link (rc=$rc): $out; $(stat -c '%n %h %i' "$d"/*.md 2>&1)"
 
 exit $fail
