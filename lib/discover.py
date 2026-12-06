@@ -215,6 +215,13 @@ def F(name):
     return "--" + name
 
 
+def value_of(args, i, verb):
+    """The value of the option args[i]: a usage error (exit 2) when the option is the last word and has none."""
+    if i + 1 >= len(args):
+        die("%s needs a value (qargi help %s)" % (args[i], verb), 2)
+    return args[i + 1]
+
+
 def jload(path, default):
     try:
         with open(path) as f:
@@ -711,8 +718,8 @@ def cmd_search(args, transport=None):
     i = 0
     while i < len(args):
         a = args[i]
-        if a == F("kind"): kind = args[i + 1]; i += 2
-        elif a == F("role"): role = args[i + 1]; i += 2
+        if a == F("kind"): kind = value_of(args, i, "discover search"); i += 2
+        elif a == F("role"): role = value_of(args, i, "discover search"); i += 2
         elif a == F("online"): online = True; i += 1
         elif a == F("dry-run"): dry = True; i += 1
         elif a == F("json"): as_json = True; i += 1
@@ -767,7 +774,7 @@ def cmd_recommend(args):
     i = 0
     while i < len(args):
         a = args[i]
-        if a == F("role"): role = args[i + 1]; i += 2
+        if a == F("role"): role = value_of(args, i, "discover recommend"); i += 2
         elif a == F("json"): as_json = True; i += 1
         elif a.startswith("-"): die("unknown option %s (qargi help discover recommend)" % a, 2)
         else: project = a; i += 1
@@ -952,7 +959,7 @@ def cmd_install(args, transport=None):
     i = 0
     while i < len(args):
         a = args[i]
-        if a in (F("scope"), F("project"), F("role"), F("compatible"), F("research"), F("capability")): opts[a[2:]] = args[i + 1]; i += 2
+        if a in (F("scope"), F("project"), F("role"), F("compatible"), F("research"), F("capability")): opts[a[2:]] = value_of(args, i, "discover install"); i += 2
         elif a == F("dry-run"): dry = True; i += 1
         elif a == F("online"): online = True; i += 1
         elif a.startswith("-"): die("unknown option %s (qargi help discover install)" % a, 2)
@@ -1087,14 +1094,18 @@ def norm_url(u):
 
 
 def research_mismatch(e, doc):
-    """The labels of what the identity of a research report says otherwise than the entry: for an online entry its source and its name; for
+    """The labels of what the identity of a research report says otherwise than the entry: for an online entry its source, its name and, where both
+    give one, its version; for
     another entry the pack name (the last part of the report's entry name) and, where both give one, the repository of a skill or the origin
     of an MCP server's endpoint. An MCP server of the catalog is imported without --registry-entry, so it has no entry id to hold a report's
     entry to, and its server alone cannot tell two entries of that server apart: a report that names an entry is not of it (entry), as the
     import's gate refuses it too. Empty when the report describes the entry."""
     ident = doc.get("identity") if isinstance(doc.get("identity"), dict) else {}
     if e.get("online"):
-        return [k for k, want in (("source", e["source"]), ("entry", e["name"])) if ident.get(k) != want]
+        moved = [k for k, want in (("source", e["source"]), ("entry", e["name"])) if ident.get(k) != want]
+        if e.get("version") and ident.get("version") and ident["version"] != e["version"]:
+            moved.append("version")
+        return moved
     inst = e.get("install") or {}
     moved = []
     entry = ident.get("entry") if isinstance(ident.get("entry"), str) else ""

@@ -104,6 +104,17 @@ h0=$(git -C "$U" rev-parse release/0.3.0)
 t=$($REL push 0.3.0 | tok); out=$(PATH=$T/shim:$PATH $REL push 0.3.0 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc != 0 ] && grep -q "would change the tree" <<<"$out" && [ "$(git -C "$U" rev-parse release/0.3.0)" = "$h0" ] && ! git -C "$T/un.git" rev-parse -q --verify refs/heads/release/0.3.0 >/dev/null && ok "a join that changes the tree is refused: nothing moved, nothing pushed" || no "tree check: rc=$rc $out"
 [ -z "$(find "$T/s" -maxdepth 1 -name 'release-wt.*')" ] && ok "no temporary worktree is left" || no "left: $(find "$T/s" -maxdepth 1 -name 'release-wt.*')"
+# a join edited to carry a draft (.qargi-drafts/) is held to the draft rule of every merge into a branch that is not an agent branch: refused by name
+cat > "$shim" <<G
+#!/usr/bin/env bash
+"$realgit" "\$@" || exit \$?
+case " \$* " in *" -s ours "*) d=\$2; mkdir -p "\$d/.qargi-drafts/skills/j"; echo draft > "\$d/.qargi-drafts/skills/j/SKILL.md"; "$realgit" -C "\$d" add -A; "$realgit" -C "\$d" commit -q --amend --no-edit;; esac
+G
+t=$($REL push 0.3.0 | tok); out=$(PATH=$T/shim:$PATH $REL push 0.3.0 --plan "$t" --approved go 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q 'refused \[draft-not-mergeable\] release push: master adds .qargi-drafts/skills/j/SKILL.md under .qargi-drafts/; nothing was merged' <<<"$out" \
+  && [ "$(git -C "$U" rev-parse release/0.3.0)" = "$h0" ] && ! git -C "$T/un.git" rev-parse -q --verify refs/heads/release/0.3.0 >/dev/null \
+  && [ -z "$(find "$T/s" -maxdepth 1 -name 'release-wt.*')" ]; } \
+  && ok "a join that carries a draft is refused draft-not-mergeable: nothing moved, nothing pushed, no worktree left" || no "draft join: rc=$rc $out"
 
 # --- the join uses the master the plan showed, not the one there is when it is made
 m3=$(git -C "$U" rev-parse master); h0=$(git -C "$U" rev-parse release/0.3.0)

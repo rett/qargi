@@ -115,7 +115,7 @@ WAIVE_ENV_OPT = opt("--waive-environment", "run once without these parts of veri
 VERIFY_ENV_ANSWER = ("verify.environment (an object, or null for off) is the environment the whole-suite runs of feature verify and release verify start under: "
                      "fds (close or ci-like), ci_fds, cpu_quota (null, max or N%), env_pass (names taken from the caller) and env_set (names and values); an invalid declaration refuses with verify-env-invalid and the line that is wrong. "
                      "qargi keeps the declaration it last accepted in the state, apart from the answers. A first declaration, and a lower cpu_quota (from null, from max, or from a higher N%), apply at once; "
-                     "every other change (removal, a higher quota, any change of fds, ci_fds, env_pass or env_set) loosens the environment and refuses with verify-env-change-unapproved and a plan token: "
+                     "every other change (removal, a higher quota, any change of fds, ci_fds, env_pass or env_set) loosens the environment and refuses with verify-env-change-unapproved and a plan token (the last line of its standard output, which --json reads): "
                      "the same command with --plan TOKEN --approved WORDS (the owner's words) applies it and writes the audit line project:verify-environment-loosened. "
                      "A member's guard refuses it, and a member run refuses it with exit 2: the token is printed to whoever asks, so the owner's words are the only approval.")
 VERIFY_ENV_UNSET = ("Removing verify.environment (or verify) turns the environment off, which loosens it: it refuses with verify-env-change-unapproved and a plan token unless --plan TOKEN --approved WORDS is given "
@@ -436,7 +436,8 @@ COMMANDS = {
                                "The parking branch is never pushed or merged.")),
             "sync": verb("Merge develop into the feature (after another feature landed, before this one's checkpoint)", [("NAME", "none")], [PROJECT_OPT, RESOLVED_OPT, FLOW_UNREACHABLE_OPT],
                          desc=("With the answer release.changelog.numbered true it then checks the changelog for duplicate item numbers and warns (exit status unchanged); "
-                               "feature finish refuses them. See qargi changelog. " + FLOW_UNREACHABLE_NOTE)),
+                               "feature finish refuses them. See qargi changelog. A merge whose tree adds or changes a path under .qargi-drafts/ against the feature "
+                               "(a conflict resolved by hand with --resolved included) is refused (exit 1, code draft-not-mergeable) and the feature does not move. " + FLOW_UNREACHABLE_NOTE)),
             "merge": verb("Merge a verified task branch into feature/NAME with --no-ff", [("NAME", "none"), ("BRANCH", "branch")], [PROJECT_OPT, PLAN, APPROVED, RESOLVED_OPT, FLOW_UNREACHABLE_OPT],
                           desc=("NAME may be a detached long-lived branch of the answers (repo.detached) instead of a feature: BRANCH must then be an agent/* branch, "
                                 "and the merge, local only, prints a plan and token like a merge into develop (--plan, --approved). A detached branch never meets develop, master, "
@@ -663,7 +664,8 @@ COMMANDS = {
                          desc=("Refused when the branch has commits of its own (not a fast-forward): it carries the upstream line only. Creates the branch at the upstream tip "
                                "when it does not exist yet. The move is journaled; nothing is pushed and nothing is merged into develop: the next step is printed. With "
                                "upstream.overlay_check set, the command then runs on a trial merge of the branch into develop in a temporary worktree (the fast-forward "
-                               "stands either way; a failure or a merge conflict exits 1)."),
+                               "stands either way; a failure or a merge conflict exits 1). An upstream line that adds or changes a path under .qargi-drafts/ against the branch (every path when the "
+                               "branch is made anew) is refused (exit 1, code draft-not-mergeable), before the plan and again with a token, and the branch does not move."),
                          examples=["qargi upstream sync", "qargi upstream sync --plan TOKEN --approved \"yes, take the upstream commits\""]),
         },
     },
@@ -1001,7 +1003,8 @@ COMMANDS = {
                               "When master and the branch share no history (no merge base: git would refuse to merge unrelated histories, as with a master that is one parentless snapshot commit) "
                               "the plan has the line 'join the history of master': once approved, master is merged into the branch with -s ours --allow-unrelated-histories, in a temporary worktree, "
                               "as a new commit after the version bump and before the push, so CI runs on the joined head and release finish is an ordinary --no-ff merge. The tree of the branch must be the same "
-                              "before and after (checked, with the parents of the commit); otherwise nothing moves and nothing is pushed. The plan token covers the join and master's head. "
+                              "before and after (checked, with the parents of the commit); otherwise nothing moves and nothing is pushed, and a join whose tree adds or changes a path under .qargi-drafts/ "
+                              "is refused first by name (exit 1, code draft-not-mergeable). The plan token covers the join and master's head. "
                               "A branch that is checked out in a worktree with uncommitted changes is refused for the join. "
                               "When the project's answer release.changelog.fragments is set and the directory at the head of the branch still holds a fragment, or the section of VERSION in CHANGELOG.md has no notes, is missing, "
                               "or CHANGELOG.md is missing, it refuses with release-fragments-unfolded: fold them in the fix worktree, commit, then qargi release fix VERSION --record. "
@@ -2564,6 +2567,7 @@ ACTOR_OPTS = {
     ("discover", "search"): ("--online",),                                               # it fetches from outside hosts (the research grant is the lead's)
     ("discover", "show"): ("--online",),
     ("packs", "outdated"): ("--online",),                                                # it asks each origin for its ref (the lead's, audited)
+    ("packs", "check"): ("--archive-unmanaged",),                                        # its plan and apply move files out of a checkout
 }
 ACTOR_ANY_OPTS = ("--approved", "--push")
 
@@ -2577,7 +2581,7 @@ TOPICS = {
         "before it changes anything (exit 2, \"a coordinator does not ...; the lead runs it\"): feature start, sync, merge, park and finish; every release verb but plan and status; "
         "branch prune; every verb or option that pushes; any command line with --approved; marshal claim, set, renew, release, take, takeover, finish, enable, disable, key, signers, "
         "resign and forget, and handoff --write; upgrade, install, export and import; the verbs of project, provider, packs, skill, tool, memory, canon, agent, instances, "
-        "cloud and env that change stored configuration; local close, report, clean --discard, --applied, --stale and --orphans; review save and apply; discover search and show and packs outdated with --online, which reach outside hosts; "
+        "cloud and env that change stored configuration; local close, report, clean --discard, --applied, --stale and --orphans; review save and apply; discover search and show and packs outdated with --online, which reach outside hosts; packs check with --archive-unmanaged, which plans and makes a move of files out of a checkout; "
         "packs load, which writes the verified copies of the packs in the state.",
         "Allowed: the verbs that only read, local prepare, run, verify and clean RUN, local list, review check, feature status and verify, marshal check and status, role card, backlog list and graph, flow plan, history, suite status, plan show, "
         "lead usage, provider notes and doctor. It is narrowed by feature: local prepare needs --base feature/<the label's feature>; a local or review verb that names a run is "
@@ -2656,8 +2660,8 @@ TOPICS = {
         "packs check with --archive-unmanaged; and any verb given --online, also abbreviated or with a value (discover search, discover show and packs outdated are open without it, but not with a word the guard "
         "cannot read or through xargs). Run by name it refuses lib/capability.py (but for list and show), research.py, research_fetch.py, packs_origin.py, packs_txn.py, packs_run_draft.py, checkout_exclude.py and "
         "packs_audit.py archive-plan and archive-apply. skill lint, tool lint, capability list and show, packs outdated without --online and packs_audit.py inventory stay open.",
-        "It refuses writes in CONF/packs/.txn and .lock (the library's transaction), STATE/capabilities, STATE/research (cache, reports, fetch log, quotes), STATE/packs (origin check, verified copies) and "
-        "STATE/backups/checkout. A member is never handed research quote text: a read of STATE/research/quotes, reports or cache (the Read tool, Grep, a command that names a file there, or a search that starts at or above "
+        "It refuses writes in CONF/packs/.txn and .lock (the library's transaction), STATE/capabilities, STATE/research (cache, reports, fetch log, quotes), STATE/packs (origin check, verified copies), "
+        "STATE/backups/checkout and STATE/plans. A member is never handed research quote text: a read of STATE/research/quotes, reports or cache (the Read tool, Grep, a command that names a file there, or a search that starts at or above "
         "those directories) is refused as a read of the signing key is; ls, stat, test and cd stay allowed, and so does research/fetch.log. Ask the lead for signals, flags and counts, never for the text.",
         "It refuses writes in the pack library, credentials, the install record, the runtime's skills, agents and plugin directories, the installed copy, "
         "the state's render, providers, marshal, feature and saved-run directories, its ref journal, the memory tiers, ~/.config/anthropic, and the "

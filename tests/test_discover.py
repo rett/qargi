@@ -332,6 +332,20 @@ class Compatible(Env):
         self.assertNotIn("(have)", row())
 
 
+class OptionValue(Env):
+    """An option that takes a value, given last with none, is a usage error (exit 2) of the verb, never a traceback."""
+    def test_an_option_given_last_without_its_value_is_a_usage_error(self):
+        calls = [["search", "pdf", "--kind"], ["search", "pdf", "--role"], ["recommend", "alpha", "--role"]]
+        calls += [["install", "skill-demo", "--dry-run", o] for o in ("--scope", "--project", "--role", "--compatible", "--research", "--capability")]
+        for args in calls:
+            with self.subTest(args=args):
+                r = self.q(args)
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertIn("qargi: %s needs a value (qargi help discover %s)" % (args[-1], args[0]), r.stderr)
+                self.assertNotIn("Traceback", r.stderr)
+                self.assertEqual(r.stdout, "")
+
+
 class Show(Env):
     def test_show_prints_risk_and_install_data(self):
         r = self.q(["show", "mcp-demo"])
@@ -594,6 +608,20 @@ class ResearchAtInstall(Env):
         r = self.q(["install", "mcp-demo", "--research", other], answers=["y"])
         self.assert_mismatch(r, "entry")
         self.assertFalse(os.path.exists(os.path.join(self.t, "demo-mcp.tool.json")))
+
+    def test_a_report_of_another_version_of_an_online_entry_stops_the_install(self):
+        """An online entry and a report that both give a version must give the same one: the registry moved on since the report (differs: version)."""
+        d = self.report_of(ONLINE_ID)
+        path = os.path.join(self.t, "fake_transport.py")
+        text = self.rd(path)
+        self.assertIn('"version": "1.2.0"', text)
+        self.w(path, text.replace('"version": "1.2.0"', '"version": "1.3.0"'))
+        shutil.rmtree(os.path.join(self.state, "research", "cache"), ignore_errors=True)    # the entry is read again, not from the page the report read
+        r = self.qd(["install", ONLINE_ID, "--online", "--research", d], answers=["y"])
+        self.assert_mismatch(r, "version")
+        self.assertFalse(os.path.exists(os.path.join(self.t, "io-example-weather.tool.json")))
+        r = self.qd(["install", ONLINE_ID, "--dry-run", "--research", d])
+        self.assert_mismatch(r, "version")
 
     def test_the_import_gets_the_report_and_checks_it_again(self):
         """A report of an index entry named like the catalog's skill passes discover's check (the pack name); the import checks the

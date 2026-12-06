@@ -571,6 +571,8 @@ case $verb in
     detached_mix develop "$BR"
     need_free_wt "$BR"
     merge_step "$h" refs/heads/develop "feature-$NAME_ARG-sync" "Merge branch 'develop' into $BR"
+    # the merge as built (a conflict resolution included) carries no draft into the feature, before the ref moves
+    merge_draft_gate "$h" "$MERGED" "feature sync" develop "feature-$NAME_ARG-sync"
     g update-ref "refs/heads/$BR" "$MERGED" "$h" || die "could not move $BR (it changed meanwhile)"
     wt_follow "$BR" "$MERGED"
     journal_ref "$REPO" "refs/heads/$BR" "$h" "$MERGED" feature:sync

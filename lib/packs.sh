@@ -212,12 +212,6 @@ lib_lock() {
   flock 7 || fail "cannot lock $PACKS/.lock"
   python3 -I "$TXNPY" recover --held --packs "$PACKS" --state "$DA_STATE" --conf "$DA_CONF" || exit $?
 }
-# lock_ok FD PATH: the lock opened on FD (for appending: an open never truncates it) is a regular file of this user with one name, else the verb ends
-lock_ok() {
-  local st; st=$(stat -L -c '%F|%u|%h' "/proc/self/fd/$1" 2>/dev/null) || fail "cannot read the lock $2; nothing was done"
-  case $st in "regular file|$(id -u)|1"|"regular empty file|$(id -u)|1") ;;
-    *) fail "the lock $2 is not a regular file of this user with one name; nothing was done";; esac
-}
 phash() { python3 -I "$CHECKPY" hash "$1"; }   # the content hash of a library pack, as its record binds it (lib/packs_check.py)
 
 # The provider of a project serves a verb only when its descriptor says so (lib/provider.py layout, require-skills): a null layout
@@ -600,8 +594,13 @@ if [ "$KIND" = packs ]; then
         # each pack with the approved hash of the generation rendered, for the apply record of packs apply (qargi capability close reads it)
         if [ "$k" = skill ]; then h=$(jq -r '.sha256 // ""' "$SNAP/$n/.pack.json"); else h=$(jq -r '.sha256 // ""' "$SNAP/$n.pack.json"); fi
         printf '%s\t%s\t%s\n' "$k" "$n" "$h" >> "$OUT/packs.tsv"
-        if [ "$k" = skill ]; then cp -r "$SNAP/$n" "$OUT/skills/$n"; rm -f "$OUT/skills/$n/.pack.json"; echo "$n" >> "$OUT/custom_skills.txt"
-        else jq -c --slurpfile t "$SNAP/$n.json" '. + $t' "$OUT/mcp.json" > "$OUT/mcp.json.tmp" && mv "$OUT/mcp.json.tmp" "$OUT/mcp.json"; fi
+        if [ "$k" = skill ]; then
+          cp -r "$SNAP/$n" "$OUT/skills/$n" && rm -f "$OUT/skills/$n/.pack.json" || fail "could not copy skill $n into the render $OUT; the render is incomplete, do not upload it"
+          echo "$n" >> "$OUT/custom_skills.txt" || fail "could not write $OUT/custom_skills.txt; the render is incomplete, do not upload it"
+        else
+          { jq -c --slurpfile t "$SNAP/$n.json" '. + $t' "$OUT/mcp.json" > "$OUT/mcp.json.tmp" && mv "$OUT/mcp.json.tmp" "$OUT/mcp.json"; } \
+            || fail "could not add tool $n to the render $OUT; the render is incomplete, do not upload it"
+        fi
       done
       # The lead's GitHub tool, when the project grants a cloud push: a fixed allowlist, read tools and
       # branch/commit/pull-request writes unattended, merges asked of the person, nothing destructive.

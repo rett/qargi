@@ -2196,6 +2196,30 @@ class Capabilities(HookCase):
         self.allowed(["cat %s/p/a1/record.json" % b, "ls -la to-backups/p", "find %s -type f" % b, "echo x > %s/backups-other" % self.state,
                       "mkdir -p %s/backups/other" % self.state])
 
+    def test_the_stored_plans_are_protected_for_writes_and_readable(self):
+        """STATE/plans/TOKEN.json is the record of a plan a verb printed a token for: qargi plan show prints it, and a refusal of a stale token reads it to
+        name what moved. A member must not plant, change or remove one; reading it stays allowed."""
+        p = os.path.join(self.state, "plans")
+        os.makedirs(p)
+        with open(os.path.join(p, "0123456789ab.json"), "w") as fh:
+            fh.write("{}\n")
+        os.symlink(p, os.path.join(self.clone, "to-plans"))
+        for f in (os.path.join(p, "0123456789ab.json"), os.path.join(p, "ba9876543210.json"), "to-plans/new.json"):
+            for tool, key in (("Edit", "file_path"), ("Write", "file_path"), ("NotebookEdit", "notebook_path")):
+                for cls in ((), ("--class", "read-only")):
+                    res = self.hook(list(cls), {"tool_name": tool, "tool_input": {key: f}, "cwd": self.clone}, self.env())
+                    self.assertEqual(res.returncode, 2, (tool, f, cls, res.stderr))
+                    self.assertIn("stored plans", res.stderr, (tool, f))
+        self.refused(["echo x > %s/0123456789ab.json" % p, "echo x >> $QARGI_STATE/plans/0123456789ab.json", "printf x | tee %s/x.json" % p, "cp a.txt %s/x.json" % p,
+                      "mv a.txt %s/x.json" % p, "ln -s /x %s/x.json" % p, "rm -f %s/0123456789ab.json" % p, "touch %s/x.json" % p, "echo x > to-plans/x.json",
+                      "rm -rf %s" % p, "mkdir -p %s/sub" % p, "cd %s && echo x > y.json" % p, "bash -c 'echo x > %s/x.json'" % p], "stored plans")
+        for root, env in ((os.path.join(self.home, ".qargi", "state"), {"QARGI_STATE": None}),
+                          (os.path.join(self.t, "alternate", "state"), {"QARGI_STATE": None, "QARGI_HOME": os.path.join(self.t, "alternate")})):
+            res = self.call("Write", {"file_path": os.path.join(root, "plans", "new.json")}, **env)
+            self.assertEqual(res.returncode, 2, (root, res.stderr))
+        self.allowed(["cat %s/0123456789ab.json" % p, "ls -la to-plans", "find %s -type f" % p, "echo x > %s/plans-notes.md" % self.state,
+                      "mkdir -p %s/plansx" % self.state])
+
     def test_the_research_reports_and_cache_that_hold_quote_text_are_never_read(self):
         """lib/research.py keeps the bounded quotes, text and all, in each report (research/reports/DIGEST.json) and in the cache of the pages (research/cache/KEY.json):
         a read of either is a read of quote text, refused as one below research/quotes is. The fetch log beside them holds no quote and stays readable."""

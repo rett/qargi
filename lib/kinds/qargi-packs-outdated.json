@@ -6,7 +6,7 @@
   "since": "0.3.21",
   "stream": "stdout",
   "verbs": ["packs outdated --json"],
-  "about": "Whether the packs of the library are behind their origin, as `qargi packs outdated --json` prints it: the last result of an online check with its age (`--online` asks the origins first). One row for each pack, with one state: `current`, `behind`, `ref-gone`, `origin-unreachable`, `origin-refused`, `local-fork`, `drift`, `origin-unknown`, `origin-none` (nothing to fetch again: made here, taken from a directory or a run's draft), `origin-baseline` (shipped with qargi), `origin-registry` or `not-checked`; the list is open, and a reader treats a state it does not know as one that needs a look. `advisories` is empty: no advisory source is asked. `checked_at` is the oldest online observation shown and `age_seconds` its age; both are null when no observation is shown.",
+  "about": "Whether the packs of the library are behind their origin, as `qargi packs outdated --json` prints it: the last result of an online check with its age (`--online` asks the origins first). One row for each pack, with one state: `current`, `behind`, `ref-gone`, `origin-unreachable`, `origin-refused`, `local-fork`, `drift`, `origin-unknown`, `restored` (brought back by `qargi import`: its origin is not contacted until `--set-origin` confirms one), `origin-none` (nothing to fetch again: made here, taken from a directory or a run's draft), `origin-baseline` (shipped with qargi), `origin-registry` or `not-checked`; the list is open, and a reader treats a state it does not know as one that needs a look. `advisories` is empty: no advisory source is asked. `checked_at` is the oldest online observation shown and `age_seconds` its age; both are null when no observation is shown.",
   "writes": {
     "packs outdated --json": [
       {"target": "qargi-setup", "when": "the first load of qargi makes the directories and files of its setup that are missing, and the first run of a packs verb makes the packs library"}
@@ -30,7 +30,7 @@
         "properties": {
           "name": {"type": "string"},
           "pack_kind": {"enum": ["skill", "tool"]},
-          "state": {"enum": ["current", "behind", "ref-gone", "origin-unreachable", "origin-refused", "local-fork", "drift", "origin-unknown", "origin-none", "origin-baseline", "origin-registry", "not-checked"], "x-open": true},
+          "state": {"enum": ["current", "behind", "ref-gone", "origin-unreachable", "origin-refused", "local-fork", "drift", "origin-unknown", "restored", "origin-none", "origin-baseline", "origin-registry", "not-checked"], "x-open": true},
           "advisories": {"type": "array", "items": {"$ref": "#/$defs/advisory"}, "description": "Empty when none was found or the pack has no repository."}
         }
       },

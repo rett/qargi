@@ -236,6 +236,10 @@ jq --arg h "$(phash "$PK/skills/kept")" '.sha256 = $h' "$PK/skills/kept/.pack.js
 out=$("$DA" packs outdated 2>&1)
 grep -q "^restored skill kept: restored from an archive, not contacted until confirmed: qargi skill update kept --set-origin URL --ref REF (the archive's origin, a hint only: $URL3)$" <<<"$out" \
   && ok "outdated calls it restored offline, with the archive's origin as a hint" || no "restored outdated: $out"
+python3 -I "$ROOT/lib/packs_txn.py" outdated --json --packs "$PK" --state "$S" > "$T/odr.json"
+{ jq -e '.packs[] | select(.name == "kept") | .state == "restored"' "$T/odr.json" >/dev/null \
+  && python3 -I "$ROOT/lib/jsonkind.py" validate qargi-packs-outdated "$T/odr.json" >/dev/null 2>&1; } \
+  && ok "outdated --json names the restored state, one of the kind's states" || no "restored outdated json: $(head -c 400 "$T/odr.json")"
 : > "$T/calls"; out=$(X --calls "$T/calls" -- outdated --online 2>&1)
 { grep -q "^restored skill kept: " <<<"$out" && ! grep -qF "$URL3" "$T/calls"; } && ok "outdated --online asks no request of a restored origin" || no "restored online: $out / $(cat "$T/calls")"
 out=$(X -- update skill kept --set-origin "$URL" --ref main --path skills/legacy 2>&1); tR=$(tok <<<"$out")
@@ -535,6 +539,41 @@ if [ -n "$vg" ] && [ -f "$vg/scripts/run.sh" ]; then
   cmp -s "$vg/scripts/run.sh" "$T/run.approved" && ok "an edit of the library after the load does not reach the files it pointed at" || no "the load's files changed with the library"
   cp "$T/run.approved" "$PK/skills/demo/scripts/run.sh"
 fi
+# the old verified generations a snapshot removes are its own pack's: a pack whose name begins like it (demo-x) keeps its own
+VR=$S/packs/verified; mkdir -p "$VR/skill-demo-x-0123456789abcdef" "$VR/skill-demo-fedcba9876543210"
+echo keep > "$VR/skill-demo-x-0123456789abcdef/f"; touch -d '30 days ago' "$VR/skill-demo-x-0123456789abcdef" "$VR/skill-demo-fedcba9876543210"
+python3 -I "$ROOT/lib/packs_txn.py" snapshot skill demo --packs "$PK" --state "$S" --verb "packs load" >/dev/null 2>&1
+{ [ -f "$VR/skill-demo-x-0123456789abcdef/f" ] && [ ! -e "$VR/skill-demo-fedcba9876543210" ]; } \
+  && ok "a snapshot removes the old generations of its own pack, never those of a pack whose name begins like it" || no "snapshot cleanup: $(ls "$VR")"
+# two first snapshots of one pack at once: the second meets the generation the first published under the same name; it uses it when it verifies,
+# and refuses cleanly (exit 1, no traceback) when it does not
+race() { python3 -I -c 'import os, shutil, sys
+sys.path.insert(0, sys.argv[1])
+import packs_txn as T
+real, how = os.rename, sys.argv[2]
+def rename(a, b, *k, **kw):
+    if os.path.basename(a).startswith(".scratch.") and not os.path.lexists(b):
+        shutil.copytree(a, b, symlinks=True)
+        if how == "broken":
+            open(os.path.join(b, "extra"), "w").close()
+    return real(a, b, *k, **kw)
+os.rename = rename
+sys.exit(T.main(sys.argv[3:]))' "$ROOT/lib" "$1" snapshot skill demo --packs "$PK" --state "$S" --verb "packs load"; }
+rm -rf "$VR"/skill-demo-*
+out=$(race good 2>&1); rc=$?
+{ [ $rc = 0 ] && [ "$out" = "$(ls -d "$VR"/skill-demo-*)" ] && ! compgen -G "$VR/.scratch.*" >/dev/null; } \
+  && ok "a second first snapshot of a pack uses the generation the first published" || no "snapshot race (rc=$rc): $out"
+rm -rf "$VR"/skill-demo-*
+out=$(race broken 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "^qargi: attached pack skill:demo: its verified generation could not be published at " <<<"$out" && ! grep -q Traceback <<<"$out" \
+  && ! compgen -G "$VR/.scratch.*" >/dev/null; } && ok "and one that does not verify is refused cleanly, its scratch copy removed" || no "snapshot race, broken (rc=$rc): $out"
+rm -rf "$VR"/skill-demo-*
+# the cloud render checks its copy of each skill: a copy that fails ends the render (exit 1), the skill not listed as rendered
+"$DA" packs render dl build "$T/rout0" >/dev/null 2>&1; grep -qx demo "$T/rout0/custom_skills.txt" 2>/dev/null || no "setup: the render of dl has no skill demo"
+mkdir -p "$T/cpfail"; printf '#!/bin/sh\ncase "$*" in *skills/demo*) echo "cp: failed" >&2; exit 1;; esac\nexec %s "$@"\n' "$(command -v cp)" > "$T/cpfail/cp"; chmod +x "$T/cpfail/cp"
+out=$(PATH=$T/cpfail:$PATH "$DA" packs render dl build "$T/rout" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "could not copy skill demo into the render" <<<"$out" && ! grep -qx demo "$T/rout/custom_skills.txt" 2>/dev/null; } \
+  && ok "a skill the cloud render could not copy ends the render (exit 1), not listed as rendered" || no "render cp (rc=$rc): $out"
 
 # --- 17. outdated keeps each observation with the origin it was made of and its own time
 jq '.links += [{"pack":"tool:issues","scope":"project","project":"pa"}]' "$PK/links.json" > "$T/links.tmp" && cp "$T/links.tmp" "$PK/links.json"

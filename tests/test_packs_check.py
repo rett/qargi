@@ -1297,6 +1297,15 @@ class ReviewParity(unittest.TestCase):
         self.assertIn("the pack's origin is not recorded", [ln for ln in got if ln.startswith("FAIL")][0])
         plain = os.path.join(lib, "tools", "tool-plain.json")
         self.assertEqual((C.review("tool", plain, origin="registry")[1], C.review("tool", plain, origin="created")[1]), (1, 0))
+        # a created origin that came back through qargi import (marked restored) was confirmed by nobody here: it earns no exception
+        back = os.path.join(self.fx.dir, "restored", "tools")
+        os.makedirs(back, exist_ok=True)
+        shutil.copy(os.path.join(lib, "tools", "tool-created.json"), os.path.join(back, "tool-created.json"))
+        rec = jload(C.record_of(os.path.join(lib, "tools", "tool-created.json")))
+        put(C.record_of(os.path.join(back, "tool-created.json")), json.dumps(dict(rec, origin={"type": "created", "restored": True})))
+        text, rc = C.review("tool", os.path.join(back, "tool-created.json"))
+        self.assertEqual((C.origin_of(os.path.join(back, "tool-created.json")), rc), ("restored", 1), text)
+        self.assertIn("the pack's origin is restored and no tool listing is recorded", text)
         # an import stages the pack under another directory name: the name of the pack is given
         stage = os.path.join(self.fx.dir, "stage")
         shutil.copytree(os.path.join(lib, "skills", "plain-skill"), stage)

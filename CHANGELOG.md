@@ -18,6 +18,21 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - A research report that names an entry is refused for a tool imported or updated without `--registry-entry` (`research-entry-mismatch`, moved `entry`), and for a catalog MCP server at `qargi discover install --research`: the tool has no entry id to compare and its server alone cannot tell two entries of one server apart; a report that names no entry keeps the server rule.
+- A tool pack whose record came back through `qargi import` with a `created` origin (marked `restored`) no longer skips the `tool-unlisted-unattended` check: its review names the origin restored and asks for a tool listing. The `qargi-packs-outdated` kind lists the `restored` state `packs outdated --json` prints.
+- The refusal catalogue names every verb that raises `checkout-tracked-conflict` among its sites: `agent remove`, `project remove`, `packs unlink` and `project unlink` were missing.
+- A session under the coordinator label is refused `packs check` with `--archive-unmanaged` (exit 2, the lead runs it), whose plan and apply move files out of a checkout; `packs check` without it stays open to the coordinator.
+- `project set|unset` of a change that loosens `verify.environment` prints its plan token as a line of its own, the last line of standard output, so `--json` reads it; the refusal and "nothing changed" stay on standard error.
+- `discover search`, `recommend` and `install`, `export` and `import` end with a usage error (exit 2, "OPTION needs a value") when an option that takes a value is given last without one, instead of a traceback.
+- `feature sync`, the join of master's history in `release push` and `upstream sync` refuse with `draft-not-mergeable` (exit 1, nothing moved) a merge or fast-forward that would bring a path under `.qargi-drafts/` into the branch, as feature merge, feature finish and release finish do.
+- The lock of the locked JSON update in `lib/lib.sh` (`json_update`) is opened without truncating it and refused when it is a symbolic link or not a regular file of this user with one name, as the pack library's locks are; a planted lock no longer empties the file it names.
+- A snapshot of a pack's verified generation (`packs render`, `packs load`) removes old generations of that pack only, no longer those of a pack whose name begins with its name and a hyphen.
+- Two first snapshots of one pack at the same time no longer end the second with a traceback: it uses the generation the first published when that verifies, and otherwise refuses (exit 1) and delivers nothing.
+- `packs render` ends with exit 1 when it cannot copy a skill or add a tool into the render, instead of listing the skill and ending 0 with an incomplete render.
+- `capability need` without `--from-noticed` records a transition id and names it in its audit line, as `decide` and `close` do: the same call again after one that stopped before its audit line writes that line once instead of recording a second capability.
+- `discover install --research DIGEST` of an online entry also compares the version, when both the entry and the report give one: a report of another version is refused with `research-entry-mismatch` (differs: version).
+
+### Security
+- A member's guard refuses writes in `STATE/plans`, the record of each plan a verb printed a token for (which `qargi plan show` prints), as in the lead's other state places; reading it stays allowed.
 
 ## [0.3.21] - 2026-12-06
 

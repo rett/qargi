@@ -705,5 +705,13 @@ t=$($F finish ff | tok); out=$($F finish ff --resolved --plan "$t" --approved go
 { [ -n "$t" ] && [ $rc = 1 ] && grep -q 'refused \[draft-not-mergeable\] feature finish: feature/ff adds .qargi-drafts/tools/r.tool.json under .qargi-drafts/' <<<"$out" \
   && [ "$(git -C "$R10" rev-parse develop)" = "$d10" ] && [ "$(git -C "$R10" rev-parse feature/ff)" = "$hff" ] && [ ! -e "$T/s/finish-intent/app10-feature-ff.json" ]; } \
   && ok "feature finish: a kept resolution of its merge that adds a draft is refused before the intent record, develop and the feature unmoved" || no "resolved draft finish rc=$rc: $out"
+# feature sync is a merge into a feature, held to the same rule: a draft that reached develop (a commit made on develop itself) is not carried into a feature
+$F start sy >/dev/null 2>&1; hsy=$(git -C "$R10" rev-parse feature/sy)
+w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R10" worktree add -q "$w" develop; mkdir -p "$w/.qargi-drafts/skills/sy"; printf -- '---\nname: sy\n---\n' > "$w/.qargi-drafts/skills/sy/SKILL.md"
+echo sy > "$w/sy.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "a draft on develop"; git -C "$R10" worktree remove --force "$w"
+out=$($F sync sy 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q 'refused \[draft-not-mergeable\] feature sync: develop adds .qargi-drafts/skills/sy/SKILL.md under .qargi-drafts/; nothing was merged' <<<"$out" \
+  && [ "$(git -C "$R10" rev-parse feature/sy)" = "$hsy" ] && [ ! -e "$T/s/conflicts/app10-feature-sy-sync" ]; } \
+  && ok "feature sync refuses a merge of develop that carries a draft into the feature, the feature unmoved" || no "draft sync rc=$rc: $out"
 rm -rf "$T"
 exit $fail
