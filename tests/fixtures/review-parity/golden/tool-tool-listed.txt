@@ -1,0 +1,4 @@
+compatible_providers: any
+NOTE: tool listing abababababababab: it marks 2 of the pack's 2 tools read-only
+tools: get_item=auto, search=always_allow
+exit 0

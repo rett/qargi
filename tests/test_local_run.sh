@@ -956,7 +956,10 @@ jq -e '.approval_policy == "never" and .sandbox_workspace_write.network_access =
   and (has("projects") | not)' <<<"$NOMCP" >/dev/null \
   && ok "the baseline: no approval asked, no shell network, no slash-tmp, no hosted search, hooks, apps, plugins or bundled skills, no trust entry" || no "baseline keys: $NOMCP"
 printf '%s' '{"name":"cx","url":"https://mcp.example.net/cx-endpoint","vault_ids":["vlt_runtest"],"write_ok":true,"tools":{"platform.list_items":"always_allow","getStatus":"always_allow","repo/push":"auto","issue-close":"always_ask"}}' > "$T/cx.json"
-ctok=$($DA tool import "$T/cx.json" --compatible any | tok_of); $DA tool import "$T/cx.json" --compatible any --plan "$ctok" --approved test >/dev/null || no "import cx"
+# the server's tool listing the pack is approved with: an unattended tool of a pack whose origin is not created needs one, and only it makes a declared read
+printf '%s' '{"tools":[{"name":"platform.list_items","annotations":{"readOnlyHint":true}},{"name":"getStatus","annotations":{"readOnlyHint":true}},{"name":"repo/push"},{"name":"issue-close"}]}' > "$T/cx.list.json"
+ctok=$($DA tool import "$T/cx.json" --compatible any --tool-list "$T/cx.list.json" | tok_of)
+$DA tool import "$T/cx.json" --compatible any --tool-list "$T/cx.list.json" --plan "$ctok" --approved test >/dev/null || no "import cx"
 $DA tool link cx --scope project --project rproj >/dev/null || no "link cx"
 out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q "^RUN_CONFIG=$CFG\$" <<<"$out" && grep -q '^RUN_CONFIG_TOOLS=mcp__cx__getStatus,mcp__cx__platform_list_items,mcp__cx__repo_push$' <<<"$out" \

@@ -1,0 +1,3 @@
+compatible_providers: any
+tools: get_item=auto, search=always_allow
+exit 0

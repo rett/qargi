@@ -41,6 +41,33 @@ Called by packs.sh, which holds the facts only the shell knows (the library) in 
   packs_audit.py acceptance FILE SCOPE PROJECT NAME    print one stored acceptance as JSON, or exit 1
   packs_audit.py store accept|unaccept FILE SCOPE PROJECT NAME [HASH PATH APPROVED AT]   the only writer of accepted.json
 
+The checkout inventory (`packs check PROJECT` prints it, `--json` as the kind qargi-checkout-inventory) observes every place
+resources.checkout of each local runtime of the project lists (its own and models.extra_runtimes.local), read from the runtime's
+definition alone: it does not ask whether a skills claim is verified, so it reports while a render would be refused, and a place a
+runtime reads only under a trust condition is observed whether or not that condition holds (the row carries the condition as data).
+A place that is a directory is listed one entry deep; each entry, or the file at a place, is one row with one ownership:
+
+  tracked     the repository tracks it (or something below it): the repository's own, never moved
+  managed     a record of qargi's names it: an exact anchored line of the repository's exclude file (git rev-parse --git-path
+              info/exclude; escapes undone, no pattern), a link into qargi's state or configuration directory (a render, a member
+              copy), the copy manifest of a linked place (PLACE.qargi-copy.json), a member file of the agents registry, a path an
+              install record of the checkout lists
+  accepted    an acceptance of accepted.json names its path, or (a skills place) its name and strict content hash
+  unmanaged   anything else: reported only
+A link whose target lies outside the checkout is reported with its target and not followed (nothing below it is listed or read); a
+link inside the checkout is followed, and what lies through it is never archived. The inventory reads only.
+
+The archive (`packs check PROJECT --archive-unmanaged`) plans the untracked, unmanaged paths that are reached through no link and can
+be read; its token covers the project, the checkout and each path with its content (strict_hash for a directory, the bytes and the
+executable bit of a file, the target of a link). Applied with that token and the owner's words, it moves each path to
+STATE/backups/checkout/PROJECT/STAMP/files/PATH (a rename, or a copy that is checked before the original is removed when the state
+lies on another file system: nothing is deleted) and records the move, the token and the words in STAMP/archive.json, written
+before the first move and after each one. A path that changed since the plan, a member run and a missing word refuse before anything moves.
+
+  packs_audit.py inventory INPUTS [--json]            print the inventory (INPUTS: {project, checkout, state[, conf, runtimes]}); exit 0
+  packs_audit.py archive-plan INPUTS TOKENFILE        print the archive plan; write its token to TOKENFILE (empty: nothing to archive)
+  packs_audit.py archive-apply INPUTS TOKEN WORDS     re-plan, refuse unless TOKEN is still its token, then move and record
+
 An acceptance belongs to a resource (skills) and a provider (the project's): the record says so ({sha256, path, approved, at,
 resource, provider}). It is stored under NAME; when that slot holds another provider's acceptance (a user acceptance reaches every
 project, and projects differ in provider), under "resource/provider/NAME". A record that lacks its resource or its provider is
@@ -51,19 +78,25 @@ with the owner, group, mode and access ACL of the file it replaces (or refused b
 member run (a directory `qargi local prepare` made, at or above the working directory) and writes only <conf>/packs/accepted.json,
 the configuration directory being the environment's (paths.conf(), as the shell's DA_CONF): another FILE is refused.
 """
+import errno
 import hashlib
 import json
 import os
 import re
 import shlex
+import shutil
 import stat
+import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import install_record  # noqa: E402  (read: the paths an install wrote in a project directory)
 import marshal_refs  # noqa: E402  (in_member_run)
 import paths  # noqa: E402
 import packs_render  # noqa: E402  (render_dir)
 import provider  # noqa: E402
+import refusal  # noqa: E402
 
 NAME_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*')   # used with fullmatch: a `$` would let a trailing newline through
 PLACES = ("checkout", "render", "user")
@@ -650,8 +683,681 @@ def cmd_store(verb, path, scope, project, name, rest, target=None):
     write_atomic(path, data)
 
 
+# ---- the checkout inventory and the archive of unmanaged files ------------------------------------------------------------------------
+
+PROJECT_RE = re.compile(r"[a-z][a-z0-9]{0,23}")      # with fullmatch: the project names of qargi-checkout-inventory
+INVENTORY_KIND = "qargi-checkout-inventory"
+OWNERSHIP_LEGEND = (("tracked", "the repository's own"),
+                    ("managed", "a record of qargi's names it"),
+                    ("accepted", "an acceptance names it"),
+                    ("unmanaged", "no record of qargi's and no exclude line names it (reported only)"))
+GIT_ENV_DROP = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                "GIT_NAMESPACE", "GIT_CEILING_DIRECTORIES", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT")
+ARCHIVE_VERB = "packs check"
+ARCHIVE_SCHEMA = 1
+
+
+def esc(s):
+    """A path from the checkout, printable: each control character (C0, DEL, C1) and each byte that is not UTF-8 (a name the file system
+    gave with surrogateescape) as \\xNN, so that two paths never print alike and printing never fails."""
+    def one(c):
+        o = ord(c)
+        if o < 0x20 or 0x7f <= o <= 0x9f:
+            return "\\x%02x" % o
+        if 0xdc80 <= o <= 0xdcff:
+            return "\\x%02x" % (o - 0xdc00)
+        return c
+    return "".join(one(c) for c in str(s))
+
+
+def git_out(base, *args):
+    """(exit status, stdout bytes) of a git command in base: no repository override from the environment, pathspecs taken literally,
+    no file system monitor. Never raises (no git: status 127)."""
+    env = {k: v for k, v in os.environ.items() if k not in GIT_ENV_DROP and not k.startswith("GIT_CONFIG_KEY_") and not k.startswith("GIT_CONFIG_VALUE_")}
+    try:
+        r = subprocess.run(["git", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-C", base] + list(args),
+                           capture_output=True, env=env, stdin=subprocess.DEVNULL)
+    except OSError:
+        return 127, b""
+    return r.returncode, r.stdout
+
+
+def inside(path, root):
+    """path (absolute, as the file system resolves it) is root or below it."""
+    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def unescape_exclude(line):
+    """The path an exclude line names exactly, or None for a line that is a pattern, a comment, a negation or not anchored. The trailing
+    blanks git drops are dropped, a backslash takes the next character as it is, and an unescaped * ? [ makes the line a pattern. One
+    trailing / (a directory) is allowed."""
+    if not line.startswith("/"):
+        return None
+    end = len(line)
+    while end > 0 and line[end - 1] == " " and not (end >= 2 and line[end - 2] == "\\"):
+        end -= 1
+    out, i = [], 0
+    while i < end:
+        c = line[i]
+        if c == "\\":
+            if i + 1 >= end:
+                return None
+            out.append(line[i + 1])
+            i += 2
+            continue
+        if c in "*?[":
+            return None
+        out.append(c)
+        i += 1
+    p = "".join(out)[1:]
+    if p.endswith("/"):
+        p = p[:-1]
+    if not p or p.startswith("/") or "//" in p:
+        return None
+    return p
+
+
+class Owners:
+    """The records of who owns a file in the checkout, read once: what git tracks, the exact lines of the exclude file, the acceptances,
+    the member files of the agents registry, the paths of the install records of this checkout, the state and configuration directories
+    a link of qargi's points into. A record that cannot be read is a note, and owns nothing."""
+
+    def __init__(self, inp, co):
+        self.co, self.real = co, os.path.realpath(co)
+        self.project = inp["project"]
+        self.notes = []
+        self.qargi_dirs = [(os.path.realpath(d), what) for d, what in ((inp.get("state") or paths.state(), "state"),
+                                                                       (inp.get("conf") or paths.conf(), "configuration")) if d]
+        self.git = git_out(co, "rev-parse", "--is-inside-work-tree")[0] == 0
+        self.tracked_known = True
+        self.tracked, self.tracked_dirs, self.excluded = set(), set(), set()
+        if self.git:
+            self._git_records()
+        elif self._git_entry(co):                 # a repository git cannot open (a broken HEAD, another owner, an unreadable .git): unknown
+            self.tracked_known = False
+            self.notes.append("note: %s is in a git repository that git cannot read: nothing is reported as tracked" % esc(co))
+        else:
+            self.notes.append("note: %s is not a git work tree: nothing in it is tracked or named by an exclude line" % esc(co))
+        conf = inp.get("conf") or paths.conf()
+        self.acc, n = read_accepted(inp.get("accepted") or os.path.join(conf, "packs", "accepted.json"))
+        self.notes += n
+        bases = {self.real, os.path.normpath(co)}
+        repo = self._repo_path(conf)
+        if repo:
+            bases |= {repo, os.path.realpath(repo)}
+        self.agents = self._agents(conf, bases)
+        self.installed = self._installed(conf, bases)
+
+    @staticmethod
+    def _git_entry(co):
+        """True when the checkout or a directory above it holds a .git entry (of any type): there is a repository, readable or not."""
+        cur = os.path.abspath(co)
+        while True:
+            if os.path.lexists(os.path.join(cur, ".git")):
+                return True
+            up = os.path.dirname(cur)
+            if up == cur:
+                return False
+            cur = up
+
+    def _git_records(self):
+        rc, out = git_out(self.co, "ls-files", "-z")
+        self.tracked_known = rc == 0            # the archive refuses to plan or move while what the repository tracks is not known
+        if rc != 0:
+            self.notes.append("note: git ls-files failed in %s: nothing is reported as tracked" % esc(self.co))
+        self.tracked = {p.decode("utf-8", "surrogateescape") for p in out.split(b"\0") if p}
+        for p in self.tracked:
+            parts = p.split("/")
+            for i in range(1, len(parts)):
+                self.tracked_dirs.add("/".join(parts[:i]))
+        rc, out = git_out(self.co, "rev-parse", "--git-path", "info/exclude")
+        ex = out.decode("utf-8", "surrogateescape").strip() if rc == 0 else ""
+        if not ex:
+            return
+        ex = ex if os.path.isabs(ex) else os.path.join(self.co, ex)
+        self.exclude_file = ex
+        try:
+            with open(ex, encoding="utf-8", errors="surrogateescape") as fh:
+                for line in fh.read().split("\n"):
+                    p = unescape_exclude(line[:-1] if line.endswith("\r") else line)
+                    if p:
+                        self.excluded.add(p)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            self.notes.append("note: cannot read %s (%s): no exclude line counts" % (esc(ex), e.strerror or e))
+
+    def _repo_path(self, conf):
+        try:
+            a = load(os.path.join(conf, "projects", self.project + ".json"))
+            rp = a["repo"]["path"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        if not isinstance(rp, str) or not rp:
+            return None
+        rp = os.path.expanduser(rp) if rp.startswith("~") else rp
+        return os.path.normpath(rp) if os.path.isabs(rp) else None
+
+    def _rel(self, p, bases):
+        """p relative to the one base it lies below (the checkout, as written or resolved, or the project's repository), or None."""
+        if not isinstance(p, str) or not os.path.isabs(p):
+            return None
+        p = os.path.normpath(p)
+        for b in bases:
+            if p != b and inside(p, b):
+                return os.path.relpath(p, b)
+        return None
+
+    def _agents(self, conf, bases):
+        f = os.path.join(conf, "agents.json")
+        if not os.path.lexists(f):
+            return set()
+        try:
+            members = load(f).get("projects", {}).get(self.project, {})
+            files = [r.get("file") for r in members.values() if isinstance(r, dict)]
+        except (OSError, ValueError, AttributeError) as e:
+            self.notes.append("note: cannot read %s (%s): no member file counts as managed" % (esc(f), str(e).split("\n")[0]))
+            return set()
+        return {r for r in (self._rel(x, bases) for x in files) if r}
+
+    def _installed(self, conf, bases):
+        d = os.path.join(conf, "install.d")
+        try:
+            names = sorted(n for n in os.listdir(d) if n.startswith("project-") and n.endswith(".manifest"))
+        except OSError:
+            return set()
+        out = set()
+        for n in names:
+            try:
+                m = install_record.read(os.path.join(d, n))
+            except install_record.Refused as e:
+                self.notes.append("note: the install record %s is not used (%s)" % (esc(n), str(e).split(";")[0]))
+                continue
+            proj = m.header.get("project")
+            if not isinstance(proj, str) or not ({proj, os.path.realpath(proj)} & bases):
+                continue
+            out |= {r for r in (self._rel(p, {proj}) for k, p, _ in m.lines if k in ("L", "C", "f", "d")) if r}
+        return out
+
+    def is_tracked(self, rel):
+        return rel in self.tracked or rel in self.tracked_dirs
+
+    def copied(self, place, name):
+        """True when the copy manifest of the place (PLACE.qargi-copy.json, written by the link engine) lists name."""
+        f = os.path.join(self.co, place + ".qargi-copy.json")
+        try:
+            st = os.lstat(f)
+            if not stat.S_ISREG(st.st_mode):
+                return False
+            m = load(f)
+            return m.get("schema") == 1 and isinstance(m.get("entries"), dict) and name in m["entries"]
+        except (OSError, ValueError, AttributeError):
+            return False
+
+    def link_into_qargi(self, target):
+        for d, what in self.qargi_dirs:
+            if inside(target, d):
+                return "a link into qargi's %s directory" % what
+        return None
+
+    def accepted(self, row, full):
+        """The acceptance that names the path, or (a skills place) its name with this content, as words; or None."""
+        p = self.acc["projects"].get(self.project)
+        tables = (p if isinstance(p, dict) else {}, self.acc["user"])
+        if any(isinstance(r, dict) and r.get("path") == full for t in tables for r in t.values()):
+            return "an acceptance names its path"
+        if row["type"] == "skills" and row["form"] == "directory" and row["place_parent"]:
+            name = os.path.basename(row["path"])
+            recs = recorded(self.acc, self.project, name, row["runtime"])
+            if recs:
+                h = strict_hash(full)
+                if h and any(r["sha256"] == h for _, r in recs):
+                    return "an acceptance names it with this content"
+        return None
+
+    def classify(self, row):
+        """Fill row["ownership"] and row["evidence"] (None for a place that holds nothing)."""
+        rel = row["path"]
+        if rel is None:
+            row["ownership"], row["evidence"] = None, None
+            return
+        full = os.path.join(self.co, rel)
+        if self.is_tracked(rel):
+            row["ownership"], row["evidence"] = "tracked", "git tracks it" if rel in self.tracked else "git tracks a file below it"
+            return
+        why = None
+        if rel in self.excluded:
+            why = "an exact line of the exclude file names it"
+        elif row["form"] == "link" and row.get("resolved"):
+            why = self.link_into_qargi(row["resolved"])
+        if why is None and row["place_parent"] and self.copied(row["place"], os.path.basename(rel)):
+            why = "the copy manifest of the place lists it"
+        if why is None and rel in self.agents:
+            why = "a member file of the agents registry"
+        if why is None and rel in self.installed:
+            why = "an install record lists it"
+        if why:
+            row["ownership"], row["evidence"] = "managed", why
+            return
+        why = None if row["through_link"] or row["outside_link"] else self.accepted(row, full)
+        row["ownership"], row["evidence"] = ("accepted", why) if why else ("unmanaged", None)
+
+
+def form_of(st):
+    if stat.S_ISLNK(st.st_mode):
+        return "link"
+    if stat.S_ISDIR(st.st_mode):
+        return "directory"
+    if stat.S_ISREG(st.st_mode):
+        return "file"
+    return "other"
+
+
+def observe(co, real, place):
+    """[(path relative to the checkout or None, form, link target as written, resolved target, outside, through a link, an entry of the
+    place)] of what is at a place: nothing (one row, path None), the file there, or one row per entry of the directory there. A link on
+    the way whose target lies outside the checkout ends the walk at that link (it is reported, not followed); one inside it is followed,
+    and what lies through it says so."""
+    parts = place.split("/")
+    cur, through = co, False
+    for i, part in enumerate(parts):
+        cur = os.path.join(cur, part)
+        rel = "/".join(parts[:i + 1])
+        try:
+            st = os.lstat(cur)
+        except OSError:
+            return [(None, None, None, None, False, through, False)]
+        if stat.S_ISLNK(st.st_mode):
+            written, resolved = os.readlink(cur), os.path.realpath(cur)
+            if not inside(resolved, real):
+                return [(rel, "link", written, resolved, True, through, False)]
+            if i == len(parts) - 1 and not os.path.isdir(cur):
+                return [(rel, "link", written, resolved, False, through, False)]
+            through = True
+        elif i < len(parts) - 1 and not stat.S_ISDIR(st.st_mode):
+            return [(None, None, None, None, False, through, False)]
+    if not os.path.isdir(cur):
+        return [(place, form_of(os.lstat(cur)), None, None, False, through, False)]
+    try:
+        names = sorted(os.listdir(cur))
+    except OSError:
+        return [(place, "directory", None, None, False, through, False)]
+    if not names:
+        return [(None, None, None, None, False, through, False)]
+    out = []
+    for n in names:
+        full, rel = os.path.join(cur, n), place + "/" + n
+        try:
+            st = os.lstat(full)
+        except OSError:
+            continue
+        if stat.S_ISLNK(st.st_mode):
+            written, resolved = os.readlink(full), os.path.realpath(full)
+            out.append((rel, "link", written, resolved, not inside(resolved, real), through, True))
+        else:
+            out.append((rel, form_of(st), None, None, False, through, True))
+    return out
+
+
+def runtimes_of(inp):
+    """The local runtimes of the project: INPUTS' runtimes when it names them, else its own and its extra runtimes."""
+    given = inp.get("runtimes")
+    if isinstance(given, list) and given and all(isinstance(x, str) and x for x in given):
+        return list(dict.fromkeys(given))
+    primary, extra = provider.local_runtimes_of(inp["project"], inp.get("conf"))
+    return [primary] + [x for x in extra if x != primary]
+
+
+def checkout_places(runtime, project, notes):
+    """resources.checkout of the runtime's local definition, with the extensions the project enabled; read without asking whether any
+    claim is verified (no render qualification). A definition the extensions cannot be composed with is read alone, with a note."""
+    try:
+        d = provider.composed(runtime, "local", project)
+    except provider.ProviderError as e:
+        notes.append("note: runtime %s with the extensions of %s cannot be composed (%s): the places of its own definition are listed" % (runtime, project, str(e).split("\n")[0]))
+        d = provider.definition(runtime, "local")
+    places = (d.get("resources") or {}).get("checkout")
+    return [p for p in places if isinstance(p, dict) and isinstance(p.get("path"), str)] if isinstance(places, list) else []
+
+
+def checkout_of(inp):
+    """The checkout (absolute, normalized), or None when INPUTS name none that is a directory."""
+    co = inp.get("checkout") or ""
+    if not isinstance(co, str) or not os.path.isabs(co) or not os.path.isdir(co):
+        return None
+    return os.path.normpath(co)
+
+
+def inventory(inp, seen=None):
+    """(rows, notes, checkout): one row for each place of each runtime and each entry found there (see observe), with its ownership. No
+    checkout: no row, and a note."""
+    project = inp.get("project")
+    if not isinstance(project, str) or not PROJECT_RE.fullmatch(project):
+        die("not a project name: %s" % esc(project))
+    co = checkout_of(inp)
+    if co is None:
+        return [], ["note: %s has no checkout here (%s is not a directory): no place is observed" % (project, esc(inp.get("checkout") or "none"))], None
+    owners = Owners(inp, co)
+    if seen is not None:
+        seen["owners"] = owners
+    notes, rows = list(owners.notes), []
+    for rt in runtimes_of(inp):
+        places = checkout_places(rt, project, notes)
+        if not places:
+            notes.append("note: runtime %s lists no place it reads in a checkout" % rt)
+        for p in places:
+            for rel, form, written, resolved, outside, through, entry in observe(co, owners.real, p["path"]):
+                row = {"runtime": rt, "place": p["path"], "type": p.get("type"), "reads": p.get("reads"), "condition": p.get("condition"),
+                       "path": rel, "form": form, "outside_link": outside, "through_link": through, "place_parent": entry}
+                if form == "link":
+                    row["target"], row["resolved"] = written, resolved
+                owners.classify(row)
+                rows.append(row)
+    return rows, notes, co
+
+
+def inventory_doc(inp):
+    rows, notes, co = inventory(inp)
+    keys = ("runtime", "place", "type", "reads", "condition", "path", "form", "target", "ownership", "evidence", "outside_link", "through_link")
+    return {"schema": 1, "kind": INVENTORY_KIND, "project": inp["project"], "checkout": co,
+            "items": [{k: r.get(k) for k in keys} for r in rows], "notes": notes}
+
+
+def cmd_inventory(inp, as_json=False):
+    if as_json:
+        print(json.dumps(inventory_doc(inp), indent=1))
+        return
+    rows, notes, co = inventory(inp)
+    say("places the runtimes read in the checkout %s:" % (esc(co) if co else "(none)"))
+    last = None
+    for r in rows:
+        if (r["runtime"], r["place"], r["type"]) != last:
+            last = (r["runtime"], r["place"], r["type"])
+            say("  %s %s (%s, reads %s)" % (r["runtime"], esc(r["place"]), r["type"], r["reads"]))
+            if r["condition"]:
+                say("    only when: %s" % esc(r["condition"]))
+        if r["path"] is None:
+            say("    nothing there")
+            continue
+        extra = [r["form"]]
+        if r["form"] == "link":
+            extra.append("to %s%s" % (esc(r["target"]), ", outside the checkout: not followed" if r["outside_link"] else ""))
+        if r["through_link"]:
+            extra.append("reached through a link")
+        if r["evidence"]:
+            extra.append(r["evidence"])
+        say("    %-9s  %s  (%s)" % (r["ownership"], esc(r["path"]), "; ".join(extra)))
+    for n in notes:
+        say("  " + esc(n))
+    seen = {r["ownership"] for r in rows if r["ownership"]}
+    if seen:
+        say("  legend: " + "; ".join("%s: %s" % (k, v) for k, v in OWNERSHIP_LEGEND if k in seen))
+    loose = sorted({r["path"] for r in rows if r["ownership"] == "unmanaged"})
+    if loose:
+        say("  %d unmanaged path%s: reported only; qargi packs check %s --archive-unmanaged plans moving the untracked ones to the state directory"
+            % (len(loose), "" if len(loose) == 1 else "s", inp["project"]))
+
+
+def digest_of(full):
+    """What the archive plan binds of a path (never following a link): ["link", target], ["file", sha256, executable], ["directory",
+    strict_hash], ["other", type]; None when it cannot be read."""
+    try:
+        st = os.lstat(full)
+        if stat.S_ISLNK(st.st_mode):
+            return ["link", os.readlink(full)]
+        if stat.S_ISDIR(st.st_mode):
+            h = strict_hash(full)
+            return ["directory", h] if h else None
+        if stat.S_ISREG(st.st_mode):
+            f = hashlib.sha256()
+            with open(full, "rb") as fh:
+                for chunk in iter(lambda: fh.read(65536), b""):
+                    f.update(chunk)
+            return ["file", f.hexdigest(), bool(st.st_mode & 0o111)]
+        return ["other", stat.S_IFMT(st.st_mode)]
+    except OSError:
+        return None
+
+
+def real_parents(co, rel):
+    """True when every directory between the checkout and the path is a real directory (no link)."""
+    cur = co
+    for part in rel.split("/")[:-1]:
+        cur = os.path.join(cur, part)
+        try:
+            if not stat.S_ISDIR(os.lstat(cur).st_mode):
+                return False
+        except OSError:
+            return False
+    return True
+
+
+def archive_facts(inp):
+    """(facts, held, rows, checkout): facts {op, project, checkout, items: [[path, digest]]} of the untracked, unmanaged paths the archive
+    would move (a path below another one moves with it); held [(path, why)] of the unmanaged ones it leaves."""
+    seen = {}
+    rows, _, co = inventory(inp, seen)
+    owners = seen.get("owners")
+    if owners is not None and not owners.tracked_known:
+        die("the files the repository of %s tracks cannot be listed (git cannot read the repository, or git ls-files failed): a tracked file "
+            "could be taken for an unmanaged one, so nothing is planned or moved; fix the repository and plan again" % esc(co))
+    owned = {}                                   # path -> the ownerships its rows give (one per runtime and type that lists it)
+    for r in rows:
+        if r["path"] is not None:
+            owned.setdefault(r["path"], set()).add(r["ownership"])
+    items, held = {}, []
+    for r in rows:
+        rel = r["path"]
+        if rel is None or rel in items or owned[rel] != {"unmanaged"} or any(h == rel for h, _ in held):
+            continue
+        if r["through_link"] or not real_parents(co, rel):
+            held.append((rel, "reached through a link"))
+            continue
+        if any(p.startswith(rel + "/") and o != {"unmanaged"} for p, o in owned.items()):
+            held.append((rel, "holds a path that is not unmanaged"))
+            continue
+        d = digest_of(os.path.join(co, rel))
+        if d is None:
+            held.append((rel, "cannot be read"))
+            continue
+        items[rel] = d
+    keep = sorted(p for p in items if not any(p.startswith(q + "/") for q in items if q != p))
+    facts = {"op": "archive-unmanaged", "project": inp["project"], "checkout": os.path.realpath(co) if co else None, "items": [[p, items[p]] for p in keep]}
+    return facts, sorted(set(held)), rows, co
+
+
+def token_of(facts):
+    return hashlib.sha256(json.dumps(facts, sort_keys=True, ensure_ascii=True).encode()).hexdigest()[:12]
+
+
+def archive_root(inp):
+    return os.path.join(os.path.abspath(inp.get("state") or paths.state()), "backups", "checkout", inp["project"])
+
+
+def cmd_archive_plan(inp, tokenfile):
+    facts, held, rows, co = archive_facts(inp)
+    with open(tokenfile, "w") as fh:
+        fh.write(token_of(facts) if facts["items"] else "")
+    kinds = {}
+    for r in rows:
+        if r["path"] is not None:
+            kinds.setdefault(r["path"], set()).add("%s %s" % (r["runtime"], r["type"]))
+    if not facts["items"]:
+        say("archive plan for %s: nothing to archive (no untracked, unmanaged path in the places the runtimes read in %s)" % (inp["project"], esc(co) if co else "no checkout"))
+    else:
+        say("archive plan for %s: move %d untracked, unmanaged path%s out of %s" % (inp["project"], len(facts["items"]), "" if len(facts["items"]) == 1 else "s", esc(co)))
+        say("  into %s/<the time of the apply>/files/ (nothing is deleted; tracked, managed and accepted files stay)" % esc(archive_root(inp)))
+        for p, d in facts["items"]:
+            say("  move  %s  (%s; read by %s)" % (esc(p), d[0], ", ".join(sorted(kinds.get(p, ())))))
+    for p, why in held:
+        say("  keep  %s  (unmanaged, %s: not archived)" % (esc(p), why))
+
+
+def stamp_dir(root):
+    """A new directory root/STAMP (the time of the apply, in UTC; -2, -3 ... when that one exists), mode 700."""
+    os.makedirs(root, mode=0o700, exist_ok=True)
+    base = time.strftime("%Y-%m-%dT%H%M%SZ", time.gmtime())
+    for n in range(1, 100):
+        d = os.path.join(root, base if n == 1 else "%s-%d" % (base, n))
+        try:
+            os.mkdir(d, 0o700)
+            return d
+        except FileExistsError:
+            continue
+    die("cannot make a new directory in %s; nothing was moved" % esc(root))
+
+
+def copy_aside(src, dst):
+    """A copy of src at dst that keeps links as links and the executable bit, for a move across file systems."""
+    st = os.lstat(src)
+    if stat.S_ISLNK(st.st_mode):
+        os.symlink(os.readlink(src), dst)
+    elif stat.S_ISDIR(st.st_mode):
+        shutil.copytree(src, dst, symlinks=True)
+    else:
+        shutil.copy2(src, dst, follow_symlinks=False)
+
+
+def remove_original(src):
+    st = os.lstat(src)
+    if stat.S_ISDIR(st.st_mode):
+        shutil.rmtree(src)
+    else:
+        os.unlink(src)
+
+
+NOFOLLOW_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+def _pinned_parent(top, rel, create=False):
+    """(a descriptor of the directory that holds rel below top, the last name of rel): every directory below top is opened from the one
+    above it without following a link (made, mode 700, when create), so a directory replaced by a link afterwards changes nothing."""
+    fd = os.open(top, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        for part in rel.split("/")[:-1]:
+            if create:
+                try:
+                    os.mkdir(part, 0o700, dir_fd=fd)
+                except FileExistsError:
+                    pass
+            nfd = os.open(part, NOFOLLOW_DIR, dir_fd=fd)
+            os.close(fd)
+            fd = nfd
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd, rel.split("/")[-1]
+
+
+def _at(fd, name):
+    """A path that reaches name in the directory held by fd, whatever happened to the directory's own path since it was opened."""
+    return "/proc/self/fd/%d/%s" % (fd, name)
+
+
+def move_item(co, rel, dst_root, digest):
+    """Move the entry rel of the checkout co to dst_root/rel (which must not exist) through directories pinned by descriptors: the entry is
+    checked against the plan's digest where it is, moved by its name in the pinned directory, and checked again where it lands; a
+    replacement that was moved is put back and the move refused. Across file systems: copied to rel.part, the copy checked, renamed, and
+    the original removed only while it is still what the plan saw: the content is in the archive before it leaves the checkout."""
+    sfd, name = _pinned_parent(co, rel)
+    try:
+        dfd, dname = _pinned_parent(dst_root, rel, create=True)
+        try:
+            if digest_of(_at(sfd, name)) != digest:
+                raise OSError(errno.ESTALE, "changed since the plan", rel)
+            if os.path.lexists(_at(dfd, dname)):
+                raise OSError(errno.EEXIST, "the archive already holds this path", rel)
+            try:
+                os.rename(name, dname, src_dir_fd=sfd, dst_dir_fd=dfd)
+            except OSError as e:
+                if e.errno != errno.EXDEV:
+                    raise
+                part = dname + ".part"
+                copy_aside(_at(sfd, name), _at(dfd, part))
+                if digest_of(_at(dfd, part)) != digest:
+                    raise OSError(errno.EIO, "the copy in the archive is not what the plan saw; the original stays", rel)
+                os.rename(part, dname, src_dir_fd=dfd, dst_dir_fd=dfd)
+                if digest_of(_at(sfd, name)) != digest:
+                    raise OSError(errno.ESTALE, "the original changed while it was copied; it stays, and the copy is in the archive", rel)
+                if stat.S_ISDIR(os.lstat(_at(sfd, name)).st_mode):
+                    shutil.rmtree(name, dir_fd=sfd)
+                else:
+                    os.unlink(name, dir_fd=sfd)
+                return
+            if digest_of(_at(dfd, dname)) != digest:           # what was moved is not what was checked: put it back
+                os.rename(dname, name, src_dir_fd=dfd, dst_dir_fd=sfd)
+                raise OSError(errno.ESTALE, "the entry was replaced while it was moved; the replacement was put back", rel)
+        finally:
+            os.close(dfd)
+    finally:
+        os.close(sfd)
+
+
+def write_record(path, rec):
+    packs_render.write_whole(path, json.dumps(rec, indent=1, sort_keys=True) + "\n", 0o600, keep=False)
+
+
+def cmd_archive_apply(inp, token, words):
+    if marshal_refs.in_member_run():
+        die("the archive of unmanaged files is not available in a member run: only the lead's session moves files out of a checkout; nothing was moved")
+    if not words.strip():
+        die("the archive needs the owner's words (--approved); nothing was moved")
+    facts, _, _, co = archive_facts(inp)
+    now = token_of(facts) if facts["items"] else ""
+    if now != token:
+        pairs = [("verb", ARCHIVE_VERB), ("moved", "items"), ("context", "lead")]
+        return refusal.refuse("plan-stale", pairs + ([("token", now)] if now else []), verb=ARCHIVE_VERB, project=inp["project"])
+    if not facts["items"]:
+        say("nothing to archive")
+        return 0
+    dest = stamp_dir(archive_root(inp))
+    recfile = os.path.join(dest, "archive.json")
+    rec = {"schema": ARCHIVE_SCHEMA, "project": inp["project"], "checkout": facts["checkout"], "token": token, "approved": words,
+           "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "files": "files",
+           "items": [{"path": p, "digest": d, "moved": False} for p, d in facts["items"]]}
+    write_record(recfile, rec)
+    os.makedirs(os.path.join(dest, "files"), mode=0o700, exist_ok=True)
+    for it in rec["items"]:
+        try:
+            if not real_parents(co, it["path"]):
+                raise OSError(errno.ESTALE, "changed since the plan", it["path"])
+            move_item(co, it["path"], os.path.join(dest, "files"), it["digest"])
+        except OSError as e:
+            done = [x["path"] for x in rec["items"] if x["moved"]]
+            print("qargi: cannot move %s (%s); %s; the record is %s. Plan again to archive the rest"
+                  % (esc(it["path"]), e.strerror or e, "moved before it: " + ", ".join(esc(x) for x in done) if done else "nothing was moved",
+                     esc(recfile)), file=sys.stderr)
+            return 1
+        it["moved"] = True
+        write_record(recfile, rec)
+    say("archived %d path%s of %s into %s" % (len(rec["items"]), "" if len(rec["items"]) == 1 else "s", esc(co), esc(dest)))
+    for it in rec["items"]:
+        say("  moved %s" % esc(it["path"]))
+    say("  the record: %s (put a path back with mv when it is wanted again)" % esc(recfile))
+    return 0
+
+
 def main():
     a = sys.argv[1:]
+    if len(a) in (2, 3) and a[0] == "inventory" and a[2:] in ([], ["--json"]):
+        try:
+            cmd_inventory(load(a[1]), as_json=a[2:] == ["--json"])
+        except provider.ProviderError as e:
+            die(str(e))
+        except (OSError, ValueError) as e:
+            die("%s: %s" % (getattr(e, "filename", None) or "error", getattr(e, "strerror", None) or e))
+        return
+    if (len(a) == 3 and a[0] == "archive-plan") or (len(a) == 4 and a[0] == "archive-apply"):
+        try:
+            if a[0] == "archive-plan":
+                cmd_archive_plan(load(a[1]), a[2])
+            else:
+                sys.exit(cmd_archive_apply(load(a[1]), a[2], a[3]))
+        except provider.ProviderError as e:
+            die(str(e))
+        except (OSError, ValueError) as e:
+            die("%s: %s" % (getattr(e, "filename", None) or "error", getattr(e, "strerror", None) or e))
+        return
     target = None
     if len(a) >= 2 and a[-2] == "--target":
         target, a = a[-1], a[:-2]

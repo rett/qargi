@@ -1,6 +1,6 @@
 # Agent instructions
 
-Instructions for coding agents and contributors. `README.md` describes the project and `CONTRIBUTING.md` its workflow.
+Instructions for coding agents and contributors. qargi dispatches development tasks to members and cloud agents and verifies what they return; `README.md` describes the project and `CONTRIBUTING.md` its workflow.
 
 ## Development environment
 
@@ -13,3 +13,9 @@ This project has no tool-specific setup file. The targets below are the specific
 - Tests: run the suite against a scratch home, never against live data: `T=$(mktemp -d -p /dev/shm); mkdir $T/h; HOME=$T/h bash tests/run.sh` (all CPUs; `--tier fast` is the quick run of about a minute, `-j 1` the serial one; `tests/suite.txt` lists the steps). While working on a task run only the check that covers the change (for example `python3 tests/test_env.py` or `bash tests/test_project.sh`). Shell files must pass `shellcheck -x -S warning`.
 - Never run the bootstrap on a checkout you have not reviewed; read the preview first.
 - When the project needs a new tool, add it to the bootstrap, to the doctor and to this list in the same change.
+
+## Working on qargi
+
+- Rules, specs and design live in this repository (`README.md`, `CONTRIBUTING.md`); memory stores hold working notes only and never override the repository.
+- The workflow comes from the skills (`skills/qargi-*`, installed by `install.sh --user`); load the matching skill instead of working from this file.
+- The manual page is generated: edit `lib/commands.py`, then `python3 lib/help.py man --keep-date man/qargi.1 > man/qargi.1.new && mv man/qargi.1.new man/qargi.1` (a plain `> man/qargi.1` empties the file before the date in it is read).

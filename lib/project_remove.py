@@ -4,7 +4,8 @@
   project_remove.py scan NAME     print one JSON object on standard output, exit 0; nothing is changed:
 
       {"project": NAME, "answers": PATH, "answers_sha": SHA256-OF-THE-FILE,
-       "members": [{"name", "roles", "file", "file_exists", "in_repo", "copy", "copy_exists"}],   the members of NAME in agents.json, by name; in_repo: the member file is inside the repository's work tree
+       "members": [{"name", "roles", "file", "file_raw", "file_exists", "in_repo", "copy", "copy_exists"}],   the members of NAME in agents.json, by name; in_repo: the member file is inside the repository's work tree;
+                                                                    file is the member file as the plan shows it (cut and cleaned), file_raw the exact name agents.json holds, which the checks use
        "members_sha": SHA256 of the raw record of the project in agents.json (every member as stored), "" when it has none,
        "approved": the id of the approved verify.environment declaration, "" when there is an entry for it that declares none, null when there is no entry,
        "stays": [PATH],                                                                    files of the marshal that the removal leaves (the switch of the shared refs backend, its remote stamp, the allowed signers),
@@ -130,7 +131,7 @@ def members_of(conf, name, repo):
         if isinstance(rp, str) and rp and not os.path.isabs(rp) and not {"", ".", ".."} & set(rp.split("/")):
             copy = os.path.join(conf, "agents", name, rp)
         out.append({"name": text(n), "roles": [text(r) for r in rec.get("roles", []) if isinstance(r, str)] if isinstance(rec.get("roles"), list) else [],
-                    "file": text(f), "file_exists": bool(f) and os.path.isfile(f), "in_repo": inside(f, repo), "copy": text(copy), "copy_exists": bool(copy) and os.path.isfile(copy)})
+                    "file": text(f), "file_raw": f, "file_exists": bool(f) and os.path.isfile(f), "in_repo": inside(f, repo), "copy": text(copy), "copy_exists": bool(copy) and os.path.isfile(copy)})
     return out, sha
 
 

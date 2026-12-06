@@ -1,0 +1,15 @@
+{
+ "full_name": "example-org/files-server",
+ "description": "A file server (QUOTE-MARK-REPO)",
+ "created_at": "2025-03-02T10:00:00Z",
+ "pushed_at": "2026-11-23T08:00:00Z",
+ "archived": false,
+ "stargazers_count": 412,
+ "forks_count": 31,
+ "open_issues_count": 9,
+ "license": {
+  "key": "mit",
+  "spdx_id": "MIT",
+  "name": "MIT License"
+ }
+}

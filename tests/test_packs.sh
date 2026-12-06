@@ -64,9 +64,13 @@ $DA packs load style --project alpha --role build >/dev/null 2>&1 && ok "with it
 printf '%s' '{"name":"issues","url":"https://mcp.example.net/","tools":{"list_issues":"always_allow","create_issue":"always_allow"}}' > "$T/t.json"
 $DA tool import "$T/t.json" --compatible any 2>&1 | grep -q "create_issue.*write-like" && ok "a write-like tool cannot run unattended" || no "write-like tool accepted"
 printf '%s' '{"name":"issues","url":"https://mcp.example.net/","tools":{"list_issues":"always_allow","create_issue":"always_ask"}}' > "$T/t.json"
-tok=$($DA tool import "$T/t.json" --compatible any | sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p')
-$DA tool import "$T/t.json" --compatible any --plan wrong --approved x >/dev/null 2>&1 && no "wrong plan token accepted" || ok "an import needs the token of the review"
-$DA tool import "$T/t.json" --compatible any --plan "$tok" --approved "test" >/dev/null 2>&1 && ok "a reviewed tool is stored" || no "tool import"
+# a tool of a pack the owner did not create runs unattended only with a recorded listing of the server's tools (the canonical review)
+out=$($DA tool import "$T/t.json" --compatible any 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "tool-unlisted-unattended" <<<"$out" && ! grep -q '^plan token' <<<"$out"; } && ok "an imported tool with an unattended policy and no listing is refused" || no "unlisted tool (rc=$rc): $out"
+printf '%s' '{"tools":[{"name":"list_issues","annotations":{"readOnlyHint":true}},{"name":"create_issue"}]}' > "$T/tl.json"
+tok=$($DA tool import "$T/t.json" --compatible any --tool-list "$T/tl.json" | sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p')
+$DA tool import "$T/t.json" --compatible any --tool-list "$T/tl.json" --plan wrong --approved x >/dev/null 2>&1 && no "wrong plan token accepted" || ok "an import needs the token of the review"
+$DA tool import "$T/t.json" --compatible any --tool-list "$T/tl.json" --plan "$tok" --approved "test" >/dev/null 2>&1 && ok "a reviewed tool is stored" || no "tool import"
 $DA tool link issues --scope project-role --project beta --role build >/dev/null
 $DA packs render beta build "$T/o2" >/dev/null 2>&1 && jq -e '.[0].name=="issues"' "$T/o2/mcp.json" >/dev/null && ok "render carries the tool" || no "render"
 
@@ -110,13 +114,14 @@ mkfifo "$T/src/pol-fifo/pipe"
 ln -s /etc/passwd "$T/src/pol-link/lnk"
 head -c 1200000 /dev/urandom > "$T/src/pol-big/blob"   # over the 1 MB a file may hold, under the 2 MB a pack may hold in all: it used to pass unread
 mkdir "$T/src/pol-empty/nothing"
-for c in elf:"an ELF executable" zip:"a zip archive" nul:"NUL byte" latin:"not UTF-8" ctrl:"control or bidi character" bidi:"control or bidi character" name:"control or bidi character" fifo:"not a regular file" link:"symbolic link" big:"larger than 1000000 bytes" empty:"empty directory"; do
+# a name with a control character, a pipe, a link and an empty directory are refused by the confined acquisition (lib/packs_origin.py) before anything is read
+for c in elf:"an ELF executable" zip:"a zip archive" nul:"NUL byte" latin:"not UTF-8" ctrl:"control or bidi character" bidi:"control or bidi character" name:"import-path-form" fifo:"import-tree-entry" link:"import-tree-entry" big:"larger than 1000000 bytes" empty:"empty directory"; do
   n=pol-${c%%:*}; why=${c#*:}
   out=$(timeout 20 $DA skill import "$T/src/$n" --compatible any 2>&1); rc=$?
-  { [ $rc = 1 ] && grep -q "FAIL" <<<"$out" && grep -q "$why" <<<"$out" && ! grep -q '^plan token' <<<"$out" && [ ! -e "$T/c/packs/skills/$n" ]; } && ok "a skill pack with $n is refused at import ($why)" || no "policy $n: rc=$rc $out"
+  { [ $rc = 1 ] && grep -Eq "FAIL|refused|qargi: skill import" <<<"$out" && grep -q "$why" <<<"$out" && ! grep -q '^plan token' <<<"$out" && [ ! -e "$T/c/packs/skills/$n" ]; } && ok "a skill pack with $n is refused at import ($why)" || no "policy $n: rc=$rc $out"
 done
 out=$(timeout 20 $DA skill import "$T/src/pol-ctrl" --compatible any 2>&1); out2=$(timeout 20 $DA skill import "$T/src/pol-name" --compatible any 2>&1)
-{ ! grep -q $'\x1b' <<<"$out$out2" && grep -q 'n\\x1b\[8mame.md' <<<"$out2"; } && ok "the review prints a file name with an escape in it escaped, not raw" || no "raw escape in the review: $(printf '%s' "$out$out2" | od -c | head -5)"
+{ ! grep -q $'\x1b' <<<"$out$out2" && grep -q '\[import-path-form\]' <<<"$out2"; } && ok "neither the review nor the refusal of a file name with an escape in it prints it raw" || no "raw escape in the review: $(printf '%s' "$out$out2" | od -c | head -5)"
 tok=$($DA skill import "$T/src/pol-crlf" --compatible any | sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p')
 [ -n "$tok" ] && ok "a carriage return before a newline (a DOS text file) is not a control character" || no "crlf refused"
 # a stored skill that is changed afterwards is refused at seal
@@ -156,7 +161,18 @@ echo '{"alpha-write":{"location":"cloud","deployment_id":"depl_x","agent":{"id":
 out=$($DA packs apply alpha-write --asked "test"); tok=$(sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$out")
 echo "$out" | grep -q "custom skills:.*alpha-write" && ok "the apply plan lists the custom skills" || no "plan listing"
 $DA packs apply alpha-write --asked "test" --approved x >/dev/null 2>&1 && no "applied without the plan token" || ok "apply refuses without the plan token"
+rm -f "$T/update.args"; out=$($DA packs apply alpha-write --asked "test" --plan "$tok" --approved "  " 2>&1); rc=$?
+{ [ "$rc" = 2 ] && [ ! -e "$T/update.args" ] && grep -q "owner's words" <<<"$out"; } && ok "apply refuses --approved of blanks alone and does not touch the agent" || no "blank apply (rc=$rc): $out"
 $DA packs apply alpha-write --asked "test" --plan "$tok" --approved "test" >/dev/null 2>&1 && ok "apply runs with the token" || no "apply failed"
+# the token binds each rendered file's path, mode and digest, and the render lives in a directory of this invocation alone
+[ ! -e "$T/s/packs/alpha-write/out" ] && ok "the cloud apply renders into a directory of its own invocation, not a shared one" || no "a shared render directory: $T/s/packs/alpha-write/out"
+apt() { $DA packs apply alpha-write --asked "test" | sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p'; }
+mkdir -p "$T/c/packs/skills/alpha-write/refs"; echo "a note" > "$T/c/packs/skills/alpha-write/refs/a.md"; seal alpha-write; t1=$(apt)
+chmod 755 "$T/c/packs/skills/alpha-write/refs/a.md"; seal alpha-write; t2=$(apt)
+chmod 644 "$T/c/packs/skills/alpha-write/refs/a.md"; mv "$T/c/packs/skills/alpha-write/refs/a.md" "$T/c/packs/skills/alpha-write/refs/b.md"; seal alpha-write; t3=$(apt)
+{ [ -n "$t1" ] && [ -n "$t2" ] && [ -n "$t3" ] && [ "$t1" != "$t2" ] && [ "$t1" != "$t3" ] && [ "$t2" != "$t3" ]; } \
+  && ok "the apply token moves with a file's executable bit and with its name, the bytes the same" || no "apply tokens: $t1 $t2 $t3"
+rm -rf "$T/c/packs/skills/alpha-write/refs"; seal alpha-write
 u=$(cat "$T/update.args" 2>/dev/null)
 grep -q -- '--skill' <<<"$u" && grep -q '"type":"custom"' <<<"$u" && grep -q 'skill_alpha-write' <<<"$u" && grep -q '"skill_id":"pdf"' <<<"$u" && ok "the agent gets its anthropic and custom skills" || no "skills in the update: $u"
 
@@ -172,8 +188,8 @@ tail -1 "$T/s/audit.log" | jq -e '.verb=="skill-import" and .nested==false' >/de
 echo "more" >> "$T/c/packs/skills/good/SKILL.md"
 QARGI_NESTED=1 $DA skill seal good --approved "x" >/dev/null 2>&1 && no "a nested seal skipped the token" || ok "a nested seal without the token is refused"
 mkdir -p "$T/nosum"; printf '#!/usr/bin/env bash\nexit 0\n' > "$T/nosum/sha256sum"; chmod 755 "$T/nosum/sha256sum"
-out=$(PATH=$T/nosum:$PATH $DA skill seal good --plan '' --approved "x" 2>&1) && no "an empty token was accepted" || { grep -q "no plan token" <<<"$out" && ok "an empty expected token is an error, not a match for an empty --plan" || no "empty token message: $out"; }
-QARGI_NESTED=1 $DA tool import "$T/t.json" --compatible any --name issues2 --approved "x" >/dev/null 2>&1 && no "a nested tool import skipped the token" || ok "a nested tool import without the token is refused"
+out=$(PATH=$T/nosum:$PATH $DA skill seal good --plan '' --approved "x" 2>&1) && no "an empty token was accepted" || { grep -q "\[plan-missing\]" <<<"$out" && ok "an empty --plan is no token: the apply is refused (plan-missing)" || no "empty token message: $out"; }
+QARGI_NESTED=1 $DA tool import "$T/t.json" --compatible any --tool-list "$T/tl.json" --name issues2 --approved "x" >/dev/null 2>&1 && no "a nested tool import skipped the token" || ok "a nested tool import without the token is refused"
 QARGI_NESTED=1 $DA packs apply alpha-write --asked "test" --approved x >/dev/null 2>&1 && no "a nested packs apply skipped the token" || ok "a nested packs apply without the token is refused"
 rm -f "$T/update.args"
 QARGI_NESTED=1 $DA packs apply alpha-write --asked "test" --approved x >/dev/null 2>&1; [ ! -e "$T/update.args" ] && ok "and it did not touch the agent" || no "agent updated by a nested apply"
@@ -216,10 +232,11 @@ sed -i "s/^description: .*/description: Use for decl./" "$T/c/packs/skills/decl/
 $DA skill new decl2 --compatible '["fam","any-x"]' >/dev/null && [ "$(rec skill compatible_providers decl2)" = '["any-x","fam"]' ] && ok "a JSON array is accepted too" || no "decl2: $(rec skill compatible_providers decl2)"
 $DA skill list | grep -q "^decl .*compatible: claude, fam" && ok "list shows the declaration" || no "list: $($DA skill list | grep decl)"
 $DA skill import "$T/src/good" --name noimp >/dev/null 2>&1 && no "import without --compatible reviewed a pack" || ok "import refuses a pack without compatible_providers"
-out=$($DA skill import "$T/src/good" --name impc --compatible claude); grep -q "^compatible_providers: claude" <<<"$out" && ok "the import review shows the declaration" || no "import review: $out"
+rm -rf "$T/src/impc"; cp -r "$T/src/good" "$T/src/impc"; sed -i 's/^name: good$/name: impc/' "$T/src/impc/SKILL.md"   # the strict reader wants the pack's own name
+out=$($DA skill import "$T/src/impc" --compatible claude); grep -q "^compatible_providers: claude" <<<"$out" && ok "the import review shows the declaration" || no "import review: $out"
 itok=$(sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$out")
-$DA skill import "$T/src/good" --name impc --compatible "claude,fam" --plan "$itok" --approved x >/dev/null 2>&1 && no "an import with another declaration took the token of the first" || ok "the token covers the declaration (another declaration needs its own approval)"
-$DA skill import "$T/src/good" --name impc --compatible claude --plan "$itok" --approved x >/dev/null 2>&1 && [ "$(rec skill compatible_providers impc)" = '["claude"]' ] && ok "an import stores the approved declaration" || no "import record"
+$DA skill import "$T/src/impc" --compatible "claude,fam" --plan "$itok" --approved x >/dev/null 2>&1 && no "an import with another declaration took the token of the first" || ok "the token covers the declaration (another declaration needs its own approval)"
+$DA skill import "$T/src/impc" --compatible claude --plan "$itok" --approved x >/dev/null 2>&1 && [ "$(rec skill compatible_providers impc)" = '["claude"]' ] && ok "an import stores the approved declaration" || no "import record"
 
 # the hash covers the field: the same files, another declaration, another hash; editing the record is drift
 seal decl; h1=$($DA skill seal decl | sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p')
@@ -251,7 +268,8 @@ $DA skill unlink legacy --scope project --project hp >/dev/null; $DA skill unlin
 # tool packs declare it too
 printf '%s' '{"name":"ctool","url":"https://mcp.example.net/","tools":{"list_items":"always_allow"}}' > "$T/ct.json"
 $DA tool import "$T/ct.json" >/dev/null 2>&1 && no "tool import without --compatible" || ok "tool import refuses a pack without compatible_providers"
-tok=$($DA tool import "$T/ct.json" --compatible fam | sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p'); $DA tool import "$T/ct.json" --compatible fam --plan "$tok" --approved x >/dev/null 2>&1 && [ "$(rec tool compatible_providers ctool)" = '["fam"]' ] && ok "a tool pack is stored with its declaration" || no "tool record"
+printf '%s' '{"tools":[{"name":"list_items","annotations":{"readOnlyHint":true}}]}' > "$T/ctl.json"
+tok=$($DA tool import "$T/ct.json" --compatible fam --tool-list "$T/ctl.json" | sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p'); $DA tool import "$T/ct.json" --compatible fam --tool-list "$T/ctl.json" --plan "$tok" --approved x >/dev/null 2>&1 && [ "$(rec tool compatible_providers ctool)" = '["fam"]' ] && ok "a tool pack is stored with its declaration" || no "tool record"
 
 # matching: a runtime name or its family; a pack the provider is not on is skipped with a note, never attached silently
 for rt in "famcli:local" "famhost:cloud"; do n=${rt%%:*}; s=${rt##*:}; mkdir -p "$T/c/packs/providers/$n"
@@ -270,7 +288,7 @@ out=$($DA skill effective mp build)
 grep -q "^skipped skill m-other: not compatible with famcli, famhost (it declares elsewhere)" <<<"$out" && ok "effective shows the skipped pack and why" || no "skipped line: $out"
 grep -q "m-other" <<<"$(grep -v '^skipped ' <<<"$out")" && no "a skipped pack is in the effective list" || ok "a skipped pack is not in the list"
 printf '%s' '{"name":"ctool2","url":"https://mcp.example.net/","tools":{"list_items":"always_allow"}}' > "$T/ct2.json"
-tok=$($DA tool import "$T/ct2.json" --compatible elsewhere | sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p'); $DA tool import "$T/ct2.json" --compatible elsewhere --plan "$tok" --approved x >/dev/null 2>&1; $DA tool link ctool2 --scope project --project mp >/dev/null
+tok=$($DA tool import "$T/ct2.json" --compatible elsewhere --tool-list "$T/ctl.json" | sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p'); $DA tool import "$T/ct2.json" --compatible elsewhere --tool-list "$T/ctl.json" --plan "$tok" --approved x >/dev/null 2>&1; $DA tool link ctool2 --scope project --project mp >/dev/null
 [ "$($DA tool effective mp build | grep -v '^skipped ' | paste -sd, -)" = "ctool" ] && $DA tool effective mp build | grep -q "^skipped tool ctool2: not compatible with famcli, famhost" && ok "a tool pack is matched and skipped the same way" || no "tool skipped: $($DA tool effective mp build)"
 $DA skill check mp build 2>&1 | grep -q "^skip skill m-other: not compatible" && ok "check says what it skipped" || no "check skip note"
 $DA skill check mp build >/dev/null 2>&1 && ok "a skipped pack is not a failure" || no "check failed on a skip: $($DA skill check mp build 2>&1)"
@@ -291,19 +309,35 @@ $DA packs render mp build "$T/om2" >/dev/null 2>&1; [ "$(paste -sd, "$T/om2/cust
 proj cpj
 mkp cpy any; $DA skill link cpy --scope project --project cpj >/dev/null
 rm -rf "$T/src/cpy"; cp -r "$T/c/packs/skills/cpy" "$T/src/cpy"; [ -f "$T/src/cpy/.pack.json" ] || no "setup: the copy has no record"
-# under a new name
-out=$($DA skill import "$T/src/cpy" --name cpy2 --compatible any 2>&1); rc=$?
+# under a new name: the copy's front matter names it cpy2, the name of the pack it becomes (the strict reader wants the two to agree)
+rm -rf "$T/src/cpy2"; cp -r "$T/src/cpy" "$T/src/cpy2"; sed -i 's/^name: cpy$/name: cpy2/' "$T/src/cpy2/SKILL.md"
+grep -qx 'name: cpy2' "$T/src/cpy2/SKILL.md" || no "setup: the copy's front matter does not name cpy2"
+out=$($DA skill import "$T/src/cpy2" --name cpy2 --compatible any 2>&1); rc=$?
 { [ $rc = 0 ] && grep -q "^note: the source's top-level .pack.json is qargi's own record" <<<"$out" && grep -q "^plan token" <<<"$out"; } && ok "importing a pack copied out of the library says that its record is ignored" || no "copy import review (rc=$rc): $out"
 ctok=$(sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$out")
-$DA skill import "$T/src/cpy" --name cpy2 --compatible any --plan "$ctok" --approved x >/dev/null 2>&1 && ok "and it is stored under the new name" || no "copy import under a new name"
-[ ! -e "$T/c/packs/skills/cpy2/refs/.pack.json" ] && [ "$(rec skill source cpy2)" = "\"$T/src/cpy\"" ] && [ "$(rec skill sha256 cpy2)" = "$(rec skill sha256 cpy)" ] && ok "the new pack has a record of its own (this source, the hash of the same content)" || no "cpy2 record: $(cat "$T/c/packs/skills/cpy2/.pack.json")"
+$DA skill import "$T/src/cpy2" --name cpy2 --compatible any --plan "$ctok" --approved x >/dev/null 2>&1 && ok "and it is stored under the new name" || no "copy import under a new name"
+[ ! -e "$T/c/packs/skills/cpy2/refs/.pack.json" ] && [ "$(rec skill source cpy2)" = "\"$T/src/cpy2\"" ] && [ "$(rec skill sha256 cpy2)" = "\"$(python3 -I lib/packs_check.py hash "$T/c/packs/skills/cpy2")\"" ] && ok "the new pack has a record of its own (this source, the hash of its content)" || no "cpy2 record: $(cat "$T/c/packs/skills/cpy2/.pack.json")"
 [ -z "$(find "$T/c/packs/skills/cpy2" -mindepth 2 -name .pack.json)" ] && ok "no .pack.json is copied below the top level" || no "nested record in cpy2"
 $DA skill link cpy2 --scope project --project cpj >/dev/null && $DA skill check cpj build 2>&1 | grep -q "^ok   skill:cpy2" && ok "the imported copy passes check (review and drift agree with the hash)" || no "cpy2 check: $($DA skill check cpj build 2>&1)"
 $DA packs render cpj build "$T/ocp" >/dev/null 2>&1 && [ -z "$(find "$T/ocp" -name .pack.json)" ] && ok "the render of both copies holds no .pack.json" || no "render of the copies"
+# under a new name whose front matter still names the original: the canonical review's strict reader fails it (name-mismatch), so the import
+# refuses it; put into the library by hand with the original's record (the same bytes, so the approval matches), link refuses it, and linked by
+# hand, check refuses it the same way
+out=$($DA skill import "$T/src/cpy" --name cpy4 --compatible any 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "^FAIL: \[skill-meta-invalid\] SKILL.md line 2 breaks name-mismatch" <<<"$out" && ! grep -q '^plan token' <<<"$out" && [ ! -e "$T/c/packs/skills/cpy4" ]; } \
+  && ok "an import under a name its front matter does not give is refused by the canonical review (name-mismatch)" || no "name-mismatch import (rc=$rc): $out"
+cp -r "$T/src/cpy" "$T/c/packs/skills/cpy4"
+$DA skill link cpy4 --scope project --project cpj >/dev/null 2>&1 && no "a pack whose front matter names another was linked" || ok "link refuses a pack the canonical review fails"
+jq '.links += [{"pack":"skill:cpy4","scope":"project","project":"cpj"}]' "$T/c/packs/links.json" > "$T/links.tmp" && cp "$T/links.tmp" "$T/c/packs/links.json"
+out=$($DA skill check cpj build 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "^skill:cpy4: FAIL: \[skill-meta-invalid\] SKILL.md line 2 breaks name-mismatch: the name 'cpy' is not the name of the pack, 'cpy4'$" <<<"$out" && grep -q "^ok   skill:cpy2$" <<<"$out"; } \
+  && ok "a copy whose front matter names another pack fails check with the strict reader's name-mismatch" || no "name-mismatch check (rc=$rc): $out"
+$DA skill unlink cpy4 --scope project --project cpj >/dev/null 2>&1; $DA skill remove cpy4 >/dev/null 2>&1; [ ! -e "$T/c/packs/skills/cpy4" ] || no "setup: cpy4 not removed"
 # under the same name, after the original is removed
+hcpy=$(rec skill sha256 cpy)
 $DA skill unlink cpy --scope project --project cpj >/dev/null && $DA skill remove cpy >/dev/null
 out=$($DA skill import "$T/src/cpy" --compatible any 2>&1); ctok=$(sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$out")
-$DA skill import "$T/src/cpy" --compatible any --plan "$ctok" --approved x >/dev/null 2>&1 && [ "$(rec skill sha256 cpy)" = "$(rec skill sha256 cpy2)" ] && ok "a pack copied out of the library is imported again under the same name" || no "same-name re-import: $out"
+$DA skill import "$T/src/cpy" --compatible any --plan "$ctok" --approved x >/dev/null 2>&1 && [ "$(rec skill sha256 cpy)" = "$hcpy" ] && ok "a pack copied out of the library is imported again under the same name" || no "same-name re-import: $out"
 # the review of a pack under a path with pattern characters counts its files and bytes as it does under a plain one: the record is no part of either
 # (find "$p" ! -path "$p/.pack.json" took the [ of the path for a pattern, so the exclusion failed and the record was counted)
 ODDC="$T/[sq]*odd/c"; mkdir -p "$ODDC/projects"

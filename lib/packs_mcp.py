@@ -18,8 +18,9 @@ changed since its approval or fails its review gives no tool.
 
 A call is allowed when the tool is in such a pack and
   - its policy is not always_ask (that tool waits for a person's answer, and a member runs unattended), and
-  - under the read-only class, it is a declared read: its policy is always_allow, its name is not write-like (lib/packs_check.py write_like) and,
-    when the pack was approved with the server's tool listing (tool import|seal --tool-list), the listing marks it readOnlyHint true.
+  - under the read-only class, it is a declared read: its policy is always_allow, its name is not write-like (lib/packs_check.py write_like) and
+    the server's tool listing the pack was approved with (tool import|seal --tool-list) marks it readOnlyHint true; a pack approved with no
+    listing has no declared read, whatever its tools are called.
 
 Stdlib only; lib/packs_check.py (the review, the content hash, the one definition of a write-like name) is loaded when a pack is read."""
 import collections
@@ -151,17 +152,17 @@ def effective(conf, project, role):
     return sorted(e for e in got if e not in off)
 
 
-def tools_of(conf, project, role, form):
+def tools_of(conf, project, role, form, path_of=None):
     """{the runtime's name: [Tool, ...]} of the tools of the tool packs ROLE of PROJECT gets on the local surface. A name with more than one Tool is
     ambiguous. A pack that is missing, changed since its approval or fails its review is there with `unusable` set on its tools (none when its file
-    cannot be read as a tool pack at all)."""
+    cannot be read as a tool pack at all). PATH_OF(name) is the file a pack's facts are read from (a private copy); default the library's."""
     C = _check()
     packs = os.path.join(conf, "packs")
     table = {}
     for e, kind, name, skip in C.usable(effective(conf, project, role), project, "local", packs, conf):
         if kind != "tool" or skip is not None or not PACK_NAME.match(name):
             continue                                   # a pack the project's local runtime cannot use is not attached: its tools are not the role's
-        p = C.item_path(packs, "tool", name)
+        p = path_of(name) if path_of else C.item_path(packs, "tool", name)
         for tool in pack_tools(p, name):
             table.setdefault(native(form, name, tool.tool), []).append(tool)
     return table
@@ -195,7 +196,9 @@ def pack_tools(path, name):
             why = "its policy is %s, and only an always_allow tool is a declared read" % (policy if isinstance(policy, str) else "not a policy")
         elif C.write_like(key):
             why = "its name is write-like"
-        elif hints is not None and hints["tools"].get(key) != "read-only":
+        elif hints is None:                        # a read-like name never stands in for the listing: only the server says what reads
+            why = "no tool listing of the server was approved with the pack, so nothing says it reads (qargi tool seal %s --tool-list FILE)" % name
+        elif hints["tools"].get(key) != "read-only":
             why = "the server's tool listing the pack was approved with does not mark it read-only (readOnlyHint)"
         out.append(Tool(name, key, policy, why is None, why, unusable))
     return out

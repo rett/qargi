@@ -1157,12 +1157,34 @@ def _plain_relative(v):
     return isinstance(v, str) and bool(v) and not v.startswith(("/", "~")) and os.path.normpath(v) == v and v != "." and ".." not in v.split("/")
 
 
-def _resource_problems(res, extension=False):
+def _checkout_problems(places, surface):
+    """The rules of resources.checkout a schema cannot state: each path is inside the checkout as normpath writes it, the surface is the
+    definition's own, and a path is listed once per type."""
+    if not isinstance(places, list):
+        return []
+    bad, seen = [], set()
+    for i, p in enumerate(places):
+        if not isinstance(p, dict):
+            continue                                       # the schema reports the type
+        lab, path = "resources.checkout[%d]" % i, p.get("path")
+        if isinstance(path, str) and path and not _plain_relative(path):
+            bad.append("%s.path: '%s' is not a path inside the checkout (relative, no .., no ~, no . or empty part)" % (lab, path))
+        if isinstance(surface, str) and isinstance(p.get("surface"), str) and p["surface"] != surface:
+            bad.append("%s.surface: '%s' is not the definition's surface '%s'" % (lab, p["surface"], surface))
+        if isinstance(path, str) and isinstance(p.get("type"), str):
+            if (path, p["type"]) in seen:
+                bad.append("%s: '%s' is listed twice as %s" % (lab, path, p["type"]))
+            seen.add((path, p["type"]))
+    return bad
+
+
+def _resource_problems(res, extension=False, surface=None):
     """The rules of the resources a schema cannot state (the types are the schema's): project paths stay inside the checkout, user
-    paths start with ~/, {checkout_key} needs a rule, an exclusion has the keys its form reads."""
+    paths start with ~/, {checkout_key} needs a rule, an exclusion has the keys its form reads, the checkout places follow
+    _checkout_problems()."""
     if not isinstance(res, dict):
         return []
-    bad = []
+    bad = _checkout_problems(res.get("checkout"), surface)
 
     def add(p):
         if p:
@@ -1670,7 +1692,7 @@ def validate_extension(d, name=None):
         if verbs is not None and not (isinstance(verbs, dict) and all(isinstance(v, str) and _inside(v) for v in verbs.values())):
             out.append(("fail", "adds.adapter_verbs: {VERB: a path inside the pack}"))
         if isinstance(adds.get("resources"), dict):
-            out += [("fail", "adds." + m) for m in _resource_problems(adds["resources"], extension=True)]
+            out += [("fail", "adds." + m) for m in _resource_problems(adds["resources"], extension=True, surface=d.get("surface"))]
         if "notes" in adds:
             out.append(("fail", "adds.notes: an extension cannot add notes (only a runtime's own definition has them)"))
     rq = d.get("requires")
@@ -1716,7 +1738,7 @@ def validate2(d, name=None):
         out += [("fail", m) for m in _tier_problems(d.get("pattern"), d.get("tiers"), "tiers.", "pattern")]
         return out
     out += [("fail", m) for m in _models_problems(d.get("models"))]
-    out += [("fail", m) for m in _resource_problems(d.get("resources"))]
+    out += [("fail", m) for m in _resource_problems(d.get("resources"), surface=d.get("surface"))]
     out += [("fail", m) for m in _notes_problems(d.get("notes"))]
     out += [("fail", m) for m in _lead_notes_problems(d.get("lead_notes"), d.get("notes"))]
     disp = d.get("dispatch")

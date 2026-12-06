@@ -1,0 +1,1 @@
+{"name": "tool-write", "url": "https://mcp.example.net/write", "tools": {"create_item": "auto", "list_items": "always_ask"}}

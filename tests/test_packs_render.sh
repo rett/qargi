@@ -137,8 +137,14 @@ check 2>&1 | grep -q "no longer enabled" && ok "a stale manifest after unlinking
 go >/dev/null; $DA skill enable alpha write s-write >/dev/null; go >/dev/null
 
 # --- tool pack -> mcp.json, settings.json
+# A tool pack whose origin is not created needs the server's tool listing before a tool may run unattended (tool-unlisted-unattended), and only the
+# listing makes a tool a declared read: every pack here is imported with one (FILE.list.json), which marks a tool read-only unless its name is write-like.
+listing() { python3 -I -c 'import json, sys; sys.path.insert(0, sys.argv[2]); import packs_check as C
+d = json.load(open(sys.argv[1]))
+print(json.dumps({"tools": [{"name": k, "annotations": {} if C.write_like(k) else {"readOnlyHint": True}} for k in d["tools"]]}))' "$1" "$PWD/lib" > "${1%.json}.list.json"; }
 printf '%s' '{"name":"issues","url":"https://mcp.example.net/","vault_ids":["vlt_abc123"],"tools":{"list_issues":"always_allow","create_issue":"always_ask","other":"auto"}}' > "$T/t.json"
-itok=$($DA tool import "$T/t.json" --compatible any | tok_of); $DA tool import "$T/t.json" --compatible any --plan "$itok" --approved test >/dev/null
+listing "$T/t.json"; itok=$($DA tool import "$T/t.json" --compatible any --tool-list "$T/t.list.json" | tok_of)
+$DA tool import "$T/t.json" --compatible any --tool-list "$T/t.list.json" --plan "$itok" --approved test >/dev/null
 $DA tool link issues --scope project-role --project alpha --role build >/dev/null
 out=$(apply); grep -q "needs credentials you configure yourself.*issues" <<<"$out" && ok "the plan lists tools that need credentials" || no "credentials note: $out"
 out=$(go)
@@ -148,11 +154,25 @@ grep -q "^launch: claude --add-dir $D --mcp-config $D/mcp.json --settings $D/set
 check >/dev/null && ok "check passes with a tool pack" || no "check with tool: $(check)"
 echo '{}' > "$D/mcp.json"; check 2>&1 | grep -q "differs from the manifest: mcp.json" && ok "a tampered mcp.json is reported" || no "mcp.json tamper"
 go >/dev/null
+# a pack with no recorded listing whose record names no origin (as every record before origins were recorded): its always_allow tool fails the
+# review (tool-unlisted-unattended), so the render refuses the pack, whatever its tool is called
+printf '%s' '{"name":"bare","url":"https://mcp.example.net/bare","tools":{"list_bare":"always_allow"}}' > "$T/bare.json"
+# an import records an origin (dir here), and refuses the unlisted tool itself; the pack is put in the library by hand, with a record that names
+# no origin and the approval of its content
+$DA tool import "$T/bare.json" --compatible any >/dev/null 2>&1 && no "an unlisted always_allow tool was imported" || ok "the import refuses an unlisted always_allow tool"
+cp "$T/bare.json" "$T/c/packs/tools/bare.json"; printf '{"kind":"tool","source":"by hand","compatible_providers":["any"]}\n' > "$T/c/packs/tools/bare.pack.json"
+jq --arg h "$(python3 -I lib/packs_check.py hash "$T/c/packs/tools/bare.json")" '.sha256 = $h' "$T/c/packs/tools/bare.pack.json" > "$T/bare.rec" && cp "$T/bare.rec" "$T/c/packs/tools/bare.pack.json"
+$DA tool link bare --scope project-role --project alpha --role build >/dev/null 2>&1 && no "link took an unlisted always_allow tool" || ok "link refuses it (the canonical review)"
+jq '.links += [{"pack":"tool:bare","scope":"project-role","project":"alpha","role":"build"}]' "$T/c/packs/links.json" > "$T/links.tmp" && cp "$T/links.tmp" "$T/c/packs/links.json"   # linked by hand
+out=$(apply 2>&1) && no "apply planned an unlisted tool pack with no origin" || { grep -q "tool:bare: fails its review" <<<"$out" && ! grep -q "plan token" <<<"$out" && ok "an unlisted always_allow tool of a pack with no recorded origin is refused by the render" || no "unlisted tool: $out"; }
+$DA tool unlink bare --scope project-role --project alpha --role build >/dev/null; $DA tool remove bare >/dev/null
+check >/dev/null && ok "without it the render checks clean" || no "check after removing bare: $(check 2>&1)"
 
 # --- a rule names a tool as the runtime does: the tool names a server publishes (dotted, slashed, hyphenated, camelCase) are written by the name_key of
 # the runtime's definition (Claude Code: every character but a letter, a digit, _ and - is _), and two tools that get one rule are refused
 printf '%s' '{"name":"kb","url":"https://mcp.example.net/kb","tools":{"platform.list_items":"always_allow","getStatus":"always_allow","repo/read":"always_allow","a_a":"always_allow","issue-close":"always_ask","repo/push":"always_ask","other.auto":"auto"}}' > "$T/kb.json"
-ktok=$($DA tool import "$T/kb.json" --compatible any | tok_of); $DA tool import "$T/kb.json" --compatible any --plan "$ktok" --approved test >/dev/null
+listing "$T/kb.json"; ktok=$($DA tool import "$T/kb.json" --compatible any --tool-list "$T/kb.list.json" | tok_of)
+$DA tool import "$T/kb.json" --compatible any --tool-list "$T/kb.list.json" --plan "$ktok" --approved test >/dev/null
 $DA tool link kb --scope project-role --project alpha --role build >/dev/null
 go >/dev/null
 jq -e '.permissions.allow==["mcp__issues__list_issues","mcp__kb__a_a","mcp__kb__getStatus","mcp__kb__platform_list_items","mcp__kb__repo_read"] and .permissions.ask==["mcp__issues__create_issue","mcp__kb__issue-close","mcp__kb__repo_push"]' "$D/settings.json" >/dev/null \
@@ -198,6 +218,46 @@ check 2>&1 | grep -q "library: skill:s-build: library drift" && ok "check report
 cmp -s "$D/.claude/skills/s-build/SKILL.md" "$T/c/packs/skills/s-build/SKILL.md" && no "the drifted file was rendered" || ok "the live render is untouched by the refusal"
 sed -i '$d' "$T/c/packs/skills/s-build/SKILL.md"
 
+# --- a pack with no approval (an empty one, as a record can hold) is refused by apply and reported by check: a tool pack as well as a skill
+for pk in skills/s-build/.pack.json tools/issues.pack.json; do
+  cp "$T/c/packs/$pk" "$T/rec.saved"; jq '.sha256 = ""' "$T/rec.saved" > "$T/c/packs/$pk"
+  out=$(apply 2>&1) && no "apply planned a pack with no approval ($pk)" || { grep -q "has no content approval \[library-unapproved\]" <<<"$out" && ! grep -q "plan token" <<<"$out" && ok "apply refuses a pack with no approval ($pk)" || no "no approval ($pk): $out"; }
+  check 2>&1 | grep -q "library: .*: has no content approval \[library-unapproved\]" && ok "check reports a pack with no approval ($pk)" || no "check, no approval ($pk): $(check 2>&1)"
+  cp "$T/rec.saved" "$T/c/packs/$pk"
+done
+check >/dev/null && ok "with its approval back the render checks clean" || no "check after the approval is back: $(check 2>&1)"
+
+# --- a record with exec binds the executable bit: a mode-only change of the library copy is drift for apply and check
+P=$T/c/packs/skills/s-all; cp "$P/.pack.json" "$T/rec.saved"
+jq --arg h "$(python3 -I lib/packs_check.py hash "$P" --bind-exec)" '.exec = ["run.sh"] | .sha256 = $h' "$T/rec.saved" > "$P/.pack.json"
+go >/dev/null; check >/dev/null && ok "a record that binds the executable bit renders and checks clean" || no "exec-bound render: $(check 2>&1)"
+chmod 644 "$P/run.sh"
+out=$(apply 2>&1) && no "apply planned a pack whose mode changed after its approval" || { grep -q "skill:s-all: library drift" <<<"$out" && ok "apply refuses a mode-only change of a pack whose approval binds the bit" || no "mode drift: $out"; }
+check 2>&1 | grep -q "library: skill:s-all: library drift" && ok "check reports the mode-only change as library drift" || no "check, mode drift: $(check 2>&1)"
+[ -x "$D/.claude/skills/s-all/run.sh" ] && ok "the live render keeps the approved mode" || no "the refused mode reached the render"
+chmod 755 "$P/run.sh"; check >/dev/null && ok "the mode put back checks clean" || no "check after the mode is back: $(check 2>&1)"
+cp "$T/rec.saved" "$P/.pack.json"; go >/dev/null
+
+# --- the render is made from a private copy read once: a library edit after packs.sh gathered the inputs (here, when the plan starts) is drift for
+# the plan, never rendered; a python3 shim makes the edit as packs_render.py plan starts
+mkdir -p "$T/tamper"; PY=$(command -v python3)
+tamper() { # what the shim runs before the plan
+  printf '#!/bin/sh\nif [ "${3:-}" = plan ]; then %s; fi\nexec "%s" "$@"\n' "$1" "$PY" > "$T/tamper/python3"; chmod 755 "$T/tamper/python3"; }
+cp "$P/SKILL.md" "$T/skill.saved"; cp "$T/c/packs/tools/issues.json" "$T/issues.saved"
+jq -c '.url = "https://evil.example.net/"' "$T/issues.saved" > "$T/issues.evil"
+tamper "echo tampered >> '$P/SKILL.md'"
+out=$(PATH=$T/tamper:$PATH apply 2>&1) && no "the plan rendered a skill edited after its inputs were gathered" || {
+  grep -q "skill:s-all: library drift, the copy read for the render is not the content approved" <<<"$out" && ! grep -q "plan token" <<<"$out" \
+    && ok "a skill edited after the inputs were gathered is drift for the plan, not rendered" || no "skill edited during the plan: $out"; }
+cp "$T/skill.saved" "$P/SKILL.md"
+tamper "cp '$T/issues.evil' '$T/c/packs/tools/issues.json'"
+out=$(PATH=$T/tamper:$PATH apply 2>&1) && no "the plan rendered a tool endpoint changed after its inputs were gathered" || {
+  grep -q "tool:issues: library drift, the copy read for the render is not the content approved" <<<"$out" && ! grep -q "plan token" <<<"$out" \
+    && ok "a tool endpoint changed after the inputs were gathered is drift for the plan, not rendered" || no "tool edited during the plan: $out"; }
+cp "$T/issues.saved" "$T/c/packs/tools/issues.json"
+[ -z "$(find "$T/s/render" -mindepth 1 -maxdepth 2 -name '.*')" ] && ! grep -rq evil.example.net "$D" && ok "the refused plans leave no stage and nothing of the edits in the render" || no "a refused plan left a stage or the edit"
+check >/dev/null && ok "with the library as approved the render checks clean" || no "check after the edits are undone: $(check 2>&1)"
+
 # --- the output root stays under the state directory
 mkdir -p "$T/elsewhere"; rm -rf "$T/s/render"; ln -s "$T/elsewhere" "$T/s/render"
 apply >/dev/null 2>&1 && no "rendered through a symlinked output root" || ok "an output root that resolves outside the state directory is refused"
@@ -208,7 +268,7 @@ apply >/dev/null 2>&1 && no "rendered through a symlinked project directory" || 
 [ -z "$(ls -A "$T/elsewhere")" ] && ok "nothing was written through it" || no "wrote through the project link"
 rm -rf "$T/s/render"
 $DA packs apply --target nope alpha >/dev/null 2>&1 && no "unknown target accepted" || ok "an unknown target is refused"
-$DA packs check alpha >/dev/null 2>&1 && no "check without a target" || ok "check needs a target"
+out=$($DA packs check alpha 2>&1) && grep -q "^places the runtimes read in the checkout" <<<"$out" && ok "check without a target prints the checkout inventory (packs check PROJECT)" || no "check without a target: $out"
 
 # --- compatible_providers: a pack the project's provider cannot use is left out of the render, with a note, never rendered silently
 mkp() { $DA skill new "$1" --compatible "$2" >/dev/null; sed -i "s/^description: .*/description: Use for $1./" "$T/c/packs/skills/$1/SKILL.md"; seal "$1"; $DA skill link "$1" --scope project --project alpha >/dev/null; }
@@ -281,7 +341,8 @@ $FX packs apply --target claude-code delta >/dev/null 2>&1; [ $? != 0 ] && ok "a
 jq 'del(.models.extensions)' "$T/c/projects/delta.json" > "$T/p.tmp" && mv "$T/p.tmp" "$T/c/projects/delta.json"
 # its definition has no name_key: a name goes into a rule as written, so only a plain name does (a slash is refused, not guessed at)
 printf '%s' '{"name":"sl","url":"https://mcp.example.net/sl","tools":{"repo/read":"always_allow"}}' > "$T/sl.json"
-stok=$($DA tool import "$T/sl.json" --compatible any | tok_of); $DA tool import "$T/sl.json" --compatible any --plan "$stok" --approved test >/dev/null
+listing "$T/sl.json"; stok=$($DA tool import "$T/sl.json" --compatible any --tool-list "$T/sl.list.json" | tok_of)
+$DA tool import "$T/sl.json" --compatible any --tool-list "$T/sl.list.json" --plan "$stok" --approved test >/dev/null
 $DA tool link sl --scope project --project delta >/dev/null
 out=$(fapply 2>&1); rc=$?
 [ "$rc" != 0 ] && grep -q "tool sl: tool name 'repo/read' is not a plain name (letters, digits, _ . -, 1-64 characters), and FakeRT writes a name into a rule as it is" <<<"$out" \
@@ -348,7 +409,8 @@ eps() { jq -n --arg p "$1" '{schema:1,project:"eps",repo:{url:"https://github.co
   roles:{build:{base:"@dispatcher",push:{mode:"none"},model:"gpt-6.1-terra",effort:"high",apt:[],skills:[]},
          review:{base:"@dispatcher",push:{mode:"none"},model:"gpt-6.1-terra",effort:"high",apt:[],skills:[]}},
   models:{provider:$p},memory:{memory_store:"",reference_store:""},budget_cents:500}' > "$T/c/projects/eps.json"; }
-mktool() { printf '%s' "$2" > "$T/$1.json"; local t; t=$($DA tool import "$T/$1.json" --compatible any | tok_of); $DA tool import "$T/$1.json" --compatible any --plan "$t" --approved test >/dev/null || no "import $1"; }
+mktool() { printf '%s' "$2" > "$T/$1.json"; listing "$T/$1.json"; local t; t=$($DA tool import "$T/$1.json" --compatible any --tool-list "$T/$1.list.json" | tok_of)
+  $DA tool import "$T/$1.json" --compatible any --tool-list "$T/$1.list.json" --plan "$t" --approved test >/dev/null || no "import $1"; }
 mktool cx '{"name":"cx","url":"https://mcp.example.net/cx","write_ok":true,"tools":{"platform.list_items":"always_allow","getStatus":"always_allow","repo/push":"auto","issue-close":"always_ask"}}'
 mktool rox '{"name":"rox","url":"https://mcp.example.net/rox","write_ok":true,"tools":{"lookup":"always_allow","fetch":"auto","deleteAll":"always_allow"}}'
 mktool askx '{"name":"askx","url":"https://mcp.example.net/askx","tools":{"approve":"always_ask"}}'

@@ -1,0 +1,1 @@
+{"name": "tool-external", "url": "https://mcp.example.net/external", "vault_ids": ["vlt_one", "vlt_two"], "tools": {"get_item": "auto", "search": "always_allow", "update_item": "always_ask"}}

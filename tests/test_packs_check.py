@@ -11,9 +11,11 @@ The findings about a tool pack's document are no longer the shell's: lib/packs_c
 write, which names a tools map may hold) and the shell review asks it. ToolNames below is its table; the lines of t-array, t-keynl and t-toolsarr in
 GOLD_TOOL_CHECK are what that definition says (a file that is not an object, or a tools map that is not one, fails; the shell's jq program ended in an
 error on them and said nothing).
+The review is the canonical one now (ReviewParity): GOLD_SKILL_CHECK also holds what the strict reader of the front matter (lib/skill_meta.py) says
+of the awkward packs, whose SKILL.md names the skill x, the line [library-unapproved] of the pack with no record and the NOTE exec-unbound.
 Run: python3 tests/test_packs_check.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import json, locale, os, shutil, stat, subprocess, sys, tempfile, unittest
+import hashlib, json, locale, os, shutil, stat, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, ".."))
@@ -53,9 +55,12 @@ def skill(lib, name, files=None, compat='["any"]', approved=WRONG, md=GOOD, reco
     return d
 
 
-def tool(lib, name, doc=None, raw=None, compat='["any"]', approved=WRONG):
+def tool(lib, name, doc=None, raw=None, compat='["any"]', approved=WRONG, origin=None):
+    """A tool pack and its record; ORIGIN is the origin type the record names (none by default: such a pack's unattended tools need a listing)."""
     put(os.path.join(lib, "tools", name + ".json"), raw if raw is not None else json.dumps(doc))
     rec = {"kind": "tool", "source": "created", "sha256": approved, "stored": "2026-01-01T00:00:00Z", "compatible_providers": json.loads(compat)}
+    if origin is not None:
+        rec["origin"] = {"type": origin}
     put(os.path.join(lib, "tools", name + ".pack.json"), json.dumps(rec))
 
 
@@ -171,28 +176,40 @@ GOLD_HASH = {
 GOLD_SKILL_CHECK = ((
     'skip skill badcompat: not compatible with claude-code, claude-platform (it declares a)\n'
     'skip skill other: not compatible with claude-code, claude-platform (it declares other-provider)\n'
+    "skill:binary: FAIL: [skill-meta-invalid] SKILL.md line 2 breaks name-mismatch: the name 'x' is not the name of the pack, 'binary'\n"
     'skill:binary: FAIL: b.bin is an ELF executable: a pack holds only text files (scripts you can read)\n'
     'skill:binary: FAIL: t.txt is not UTF-8 text: a pack holds only text files (scripts you can read)\n'
     'FAIL skill:controls: content changed since it was approved (drift: 0123456789abcdef -> d6483fdcddd4399c); review it and re-import\n'
+    "skill:controls: FAIL: [skill-meta-invalid] SKILL.md line 2 breaks name-mismatch: the name 'x' is not the name of the pack, 'controls'\n"
     'skill:controls: FAIL: bidi.md:1 has a control or bidi character (U+202E), which can change what a reader sees; a pack holds plain text\n'
     'skill:controls: FAIL: c.md:1 has a control or bidi character (U+0001), which can change what a reader sees; a pack holds plain text\n'
     'skill:controls: FAIL: r.md:1 has a control or bidi character (U+000D), which can change what a reader sees; a pack holds plain text\n'
     'skill:frontmatter: FAIL: SKILL.md has no front matter\n'
-    'ok   skill:multi\n'
-    'ok   skill:nested\n'
+    "skill:multi: FAIL: [skill-meta-invalid] SKILL.md line 2 breaks name-mismatch: the name 'x' is not the name of the pack, 'multi'\n"
+    "skill:nested: FAIL: [skill-meta-invalid] SKILL.md line 2 breaks name-mismatch: the name 'x' is not the name of the pack, 'nested'\n"
     'skill:nocompat: FAIL: compatible_providers: not declared; every pack declares the providers that can use it (a list of runtime or family names, or ["any"])\n'
+    "skill:nocompat: FAIL: [skill-meta-invalid] SKILL.md line 2 breaks name-mismatch: the name 'x' is not the name of the pack, 'nocompat'\n"
     'skill:nodesc: FAIL: SKILL.md front matter has no real description\n'
     'skill:nodesc: FAIL: SKILL.md description holds an XML-like tag, which the cloud skills API refuses (the upload would fail with a 400)\n'
+    "skill:nodesc: FAIL: [skill-meta-invalid] SKILL.md line 2 breaks name-mismatch: the name 'x' is not the name of the pack, 'nodesc'\n"
+    'skill:nodesc: FAIL: [skill-meta-invalid] SKILL.md line 3 breaks field-rule: the description holds an XML-like tag, which the skills API of a cloud runtime refuses\n'
     'skill:nomd: FAIL: no SKILL.md\n'
+    'FAIL skill:norecord: [library-unapproved] no approval is recorded; review it and approve it: qargi skill seal norecord\n'
     'skill:norecord: FAIL: compatible_providers: not declared; every pack declares the providers that can use it (a list of runtime or family names, or ["any"])\n'
-    'skill:oddnames: FAIL: new\n'
+    "skill:norecord: FAIL: [skill-meta-invalid] SKILL.md line 2 breaks name-mismatch: the name 'x' is not the name of the pack, 'norecord'\n"
+    "skill:oddnames: FAIL: [skill-meta-invalid] SKILL.md line 2 breaks name-mismatch: the name 'x' is not the name of the pack, 'oddnames'\n"
+    'skill:oddnames: FAIL: new\\nline: the file name has a control or bidi character, which can change what a reader sees\n'
     'skill:oddnames: FAIL: tab\tname: the file name has a control or bidi character, which can change what a reader sees\n'
-    'ok   skill:plain\n'
+    "skill:plain: FAIL: [skill-meta-invalid] SKILL.md line 2 breaks name-mismatch: the name 'x' is not the name of the pack, 'plain'\n"
     'FAIL skill:recnest: content changed since it was approved (drift: 0123456789abcdef -> 879634e150c10c1e); review it and re-import\n'
+    "skill:recnest: FAIL: [skill-meta-invalid] SKILL.md line 2 breaks name-mismatch: the name 'x' is not the name of the pack, 'recnest'\n"
     "skill:recnest: FAIL: .pack.json is qargi's own record and only the top level of a library pack holds it; remove or rename these:\n"
-    'ok   skill:scripts\n'
+    "skill:scripts: FAIL: [skill-meta-invalid] SKILL.md line 2 breaks name-mismatch: the name 'x' is not the name of the pack, 'scripts'\n"
+    'NOTE skill:scripts: exec-unbound: the approval does not cover which files are executable (bin/tool); seal it to bind them: qargi skill seal scripts\n'
     'FAIL skill:secret: content changed since it was approved (drift: 0123456789abcdef -> 10a58ef6e464b491); review it and re-import\n'
+    "skill:secret: FAIL: [skill-meta-invalid] SKILL.md line 2 breaks name-mismatch: the name 'x' is not the name of the pack, 'secret'\n"
     'skill:secret: FAIL: looks like a secret\n'
+    "skill:special: FAIL: [skill-meta-invalid] SKILL.md line 2 breaks name-mismatch: the name 'x' is not the name of the pack, 'special'\n"
     'skill:special: FAIL: empty/inner is an empty directory, which a pack may not hold\n'
     'skill:special: FAIL: SKILL.md has 2 names (a hard link), which a pack may not hold\n'
     'skill:special: FAIL: hard.md has 2 names (a hard link), which a pack may not hold\n'
@@ -203,16 +220,19 @@ GOLD_TOOL_CHECK = ((
     'tool:t-array: FAIL: vault_ids must be vault ids (vlt_...), never secrets\n'
     'tool:t-badjson: FAIL: not valid JSON\n'
     'tool:t-badurl: FAIL: url: a real https URL\n'
-    'tool:t-keynl: FAIL: tools.a\n'
-    'tool:t-keynl: FAIL: forged: the key has a control or bidi character (U+000A), which can change what a reader sees; a definition holds plain one-line text\n'
+    "tool:t-badurl: FAIL: [tool-unlisted-unattended] tools.read_x: its policy is always_allow, the pack's origin is not recorded and no tool listing is recorded; record it with qargi tool seal t-badurl --tool-list FILE, or set the policy to always_ask\n"
+    'tool:t-keynl: FAIL: tools.a\\nFAIL: forged: the key has a control or bidi character (U+000A), which can change what a reader sees; a definition holds plain one-line text\n'
     'tool:t-keynl: FAIL: tools."a\\nFAIL: forged": not a tool name (letters, digits, _ . - /, at most 128 characters, no blank)\n'
-    'tool:t-keynl: FAIL: forged=always_allow\n'
-    'ok   tool:t-ok\n'
+    "tool:t-ok: FAIL: [tool-unlisted-unattended] tools.read_x: its policy is always_allow, the pack's origin is not recorded and no tool listing is recorded; record it with qargi tool seal t-ok --tool-list FILE, or set the policy to always_ask\n"
+    "tool:t-secret: FAIL: [tool-unlisted-unattended] tools.read_x: its policy is always_allow, the pack's origin is not recorded and no tool listing is recorded; record it with qargi tool seal t-secret --tool-list FILE, or set the policy to always_ask\n"
     'tool:t-secret: FAIL: looks like a secret (credentials belong in a vault)\n'
     'tool:t-toolsarr: FAIL: tools: an explicit allowlist of tool names with a policy each\n'
+    "tool:t-vault: FAIL: [tool-unlisted-unattended] tools.read_x: its policy is always_allow, the pack's origin is not recorded and no tool listing is recorded; record it with qargi tool seal t-vault --tool-list FILE, or set the policy to always_ask\n"
     'tool:t-vault: FAIL: vault_ids must be vault ids (vlt_...), never secrets\n'
     'tool:t-write: FAIL: tools.create_y: a write-like tool may not run unattended (use always_ask) unless write_ok is true on the pack, on purpose\n'
-    'tool:t-write: FAIL: tools.post_z: a write-like tool may not run unattended (use always_ask) unless write_ok is true on the pack, on purpose\n'), 1)
+    'tool:t-write: FAIL: tools.post_z: a write-like tool may not run unattended (use always_ask) unless write_ok is true on the pack, on purpose\n'
+    "tool:t-write: FAIL: [tool-unlisted-unattended] tools.create_y: its policy is always_allow, the pack's origin is not recorded and no tool listing is recorded; record it with qargi tool seal t-write --tool-list FILE, or set the policy to always_ask\n"
+    "tool:t-write: FAIL: [tool-unlisted-unattended] tools.post_z: its policy is auto, the pack's origin is not recorded and no tool listing is recorded; record it with qargi tool seal t-write --tool-list FILE, or set the policy to always_ask\n"), 1)
 GOLD_LIST = (
     'badcompat   links: project:alpha   compatible: a\n'
     'binary   links: project:alpha   compatible: any\n'
@@ -356,7 +376,7 @@ class Verbs(unittest.TestCase):
         self.assertEqual(qargi(self.fx.env, "skill", "list", "alpha", "build")[0] + qargi(self.fx.env, "tool", "list", "alpha", "build")[0], GOLD_LIST_ROLE)
 
     def test_a_pack_linked_but_gone_and_a_clean_role(self):
-        fx = Fixture(extra=lambda lib: skill(lib, "solo"))
+        fx = Fixture(extra=lambda lib: skill(lib, "solo", md=GOOD.replace("name: x", "name: solo")))
         try:
             h = C.content_hash(os.path.join(fx.lib, "skills", "solo"))
             rec = os.path.join(fx.lib, "skills", "solo", ".pack.json")
@@ -370,6 +390,162 @@ class Verbs(unittest.TestCase):
             os.remove(os.path.join(fx.lib, "links.json"))
             put(os.path.join(fx.lib, "links.json"), json.dumps({"links": []}))
             self.assertEqual(qargi(fx.env, "skill", "check", "alpha", "build"), ("no pack is linked to any role of alpha\n", 0))
+        finally:
+            fx.close()
+
+
+def library_state(lib):
+    """{path: (mode, bytes or None)} of everything under LIB: what a verb that only reads leaves as it was."""
+    got = {}
+    for dp, dns, fns in os.walk(lib):
+        for f in dns + fns:
+            st = os.lstat(os.path.join(dp, f))
+            data = None
+            if stat.S_ISREG(st.st_mode):
+                with open(os.path.join(dp, f), "rb") as fh:
+                    data = fh.read()
+            got[os.path.join(dp, f)] = (stat.S_IMODE(st.st_mode), data)
+    return got
+
+
+def approve(path):
+    """Set the approval of the pack at PATH (a skill directory or a tool file) to its content hash."""
+    rec = C.record_of(path)
+    d = jload(rec)
+    d["sha256"] = C.content_hash(path)
+    put(rec, json.dumps(d))
+
+
+class Approval(unittest.TestCase):
+    """`skill|tool check` needs a present approval that matches the content: a record with no sha256, an empty one or false is no approval
+    ([library-unapproved]), for a skill and for a tool pack alike. The check only reads: the library is the same, bytes and modes, after it failed."""
+
+    def test_an_absent_approval_fails_check(self):
+        def packs(lib):
+            for n, a in (("s-none", None), ("s-empty", ""), ("s-false", False), ("s-ok", "")):
+                skill(lib, n, md="---\nname: %s\ndescription: Use for x.\n---\n" % n)
+                d = os.path.join(lib, "skills", n)
+                rec = jload(os.path.join(d, ".pack.json"))
+                rec["sha256"] = a
+                if a is None:
+                    del rec["sha256"]
+                put(os.path.join(d, ".pack.json"), json.dumps(rec))
+            approve(os.path.join(lib, "skills", "s-ok"))
+            for n in ("t-empty", "t-ok"):
+                tool(lib, n, dict(TOOL, name=n), approved="", origin="created")
+            approve(os.path.join(lib, "tools", "t-ok.json"))
+        fx = Fixture(extra=packs)
+        try:
+            before = library_state(fx.lib)
+            out, rc = qargi(fx.env, "skill", "check", "alpha", "build")
+            self.assertEqual(rc, 1, out)
+            for n in ("s-empty", "s-false", "s-none"):
+                self.assertIn("FAIL skill:%s: [library-unapproved] no approval is recorded; review it and approve it: qargi skill seal %s\n" % (n, n), out)
+            self.assertIn("ok   skill:s-ok\n", out)
+            out, rc = qargi(fx.env, "tool", "check", "alpha", "build")
+            self.assertEqual((out, rc), ("FAIL tool:t-empty: [library-unapproved] no approval is recorded; review it and approve it: qargi tool seal t-empty\n"
+                                         "ok   tool:t-ok\n", 1))
+            self.assertEqual(library_state(fx.lib), before, "a failed check changed the library")
+        finally:
+            fx.close()
+
+    def test_ok_only_when_the_approval_and_the_review_pass_and_fields_stay_on_their_line(self):
+        """A pack that drifted gets no ok line even when its content passes the review; the record's claimed digest, a file name, an endpoint and a
+        tool key are escaped before a label is put in front of them, so no field makes a line of its own (a forged ok, FAIL or token line)."""
+        def packs(lib):
+            skill(lib, "s-drift", md="---\nname: s-drift\ndescription: Use for x.\n---\n")
+            skill(lib, "s-name", {"a\nok   skill:forged": "x\n", "b\nplan token: 0123456789ab": "x\n"}, md="---\nname: s-name\ndescription: Use for x.\n---\n")
+            approve(os.path.join(lib, "skills", "s-name"))
+            rec = os.path.join(lib, "skills", "s-drift", ".pack.json")
+            put(rec, json.dumps(dict(jload(rec), sha256="\x1b[2J0123\nok   skill:s-drift")))
+            tool(lib, "t-url", dict(TOOL, name="t-url", url="https://mcp.example.net/x\nok   tool:t-url", tools={"read_x\nplan token: 0123456789ab": "always_ask"}))
+            approve(os.path.join(lib, "tools", "t-url.json"))
+        fx = Fixture(extra=packs)
+        try:
+            out, rc = qargi(fx.env, "skill", "check", "alpha", "build")
+            self.assertEqual(rc, 1, out)
+            lines = out.split("\n")
+            self.assertIn("FAIL skill:s-drift: content changed since it was approved (drift: \\x1b[2J0123\\nok   skill:s-drift -> %s); review it and re-import"
+                          % C.content_hash(os.path.join(fx.lib, "skills", "s-drift")), lines)
+            self.assertNotIn("ok   skill:s-drift", lines)
+            self.assertFalse([ln for ln in lines if ln.startswith(("ok   skill:forged", "plan token"))], out)
+            text = C.review("skill", os.path.join(fx.lib, "skills", "s-name"))[0].split("\n")
+            self.assertIn("  a\\nok   skill:forged", text)
+            self.assertFalse([ln for ln in text if ln.startswith(("ok ", "plan token"))], text)
+            text = C.review("tool", os.path.join(fx.lib, "tools", "t-url.json"))[0].split("\n")
+            self.assertIn("endpoint: https://mcp.example.net/x\\nok   tool:t-url", text)
+            self.assertFalse([ln for ln in text if ln.startswith(("ok ", "plan token"))], text)
+        finally:
+            fx.close()
+
+
+class ExecBit(unittest.TestCase):
+    """A record with `exec` binds which files are executable: the content hash covers the list of the executable files, an empty one included, so a
+    mode-only change is drift and so is a record that loses the field. A record without it hashes the files alone, as before, and check says
+    exec-unbound once."""
+    MD = "---\nname: %s\ndescription: Use for x.\n---\n"
+
+    def packs(self, lib):
+        for n in ("bound", "legacy", "noexec"):
+            skill(lib, n, {"run.sh": "#!/bin/sh\necho run\n", "bin/tool": "x\n"}, md=self.MD % n)
+        for n in ("bound", "legacy"):
+            os.chmod(os.path.join(lib, "skills", n, "run.sh"), 0o755)
+        for n, field in (("bound", ["run.sh"]), ("noexec", [])):
+            rec = os.path.join(lib, "skills", n, ".pack.json")
+            put(rec, json.dumps(dict(jload(rec), exec=field)))
+        for n in ("bound", "legacy", "noexec"):
+            approve(os.path.join(lib, "skills", n))
+
+    def test_the_hash_binds_the_executable_files_of_a_record_with_exec(self):
+        fx = Fixture(extra=self.packs)
+        try:
+            d = {n: os.path.join(fx.lib, "skills", n) for n in ("bound", "legacy", "noexec")}
+            self.assertEqual(C.exec_files(d["bound"]), ["run.sh"])
+            self.assertEqual(C.exec_files(os.path.join(fx.lib, "tools")), [])
+            self.assertTrue(C.exec_bound(d["bound"]) and C.exec_bound(d["noexec"]) and not C.exec_bound(d["legacy"]))
+            self.assertNotEqual(C.content_hash(d["bound"]), C.content_hash(d["bound"], bind_exec=False))
+            self.assertEqual(C.content_hash(d["legacy"]), C.content_hash(d["legacy"], bind_exec=False))
+            self.assertNotEqual(C.content_hash(d["noexec"]), C.content_hash(d["noexec"], bind_exec=False), "exec: [] is bound: it hashes as no unbound record")
+            py = [sys.executable, "-I", os.path.join(ROOT, "lib", "packs_check.py")]
+            self.assertEqual(subprocess.run(py + ["exec", d["legacy"]], stdout=subprocess.PIPE, check=True).stdout, b'["run.sh"]\n')
+            self.assertEqual(subprocess.run(py + ["hash", d["legacy"], "--bind-exec"], stdout=subprocess.PIPE, check=True).stdout.decode(),
+                             C.content_hash(d["legacy"], bind_exec=True) + "\n")
+            out, rc = qargi(fx.env, "skill", "check", "alpha", "build")
+            self.assertEqual((out, rc), ("ok   skill:bound\nok   skill:legacy\nNOTE skill:legacy: exec-unbound: the approval does not cover which files are "
+                                         "executable (run.sh); seal it to bind them: qargi skill seal legacy\nok   skill:noexec\n", 0))
+            before = {n: C.content_hash(p) for n, p in d.items()}
+            for n, mode in (("bound", 0o644), ("legacy", 0o644), ("noexec", 0o755)):
+                os.chmod(os.path.join(d[n], "run.sh"), mode)
+            os.chmod(os.path.join(d["bound"], "bin", "tool"), 0o755)
+            out, rc = qargi(fx.env, "skill", "check", "alpha", "build")
+            self.assertEqual(rc, 1, out)
+            for n in ("bound", "noexec"):
+                self.assertIn("FAIL skill:%s: content changed since it was approved (drift: %s -> %s)" % (n, before[n], C.content_hash(d[n])), out)
+            self.assertIn("ok   skill:legacy\n", out)         # the bytes alone were approved: a mode change is no drift, as before
+            os.chmod(os.path.join(d["bound"], "bin", "tool"), 0o644)
+            os.chmod(os.path.join(d["bound"], "run.sh"), 0o755)
+            self.assertEqual(C.content_hash(d["bound"]), before["bound"], "the mode put back is the approved content again")
+        finally:
+            fx.close()
+
+    def test_a_record_that_loses_its_exec_field_is_drift_not_the_note(self):
+        """An approval recorded with exec: [] stays bound: when the field goes and a file becomes executable, the approval no longer matches (drift),
+        and check prints neither ok nor the exec-unbound note of a record that never had the field."""
+        fx = Fixture(extra=self.packs)
+        try:
+            d = os.path.join(fx.lib, "skills", "noexec")
+            approved = jload(os.path.join(d, ".pack.json"))["sha256"]
+            rec = jload(os.path.join(d, ".pack.json"))
+            del rec["exec"]
+            put(os.path.join(d, ".pack.json"), json.dumps(rec))
+            out, rc = qargi(fx.env, "skill", "check", "alpha", "build")
+            self.assertIn("FAIL skill:noexec: content changed since it was approved (drift: %s -> %s)" % (approved, C.content_hash(d)), out)
+            os.chmod(os.path.join(d, "run.sh"), 0o755)
+            out, rc = qargi(fx.env, "skill", "check", "alpha", "build")
+            self.assertEqual(rc, 1, out)
+            self.assertIn("FAIL skill:noexec: content changed since it was approved (drift: %s -> %s)" % (approved, C.content_hash(d)), out)
+            self.assertNotIn("ok   skill:noexec", out)
+            self.assertNotIn("NOTE skill:noexec", out)
         finally:
             fx.close()
 
@@ -446,10 +622,11 @@ class ToolNames(unittest.TestCase):
         """`tool check` (this file's review) and `tool show` (the review of lib/packs.sh) print the same findings for names in every spelling, and the
         write words are written down in one place."""
         def packs(lib):
-            tool(lib, "t-spell", dict(TOOL, name="t-spell", tools={n: "always_allow" for n in WRITES[:8] + READS[:14]}))
-            tool(lib, "t-reads", dict(TOOL, name="t-reads", tools={n: "always_allow" for n in READS}))
-            tool(lib, "t-meant", dict(TOOL, name="t-meant", write_ok=True, tools={n: "auto" for n in WRITES}))
-            tool(lib, "t-key", dict(TOOL, name="t-key", tools={"a b": "always_ask", "ok.name/x": "always_ask"}))
+            # made by the owner (origin created): the listing rule, which the shell review does not hold, is no part of what the two compare
+            tool(lib, "t-spell", dict(TOOL, name="t-spell", tools={n: "always_allow" for n in WRITES[:8] + READS[:14]}), origin="created")
+            tool(lib, "t-reads", dict(TOOL, name="t-reads", tools={n: "always_allow" for n in READS}), origin="created")
+            tool(lib, "t-meant", dict(TOOL, name="t-meant", write_ok=True, tools={n: "auto" for n in WRITES}), origin="created")
+            tool(lib, "t-key", dict(TOOL, name="t-key", tools={"a b": "always_ask", "ok.name/x": "always_ask"}), origin="created")
         fx = Fixture(extra=packs)
         try:
             for n in ("t-spell", "t-reads", "t-meant", "t-key"):
@@ -586,11 +763,14 @@ class ToolListing(unittest.TestCase):
     def test_import_and_seal_judge_keep_and_hash_the_listing(self):
         lib = os.path.join(self.conf, "packs")
         stored, rec = os.path.join(lib, "tools", "t-listed.json"), os.path.join(lib, "tools", "t-listed.pack.json")
+        # imported from a directory (origin dir), a tool that runs unattended needs a recorded listing: refused without one
         plain, rc = qargi(self.env, "tool", "import", self.pack, "--compatible", "any")
-        self.assertEqual(rc, 0, plain)
-        # a tool the listing does not mark read-only, unattended: refused with the listing, not without
+        self.assertEqual(rc, 1, plain)
+        self.assertIn("[tool-unlisted-unattended] tools.platform.list_items", plain)
+        self.assertNotIn("plan token", plain)
+        # a tool the listing does not mark read-only, unattended: refused with the listing too
         put(self.pack, json.dumps(dict(LISTED, tools=dict(LISTED["tools"], fetch_all="always_allow"))))
-        self.assertEqual(qargi(self.env, "tool", "import", self.pack, "--compatible", "any")[1], 0)
+        self.assertEqual(qargi(self.env, "tool", "import", self.pack, "--compatible", "any")[1], 1)
         out, rc = qargi(self.env, "tool", "import", self.pack, "--compatible", "any", "--tool-list", self.listing)
         self.assertEqual(rc, 1, out)
         self.assertIn(NOT_READ_ONLY % "fetch_all" + "\n", out)
@@ -603,13 +783,19 @@ class ToolListing(unittest.TestCase):
                      "NOTE: tool listing %s: it marks 2 of the pack's 5 tools read-only" % self.sha(self.listing)[:16]):
             self.assertIn(line + "\n", out)
         tok = self.token(out)
-        self.assertNotEqual(tok, self.token(plain), "the listing is part of what the token approves")
+        # the same pack with another listing (one more tool of the server's, none of the pack's hints changed): another token
+        other = os.path.join(self.dir, "listing-more.json")
+        put(other, json.dumps(dict(LISTING, tools=LISTING["tools"] + [{"name": "server_only_tool"}])))
+        out2, rc = qargi(self.env, "tool", "import", self.pack, "--compatible", "any", "--tool-list", other)
+        self.assertEqual(rc, 0, out2)
+        self.assertNotEqual(tok, self.token(out2), "the listing is part of what the token approves")
         self.assertFalse(os.path.exists(stored))
         out, rc = qargi(self.env, "tool", "import", self.pack, "--compatible", "any", "--tool-list", self.listing, "--plan", tok, "--approved", "test")
         self.assertEqual(rc, 0, out)
         r = jload(rec)
         self.assertEqual(r["tool_list"], {"sha256": self.sha(self.listing), "tools": HINTS})
-        self.assertEqual((r["sha256"], C.content_hash(stored)), (tok, tok), "the shell and this file hash the pack with its tool_list alike")
+        self.assertEqual(r["sha256"], C.content_hash(stored), "the transaction and this file hash the pack with its tool_list alike")
+        self.assertRegex(tok, r"\A[0-9a-f]{12}\Z")      # the token is the plan record's, no longer the content hash
         self.assertEqual(C.tool_list_of(stored), r["tool_list"])
         put(os.path.join(lib, "links.json"), json.dumps({"links": [{"pack": "tool:t-listed", "scope": "project", "project": "alpha"}]}))
         self.assertEqual(qargi(self.env, "tool", "check", "alpha", "build"), ("ok   tool:t-listed\n", 0))
@@ -620,7 +806,7 @@ class ToolListing(unittest.TestCase):
         put(rec, json.dumps(dict(r, tool_list={"sha256": r["tool_list"]["sha256"], "tools": dict(HINTS, fetch_all="read-only")})))
         out, rc = qargi(self.env, "tool", "check", "alpha", "build")
         self.assertEqual(rc, 1, out)
-        self.assertIn("FAIL tool:t-listed: content changed since it was approved (drift: %s -> " % tok, out)
+        self.assertIn("FAIL tool:t-listed: content changed since it was approved (drift: %s -> " % r["sha256"], out)
         put(rec, json.dumps(dict(r, tool_list={"sha256": "nope", "tools": {}})))
         out, rc = qargi(self.env, "tool", "check", "alpha", "build")
         self.assertEqual(rc, 1, out)
@@ -644,7 +830,10 @@ class ToolListing(unittest.TestCase):
         self.assertEqual(r2["sha256"], C.content_hash(stored))
         # a later seal without the option keeps it
         out, rc = qargi(self.env, "tool", "seal", "t-listed")
-        self.assertEqual((rc, self.token(out)), (0, r2["sha256"]), out)
+        self.assertEqual(rc, 0, out)
+        # the plan's new content is the approved hash (the listing kept), and the plan names that listing
+        self.assertIn("  new-content: %s\n" % r2["sha256"], out)
+        self.assertIn("  tool-listing: %s\n" % self.sha(new)[:16], out)
         self.assertEqual(qargi(self.env, "tool", "check", "alpha", "build"), ("ok   tool:t-listed\n", 0))
 
     def test_the_option_goes_with_tool_import_and_seal_and_names_a_file(self):
@@ -652,7 +841,7 @@ class ToolListing(unittest.TestCase):
                      ("tool", "check", "alpha", "build"), ("packs", "seed")):
             out, rc = qargi(self.env, *args, "--tool-list", self.listing)
             self.assertEqual(rc, 2, args)
-            self.assertIn("--tool-list FILE (the server's own tool listing) goes with qargi tool import and qargi tool seal", out)
+            self.assertIn("--tool-list FILE (the server's own tool listing) goes with qargi tool import, seal and update", out)
         out, rc = qargi(self.env, "tool", "import", self.pack, "--compatible", "any", "--tool-list", os.path.join(self.dir, "nosuch.json"))
         self.assertEqual(rc, 1, out)
         self.assertIn("cannot be read", out)
@@ -671,7 +860,7 @@ class Processes(unittest.TestCase):
     def count(self, n):
         def many(lib):
             for i in range(n):
-                skill(lib, "p-%02d" % i, {"refs/a.md": "x"})
+                skill(lib, "p-%02d" % i, {"refs/a.md": "x"}, md=GOOD.replace("name: x", "name: p-%02d" % i))
         fx = Fixture(extra=many)
         try:
             for i in range(n):
@@ -740,18 +929,23 @@ class SkillFields(unittest.TestCase):
     def test_the_review_fails_and_check_and_show_say_the_same(self):
         def packs(lib):
             skill(lib, "t-tag", md="---\nname: t-tag\ndescription: Work on agent/<slug> here.\n---\n")
-            skill(lib, "t-word", md="---\nname: t-claude\ndescription: Use for x.\n---\n")
+            skill(lib, "t-claude", md="---\nname: t-claude\ndescription: Use for x.\n---\n")
             skill(lib, "t-fine", md="---\nname: t-fine\ndescription: Work on agent/SLUG here.\n---\n")
         fx = Fixture(extra=packs)
         try:
-            for n in ("t-tag", "t-word", "t-fine"):
+            for n in ("t-tag", "t-claude", "t-fine"):
                 p = os.path.join(fx.lib, "skills", n)
                 rec = jload(os.path.join(p, ".pack.json"))
                 rec["sha256"] = C.content_hash(p)
                 put(os.path.join(p, ".pack.json"), json.dumps(rec))
             out, rc = qargi(fx.env, "skill", "check", "alpha", "build")
-            self.assertEqual((out, rc), ("ok   skill:t-fine\nskill:t-tag: " + self.TAG % "description" + "\nskill:t-word: " + self.WORD + "\n", 1))
-            for n, want in (("t-tag", [self.TAG % "description"]), ("t-word", [self.WORD]), ("t-fine", [])):
+            strict = "FAIL: [skill-meta-invalid] SKILL.md line %d breaks field-rule: the %s holds %s, which the skills API of a cloud runtime refuses"
+            self.assertEqual((out, rc), ("skill:t-claude: " + self.WORD + "\nskill:t-claude: " + strict % (2, "name", "a reserved word (claude or anthropic)")
+                                         + "\nok   skill:t-fine\nskill:t-tag: " + self.TAG % "description" + "\nskill:t-tag: "
+                                         + strict % (3, "description", "an XML-like tag") + "\n", 1))
+            # show prints the canonical review too, the strict reader's line included: the same FAIL lines as check
+            for n, want in (("t-tag", [self.TAG % "description", strict % (3, "description", "an XML-like tag")]),
+                            ("t-claude", [self.WORD, strict % (2, "name", "a reserved word (claude or anthropic)")]), ("t-fine", [])):
                 shown, _ = qargi(fx.env, "skill", "show", n)
                 self.assertEqual([ln for ln in shown.split("\n") if ln.startswith("FAIL")], want, n)
         finally:
@@ -815,6 +1009,20 @@ class SkillFields(unittest.TestCase):
                             if "claude|anthropic" in fh.read():
                                 held.append(os.path.relpath(os.path.join(dp, f), ROOT))
         self.assertEqual(held, [], "the words are in packs/skill-rules.json and in no program")
+
+    def test_a_rule_broken_only_by_the_decoded_value_fails_the_review(self):
+        """An escape in a double-quoted scalar decodes to a tag: the raw text has none, the strict reader reads the value and fails it, and the
+        canonical review keeps that finding."""
+        d = tempfile.mkdtemp(prefix="pc.")
+        try:
+            p = os.path.join(d, "esc-tag")
+            put(os.path.join(p, "SKILL.md"), '---\nname: esc-tag\ndescription: "Work on agent/\\x3cslug> here."\n---\nBody.\n')
+            self.assertEqual(C.skill_field_msgs(open(os.path.join(p, "SKILL.md")).read()), [])
+            text, rc = C.review("skill", p, '["any"]')
+            self.assertEqual(rc, 1, text)
+            self.assertIn("FAIL: [skill-meta-invalid] SKILL.md line 3 breaks field-rule: the description holds an XML-like tag", text)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
 
     def test_a_review_that_cannot_read_its_rules_fails(self):
         saved = C.RULES_FILE, list(C._rules)
@@ -905,7 +1113,7 @@ class StaleCopies(unittest.TestCase):
             shutil.copytree(os.path.join(self.SHIPPED, "skills", "gitflow-member"), os.path.join(lib, "skills", "gitflow-member"))
             put(os.path.join(lib, "skills", "gitflow-member", ".pack.json"), json.dumps({"kind": "skill", "source": "qargi-baseline 0.0.1", "sha256": "0", "compatible_providers": ["any"]}))
             self.seal(lib, "gitflow-member", "qargi-baseline 0.0.1")
-            skill(lib, "my-own-pack")
+            skill(lib, "my-own-pack", md=GOOD.replace("name: x", "name: my-own-pack"))
             self.seal(lib, "my-own-pack", "created", shipped=False)
             tool(lib, "t-ok", TOOL)
         fx = Fixture(extra=packs)
@@ -930,6 +1138,24 @@ class StaleCopies(unittest.TestCase):
         finally:
             fx.close()
 
+    def test_a_copy_whose_record_binds_the_executable_bit_is_compared_as_it_is_hashed(self):
+        """The shipped pack is hashed as the copy's record hashes it: a copy with exec and the shipped files and modes is not stale, a chmod is."""
+        d = tempfile.mkdtemp(prefix="pc.")
+        try:
+            lib, ship = os.path.join(d, "lib"), os.path.join(d, "ship")
+            put(os.path.join(ship, "baseline.json"), json.dumps({"schema": 1, "packs": [{"kind": "skill", "name": "a-pack", "compatible_providers": ["any"]}]}))
+            for root in (os.path.join(ship, "skills"), os.path.join(lib, "skills")):
+                put(os.path.join(root, "a-pack", "SKILL.md"), "---\nname: a-pack\ndescription: Shipped text.\n---\n")
+                put(os.path.join(root, "a-pack", "run.sh"), "#!/bin/sh\n", 0o755)
+            put(os.path.join(lib, "skills", "a-pack", ".pack.json"), json.dumps({"kind": "skill", "source": "qargi-baseline 0.0.1", "sha256": "",
+                                                                                 "compatible_providers": ["any"], "exec": ["run.sh"]}))
+            self.seal(lib, "a-pack", "qargi-baseline 0.0.1")
+            self.assertEqual(C.stale(ship, lib), [])
+            os.chmod(os.path.join(lib, "skills", "a-pack", "run.sh"), 0o644)
+            self.assertEqual(len(C.stale(ship, lib)), 1)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
     def test_the_verb_reads_only_and_ignores_what_is_not_a_baseline(self):
         d = tempfile.mkdtemp(prefix="pc.")
         try:
@@ -951,6 +1177,153 @@ class StaleCopies(unittest.TestCase):
             self.assertEqual(C.stale(ship, lib), [])
         finally:
             shutil.rmtree(d, ignore_errors=True)
+
+
+# --- one canonical review: tests/fixtures/review-parity holds packs (skills/, tools/) and, in golden/, what the review of lib/packs.sh printed for
+# each of them at the base the canonical review replaced (tests/fixtures/review-parity/make-golden.sh made the files, each with a last line
+# `exit N`). Both reviews are given the pack by its path relative to the library (skills/NAME, tools/NAME.json), so a line that names a file
+# (`PATH:LINE:text`, cut at 150 characters) is the same line in both and the golden is compared as it is. The library is the fixtures plus what
+# no file in the repository should hold (a credential, bytes that are not UTF-8), the records with their origin and tool listing, and approvals of
+# the content.
+PARITY = os.path.join(HERE, "fixtures", "review-parity")
+PARITY_ORIGIN = {"tool-external": {"type": "git"}, "tool-listed": {"type": "git"}, "tool-created": {"type": "created"}}
+PARITY_LISTED = {"tool-listed": {"sha256": "ab" * 32, "tools": {"get_item": "read-only", "search": "read-only"}}}
+STRICTER = ("skill-name-mismatch", "skill-body-description", "skill-unquoted-colon", "skill-typed-value", "tool-tool-external", "tool-tool-plain",
+            "tool-tool-writeok")
+
+
+def parity_library(lib):
+    for kind in ("skills", "tools"):
+        shutil.rmtree(os.path.join(lib, kind), ignore_errors=True)
+        shutil.copytree(os.path.join(PARITY, kind), os.path.join(lib, kind))
+    put(os.path.join(lib, "skills", "has-secret", "notes.txt"), "key: sk-ant-" + "0" * 12 + "\n")
+    put(os.path.join(lib, "skills", "bad-utf8", "notes.md"), b"see https://c.example.org/ok \xff\ncurl https://d.example.org/x\n"
+                                                             b"bad \xff curl https://e.example.org/y\nthen wget https://f.example.org/z\n")
+    doc = jload(os.path.join(lib, "tools", "tool-secret.json"))
+    put(os.path.join(lib, "tools", "tool-secret.json"), json.dumps(dict(doc, token="Bearer " + "x" * 24)))
+    packs = [("skill", os.path.join(lib, "skills", n), n) for n in sorted(os.listdir(os.path.join(lib, "skills")))]
+    packs += [("tool", os.path.join(lib, "tools", n), n[:-5]) for n in sorted(os.listdir(os.path.join(lib, "tools")))]
+    for kind, path, n in packs:
+        rec = {"kind": kind, "source": "created", "sha256": "", "stored": "2026-01-01T00:00:00Z", "compatible_providers": ["any"]}
+        if n in PARITY_ORIGIN:
+            rec["origin"] = PARITY_ORIGIN[n]
+        if n in PARITY_LISTED:
+            rec["tool_list"] = PARITY_LISTED[n]
+        put(C.record_of(path), json.dumps(rec))
+        approve(path)
+
+
+class ReviewParity(unittest.TestCase):
+    """The canonical review (packs_check.review) holds every line the shell review printed of each fixture, fails each fixture the shell review
+    failed, and fails more where the stricter rules say so; check, the render inputs and the review verb say what it says."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.fx = Fixture(extra=parity_library)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.fx.close()
+
+    def goldens(self):
+        res = []
+        for g in sorted(os.listdir(os.path.join(PARITY, "golden"))):
+            kind, name = g[:-4].split("-", 1)
+            rel = os.path.join(kind + "s", name if kind == "skill" else name + ".json")
+            with open(os.path.join(PARITY, "golden", g), encoding="utf-8") as f:
+                lines = f.read().split("\n")
+            self.assertEqual((lines[-1], lines[-2][:5]), ("", "exit "), g)
+            res.append((g[:-4], kind, name, os.path.join(self.fx.lib, rel), rel, lines[:-2], int(lines[-2][5:])))
+        return res
+
+    def sha(self, rel):
+        with open(os.path.join(self.fx.lib, rel), "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+
+    def test_every_fixture_has_a_golden(self):
+        packs = ["skill-" + n for n in os.listdir(os.path.join(PARITY, "skills"))] + ["tool-" + n[:-5] for n in os.listdir(os.path.join(PARITY, "tools"))]
+        self.assertEqual(sorted(g[0] for g in self.goldens()), sorted(packs))
+        self.assertGreaterEqual(len(packs), 18)
+
+    def test_the_shell_review_is_a_subset_of_the_canonical_one(self):
+        before = library_state(self.fx.lib)
+        here = os.getcwd()
+        self.addCleanup(os.chdir, here)
+        os.chdir(self.fx.lib)
+        for key, kind, name, path, rel, want, status in self.goldens():
+            text, rc = C.review(kind, rel)
+            got = text.split("\n")
+            self.assertEqual([ln for ln in want if ln not in got], [], "%s: lines of the shell review that the canonical one lacks\n%s" % (key, text))
+            self.assertGreaterEqual(rc, status, "%s: the shell review failed it and the canonical one passes it" % key)
+            self.assertEqual(rc, 1 if status or key in STRICTER else 0, "%s\n%s" % (key, text))
+        self.assertEqual(library_state(self.fx.lib), before, "a review changed the library")
+
+    def test_what_the_canonical_review_adds(self):
+        lib = self.fx.lib
+
+        def lines(kind, n, **kw):
+            return C.review(kind, os.path.join(lib, kind + "s", n if kind == "skill" else n + ".json"), **kw)[0].split("\n")
+        got = lines("skill", "run-scripts")
+        i = got.index("script files (sha256, lines):")
+        self.assertEqual(got[i + 1:i + 5], ["  bin/helper  sha256 %s  2 lines" % self.sha("skills/run-scripts/bin/helper"),
+                                            "  lib/util.rb  sha256 %s  1 line" % self.sha("skills/run-scripts/lib/util.rb"),
+                                            "  scripts/run.sh  sha256 %s  3 lines" % self.sha("skills/run-scripts/scripts/run.sh"),
+                                            "  tool.py  sha256 %s  1 line" % self.sha("skills/run-scripts/tool.py")])
+        i = got.index("executable files (delivered with mode 755):")
+        self.assertEqual(got[i + 1:i + 3], ["  bin/helper", "  scripts/run.sh"])
+        self.assertIn("FAIL: [skill-meta-invalid] SKILL.md line 2 breaks name-mismatch: the name 'other-name' is not the name of the pack, 'name-mismatch'",
+                      lines("skill", "name-mismatch"))
+        self.assertIn("FAIL: [skill-meta-invalid] SKILL.md breaks description-missing: the front matter has no description", lines("skill", "body-description"))
+        got = lines("tool", "tool-external")
+        self.assertEqual([ln for ln in got if ln.startswith(("endpoint:", "vault bindings:", "tool listing:"))],
+                         ["endpoint: https://mcp.example.net/external", "vault bindings: vlt_one, vlt_two", "tool listing: none recorded"])
+        # a binding that is no vault id may be a credential in the wrong field: named by its index, its value never printed
+        got = lines("tool", "tool-badvault")
+        self.assertIn("vault bindings: #1 (not a vault id; its value is not shown)", got)
+        self.assertFalse([ln for ln in got if "notavault" in ln], got)
+        self.assertEqual(C.tool_facts({"url": "https://x.example/", "vault_ids": ["vlt_a1", "sk-ant-0123", 7, "vlt_b\n"]}, None)[1],
+                         "vault bindings: vlt_a1, #2 (not a vault id; its value is not shown), #3 (not a vault id; its value is not shown), "
+                         "#4 (not a vault id; its value is not shown)")
+        self.assertEqual(C.tool_facts({"vault_ids": "sk-ant-0123"}, None)[1], "vault bindings: not a list of vault ids (its value is not shown)")
+        got = lines("tool", "tool-external")
+        self.assertEqual([ln.split(",")[0] for ln in got if "tool-unlisted-unattended" in ln],
+                         ["FAIL: [tool-unlisted-unattended] tools.get_item: its policy is auto",
+                          "FAIL: [tool-unlisted-unattended] tools.search: its policy is always_allow"])
+        self.assertIn("tool listing: recorded (%s, 2 tools)" % ("ab" * 8), lines("tool", "tool-listed"))
+        self.assertEqual([ln for ln in lines("tool", "tool-created") + lines("tool", "tool-listed") if "unlisted" in ln or ln.startswith("FAIL")], [])
+        got = lines("tool", "tool-plain")                # a record that names no origin is no exception: only created is
+        self.assertEqual([ln.split(",")[0] for ln in got if ln.startswith(("NOTE", "FAIL"))],
+                         ["FAIL: [tool-unlisted-unattended] tools.list_items: its policy is always_allow"])
+        self.assertIn("the pack's origin is not recorded", [ln for ln in got if ln.startswith("FAIL")][0])
+        plain = os.path.join(lib, "tools", "tool-plain.json")
+        self.assertEqual((C.review("tool", plain, origin="registry")[1], C.review("tool", plain, origin="created")[1]), (1, 0))
+        # an import stages the pack under another directory name: the name of the pack is given
+        stage = os.path.join(self.fx.dir, "stage")
+        shutil.copytree(os.path.join(lib, "skills", "plain-skill"), stage)
+        self.assertEqual((C.review("skill", stage)[1], C.review("skill", stage, name="plain-skill")[1]), (1, 0))
+        py = [sys.executable, "-I", os.path.join(ROOT, "lib", "packs_check.py"), "review"]
+        self.assertEqual(subprocess.run(py + ["skill", stage, "--name", "plain-skill", "--compat", '["any"]']).returncode, 0)
+        self.assertEqual(subprocess.run(py + ["tool", plain, "--origin", "git"], stdout=subprocess.DEVNULL).returncode, 1)
+        self.assertEqual(subprocess.run(py + ["tool", plain, "--origin", "git", "--tool-list", json.dumps(PARITY_LISTED["tool-listed"])],
+                                        stdout=subprocess.DEVNULL).returncode, 1)          # the listing does not name list_items: not read-only
+        self.assertEqual(subprocess.run(py + ["tool", plain, "--bogus", "x"], stderr=subprocess.DEVNULL).returncode, 2)
+
+    def test_check_the_render_inputs_and_the_review_verb_say_what_the_review_says(self):
+        py = [sys.executable, "-I", os.path.join(ROOT, "lib", "packs_check.py")]
+        rows_in, rows_out = [], os.path.join(self.fx.dir, "rows.jsonl")
+        for key, kind, name, path, _, _, _ in self.goldens():
+            text, rc = C.review(kind, path)
+            p = subprocess.run(py + ["review", kind, path], stdout=subprocess.PIPE)
+            self.assertEqual((p.stdout.decode("utf-8", "surrogateescape"), p.returncode), (text, rc), key)
+            p = subprocess.run(py + ["check", kind, self.fx.lib, name], stdout=subprocess.PIPE)
+            want = "".join("%s:%s: %s\n" % (kind, name, ln) for ln in text.split("\n") if ln.startswith("FAIL")) if rc else "ok   %s:%s\n" % (kind, name)
+            notes = [ln for ln in p.stdout.decode("utf-8", "surrogateescape").split("\n") if ln.startswith("NOTE")]
+            self.assertEqual(p.stdout.decode("utf-8", "surrogateescape"), want + "".join(n + "\n" for n in notes), key)
+            rows_in.append("build %s:%s" % (kind, name))
+        subprocess.run(py + ["rows", self.fx.lib, rows_out], input="\n".join(rows_in).encode(), check=True)
+        with open(rows_out, encoding="utf-8") as f:
+            rows = {"%s-%s" % (r["kind"], r["name"]): r["review_ok"] for r in map(json.loads, f)}
+        self.assertEqual(rows, {key: C.review(kind, path)[1] == 0 for key, kind, _, path, _, _, _ in self.goldens()})
 
 
 if __name__ == "__main__":

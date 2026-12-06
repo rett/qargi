@@ -23,12 +23,17 @@ qargi project new notes --methodology plain --url https://github.com/me/notes --
 is optional for the project itself, but a review run, which is looked up through the project's provider, needs `models.provider` set first
 (`qargi project set notes models.provider PROVIDER`) when the project was made without it.
 
-The plan lists the branch `main` and five files: `README.md`, `CONTRIBUTING.md`, `AGENTS.md` (with its Development environment section),
-`artifacts/.gitkeep` and `BACKLOG.md`. The documents go under `artifacts/`. With `--url` the answers are stored too: the methodology `plain`,
+The plan lists the branch `main` and six files: `README.md`, `CONTRIBUTING.md`, `AGENTS.md` (the rules, then the Development environment
+section), `CLAUDE.md` (the one line `@AGENTS.md`, so a runtime that reads `CLAUDE.md` gets the same instructions), `artifacts/.gitkeep` and
+`BACKLOG.md`. The documents go under `artifacts/`. With `--url` the answers are stored too: the methodology `plain`,
 `main` as the only long-lived branch and `BACKLOG.md` as the backlog file. `--json` prints the plan and its token as one object, and that token
 approves the same plan. `qargi project template NAME --methodology plain` prints answers with `main` in place of `master` and `develop`.
 
 `qargi project validate` refuses a `methodology` answer that `qargi methodology check` does not pass, and says why.
+
+An existing repository attached with `--methodology plain` gets the files it lacks from `qargi project adopt NAME`, on a branch of their own;
+no existing file is changed. A `CLAUDE.md` of the repository's own is kept as it is, and the `AGENTS.md` written beside it holds the
+Development environment section alone: the rules stay with the repository's own instructions.
 
 ## Work on a document
 

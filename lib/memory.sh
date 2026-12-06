@@ -44,7 +44,9 @@ store_verbs() {
   tok=$(jq -S -c . "$tmp/plan.json" | plan_token)
   python3 -I "$here/memplan.py" show "$tmp/plan.json"
   if [ -z "$APPROVED" ]; then
-    echo "plan only, nothing was changed; plan token: $tok   (apply with: --plan $tok --approved \"...\")"; exit 0
+    # the token line is the last line, in full (qargi --json reads a token only from there): the words about the plan come before it
+    echo "plan only, nothing was changed"
+    echo "plan token: $tok   (apply with: --plan $tok --approved \"...\")"; exit 0
   fi
   [ -n "$tok" ] || die "no plan token could be computed; nothing was changed"
   [ -n "$PLAN_ARG" ] || die "$v needs --plan $tok (the token of the plan shown above) with --approved; nothing was changed"

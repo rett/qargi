@@ -13,8 +13,10 @@ directory there first, so it works as a script and as a module):
   die(msg, code=1)      `qargi: MSG` on standard error and the exit status code
   git(*args, repo=, cwd=, git_dir=, config=, timeout=, env=)
                         (exit, stdout, stderr) of a git command with no prompt, no optional lock and no fsmonitor; the exit is None when git did not run
-  child_env(keep=())    the base environment of a child: PATH (clean_path), LANG and LC_ALL C.UTF-8, TERM dumb, GIT_TERMINAL_PROMPT 0, and
-                        HOME, USER, LOGNAME, TMPDIR and the names in keep when the caller has them
+  child_env(keep=(), inherit=True)
+                        the base environment of a child: PATH (clean_path), LANG and LC_ALL C.UTF-8, TERM dumb, GIT_TERMINAL_PROMPT 0, and
+                        HOME, USER, LOGNAME, TMPDIR and the names in keep when the caller has them; with inherit=False it is built from
+                        nothing: no name of the caller's environment but the clean PATH (keep is not read)
 """
 import hashlib
 import json
@@ -38,11 +40,13 @@ def pass_env(names):
     return {k: os.environ[k] for k in names if os.environ.get(k)}
 
 
-def child_env(keep=()):
+def child_env(keep=(), inherit=True):
     """The base environment of a child process: a clean PATH, a fixed locale and terminal, no git prompt, and only the names listed above
-    (and in keep) from the caller's environment."""
+    (and in keep) from the caller's environment. inherit=False builds it from nothing: of the caller's environment only the clean PATH,
+    for a child that must not see the caller's home, configuration or credentials (lib/packs_origin.py starts git on an untrusted source)."""
     env = {"PATH": clean_path(), "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "TERM": "dumb", "GIT_TERMINAL_PROMPT": "0"}
-    env.update(pass_env(BASE_KEEP + tuple(keep)))
+    if inherit:
+        env.update(pass_env(BASE_KEEP + tuple(keep)))
     return env
 
 

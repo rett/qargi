@@ -89,6 +89,12 @@ The forms of every kind, pinned and draft, with what each may write (`qargi help
 | `qargi-local-list` | `local list --json` | `qargi-setup` |
 | `qargi-local-list` | `local list --lanes --json` | `qargi-setup` |
 | `qargi-suite-queue` | `suite status --json` | `qargi-setup` |
+| `qargi-capability` | `capability show CAP --json` | nothing |
+| `qargi-capability-list` | `capability list --json` | nothing |
+| `qargi-research-report` | `discover research ID --json` | nothing |
+| `qargi-packs-outdated` | `packs outdated --json` | `qargi-setup` |
+| `qargi-skill-check` | `skill lint DIR --json` | nothing |
+| `qargi-checkout-inventory` | `packs check PROJECT --json` | `qargi-setup`, `temp-file` |
 
 `qargi-setup` is on every form whose script loads `lib/lib.sh` without `DA_NOSETUP`, or runs the project load of the flow without `QARGI_DRY=1`: that is every form above but the `--no-write` ones, which set both, the refusal line, and the verbs that run natively in Python (`flow plan check`, `history`). A marshal handoff reads the shared records like a dry run does, from the cache this machine holds: it makes no lock file, no observation cache and no acceptance marks, so on a machine whose cache no `marshal status` has touched it leaves nothing behind but what the setup makes. That includes the packs library, which the render check of the packs in the note (`qargi packs check`) makes when it is missing, as any packs verb does.
 
@@ -153,6 +159,14 @@ The draft is not pinned: it has no fixtures, and its integer may be raised witho
 | `qargi-history-entry` | 1 | `history show ID --json`; each line of `history/PROJECT.jsonl` | standard output |
 | `qargi-local-list` | 1 | `local list --json`, `local list --lanes --json` | standard output |
 | `qargi-suite-queue` | 1 | `suite status --json` | standard output |
+| `qargi-capability` | 1 | `capability show CAP --json` | standard output |
+| `qargi-capability-list` | 1 | `capability list --json` | standard output |
+| `qargi-research-report` | 1 | `discover research ID --json` | standard output |
+| `qargi-packs-outdated` | 1 | `packs outdated --json` | standard output |
+| `qargi-skill-check` | 1 | `skill lint DIR --json` | standard output |
+| `qargi-checkout-inventory` | 1 | `packs check PROJECT --json` | standard output |
+
+Six draft kinds of 0.3.21 are printed by the verbs of the table above: `qargi-capability` and `qargi-capability-list` (the capabilities of a project, `capability show` and `list`), `qargi-research-report` (the signals of research on one candidate, with no text a source wrote, `discover research ID --json` from the stored report), `qargi-packs-outdated` (`packs outdated`, offline from the last online check), `qargi-skill-check` (`skill lint DIR --json`, the check of a skill's front matter alone on standard output) and `qargi-checkout-inventory` (`packs check PROJECT --json`, what the runtimes read in a checkout). A verb that describes `--json` for itself in `lib/commands.py` prints its own document; the others of the capability, research and pack verbs take the flag as any verb does and give the wrapper's object. Like every draft they have no fixtures until they are pinned.
 
 What the verbs of the draft kinds write is in the table of forms above: `local list` and `suite status` make what the setup of qargi makes where it is missing and read everything else (the registry, the run directories, the lane records and /proc, the queue directory, a waiter file of a process that is gone, which is not removed; the lock file of the queue is only probed), and `flow plan check` and `history` write nothing. See [History](history.md) for the entries of the history, which `feature verify`, `release verify` and `review check` write.
 

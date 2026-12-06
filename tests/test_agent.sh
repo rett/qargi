@@ -83,7 +83,44 @@ $DA agent add smith --roles build --project alpha >/dev/null 2>&1 && [ -f "$T/re
 grep -qx '/.claude/agents/smith.md' "$T/repo/.git/info/exclude" && [ -z "$(git -C "$T/repo" status --porcelain)" ] && ok "and hides it from git" || no "exclude"
 $DA agent add worker --project alpha >/dev/null 2>&1
 [ "$(cd "$T/repo" && QARGI_PROJECT='' fm build)" = worker ] && [ -z "$(fm build)" ] && [ "$(fm build --project alpha)" = worker ] && ok "for resolves the members of the project in effect, and of no other" || no "project for"
+grep -qx '/.claude/agents/worker.md' "$T/repo/.git/info/exclude" || no "setup: the line of worker.md"
 $DA agent remove worker --project alpha >/dev/null 2>&1
+{ [ ! -e "$T/repo/.claude/agents/worker.md" ] && ! grep -qx '/.claude/agents/worker.md' "$T/repo/.git/info/exclude" && grep -qx '/.claude/agents/smith.md' "$T/repo/.git/info/exclude"; } \
+  && ok "remove takes the member's line out of the exclude file with its file, and leaves the others" || no "remove exclude: $(cat "$T/repo/.git/info/exclude")"
+# a path the repository tracks is never written over: refused with checkout-tracked-conflict, and neither the file, its copy, its line nor
+# the record is written (a tracked file deleted from the work tree is still the repository's)
+G="git -c user.name=t -c user.email=t@example.net"
+echo theirs > "$T/repo/.claude/agents/held.md"; git -C "$T/repo" add -f .claude/agents/held.md; $G -C "$T/repo" commit -q -m held; rm "$T/repo/.claude/agents/held.md"
+cp "$T/repo/.git/info/exclude" "$T/x0"
+out=$($DA agent add held --roles build --project alpha 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q 'refused \[checkout-tracked-conflict\] agent add: the repository tracks .claude/agents/held.md; nothing was written over it' <<<"$out" \
+  && [ ! -e "$T/repo/.claude/agents/held.md" ] && [ ! -e "$T/c/agents/alpha/held.md" ] && cmp -s "$T/x0" "$T/repo/.git/info/exclude" && ! has_member held; } \
+  && ok "add over a tracked path is refused with checkout-tracked-conflict and writes nothing" || no "add tracked (rc=$rc): $out"
+git -C "$T/repo" rm -q --cached .claude/agents/held.md; $G -C "$T/repo" commit -q -m unheld
+# refresh would write the file again: a file the repository has started to track is refused the same way, and stays as it is
+git -C "$T/repo" add -f .claude/agents/smith.md; $G -C "$T/repo" commit -q -m smith; echo "# by hand" >> "$T/repo/.claude/agents/smith.md"; cp "$T/repo/.claude/agents/smith.md" "$T/smith.keep"
+out=$($DA agent refresh smith --project alpha 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q 'refused \[checkout-tracked-conflict\] agent refresh: the repository tracks .claude/agents/smith.md' <<<"$out" && cmp -s "$T/smith.keep" "$T/repo/.claude/agents/smith.md"; } \
+  && ok "refresh of a tracked file is refused and the file is untouched" || no "refresh tracked (rc=$rc): $out"
+# remove and rename delete the old file: a file the repository tracks is refused the same way, and stays
+git -C "$T/repo" add -f .claude/agents/smith.md; $G -C "$T/repo" commit -q -m smith2
+for v in "remove smith" "rename smith smithson"; do
+  out=$($DA agent $v --project alpha 2>&1); rc=$?
+  { [ $rc = 1 ] && grep -q "refused \[checkout-tracked-conflict\] agent ${v%% *}: the repository tracks .claude/agents/smith.md" <<<"$out" && cmp -s "$T/smith.keep" "$T/repo/.claude/agents/smith.md" \
+    && jq -e '.projects.alpha | has("smith") and (has("smithson") | not)' "$T/c/agents.json" >/dev/null && [ ! -e "$T/repo/.claude/agents/smithson.md" ]; } \
+    && ok "agent ${v%% *} of a tracked file is refused and changes nothing" || no "${v%% *} tracked (rc=$rc): $out"
+done
+git -C "$T/repo" rm -q --cached .claude/agents/smith.md; $G -C "$T/repo" commit -q -m unsmith; $DA agent refresh smith --project alpha >/dev/null 2>&1
+# refresh writes the file on record, wherever today's layout would put the member: a recorded file the repository tracks is refused, even
+# when the render's own path is free, and the old copy in config is not dropped before that
+echo "# by hand, old place" > "$T/repo/.claude/agents/old-smith.md"; git -C "$T/repo" add -f .claude/agents/old-smith.md; $G -C "$T/repo" commit -q -m old
+cp "$T/repo/.claude/agents/old-smith.md" "$T/old.keep"; cp "$T/c/agents/alpha/smith.md" "$T/c/agents/alpha/old-smith.md"; cp "$T/c/agents.json" "$T/agents.keep"
+jq --arg f "$T/repo/.claude/agents/old-smith.md" '.projects.alpha.smith.file = $f | .projects.alpha.smith.render.path = "old-smith.md"' "$T/c/agents.json" > "$T/a.json" && mv "$T/a.json" "$T/c/agents.json"
+out=$($DA agent refresh smith --project alpha 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q 'refused \[checkout-tracked-conflict\] agent refresh: the repository tracks .claude/agents/old-smith.md' <<<"$out" \
+  && cmp -s "$T/old.keep" "$T/repo/.claude/agents/old-smith.md" && [ -f "$T/c/agents/alpha/old-smith.md" ]; } \
+  && ok "refresh checks the recorded file, not only today's path, and drops no copy before the refusal" || no "refresh recorded file (rc=$rc): $out"
+mv "$T/agents.keep" "$T/c/agents.json"; rm -f "$T/c/agents/alpha/old-smith.md"; git -C "$T/repo" rm -q .claude/agents/old-smith.md; $G -C "$T/repo" commit -q -m unold
 
 $DA agent rename forge anvil >/dev/null 2>&1 && [ -f "$A/anvil.md" ] && [ ! -e "$A/forge.md" ] && grep -q '^name: anvil$' "$A/anvil.md" && jq -e '.projects.pbase | has("anvil") and (has("forge") | not)' "$T/c/agents.json" >/dev/null && ok "rename moves the definition and the record" || no "rename"
 { [ -f "$C/anvil.md" ] && [ ! -e "$C/forge.md" ] && cmp -s "$C/anvil.md" "$A/anvil.md"; } && ok "and the copy in config" || no "rename copy: $(ls "$C")"
@@ -170,7 +207,14 @@ $DA agent list | grep 'tomler ' | grep -qw 'STALE' && no "tomler still STALE" ||
 $DA agent rename tomler smithy --project tomlp >/dev/null 2>&1; S=$T/repo-t/.fake/agents/smithy.toml
 { [ -f "$S" ] && [ ! -e "$F" ] && [ "$(toml "$S" | jq -r .name)" = smithy ]; } && ok "faketoml: rename renders the file again under the new name" || no "faketoml rename: $(ls "$T/repo-t/.fake/agents")"
 grep -qx '/.fake/agents/smithy.toml' "$T/repo-t/.git/info/exclude" && [ -z "$(git -C "$T/repo-t" status --porcelain)" ] && ok "and hides the new file from git" || no "rename exclude"
+! grep -qx '/.fake/agents/tomler.toml' "$T/repo-t/.git/info/exclude" && ok "and takes the line of the old file out" || no "rename left the old line: $(cat "$T/repo-t/.git/info/exclude")"
 $DA agent list | grep 'smithy ' | grep -q '(' && no "renamed member flagged: $($DA agent list | grep smithy)" || ok "and it is current under the new name"
+# a member's file is written below a verified directory: an agents directory that is a link out of the checkout is refused, nothing goes there
+mv "$T/repo-t/.fake/agents" "$T/fake-agents.real"; mkdir -p "$T/outside-agents"; ln -s "$T/outside-agents" "$T/repo-t/.fake/agents"
+out=$($DA agent add symmy --roles build --project tomlp 2>&1); rc=$?
+{ [ $rc != 0 ] && [ -z "$(ls -A "$T/outside-agents")" ] && ! jq -e '.projects.tomlp | has("symmy")' "$T/c/agents.json" >/dev/null && [ ! -e "$T/c/agents/tomlp/symmy.toml" ]; } \
+  && ok "a member's file is never written through a link in the checkout, and no copy is left" || no "agents link (rc=$rc): $out; $(ls -A "$T/outside-agents")"
+rm "$T/repo-t/.fake/agents"; mv "$T/fake-agents.real" "$T/repo-t/.fake/agents"
 # a read-only member needs a barrier on a runtime that has none (the project must accept it), as ever
 $DA agent add toml-judge --roles review --project tomlp >/dev/null 2>&1; [ $? = 2 ] && ok "faketoml: a reviewing member is refused where the runtime has no barrier" || no "faketoml review"
 # a runtime that claims read_only_barrier, attested, with barrier kind none and no read-only arguments has no barrier either: a reviewing member is refused
@@ -290,7 +334,7 @@ out=$($DA agent add lk --roles build --project linkp 2>&1)
 grep -q "qargi project link linkp --resource agents" <<<"$out" && ok "linked runtime: add says how the checkout gets it" || no "link note: $out"
 jq -e --arg f "$MD/lk.toml" '.projects.linkp.lk | .file == $f and has("project") == false and .render.path == "lk.toml"' "$T/c/agents.json" >/dev/null && $DA agent list | grep -q "^linkp  *lk " && ok "linked runtime: recorded at the render, current" || no "linked record"
 cmp -s "$T/c/agents/linkp/lk.toml" "$MD/lk.toml" && ok "linked runtime: the copy in config is kept as well" || no "linked copy: $(ls -R "$T/c/agents")"
-[ -z "$(git -C "$T/repo-l" status --porcelain)" ] && ! grep -qsw fake "$T/repo-l/.git/info/exclude" && ok "linked runtime: the repository's exclude file is not touched (project link prints the hint)" || no "exclude touched"
+[ -z "$(git -C "$T/repo-l" status --porcelain)" ] && ! grep -qsw fake "$T/repo-l/.git/info/exclude" && ok "linked runtime: the repository's exclude file is not touched (project link writes the lines of what it links)" || no "exclude touched"
 mkdir -p "$T/repo-l/.fake/agents"; ln -s "$MD/lk.toml" "$T/repo-l/.fake/agents/lk.toml"
 out=$($DA agent refresh lk --project linkp 2>&1); grep -q "is current" <<<"$out" && ! grep -q "does not see" <<<"$out" && ok "linked runtime: no note once the checkout has the link" || no "link note when linked: $out"
 $DA agent rename lk lk2 --project linkp >/dev/null 2>&1; [ -f "$MD/lk2.toml" ] && [ ! -e "$MD/lk.toml" ] && jq -e '.projects.linkp.lk2.file == "'"$MD"'/lk2.toml"' "$T/c/agents.json" >/dev/null && ok "linked runtime: rename keeps the member in the render" || no "linked rename: $(ls "$MD")"
@@ -451,7 +495,10 @@ tools_of() { sed -n 's/^tools: //p' "$A/$1.md"; }
 hook_of() { sed -n 's/^ *command: //p' "$A/$1.md"; }
 BASE_TOOLS='Bash, Read, Edit, Write, Grep, Glob, Monitor, TaskStop, ToolSearch, Skill'
 printf '%s' '{"name":"kb","url":"https://mcp.example.net/kb","write_ok":true,"tools":{"platform.list_items":"always_allow","getStatus":"always_allow","platform.delete_knowledge":"always_allow","repo/push":"auto","issue-close":"always_ask"}}' > "$T/kb.json"
-ktok=$($DA tool import "$T/kb.json" --compatible any | tok_of); $DA tool import "$T/kb.json" --compatible any --plan "$ktok" --approved test >/dev/null
+# the server's tool listing the pack is approved with: an unattended tool of a pack whose origin is not created needs one, and only it makes a declared read
+printf '%s' '{"tools":[{"name":"platform.list_items","annotations":{"readOnlyHint":true}},{"name":"getStatus","annotations":{"readOnlyHint":true}},{"name":"platform.delete_knowledge"},{"name":"repo/push"},{"name":"issue-close"}]}' > "$T/kb.list.json"
+ktok=$($DA tool import "$T/kb.json" --compatible any --tool-list "$T/kb.list.json" | tok_of)
+$DA tool import "$T/kb.json" --compatible any --tool-list "$T/kb.list.json" --plan "$ktok" --approved test >/dev/null
 $DA agent add mcp0 --project pbase --roles build >/dev/null 2>&1
 [ "$(tools_of mcp0)" = "$BASE_TOOLS" ] && [ "$(hook_of mcp0)" = "qargi __guard" ] && ok "a tool pack nobody linked gives a member nothing" || no "unlinked pack: $(tools_of mcp0) / $(hook_of mcp0)"
 $DA tool link kb --scope project --project pbase >/dev/null

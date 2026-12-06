@@ -1455,6 +1455,29 @@ PY
       fail "project remove: the scan named a hold this verb does not know ($held); nothing was changed"
     }
     remove_refuse_held "$scan"
+    # a member file inside the checkout (a runtime with link none) was hidden by its own line of the repository's exclude file, written by agent add
+    # through lib/checkout_exclude.py: the removal takes that exact line out with the file, and a file the repository tracks is neither deleted nor
+    # its line touched (checkout-tracked-conflict, exit 1, at the plan and again at the apply before the first change), as agent remove does
+    rrepo=$(jq -r '.repo.path // ""' "$PROJ_DIR/$n.json") || fail "the stored answers of $n could not be read; nothing was planned or removed"
+    rrepo=${rrepo/#\~/$HOME}
+    member_rel() { # FILE -> its path relative to the checkout, when it lies below the repository path of the answers (as agent.sh reads it), else it fails
+      local rel
+      [ -n "$rrepo" ] && [ -n "$1" ] || return 1
+      case $1 in "$rrepo"/*) rel=${1#"$rrepo"/};; *) return 1;; esac
+      while [ "${rel#/}" != "$rel" ]; do rel=${rel#/}; done
+      [ -n "$rel" ] && printf '%s\n' "$rel"
+    }
+    remove_refuse_tracked() { # SCAN: refuse when the repository tracks a member file the removal would delete: the exact name agents.json holds (file_raw), never the one the plan shows, which is cut
+      local files m f rel
+      files=$(jq -c '.members[] | select(.file_exists) | .file_raw' <<<"$1") || fail "the plan of the removal could not be read; nothing of $n was removed"
+      while IFS= read -r m; do       # one JSON string a line; read as the apply reads the name it deletes
+        [ -n "$m" ] || continue
+        f=$(jq -r . <<<"$m") || fail "the plan of the removal could not be read; nothing of $n was removed"
+        rel=$(member_rel "$f") || continue
+        python3 -I "$(dirname "$(readlink -f "$0")")/checkout_exclude.py" check --verb "project remove" --project "$n" "$rrepo" "$rel" || exit $?
+      done <<<"$files"
+    }
+    remove_refuse_tracked "$scan"
     # the token covers the answers (their hash), the approved declaration, the raw records of the members (their hash) and each member as the plan shows it: it does not depend on what could hold the removal, so a token stays good after a refusal
     remove_token() { # SCAN: the token of the plan the scan describes
       { printf '%s\n%s\n%s\n%s\n' "$n" "$(jq -r .answers_sha <<<"$1")" "$(jq -r 'if .approved == null then "none" elif .approved == "" then "off" else .approved end' <<<"$1")" "$(jq -r '.members_sha | if . == "" then "none" else . end' <<<"$1")"
@@ -1469,7 +1492,7 @@ PY
       jq -r '.members[] | "    \(.name) (\(.roles | join(","))): \(if .file == "" then "no file recorded" else .file + (if .file_exists then "" else " (not there)" end) end); copy \(if .copy == "" then "none" else .copy + (if .copy_exists then "" else " (not there)" end) end)"' <<<"$scan"
     fi
     jq -r 'if .approved == null then empty else "  the approved verify.environment declaration of the project" + (if .approved == "" then " (it declares none)" else " (id " + .approved + ")" end) + " is forgotten with it (verify-env.json)" end' <<<"$scan"
-    jq -r '[.members[] | select(.in_repo and .file_exists)] | if length == 0 then empty else "  in the checkout: \(length) member file(s) above are inside the work tree of the repository and are deleted from it (a runtime that keeps its member files there); the lines qargi wrote in .git/info/exclude for them stay" end' <<<"$scan"
+    jq -r '[.members[] | select(.in_repo and .file_exists)] | if length == 0 then empty else "  in the checkout: \(length) member file(s) above are inside the work tree of the repository and are deleted from it, with the line qargi wrote for each in the repository'"'"'s exclude file (a runtime that keeps its member files there)" end' <<<"$scan"
     echo "  not touched: the repository's branches, history and files except the member files above (no git operation changes anything); the marshal records, the audit log, the project's memory, the rendered packs and member render, the stored plans"
     jq -r '.stays[] | "  stays: \(.) (a file of the marshal of \($n); the removal leaves it)"' --arg n "$n" <<<"$scan"
     echo "  nothing holds it back: no open feature, run, live lease or release cut, no linked work tree, cloud binding or registered instance names $n"
@@ -1492,6 +1515,7 @@ PY
     # what held it back is read again just before the first change: a feature, run, lease or link that appeared since the plan refuses the apply, and so does anything the plan covers that moved
     scan=$(python3 -I "$(dirname "$(readlink -f "$0")")/project_remove.py" scan "$n") || exit 1
     remove_refuse_held "$scan"
+    remove_refuse_tracked "$scan"
     need_plan "$(remove_token "$scan")"
     nmt=$(jq -r '.members | length' <<<"$scan"); nm=0
     # the members are read once, under the lock json_update takes on agents.json (an agent add or remove waits for it), and must be the ones the scan named: a member added in between is not removed unseen
@@ -1505,13 +1529,13 @@ PY
     # the audit line is written before the first removal, so a removal that stops part way is in the log; the steps below stop with a second line that says where
     audit_log "project:remove" "$n ($nmt member(s)) begun: the members are removed one by one, then the approved declaration, then the stored answers"
     members_without() { # FILE PROJECT (a file_rewrite FN): the lines of agents.json without the members of PROJECT; a jq that fails, or a write, fails it
-      local in rd line rc=0
-      exec {in}< <(jq --arg p "$2" 'del(.projects[$p])' "$1") || return 1
-      rd=$!
-      while IFS= read -r line || [ -n "$line" ]; do fw_line "$line"; done <&"$in" || rc=1
-      exec {in}<&-
-      wait "$rd" || rc=1
-      return "$rc"
+      # jq's output is taken whole, its status checked, before the first line is written: no reader is left to wait for (bash can lose the status of a
+      # process substitution that ends early, and its wait then fails with "not a child of this shell"), and a read in part is never written back
+      local text line lines=()
+      text=$(jq --arg p "$2" 'del(.projects[$p])' "$1" && printf .) || return 1   # the dot keeps the line breaks at the end, which $(...) would remove
+      text=${text%.}
+      [ -z "$text" ] || mapfile -t lines <<<"${text%$'\n'}" || return 1
+      for line in "${lines[@]}"; do fw_line "$line"; done
     }
     remove_stopped() { # WHAT: the removal stopped; what was already removed stays removed, the stored answers stay, and the audit log says so
       audit_log "project:remove" "$n stopped after $nm of $nmt member(s): $1; the stored answers of $n are still there"
@@ -1521,6 +1545,12 @@ PY
       [ -n "$m" ] || continue
       mf=$(jq -r '.value.file // ""' <<<"$m"); rp=$(jq -r '.value.render.path // ""' <<<"$m")
       [ -z "$mf" ] || [ ! -f "$mf" ] || rm -f "$mf" || remove_stopped "the member file $mf of $(jq -r .key <<<"$m") could not be removed"
+      # its exact line of the exclude file goes once the file is gone (lib/checkout_exclude.py remove: only the line of that path, and not while
+      # another work tree of the repository has the path); the member is being removed, so a line that cannot be taken out is a note
+      if mrel=$(member_rel "$mf") && [ ! -e "$mf" ] && [ ! -L "$mf" ]; then
+        python3 -I "$(dirname "$(readlink -f "$0")")/checkout_exclude.py" remove "$rrepo" "$mrel" \
+          || echo "qargi: note: the line of $mrel in the exclude file of $rrepo stays (see above); it hides a file that is gone" >&2
+      fi
       case $rp in ''|/*|.|./*|*/.|*/./*|..|../*|*/..|*/../*|*//*|*/) ;; *) rm -f "$DA_CONF/agents/$n/$rp" || remove_stopped "the copy $DA_CONF/agents/$n/$rp of $(jq -r .key <<<"$m") could not be removed";; esac
       nm=$((nm + 1))
     done <<<"$mlist"

@@ -4,9 +4,9 @@ The skills and the one command behind them, the packs a session loads, how memor
 
 - [Skills and command](#skills-and-command)
 - [Answers and verbs the lead reaches for](#answers-and-verbs-the-lead-reaches-for)
-- [Skills and tools in a local Claude Code session](local-session.md), with the baseline packs
+- [Skills and tools in a local Claude Code session](local-session.md), with [the checkout rule](local-session.md#the-checkout-rule) and the baseline packs
 - [Memory](memory.md): memory tiers; splitting, merging and moving memory
-- [Finding tools](finding-tools.md)
+- [Finding tools](finding-tools.md): `qargi discover`, [capabilities on demand](finding-tools.md#capabilities-on-demand), research, authoring through a member, keeping imported packs current
 
 ## Skills and command
 
@@ -15,10 +15,10 @@ Eleven skills, all prefixed `qargi-`, drive one `qargi` command. A lead loads a 
 | Skill | Covers |
 |---|---|
 | `/qargi-task` | dispatch (`/qargi-task "<task>" --done "<check>"`) and session lifecycle: `send`, `start`, `status`, `watch`, `collect`, `stop`, `close` |
-| `/qargi-project` | the one-time project questionnaire: repository, roles, per-role push policy, the runtime of each surface, models, skills, budget, memory, the members; `project link` |
+| `/qargi-project` | the one-time project questionnaire: repository, roles, per-role push policy, the runtime of each surface, models, what the agents need beyond a plain checkout, skills, budget, memory, the members; `project link` |
 | `/qargi-instances` | `init`, `list`, `show`, `remove`, `normalize` |
 | `/qargi-provision` | `plan`, `apply`, `add-reference` |
-| `/qargi-packs` | skills and tools in one library, attached by scope (user, user-role, project, project-role), declared compatible with the runtimes that may use them, reviewed at import, checked for drift |
+| `/qargi-packs` | skills and tools in one library, attached by scope (user, user-role, project, project-role), declared compatible with the runtimes that may use them, reviewed at import, checked for drift, updated from their origin; the companions for a need, its research and authoring a pack |
 | `/qargi-providers` | the lead's guide to runtimes: add one with data only, review and seal it, verification and `attest`, extensions, the runtime of each surface |
 | `/qargi-memory` | `lint`, `get`, the canon (`check`, `plan`, `apply`, `promote`), the session-start autoload |
 | `/qargi-verify` | the coordinator's procedure for verifying and applying returned patches |

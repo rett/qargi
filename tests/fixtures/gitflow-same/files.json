@@ -1,7 +1,7 @@
 [
   {
     "dest": "README.md",
-    "content": "# acme\n\nDescribe what acme is and how to run it.\n\n## Tests\n\n`make test`\n\n## Releases\n\nWork happens on short-lived branches; a release branch collects them and is merged into `develop` through a pull request, then into `master` and tagged. See `CONTRIBUTING.md`.\n"
+    "content": "# acme\n\nDescribe what acme is and how to run it.\n\n## Tests\n\n`make test`\n\n## Releases\n\nHow work becomes a release, which branch each pull request goes to and how a release is tagged: see [Branches in CONTRIBUTING.md](CONTRIBUTING.md#branches).\n"
   },
   {
     "dest": "VERSION",
@@ -17,7 +17,7 @@
   },
   {
     "dest": "AGENTS.md",
-    "content": "# acme\n\nInstructions for coding agents and contributors. `README.md` describes the project and `CONTRIBUTING.md` its workflow.\n\n## Development environment\n\nThis project has no tool-specific setup file. The targets below are the specification; any agent or person sets a checkout up with them.\n\n- Prerequisites: git, make, and the toolchain versions this project pins in its own files (a language's version file, `.tool-versions` or `mise.toml`). Do not copy those versions anywhere else.\n- Install or update everything: `make bootstrap`. It is idempotent. A line that needs root starts with `sudo` and says what it changes. Preview without changes: `make -n bootstrap`.\n- Verify a checkout: `make doctor`. It prints one line per item and exits non-zero when something is missing: a line starting `missing`, `fail` or `error` is a problem, a line starting `expected` is a known failure that is accepted. Run it before the tests and after pulling.\n- Tests: `make test`.\n- Never run the bootstrap on a checkout you have not reviewed; read the preview first.\n- When the project needs a new tool, add it to the bootstrap, to the doctor and to this list in the same change.\n"
+    "content": "# acme\n\nInstructions for coding agents and contributors. `README.md` describes the project and `CONTRIBUTING.md` its workflow.\n\n## Commands\n\n- Whole test suite: `make test`. Run it once after a set of related changes is merged, not after every edit.\n- While working on a task, run only the check that covers what you changed.\n\n## Rules\n\n- Branches follow git-flow: `master` (releases, tagged), `develop` (integration), feature branches merged into `develop` with `--no-ff`, `release/<version>` from `develop`, `hotfix/<version>` from `master`. Never commit to `master` or `develop` directly except by merging a branch.\n- Every user-visible change gets a changelog entry under `[Unreleased]`, in the same commit.\n- No private names (hosts, users, home paths, secrets) in files or commit messages.\n\n## Development environment\n\nThis project has no tool-specific setup file. The targets below are the specification; any agent or person sets a checkout up with them.\n\n- Prerequisites: git, make, and the toolchain versions this project pins in its own files (a language's version file, `.tool-versions` or `mise.toml`). Do not copy those versions anywhere else.\n- Install or update everything: `make bootstrap`. It is idempotent. A line that needs root starts with `sudo` and says what it changes. Preview without changes: `make -n bootstrap`.\n- Verify a checkout: `make doctor`. It prints one line per item and exits non-zero when something is missing: a line starting `missing`, `fail` or `error` is a problem, a line starting `expected` is a known failure that is accepted. Run it before the tests and after pulling.\n- Tests: `make test`.\n- Never run the bootstrap on a checkout you have not reviewed; read the preview first.\n- When the project needs a new tool, add it to the bootstrap, to the doctor and to this list in the same change.\n"
   },
   {
     "dest": "Makefile",
@@ -25,7 +25,7 @@
   },
   {
     "dest": "CLAUDE.md",
-    "content": "@AGENTS.md\n\n# acme\n\n## Commands\n\n- Whole test suite: `make test`. Run it once after a set of related changes is merged, not after every edit.\n- While working on a task, run only the check that covers what you changed.\n\n## Rules\n\n- Branches follow git-flow: `master` (releases, tagged), `develop` (integration), feature branches merged into `develop` with `--no-ff`, `release/<version>` from `develop`, `hotfix/<version>` from `master`. Never commit to `master` or `develop` directly except by merging a branch.\n- Every user-visible change gets a changelog entry under `[Unreleased]`, in the same commit.\n- No private names (hosts, users, home paths, secrets) in files or commit messages.\n"
+    "content": "@AGENTS.md\n"
   },
   {
     "dest": ".gitignore",

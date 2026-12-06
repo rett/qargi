@@ -18,7 +18,7 @@ One engine serves every resource of a provider definition (skills, agents, ...).
   state     the state directory; source must lie below it and be reached through no symbolic link
   root      scope user: a link that lives outside every checkout (a runtime's memory directory in the home directory). root is the
             directory dest is relative to (the home directory), checkout is not used, and nothing is asked of git: no work tree, no
-            tracked files, no exclude hint. Everything else holds, and the parents of dest between root and dest may be missing (they are
+            tracked files, no exclude line. Everything else holds, and the parents of dest between root and dest may be missing (they are
             made) but may not be symbolic links
   source_root  the directory source must lie below and be reached through no symbolic link, when it is not the state directory
             (a project's memory in ~/.qargi/memory)
@@ -40,9 +40,21 @@ A member's run (a directory `qargi local prepare` made, at or above the working 
 changes what a checkout loads.
 
 The only paths written are the directories above the destination inside the checkout (when missing), the destination (the link, or
-the entries in it), the backup of a real directory or file, beside the destination (<dest>.qargi-backup), and a temporary symbolic
-link beside what it replaces (.qargi-link.PID or .qargi-unlink.PID) that is renamed into place or removed. Nothing is ever deleted
-except a symbolic link this tool made.
+the entries in it), the backup of a real directory or file, beside the destination (<dest>.qargi-backup), a temporary symbolic
+link beside what it replaces (.qargi-link.PID or .qargi-unlink.PID) that is renamed into place or removed, and the repository's exclude
+file. Nothing is ever deleted except a symbolic link this tool made.
+
+The exclude file. Each path a link writes in a checkout (dir-symlink: the link, and the backup while there is one; entry-symlinks: each
+entry; copy: each copy and the manifest) gets its own exact line of the exclude file git reads for the checkout, through lib/checkout_exclude.py (anchored, escaped, the
+owner's lines kept; a linked worktree writes its repository's file). The plan shows the lines it adds and the lines it takes out (those
+of the paths it removes: the entries a link drops, everything an unlink removes). Apply adds lines before it changes the checkout, so
+a stop never leaves a file of qargi's that git status shows, and takes a line out only once its path no longer holds what qargi made;
+when the act fails with the checkout as it found it, the file gets back its exact bytes. All worktrees of a repository read one
+exclude file: a line another worktree still needs is kept. A path the
+repository tracks is refused in the plan with checkout-tracked-conflict, and again before the edit, so nothing is written over it.
+The temporary names an apply makes beside what it changes (.qargi-link.PID, .qargi-unlink.PID, .qargi-manifest.PID, .qargi-old.PID.N,
+.qargi-copy.PID.N) have their exact lines while it runs: they are added with the others and taken out once the names are gone, and a
+name a stop leaves behind (the message names it) keeps its line until it is removed. Scope user has no exclude file.
 
 Apply works through a file descriptor of the destination's parent directory (opened from the checkout one component at a time, never
 through a symbolic link) and renames and links relative to it, so a directory swapped for a symbolic link after the plan cannot
@@ -82,6 +94,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import checkout_exclude  # noqa: E402  (the exclude line of each path written)
 import marshal_refs  # noqa: E402  (in_member_run)
 
 NAME_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*')   # used with fullmatch: a `$` would let a trailing newline through
@@ -125,21 +138,15 @@ def linked(path, source):
     return os.path.islink(path) and os.path.realpath(path) == os.path.realpath(source)
 
 
-def tracked(base, rel):
-    rc, out = git(base, "ls-files", "--", rel)
-    return rc == 0 and out.strip() != ""
-
-
-def exclude_hint(base, rel):
-    """A line telling the owner to ignore the destination, or None when git already ignores it. Nothing is edited."""
-    rc, _ = git(base, "check-ignore", "-q", "--", rel)
-    if rc == 0:
-        return None
-    rc, path = git(base, "rev-parse", "--git-path", "info/exclude")
-    path = path.strip() if rc == 0 and path.strip() else ".git/info/exclude"
-    if not os.path.isabs(path):
-        path = os.path.join(base, path)
-    return "warning: git does not ignore %s, so the link shows up as untracked; to keep it out of git status add this line to %s:\n    %s" % (rel, path, rel)
+def refuse_tracked(lk, verb, base, rels):
+    """Refuse (exit, checkout-tracked-conflict) when the repository in base tracks one of rels (the path itself or a file below it; a
+    path is literal, never a pattern). A failure to ask git refuses too: nothing is written."""
+    try:
+        t = checkout_exclude.tracked(base, [r for r in rels if r])
+    except checkout_exclude.Failure as e:
+        die("%s; nothing was changed" % e)
+    if t:
+        checkout_exclude.refuse_tracked(t[0], verb="%s %s" % (lk.words["cli"], verb), project=lk.project)
 
 
 def resolve_checkout(repo, cwd=None):
@@ -387,9 +394,8 @@ def classify_dir(verb, lk):
                 facts["state"] = "linked"
                 return facts
             die("%s is a symbolic link to %s, not to %s; refusing to replace it" % (link, os.readlink(link), w["source"]))
-        if not lk.user and tracked(base, rel):
-            die("files under %s are tracked by git in %s: the repository's owner decides how its %s are loaded; "
-                "qargi does not touch tracked files" % (rel, base, w["plural"]))
+        if not lk.user:
+            refuse_tracked(lk, verb, base, [rel, rel + BACKUP_SUFFIX])
         if os.path.lexists(backup):
             die("%s already exists; %s (qargi never overwrites or deletes a backup)"
                 % (backup, "%s moves it back to %s" % (w["unlink"], link) if not present else "move it away first"))
@@ -409,6 +415,8 @@ def classify_dir(verb, lk):
             die("%s is a symbolic link to %s, not to %s; refusing to remove it" % (link, os.readlink(link), w["source"]))
         facts["state"] = "ours"
         facts["restore"] = os.path.lexists(backup)
+        if not lk.user:                    # what unlink removes or moves back must not be the repository's own file
+            refuse_tracked(lk, verb, base, [rel] + ([rel + BACKUP_SUFFIX] if facts["restore"] else []))
         return facts
     if present:
         die("%s is not a symbolic link (a real %s has taken its place); refusing to touch it" % (link, rel))
@@ -416,6 +424,8 @@ def classify_dir(verb, lk):
         if not os.path.islink(backup) and (os.path.isdir(backup) or os.path.isfile(backup)):
             facts["state"] = "backup"     # a link that stopped half way: the link is gone, what it replaced is in the backup
             facts["restore"] = True
+            if not lk.user:
+                refuse_tracked(lk, verb, base, [rel, rel + BACKUP_SUFFIX])
             return facts
         die("%s exists and is not a directory; refusing to move it to %s" % (backup, link))
     die("%s is not linked to the %s of %s; nothing to unlink" % (link, w["source_word"], lk.project))
@@ -503,9 +513,6 @@ def apply_link(facts, lk, pfd):
     say("linked: %s -> %s" % (link, source))
     if real:
         say("backup: %s (the former %s; %s moves it back)" % (backup, facts["rel"], w["unlink"]))
-    hint = None if lk.user else exclude_hint(facts["checkout"], facts["rel"])
-    if hint:
-        say(hint)
 
 
 def apply_unlink(facts, lk, pfd):
@@ -577,15 +584,6 @@ def source_entries(lk):
         else:
             out.append([n, "dir" if stat.S_ISDIR(m) else "file"])
     return out, skipped
-
-
-def tracked_any(base, rels):
-    """The first of the relative paths rels that git tracks in base, or None."""
-    if not rels:
-        return None
-    rc, out = git(base, "ls-files", "-z", "--", *rels)
-    names = [n for n in out.split("\0") if n] if rc == 0 else []
-    return names[0] if names else None
 
 
 def real_dest(lk, link):
@@ -675,19 +673,6 @@ def is_own(lk, link, target):
     return d == src or os.path.realpath(d) == real
 
 
-def exclude_hint_many(base, rels):
-    """One warning naming the paths of rels that git does not ignore, with the line to add for each, or None."""
-    loose = [r for r in rels if git(base, "check-ignore", "-q", "--", r)[0] != 0]
-    if not loose:
-        return None
-    rc, path = git(base, "rev-parse", "--git-path", "info/exclude")
-    path = path.strip() if rc == 0 and path.strip() else ".git/info/exclude"
-    if not os.path.isabs(path):
-        path = os.path.join(base, path)
-    return "warning: git does not ignore %s, so the links show up as untracked; to keep them out of git status add these lines to %s:\n%s" % (
-        "them" if len(loose) > 1 else loose[0], path, "\n".join("    " + r for r in loose))
-
-
 # ---- entry-symlinks ----------------------------------------------------------------------------------------------------------
 
 def classify_entries(verb, lk):
@@ -706,6 +691,8 @@ def classify_entries(verb, lk):
             die("%s has no entry linked to the %s of %s; nothing to unlink" % (link, w["source_word"], lk.project))
         facts["state"] = "ours"
         facts["entries"] = [[n, "remove", own[n]] for n in sorted(own)]
+        if not lk.user:                    # each link unlink removes, whatever its name
+            refuse_tracked(lk, verb, base, [rel + "/" + n for n in sorted(own)])
         return facts
     lk.source_ready()
     entries, facts["skipped"] = source_entries(lk)
@@ -725,10 +712,8 @@ def classify_entries(verb, lk):
         if n not in names:
             facts["entries"].append([n, "stale", own[n]])
     facts["entries"].sort(key=lambda e: e[0])
-    t = None if lk.user else tracked_any(base, [rel + "/" + n for n, a, _ in facts["entries"] if a != "same"])
-    if t:
-        die("files under %s are tracked by git in %s (%s): the repository's owner decides how its %s are loaded; "
-            "qargi does not touch tracked files" % (rel, base, t, w["plural"]))
+    if not lk.user:
+        refuse_tracked(lk, verb, base, [rel + "/" + n for n, _, _ in facts["entries"]])
     facts["state"] = "absent" if not present else "dir"
     if all(a == "same" for _, a, _ in facts["entries"]) and (present or not facts["entries"]):
         facts["state"] = "linked"
@@ -763,12 +748,13 @@ def show_entries(facts, lk):
         say("  entries that are not qargi's are left alone; the directory stays.")
 
 
-def hint_entries(facts):
-    if facts.get("user"):
-        return None
+def exclude_entries(facts):
+    """(paths whose lines a link adds, paths whose lines go): the entries that stay linked, and those it removes."""
+    rel = facts["rel"]
     if facts["verb"] != "link":
-        return None
-    return exclude_hint_many(facts["checkout"], [facts["rel"] + "/" + n for n, a, _ in facts["entries"] if a == "new"])
+        return [], [rel + "/" + n for n, _, _ in facts["entries"]]
+    return ([rel + "/" + n for n, a, _ in facts["entries"] if a != "stale"],
+            [rel + "/" + n for n, a, _ in facts["entries"] if a == "stale"])
 
 
 def _verify_entries(dfd, facts, lk):
@@ -839,9 +825,6 @@ def apply_entries(verb, facts, lk, pfd):
         say("linked: %s: %d entr%s from %s" % (link, len(done), "y" if len(done) == 1 else "ies", facts["source"]))
         for n, a in done:
             say("  %s %s" % ({"new": "created", "relink": "relinked", "stale": "removed"}[a], q(n)))
-        hint = hint_entries(facts)
-        if hint:
-            say(hint)
     else:
         say("unlinked: %d link%s removed from %s" % (len(done), "" if len(done) == 1 else "s", link))
 
@@ -909,12 +892,16 @@ def hash_at(dfd, name):
     return h.hexdigest()[:32]
 
 
-def copy_entry(sfd, sname, dfd, dname):
+def copy_entry(sfd, sname, dfd, dname, made=None):
     """Copy the file or directory sname of the directory sfd to dname of the directory dfd (which must not have it); the executable
-    bit is kept. Nothing is followed; anything but regular files and directories is an error."""
+    bit is kept. Nothing is followed; anything but regular files and directories is an error. dname is made exclusively (mkdir, or
+    O_EXCL): a name that is there already is an error and is left alone. made, a list, gets True once dname is this call's own: only
+    then may a caller remove it."""
     st = os.lstat(sname, dir_fd=sfd)
     if stat.S_ISDIR(st.st_mode):
         os.mkdir(dname, 0o777, dir_fd=dfd)
+        if made is not None:
+            made.append(True)
         s2 = os.open(sname, DIRFLAGS, dir_fd=sfd)
         try:
             d2 = os.open(dname, DIRFLAGS, dir_fd=dfd)
@@ -929,6 +916,8 @@ def copy_entry(sfd, sname, dfd, dname):
         fin = os.open(sname, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=sfd)
         try:
             fout = os.open(dname, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o777 if st.st_mode & 0o111 else 0o666, dir_fd=dfd)
+            if made is not None:
+                made.append(True)
             try:
                 while True:
                     chunk = os.read(fin, 65536)
@@ -1050,6 +1039,8 @@ def classify_copy(verb, lk):
                 else:
                     facts["entries"].append([n, "remove", "", cur])
             facts["state"] = "ours"
+            if not lk.user:                # each copy unlink removes, and the manifest
+                refuse_tracked(lk, verb, base, [rel + "/" + n for n, a, _, _ in facts["entries"] if a == "remove"] + [rel + COPY_SUFFIX])
             return facts
         lk.source_ready()
         entries, facts["skipped"] = source_entries(lk)
@@ -1085,10 +1076,8 @@ def classify_copy(verb, lk):
         if dfd is not None:
             os.close(dfd)
     facts["entries"].sort(key=lambda e: e[0])
-    t = None if lk.user else tracked_any(base, [rel + "/" + n for n, a, _, _ in facts["entries"] if a not in ("same", "forget")] + [rel + COPY_SUFFIX])
-    if t:
-        die("files under %s are tracked by git in %s (%s): the repository's owner decides how its %s are loaded; "
-            "qargi does not touch tracked files" % (rel, base, t, w["plural"]))
+    if not lk.user:
+        refuse_tracked(lk, verb, base, [rel + "/" + n for n, a, _, _ in facts["entries"] if a != "forget"] + [rel + COPY_SUFFIX])
     facts["state"] = "absent" if not present else "dir"
     if all(a == "same" for _, a, _, _ in facts["entries"]) and (present or not facts["entries"]):
         facts["state"] = "linked"
@@ -1125,12 +1114,13 @@ def show_copy(facts, lk):
         say("  entries that are not qargi's are left alone; the directory stays.")
 
 
-def hint_copy(facts):
-    if facts.get("user"):
-        return None
-    if facts["verb"] != "link":
-        return None
-    return exclude_hint_many(facts["checkout"], [facts["rel"] + "/" + n for n, a, _, _ in facts["entries"] if a == "new"] + [facts["rel"] + COPY_SUFFIX])
+def exclude_copy(facts):
+    """(paths whose lines a link adds, paths whose lines go): the copies that stay and the manifest while one does; the copies it removes
+    or forgets, and the manifest once none is left."""
+    rel = facts["rel"]
+    gone = [rel + "/" + n for n, a, _, _ in facts["entries"] if a in ("stale", "remove", "forget")]
+    stay = [rel + "/" + n for n, a, _, _ in facts["entries"] if a in ("new", "update", "same")] if facts["verb"] == "link" else []
+    return (stay + [rel + COPY_SUFFIX], gone) if stay else ([], gone + [rel + COPY_SUFFIX])
 
 
 def apply_copy(verb, facts, lk, pfd):
@@ -1179,14 +1169,15 @@ def apply_copy(verb, facts, lk, pfd):
                             lambda n=n, aside=aside: rename_new(dfd, aside, n))
             if a in ("update", "new"):
                 tmp = ".qargi-copy.%d.%d" % (os.getpid(), i)
+                made = []
                 try:
-                    copy_entry(sfd, n, dfd, tmp)
+                    copy_entry(sfd, n, dfd, tmp, made)
                     fault("after-copy")
                     if hash_at(dfd, tmp) != hs:
                         raise OSError(errno.EIO, "the copy of %s is not what was read" % n)
                     rename_new(dfd, tmp, n)
                 except BaseException:
-                    if kind_of(dfd, tmp) != "absent":
+                    if made and kind_of(dfd, tmp) != "absent":        # only what this call made; a name that was there is someone else's
                         try:
                             remove_entry(dfd, tmp)
                         except OSError:
@@ -1219,9 +1210,6 @@ def apply_copy(verb, facts, lk, pfd):
         say("linked: %s: %d cop%s from %s" % (link, len(done), "y" if len(done) == 1 else "ies", facts["source"]))
         for n, a in done:
             say("  %s %s" % ({"new": "created", "update": "updated", "stale": "removed"}[a], q(n)))
-        hint = hint_copy(facts)
-        if hint:
-            say(hint)
     else:
         say("unlinked: %d cop%s removed from %s" % (len(done), "y" if len(done) == 1 else "ies", link))
     if leftovers:
@@ -1234,16 +1222,35 @@ def apply_dir(verb, facts, lk, pfd):
     (apply_link if verb == "link" else apply_unlink)(facts, lk, pfd)
 
 
-def hint_dir(facts):
-    if facts.get("user"):
-        return None
-    return exclude_hint(facts["checkout"], facts["rel"]) if facts["verb"] == "link" else None
+def exclude_dir(facts):
+    """(paths whose lines a link adds, paths whose lines go): the link, and the backup of the real directory or file it moves aside; at
+    unlink the link, and the backup when it moves the backup back."""
+    rel, bk = facts["rel"], facts["rel"] + BACKUP_SUFFIX
+    if facts["verb"] == "link":
+        return ([rel, bk] if facts["state"] in ("dir", "file") else [rel]), []
+    return [], ([rel, bk] if facts.get("restore") else [rel])
 
 
-# mode -> (classify, show, apply, hint): the plan's facts, their text, the act and the line about git's exclude file
-MODE_FUNCS = {"dir-symlink": (classify_dir, show_dir, apply_dir, hint_dir),
-              "entry-symlinks": (classify_entries, show_entries, apply_entries, hint_entries),
-              "copy": (classify_copy, show_copy, apply_copy, hint_copy)}
+def temp_paths(facts, lk):
+    """The temporary names an apply of facts may make in the checkout, relative to it: beside the destination (dir-symlink's link and
+    unlink, copy's manifest) and inside it (entry-symlinks' relink, copy's old and new copies)."""
+    rel = facts["rel"]
+    up = rel.rsplit("/", 1)[0] + "/" if "/" in rel else ""
+    pid = os.getpid()
+    if lk.mode == "dir-symlink":
+        return [up + ".qargi-link.%d" % pid] if facts["verb"] == "link" else [up + ".qargi-unlink.%d" % pid]
+    if lk.mode == "entry-symlinks":
+        return [rel + "/.qargi-link.%d" % pid] if facts["verb"] == "link" else []
+    n = len(facts["entries"])
+    return ([up + ".qargi-manifest.%d" % pid] + [rel + "/.qargi-old.%d.%d" % (pid, i) for i in range(1, n + 1)]
+            + [rel + "/.qargi-copy.%d.%d" % (pid, i) for i in range(1, n + 1)])
+
+
+# mode -> (classify, show, apply, exclude): the plan's facts, their text, the act and the paths whose lines of git's exclude file it adds
+# and removes
+MODE_FUNCS = {"dir-symlink": (classify_dir, show_dir, apply_dir, exclude_dir),
+              "entry-symlinks": (classify_entries, show_entries, apply_entries, exclude_entries),
+              "copy": (classify_copy, show_copy, apply_copy, exclude_copy)}
 
 
 def _mode(lk):
@@ -1256,15 +1263,45 @@ def plan(verb, lk):
     """The facts of the plan (a JSON-able dict) for verb link|unlink; refuses what must not be touched."""
     facts = _mode(lk)[0](verb, lk)
     if lk.user:
-        facts["user"] = True       # scope user: no work tree, so no exclude hint
+        facts["user"] = True       # scope user: no work tree, so no exclude line
     return facts
+
+
+def touched_paths(facts, lk):
+    """(paths the act makes or keeps, paths it removes), every one of them, whatever its name; none for scope user."""
+    if facts.get("user") or lk.user:
+        return [], []
+    return _mode(lk)[3](facts)
+
+
+def exclude_paths(facts, lk):
+    """touched_paths without a name that has no line (a control character in it: only a stale link of ours can have one, as the
+    source's such names are skipped)."""
+    add, gone = touched_paths(facts, lk)
+    return [r for r in add if checkout_exclude.has_line(r)], [r for r in gone if checkout_exclude.has_line(r)]
 
 
 def show_plan(facts, lk):
     _mode(lk)[1](facts, lk)
-    hint = _mode(lk)[3](facts)
-    if hint:
-        say(hint)
+    add, gone = exclude_paths(facts, lk)
+    try:
+        path, lines = checkout_exclude.lines_of(facts["checkout"], add + gone)
+    except checkout_exclude.Failure as e:
+        die("%s; nothing was changed" % e)
+    if not path:
+        return
+    if add:
+        say("  exclude: apply adds the line of each path qargi writes here to %s, if it is not there yet (git status does not show them, "
+            "unless a .gitignore of the checkout negates the line; with core.ignoreCase true apply refuses while another case variant "
+            "exists):" % path)
+        for line in lines[:len(add)]:
+            say("    " + line)
+    if gone:
+        say("  exclude: %s takes %s out of %s:" % ("apply" if not add else "and", "these lines" if len(gone) > 1 else "this line", path))
+        for line in lines[len(add):]:
+            say("    " + line)
+    if add or gone:
+        say("  exclude: the temporary names apply makes beside them (.qargi-*.PID) have their lines while it runs; they go with the names")
 
 
 def cmd_plan(verb, lk, tokenfile):
@@ -1290,15 +1327,107 @@ def cmd_apply(verb, lk, token):
     apply_planned(verb, lk, facts)
 
 
+def footprint(pfd, lk):
+    """What an apply can change, read through the parent's descriptor without following a link: each entry of the destination's parent
+    directory (name, type, link target), each entry of the destination when it is a real directory and the mode keeps one (entry-symlinks
+    and copy; copy with the content hash of each), and the copy manifest. Equal before and after a failed apply: it put everything back.
+    None when it cannot be read (counted as a change)."""
+    def entry(fd, n):
+        k = kind_of(fd, n)
+        return [n, k, os.readlink(n, dir_fd=fd) if k == "link" else "", hash_at(fd, n) if lk.mode == "copy" and fd != pfd and k in ("file", "dir") else ""]
+    try:
+        out = [entry(pfd, n) for n in sorted(os.listdir(pfd))]
+        leaf = lk.parts[-1]
+        if lk.mode != "dir-symlink" and kind_of(pfd, leaf) == "dir":
+            dfd = os.open(leaf, DIRFLAGS, dir_fd=pfd)
+            try:
+                out.append([entry(dfd, n) for n in sorted(os.listdir(dfd))])
+            finally:
+                os.close(dfd)
+        out.append(read_file_at(pfd, leaf + COPY_SUFFIX))
+        return out
+    except OSError:
+        return None
+
+
+def still_ours(facts, lk, rel):
+    """True when the path rel (relative to the checkout) still holds what this link made: its line must stay. dir-symlink: the link to the
+    source, or the backup while it is there; entry-symlinks: a link of ours; copy: anything there (a copy cannot be told from an edit
+    without hashing it, so the line stays)."""
+    p = os.path.join(facts["checkout"], rel)
+    if lk.mode == "dir-symlink":
+        return linked(p, lk.source) if rel == facts["rel"] else os.path.lexists(p)
+    if lk.mode == "entry-symlinks":
+        return os.path.islink(p) and is_own(lk, facts["link"], os.readlink(p))
+    return os.path.lexists(p)
+
+
+def finish(facts, lk, where, change, tlines, glines, done):
+    """After the act, take out the lines whose paths are gone: those of the paths the act removes (all of them when it is done, else
+    each one that no longer holds what qargi made) and those of the temporary names this apply added that are not there (a name a stop
+    left keeps its line until it is removed). The lines of a path another work tree still has stay (checkout_exclude.edit_tx). The
+    lines taken out."""
+    gone = [line for line, rel in glines.items() if done or not still_ours(facts, lk, rel)]
+    gone += [line for line in change.added if line in tlines and not os.path.lexists(os.path.join(facts["checkout"], tlines[line]))]
+    if not gone:
+        return []
+    try:
+        return checkout_exclude.edit_tx(where, remove=gone).removed
+    except checkout_exclude.Failure as e:
+        print("qargi: note: the lines %s stay in %s (%s)" % (", ".join(gone), where, e), file=sys.stderr)
+        return []
+
+
 def apply_planned(verb, lk, facts):
     """Act on facts, a plan that was just made and approved (the caller has checked its token). A caller that applies several links under
-    one token (qargi project link) plans them all, checks the one token, then calls this for each."""
+    one token (qargi project link) plans them all, checks the one token, then calls this for each. The exclude file is changed in two
+    locked edits around the act: before it, the lines of the paths the act makes or keeps, and of its temporary names, are added (a path
+    the repository tracks is refused there, before any write); after it, the lines of the paths it removed go, once those paths are
+    gone (finish). A failed act that left the checkout as it found it puts the exclude file back to its exact bytes from before the
+    first edit (checkout_exclude.restore); a failed act that changed the checkout keeps the lines of what is still there, and the same
+    command run again finishes it."""
     hold()
     try:
         pfd = open_parent(facts["checkout"], lk.parts[:-1], create=verb == "link" and facts["state"] == "absent")
     except Refused as e:
         die("%s; nothing was changed" % e)
+    every = sum(touched_paths(facts, lk), [])
+    add, gone = exclude_paths(facts, lk)
+    # the temporary names get lines only when they are free now: a name that is there already is someone else's (the act refuses to use
+    # it, as every temporary name is made exclusively), and its line is not qargi's to add
+    temps = [t for t in temp_paths(facts, lk) if checkout_exclude.has_line(t) and not os.path.lexists(os.path.join(facts["checkout"], t))] \
+        if add or gone else []
+    where, change, tlines, glines = None, checkout_exclude.Change(), {}, {}
     try:
-        _mode(lk)[2](verb, facts, lk, pfd)
+        if every:
+            try:                            # every path the act makes, keeps or removes, again just before the first change
+                checkout_exclude.check(facts["checkout"], every, verb="%s %s" % (lk.words["cli"], verb), project=lk.project)
+                where, lines = checkout_exclude.lines_of(facts["checkout"], add + temps + gone)
+                if where:
+                    k = len(add) + len(temps)
+                    tlines, glines = dict(zip(lines[len(add):k], temps)), dict(zip(lines[k:], gone))
+                    change = checkout_exclude.edit_tx(where, add=lines[:k])
+            except checkout_exclude.Failure as e:
+                die("%s; nothing was changed" % e)
+        before = footprint(pfd, lk) if where else None
+        try:
+            _mode(lk)[2](verb, facts, lk, pfd)
+        except BaseException:
+            if before is not None and footprint(pfd, lk) == before:
+                try:
+                    checkout_exclude.restore(where, change)
+                except checkout_exclude.Failure as e:
+                    print("qargi: note: the exclude file %s was not put back as it was (%s): lines added %s" % (
+                        where, e, ", ".join(change.added) or "none"), file=sys.stderr)
+            elif where:
+                finish(facts, lk, where, change, tlines, glines, done=False)
+            raise
+        removed = finish(facts, lk, where, change, tlines, glines, done=True) if where else []
     finally:
         os.close(pfd)
+    added = [a for a in change.added if a not in tlines]
+    removed = [r for r in removed if r not in tlines]
+    if added:
+        say("excluded: %d line%s added to %s" % (len(added), "" if len(added) == 1 else "s", where))
+    if removed:
+        say("excluded: %d line%s taken out of %s" % (len(removed), "" if len(removed) == 1 else "s", where))

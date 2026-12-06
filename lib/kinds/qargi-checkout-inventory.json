@@ -1,0 +1,43 @@
+{
+  "registry": 2,
+  "kind": "qargi-checkout-inventory",
+  "schema": 1,
+  "status": "draft",
+  "since": "0.3.21",
+  "stream": "stdout",
+  "verbs": ["packs check PROJECT --json"],
+  "about": "What the runtimes of a project read in its checkout, as the inventory of `qargi packs check PROJECT --json` reports it: one row for each place a runtime definition lists (`resources.checkout`) and each file found there. The call is `packs check PROJECT --json`, without `--target` and `--archive-unmanaged` (with either the call is the render check or the plan of the archive, which `--json` wraps as for any plan). A file is classified by the evidence of who owns it: `managed` (a render manifest, the agents registry or the install record names it), `accepted` (an acceptance names it), `tracked` (the repository's own) or `unmanaged`. Unmanaged files are reported, never changed. A link that leads outside the checkout is reported and not followed.",
+  "writes": {
+    "packs check PROJECT --json": [
+      {"target": "qargi-setup", "when": "the first load of qargi makes the directories and files of its setup that are missing, and the first run of a packs verb makes the packs library"},
+      {"target": "temp-file", "when": "where the state holds a render directory the call takes the project's render lock, a file there that it removes before it exits; it makes no render directory"}
+    ]
+  },
+  "forms": {"ignore": [], "precedence": []},
+  "document": {
+    "type": "object",
+    "required": ["schema", "kind", "project", "items"],
+    "properties": {
+      "schema": {"const": 1},
+      "kind": {"const": "qargi-checkout-inventory"},
+      "project": {"type": "string", "pattern": "^[a-z][a-z0-9]{0,23}$"},
+      "items": {"type": "array", "items": {"$ref": "#/$defs/item"}, "description": "One row for each listed place and each file found in it."}
+    },
+    "$defs": {
+      "item": {
+        "type": "object",
+        "required": ["runtime", "place", "type", "reads", "path", "ownership", "outside_link"],
+        "properties": {
+          "runtime": {"type": "string", "description": "The runtime whose definition lists the place."},
+          "place": {"type": "string", "description": "The place as the definition lists it, relative to the checkout."},
+          "type": {"enum": ["instructions", "skills", "agents", "settings", "mcp", "hooks"], "x-open": true},
+          "reads": {"enum": ["yes", "no", "unknown"], "description": "Whether the runtime reads the place, as its definition says."},
+          "path": {"type": ["string", "null"], "description": "The file found, relative to the checkout; null when the place holds nothing."},
+          "ownership": {"enum": ["managed", "accepted", "tracked", "unmanaged", null], "x-open": true, "description": "Null when the place holds nothing."},
+          "outside_link": {"type": "boolean", "description": "True for a link that leads outside the checkout (not followed)."}
+        }
+      }
+    }
+  },
+  "history": [{"schema": 1, "since": "0.3.21", "change": "first draft"}]
+}

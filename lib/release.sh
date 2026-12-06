@@ -1865,8 +1865,11 @@ case $verb in
     sargs=(start "$VER" --project "$PROJ" --date "$DATE"); [ -z "$HOTFIX" ] || sargs+=(--hotfix); [ -z "$ALLOW_EMPTY" ] || sargs+=(--allow-empty-notes)
     src=0; sout=$(bash "$0" "${sargs[@]}" 2>&1 </dev/null) || src=$?
     if [ "$src" != 0 ]; then printf '%s\n' "$sout" >&2; exit "$src"; fi
-    stok=$(sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$sout")
-    [ -n "$stok" ] || die "the plan of the start step has no token: $sout"
+    # the token of the start step is its last line when that whole line is the token line (lib/jsonplan.py token_line; release start writes
+    # no structured result), never a line found anywhere in its output, which holds what other programs printed (a git filter, a man page step)
+    stok=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import jsonplan; print(jsonplan.token_line(sys.stdin.read()) or "")' \
+      "$(dirname "$(readlink -f "$0")")" <<<"$sout") || stok=''
+    [ -n "$stok" ] || die "the plan of the start step does not end with its token line: $sout"
     b0=$(sha_of "$BASE"); msha=$(sha_of master)
     second=develop
     if [ "$KIND" = hotfix ]; then rels=$(open_release); [ "$(printf '%s' "$rels" | grep -c . || true)" != 1 ] || second=$rels; fi
@@ -1891,7 +1894,8 @@ case $verb in
     tok=$(printf '%s\n' "${tokv[@]}" | plan_token --basis "$tokl" --verb "release plan" --target "$PROJ:$VER")
     echo "cut $KIND $VER of $PROJ: one plan and one approval for the whole ceremony. Approve it once; then run each step with --plan $tok alone (the words are recorded once), and each step is refused, before anything moves, if what this plan fixed no longer holds."
     echo "1. start: create $BR from $BASE and bump the version (nothing is pushed). Its own plan:"
-    grep -v '^plan token:' <<<"$sout" | sed 's/^/     /'
+    python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import jsonplan; print(jsonplan.plan_text(sys.stdin.read(), sys.argv[2]))' \
+      "$(dirname "$(readlink -f "$0")")" "$stok" <<<"$sout" | sed 's/^/     /'
     n=2
     if [ -n "$haspush" ]; then
       echo "$n. push: push $BR to origin and open the pull request into master, so CI runs on the commit that will be released (a branch that shares no history with master is joined first). The cut covers the branch as start leaves it, and a fix that changes only these paths goes on under this approval: $fixl (docs/ and the manual pages are outside: a manual page is generated from the code). A commit that changes any other path is pushed with the push's own plan (release fix VER --push), shown and approved on its own, and the cut goes on from there. qargi release fix $VER --record journals the commits and says which of the two applies."
@@ -2254,6 +2258,7 @@ case $verb in
       fi
       die "$second and $BR share no history (no merge base): git would refuse to merge them (unrelated histories). Usually the first release is not finished yet, and its push joins the history of master (qargi release push VERSION): finish that release first, or join them by hand. Nothing was changed"
     fi
+    draft_gate "$h" master "release finish" "$BR"   # a release or hotfix branch that carries a draft (.qargi-drafts/) is not merged
     site_dest; pdest=$SD_DEST pfp=$SD_FP   # the push addresses of origin (none without one): the token covers them (their fingerprint too), and they are read again right before the push
     tok=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$BR" "$h" "$second" "$(sha_of master)" "$(sha_of "$second")" "$KEEP" "$IGNORE_CHECKS" "$SD_LINE" | plan_token --basis "project:name branch:ref head:sha second:ref master:sha second-head:sha keep:label ignore-checks:label push-dest:name" --verb "release finish" --target "$PROJ:$VER")
     echo "merge into: master (tag $VER on the merge commit), then the tag into $second"
@@ -2326,10 +2331,12 @@ case $verb in
       if read -r mi mh mm < "$mfile" && [ "$mi" = "$m0" ] && [ "$mh" = "$h" ] && [ "$(g rev-list --parents -n 1 "$mm" 2>/dev/null)" = "$mm $m0 $h" ]; then nm=$mm
       else rm -f -- "$mfile"; fi
     fi
-    if [ -z "$nm" ]; then merge_step "$m0" "refs/heads/$BR" "$k1" "Merge branch '$BR'"; nm=$MERGED; fi
+    # the head the plan covered (h) is the one merged, not what the branch holds by now
+    if [ -z "$nm" ]; then merge_step "$m0" "$h" "$k1" "Merge branch '$BR'" "refs/heads/$BR"; nm=$MERGED; fi
     # the tag carries the released section of the head that is released: a merge that changes it is refused before anything is recorded (finish_changelog)
     FC_DROP=''   # no bookkeeping file of this run yet: a refusal of the master merge removes nothing
     finish_changelog master "$nm" "$h" refuse
+    merge_draft_gate "$m0" "$nm" "release finish" "$BR" "$k1"   # the merge as built carries no draft into master, a resolution by hand included
     [ -f "$mfile" ] || FC_DROP=$mfile
     mkdir -p "$DA_STATE/conflicts"; printf '%s %s %s\n' "$m0" "$h" "$nm" > "$mfile"
     merge_step "$s0" "$nm" "$k2" "Merge tag '$VER' into $second" "tag $VER (the master merge commit ${nm:0:7})"
@@ -2339,6 +2346,7 @@ case $verb in
     ns=$MERGED
     if [ "$second" = develop ]; then finish_changelog develop "$MERGED" "$nm" move; ns=$FC_COMMIT
     else finish_changelog "$second" "$MERGED" "$nm" refuse; fi
+    merge_draft_gate "$s0" "$ns" "release finish" "$BR" "$k2"   # nor into the second target (the refusal removes this run's FC_DROP, as rel_exit does)
     # FC_DROP stays this run's until the push addresses are checked right before the push: a refusal there removes the bookkeeping file with the tag and the record
     # the intent record comes before the tag and the push: a death after the push is finished by the next run (release_finish_resume)
     PUSHED=''; [ -z "$pdest" ] || PUSHED=1   # the approved destination decides, not another reading of origin: the check right before the push holds origin to it

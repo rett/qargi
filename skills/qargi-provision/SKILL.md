@@ -1,6 +1,6 @@
 ---
 name: qargi-provision
-description: Create the cloud resources for a qargi instance on the cloud surface (environment, agent, recipes memory store, development-reference store, manual-run deployment) named after the project and the role (<project>-<role>, <project>-deployment-<role>); plan first, create only with the user's go-ahead.
+description: Create the cloud resources for a qargi instance on the cloud surface (environment, agent, recipes memory store, development-reference store, manual-run deployment) named after the project and the role (PROJECT-ROLE, PROJECT-deployment-ROLE); plan first, create only with the user's go-ahead.
 argument-hint: plan|apply|add-reference NAME ...
 ---
 

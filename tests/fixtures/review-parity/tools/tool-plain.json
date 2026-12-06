@@ -1,0 +1,1 @@
+{"name": "tool-plain", "url": "https://mcp.example.net/plain", "vault_ids": ["vlt_abc123"], "tools": {"list_items": "always_allow", "create_item": "always_ask"}}

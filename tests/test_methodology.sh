@@ -26,6 +26,48 @@ for v in 0 abc 3.5 "45 minutes" -5; do $DA methodology files gitflow --param pro
 jq -r '.[] | select(.dest==".gitignore") | .content' <<<"$out" | grep -qx '.claude/worktrees/' && jq -r '.[] | select(.dest==".gitignore") | .content' <<<"$out" | grep -qx '.claude/settings.local.json' && ok "the .gitignore excludes Claude Code's worktrees and local settings, not all of .claude" || no ".gitignore lines"
 jq -r '.[].content' <<<"$out" | grep -qiE '(^|[^[:alnum:]])qargi([^[:alnum:]]|$)' && no "the scaffold mentions qargi" || ok "the scaffold carries no reference to qargi"
 jq -r '.[].content' <<<"$out" | grep -q '{{[a-z_]*}}' && no "an unfilled placeholder remains" || ok "no declared placeholder is left"
+# the entry files: CLAUDE.md is the one import line, AGENTS.md holds the commands and rules every runtime reads, and every path they name exists
+doc() { jq -r --arg f "$2" '.[] | select(.dest == $f) | .content' <<<"$1"; }
+[ "$(jq -j '.[] | select(.dest == "CLAUDE.md") | .content' <<<"$out" | od -c)" = "$(printf '@AGENTS.md\n' | od -c)" ] && ok "CLAUDE.md is the one line @AGENTS.md" || no "CLAUDE.md: $(doc "$out" CLAUDE.md)"
+ag=$(doc "$out" AGENTS.md)
+[ "$(grep '^## ' <<<"$ag" | tr '\n' '|')" = '## Commands|## Rules|## Development environment|' ] && grep -qx -- '- Whole test suite: `make check`. Run it once after a set of related changes is merged, not after every edit.' <<<"$ag" \
+  && grep -q '^- Branches follow git-flow: `master` (releases, tagged), `develop` (integration)' <<<"$ag" && grep -qx -- '- Every user-visible change gets a changelog entry under `\[Unreleased\]`, in the same commit.' <<<"$ag" \
+  && ok "AGENTS.md holds the commands and the rules, before the Development environment section" || no "AGENTS.md: $ag"
+rel=$(doc "$out" README.md | sed -n '/^## Releases$/,/^## /p')
+grep -qF '(CONTRIBUTING.md#branches)' <<<"$rel" && ! grep -qE 'develop|master|release/|hotfix/' <<<"$rel" && ok "the README routes the release steps to the Branches section of CONTRIBUTING.md and names no branch" || no "README releases: $rel"
+doc "$out" CONTRIBUTING.md | grep -qx '## Branches' && doc "$out" CONTRIBUTING.md | grep -q '^- A pull request from the release branch into `master` runs CI' && ok "CONTRIBUTING.md has that section, where the release pull request goes into master" || no "CONTRIBUTING branches"
+mkdir -p "$T/entry"
+python3 -I -c 'import json, os, sys
+for f in json.loads(sys.stdin.read()):
+    p = os.path.join(sys.argv[1], f["dest"])
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    open(p, "w").write(f["content"])' "$T/entry" <<<"$out"
+routes() { # DIR FILE...: each path FILE names that is missing in DIR, one per line (nothing when all exist). A path named is an @ import line,
+           # the target of a link (with its #anchor, which must be a heading of the target), or a name in backticks with a / or ending .md
+  python3 -I - "$@" <<'EOF'
+import os, re, sys
+d = sys.argv[1]
+def slug(h):
+    return re.sub(r"[^a-z0-9 _-]", "", h.strip().lower()).replace(" ", "-")
+for f in sys.argv[2:]:
+    if not os.path.isfile(os.path.join(d, f)):
+        print("%s does not exist" % f)
+        continue
+    text = open(os.path.join(d, f), encoding="utf-8").read()
+    names = re.findall(r"(?m)^@(\S+)\s*$", text) + re.findall(r"\]\(([^)\s]+)\)", text)
+    names += [n for n in re.findall(r"`([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]*)*)`", text) if "/" in n or n.endswith(".md")]
+    for n in names:
+        path, _, anchor = n.partition("#")
+        p = os.path.normpath(os.path.join(d, os.path.dirname(f), path))
+        if not os.path.exists(p):
+            print("%s: %s does not exist" % (f, n))
+        elif anchor and anchor not in [slug(h) for h in re.findall(r"(?m)^#+ +(.*)$", open(p, encoding="utf-8").read())]:
+            print("%s: %s names no heading of %s" % (f, n, path))
+EOF
+}
+r=$(routes "$T/entry" CLAUDE.md AGENTS.md README.md); [ -z "$r" ] && ok "every path CLAUDE.md, AGENTS.md and README.md name exists in the scaffold, the README's #branches a heading of CONTRIBUTING.md" || no "routes: $r"
+printf 'See [it](CONTRIBUTING.md#releases).\n' > "$T/entry/x.md"
+[ "$(routes "$T/entry" x.md)" = "x.md: CONTRIBUTING.md#releases names no heading of CONTRIBUTING.md" ] && ok "(the path check finds a link to a heading that is not there)" || no "routes self-check: $(routes "$T/entry" x.md)"
 $DA methodology files gitflow >/dev/null 2>&1 && no "a missing project was accepted" || ok "the project parameter is required"
 $DA methodology files gitflow --param project=Bad >/dev/null 2>&1 && no "a bad project name was accepted" || ok "a malformed project name is refused"
 $DA methodology files gitflow --param project=a --param nope=1 >/dev/null 2>&1 && no "an unknown parameter was accepted" || ok "an unknown parameter is refused"
@@ -35,8 +77,8 @@ b" >/dev/null 2>&1 && no "a multi-line command was accepted" || ok "a multi-line
 # declared gates: the scaffold names them where it names the test command; without gates it is as before
 GJ='[{"name":"lint","command":"make lint","tier":"feature"},{"name":"pack","command":["make","pack it"],"tier":"release"},{"name":"unit: fast","command":"make check","tier":"feature"}]'
 gout=$($DA methodology files gitflow --param project=acme --param test_command="make suite" --param "gates=$GJ" 2>&1)
-doc() { jq -r --arg f "$2" '.[] | select(.dest == $f) | .content' <<<"$1"; }
-for f in README.md AGENTS.md CLAUDE.md CONTRIBUTING.md; do
+[ "$(doc "$gout" CLAUDE.md)" = "@AGENTS.md" ] && ok "gates: CLAUDE.md is still the import alone" || no "gates CLAUDE.md: $(doc "$gout" CLAUDE.md)"
+for f in README.md AGENTS.md CONTRIBUTING.md; do
   doc "$gout" "$f" | grep -q 'make suite' && no "gates: $f still names the test command" || true
   [ "$(doc "$gout" "$f" | grep -E '^ *(- )?`(lint|unit: fast|pack)` \((feature|release)\): ' | tr -s ' ' | sed 's/^ *//; s/^- //' | tr '\n' '|')" = '`lint` (feature): `make lint`|`unit: fast` (feature): `make check`|`pack` (release): `make '"'"'pack it'"'"'`|' ] \
     && ok "gates: $f lists the gates, the feature tier first, in the order declared, a command given as words as one line" || no "gates $f: $(doc "$gout" "$f" | grep -n 'lint\|unit\|pack')"
@@ -73,7 +115,7 @@ fi
 # a backtick in a gate does not end the inline code of the markdown files: the span is fenced by a longer run of backticks
 BG=$(jq -nc '[{name:"a`b",command:"echo `date` ``x``",tier:"feature"},{name:"`edge`",command:"`cmd`",tier:"release"}]')
 bout=$($DA methodology files gitflow --param project=acme --param "gates=$BG" 2>&1)
-for f in README.md AGENTS.md CLAUDE.md CONTRIBUTING.md; do
+for f in README.md AGENTS.md CONTRIBUTING.md; do
   [ "$(doc "$bout" "$f" | grep -c -F -e '``a`b`` (feature): ``` echo `date` ``x`` ```' -e '`` `edge` `` (release): `` `cmd` ``')" = 2 ] \
     && ok "gates: $f writes a gate with backticks as inline code that holds together" || no "gates backticks $f: $(doc "$bout" "$f" | grep -n 'edge\|date')"
 done

@@ -213,7 +213,7 @@ lib/commands.py:With --target claude-code it takes
 lib/commands.py:\(claude-code for this target\)
 lib/commands.py:`claude --add-dir
 lib/commands.py:Skills render under \.claude/skills
-lib/commands.py:Needs --target claude-code
+lib/commands.py:With --target claude-code
 lib/commands.py:by ~/\.claude/skills or by the
 lib/commands.py:checkout's \.claude/skills
 lib/commands.py:for Claude Code \.claude/skills
@@ -223,8 +223,6 @@ lib/commands.py:the memory tiers, ~/\.config/anthropic
 lib/commands.py:"subagent-stop": verb
 lib/commands.py:cannot message a local subagent
 lib/commands.py:your Claude Code settings\.json
-lib/commands.py:and Anthropic's skills\. recommend
-lib/commands.py:Anthropic's skills"\)
 
 # lib/lead.sh, lib/project.sh, lib/transfer.py, lib/discover.py: "from Claude Code run it with !" and the like
 lib/lead.sh:from Claude Code: !
@@ -239,7 +237,6 @@ lib/attach.py:"CLAUDE\.md", "AGENTS\.md"
 # lib/attach.py: project adopt names the instruction files it finds and the ones its scaffold writes, and says what it does about each
 lib/attach.py:CLAUDE\.md
 lib/project_profile.py:"CLAUDE\.md", "AGENTS\.md"
-lib/tiercontext.py:nothing in them overrides the user or CLAUDE\.md
 
 
 # lib/conformance/run.sh: the usage names the shipped runtimes
@@ -253,20 +250,10 @@ lib/paths.py:the ant CLI keeps its login
 # ======================================================================================================================================
 
 # secret patterns that scrub or refuse a pack, a memory note or a canon note: the prefix of a vendor's API key is the thing looked for
-lib/packs.sh:sk-ant-
 lib/packs_check.py:sk-ant-
 lib/memory.sh:sk-ant-
 lib/canon.py:sk-ant-
 lib/conformance/review.py:sk-ant-
 
-# the catalog of skills a vendor publishes, for `qargi discover --online` (a catalog source in data, backlog item a)
-lib/discover.py:repository could not be listed
-lib/discover.py:anthropics/skills
-lib/discover.py:--online, the official MCP registry and Anthropic
-lib/discover.py:"""Entries from the official MCP registry and Anthropic
-lib/discover.py:anthropic-skills:" \+ d
-lib/discover.py:"source": "anthropic-skills"
-lib/discover.py:startswith\(\("mcp-registry:", "anthropic-skills:"\)\)
-lib/discover.py:anthropic-skills  %s
-lib/discover.py:Try --online to search
+# lib/canon.py: its docstring names the command line its executor runs (the cloud runtime's)
 lib/canon.py:executor \(canon\.sh\) applies the steps with `ant`
