@@ -2249,6 +2249,19 @@ class Capabilities(HookCase):
                       "qargi packs outdated demo 2>/dev/null --online", "qargi packs check demo < x $OPT", "qargi packs outdated demo '>' --onl",
                       "qargi packs outdated demo $'<' --online", "qargi packs check demo '<x' --archive-unmanaged"])
 
+    def test_packs_audit_through_xargs_is_open_with_its_verb_written_and_refused_when_the_input_may_be_the_verb(self):
+        """xargs appends its input after the words it is given: with the verb written out (inventory, report, acceptance, scan, target) the input is only operands,
+        as BASE allowed. With no verb, or a replacement (-I, -i, --replace) that may stand in the verb, the input could be store or archive-*."""
+        self.allowed(["printf '%s\\n' inputs.json | xargs -n1 python3 lib/packs_audit.py inventory", "xargs python3 -I lib/packs_audit.py report < list",
+                      "xargs -n1 ./lib/packs_audit.py inventory < list", "xargs -0 python3 lib/packs_audit.py acceptance acc.json project < l",
+                      "xargs -I X python3 lib/packs_audit.py inventory X < list", "xargs --replace=F python3 lib/packs_audit.py report F < list"])
+        self.refused(["echo archive-apply | xargs python3 lib/packs_audit.py", "xargs python3 -I lib/packs_audit.py < args", "xargs -a args ./lib/packs_audit.py",
+                      "xargs -I{} python3 lib/packs_audit.py {} in.json < l", "xargs -I V python3 lib/packs_audit.py V in.json < l", "xargs -i python3 lib/packs_audit.py {} x < l",
+                      "xargs --replace python3 lib/packs_audit.py {} x < l", "xargs -I inv python3 lib/packs_audit.py inventory x < l", "xargs -0I{} python3 lib/packs_audit.py {} x < l",
+                      "xargs -n1 python3 lib/packs_audit.py store accept < l", "xargs python3 lib/packs_audit.py archive-apply in.json < l"])
+        r = self.bash("echo store | xargs python3 lib/packs_audit.py")
+        self.assertIn("scan and target write the file they are given", r.stderr)
+
 
 class Marshal(HookCase):
     """The feature marshal is changed only by the lead: its records under $DA_STATE/features are protected, the verbs that

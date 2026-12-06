@@ -116,7 +116,9 @@ and `qargi tool lint`. `qargi packs check --archive-unmanaged` (the verb in fron
 or any --archive... word) is refused, and so is packs check with a word the guard cannot read or through xargs, which could bring it (a redirection and its
 file are no words qargi receives, unless an operator in the segment is quoted or escaped: `packs outdated demo < --online` and `packs check demo --json < "$f"`
 stay open, `packs outdated demo '<' --online` does not); packs check without it
-(--json too) only reads and stays allowed. packs_audit.py through xargs is refused whatever it is given (its verb could be store or archive-*).
+(--json too) only reads and stays allowed. packs_audit.py through xargs is refused with no verb written out, or with a replacement string (-I, -i, --replace,
+or an option cluster the guard cannot read) that may stand in the verb: the input could be store or archive-*; with the verb written out
+(`xargs -n1 python3 lib/packs_audit.py inventory`) the input is only operands, and a verb that only reads stays allowed.
 Marshal: the feature marshal (`qargi marshal`) is changed only by the lead. The guard refuses a member
   - the verbs that change it: qargi marshal claim|set|renew|release|take|takeover|finish|enable|disable, found like the skill verbs
     (after wrappers, in `sh -c`, `eval`, $(...), through a path to bin/qargi or marshal.sh). status and check stay allowed, and so
@@ -5071,7 +5073,7 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
                 continue
             if i < len(toks) and prog not in ("cd", "pushd", "popd"):
                 why = skill_verb(prog, rest, via_xargs=any(os.path.basename(t) == "xargs" for t in toks[:i]), here=at, exe=toks[i],
-                                 quoted_ops=quoted_operator(seg)) if verbs else None
+                                 quoted_ops=quoted_operator(seg), xargs_rep=xargs_replace_of(toks, i)) if verbs else None
                 if why:
                     return why
                 inner = shell_string(prog, rest) if depth < 3 else None
@@ -7096,22 +7098,36 @@ def quoted_operator(seg):
     return "$'" in seg or '$"' in seg or any(("<" in c or ">" in c) and re.search(r"['\"\\]", c) for c in seg.split())
 
 
-def skill_verb(prog, rest, via_xargs=False, here=".", exe=None, quoted_ops=True):
+def xargs_replace_of(toks, i):
+    """The replacement string of the last xargs before the program at i (xargs_replacement of its options), "" when an option may set one the guard cannot read
+    (a cluster of short options with I or i in it, an abbreviation of --replace), None with no xargs or no replacement."""
+    xs = [k for k in range(min(i, len(toks))) if os.path.basename(toks[k]) == "xargs"]
+    if not xs:
+        return None
+    opts = toks[xs[-1] + 1:i]
+    rep = xargs_replacement(opts)
+    if rep is None and any(re.match(r"^-[^-]*[Ii]", t) or (t.startswith("--r") and "--replace".startswith(t.split("=", 1)[0])) for t in opts):
+        return ""
+    return rep
+
+
+def skill_verb(prog, rest, via_xargs=False, here=".", exe=None, quoted_ops=True, xargs_rep=None):
     """The reason a qargi command (or the script behind it, run directly) is a verb that changes a skill, or None. via_xargs: xargs
     stands before the program, so its arguments come from standard input, where --write could be. here: the directory the command runs
     in, and exe: the word that names the program, for the scripts that are only the tool's own (OWN_ONLY). The words are read twice: as they are
     (a quoted '>' that reads as a redirection is an argument) and without the redirections (the shell takes them out, so a redirection written after
     the program or the area word hides no verb); the command is refused when either reading is a refused one."""
-    why = skill_verb_reading(prog, rest, via_xargs, here, exe, None, False, quoted_ops)
+    why = skill_verb_reading(prog, rest, via_xargs, here, exe, None, False, quoted_ops, xargs_rep)
     if not why and any(is_redirection(t) and not quoted_string(t) for t in rest):
-        why = skill_verb_reading(prog, rest, via_xargs, here, exe, None, True, quoted_ops)
+        why = skill_verb_reading(prog, rest, via_xargs, here, exe, None, True, quoted_ops, xargs_rep)
     return coded(why, "member-lead-verb") if why else None
 
 
-def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=True):
+def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=True, xargs_rep=None):
     """skill_verb for one reading of the words: strip True reads the words that name the area and the verb without the redirections and their targets. quoted_ops
     False says no operator of the segment is quoted or escaped (quoted_operator), so the options that open a verb to outside hosts or to the archive (--online,
-    --archive-unmanaged, a word the guard cannot read) are looked for in the words the script receives, without the redirections and their files."""
+    --archive-unmanaged, a word the guard cannot read) are looked for in the words the script receives, without the redirections and their files. xargs_rep: the
+    replacement string of an xargs in front (xargs_replace_of), "" when it cannot be read."""
     # a ) with no ( in a word closes a substitution or group whose start the plain split cut off (`printf -v x 'b[%s(true; qargi upgrade)]' $`
     # runs `qargi upgrade` in an arithmetic subscript): the command ends there, so the verb is read without it
     cut = [t.split(")")[0] if ")" in t and "(" not in t else t for t in rest]
@@ -7120,7 +7136,7 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
     if prog not in SCRIPTS and at is None:               # also a script a shell runs, or sources into itself (`. install.sh` runs it as `sh install.sh` does)
         for k in scripts_of(prog, cut):                  # past the interpreter's options and their values (python3 -X dev, bash -o errexit); each word that may be it
             tick()
-            why = skill_verb_reading(prog, rest, via_xargs, here, exe, k, strip, quoted_ops)
+            why = skill_verb_reading(prog, rest, via_xargs, here, exe, k, strip, quoted_ops, xargs_rep)
             if why:
                 return why
         return None
@@ -7145,9 +7161,12 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
     if name == "checkout_exclude.py":                    # the writer of the checkout's exclude file: only qargi's own link, agent and install verbs change it
         return OwnReason("lib/checkout_exclude.py writes the checkout's exclude file (the line each qargi writer adds for a file it puts in a checkout), which only the "
                          "lead's link, agent and install verbs change, and is not available to an agent; report in your task output a file that needs hiding")
-    if name == "packs_audit.py" and via_xargs:              # its verb comes from the standard input: it could be store or archive-apply
-        return OwnReason("packs_audit.py through xargs takes its verb from the standard input, where store (skill accept) or archive-plan|archive-apply (the archive of a "
-                         "checkout's unmanaged files) could be, and is not available to an agent; write the verb out (inventory, report and scan only read)")
+    if name == "packs_audit.py" and via_xargs and (not words or xargs_rep == "" or (xargs_rep and xargs_rep in words[0])):
+        # xargs appends its input after the words it is given: with the verb written out the input is operands; with none, or a replacement string that may
+        # stand in the verb, the input could be store or archive-apply
+        return OwnReason("packs_audit.py through xargs with no verb written out, or with a replacement string (-I, -i, --replace) that may stand in it, takes its verb "
+                         "from the standard input, where store (skill accept) or archive-plan|archive-apply (the archive of a checkout's unmanaged files) could be, and "
+                         "is not available to an agent; write the verb out (inventory, report and acceptance only read; scan and target write the file they are given)")
     if name == "packs_audit.py" and words[:1] and words[0].startswith("archive"):   # archive-plan and archive-apply move a checkout's unmanaged files into the lead's backups; inventory reads
         return OwnReason("packs_audit.py %s plans or moves the unmanaged files of a checkout into the lead's backups (qargi packs check --archive-unmanaged, from a plan and a "
                          "token) and is the lead's to run (packs_audit.py inventory only reads and is allowed); report the unmanaged files in your task output" % words[0])
