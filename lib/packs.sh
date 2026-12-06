@@ -789,12 +789,20 @@ if [ "$KIND" = packs ]; then
       nv=$(ant beta:deployments retrieve --deployment-id "$did" </dev/null 2>/dev/null | jq .agent.version)
       json_update "$REG" '.[$n].agent.version_pinned = $v' --arg n "$INST" --argjson v "$nv"
       # the apply record: what this apply gave the instance, each pack with the approved hash it was rendered from (STATE/packs/applied/INSTANCE.json,
-      # mode 600, written beside itself and renamed over); qargi capability close reads it for the delivery of the cloud surface
+      # mode 600), and the deployment, the agent and the version the deployment was read back to pin; qargi capability close reads it for the
+      # delivery of the cloud surface, and only while the instance registered under that name is that deployment, agent and version. It is written
+      # under the instance's lock (lock_open9: applies of one instance one at a time) into a temporary file of its own (mktemp, an exclusive
+      # create) renamed over the record; a version that was not read back, or a write that fails, removes the older record, so the delivery
+      # reads unknown and never yes from an earlier apply.
       AP=$DA_STATE/packs/applied; mkdir -p "$AP" && chmod 700 "$AP"
-      ( umask 077; jq -R -s --arg i "$INST" --arg p "$PROJECT" --arg r "$ROLE" --arg a "$aid" --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson v "${nv:-null}" \
-          '{schema: 1, instance: $i, project: $p, role: $r, agent: $a, version: $v, at: $t,
-            packs: (split("\n") | map(select(length > 0) | split("\t") | {kind: .[0], name: .[1], sha256: .[2]}))}' "$W/out/packs.tsv" > "$AP/.$INST.json.tmp" \
-        && mv -f "$AP/.$INST.json.tmp" "$AP/$INST.json" ) || echo "note: the apply record $AP/$INST.json could not be written; capability close reads the cloud delivery as unknown" >&2
+      ( umask 077; lock_open9 "$AP/.$INST.lock"; flock 9 || exit 1
+        tmp=$(mktemp --suffix=.tmp "$AP/.$INST.XXXXXX") || { rm -f -- "$AP/$INST.json"; exit 1; }
+        { jq -e 'type == "number" or (type == "string" and length > 0)' <<<"${nv:-null}" >/dev/null \
+          && jq -R -s --arg i "$INST" --arg p "$PROJECT" --arg r "$ROLE" --arg d "$did" --arg a "$aid" --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson v "$nv" \
+            '{schema: 1, instance: $i, project: $p, role: $r, deployment: $d, agent: $a, version: $v, at: $t,
+              packs: (split("\n") | map(select(length > 0) | split("\t") | {kind: .[0], name: .[1], sha256: .[2]}))}' "$W/out/packs.tsv" > "$tmp" \
+          && mv -f -- "$tmp" "$AP/$INST.json"; } || { rm -f -- "$tmp" "$AP/$INST.json"; exit 1; } ) \
+        || { rm -f -- "$AP/$INST.json"; echo "note: the apply record $AP/$INST.json could not be written (an older one is removed); capability close reads the cloud delivery as unknown" >&2; }
       echo "applied; the deployment now pins agent v$nv";;
     *) usage_die "usage: packs.sh packs render|load|apply|link|unlink|check|seed|outdated ...";;
   esac

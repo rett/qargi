@@ -1305,8 +1305,9 @@ COMMANDS = {
                           desc=("Without --target (or with managed-agents) this updates the existing cloud agent INSTANCE with its skills and tools; "
                                 "the lead's GitHub tool arrives this way when the project grants a cloud push. It needs --asked, and always needs --plan "
                                 "(QARGI_NESTED does not skip it); a local member's guard refuses it. Once the agent took them it writes the apply record "
-                                "$QARGI_STATE/packs/applied/INSTANCE.json (mode 600): the project, the role, the agent and its version, and each pack it gave with the approved "
-                                "hash it was rendered from, which qargi capability close reads for the delivery of the cloud surface.\n"
+                                "$QARGI_STATE/packs/applied/INSTANCE.json (mode 600): the project, the role, the deployment, the agent and the version the deployment was read back to pin, "
+                                "and each pack it gave with the approved hash it was rendered from, which qargi capability close reads for the delivery of the cloud surface. It is "
+                                "written under the instance's lock through a temporary file of its own; a version not read back, or a write that fails, removes the older record.\n"
                                 "With --target claude-code it takes PROJECT instead of INSTANCE and needs no --asked. Any eligible local target works the same way: TARGET is session.render_target in the existing provider registry. "
                                 "The member runtime resolves its own target directly; a secondary target must identify exactly one local runtime with a valid sealed definition, "
                                 "verified skills capability and project skills layout. Inapplicable project extensions refuse a secondary target. No member runtime or profile changes. "
@@ -2211,8 +2212,8 @@ COMMANDS = {
                                 "eligible (the pack's providers include the runtime, its approval is present and matches its content) and delivered. The packs looked at are the one of the decided candidate and those "
                                 "imported or updated with --capability CAP, found by the audit line of that import or update or by the pack's record, which keeps the capability ids (so a rotated audit log loses no pack). "
                                 "delivered is yes when the render manifest of the runtime for the project, or for a skill the newest member-skill snapshot of a run prepared for the role on that runtime "
-                                "(packs.member_skills), or on the cloud surface the last apply record of the instance PROJECT-ROLE (qargi packs apply INSTANCE), names the pack at the approved hash, no when such a record "
-                                "names another hash or does not name it, and unknown where qargi keeps no such record (a runtime never rendered, an instance never applied); it is printed and does not gate. A target that is not linked, or not "
+                                "(packs.member_skills), or on the cloud surface the last apply record of the instance PROJECT-ROLE (qargi packs apply INSTANCE) while the instance registered now under that name is the deployment, agent and version it names, names the pack at the approved hash, no when such a record "
+                                "names another hash or does not name it, and unknown where qargi keeps no such record (a runtime never rendered, an instance never applied, or removed or registered again since its apply); it is printed and does not gate. A target that is not linked, or not "
                                 "eligible, is refused with capability-not-met naming the runtime and the capability stays decided; otherwise it is satisfied. Writes an audit line, capability-close, naming the closure's "
                                 "transition id: a close stopped before that line is finished by the next close, which writes it once.")),
             "supersede": verb("Record that another capability takes the place of this one", [("CAP", "none")],

@@ -1165,10 +1165,26 @@ def delivery(project, role, runtime, surface, pack, approved):
     return "yes" if "yes" in seen else "no" if "no" in seen else "unknown"
 
 
+def registered_target(inst):
+    """(deployment id, agent id, pinned version) of the cloud instance registered now under the name inst (the registry of instances,
+    CONF/instances.json), or None when there is none there, it is not a cloud instance, or one of the three is missing."""
+    reg = D.jload(os.path.join(D.CONF, "instances.json"), {})
+    e = reg.get(inst) if isinstance(reg, dict) else None
+    if not isinstance(e, dict) or e.get("location") != "cloud" or not isinstance(e.get("agent"), dict):
+        return None
+    dep, agent, version = e.get("deployment_id"), e["agent"].get("id"), e["agent"].get("version_pinned")
+    if not (isinstance(dep, str) and dep and isinstance(agent, str) and agent) or version is None or isinstance(version, bool):
+        return None
+    return dep, agent, version
+
+
 def apply_delivery(project, role, pack, approved):
     """yes, no or unknown by the last apply record of the cloud instance PROJECT-ROLE (STATE/packs/applied/PROJECT-ROLE.json, which qargi packs
-    apply INSTANCE writes once the agent took the packs: the project, the role and each pack with the approved hash it was rendered from): the
-    pack at the approved hash is yes; another hash, or the pack not named, is no; no record, or one of another project or role, is unknown."""
+    apply INSTANCE writes once the agent took the packs: the project, the role, the deployment, the agent and the version the deployment was
+    read back to pin, and each pack with the approved hash it was rendered from): the pack at the approved hash is yes; another hash, or the
+    pack not named, is no. The record speaks for the instance registered NOW under that name only (registered_target): another deployment,
+    agent or version there (an instance removed and registered again, an apply that did not finish) is unknown, as are no record and one of
+    another project or role."""
     inst = "%s-%s" % (project, role)
     if not re.fullmatch(r"[a-z][a-z0-9]*-[a-z][a-z0-9-]*", inst):
         return "unknown"
@@ -1177,6 +1193,9 @@ def apply_delivery(project, role, pack, approved):
     except (ValueError, UnicodeDecodeError, RecursionError):
         return "unknown"
     if not isinstance(m, dict) or m.get("project") != project or m.get("role") != role or not isinstance(m.get("packs"), list):
+        return "unknown"
+    target = registered_target(inst)
+    if target is None or isinstance(m.get("version"), bool) or (m.get("deployment"), m.get("agent"), m.get("version")) != target:
         return "unknown"
     for p in m["packs"]:
         if isinstance(p, dict) and p.get("kind") == pack["kind"] and p.get("name") == pack["name"]:

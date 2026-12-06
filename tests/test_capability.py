@@ -975,12 +975,44 @@ class RecordAndCloud(Env):
             return {c["runtime"]: c["delivered"] for c in self.show(cap)["closure"]}["claude-platform"]
 
         self.assertEqual(cloud(None), "unknown")                                                # no apply record
-        rec = {"schema": 1, "instance": "alpha-write", "project": "alpha", "role": "write", "agent": "agent_x", "version": 5, "at": "2026-12-01T00:00:00Z"}
+        self.register("agent_x", 5)
+        rec = {"schema": 1, "instance": "alpha-write", "project": "alpha", "role": "write", "deployment": "depl_x", "agent": "agent_x", "version": 5,
+               "at": "2026-12-01T00:00:00Z"}
         self.assertEqual(cloud(dict(rec, packs=[{"kind": "skill", "name": "man-pages", "sha256": approved}])), "yes")
         self.assertEqual(cloud(dict(rec, packs=[{"kind": "skill", "name": "man-pages", "sha256": "0" * 64}])), "no")
         self.assertEqual(cloud(dict(rec, packs=[{"kind": "tool", "name": "man-pages", "sha256": approved}])), "no")
         self.assertEqual(cloud(dict(rec, role="review", packs=[{"kind": "skill", "name": "man-pages", "sha256": approved}])), "unknown")
         self.assertEqual(cloud(dict(rec, project="beta", packs=[{"kind": "skill", "name": "man-pages", "sha256": approved}])), "unknown")
+
+    def register(self, agent, version, deployment="depl_x"):
+        """The registry of instances holds alpha-write as a cloud instance of that deployment, agent and pinned version (none: removed)."""
+        reg = {} if agent is None else {"alpha-write": {"location": "cloud", "deployment_id": deployment, "agent": {"id": agent, "version_pinned": version},
+                                                        "environment_id": "env_x", "resources": []}}
+        self.w(os.path.join(self.conf, "instances.json"), json.dumps(reg))
+
+    def test_the_apply_record_speaks_only_for_the_instance_registered_now(self):
+        """An apply record names the deployment, the agent and the version it gave the packs to: the delivery is yes only while the instance
+        registered now under PROJECT-ROLE is that one; removed, or removed and registered again as another agent, deployment or version, it is
+        unknown, never yes from the earlier apply."""
+        approved = self.pack("man-pages", "any")
+        applied = os.path.join(self.state, "packs", "applied", "alpha-write.json")
+        self.w(applied, json.dumps({"schema": 1, "instance": "alpha-write", "project": "alpha", "role": "write", "deployment": "depl_x",
+                                    "agent": "agent_x", "version": 5, "at": "2026-12-01T00:00:00Z",
+                                    "packs": [{"kind": "skill", "name": "man-pages", "sha256": approved}]}))
+        os.chmod(applied, 0o600)
+
+        def delivered():
+            cap = self.decided("man-pages")
+            self.ok(self.q(["close", cap]))
+            return {c["runtime"]: c["delivered"] for c in self.show(cap)["closure"]}["claude-platform"]
+
+        self.register("agent_x", 5)
+        self.assertEqual(delivered(), "yes")
+        for agent, version, deployment in ((None, None, None), ("agent_y", 5, "depl_x"), ("agent_x", 6, "depl_x"), ("agent_x", 5, "depl_y"),
+                                           ("agent_x", "5", "depl_x")):
+            with self.subTest(agent=agent, version=version, deployment=deployment):
+                self.register(agent, version, deployment)
+                self.assertEqual(delivered(), "unknown")
 
 
 class Attribution(Env):
