@@ -2145,7 +2145,8 @@ COMMANDS = {
             "interpret": verb("List the candidates for a need: library, catalog, registry, external, author", [("CAP", "none")],
                               [PROJECT_OPT,
                                opt("--terms", "replace the terms of the need with these (the only words sent with --online)", "WORDS"),
-                               opt("--online", "also ask the registries and skills indexes of catalog/sources.json for the terms (audited; without terms nothing is asked)"),
+                               opt("--online", "also ask the registries and skills indexes of catalog/sources.json for the terms (audited; without terms nothing is asked); "
+                                   "the --candidate lookups and that search share one budget of 25 requests, 8 MB and 90 seconds"),
                                opt("--candidate", "name a candidate: an ID of qargi discover search, an https URL, or a directory (a path that starts with /, ./, ../ or ~); repeatable. "
                                    "An online ID is answered from the local cache, else research-online-needed", "ID_OR_URL_OR_DIR")],
                               desc=("Decides nothing, and the capability stays open. The classes come in this fixed order: library (packs the library holds), catalog (catalog/tools.json), "

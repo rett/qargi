@@ -411,13 +411,16 @@ def refuse(code, pairs):
 class Online:
     """One online operation of a discover verb. The grant first (lib/research_fetch.py online_grant: the member test, then the audit line
     `research DETAIL start`), the research state checked, then each page through the run of lib/research.py (the hosts of the source at
-    every hop, public addresses, the budget, the fetch log, the cache of typed values). end() writes the closing audit line."""
+    every hop, public addresses, the budget, the fetch log, the cache of typed values). end() writes the closing audit line. budget is the
+    budget of the operation (lib/research_fetch.py Budget): a verb that makes several of these in one invocation passes them one, so they
+    share its requests, bytes and seconds; None gives this one its own."""
 
-    def __init__(self, verb, detail, srcs, terms, transport):
+    def __init__(self, verb, detail, srcs, terms, transport, budget=None):
         self.verb, self.detail, self.srcs = verb, detail, srcs
         grant = RF.online_grant(verb, "%s start" % detail)
         R.check_state()
-        self.run = R.Run(srcs, terms, verb=verb, grant=grant, transport=transport, budget=None, refresh=False, now=int(time.time()))
+        self.run = R.Run(srcs, terms, verb=verb, grant=grant, transport=transport, budget=budget, refresh=False, now=int(time.time()))
+        self.made = self.run.fetcher.budget.made          # the requests of a shared budget before this one: end() counts its own
 
     def page(self, sid, page, **values):
         """(status, the parser's result or None, the page's record) of one page of the source."""
@@ -425,7 +428,7 @@ class Online:
 
     def end(self):
         PE.audit("research", "%s sources=%s requests=%d" % (self.detail, ",".join(sorted({p["source"] for p in self.run.pages})) or "none",
-                                                           self.run.fetcher.budget.made))
+                                                           self.run.fetcher.budget.made - self.made))
 
     def stop(self, sid):
         """(code, pairs) of the refusal of a page that could not be had: the rule that stopped it, the budget, or unreachable."""
@@ -528,10 +531,11 @@ def dry_urls(srcs, plan, title):
     print("Each request goes to a host of its source only (catalog/sources.json), at every redirect hop.")
 
 
-def find_entry(ident, verb="discover show", online=False, dry=False, transport=None):
+def find_entry(ident, verb="discover show", online=False, dry=False, transport=None, budget=None):
     """The entry ID names: of the catalog or the library, else an online ID. An online ID without online comes from the local cache, else
     research-online-needed; with online its source's entry page is asked (dry: its URL is printed and nothing is fetched; the verb ends
-    then). A page that cannot be had ends the verb with the rule that stopped it. None when no entry has the ID."""
+    then), within the operation's budget when the caller shares one (Online). A page that cannot be had ends the verb with the rule
+    that stopped it. None when no entry has the ID."""
     for e in load_catalog() + library_entries():
         if e["id"] == ident:
             return e
@@ -548,7 +552,7 @@ def find_entry(ident, verb="discover show", online=False, dry=False, transport=N
         if e is None:
             raise SystemExit(refuse("research-online-needed", [("verb", verb)]))
         return e
-    o = Online(verb, "entry=%s" % ident, srcs, terms, transport)
+    o = Online(verb, "entry=%s" % ident, srcs, terms, transport, budget)
     try:
         status, result, rec = o.page(sid, "entry", name=name)
     finally:

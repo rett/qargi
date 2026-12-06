@@ -52,11 +52,29 @@ class Fake:
         charge(len(body))
         return 200, None, body
 '''
+# a registry that lists any name it is asked for: each entry page is one request, so distinct names are distinct requests the cache cannot answer
+ECHO_TRANSPORT = r'''
+import json, os, urllib.parse
+from fake_transport import Fake
+
+
+class Echo(Fake):
+    def request(self, host, port, addresses, target, headers, deadline, limit, charge, *, grant):
+        self.log("request", "https://%s%s" % (host, target))
+        if host != "registry.modelcontextprotocol.io":
+            return 404, None, b"{}"
+        name = urllib.parse.parse_qs(urllib.parse.urlsplit(target).query).get("search", [""])[0]
+        body = json.dumps({"servers": [{"server": {"name": name, "version": "1.0.0", "remotes": [{"type": "streamable-http", "url": "https://mcp.example.net/x"}]},
+                                        "_meta": {"io.modelcontextprotocol.registry/official": {"isLatest": True}}}]}).encode()
+        charge(len(body))
+        return 200, None, body
+'''
 # main() in process with the fake transport; the name of a point of the need (a crash, as a test makes one) in the first word after the library path
 DRIVER = ("import sys, os\nsys.path.insert(0, sys.argv[1])\nsys.path.insert(0, sys.argv[2])\nimport capability as K\nimport fake_transport\n"
           "stop = os.environ.get('STOP_AT')\n"
           "if stop:\n    def point(name):\n        if name == stop:\n            os._exit(137)\n    K._point = point\n"
           "sys.exit(K.main(sys.argv[3:], transport=fake_transport.Fake()))\n")
+ECHO_DRIVER = DRIVER.replace("import fake_transport\n", "import fake_transport, echo_transport\n").replace("fake_transport.Fake()", "echo_transport.Echo()")
 
 
 class Env(unittest.TestCase):
@@ -68,6 +86,7 @@ class Env(unittest.TestCase):
         self.w(os.path.join(self.t, "bin", "curl"), FAKE_CURL)
         os.chmod(os.path.join(self.t, "bin", "curl"), 0o755)
         self.w(os.path.join(self.t, "fake_transport.py"), FAKE_TRANSPORT)
+        self.w(os.path.join(self.t, "echo_transport.py"), ECHO_TRANSPORT)
         self.env = dict(os.environ, QARGI_CONF=self.conf, QARGI_STATE=self.state, FAKE=self.fake,
                         PATH=os.path.join(self.t, "bin") + os.pathsep + os.environ["PATH"])
         self.env.pop("QARGI_PROJECT", None)
@@ -103,10 +122,10 @@ class Env(unittest.TestCase):
         """qargi capability ARGS for project alpha."""
         return self.run_q(["capability"] + args + ([] if "--project" in args else ["--project", "alpha"]), env, cwd)
 
-    def qd(self, args, env=None, cwd=None):
+    def qd(self, args, env=None, cwd=None, driver=DRIVER):
         """capability in the driver: main() with the fake transport (every request logged in FAKE/requests.log)."""
         a = args + ([] if "--project" in args else ["--project", "alpha"])
-        return subprocess.run([sys.executable, "-I", "-B", "-c", DRIVER, LIB, self.t] + a, capture_output=True, text=True,
+        return subprocess.run([sys.executable, "-I", "-B", "-c", driver, LIB, self.t] + a, capture_output=True, text=True,
                               env=dict(self.env, **(env or {})), cwd=cwd or self.t, stdin=subprocess.DEVNULL)
 
     def ok(self, r):
@@ -434,6 +453,29 @@ class States(Env):
         self.ok(self.qd(["interpret", cap, "--candidate", ONLINE_ID]))
         self.assertEqual(len(self.requests()), n)
         self.assertIn(ONLINE_ID, [c["id"] for c in self.show(cap)["candidates"]])
+
+
+class Budget(Env):
+    """One interpretation is one operation of the network boundary: its candidate lookups and its terms search share one budget (25
+    requests, 8 MB, 90 seconds), however many candidates it names."""
+
+    def candidates(self, n):
+        return [a for i in range(n) for a in ("--candidate", "mcp-registry:io.example/cand%02d" % i)]
+
+    def test_twenty_six_uncached_candidates_get_twenty_five_requests(self):
+        cap = self.need("weather forecasts")
+        r = self.qd(["interpret", cap, "--online"] + self.candidates(26), driver=ECHO_DRIVER)
+        self.refused(r, "research-budget")
+        self.assertEqual(len(self.requests()), 25)
+        self.assertEqual(self.show(cap)["candidates"], [])                                       # a refusal records nothing
+
+    def test_the_terms_search_shares_the_budget_of_the_candidates(self):
+        cap = self.need("weather forecasts")
+        r = self.qd(["interpret", cap, "--online", "--terms", "weather"] + self.candidates(24), driver=ECHO_DRIVER)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.requests()), 25)                                               # 24 entries, then one of the two search pages
+        self.assertIn("the budget of this search ended before the source", r.stderr)
+        self.assertEqual(len([c for c in self.show(cap)["candidates"] if c["class"] == "registry"]), 8)
 
 
 class Brief(Env):

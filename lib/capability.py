@@ -440,13 +440,14 @@ def author_candidate(targets, roles, kind):
             "have": {r: False for r in roles}, "pack": None}
 
 
-def registry_entries(terms, transport):
-    """(entries, notes) of an online search of the registries and skills indexes of catalog/sources.json for the terms: the only text sent."""
+def registry_entries(terms, transport, budget=None):
+    """(entries, notes) of an online search of the registries and skills indexes of catalog/sources.json for the terms: the only text sent.
+    budget is the interpretation's (shared with its candidate lookups)."""
     srcs, sterms = D.load_sources()
     plan, skipped = D.search_plan(srcs, terms)
     notes = ["not sent: %s (a term is lower-case letters, digits and hyphens; at most %d are sent)" % (", ".join(skipped), D.SEARCH_TERMS_MAX)] if skipped else []
     sent = [v["term"] for _, v in plan if v]
-    o = D.Online("capability interpret", "capability interpret terms=%s" % (",".join(dict.fromkeys(sent)) or "none"), srcs, sterms, transport)
+    o = D.Online("capability interpret", "capability interpret terms=%s" % (",".join(dict.fromkeys(sent)) or "none"), srcs, sterms, transport, budget)
     out, failed = {}, []
     try:
         for sid, values in plan:
@@ -664,6 +665,7 @@ def cmd_interpret(pos, opts, multi, transport=None):
     terms = parse_terms(opts["--terms"]) if "--terms" in opts else c["terms"]
     targets, roles = c["targets"], c["roles"]
     named = multi.get("--candidate", [])
+    budget = D.RF.Budget() if online else None      # one operation: every candidate lookup and the terms search share its requests, bytes and seconds
     notes, pools = [], {k: [] for k in CLASSES}
     external = []
     for ref in named:        # a directory (a path that starts with / ./ ../ or ~), an https URL, or an ID of the catalog, the library or a source
@@ -674,7 +676,7 @@ def cmd_interpret(pos, opts, multi, transport=None):
         elif re.match(r"https?://", ref):
             external.append(ref)
         else:
-            e = D.find_entry(ref, "capability interpret", online, False, transport)
+            e = D.find_entry(ref, "capability interpret", online, False, transport, budget)
             if e is None:
                 fail("no entry '%s' (a candidate is an ID that qargi discover search shows, an https URL or a directory)" % vis(ref), 2)
             pools[class_of(e)].append(e)
@@ -684,7 +686,7 @@ def cmd_interpret(pos, opts, multi, transport=None):
         pools[class_of(e)].append(e)
     if online:
         if terms:
-            found, notes = registry_entries(terms, transport)
+            found, notes = registry_entries(terms, transport, budget)
             pools["registry"] += [e for e in found if not c["kind_wanted"] or e["kind"] == c["kind_wanted"]]
         else:
             notes.append("the registries were not asked: give --terms WORDS (the words sent are the terms, never the need)")
