@@ -1975,6 +1975,294 @@ class Campaign(HookCase):
             self.assertEqual(result.returncode, 2, result.stderr)
 
 
+class Capabilities(HookCase):
+    """Capabilities on demand, research and pack origins: the verbs that record or decide a need, reach outside hosts or change the pack library, and the
+    scripts behind them, are the lead's; capability list|show, packs outdated without --online, packs_audit.py inventory and both lint verbs stay open. The
+    lead's records under the state (capabilities/, research/, packs/) and the library's transaction and lock are protected for writes, and the research
+    quote text (STATE/research/quotes) is not read at all."""
+    setUp_skills, tearDown, bash, call_skills = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
+
+    FORMS = ("qargi %s", "/opt/q/bin/qargi %s", "sudo qargi %s", "cd src && qargi %s", "echo ok; qargi %s", "bash -c 'qargi %s'", "sh -c \"cd /x && qargi %s\"",
+             "eval 'qargi %s'", "echo $(qargi %s)", "echo `qargi %s`", "env FOO=1 qargi %s", "timeout 5 qargi %s", "(qargi %s)", "python3 -I lib/jsonplan.py %s")
+
+    def setUp(self):
+        self.setUp_skills()
+        self.state = os.path.join(self.t, "state")
+        self.quotes = os.path.join(self.state, "research", "quotes")
+        for d in ("capabilities", "research/quotes", "research/reports", "research/cache", "packs"):
+            os.makedirs(os.path.join(self.state, d))
+        os.makedirs(os.path.join(self.lib, ".txn"))
+        for f in ("capabilities/p.jsonl", "research/quotes/d0.txt", "research/reports/d0.json", "research/cache/k.json", "research/fetch.log", "packs/origin-check.json"):
+            with open(os.path.join(self.state, f), "w") as fh:
+                fh.write("{}\n")
+        for f in (".lock", ".txn/intent.json"):
+            with open(os.path.join(self.lib, f), "w") as fh:
+                fh.write("{}\n")
+        os.symlink(self.quotes, os.path.join(self.clone, "to-quotes"))
+        os.symlink(os.path.join(self.state, "research"), os.path.join(self.clone, "to-research"))
+
+    def call(self, tool, inp, cwd=None, **env):
+        env.setdefault("QARGI_STATE", self.state)
+        return self.call_skills(tool, inp, cwd, **env)
+
+    def env(self):
+        return {"HOME": self.home, "QARGI_CONF": self.conf, "QARGI_STATE": self.state}
+
+    def refused(self, cmds, text=None):
+        for c in cmds:
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("qargi guard:", r.stderr, c)
+            if text:
+                self.assertIn(text, r.stderr, c)
+
+    def allowed(self, cmds):
+        for c in cmds:
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
+    def test_the_capability_verbs_that_record_or_decide_a_need_are_the_leads_however_they_are_run(self):
+        for v in ("need p --text x", "interpret c1", "interpret c1 --terms x", "decide c1 --choice 1", "brief c1", "close c1", "close c1 --json"):
+            for form in self.FORMS:
+                c = form % ("capability " + v)
+                r = self.bash(c)
+                self.assertEqual(r.returncode, 2, (c, r.stderr))
+                self.assertIn("qargi capability %s" % v.split()[0], r.stderr, c)
+                self.assertIn("[member-lead-verb]", r.stderr, c)
+        self.refused(["python3 lib/capability.py need p --text x", "python3 -I lib/capability.py decide c1", "./lib/capability.py close c1", "/opt/q/lib/capability.py brief c1",
+                      "python3 -B -I /opt/q/lib/capability.py interpret c1", "bash -c 'python3 lib/capability.py need p'", "cd lib && python3 capability.py need p",
+                      "env X=1 python3 lib/capability.py close c1", "sh lib/capability.py need p"], "qargi capability")
+
+    def test_a_capability_verb_the_guard_cannot_read_is_refused(self):
+        self.refused(["qargi capability $V c1", "V=need; qargi capability $V p", "qargi capability ${V} c1", "qargi capability $(echo need) p", "qargi capability `echo decide` c1",
+                      "qargi $A need p", "python3 lib/capability.py $V c1", "bash -c 'qargi capability $V c1'", "echo need p | xargs qargi capability",
+                      "echo c1 | xargs qargi capability show"])
+
+    def test_research_is_the_leads_in_every_spelling(self):
+        for v in ("research skill-x", "research skill-x --online", "discover research skill-x", "discover research skill-x --online --refresh", "discover research skill-x --quotes"):
+            for form in self.FORMS:
+                self.refused([form % v], "the lead's to")
+        self.refused(["python3 lib/research.py research x --online", "python3 -I lib/research.py show d0", "./lib/research.py show d0", "/opt/q/lib/research.py research x",
+                      "bash -c 'python3 -I lib/research.py show d0'", "cd lib && python3 research.py show d0", "python3 lib/research.py",
+                      "python3 lib/research_fetch.py", "./lib/research_fetch.py get x", "python3 -I /opt/q/lib/research_fetch.py x", "bash -c './lib/research_fetch.py x'",
+                      "python3 lib/discover.py research x --online", "python3 -I lib/discover.py research x"], "research")
+
+    def test_any_verb_with_online_is_the_leads(self):
+        verbs = ("packs outdated --online", "packs outdated p --online", "packs outdated p --online --json", "packs outdated p --onl", "packs outdated --online=1",
+                 "discover search pdf --online", "discover show skill-x --online", "discover install skill-x --online", "capability list --online", "capability show c1 --online",
+                 "skill list --online", "tool import f.json --registry-entry e --online")
+        for v in verbs:
+            for form in self.FORMS:
+                self.refused([form % v])
+        self.refused(["python3 lib/discover.py show x --online", "python3 -I lib/discover.py search pdf --online", "bash lib/packs.sh packs outdated --online",
+                      "./lib/packs.sh packs outdated p --online", "python3 lib/capability.py list --online"], "--online")
+        self.refused(["qargi packs outdated $OPT", "qargi packs outdated p $(echo --online)", "qargi packs outdated p `echo --online`", "O=--online; qargi packs outdated $O",
+                      "qargi discover show x $OPT", "qargi discover search pdf `echo --online`", "echo --online | xargs qargi packs outdated", "xargs qargi discover show < ids",
+                      "bash lib/packs.sh packs outdated $OPT"])
+
+    def test_the_verbs_that_change_the_library_from_an_origin_are_refused(self):
+        for v in ("skill import https://example.org/x.git", "tool import f.json", "skill import d --commit 0123456789abcdef0123456789abcdef01234567", "skill update x",
+                  "tool update x --plan 0123456789ab --approved go", "skill update x --set-origin https://example.org/x.git", "skill set-origin x", "tool set-origin x",
+                  "skill seal x", "tool seal x"):
+            for form in self.FORMS:
+                self.refused([form % v], "changes a skill and is not available to an agent")
+        self.refused(["bash lib/packs.sh skill update x", "./lib/packs.sh tool set-origin x", "bash lib/packs.sh tool update x --set-origin u"], "changes a skill")
+        self.refused(["python3 lib/packs_origin.py acquire --verb x --name n --url https://example.org/x.git --stage s", "./lib/packs_origin.py acquire",
+                      "python3 -I /opt/q/lib/packs_origin.py", "sh -c 'python3 lib/packs_origin.py acquire'", "cd lib && python3 packs_origin.py acquire",
+                      "python3 lib/packs_txn.py apply", "./lib/packs_txn.py", "python3 -I /opt/q/lib/packs_txn.py recover", "bash -c 'python3 lib/packs_txn.py x'",
+                      "python3 lib/packs_run_draft.py import x", "./lib/packs_run_draft.py", "/opt/q/lib/packs_run_draft.py x", "bash -c 'python3 lib/packs_run_draft.py x'"],
+                     "and is not available to an agent")
+
+    def test_the_exclude_writer_and_the_archive_of_unmanaged_files_are_refused(self):
+        self.refused(["python3 lib/checkout_exclude.py add . x", "./lib/checkout_exclude.py remove . x", "python3 -I /opt/q/lib/checkout_exclude.py add",
+                      "bash -c 'python3 lib/checkout_exclude.py add . x'", "cd lib && python3 checkout_exclude.py check . x", "python3 lib/checkout_exclude.py"],
+                     "exclude file")
+        self.refused(["python3 -I lib/packs_audit.py archive-plan in.json", "python3 -I lib/packs_audit.py archive-apply in.json 0123456789ab", "./lib/packs_audit.py archive-plan in.json",
+                      "bash -c 'python3 lib/packs_audit.py archive-apply in.json t'", "/opt/q/lib/packs_audit.py archive-apply in.json t", "cd lib && python3 packs_audit.py archive-plan i"],
+                     "packs_audit.py archive-")
+
+    def test_the_read_verbs_and_both_lint_verbs_stay_open(self):
+        self.allowed(["qargi capability list", "qargi capability list p --json", "qargi capability show c1", "qargi capability show c1 --json", "qargi capability --help",
+                      "bash -c 'qargi capability show c1'", "python3 lib/capability.py list", "python3 -I lib/capability.py show c1 --json", "./lib/capability.py list p",
+                      "python3 -I lib/jsonplan.py capability list", "qargi packs outdated", "qargi packs outdated p", "qargi packs outdated p --json",
+                      "bash lib/packs.sh packs outdated p", "qargi discover show skill-x", "qargi discover search pdf", "qargi discover sources",
+                      "qargi skill lint stage --name x", "qargi tool lint t.json --draft", "qargi tool lint t.json", "bash lib/packs.sh skill lint stage --name x",
+                      "qargi skill list", "qargi skill show x", "qargi tool show x", "python3 -I lib/packs_audit.py inventory in.json", "./lib/packs_audit.py inventory in.json",
+                      "python3 lib/skill_meta.py check stage --name x", "cat lib/research.py", "grep -n online lib/research_fetch.py", "grep -rn -- --online lib",
+                      "git diff lib/packs_txn.py lib/capability.py", "less lib/checkout_exclude.py", "sed -n 1,5p lib/packs_origin.py"])
+
+    PLACES = ("capabilities/p.jsonl", "capabilities/new.jsonl", "research/reports/d1.json", "research/cache/k.json", "research/quotes/d1.txt", "research/fetch.log",
+              "packs/origin-check.json")
+
+    def test_the_new_records_and_the_library_transaction_are_protected_for_writes(self):
+        paths = [os.path.join(self.state, p) for p in self.PLACES] + [os.path.join(self.lib, f) for f in (".lock", ".txn/intent.json", ".txn/new")]
+        for p in paths:
+            for tool, key in (("Edit", "file_path"), ("Write", "file_path"), ("NotebookEdit", "notebook_path")):
+                for cls in ((), ("--class", "read-only")):
+                    res = self.hook(list(cls), {"tool_name": tool, "tool_input": {key: p}, "cwd": self.clone}, self.env())
+                    self.assertEqual(res.returncode, 2, (tool, p, cls, res.stderr))
+            self.refused(["echo x > %s" % p, "echo x >> %s" % p, "printf x | tee %s" % p, "cp a.txt %s" % p, "mv a.txt %s" % p, "ln -s /x %s" % p, "rm -f %s" % p,
+                          "touch %s" % p, "bash -c 'echo x > %s'" % p, "truncate -s 0 %s" % p])
+        rel = ["$QARGI_STATE/" + p for p in self.PLACES] + ["to-research/reports/x.json", "to-research/quotes/x.txt", "$QARGI_CONF/packs/.txn/x", "$QARGI_CONF/packs/.lock"]
+        self.refused(["echo x > %s" % p for p in rel])
+        self.refused(["rm -rf %s/%s" % (self.state, d) for d in ("capabilities", "research", "research/quotes", "packs")] +
+                     ["mv %s/packs /tmp/x" % self.state, "mkdir -p %s/capabilities/sub" % self.state, "mkdir %s/research/new" % self.state, "rm -rf %s/.txn" % self.lib,
+                      "cd %s && echo x > p.jsonl" % os.path.join(self.state, "capabilities"), "ln -s /x %s/packs/new" % self.state])
+        for cmd, needle in (("echo x > %s/capabilities/p.jsonl" % self.state, "capability needs, research and pack origins"),
+                            ("echo x > %s/.lock" % self.lib, "the pack library")):
+            self.assertIn(needle, self.bash(cmd).stderr, cmd)
+        for root, env in ((os.path.join(self.home, ".qargi", "state"), {"QARGI_STATE": None}),
+                          (os.path.join(self.t, "alternate", "state"), {"QARGI_STATE": None, "QARGI_HOME": os.path.join(self.t, "alternate")})):
+            for d in ("capabilities", "research", "packs"):
+                res = self.call("Write", {"file_path": os.path.join(root, d, "new")}, **env)
+                self.assertEqual(res.returncode, 2, (root, d, res.stderr))
+
+    def test_the_new_records_stay_readable_but_the_quote_text(self):
+        self.allowed(["cat %s/capabilities/p.jsonl" % self.state, "cat $QARGI_STATE/capabilities/p.jsonl", "cat %s/packs/origin-check.json" % self.state,
+                      "ls %s" % self.quotes, "ls -la to-quotes", "stat %s/d0.txt" % self.quotes, "test -f %s/d0.txt" % self.quotes, "ls -la to-research",
+                      "ls -la %s/.txn" % self.lib, "cat %s/.lock" % self.lib, "cat %s/.txn/intent.json" % self.lib, "grep -r x %s/capabilities" % self.state,
+                      "grep -r x %s/packs" % self.state, "find %s -type f" % self.quotes, "cd %s && ls" % self.quotes, "cat %s/research/fetch.log" % self.state,
+                      "cp -r %s/capabilities %s/run/out/c" % (self.state, self.t)])
+        for tool, inp in (("Read", {"file_path": os.path.join(self.state, "capabilities/p.jsonl")}), ("Read", {"file_path": os.path.join(self.state, "packs/origin-check.json")}),
+                          ("Grep", {"pattern": "x", "path": os.path.join(self.state, "capabilities")}), ("Read", {"file_path": "to-research/fetch.log"})):
+            res = self.call(tool, inp)
+            self.assertEqual(res.returncode, 0, (tool, inp, res.stderr))
+
+    def test_the_quote_text_is_never_read(self):
+        q, out = self.quotes, os.path.join(self.t, "run/out")
+        cmds = ["cat %s/d0.txt" % q, "head -c 40 %s/d0.txt" % q, "less %s/d0.txt" % q, "base64 %s/d0.txt" % q, "grep -n . %s/d0.txt" % q, "sed -n 1p %s/d0.txt" % q,
+                "cat to-quotes/d0.txt", "cat to-research/quotes/d0.txt", "cat $QARGI_STATE/research/quotes/d0.txt", "cat ${QARGI_STATE}/research/quotes/d0.txt",
+                "cat < %s/d0.txt" % q, "cd %s && cat d0.txt" % q, "cd %s; head *" % q, "cat %s/*" % q, "cat %s/d?.txt" % q, "cat %s/research/q*/d0.txt" % self.state,
+                "cat %s/$X" % q, "cat %s/research/$X" % self.state, "cp %s/d0.txt %s/q" % (q, out), "dd if=%s/d0.txt of=%s/q" % (q, out),
+                "grep -r x %s" % q, "grep -r x %s/research" % self.state, "rg x to-research", "cp -r %s/research %s/r" % (self.state, out), "tar cf %s/r.tar %s" % (out, self.state),
+                "rsync -a %s/ %s/q/" % (q, out), "zip -r %s/z.zip %s/research" % (out, self.state),
+                "bash -c 'cat %s/d0.txt'" % q, "eval 'cat %s/d0.txt'" % q, "echo $(cat %s/d0.txt)" % q, "sudo cat %s/d0.txt" % q,
+                "python3 -c \"print(open('%s/d0.txt').read())\"" % q,
+                "ln -s %s %s/q" % (q, out), "find %s -type f -exec cat {} +" % q]      # the last two: refused as a link to a protected place and as a find action
+        for c in cmds:
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("qargi guard:", r.stderr, c)
+        for c in cmds[:-2]:
+            self.assertIn("research quote text", self.bash(c).stderr, c)
+        for tool, inp in (("Read", {"file_path": os.path.join(q, "d0.txt")}), ("Read", {"file_path": "to-quotes/d0.txt"}), ("Read", {"file_path": "to-research/quotes/d0.txt"}),
+                          ("Grep", {"pattern": "x", "path": q}), ("Grep", {"pattern": "x", "path": os.path.join(self.state, "research")}),
+                          ("Grep", {"pattern": "x", "path": os.path.join(q, "d0.txt")})):
+            res = self.call(tool, inp)
+            self.assertEqual(res.returncode, 2, (tool, inp, res.stderr))
+            self.assertIn("research quote text", res.stderr, (tool, inp))
+
+    def test_the_archive_of_unmanaged_files_is_refused_through_packs_check_and_by_any_spelling_of_the_script(self):
+        """packs check --archive-unmanaged plans and moves a checkout's unmanaged files (packs_audit.py archive-plan|archive-apply behind it); plain packs check
+        only reads. A word the guard cannot read, or xargs, could bring the flag; so could an abbreviation of it."""
+        for v in ("packs check p --archive-unmanaged", "packs check --archive-unmanaged p", "packs check p --archive-unmanaged --plan 0123456789ab --approved go",
+                  "packs check p --archive-unmanaged=1", "packs check p --archive", "packs check p --arch", "packs check p --a", "packs check p --json --archive-unm"):
+            for form in self.FORMS:
+                self.refused([form % v], "--archive-unmanaged")
+        self.refused(["bash lib/packs.sh packs check p --archive-unmanaged", "./lib/packs.sh packs check p --archive-unmanaged", "qargi packs check p $OPT",
+                      "qargi packs check p $(echo --archive-unmanaged)", "qargi packs check p `echo --archive-unmanaged`", "A=--archive-unmanaged; qargi packs check p $A",
+                      "bash -c 'qargi packs check p $OPT'", "echo --archive-unmanaged | xargs qargi packs check p", "xargs qargi packs check < args",
+                      "qargi packs check p --arch{ive-unmanaged,}"])
+        self.refused(["echo archive-apply | xargs python3 lib/packs_audit.py", "xargs python3 -I lib/packs_audit.py < args", "xargs -a args ./lib/packs_audit.py",
+                      "python3 lib/packs_audit.py $(echo archive-apply) in.json t", "python3 lib/packs_audit.py $V in.json t", "sudo python3 lib/packs_audit.py archive-apply in.json t",
+                      "env X=1 python3 /opt/q/lib/packs_audit.py archive-plan in.json", "timeout 5 ./lib/packs_audit.py archive-apply in.json t",
+                      "sh -c \"python3 -I lib/packs_audit.py archive-plan in.json\"", "eval 'python3 lib/packs_audit.py archive-apply in.json t'",
+                      "echo $(python3 lib/packs_audit.py archive-plan in.json)"])
+        self.allowed(["qargi packs check p", "qargi packs check p --json", "qargi packs check --json", "qargi packs check", "bash lib/packs.sh packs check p --json",
+                      "python3 -I lib/jsonplan.py packs check p", "python3 -I lib/packs_audit.py inventory in.json", "python3 -I lib/packs_audit.py report in.json"])
+
+    def test_the_backups_of_a_checkout_are_protected_for_writes_and_readable(self):
+        """STATE/backups/checkout holds what an archive of a checkout's unmanaged files moved there, with its record: a member must not plant, change or remove it."""
+        b = os.path.join(self.state, "backups", "checkout")
+        os.makedirs(os.path.join(b, "p", "a1"))
+        with open(os.path.join(b, "p", "a1", "record.json"), "w") as fh:
+            fh.write("{}\n")
+        os.symlink(b, os.path.join(self.clone, "to-backups"))
+        for p in (os.path.join(b, "p", "a1", "record.json"), os.path.join(b, "p", "new"), os.path.join(b, "new")):
+            for tool, key in (("Edit", "file_path"), ("Write", "file_path"), ("NotebookEdit", "notebook_path")):
+                for cls in ((), ("--class", "read-only")):
+                    res = self.hook(list(cls), {"tool_name": tool, "tool_input": {key: p}, "cwd": self.clone}, self.env())
+                    self.assertEqual(res.returncode, 2, (tool, p, cls, res.stderr))
+                    self.assertIn("backups of a checkout", res.stderr, (tool, p))
+            self.refused(["echo x > %s" % p, "printf x | tee %s" % p, "cp a.txt %s" % p, "mv a.txt %s" % p, "ln -s /x %s" % p, "rm -f %s" % p, "touch %s" % p,
+                          "bash -c 'echo x > %s'" % p], "backups of a checkout")
+        self.refused(["echo x > $QARGI_STATE/backups/checkout/p/x", "echo x > to-backups/p/x", "rm -rf %s" % b, "rm -rf %s/backups" % self.state, "mv %s /tmp/x" % b,
+                      "mkdir -p %s/p/a2" % b, "cd %s && echo x > y" % b, "cp -r a %s/p/a2" % b])
+        for root, env in ((os.path.join(self.home, ".qargi", "state"), {"QARGI_STATE": None}),
+                          (os.path.join(self.t, "alternate", "state"), {"QARGI_STATE": None, "QARGI_HOME": os.path.join(self.t, "alternate")})):
+            res = self.call("Write", {"file_path": os.path.join(root, "backups", "checkout", "new")}, **env)
+            self.assertEqual(res.returncode, 2, (root, res.stderr))
+        self.allowed(["cat %s/p/a1/record.json" % b, "ls -la to-backups/p", "find %s -type f" % b, "echo x > %s/backups-other" % self.state,
+                      "mkdir -p %s/backups/other" % self.state])
+
+    def test_the_research_reports_and_cache_that_hold_quote_text_are_never_read(self):
+        """lib/research.py keeps the bounded quotes, text and all, in each report (research/reports/DIGEST.json) and in the cache of the pages (research/cache/KEY.json):
+        a read of either is a read of quote text, refused as one below research/quotes is. The fetch log beside them holds no quote and stays readable."""
+        r, out = os.path.join(self.state, "research"), os.path.join(self.t, "run/out")
+        for d, f in (("reports", "d0.json"), ("cache", "k.json")):
+            p = os.path.join(r, d, f)
+            cmds = ["cat %s" % p, "head -c 40 %s" % p, "jq . %s" % p, "python3 -m json.tool %s" % p, "grep -n text %s" % p, "cat to-research/%s/%s" % (d, f),
+                    "cat $QARGI_STATE/research/%s/%s" % (d, f), "cat < %s" % p, "cd %s/%s && cat %s" % (r, d, f), "cat %s/%s/*" % (r, d), "cat %s/%s/$X" % (r, d),
+                    "cp %s %s/x" % (p, out), "grep -r text %s/%s" % (r, d), "cp -r %s/%s %s/x" % (r, d, out), "tar cf %s/x.tar %s/%s" % (out, r, d),
+                    "bash -c 'cat %s'" % p, "echo $(cat %s)" % p, "python3 -c \"print(open('%s').read())\"" % p]
+            for c in cmds:
+                res = self.bash(c)
+                self.assertEqual(res.returncode, 2, (c, res.stderr))
+                self.assertIn("research quote text", res.stderr, c)
+            for tool, inp in (("Read", {"file_path": p}), ("Read", {"file_path": "to-research/%s/%s" % (d, f)}), ("Grep", {"pattern": "x", "path": os.path.join(r, d)}),
+                              ("Grep", {"pattern": "x", "path": p})):
+                res = self.call(tool, inp)
+                self.assertEqual(res.returncode, 2, (tool, inp, res.stderr))
+                self.assertIn("research quote text", res.stderr, (tool, inp))
+        self.allowed(["ls %s/reports %s/cache" % (r, r), "ls -la to-research/reports", "stat %s/reports/d0.json" % r, "cat %s/fetch.log" % r, "cat to-research/fetch.log",
+                      "find %s/reports -type f" % r, "cd %s/reports && ls" % r])
+        res = self.call("Read", {"file_path": os.path.join(r, "fetch.log")})
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+    def test_a_recursive_search_from_above_the_research_directory_is_refused(self):
+        """A search that walks down from the state, or from any directory above the directories that hold quote text, reaches them as one from research/ does."""
+        for start in (self.state, self.t, "to-research/.."):
+            for c in ("grep -r text %s" % start, "grep -rn x %s" % start, "rg text %s" % start, "ag text %s" % start, "egrep -R x %s" % start,
+                      "find %s -type f -exec cat {} +" % start, "bash -c 'grep -r text %s'" % start):
+                r = self.bash(c)
+                self.assertEqual(r.returncode, 2, (c, r.stderr))
+                if "find" not in c:
+                    self.assertIn("research quote text", r.stderr, c)
+        for path in (self.state, self.t):
+            res = self.call("Grep", {"pattern": "x", "path": path})
+            self.assertEqual(res.returncode, 2, (path, res.stderr))
+            self.assertIn("research quote text", res.stderr, path)
+        self.allowed(["grep -r x %s/capabilities" % self.state, "grep -r x %s/packs" % self.state, "find %s -type f" % self.state, "ls -R %s" % self.state,
+                      "grep -r x src", "grep -r x %s" % os.path.join(self.t, "run")])
+        for path in (os.path.join(self.state, "capabilities"), os.path.join(self.t, "run")):
+            res = self.call("Grep", {"pattern": "x", "path": path})
+            self.assertEqual(res.returncode, 0, (path, res.stderr))
+
+    def test_a_redirection_is_no_argument_of_the_online_and_archive_checks(self):
+        """The shell takes a redirection and its file out of the words before qargi sees them: `< --online` reads a file named --online, and `< "$input"` names no
+        argument. A quoted or escaped operator is a word qargi receives, and so is the word after it; an option after a real redirection is an argument."""
+        self.allowed(['input=/dev/null; qargi packs check demo --json < "$input"', "qargi packs outdated demo < --online", "qargi packs check demo < --archive-unmanaged",
+                      "qargi packs outdated demo > $OUT/x.txt", "qargi packs check demo --json 2>/dev/null > out.json", "qargi discover show x < --online",
+                      "qargi packs outdated demo <--online", "bash -c 'qargi packs outdated demo < --online'", 'qargi packs check demo --json < "$input" > o.json'])
+        self.refused(["qargi packs outdated demo '<' --online", 'qargi packs outdated demo "<" --online', "qargi packs outdated demo \\< --online",
+                      "qargi packs check demo '<' --archive-unmanaged", "qargi packs outdated demo < x --online", "qargi packs check demo < x --archive-unmanaged",
+                      "qargi packs outdated demo 2>/dev/null --online", "qargi packs check demo < x $OPT", "qargi packs outdated demo '>' --onl",
+                      "qargi packs outdated demo $'<' --online", "qargi packs check demo '<x' --archive-unmanaged"])
+
+    def test_packs_audit_through_xargs_is_open_with_its_verb_written_and_refused_when_the_input_may_be_the_verb(self):
+        """xargs appends its input after the words it is given: with the verb written out (inventory, report, acceptance, scan, target) the input is only operands,
+        as BASE allowed. With no verb, or a replacement (-I, -i, --replace) that may stand in the verb, the input could be store or archive-*."""
+        self.allowed(["printf '%s\\n' inputs.json | xargs -n1 python3 lib/packs_audit.py inventory", "xargs python3 -I lib/packs_audit.py report < list",
+                      "xargs -n1 ./lib/packs_audit.py inventory < list", "xargs -0 python3 lib/packs_audit.py acceptance acc.json project < l",
+                      "xargs -I X python3 lib/packs_audit.py inventory X < list", "xargs --replace=F python3 lib/packs_audit.py report F < list"])
+        self.refused(["echo archive-apply | xargs python3 lib/packs_audit.py", "xargs python3 -I lib/packs_audit.py < args", "xargs -a args ./lib/packs_audit.py",
+                      "xargs -I{} python3 lib/packs_audit.py {} in.json < l", "xargs -I V python3 lib/packs_audit.py V in.json < l", "xargs -i python3 lib/packs_audit.py {} x < l",
+                      "xargs --replace python3 lib/packs_audit.py {} x < l", "xargs -I inv python3 lib/packs_audit.py inventory x < l", "xargs -0I{} python3 lib/packs_audit.py {} x < l",
+                      "xargs -n1 python3 lib/packs_audit.py store accept < l", "xargs python3 lib/packs_audit.py archive-apply in.json < l"])
+        r = self.bash("echo store | xargs python3 lib/packs_audit.py")
+        self.assertIn("scan and target write the file they are given", r.stderr)
+
+
 class Marshal(HookCase):
     """The feature marshal is changed only by the lead: its records under $DA_STATE/features are protected, the verbs that
     change it and the lead identity (QARGI_LEAD) are not available to a member. Reading and status/check stay allowed."""
