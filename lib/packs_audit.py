@@ -773,6 +773,9 @@ class Owners:
         self.tracked, self.tracked_dirs, self.excluded = set(), set(), set()
         if self.git:
             self._git_records()
+        elif self._git_entry(co):                 # a repository git cannot open (a broken HEAD, another owner, an unreadable .git): unknown
+            self.tracked_known = False
+            self.notes.append("note: %s is in a git repository that git cannot read: nothing is reported as tracked" % esc(co))
         else:
             self.notes.append("note: %s is not a git work tree: nothing in it is tracked or named by an exclude line" % esc(co))
         conf = inp.get("conf") or paths.conf()
@@ -784,6 +787,18 @@ class Owners:
             bases |= {repo, os.path.realpath(repo)}
         self.agents = self._agents(conf, bases)
         self.installed = self._installed(conf, bases)
+
+    @staticmethod
+    def _git_entry(co):
+        """True when the checkout or a directory above it holds a .git entry (of any type): there is a repository, readable or not."""
+        cur = os.path.abspath(co)
+        while True:
+            if os.path.lexists(os.path.join(cur, ".git")):
+                return True
+            up = os.path.dirname(cur)
+            if up == cur:
+                return False
+            cur = up
 
     def _git_records(self):
         rc, out = git_out(self.co, "ls-files", "-z")
@@ -1123,9 +1138,9 @@ def archive_facts(inp):
     seen = {}
     rows, _, co = inventory(inp, seen)
     owners = seen.get("owners")
-    if owners is not None and owners.git and not owners.tracked_known:
-        die("the files %s tracks cannot be listed (git ls-files failed): a tracked file could be taken for an unmanaged one, so nothing is "
-            "planned or moved; fix the repository and plan again" % esc(co))
+    if owners is not None and not owners.tracked_known:
+        die("the files the repository of %s tracks cannot be listed (git cannot read the repository, or git ls-files failed): a tracked file "
+            "could be taken for an unmanaged one, so nothing is planned or moved; fix the repository and plan again" % esc(co))
     owned = {}                                   # path -> the ownerships its rows give (one per runtime and type that lists it)
     for r in rows:
         if r["path"] is not None:
