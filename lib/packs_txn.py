@@ -1725,7 +1725,8 @@ def cmd_snapshot(o):
     """The verified generation of a pack: a copy read once into scratch storage of this verb, whose approval is present and matches it and
     whose review passes, then (and only then) published as STATE/packs/verified/KIND-NAME-APPROVAL, which the cloud render copies from and
     `packs load` points at; its path is printed. A change of the library after the check reaches nothing, and a copy that fails is
-    discarded. A generation that is there already is used only when it verifies again; others of the pack (KIND-NAME-APPROVAL, the approval alone
+    discarded. A generation that is there already is used only when it verifies again, also one another snapshot of the pack published
+    meanwhile (a rename that meets one that does not verify is refused cleanly); others of the pack (KIND-NAME-APPROVAL, the approval alone
     after the name, so never a generation of a pack whose name begins like this one) older than a week are removed."""
     kind, name = o.args
     verb = o.verb or "packs render"
@@ -1747,7 +1748,13 @@ def cmd_snapshot(o):
             os.unlink(final)
     if not os.path.lexists(final):
         os.chmod(scratch, 0o700)
-        os.rename(scratch, final)
+        try:
+            os.rename(scratch, final)
+        except OSError as e:
+            # another snapshot of the pack published its generation first: the same content, used when it verifies, else refused (nothing delivered)
+            if not generation_ok(final, kind, name, want):
+                fail("attached pack %s:%s: its verified generation could not be published at %s (%s), and what is there does not verify; "
+                     "it is not delivered" % (kind, name, esc(final), esc(e.strerror or str(e))))
     cutoff = time.time() - STAGED_DAYS * 86400
     prefix = "%s-%s-" % (kind, name)
     for n in os.listdir(root):

@@ -515,6 +515,29 @@ echo keep > "$VR/skill-demo-x-0123456789abcdef/f"; touch -d '30 days ago' "$VR/s
 python3 -I "$ROOT/lib/packs_txn.py" snapshot skill demo --packs "$PK" --state "$S" --verb "packs load" >/dev/null 2>&1
 { [ -f "$VR/skill-demo-x-0123456789abcdef/f" ] && [ ! -e "$VR/skill-demo-fedcba9876543210" ]; } \
   && ok "a snapshot removes the old generations of its own pack, never those of a pack whose name begins like it" || no "snapshot cleanup: $(ls "$VR")"
+# two first snapshots of one pack at once: the second meets the generation the first published under the same name; it uses it when it verifies,
+# and refuses cleanly (exit 1, no traceback) when it does not
+race() { python3 -I -c 'import os, shutil, sys
+sys.path.insert(0, sys.argv[1])
+import packs_txn as T
+real, how = os.rename, sys.argv[2]
+def rename(a, b, *k, **kw):
+    if os.path.basename(a).startswith(".scratch.") and not os.path.lexists(b):
+        shutil.copytree(a, b, symlinks=True)
+        if how == "broken":
+            open(os.path.join(b, "extra"), "w").close()
+    return real(a, b, *k, **kw)
+os.rename = rename
+sys.exit(T.main(sys.argv[3:]))' "$ROOT/lib" "$1" snapshot skill demo --packs "$PK" --state "$S" --verb "packs load"; }
+rm -rf "$VR"/skill-demo-*
+out=$(race good 2>&1); rc=$?
+{ [ $rc = 0 ] && [ "$out" = "$(ls -d "$VR"/skill-demo-*)" ] && [ -z "$(ls -A "$VR" | grep '^\.scratch\.')" ]; } \
+  && ok "a second first snapshot of a pack uses the generation the first published" || no "snapshot race (rc=$rc): $out"
+rm -rf "$VR"/skill-demo-*
+out=$(race broken 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "^qargi: attached pack skill:demo: its verified generation could not be published at " <<<"$out" && ! grep -q Traceback <<<"$out" \
+  && [ -z "$(ls -A "$VR" | grep '^\.scratch\.')" ]; } && ok "and one that does not verify is refused cleanly, its scratch copy removed" || no "snapshot race, broken (rc=$rc): $out"
+rm -rf "$VR"/skill-demo-*
 
 # --- 17. outdated keeps each observation with the origin it was made of and its own time
 jq '.links += [{"pack":"tool:issues","scope":"project","project":"pa"}]' "$PK/links.json" > "$T/links.tmp" && cp "$T/links.tmp" "$PK/links.json"
