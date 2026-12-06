@@ -33,8 +33,8 @@ skills/qargi-flow/marshal.md 481 # raised: says to raise marshal.lease_minutes b
 skills/qargi-instances/SKILL.md 901 # raised: a profile may name a runtime, and agent for prints it as a fifth word when the project has extra runtimes (the runtime-per-profile work); for the lead's review
 skills/qargi-memory/SKILL.md 933
 skills/qargi-memory/curate.md 281
-skills/qargi-packs/SKILL.md 988 # raised: route opt-in member delivery to its canonical reference; raised: a Load on demand list of four lines routes the capability, research, authoring and update companions, and the argument hint names update, lint and packs outdated (62 words)
-skills/qargi-packs/apply.md 1001 # raised: distinguish local rendering from gated member snapshots
+skills/qargi-packs/SKILL.md 1020 # raised: route opt-in member delivery to its canonical reference; raised: a Load on demand list of four lines routes the capability, research, authoring and update companions, and the argument hint names update, lint and packs outdated (62 words); raised: one sentence on the checkout rule, the exclude file, the inventory and the archive (32 words)
+skills/qargi-packs/apply.md 1118 # raised: distinguish local rendering from gated member snapshots; raised: the checkout rule, one clause on the exclude line of a link and one bullet on the inventory of packs check and --archive-unmanaged (117 words)
 skills/qargi-packs/authoring.md 460
 skills/qargi-packs/capability.md 485
 skills/qargi-packs/member-skills.md 643
