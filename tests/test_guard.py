@@ -1977,7 +1977,9 @@ class Campaign(HookCase):
 
 class Capabilities(HookCase):
     """Capabilities on demand, research and pack origins: the verbs that record or decide a need, reach outside hosts or change the pack library, and the
-    scripts behind them, are the lead's; capability list|show, packs outdated without --online, packs_audit.py inventory and both lint verbs stay open."""
+    scripts behind them, are the lead's; capability list|show, packs outdated without --online, packs_audit.py inventory and both lint verbs stay open. The
+    lead's records under the state (capabilities/, research/, packs/) and the library's transaction and lock are protected for writes, and the research
+    quote text (STATE/research/quotes) is not read at all."""
     setUp_skills, tearDown, bash, call_skills = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
 
     FORMS = ("qargi %s", "/opt/q/bin/qargi %s", "sudo qargi %s", "cd src && qargi %s", "echo ok; qargi %s", "bash -c 'qargi %s'", "sh -c \"cd /x && qargi %s\"",
@@ -2088,6 +2090,67 @@ class Capabilities(HookCase):
                       "qargi skill list", "qargi skill show x", "qargi tool show x", "python3 -I lib/packs_audit.py inventory in.json", "./lib/packs_audit.py inventory in.json",
                       "python3 lib/skill_meta.py check stage --name x", "cat lib/research.py", "grep -n online lib/research_fetch.py", "grep -rn -- --online lib",
                       "git diff lib/packs_txn.py lib/capability.py", "less lib/checkout_exclude.py", "sed -n 1,5p lib/packs_origin.py"])
+
+    PLACES = ("capabilities/p.jsonl", "capabilities/new.jsonl", "research/reports/d1.json", "research/cache/k.json", "research/quotes/d1.txt", "research/fetch.log",
+              "packs/origin-check.json")
+
+    def test_the_new_records_and_the_library_transaction_are_protected_for_writes(self):
+        paths = [os.path.join(self.state, p) for p in self.PLACES] + [os.path.join(self.lib, f) for f in (".lock", ".txn/intent.json", ".txn/new")]
+        for p in paths:
+            for tool, key in (("Edit", "file_path"), ("Write", "file_path"), ("NotebookEdit", "notebook_path")):
+                for cls in ((), ("--class", "read-only")):
+                    res = self.hook(list(cls), {"tool_name": tool, "tool_input": {key: p}, "cwd": self.clone}, self.env())
+                    self.assertEqual(res.returncode, 2, (tool, p, cls, res.stderr))
+            self.refused(["echo x > %s" % p, "echo x >> %s" % p, "printf x | tee %s" % p, "cp a.txt %s" % p, "mv a.txt %s" % p, "ln -s /x %s" % p, "rm -f %s" % p,
+                          "touch %s" % p, "bash -c 'echo x > %s'" % p, "truncate -s 0 %s" % p])
+        rel = ["$QARGI_STATE/" + p for p in self.PLACES] + ["to-research/reports/x.json", "to-research/quotes/x.txt", "$QARGI_CONF/packs/.txn/x", "$QARGI_CONF/packs/.lock"]
+        self.refused(["echo x > %s" % p for p in rel])
+        self.refused(["rm -rf %s/%s" % (self.state, d) for d in ("capabilities", "research", "research/quotes", "packs")] +
+                     ["mv %s/packs /tmp/x" % self.state, "mkdir -p %s/capabilities/sub" % self.state, "mkdir %s/research/new" % self.state, "rm -rf %s/.txn" % self.lib,
+                      "cd %s && echo x > p.jsonl" % os.path.join(self.state, "capabilities"), "ln -s /x %s/packs/new" % self.state])
+        for cmd, needle in (("echo x > %s/capabilities/p.jsonl" % self.state, "capability needs, research and pack origins"),
+                            ("echo x > %s/.lock" % self.lib, "the pack library")):
+            self.assertIn(needle, self.bash(cmd).stderr, cmd)
+        for root, env in ((os.path.join(self.home, ".qargi", "state"), {"QARGI_STATE": None}),
+                          (os.path.join(self.t, "alternate", "state"), {"QARGI_STATE": None, "QARGI_HOME": os.path.join(self.t, "alternate")})):
+            for d in ("capabilities", "research", "packs"):
+                res = self.call("Write", {"file_path": os.path.join(root, d, "new")}, **env)
+                self.assertEqual(res.returncode, 2, (root, d, res.stderr))
+
+    def test_the_new_records_stay_readable_but_the_quote_text(self):
+        self.allowed(["cat %s/capabilities/p.jsonl" % self.state, "cat $QARGI_STATE/capabilities/p.jsonl", "cat %s/packs/origin-check.json" % self.state,
+                      "ls %s" % self.quotes, "ls -la to-quotes", "stat %s/d0.txt" % self.quotes, "test -f %s/d0.txt" % self.quotes, "ls -la to-research",
+                      "ls -la %s/.txn" % self.lib, "cat %s/.lock" % self.lib, "cat %s/.txn/intent.json" % self.lib, "grep -r x %s/capabilities" % self.state,
+                      "grep -r x %s/packs" % self.state, "find %s -type f" % self.quotes, "cd %s && ls" % self.quotes, "cat %s/research/fetch.log" % self.state,
+                      "cp -r %s/capabilities %s/run/out/c" % (self.state, self.t)])
+        for tool, inp in (("Read", {"file_path": os.path.join(self.state, "capabilities/p.jsonl")}), ("Read", {"file_path": os.path.join(self.state, "packs/origin-check.json")}),
+                          ("Grep", {"pattern": "x", "path": os.path.join(self.state, "capabilities")}), ("Read", {"file_path": "to-research/fetch.log"})):
+            res = self.call(tool, inp)
+            self.assertEqual(res.returncode, 0, (tool, inp, res.stderr))
+
+    def test_the_quote_text_is_never_read(self):
+        q, out = self.quotes, os.path.join(self.t, "run/out")
+        cmds = ["cat %s/d0.txt" % q, "head -c 40 %s/d0.txt" % q, "less %s/d0.txt" % q, "base64 %s/d0.txt" % q, "grep -n . %s/d0.txt" % q, "sed -n 1p %s/d0.txt" % q,
+                "cat to-quotes/d0.txt", "cat to-research/quotes/d0.txt", "cat $QARGI_STATE/research/quotes/d0.txt", "cat ${QARGI_STATE}/research/quotes/d0.txt",
+                "cat < %s/d0.txt" % q, "cd %s && cat d0.txt" % q, "cd %s; head *" % q, "cat %s/*" % q, "cat %s/d?.txt" % q, "cat %s/research/q*/d0.txt" % self.state,
+                "cat %s/$X" % q, "cat %s/research/$X" % self.state, "cp %s/d0.txt %s/q" % (q, out), "dd if=%s/d0.txt of=%s/q" % (q, out),
+                "grep -r x %s" % q, "grep -r x %s/research" % self.state, "rg x to-research", "cp -r %s/research %s/r" % (self.state, out), "tar cf %s/r.tar %s" % (out, self.state),
+                "rsync -a %s/ %s/q/" % (q, out), "zip -r %s/z.zip %s/research" % (out, self.state),
+                "bash -c 'cat %s/d0.txt'" % q, "eval 'cat %s/d0.txt'" % q, "echo $(cat %s/d0.txt)" % q, "sudo cat %s/d0.txt" % q,
+                "python3 -c \"print(open('%s/d0.txt').read())\"" % q,
+                "ln -s %s %s/q" % (q, out), "find %s -type f -exec cat {} +" % q]      # the last two: refused as a link to a protected place and as a find action
+        for c in cmds:
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("qargi guard:", r.stderr, c)
+        for c in cmds[:-2]:
+            self.assertIn("research quote text", self.bash(c).stderr, c)
+        for tool, inp in (("Read", {"file_path": os.path.join(q, "d0.txt")}), ("Read", {"file_path": "to-quotes/d0.txt"}), ("Read", {"file_path": "to-research/quotes/d0.txt"}),
+                          ("Grep", {"pattern": "x", "path": q}), ("Grep", {"pattern": "x", "path": os.path.join(self.state, "research")}),
+                          ("Grep", {"pattern": "x", "path": os.path.join(q, "d0.txt")})):
+            res = self.call(tool, inp)
+            self.assertEqual(res.returncode, 2, (tool, inp, res.stderr))
+            self.assertIn("research quote text", res.stderr, (tool, inp))
 
 
 class Marshal(HookCase):

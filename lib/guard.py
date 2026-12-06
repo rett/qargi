@@ -68,7 +68,9 @@ Skills: only a person, through qargi's own skills, changes a skill, so the guard
     the home: for Claude Code ~/.claude/skills and ~/.claude/agents; project_dir, found in any path outside the run's clone, a project's
     installed ones: .claude/skills and .claude/agents), ~/.claude/plugins, and the installed copy of the tool (the tool_root in install.json:
     the skills there are linked from ~/.claude/skills), and the render/ directory of the state (the renders a runtime loads
-    its skills, tools and members from: what `packs apply --target RUNTIME` makes), the providers/ directory of the state, the memory tiers (<root>/memory and
+    its skills, tools and members from: what `packs apply --target RUNTIME` makes), the providers/ directory of the state, its capabilities/, research/ and packs/
+    directories (the lead's records of capability needs, research and the pack origins' last check; the library's transaction directory .txn and its lock .lock
+    are in the pack library, protected with it), the memory tiers (<root>/memory and
     ~/.qargi/memory), ~/.config/anthropic, the lead's own git configuration (~/.gitconfig, ~/.config/git, ~/.git: `git config --global|--system`, `--file` outside
     the clone and `git init` of the home directory included) and the lead's session files (lead_files: ~/.claude/settings.json, settings.local.json, CLAUDE.md,
     commands/, hooks/, ~/.claude.json, the shell startup files such as ~/.bashrc, ~/.ssh/config and authorized_keys), and the files the shell of the session's runtime
@@ -195,6 +197,13 @@ Signing key: the one credential a member may not even read is the lead's signing
   pushd and popd are followed like cd (a directory stack), a text scan reads `dir//key` and `dir/./key` as `dir/key`, and ln, mv and cp -s|-l
   are refused on a credentials directory (or a directory above one) as the recursive readers are, since a link made in the same command
   is a name the guard cannot resolve yet.
+Research quotes: a member is never handed research quote text, so a read below research/quotes of the state is refused as a read of the signing key is:
+  the Read tool on a file there, the Grep tool on the directory, a file there or research/ above it, and a Bash segment with a word that names such a file after
+  ~, variables, braces, globs and links are resolved (also in a `<` redirection and in the text of a -c program), a recursive reader (cp, rsync, tar, zip, ln, mv)
+  named on the quotes directory or a directory above it, a search (grep, rg, ag, find with an action) that starts at the quotes directory, below it or at
+  research/, and a word with a variable or a substitution after the quotes directory or research/. ls, stat and test of it, and cd into it, stay allowed, and
+  so does every other file of the state's research/: the reports and the cache hold the same bounded quotes inside their JSON and stay readable, so the refusal
+  covers the quote files the owner asked for, not every copy of the text. The limits of the key's reading hold here too.
 Residual for marshal handoff: xargs in front of it is refused (its arguments come from standard input), but other ways to build a command line the
 guard does not parse (a shell loop that reads a file, `parallel`, a script written earlier) are not seen; the redirect form `... < args` into a
 loop is accepted as residual, and `qargi local verify` and the lead's review of the output are what catch a note written by a member.
@@ -4012,6 +4021,7 @@ def _protected_roots():
     roots.update(scrub_ok_roots(P, home))
     roots.update(history_roots(P, home))
     roots.update(resume_roots(P, home))
+    roots.update(intake_roots(P, home))
     roots.update(journal_roots(P, home))
     roots.update(memory_roots(P, home))
     roots.update(shell_setup_roots())
@@ -4099,6 +4109,13 @@ def resume_roots(P=None, home=None):
     return state_sub("finish-intent", P, home) | state_sub("apply", P, home)
 
 
+def intake_roots(P=None, home=None):
+    """The capabilities/, research/ and packs/ directories of the state: the lead's records of capability needs (STATE/capabilities/PROJECT.jsonl), of research (its
+    cache, its reports, its fetch log and the quotes the owner asked for) and of the pack origins' last check (STATE/packs/origin-check.json). A member does not
+    write them: a planted record would be a need, a report or a check the lead never made."""
+    return state_sub("capabilities", P, home) | state_sub("research", P, home) | state_sub("packs", P, home)
+
+
 def switch_roots(P=None, home=None):
     """The marshal/ directory of the state: the per-project `.enabled` switch files of the shared-refs backend."""
     return state_sub("marshal", P, home)
@@ -4178,6 +4195,9 @@ def refusal_text(what, dest, root):
     if root in resume_roots():
         return OwnReason("%s on %s would change %s, the lead's record of a finishing verb or of an apply that a re-run completes from (finish-intent/ and apply/); "
                          "a member does not write it" % (what, dest, root))
+    if root in intake_roots():
+        return OwnReason("%s on %s would change %s, the lead's records of capability needs, research and pack origins (capabilities/, research/ and packs/ of the state); "
+                         "a member does not write them: state a need in your task output" % (what, dest, root))
     if root in switch_roots() and name.endswith(".signers"):
         return MarshalReason("%s on %s would change %s, the marshal's allowed signers (the keys whose records are accepted); %s"
                              % (what, dest, root, MARSHAL_NOTE))
@@ -4233,7 +4253,7 @@ def below_key_dir(full):
 def near_key(real, linked=False):
     """keep of glob_walk for the key checks: every plain entry of a credentials directory or of a directory above one (one of them can be the key, the directory
     that holds it or one above it), none elsewhere (a plain entry there is no key and holds none; a link there is followed)."""
-    return True if any(inside(d, real) for d in key_dirs()) else None
+    return True if any(inside(d, real) for d in key_dirs()) or near_quote(real) else None
 
 
 def has_key_file(d):
@@ -4241,6 +4261,49 @@ def has_key_file(d):
         return any(n.startswith(KEY_PREFIX) for n in os.listdir(d))
     except OSError:
         return False
+
+
+# --- the research quote text: a member is never handed it, so a read below STATE/research/quotes is refused as a read of the key is
+
+_QUOTE_DIRS = []
+
+
+class Quoted(str):
+    """What key_named gives back for a word that reads the research quote text (STATE/research/quotes) and not the signing key: the word, marked for its own reason."""
+
+
+def quote_dirs():
+    """The research/quotes directories of the state (real paths), found like the other state directories (once per call of the hook)."""
+    if not _QUOTE_DIRS:
+        _QUOTE_DIRS.append(state_sub(os.path.join("research", "quotes")))
+    return _QUOTE_DIRS[0]
+
+
+def is_quote(full):
+    """True when the real path full lies below a quotes directory (the directory itself is no quote: ls and cd stay allowed)."""
+    return any(full != q and inside(full, q) for q in quote_dirs())
+
+
+def holds_quote(full):
+    """True when the real path full is a quotes directory that is there, or a directory above one: a recursive reader named on it carries the quotes along."""
+    return any(inside(q, full) and os.path.isdir(q) for q in quote_dirs())
+
+
+def below_quote(full):
+    """True when a search that walks down from the real path full reaches the quotes: the quotes directory, a directory below it, or research/ that holds it (a search
+    that starts higher, at the state or the home directory, is a search of everything else, as for the key)."""
+    return any(inside(full, q) or full == os.path.dirname(q) for q in quote_dirs())
+
+
+def near_quote(real):
+    """near_key for the quotes: every plain entry of a quotes directory, of a directory below one or of a directory above one."""
+    return any(inside(real, q) or inside(q, real) for q in quote_dirs())
+
+
+def quote_refusal_text(prog, word, tool=None):
+    return OwnReason("%s on %s would read research quote text (research/quotes of the state), or names a path there the guard cannot read to the end; a member is never "
+                     "handed quote text: read the research report's signals and counts instead, and report in your task output what you need from a quote"
+                     % (tool or prog or "a redirection", word))
 
 
 def glob_walk(pattern, here=None, keep=None, missing=False):
@@ -4698,6 +4761,8 @@ def key_named(word, here, recursive, assigned=None):
                         dirs = [resolve(here, name(head) + "/" if head or b.startswith("/") else ".")]
                     if any(below_key_dir(x) for x in dirs):
                         return shown
+                    if any(below_quote(x) for x in dirs):
+                        return Quoted(shown)                  # QUOTES/$X, research/$X: the name it builds could be a quote
             b = extglob_as_glob(b)
             if "${" in b:
                 base = os.path.basename(TRIMMED.sub("x", b))      # ${f%%:*}, ${f%/*}, ${f##*/}: the * and the / belong to the pattern, not to the path
@@ -4707,10 +4772,14 @@ def key_named(word, here, recursive, assigned=None):
             for name, pattern in views:
                 if any(d + os.sep + KEY_PREFIX in name(plain) for d in key_dirs()):     # a path inside text, e.g. python -c "open('...')"
                     return shown
+                if any(q + os.sep in name(plain) for q in quote_dirs()):
+                    return Quoted(shown)
                 paths = [real for _, real in glob_walk(pattern(b), here, near_key)] if has_glob(b) else []      # every link it matches, and the plain entries near the key
                 for full in [resolve(here, name(b))] + paths:
                     if is_key(full) or (recursive == "tree" and holds_key(full)) or (recursive == "below" and below_key_dir(full)):
                         return shown
+                    if is_quote(full) or (recursive == "tree" and holds_quote(full)) or (recursive == "below" and below_quote(full)):
+                        return Quoted(shown)
     return None
 
 
@@ -4783,6 +4852,8 @@ def key_read(toks, i, here, assigned=None):
         if k in skip:
             continue
         named = key_named(t, here, mode, assigned)
+        if isinstance(named, Quoted):
+            return quote_refusal_text(prog, named)
         if named:
             return key_unsure_text(prog, named) if UNREAD.search(named) or unresolved_directory(named) else key_refusal_text(prog, named)
     return None
@@ -4871,6 +4942,8 @@ def skill_refusal(call):
         return many_names(call.name, fp, os.path.join(call.cwd, os.path.expanduser(fp))) if fp else None     # a second name of a file is that file (hard_linked)
     if call.kind in ("read", "search"):                  # the read tools: the signing key, alone or in a directory the search reaches
         full = resolve(call.cwd, fp) if fp else ""
+        if full and (is_quote(full) or (call.kind == "search" and below_quote(full))):
+            return quote_refusal_text(call.name, fp)
         return key_refusal_text(call.name, fp) if full and (is_key(full) or (call.kind == "search" and below_key_dir(full))) else None
     if call.kind != "shell":
         return None
@@ -4910,6 +4983,8 @@ def separator_path_refusal(command, here):
             return refusal_text("a command", w, root)
         if is_key(full) or below_key_dir(full):
             return key_refusal_text("", w, "a command")
+        if is_quote(full) or below_quote(full):
+            return quote_refusal_text("", w, "a command")
     return None
 
 
@@ -7936,7 +8011,7 @@ def clear_caches():
     _BRACE_WORK[0] = 0
     _HOLD[0] = HOLD_DIRS
     _QUOTED_LEAD[0] = False
-    for cache in (_RESOURCE_DIRS, _ROOTS, _KEY_DIRS, _STATE):          # read from the library, the environment and the state: a judge that outlives one call must not keep them
+    for cache in (_RESOURCE_DIRS, _ROOTS, _KEY_DIRS, _QUOTE_DIRS, _STATE):          # read from the library, the environment and the state: a judge that outlives one call must not keep them
         cache.clear()
     for f in (line_assignments, real_dir, resolve, run_like, in_a_clone, run_dir, protected, key_named, ability_of, run_class, brace_expand, run_tmps, tmp_run, pass_writes,
               command_program, program_effects):
