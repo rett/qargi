@@ -139,4 +139,14 @@ if [ "$RC" = 0 ] && grep -q 'plan token: 000000000000' <<<"$PLAIN" && [ "$(j .to
 OUT=$("$DA" skill import "$T/sk/tokdemo" --compatible any --plan "$(j .token)" --approved "test go-ahead" --json 2>"$T/err"); RC=$?
 { [ "$RC" = 0 ] && [ -f "$LIB/skills/tokdemo/SKILL.md" ]; } && ok "and that token stores the skill" || { no "apply of the import (rc=$RC)"; echo "$OUT"; cat "$T/err"; }
 
+# --- 11. a verb that describes --json for itself prints its own document, not the wrapper's: packs outdated (the pack of section 10 is in the library)
+JK="python3 -I $ROOT/lib/jsonkind.py"
+OUT=$("$DA" packs outdated --json 2>"$T/err"); RC=$?
+if [ "$RC" = 0 ] && [ "$(j .kind)" = qargi-packs-outdated ] && [ "$(j 'has("verb") or has("token")')" = false ] && $JK validate qargi-packs-outdated - <<<"$OUT" 2>"$T/v"; then
+  ok "packs outdated --json is the document of kind qargi-packs-outdated itself, not wrapped"; else no "packs outdated --json (rc=$RC)"; echo "$OUT" | head -5; cat "$T/err" "$T/v"; fi
+{ [ "$(j '[.packs[] | select(.name == "tokdemo")] | length')" = 1 ] && [ "$(j '.packs[] | select(.name == "tokdemo") | .pack_kind')" = skill ] && [ "$(j '.checked_at')" = null ]; } \
+  && ok "it lists the pack of the library with its state, and no online check has run" || { no "packs outdated rows"; echo "$OUT" | head -12; }
+PLAIN=$("$DA" packs outdated 2>&1)
+grep -q 'tokdemo' <<<"$PLAIN" && ok "and the text form of the same call is the report of the verb" || no "packs outdated text: $PLAIN"
+
 exit "$fail"

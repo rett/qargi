@@ -162,7 +162,7 @@ The draft is not pinned: it has no fixtures, and its integer may be raised witho
 | `qargi-capability` | 1 | `capability show CAP --json` (no verb prints it yet) | standard output |
 | `qargi-capability-list` | 1 | `capability list --json` (no verb prints it yet) | standard output |
 | `qargi-research-report` | 1 | `discover research ID --json` (no verb prints it yet) | standard output |
-| `qargi-packs-outdated` | 1 | `packs outdated --json` (no verb prints it yet) | standard output |
+| `qargi-packs-outdated` | 1 | `packs outdated --json` | standard output |
 | `qargi-skill-check` | 1 | `skill lint DIR --json` (no verb prints it yet) | standard output |
 | `qargi-checkout-inventory` | 1 | `packs check PROJECT --json` (no verb prints it yet) | standard output |
 

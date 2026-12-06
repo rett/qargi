@@ -144,8 +144,9 @@ class Sync(unittest.TestCase):
         # (script, flag) pairs that a script hands to another program and does not parse itself: doctor.py asks systemd-run `--version`, which is
         # an argument of systemd-run and no flag of `qargi doctor`; rolecard.py looks for the flag --plan in the command description to list the verbs that
         # take a plan on the lead's card, and parses none of it; review_check.py runs git mailsplit `--keep-cr` and git apply `--numstat` to read a
-        # patch as git am does, arguments of git and no flags of `qargi review check`
-        passed_on = {("doctor.py", "--version"), ("rolecard.py", "--plan"), ("review_check.py", "--keep-cr"), ("review_check.py", "--numstat")}
+        # patch as git am does, arguments of git and no flags of `qargi review check`; discover.py prints the command that takes in the draft of an online
+        # server (tool import FILE --registry-entry ID --online) and parses no --registry-entry: that flag is described under tool import
+        passed_on = {("doctor.py", "--version"), ("rolecard.py", "--plan"), ("review_check.py", "--keep-cr"), ("review_check.py", "--numstat"), ("discover.py", "--registry-entry")}
         for s, documented in by_script.items():
             src = slurp(os.path.join(LIB, s))
             found = set()
@@ -226,6 +227,38 @@ class Render(unittest.TestCase):
     def test_no_help_topic_has_a_commands_name(self):
         """`qargi help NAME` shows the topic first when NAME is one, so a topic named like a command would hide that command's help."""
         self.assertEqual(sorted(set(C.TOPICS) & set(C.COMMANDS)), [])
+
+    def test_the_origin_verbs_of_the_pack_library_are_described_with_every_option_lib_packs_sh_takes(self):
+        """skill|tool update, packs outdated, the archive of packs check and the options of import, seal and update that lib/packs.sh parses are described
+        (the generic check only knows a flag by its name): each with the option that qargi --json, the plan and the owner's words need."""
+        def flags(cmd, verb):
+            return {o["flag"] for o in C.COMMANDS[cmd]["verbs"][verb]["opts"]}
+        origin = {"--ref", "--commit", "--replace-local", "--research", "--capability", "--set-origin", "--path", "--plan-out", "--plan", "--approved"}
+        for kind in ("skill", "tool"):
+            self.assertLessEqual(origin, flags(kind, "update"), "%s update lacks %s" % (kind, sorted(origin - flags(kind, "update"))))
+            self.assertLessEqual({"--commit", "--research", "--capability", "--plan-out", "--from-run"}, flags(kind, "import"))
+            self.assertIn("--plan-out", flags(kind, "seal"))
+        self.assertIn("--tool-list", flags("tool", "update"))
+        self.assertLessEqual({"--online", "--json"}, flags("packs", "outdated"))
+        self.assertLessEqual({"--archive-unmanaged", "--plan", "--approved"}, flags("packs", "check"))
+        for text, needles in ((H.show_command("skill", "update"), ("origin-none", "origin-unconfirmed", "library-local-fork", "member-lead-verb", "--set-origin URL")),
+                              (H.show_command("packs", "outdated"), ("STATE/packs/origin-check.json", "packs-outdated", "local fork", "qargi-packs-outdated")),
+                              (H.show_command("packs", "check"), ("STATE/backups/checkout/PROJECT/DATE/", "the lead's")),
+                              (H.show_command("skill", "import"), ("confined", "member-lead-verb", "40-digit")),
+                              (H.show_command("tool", "update"), ("--tool-list FILE",))):
+            flat = " ".join(text.split())
+            for n in needles:
+                self.assertIn(n, flat)
+        self.assertIn("skill update", " ".join(C.COMMANDS["skill"]["desc"].split()))
+
+    def test_the_verbs_that_write_the_checkouts_exclude_file_say_so(self):
+        """packs link and unlink, project link and unlink and agent add name the exclude file they write and the conflict a tracked path gives (spec 6)."""
+        for cmd, verb in (("packs", "link"), ("packs", "unlink"), ("project", "link"), ("project", "unlink"), ("agent", "add")):
+            flat = " ".join(H.show_command(cmd, verb).split())
+            self.assertIn("exclude file", flat, "%s %s says nothing of the exclude file" % (cmd, verb))
+        for cmd, verb in (("packs", "link"), ("project", "link"), ("agent", "add")):
+            self.assertIn("checkout-tracked-conflict", " ".join(H.show_command(cmd, verb).split()))
+        self.assertNotIn("never edits that file", " ".join(H.show_command("packs", "link").split()))
 
     def test_the_guard_topic_is_listed_renders_and_is_in_the_man_page(self):
         self.assertIn("guard", C.TOPICS)
