@@ -1033,12 +1033,16 @@ def norm_url(u):
 
 
 def research_mismatch(e, doc):
-    """The labels of what the identity of a research report says otherwise than the entry: for an online entry its source and its name; for
+    """The labels of what the identity of a research report says otherwise than the entry: for an online entry its source, its name and, where both
+    give one, its version; for
     another entry the pack name (the last part of the report's entry name) and, where both give one, the repository of a skill or the origin
     of an MCP server's endpoint. Empty when the report describes the entry."""
     ident = doc.get("identity") if isinstance(doc.get("identity"), dict) else {}
     if e.get("online"):
-        return [k for k, want in (("source", e["source"]), ("entry", e["name"])) if ident.get(k) != want]
+        moved = [k for k, want in (("source", e["source"]), ("entry", e["name"])) if ident.get(k) != want]
+        if e.get("version") and ident.get("version") and ident["version"] != e["version"]:
+            moved.append("version")
+        return moved
     inst = e.get("install") or {}
     moved = []
     entry = ident.get("entry") if isinstance(ident.get("entry"), str) else ""
