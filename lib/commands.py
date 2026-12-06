@@ -2494,7 +2494,9 @@ TOOL_VERBS["import"] = dict(PACK_VERBS["import"], opts=PACK_VERBS["import"]["opt
           "plan binds the entry's id, version and digest, so an entry that changes before the apply makes it stale, and the record keeps the origin "
           "registry (source, entry, id, version, remote URL, fetch time, entry digest) as read then: an edit of the draft does not change it. A "
           "research report given with --research must be of that entry as read then: its source and name, the repository it names and, where both "
-          "give one, its version (another: research-entry-mismatch)."),
+          "give one, its version (another: research-entry-mismatch). Without --registry-entry a tool has no entry id, recorded or given, and its server "
+          "alone cannot tell two entries of one server apart: a research report that names an entry is refused for it (research-entry-mismatch, "
+          "moved: entry), and one that names none is held to the server of the tool's endpoint."),
     examples=["qargi tool import x.tool.json --registry-entry mcp-registry:io.example/x --online --compatible any"])
 TOOL_VERBS["update"] = dict(PACK_VERBS["update"], opts=PACK_VERBS["update"]["opts"] + [TOOL_LIST],
     desc=(PACK_VERBS["update"]["desc"] + "\nWith --tool-list FILE the tools are judged by the server's own listing (see tool import); without it the record's listing stands only while "

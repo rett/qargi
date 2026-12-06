@@ -772,8 +772,9 @@ def research_check(o, verb, name, url=None, endpoint=None, kind=None, path=None,
     bound too: every entry of a skills index shares its repository (research.skill_entry_moved). With --registry-entry (registry: the
     entry read at the gate) the report is of that entry as the gate read it now: its source and entry name, the repository it names (a
     report that names one must name the entry's, there being no git URL to compare with a local draft) and, where both give one, its
-    version; the endpoint is still compared on its own. A report of another entry is refused before any plan. A match prints the report's
-    signals (flags), never its quote text."""
+    version; the endpoint is still compared on its own. A tool without --registry-entry has no entry id, recorded or given, and its server
+    alone cannot tell two entries of that server apart: a report that names an entry is refused for it (entry), and one that names none keeps
+    the server rule. A report of another entry is refused before any plan. A match prints the report's signals (flags), never its quote text."""
     doc = getattr(o, "research_doc", None)
     if not doc:
         return
@@ -797,6 +798,8 @@ def research_check(o, verb, name, url=None, endpoint=None, kind=None, path=None,
             differs.append("remote-url")
     if registry is not None and (ident.get("source"), ident.get("entry")) != (registry["source"], registry["entry"]) and "entry" not in differs:
         differs.append("entry")
+    if registry is None and kind == "tool" and ident.get("entry") and "entry" not in differs:
+        differs.append("entry")             # no entry id to hold the report's to: the gate of --registry-entry ID is what binds one
     if not checked and registry is None and ident.get("entry") != name and "entry" not in differs:
         differs.append("entry")
     if differs:

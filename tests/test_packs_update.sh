@@ -423,12 +423,12 @@ mkrep() { python3 -I -c 'import json, os, sys
 sys.path.insert(0, sys.argv[1]); import research as R
 doc = {"schema": 1, "kind": R.KIND, "identity": json.loads(sys.argv[3]), "flags": []}; doc["digest"] = R.digest_of(doc)
 p = os.path.join(sys.argv[2], "research", "reports", doc["digest"] + ".json"); open(p, "w").write(json.dumps(doc)); os.chmod(p, 0o600); print(doc["digest"])' "$ROOT/lib" "$S" "$1"; }
-# a report keeps only the origin of a registry entry's remote URL: an endpoint with a path on that server is its entry (the path is shown, not
-# compared); an endpoint on another host, scheme or port is not
-RW=$(mkrep '{"source": "mcp-registry", "entry": "io.example/weather", "remote_url": "https://mcp.example.net"}')
+# a report keeps only the origin of a registry entry's remote URL: an endpoint with a path on that server is the server it names (the path is
+# shown, not compared); an endpoint on another host, scheme or port is not. A report that names no entry keeps this server rule
+RW=$(mkrep '{"source": "mcp-registry", "remote_url": "https://mcp.example.net"}')
 printf '%s\n' '{"name":"weather","url":"https://MCP.example.net:443/weather/v1","tools":{"forecast":"always_ask"}}' > "$T/weather.json"
 out=$(X -- import tool "$T/weather.json" --compat '["any"]' --research "$RW" 2>&1); rc=$?
-{ [ $rc = 0 ] && [ -n "$(tok <<<"$out")" ] && grep -q "^research report ${RW:0:16}: entry io.example/weather of mcp-registry" <<<"$out" \
+{ [ $rc = 0 ] && [ -n "$(tok <<<"$out")" ] && grep -q "^research report ${RW:0:16}: entry ? of mcp-registry" <<<"$out" \
   && grep -q "the endpoint's path /weather/v1 is not compared, it is yours to review" <<<"$out"; } \
   && ok "a report of the entry describes an endpoint with a path on the server it names: planned, the path shown" || no "path endpoint (rc=$rc): $out"
 for other in https://mcp.example.org/weather/v1 http://mcp.example.net/weather/v1 https://mcp.example.net:8443/weather/v1 https://user@mcp.example.net/weather/v1; do
@@ -436,6 +436,14 @@ for other in https://mcp.example.org/weather/v1 http://mcp.example.net/weather/v
   out=$(X -- import tool "$T/weather2.json" --compat '["any"]' --research "$RW" 2>&1); rc=$?
   { [ $rc = 1 ] && grep -q '\[research-entry-mismatch\]' <<<"$out" && grep -q 'differs: remote-url' <<<"$out" && [ -z "$(tok <<<"$out")" ]; } \
     && ok "an endpoint of another server ($other) is not the report's entry: refused before any plan" || no "other server $other (rc=$rc): $out"
+done
+# a report that names an entry is not held to a tool by its server alone: two entries of one server look alike, and a tool imported without
+# --registry-entry has no entry id, recorded or given, to compare with (the gate of --registry-entry binds one)
+for e in io.example/weather io.example/weather-two; do
+  RN=$(mkrep "$(jq -nc --arg e "$e" '{source: "mcp-registry", entry: $e, remote_url: "https://mcp.example.net"}')")
+  out=$(X -- import tool "$T/weather.json" --compat '["any"]' --research "$RN" 2>&1); rc=$?
+  { [ $rc = 1 ] && grep -q '\[research-entry-mismatch\]' <<<"$out" && grep -q 'differs: entry)' <<<"$out" && [ -z "$(tok <<<"$out")" ] && [ ! -e "$PK/tools/weather.json" ]; } \
+    && ok "a report of the entry $e on the tool's server is refused for a tool imported without --registry-entry (moved: entry)" || no "named entry $e (rc=$rc): $out"
 done
 # every entry of a skills index shares its repository: the report's entry must be the skill imported (its path in the index), not only its repository
 mkskill skills/idx idx; mkdir -p "$SRC/alt/idx"; cp "$SRC/skills/idx/SKILL.md" "$SRC/alt/idx/SKILL.md"; push idx >/dev/null

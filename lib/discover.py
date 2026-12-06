@@ -1089,14 +1089,16 @@ def norm_url(u):
 def research_mismatch(e, doc):
     """The labels of what the identity of a research report says otherwise than the entry: for an online entry its source and its name; for
     another entry the pack name (the last part of the report's entry name) and, where both give one, the repository of a skill or the origin
-    of an MCP server's endpoint. Empty when the report describes the entry."""
+    of an MCP server's endpoint. An MCP server of the catalog is imported without --registry-entry, so it has no entry id to hold a report's
+    entry to, and its server alone cannot tell two entries of that server apart: a report that names an entry is not of it (entry), as the
+    import's gate refuses it too. Empty when the report describes the entry."""
     ident = doc.get("identity") if isinstance(doc.get("identity"), dict) else {}
     if e.get("online"):
         return [k for k, want in (("source", e["source"]), ("entry", e["name"])) if ident.get(k) != want]
     inst = e.get("install") or {}
     moved = []
     entry = ident.get("entry") if isinstance(ident.get("entry"), str) else ""
-    if not R.entry_names_pack(entry, inst.get("name", e["name"])):
+    if not R.entry_names_pack(entry, inst.get("name", e["name"])) or (e["kind"] == "mcp" and entry):
         moved.append("entry")
     if e["kind"] == "skill" and ident.get("repository") and inst.get("url") and norm_url(ident["repository"]) != norm_url(inst["url"]):
         moved.append("repository")

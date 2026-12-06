@@ -607,6 +607,28 @@ class ResearchAtInstall(Env):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue(os.path.exists(os.path.join(self.conf, "packs", "skills", "demo", "SKILL.md")))
 
+    def stored_report(self, identity):
+        """A research report of that identity, stored as lib/research.py stores one; its digest."""
+        sys.path.insert(0, LIB)
+        import research as R
+        doc = {"schema": 1, "kind": R.KIND, "identity": identity, "flags": []}
+        doc["digest"] = R.digest_of(doc)
+        d = os.path.join(self.state, "research", "reports")
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        p = os.path.join(d, doc["digest"] + ".json")
+        self.w(p, json.dumps(doc))
+        os.chmod(p, 0o600)
+        return doc["digest"]
+
+    def test_a_report_that_names_an_entry_is_not_of_a_catalog_server(self):
+        """A catalog server is imported without --registry-entry: no entry id to hold the report's entry to, and its server alone cannot tell
+        two entries of that server apart, so a report that names one is refused before the draft is written, as the import refuses it."""
+        for entry in ("io.example/demo-mcp", "io.other/demo-mcp"):
+            d = self.stored_report({"source": "mcp-registry", "entry": entry, "remote_url": "https://mcp.example.net"})
+            r = self.q(["install", "mcp-demo", "--research", d], answers=["y"])
+            self.assert_mismatch(r, "entry")
+            self.assertFalse(os.path.exists(os.path.join(self.t, "demo-mcp.tool.json")))
+
     def test_a_digest_that_is_not_one_or_not_stored(self):
         r = self.q(["install", "skill-demo", "--research", "abc"])
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
