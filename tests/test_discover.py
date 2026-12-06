@@ -29,7 +29,8 @@ REGISTRY = json.dumps({"servers": [{"server": {"name": "io.example/weather", "ve
     "repository": {"url": "https://github.com/example/weather"},
     "remotes": [{"type": "streamable-http", "url": "https://mcp.example.net/weather", "headers": [{"name": "Authorization", "isSecret": True}]}]},
     "_meta": {"io.modelcontextprotocol.registry/official": {"isLatest": True}}}]}).encode()
-LISTING = json.dumps([{"name": "pdf", "type": "dir"}, {"name": "webapp-testing", "type": "dir"}, {"name": "README.md", "type": "file"}]).encode()
+LISTING = json.dumps([{"name": "pdf", "type": "dir"}, {"name": "webapp-testing", "type": "dir"}, {"name": "demo", "type": "dir"},
+                      {"name": "README.md", "type": "file"}]).encode()
 
 
 class Fake:
@@ -464,6 +465,71 @@ class Research(Env):
     def test_show_of_an_online_entry_names_the_research_verb(self):
         r = self.qd(["show", ONLINE_ID, "--online"])
         self.assertIn("research: qargi discover research %s --online" % ONLINE_ID, r.stdout)
+
+
+class ResearchAtInstall(Env):
+    """install --research DIGEST: the report must describe the entry, else research-entry-mismatch before anything is planned or written;
+    the import gets the report."""
+
+    def report_of(self, ident):
+        before = set(self.reports())
+        self.qd(["research", ident, "--online"])
+        new = set(self.reports()) - before
+        self.assertEqual(len(new), 1, ident)
+        return new.pop()[:-5]
+
+    def reports(self):
+        d = os.path.join(self.state, "research", "reports")
+        return os.listdir(d) if os.path.isdir(d) else []
+
+    def assert_mismatch(self, r, moved):
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("[research-entry-mismatch]", r.stderr)
+        self.assertIn("(differs: %s); no plan was made" % moved, r.stderr)
+        self.assertNotIn("Continue?", self.rd(os.path.join(self.t, "out")) if os.path.exists(os.path.join(self.t, "out")) else "")
+
+    def test_a_report_of_the_entry_goes_with_the_draft_import(self):
+        d = self.report_of(ONLINE_ID)
+        r = self.qd(["install", ONLINE_ID, "--online", "--research", d], answers=["y"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        draft = os.path.join(self.t, "io-example-weather.tool.json")
+        self.assertIn("  qargi tool import %s --registry-entry %s --online --research %s --compatible LIST\n" % (draft, ONLINE_ID, d), r.stdout)
+        r = self.qd(["install", ONLINE_ID, "--dry-run", "--research", d])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("Research: report %s, which describes this entry, goes with the import" % d, r.stdout)
+
+    def test_a_report_of_another_entry_stops_the_install(self):
+        other = self.report_of("anthropic-skills:pdf")
+        r = self.qd(["install", ONLINE_ID, "--online", "--research", other], answers=["y"])
+        self.assert_mismatch(r, "source, entry")
+        self.assertFalse(os.path.exists(os.path.join(self.t, "io-example-weather.tool.json")))
+        r = self.qd(["install", ONLINE_ID, "--dry-run", "--research", other])
+        self.assert_mismatch(r, "source, entry")
+        r = self.q(["install", "skill-demo", "--project", "alpha", "--role", "write", "--research", other], answers=["y", "y", "project-role"])
+        self.assert_mismatch(r, "entry")
+        self.assertFalse(os.path.exists(os.path.join(self.conf, "packs", "skills", "demo")))
+        r = self.q(["install", "mcp-demo", "--research", other], answers=["y"])
+        self.assert_mismatch(r, "entry")
+        self.assertFalse(os.path.exists(os.path.join(self.t, "demo-mcp.tool.json")))
+
+    def test_the_import_gets_the_report_and_checks_it_again(self):
+        """A report of an index entry named like the catalog's skill passes discover's check (the pack name); the import checks the
+        repository it names against where the skill comes from (a directory here) and refuses it: the report reached the import."""
+        d = self.report_of("anthropic-skills:demo")
+        r = self.q(["install", "skill-demo", "--project", "alpha", "--role", "write", "--research", d], answers=["y", "y", "project-role"])
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("[research-entry-mismatch] skill import", r.stdout + r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.conf, "packs", "skills", "demo")))
+        r = self.q(["install", "skill-demo", "--project", "alpha", "--role", "write", "--research", "none"], answers=["y", "y", "project-role"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(os.path.exists(os.path.join(self.conf, "packs", "skills", "demo", "SKILL.md")))
+
+    def test_a_digest_that_is_not_one_or_not_stored(self):
+        r = self.q(["install", "skill-demo", "--research", "abc"])
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        r = self.q(["install", "skill-demo", "--dry-run", "--research", "0" * 64])
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("there is no stored research report", r.stderr)
 
 
 class Member(Env):

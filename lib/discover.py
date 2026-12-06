@@ -5,7 +5,7 @@
   discover.py search QUERY [--kind K] [--role R] [--online [--dry-run]]
   discover.py recommend [PROJECT] [--role R]
   discover.py show ID [--online [--dry-run]]
-  discover.py install ID [--scope S] [--project P] [--role R] [--compatible LIST] [--online] [--dry-run]
+  discover.py install ID [--scope S] [--project P] [--role R] [--compatible LIST] [--research DIGEST|none] [--online] [--dry-run]
   discover.py research ID [--online [--refresh | --dry-run]] [--quotes]
 
 A tool is a skill, an MCP server, a package for the sandbox or a built-in tool of the agent. The catalog
@@ -24,6 +24,11 @@ and fetches nothing. An online call writes a `research` line in the audit log be
 count). The text a source wrote (a description) is never printed: research ID is the research of one entry by lib/research.py (its
 signals, flags and text classes in a stored report; --quotes writes the text to a private file for the owner and prints its path). In a
 member run, install, research and any verb given --online refuse (member-lead-verb, exit 2) before anything is read or requested.
+
+install --research DIGEST selects a stored research report for the import: it must describe the entry (an online entry: its source and
+name; another entry: the pack name and, where both give one, the repository of a skill or the origin of a server), else
+research-entry-mismatch before anything is planned or written; the import gets it (--research), which checks it again and binds it into
+the plan. --research none says that no report goes with it.
 
 Every pack declares the providers that can use it (compatible_providers: runtime names, family names, or "any"). A catalog entry may
 say so (its compatible_providers); install takes it from there, from --compatible LIST, or asks. recommend leaves out, with a note, an
@@ -393,6 +398,8 @@ def refuse(code, pairs):
         return refusal.refuse("research-budget", pairs)
     if code == "member-lead-verb":
         return refusal.refuse("member-lead-verb", pairs)
+    if code == "research-entry-mismatch":
+        return refusal.refuse("research-entry-mismatch", pairs)
     return refusal.refuse("research-source-unreachable", pairs)
 
 
@@ -864,7 +871,7 @@ def cmd_install(args, transport=None):
     i = 0
     while i < len(args):
         a = args[i]
-        if a in (F("scope"), F("project"), F("role"), F("compatible")): opts[a[2:]] = args[i + 1]; i += 2
+        if a in (F("scope"), F("project"), F("role"), F("compatible"), F("research")): opts[a[2:]] = args[i + 1]; i += 2
         elif a == F("dry-run"): dry = True; i += 1
         elif a == F("online"): online = True; i += 1
         elif a.startswith("-"): die("unknown option %s (qargi help discover install)" % a, 2)
@@ -872,6 +879,8 @@ def cmd_install(args, transport=None):
         else: die("one ID at a time")
     if not ident:
         die("install needs an ID (qargi discover search ...)", 2)
+    if opts.get("research") is not None and opts["research"] != "none" and not re.fullmatch(r"[0-9a-f]{64}", opts["research"]):
+        die("--research takes the full digest of a research report (64 hex digits) or none", 2)
     if not online and not dry and online_id(ident, load_sources()[0]):
         return refuse("research-online-needed", [("verb", "discover install")])   # it fetches the entry, and a skill's import its source
     e = find_entry(ident, "discover install", online, dry, transport)
@@ -879,6 +888,11 @@ def cmd_install(args, transport=None):
         die("no entry '%s' (search first; online entries are found with: qargi discover search QUERY --online)" % ident)
     if e.get("installed"):
         die("%s is in your library already: link it with: qargi skill|tool link NAME --scope S" % ident)
+    report = opts.get("research")
+    if report and report != "none":
+        rc = check_research(e, report)
+        if rc:
+            return rc
     inst = e.get("install") or {}
     print("Install %s (%s, risk %s)" % (e["id"], e["kind"], e.get("risk", "?")))
     print("  " + (e.get("summary") or ""))
@@ -890,6 +904,8 @@ def cmd_install(args, transport=None):
                                      "command that takes it in, with its review and your approval",
                               "package": "add the package(s) to the role's apt list in the project answers (the environment is rebuilt by qargi provision)",
                               "agent-tool": "add the tool to the tools line of the local agent definition"}[e["kind"]])
+        if report:
+            print("Research: %s goes with the import (--research)" % ("no report" if report == "none" else "report %s, which describes this entry," % report))
         print("(dry run: nothing changed)")
         return 0
     if not interactive():
@@ -912,6 +928,8 @@ def cmd_install(args, transport=None):
         if inst.get("path"): src += [F("path"), inst["path"]]
         if inst.get("ref"): src += [F("ref"), inst["ref"]]
         src += [F("name"), name]
+        if report:
+            src += [F("research"), report]
         compat = pick_compat(e, opts)
         if not step_import("skill", src + [F("compatible"), compat], name):
             return 1
@@ -972,6 +990,48 @@ def cmd_install(args, transport=None):
     die("cannot install a '%s' entry" % kind)
 
 
+def norm_url(u):
+    return re.sub(r"(\.git)?/*$", "", u.strip().lower()) if isinstance(u, str) else None
+
+
+def research_mismatch(e, doc):
+    """The labels of what the identity of a research report says otherwise than the entry: for an online entry its source and its name; for
+    another entry the pack name (the last part of the report's entry name) and, where both give one, the repository of a skill or the origin
+    of an MCP server's endpoint. Empty when the report describes the entry."""
+    ident = doc.get("identity") if isinstance(doc.get("identity"), dict) else {}
+    if e.get("online"):
+        return [k for k, want in (("source", e["source"]), ("entry", e["name"])) if ident.get(k) != want]
+    inst = e.get("install") or {}
+    moved = []
+    entry = ident.get("entry") if isinstance(ident.get("entry"), str) else ""
+    if inst.get("name", e["name"]) not in (entry.split("/")[-1].lower(), slug(entry)):
+        moved.append("entry")
+    if e["kind"] == "skill" and ident.get("repository") and inst.get("url") and norm_url(ident["repository"]) != norm_url(inst["url"]):
+        moved.append("repository")
+    if e["kind"] == "mcp" and ident.get("remote_url") and inst.get("url"):
+        try:
+            u = urllib.parse.urlsplit(inst["url"])
+            origin = "%s://%s" % (u.scheme, u.netloc) if u.netloc else None
+        except ValueError:
+            origin = None
+        if not origin or norm_url(ident["remote_url"]) != norm_url(origin):
+            moved.append("remote-url")
+    return moved
+
+
+def check_research(e, digest):
+    """0 when the stored report digest describes the entry, else the exit status of research-entry-mismatch (printed); a report that is not
+    stored, or not what its name says, stops the verb."""
+    doc = R.load_report(digest)
+    if doc is None:
+        die("there is no stored research report %s (qargi discover research ID --online makes one); nothing was planned" % digest)
+    moved = research_mismatch(e, doc)
+    if moved:
+        return refuse("research-entry-mismatch", [("verb", "discover install"), ("report", digest[:12]), ("name", e["id"]),
+                                                  ("moved", ",".join(moved))])
+    return 0
+
+
 def tool_draft(e, opts):
     """Write the draft tool record of an MCP-server entry here (never over another file: kept_draft, publish_new_draft) and print the command
     that imports it. A draft carries no vault_ids, no write_ok and every policy always_ask, whatever the entry says (of a catalog's allowlist
@@ -986,7 +1046,7 @@ def tool_draft(e, opts):
                        indent=2)
     compat = pick_compat(e, opts, asking=False) or "LIST"
     command = " ".join(shlex.quote(w) for w in ["qargi", "tool", "import", path] + (["--registry-entry", e["id"], "--online"] if e.get("online") else [])
-                       + ["--compatible", compat])
+                       + (["--research", opts["research"]] if opts.get("research") else []) + ["--compatible", compat])
     kept = kept_draft(path, draft, command)
     if not kept:
         publish_new_draft(path, draft, command)

@@ -2064,6 +2064,8 @@ COMMANDS = {
                              opt("--dry-run", "print the plan and stop; changes nothing (an online ID from the local cache; with --online, the request "
                                  "it would make, and nothing is fetched)"),
                              opt("--online", "ask an online ID's source for its entry; an install of an online ID needs it (research-online-needed)"),
+                             opt("--research", "the stored research report that goes with the import (its full digest), or none; a report of another "
+                                 "entry is refused (research-entry-mismatch) before anything is planned or written", "DIGEST"),
                              opt("--compatible", "the providers the pack works with (default: the catalog entry's, else asked)", "LIST")],
                             desc="Interactive: it asks at the terminal, and your answers are the recorded approvals.",
                             examples=["qargi discover install skill-pdf --project acme --role write"]),
