@@ -424,10 +424,13 @@ def finish_audit(project, cid, ev, detail):
         return True
 
 
-def state_is(cid, allowed, verb):
-    """A check for append: the capability is still in one of the states allowed, under the lock (else capability-state)."""
+def state_is(cid, allowed, verb, project):
+    """A check for append: the capability is still in one of the states allowed, under the lock (else capability-state); a capability the record no
+    longer holds (the file was replaced meanwhile) is capability-unknown, which names the project, not a state the catalogue does not have."""
     def check(caps):
-        st = caps[cid]["state"] if cid in caps else "unknown"
+        if cid not in caps:
+            refuse("capability-unknown", [("verb", "capability " + verb), ("cap", cid), ("project", project)], verb)
+        st = caps[cid]["state"]
         if st not in allowed:
             refuse("capability-state", [("verb", "capability " + verb), ("cap", cid), ("state", st)], verb)
         return True
@@ -920,7 +923,7 @@ def cmd_interpret(pos, opts, multi, transport=None):
     ev = {"ev": "interpret", "id": c["id"], "at": now(), "candidates": cands, "research": research}
     if "--terms" in opts:
         ev["terms"] = terms
-    append(project, [ev], check=state_is(c["id"], ("open",), "interpret"))
+    append(project, [ev], check=state_is(c["id"], ("open",), "interpret", project))
     say("capability %s: %d candidate(s), in the order library, catalog, registry, external, author" % (c["id"], len(cands)))
     if c["kind_wanted"]:
         say("  (only %s entries of the library, the catalog and the registries)" % c["kind_wanted"])
@@ -993,7 +996,7 @@ def cmd_decide(pos, opts, multi):
     t = new_txn()
     append(project, [{"ev": "decide", "id": c["id"], "at": now(), "state": state, "txn": t,
                       "decision": {"candidate": ident if chosen else None, "action": action, "why": why, "at": now()}}],
-           check=state_is(c["id"], ("open",), "decide"))
+           check=state_is(c["id"], ("open",), "decide", project))
     _point("decide-appended")
     PE.audit("capability-decide", "%s project=%s action=%s candidate=%s txn %s" % (c["id"], project, action, ident or "none", t))
     say("capability %s: %s (%s%s); nothing was installed, linked or imported" % (c["id"], state, action, " " + ident if ident else ""))
@@ -1269,7 +1272,7 @@ def cmd_close(pos, opts, multi):
             if r[fact] is False:
                 refuse("capability-not-met", [("verb", "capability close"), ("cap", c["id"]), ("role", r["role"]), ("runtime", r["runtime"]), ("fact", fact)], "close")
     t = new_txn()
-    append(project, [{"ev": "close", "id": c["id"], "at": now(), "txn": t, "closure": rows}], check=state_is(c["id"], ("decided",), "close"))
+    append(project, [{"ev": "close", "id": c["id"], "at": now(), "txn": t, "closure": rows}], check=state_is(c["id"], ("decided",), "close", project))
     _point("close-appended")
     PE.audit("capability-close", "%s project=%s targets=%d txn %s" % (c["id"], project, len(rows), t))
     say("capability %s: satisfied (delivery is reported, it does not gate)" % c["id"])
@@ -1308,7 +1311,7 @@ def cmd_supersede(pos, opts, multi):
         refuse("capability-state", [("verb", "capability supersede"), ("cap", by), ("state", "superseded")], "supersede")
 
     def check(caps):
-        state_is(c["id"], ("open", "decided"), "supersede")(caps)
+        state_is(c["id"], ("open", "decided"), "supersede", project)(caps)
         if by not in caps:
             refuse("capability-unknown", [("verb", "capability supersede"), ("cap", by), ("project", project)], "supersede")
         if caps[by]["state"] == "superseded":

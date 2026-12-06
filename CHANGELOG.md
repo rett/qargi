@@ -32,6 +32,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `capability need` without `--from-noticed` records a transition id and names it in its audit line, as `decide` and `close` do: the same call again after one that stopped before its audit line writes that line once instead of recording a second capability.
 - `discover install --research DIGEST` of an online entry also compares the version, when both the entry and the report give one: a report of another version is refused with `research-entry-mismatch` (differs: version).
 - The capability and research pages of the packs skill describe `capability supersede`, the `capability` field of the pack record that `capability close` finds packs by, the apply record of the cloud surface and the refusal of a report naming an entry for a tool imported without `--registry-entry`; the help of `discover install --research` says what the report is compared by.
+- A capability verb that finds, under the lock of the record, that the capability is no longer in it is refused with `capability-unknown` (exit 1, nothing written) instead of ending with a defect (exit 70) for a state the refusal catalogue does not have.
 
 ### Security
 - A member's guard refuses writes in `STATE/plans`, the record of each plan a verb printed a token for (which `qargi plan show` prints), as in the lead's other state places; reading it stays allowed.

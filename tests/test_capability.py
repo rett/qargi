@@ -619,6 +619,31 @@ class Integrity(Env):
         events = [json.loads(l) for l in self.rd(os.path.join(self.state, "capabilities", "alpha.jsonl")).splitlines()]
         self.assertEqual([e["ev"] for e in events].count("decide"), 1)
 
+    def test_a_capability_gone_from_the_record_under_the_lock_is_unknown_not_a_defect(self):
+        """The check under the lock finds the capability no longer in the record (the file was replaced meanwhile): capability-unknown, exit 1,
+        nothing written; never capability-state with a state the catalogue does not have (a defect, exit 70)."""
+        cap = self.need()
+        self.ok(self.q(["interpret", cap]))
+        path = os.path.join(self.state, "capabilities", "alpha.jsonl")
+        hold = os.path.join(self.t, "hold")
+        a = subprocess.Popen([sys.executable, "-I", "-B", "-c", DRIVER, LIB, self.t, "decide", cap, "--candidate", "author:new", "--action", "author",
+                              "--why", "first", "--project", "alpha"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=self.t,
+                             env=dict(self.env, HOLD_AT="decide-checked", HOLD_FILE=hold), stdin=subprocess.DEVNULL)
+        for _ in range(300):
+            if os.path.exists(hold + ".reached") or a.poll() is not None:
+                break
+            time.sleep(0.1)
+        with open(path, "w") as f:                              # the record without the capability
+            f.write("")
+        before = self.audit()
+        open(hold + ".go", "w").close()
+        out, err = a.communicate(timeout=60)
+        self.assertEqual(a.returncode, 1, out + err)
+        self.assertIn("[capability-unknown]", err)
+        self.assertIn("hold no capability %s" % cap, err)
+        self.assertEqual(self.rd(path), "")
+        self.assertEqual(self.audit(), before)
+
     def test_an_append_past_the_size_readers_read_is_refused(self):
         cap = self.need()
         path = os.path.join(self.state, "capabilities", "alpha.jsonl")
