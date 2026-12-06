@@ -236,6 +236,10 @@ jq --arg h "$(phash "$PK/skills/kept")" '.sha256 = $h' "$PK/skills/kept/.pack.js
 out=$("$DA" packs outdated 2>&1)
 grep -q "^restored skill kept: restored from an archive, not contacted until confirmed: qargi skill update kept --set-origin URL --ref REF (the archive's origin, a hint only: $URL3)$" <<<"$out" \
   && ok "outdated calls it restored offline, with the archive's origin as a hint" || no "restored outdated: $out"
+python3 -I "$ROOT/lib/packs_txn.py" outdated --json --packs "$PK" --state "$S" > "$T/odr.json"
+{ jq -e '.packs[] | select(.name == "kept") | .state == "restored"' "$T/odr.json" >/dev/null \
+  && python3 -I "$ROOT/lib/jsonkind.py" validate qargi-packs-outdated "$T/odr.json" >/dev/null 2>&1; } \
+  && ok "outdated --json names the restored state, one of the kind's states" || no "restored outdated json: $(head -c 400 "$T/odr.json")"
 : > "$T/calls"; out=$(X --calls "$T/calls" -- outdated --online 2>&1)
 { grep -q "^restored skill kept: " <<<"$out" && ! grep -qF "$URL3" "$T/calls"; } && ok "outdated --online asks no request of a restored origin" || no "restored online: $out / $(cat "$T/calls")"
 out=$(X -- update skill kept --set-origin "$URL" --ref main --path skills/legacy 2>&1); tR=$(tok <<<"$out")

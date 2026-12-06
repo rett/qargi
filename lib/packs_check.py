@@ -883,12 +883,15 @@ def tool_facts(d, tl):
 
 
 def origin_of(p):
-    """The origin type the record of the pack P names: None when the record has no origin field, `unknown` when it is not a type."""
+    """The origin type the record of the pack P names: None when the record has no origin field, `unknown` when it is not a type, `restored`
+    when qargi import marked it restored (as lib/packs_txn.py origin_type reads it: an origin nobody here confirmed is no created origin)."""
     d = _record(p)
     if not isinstance(d, dict) or "origin" not in d:
         return None
     o = d["origin"]
-    return o["type"] if isinstance(o, dict) and isinstance(o.get("type"), str) and o["type"] else "unknown"
+    if not (isinstance(o, dict) and isinstance(o.get("type"), str) and o["type"]):
+        return "unknown"
+    return "restored" if o.get("restored") else o["type"]
 
 
 def tool_pack_name(p, d):
