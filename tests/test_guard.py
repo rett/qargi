@@ -2219,6 +2219,25 @@ class Capabilities(HookCase):
         res = self.call("Read", {"file_path": os.path.join(r, "fetch.log")})
         self.assertEqual(res.returncode, 0, res.stderr)
 
+    def test_a_recursive_search_from_above_the_research_directory_is_refused(self):
+        """A search that walks down from the state, or from any directory above the directories that hold quote text, reaches them as one from research/ does."""
+        for start in (self.state, self.t, "to-research/.."):
+            for c in ("grep -r text %s" % start, "grep -rn x %s" % start, "rg text %s" % start, "ag text %s" % start, "egrep -R x %s" % start,
+                      "find %s -type f -exec cat {} +" % start, "bash -c 'grep -r text %s'" % start):
+                r = self.bash(c)
+                self.assertEqual(r.returncode, 2, (c, r.stderr))
+                if "find" not in c:
+                    self.assertIn("research quote text", r.stderr, c)
+        for path in (self.state, self.t):
+            res = self.call("Grep", {"pattern": "x", "path": path})
+            self.assertEqual(res.returncode, 2, (path, res.stderr))
+            self.assertIn("research quote text", res.stderr, path)
+        self.allowed(["grep -r x %s/capabilities" % self.state, "grep -r x %s/packs" % self.state, "find %s -type f" % self.state, "ls -R %s" % self.state,
+                      "grep -r x src", "grep -r x %s" % os.path.join(self.t, "run")])
+        for path in (os.path.join(self.state, "capabilities"), os.path.join(self.t, "run")):
+            res = self.call("Grep", {"pattern": "x", "path": path})
+            self.assertEqual(res.returncode, 0, (path, res.stderr))
+
 
 class Marshal(HookCase):
     """The feature marshal is changed only by the lead: its records under $DA_STATE/features are protected, the verbs that

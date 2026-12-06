@@ -205,7 +205,8 @@ Research quotes: a member is never handed research quote text, and lib/research.
   kept). A read below any of them is refused as a read of the signing key is: the Read tool on a file there, the Grep tool on one of the directories, a file
   there or research/ above them, and a Bash segment with a word that names such a file after ~, variables, braces, globs and links are resolved (also in a `<`
   redirection and in the text of a -c program), a recursive reader (cp, rsync, tar, zip, ln, mv) named on one of the directories or a directory above one, a
-  search (grep, rg, ag, find with an action) that starts at one of them, below one or at research/, and a word with a variable or a substitution after one of
+  search (grep, rg, ag, find with an action, and the Grep tool) that starts at one of them, below one, at research/ or at any directory above one that is there
+  (the state, the home directory: unlike a search above the key's directory, it walks into them), and a word with a variable or a substitution after one of
   them or research/. ls, stat and test of them, and cd into them, stay allowed, and so does research/fetch.log, which holds no quote. The guard holds a member
   only: the lead's own session is not guarded here. The limits of the key's reading hold here too.
 Residual for marshal handoff: xargs in front of it is refused (its arguments come from standard input), but other ways to build a command line the
@@ -4315,8 +4316,9 @@ def holds_quote(full):
 
 
 def below_quote(full):
-    """True when a search that walks down from the real path full reaches quote text: a directory that holds it, a directory below one, or research/ that holds them
-    (a search that starts higher, at the state or the home directory, is a search of everything else, as for the key)."""
+    """True when a search that walks down from the real path full reaches quote text from where it starts: a directory that holds it, a directory below one, or
+    research/ above them. A search that starts higher (the state, the home directory) reaches them too, unlike a search above the key's directory: the recursive
+    checks ask holds_quote for that."""
     return any(inside(full, q) or full == os.path.dirname(q) for q in quote_dirs())
 
 
@@ -4803,7 +4805,7 @@ def key_named(word, here, recursive, assigned=None):
                 for full in [resolve(here, name(b))] + paths:
                     if is_key(full) or (recursive == "tree" and holds_key(full)) or (recursive == "below" and below_key_dir(full)):
                         return shown
-                    if is_quote(full) or (recursive == "tree" and holds_quote(full)) or (recursive == "below" and below_quote(full)):
+                    if is_quote(full) or (recursive in ("tree", "below") and holds_quote(full)) or (recursive == "below" and below_quote(full)):
                         return Quoted(shown)
     return None
 
@@ -4967,7 +4969,7 @@ def skill_refusal(call):
         return many_names(call.name, fp, os.path.join(call.cwd, os.path.expanduser(fp))) if fp else None     # a second name of a file is that file (hard_linked)
     if call.kind in ("read", "search"):                  # the read tools: the signing key, alone or in a directory the search reaches
         full = resolve(call.cwd, fp) if fp else ""
-        if full and (is_quote(full) or (call.kind == "search" and below_quote(full))):
+        if full and (is_quote(full) or (call.kind == "search" and (below_quote(full) or holds_quote(full)))):
             return quote_refusal_text(call.name, fp)
         return key_refusal_text(call.name, fp) if full and (is_key(full) or (call.kind == "search" and below_key_dir(full))) else None
     if call.kind != "shell":

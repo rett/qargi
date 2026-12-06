@@ -57,6 +57,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A member's guard refuses `qargi packs check --archive-unmanaged` (with a value, abbreviated, or as a word it cannot read or the input of xargs that could be it), the verb in front of `lib/packs_audit.py archive-plan|archive-apply`, and `packs_audit.py` through xargs whatever its verb; `packs check` without the flag, `--json` too, stays open.
 - A member's guard refuses a write under the state's `backups/checkout/`, where an archive of a checkout's unmanaged files moves them with its record, as it refuses one under the other protected state directories; reads stay allowed.
 - A member's guard refuses a read of the state's `research/reports/` and `research/cache/` the way it refuses one of `research/quotes/`: `lib/research.py` keeps the bounded quote text in each report and each cached page. `ls` of them and `research/fetch.log` stay readable.
+- A member's guard refuses a recursive search (`grep -r`, `rg`, `ag`, `find` with an action, the Grep tool) that starts at the state, the home directory or any other directory above the research quotes, reports or cache, as it refuses one that starts at `research/`: such a search walks into them.
 
 ## [0.3.20] - 2026-12-05
 
