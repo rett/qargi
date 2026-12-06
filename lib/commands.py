@@ -1007,7 +1007,9 @@ COMMANDS = {
                            [PROJECT_OPT, HOTFIX_OPT, opt("--keep", "keep the branch"),
                             opt("--ignore-checks", "finish although the pull request's checks fail, are pending or cannot be read; WORDS are your reason, in your own words, recorded in the output and the audit log", "WORDS"),
                             PLAN, APPROVED, RESOLVED_OPT],
-                           desc=("The plan names the merge destinations ('merge into: master ...', then the tag into develop or the open release) and whether it pushes ('push: yes, to origin/master, origin/develop and the tag', or 'push: no' when the repository has no origin). "
+                           desc=("A release or hotfix branch that adds or changes a path under .qargi-drafts/ since it parted from master is refused (exit 1, code draft-not-mergeable), before the plan: "
+                                 "a draft enters the library from its run (qargi skill|tool import --from-run), and merged into master it would ship pack content nobody approved as a pack. "
+                                 "The plan names the merge destinations ('merge into: master ...', then the tag into develop or the open release) and whether it pushes ('push: yes, to origin/master, origin/develop and the tag', or 'push: no' when the repository has no origin). "
                                  "The plan lists the checks of the branch's pull request (gh pr checks: one line per check, pass, fail or pending) and refuses, without a token, while one fails or is pending, "
                                  "unless --ignore-checks WORDS is given; the plan token covers the words. A missing gh, no pull request or no checks is a warning in the plan, and the apply then refuses "
                                  "(the checks are read again) unless --ignore-checks is given. A clean worktree that release fix made is removed with the branch. "

@@ -889,4 +889,28 @@ if [ "$rc" = 3 ] && [ -d "$cw" ]; then
     && ok "a resolved merge into master that drops CHANGELOG.md is refused: nothing tagged or pushed" || no "master merge without CHANGELOG.md: rc=$rc $out"
   grep -qF "The merge you resolved by hand is kept ($cw.done)" <<<"$out" && [ -f "$cw.done" ] && ok "and the refusal names the resolution of the master merge that is kept" || no "master refusal does not name $cw.done: $out"
 else no "(setup) the merge into master of cldelm did not conflict: rc=$rc $out"; fi
+
+# --- a release or a hotfix branch that carries a draft (.qargi-drafts/) is not finished: the draft enters the library from its run, and merged into master it would ship pack content nobody approved
+mk drel
+rstart 0.2.0 --date 2026-03-04 >/dev/null 2>&1
+w=$($REL fix 0.2.0 | sed -n 's/^worktree: //p'); mkdir -p "$w/.qargi-drafts/skills/x"; echo draft > "$w/.qargi-drafts/skills/x/SKILL.md"; git -C "$w" add -A && git -C "$w" commit -q -m "a draft"
+m0=$(git -C "$R" rev-parse master)
+out=$($REL finish 0.2.0 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q '^qargi-refusal/1 {"code":"draft-not-mergeable","exit":1,"verb":"release finish"' <<<"$out" && grep -q "release/0.2.0 adds .qargi-drafts/skills/x/SKILL.md under .qargi-drafts/; nothing was merged" <<<"$out" && [ -z "$(tok <<<"$out")" ] \
+  && ok "release finish: a branch that adds a draft is refused before any plan, naming the path (draft-not-mergeable)" || no "release finish with a draft: rc=$rc $out"
+out=$($REL finish 0.2.0 --plan 000000000000 --approved go 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q '"code":"draft-not-mergeable"' <<<"$out" && [ "$(git -C "$R" rev-parse master)" = "$m0" ] && ! git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null \
+  && ok "and with a token and the owner's words too: master is where it was and nothing is tagged" || no "release finish apply with a draft: rc=$rc $out"
+git -C "$w" rm -q -r .qargi-drafts && git -C "$w" commit -q -m "drop the draft"
+out=$($REL finish 0.2.0 2>&1); rc=$?
+[ "$rc" = 0 ] && [ -n "$(tok <<<"$out")" ] && ok "release finish: with the draft dropped from the branch, the plan is made (a draft that was added and removed leaves no path)" || no "release finish after dropping the draft: rc=$rc $out"
+
+mk dhot
+git -C "$R" checkout -q master; git -C "$R" rm -q CHANGELOG.md; git -C "$R" commit -q -m "no changelog" && git -C "$R" branch -f develop master && git -C "$R" checkout -q parked
+rstart 0.1.1 --hotfix --date 2026-05-06 >/dev/null 2>&1
+w=$($REL fix 0.1.1 --hotfix | sed -n 's/^worktree: //p'); mkdir -p "$w/.qargi-drafts/tools"; echo '{}' > "$w/.qargi-drafts/tools/t.tool.json"; git -C "$w" add -A && git -C "$w" commit -q -m "a draft"
+out=$($REL finish 0.1.1 --hotfix 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q '^qargi-refusal/1 {"code":"draft-not-mergeable","exit":1,"verb":"release finish"' <<<"$out" && grep -q "hotfix/0.1.1 adds .qargi-drafts/tools/t.tool.json under .qargi-drafts/" <<<"$out" && [ -z "$(tok <<<"$out")" ] \
+  && ok "hotfix finish: the same refusal, and no plan" || no "hotfix finish with a draft: rc=$rc $out"
+
 exit $fail
