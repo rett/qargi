@@ -2290,6 +2290,14 @@ SKILL_VERBS["check"] = dict(PACK_VERBS["check"], desc=(
     "the shipped pack: stale skill NAME, the two hashes, and the command that takes the shipped text (qargi packs seed for an untouched older shipped "
     "copy; for an edited copy or one of your own with that name, unlink it, qargi skill remove NAME, then qargi packs seed). The lines only report: they "
     "change nothing and do not change the exit status."))
+SKILL_VERBS["lint"] = verb("Check one skill directory: the strict reader of its front matter and the review (read only)", [("DIR", "dir")],
+    [opt("--name", "the pack name the skill is meant to have (default: the directory's name); the front matter's name must equal it", "NAME")],
+    desc=("Prints the findings of the one strict reader of the front matter (lib/skill_meta.py: FAIL FILE:LINE [RULE] text, or NOTE for a key "
+          "outside the portable set, then the counts), the refusal skill-meta-invalid for the first one that fails, then the review an import gives the "
+          "directory (the front matter, the text policy, nested records, the files, scripts, URLs and network commands mentioned, secrets), and a last "
+          "line skill lint: ok or fail; it exits 1 when either fails. It reads the one directory, which it does not follow if it is a link, and changes "
+          "nothing, so a member may run it: it is the check of a skill draft's task (.qargi-drafts/skills/NAME)."),
+    examples=["qargi skill lint .qargi-drafts/skills/NAME --name NAME"])
 COMMANDS["skill"]["verbs"] = SKILL_VERBS
 TOOL_LIST = opt("--tool-list", "the server's own tool listing, saved to a file (the JSON result of MCP tools/list): the review also judges the pack's tools by it", "FILE", "file")
 TOOL_VERBS = dict(PACK_VERBS)
@@ -2339,7 +2347,7 @@ for _area, _names, _words in (
     ("project", "", "template show list validate profile"), ("agent", "", "list models for"), ("role", "", "list show prompt card check"),
     ("feature", "", "list"), ("marshal", "", "status check handoff"), ("upstream", "", "status review"), ("campaign", "", "show check log"),
     ("backlog", "", "graph list"), ("flow", "", "plan"), ("history", "", ""), ("suite", "", "status"), ("release", "", "plan status"), ("doctor", "", ""), ("env", "", "show check"),
-    ("instances", "", "list show"), ("skill", "", "list show effective check"), ("tool", "", "list show effective check"), ("packs", "", "load check"),
+    ("instances", "", "list show"), ("skill", "", "list show effective check lint"), ("tool", "", "list show effective check lint"), ("packs", "", "load check"),
     ("status", "", ""), ("report", "", ""), ("watch", "", ""), ("methodology", "", "list show check files deployment"),
     ("cloud", "", "list show check"), ("provider", "", "list show check addenda notes model"), ("noticed", "", "list"),
     ("team", "", "brief check contract"), ("memory", "", "lint get tiers check"), ("canon", "", "check plan audit"),

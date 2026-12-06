@@ -1638,6 +1638,18 @@ the plan token printed by the same command without \-\-approved.
 your go\-ahead for exactly that plan, in your words.
 .RE
 .RE
+.RS
+.TP
+.BI "lint " "DIR"
+Check one skill directory: the strict reader of its front matter and the review (read only).
+.br
+Prints the findings of the one strict reader of the front matter (lib/skill_meta.py: FAIL FILE:LINE [RULE] text, or NOTE for a key outside the portable set, then the counts), the refusal skill\-meta\-invalid for the first one that fails, then the review an import gives the directory (the front matter, the text policy, nested records, the files, scripts, URLs and network commands mentioned, secrets), and a last line skill lint: ok or fail; it exits 1 when either fails. It reads the one directory, which it does not follow if it is a link, and changes nothing, so a member may run it: it is the check of a skill draft's task (.qargi\-drafts/skills/NAME).
+.RS
+.TP
+.BI "\-\-name " "NAME"
+the pack name the skill is meant to have (default: the directory's name); the front matter's name must equal it.
+.RE
+.RE
 .TP
 .B qargi tool
 Create or import tools (MCP servers with an allowlist) and attach them by scope.

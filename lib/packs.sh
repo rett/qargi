@@ -19,6 +19,7 @@
 #   packs.sh skill|tool import  --from-run RUN --path .qargi-drafts/... --compatible LIST [--capability CAP] [--plan TOKEN --approved "..."]
 #                               a member's draft, read from the tip the lead's apply of RUN recorded (lib/packs_run_draft.py); no SOURCE
 #   packs.sh tool lint          FILE [--draft]     the review of one tool pack file; --draft adds the rules of a tool draft (lib/tool_lint.py; read only, open to a member)
+#   packs.sh skill lint         DIR [--name NAME]  the strict reader's check and the review of one skill directory (lib/skill_lint.py; read only, open to a member)
 #   packs.sh skill|tool list    [PROJECT [ROLE]]
 #   packs.sh skill|tool show    NAME
 #   packs.sh skill|tool seal    NAME [--compatible LIST] [--plan TOKEN --approved "..."]    approve the current content (after you edited it)
@@ -65,7 +66,7 @@
 # does not mark readOnlyHint true is then refused as always_allow or auto without write_ok, one it marks destructiveHint true is
 # reported, and the record keeps the listing's sha256 and what it says of the pack's tools (tool_list). tool_list is covered by the
 # content hash like compatible_providers, so it is approved with the pack; a seal without --tool-list keeps the record's.
-case ${1:-}:${2:-} in packs:member-skills|tool:lint) export DA_NOSETUP=1;; esac   # read-only verbs open to a member: nothing of the state is made
+case ${1:-}:${2:-} in packs:member-skills|tool:lint|skill:lint) export DA_NOSETUP=1;; esac   # read-only verbs open to a member: nothing of the state is made
 . "$(dirname "$0")/lib.sh"
 
 PACKS=$DA_CONF/packs; LINKS=$PACKS/links.json
@@ -117,6 +118,11 @@ if [ "$KIND:$VERB" = tool:lint ]; then
   # library, state or project, so it runs before anything of them is made
   [ "${#ARGS[@]}" = 1 ] || usage_die "usage: qargi tool lint FILE [--draft]"
   exec python3 -I "$(dirname "$(readlink -f "$0")")/tool_lint.py" "${ARGS[0]}" ${DRAFT:+--draft}
+fi
+if [ "$KIND:$VERB" = skill:lint ]; then
+  # read only, and open to a member (the DONE of a skill draft's task), like tool lint: it reads no library, state or project
+  [ "${#ARGS[@]}" = 1 ] || usage_die "usage: qargi skill lint DIR [--name NAME]"
+  exec python3 -I "$(dirname "$(readlink -f "$0")")/skill_lint.py" "${ARGS[0]}" ${NAME:+--name "$NAME"}
 fi
 if [ "$KIND:$VERB" = packs:member-skills ]; then
   [ "${#ARGS[@]}" = 1 ] || usage_die "qargi packs member-skills PROJECT [--enable|--disable] [--plan TOKEN --approved WORDS]"
@@ -879,5 +885,5 @@ case "$VERB" in
     lib_lock
     [ "$(jq -r --arg k "$KIND:$NAME" '[.links[] | select(.pack==$k)] | length' "$LINKS")" = 0 ] || die "$NAME is linked; unlink it from every scope first (qargi $KIND show $NAME)"
     audit_log "$KIND-remove" "$NAME"; rm -rf "$P" "$(record_of "$P")"; echo "removed $KIND $NAME";;
-  *) usage_die "usage: packs.sh skill|tool new|import|list|show|seal|update|link|unlink|enable|disable|effective|check|remove ...; skill accept|unaccept PROJECT NAME; tool lint FILE [--draft]";;
+  *) usage_die "usage: packs.sh skill|tool new|import|list|show|seal|update|link|unlink|enable|disable|effective|check|remove ...; skill accept|unaccept PROJECT NAME; skill lint DIR [--name NAME]; tool lint FILE [--draft]";;
 esac
