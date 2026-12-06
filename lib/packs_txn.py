@@ -750,14 +750,22 @@ def research_check(o, verb, name, url=None, endpoint=None, kind=None, path=None,
     tool's endpoint (scheme, host and port: research.same_origin; the report keeps no path, so the endpoint's path is printed for the owner
     and not compared), and where it names neither, its entry is the pack's name. For a skill (kind skill, acquired from path) its entry is
     bound too: every entry of a skills index shares its repository (research.skill_entry_moved). With --registry-entry (registry: the
-    entry read at the gate) the report is of that entry: its source and entry name. A report of another entry is refused before any plan. A match prints the report's signals (flags), never its quote text."""
+    entry read at the gate) the report is of that entry as the gate read it now: its source and entry name, the repository it names (a
+    report that names one must name the entry's, there being no git URL to compare with a local draft) and, where both give one, its
+    version; the endpoint is still compared on its own. A report of another entry is refused before any plan. A match prints the report's
+    signals (flags), never its quote text."""
     doc = getattr(o, "research_doc", None)
     if not doc:
         return
     import research as R
     ident = doc.get("identity") if isinstance(doc.get("identity"), dict) else {}
     differs, checked = [], False
-    if ident.get("repository"):
+    if registry is not None:
+        if ident.get("repository") and norm_url(ident["repository"]) != norm_url(registry.get("repository") or ""):
+            differs.append("repository")
+        if ident.get("version") and registry.get("version") and ident["version"] != registry["version"]:
+            differs.append("version")
+    elif ident.get("repository"):
         checked = True
         if not url or norm_url(ident["repository"]) != norm_url(url):
             differs.append("repository")
