@@ -8,6 +8,7 @@
   capability.py decide CAP --candidate ID --action link|install|import|author|package|agent-tool|decline --why TEXT [--project P]
   capability.py brief CAP --name NAME --kind skill|tool [--scripts] [--project P]
   capability.py close CAP [--project P]
+  capability.py supersede CAP --by CAP2 --why TEXT [--project P]
 
 The record is one event file for each project, STATE/capabilities/PROJECT.jsonl (mode 600, in a directory of mode 700): a need, an
 interpretation, a decision and a closure are each one line, and the capability is what its lines fold into (kind qargi-capability). The file is
@@ -20,7 +21,8 @@ the next close, which writes the missing audit line once, under the same lock, i
 working records, not configuration: they are not exported. Free text (the need, a reason, evidence) is stored cleaned (whitespace folded, at most 300 characters, secret-looking strings
 redacted) and printed with its control, escape and bidirectional characters written out.
 
-States: open, then decided, then satisfied; declined from open (decide --action decline). A decision is taken once, and a closed capability is history.
+States: open, then decided, then satisfied; declined from open (decide --action decline); superseded from open or decided (supersede --by
+CAP2: another capability of the project, not superseded itself, takes its place). A decision is taken once, and a closed capability is history.
 need records a capability (open); with --from-noticed NOTE the capability is made from a member's noticed note, which is evidence only: the
 need is TEXT, the lead's words, given with it or by the same call again later (a note's text never becomes the need, and brief refuses a
 capability whose need has no words of the lead). Its id comes from the note and the project, the capability event is appended first, the audit line second and the note is given the disposition followup last, and a call that
@@ -33,10 +35,12 @@ given with --candidate is an ID of catalog/tools.json, of the library or of a so
 local cache, else research-online-needed, unless --online asks its source), an https URL or a local directory. decide changes only the record;
 package and agent-tool are taken only for a catalog candidate of that kind. brief prints the task that has a member draft the pack and dispatches
 nothing. close computes, for each target (a role on a runtime and surface), whether the pack is linked, eligible and delivered, and refuses with
-capability-not-met when it is not linked and eligible on every target.
+capability-not-met when it is not linked and eligible on every target. The packs it looks at are the decided candidate's and those an import or
+update with --capability CAP named, by its audit line or by the pack's record (field capability); delivery on the cloud surface is read from the
+last apply record of the role's instance (STATE/packs/applied/PROJECT-ROLE.json, written by qargi packs apply).
 
 Targets are derived, never typed: for each role of the capability, the runtime the project uses on each surface (models.provider) and the extra
-local runtimes it enabled. need, interpret, decide, brief, close and any verb given --online are the lead's: in a member run they are refused
+local runtimes it enabled. need, interpret, decide, brief, close, supersede and any verb given --online are the lead's: in a member run they are refused
 (member-lead-verb, exit 2) before anything is read, written or requested. list and show only read.
 
 Code that runs main() in process may pass transport (the tests: a fake that logs every request); the command line takes none."""
@@ -68,7 +72,7 @@ STORED_SOURCE = {"init": "init", "lead": "lead", "noticed": "member", "owner": "
 CLASSES = ("library", "catalog", "registry", "external", "author")
 SURFACES = ("local", "cloud")
 WORK_ROLES = ("build", "write", "review", "test")
-LEAD_VERBS = ("need", "interpret", "decide", "brief", "close")
+LEAD_VERBS = ("need", "interpret", "decide", "brief", "close", "supersede")
 PER_CLASS = 8                    # the candidates one class lists
 FILE_MAX = 8 * 1024 * 1024
 HIDDEN = re.compile(r"[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
@@ -76,23 +80,25 @@ STOP = frozenset("the and for with that this from into onto over when then than 
                  "make makes made check checks need needs against between about after before".split())
 
 USAGE = {
-    "need": "qargi capability need [TEXT] [--project P] [--role R]... [--kind K] [--terms WORDS] [--source S] [--evidence TEXT]... [--from-noticed ID]",
+    "need": "qargi capability need [TEXT] [--project P] [--role R]... [--kind K] [--terms WORDS] [--source S] [--evidence TEXT]... [--from-noticed ID] [--json]",
     "list": "qargi capability list [--project P] [--json]",
     "show": "qargi capability show CAP [--project P] [--json]",
-    "interpret": "qargi capability interpret CAP [--project P] [--terms WORDS] [--online] [--candidate ID_OR_URL_OR_DIR]...",
-    "decide": "qargi capability decide CAP --candidate ID --action ACTION --why TEXT [--project P]",
-    "brief": "qargi capability brief CAP --name NAME --kind skill|tool [--scripts] [--project P]",
-    "close": "qargi capability close CAP [--project P]",
+    "interpret": "qargi capability interpret CAP [--project P] [--terms WORDS] [--online] [--candidate ID_OR_URL_OR_DIR]... [--json]",
+    "decide": "qargi capability decide CAP --candidate ID --action ACTION --why TEXT [--project P] [--json]",
+    "brief": "qargi capability brief CAP --name NAME --kind skill|tool [--scripts] [--project P] [--json]",
+    "close": "qargi capability close CAP [--project P] [--json]",
+    "supersede": "qargi capability supersede CAP --by CAP2 --why TEXT [--project P] [--json]",
 }
 # the options of each verb: the ones that take a value, the ones that may be repeated, the switches, and how many words stand beside them
 SPEC = {
-    "need": {"valued": ("--project", "--role", "--kind", "--terms", "--source", "--evidence", "--from-noticed"), "multi": ("--role", "--evidence"), "flags": (), "pos": (0, 1)},
+    "need": {"valued": ("--project", "--role", "--kind", "--terms", "--source", "--evidence", "--from-noticed"), "multi": ("--role", "--evidence"), "flags": ("--json",), "pos": (0, 1)},
     "list": {"valued": ("--project",), "multi": (), "flags": ("--json",), "pos": (0, 0)},
     "show": {"valued": ("--project",), "multi": (), "flags": ("--json",), "pos": (1, 1)},
-    "interpret": {"valued": ("--project", "--terms", "--candidate"), "multi": ("--candidate",), "flags": ("--online",), "pos": (1, 1)},
-    "decide": {"valued": ("--project", "--candidate", "--action", "--why"), "multi": (), "flags": (), "pos": (1, 1)},
-    "brief": {"valued": ("--project", "--name", "--kind"), "multi": (), "flags": ("--scripts",), "pos": (1, 1)},
-    "close": {"valued": ("--project",), "multi": (), "flags": (), "pos": (1, 1)},
+    "interpret": {"valued": ("--project", "--terms", "--candidate"), "multi": ("--candidate",), "flags": ("--online", "--json"), "pos": (1, 1)},
+    "decide": {"valued": ("--project", "--candidate", "--action", "--why"), "multi": (), "flags": ("--json",), "pos": (1, 1)},
+    "brief": {"valued": ("--project", "--name", "--kind"), "multi": (), "flags": ("--scripts", "--json"), "pos": (1, 1)},
+    "close": {"valued": ("--project",), "multi": (), "flags": ("--json",), "pos": (1, 1)},
+    "supersede": {"valued": ("--project", "--by", "--why"), "multi": (), "flags": ("--json",), "pos": (1, 1)},
 }
 
 
@@ -123,6 +129,27 @@ def clean(text):
 
 def now():
     return PE.now()
+
+
+JSON_OUT = []                    # [True] for a call given --json (main): the text of the verb is not printed, its one document is (emit_doc)
+
+
+def say(text=""):
+    """A line of a verb's text on standard output; nothing under --json, where the verb prints one document instead."""
+    if not JSON_OUT:
+        print(text)
+
+
+def emit_doc(doc):
+    print(json.dumps(doc, indent=2))
+
+
+def transition(verb, project, cid, changed, audit_completed=False, note=None, next_step=None, notes=()):
+    """The document of a verb that records or decides (kind qargi-capability-transition): what the call did, and the capability as the record
+    holds it after the call (kind qargi-capability)."""
+    c = fold(project)[cid]
+    return {"schema": 1, "kind": "qargi-capability-transition", "verb": verb, "project": project, "id": cid, "state": c["state"], "changed": changed,
+            "audit_completed": audit_completed, "note": note, "next": next_step, "notes": list(notes), "capability": c}
 
 
 def fail(msg, code=1):
@@ -277,8 +304,8 @@ def as_dict(v):
 
 def fold(project, data=None, txns=None):
     """{id: capability document} of the project's events (of its bytes, data, when given), in the order they were first recorded (kind
-    qargi-capability, schema 1). txns, a dict, gets {id: {"decide"|"close": txn}}: the transition id of each decision and closure the fold
-    took."""
+    qargi-capability, schema 1). txns, a dict, gets {id: {"decide"|"close"|"supersede": txn}}: the transition id of each decision, closure and
+    supersession the fold took."""
     caps = {}
     for e in events_of(project, data):
         cid, ev = e["id"], e["ev"]
@@ -286,7 +313,7 @@ def fold(project, data=None, txns=None):
             caps[cid] = {"schema": 1, "kind": "qargi-capability", "id": cid, "project": project, "state": "open", "need": str(e.get("need") or ""),
                          "terms": as_list(e.get("terms")), "roles": as_list(e.get("roles")), "kind_wanted": e.get("kind_wanted"),
                          "targets": as_list(e.get("targets")), "source": as_dict(e.get("source")), "evidence": as_list(e.get("evidence")),
-                         "candidates": [], "research": None, "decision": None, "closure": []}
+                         "candidates": [], "research": None, "decision": None, "closure": [], "superseded": None}
         elif cid in caps:
             c = caps[cid]
             if ev == "need-text" and not c["need"] and c["state"] in ("open", "decided"):
@@ -303,6 +330,10 @@ def fold(project, data=None, txns=None):
                 c["closure"], c["state"] = as_list(e.get("closure")), "satisfied"
                 if txns is not None:
                     txns.setdefault(cid, {})["close"] = e.get("txn") if isinstance(e.get("txn"), str) else None
+            elif ev == "supersede" and c["state"] in ("open", "decided") and isinstance(e.get("by"), str) and CAP_RE.fullmatch(e["by"]) and e["by"] != cid:
+                c["state"], c["superseded"] = "superseded", {"by": e["by"], "why": str(e.get("why") or ""), "at": str(e.get("at") or "")}
+                if txns is not None:
+                    txns.setdefault(cid, {})["supersede"] = e.get("txn") if isinstance(e.get("txn"), str) else None
     return caps
 
 
@@ -613,6 +644,9 @@ def show_text(c):
         out.append("  decision: %s%s  why: %s  at %s" % (d.get("action", "?"), " " + vis(d["candidate"]) if d.get("candidate") else "", vis(d.get("why", "")), vis(d.get("at", ""))))
     for r in c["closure"]:
         out.append("  closure: %s" % closure_line(r))
+    if c.get("superseded"):
+        x = c["superseded"]
+        out.append("  superseded by %s  why: %s  at %s" % (vis(x.get("by", "?")), vis(x.get("why", "")), vis(x.get("at", ""))))
     return "\n".join(out)
 
 
@@ -722,16 +756,23 @@ def cmd_need(pos, opts, multi):
             PE.audit("capability-need", "%s project=%s need=lead" % (cid, project))
     c = fold(project)[cid]
     if made or resolved:
-        print("capability %s recorded for project %s: %s%s" % (cid, project, c["state"], "; note %s resolved (followup)" % note_id if note and resolved else ""))
+        say("capability %s recorded for project %s: %s%s" % (cid, project, c["state"], "; note %s resolved (followup)" % note_id if note and resolved else ""))
     if worded:
-        print("capability %s: the need in the lead's words is recorded" % cid)
+        say("capability %s: the need in the lead's words is recorded" % cid)
     if not (made or resolved or worded):
-        print("capability %s is recorded already (%s); nothing was changed" % (cid, c["state"]))
+        say("capability %s is recorded already (%s); nothing was changed" % (cid, c["state"]))
+    hint = None
     if note and not c["need"]:
-        print("the need has no words of the lead yet: note %s is evidence only, and a brief needs them: qargi capability need \"TEXT\" --from-noticed %s "
-              "--project %s" % (note_id, note_id, project))
-    if made or resolved or worded:
-        print("next: qargi capability interpret %s --project %s" % (cid, project))
+        hint = ("the need has no words of the lead yet: note %s is evidence only, and a brief needs them: qargi capability need \"TEXT\" --from-noticed %s "
+                "--project %s" % (note_id, note_id, project))
+        say(hint)
+    step = "qargi capability interpret %s --project %s" % (cid, project) if made or resolved or worded else None
+    if step:
+        say("next: " + step)
+    if JSON_OUT:
+        disp = N.fold(N.read_events()).get(note_id, {}).get("disposition") if note else None
+        emit_doc(transition("need", project, cid, bool(made or worded), note={"id": note_id, "disposition": disp, "resolved": resolved} if note else None,
+                            next_step=step, notes=[hint] if hint else []))
     return 0
 
 
@@ -807,14 +848,17 @@ def cmd_interpret(pos, opts, multi, transport=None):
     if "--terms" in opts:
         ev["terms"] = terms
     append(project, [ev], check=state_is(c["id"], ("open",), "interpret"))
-    print("capability %s: %d candidate(s), in the order library, catalog, registry, external, author" % (c["id"], len(cands)))
+    say("capability %s: %d candidate(s), in the order library, catalog, registry, external, author" % (c["id"], len(cands)))
     if c["kind_wanted"]:
-        print("  (only %s entries of the library, the catalog and the registries)" % c["kind_wanted"])
+        say("  (only %s entries of the library, the catalog and the registries)" % c["kind_wanted"])
     for d in cands:
-        print(candidate_line(d))
+        say(candidate_line(d))
     for n in notes:
         print("note: " + n, file=sys.stderr)
-    print("next: qargi capability decide %s --candidate ID --action ACTION --why \"...\" --project %s" % (c["id"], project))
+    step = "qargi capability decide %s --candidate ID --action ACTION --why \"...\" --project %s" % (c["id"], project)
+    say("next: " + step)
+    if JSON_OUT:
+        emit_doc(transition("interpret", project, c["id"], True, next_step=step, notes=notes))
     return 0
 
 
@@ -850,8 +894,10 @@ def cmd_decide(pos, opts, multi):
     if (c["state"] in ("decided", "declined") and (action == "decline") != bool(ident) and (d.get("action"), d.get("candidate")) == (action, ident or None)
             and finish_audit(project, c["id"], "decide", "%s project=%s action=%s candidate=%s" % (c["id"], project, action, ident or "none"))):
         # the same decision, recorded by a call that stopped before its audit line: that line is written now, once
-        print("capability %s: %s (%s%s) was recorded already; the audit line a stopped call left out is written now"
-              % (c["id"], c["state"], action, " " + ident if ident else ""))
+        say("capability %s: %s (%s%s) was recorded already; the audit line a stopped call left out is written now"
+            % (c["id"], c["state"], action, " " + ident if ident else ""))
+        if JSON_OUT:
+            emit_doc(transition("decide", project, c["id"], False, audit_completed=True))
         return 0
     need_state(c, "decide")
     chosen = None
@@ -874,15 +920,18 @@ def cmd_decide(pos, opts, multi):
            check=state_is(c["id"], ("open",), "decide"))
     _point("decide-appended")
     PE.audit("capability-decide", "%s project=%s action=%s candidate=%s txn %s" % (c["id"], project, action, ident or "none", t))
-    print("capability %s: %s (%s%s); nothing was installed, linked or imported" % (c["id"], state, action, " " + ident if ident else ""))
-    print("next: %s" % {"link": "qargi skill|tool link NAME --scope S --project %s --role R, then qargi capability close %s" % (project, c["id"]),
-                        "install": "qargi discover install %s --capability %s%s, then qargi capability close %s" % (
-                            ident, c["id"], " --online" if action == "install" and install_needs_online(chosen) else "", c["id"]),
-                        "import": "qargi skill|tool import SOURCE --compatible LIST --capability %s, link it, then qargi capability close %s" % (c["id"], c["id"]),
-                        "author": "qargi capability brief %s --name NAME --kind skill|tool" % c["id"],
-                        "package": "qargi discover install %s --project %s --role R, then qargi capability close %s" % (ident, project, c["id"]),
-                        "agent-tool": "qargi discover install %s --project %s --role R, then qargi capability close %s" % (ident, project, c["id"]),
-                        "decline": "nothing: the need is closed"}[action])
+    say("capability %s: %s (%s%s); nothing was installed, linked or imported" % (c["id"], state, action, " " + ident if ident else ""))
+    step = {"link": "qargi skill|tool link NAME --scope S --project %s --role R, then qargi capability close %s" % (project, c["id"]),
+            "install": "qargi discover install %s --capability %s%s, then qargi capability close %s" % (
+                ident, c["id"], " --online" if action == "install" and install_needs_online(chosen) else "", c["id"]),
+            "import": "qargi skill|tool import SOURCE --compatible LIST --capability %s, link it, then qargi capability close %s" % (c["id"], c["id"]),
+            "author": "qargi capability brief %s --name NAME --kind skill|tool" % c["id"],
+            "package": "qargi discover install %s --project %s --role R, then qargi capability close %s" % (ident, project, c["id"]),
+            "agent-tool": "qargi discover install %s --project %s --role R, then qargi capability close %s" % (ident, project, c["id"]),
+            "decline": None}[action]
+    say("next: %s" % (step or "nothing: the need is closed"))
+    if JSON_OUT:
+        emit_doc(transition("decide", project, c["id"], True, next_step=step))
     return 0
 
 
@@ -914,21 +963,30 @@ def cmd_brief(pos, opts, multi):
         done = "qargi tool lint .qargi-drafts/tools/%s.tool.json --draft" % name
         what = ("a tool pack named %s: .qargi-drafts/tools/%s.tool.json (name, url, tools with every policy always_ask, no vault_ids, no write_ok) and "
                 ".qargi-drafts/tools/%s.tools-list.json (the server's own tool listing)" % (name, name, name))
+    task = ["Draft %s." % what, "The need, in the words of the lead: %s" % vis(c["need"]),
+            "Write only under .qargi-drafts/. Do not import, link, seal or install anything: the lead takes the draft in from your returned patches."]
+    scopes = scope.split(",")
+    # every input `qargi local prepare` requires for a task block: the repository, the base, the scratch directory, the slug and, with the task file, its done check
+    dispatch = ("qargi local prepare --repo REPO --base BASE --scratch SCRATCH --role %s --slug draft-%s --task-file TASKFILE --done '%s' %s"
+                % (role, name, done, " ".join("--scope " + x for x in scopes)))
+    agent = "qargi agent for %s --project %s" % (role, project)
+    take_in = "qargi %s import --from-run RUN --path .qargi-drafts/%s --compatible LIST --capability %s" % (
+        kind, ("skills/" + name) if kind == "skill" else "tools/%s.tool.json" % name, c["id"])
+    if JSON_OUT:
+        emit_doc({"schema": 1, "kind": "qargi-capability-brief", "project": project, "id": c["id"], "role": role, "pack_kind": kind, "name": name,
+                  "need": c["need"], "task": task, "done": done, "scope": scopes, "dispatch": dispatch, "agent": agent, "take_in": take_in})
+        return 0
     print("brief for capability %s (project %s): the task of a member that drafts the pack; nothing is dispatched" % (c["id"], project))
     print("ROLE: %s" % role)
     print("TASK:")
-    print("  Draft %s." % what)
-    print("  The need, in the words of the lead: %s" % vis(c["need"]))
-    print("  Write only under .qargi-drafts/. Do not import, link, seal or install anything: the lead takes the draft in from your returned patches.")
+    for line in task:
+        print("  " + line)
     print("DONE: %s" % done)
     print("SCOPE: %s" % scope)
-    # every input `qargi local prepare` requires for a task block: the repository, the base, the scratch directory, the slug and, with the task file, its done check
-    print("dispatch: qargi local prepare --repo REPO --base BASE --scratch SCRATCH --role %s --slug draft-%s --task-file TASKFILE --done '%s' %s"
-          % (role, name, done, " ".join("--scope " + x for x in scope.split(","))))
+    print("dispatch: " + dispatch)
     print("  (REPO the project's repository, BASE its code branch, SCRATCH a directory for the run, TASKFILE the file that holds the TASK above)")
-    print("choose the member and model with: qargi agent for %s --project %s" % (role, project))
-    print("take the draft in: qargi %s import --from-run RUN --path .qargi-drafts/%s --compatible LIST --capability %s" % (
-        kind, ("skills/" + name) if kind == "skill" else "tools/%s.tool.json" % name, c["id"]))
+    print("choose the member and model with: " + agent)
+    print("take the draft in: " + take_in)
     return 0
 
 
@@ -958,21 +1016,66 @@ def audit_packs(cap):
     return out
 
 
+RECORD_MAX = 1 << 20                 # a pack record is read up to this size
+
+
+def record_packs(cap):
+    """[{kind, name}] of the packs of the library whose record carries the capability id in its field capability (the ids an import or update
+    with --capability recorded, lib/packs_txn.py capabilities_with): the link outlives the audit line that also names it. A record is read
+    without following a link, a regular file of this user up to RECORD_MAX; one that does not read is passed over."""
+    out = []
+    base = os.path.join(D.CONF, "packs")
+    for kind, sub in (("skill", "skills"), ("tool", "tools")):
+        try:
+            names = sorted(os.listdir(os.path.join(base, sub)))
+        except OSError:
+            continue
+        for n in names:
+            name = n if kind == "skill" else n[:-len(".pack.json")] if n.endswith(".pack.json") else None
+            if not name or not NAME_RE.fullmatch(name):
+                continue
+            rec = os.path.join(base, sub, n, ".pack.json") if kind == "skill" else os.path.join(base, sub, n)
+            try:
+                fd = os.open(rec, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+            except OSError:
+                continue
+            try:
+                st = os.fstat(fd)
+                data = os.read(fd, RECORD_MAX + 1) if stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() else b""
+            except OSError:
+                data = b""
+            finally:
+                os.close(fd)
+            try:
+                doc = json.loads(data.decode("utf-8")) if 0 < len(data) <= RECORD_MAX else None
+            except (ValueError, UnicodeDecodeError, RecursionError):
+                doc = None
+            caps = doc.get("capability") if isinstance(doc, dict) else None
+            if isinstance(caps, list) and cap in caps:
+                out.append({"kind": kind, "name": name})
+    return out
+
+
 def packs_of(c):
+    """The packs a closure looks at: the one of the decided candidate, those an import or update with --capability CAP recorded in the audit
+    log, and those whose record carries CAP (record_packs)."""
     d = c["decision"] or {}
     chosen = next((x for x in c["candidates"] if x["id"] == d.get("candidate")), None) or {}
     out = [chosen["pack"]] if isinstance(chosen.get("pack"), dict) else []
-    for p in audit_packs(c["id"]):
+    for p in audit_packs(c["id"]) + record_packs(c["id"]):
         if p not in out:
             out.append(p)
     return out
 
 
 def delivery(project, role, runtime, surface, pack, approved):
-    """yes, no or unknown: whether a record of what the role gets on the runtime names the pack at the approved hash. The records: the render
-    manifest of the runtime for the project, and for a skill the newest member-skill snapshot of a run prepared for the role on the runtime
-    (lib/member_skills.py snapshot_approval). yes when one names it at that hash; else no when one names another hash or leaves the pack out;
-    no record at all (and the cloud surface, whose apply keeps no hash) is unknown."""
+    """yes, no or unknown: whether a record of what the role gets on the runtime names the pack at the approved hash. The records: on the local
+    surface the render manifest of the runtime for the project, and for a skill the newest member-skill snapshot of a run prepared for the role on
+    the runtime (lib/member_skills.py snapshot_approval); on the cloud surface the last apply record of the role's cloud instance
+    (apply_delivery). yes when one names it at that hash; else no when one names another hash or leaves the pack out; no record at all is
+    unknown."""
+    if surface == "cloud":
+        return apply_delivery(project, role, pack, approved)
     if surface != "local" or not re.fullmatch(r"[a-z][a-z0-9-]*", runtime):
         return "unknown"
     seen = [render_delivery(project, role, runtime, pack, approved)]
@@ -981,6 +1084,25 @@ def delivery(project, role, runtime, surface, pack, approved):
         got = MS.snapshot_approval(project, role, runtime, pack["name"])
         seen.append("unknown" if got is None else "yes" if approved and got == approved else "no")
     return "yes" if "yes" in seen else "no" if "no" in seen else "unknown"
+
+
+def apply_delivery(project, role, pack, approved):
+    """yes, no or unknown by the last apply record of the cloud instance PROJECT-ROLE (STATE/packs/applied/PROJECT-ROLE.json, which qargi packs
+    apply INSTANCE writes once the agent took the packs: the project, the role and each pack with the approved hash it was rendered from): the
+    pack at the approved hash is yes; another hash, or the pack not named, is no; no record, or one of another project or role, is unknown."""
+    inst = "%s-%s" % (project, role)
+    if not re.fullmatch(r"[a-z][a-z0-9]*-[a-z][a-z0-9-]*", inst):
+        return "unknown"
+    try:
+        m = json.loads(read_bytes(os.path.join(P.state(), "packs", "applied", inst + ".json")).decode("utf-8") or "null")
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        return "unknown"
+    if not isinstance(m, dict) or m.get("project") != project or m.get("role") != role or not isinstance(m.get("packs"), list):
+        return "unknown"
+    for p in m["packs"]:
+        if isinstance(p, dict) and p.get("kind") == pack["kind"] and p.get("name") == pack["name"]:
+            return "yes" if approved and p.get("sha256") == approved else "no"
+    return "no"
 
 
 def render_delivery(project, role, runtime, pack, approved):
@@ -1057,13 +1179,15 @@ def cmd_close(pos, opts, multi):
     c = find(project, pos[0], "close")
     if c["state"] == "satisfied" and finish_audit(project, c["id"], "close", "%s project=%s targets=%d" % (c["id"], project, len(c["closure"]))):
         # the closure recorded by a call that stopped before its audit line: that line is written now, once
-        print("capability %s: satisfied already; the audit line a stopped call left out is written now" % c["id"])
+        say("capability %s: satisfied already; the audit line a stopped call left out is written now" % c["id"])
+        if JSON_OUT:
+            emit_doc(transition("close", project, c["id"], False, audit_completed=True))
         return 0
     need_state(c, "close", ("decided",))
     rows = closure_of(c, project, answers)
-    print("capability %s: closure" % c["id"])
+    say("capability %s: closure" % c["id"])
     for r in rows:
-        print("  " + closure_line(r))
+        say("  " + closure_line(r))
     for r in rows:
         for fact in ("linked", "eligible"):
             if r[fact] is False:
@@ -1072,7 +1196,58 @@ def cmd_close(pos, opts, multi):
     append(project, [{"ev": "close", "id": c["id"], "at": now(), "txn": t, "closure": rows}], check=state_is(c["id"], ("decided",), "close"))
     _point("close-appended")
     PE.audit("capability-close", "%s project=%s targets=%d txn %s" % (c["id"], project, len(rows), t))
-    print("capability %s: satisfied (delivery is reported, it does not gate)" % c["id"])
+    say("capability %s: satisfied (delivery is reported, it does not gate)" % c["id"])
+    if JSON_OUT:
+        emit_doc(transition("close", project, c["id"], True))
+    return 0
+
+
+# ---- supersession -------------------------------------------------------------------------------------------------------------
+
+def cmd_supersede(pos, opts, multi):
+    """The capability is superseded by another of the project, which takes its place: from open or decided, once; the other must be there and
+    not superseded itself (so no chain of supersessions comes back to where it started). Changes only the record and writes the audit line
+    capability-supersede with the transition id; a call stopped between the two is finished by the same call again."""
+    project, _ = project_of(opts, "supersede")
+    c = find(project, pos[0], "supersede")
+    by = opts.get("--by")
+    if not by:
+        usage("supersede", "--by names the capability that takes its place")
+    why = clean(opts.get("--why", ""))
+    if not why:
+        usage("supersede", "--why gives the reason in words")
+    if by == c["id"]:
+        usage("supersede", "a capability is not superseded by itself")
+    other = find(project, by, "supersede")
+    x = c.get("superseded") or {}
+    if (c["state"] == "superseded" and x.get("by") == by
+            and finish_audit(project, c["id"], "supersede", "%s project=%s by=%s" % (c["id"], project, by))):
+        # the same supersession, recorded by a call that stopped before its audit line: that line is written now, once
+        say("capability %s: superseded by %s was recorded already; the audit line a stopped call left out is written now" % (c["id"], by))
+        if JSON_OUT:
+            emit_doc(transition("supersede", project, c["id"], False, audit_completed=True))
+        return 0
+    need_state(c, "supersede", ("open", "decided"))
+    if other["state"] == "superseded":
+        refuse("capability-state", [("verb", "capability supersede"), ("cap", by), ("state", "superseded")], "supersede")
+
+    def check(caps):
+        state_is(c["id"], ("open", "decided"), "supersede")(caps)
+        if by not in caps:
+            refuse("capability-unknown", [("verb", "capability supersede"), ("cap", by), ("project", project)], "supersede")
+        if caps[by]["state"] == "superseded":
+            refuse("capability-state", [("verb", "capability supersede"), ("cap", by), ("state", "superseded")], "supersede")
+        return True
+    _point("supersede-checked")
+    t = new_txn()
+    append(project, [{"ev": "supersede", "id": c["id"], "at": now(), "state": "superseded", "txn": t, "by": by, "why": why}], check=check)
+    _point("supersede-appended")
+    PE.audit("capability-supersede", "%s project=%s by=%s txn %s" % (c["id"], project, by, t))
+    step = "qargi capability show %s --project %s" % (by, project)
+    say("capability %s: superseded by %s; nothing was installed, linked or removed" % (c["id"], by))
+    say("next: " + step)
+    if JSON_OUT:
+        emit_doc(transition("supersede", project, c["id"], True, next_step=step))
     return 0
 
 
@@ -1113,7 +1288,7 @@ def parse(verb, args):
 def main(argv, transport=None):
     """The command line. transport is for code that runs it in process (the tests); the command line takes none."""
     if not argv or argv[0] not in SPEC:
-        print("usage: capability.py need|list|show|interpret|decide|brief|close ... (qargi help capability)", file=sys.stderr)
+        print("usage: capability.py need|list|show|interpret|decide|brief|close|supersede ... (qargi help capability)", file=sys.stderr)
         return 2
     verb, rest = argv[0], argv[1:]
     if verb in LEAD_VERBS or any(a == "--online" or a.startswith("--online=") for a in rest):
@@ -1122,10 +1297,12 @@ def main(argv, transport=None):
         except PO.Refused as e:
             return refusal.refuse("member-lead-verb", e.pairs, verb="capability " + verb)
     pos, opts, multi = parse(verb, rest)
+    JSON_OUT[:] = [True] if "--json" in opts and verb not in ("list", "show") else []
     try:
         if verb == "interpret":
             return cmd_interpret(pos, opts, multi, transport)
-        return {"need": cmd_need, "list": cmd_list, "show": cmd_show, "decide": cmd_decide, "brief": cmd_brief, "close": cmd_close}[verb](pos, opts, multi)
+        return {"need": cmd_need, "list": cmd_list, "show": cmd_show, "decide": cmd_decide, "brief": cmd_brief, "close": cmd_close,
+                "supersede": cmd_supersede}[verb](pos, opts, multi)
     except D.RF.StateError as e:
         print("qargi: capability %s: %s; nothing was read, written or removed through it" % (verb, e), file=sys.stderr)
         return 1

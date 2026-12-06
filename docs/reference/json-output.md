@@ -58,6 +58,9 @@ The targets are a closed vocabulary (`WRITE_TARGETS` of `lib/jsonkind.py`):
 | `handoff-stamp` | $QARGI_STATE/handoff/PROJECT.json |
 | `qargi-setup` | what qargi's setup makes when it is missing: the first load of lib/lib.sh makes the directories $QARGI_CONF and $QARGI_STATE (and the qargi root when neither is set), mode 700, and the files $QARGI_CONF/instances.json, $QARGI_STATE/sessions.json and $QARGI_CONF/agents.json, mode 600; project_load makes the directory $QARGI_STATE/releases (not under QARGI_DRY=1); the first run of a packs verb makes the packs library $QARGI_CONF/packs (skills/, tools/ and links.json), which the render check of a handoff runs |
 | `temp-file` | a temporary file under $QARGI_STATE that the verb removes before it exits (for example .marshal-override.XXXXXX of --assume-unreachable-ok) |
+| `capability-record` | $QARGI_STATE/capabilities/PROJECT.jsonl (mode 600, in a directory of mode 700, written whole beside itself and renamed over) and its lock file $QARGI_STATE/capabilities/.PROJECT.lock |
+| `noticed-events` | a disposition line appended to $QARGI_STATE/events.jsonl, the events of the noticed notes |
+| `research-cache` | $QARGI_STATE/research/cache/ (the typed values of each page fetched) and the request log $QARGI_STATE/research/fetch.log, mode 600 in directories of mode 700 |
 
 The forms of every kind, pinned and draft, with what each may write (`qargi help json KIND` prints the same with the `when` of each target):
 
@@ -95,6 +98,18 @@ The forms of every kind, pinned and draft, with what each may write (`qargi help
 | `qargi-packs-outdated` | `packs outdated --json` | `qargi-setup` |
 | `qargi-skill-check` | `skill lint DIR --json` | nothing |
 | `qargi-checkout-inventory` | `packs check PROJECT --json` | `qargi-setup`, `temp-file` |
+| `qargi-discover-search` | `discover search QUERY --json` | nothing |
+| `qargi-discover-search` | `discover search QUERY --json --online` | `audit-log`, `research-cache` |
+| `qargi-discover-entry` | `discover show ID --json` | nothing |
+| `qargi-discover-entry` | `discover show ID --json --online` | `audit-log`, `research-cache` |
+| `qargi-discover-recommend` | `discover recommend PROJECT --json` | `qargi-setup` |
+| `qargi-capability-transition` | `capability need TEXT --json` | `audit-log`, `capability-record`, `noticed-events` |
+| `qargi-capability-transition` | `capability interpret CAP --json` | `capability-record` |
+| `qargi-capability-transition` | `capability interpret CAP --json --online` | `audit-log`, `capability-record`, `research-cache` |
+| `qargi-capability-transition` | `capability decide CAP --json` | `audit-log`, `capability-record` |
+| `qargi-capability-transition` | `capability close CAP --json` | `audit-log`, `capability-record` |
+| `qargi-capability-transition` | `capability supersede CAP --json` | `audit-log`, `capability-record` |
+| `qargi-capability-brief` | `capability brief CAP --json` | nothing |
 
 `qargi-setup` is on every form whose script loads `lib/lib.sh` without `DA_NOSETUP`, or runs the project load of the flow without `QARGI_DRY=1`: that is every form above but the `--no-write` ones, which set both, the refusal line, and the verbs that run natively in Python (`flow plan check`, `history`). A marshal handoff reads the shared records like a dry run does, from the cache this machine holds: it makes no lock file, no observation cache and no acceptance marks, so on a machine whose cache no `marshal status` has touched it leaves nothing behind but what the setup makes. That includes the packs library, which the render check of the packs in the note (`qargi packs check`) makes when it is missing, as any packs verb does.
 
@@ -165,8 +180,15 @@ The draft is not pinned: it has no fixtures, and its integer may be raised witho
 | `qargi-packs-outdated` | 1 | `packs outdated --json` | standard output |
 | `qargi-skill-check` | 1 | `skill lint DIR --json` | standard output |
 | `qargi-checkout-inventory` | 1 | `packs check PROJECT --json` | standard output |
+| `qargi-discover-search` | 1 | `discover search QUERY --json`, `discover search QUERY --json --online` | standard output |
+| `qargi-discover-entry` | 1 | `discover show ID --json`, `discover show ID --json --online` | standard output |
+| `qargi-discover-recommend` | 1 | `discover recommend PROJECT --json` | standard output |
+| `qargi-capability-transition` | 1 | `capability need TEXT --json`, `capability interpret CAP --json`, `capability interpret CAP --json --online`, `capability decide CAP --json`, `capability close CAP --json`, `capability supersede CAP --json` | standard output |
+| `qargi-capability-brief` | 1 | `capability brief CAP --json` | standard output |
 
-Six draft kinds of 0.3.21 are printed by the verbs of the table above: `qargi-capability` and `qargi-capability-list` (the capabilities of a project, `capability show` and `list`), `qargi-research-report` (the signals of research on one candidate, with no text a source wrote, `discover research ID --json` from the stored report), `qargi-packs-outdated` (`packs outdated`, offline from the last online check), `qargi-skill-check` (`skill lint DIR --json`, the check of a skill's front matter alone on standard output) and `qargi-checkout-inventory` (`packs check PROJECT --json`, what the runtimes read in a checkout). A verb that describes `--json` for itself in `lib/commands.py` prints its own document; the others of the capability, research and pack verbs take the flag as any verb does and give the wrapper's object. Like every draft they have no fixtures until they are pinned.
+Six draft kinds of 0.3.21 are printed by the verbs of the table above: `qargi-capability` and `qargi-capability-list` (the capabilities of a project, `capability show` and `list`), `qargi-research-report` (the signals of research on one candidate, with no text a source wrote, `discover research ID --json` from the stored report), `qargi-packs-outdated` (`packs outdated`, offline from the last online check), `qargi-skill-check` (`skill lint DIR --json`, the check of a skill's front matter alone on standard output) and `qargi-checkout-inventory` (`packs check PROJECT --json`, what the runtimes read in a checkout). A verb that describes `--json` for itself in `lib/commands.py` prints its own document; the others of the research and pack verbs take the flag as any verb does and give the wrapper's object. Like every draft they have no fixtures until they are pinned.
+
+Five draft kinds of 0.3.22 give the other verbs of discover and capability a document of their own. `discover search QUERY --json` prints `qargi-discover-search` (the entries found, best first, with the words of the query and the filters given), `discover show ID --json` prints `qargi-discover-entry` (one entry, an online one by its typed values only) and `discover recommend PROJECT --json` prints `qargi-discover-recommend` (for each role the entries recommended, whether the role has each, and the entries the project's provider cannot use, with why); `--json` does not go with `--dry-run`. `capability need|interpret|decide|close|supersede --json` print `qargi-capability-transition`: what the call did (`changed`, `audit_completed`, the note of `need --from-noticed`) and the capability whole after it, as `capability show CAP --json` prints it; `capability brief CAP --json` prints `qargi-capability-brief`, the task with its role, DONE check and scope. A refusal prints no document. The text of a summary, a reason, a next step or a task line is for reading: a reader never parses a field marked `x-text`. The capability verbs write their record (`capability-record`), the audit log and, for a note, the events of the noticed notes (`noticed-events`); an online form writes the research cache (`research-cache`) and the audit lines of the operation.
 
 What the verbs of the draft kinds write is in the table of forms above: `local list` and `suite status` make what the setup of qargi makes where it is missing and read everything else (the registry, the run directories, the lane records and /proc, the queue directory, a waiter file of a process that is gone, which is not removed; the lock file of the queue is only probed), and `flow plan check` and `history` write nothing. See [History](history.md) for the entries of the history, which `feature verify`, `release verify` and `review check` write.
 

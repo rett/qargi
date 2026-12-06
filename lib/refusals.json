@@ -1277,7 +1277,7 @@
       "message": "{verb}: the records of project {project} hold no capability {cap}",
       "next": {"lead": "qargi capability list --project {project} lists the capabilities with their ids; run {verb} again with one of them; nothing was changed", "host": "qargi capability list --project {project} lists the capabilities with their ids; run {verb} again with one of them; nothing was changed"},
       "sites": [
-        {"verbs": ["capability show", "capability interpret", "capability decide", "capability brief", "capability close", "discover install", "skill import", "tool import", "skill update", "tool update"], "text": "qargi: refused [capability-unknown] VERB: the records of project PROJECT hold no capability CAP"}
+        {"verbs": ["capability show", "capability interpret", "capability decide", "capability brief", "capability close", "capability supersede", "discover install", "skill import", "tool import", "skill update", "tool update"], "text": "qargi: refused [capability-unknown] VERB: the records of project PROJECT hold no capability CAP"}
       ]
     },
     "capability-state": {
@@ -1290,7 +1290,7 @@
       "message": "{verb} does not apply to capability {cap}, which is {state}",
       "next": {"lead": "qargi capability show {cap} prints its state and its decision; a need that a closed capability does not cover is a new one (qargi capability need); nothing was changed", "host": "qargi capability show {cap} prints its state and its decision; a need that a closed capability does not cover is a new one (qargi capability need); nothing was changed"},
       "sites": [
-        {"verbs": ["capability interpret", "capability decide", "capability brief", "capability close"], "text": "qargi: refused [capability-state] VERB does not apply to capability CAP, which is STATE"}
+        {"verbs": ["capability interpret", "capability decide", "capability brief", "capability close", "capability supersede"], "text": "qargi: refused [capability-state] VERB does not apply to capability CAP, which is STATE"}
       ]
     },
     "capability-action": {

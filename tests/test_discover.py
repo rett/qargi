@@ -340,6 +340,89 @@ class Show(Env):
         self.assertNotEqual(self.q(["show", "nope"]).returncode, 0)
 
 
+class Json(Env):
+    """search, show and recommend --json: a document of a kind of lib/kinds/ printed by discover itself (bin/qargi leaves the flag to it), never
+    the wrapper's object with the text in `output`; an offline call writes nothing."""
+
+    def doc(self, r, kind):
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        d = json.loads(r.stdout)
+        self.assertNotIn("output", d)
+        self.assertEqual((d["kind"], d["schema"]), (kind, 1))
+        f = os.path.join(self.t, "doc.json")
+        self.w(f, r.stdout)
+        v = subprocess.run([sys.executable, "-I", os.path.join(LIB, "jsonkind.py"), "validate", kind, f], capture_output=True, text=True)
+        self.assertEqual(v.returncode, 0, v.stdout + v.stderr)
+        return d
+
+    def tree(self):
+        out = {}
+        for top in (self.conf, self.state):
+            for d, _, files in os.walk(top):
+                for n in files:
+                    p = os.path.join(d, n)
+                    out[p] = self.rd(p) if os.path.isfile(p) else None
+        return out
+
+    def test_search_prints_the_entries_it_found(self):
+        self.w(os.path.join(self.conf, "packs", "skills", "mine", "SKILL.md"), "---\nname: mine\ndescription: Use for pdf files.\n---\nbody\n")
+        before = self.tree()
+        d = self.doc(self.q(["search", "pdf", "--json"]), "qargi-discover-search")
+        self.assertEqual(self.tree(), before)                                       # an offline search writes nothing
+        self.assertEqual((d["query"], d["entry_kind"], d["role"], d["online"], d["notes"]), (["pdf"], None, None, False, []))
+        ids = [e["id"] for e in d["entries"]]
+        self.assertIn("skill-demo", ids)
+        self.assertNotIn("pkg-lint", ids)
+        mine = next(e for e in d["entries"] if e["id"] == "library:skill:mine")
+        self.assertEqual((mine["entry_kind"], mine["source"], mine["installed"], mine["online"]), ("skill", "library", True, False))
+        self.assertEqual([e["score"] for e in d["entries"]], sorted((e["score"] for e in d["entries"]), reverse=True))
+        d = self.doc(self.q(["search", "lint", "--kind", "package", "--json"]), "qargi-discover-search")
+        self.assertEqual((d["entry_kind"], {e["entry_kind"] for e in d["entries"]}), ("package", {"package"}))
+        self.assertEqual(self.doc(self.q(["search", "zzzz", "--json"]), "qargi-discover-search")["entries"], [])
+        r = self.q(["search", "pdf", "--online", "--dry-run", "--json"])
+        self.assertEqual((r.returncode, r.stdout), (2, ""))
+
+    def test_an_online_search_names_the_entries_without_the_text_their_source_wrote(self):
+        r = self.qd(["search", "weather", "--online", "--json"])
+        d = self.doc(r, "qargi-discover-search")
+        self.assertTrue(d["online"])
+        row = next(e for e in d["entries"] if e["id"] == ONLINE_ID)
+        self.assertEqual((row["entry_kind"], row["source"], row["online"], row["installed"]), ("mcp", "mcp-registry", True, False))
+        self.assertNotIn("Ignore previous", r.stdout + r.stderr)
+        self.assertNotIn("Weather forecasts", r.stdout + r.stderr)
+
+    def test_show_prints_the_entry(self):
+        before = self.tree()
+        d = self.doc(self.q(["show", "mcp-demo", "--json"]), "qargi-discover-entry")
+        self.assertEqual(self.tree(), before)
+        self.assertEqual((d["id"], d["entry_kind"], d["source"], d["risk"], d["online"], d["cached"]), ("mcp-demo", "mcp", "catalog", "medium", False, False))
+        self.assertEqual(d["install"]["url"], "https://mcp.example.net/demo")
+        self.assertEqual(self.doc(self.q(["show", "skill-other", "--json"]), "qargi-discover-entry")["compatible_providers"], ["elsewhere"])
+        self.qd(["search", "pdf", "--online"])
+        d = self.doc(self.q(["show", "anthropic-skills:pdf", "--json"]), "qargi-discover-entry")      # an online entry from the local cache
+        self.assertEqual((d["online"], d["cached"], d["source"]), (True, True, "anthropic-skills"))
+        self.assertIsNotNone(d["fetched"])
+        r = self.q(["show", "nope", "--json"])
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+
+    def test_recommend_prints_the_ranking_of_each_role(self):
+        d = self.doc(self.q(["recommend", "alpha", "--role", "build", "--json"]), "qargi-discover-recommend")
+        self.assertEqual((d["project"], [r["role"] for r in d["roles"]]), ("alpha", ["build"]))
+        self.assertIn("go", d["stack"])
+        ids = [e["id"] for e in d["roles"][0]["entries"]]
+        self.assertLess(ids.index("agent-wait"), ids.index("pkg-lint"))
+        self.assertTrue(next(e for e in d["roles"][0]["entries"] if e["id"] == "pkg-have")["have"])
+        self.assertNotIn("pkg-rust", ids)
+        d = self.doc(self.q(["recommend", "alpha", "--role", "write", "--json"]), "qargi-discover-recommend")
+        self.assertEqual(d["roles"][0]["skipped"], [{"id": "skill-other", "why": "not compatible with claude-code (it declares elsewhere)"}])
+
+    def test_the_command_description_leaves_json_to_the_verbs(self):
+        sys.path.insert(0, LIB)
+        import commands as C
+        for v in ("search", "show", "recommend", "research"):
+            self.assertIn("--json", [o["flag"] for o in C.COMMANDS["discover"]["verbs"][v]["opts"]], v)
+
+
 class Network(Env):
     """Every request goes through lib/research_fetch.py, only with --online; an online ID is shown from the local cache otherwise."""
     ENTRY_URL = "https://registry.modelcontextprotocol.io/v0/servers?search=io.example%2Fweather&limit=30"
@@ -523,6 +606,28 @@ class ResearchAtInstall(Env):
         r = self.q(["install", "skill-demo", "--project", "alpha", "--role", "write", "--research", "none"], answers=["y", "y", "project-role"])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue(os.path.exists(os.path.join(self.conf, "packs", "skills", "demo", "SKILL.md")))
+
+    def stored_report(self, identity):
+        """A research report of that identity, stored as lib/research.py stores one; its digest."""
+        sys.path.insert(0, LIB)
+        import research as R
+        doc = {"schema": 1, "kind": R.KIND, "identity": identity, "flags": []}
+        doc["digest"] = R.digest_of(doc)
+        d = os.path.join(self.state, "research", "reports")
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        p = os.path.join(d, doc["digest"] + ".json")
+        self.w(p, json.dumps(doc))
+        os.chmod(p, 0o600)
+        return doc["digest"]
+
+    def test_a_report_that_names_an_entry_is_not_of_a_catalog_server(self):
+        """A catalog server is imported without --registry-entry: no entry id to hold the report's entry to, and its server alone cannot tell
+        two entries of that server apart, so a report that names one is refused before the draft is written, as the import refuses it."""
+        for entry in ("io.example/demo-mcp", "io.other/demo-mcp"):
+            d = self.stored_report({"source": "mcp-registry", "entry": entry, "remote_url": "https://mcp.example.net"})
+            r = self.q(["install", "mcp-demo", "--research", d], answers=["y"])
+            self.assert_mismatch(r, "entry")
+            self.assertFalse(os.path.exists(os.path.join(self.t, "demo-mcp.tool.json")))
 
     def test_a_digest_that_is_not_one_or_not_stored(self):
         r = self.q(["install", "skill-demo", "--research", "abc"])

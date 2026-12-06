@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""qargi capability: the record of a need and the verbs need, list, show, interpret, decide, brief and close; offline.
+"""qargi capability: the record of a need and the verbs need, list, show, interpret, decide, brief, close and supersede; offline.
 
 The network: interpret --online reaches it only through lib/research_fetch.py (by lib/discover.py). A verb that may fetch runs in a driver that
 passes main() a fake transport (FAKE_TRANSPORT, injected by code: it logs every lookup and request to FAKE/requests.log and answers from fixed
@@ -839,6 +839,61 @@ class Closure(Env):
         self.ok(self.q(["close", cap]))
 
 
+class RecordAndCloud(Env):
+    """A pack whose record carries the capability is looked at however the audit log was rotated; the delivery of the cloud surface is read from
+    the last apply record of the role's cloud instance (STATE/packs/applied/PROJECT-ROLE.json, written by qargi packs apply)."""
+
+    def import_for(self, cap, name):
+        d = os.path.join(self.src, name)
+        self.w(os.path.join(d, "SKILL.md"), "---\nname: %s\ndescription: Use to render the manual page and check it.\n---\n\n# %s\n\nSteps.\n" % (name, name))
+        args = ["skill", "import", d, "--compatible", "any", "--capability", cap]
+        token = re.search(r"plan token: ([0-9a-f]{12})", self.ok(self.run_q(args)).stdout).group(1)
+        self.ok(self.run_q(args + ["--plan", token, "--approved", "the owner said so"]))
+        return json.loads(self.rd(os.path.join(self.conf, "packs", "skills", name, ".pack.json")))
+
+    def test_the_pack_record_carries_the_capability_and_close_finds_it_after_the_audit_line_is_gone(self):
+        cap = self.need()
+        rec = self.import_for(cap, "made")
+        self.assertEqual(rec["capability"], [cap])
+        other = self.need("another need")
+        self.import_for(other, "other-pack")
+        self.ok(self.q(["interpret", cap]))
+        self.ok(self.q(["decide", cap, "--candidate", "author:new", "--action", "author", "--why", "write it"]))
+        self.ok(self.run_q(["skill", "link", "made", "--scope", "project", "--project", "alpha"]))
+        os.unlink(os.path.join(self.state, "audit.log"))                                       # the audit log rotated away
+        self.ok(self.q(["close", cap]))
+        self.assertEqual(self.show(cap)["state"], "satisfied")
+        with open(os.path.join(self.conf, "packs", "skills", "made", "SKILL.md"), "a") as f:     # a seal keeps the field
+            f.write("\nMore steps.\n")
+        token = re.search(r"plan token: ([0-9a-f]{12})", self.ok(self.run_q(["skill", "seal", "made"])).stdout).group(1)
+        self.ok(self.run_q(["skill", "seal", "made", "--plan", token, "--approved", "the owner said so"]))
+        self.assertEqual(json.loads(self.rd(os.path.join(self.conf, "packs", "skills", "made", ".pack.json")))["capability"], [cap])
+        cap3 = self.need("a third need")                                                       # a pack whose record names another capability is not it
+        self.ok(self.q(["interpret", cap3]))
+        self.ok(self.q(["decide", cap3, "--candidate", "author:new", "--action", "author", "--why", "write it"]))
+        self.refused(self.q(["close", cap3]), "capability-not-met")
+
+    def test_the_cloud_delivery_is_read_from_the_last_apply_record_of_the_instance(self):
+        approved = self.pack("man-pages", "any")
+        applied = os.path.join(self.state, "packs", "applied", "alpha-write.json")
+
+        def cloud(doc):
+            if doc is not None:
+                self.w(applied, json.dumps(doc))
+                os.chmod(applied, 0o600)
+            cap = self.decided("man-pages")
+            self.ok(self.q(["close", cap]))
+            return {c["runtime"]: c["delivered"] for c in self.show(cap)["closure"]}["claude-platform"]
+
+        self.assertEqual(cloud(None), "unknown")                                                # no apply record
+        rec = {"schema": 1, "instance": "alpha-write", "project": "alpha", "role": "write", "agent": "agent_x", "version": 5, "at": "2026-12-01T00:00:00Z"}
+        self.assertEqual(cloud(dict(rec, packs=[{"kind": "skill", "name": "man-pages", "sha256": approved}])), "yes")
+        self.assertEqual(cloud(dict(rec, packs=[{"kind": "skill", "name": "man-pages", "sha256": "0" * 64}])), "no")
+        self.assertEqual(cloud(dict(rec, packs=[{"kind": "tool", "name": "man-pages", "sha256": approved}])), "no")
+        self.assertEqual(cloud(dict(rec, role="review", packs=[{"kind": "skill", "name": "man-pages", "sha256": approved}])), "unknown")
+        self.assertEqual(cloud(dict(rec, project="beta", packs=[{"kind": "skill", "name": "man-pages", "sha256": approved}])), "unknown")
+
+
 class Attribution(Env):
     def test_an_import_with_capability_writes_it_in_a_field_of_its_own(self):
         cap = self.need()
@@ -868,13 +923,186 @@ class Attribution(Env):
         self.ok(self.q(["close", cap]))
 
 
+class Json(Env):
+    """--json on every verb: a document of a kind of lib/kinds/ printed by the verb itself (bin/qargi leaves the flag to it), never the wrapper's
+    object with the text in `output`; the text of the verb is not printed beside it."""
+
+    def doc(self, r, kind):
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        d = json.loads(r.stdout)                                                  # the whole of standard output is the one document
+        self.assertNotIn("output", d)
+        self.assertEqual((d["kind"], d["schema"]), (kind, 1))
+        self.valid(kind, d)
+        return d
+
+    def valid(self, kind, d):
+        f = os.path.join(self.t, "doc.json")
+        self.w(f, json.dumps(d))
+        r = subprocess.run([sys.executable, "-I", os.path.join(LIB, "jsonkind.py"), "validate", kind, f], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def transition(self, r, verb, cap):
+        d = self.doc(r, "qargi-capability-transition")
+        self.assertEqual((d["verb"], d["project"], d["id"]), (verb, "alpha", cap))
+        self.valid("qargi-capability", d["capability"])
+        self.assertEqual(d["capability"], self.show(cap))
+        self.assertEqual(d["state"], d["capability"]["state"])
+        return d
+
+    def test_need_interpret_decide_and_close_print_what_they_did(self):
+        self.pack("man-pages", "any")
+        r = self.q(["need", NEED, "--role", "write", "--json"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        cap = json.loads(r.stdout)["id"]
+        d = self.transition(r, "need", cap)
+        self.assertEqual((d["state"], d["changed"], d["audit_completed"], d["note"], d["notes"]), ("open", True, False, None, []))
+        self.assertEqual(d["next"], "qargi capability interpret %s --project alpha" % cap)
+        d = self.transition(self.q(["interpret", cap, "--json"]), "interpret", cap)
+        self.assertEqual((d["state"], d["changed"]), ("open", True))
+        self.assertIn("library:skill:man-pages", [c["id"] for c in d["capability"]["candidates"]])
+        d = self.transition(self.q(["decide", cap, "--candidate", "library:skill:man-pages", "--action", "link", "--why", "ours", "--json"]), "decide", cap)
+        self.assertEqual((d["state"], d["changed"], d["capability"]["decision"]["action"]), ("decided", True, "link"))
+        d = self.transition(self.q(["close", cap, "--json"]), "close", cap)
+        self.assertEqual((d["state"], d["changed"], d["next"]), ("satisfied", True, None))
+        self.assertEqual(len(d["capability"]["closure"]), 3)
+        r = self.q(["close", cap, "--json"])                                       # a refusal prints no document
+        self.refused(r, "capability-state")
+        self.assertEqual(r.stdout, "")
+        cap2 = self.need("another need")
+        d = self.transition(self.q(["decide", cap2, "--action", "decline", "--why", "not now", "--json"]), "decide", cap2)
+        self.assertEqual((d["state"], d["next"]), ("declined", None))
+
+    def test_a_need_from_a_note_names_the_note_and_a_second_call_changes_nothing(self):
+        self.w(os.path.join(self.state, "events.jsonl"), json.dumps({"kind": "noticed", "id": "note1", "ts": "2026-12-01T00:00:00Z", "session": "s1", "member": "m",
+                                                                     "text": "the man page is not checked"}) + "\n")
+        r = self.q(["need", "--from-noticed", "note1", "--role", "write", "--json"])
+        cap = json.loads(r.stdout)["id"] if r.returncode == 0 else None
+        d = self.transition(r, "need", cap)
+        self.assertEqual((d["changed"], d["note"]), (True, {"id": "note1", "disposition": "followup", "resolved": True}))
+        self.assertEqual(len(d["notes"]), 1)                                       # no words of the lead yet: said, in a note
+        d = self.transition(self.q(["need", "--from-noticed", "note1", "--role", "write", "--json"]), "need", cap)
+        self.assertEqual((d["changed"], d["note"]["resolved"], d["next"]), (False, False, None))
+        d = self.transition(self.q(["need", "the lead's words", "--from-noticed", "note1", "--role", "write", "--json"]), "need", cap)
+        self.assertEqual((d["changed"], d["notes"], d["capability"]["need"]), (True, [], "the lead's words"))
+
+    def test_a_stopped_decision_finished_again_says_it_wrote_only_the_audit_line(self):
+        cap = self.need()
+        self.ok(self.q(["interpret", cap]))
+        args = ["decide", cap, "--candidate", "author:new", "--action", "author", "--why", "write one"]
+        r = self.qd(args, env={"STOP_AT": "decide-appended"})
+        self.assertEqual(r.returncode, 137, r.stderr)
+        d = self.transition(self.q(args + ["--json"]), "decide", cap)
+        self.assertEqual((d["changed"], d["audit_completed"], d["state"]), (False, True, "decided"))
+
+    def test_the_brief_is_a_document_of_its_own_kind(self):
+        cap = self.need("a skill that renders the manual page")
+        self.ok(self.q(["interpret", cap]))
+        self.ok(self.q(["decide", cap, "--candidate", "author:new", "--action", "author", "--why", "write one"]))
+        text = self.ok(self.q(["brief", cap, "--name", "man-pages", "--kind", "skill", "--scripts"])).stdout
+        d = self.doc(self.q(["brief", cap, "--name", "man-pages", "--kind", "skill", "--scripts", "--json"]), "qargi-capability-brief")
+        self.assertEqual((d["project"], d["id"], d["role"], d["pack_kind"], d["name"], d["need"]),
+                         ("alpha", cap, "build", "skill", "man-pages", "a skill that renders the manual page"))
+        self.assertEqual(d["done"], "qargi skill lint .qargi-drafts/skills/man-pages --name man-pages")
+        self.assertEqual(d["scope"], [".qargi-drafts/skills/man-pages/**"])
+        for line in d["task"]:
+            self.assertIn("  " + line + "\n", text)
+        for key, label in (("dispatch", "dispatch: "), ("agent", "choose the member and model with: "), ("take_in", "take the draft in: ")):
+            self.assertIn(label + d[key] + "\n", text)
+        d = self.doc(self.q(["brief", cap, "--name", "weather-tool", "--kind", "tool", "--json"]), "qargi-capability-brief")
+        self.assertEqual(d["scope"], [".qargi-drafts/tools/weather-tool.tool.json", ".qargi-drafts/tools/weather-tool.tools-list.json"])
+
+    def test_the_command_description_leaves_json_to_every_verb(self):
+        sys.path.insert(0, LIB)
+        import commands as C
+        for v in ("need", "list", "show", "interpret", "decide", "brief", "close", "supersede"):
+            self.assertIn("--json", [o["flag"] for o in C.COMMANDS["capability"]["verbs"][v]["opts"]], v)
+
+
+class Supersede(Env):
+    """capability supersede CAP --by CAP2 --why TEXT: an open or decided capability becomes superseded, once, naming the one that takes its place; the
+    record and an audit line with the transition id, nothing else."""
+
+    def supersede_audits(self):
+        return [a for a in self.audit() if a["verb"] == "capability-supersede"]
+
+    def test_an_open_or_decided_capability_is_superseded_once(self):
+        cap, cap2 = self.need(), self.need("the wider need")
+        r = self.ok(self.q(["supersede", cap, "--by", cap2, "--why", "the wider need covers it"]))
+        self.assertIn("superseded by %s" % cap2, r.stdout)
+        doc = self.show(cap)
+        self.assertEqual((doc["state"], doc["superseded"]["by"], doc["superseded"]["why"]), ("superseded", cap2, "the wider need covers it"))
+        self.assertEqual(self.show(cap2)["superseded"], None)
+        self.assertIn("superseded by %s" % cap2, self.ok(self.q(["show", cap])).stdout)
+        self.assertEqual([c["state"] for c in json.loads(self.ok(self.q(["list", "--json"])).stdout)["capabilities"] if c["id"] == cap], ["superseded"])
+        lines = self.supersede_audits()
+        self.assertEqual(len(lines), 1)
+        self.assertRegex(lines[0]["detail"], r"^%s project=alpha by=%s txn [0-9a-f]{16}$" % (cap, cap2))
+        record = self.rd(os.path.join(self.state, "capabilities", "alpha.jsonl"))
+        for args in (["supersede", cap, "--by", cap2, "--why", "again"], ["decide", cap, "--action", "decline", "--why", "x"], ["interpret", cap], ["close", cap]):
+            self.refused(self.q(args), "capability-state")                                     # superseded: history
+        self.assertEqual((self.rd(os.path.join(self.state, "capabilities", "alpha.jsonl")), len(self.supersede_audits())), (record, 1))
+        self.pack("man-pages", "any")
+        cap3 = self.decided("man-pages")
+        self.ok(self.q(["supersede", cap3, "--by", cap2, "--why", "decided, then covered"]))
+        doc = self.show(cap3)
+        self.assertEqual((doc["state"], doc["decision"]["action"]), ("superseded", "link"))
+        self.refused(self.q(["close", cap3]), "capability-state")
+
+    def test_what_supersede_refuses_changes_nothing(self):
+        cap, cap2 = self.need(), self.need("the wider need")
+        self.ok(self.q(["interpret", cap2]))
+        record = lambda: self.rd(os.path.join(self.state, "capabilities", "alpha.jsonl"))  # noqa: E731
+        before = record()
+        for args, code in ((["supersede", cap, "--by", cap, "--why", "x"], 2), (["supersede", cap, "--by", cap2], 2), (["supersede", cap, "--why", "x"], 2),
+                           (["supersede", cap, "--by", cap2, "--why", " "], 2)):
+            r = self.q(args)
+            self.assertEqual(r.returncode, code, "%s: %s" % (args, r.stdout + r.stderr))
+        self.refused(self.q(["supersede", cap, "--by", "cap-00000000", "--why", "x"]), "capability-unknown")
+        self.refused(self.q(["supersede", "cap-00000000", "--by", cap, "--why", "x"]), "capability-unknown")
+        self.ok(self.q(["decide", cap2, "--action", "decline", "--why", "not now"]))
+        before = record()
+        self.refused(self.q(["supersede", cap2, "--by", cap, "--why", "x"]), "capability-state")      # declined: history
+        cap3 = self.need("a third need")
+        self.ok(self.q(["supersede", cap3, "--by", cap, "--why", "x"]))
+        before = record()
+        self.refused(self.q(["supersede", cap, "--by", cap3, "--why", "x"]), "capability-state")      # by one that is superseded itself
+        self.assertEqual((record(), len(self.supersede_audits())), (before, 1))
+
+    def test_a_supersession_stopped_before_its_audit_line_is_finished_by_the_same_call_again(self):
+        cap, cap2 = self.need(), self.need("the wider need")
+        args = ["supersede", cap, "--by", cap2, "--why", "covered"]
+        r = self.qd(args, env={"STOP_AT": "supersede-appended"})
+        self.assertEqual(r.returncode, 137, r.stdout + r.stderr)
+        self.assertEqual((self.show(cap)["state"], self.supersede_audits()), ("superseded", []))
+        r = self.q(args + ["--json"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        d = json.loads(r.stdout)
+        self.assertEqual((d["kind"], d["verb"], d["changed"], d["audit_completed"], d["state"]), ("qargi-capability-transition", "supersede", False, True, "superseded"))
+        self.assertEqual(len(self.supersede_audits()), 1)
+        self.refused(self.q(args), "capability-state")
+        self.assertEqual(len(self.supersede_audits()), 1)
+
+    def test_the_document_of_a_supersession(self):
+        cap, cap2 = self.need(), self.need("the wider need")
+        r = self.q(["supersede", cap, "--by", cap2, "--why", "covered", "--json"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        d = json.loads(r.stdout)
+        self.assertEqual((d["verb"], d["state"], d["changed"], d["capability"]["superseded"]["by"]), ("supersede", "superseded", True, cap2))
+        for kind, doc in (("qargi-capability-transition", d), ("qargi-capability", d["capability"])):
+            f = os.path.join(self.t, "doc.json")
+            self.w(f, json.dumps(doc))
+            v = subprocess.run([sys.executable, "-I", os.path.join(LIB, "jsonkind.py"), "validate", kind, f], capture_output=True, text=True)
+            self.assertEqual(v.returncode, 0, v.stdout + v.stderr)
+
+
 class Member(Env):
     """In a member run (the test of `packs member-skills`: QARGI_MEMBER_RUN, or a directory below a run directory) need, interpret, decide, brief,
     close and any verb given --online refuse before anything is read, written or requested; list and show stay open."""
 
     def calls(self, cap):
         return (["need", "a need", "--role", "write"], ["interpret", cap], ["interpret", cap, "--online", "--terms", "weather"], ["decide", cap, "--action", "decline", "--why", "x"],
-                ["brief", cap, "--name", "x", "--kind", "skill"], ["close", cap], ["list", "--online"], ["show", cap, "--online"])
+                ["brief", cap, "--name", "x", "--kind", "skill"], ["close", cap], ["list", "--online"], ["show", cap, "--online"],
+                ["supersede", cap, "--by", "cap-00000000", "--why", "x"])
 
     def check(self, run):
         cap = self.need()

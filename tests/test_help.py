@@ -418,7 +418,7 @@ class Render(unittest.TestCase):
         refused |= set(G.ORIGIN_VERBS)                                     # skill|tool update, and update --set-origin
         capability = set(C.COMMANDS["capability"]["verbs"])
         self.assertTrue(set(G.CAPABILITY_READ) - {""} < capability, "the reading verbs of capability moved")
-        refused |= capability - set(G.CAPABILITY_READ)                    # capability need, interpret, decide, brief and close, and any verb added later
+        refused |= capability - set(G.CAPABILITY_READ)                    # capability need, interpret, decide, brief, close and supersede, and any verb added later
         missing = sorted(v for v in refused if v not in words and v not in self.GUARD_TOPIC_EXEMPT)
         self.assertFalse(missing, "the guard topic does not name %s (add them to the topic, or to GUARD_TOPIC_EXEMPT with a reason)" % missing)
         for area in ("discover", "import", "upgrade", "release", "cloud", "local", "feature", "memory", "marshal", "provider"):
@@ -430,7 +430,7 @@ class Render(unittest.TestCase):
         self.assertIn(G.ARCHIVE, text, "the topic does not name %s, which the guard refuses with packs check" % G.ARCHIVE)
         self.assertIn(G.ONLINE, text)
         self.assertEqual(sorted(G.ORIGIN_VERBS), ["set-origin", "update"])
-        self.assertIn("capability need, interpret, decide, brief and close (list and show read)", flat)
+        self.assertIn("capability need, interpret, decide, brief, close and supersede (list and show read)", flat)
         # the barrier of each runtime (spec 5.3): the hook, the native refusal of the verb and the sandbox, and the places and text the guard protects
         for needle in ("A guard hook, where the adapter installs qargi __guard", "refuse a member's run themselves, on every runtime", "member-lead-verb (exit 2)", "A sandbox holds a member of a runtime that has no hook",
                        "no network", "CONF/packs/.txn and .lock", "STATE/capabilities", "STATE/research (cache, reports, fetch log, quotes)", "STATE/packs", "STATE/backups/checkout",

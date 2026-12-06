@@ -20,6 +20,8 @@ compatible_providers, the tool_list of a tool and the sorted list `exec` of the 
             `update NAME --set-origin` binds it to a fetched tree
   baseline  {files_sha, files: {path: sha256}, exec}: the files as they were fetched; the approved files that differ from it are a local fork
   research  {report: DIGEST}: the research report selected for the import or the update
+  capability  [CAP, ...]: the capabilities an import or update with --capability CAP served (capabilities_with), oldest first, at most
+            CAPABILITIES_MAX; qargi capability close finds the pack by it, whatever became of the audit line that names it
   txn       the transaction that wrote this generation of the pack
   tool_list_endpoint  the endpoint a tool's listing was taken for: a seal or an update keeps the listing only while the endpoint is that one
 
@@ -53,8 +55,13 @@ made against (or the publication had begun), back otherwise, and writes the pend
   packs_txn.py seal KIND NAME [--compat JSON] [--tool-list-file F] [OPTIONS]
   packs_txn.py update KIND NAME [--ref REF | --commit SHA] [--replace-local] [--research D|none] [--capability CAP] [OPTIONS]
   packs_txn.py update KIND NAME --set-origin URL (--ref REF | --commit SHA) [--path SUB] [OPTIONS]
+  packs_txn.py update tool NAME --online [--replace-local] [--research D|none] [--capability CAP] [OPTIONS]
+                                                a tool whose origin is a registry entry: the draft it was imported from read again (confined)
+                                                and taken through the registry entry gate again (update_registry), with the import's plan lines
   packs_txn.py new KIND NAME --compat JSON [OPTIONS]
   packs_txn.py outdated [--project P] [--online] [--json] [OPTIONS]
+                                                with --online each git origin is asked for its ref and each registry origin's entry is
+                                                read again (registry_observation)
   packs_txn.py recover [--held] [OPTIONS]
   packs_txn.py seed-one NAME SHIPPED_DIR --compat JSON --source TEXT --version V --hash H [--held] [OPTIONS]
   packs_txn.py hash PATH --compat JSON          the content hash a new approval of the pack at PATH (no record) stores: the executable files bound
@@ -106,6 +113,7 @@ TEMPLATE_SKILL = "---\nname: %s\ndescription: <when to use this skill, in one or
 TEMPLATE_TOOL = {"name": "NAME", "url": "https://mcp.example.invalid/", "vault_ids": [], "tools": {"read_item": "always_allow"}}
 UNFETCHABLE = ("created", "dir", "authored")     # origin-none: nothing to fetch again
 UNCONFIRMED = ("unknown", "restored")            # origin-unconfirmed: contacted only once --set-origin confirms it
+CAPABILITIES_MAX = 32                            # the capability ids a pack record keeps, the newest
 
 
 def _point(name):
@@ -767,8 +775,9 @@ def research_check(o, verb, name, url=None, endpoint=None, kind=None, path=None,
     bound too: every entry of a skills index shares its repository (research.skill_entry_moved). With --registry-entry (registry: the
     entry read at the gate) the report is of that entry as the gate read it now: its source and entry name, the repository it names (a
     report that names one must name the entry's, there being no git URL to compare with a local draft) and, where both give one, its
-    version; the endpoint is still compared on its own. A report of another entry is refused before any plan. A match prints the report's
-    signals (flags), never its quote text."""
+    version; the endpoint is still compared on its own. A tool without --registry-entry has no entry id, recorded or given, and its server
+    alone cannot tell two entries of that server apart: a report that names an entry is refused for it (entry), and one that names none keeps
+    the server rule. A report of another entry is refused before any plan. A match prints the report's signals (flags), never its quote text."""
     doc = getattr(o, "research_doc", None)
     if not doc:
         return
@@ -792,6 +801,8 @@ def research_check(o, verb, name, url=None, endpoint=None, kind=None, path=None,
             differs.append("remote-url")
     if registry is not None and (ident.get("source"), ident.get("entry")) != (registry["source"], registry["entry"]) and "entry" not in differs:
         differs.append("entry")
+    if registry is None and kind == "tool" and ident.get("entry") and "entry" not in differs:
+        differs.append("entry")             # no entry id to hold the report's to: the gate of --registry-entry ID is what binds one
     if not checked and registry is None and ident.get("entry") != name and "entry" not in differs:
         differs.append("entry")
     if differs:
@@ -808,6 +819,16 @@ def research_check(o, verb, name, url=None, endpoint=None, kind=None, path=None,
 def check_capability(o):
     if o.capability is not None and not CAPABILITY.match(o.capability):
         fail("--capability takes a capability id", 2)
+
+
+def capabilities_with(rec, cap):
+    """The capability field of a record after an import or update that served cap (None: none given): the ids the record holds, of the form of
+    an id, then cap when it is not among them, the newest CAPABILITIES_MAX; None when there are none (the field is left out)."""
+    old = rec.get("capability") if isinstance(rec, dict) else None
+    caps = [c for c in (old if isinstance(old, list) else []) if isinstance(c, str) and CAPABILITY.match(c)]
+    if cap is not None and cap not in caps:
+        caps.append(cap)
+    return caps[-CAPABILITIES_MAX:] or None
 
 
 def compat_given(o):
@@ -991,15 +1012,23 @@ def live_draft(o, verb, src):
         refuse("draft-live-source", [("verb", verb), ("problem", problem)], verb)
 
 
-def registry_gate(o, verb, content):
-    """The gate of --registry-entry ID, on the tool draft at content: the draft rules (lib/tool_lint.py draft_problems) before any request,
-    then the entry read again (research.registry_entry, through lib/research_fetch.py, under online_grant: the member test and the audit
-    line), and its remote URL compared with the draft's endpoint by scheme, host and port (research.same_origin; the path is printed, not
-    compared). Returns the entry; a draft rule, a refused or failed read, an entry that is not listed or another server ends the verb."""
+def registry_origin(entry, draft, base):
+    """The origin record of a tool taken in through the registry gate: the entry as the gate read it, the draft file it was read from, the baseline."""
+    return {"type": "registry", "source": entry["source"], "entry": entry["entry"], "id": entry["id"], "version": entry["version"],
+            "remote_url": entry["remote_url"], "repository": entry["repository"], "fetched": entry["fetched"],
+            "entry_digest": entry["digest"], "draft": draft, "baseline": base}
+
+
+def registry_gate(o, verb, content, ident=None):
+    """The gate of --registry-entry ID (or of ident, the entry of a recorded registry origin that an update reads again), on the tool draft at
+    content: the draft rules (lib/tool_lint.py draft_problems) before any request, then the entry read again (research.registry_entry,
+    through lib/research_fetch.py, under online_grant: the member test and the audit line), and its remote URL compared with the draft's
+    endpoint by scheme, host and port (research.same_origin; the path is printed, not compared). Returns the entry; a draft rule, a refused
+    or failed read, an entry that is not listed or another server ends the verb."""
     import packs_origin as PO
     import research as R
     import research_fetch as RF
-    ident = o.registry_entry
+    ident = o.registry_entry if ident is None else ident
     draft_rules(verb, content)
     endpoint = tool_fields(content)["endpoint"]
     try:
@@ -1010,7 +1039,7 @@ def registry_gate(o, verb, content):
         raise Stop(refuse_rule(e))
     except (RF.StateError, RF.SourcesError) as e:
         fail("%s: %s; nothing was planned" % (verb, e))
-    except LookupError as e:
+    except (LookupError, ValueError) as e:
         fail("%s: %s; nothing was planned" % (verb, e))
     say("registry entry %s: version %s, server %s (read now: %s; entry digest %s)"
         % (ident, ent["version"] or "unknown", ent["remote_url"] or "none", ent["fetched"], ent["digest"][:16]))
@@ -1067,9 +1096,7 @@ def cmd_import(o):
 
     def origin_for(base):
         if entry is not None:            # the identity the gate read, not what the draft says: an edit of the draft cannot change it
-            return {"type": "registry", "source": entry["source"], "entry": entry["entry"], "id": entry["id"], "version": entry["version"],
-                    "remote_url": entry["remote_url"], "repository": entry["repository"], "fetched": entry["fetched"],
-                    "entry_digest": entry["digest"], "draft": os.path.abspath(src), "baseline": base}
+            return registry_origin(entry, os.path.abspath(src), base)
         if res.get("type") == "git":
             return git_origin(res, base)
         return {"type": "dir", "source": os.path.abspath(src), "path": res.get("path") or "", "fetched": now(), "baseline": base}
@@ -1100,7 +1127,7 @@ def import_content(o, kind, verb, content, res, compat, research, srcrec, origin
                    endpoint=tool_fields(content)["endpoint"] if kind == "tool" else None, kind=kind, path=res.get("path") or "", registry=registry)
     rec = new_record({}, source=srcrec, compatible_providers=compat, tool_list=tl, origin=origin,
                      tool_list_endpoint=tool_fields(content)["endpoint"] if tl is not None else None,
-                     research={"report": research} if research else None)
+                     research={"report": research} if research else None, capability=capabilities_with({}, o.capability))
     lib.lock()
     try:
         if taken(lib, name):
@@ -1296,7 +1323,9 @@ def update_refusals(lib, kind, name, verb, o, set_origin=False):
         refuse("origin-unconfirmed", [("verb", verb), ("name", name), ("origin", t)], verb)
     if t == "baseline":
         fail("%s: %s is a pack qargi ships; qargi packs seed updates it" % (verb, name))
-    if t != "git" or not isinstance(rec["origin"].get("url"), str):
+    if t == "registry" and (kind != "tool" or not isinstance(rec["origin"].get("id"), str)):
+        fail("%s: the registry origin of %s names no entry of a tool; nothing was changed" % (verb, name))
+    if t not in ("git", "registry") or (t == "git" and not isinstance(rec["origin"].get("url"), str)):
         fail("%s: an origin of type %s is not updated by this verb; nothing was changed" % (verb, esc(t)))
     fork = fork_files(kind, files_of(p), C.exec_files(p), rec["origin"].get("baseline"))
     if fork and not o.replace_local:
@@ -1453,6 +1482,11 @@ def cmd_update(o):
     finally:
         lib.unlock()
     origin = oldrec["origin"]
+    if origin.get("type") == "registry":
+        return update_registry(o, lib, kind, name, verb, old, origin, oldp, oldrec, research)
+    if o.online:
+        fail("%s: --online goes with the update of a tool whose origin is a registry entry (its gate reads the entry again); %s %s has a git "
+             "origin, which is fetched without it" % (verb, kind, name), 2)
     ref = o.ref if o.ref else (None if o.commit else origin.get("ref"))
     if not o.commit and not ref and not origin.get("ref") and origin.get("commit"):
         fail("%s: %s is pinned to commit %s; give --ref REF or --commit SHA" % (verb, name, origin["commit"]), 2)
@@ -1461,6 +1495,57 @@ def cmd_update(o):
     stage, res = acquire(o, verb, name, url=origin["url"], ref=ref, commit=o.commit, path=origin.get("path") or "")
     content = content_of(kind, stage, res, verb)
     _point("acquired")
+    base = baseline_of(res.get("files") or {}, res.get("exec") or [])
+    neworigin = dict(origin)
+    neworigin.update(git_origin(res, base))
+    if not o.ref and not o.commit:
+        neworigin["ref"] = origin.get("ref")
+    return update_apply(o, lib, kind, name, verb, old, origin, oldp, oldrec, content, research, neworigin,
+                        at_origin=res["commit"] == origin.get("commit"),
+                        nothing="nothing to update: %s %s is at commit %s of its origin, with the same content" % (kind, name, res["commit"]),
+                        source="%s@%s%s" % (res["url"], res["commit"], " path %s" % res["path"] if res.get("path") else ""),
+                        origin_line="origin: %s ref %s (%s) commit %s -> %s" % (esc(origin["url"]), esc(neworigin.get("ref") or "none"),
+                                                                               esc(res.get("ref_kind") or "commit"), esc(origin.get("commit") or "none"), res["commit"]),
+                        detail="%s commit %s" % (name, res["commit"]), done="to commit %s" % res["commit"],
+                        research_args={"url": res["url"], "path": res.get("path") or ""})
+
+
+def update_registry(o, lib, kind, name, verb, old, origin, oldp, oldrec, research):
+    """The update of a tool whose origin is a registry entry (imported with --registry-entry ID --online): the draft file it was imported
+    from is read again, confined, and goes through the gate of the import again (the draft rules, the entry read again with --online, its
+    server compared with the draft's endpoint); the plan binds the entry as the import's does, and the review and the diff are the git
+    origin's."""
+    if o.ref or o.commit:
+        fail("%s: %s %s comes from the registry entry %s: --ref and --commit go with a git origin" % (verb, kind, name, esc(origin["id"])), 2)
+    if not o.online:
+        refuse("research-online-needed", [("verb", verb)], verb)
+    draft = origin.get("draft")
+    if not isinstance(draft, str) or not os.path.isabs(draft) or not os.path.isfile(draft):
+        fail("%s: the draft %s that %s %s was imported from is not there; nothing was changed (qargi discover install %s --online writes one)"
+             % (verb, esc(draft if isinstance(draft, str) else "(not recorded)"), kind, name, esc(origin["id"])))
+    live_draft(o, verb, draft)                   # a member's draft comes from its run, never from a working copy
+    stage, res = acquire(o, verb, name, source=draft)
+    content = content_of(kind, stage, res, verb)
+    entry = registry_gate(o, verb, content, origin["id"])
+    _point("acquired")
+    neworigin = dict(origin)
+    neworigin.update(registry_origin(entry, draft, baseline_of(res.get("files") or {}, res.get("exec") or [])))
+    return update_apply(o, lib, kind, name, verb, old, origin, oldp, oldrec, content, research, neworigin,
+                        at_origin=entry["digest"] == origin.get("entry_digest"),
+                        nothing="nothing to update: %s %s is at version %s of its entry %s, with the same content" % (
+                            kind, name, entry["version"] or "unknown", entry["id"]),
+                        source=draft,
+                        origin_line="origin: registry entry %s version %s -> %s (entry digest %s -> %s)" % (
+                            esc(origin["id"]), esc(origin.get("version") or "unknown"), entry["version"] or "unknown",
+                            esc((origin.get("entry_digest") or "none")[:16]), entry["digest"][:16]),
+                        detail="%s entry %s version %s" % (name, entry["id"], entry["version"] or "unknown"),
+                        done="to version %s of its entry" % (entry["version"] or "unknown"), registry=entry)
+
+
+def update_apply(o, lib, kind, name, verb, old, origin, oldp, oldrec, content, research, neworigin, at_origin, nothing, source, origin_line,
+                 detail, done, registry=None, research_args=None):
+    """Under the lock: the library is judged again (it must be the generation the update was planned against), then the new content is
+    reviewed, diffed, planned and, with the token and the owner's words, published. at_origin: the origin gave what the record holds."""
     lib.lock()
     try:
         p, rec, now_old, fork = update_refusals(lib, kind, name, verb, o)
@@ -1468,21 +1553,15 @@ def cmd_update(o):
         if moved:                            # the library moved while the origin was fetched: this is no longer the update that was planned
             refuse("plan-stale", [("verb", verb), ("moved", ",".join(moved))], verb)
         same = files_of(content) == files_of(oldp) if kind == "skill" else list(files_of(content).values()) == list(files_of(oldp).values())
-        if res["commit"] == origin.get("commit") and same and C.exec_files(content) == C.exec_files(oldp):
-            say("nothing to update: %s %s is at commit %s of its origin, with the same content" % (kind, name, res["commit"]))
+        if at_origin and same and C.exec_files(content) == C.exec_files(oldp):
+            say(nothing)
             nothing_out(o, verb)
             return 0
-        research_check(o, verb, name, url=res["url"], endpoint=tool_fields(content)["endpoint"] if kind == "tool" else None, kind=kind,
-                       path=res.get("path") or "")
-        files = res.get("files") or {}
-        base = baseline_of(files, res.get("exec") or [])
-        neworigin = dict(origin)
-        neworigin.update(git_origin(res, base))
-        if not o.ref and not o.commit:
-            neworigin["ref"] = origin.get("ref")
+        research_check(o, verb, name, endpoint=tool_fields(content)["endpoint"] if kind == "tool" else None, kind=kind, registry=registry,
+                       **(research_args or {}))
         tl, tle, dropped = listing_for(o, kind, oldrec, content)
-        rec2 = new_record(oldrec, source="%s@%s%s" % (res["url"], res["commit"], " path %s" % res["path"] if res.get("path") else ""), origin=neworigin,
-                          research={"report": research} if research else None, tool_list=tl, tool_list_endpoint=tle)
+        rec2 = new_record(oldrec, source=source, origin=neworigin, research={"report": research} if research else None, tool_list=tl, tool_list_endpoint=tle,
+                          capability=capabilities_with(oldrec, o.capability))
         work = private_dir("qargi-packs-plan.")
         o.cleanup.append(work)
         try:
@@ -1490,8 +1569,7 @@ def cmd_update(o):
         except NotPlain as e:
             fail("%s: the staged source holds %s; nothing was changed" % (verb, e))
         say("== update of %s %s" % (kind, name))
-        say("origin: %s ref %s (%s) commit %s -> %s" % (esc(origin["url"]), esc(neworigin.get("ref") or "none"), esc(res.get("ref_kind") or "commit"),
-                                                     esc(origin.get("commit") or "none"), res["commit"]))
+        say(origin_line)
         if fork:
             say("local changes replaced (--replace-local): %s" % ", ".join(esc(f) for f in fork))
         changes = file_changes(kind, oldp, g.path)
@@ -1508,7 +1586,7 @@ def cmd_update(o):
             sys.stderr.write("refused: the new content fails its review; nothing was changed\n")
             raise Stop(1)
         diff = text_diff(oldp, g.path, kind)
-        plan = plan_for(o, "update", verb, g, True, old, neworigin, research, replace_local=bool(o.replace_local), old_origin=origin)
+        plan = plan_for(o, "update", verb, g, True, old, neworigin, research, replace_local=bool(o.replace_local), old_origin=origin, registry=registry)
         if len(diff) > DIFF_MAX:
             where = kept_for_reading(lib, plan.token, g.path, verb)
             say("diff: %d lines, more than %d: not printed; the new content is kept for reading at %s until the plan is applied or expires" % (len(diff), DIFF_MAX, esc(where)))
@@ -1520,15 +1598,15 @@ def cmd_update(o):
         if not plan.gate():
             return 0
         it, where = start(lib, kind, name, True, old, "%s-update" % kind,
-                          "%s commit %s token %s%s%s" % (name, res["commit"], plan.token, " research %s" % research if research else "",
-                                                       " capability %s" % o.capability if o.capability else ""), o)
+                          "%s token %s%s%s" % (detail, plan.token, " research %s" % research if research else "",
+                                               " capability %s" % o.capability if o.capability else ""), o)
         g2 = Gen(where, kind, name, content, rec2, txn=it["id"])
         if g2.hash != g.hash:
             refuse("plan-stale", [("verb", verb), ("moved", "new-content"), ("token", plan.token)], verb)
         it["new"] = g2.hash
         transact(lib, where, it)
         drop_staged(lib, os.path.basename(g.path))
-        say("updated %s %s to commit %s (content %s); its links are kept" % (kind, name, res["commit"], g2.hash))
+        say("updated %s %s %s (content %s); its links are kept" % (kind, name, done, g2.hash))
         follow_ups(lib, kind, name)
         return 0
     finally:
@@ -1808,7 +1886,7 @@ def local_state(lib, kind, name):
     if t in UNCONFIRMED:
         hint = rec.get("source")
         return "origin-unknown", "confirm it with qargi %s update %s --set-origin URL --ref REF%s" % (kind, name, " (source hint: %s)" % esc(hint) if hint else "")
-    if t != "git":
+    if t != "git" and not (t == "registry" and kind == "tool" and isinstance(rec["origin"].get("id"), str)):
         return "origin-%s" % ("none" if t in UNFETCHABLE else t), "origin %s: nothing to fetch again" % esc(t)
     fork = fork_files(kind, files_of(p), C.exec_files(p), rec["origin"].get("baseline"))
     if fork:
@@ -1816,10 +1894,40 @@ def local_state(lib, kind, name):
     return None, rec["origin"]
 
 
+def observed_keys(origin):
+    """What an observation of the origin is made of: of a git origin its URL, ref and local commit; of a registry origin its entry, the version
+    and the digest of the entry's identity the record holds."""
+    return ("id", "version", "entry_digest") if origin.get("type") == "registry" else ("url", "ref", "commit")
+
+
 def observed_for(r, origin):
-    """True when the stored observation r was made of this origin: the same URL, ref and local commit (an origin set or updated since makes
-    it say nothing of the pack)."""
-    return isinstance(r, dict) and all(r.get(k) == origin.get(k) for k in ("url", "ref", "commit"))
+    """True when the stored observation r was made of this origin: the same values of observed_keys (an origin set or updated since makes it
+    say nothing of the pack)."""
+    return isinstance(r, dict) and all(r.get(k) == origin.get(k) for k in observed_keys(origin))
+
+
+def registry_observation(o, verb, kind, name, origin):
+    """The observation of a registry origin, online: the entry read again through lib/research.py (its source's entry page, by the one
+    fetcher, under online_grant), its digest compared with the one the record holds. current, behind (with the version now), ref-gone (the
+    registry lists no such entry), origin-unreachable or origin-refused (the rule that stopped the read)."""
+    import packs_origin as PO
+    import research as R
+    import research_fetch as RF
+    obs = {k: origin.get(k) for k in observed_keys(origin)}
+    try:
+        grant = RF.online_grant(verb, "%s entry=%s start" % (verb, origin["id"]))
+        ent = R.registry_entry(origin["id"], grant=grant, verb=verb, transport=o.transport)
+    except PO.Refused as e:
+        return dict(obs, state="origin-unreachable" if e.code == "research-source-unreachable" else "origin-refused", detail=e.code)
+    except LookupError:
+        return dict(obs, state="ref-gone", detail="the registry lists no entry %s" % esc(origin["id"]))
+    except (ValueError, RF.StateError, RF.SourcesError) as e:
+        return dict(obs, state="origin-refused", detail=esc(str(e))[:200])
+    if ent["digest"] == origin.get("entry_digest"):
+        return dict(obs, state="current", detail="entry %s version %s" % (ent["id"], ent["version"] or "unknown"))
+    return dict(obs, state="behind", remote=ent["version"],
+                detail="entry %s version %s -> %s (qargi %s update %s --online)" % (ent["id"], esc(origin.get("version") or "unknown"),
+                                                                                  ent["version"] or "unknown", kind, name))
 
 
 def age_of(when):
@@ -1831,8 +1939,9 @@ def age_of(when):
 
 def cmd_outdated(o):
     """Each pack's state against its origin. Online (--online, audited) each confirmed git origin of the packs (of PROJECT, when it is given)
-    is asked for its ref, and each observation is kept in STATE/packs/origin-check.json with the URL, ref and local commit it was made of
-    and its own time; the others are kept as they were. Offline the last observation is shown with its age, and only while the pack's origin
+    is asked for its ref, and the registry entry of each tool imported with --registry-entry is read again (registry_observation); each
+    observation is kept in STATE/packs/origin-check.json with what it was made of (observed_keys) and its own time; the others are kept as
+    they were. Offline the last observation is shown with its age, and only while the pack's origin
     is still the one it was made of; otherwise the pack is `not-checked`."""
     verb = "packs outdated"
     if o.online:
@@ -1858,6 +1967,9 @@ def cmd_outdated(o):
                 continue
             if st == "local-fork":
                 origin = record(lib.item(kind, name))["origin"]
+            if origin.get("type") == "registry":
+                checked["%s:%s" % (kind, name)] = dict(registry_observation(o, verb, kind, name, origin), checked_at=now())
+                continue
             obs = {"url": origin.get("url"), "ref": origin.get("ref"), "commit": origin.get("commit"), "checked_at": now()}
             ref = origin.get("ref")
             if not ref:

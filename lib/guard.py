@@ -103,7 +103,7 @@ and, with --push, pushes it) and `qargi release step` (it marks a project's afte
 lib/release.sh and lib/release_sign.py; the other release verbs stay allowed (they need a plan token and approval of their own).
 Changelog: `qargi changelog renumber` without --check (it rewrites the changelog of a work tree) is the lead's, found like the skill verbs, also through
 lib/changelog.sh and lib/changelog_numbers.py and when a word is held in a variable; `renumber --check` only reads and stays allowed.
-Capabilities, research and pack origins: `qargi capability need|interpret|decide|brief|close` (they record or decide a need in the lead's records, with an audit
+Capabilities, research and pack origins: `qargi capability need|interpret|decide|brief|close|supersede` (they record or decide a need in the lead's records, with an audit
 line) are the lead's, found like the skill verbs, also through lib/capability.py, as a verb held in a variable (capability is an area whose built verb is refused)
 and through xargs; `capability list|show` only read and stay allowed. Research is the lead's in every spelling: `qargi research`, `qargi discover research`,
 lib/research.py and lib/research_fetch.py in any use. Any qargi verb given --online (also --online=VALUE, and abbreviated down to --o) reaches outside hosts and
@@ -566,7 +566,7 @@ MEMORY_READ = ("tiers", "check", "get", "lint")
 PROVIDER_READ = ("", "list", "show", "effective", "require-barrier", "skills-dirs", "of", "layout", "require-skills", "launch", "addenda", "notes", "model", "runtimes", "reads-warning")   # the provider verbs that only read; the rest, and any verb added later, change the definitions or run code (check, adapter-run)
 BUILT_VERB_AREAS = {"skill", "tool", "packs", "discover", "project", "local", "cloud", "memory", "review", "capability"}   # a verb the shell builds in these is refused: one of the verbs that change something may be what it builds
 ORIGIN_VERBS = ("update", "set-origin")                       # the skill|tool verbs that change a library pack from its origin (update, update --set-origin), refused beside SKILL_VERBS
-CAPABILITY_READ = ("", "list", "show")                        # the capability verbs that only read; need, interpret, decide, brief, close and any verb added later record or decide a need
+CAPABILITY_READ = ("", "list", "show")                        # the capability verbs that only read; need, interpret, decide, brief, close, supersede and any verb added later record or decide a need
 ONLINE = "--online"                                           # the option that lets a verb reach outside hosts: refused in any qargi verb, also abbreviated (--onl) or with a value
 ONLINE_OPEN = {("discover", "search"), ("discover", "show"), ("packs", "outdated")}   # the open verbs that take it: a word the guard cannot read, or xargs, could bring it
 ARCHIVE = "--archive-unmanaged"                               # packs check with it plans and moves a checkout's unmanaged files (packs_audit.py archive-plan|archive-apply)
@@ -7305,7 +7305,7 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         return OwnReason("qargi %s fetches from outside hosts and writes the lead's research records (STATE/research), and is the lead's to run; report in your task "
                          "output what you need researched" % ("research" if area == "research" else "discover research"))
     if area == "capability" and (via_xargs or verb not in CAPABILITY_READ):
-        # need, interpret, decide, brief and close record or decide a need in the lead's records, with an audit line; list and show only read. Through xargs the
+        # need, interpret, decide, brief, close and supersede record or decide a need in the lead's records, with an audit line; list and show only read. Through xargs the
         # verb, or --online, comes from the standard input
         return OwnReason("qargi capability %s records or decides a capability need in the lead's records (STATE/capabilities) and is the lead's to run (qargi capability "
                          "list and show only read and are allowed, but not through xargs); state the need in your task output" % (verb or "(no verb)"))

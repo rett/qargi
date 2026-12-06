@@ -26,6 +26,8 @@
 #   packs.sh skill|tool show    NAME
 #   packs.sh skill|tool seal    NAME [--compatible LIST] [--plan TOKEN --approved "..."]    approve the current content (after you edited it)
 #   packs.sh skill|tool update  NAME [--ref REF | --commit SHA] [--replace-local] [--research DIGEST|none] [--capability CAP] [--plan TOKEN --approved "..."]
+#   packs.sh tool update        NAME --online [--replace-local] [--research DIGEST|none] [--capability CAP] [--plan TOKEN --approved "..."]
+#                               a tool whose origin is a registry entry: its draft read again through the gate of --registry-entry (the entry read again)
 #   packs.sh skill|tool update  NAME --set-origin URL (--ref REF | --commit SHA) [--path SUB] [--plan TOKEN --approved "..."]
 #                               (import, seal and update take --plan-out FILE: the token as JSON in a file of a private directory)
 #   packs.sh tool import|seal   ... --tool-list FILE    judge the pack's tools by the server's own tool listing too (below)
@@ -39,7 +41,8 @@
 #   packs.sh packs render PROJECT ROLE OUTDIR        (provisioning)
 #   packs.sh packs load [NAME] --role R [--project P]   what the role has enabled, or one pack's text, from its verified generation in STATE/packs/verified
 #                                                       (which it writes; a member's run is refused)
-#   packs.sh packs apply INSTANCE --asked "..." [--plan TOKEN --approved "..."]   (existing cloud agent)
+#   packs.sh packs apply INSTANCE --asked "..." [--plan TOKEN --approved "..."]   (existing cloud agent; once applied, the apply record
+#                               STATE/packs/applied/INSTANCE.json names each pack it gave with its approved hash)
 #   packs.sh packs apply --target T PROJECT [--plan TOKEN --approved "..."]   render for a local session of the project's runtime
 #   packs.sh packs check --target T PROJECT                                  drift of that render, then the skills a session would load (read only)
 #   packs.sh packs check PROJECT [--json | --archive-unmanaged [--plan TOKEN --approved "..."]]   the places the runtimes read in the checkout (lib/packs_audit.py
@@ -191,8 +194,8 @@ esac
   packs:check) [ -z "$TARGET$ARCHIVE" ] || usage_die "--json goes with qargi packs check PROJECT, without --target or --archive-unmanaged (the listing of the checkout is the document)";;
   *) usage_die "--json goes with qargi packs outdated, qargi packs check PROJECT and qargi skill lint DIR";;
 esac
-[ -z "$ONLINE" ] || [ "$KIND:$VERB" = packs:outdated ] || { [ "$KIND:$VERB" = tool:import ] && [ -n "$REGISTRY_ENTRY" ]; } \
-  || usage_die "--online goes with qargi packs outdated and qargi tool import FILE --registry-entry ID"
+[ -z "$ONLINE" ] || [ "$KIND:$VERB" = packs:outdated ] || [ "$KIND:$VERB" = tool:update ] || { [ "$KIND:$VERB" = tool:import ] && [ -n "$REGISTRY_ENTRY" ]; } \
+  || usage_die "--online goes with qargi packs outdated, qargi tool update NAME (a registry origin) and qargi tool import FILE --registry-entry ID"
 [ -z "$ARCHIVE" ] || [ "$KIND:$VERB" = packs:check ] || usage_die "--archive-unmanaged goes with qargi packs check PROJECT"
 # txn VERB ARGS...: lib/packs_txn.py with the library, the state, and the plan, the words, the request and --plan-out of this call
 txn() {
@@ -587,13 +590,16 @@ if [ "$KIND" = packs ]; then
       txn outdated ${ARGS[0]:+--project "${ARGS[0]}"} ${ONLINE:+--online} ${JSON_OUT:+--json}; exit $?;;
     render)
       PRJ=${ARGS[0]:-}; ROL=${ARGS[1]:-}; OUT=${ARGS[2]:-}; [ -n "$OUT" ] || usage_die "render needs PROJECT ROLE OUTDIR"
-      rm -rf "$OUT"; mkdir -p "$OUT/skills"; : > "$OUT/custom_skills.txt"; echo '[]' > "$OUT/mcp.json"
+      rm -rf "$OUT"; mkdir -p "$OUT/skills"; : > "$OUT/custom_skills.txt"; echo '[]' > "$OUT/mcp.json"; : > "$OUT/packs.tsv"
       compat_filter "$PRJ" "$ROL" cloud; skip_say "note: " >&2   # the cloud render is for the project's cloud provider
       # each pack is rendered from its verified generation (packs_txn.py snapshot: a copy read once, whose approval is present and matches and
       # whose review passes, published only then): a change of the library after the check reaches nothing
       for e in ${CP_OK[@]+"${CP_OK[@]}"}; do
         k=${e%%:*}; n=${e#*:}
         SNAP=$(python3 -I "$TXNPY" snapshot "$k" "$n" --packs "$PACKS" --state "$DA_STATE" --verb "packs render") || exit $?
+        # each pack with the approved hash of the generation rendered, for the apply record of packs apply (qargi capability close reads it)
+        if [ "$k" = skill ]; then h=$(jq -r '.sha256 // ""' "$SNAP/$n/.pack.json"); else h=$(jq -r '.sha256 // ""' "$SNAP/$n.pack.json"); fi
+        printf '%s\t%s\t%s\n' "$k" "$n" "$h" >> "$OUT/packs.tsv"
         if [ "$k" = skill ]; then cp -r "$SNAP/$n" "$OUT/skills/$n"; rm -f "$OUT/skills/$n/.pack.json"; echo "$n" >> "$OUT/custom_skills.txt"
         else jq -c --slurpfile t "$SNAP/$n.json" '. + $t' "$OUT/mcp.json" > "$OUT/mcp.json.tmp" && mv "$OUT/mcp.json.tmp" "$OUT/mcp.json"; fi
       done
@@ -781,6 +787,13 @@ if [ "$KIND" = packs ]; then
       ant beta:deployments update --deployment-id "$did" --agent "$aid" </dev/null >/dev/null 2>&1 || die "agent updated but re-pointing the deployment failed"
       nv=$(ant beta:deployments retrieve --deployment-id "$did" </dev/null 2>/dev/null | jq .agent.version)
       json_update "$REG" '.[$n].agent.version_pinned = $v' --arg n "$INST" --argjson v "$nv"
+      # the apply record: what this apply gave the instance, each pack with the approved hash it was rendered from (STATE/packs/applied/INSTANCE.json,
+      # mode 600, written beside itself and renamed over); qargi capability close reads it for the delivery of the cloud surface
+      AP=$DA_STATE/packs/applied; mkdir -p "$AP" && chmod 700 "$AP"
+      ( umask 077; jq -R -s --arg i "$INST" --arg p "$PROJECT" --arg r "$ROLE" --arg a "$aid" --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson v "${nv:-null}" \
+          '{schema: 1, instance: $i, project: $p, role: $r, agent: $a, version: $v, at: $t,
+            packs: (split("\n") | map(select(length > 0) | split("\t") | {kind: .[0], name: .[1], sha256: .[2]}))}' "$W/out/packs.tsv" > "$AP/.$INST.json.tmp" \
+        && mv -f "$AP/.$INST.json.tmp" "$AP/$INST.json" ) || echo "note: the apply record $AP/$INST.json could not be written; capability close reads the cloud delivery as unknown" >&2
       echo "applied; the deployment now pins agent v$nv";;
     *) usage_die "usage: packs.sh packs render|load|apply|link|unlink|check|seed|outdated ...";;
   esac
@@ -828,10 +841,12 @@ case "$VERB" in
       + (if $o.commit then " commit " + ($o.commit | tostring) else "" end) + (if ($o.path // "") != "" then " path " + ($o.path | tostring) else "" end)
       + (if $o.type == "registry" then " entry " + (($o.id // "?") | tostring) + " remote " + (($o.remote_url // "none") | tostring) else "" end) end' "$(record_of "$P")" 2>/dev/null \
       | python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import packs_check as C; sys.stdout.write("".join(C.esc(l.rstrip("\n")) + "\n" for l in sys.stdin))' "$(dirname "$(readlink -f "$0")")"
-    # the last origin check only while it was made of the origin the pack has now (its URL, ref and commit), as packs outdated reports it
+    # the last origin check only while it was made of the origin the pack has now (its URL, ref and commit; of a registry origin its entry, version and
+    # entry digest), as packs outdated reports it
     jq -r --arg k "$KIND:$NAME" --slurpfile r "$(record_of "$P")" '(.packs[$k] // null) as $c | ($r[0].origin // {}) as $o
+      | (if $o.type == "registry" then ["id", "version", "entry_digest"] else ["url", "ref", "commit"] end) as $keys
       | if $c == null or ($c | type) != "object" then empty
-        elif $c.url == $o.url and $c.ref == $o.ref and $c.commit == $o.commit then "last origin check: \($c.state) \($c.detail // "") (checked \($c.checked_at // "at a time not recorded"))"
+        elif all($keys[]; . as $x | $c[$x] == $o[$x]) then "last origin check: \($c.state) \($c.detail // "") (checked \($c.checked_at // "at a time not recorded"))"
         else "last origin check: none of this origin (the last one was made of another origin)" end' "$DA_STATE/packs/origin-check.json" 2>/dev/null \
       | python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import packs_check as C; sys.stdout.write("".join(C.esc(l.rstrip("\n")) + "\n" for l in sys.stdin))' "$(dirname "$(readlink -f "$0")")" || true
     jq -r --arg k "$KIND:$NAME" '.links[] | select(.pack==$k) | "link: " + tostring' "$LINKS"; review "$KIND" "$P" || true;;
@@ -847,7 +862,8 @@ case "$VERB" in
     NAME=${ARGS[0]:-}; valid_slug "$NAME" || usage_die "update needs a NAME: qargi $KIND update NAME [--ref REF | --commit SHA] [--replace-local] or update NAME --set-origin URL (--ref REF | --commit SHA)"
     [ -z "$SUBPATH" ] || [ -n "$SET_ORIGIN" ] || usage_die "--path goes with --set-origin (an update keeps the path of its origin)"
     txn update "$KIND" "$NAME" ${REF:+--ref "$REF"} ${COMMIT:+--commit "$COMMIT"} ${REPLACE_LOCAL:+--replace-local} ${RESEARCH:+--research "$RESEARCH"} \
-      ${CAPABILITY:+--capability "$CAPABILITY"} ${SET_ORIGIN:+--set-origin "$SET_ORIGIN"} ${SUBPATH:+--path "$SUBPATH"} ${TOOL_LIST:+--tool-list-file "$TOOL_LIST"}
+      ${CAPABILITY:+--capability "$CAPABILITY"} ${SET_ORIGIN:+--set-origin "$SET_ORIGIN"} ${SUBPATH:+--path "$SUBPATH"} ${TOOL_LIST:+--tool-list-file "$TOOL_LIST"} \
+      ${ONLINE:+--online}
     exit $?;;
   link|unlink)
     NAME=${ARGS[0]:-}; P=$(item_path "$KIND" "$NAME"); [ -e "$P" ] || die "no such $KIND in the library"

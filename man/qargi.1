@@ -45,7 +45,7 @@ It refuses verbs that change shared state: skill and tool new, import, seal, rem
 .PP
 Which barrier holds depends on the runtime (qargi provider show RUNTIME). A guard hook, where the adapter installs qargi __guard, holds everything below. The verbs that change the pack library, its links, a render or a checkout, and any verb given \-\-online, also refuse a member's run themselves, on every runtime with or without a hook: before any plan, request or write they end with member\-lead\-verb (exit 2), and QARGI_NESTED stands in for no token of them. A sandbox holds a member of a runtime that has no hook (a Codex member): its writes go only to its clone, its .git, OUT and TMP and it has no network, so what is listed here is held by that denial, not by a guard.
 .PP
-Of capabilities, research and pack origins it refuses capability need, interpret, decide, brief and close (list and show read); research and discover research; skill and tool update, also with \-\-set\-origin; packs check with \-\-archive\-unmanaged; and any verb given \-\-online, also abbreviated or with a value (discover search, discover show and packs outdated are open without it, but not with a word the guard cannot read or through xargs). Run by name it refuses lib/capability.py (but for list and show), research.py, research_fetch.py, packs_origin.py, packs_txn.py, packs_run_draft.py, checkout_exclude.py and packs_audit.py archive\-plan and archive\-apply. skill lint, tool lint, capability list and show, packs outdated without \-\-online and packs_audit.py inventory stay open.
+Of capabilities, research and pack origins it refuses capability need, interpret, decide, brief, close and supersede (list and show read); research and discover research; skill and tool update, also with \-\-set\-origin; packs check with \-\-archive\-unmanaged; and any verb given \-\-online, also abbreviated or with a value (discover search, discover show and packs outdated are open without it, but not with a word the guard cannot read or through xargs). Run by name it refuses lib/capability.py (but for list and show), research.py, research_fetch.py, packs_origin.py, packs_txn.py, packs_run_draft.py, checkout_exclude.py and packs_audit.py archive\-plan and archive\-apply. skill lint, tool lint, capability list and show, packs outdated without \-\-online and packs_audit.py inventory stay open.
 .PP
 It refuses writes in CONF/packs/.txn and .lock (the library's transaction), STATE/capabilities, STATE/research (cache, reports, fetch log, quotes), STATE/packs (origin check, verified copies) and STATE/backups/checkout. A member is never handed research quote text: a read of STATE/research/quotes, reports or cache (the Read tool, Grep, a command that names a file there, or a search that starts at or above those directories) is refused as a read of the signing key is; ls, stat, test and cd stay allowed, and so does research/fetch.log. Ask the lead for signals, flags and counts, never for the text.
 .PP
@@ -1493,7 +1493,7 @@ the stored research report that goes with the plan (its full 64\-digit digest; q
 .RS
 .TP
 .BI "\-\-capability " "CAP"
-the capability this serves (an id of qargi capability list): it is written into the audit line, and qargi capability close looks at the pack.
+the capability this serves (an id of qargi capability list): it is written into the audit line and into the pack's record, and qargi capability close looks at the pack.
 .RE
 .RS
 .TP
@@ -1557,7 +1557,8 @@ Take a newer commit of a pack's origin, or record where a pack comes from.
 .br
 Fetches the pack's confirmed origin again (the confined acquisition of qargi skill import), prints what changed (a diff of the text files, scripts first; a review line that is new is marked) and a plan token that covers the old approval, the old origin, the new commit and content, the report and the replace intent; a diff of more than 400 lines is not printed, and the new content is kept for reading in a private directory it names until the plan is applied or expires. With \-\-plan and \-\-approved it replaces the pack as one transaction under the library's lock: the plan is made again from the library as it is, so an apply whose old approval moved is refused as plan\-stale, and an interrupted one is completed or rolled back by the next verb that takes the lock. Nothing is linked or rendered by it. When the origin holds the same commit and content it says so and plans nothing.
 It refuses, before anything is fetched: a pack whose content differs from its approval (library\-drift, library\-unapproved); a pack with no origin to fetch (origin\-none: created here, copied from a directory or authored from a run) or whose origin was never confirmed (origin\-unconfirmed: a record made before origins were recorded, shown as origin unknown, or one restored by qargi import, shown as restored); a pack that qargi ships (qargi packs seed updates those); and a local fork, unless \-\-replace\-local is given (library\-local\-fork).
-With \-\-set\-origin URL (and \-\-ref REF or \-\-commit SHA, and \-\-path SUB where the pack lies in a subdirectory) nothing is replaced: the origin is fetched, compared with the pack, and recorded as the pack's origin with the fetched files as its baseline; the plan says whether the pack matches that tree or is a local fork of it, and its content and approval stay as they were. This is how a pack of unknown origin becomes one that update and packs outdated can follow. Both forms are the lead's: a member's run is refused (member\-lead\-verb, exit 2) before anything is read or fetched, and the guard refuses them too.
+With \-\-set\-origin URL (and \-\-ref REF or \-\-commit SHA, and \-\-path SUB where the pack lies in a subdirectory) nothing is replaced: the origin is fetched, compared with the pack, and recorded as the pack's origin with the fetched files as its baseline; the plan says whether the pack matches that tree or is a local fork of it, and its content and approval stay as they were. This is how a pack of unknown origin becomes one that update and packs outdated can follow.
+A tool imported with \-\-registry\-entry ID \-\-online has a registry origin: qargi tool update NAME \-\-online reads the draft file it was imported from again (confined, as at the import) and takes it through the gate of the import again: the draft rules, the entry read again, its server compared with the draft's endpoint (research\-entry\-mismatch otherwise). The plan binds the entry's id, version and digest as the import's does, so an entry that moves before the apply makes it plan\-stale, and the diff and the review are shown as for a git origin; \-\-ref and \-\-commit go with a git origin only. Both forms are the lead's: a member's run is refused (member\-lead\-verb, exit 2) before anything is read or fetched, and the guard refuses them too.
 .RS
 .TP
 .BI "\-\-ref " "REF"
@@ -1581,7 +1582,7 @@ the stored research report that goes with the plan (its full 64\-digit digest; q
 .RS
 .TP
 .BI "\-\-capability " "CAP"
-the capability this serves (an id of qargi capability list): it is written into the audit line, and qargi capability close looks at the pack.
+the capability this serves (an id of qargi capability list): it is written into the audit line and into the pack's record, and qargi capability close looks at the pack.
 .RE
 .RS
 .TP
@@ -1592,6 +1593,11 @@ do not update: record that the pack comes from this https git URL, at \-\-ref or
 .TP
 .BI "\-\-path " "SUB"
 with \-\-set\-origin: the subdirectory of the origin that holds the pack.
+.RE
+.RS
+.TP
+.B \-\-online
+a tool whose origin is a registry entry (imported with \-\-registry\-entry ID): read the entry again, which it needs (research\-online\-needed without it); refused for a git origin (exit 2) and for a skill.
 .RE
 .RS
 .TP
@@ -1769,7 +1775,7 @@ the providers the pack works with: runtime or family names, comma separated, or 
 .BI "import " "[SOURCE]"
 Import a pack from a directory, file or pinned git URL, after a review (a top\-level .pack.json in the source is qargi's own record: ignored, not copied).
 .br
-SOURCE is an https URL of a git repository (userinfo, a query, a scheme other than https, a ref that starts with \- and a path with .. are refused before any process starts) or a local directory (a file for a tool). It is acquired confined, from the one ref or commit: no checkout, no hook, no filter and no configuration of the host is used; a tree with a symbolic link, a gitlink or an oversize listing is refused before a blob is read. The origin (URL, ref, commit, path, tree) is recorded with the pack, outside its content hash, and what was fetched is the baseline that a later edit is a local fork of. The review, the plan token and the owner's words are those of any import: the plan changes with the name, the origin, the ref, the path, the commit, the report and the content. A member's run is refused (member\-lead\-verb, exit 2) before anything is planned or fetched, on every runtime. A member's draft is never read from a working copy: a SOURCE or \-\-path with a .qargi\-drafts component, or a local SOURCE in or at a run directory that the lead's registry of runs names (a link to one too), is refused before anything is read (exit 1, code draft\-live\-source); take it in with \-\-from\-run RUN. A skill with scripts planned with a research report (\-\-research) that has a flag keeps the exact content acquired readable at a private path the review names (STATE/packs/staged/TOKEN/NAME) until the plan is applied or expires; a new plan of the pack replaces it. With \-\-from\-run RUN and no SOURCE it takes a member's draft: \-\-path .qargi\-drafts/skills/NAME (a skill) or .qargi\-drafts/tools/NAME.tool.json (a tool, with the server's tool listing beside it as NAME.tools\-list.json when the draft has one). The run must be in the lead's registry, verified, and applied by qargi review apply with its apply record done (refused otherwise, exit 1, code draft\-run\-unverified naming the state: unregistered, unverified, unapplied, started, built, stale\-generation when the series of the verified generation is not, byte for byte, the one the apply built (the apply record keeps its digest), moved when the branch the apply made is no longer at its tip); the run's own applied file is never read. The draft is read from the tip the apply recorded, never from a branch name or the member's clone: its listing is judged first (a symbolic link, a gitlink or another entry refuses it, import\-tree\-entry; up to 100 files and 2 MB), and every file must lie inside the run's SCOPE (import\-path\-form otherwise). A tool draft with vault_ids, write_ok or a policy other than always_ask is refused (draft\-binding, draft\-write\-ok, draft\-policy). The review, the plan and its token are those of any import; the plan also binds the run, its generation and the tip. The record's origin is authored, with the run, generation, tip, branch and path and the requested and the observed member, runtime and model kept apart (unknown where no lead\-owned record says). It prints the scratch branch to delete once the draft is stored: a draft is never merged. With \-\-tool\-list FILE a tool that the listing does not annotate readOnlyHint true, or does not name, may not be always_allow or auto unless the pack sets write_ok; a tool annotated destructiveHint true is reported. The sha256 of the listing and what it says of each tool of the pack are kept in the pack's record (tool_list) and are part of the content hash and of the plan token. qargi reads the file and never contacts a server. With \-\-registry\-entry ID \-\-online it takes the draft of a registry's MCP server that qargi discover install wrote, the command that install prints: a member's run is refused, then a call without \-\-online (research\-online\-needed), then a draft with vault_ids, write_ok or a policy other than always_ask (draft\-binding, draft\-write\-ok, draft\-policy), each before any request. The entry is then read again from its registry (the hosts of catalog/sources.json only, audited), and the draft's endpoint must be on the server the entry gives: the scheme, the host and the port are compared, the path is printed for you to review (another server: research\-entry\-mismatch). The plan binds the entry's id, version and digest, so an entry that changes before the apply makes it stale, and the record keeps the origin registry (source, entry, id, version, remote URL, fetch time, entry digest) as read then: an edit of the draft does not change it. A research report given with \-\-research must be of that entry as read then: its source and name, the repository it names and, where both give one, its version (another: research\-entry\-mismatch).
+SOURCE is an https URL of a git repository (userinfo, a query, a scheme other than https, a ref that starts with \- and a path with .. are refused before any process starts) or a local directory (a file for a tool). It is acquired confined, from the one ref or commit: no checkout, no hook, no filter and no configuration of the host is used; a tree with a symbolic link, a gitlink or an oversize listing is refused before a blob is read. The origin (URL, ref, commit, path, tree) is recorded with the pack, outside its content hash, and what was fetched is the baseline that a later edit is a local fork of. The review, the plan token and the owner's words are those of any import: the plan changes with the name, the origin, the ref, the path, the commit, the report and the content. A member's run is refused (member\-lead\-verb, exit 2) before anything is planned or fetched, on every runtime. A member's draft is never read from a working copy: a SOURCE or \-\-path with a .qargi\-drafts component, or a local SOURCE in or at a run directory that the lead's registry of runs names (a link to one too), is refused before anything is read (exit 1, code draft\-live\-source); take it in with \-\-from\-run RUN. A skill with scripts planned with a research report (\-\-research) that has a flag keeps the exact content acquired readable at a private path the review names (STATE/packs/staged/TOKEN/NAME) until the plan is applied or expires; a new plan of the pack replaces it. With \-\-from\-run RUN and no SOURCE it takes a member's draft: \-\-path .qargi\-drafts/skills/NAME (a skill) or .qargi\-drafts/tools/NAME.tool.json (a tool, with the server's tool listing beside it as NAME.tools\-list.json when the draft has one). The run must be in the lead's registry, verified, and applied by qargi review apply with its apply record done (refused otherwise, exit 1, code draft\-run\-unverified naming the state: unregistered, unverified, unapplied, started, built, stale\-generation when the series of the verified generation is not, byte for byte, the one the apply built (the apply record keeps its digest), moved when the branch the apply made is no longer at its tip); the run's own applied file is never read. The draft is read from the tip the apply recorded, never from a branch name or the member's clone: its listing is judged first (a symbolic link, a gitlink or another entry refuses it, import\-tree\-entry; up to 100 files and 2 MB), and every file must lie inside the run's SCOPE (import\-path\-form otherwise). A tool draft with vault_ids, write_ok or a policy other than always_ask is refused (draft\-binding, draft\-write\-ok, draft\-policy). The review, the plan and its token are those of any import; the plan also binds the run, its generation and the tip. The record's origin is authored, with the run, generation, tip, branch and path and the requested and the observed member, runtime and model kept apart (unknown where no lead\-owned record says). It prints the scratch branch to delete once the draft is stored: a draft is never merged. With \-\-tool\-list FILE a tool that the listing does not annotate readOnlyHint true, or does not name, may not be always_allow or auto unless the pack sets write_ok; a tool annotated destructiveHint true is reported. The sha256 of the listing and what it says of each tool of the pack are kept in the pack's record (tool_list) and are part of the content hash and of the plan token. qargi reads the file and never contacts a server. With \-\-registry\-entry ID \-\-online it takes the draft of a registry's MCP server that qargi discover install wrote, the command that install prints: a member's run is refused, then a call without \-\-online (research\-online\-needed), then a draft with vault_ids, write_ok or a policy other than always_ask (draft\-binding, draft\-write\-ok, draft\-policy), each before any request. The entry is then read again from its registry (the hosts of catalog/sources.json only, audited), and the draft's endpoint must be on the server the entry gives: the scheme, the host and the port are compared, the path is printed for you to review (another server: research\-entry\-mismatch). The plan binds the entry's id, version and digest, so an entry that changes before the apply makes it stale, and the record keeps the origin registry (source, entry, id, version, remote URL, fetch time, entry digest) as read then: an edit of the draft does not change it. A research report given with \-\-research must be of that entry as read then: its source and name, the repository it names and, where both give one, its version (another: research\-entry\-mismatch). Without \-\-registry\-entry a tool has no entry id, recorded or given, and its server alone cannot tell two entries of one server apart: a research report that names an entry is refused for it (research\-entry\-mismatch, moved: entry), and one that names none is held to the server of the tool's endpoint.
 .RS
 .TP
 .BI "\-\-compatible " "LIST"
@@ -1808,7 +1814,7 @@ the stored research report that goes with the plan (its full 64\-digit digest; q
 .RS
 .TP
 .BI "\-\-capability " "CAP"
-the capability this serves (an id of qargi capability list): it is written into the audit line, and qargi capability close looks at the pack.
+the capability this serves (an id of qargi capability list): it is written into the audit line and into the pack's record, and qargi capability close looks at the pack.
 .RE
 .RS
 .TP
@@ -1897,7 +1903,8 @@ Take a newer commit of a pack's origin, or record where a pack comes from.
 .br
 Fetches the pack's confirmed origin again (the confined acquisition of qargi skill import), prints what changed (a diff of the text files, scripts first; a review line that is new is marked) and a plan token that covers the old approval, the old origin, the new commit and content, the report and the replace intent; a diff of more than 400 lines is not printed, and the new content is kept for reading in a private directory it names until the plan is applied or expires. With \-\-plan and \-\-approved it replaces the pack as one transaction under the library's lock: the plan is made again from the library as it is, so an apply whose old approval moved is refused as plan\-stale, and an interrupted one is completed or rolled back by the next verb that takes the lock. Nothing is linked or rendered by it. When the origin holds the same commit and content it says so and plans nothing.
 It refuses, before anything is fetched: a pack whose content differs from its approval (library\-drift, library\-unapproved); a pack with no origin to fetch (origin\-none: created here, copied from a directory or authored from a run) or whose origin was never confirmed (origin\-unconfirmed: a record made before origins were recorded, shown as origin unknown, or one restored by qargi import, shown as restored); a pack that qargi ships (qargi packs seed updates those); and a local fork, unless \-\-replace\-local is given (library\-local\-fork).
-With \-\-set\-origin URL (and \-\-ref REF or \-\-commit SHA, and \-\-path SUB where the pack lies in a subdirectory) nothing is replaced: the origin is fetched, compared with the pack, and recorded as the pack's origin with the fetched files as its baseline; the plan says whether the pack matches that tree or is a local fork of it, and its content and approval stay as they were. This is how a pack of unknown origin becomes one that update and packs outdated can follow. Both forms are the lead's: a member's run is refused (member\-lead\-verb, exit 2) before anything is read or fetched, and the guard refuses them too.
+With \-\-set\-origin URL (and \-\-ref REF or \-\-commit SHA, and \-\-path SUB where the pack lies in a subdirectory) nothing is replaced: the origin is fetched, compared with the pack, and recorded as the pack's origin with the fetched files as its baseline; the plan says whether the pack matches that tree or is a local fork of it, and its content and approval stay as they were. This is how a pack of unknown origin becomes one that update and packs outdated can follow.
+A tool imported with \-\-registry\-entry ID \-\-online has a registry origin: qargi tool update NAME \-\-online reads the draft file it was imported from again (confined, as at the import) and takes it through the gate of the import again: the draft rules, the entry read again, its server compared with the draft's endpoint (research\-entry\-mismatch otherwise). The plan binds the entry's id, version and digest as the import's does, so an entry that moves before the apply makes it plan\-stale, and the diff and the review are shown as for a git origin; \-\-ref and \-\-commit go with a git origin only. Both forms are the lead's: a member's run is refused (member\-lead\-verb, exit 2) before anything is read or fetched, and the guard refuses them too.
 With \-\-tool\-list FILE the tools are judged by the server's own listing (see tool import); without it the record's listing stands only while the tool's endpoint is the one it was taken for, and a tool added since counts as not listed.
 .RS
 .TP
@@ -1922,7 +1929,7 @@ the stored research report that goes with the plan (its full 64\-digit digest; q
 .RS
 .TP
 .BI "\-\-capability " "CAP"
-the capability this serves (an id of qargi capability list): it is written into the audit line, and qargi capability close looks at the pack.
+the capability this serves (an id of qargi capability list): it is written into the audit line and into the pack's record, and qargi capability close looks at the pack.
 .RE
 .RS
 .TP
@@ -1933,6 +1940,11 @@ do not update: record that the pack comes from this https git URL, at \-\-ref or
 .TP
 .BI "\-\-path " "SUB"
 with \-\-set\-origin: the subdirectory of the origin that holds the pack.
+.RE
+.RS
+.TP
+.B \-\-online
+a tool whose origin is a registry entry (imported with \-\-registry\-entry ID): read the entry again, which it needs (research\-online\-needed without it); refused for a git origin (exit 2) and for a skill.
 .RE
 .RS
 .TP
@@ -2091,7 +2103,7 @@ the project (default: inferred from here).
 .BI "apply " "INSTANCE|PROJECT"
 Update an existing cloud agent, or render for a local runtime.
 .br
-Without \-\-target (or with managed\-agents) this updates the existing cloud agent INSTANCE with its skills and tools; the lead's GitHub tool arrives this way when the project grants a cloud push. It needs \-\-asked, and always needs \-\-plan (QARGI_NESTED does not skip it); a local member's guard refuses it.
+Without \-\-target (or with managed\-agents) this updates the existing cloud agent INSTANCE with its skills and tools; the lead's GitHub tool arrives this way when the project grants a cloud push. It needs \-\-asked, and always needs \-\-plan (QARGI_NESTED does not skip it); a local member's guard refuses it. Once the agent took them it writes the apply record $QARGI_STATE/packs/applied/INSTANCE.json (mode 600): the project, the role, the agent and its version, and each pack it gave with the approved hash it was rendered from, which qargi capability close reads for the delivery of the cloud surface.
 With \-\-target claude\-code it takes PROJECT instead of INSTANCE and needs no \-\-asked. Any eligible local target works the same way: TARGET is session.render_target in the existing provider registry. The member runtime resolves its own target directly; a secondary target must identify exactly one local runtime with a valid sealed definition, verified skills capability and project skills layout. Inapplicable project extensions refuse a secondary target. No member runtime or profile changes. Without \-\-approved it prints a plan token. With \-\-plan and \-\-approved it renders compatible enabled packs into $QARGI_STATE/render/PROJECT/RUNTIME (claude\-code for this target), replacing that runtime's render atomically. Renders live side by side; their skills, MCP and settings paths come from provider resources. The plan names project, runtime, target, selected resources and included/skipped packs, and prints the definition's launch line when available. For this example the launch line is `claude \-\-add\-dir ...` with MCP/settings flags when needed. Skills render under .claude/skills in this example; the definition chooses all resource paths. Role scoping is advisory: skills include the member\-role union and lead\-only instructions; MCP permissions retain the member\-role union without lead. Every included skill needs a present canonical library approval matching its content hash, including lead\-only skills on every local target. Passing review or approving this render cannot replace that prior approval; refusal preserves the live render. Rendered resources go to the selected runtime's state tree. Member write protections depend on the runtime's qualified sandbox and guard coverage.
 The plan refuses, naming the pack and writing nothing, a skill whose SKILL.md name differs from the pack name, whose front matter is not closed or has more than one name key; a skill and a tool with the same name; and a tool allowlist name outside letters, digits, _, . and \-. Each plan stages into its own hidden directory and a lock serializes concurrent applies; the second refuses if the render changed meanwhile. The swap installs only the tree the token approved; the manifest and token bind project, runtime, target, composed definition and file modes. A foreign manifest refuses replacement. Metadata without runtime identity is supported conservatively only for the member runtime; a fresh plan upgrades that metadata.
 .RS
@@ -2142,11 +2154,11 @@ your go\-ahead for exactly that plan, in your words.
 .BI "outdated " "[PROJECT]"
 Report whether the packs are behind their origin.
 .br
-Without PROJECT every pack of the library is reported, with it only the packs linked to a role of that project. Each pack is current, behind (the origin holds another commit than the pack's), ref gone (the origin no longer holds the ref), origin unreachable, origin refused, local fork (its files differ from the ones fetched at the origin), drift (its content differs from its approval), origin unknown (a record made before origins were recorded: qargi skill update NAME \-\-set\-origin binds it), restored (a record that came back through qargi import, its origin a hint only and never asked, also with \-\-online, until \-\-set\-origin confirms one), not checked (no online check has run, or the origin changed since it did), or has an origin with nothing to fetch again (created here, copied from a directory, authored from a run, shipped with qargi). Offline, the last online observation is shown with its own age, and only while the pack's origin is still the one it was made of; it is kept in STATE/packs/origin\-check.json. With \-\-online each confirmed git origin is asked with git ls\-remote (the confined acquisition: https only, public addresses, nothing fetched), the observations are stored and one audit line (packs\-outdated) is written. Exit 0, 1 when a pack is behind, 3 when an origin could not be reached.
+Without PROJECT every pack of the library is reported, with it only the packs linked to a role of that project. Each pack is current, behind (the origin holds another commit than the pack's), ref gone (the origin no longer holds the ref), origin unreachable, origin refused, local fork (its files differ from the ones fetched at the origin), drift (its content differs from its approval), origin unknown (a record made before origins were recorded: qargi skill update NAME \-\-set\-origin binds it), restored (a record that came back through qargi import, its origin a hint only and never asked, also with \-\-online, until \-\-set\-origin confirms one), not checked (no online check has run, or the origin changed since it did), or has an origin with nothing to fetch again (created here, copied from a directory, authored from a run, shipped with qargi). Offline, the last online observation is shown with its own age, and only while the pack's origin is still the one it was made of; it is kept in STATE/packs/origin\-check.json. With \-\-online each confirmed git origin is asked with git ls\-remote (the confined acquisition: https only, public addresses, nothing fetched), the observations are stored and one audit line (packs\-outdated) is written. The registry origin of a tool imported with \-\-registry\-entry ID is checked too: its entry is read again through the one fetcher of research (lib/research.py, audited) and the digest of its identity compared with the one the record holds; it is current, behind (with the version the registry gives now; qargi tool update NAME \-\-online takes it), ref gone (the registry no longer lists the entry), origin unreachable or origin refused. Exit 0, 1 when a pack is behind, 3 when an origin could not be reached.
 .RS
 .TP
 .B \-\-online
-ask each confirmed git origin for its ref (audited; the lead's: a member's run and the guard refuse it); without it nothing leaves the host and the last answer is shown.
+ask each confirmed git origin for its ref, and read again the registry entry of each tool imported with \-\-registry\-entry (audited; the lead's: a member's run and the guard refuse it); without it nothing leaves the host and the last answer is shown.
 .RE
 .RS
 .TP
@@ -2235,7 +2247,7 @@ your go\-ahead for exactly that plan, in your words.
 .B qargi discover
 Find, recommend and install tools for the roles of a project.
 .PP
-A tool is a skill, an MCP server, a package for the sandbox or a built\-in tool of the agent. search looks in the reviewed catalog and your library and, with \-\-online, in the registries and skills indexes that catalog/sources.json lists (sources lists them). recommend ranks the catalog for each role of a project by the stack it sees in the repository, leaving out what the role has. install asks which scope the tool should reach (user, user\-role, project, project\-role), then goes through the existing gates: a skill is imported with its review and your approval of exactly that content, linked at the scope, and offered to the cloud agents it reaches with the plan shown first; an MCP server gets a draft tool record (no vault_ids, no write_ok, every policy always_ask) and the qargi tool import command that takes it in. Nothing found online is installed on trust. A verb reaches an outside host only when it is given \-\-online; research keeps what it saw of one online entry as a report of signals, flags and quote indices (never the text a source wrote). install changes skills and research and any verb given \-\-online reach outside hosts, so a local member's run refuses them (member\-lead\-verb, exit 2) before anything is read or requested, and its guard refuses them too.
+A tool is a skill, an MCP server, a package for the sandbox or a built\-in tool of the agent. search looks in the reviewed catalog and your library and, with \-\-online, in the registries and skills indexes that catalog/sources.json lists (sources lists them). recommend ranks the catalog for each role of a project by the stack it sees in the repository, leaving out what the role has. install asks which scope the tool should reach (user, user\-role, project, project\-role), then goes through the existing gates: a skill is imported with its review and your approval of exactly that content, linked at the scope, and offered to the cloud agents it reaches with the plan shown first; an MCP server gets a draft tool record (no vault_ids, no write_ok, every policy always_ask) and the qargi tool import command that takes it in. Nothing found online is installed on trust. A verb reaches an outside host only when it is given \-\-online; research keeps what it saw of one online entry as a report of signals, flags and quote indices (never the text a source wrote). install changes skills and research and any verb given \-\-online reach outside hosts, so a local member's run refuses them (member\-lead\-verb, exit 2) before anything is read or requested, and its guard refuses them too. search, show, recommend and research take \-\-json and print one document of their own (qargi\-discover\-search, qargi\-discover\-entry, qargi\-discover\-recommend, qargi\-research\-report).
 .RS
 .TP
 .B sources
@@ -2265,6 +2277,11 @@ also search the registries and skills indexes of catalog/sources.json (audited; 
 .B \-\-dry\-run
 with \-\-online: print the requests the search would make (only the words of the query that are terms: lower\-case letters, digits and hyphens) and fetch nothing.
 .RE
+.RS
+.TP
+.B \-\-json
+print the entries found as one document of kind qargi\-discover\-search instead of their text; not together with \-\-dry\-run.
+.RE
 .RE
 .RS
 .TP
@@ -2274,6 +2291,11 @@ Rank the catalog for the roles of a project.
 .TP
 .BI "\-\-role " "ROLE"
 only this role.
+.RE
+.RS
+.TP
+.B \-\-json
+print the ranking as one document of kind qargi\-discover\-recommend instead of its text.
 .RE
 .RE
 .RS
@@ -2291,6 +2313,11 @@ ask an online ID's source for its entry (without it the local cache answers, els
 .TP
 .B \-\-dry\-run
 with \-\-online: print the request it would make and fetch nothing.
+.RE
+.RS
+.TP
+.B \-\-json
+print the entry as one document of kind qargi\-discover\-entry instead of its text; not together with \-\-dry\-run.
 .RE
 .RE
 .RS
@@ -2332,7 +2359,7 @@ the stored research report that goes with the import (its full digest), or none;
 .RS
 .TP
 .BI "\-\-capability " "CAP"
-the capability this serves (an id of qargi capability list, as capability decide \-\-action install prints it): a skill's import writes it into its audit line, where qargi capability close finds the pack, and an MCP server's draft prints it in the tool import command; refused (exit 2) for a package or an agent tool.
+the capability this serves (an id of qargi capability list, as capability decide \-\-action install prints it): a skill's import writes it into its audit line and the pack's record, where qargi capability close finds the pack, and an MCP server's draft prints it in the tool import command; refused (exit 2) for a package or an agent tool.
 .RE
 .RS
 .TP
@@ -2376,7 +2403,7 @@ print the report as one document of kind qargi\-research\-report (signals, flags
 .B qargi capability
 A need of a project's agents: candidates, decision and closure.
 .PP
-A capability is what the agents of a project must be able to do that a plain checkout does not give them. It is recorded once, with the roles that need it and the targets derived from the project (each role on each runtime and surface the project uses), then interpreted into candidates, decided and closed. The record is STATE/capabilities/PROJECT.jsonl, a working record, not exported; the verbs change only that record and the audit log: nothing is installed, linked or imported by them. need, interpret, decide, brief, close and any verb given \-\-online are the lead's: a member run refuses them (member\-lead\-verb, exit 2) before anything is read or requested; list and show only read.
+A capability is what the agents of a project must be able to do that a plain checkout does not give them. It is recorded once, with the roles that need it and the targets derived from the project (each role on each runtime and surface the project uses), then interpreted into candidates, decided and closed. The record is STATE/capabilities/PROJECT.jsonl, a working record, not exported; the verbs change only that record and the audit log: nothing is installed, linked or imported by them. need, interpret, decide, brief, close, supersede and any verb given \-\-online are the lead's: a member run refuses them (member\-lead\-verb, exit 2) before anything is read or requested; list and show only read. Every verb takes \-\-json and prints one document of its own instead of its text: list and show the record (qargi\-capability\-list, qargi\-capability), need, interpret, decide, close and supersede what the call did with the capability after it (qargi\-capability\-transition), brief its task (qargi\-capability\-brief); a refusal prints none.
 .RS
 .TP
 .BI "need " "[TEXT]"
@@ -2417,6 +2444,11 @@ what supports it, in words (repeatable).
 .TP
 .BI "\-\-from\-noticed " "NOTE"
 make the capability from this noticed note (qargi noticed list): its id decides the capability's id, so a second call, or one after a call that stopped half way, ends with one capability and the note resolved followup. The note is evidence only: the need is TEXT, given then or by the same call with TEXT later, and capability brief refuses until there is one.
+.RE
+.RS
+.TP
+.B \-\-json
+print what the call did as one document of kind qargi\-capability\-transition (with the capability after the call) instead of its text.
 .RE
 .RE
 .RS
@@ -2475,6 +2507,11 @@ also ask the registries and skills indexes of catalog/sources.json for the terms
 .BI "\-\-candidate " "ID_OR_URL_OR_DIR"
 name a candidate: an ID of qargi discover search, an https URL, or a directory (a path that starts with /, ./, ../ or ~); repeatable. An online ID is answered from the local cache, else research\-online\-needed.
 .RE
+.RS
+.TP
+.B \-\-json
+print what the call did as one document of kind qargi\-capability\-transition (with the capability after the call) instead of its text.
+.RE
 .RE
 .RS
 .TP
@@ -2501,6 +2538,11 @@ link a library pack; install a catalog or registry skill or MCP server; import a
 .TP
 .BI "\-\-why " "TEXT"
 the reason, in words.
+.RE
+.RS
+.TP
+.B \-\-json
+print what the call did as one document of kind qargi\-capability\-transition (with the capability after the call) instead of its text.
 .RE
 .RE
 .RS
@@ -2529,17 +2571,54 @@ skill or tool.
 .B \-\-scripts
 the skill will carry scripts: the role is build, not write.
 .RE
+.RS
+.TP
+.B \-\-json
+print the brief as one document of kind qargi\-capability\-brief instead of its text.
+.RE
 .RE
 .RS
 .TP
 .BI "close " "CAP"
 Check that the pack serves every target and close the capability.
 .br
-For each target (role, runtime, surface): linked (a link reaches the role and it has not disabled the pack; the packages in its apt list; the tool on the tools line of every registered member of the role, a member whose definition file is not there counting as one without it), eligible (the pack's providers include the runtime, its approval is present and matches its content) and delivered. The packs looked at are the one of the decided candidate and those imported or updated with \-\-capability CAP. delivered is yes when the render manifest of the runtime for the project, or for a skill the newest member\-skill snapshot of a run prepared for the role on that runtime (packs.member_skills), names the pack at the approved hash, no when such a record names another hash or does not name it, and unknown where qargi keeps no such record (the cloud surface, a runtime never rendered); it is printed and does not gate. A target that is not linked, or not eligible, is refused with capability\-not\-met naming the runtime and the capability stays decided; otherwise it is satisfied. Writes an audit line, capability\-close, naming the closure's transition id: a close stopped before that line is finished by the next close, which writes it once.
+For each target (role, runtime, surface): linked (a link reaches the role and it has not disabled the pack; the packages in its apt list; the tool on the tools line of every registered member of the role, a member whose definition file is not there counting as one without it), eligible (the pack's providers include the runtime, its approval is present and matches its content) and delivered. The packs looked at are the one of the decided candidate and those imported or updated with \-\-capability CAP, found by the audit line of that import or update or by the pack's record, which keeps the capability ids (so a rotated audit log loses no pack). delivered is yes when the render manifest of the runtime for the project, or for a skill the newest member\-skill snapshot of a run prepared for the role on that runtime (packs.member_skills), or on the cloud surface the last apply record of the instance PROJECT\-ROLE (qargi packs apply INSTANCE), names the pack at the approved hash, no when such a record names another hash or does not name it, and unknown where qargi keeps no such record (a runtime never rendered, an instance never applied); it is printed and does not gate. A target that is not linked, or not eligible, is refused with capability\-not\-met naming the runtime and the capability stays decided; otherwise it is satisfied. Writes an audit line, capability\-close, naming the closure's transition id: a close stopped before that line is finished by the next close, which writes it once.
 .RS
 .TP
 .BI "\-\-project " "PROJECT"
 the project, instead of the one inferred from here.
+.RE
+.RS
+.TP
+.B \-\-json
+print what the call did as one document of kind qargi\-capability\-transition (with the capability after the call) instead of its text.
+.RE
+.RE
+.RS
+.TP
+.BI "supersede " "CAP"
+Record that another capability takes the place of this one.
+.br
+Changes only the record: nothing is installed, linked or removed. An open or decided capability becomes superseded, once, naming the one that takes its place; a satisfied, declined or superseded one is history (capability\-state), as is superseding it by a capability that is superseded itself, and a capability that is not there is capability\-unknown. Writes an audit line, capability\-supersede, naming the transition id: a call stopped before that line is finished by the same supersede again, which writes it once. The lead's: a member run refuses it (member\-lead\-verb, exit 2), and its guard refuses it too.
+.RS
+.TP
+.BI "\-\-project " "PROJECT"
+the project, instead of the one inferred from here.
+.RE
+.RS
+.TP
+.BI "\-\-by " "CAP2"
+the capability of the same project that takes its place (an id of qargi capability list; not superseded itself).
+.RE
+.RS
+.TP
+.BI "\-\-why " "TEXT"
+the reason, in words.
+.RE
+.RS
+.TP
+.B \-\-json
+print what the call did as one document of kind qargi\-capability\-transition (with the capability after the call) instead of its text.
 .RE
 .RE
 .SS Run a task
