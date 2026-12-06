@@ -261,6 +261,31 @@ class Render(unittest.TestCase):
             self.assertIn("checkout-tracked-conflict", " ".join(H.show_command(cmd, verb).split()))
         self.assertNotIn("never edits that file", " ".join(H.show_command("packs", "link").split()))
 
+    def test_the_refusal_catalogue_names_the_verbs_that_raise_the_intake_codes(self):
+        """The sites of the codes the intake verbs raise are the verbs that raise them (lib/refusals.json is the catalogue, qargi help refusal CODE prints it): the
+        merge gates of a draft, the research codes a registry read of tool import meets, the SCOPE of a run's draft, and the words that fit tool import."""
+        codes = json.loads(slurp(os.path.join(LIB, "refusals.json")))["codes"]
+
+        def sites(code):
+            return {v for s in codes[code]["sites"] for v in s["verbs"]}
+        self.assertLessEqual({"feature merge", "feature finish", "release finish"}, sites("draft-not-mergeable"))
+        for code in ("research-online-needed", "research-host-not-listed", "research-address-refused", "research-budget", "research-source-unreachable", "research-entry-mismatch"):
+            self.assertIn("tool import", sites(code), code)
+        self.assertIn("outside-scope", codes["import-path-form"]["fields"]["problem"])
+        # tool import and packs outdated take --online and no --dry-run, so the hint of research-online-needed must not offer it for them
+        hint = codes["research-online-needed"]["next"]["lead"]
+        self.assertIn("tool import and packs outdated do not", hint)
+        self.assertEqual({o["flag"] for o in C.COMMANDS["tool"]["verbs"]["import"]["opts"]} & {"--dry-run"}, set())
+        self.assertEqual({o["flag"] for o in C.COMMANDS["packs"]["verbs"]["outdated"]["opts"]} & {"--dry-run"}, set())
+        for verb in sites("research-online-needed"):
+            area, v = verb.split(" ", 1)
+            self.assertIn(v, C.COMMANDS[area]["verbs"], "the catalogue names %s, which is no verb" % verb)
+        # a registry entry digest is named where the mismatch is the draft's endpoint
+        self.assertIn("registry entry", codes["research-entry-mismatch"]["message"])
+        out = " ".join(subprocess.run([BIN, "help", "refusal", "research-entry-mismatch"], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                                      env=dict(os.environ, QARGI_HOME=tempfile.mkdtemp())).stdout.split())
+        self.assertIn("registry entry", out)
+
     def test_the_guard_topic_is_listed_renders_and_is_in_the_man_page(self):
         self.assertIn("guard", C.TOPICS)
         title, paras = C.TOPICS["guard"]

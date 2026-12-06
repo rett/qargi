@@ -125,7 +125,7 @@ compares them with that page.
 | [`research-host-not-listed`](#research-host-not-listed) | research | 1 | live | Research and discovery reach only the hosts their source lists, at every hop |
 | [`research-address-refused`](#research-address-refused) | research | 1 | live | A request goes only to a public address, the one that was checked |
 | [`research-budget`](#research-budget) | research | 1 | live | A research operation stays within its budget of requests, bytes and time |
-| [`research-entry-mismatch`](#research-entry-mismatch) | research | 1 | live | A research report selected at a gate describes the entry being imported |
+| [`research-entry-mismatch`](#research-entry-mismatch) | research | 1 | live | A research report, or the registry entry a draft was written for, describes the entry being imported |
 | [`research-source-unreachable`](#research-source-unreachable) | research | 1 | live | A source that does not answer leaves its sections unknown, never filled in |
 | [`seated-project`](#seated-project) | seat-door | 1 | planned | A marshal claim, take or release is not run on a seated project (R27) |
 | [`assignment-invalid`](#assignment-invalid) | seat-door | 1 | planned | An assignment is well formed and names nothing reserved or unsafe (R4, R5, R18, R19, R28, R89) |
@@ -196,11 +196,11 @@ compares them with that page.
 ### import-path-form
 
 - Rule: The path of a pack in its source is relative and stays inside the source.
-- Why: an absolute path or a `..` reads outside the source, a leading dash is taken by git as an option and a control character hides in what is printed; a run draft is read only under .qargi-drafts/.
+- Why: an absolute path or a `..` reads outside the source, a leading dash is taken by git as an option and a control character hides in what is printed; a run draft is read only under .qargi-drafts/ and only where the run's SCOPE allows.
 - Exit 1, live.
-- Fields: `verb` (verb), `problem` (enum:absolute,parent,leading-dash,control,outside-drafts).
+- Fields: `verb` (verb), `problem` (enum:absolute,parent,leading-dash,control,outside-drafts,outside-scope).
 - Message: `{verb}: the path in the source was refused ({problem}); nothing was read`
-- Next, for a lead: give --path relative to the source, with no '..', no leading '-' and no control character (for a run draft, under .qargi-drafts/)
+- Next, for a lead: give --path relative to the source, with no '..', no leading '-' and no control character (for a run draft, under .qargi-drafts/ and inside the run's SCOPE)
 - Printed at 1 site; the catalogue lists them.
 
 ### import-tree-entry
@@ -925,7 +925,7 @@ compares them with that page.
 - Exit 1, live.
 - Fields: `verb` (verb).
 - Message: `{verb} would reach the network and was not given --online, and the local cache does not answer it`
-- Next, for a lead: run {verb} again with --online (each request is logged and sends only the typed terms), or with --online --dry-run to see the requests first; nothing was fetched
+- Next, for a lead: run {verb} again with --online (each request is logged and sends only the typed terms); discover search, show, install and research take --online --dry-run to print the requests first, tool import and packs outdated do not; nothing was fetched
 - Printed at 1 site; the catalogue lists them.
 
 ### research-host-not-listed
@@ -960,12 +960,12 @@ compares them with that page.
 
 ### research-entry-mismatch
 
-- Rule: A research report selected at a gate describes the entry being imported.
-- Why: the report is bound into the plan the owner approves, and a report of another entry, version or repository would put another candidate's signals in front of the owner.
+- Rule: A research report, or the registry entry a draft was written for, describes the entry being imported.
+- Why: the report is bound into the plan the owner approves, and a report of another entry, version or repository would put another candidate's signals in front of the owner; a registry draft is held to the server its entry names, or an edited endpoint would be approved as that entry.
 - Exit 1, live.
 - Fields: `verb` (verb), `report` (sha), `name` (name), `moved` (label-list).
-- Message: `{verb}: research report {report} describes another entry than {name} (differs: {moved}); no plan was made`
-- Next, for a lead: select a report of this entry with --research DIGEST (qargi discover research ID --online makes one), or go on with --research none
+- Message: `{verb}: the research report or registry entry {report} describes another entry than {name} (differs: {moved}); no plan was made`
+- Next, for a lead: select a report of this entry with --research DIGEST (qargi discover research ID --online makes one), or go on with --research none; for a registry draft whose server is not the one its entry names (differs: remote-url) write the draft again with qargi discover install ID
 - Printed at 1 site; the catalogue lists them.
 
 ### research-source-unreachable
