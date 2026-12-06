@@ -1,0 +1,22 @@
+{
+ "purpose": "0.3.22: the 0.3.21 backlog (racy update/seal test, advisor next-release items, spec leftovers, hardening notes); no pack-manifest/1 until the owner decides",
+ "started": "2026-12-06T12:30:21Z",
+ "goal": "0.3.22: the 0.3.21 backlog (racy update/seal test, advisor next-release items, spec leftovers, hardening notes); no pack-manifest/1 until the owner decides",
+ "plan": "",
+ "note": "",
+ "status": "active",
+ "lead": {
+  "id": "d58d54383df2ace617bc21e9ee9b73f8",
+  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
+  "since": "2026-12-06T12:30:21Z",
+  "worktree": "2cdb56d93550c225"
+ },
+ "renewed_at": "2026-12-06T12:30:21Z",
+ "finished_at": null,
+ "updated_by": "d58d54383df2ace617bc21e9ee9b73f8",
+ "record": 2,
+ "rev": 1,
+ "updated_at": "2026-12-06T12:30:21Z",
+ "feature": "release-0322",
+ "project": "qargi"
+}
