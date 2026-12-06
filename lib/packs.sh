@@ -32,6 +32,8 @@
 #   packs.sh packs apply INSTANCE --asked "..." [--plan TOKEN --approved "..."]   (existing cloud agent)
 #   packs.sh packs apply --target T PROJECT [--plan TOKEN --approved "..."]   render for a local session of the project's runtime
 #   packs.sh packs check --target T PROJECT                                  drift of that render, then the skills a session would load (read only)
+#   packs.sh packs check PROJECT [--archive-unmanaged [--plan TOKEN --approved "..."]]   the places the runtimes read in the checkout (lib/packs_audit.py
+#                                                                       inventory, read only); --archive-unmanaged plans the move of the untracked unmanaged ones
 #   packs.sh packs outdated [PROJECT] [--online] [--json]               whether the packs are behind their origin (online only with --online, audited)
 #                      (T is the render target of the project's local runtime, session.render_target in lib/providers/NAME.json: claude-code for Claude Code)
 #   packs.sh packs link|unlink PROJECT [--plan TOKEN --approved "..."]   make the checkout's project skills directory a symlink to that render, or undo it
@@ -62,7 +64,7 @@
 PACKS=$DA_CONF/packs; LINKS=$PACKS/links.json
 KIND=${1:-}; VERB=${2:-}; shift 2 || true
 COMPAT_ARG='' INSTALL='' USER_SCOPE='' RENDER_ONLY='' TARGET='' SCOPE='' PROJECT='' ROLE='' NAME='' REF='' SUBPATH='' APPROVED='' PLAN_ARG='' TOOL_LIST='' ARGS=()
-COMMIT='' REPLACE_LOCAL='' RESEARCH='' CAPABILITY='' SET_ORIGIN='' ONLINE='' JSON_OUT='' PLAN_OUT=''
+COMMIT='' REPLACE_LOCAL='' RESEARCH='' CAPABILITY='' SET_ORIGIN='' ONLINE='' JSON_OUT='' ARCHIVE='' PLAN_OUT=''
 MEMBER_CHOICE=status
 while [ $# -gt 0 ]; do
   case $1 in
@@ -86,6 +88,7 @@ while [ $# -gt 0 ]; do
     --replace-local) REPLACE_LOCAL=1; shift;;
     --online) ONLINE=1; shift;;
     --json) [ "$KIND:$VERB" = packs:outdated ] || usage_die "unknown option $1"; JSON_OUT=1; shift;;   # another verb takes no --json (bin/qargi wraps it)
+    --archive-unmanaged) ARCHIVE=1; shift;;
     --install) INSTALL=1; shift;;
     --enable|--disable) [ "$MEMBER_CHOICE" = status ] || usage_die "choose --enable or --disable, once"; MEMBER_CHOICE=${1#--}; shift;;
     --user) USER_SCOPE=1; shift;;
@@ -145,6 +148,7 @@ case $KIND:$VERB in
   skill:new|tool:new|skill:import|tool:import|skill:seal|tool:seal|skill:update|tool:update|skill:link|tool:link|skill:unlink|tool:unlink) member_refuse;;
   skill:remove|tool:remove|skill:enable|tool:enable|skill:disable|tool:disable|skill:accept|skill:unaccept) member_refuse;;
   packs:seed|packs:apply|packs:link|packs:unlink) member_refuse;;
+  packs:check) [ -z "$ARCHIVE" ] || member_refuse;;
   packs:outdated) [ -z "$ONLINE" ] || member_refuse;;
 esac
 # the options of the transaction's verbs go with those verbs only
@@ -152,6 +156,7 @@ esac
 [ -z "$SET_ORIGIN$REPLACE_LOCAL" ] || case $KIND:$VERB in skill:update|tool:update) ;; *) usage_die "--set-origin and --replace-local go with qargi skill|tool update";; esac
 [ -z "$PLAN_OUT" ] || case $KIND:$VERB in skill:import|tool:import|skill:seal|tool:seal|skill:update|tool:update) ;; *) usage_die "--plan-out goes with qargi skill|tool import, seal and update";; esac
 [ -z "$ONLINE$JSON_OUT" ] || [ "$KIND:$VERB" = packs:outdated ] || usage_die "--online and --json go with qargi packs outdated"
+[ -z "$ARCHIVE" ] || [ "$KIND:$VERB" = packs:check ] || usage_die "--archive-unmanaged goes with qargi packs check PROJECT"
 # txn VERB ARGS...: lib/packs_txn.py with the library, the state, and the plan, the words, the request and --plan-out of this call
 txn() {
   local v=$1; shift
@@ -490,12 +495,39 @@ ac_main() { # verb: accept|unaccept
 
 case $VERB in accept|unaccept) ac_main "$VERB";; esac
 
+# packs check PROJECT (no --target): the places the runtimes of the project read in its checkout and what each file found there is (lib/packs_audit.py
+# inventory), read only and whatever the render qualification of the runtime; --archive-unmanaged plans the move of the untracked, unmanaged ones into
+# STATE/backups/checkout/PROJECT/ (archive-plan), and with its token and the owner's words moves them (archive-apply, which plans again and refuses a
+# plan that moved). Under the project's render lock, as the render's apply.
+inv_main() {
+  local prj=${ARGS[0]:-} AUPY tok
+  [ -n "$prj" ] || usage_die "packs check PROJECT [--archive-unmanaged], or packs check --target T PROJECT"
+  valid_project "$prj" || die "not a project name: $prj"
+  [ -f "$DA_CONF/projects/$prj.json" ] || die "no stored answers for project '$prj'"
+  [ -n "$ARCHIVE" ] || [ -z "$PLAN_ARG$APPROVED" ] || usage_die "packs check PROJECT reads only: --plan and --approved go with --archive-unmanaged"
+  AUPY=$(dirname "$(readlink -f "$0")")/packs_audit.py
+  RTOP=$DA_STATE/render; mkdir -p "$RTOP" || fail "cannot make $RTOP"
+  RN_W=$(mktemp -d); RN_LK=''; trap rn_cleanup EXIT
+  rn_lock "$prj"
+  jq -n --arg p "$prj" --arg c "$(jq -r '.repo.path // ""' "$DA_CONF/projects/$prj.json")" --arg s "$DA_STATE" --arg h "$HOME" --arg f "$DA_CONF" \
+    '{project:$p, checkout:$c, state:$s, home:$h, conf:$f}' > "$RN_W/inv.json"
+  if [ -z "$ARCHIVE" ]; then python3 -I "$AUPY" inventory "$RN_W/inv.json"; exit $?; fi
+  python3 -I "$AUPY" archive-plan "$RN_W/inv.json" "$RN_W/token" || exit $?
+  tok=$(cat "$RN_W/token")
+  [ -n "$tok" ] || exit 0   # nothing to archive: no plan, no token
+  if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: --plan $tok --approved \"<the owner's words after reading the list>\")"; exit 0; fi
+  need_token "$tok"
+  audit_log packs-archive-unmanaged "$prj $tok"
+  python3 -I "$AUPY" archive-apply "$RN_W/inv.json" "$tok" "$APPROVED"; exit $?
+}
+
 if [ "$KIND" = packs ]; then
   case $VERB:$TARGET in
     link:*|unlink:*) cl_main "$VERB";;
     apply:|apply:managed-agents) ;;
     apply:none) die "$(rt_say "${ARGS[0]:-}")";;
-    apply:*|check:*) rt_main "$VERB";;
+    check:) inv_main;;
+    apply:*|check:*) [ -z "$ARCHIVE" ] || usage_die "--archive-unmanaged goes with packs check PROJECT, without --target"; rt_main "$VERB";;
   esac
   case $VERB in
     outdated)

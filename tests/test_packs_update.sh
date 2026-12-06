@@ -2,7 +2,8 @@
 # The pack library's one transaction (lib/packs_txn.py, called by lib/packs.sh): import through the confined acquisition with a recorded origin,
 # plan records whose token moves with everything the plan covers, --plan-out, seal keeping origin, research and exec, the origin of a record made
 # before origins (unknown until --set-origin), `skill|tool update` with its diff review, `packs outdated`, the lock and the recovery of an
-# interrupted publication for a skill and a tool, the native refusal of a member's run, and the delivery paths that refuse a pack with no approval.
+# interrupted publication for a skill and a tool, the native refusal of a member's run, the checkout inventory of `packs check PROJECT`, and the
+# delivery paths that refuse a pack with no approval.
 # The origin is a local bare repository served through a transport the test injects in code (a small driver that replaces the https transport of
 # lib/packs_origin.py in its own process and then runs lib/packs_txn.py): no network, no variable that production reads. The same driver stops a
 # transaction at a named point (packs_txn._point) with SIGKILL. Run: tests/test_packs_update.sh
@@ -285,7 +286,23 @@ done
 { [ "$(plans)" = "$before" ] && [ "$lib0" = "$(find "$PK" -type f -newer "$T/repos.json" | sort | xargs -r sha256sum | sha256sum)" ]; } && ok "the refusals stored no plan and changed nothing in the library" || no "a member refusal left something"
 out=$(QARGI_MEMBER_RUN=1 "$DA" packs outdated 2>&1); { grep -q "^origin check: " <<<"$out" && ! grep -q 'member-lead-verb' <<<"$out"; } && ok "outdated offline is open to a member (it reads only)" || no "offline outdated refused to a member: $out"
 
-# --- 12. delivery needs a present approval: the cloud render and packs load refuse a pack with none, and deliver the approved bytes
+# --- 12. packs check PROJECT: the inventory of the checkout, and the archive of unmanaged files with a plan, its token and the owner's words
+R=$T/repo; git init -q -b main "$R"; echo x > "$R/README.md"; git -C "$R" add -A; git -C "$R" commit -q -m one
+mkdir -p "$R/.claude/skills/stray"; printf -- '---\nname: stray\ndescription: Use when testing.\n---\n' > "$R/.claude/skills/stray/SKILL.md"
+jq -n --arg r "$R" '{schema:1,project:"inv",repo:{url:"https://github.com/example/x",path:$r,long_lived:["main"]},
+  roles:{build:{base:"main",push:{mode:"none"},model:"m",effort:"high",apt:[],skills:[]}},models:{provider:{local:"claude-code",cloud:"claude-platform"}},
+  memory:{memory_store:"",reference_store:""},budget_cents:5}' > "$T/c/projects/inv.json"
+out=$("$DA" packs check inv 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q "^places the runtimes read in the checkout $R:" <<<"$out" && grep -q "unmanaged.*\.claude/skills/stray" <<<"$out"; } && ok "packs check PROJECT prints the inventory section, unmanaged files report-only" || no "inventory (rc=$rc): $out"
+out=$("$DA" packs check inv --archive-unmanaged 2>&1); ta=$(tok <<<"$out")
+{ [ -n "$ta" ] && grep -q "move  .claude/skills/stray" <<<"$out" && [ -d "$R/.claude/skills/stray" ]; } && ok "--archive-unmanaged plans the move with a token and moves nothing" || no "archive plan: $out"
+"$DA" packs check inv --archive-unmanaged --plan 000000000000 --approved yes >/dev/null 2>&1 && no "the archive took a wrong token" || ok "the archive needs the plan's token"
+out=$("$DA" packs check inv --archive-unmanaged --plan "$ta" --approved "move them" 2>&1); rc=$?
+{ [ $rc = 0 ] && [ ! -e "$R/.claude/skills/stray" ] && [ -f "$(find "$S/backups/checkout/inv" -path '*files/.claude/skills/stray/SKILL.md' | head -1)" ] \
+  && tail -1 "$S/audit.log" | jq -e --arg t "$ta" '.verb == "packs-archive-unmanaged" and (.detail | contains($t)) and .approved == "move them"' >/dev/null; } \
+  && ok "with the token and the owner's words the unmanaged path is moved to the backups, audited" || no "archive apply (rc=$rc): $out"
+
+# --- 13. delivery needs a present approval: the cloud render and packs load refuse a pack with none, and deliver the approved bytes
 jq -n '{schema:1,project:"dl",repo:{url:"https://github.com/example/x",path:"",long_lived:["main"]},
   roles:{build:{base:"main",push:{mode:"none"},model:"m",effort:"high",apt:[],skills:[]}},models:{provider:{local:"claude-code",cloud:"claude-platform"}},
   memory:{memory_store:"",reference_store:""},budget_cents:5}' > "$T/c/projects/dl.json"
