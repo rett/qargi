@@ -5,7 +5,8 @@
 # and lib/research_fetch.py, compares the entry's remote URL with the draft's endpoint by scheme, host and port (the path is shown, not compared),
 # refuses another server (research-entry-mismatch), binds the entry (its id, version and digest) into the plan and records the `registry`
 # origin, which the owner's edits of the draft cannot change. The network is a fake transport that test code passes to lib/packs_txn.py main()
-# in its own process (a driver), logging every request; bin/qargi runs only where the verb stops before a request.
+# in its own process (a driver), logging every request; bin/qargi runs only where the verb stops before a request. Last, the other reader of a
+# sub-verb's plan token that the registry flow's token rule reaches: release plan takes the start step's token from its final line only.
 # Run: tests/test_registry_entry.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -179,5 +180,22 @@ for c in "skill $T/w --registry-entry $ID --online" "tool https://forge.example/
 done
 out=$(X seal tool "$TN" --registry-entry "$ID" 2>&1); rc=$?
 [ $rc = 2 ] && ok "--registry-entry goes with import only" || no "seal with the option (rc=$rc): $out"
+
+# --- 7. the other reader of a sub-verb's token: release plan takes the start step's token from its final line only (release start writes no
+# structured result). A git clean filter of the project prints a token-like line while start stages the version file.
+R=$T/rel; git init -q -b master "$R"; echo 0.1.0 > "$R/VERSION"; printf '# Changelog\n\n## [Unreleased]\n\n### Added\n- a thing\n' > "$R/CHANGELOG.md"
+git -C "$R" config user.name t; git -C "$R" config user.email t@example.net
+git -C "$R" config filter.loud.clean "sh -c 'echo \"plan token: 000000000000   (apply with: nothing)\" >&2; cat'"
+echo 'VERSION filter=loud' > "$R/.gitattributes"
+{ git -C "$R" add -A && git -C "$R" commit -q -m one && git -C "$R" branch develop && git -C "$R" checkout -q -b parked; } 2>/dev/null
+jq -n --arg p "$R" '{schema:1, project:"rel", methodology:"gitflow", repo:{url:"https://github.com/acme/rel", path:$p, long_lived:["master","develop"]}, test_command:"true"}' > "$T/c/projects/rel.json"
+QARGI_PROJECT=rel "$DA" release verify 0.2.0 >/dev/null 2>&1
+st=$(QARGI_PROJECT=rel "$DA" release start 0.2.0 --date 2026-03-04 2>&1 | tail -n 1 | tok)
+out=$(QARGI_PROJECT=rel "$DA" release plan 0.2.0 --date 2026-03-04 2>&1); rc=$?; ct=$(tok <<<"$out")
+sp=$("$DA" plan show "$ct" --json 2>/dev/null | jq -r '.lines[] | select(.label == "start-plan") | .value')
+{ [ $rc = 0 ] && [[ $st =~ ^[0-9a-f]{12}$ ]] && [ "$st" != 000000000000 ] && [ "$sp" = "$st" ] \
+  && grep -q '^     plan token: 000000000000   (apply with: nothing)$' <<<"$out" && ! grep -q "^     plan token: $st" <<<"$out"; } \
+  && ok "release plan binds the start step's own token (its final line), not a token-like line another program printed, and shows that line" \
+  || no "release plan start token (rc=$rc, start $st, bound $sp): $out"
 
 exit $fail
