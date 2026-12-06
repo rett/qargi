@@ -28,7 +28,8 @@
 #   packs.sh skill|tool check   PROJECT ROLE         review, drift and missing packs of that role
 #   packs.sh skill|tool remove  NAME                 refused while linked
 #   packs.sh packs render PROJECT ROLE OUTDIR        (provisioning)
-#   packs.sh packs load [NAME] --role R [--project P]   what the role has enabled, or one pack's text (reads only)
+#   packs.sh packs load [NAME] --role R [--project P]   what the role has enabled, or one pack's text, from its verified generation in STATE/packs/verified
+#                                                       (which it writes; a member's run is refused)
 #   packs.sh packs apply INSTANCE --asked "..." [--plan TOKEN --approved "..."]   (existing cloud agent)
 #   packs.sh packs apply --target T PROJECT [--plan TOKEN --approved "..."]   render for a local session of the project's runtime
 #   packs.sh packs check --target T PROJECT                                  drift of that render, then the skills a session would load (read only)

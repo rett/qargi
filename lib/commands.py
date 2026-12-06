@@ -1275,7 +1275,9 @@ COMMANDS = {
                                         "Validate linked names and skill count before body reads; accumulate cross-pack entry and byte limits during collection. Incompatible packs contribute bounded compatibility facts, no delivered bytes, and need no approval or body review until included. Bounds: 64 skills, 4096 entries, 2,000,000 bytes/file, 16 MiB total and 1 MiB manifest; canonical per-pack review limits also apply.")),
             "render": verb("Write what a role gets into a directory (used by provisioning)", [("PROJECT", "project"), ("ROLE", "role"), ("OUTDIR", "dir")]),
             "load": verb("Show what a role has enabled, or print one pack's text", [("[PACK]", "pack")], [opt("--role", "the role whose packs (required)", "ROLE", ROLES), opt("--project", "the project (default: inferred from here)", "PROJECT", "project")],
-                         desc="Read-only, and evaluated from the links when called, so enabling or disabling a pack takes effect at once. Refuses a pack that fails its review or changed since it was approved."),
+                         desc=("Evaluated from the links when called, so enabling or disabling a pack takes effect at once. Refuses a pack that fails its review or "
+                               "changed since it was approved. Not read-only: it reads each pack through its verified generation in STATE/packs/verified, which it "
+                               "writes and names for the files beside a skill, and it refuses a member's run.")),
             "apply": verb("Update an existing cloud agent, or render for a local runtime", [("INSTANCE|PROJECT", "instance")], [TARGET, ASKED, PLAN, APPROVED],
                           desc=("Without --target (or with managed-agents) this updates the existing cloud agent INSTANCE with its skills and tools; "
                                 "the lead's GitHub tool arrives this way when the project grants a cloud push. It needs --asked, and always needs --plan "

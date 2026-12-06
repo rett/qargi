@@ -1832,7 +1832,7 @@ Write what a role gets into a directory (used by provisioning).
 .BI "load " "[PACK]"
 Show what a role has enabled, or print one pack's text.
 .br
-Read\-only, and evaluated from the links when called, so enabling or disabling a pack takes effect at once. Refuses a pack that fails its review or changed since it was approved.
+Evaluated from the links when called, so enabling or disabling a pack takes effect at once. Refuses a pack that fails its review or changed since it was approved. Not read\-only: it reads each pack through its verified generation in STATE/packs/verified, which it writes and names for the files beside a skill, and it refuses a member's run.
 .RS
 .TP
 .BI "\-\-role " "ROLE"
