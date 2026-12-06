@@ -769,6 +769,7 @@ class Owners:
         self.qargi_dirs = [(os.path.realpath(d), what) for d, what in ((inp.get("state") or paths.state(), "state"),
                                                                        (inp.get("conf") or paths.conf(), "configuration")) if d]
         self.git = git_out(co, "rev-parse", "--is-inside-work-tree")[0] == 0
+        self.tracked_known = True
         self.tracked, self.tracked_dirs, self.excluded = set(), set(), set()
         if self.git:
             self._git_records()
@@ -786,6 +787,7 @@ class Owners:
 
     def _git_records(self):
         rc, out = git_out(self.co, "ls-files", "-z")
+        self.tracked_known = rc == 0            # the archive refuses to plan or move while what the repository tracks is not known
         if rc != 0:
             self.notes.append("note: git ls-files failed in %s: nothing is reported as tracked" % esc(self.co))
         self.tracked = {p.decode("utf-8", "surrogateescape") for p in out.split(b"\0") if p}
@@ -1011,7 +1013,7 @@ def checkout_of(inp):
     return os.path.normpath(co)
 
 
-def inventory(inp):
+def inventory(inp, seen=None):
     """(rows, notes, checkout): one row for each place of each runtime and each entry found there (see observe), with its ownership. No
     checkout: no row, and a note."""
     project = inp.get("project")
@@ -1021,6 +1023,8 @@ def inventory(inp):
     if co is None:
         return [], ["note: %s has no checkout here (%s is not a directory): no place is observed" % (project, esc(inp.get("checkout") or "none"))], None
     owners = Owners(inp, co)
+    if seen is not None:
+        seen["owners"] = owners
     notes, rows = list(owners.notes), []
     for rt in runtimes_of(inp):
         places = checkout_places(rt, project, notes)
@@ -1116,7 +1120,12 @@ def real_parents(co, rel):
 def archive_facts(inp):
     """(facts, held, rows, checkout): facts {op, project, checkout, items: [[path, digest]]} of the untracked, unmanaged paths the archive
     would move (a path below another one moves with it); held [(path, why)] of the unmanaged ones it leaves."""
-    rows, _, co = inventory(inp)
+    seen = {}
+    rows, _, co = inventory(inp, seen)
+    owners = seen.get("owners")
+    if owners is not None and owners.git and not owners.tracked_known:
+        die("the files %s tracks cannot be listed (git ls-files failed): a tracked file could be taken for an unmanaged one, so nothing is "
+            "planned or moved; fix the repository and plan again" % esc(co))
     owned = {}                                   # path -> the ownerships its rows give (one per runtime and type that lists it)
     for r in rows:
         if r["path"] is not None:
@@ -1202,24 +1211,71 @@ def remove_original(src):
         os.unlink(src)
 
 
-def move_item(src, dst, digest):
-    """Move src to dst (which must not exist). Across file systems: copy to dst.part, check that the copy is what the plan saw, rename it
-    to dst, then remove the original: the content is in the archive before it leaves the checkout."""
-    os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
-    if os.path.lexists(dst):
-        raise OSError(errno.EEXIST, "the archive already holds this path", dst)
+NOFOLLOW_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+def _pinned_parent(top, rel, create=False):
+    """(a descriptor of the directory that holds rel below top, the last name of rel): every directory below top is opened from the one
+    above it without following a link (made, mode 700, when create), so a directory replaced by a link afterwards changes nothing."""
+    fd = os.open(top, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     try:
-        os.rename(src, dst)
-        return
-    except OSError as e:
-        if e.errno != errno.EXDEV:
-            raise
-    part = dst + ".part"
-    copy_aside(src, part)
-    if digest_of(part) != digest:
-        raise OSError(errno.EIO, "the copy in the archive is not what the plan saw; the original stays", part)
-    os.rename(part, dst)
-    remove_original(src)
+        for part in rel.split("/")[:-1]:
+            if create:
+                try:
+                    os.mkdir(part, 0o700, dir_fd=fd)
+                except FileExistsError:
+                    pass
+            nfd = os.open(part, NOFOLLOW_DIR, dir_fd=fd)
+            os.close(fd)
+            fd = nfd
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd, rel.split("/")[-1]
+
+
+def _at(fd, name):
+    """A path that reaches name in the directory held by fd, whatever happened to the directory's own path since it was opened."""
+    return "/proc/self/fd/%d/%s" % (fd, name)
+
+
+def move_item(co, rel, dst_root, digest):
+    """Move the entry rel of the checkout co to dst_root/rel (which must not exist) through directories pinned by descriptors: the entry is
+    checked against the plan's digest where it is, moved by its name in the pinned directory, and checked again where it lands; a
+    replacement that was moved is put back and the move refused. Across file systems: copied to rel.part, the copy checked, renamed, and
+    the original removed only while it is still what the plan saw: the content is in the archive before it leaves the checkout."""
+    sfd, name = _pinned_parent(co, rel)
+    try:
+        dfd, dname = _pinned_parent(dst_root, rel, create=True)
+        try:
+            if digest_of(_at(sfd, name)) != digest:
+                raise OSError(errno.ESTALE, "changed since the plan", rel)
+            if os.path.lexists(_at(dfd, dname)):
+                raise OSError(errno.EEXIST, "the archive already holds this path", rel)
+            try:
+                os.rename(name, dname, src_dir_fd=sfd, dst_dir_fd=dfd)
+            except OSError as e:
+                if e.errno != errno.EXDEV:
+                    raise
+                part = dname + ".part"
+                copy_aside(_at(sfd, name), _at(dfd, part))
+                if digest_of(_at(dfd, part)) != digest:
+                    raise OSError(errno.EIO, "the copy in the archive is not what the plan saw; the original stays", rel)
+                os.rename(part, dname, src_dir_fd=dfd, dst_dir_fd=dfd)
+                if digest_of(_at(sfd, name)) != digest:
+                    raise OSError(errno.ESTALE, "the original changed while it was copied; it stays, and the copy is in the archive", rel)
+                if stat.S_ISDIR(os.lstat(_at(sfd, name)).st_mode):
+                    shutil.rmtree(name, dir_fd=sfd)
+                else:
+                    os.unlink(name, dir_fd=sfd)
+                return
+            if digest_of(_at(dfd, dname)) != digest:           # what was moved is not what was checked: put it back
+                os.rename(dname, name, src_dir_fd=dfd, dst_dir_fd=sfd)
+                raise OSError(errno.ESTALE, "the entry was replaced while it was moved; the replacement was put back", rel)
+        finally:
+            os.close(dfd)
+    finally:
+        os.close(sfd)
 
 
 def write_record(path, rec):
@@ -1245,12 +1301,12 @@ def cmd_archive_apply(inp, token, words):
            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "files": "files",
            "items": [{"path": p, "digest": d, "moved": False} for p, d in facts["items"]]}
     write_record(recfile, rec)
+    os.makedirs(os.path.join(dest, "files"), mode=0o700, exist_ok=True)
     for it in rec["items"]:
-        src = os.path.join(co, it["path"])
         try:
-            if not real_parents(co, it["path"]) or digest_of(src) != it["digest"]:
-                raise OSError(errno.ESTALE, "changed since the plan", src)
-            move_item(src, os.path.join(dest, "files", it["path"]), it["digest"])
+            if not real_parents(co, it["path"]):
+                raise OSError(errno.ESTALE, "changed since the plan", it["path"])
+            move_item(co, it["path"], os.path.join(dest, "files"), it["digest"])
         except OSError as e:
             done = [x["path"] for x in rec["items"] if x["moved"]]
             print("qargi: cannot move %s (%s); %s; the record is %s. Plan again to archive the rest"
