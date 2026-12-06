@@ -412,7 +412,8 @@ class ActorVerbTable(unittest.TestCase):
                           (["local", "clean", "--applied", "--scratch", "/x"], "--applied"), (["local", "clean", "--stale", "3", "--scratch", "/x", "--yes"], "--stale"),
                           (["local", "clean", "--orphans"], "--orphans"), (["local", "clean", "/x", "--yes"], "--yes"),
                           (["doctor", "--push"], "--push"), (["feature", "status", "alpha", "--push=origin"], "--push"),
-                          (["packs", "outdated", "--online"], "--online"), (["packs", "outdated", "alpha", "--online"], "--online")):
+                          (["packs", "outdated", "--online"], "--online"), (["packs", "outdated", "alpha", "--online"], "--online"),
+                          (["packs", "check", "alpha", "--archive-unmanaged"], "--archive-unmanaged")):   # its plan moves checkout files: the lead's
             rc, err = gate(argv)
             self.assertEqual(rc, 2, argv)
             self.assertIn(why, err)

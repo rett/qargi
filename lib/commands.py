@@ -2524,6 +2524,7 @@ ACTOR_OPTS = {
     ("discover", "search"): ("--online",),                                               # it fetches from outside hosts (the research grant is the lead's)
     ("discover", "show"): ("--online",),
     ("packs", "outdated"): ("--online",),                                                # it asks each origin for its ref (the lead's, audited)
+    ("packs", "check"): ("--archive-unmanaged",),                                        # its plan and apply move files out of a checkout
 }
 ACTOR_ANY_OPTS = ("--approved", "--push")
 
@@ -2537,7 +2538,7 @@ TOPICS = {
         "before it changes anything (exit 2, \"a coordinator does not ...; the lead runs it\"): feature start, sync, merge, park and finish; every release verb but plan and status; "
         "branch prune; every verb or option that pushes; any command line with --approved; marshal claim, set, renew, release, take, takeover, finish, enable, disable, key, signers, "
         "resign and forget, and handoff --write; upgrade, install, export and import; the verbs of project, provider, packs, skill, tool, memory, canon, agent, instances, "
-        "cloud and env that change stored configuration; local close, report, clean --discard, --applied, --stale and --orphans; review save and apply; discover search and show and packs outdated with --online, which reach outside hosts; "
+        "cloud and env that change stored configuration; local close, report, clean --discard, --applied, --stale and --orphans; review save and apply; discover search and show and packs outdated with --online, which reach outside hosts; packs check with --archive-unmanaged, which plans and makes a move of files out of a checkout; "
         "packs load, which writes the verified copies of the packs in the state.",
         "Allowed: the verbs that only read, local prepare, run, verify and clean RUN, local list, review check, feature status and verify, marshal check and status, role card, backlog list and graph, flow plan, history, suite status, plan show, "
         "lead usage, provider notes and doctor. It is narrowed by feature: local prepare needs --base feature/<the label's feature>; a local or review verb that names a run is "
