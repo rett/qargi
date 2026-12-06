@@ -841,7 +841,7 @@ class ToolListing(unittest.TestCase):
                      ("tool", "check", "alpha", "build"), ("packs", "seed")):
             out, rc = qargi(self.env, *args, "--tool-list", self.listing)
             self.assertEqual(rc, 2, args)
-            self.assertIn("--tool-list FILE (the server's own tool listing) goes with qargi tool import and qargi tool seal", out)
+            self.assertIn("--tool-list FILE (the server's own tool listing) goes with qargi tool import, seal and update", out)
         out, rc = qargi(self.env, "tool", "import", self.pack, "--compatible", "any", "--tool-list", os.path.join(self.dir, "nosuch.json"))
         self.assertEqual(rc, 1, out)
         self.assertIn("cannot be read", out)
