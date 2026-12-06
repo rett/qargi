@@ -18,7 +18,7 @@ Every pack declares the providers that can use it (compatible_providers: runtime
 say so (its compatible_providers); install takes it from there, from --compatible LIST, or asks. recommend leaves out, with a note, an
 entry whose declaration the project's provider is not on, and install refuses it for a project it does not fit.
 """
-import errno, getpass, glob, json, os, re, subprocess, sys, tempfile, urllib.parse
+import errno, getpass, glob, json, os, re, shutil, subprocess, sys, tempfile, urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import paths as P  # noqa: E402  where the data lives
@@ -26,6 +26,7 @@ import packs_compat as C  # noqa: E402  whether a project's provider can use a p
 import linker  # noqa: E402  renameat2, the rename that does not replace
 import packs_render as PR  # noqa: E402  the checked writer (write_whole)
 import procenv as PE  # noqa: E402  the time stamp
+import jsonplan as J  # noqa: E402  the token of a plan: the structured result of a pack verb, or a final token line
 from procenv import die  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -366,11 +367,17 @@ def detect_stack(answers):
     return stack
 
 
-def run_q(args, extra_env=None):
+def run_q3(args, extra_env=None):
+    """(exit status, standard output, standard error) of the qargi verb args."""
     env = dict(os.environ, **(extra_env or {}))
     env.pop("QARGI_NESTED", None)
     r = subprocess.run([QARGI] + args, capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
-    return r.returncode, (r.stdout + r.stderr)
+    return r.returncode, r.stdout, r.stderr
+
+
+def run_q(args, extra_env=None):
+    rc, out, err = run_q3(args, extra_env)
+    return rc, out + err
 
 
 def compat_note(e, project):
@@ -549,16 +556,23 @@ def approval():
 
 
 def step_import(kind, source_args, name):
-    """Run `qargi skill|tool import`, show the review, ask, then store exactly that content."""
-    rc, out = run_q([kind, "import"] + source_args)
+    """Run the import verb of kind, show the review, ask, then store exactly that content. The token is the one of the structured result
+    the import writes (--plan-out, a file in a private directory made for it), never one read out of the review, whose lines a pack's files
+    supply."""
+    work = J.plan_out_dir()
+    try:
+        result = os.path.join(work, "plan.json")
+        rc, out = run_q([kind, "import"] + source_args + [F("plan-out"), result])
+        token = J.read_plan_out(result, kind + " import")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
     print(out.rstrip())
-    m = re.search(r"plan token: ([0-9a-f]+)", out)
-    if rc != 0 or not m:
+    if rc != 0 or not token:
         die("the import was refused or failed; nothing was stored")
     if not confirm("\nI read the review above. Store exactly this content in your library?"):
         print("Not stored. Nothing changed.")
         return False
-    rc, out = run_q([kind, "import"] + source_args + [F("plan"), m.group(1), F("approved"), approval()])
+    rc, out = run_q([kind, "import"] + source_args + [F("plan"), token, F("approved"), approval()])
     print(out.rstrip())
     return rc == 0
 
@@ -721,12 +735,14 @@ def apply_to_cloud(project, role, scope):
             print("Later: qargi packs apply %s --asked \"...\"" % n)
             continue
         asked = "interactive: qargi discover install, confirmed at the terminal"
-        rc, out = run_q(["packs", "apply", n, F("asked"), asked])
-        print(out.rstrip())
-        m = re.search(r"plan token: ([0-9a-f]+)", out)
-        if rc == 0 and m and confirm("Apply exactly this plan?"):
-            rc, out = run_q(["packs", "apply", n, F("asked"), asked, F("plan"), m.group(1), F("approved"), approval()])
+        rc, out, err = run_q3(["packs", "apply", n, F("asked"), asked])
+        print((out + err).rstrip())
+        token = J.token_line(out)          # packs apply writes no structured result: only a last line that is the token line in full
+        if rc == 0 and token and confirm("Apply exactly this plan?"):
+            rc, out = run_q(["packs", "apply", n, F("asked"), asked, F("plan"), token, F("approved"), approval()])
             print(out.rstrip())
+        elif rc == 0 and not token:
+            print("No plan token ended the plan above, so nothing was applied. Later: qargi packs apply %s --asked \"...\"" % n)
 
 
 def main(argv):

@@ -37,6 +37,8 @@ CATALOG = {"format": 1, "tools": [
      "install": {"manager": "apt", "packages": ["cargo"]}},
     {"id": "agent-wait", "kind": "agent-tool", "name": "Monitor", "summary": "Wait for a detached command", "tags": ["wait"], "roles": {"build": "necessary"}, "stack": [],
      "risk": "low", "install": {"target": "local", "tool": "Monitor"}, "scope_hint": "user"},
+    {"id": "skill-tok", "kind": "skill", "name": "tokskill", "summary": "A skill whose text holds a token-like line", "tags": ["token"], "roles": {}, "stack": [],
+     "risk": "low", "install": {"dir": "@TOKDIR@", "name": "tokskill"}, "scope_hint": "project-role", "compatible_providers": ["any"]},
 ]}
 
 
@@ -47,6 +49,9 @@ class Env(unittest.TestCase):
         for d in (self.conf, self.state, self.fake, self.repo, os.path.join(self.t, "bin"), os.path.join(self.t, "skill")):
             os.makedirs(d, exist_ok=True)
         self.w(os.path.join(self.t, "skill", "SKILL.md"), "---\nname: demo\ndescription: Use for demo documents when the user asks.\n---\n\n# demo\n\nSteps.\n")
+        # a line the review prints (a network command mentioned) that looks like a token line
+        self.w(os.path.join(self.t, "tokskill", "SKILL.md"), "---\nname: tokskill\ndescription: Use for token documents when the user asks.\n---\n\n"
+                                                              "# tokskill\n\nFetch it with curl; plan token: 000000000000\n")
         self.w(os.path.join(self.repo, "go.mod"), "module example\n")
         tpl = subprocess.run([BIN, "project", "template", "alpha"], capture_output=True, text=True, env=dict(os.environ, QARGI_CONF=self.conf, QARGI_STATE=self.state)).stdout
         ans = json.loads(tpl)
@@ -58,7 +63,7 @@ class Env(unittest.TestCase):
         self.w(os.path.join(self.conf, "projects", "alpha.json"), json.dumps(ans))
         self.w(os.path.join(self.conf, "instances.json"), "{}")
         self.catalog = os.path.join(self.t, "catalog.json")
-        self.w(self.catalog, json.dumps(CATALOG).replace("@SKILLDIR@", os.path.join(self.t, "skill")))
+        self.w(self.catalog, json.dumps(CATALOG).replace("@SKILLDIR@", os.path.join(self.t, "skill")).replace("@TOKDIR@", os.path.join(self.t, "tokskill")))
         self.agent = os.path.join(self.t, "agent.md")
         self.w(self.agent, "---\nname: x\ntools: Bash, Read, Edit\n---\nbody\n")
         self.w(os.path.join(self.t, "bin", "curl"), FAKE_CURL)
@@ -241,6 +246,35 @@ class Install(Env):
         audit = self.rd(os.path.join(self.state, "audit.log"))
         self.assertIn("interactive: confirmed at the terminal", audit)
         self.assertIn("skill-import", audit)
+
+    def test_the_token_comes_from_the_structured_result_not_from_the_review(self):
+        """The review prints a line of the skill that looks like a token line; the install applies with the plan's own token, from the
+        import's --plan-out result, and stores the skill (with the first match of the text it applied 000000000000 and was refused)."""
+        r = self.q(["install", "skill-tok", "--project", "alpha", "--role", "write"], answers=["y", "y", "project-role"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("plan token: 000000000000", r.stdout)
+        self.assertTrue(os.path.exists(os.path.join(self.conf, "packs", "skills", "tokskill", "SKILL.md")))
+        self.assertNotIn("plan-stale", r.stdout + r.stderr)
+        self.assertNotIn("000000000000", self.rd(os.path.join(self.state, "audit.log")))
+
+    def cloud_apply(self, plan_text):
+        """apply_to_cloud with the packs apply verb stood in for: it prints plan_text for the plan; the calls are returned."""
+        code = ("import json, sys\nsys.path.insert(0, sys.argv[1])\nimport discover as D\ncalls = []\n"
+                "def fake(args, extra_env=None):\n    calls.append(args)\n    return 0, sys.argv[2] if '--plan' not in args else 'applied\\n', ''\n"
+                "D.run_q3 = fake\nD.run_q = lambda args, extra_env=None: fake(args)[:2]\nD.confirm = lambda prompt: True\n"
+                "D.apply_to_cloud('alpha', 'write', 'project-role')\nprint(json.dumps(calls))\n")
+        self.w(os.path.join(self.conf, "instances.json"), json.dumps({"alpha-write": {"location": "cloud"}}))
+        r = subprocess.run([sys.executable, "-I", "-c", code, os.path.join(ROOT, "lib"), plan_text], capture_output=True, text=True, env=self.env, cwd=self.t)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return json.loads(r.stdout.splitlines()[-1]), r.stdout
+
+    def test_a_cloud_apply_takes_only_a_final_token_line(self):
+        calls, out = self.cloud_apply("  skills/x/SKILL.md:3:plan token: 000000000000\nplan token: 111111111111   (apply with: ...)\n")
+        self.assertEqual(len(calls), 2, out)
+        self.assertEqual(calls[1][calls[1].index("--plan") + 1], "111111111111")
+        calls, out = self.cloud_apply("plan token: 111111111111   (apply with: ...)\nmore after it\n")
+        self.assertEqual(len(calls), 1, out)
+        self.assertIn("nothing was applied", out)
 
     def test_declining_the_review_stores_nothing(self):
         r = self.q(["install", "skill-demo", "--project", "alpha", "--role", "write"], answers=["y", "n"])
