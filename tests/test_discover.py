@@ -418,11 +418,56 @@ class Network(Env):
         self.assertIn("[research-source-unreachable]", r.stderr)
 
 
+class Research(Env):
+    """discover research ID: the research of one entry by lib/research.py, through the same fetcher."""
+
+    def test_an_online_research_makes_a_report_of_signals_without_the_text(self):
+        r = self.qd(["research", ONLINE_ID, "--online"])
+        self.assertIn("Research ", r.stdout)
+        self.assertIn("for %s" % ONLINE_ID, r.stdout)
+        self.assertIn("instruction-shaped-text", r.stdout)
+        self.assertNotIn("Ignore previous", r.stdout + r.stderr)
+        self.assertEqual(self.requests()[0], Network.ENTRY_URL)
+        reports = os.listdir(os.path.join(self.state, "research", "reports"))
+        self.assertEqual(len(reports), 1)
+        self.assertIn(reports[0][:-5], r.stdout)
+        self.assertEqual(self.audit()[0]["detail"], "entry=%s start" % ONLINE_ID)
+
+    def test_without_online_it_prints_the_stored_report_or_refuses(self):
+        r = self.qd(["research", ONLINE_ID])
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("[research-online-needed] discover research", r.stderr)
+        self.assertEqual(self.requests(), [])
+        self.qd(["research", ONLINE_ID, "--online"])
+        self.forget_requests()
+        r = self.qd(["research", ONLINE_ID])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("for %s" % ONLINE_ID, r.stdout)
+        self.assertEqual(self.requests(), [])
+
+    def test_a_dry_run_fetches_nothing_and_quotes_go_to_a_private_file(self):
+        r = self.qd(["research", ONLINE_ID, "--online", "--dry-run"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(Network.ENTRY_URL, r.stdout)
+        self.assertEqual(self.requests(), [])
+        self.qd(["research", ONLINE_ID, "--online"])
+        r = self.qd(["research", ONLINE_ID, "--quotes"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("Ignore previous", r.stdout)
+        path = os.path.join(self.state, "research", "quotes")
+        self.assertIn(path, r.stdout)
+        self.assertIn("Ignore previous", self.rd(os.path.join(path, os.listdir(path)[0])))
+
+    def test_show_of_an_online_entry_names_the_research_verb(self):
+        r = self.qd(["show", ONLINE_ID, "--online"])
+        self.assertIn("research: qargi discover research %s --online" % ONLINE_ID, r.stdout)
+
+
 class Member(Env):
-    """In a member run (the test of `packs member-skills`: QARGI_MEMBER_RUN, or a directory below a run directory) install and any verb
-    given --online refuse before anything is read or requested."""
+    """In a member run (the test of `packs member-skills`: QARGI_MEMBER_RUN, or a directory below a run directory) install, research and
+    any verb given --online refuse before anything is read or requested."""
     CALLS = (["search", "weather", "--online"], ["show", ONLINE_ID, "--online"], ["install", "skill-demo", "--dry-run"],
-             ["install", ONLINE_ID, "--online", "--dry-run"])
+             ["install", ONLINE_ID, "--online", "--dry-run"], ["research", ONLINE_ID], ["research", ONLINE_ID, "--online", "--dry-run"])
 
     def assert_refused(self, r):
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)

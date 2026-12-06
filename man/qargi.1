@@ -2051,6 +2051,33 @@ ask an online ID's source for its entry; an install of an online ID needs it (re
 the providers the pack works with (default: the catalog entry's, else asked).
 .RE
 .RE
+.RS
+.TP
+.BI "research " "ID"
+Research one online entry: signals and flags of its public pages, kept as a report.
+.br
+ID is SOURCE:NAME of a registry or a skills index of catalog/sources.json. Every request goes through the one fetcher (the source's hosts at every hop, public addresses, a budget of 25 requests, 8 MB and 90 seconds, the fetch log), and the report (STATE/research/reports/, named by its digest) holds typed values: the printed report shows signals, flags, text classes and quote indices, never the text a source wrote. A member run is refused.
+.RS
+.TP
+.B \-\-online
+fetch the pages (without it the newest stored report of the entry is printed, else research\-online\-needed).
+.RE
+.RS
+.TP
+.B \-\-refresh
+with \-\-online: fetch again what the cache holds.
+.RE
+.RS
+.TP
+.B \-\-dry\-run
+with \-\-online: print the requests it would make and fetch nothing.
+.RE
+.RS
+.TP
+.B \-\-quotes
+write the text the sources wrote (bounded quotes) to a private file for the owner to read, and print only its path.
+.RE
+.RE
 .SS Run a task
 .TP
 .B qargi feature

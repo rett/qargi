@@ -2066,6 +2066,16 @@ COMMANDS = {
                              opt("--compatible", "the providers the pack works with (default: the catalog entry's, else asked)", "LIST")],
                             desc="Interactive: it asks at the terminal, and your answers are the recorded approvals.",
                             examples=["qargi discover install skill-pdf --project acme --role write"]),
+            "research": verb("Research one online entry: signals and flags of its public pages, kept as a report", [("ID", "entry")],
+                             [opt("--online", "fetch the pages (without it the newest stored report of the entry is printed, else research-online-needed)"),
+                              opt("--refresh", "with --online: fetch again what the cache holds"),
+                              opt("--dry-run", "with --online: print the requests it would make and fetch nothing"),
+                              opt("--quotes", "write the text the sources wrote (bounded quotes) to a private file for the owner to read, and print only its path")],
+                             desc=("ID is SOURCE:NAME of a registry or a skills index of catalog/sources.json. Every request goes through the one fetcher "
+                                   "(the source's hosts at every hop, public addresses, a budget of 25 requests, 8 MB and 90 seconds, the fetch log), and "
+                                   "the report (STATE/research/reports/, named by its digest) holds typed values: the printed report shows "
+                                   "signals, flags, text classes and quote indices, never the text a source wrote. A member run is refused."),
+                             examples=["qargi discover research mcp-registry:io.example/files --online"]),
         },
     },
     "export": {

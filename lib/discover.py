@@ -6,6 +6,7 @@
   discover.py recommend [PROJECT] [--role R]
   discover.py show ID [--online [--dry-run]]
   discover.py install ID [--scope S] [--project P] [--role R] [--compatible LIST] [--online] [--dry-run]
+  discover.py research ID [--online [--refresh | --dry-run]] [--quotes]
 
 A tool is a skill, an MCP server, a package for the sandbox or a built-in tool of the agent. The catalog
 (catalog/tools.json, reviewed with the repository) is searched first, then the local library, then, with
@@ -20,8 +21,9 @@ STATE/research/cache/; no URL or host is written here. A verb reaches it only wi
 skills index of catalog/sources.json) is shown, and install --dry-run plans it, from that local cache without --online, else
 research-online-needed (exit 1); install of an online ID needs --online. --dry-run with --online prints the URLs that would be requested
 and fetches nothing. An online call writes a `research` line in the audit log before its first request and one when it ends (the request
-count). The text a source wrote (a description) is never printed. In a member run, install and any verb given --online refuse
-(member-lead-verb, exit 2) before anything is read or requested.
+count). The text a source wrote (a description) is never printed: research ID is the research of one entry by lib/research.py (its
+signals, flags and text classes in a stored report; --quotes writes the text to a private file for the owner and prints its path). In a
+member run, install, research and any verb given --online refuse (member-lead-verb, exit 2) before anything is read or requested.
 
 Every pack declares the providers that can use it (compatible_providers: runtime names, family names, or "any"). A catalog entry may
 say so (its compatible_providers); install takes it from there, from --compatible LIST, or asks. recommend leaves out, with a note, an
@@ -779,6 +781,7 @@ def cmd_show(args, transport=None):
         print("  %s %s" % ("from the local cache: fetched" if e.get("cached") else "fetched", e.get("fetched") or "at an unknown time"))
         if e.get("version"):
             print("  version: %s" % e["version"])
+        print("  research: qargi discover research %s --online   (signals and flags; the text the source wrote is not shown)" % e["id"])
     if e.get("roles"):
         print("  roles: " + ", ".join("%s=%s" % kv for kv in sorted(e["roles"].items())))
     if e.get("stack"):
@@ -993,6 +996,12 @@ def cmd_install(args, transport=None):
     die("cannot install a '%s' entry" % kind)
 
 
+def cmd_research(args, transport=None):
+    """research ID ...: the research of one entry, lib/research.py research with the same options (--online, --refresh, --dry-run,
+    --quotes): its online decision, member test, fetcher, audit lines, report and refusals are research's."""
+    return R.main(["research"] + list(args), transport=transport)
+
+
 def apply_to_cloud(project, role, scope):
     """Offer `qargi packs apply` for the cloud instances the link reaches (plan shown first, then asked)."""
     inst = jload(os.path.join(CONF, "instances.json"), {})
@@ -1015,20 +1024,21 @@ def apply_to_cloud(project, role, scope):
 def main(argv, transport=None):
     """The command line. transport is for code that runs it in process (the tests); the command line takes none."""
     if not argv:
-        print("usage: discover.py sources|search|recommend|show|install ...", file=sys.stderr)
+        print("usage: discover.py sources|search|recommend|show|install|research ...", file=sys.stderr)
         return 2
     v, rest = argv[0], argv[1:]
-    fn = {"sources": cmd_sources, "search": cmd_search, "recommend": cmd_recommend, "show": cmd_show, "install": cmd_install}.get(v)
+    fn = {"sources": cmd_sources, "search": cmd_search, "recommend": cmd_recommend, "show": cmd_show, "install": cmd_install,
+          "research": cmd_research}.get(v)
     if not fn:
         print("qargi: unknown discover verb '%s' (qargi help discover)" % v, file=sys.stderr)
         return 2
-    if v == "install" or F("online") in rest:
+    if v in ("install", "research") or F("online") in rest:
         try:
             PO.require_lead()                  # a member's run: refused before anything is read or requested
         except PO.Refused as e:
             return refusal.refuse("member-lead-verb", e.pairs, verb="discover " + v)
     try:
-        if v in ("search", "show", "install"):
+        if v in ("search", "show", "install", "research"):
             return fn(rest, transport)
         return fn(rest)
     except RF.StateError as e:
