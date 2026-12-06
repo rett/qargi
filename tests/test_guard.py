@@ -2152,6 +2152,25 @@ class Capabilities(HookCase):
             self.assertEqual(res.returncode, 2, (tool, inp, res.stderr))
             self.assertIn("research quote text", res.stderr, (tool, inp))
 
+    def test_the_archive_of_unmanaged_files_is_refused_through_packs_check_and_by_any_spelling_of_the_script(self):
+        """packs check --archive-unmanaged plans and moves a checkout's unmanaged files (packs_audit.py archive-plan|archive-apply behind it); plain packs check
+        only reads. A word the guard cannot read, or xargs, could bring the flag; so could an abbreviation of it."""
+        for v in ("packs check p --archive-unmanaged", "packs check --archive-unmanaged p", "packs check p --archive-unmanaged --plan 0123456789ab --approved go",
+                  "packs check p --archive-unmanaged=1", "packs check p --archive", "packs check p --arch", "packs check p --a", "packs check p --json --archive-unm"):
+            for form in self.FORMS:
+                self.refused([form % v], "--archive-unmanaged")
+        self.refused(["bash lib/packs.sh packs check p --archive-unmanaged", "./lib/packs.sh packs check p --archive-unmanaged", "qargi packs check p $OPT",
+                      "qargi packs check p $(echo --archive-unmanaged)", "qargi packs check p `echo --archive-unmanaged`", "A=--archive-unmanaged; qargi packs check p $A",
+                      "bash -c 'qargi packs check p $OPT'", "echo --archive-unmanaged | xargs qargi packs check p", "xargs qargi packs check < args",
+                      "qargi packs check p --arch{ive-unmanaged,}"])
+        self.refused(["echo archive-apply | xargs python3 lib/packs_audit.py", "xargs python3 -I lib/packs_audit.py < args", "xargs -a args ./lib/packs_audit.py",
+                      "python3 lib/packs_audit.py $(echo archive-apply) in.json t", "python3 lib/packs_audit.py $V in.json t", "sudo python3 lib/packs_audit.py archive-apply in.json t",
+                      "env X=1 python3 /opt/q/lib/packs_audit.py archive-plan in.json", "timeout 5 ./lib/packs_audit.py archive-apply in.json t",
+                      "sh -c \"python3 -I lib/packs_audit.py archive-plan in.json\"", "eval 'python3 lib/packs_audit.py archive-apply in.json t'",
+                      "echo $(python3 lib/packs_audit.py archive-plan in.json)"])
+        self.allowed(["qargi packs check p", "qargi packs check p --json", "qargi packs check --json", "qargi packs check", "bash lib/packs.sh packs check p --json",
+                      "python3 -I lib/jsonplan.py packs check p", "python3 -I lib/packs_audit.py inventory in.json", "python3 -I lib/packs_audit.py report in.json"])
+
 
 class Marshal(HookCase):
     """The feature marshal is changed only by the lead: its records under $DA_STATE/features are protected, the verbs that

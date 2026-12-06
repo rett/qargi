@@ -111,7 +111,9 @@ substitution, a brace or a glob) or through xargs, which could bring it, and sta
 lib/packs_run_draft.py (the acquisition, the library transaction and the draft import behind skill|tool import, update and seal), lib/checkout_exclude.py
 (it writes the checkout's exclude file) and lib/packs_audit.py archive-plan|archive-apply (any verb starting with archive: they plan and move a checkout's
 unmanaged files) are refused by name, whether the file is there yet or not; packs_audit.py inventory reads and stays allowed, and so do `qargi skill lint`
-and `qargi tool lint`.
+and `qargi tool lint`. `qargi packs check --archive-unmanaged` (the verb in front of packs_audit.py archive-plan|archive-apply; with a value, abbreviated down to --a,
+or any --archive... word) is refused, and so is packs check with a word the guard cannot read or through xargs, which could bring it; packs check without it
+(--json too) only reads and stays allowed. packs_audit.py through xargs is refused whatever it is given (its verb could be store or archive-*).
 Marshal: the feature marshal (`qargi marshal`) is changed only by the lead. The guard refuses a member
   - the verbs that change it: qargi marshal claim|set|renew|release|take|takeover|finish|enable|disable, found like the skill verbs
     (after wrappers, in `sh -c`, `eval`, $(...), through a path to bin/qargi or marshal.sh). status and check stay allowed, and so
@@ -560,6 +562,7 @@ ORIGIN_VERBS = ("update", "set-origin")                       # the skill|tool v
 CAPABILITY_READ = ("", "list", "show")                        # the capability verbs that only read; need, interpret, decide, brief, close and any verb added later record or decide a need
 ONLINE = "--online"                                           # the option that lets a verb reach outside hosts: refused in any qargi verb, also abbreviated (--onl) or with a value
 ONLINE_OPEN = {("discover", "search"), ("discover", "show"), ("packs", "outdated")}   # the open verbs that take it: a word the guard cannot read, or xargs, could bring it
+ARCHIVE = "--archive-unmanaged"                               # packs check with it plans and moves a checkout's unmanaged files (packs_audit.py archive-plan|archive-apply)
 ENV_LEAD = ("plan", "apply")                                   # the verbs of qargi env that run a project's commands (lib/env_apply.py)
 LEAD_VERBS = {("local", "clean"), ("local", "close"), ("local", "prepare"), ("local", "verify"), ("agent", "remove"), ("project", "new"), ("project", "remove"), ("review", "apply"), ("review", "save"), ("review", "widen"), ("team", "run")}   # the lead's runs and agents: `local clean --discard` removes another run with no token
 MEMORY_NOTE = "propose it in your report"
@@ -703,6 +706,12 @@ def builds_word(w):
 def online_word(w):
     """True when the word is --online, with a value (--online=1) or abbreviated as a parser of long options takes it (--onl, down to --o)."""
     return w == ONLINE or w.startswith(ONLINE + "=") or (len(w) > 2 and w.startswith("--") and ONLINE.startswith(w))
+
+
+def archive_word(w):
+    """True when the word is --archive-unmanaged, with a value, abbreviated (--arch, down to --a) or any longer --archive... spelling."""
+    base = w.split("=", 1)[0]
+    return base.startswith("--archive") or (len(base) > 2 and base.startswith("--") and ARCHIVE.startswith(base))
 
 
 def git_refusal(pre, rest):
@@ -7104,6 +7113,9 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip):
     if name == "checkout_exclude.py":                    # the writer of the checkout's exclude file: only qargi's own link, agent and install verbs change it
         return OwnReason("lib/checkout_exclude.py writes the checkout's exclude file (the line each qargi writer adds for a file it puts in a checkout), which only the "
                          "lead's link, agent and install verbs change, and is not available to an agent; report in your task output a file that needs hiding")
+    if name == "packs_audit.py" and via_xargs:              # its verb comes from the standard input: it could be store or archive-apply
+        return OwnReason("packs_audit.py through xargs takes its verb from the standard input, where store (skill accept) or archive-plan|archive-apply (the archive of a "
+                         "checkout's unmanaged files) could be, and is not available to an agent; write the verb out (inventory, report and scan only read)")
     if name == "packs_audit.py" and words[:1] and words[0].startswith("archive"):   # archive-plan and archive-apply move a checkout's unmanaged files into the lead's backups; inventory reads
         return OwnReason("packs_audit.py %s plans or moves the unmanaged files of a checkout into the lead's backups (qargi packs check --archive-unmanaged, from a plan and a "
                          "token) and is the lead's to run (packs_audit.py inventory only reads and is allowed); report the unmanaged files in your task output" % words[0])
@@ -7249,6 +7261,12 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip):
     if (area, verb) in ONLINE_OPEN and (via_xargs or any(any(c in t for c in UNREADABLE) for t in argv)):
         return OwnReason("qargi %s %s with a word the guard cannot read (a variable, a substitution, a brace or a glob, or the input of xargs) could be given %s, which reaches "
                          "outside hosts and is the lead's to do; write the words out" % (area, verb, ONLINE))
+    if (area, verb) == ("packs", "check") and (via_xargs or any(archive_word(t) or any(c in t for c in UNREADABLE) for t in argv)):
+        # packs check only reads; with --archive-unmanaged it plans, and with the token moves, a checkout's unmanaged files into the lead's backups. A word the
+        # guard cannot read, or the input of xargs, could be that flag
+        return OwnReason("qargi packs check with %s (or a word the guard cannot read, or the input of xargs, which could be it) plans or moves the unmanaged files of a "
+                         "checkout into the lead's backups and is the lead's to run (qargi packs check without it only reads and is allowed); report the unmanaged files "
+                         "in your task output" % ARCHIVE)
     if area in ("skill", "tool") and verb in ORIGIN_VERBS:
         return "qargi %s %s changes a skill and is not available to an agent" % (area, verb)
     if area == "memory" and words[1:2] != [] and (verb in MEMORY_VERBS or (verb not in MEMORY_READ and any(w in MEMORY_VERBS for w in words[1:4]))):
