@@ -455,6 +455,9 @@ done
 mkskill skills/demo demo "body, eighth version"; push eight >/dev/null
 X -- update skill demo --replace-local --research "$RD" > "$T/u8" 2>&1; tU=$(tok < "$T/u8")
 grep -q "^research report ${RD:0:16}: entry demo of test; flags: young" "$T/u8" && ok "a matching research report shows its signals before the review" || no "research signals: $(head -5 "$T/u8")"
+out=$(X -- update skill demo --replace-local --online 2>&1); rc=$?
+{ [ $rc = 2 ] && grep -q -- '--online goes with the update of a tool whose origin is a registry entry' <<<"$out" && [ -z "$(tok <<<"$out")" ]; } \
+  && ok "--online is refused for the update of a git origin (exit 2), which is fetched without it" || no "git update --online (rc=$rc): $out"
 tO=$(X -- update skill demo --set-origin "$URL2" --ref main --path skills/demo | tok)
 setcmd=$(printf '%q ' python3 -I "$T/driver.py" "$ROOT/lib" "$T/repos.json" -- update skill demo --set-origin "$URL2" --ref main --path skills/demo \
   --plan "$tO" --approved go --packs "$PK" --state "$S" --conf "$T/c")

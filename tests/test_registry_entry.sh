@@ -185,6 +185,71 @@ out=$(X import tool "$T/w/weather-b.tool.json" --registry-entry "$ID" --online -
 { [ $rc = 1 ] && grep -q '\[research-entry-mismatch\]' <<<"$out" && grep -q 'differs: entry' <<<"$out" && [ -z "$(tok <<<"$out")" ]; } \
   && ok "a report of another entry on the same server is refused" || no "report of another entry (rc=$rc): $out"
 
+# --- 8. a registry origin is checked and updated: packs outdated --online reads the entry again and compares its digest with the record's;
+# tool update NAME --online reads the draft again through the gate of the import (the draft rules, the entry read again, its server) and shows
+# the diff as for a git origin
+registry 1.3.0 https://mcp.example.net/weather
+: > "$FAKE/requests.log"
+out=$(X outdated 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q "^not checked tool $TN: no online check yet" <<<"$out" && [ "$(requests)" = 0 ]; } \
+  && ok "offline, outdated says a registry origin was not checked yet, and asks nothing" || no "outdated offline (rc=$rc): $out"
+n0=$(researched)
+out=$(X outdated --online 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q "^current tool $TN: entry $ID version 1.3.0" <<<"$out" && [ "$(requests)" = 1 ] && [ "$(researched)" = $((n0 + 2)) ]; } \
+  && ok "outdated --online reads the registry entry once, audited, and finds it current" || no "outdated current (rc=$rc, requests $(requests)): $out"
+registry 1.4.0 https://mcp.example.net/weather
+out=$(X outdated --online 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "^behind tool $TN: entry $ID version 1.3.0 -> 1.4.0 (qargi tool update $TN --online)" <<<"$out" && ! grep -q 'Ignore previous' <<<"$out"; } \
+  && ok "a new version of the entry is behind, with the new version, exit 1" || no "outdated behind (rc=$rc): $out"
+out=$(X outdated 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "^behind tool $TN: entry $ID version 1.3.0 -> 1.4.0 .* (checked [0-9]* seconds ago)$" <<<"$out"; } \
+  && ok "offline, the last observation of the registry origin is shown with its age" || no "outdated offline behind (rc=$rc): $out"
+"$DA" tool show "$TN" 2>&1 | grep -q "^last origin check: behind entry $ID version 1.3.0 -> 1.4.0" && ok "tool show prints the last check of the registry origin" \
+  || no "show last check: $("$DA" tool show "$TN" 2>&1 | grep 'origin')"
+jq '.servers |= map(select(.server.name != "io.example/weather"))' "$FAKE/registry.json" > "$T/r.json" && cp "$T/r.json" "$FAKE/registry.json"
+out=$(X outdated --online 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q "^ref gone tool $TN: the registry lists no entry $ID" <<<"$out"; } && ok "an entry the registry no longer lists is ref gone" || no "entry gone (rc=$rc): $out"
+registry 1.4.0 https://mcp.example.net/weather
+# the update: --online first, before anything is read; --ref and --commit are a git origin's
+: > "$FAKE/requests.log"; n0=$(researched)
+out=$(X update tool "$TN" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q '\[research-online-needed\]' <<<"$out" && [ "$(requests)" = 0 ] && [ "$(researched)" = "$n0" ]; } \
+  && ok "the update of a registry origin without --online is refused before any request" || no "update without --online (rc=$rc): $out"
+out=$(X update tool "$TN" --online --ref main 2>&1); rc=$?
+{ [ $rc = 2 ] && [ "$(requests)" = 0 ]; } && ok "--ref goes with a git origin (exit 2)" || no "update --ref (rc=$rc): $out"
+# the draft was edited after the import to another server: the gate refuses it, as at the import
+out=$(X update tool "$TN" --online 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q '\[research-entry-mismatch\]' <<<"$out" && grep -q 'differs: remote-url' <<<"$out" && [ -z "$(tok <<<"$out")" ]; } \
+  && ok "an update whose draft names another server than the entry's is refused before any plan" || no "update other server (rc=$rc): $out"
+# bin/qargi passes --online to the update: a draft rule refuses before any request (without the flag it would be research-online-needed)
+jq '.url = "https://mcp.example.net/weather/v2" | .vault_ids = ["vlt_abc"]' "$DRAFT" > "$T/d.json" && cp "$T/d.json" "$DRAFT"; : > "$FAKE/requests.log"
+out=$("$DA" tool update "$TN" --online 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q '\[draft-binding\]' <<<"$out" && [ "$(requests)" = 0 ]; } && ok "qargi tool update NAME --online takes the draft to the draft rules first" || no "bin update (rc=$rc): $out"
+out=$("$DA" skill update "$TN" --online 2>&1); rc=$?
+[ $rc = 2 ] && ok "--online goes with tool update only (skill update: exit 2)" || no "skill update --online (rc=$rc): $out"
+jq 'del(.vault_ids) | .tools.hourly = "always_ask"' "$DRAFT" > "$T/d.json" && cp "$T/d.json" "$DRAFT"
+out=$(X update tool "$TN" --online 2>&1); rc=$?; tU=$(tok <<<"$out")
+{ [ $rc = 0 ] && [ -n "$tU" ] && grep -q "^origin: registry entry $ID version 1.3.0 -> 1.4.0" <<<"$out" && grep -q '^  registry-entry: mcp-registry:io.example/weather$' <<<"$out" \
+  && grep -q '^  entry-version: 1.4.0$' <<<"$out" && grep -q 'https://mcp.example.net/weather/v2' <<<"$out" && grep -q '^diff:' <<<"$out" && grep -q 'hourly' <<<"$out" \
+  && grep -q '^== review of the new content' <<<"$out" && ! grep -q 'Ignore previous' <<<"$out" && [ "$(trec "$TN" .origin.version)" = 1.3.0 ]; } \
+  && ok "the update plans the draft read again with the entry bound and shows the diff and the review; nothing changes before the apply" || no "update plan (rc=$rc): $out"
+registry 1.5.0 https://mcp.example.net/weather
+out=$(X update tool "$TN" --online --plan "$tU" --approved "read it" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q '\[plan-stale\]' <<<"$out" && grep -q 'entry-version' <<<"$out" && [ "$(trec "$TN" .origin.version)" = 1.3.0 ]; } \
+  && ok "an entry that moved since the plan makes the update stale, nothing changed" || no "update stale (rc=$rc): $out"
+out=$(X update tool "$TN" --online 2>&1); tU=$(tok <<<"$out")
+out=$(X update tool "$TN" --online --plan "$tU" --approved "read it" 2>&1); rc=$?
+{ [ $rc = 0 ] && [ "$(trec "$TN" .origin.type)" = registry ] && [ "$(trec "$TN" .origin.version)" = 1.5.0 ] && [ "$(trec "$TN" .origin.id)" = "$ID" ] \
+  && [ "$(trec "$TN" .origin.draft)" = "$DRAFT" ] && [ "$(jq -r .url "$PK/tools/$TN.json")" = https://mcp.example.net/weather/v2 ] \
+  && [ "$(jq -r '.tools.hourly' "$PK/tools/$TN.json")" = always_ask ] \
+  && [ "$(jq -s '[.[] | select(.verb == "tool-update" and (.detail | startswith("'"$TN"' entry '"$ID"' version 1.5.0")))] | length' "$S/audit.log")" = 1 ]; } \
+  && ok "the apply stores the new content with the entry as the gate read it (version, digest) and one audit line" || no "update apply (rc=$rc): $out $(cat "$PK/tools/$TN.pack.json")"
+out=$(X outdated --online 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q "^current tool $TN: entry $ID version 1.5.0" <<<"$out"; } && ok "after the update the registry origin is current" || no "outdated after update (rc=$rc): $out"
+out=$(X update tool "$TN" --online 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q "^nothing to update: tool $TN is at version 1.5.0 of its entry $ID, with the same content" <<<"$out" && [ -z "$(tok <<<"$out")" ]; } \
+  && ok "an update with nothing new says so and plans nothing" || no "update nothing (rc=$rc): $out"
+
 # --- 6. the option's own rules
 for c in "skill $T/w --registry-entry $ID --online" "tool https://forge.example/a/b.git --registry-entry $ID --online" \
          "tool $DRAFT --registry-entry anthropic-skills:pdf --online" "tool $DRAFT --registry-entry nosuch:x --online"; do

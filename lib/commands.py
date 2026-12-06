@@ -1326,7 +1326,8 @@ COMMANDS = {
                                "never overwritten; an untouched shipped copy is updated when qargi ships a newer text. Seeding never links a pack: nothing "
                                "reaches a project or an agent until you link it.")),
             "outdated": verb("Report whether the packs are behind their origin", [("PROJECT", "project", True)],
-                             [opt("--online", "ask each confirmed git origin for its ref (audited; the lead's: a member's run and the guard refuse it); without it nothing leaves the host and the last answer is shown"),
+                             [opt("--online", "ask each confirmed git origin for its ref, and read again the registry entry of each tool imported with --registry-entry (audited; the lead's: a member's run and the guard "
+                                  "refuse it); without it nothing leaves the host and the last answer is shown"),
                               opt("--json", "print the packs as one document of kind qargi-packs-outdated: for each pack its name, kind and state, and the age of the oldest observation shown")],
                              desc=("Without PROJECT every pack of the library is reported, with it only the packs linked to a role of that project. Each pack is current, behind (the origin holds another commit than the pack's), ref gone (the "
                                    "origin no longer holds the ref), origin unreachable, origin refused, local fork (its files differ from the ones fetched at the origin), drift (its content differs from its approval), origin unknown "
@@ -1334,7 +1335,10 @@ COMMANDS = {
                                    "its origin a hint only and never asked, also with --online, until --set-origin confirms one), not checked (no online check has run, or the origin changed since it did), or has an origin with nothing "
                                    "to fetch again (created here, copied from a directory, authored from a run, shipped with qargi). Offline, the last online observation is shown with its own age, and only while the pack's origin "
                                    "is still the one it was made of; it is kept in STATE/packs/origin-check.json. With --online each confirmed git origin is asked with git ls-remote (the confined acquisition: https only, public "
-                                   "addresses, nothing fetched), the observations are stored and one audit line (packs-outdated) is written. Exit 0, 1 when a pack is behind, 3 when an origin could not be reached."),
+                                   "addresses, nothing fetched), the observations are stored and one audit line (packs-outdated) is written. The registry origin of a tool imported with --registry-entry ID is "
+                                   "checked too: its entry is read again through the one fetcher of research (lib/research.py, audited) and the digest of its identity compared with the one the record holds; it is "
+                                   "current, behind (with the version the registry gives now; qargi tool update NAME --online takes it), ref gone (the registry no longer lists the entry), origin unreachable "
+                                   "or origin refused. Exit 0, 1 when a pack is behind, 3 when an origin could not be reached."),
                              examples=["qargi packs outdated", "qargi packs outdated acme --online"]),
             "check": verb("Check a render for drift, or list what the runtimes read in the checkout (read only)", [("PROJECT", "project")],
                           [TARGET, opt("--archive-unmanaged", "without --target: plan moving the untracked, unmanaged files of the listing to STATE/backups/checkout/PROJECT/DATE/ (what is tracked is never moved); with --plan and --approved move them and record the move"),
@@ -2406,7 +2410,10 @@ PACK_VERBS = {
                     opt("--replace-local", "go on although the pack's files differ from the ones fetched at its origin (a local fork): the plan lists them and the update replaces them"),
                     RESEARCH_OPT, CAPABILITY_OPT,
                     opt("--set-origin", "do not update: record that the pack comes from this https git URL, at --ref or --commit (and --path), and whether its content matches the tree fetched there", "URL"),
-                    opt("--path", "with --set-origin: the subdirectory of the origin that holds the pack", "SUB"), PLAN_OUT_OPT, PLAN, APPROVED],
+                    opt("--path", "with --set-origin: the subdirectory of the origin that holds the pack", "SUB"),
+                    opt("--online", "a tool whose origin is a registry entry (imported with --registry-entry ID): read the entry again, which it needs (research-online-needed without it); "
+                        "refused for a git origin (exit 2) and for a skill"),
+                    PLAN_OUT_OPT, PLAN, APPROVED],
                    desc=("Fetches the pack's confirmed origin again (the confined acquisition of qargi skill import), prints what changed (a diff of the text files, scripts first; a review line that is new is marked) "
                          "and a plan token that covers the old approval, the old origin, the new commit and content, the report and the replace intent; a diff of more than 400 lines is "
                          "not printed, and the new content is kept for reading in a private directory it names until the plan is applied or expires. With --plan and --approved it replaces the pack as one "
@@ -2417,7 +2424,11 @@ PACK_VERBS = {
                          "a pack that qargi ships (qargi packs seed updates those); and a local fork, unless --replace-local is given (library-local-fork).\n"
                          "With --set-origin URL (and --ref REF or --commit SHA, and --path SUB where the pack lies in a subdirectory) nothing is replaced: the origin is fetched, compared with the pack, and recorded "
                          "as the pack's origin with the fetched files as its baseline; the plan says whether the pack matches that tree or is a local fork of it, and its content and approval stay as they were. "
-                         "This is how a pack of unknown origin becomes one that update and packs outdated can follow. Both forms are the lead's: a member's run is refused (member-lead-verb, exit 2) before "
+                         "This is how a pack of unknown origin becomes one that update and packs outdated can follow.\n"
+                         "A tool imported with --registry-entry ID --online has a registry origin: qargi tool update NAME --online reads the draft file it was imported from again (confined, as at the import) "
+                         "and takes it through the gate of the import again: the draft rules, the entry read again, its server compared with the draft's endpoint (research-entry-mismatch otherwise). "
+                         "The plan binds the entry's id, version and digest as the import's does, so an entry that moves before the apply makes it plan-stale, and the diff and the review are shown as "
+                         "for a git origin; --ref and --commit go with a git origin only. Both forms are the lead's: a member's run is refused (member-lead-verb, exit 2) before "
                          "anything is read or fetched, and the guard refuses them too."),
                    examples=["qargi skill update pdf-tools --ref v2", "qargi skill update pdf --set-origin https://example.com/a/b.git --ref main"]),
     "link": verb("Attach a pack at a scope", [("NAME", "pack")],
