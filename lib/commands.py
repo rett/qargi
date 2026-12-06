@@ -2211,11 +2211,24 @@ COMMANDS = {
                 "scripts": [], "usage": []},
 }
 
+FROM_RUN_NOTE = ("With --from-run RUN and no SOURCE it takes a member's draft: --path .qargi-drafts/skills/NAME (a skill) or .qargi-drafts/tools/NAME.tool.json "
+                 "(a tool, with the server's tool listing beside it as NAME.tools-list.json when the draft has one). The run must be in the lead's registry, verified, "
+                 "and applied by qargi review apply with its apply record done (refused otherwise, exit 1, code draft-run-unverified naming the state: unregistered, "
+                 "unverified, unapplied, started, built, stale-generation when the series of the verified generation is not the one the apply built, moved when the "
+                 "branch the apply made is no longer at its tip); the run's own applied file is never read. The draft is read from the tip the apply recorded, never "
+                 "from a branch name or the member's clone: its listing is judged first (a symbolic link, a gitlink or another entry refuses it, import-tree-entry; "
+                 "up to 100 files and 2 MB), and every file must lie inside the run's SCOPE (import-path-form otherwise). A tool draft with vault_ids, write_ok or a "
+                 "policy other than always_ask is refused (draft-binding, draft-write-ok, draft-policy). The review, the plan and its token are those of any import; "
+                 "the plan also binds the run, its generation and the tip. The record's origin is authored, with the run, generation, tip, branch and path and the "
+                 "requested and the observed member, runtime and model kept apart (unknown where no lead-owned record says). It prints the scratch branch to delete "
+                 "once the draft is stored: a draft is never merged.")
 # skill and tool share one set of verbs
 PACK_VERBS = {
     "new": verb("Create a pack from a template", [("NAME", "none")], [opt("--compatible", "the providers the pack works with: runtime or family names, comma separated, or any", "LIST")]),
-    "import": verb("Import a pack from a directory, file or pinned git URL, after a review (a top-level .pack.json in the source is qargi's own record: ignored, not copied)", [("SOURCE", "file")],
-                   [opt("--compatible", "the providers the pack works with: runtime or family names, comma separated, or any", "LIST"), opt("--name", "store it under this name", "NAME"), opt("--ref", "the git ref to pin", "REF"), opt("--path", "a subdirectory of the source", "SUB"), PLAN, APPROVED]),
+    "import": verb("Import a pack from a directory, file or pinned git URL, after a review (a top-level .pack.json in the source is qargi's own record: ignored, not copied)", [("SOURCE", "file", True)],
+                   [opt("--compatible", "the providers the pack works with: runtime or family names, comma separated, or any", "LIST"), opt("--name", "store it under this name", "NAME"), opt("--ref", "the git ref to pin", "REF"), opt("--path", "a subdirectory of the source", "SUB"),
+                    opt("--from-run", "take a member's draft from this run (a run directory or its id) instead of a SOURCE: --path names it under .qargi-drafts/", "RUN", "dir"), PLAN, APPROVED],
+                   desc=FROM_RUN_NOTE),
     "list": verb("List the library, or what a project and role get", [("PROJECT", "project", True), ("ROLE", "role", True)]),
     "show": verb("Show a pack", [("NAME", "pack")]),
     "seal": verb("Approve the current content of a pack (after you edited it)", [("NAME", "pack")], [opt("--compatible", "the providers the pack works with: runtime or family names, comma separated, or any", "LIST"), PLAN, APPROVED],
@@ -2256,7 +2269,7 @@ COMMANDS["skill"]["verbs"] = SKILL_VERBS
 TOOL_LIST = opt("--tool-list", "the server's own tool listing, saved to a file (the JSON result of MCP tools/list): the review also judges the pack's tools by it", "FILE", "file")
 TOOL_VERBS = dict(PACK_VERBS)
 TOOL_VERBS["import"] = dict(PACK_VERBS["import"], opts=PACK_VERBS["import"]["opts"] + [TOOL_LIST],
-    desc=("With --tool-list FILE a tool that the listing does not annotate readOnlyHint true, or does not name, may not be always_allow or auto unless "
+    desc=(FROM_RUN_NOTE + " With --tool-list FILE a tool that the listing does not annotate readOnlyHint true, or does not name, may not be always_allow or auto unless "
           "the pack sets write_ok; a tool annotated destructiveHint true is reported. The sha256 of the listing and what it says of each tool of the "
           "pack are kept in the pack's record (tool_list) and are part of the content hash and of the plan token. qargi reads the file and never "
           "contacts a server."))

@@ -11,7 +11,8 @@ registry or any other source (draft_problems): no vault binding (draft-binding),
 (draft-policy); each one broken is printed as its refusal. The owner adds a binding or raises a policy afterwards by an edit and a seal, whose
 review shows the change. Exit 0 when nothing fails, 1 when the review or a draft rule fails, 2 on a usage error.
 
-Library: draft_problems(doc) -> the codes of the draft rules the document breaks, in the order above."""
+Library: draft_problems(doc) -> the codes of the draft rules the document breaks, in the order above; lib/packs_run_draft.py refuses an import
+from a run with the first of them."""
 import os
 import stat
 import sys

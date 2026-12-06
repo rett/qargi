@@ -10,6 +10,8 @@ compatible_providers, the tool_list of a tool and the sorted list `exec` of the 
 
   origin    {type: git, url, ref, ref_kind, commit, path, tree, fetched, baseline}   imported from an https repository (packs_origin acquire)
             {type: dir, source, path, fetched, baseline}                             imported from a local directory or file
+            {type: authored, run, generation, tip, branch, path, requested, observed, fetched, baseline}   a member's draft taken from its run
+            (`import --from-run`, lib/packs_run_draft.py): requested and observed are the member, runtime and model asked for and seen, apart
             {type: created} (`new`), {type: baseline, version} (`packs seed`), {type: unknown} or no field at all: a record made before origins
             were recorded is `origin unknown`; its `source` is shown as a hint and never contacted, parsed or used as a baseline until
             `update NAME --set-origin` binds it to a fetched tree
@@ -22,7 +24,7 @@ Every rewrite keeps the fields it does not set (a seal keeps origin and research
 
 Plans. A plan is one line per label (operation, kind, name, origin, origin-url, ref, ref-kind, path, commit, tree, baseline, old-approval,
 old-origin (the digest of the origin record the pack had), new-content, declaration, tool-listing, exec, endpoint, vault-bindings, policies, write-ok, research, replace-local); its token is the first 12
-hex digits of the sha256 of those lines, kept as the plan record `qargi plan show TOKEN` prints. Identical bytes under another name, origin, ref,
+hex digits of the sha256 of those lines, kept as the plan record `qargi plan show TOKEN` prints; an import from a run adds run, generation and tip (DRAFT_LABELS). Identical bytes under another name, origin, ref,
 report or replace intent give another token. With --plan-out FILE (a file in a private directory of this user) the verb also writes one JSON
 object {token, verb, state} there: the structured result a caller reads the token from, never the review text. Apply needs --plan TOKEN and the
 owner's words (--approved); no environment variable stands in for the token.
@@ -85,6 +87,8 @@ LABELS = [("operation", "label"), ("kind", "label"), ("name", "name"), ("origin"
           ("ref-kind", "label"), ("path", "path"), ("commit", "sha"), ("tree", "sha"), ("baseline", "sha"), ("old-approval", "sha"), ("old-origin", "sha"),
           ("new-content", "sha"), ("declaration", "name"), ("tool-listing", "sha"), ("exec", "name"), ("endpoint", "name"),
           ("vault-bindings", "name"), ("policies", "name"), ("write-ok", "label"), ("research", "sha"), ("replace-local", "label")]
+# the lines a plan of an import from a run (lib/packs_run_draft.py) adds after LABELS: the run, its verified generation and the tip its apply recorded
+DRAFT_LABELS = [("run", "name"), ("generation", "name"), ("tip", "sha")]
 TEMPLATE_SKILL = "---\nname: %s\ndescription: <when to use this skill, in one or two sentences>\n---\n\n# %s\n\n<the instructions the agent follows>\n"
 TEMPLATE_TOOL = {"name": "NAME", "url": "https://mcp.example.invalid/", "vault_ids": [], "tools": {"read_item": "always_allow"}}
 UNFETCHABLE = ("created", "dir", "authored")     # origin-none: nothing to fetch again
@@ -442,25 +446,26 @@ def value_of(v):
     return canon(v)
 
 
-def plan_text(**kw):
-    return "".join(value_of(kw.get(label.replace("-", "_"))) + "\n" for label, _ in LABELS)
+def plan_text(labels=None, **kw):
+    return "".join(value_of(kw.get(label.replace("-", "_"))) + "\n" for label, _ in (labels or LABELS))
 
 
 class Plan:
-    def __init__(self, opts, verb, kind, name, **kw):
+    def __init__(self, opts, verb, kind, name, labels=None, **kw):
         self.verb, self.kind, self.name = verb, kind, name
-        self.text = plan_text(kind=kind, name=name, **kw)
+        self.labels = labels or LABELS
+        self.text = plan_text(self.labels, kind=kind, name=name, **kw)
         self.token = hashlib.sha256(self.text.encode("utf-8")).hexdigest()[:12]
         self.opts = opts
 
     def show(self):
         say("plan of %s %s:" % (self.verb, self.name))
-        for (label, _), value in zip(LABELS, self.text.split("\n")):
+        for (label, _), value in zip(self.labels, self.text.split("\n")):
             say("  %s: %s" % (label, value))
 
     def keep(self):
         try:
-            refusal.basis_store(self.token, LABELS, self.text, verb=self.verb, target=("library", "%s:%s" % (self.kind, self.name)),
+            refusal.basis_store(self.token, self.labels, self.text, verb=self.verb, target=("library", "%s:%s" % (self.kind, self.name)),
                                 state=self.opts.state)
         except (refusal.Defect, OSError, ValueError):
             sys.stderr.write("qargi: note: the plan was not kept, so a stale token will not say what moved\n")
@@ -800,12 +805,16 @@ def origin_digest(origin):
     return None if origin is None else hashlib.sha256(canon(origin).encode()).hexdigest()[:16]
 
 
-def plan_for(opts, op, verb, g, old_exists, old, origin, research, replace_local=False, old_origin=None):
+def plan_for(opts, op, verb, g, old_exists, old, origin, research, replace_local=False, old_origin=None, draft=None):
+    """The plan of op; DRAFT ({run, generation, tip}) for an import from a run, whose plan has the lines of DRAFT_LABELS too."""
     rec = g.rec
     fields = origin_fields(origin)
     tl = rec.get("tool_list")
     extra = tool_fields(g.path) if g.kind == "tool" else {}
-    return Plan(opts, verb, g.kind, g.name, operation=op, old_approval=old if old_exists else None, old_origin=origin_digest(old_origin), new_content=g.hash,
+    if draft:
+        extra = dict(extra, run=draft["run"], generation=draft["generation"], tip=draft["tip"])
+    return Plan(opts, verb, g.kind, g.name, labels=LABELS + DRAFT_LABELS if draft else None, operation=op, old_approval=old if old_exists else None,
+                old_origin=origin_digest(old_origin), new_content=g.hash,
                 declaration=rec.get("compatible_providers"), tool_listing=tl.get("sha256", "")[:16] if isinstance(tl, dict) else None,
                 exec=rec.get("exec", []), research=research, replace_local=replace_local, **fields, **extra)
 
@@ -894,6 +903,18 @@ def cmd_import(o):
         stage, res = acquire(o, verb, o.name, source=src, path=o.path)
         srcrec = src + (" path %s" % o.path if o.path else "")
     content = content_of(kind, stage, res, verb)
+
+    def origin_for(base):
+        if res.get("type") == "git":
+            return git_origin(res, base)
+        return {"type": "dir", "source": os.path.abspath(src), "path": res.get("path") or "", "fetched": now(), "baseline": base}
+    return import_content(o, kind, verb, content, res, compat, research, srcrec, origin_for)
+
+
+def import_content(o, kind, verb, content, res, compat, research, srcrec, origin_for, draft=None):
+    """Review, plan and (with the token and the owner's words) store the pack at content, acquired as res says (its files and exec). origin_for
+    makes the origin record from the baseline of what was acquired; draft ({run, generation, tip}) names the run an import from a run read it
+    from (lib/packs_run_draft.py), and its plan binds those too."""
     ignored = False
     if kind == "skill" and os.path.lexists(os.path.join(content, ".pack.json")):
         ignored = True                       # qargi's own record of a library pack: not copied
@@ -909,10 +930,7 @@ def cmd_import(o):
         files = {k: v for k, v in files.items() if k != ".pack.json"}
     execs = [x for x in (res.get("exec") or []) if x != ".pack.json"]
     base = baseline_of(files, execs)
-    if res.get("type") == "git":
-        origin = git_origin(res, base)
-    else:
-        origin = {"type": "dir", "source": os.path.abspath(src), "path": res.get("path") or "", "fetched": now(), "baseline": base}
+    origin = origin_for(base)
     research_check(o, verb, name, url=res.get("url") if res.get("type") == "git" else None,
                    endpoint=tool_fields(content)["endpoint"] if kind == "tool" else None)
     rec = new_record({}, source=srcrec, compatible_providers=compat, tool_list=tl, origin=origin,
@@ -934,7 +952,7 @@ def cmd_import(o):
         if review(kind, g.path, name):
             sys.stderr.write("refused: fix the source first\n")
             raise Stop(1)
-        plan = plan_for(o, "import", verb, g, False, None, origin, research)
+        plan = plan_for(o, "import", verb, g, False, None, origin, research, draft=draft)
         plan.show()
         if not plan.gate("store it with"):
             return 0
