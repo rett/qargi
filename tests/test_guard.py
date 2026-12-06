@@ -2022,7 +2022,8 @@ class Capabilities(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_the_capability_verbs_that_record_or_decide_a_need_are_the_leads_however_they_are_run(self):
-        for v in ("need p --text x", "interpret c1", "interpret c1 --terms x", "decide c1 --choice 1", "brief c1", "close c1", "close c1 --json"):
+        for v in ("need p --text x", "interpret c1", "interpret c1 --terms x", "decide c1 --choice 1", "brief c1", "close c1", "close c1 --json",
+                  "supersede c1 --by c2 --why x", "supersede c1 --by c2 --why x --json"):
             for form in self.FORMS:
                 c = form % ("capability " + v)
                 r = self.bash(c)
@@ -2031,7 +2032,7 @@ class Capabilities(HookCase):
                 self.assertIn("[member-lead-verb]", r.stderr, c)
         self.refused(["python3 lib/capability.py need p --text x", "python3 -I lib/capability.py decide c1", "./lib/capability.py close c1", "/opt/q/lib/capability.py brief c1",
                       "python3 -B -I /opt/q/lib/capability.py interpret c1", "bash -c 'python3 lib/capability.py need p'", "cd lib && python3 capability.py need p",
-                      "env X=1 python3 lib/capability.py close c1", "sh lib/capability.py need p"], "qargi capability")
+                      "env X=1 python3 lib/capability.py close c1", "sh lib/capability.py need p", "python3 -I lib/capability.py supersede c1 --by c2 --why x"], "qargi capability")
 
     def test_a_capability_verb_the_guard_cannot_read_is_refused(self):
         self.refused(["qargi capability $V c1", "V=need; qargi capability $V p", "qargi capability ${V} c1", "qargi capability $(echo need) p", "qargi capability `echo decide` c1",

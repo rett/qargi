@@ -764,7 +764,8 @@ class RegistryFormat(Tmp):
                           "capability interpret CAP --json": ["capability-record"],
                           "capability interpret CAP --json --online": ["audit-log", "capability-record", "research-cache"],
                           "capability decide CAP --json": ["audit-log", "capability-record"],
-                          "capability close CAP --json": ["audit-log", "capability-record"]})
+                          "capability close CAP --json": ["audit-log", "capability-record"],
+                          "capability supersede CAP --json": ["audit-log", "capability-record"]})
 
 
 

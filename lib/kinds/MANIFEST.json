@@ -5,7 +5,7 @@
    "kind": "qargi-capability",
    "status": "draft",
    "schema": 1,
-   "sha256": "a7ab0bd8ae60e2858e16f0aa5dc4f50cb521517ec2edd116ca071592c477f16e",
+   "sha256": "8f0ba67178f10e4f49c9d73cdf88001c9663b12bb6c64ed402de954e0e9f4e96",
    "frozen": {}
   },
   {
@@ -26,7 +26,7 @@
    "kind": "qargi-capability-transition",
    "status": "draft",
    "schema": 1,
-   "sha256": "7201458d7dbf8635b5fe7189da3a69ff05f27f24996a83b8ef3f6ceabc58832c",
+   "sha256": "79a2dcc785a319c5b9c75e1148af850805ca57261933a6fd4847a99211747d89",
    "frozen": {}
   },
   {

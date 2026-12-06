@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""qargi capability: the record of a need and the verbs need, list, show, interpret, decide, brief and close; offline.
+"""qargi capability: the record of a need and the verbs need, list, show, interpret, decide, brief, close and supersede; offline.
 
 The network: interpret --online reaches it only through lib/research_fetch.py (by lib/discover.py). A verb that may fetch runs in a driver that
 passes main() a fake transport (FAKE_TRANSPORT, injected by code: it logs every lookup and request to FAKE/requests.log and answers from fixed
@@ -1009,8 +1009,85 @@ class Json(Env):
     def test_the_command_description_leaves_json_to_every_verb(self):
         sys.path.insert(0, LIB)
         import commands as C
-        for v in ("need", "list", "show", "interpret", "decide", "brief", "close"):
+        for v in ("need", "list", "show", "interpret", "decide", "brief", "close", "supersede"):
             self.assertIn("--json", [o["flag"] for o in C.COMMANDS["capability"]["verbs"][v]["opts"]], v)
+
+
+class Supersede(Env):
+    """capability supersede CAP --by CAP2 --why TEXT: an open or decided capability becomes superseded, once, naming the one that takes its place; the
+    record and an audit line with the transition id, nothing else."""
+
+    def supersede_audits(self):
+        return [a for a in self.audit() if a["verb"] == "capability-supersede"]
+
+    def test_an_open_or_decided_capability_is_superseded_once(self):
+        cap, cap2 = self.need(), self.need("the wider need")
+        r = self.ok(self.q(["supersede", cap, "--by", cap2, "--why", "the wider need covers it"]))
+        self.assertIn("superseded by %s" % cap2, r.stdout)
+        doc = self.show(cap)
+        self.assertEqual((doc["state"], doc["superseded"]["by"], doc["superseded"]["why"]), ("superseded", cap2, "the wider need covers it"))
+        self.assertEqual(self.show(cap2)["superseded"], None)
+        self.assertIn("superseded by %s" % cap2, self.ok(self.q(["show", cap])).stdout)
+        self.assertEqual([c["state"] for c in json.loads(self.ok(self.q(["list", "--json"])).stdout)["capabilities"] if c["id"] == cap], ["superseded"])
+        lines = self.supersede_audits()
+        self.assertEqual(len(lines), 1)
+        self.assertRegex(lines[0]["detail"], r"^%s project=alpha by=%s txn [0-9a-f]{16}$" % (cap, cap2))
+        record = self.rd(os.path.join(self.state, "capabilities", "alpha.jsonl"))
+        for args in (["supersede", cap, "--by", cap2, "--why", "again"], ["decide", cap, "--action", "decline", "--why", "x"], ["interpret", cap], ["close", cap]):
+            self.refused(self.q(args), "capability-state")                                     # superseded: history
+        self.assertEqual((self.rd(os.path.join(self.state, "capabilities", "alpha.jsonl")), len(self.supersede_audits())), (record, 1))
+        self.pack("man-pages", "any")
+        cap3 = self.decided("man-pages")
+        self.ok(self.q(["supersede", cap3, "--by", cap2, "--why", "decided, then covered"]))
+        doc = self.show(cap3)
+        self.assertEqual((doc["state"], doc["decision"]["action"]), ("superseded", "link"))
+        self.refused(self.q(["close", cap3]), "capability-state")
+
+    def test_what_supersede_refuses_changes_nothing(self):
+        cap, cap2 = self.need(), self.need("the wider need")
+        self.ok(self.q(["interpret", cap2]))
+        record = lambda: self.rd(os.path.join(self.state, "capabilities", "alpha.jsonl"))  # noqa: E731
+        before = record()
+        for args, code in ((["supersede", cap, "--by", cap, "--why", "x"], 2), (["supersede", cap, "--by", cap2], 2), (["supersede", cap, "--why", "x"], 2),
+                           (["supersede", cap, "--by", cap2, "--why", " "], 2)):
+            r = self.q(args)
+            self.assertEqual(r.returncode, code, "%s: %s" % (args, r.stdout + r.stderr))
+        self.refused(self.q(["supersede", cap, "--by", "cap-00000000", "--why", "x"]), "capability-unknown")
+        self.refused(self.q(["supersede", "cap-00000000", "--by", cap, "--why", "x"]), "capability-unknown")
+        self.ok(self.q(["decide", cap2, "--action", "decline", "--why", "not now"]))
+        before = record()
+        self.refused(self.q(["supersede", cap2, "--by", cap, "--why", "x"]), "capability-state")      # declined: history
+        cap3 = self.need("a third need")
+        self.ok(self.q(["supersede", cap3, "--by", cap, "--why", "x"]))
+        before = record()
+        self.refused(self.q(["supersede", cap, "--by", cap3, "--why", "x"]), "capability-state")      # by one that is superseded itself
+        self.assertEqual((record(), len(self.supersede_audits())), (before, 1))
+
+    def test_a_supersession_stopped_before_its_audit_line_is_finished_by_the_same_call_again(self):
+        cap, cap2 = self.need(), self.need("the wider need")
+        args = ["supersede", cap, "--by", cap2, "--why", "covered"]
+        r = self.qd(args, env={"STOP_AT": "supersede-appended"})
+        self.assertEqual(r.returncode, 137, r.stdout + r.stderr)
+        self.assertEqual((self.show(cap)["state"], self.supersede_audits()), ("superseded", []))
+        r = self.q(args + ["--json"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        d = json.loads(r.stdout)
+        self.assertEqual((d["kind"], d["verb"], d["changed"], d["audit_completed"], d["state"]), ("qargi-capability-transition", "supersede", False, True, "superseded"))
+        self.assertEqual(len(self.supersede_audits()), 1)
+        self.refused(self.q(args), "capability-state")
+        self.assertEqual(len(self.supersede_audits()), 1)
+
+    def test_the_document_of_a_supersession(self):
+        cap, cap2 = self.need(), self.need("the wider need")
+        r = self.q(["supersede", cap, "--by", cap2, "--why", "covered", "--json"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        d = json.loads(r.stdout)
+        self.assertEqual((d["verb"], d["state"], d["changed"], d["capability"]["superseded"]["by"]), ("supersede", "superseded", True, cap2))
+        for kind, doc in (("qargi-capability-transition", d), ("qargi-capability", d["capability"])):
+            f = os.path.join(self.t, "doc.json")
+            self.w(f, json.dumps(doc))
+            v = subprocess.run([sys.executable, "-I", os.path.join(LIB, "jsonkind.py"), "validate", kind, f], capture_output=True, text=True)
+            self.assertEqual(v.returncode, 0, v.stdout + v.stderr)
 
 
 class Member(Env):
@@ -1019,7 +1096,8 @@ class Member(Env):
 
     def calls(self, cap):
         return (["need", "a need", "--role", "write"], ["interpret", cap], ["interpret", cap, "--online", "--terms", "weather"], ["decide", cap, "--action", "decline", "--why", "x"],
-                ["brief", cap, "--name", "x", "--kind", "skill"], ["close", cap], ["list", "--online"], ["show", cap, "--online"])
+                ["brief", cap, "--name", "x", "--kind", "skill"], ["close", cap], ["list", "--online"], ["show", cap, "--online"],
+                ["supersede", cap, "--by", "cap-00000000", "--why", "x"])
 
     def check(self, run):
         cap = self.need()

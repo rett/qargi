@@ -19,6 +19,8 @@ A capability is something the agents of a project must be able to do that a plai
 4. The lead carries it out with the gates that exist: `skill|tool link`, `discover install`, an import with its review and plan token, or an authored draft (below). Give `--capability CAP` to the import, the update or `discover install` so that the closure looks at that pack: the audit line and the pack's record both keep it, so a rotated audit log loses nothing.
 5. `qargi capability close CAP` checks every role on every runtime and surface: is the pack linked and not disabled for the role, may that runtime use it, with an approval that matches, and has it been delivered (`yes`, `no` or `unknown`, printed and never a condition; on the cloud surface it is read from the last `qargi packs apply` of the role's instance). A role on a runtime that cannot use it is refused (`capability-not-met`, naming the runtime) and the capability stays decided until it is fixed and closed again.
 
+A need that another capability covers is closed with `qargi capability supersede CAP --by CAP2 --why "..."`: an open or decided capability becomes superseded, once, and names the one that takes its place.
+
 `qargi capability list` and `show` read the record, which is a working record in the state directory (`capabilities/PROJECT.jsonl`), not exported. A member cannot run the other verbs or anything with `--online`.
 
 ## Research on an online entry

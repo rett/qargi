@@ -8,6 +8,7 @@
   capability.py decide CAP --candidate ID --action link|install|import|author|package|agent-tool|decline --why TEXT [--project P]
   capability.py brief CAP --name NAME --kind skill|tool [--scripts] [--project P]
   capability.py close CAP [--project P]
+  capability.py supersede CAP --by CAP2 --why TEXT [--project P]
 
 The record is one event file for each project, STATE/capabilities/PROJECT.jsonl (mode 600, in a directory of mode 700): a need, an
 interpretation, a decision and a closure are each one line, and the capability is what its lines fold into (kind qargi-capability). The file is
@@ -20,7 +21,8 @@ the next close, which writes the missing audit line once, under the same lock, i
 working records, not configuration: they are not exported. Free text (the need, a reason, evidence) is stored cleaned (whitespace folded, at most 300 characters, secret-looking strings
 redacted) and printed with its control, escape and bidirectional characters written out.
 
-States: open, then decided, then satisfied; declined from open (decide --action decline). A decision is taken once, and a closed capability is history.
+States: open, then decided, then satisfied; declined from open (decide --action decline); superseded from open or decided (supersede --by
+CAP2: another capability of the project, not superseded itself, takes its place). A decision is taken once, and a closed capability is history.
 need records a capability (open); with --from-noticed NOTE the capability is made from a member's noticed note, which is evidence only: the
 need is TEXT, the lead's words, given with it or by the same call again later (a note's text never becomes the need, and brief refuses a
 capability whose need has no words of the lead). Its id comes from the note and the project, the capability event is appended first, the audit line second and the note is given the disposition followup last, and a call that
@@ -38,7 +40,7 @@ update with --capability CAP named, by its audit line or by the pack's record (f
 last apply record of the role's instance (STATE/packs/applied/PROJECT-ROLE.json, written by qargi packs apply).
 
 Targets are derived, never typed: for each role of the capability, the runtime the project uses on each surface (models.provider) and the extra
-local runtimes it enabled. need, interpret, decide, brief, close and any verb given --online are the lead's: in a member run they are refused
+local runtimes it enabled. need, interpret, decide, brief, close, supersede and any verb given --online are the lead's: in a member run they are refused
 (member-lead-verb, exit 2) before anything is read, written or requested. list and show only read.
 
 Code that runs main() in process may pass transport (the tests: a fake that logs every request); the command line takes none."""
@@ -70,7 +72,7 @@ STORED_SOURCE = {"init": "init", "lead": "lead", "noticed": "member", "owner": "
 CLASSES = ("library", "catalog", "registry", "external", "author")
 SURFACES = ("local", "cloud")
 WORK_ROLES = ("build", "write", "review", "test")
-LEAD_VERBS = ("need", "interpret", "decide", "brief", "close")
+LEAD_VERBS = ("need", "interpret", "decide", "brief", "close", "supersede")
 PER_CLASS = 8                    # the candidates one class lists
 FILE_MAX = 8 * 1024 * 1024
 HIDDEN = re.compile(r"[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
@@ -85,6 +87,7 @@ USAGE = {
     "decide": "qargi capability decide CAP --candidate ID --action ACTION --why TEXT [--project P] [--json]",
     "brief": "qargi capability brief CAP --name NAME --kind skill|tool [--scripts] [--project P] [--json]",
     "close": "qargi capability close CAP [--project P] [--json]",
+    "supersede": "qargi capability supersede CAP --by CAP2 --why TEXT [--project P] [--json]",
 }
 # the options of each verb: the ones that take a value, the ones that may be repeated, the switches, and how many words stand beside them
 SPEC = {
@@ -95,6 +98,7 @@ SPEC = {
     "decide": {"valued": ("--project", "--candidate", "--action", "--why"), "multi": (), "flags": ("--json",), "pos": (1, 1)},
     "brief": {"valued": ("--project", "--name", "--kind"), "multi": (), "flags": ("--scripts", "--json"), "pos": (1, 1)},
     "close": {"valued": ("--project",), "multi": (), "flags": ("--json",), "pos": (1, 1)},
+    "supersede": {"valued": ("--project", "--by", "--why"), "multi": (), "flags": ("--json",), "pos": (1, 1)},
 }
 
 
@@ -300,8 +304,8 @@ def as_dict(v):
 
 def fold(project, data=None, txns=None):
     """{id: capability document} of the project's events (of its bytes, data, when given), in the order they were first recorded (kind
-    qargi-capability, schema 1). txns, a dict, gets {id: {"decide"|"close": txn}}: the transition id of each decision and closure the fold
-    took."""
+    qargi-capability, schema 1). txns, a dict, gets {id: {"decide"|"close"|"supersede": txn}}: the transition id of each decision, closure and
+    supersession the fold took."""
     caps = {}
     for e in events_of(project, data):
         cid, ev = e["id"], e["ev"]
@@ -309,7 +313,7 @@ def fold(project, data=None, txns=None):
             caps[cid] = {"schema": 1, "kind": "qargi-capability", "id": cid, "project": project, "state": "open", "need": str(e.get("need") or ""),
                          "terms": as_list(e.get("terms")), "roles": as_list(e.get("roles")), "kind_wanted": e.get("kind_wanted"),
                          "targets": as_list(e.get("targets")), "source": as_dict(e.get("source")), "evidence": as_list(e.get("evidence")),
-                         "candidates": [], "research": None, "decision": None, "closure": []}
+                         "candidates": [], "research": None, "decision": None, "closure": [], "superseded": None}
         elif cid in caps:
             c = caps[cid]
             if ev == "need-text" and not c["need"] and c["state"] in ("open", "decided"):
@@ -326,6 +330,10 @@ def fold(project, data=None, txns=None):
                 c["closure"], c["state"] = as_list(e.get("closure")), "satisfied"
                 if txns is not None:
                     txns.setdefault(cid, {})["close"] = e.get("txn") if isinstance(e.get("txn"), str) else None
+            elif ev == "supersede" and c["state"] in ("open", "decided") and isinstance(e.get("by"), str) and CAP_RE.fullmatch(e["by"]) and e["by"] != cid:
+                c["state"], c["superseded"] = "superseded", {"by": e["by"], "why": str(e.get("why") or ""), "at": str(e.get("at") or "")}
+                if txns is not None:
+                    txns.setdefault(cid, {})["supersede"] = e.get("txn") if isinstance(e.get("txn"), str) else None
     return caps
 
 
@@ -636,6 +644,9 @@ def show_text(c):
         out.append("  decision: %s%s  why: %s  at %s" % (d.get("action", "?"), " " + vis(d["candidate"]) if d.get("candidate") else "", vis(d.get("why", "")), vis(d.get("at", ""))))
     for r in c["closure"]:
         out.append("  closure: %s" % closure_line(r))
+    if c.get("superseded"):
+        x = c["superseded"]
+        out.append("  superseded by %s  why: %s  at %s" % (vis(x.get("by", "?")), vis(x.get("why", "")), vis(x.get("at", ""))))
     return "\n".join(out)
 
 
@@ -1191,6 +1202,55 @@ def cmd_close(pos, opts, multi):
     return 0
 
 
+# ---- supersession -------------------------------------------------------------------------------------------------------------
+
+def cmd_supersede(pos, opts, multi):
+    """The capability is superseded by another of the project, which takes its place: from open or decided, once; the other must be there and
+    not superseded itself (so no chain of supersessions comes back to where it started). Changes only the record and writes the audit line
+    capability-supersede with the transition id; a call stopped between the two is finished by the same call again."""
+    project, _ = project_of(opts, "supersede")
+    c = find(project, pos[0], "supersede")
+    by = opts.get("--by")
+    if not by:
+        usage("supersede", "--by names the capability that takes its place")
+    why = clean(opts.get("--why", ""))
+    if not why:
+        usage("supersede", "--why gives the reason in words")
+    if by == c["id"]:
+        usage("supersede", "a capability is not superseded by itself")
+    other = find(project, by, "supersede")
+    x = c.get("superseded") or {}
+    if (c["state"] == "superseded" and x.get("by") == by
+            and finish_audit(project, c["id"], "supersede", "%s project=%s by=%s" % (c["id"], project, by))):
+        # the same supersession, recorded by a call that stopped before its audit line: that line is written now, once
+        say("capability %s: superseded by %s was recorded already; the audit line a stopped call left out is written now" % (c["id"], by))
+        if JSON_OUT:
+            emit_doc(transition("supersede", project, c["id"], False, audit_completed=True))
+        return 0
+    need_state(c, "supersede", ("open", "decided"))
+    if other["state"] == "superseded":
+        refuse("capability-state", [("verb", "capability supersede"), ("cap", by), ("state", "superseded")], "supersede")
+
+    def check(caps):
+        state_is(c["id"], ("open", "decided"), "supersede")(caps)
+        if by not in caps:
+            refuse("capability-unknown", [("verb", "capability supersede"), ("cap", by), ("project", project)], "supersede")
+        if caps[by]["state"] == "superseded":
+            refuse("capability-state", [("verb", "capability supersede"), ("cap", by), ("state", "superseded")], "supersede")
+        return True
+    _point("supersede-checked")
+    t = new_txn()
+    append(project, [{"ev": "supersede", "id": c["id"], "at": now(), "state": "superseded", "txn": t, "by": by, "why": why}], check=check)
+    _point("supersede-appended")
+    PE.audit("capability-supersede", "%s project=%s by=%s txn %s" % (c["id"], project, by, t))
+    step = "qargi capability show %s --project %s" % (by, project)
+    say("capability %s: superseded by %s; nothing was installed, linked or removed" % (c["id"], by))
+    say("next: " + step)
+    if JSON_OUT:
+        emit_doc(transition("supersede", project, c["id"], True, next_step=step))
+    return 0
+
+
 # ---- the command line ---------------------------------------------------------------------------------------------------------
 
 def parse(verb, args):
@@ -1228,7 +1288,7 @@ def parse(verb, args):
 def main(argv, transport=None):
     """The command line. transport is for code that runs it in process (the tests); the command line takes none."""
     if not argv or argv[0] not in SPEC:
-        print("usage: capability.py need|list|show|interpret|decide|brief|close ... (qargi help capability)", file=sys.stderr)
+        print("usage: capability.py need|list|show|interpret|decide|brief|close|supersede ... (qargi help capability)", file=sys.stderr)
         return 2
     verb, rest = argv[0], argv[1:]
     if verb in LEAD_VERBS or any(a == "--online" or a.startswith("--online=") for a in rest):
@@ -1241,7 +1301,8 @@ def main(argv, transport=None):
     try:
         if verb == "interpret":
             return cmd_interpret(pos, opts, multi, transport)
-        return {"need": cmd_need, "list": cmd_list, "show": cmd_show, "decide": cmd_decide, "brief": cmd_brief, "close": cmd_close}[verb](pos, opts, multi)
+        return {"need": cmd_need, "list": cmd_list, "show": cmd_show, "decide": cmd_decide, "brief": cmd_brief, "close": cmd_close,
+                "supersede": cmd_supersede}[verb](pos, opts, multi)
     except D.RF.StateError as e:
         print("qargi: capability %s: %s; nothing was read, written or removed through it" % (verb, e), file=sys.stderr)
         return 1

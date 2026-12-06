@@ -2138,9 +2138,9 @@ COMMANDS = {
         "desc": ("A capability is what the agents of a project must be able to do that a plain checkout does not give them. It is recorded once, with the roles that "
                  "need it and the targets derived from the project (each role on each runtime and surface the project uses), then interpreted into candidates, "
                  "decided and closed. The record is STATE/capabilities/PROJECT.jsonl, a working record, not exported; the verbs change only that record and the audit log: "
-                 "nothing is installed, linked or imported by them. need, interpret, decide, brief, close and any verb given --online are the lead's: a member run "
+                 "nothing is installed, linked or imported by them. need, interpret, decide, brief, close, supersede and any verb given --online are the lead's: a member run "
                  "refuses them (member-lead-verb, exit 2) before anything is read or requested; list and show only read. Every verb takes --json and prints one "
-                 "document of its own instead of its text: list and show the record (qargi-capability-list, qargi-capability), need, interpret, decide and close what "
+                 "document of its own instead of its text: list and show the record (qargi-capability-list, qargi-capability), need, interpret, decide, close and supersede what "
                  "the call did with the capability after it (qargi-capability-transition), brief its task (qargi-capability-brief); a refusal prints none."),
         "scripts": ["capability.py"],
         "verbs": {
@@ -2206,6 +2206,17 @@ COMMANDS = {
                                 "names another hash or does not name it, and unknown where qargi keeps no such record (a runtime never rendered, an instance never applied); it is printed and does not gate. A target that is not linked, or not "
                                 "eligible, is refused with capability-not-met naming the runtime and the capability stays decided; otherwise it is satisfied. Writes an audit line, capability-close, naming the closure's "
                                 "transition id: a close stopped before that line is finished by the next close, which writes it once.")),
+            "supersede": verb("Record that another capability takes the place of this one", [("CAP", "none")],
+                              [PROJECT_OPT,
+                               opt("--by", "the capability of the same project that takes its place (an id of qargi capability list; not superseded itself)", "CAP2"),
+                               opt("--why", "the reason, in words", "TEXT"),
+                               opt("--json", "print what the call did as one document of kind qargi-capability-transition (with the capability after the call) instead of its text")],
+                              desc=("Changes only the record: nothing is installed, linked or removed. An open or decided capability becomes superseded, once, naming the "
+                                    "one that takes its place; a satisfied, declined or superseded one is history (capability-state), as is superseding it by a capability "
+                                    "that is superseded itself, and a capability that is not there is capability-unknown. Writes an audit line, capability-supersede, naming "
+                                    "the transition id: a call stopped before that line is finished by the same supersede again, which writes it once. The lead's: a member "
+                                    "run refuses it (member-lead-verb, exit 2), and its guard refuses it too."),
+                              examples=["qargi capability supersede cap-1a2b3c4d --by cap-5e6f7a8b --why \"the second need covers it\""]),
         },
     },
     "export": {
@@ -2641,7 +2652,7 @@ TOPICS = {
         "Which barrier holds depends on the runtime (qargi provider show RUNTIME). A guard hook, where the adapter installs qargi __guard, holds everything below. The verbs that change the pack library, its links, "
         "a render or a checkout, and any verb given --online, also refuse a member's run themselves, on every runtime with or without a hook: before any plan, request or write they end with member-lead-verb (exit 2), "
         "and QARGI_NESTED stands in for no token of them. A sandbox holds a member of a runtime that has no hook (a Codex member): its writes go only to its clone, its .git, OUT and TMP and it has no network, so what is listed here is held by that denial, not by a guard.",
-        "Of capabilities, research and pack origins it refuses capability need, interpret, decide, brief and close (list and show read); research and discover research; skill and tool update, also with --set-origin; "
+        "Of capabilities, research and pack origins it refuses capability need, interpret, decide, brief, close and supersede (list and show read); research and discover research; skill and tool update, also with --set-origin; "
         "packs check with --archive-unmanaged; and any verb given --online, also abbreviated or with a value (discover search, discover show and packs outdated are open without it, but not with a word the guard "
         "cannot read or through xargs). Run by name it refuses lib/capability.py (but for list and show), research.py, research_fetch.py, packs_origin.py, packs_txn.py, packs_run_draft.py, checkout_exclude.py and "
         "packs_audit.py archive-plan and archive-apply. skill lint, tool lint, capability list and show, packs outdated without --online and packs_audit.py inventory stay open.",

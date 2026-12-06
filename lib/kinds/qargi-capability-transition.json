@@ -10,9 +10,10 @@
     "capability interpret CAP --json",
     "capability interpret CAP --json --online",
     "capability decide CAP --json",
-    "capability close CAP --json"
+    "capability close CAP --json",
+    "capability supersede CAP --json"
   ],
-  "about": "What a verb that records or decides a capability did, as `capability need|interpret|decide|close --json` print it: the verb, the capability's state after the call, whether the call added to the record (`changed`; false for a call that found it there already), whether it wrote the audit line a stopped call left out (`audit_completed`), the noticed note of `need --from-noticed`, the next step in words and the notes of the call, and the capability whole as the record holds it after the call (`capability`, a document of kind qargi-capability: its candidates after interpret, its decision after decide, its closure after close). A refusal prints no document. `next` and `notes` are text for reading; a reader never parses them.",
+  "about": "What a verb that records or decides a capability did, as `capability need|interpret|decide|close|supersede --json` print it: the verb, the capability's state after the call, whether the call added to the record (`changed`; false for a call that found it there already), whether it wrote the audit line a stopped call left out (`audit_completed`), the noticed note of `need --from-noticed`, the next step in words and the notes of the call, and the capability whole as the record holds it after the call (`capability`, a document of kind qargi-capability: its candidates after interpret, its decision after decide, its closure after close). A refusal prints no document. `next` and `notes` are text for reading; a reader never parses them.",
   "writes": {
     "capability need TEXT --json": [
       {
@@ -67,6 +68,16 @@
         "target": "capability-record",
         "when": "the closure, when every target is linked and eligible"
       }
+    ],
+    "capability supersede CAP --json": [
+      {
+        "target": "audit-log",
+        "when": "the capability-supersede line, once for each supersession"
+      },
+      {
+        "target": "capability-record",
+        "when": "the supersession, once"
+      }
     ]
   },
   "forms": {
@@ -80,7 +91,8 @@
       "--from-noticed",
       "--candidate",
       "--action",
-      "--why"
+      "--why",
+      "--by"
     ],
     "precedence": [
       "--online"
@@ -114,7 +126,8 @@
           "need",
           "interpret",
           "decide",
-          "close"
+          "close",
+          "supersede"
         ],
         "x-open": true,
         "description": "The verb of the call."
