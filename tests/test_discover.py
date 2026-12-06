@@ -418,6 +418,38 @@ class Network(Env):
         self.assertIn("[research-source-unreachable]", r.stderr)
 
 
+class Member(Env):
+    """In a member run (the test of `packs member-skills`: QARGI_MEMBER_RUN, or a directory below a run directory) install and any verb
+    given --online refuse before anything is read or requested."""
+    CALLS = (["search", "weather", "--online"], ["show", ONLINE_ID, "--online"], ["install", "skill-demo", "--dry-run"],
+             ["install", ONLINE_ID, "--online", "--dry-run"])
+
+    def assert_refused(self, r):
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("[member-lead-verb]", r.stderr)
+        self.assertEqual(r.stdout, "")
+        self.assertEqual(self.requests(), [])
+        self.assertEqual(self.audit(), [])
+        self.assertFalse(os.path.exists(os.path.join(self.state, "research")))
+
+    def test_the_member_mark_refuses(self):
+        for args in self.CALLS:
+            self.assert_refused(self.qd(args, env={"QARGI_MEMBER_RUN": os.path.join(self.t, "run")}))
+
+    def test_a_directory_of_a_run_refuses(self):
+        run = os.path.join(self.t, "run")
+        for n in ("ability", "refs.before"):
+            self.w(os.path.join(run, n), "x\n")
+        os.makedirs(os.path.join(run, "clone"))
+        for args in self.CALLS:
+            self.assert_refused(self.qd(args, cwd=os.path.join(run, "clone")))
+
+    def test_the_reading_verbs_stay_open(self):
+        r = self.qd(["search", "pdf"], env={"QARGI_MEMBER_RUN": os.path.join(self.t, "run")})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("skill-demo", r.stdout)
+
+
 class Install(Env):
     def test_dry_run_and_the_terminal_requirement(self):
         r = self.q(["install", "skill-demo", "--dry-run"])

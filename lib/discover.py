@@ -20,7 +20,8 @@ STATE/research/cache/; no URL or host is written here. A verb reaches it only wi
 skills index of catalog/sources.json) is shown, and install --dry-run plans it, from that local cache without --online, else
 research-online-needed (exit 1); install of an online ID needs --online. --dry-run with --online prints the URLs that would be requested
 and fetches nothing. An online call writes a `research` line in the audit log before its first request and one when it ends (the request
-count). The text a source wrote (a description) is never printed.
+count). The text a source wrote (a description) is never printed. In a member run, install and any verb given --online refuse
+(member-lead-verb, exit 2) before anything is read or requested.
 
 Every pack declares the providers that can use it (compatible_providers: runtime names, family names, or "any"). A catalog entry may
 say so (its compatible_providers); install takes it from there, from --compatible LIST, or asks. recommend leaves out, with a note, an
@@ -1021,6 +1022,11 @@ def main(argv, transport=None):
     if not fn:
         print("qargi: unknown discover verb '%s' (qargi help discover)" % v, file=sys.stderr)
         return 2
+    if v == "install" or F("online") in rest:
+        try:
+            PO.require_lead()                  # a member's run: refused before anything is read or requested
+        except PO.Refused as e:
+            return refusal.refuse("member-lead-verb", e.pairs, verb="discover " + v)
     try:
         if v in ("search", "show", "install"):
             return fn(rest, transport)
