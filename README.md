@@ -61,6 +61,8 @@ For read-only planning reports, `qargi backlog graph check|show|why --graph FILE
 
 Two whole-suite runs of one user never overlap on a host: `feature verify` and `release verify` take the one slot of a first-in, first-out queue just before their suite starts and give it back when it ends, `--queue-wait SECONDS` bounds the wait (`suite-queue-busy` at the bound), `qargi suite run -- COMMAND` puts any command in the same queue, and `qargi suite status [--json]` shows who holds the slot and who waits. The [queue reference](docs/reference/suite-queue.md) says how the slot is held, what a waiting run prints and what is not offered.
 
+When the agents of a project need something a plain checkout does not give them, `qargi capability need` records it, `interpret` lists what could serve it (your library, the catalog, with `--online` the registries, or a pack a member drafts), `decide` records your choice and `close` proves that every role on every runtime can use the pack. Nothing is installed on the strength of research: it runs only with `--online`, its report holds signals and none of the text a source wrote, and every import, update or seal is a plan you approve. Qargi hides what it writes in a checkout through the repository's exclude file, `qargi packs check PROJECT` lists what each runtime reads there, and `qargi packs outdated --online` is the one command that asks whether imported packs have moved on ([Finding tools](docs/skills-tools-and-memory/finding-tools.md#capabilities-on-demand), [the checkout rule](docs/skills-tools-and-memory/local-session.md#the-checkout-rule)).
+
 `/qargi-task` is the Claude Code slash command of the `qargi-task` skill; another lead loads that skill by name or runs the verbs
 it describes (`qargi local prepare`, `qargi local run`, `qargi local verify`); a Codex lead's setup is in
 [Codex as the lead](docs/members-and-providers/codex.md#codex-as-the-lead).
@@ -72,7 +74,7 @@ it describes (`qargi local prepare`, `qargi local run`, `qargi local verify`); a
 | [Install and upgrade](docs/install-and-upgrade/README.md) | Install, where the data lives, running a branch checkout, upgrading, cloud profiles, export and import |
 | [Flow](docs/flow/README.md) | Naming convention, roles, methodologies, git-flow, the feature marshal |
 | [Members and providers](docs/members-and-providers/README.md) | Members and the guard, choosing models, providers and runtimes |
-| [Skills, tools and memory](docs/skills-tools-and-memory/README.md) | The skills and the command, packs in a local session, memory tiers, moving memory, finding tools |
+| [Skills, tools and memory](docs/skills-tools-and-memory/README.md) | The skills and the command, packs in a local session, the checkout rule, memory tiers, moving memory, finding tools and capabilities on demand |
 | [Reference](docs/reference/README.md) | Help, the manual page, completion, command conventions |
 | [Development](docs/development/README.md) | Setting up a checkout, tests, contributing, the [architecture](docs/development/architecture.md) |
 
