@@ -607,6 +607,23 @@ class Closure(Env):
         self.ok(self.q(["close", cap]))
         self.assertEqual([(c["linked"], c["eligible"], c["delivered"]) for c in self.show(cap)["closure"]], [(True, None, "unknown")] * 3)
 
+    def test_an_agent_tool_closes_only_when_every_member_of_the_role_shows_it(self):
+        member = os.path.join(self.t, "m1.md")
+        self.w(member, "---\nname: m1\ntools: Bash, Monitor\n---\nbody\n")
+        members = {"m1": {"file": member, "roles": ["write"], "seq": 1}, "m2": {"file": os.path.join(self.t, "gone.md"), "roles": ["write"], "seq": 2}}
+        self.w(os.path.join(self.conf, "agents.json"), json.dumps({"projects": {"alpha": members}}))
+        cap = self.need("wait for a detached command", "--terms", "monitor")
+        self.ok(self.q(["interpret", cap]))
+        self.ok(self.q(["decide", cap, "--candidate", "agent-monitor", "--action", "agent-tool", "--why", "x"]))
+        r = self.q(["close", cap])                                                                    # m2's definition is not there: no evidence
+        self.refused(r, "capability-not-met")
+        self.assertIn("linked no", r.stdout)
+        self.assertEqual(self.show(cap)["state"], "decided")
+        del members["m2"]
+        self.w(os.path.join(self.conf, "agents.json"), json.dumps({"projects": {"alpha": members}}))
+        self.ok(self.q(["close", cap]))
+        self.assertEqual({(c["linked"], c["delivered"]) for c in self.show(cap)["closure"]}, {(True, "yes")})
+
     def test_a_pack_that_was_imported_for_the_capability_is_the_one_looked_at(self):
         self.pack("drafted", "any", link=False)
         cap = self.need()

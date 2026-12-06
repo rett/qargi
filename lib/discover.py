@@ -68,8 +68,10 @@ STATE = P.state()
 MEMBERS = os.path.join(CONF, "agents.json")   # the members you named (qargi agent add)
 
 
-def agent_files(role=None, project=None):
-    """The definitions of the members a tool reaches: the members of one project, or of every project, that serve one role, or all of them."""
+def agent_files(role=None, project=None, every=False):
+    """The definitions of the members a tool reaches: the members of one project, or of every project, that serve one role, or all of them.
+    Those whose file is there; with every, each registered member's recorded file, "" for one that records none (a file that is not there
+    is missing evidence for a check of what every member has)."""
     try:
         with open(MEMBERS) as f:
             projects = (json.load(f).get("projects") or {})
@@ -78,6 +80,8 @@ def agent_files(role=None, project=None):
     members = [v for p, ms in projects.items() if not project or p == project for v in ms.values()]
     files = [v.get("file", "") for v in sorted(members, key=lambda v: v.get("seq", 0))
              if not role or role in (v.get("roles") or [])]
+    if every:
+        return [f if isinstance(f, str) else "" for f in files]
     return [f for f in files if f and os.path.exists(f)]
 
 
@@ -658,9 +662,9 @@ def already_has(e, project, role):
     if e["kind"] == "package":
         have = set((answers.get("roles", {}).get(role) or {}).get("apt") or [])
         return all(p in have for p in (e.get("install") or {}).get("packages", []))
-    if e["kind"] == "agent-tool":
-        files = [os.environ["QARGI_AGENT_FILE"]] if os.environ.get("QARGI_AGENT_FILE") else agent_files(role, project)
-        return bool(files) and all((e.get("install") or {}).get("tool") in (tools_line(f) or []) for f in files)
+    if e["kind"] == "agent-tool":           # every registered member of the role: one whose definition is not there has not been shown to have it
+        files = [os.environ["QARGI_AGENT_FILE"]] if os.environ.get("QARGI_AGENT_FILE") else agent_files(role, project, every=True)
+        return bool(files) and all(f and os.path.isfile(f) and (e.get("install") or {}).get("tool") in (tools_line(f) or []) for f in files)
     return False
 
 

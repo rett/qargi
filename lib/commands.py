@@ -2171,7 +2171,8 @@ COMMANDS = {
                                 "DONE check, qargi skill lint or qargi tool lint --draft, which qargi makes from the validated name; no research and no candidate text is in it. Only after a decision to author "
                                 "(capability-action otherwise).")),
             "close": verb("Check that the pack serves every target and close the capability", [("CAP", "none")], [PROJECT_OPT],
-                          desc=("For each target (role, runtime, surface): linked (a link reaches the role and it has not disabled the pack; the packages in its apt list; the tool on every member's tools line), "
+                          desc=("For each target (role, runtime, surface): linked (a link reaches the role and it has not disabled the pack; the packages in its apt list; the tool on the tools line of every registered member of the role, "
+                                "a member whose definition file is not there counting as one without it), "
                                 "eligible (the pack's providers include the runtime, its approval is present and matches its content) and delivered. The packs looked at are the one of the decided candidate and those "
                                 "imported or updated with --capability CAP. delivered is yes when the render manifest of the runtime for the project names the pack at the approved hash for the role, no when it names another "
                                 "hash or does not name it, and unknown where qargi keeps no such record (the cloud surface, a runtime never rendered); it is printed and does not gate. A target that is not linked, or not "
