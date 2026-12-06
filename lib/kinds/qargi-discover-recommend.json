@@ -1,0 +1,167 @@
+{
+  "registry": 2,
+  "kind": "qargi-discover-recommend",
+  "schema": 1,
+  "status": "draft",
+  "since": "0.3.22",
+  "stream": "stdout",
+  "verbs": [
+    "discover recommend PROJECT --json"
+  ],
+  "about": "The catalog ranked for the roles of a project, as `qargi discover recommend PROJECT --json` prints it: the stack seen in its repository, and for each role the entries recommended for it that fit the stack, best first, each with whether the role has it now, and the entries left out because the project's provider cannot use them, with why. A summary and a why are text for reading; a reader never parses them.",
+  "writes": {
+    "discover recommend PROJECT --json": [
+      {
+        "target": "qargi-setup",
+        "when": "the check of what a role has runs qargi skill effective and qargi tool effective, whose first run makes the setup of qargi and the packs library where they are missing"
+      }
+    ]
+  },
+  "forms": {
+    "ignore": [
+      "--role"
+    ],
+    "precedence": []
+  },
+  "document": {
+    "type": "object",
+    "required": [
+      "schema",
+      "kind",
+      "project",
+      "stack",
+      "roles"
+    ],
+    "properties": {
+      "schema": {
+        "const": 1
+      },
+      "kind": {
+        "const": "qargi-discover-recommend"
+      },
+      "project": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9]{0,23}$"
+      },
+      "stack": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "What the repository shows (go, python, node, shell, ...); empty when nothing is detected."
+      },
+      "roles": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/role"
+        },
+        "description": "One entry for each role of the project (the lead with teams), or the one --role names."
+      }
+    },
+    "$defs": {
+      "role": {
+        "type": "object",
+        "required": [
+          "role",
+          "entries",
+          "skipped"
+        ],
+        "properties": {
+          "role": {
+            "type": "string"
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/entry"
+            },
+            "x-ordered": true,
+            "description": "The entries for the role, best first; empty when there is nothing to add."
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/skipped"
+            },
+            "description": "The entries the project's provider cannot use."
+          }
+        }
+      },
+      "entry": {
+        "type": "object",
+        "required": [
+          "id",
+          "entry_kind",
+          "level",
+          "have",
+          "risk",
+          "summary",
+          "score"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "entry_kind": {
+            "enum": [
+              "skill",
+              "mcp",
+              "package",
+              "agent-tool"
+            ],
+            "x-open": true
+          },
+          "level": {
+            "enum": [
+              "necessary",
+              "recommended",
+              "optional"
+            ],
+            "x-open": true
+          },
+          "have": {
+            "type": "boolean",
+            "description": "The role has it now."
+          },
+          "risk": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The risk of the entry (low, medium or high in the catalog); null where none is given."
+          },
+          "summary": {
+            "type": "string",
+            "x-text": true
+          },
+          "score": {
+            "type": "integer"
+          }
+        }
+      },
+      "skipped": {
+        "type": "object",
+        "required": [
+          "id",
+          "why"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string",
+            "x-text": true
+          }
+        }
+      }
+    }
+  },
+  "history": [
+    {
+      "schema": 1,
+      "since": "0.3.22",
+      "change": "first draft"
+    }
+  ]
+}

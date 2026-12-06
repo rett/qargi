@@ -2235,7 +2235,7 @@ your go\-ahead for exactly that plan, in your words.
 .B qargi discover
 Find, recommend and install tools for the roles of a project.
 .PP
-A tool is a skill, an MCP server, a package for the sandbox or a built\-in tool of the agent. search looks in the reviewed catalog and your library and, with \-\-online, in the registries and skills indexes that catalog/sources.json lists (sources lists them). recommend ranks the catalog for each role of a project by the stack it sees in the repository, leaving out what the role has. install asks which scope the tool should reach (user, user\-role, project, project\-role), then goes through the existing gates: a skill is imported with its review and your approval of exactly that content, linked at the scope, and offered to the cloud agents it reaches with the plan shown first; an MCP server gets a draft tool record (no vault_ids, no write_ok, every policy always_ask) and the qargi tool import command that takes it in. Nothing found online is installed on trust. A verb reaches an outside host only when it is given \-\-online; research keeps what it saw of one online entry as a report of signals, flags and quote indices (never the text a source wrote). install changes skills and research and any verb given \-\-online reach outside hosts, so a local member's run refuses them (member\-lead\-verb, exit 2) before anything is read or requested, and its guard refuses them too.
+A tool is a skill, an MCP server, a package for the sandbox or a built\-in tool of the agent. search looks in the reviewed catalog and your library and, with \-\-online, in the registries and skills indexes that catalog/sources.json lists (sources lists them). recommend ranks the catalog for each role of a project by the stack it sees in the repository, leaving out what the role has. install asks which scope the tool should reach (user, user\-role, project, project\-role), then goes through the existing gates: a skill is imported with its review and your approval of exactly that content, linked at the scope, and offered to the cloud agents it reaches with the plan shown first; an MCP server gets a draft tool record (no vault_ids, no write_ok, every policy always_ask) and the qargi tool import command that takes it in. Nothing found online is installed on trust. A verb reaches an outside host only when it is given \-\-online; research keeps what it saw of one online entry as a report of signals, flags and quote indices (never the text a source wrote). install changes skills and research and any verb given \-\-online reach outside hosts, so a local member's run refuses them (member\-lead\-verb, exit 2) before anything is read or requested, and its guard refuses them too. search, show, recommend and research take \-\-json and print one document of their own (qargi\-discover\-search, qargi\-discover\-entry, qargi\-discover\-recommend, qargi\-research\-report).
 .RS
 .TP
 .B sources
@@ -2265,6 +2265,11 @@ also search the registries and skills indexes of catalog/sources.json (audited; 
 .B \-\-dry\-run
 with \-\-online: print the requests the search would make (only the words of the query that are terms: lower\-case letters, digits and hyphens) and fetch nothing.
 .RE
+.RS
+.TP
+.B \-\-json
+print the entries found as one document of kind qargi\-discover\-search instead of their text; not together with \-\-dry\-run.
+.RE
 .RE
 .RS
 .TP
@@ -2274,6 +2279,11 @@ Rank the catalog for the roles of a project.
 .TP
 .BI "\-\-role " "ROLE"
 only this role.
+.RE
+.RS
+.TP
+.B \-\-json
+print the ranking as one document of kind qargi\-discover\-recommend instead of its text.
 .RE
 .RE
 .RS
@@ -2291,6 +2301,11 @@ ask an online ID's source for its entry (without it the local cache answers, els
 .TP
 .B \-\-dry\-run
 with \-\-online: print the request it would make and fetch nothing.
+.RE
+.RS
+.TP
+.B \-\-json
+print the entry as one document of kind qargi\-discover\-entry instead of its text; not together with \-\-dry\-run.
 .RE
 .RE
 .RS
@@ -2376,7 +2391,7 @@ print the report as one document of kind qargi\-research\-report (signals, flags
 .B qargi capability
 A need of a project's agents: candidates, decision and closure.
 .PP
-A capability is what the agents of a project must be able to do that a plain checkout does not give them. It is recorded once, with the roles that need it and the targets derived from the project (each role on each runtime and surface the project uses), then interpreted into candidates, decided and closed. The record is STATE/capabilities/PROJECT.jsonl, a working record, not exported; the verbs change only that record and the audit log: nothing is installed, linked or imported by them. need, interpret, decide, brief, close and any verb given \-\-online are the lead's: a member run refuses them (member\-lead\-verb, exit 2) before anything is read or requested; list and show only read.
+A capability is what the agents of a project must be able to do that a plain checkout does not give them. It is recorded once, with the roles that need it and the targets derived from the project (each role on each runtime and surface the project uses), then interpreted into candidates, decided and closed. The record is STATE/capabilities/PROJECT.jsonl, a working record, not exported; the verbs change only that record and the audit log: nothing is installed, linked or imported by them. need, interpret, decide, brief, close and any verb given \-\-online are the lead's: a member run refuses them (member\-lead\-verb, exit 2) before anything is read or requested; list and show only read. Every verb takes \-\-json and prints one document of its own instead of its text: list and show the record (qargi\-capability\-list, qargi\-capability), need, interpret, decide and close what the call did with the capability after it (qargi\-capability\-transition), brief its task (qargi\-capability\-brief); a refusal prints none.
 .RS
 .TP
 .BI "need " "[TEXT]"
@@ -2417,6 +2432,11 @@ what supports it, in words (repeatable).
 .TP
 .BI "\-\-from\-noticed " "NOTE"
 make the capability from this noticed note (qargi noticed list): its id decides the capability's id, so a second call, or one after a call that stopped half way, ends with one capability and the note resolved followup. The note is evidence only: the need is TEXT, given then or by the same call with TEXT later, and capability brief refuses until there is one.
+.RE
+.RS
+.TP
+.B \-\-json
+print what the call did as one document of kind qargi\-capability\-transition (with the capability after the call) instead of its text.
 .RE
 .RE
 .RS
@@ -2475,6 +2495,11 @@ also ask the registries and skills indexes of catalog/sources.json for the terms
 .BI "\-\-candidate " "ID_OR_URL_OR_DIR"
 name a candidate: an ID of qargi discover search, an https URL, or a directory (a path that starts with /, ./, ../ or ~); repeatable. An online ID is answered from the local cache, else research\-online\-needed.
 .RE
+.RS
+.TP
+.B \-\-json
+print what the call did as one document of kind qargi\-capability\-transition (with the capability after the call) instead of its text.
+.RE
 .RE
 .RS
 .TP
@@ -2501,6 +2526,11 @@ link a library pack; install a catalog or registry skill or MCP server; import a
 .TP
 .BI "\-\-why " "TEXT"
 the reason, in words.
+.RE
+.RS
+.TP
+.B \-\-json
+print what the call did as one document of kind qargi\-capability\-transition (with the capability after the call) instead of its text.
 .RE
 .RE
 .RS
@@ -2529,6 +2559,11 @@ skill or tool.
 .B \-\-scripts
 the skill will carry scripts: the role is build, not write.
 .RE
+.RS
+.TP
+.B \-\-json
+print the brief as one document of kind qargi\-capability\-brief instead of its text.
+.RE
 .RE
 .RS
 .TP
@@ -2540,6 +2575,11 @@ For each target (role, runtime, surface): linked (a link reaches the role and it
 .TP
 .BI "\-\-project " "PROJECT"
 the project, instead of the one inferred from here.
+.RE
+.RS
+.TP
+.B \-\-json
+print what the call did as one document of kind qargi\-capability\-transition (with the capability after the call) instead of its text.
 .RE
 .RE
 .SS Run a task

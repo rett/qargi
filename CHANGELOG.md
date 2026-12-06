@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- `qargi discover search|show|recommend --json` and `qargi capability need|interpret|decide|brief|close --json` print a document of their own instead of the wrapper's object: the draft kinds `qargi-discover-search`, `qargi-discover-entry`, `qargi-discover-recommend`, `qargi-capability-transition` (what the call did, with the capability after it) and `qargi-capability-brief`, whose text fields a reader never parses; `--json` does not go with `--dry-run`, and the vocabulary of what a form writes gains `capability-record`, `noticed-events` and `research-cache`.
+
 ## [0.3.21] - 2026-12-06
 
 ### Added

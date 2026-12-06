@@ -9,6 +9,13 @@
    "frozen": {}
   },
   {
+   "kind": "qargi-capability-brief",
+   "status": "draft",
+   "schema": 1,
+   "sha256": "d218e372c08e7a0080569bc65943fcd895784212768b125a277384429153b73a",
+   "frozen": {}
+  },
+  {
    "kind": "qargi-capability-list",
    "status": "draft",
    "schema": 1,
@@ -16,10 +23,38 @@
    "frozen": {}
   },
   {
+   "kind": "qargi-capability-transition",
+   "status": "draft",
+   "schema": 1,
+   "sha256": "7201458d7dbf8635b5fe7189da3a69ff05f27f24996a83b8ef3f6ceabc58832c",
+   "frozen": {}
+  },
+  {
    "kind": "qargi-checkout-inventory",
    "status": "draft",
    "schema": 1,
    "sha256": "5e887a069dc19ef8eebec46d2ecd2938598fde978dc3db4aa64f19c50ffdde23",
+   "frozen": {}
+  },
+  {
+   "kind": "qargi-discover-entry",
+   "status": "draft",
+   "schema": 1,
+   "sha256": "00a1389d341ae88169d99ec23d7b6ec5cbd272198d518b92df30852924d007ce",
+   "frozen": {}
+  },
+  {
+   "kind": "qargi-discover-recommend",
+   "status": "draft",
+   "schema": 1,
+   "sha256": "63451d938428a44dab0bd700c65d1a084883d8e5edd9c8eadf76000ebd22d7cf",
+   "frozen": {}
+  },
+  {
+   "kind": "qargi-discover-search",
+   "status": "draft",
+   "schema": 1,
+   "sha256": "e3075f48fde36ede51a80ea763681397f3ea3a661bb0abdec1c89471764a7213",
    "frozen": {}
   },
   {
