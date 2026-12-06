@@ -11,12 +11,12 @@
   "since": "2026-12-06T12:30:21Z",
   "worktree": "2cdb56d93550c225"
  },
- "renewed_at": "2026-12-06T12:30:21Z",
+ "renewed_at": "2026-12-06T13:02:17Z",
  "finished_at": null,
  "updated_by": "d58d54383df2ace617bc21e9ee9b73f8",
  "record": 2,
- "rev": 1,
- "updated_at": "2026-12-06T12:30:21Z",
+ "rev": 2,
+ "updated_at": "2026-12-06T13:02:17Z",
  "feature": "release-0322",
  "project": "qargi"
 }
