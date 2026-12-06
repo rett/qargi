@@ -15,7 +15,7 @@ Every command takes \fB\-\-help\fR. Request, plan and approval requirements are 
 .SH GLOBAL OPTIONS
 .TP
 .B \-\-json
-print the result as one JSON object with the verb, the plan, the token, the command that applies it and the exit status (the output instead, when the verb gave no token: skill|tool import, seal and update give it in a structured result, any other verb only as its last line, the token line in full); never supplies \-\-plan or \-\-approved.
+print the result as one JSON object with the verb, the plan, the token, the command that applies it and the exit status (the output instead, when the verb gave no token: skill|tool import, seal and update give it in a structured result, any other verb only as its last line, the token line in full, so a \-\-dry\-run, which ends with its own report, gives none); never supplies \-\-plan or \-\-approved.
 .SH CONCEPTS
 Task: you describe one task and an executable check that decides it is done. An agent works on it in its own clone and hands back numbered patches, one per commit, with a manifest. Members are instructed to return patches without pushing; lead grants are described in qargi help push.
 .PP

@@ -177,4 +177,30 @@ OUT=$("$DA" packs check proj --archive-unmanaged --json 2>/dev/null); RC=$?
 OUT=$("$DA" packs check --target claude-code proj --json 2>/dev/null); RC=$?
 [ "$(j .verb)" = "packs check" ] && [ "$(j 'has("items")')" = false ] && [ "$(j .exit)" = "$RC" ] && ok "--target with --json is still the wrapper's: the render check, its exit status kept" || { no "target with --json (rc=$RC)"; echo "$OUT" | head -3; }
 
+# --- 13. a plan whose token stands in a longer line or before more output is no token: memory copy, split and merge end their plan with the token line in full;
+#         a dry run (feature finish, branch prune, release start, push and finish with --dry-run) ends with its own report, so it gives no token
+mkdir -p "$T/mem/a/shared" "$T/mem/b"
+printf '# note\nKind: rule\n\nbody\n' >"$T/mem/a/shared/n.md"
+PLAIN=$("$DA" memory copy "$T/mem/a" "$T/mem/b" 2>"$T/err"); RC=$?
+PTOK=$(tok_of <<<"$PLAIN")
+LAST=$(sed -e '/^[[:space:]]*$/d' <<<"$PLAIN" | tail -n 1)
+if [ "$RC" = 0 ] && [ -n "$PTOK" ] && grep -Eq "^plan token: $PTOK( |$)" <<<"$LAST" && grep -q '^plan only, nothing was changed$' <<<"$PLAIN"; then
+  ok "memory copy: the plan ends with the token line in full, and says on a line of its own that nothing was changed"; else no "memory copy plan (rc=$RC)"; echo "$PLAIN" | tail -5; cat "$T/err"; fi
+OUT=$("$DA" memory copy "$T/mem/a" "$T/mem/b" --json 2>"$T/err"); RC=$?
+if [ "$RC" = 0 ] && [ -n "$PTOK" ] && [ "$(j .token)" = "$PTOK" ] && [ "$(j .verb)" = "memory copy" ] && ! grep -q 'plan token' <<<"$(j .plan)"; then
+  ok "memory copy --json: the token of the plan, the apply command and the plan text without the token line"; else no "memory copy --json (rc=$RC)"; echo "$OUT" | head -5; cat "$T/err"; fi
+OUT=$("$DA" memory copy "$T/mem/a" "$T/mem/b" --plan "$PTOK" --approved "test go-ahead" --json 2>"$T/err"); RC=$?
+{ [ "$RC" = 0 ] && [ -f "$T/mem/b/shared/n.md" ]; } && ok "and that token applies the copy" || { no "memory copy apply (rc=$RC)"; echo "$OUT" | head -5; cat "$T/err"; }
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
+PR=$T/prn; git init -q -b master "$PR"; echo 0.1.0 >"$PR/VERSION"; git -C "$PR" add -A; git -C "$PR" commit -q -m one; git -C "$PR" branch develop
+git -C "$PR" checkout -q -b agent/t1 develop; echo t1 >"$PR/t1.txt"; git -C "$PR" add -A; git -C "$PR" commit -q -m "task t1"
+git -C "$PR" checkout -q develop; git -C "$PR" merge -q --no-ff -m "merge t1" agent/t1; git -C "$PR" checkout -q -b parked
+jq -n --arg p "$PR" '{schema:1, project:"prn", methodology:"gitflow", repo:{url:"https://github.com/acme/x", path:$p, long_lived:["master","develop"]}, test_command:"true"}' >"$T/c/projects/prn.json"
+OUT=$(QARGI_PROJECT=prn "$DA" branch prune --json 2>"$T/err"); RC=$?
+{ [ "$RC" = 0 ] && [[ $(j .token) =~ ^[0-9a-f]{12}$ ]] && [ "$(j .verb)" = "branch prune" ]; } && ok "branch prune --json: the plan's token (its token line is the last)" || { no "branch prune --json (rc=$RC)"; echo "$OUT" | head -5; cat "$T/err"; }
+OUT=$(QARGI_PROJECT=prn "$DA" branch prune --dry-run --json 2>"$T/err"); RC=$?
+if [ "$RC" = 0 ] && [ "$(j .token)" = null ] && [ "$(j .plan)" = null ] && grep -q '^plan token: ' <<<"$(j .output)" && grep -q 'dry-run: 0 would refuse; nothing was changed$' <<<"$(j .output)"; then
+  ok "branch prune --dry-run --json: no token (the report of the dry run follows the plan's token line, and a dry run is no plan to apply); the report is in output"; else no "branch prune --dry-run --json (rc=$RC)"; echo "$OUT" | head -5; cat "$T/err"; fi
+git -C "$PR" rev-parse -q --verify refs/heads/agent/t1 >/dev/null && ok "and neither call deleted the branch" || no "agent/t1 is gone"
+
 exit "$fail"
