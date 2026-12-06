@@ -827,6 +827,15 @@ def action_ok(action, d):
             "package": cls == "catalog" and kind == "package", "agent-tool": cls == "catalog" and kind == "agent-tool"}.get(action, False)
 
 
+def install_needs_online(d):
+    """True when the install of candidate d is refused without --online (research-online-needed): a registry or skills index entry (its page is
+    read, and a skill's import fetches its source), or a catalog skill whose source is a repository URL (the import fetches it)."""
+    if d["class"] == "registry":
+        return True
+    entry = next((e for e in D.load_catalog() if e["id"] == d["id"]), None) if d["class"] == "catalog" else None
+    return bool(entry) and D.remote_source(entry)
+
+
 def cmd_decide(pos, opts, multi):
     project, _ = project_of(opts, "decide")
     c = find(project, pos[0], "decide")
@@ -867,7 +876,8 @@ def cmd_decide(pos, opts, multi):
     PE.audit("capability-decide", "%s project=%s action=%s candidate=%s txn %s" % (c["id"], project, action, ident or "none", t))
     print("capability %s: %s (%s%s); nothing was installed, linked or imported" % (c["id"], state, action, " " + ident if ident else ""))
     print("next: %s" % {"link": "qargi skill|tool link NAME --scope S --project %s --role R, then qargi capability close %s" % (project, c["id"]),
-                        "install": "qargi discover install %s --capability %s, then qargi capability close %s" % (ident, c["id"], c["id"]),
+                        "install": "qargi discover install %s --capability %s%s, then qargi capability close %s" % (
+                            ident, c["id"], " --online" if action == "install" and install_needs_online(chosen) else "", c["id"]),
                         "import": "qargi skill|tool import SOURCE --compatible LIST --capability %s, link it, then qargi capability close %s" % (c["id"], c["id"]),
                         "author": "qargi capability brief %s --name NAME --kind skill|tool" % c["id"],
                         "package": "qargi discover install %s --project %s --role R, then qargi capability close %s" % (ident, project, c["id"]),
@@ -912,7 +922,10 @@ def cmd_brief(pos, opts, multi):
     print("  Write only under .qargi-drafts/. Do not import, link, seal or install anything: the lead takes the draft in from your returned patches.")
     print("DONE: %s" % done)
     print("SCOPE: %s" % scope)
-    print("dispatch: qargi local prepare --role %s --slug draft-%s --task-file TASKFILE --done '%s' %s" % (role, name, done, " ".join("--scope " + x for x in scope.split(","))))
+    # every input `qargi local prepare` requires for a task block: the repository, the base, the scratch directory, the slug and, with the task file, its done check
+    print("dispatch: qargi local prepare --repo REPO --base BASE --scratch SCRATCH --role %s --slug draft-%s --task-file TASKFILE --done '%s' %s"
+          % (role, name, done, " ".join("--scope " + x for x in scope.split(","))))
+    print("  (REPO the project's repository, BASE its code branch, SCRATCH a directory for the run, TASKFILE the file that holds the TASK above)")
     print("choose the member and model with: qargi agent for %s --project %s" % (role, project))
     print("take the draft in: qargi %s import --from-run RUN --path .qargi-drafts/%s --compatible LIST --capability %s" % (
         kind, ("skills/" + name) if kind == "skill" else "tools/%s.tool.json" % name, c["id"]))

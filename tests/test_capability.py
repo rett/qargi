@@ -6,7 +6,7 @@ passes main() a fake transport (FAKE_TRANSPORT, injected by code: it logs every 
 pages); no environment variable selects it. A curl first on PATH logs any call to FAKE/curl.log: capability never runs it. The catalog is the
 shipped one (catalog/tools.json); the library is made with the real verbs (qargi skill import, link) under a scratch configuration."""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import hashlib, json, os, re, shutil, subprocess, sys, tempfile, time, unittest
+import hashlib, json, os, re, shlex, shutil, subprocess, sys, tempfile, time, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "bin", "qargi")
@@ -446,6 +446,22 @@ class States(Env):
             self.refused(self.q(["decide", cap2, "--candidate", c["id"], "--action", "agent-tool", "--why", "x"]), "capability-action")
         self.ok(self.q(["decide", cap2, "--candidate", ext[0]["id"], "--action", "import", "--why", "x"]))
 
+    def test_the_install_line_carries_online_where_discover_install_requires_it(self):
+        # discover install fetches a repository URL of a skill and reads a registry entry: it refuses both without --online (research-online-needed)
+        for cand, online in (("skill-pdf", True), ("mcp-github-read", False), ("pkg-groff", False)):
+            cap = self.need("work with documents", "--terms", "pdf")
+            self.ok(self.q(["interpret", cap, "--candidate", cand]))
+            action = "package" if cand.startswith("pkg-") else "install"
+            out = self.ok(self.q(["decide", cap, "--candidate", cand, "--action", action, "--why", "x"])).stdout
+            nxt = next(l for l in out.splitlines() if l.startswith("next: "))
+            self.assertEqual(" --online" in nxt, online and action == "install", nxt)
+            if online:
+                self.assertIn("qargi discover install %s --capability %s --online, then qargi capability close %s" % (cand, cap, cap), nxt)
+        cap = self.need("weather forecasts", "--terms", "weather")
+        self.ok(self.qd(["interpret", cap, "--online"]))
+        nxt = next(l for l in self.ok(self.q(["decide", cap, "--candidate", ONLINE_ID, "--action", "install", "--why", "x"])).stdout.splitlines() if l.startswith("next: "))
+        self.assertIn("qargi discover install %s --capability %s --online, then" % (ONLINE_ID, cap), nxt)
+
     def test_the_candidates_come_in_their_order_with_eligibility_per_runtime(self):
         self.pack("man-pages", '["claude-code"]', link=False)
         cap = self.need(NEED, "--terms", "man")
@@ -607,6 +623,44 @@ class Brief(Env):
         self.assertEqual(self.show(cap)["state"], "decided")                                       # it records nothing and dispatches nothing
         self.assertEqual([a["verb"] for a in self.audit() if a["verb"].startswith("capability")], ["capability-need", "capability-decide"])
         self.assertFalse(os.path.exists(os.path.join(self.state, "runs")))
+
+    def test_the_dispatch_line_names_every_input_that_local_prepare_requires(self):
+        cap = self.authoring()
+        required = ("--repo", "--base", "--scratch", "--role", "--slug", "--task-file", "--done")   # what qargi local prepare asks for a task block
+        h = self.ok(self.run_q(["help", "local", "prepare"])).stdout
+        for kind, extra in (("skill", []), ("skill", ["--scripts"]), ("tool", [])):
+            out = self.ok(self.q(["brief", cap, "--name", "man-pages", "--kind", kind] + extra)).stdout
+            line = next(l for l in out.splitlines() if l.startswith("dispatch: "))
+            words = shlex.split(line[len("dispatch: "):])
+            self.assertEqual(words[:3], ["qargi", "local", "prepare"], line)
+            for o in required + ("--scope",):
+                self.assertIn(o, words, "%s is not in: %s" % (o, line))
+                self.assertIn(o, h)
+            self.assertEqual(words[words.index("--role") + 1], "build" if extra else "write")
+            self.assertEqual(words[words.index("--done") + 1], re.search(r"^DONE: (.*)$", out, re.M).group(1))
+            for o, v in (("--repo", "REPO"), ("--base", "BASE"), ("--scratch", "SCRATCH"), ("--task-file", "TASKFILE")):
+                self.assertEqual(words[words.index(o) + 1], v, line)       # a placeholder the lead replaces, never a value of this host
+            self.assertNotIn("--profile", words)
+
+    def test_the_dispatch_line_runs_when_its_placeholders_are_given_values(self):
+        cap = self.authoring()
+        out = self.ok(self.q(["brief", cap, "--name", "man-pages", "--kind", "skill"])).stdout
+        line = next(l for l in out.splitlines() if l.startswith("dispatch: "))
+        words = shlex.split(line[len("dispatch: "):])
+        g = lambda *a: subprocess.run(["git", "-C", self.repo] + list(a), capture_output=True, text=True, env=self.env)  # noqa: E731
+        self.assertEqual(g("init", "-q", "-b", "main").returncode, 0)
+        self.w(os.path.join(self.repo, "README"), "x\n")
+        self.assertEqual(g("add", "README").returncode, 0)
+        self.assertEqual(g("-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "-m", "x").returncode, 0)
+        task = os.path.join(self.t, "task.txt")
+        self.w(task, "Draft the skill.\n")
+        scratch = os.path.join(self.t, "scratch")
+        os.makedirs(scratch)
+        values = {"REPO": self.repo, "BASE": "main", "SCRATCH": scratch, "TASKFILE": task}
+        r = self.run_q([values.get(w, w) for w in words[1:]], env={"PATH": os.path.join(ROOT, "bin") + os.pathsep + self.env["PATH"], "QARGI_RUN_TMP": scratch})
+        self.assertEqual(r.returncode, 0, line + "\n" + r.stdout + r.stderr)
+        self.assertIn("ROLE=write", r.stdout)
+        self.assertIn("TASK_FILE=", r.stdout)
 
     def test_the_brief_holds_no_research_text_and_no_candidate(self):
         cap = self.authoring()
