@@ -42,6 +42,9 @@ deleted once the draft is imported.
 
   packs_run_draft.py import KIND --from-run RUN --path PATH --compat JSON [--capability CAP] OPTIONS
 
+The same registry decides what an ordinary import (lib/packs_txn.py cmd_import) refuses as a member's draft read from a working copy
+(draft-live-source, live_source): a SOURCE or --path with a .qargi-drafts component, or a local SOURCE in or at a run directory it names.
+
 RUN is the run directory or its id (qargi.XXXXXX); OPTIONS are those of lib/packs_txn.py (--packs --state --conf --plan --approved --asked
 --plan-out). Called by lib/packs.sh with descriptor 7 closed: the run's lifecycle lock is taken on it."""
 import fcntl
@@ -266,6 +269,63 @@ def observed_of(rs):
     """The identity a lead-owned record shows the runtime was. The outcome receipt keeps that field reserved and no record carries it yet, so every
     value is unknown: a member's own claim (its manifest, its transcript) is not an observation."""
     return {"member": "unknown", "runtime": "unknown", "model": "unknown"}
+
+
+# ------------------------------------------------------------------------------------------------------------------------------ a live draft
+
+def registered_runs(state, verb):
+    """The real paths of every run directory the lead's registry of runs names (its `run` field, a cleaned or closed run included: its path
+    may hold a copy of the clone). A registry that is there but cannot be read ends the verb: then it is not known which directory is a run."""
+    path = os.path.join(state, "local-runs.jsonl")
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return []
+    except OSError as e:
+        T.fail("%s: the lead's registry of runs %s cannot be read (%s), so it is not known whether the source is a member's run; nothing was read"
+               % (verb, T.esc(path), e.strerror or e))
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > REGISTRY_MAX:
+            T.fail("%s: the lead's registry of runs %s is not a regular file of at most %d bytes, so it is not known whether the source is a "
+                   "member's run; nothing was read" % (verb, T.esc(path), REGISTRY_MAX))
+        os.set_blocking(fd, True)
+        data = os.read(fd, REGISTRY_MAX + 1)
+    finally:
+        os.close(fd)
+    runs = []
+    for line in data.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and isinstance(row.get("run"), str) and os.path.isabs(row["run"]):
+            runs.append(os.path.realpath(row["run"]))
+    return runs
+
+
+def live_source(src, sub, state, verb):
+    """The recognition rule of a member's draft that an ordinary import (lib/packs_txn.py cmd_import) refuses (draft-live-source), decided before
+    anything of the source is read: `drafts-path` when --path SUB or the local SOURCE (as given, and as its real path, with SUB) has a path
+    component .qargi-drafts; `run-directory` when the local SOURCE, or SOURCE/SUB, lies in or at a run directory that the lead's registry of runs
+    names (as given, or by its real path: a link into a run counts). None otherwise. src is None for a URL source (only SUB is judged)."""
+    def parts(p):
+        return [x for x in p.replace(os.sep, "/").split("/") if x]
+    if sub is not None and DRAFTS in parts(sub):
+        return "drafts-path"
+    if src is None:
+        return None
+    given = [os.path.abspath(src)] + ([os.path.abspath(os.path.join(src, sub))] if sub else [])
+    seen = given + [os.path.realpath(p) for p in given]
+    if any(DRAFTS in parts(p) for p in seen):
+        return "drafts-path"
+    if not state:
+        import paths
+        state = paths.state()
+    for run in registered_runs(state, verb):
+        if any(p == run or p.startswith(run.rstrip("/") + "/") for p in seen):
+            return "run-directory"
+    return None
 
 
 # ------------------------------------------------------------------------------------------------------------------------------ git

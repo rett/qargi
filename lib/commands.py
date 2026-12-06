@@ -2351,7 +2351,10 @@ IMPORT_NOTE = ("SOURCE is an https URL of a git repository (userinfo, a query, a
                "directory (a file for a tool). It is acquired confined, from the one ref or commit: no checkout, no hook, no filter and no configuration of the host is used; a tree with a symbolic link, a gitlink "
                "or an oversize listing is refused before a blob is read. The origin (URL, ref, commit, path, tree) is recorded with the pack, outside its content hash, and what was fetched is the baseline "
                "that a later edit is a local fork of. The review, the plan token and the owner's words are those of any import: the plan changes with the name, the origin, the ref, the path, the commit, "
-               "the report and the content. A member's run is refused (member-lead-verb, exit 2) before anything is planned or fetched, on every runtime. ")
+               "the report and the content. A member's run is refused (member-lead-verb, exit 2) before anything is planned or fetched, on every runtime. "
+               "A member's draft is never read from a working copy: a SOURCE or --path with a .qargi-drafts component, or a local SOURCE in or at a run directory "
+               "that the lead's registry of runs names (a link to one too), is refused before anything is read (exit 1, code draft-live-source); take it in "
+               "with --from-run RUN. ")
 # skill and tool share one set of verbs
 PACK_VERBS = {
     "new": verb("Create a pack from a template", [("NAME", "none")], [opt("--compatible", "the providers the pack works with: runtime or family names, comma separated, or any", "LIST")]),
@@ -2435,7 +2438,9 @@ TOOL_VERBS["import"] = dict(PACK_VERBS["import"], opts=PACK_VERBS["import"]["opt
     TOOL_LIST,
     opt("--registry-entry", "the registry entry the draft FILE was written for (SOURCE:NAME, as qargi discover install prints it): the entry is read again "
         "and its server compared with the draft's endpoint", "ID", "entry"),
-    opt("--online", "with --registry-entry: let the import read the entry from its registry (research-online-needed without it)")],
+    opt("--online", "with --registry-entry: let the import read the entry from its registry (research-online-needed without it)"),
+    opt("--draft", "FILE is a tool draft (as qargi discover install prints it for a catalog entry): apply the draft rules, no vault_ids, no write_ok and "
+        "every policy always_ask, before any plan (draft-binding, draft-write-ok, draft-policy)")],
     desc=(IMPORT_NOTE + FROM_RUN_NOTE + " With --tool-list FILE a tool that the listing does not annotate readOnlyHint true, or does not name, may not be always_allow or auto unless "
           "the pack sets write_ok; a tool annotated destructiveHint true is reported. The sha256 of the listing and what it says of each tool of the "
           "pack are kept in the pack's record (tool_list) and are part of the content hash and of the plan token. qargi reads the file and never "

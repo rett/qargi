@@ -150,6 +150,20 @@ $DA skill import "$R1" --from-run "$R1" --path .qargi-drafts/skills/demo --compa
 $DA skill import --from-run "$R1" --path .qargi-drafts/skills/demo --compatible any --name x >/dev/null 2>&1; [ $? = 2 ] && ok "--from-run takes no --name" || no "from-run with --name"
 $DA skill seal demo --from-run "$R1" >/dev/null 2>&1; [ $? = 2 ] && ok "--from-run goes with import only" || no "--from-run on seal"
 
+# --- an ordinary import never reads a member's draft from a working copy: refused draft-live-source, naming --from-run, before anything is read
+# (the rule: a SOURCE or --path with a .qargi-drafts component, or a local SOURCE in or at a run directory of the lead's registry, a link to one too)
+mkdir -p "$R1/clone/notes" "$T/own/.qargi-drafts/skills/demo"; printf '%b' "$SKILL_MD" > "$R1/clone/notes/SKILL.md"; printf '%b' "$SKILL_MD" > "$T/own/.qargi-drafts/skills/demo/SKILL.md"
+ln -s "$R1/clone/notes" "$T/notes-link"
+for c in "skill|$R1/clone/.qargi-drafts/skills/demo||drafts-path" "skill|$R1/clone|.qargi-drafts/skills/demo|drafts-path" "skill|$T/own/.qargi-drafts/skills/demo||drafts-path" \
+         "skill|https://forge.example/acme/app.git|.qargi-drafts/skills/demo|drafts-path" "skill|$R1/clone/notes||run-directory" "skill|$T/notes-link||run-directory" \
+         "skill|$R1/clone|notes|run-directory" "tool|$R2/clone/.qargi-drafts/tools/probe.tool.json||drafts-path"; do
+  IFS='|' read -r k s p want <<<"$c"
+  out=$($DA "$k" import "$s" ${p:+--path "$p"} --compatible any 2>&1); rc=$?
+  { [ $rc = 1 ] && grep -q "refused \[draft-live-source\] $k import: the source is a member's draft ($want)" <<<"$out" && grep -q 'next: .*--from-run RUN' <<<"$out" \
+    && [ "$(plans)" = 0 ] && [ -z "$(tok <<<"$out")" ]; } && ok "an ordinary $k import of $(basename "$s")${p:+ --path $p} is refused ($want), naming --from-run" || no "live draft $s $p: rc=$rc $out"
+done
+rm -rf "$R1/clone/notes" "$T/notes-link"
+
 # --- the state of the run: unverified, unapplied, started, built
 R0=$(prep raw '.qargi-drafts/skills/demo/**') || exit 1
 out=$(IMP skill "$R0" .qargi-drafts/skills/demo 2>&1); rc=$?

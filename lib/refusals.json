@@ -1475,6 +1475,19 @@
         {"verbs": ["skill import", "tool import"], "text": "qargi: refused [draft-run-unverified] VERB: run RUN gives no draft to import (STATE); nothing was read"}
       ]
     },
+    "draft-live-source": {
+      "rule": "A member's draft is imported only from its verified run, never by an ordinary import of its files",
+      "why": "an ordinary import reads a working copy as it is now: in a member's run or under .qargi-drafts/ those are bytes that no verify or apply checked, perhaps edited after them, and the record would name a directory instead of the run; a source inside a run directory that the lead's registry names, or a SOURCE or --path with a .qargi-drafts component, is such a draft",
+      "class": "draft",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "problem": "enum:run-directory,drafts-path"},
+      "message": "{verb}: the source is a member's draft ({problem}), which an ordinary import would read as it is now; nothing was read",
+      "next": {"lead": "take the run in (qargi local verify RUN, then qargi review apply RUN), then import the draft from it: qargi skill|tool import --from-run RUN --path .qargi-drafts/... --compatible LIST", "host": "take the run in (qargi local verify RUN, then qargi review apply RUN), then import the draft from it: qargi skill|tool import --from-run RUN --path .qargi-drafts/... --compatible LIST"},
+      "sites": [
+        {"verbs": ["skill import", "tool import"], "text": "qargi: refused [draft-live-source] VERB: the source is a member's draft (PROBLEM), which an ordinary import would read as it is now; nothing was read"}
+      ]
+    },
     "draft-binding": {
       "rule": "A tool draft carries no vault binding",
       "why": "a binding hands a secret to the server the draft names; a draft from a member, a registry or any other source starts with none, and the owner adds one afterwards by an edit and a seal whose review shows it",

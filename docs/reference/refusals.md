@@ -63,6 +63,7 @@ compares them with that page.
 | [`cut-branch-moved`](#cut-branch-moved) | cut | 1 | live | A release cut stands only while its branch is where the cut left it |
 | [`cut-fix-outside`](#cut-fix-outside) | cut | 1 | live | A fix recorded on a release branch goes on under the cut's approval only when it stays inside the paths the cut named |
 | [`draft-run-unverified`](#draft-run-unverified) | draft | 1 | live | A run draft is taken from a run the lead verified and applied, at the tip its apply recorded |
+| [`draft-live-source`](#draft-live-source) | draft | 1 | live | A member's draft is imported only from its verified run, never by an ordinary import of its files |
 | [`draft-binding`](#draft-binding) | draft | 1 | live | A tool draft carries no vault binding |
 | [`draft-write-ok`](#draft-write-ok) | draft | 1 | live | A tool draft does not say write_ok |
 | [`draft-policy`](#draft-policy) | draft | 1 | live | Every policy of a tool draft is always_ask |
@@ -345,6 +346,16 @@ compares them with that page.
 - Fields: `verb` (verb), `run` (name), `state` (enum:unregistered,unverified,unapplied,started,built,stale-generation,moved).
 - Message: `{verb}: run {run} gives no draft to import ({state}); nothing was read`
 - Next, for a lead: take the run in first (qargi local verify RUN, then qargi review apply RUN until it is done), then import from it again
+- Printed at 1 site; the catalogue lists them.
+
+### draft-live-source
+
+- Rule: A member's draft is imported only from its verified run, never by an ordinary import of its files.
+- Why: an ordinary import reads a working copy as it is now: in a member's run or under .qargi-drafts/ those are bytes that no verify or apply checked, perhaps edited after them, and the record would name a directory instead of the run; a source inside a run directory that the lead's registry names, or a SOURCE or --path with a .qargi-drafts component, is such a draft.
+- Exit 1, live.
+- Fields: `verb` (verb), `problem` (enum:run-directory,drafts-path).
+- Message: `{verb}: the source is a member's draft ({problem}), which an ordinary import would read as it is now; nothing was read`
+- Next, for a lead: take the run in (qargi local verify RUN, then qargi review apply RUN), then import the draft from it: qargi skill|tool import --from-run RUN --path .qargi-drafts/... --compatible LIST
 - Printed at 1 site; the catalogue lists them.
 
 ### draft-binding

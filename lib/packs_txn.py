@@ -41,7 +41,11 @@ drift and fails closed. Recovery goes forward while the staged generation is the
 made against (or the publication had begun), back otherwise, and writes the pending audit line once (the line names the transaction).
 
   packs_txn.py import KIND SOURCE --compat JSON [--name N] [--ref REF | --commit SHA] [--path SUB] [--tool-list-file F] [--research D|none]
-                       [--capability CAP] [OPTIONS]
+                       [--capability CAP] [--draft] [OPTIONS]
+                                                a member's draft is refused before anything is read (draft-live-source): a SOURCE or --path
+                                                with a .qargi-drafts component, or a local SOURCE inside a run directory of the lead's
+                                                registry of runs, comes in with --from-run only (lib/packs_run_draft.py); --draft (a tool)
+                                                applies the draft rules (draft-binding, draft-write-ok, draft-policy) before any plan
   packs_txn.py import tool FILE --registry-entry ID --online --compat JSON [--research D|none] [--tool-list-file F] [OPTIONS]
                                                 the registry entry gate: a member's run, then no --online (research-online-needed), then the
                                                 draft rules (draft-binding, draft-write-ok, draft-policy) refuse before any request; the plan
@@ -947,6 +951,27 @@ def draft_refused(verb, code, tool):
     raise Stop(refusal.refuse("draft-policy", pairs))
 
 
+def draft_rules(verb, content):
+    """The rules every tool draft starts with (lib/tool_lint.py draft_problems: no vault binding, no write_ok, every policy always_ask) on the
+    tool file at content, before any plan or request: the first one it breaks ends the verb (draft-binding, draft-write-ok, draft-policy)."""
+    import tool_lint
+    doc = C.read_tool(content)
+    broken = tool_lint.draft_problems(doc)
+    if broken:
+        name = tool_lint.tool_name(content, doc)
+        draft_refused(verb, broken[0], name if refusal.clean_text(name) else "?")
+
+
+def live_draft(o, verb, src):
+    """A member's draft is refused before anything is read (draft-live-source): an ordinary import reads a working copy as it is now, so a SOURCE
+    or --path with a .qargi-drafts component, or a local SOURCE inside a run directory that the lead's registry of runs names, is taken in with
+    --from-run RUN only, from the tip its verified apply recorded (lib/packs_run_draft.py live_source decides, from that registry)."""
+    import packs_run_draft as D
+    problem = D.live_source(None if o.url_like(src) else src, o.path, o.state, verb)
+    if problem:
+        refuse("draft-live-source", [("verb", verb), ("problem", problem)], verb)
+
+
 def registry_gate(o, verb, content):
     """The gate of --registry-entry ID, on the tool draft at content: the draft rules (lib/tool_lint.py draft_problems) before any request,
     then the entry read again (research.registry_entry, through lib/research_fetch.py, under online_grant: the member test and the audit
@@ -955,13 +980,8 @@ def registry_gate(o, verb, content):
     import packs_origin as PO
     import research as R
     import research_fetch as RF
-    import tool_lint
     ident = o.registry_entry
-    doc = C.read_tool(content)
-    broken = tool_lint.draft_problems(doc)
-    if broken:
-        name = tool_lint.tool_name(content, doc)
-        draft_refused(verb, broken[0], name if refusal.clean_text(name) else "?")
+    draft_rules(verb, content)
     endpoint = tool_fields(content)["endpoint"]
     try:
         grant = RF.online_grant(verb, "%s entry=%s start" % (verb, ident))
@@ -1007,6 +1027,9 @@ def cmd_import(o):
     require_lead(verb)
     if o.registry_entry is not None:
         registry_usage(o, kind, src, verb)       # before anything is read: the form, then --online
+    if o.draft and kind != "tool":
+        fail("--draft goes with qargi tool import FILE (a tool draft, as qargi discover install prints it)", 2)
+    live_draft(o, verb, src)                     # before anything is read: a member's draft comes from its run, never from a working copy
     compat = compat_given(o)
     research = check_research(o, verb)
     check_capability(o)
@@ -1019,6 +1042,8 @@ def cmd_import(o):
         stage, res = acquire(o, verb, o.name, source=src, path=o.path)
         srcrec = src + (" path %s" % o.path if o.path else "")
     content = content_of(kind, stage, res, verb)
+    if o.draft:
+        draft_rules(verb, content)               # a tool draft that discover wrote: no binding, no write_ok, every policy always_ask
     entry = registry_gate(o, verb, content) if o.registry_entry is not None else None
 
     def origin_for(base):
@@ -1819,7 +1844,7 @@ def cmd_outdated(o):
 class Opts:
     VALUED = ("packs", "state", "conf", "plan", "approved", "asked", "plan-out", "compat", "name", "ref", "commit", "path", "tool-list-file",
               "research", "capability", "set-origin", "project", "source", "version", "hash", "verb", "detail", "registry-entry")
-    FLAGS = ("replace-local", "online", "json", "held")
+    FLAGS = ("replace-local", "online", "json", "held", "draft")
 
     def __init__(self, argv):
         self.args, self.cleanup, self.research_doc, self.transport = [], [], None, None

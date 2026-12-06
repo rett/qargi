@@ -5,7 +5,7 @@ The network: discover reaches it only through lib/research_fetch.py. A verb that
 transport (FAKE_TRANSPORT, injected by code: it logs every lookup and request to FAKE/requests.log and answers from fixed pages); no
 environment variable selects it. A curl first on PATH logs any call to FAKE/curl.log: discover never runs it."""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import errno, json, os, re, shutil, subprocess, sys, tempfile, unittest
+import errno, json, os, re, shlex, shutil, subprocess, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "bin", "qargi")
@@ -580,7 +580,7 @@ class CapabilityAtInstall(Env):
     def test_the_draft_command_and_the_dry_run_name_it(self):
         r = self.q(["install", "mcp-demo", "--capability", self.CAP], answers=["y"])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("  qargi tool import %s --compatible any --capability %s\n" % (os.path.join(self.t, "demo-mcp.tool.json"), self.CAP), r.stdout)
+        self.assertIn("  qargi tool import %s --draft --compatible any --capability %s\n" % (os.path.join(self.t, "demo-mcp.tool.json"), self.CAP), r.stdout)
         r = self.q(["install", "skill-demo", "--dry-run", "--capability", self.CAP])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("Capability: %s is recorded with the import (--capability)" % self.CAP, r.stdout)
@@ -659,12 +659,36 @@ class Install(Env):
         draft = os.path.join(self.t, "demo-mcp.tool.json")
         self.assertEqual(json.loads(self.rd(draft)), {"name": "demo-mcp", "url": "https://mcp.example.net/demo", "tools": {"read_item": "always_ask"}})
         self.assertIn("Wrote a draft: %s" % draft, r.stdout)
-        self.assertIn("  qargi tool import %s --compatible any\n" % draft, r.stdout)
+        self.assertIn("  qargi tool import %s --draft --compatible any\n" % draft, r.stdout)
         self.assertIn("  qargi tool link demo-mcp --scope user-role --role review\n", r.stdout)
         self.assertNotIn("tool-unlisted-unattended", r.stdout + r.stderr)
         self.assertFalse(os.path.exists(os.path.join(self.conf, "packs", "tools", "demo-mcp.json")))
         links_file = os.path.join(self.conf, "packs", "links.json")
         self.assertEqual(json.loads(self.rd(links_file))["links"] if os.path.exists(links_file) else [], [])
+
+    def test_the_printed_import_holds_the_draft_to_the_draft_rules(self):
+        """The draft is the owner's own file, so discover prints an ordinary import, with --draft: run as printed, it plans the draft as written and
+        refuses one that was given a binding, write_ok or another policy before the import (the owner adds those after it, by an edit and a seal)."""
+        r = self.q(["install", "mcp-demo"], answers=["y"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        line = [ln.strip() for ln in r.stdout.splitlines() if ln.strip().startswith("qargi tool import ")]
+        self.assertEqual(len(line), 1, r.stdout)
+        argv = shlex.split(line[0])[1:]
+        self.assertIn("--draft", argv)
+        imp = subprocess.run([BIN] + argv, capture_output=True, text=True, env=self.env, cwd=self.t, stdin=subprocess.DEVNULL)
+        self.assertEqual(imp.returncode, 0, imp.stdout + imp.stderr)
+        self.assertRegex(imp.stdout, r"(?m)^plan token: [0-9a-f]{12} ")
+        draft = os.path.join(self.t, "demo-mcp.tool.json")
+        for key, value, code in (("vault_ids", ["vlt_x"], "draft-binding"), ("write_ok", True, "draft-write-ok"), ("tools", {"read_item": "always_allow"}, "draft-policy")):
+            with self.subTest(code=code):
+                doc = {"name": "demo-mcp", "url": "https://mcp.example.net/demo", "tools": {"read_item": "always_ask"}}
+                doc[key] = value
+                self.w(draft, json.dumps(doc))
+                imp = subprocess.run([BIN] + argv, capture_output=True, text=True, env=self.env, cwd=self.t, stdin=subprocess.DEVNULL)
+                self.assertEqual(imp.returncode, 1, imp.stdout + imp.stderr)
+                self.assertIn("refused [%s] tool import: the tool draft demo-mcp" % code, imp.stderr)
+                self.assertNotIn("plan token:", imp.stdout)
+        self.assertFalse(os.path.exists(os.path.join(self.conf, "packs", "tools", "demo-mcp.json")))
 
     def test_a_draft_drops_the_bindings_write_ok_and_unattended_policies_of_an_entry(self):
         r = self.q(["install", "mcp-bound"], answers=["y"])
