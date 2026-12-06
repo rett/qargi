@@ -40,7 +40,7 @@ out=$($REL finish 0.2.0 2>&1); grep -q "could not take the lock" <<<"$out" && no
 # the intent record and the ref journal take the same kind of lock: the functions of lib/gitflow.sh, run as they are
 LIBD=${DA%/bin/qargi}/lib
 { sed -n '/^intent_file()/,/^intent_unlock()/p' "$LIBD/gitflow.sh"; sed -n '/^journal_line()/,/^}/p' "$LIBD/gitflow.sh"
-  sed -n '/^lock_ok()/,/^}/p; /^lock_open9()/,/^}/p' "$LIBD/lib.sh"; } > "$T/lockfns.sh"   # the opening of a lock, which those functions call
+  sed -n '/^lock_check()/,/^}/p; /^lock_held()/p; /^lock_ok()/,/^}/p; /^lock_open()/,/^}/p; /^lock_open9()/p' "$LIBD/lib.sh"; } > "$T/lockfns.sh"   # the opening of a lock, which those functions call
 cat > "$T/lockrun.sh" <<'S'
 set -u
 die() { echo "die: $*"; exit 1; }

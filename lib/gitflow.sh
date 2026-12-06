@@ -140,14 +140,14 @@ journal_push() {
 # The batch is a mode of this function and not a function of its own on purpose, and the helper is a script in it and not a file beside this one:
 # tests/test_release_cut.sh cuts journal_line out of this file with sed (from its name to the first line that is a lone closing brace) and runs it
 # alone for the lock cases, from another directory, so neither a second function that journal_line called nor a path to a file of lib/ would be there;
-# the one exception is lock_open9 with lock_ok, the opening of its lock, which that test cuts out of lib/lib.sh the same way.
+# the one exception is lock_open9 with lock_open, lock_ok and lock_held, the opening and the checks of its lock, which that test cuts out of lib/lib.sh the same way.
 journal_line() {
   dry_stop journal_line
   local repo ref=$2 verb=$5 zero=0000000000000000000000000000000000000000 f=${DA_STATE:-}/ref-journal.jsonl jrc=0
   if [ "${3:-}" != - ]; then journal_line "$1" "$2" - '' "$5" "$6" "${7:-}" "${8:-}" <<<"${3:-$zero} ${4:-$zero}"; return; fi
   repo=$(readlink -f "$1" 2>/dev/null) || repo=$1
   [ -n "${DA_STATE:-}" ] && case $ref in refs/heads/?*|refs/tags/?*) ;; *) false;; esac \
-    && ( umask 077; lock_open9 "$f.lock"; flock 9 || exit 4
+    && ( umask 077; lock_open9 "$f.lock"; flock 9 || exit 4; lock_ok 9 "$f.lock"
          lines=$(jq -Rc --arg at "$(now)" --argjson ep "$(date +%s)" --arg v "$verb" --arg p "${PROJ:-}" --arg r "$repo" \
            --arg ref "$ref" --arg by "$(id -un 2>/dev/null || echo unknown)@$(hostname 2>/dev/null || echo unknown)" \
            --arg u "$6" --arg w "${7:-}" \
@@ -761,7 +761,7 @@ suite_env_claim() {
     [ -e "$f" ] || die "verify-env-waiver-dir: the claim $f of the waiver cannot be made; nothing was run or recorded"
     die "verify-env-waive-used: another verify at this head used the waiver at the same moment; nothing was run or recorded"
   fi
-  ( umask 077; lock_open9 "$d/.lock"; flock 9 || exit 4
+  ( umask 077; lock_open9 "$d/.lock"; flock 9 || exit 4; lock_ok 9 "$d/.lock"
     c=$(cat "$d/$SE_KEY.count" 2>/dev/null); case $c in ''|*[!0-9]*) c=0;; esac
     [ "$c" -ge $((SE_GEN + 1)) ] || { printf '%s\n' $((SE_GEN + 1)) > "$d/$SE_KEY.count.tmp" && mv -f "$d/$SE_KEY.count.tmp" "$d/$SE_KEY.count"; }
   ) || rc=$?
@@ -1225,7 +1225,7 @@ intent_write() { # KEY JSON: create or replace the record, atomically, under its
   local f; f=$(intent_file "$1")
   mkdir -p "$(dirname "$f")" && chmod 700 "$(dirname "$f")" 2>/dev/null
   # a flock that failed (or is not installed) took no lock: say so, never write as if it had (status 4, as in pid_lock)
-  ( umask 077; lock_open9 "$f.lock"; flock 9 || exit 4; printf '%s\n' "$2" > "$f.tmp" && mv -f "$f.tmp" "$f" ) || {
+  ( umask 077; lock_open9 "$f.lock"; flock 9 || exit 4; lock_ok 9 "$f.lock"; printf '%s\n' "$2" > "$f.tmp" && mv -f "$f.tmp" "$f" ) || {
     [ $? != 4 ] || flock_die "the intent record $f" "$f.lock"
     die "could not write the intent record $f: nothing was changed"
   }
@@ -1248,6 +1248,7 @@ pid_lock() {
   local d=$1 rc=0 out
   mkdir -p "$(dirname "$d")" && chmod 700 "$(dirname "$d")" 2>/dev/null
   out=$( ( lock_open9 "$(dirname "$d")/.pidlock"; flock 9 || exit 4   # a flock that failed (or is not installed) took no lock: say so, never go on as if it had
+    lock_ok 9 "$(dirname "$d")/.pidlock"
     if ! mkdir "$d" 2>/dev/null; then
       pid='' tok=''; { read -r pid tok <"$d/pid"; } 2>/dev/null || true
       if [ -n "$pid" ]; then
