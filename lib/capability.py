@@ -33,7 +33,9 @@ given with --candidate is an ID of catalog/tools.json, of the library or of a so
 local cache, else research-online-needed, unless --online asks its source), an https URL or a local directory. decide changes only the record;
 package and agent-tool are taken only for a catalog candidate of that kind. brief prints the task that has a member draft the pack and dispatches
 nothing. close computes, for each target (a role on a runtime and surface), whether the pack is linked, eligible and delivered, and refuses with
-capability-not-met when it is not linked and eligible on every target.
+capability-not-met when it is not linked and eligible on every target. The packs it looks at are the decided candidate's and those an import or
+update with --capability CAP named, by its audit line or by the pack's record (field capability); delivery on the cloud surface is read from the
+last apply record of the role's instance (STATE/packs/applied/PROJECT-ROLE.json, written by qargi packs apply).
 
 Targets are derived, never typed: for each role of the capability, the runtime the project uses on each surface (models.provider) and the extra
 local runtimes it enabled. need, interpret, decide, brief, close and any verb given --online are the lead's: in a member run they are refused
@@ -1003,21 +1005,66 @@ def audit_packs(cap):
     return out
 
 
+RECORD_MAX = 1 << 20                 # a pack record is read up to this size
+
+
+def record_packs(cap):
+    """[{kind, name}] of the packs of the library whose record carries the capability id in its field capability (the ids an import or update
+    with --capability recorded, lib/packs_txn.py capabilities_with): the link outlives the audit line that also names it. A record is read
+    without following a link, a regular file of this user up to RECORD_MAX; one that does not read is passed over."""
+    out = []
+    base = os.path.join(D.CONF, "packs")
+    for kind, sub in (("skill", "skills"), ("tool", "tools")):
+        try:
+            names = sorted(os.listdir(os.path.join(base, sub)))
+        except OSError:
+            continue
+        for n in names:
+            name = n if kind == "skill" else n[:-len(".pack.json")] if n.endswith(".pack.json") else None
+            if not name or not NAME_RE.fullmatch(name):
+                continue
+            rec = os.path.join(base, sub, n, ".pack.json") if kind == "skill" else os.path.join(base, sub, n)
+            try:
+                fd = os.open(rec, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+            except OSError:
+                continue
+            try:
+                st = os.fstat(fd)
+                data = os.read(fd, RECORD_MAX + 1) if stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() else b""
+            except OSError:
+                data = b""
+            finally:
+                os.close(fd)
+            try:
+                doc = json.loads(data.decode("utf-8")) if 0 < len(data) <= RECORD_MAX else None
+            except (ValueError, UnicodeDecodeError, RecursionError):
+                doc = None
+            caps = doc.get("capability") if isinstance(doc, dict) else None
+            if isinstance(caps, list) and cap in caps:
+                out.append({"kind": kind, "name": name})
+    return out
+
+
 def packs_of(c):
+    """The packs a closure looks at: the one of the decided candidate, those an import or update with --capability CAP recorded in the audit
+    log, and those whose record carries CAP (record_packs)."""
     d = c["decision"] or {}
     chosen = next((x for x in c["candidates"] if x["id"] == d.get("candidate")), None) or {}
     out = [chosen["pack"]] if isinstance(chosen.get("pack"), dict) else []
-    for p in audit_packs(c["id"]):
+    for p in audit_packs(c["id"]) + record_packs(c["id"]):
         if p not in out:
             out.append(p)
     return out
 
 
 def delivery(project, role, runtime, surface, pack, approved):
-    """yes, no or unknown: whether a record of what the role gets on the runtime names the pack at the approved hash. The records: the render
-    manifest of the runtime for the project, and for a skill the newest member-skill snapshot of a run prepared for the role on the runtime
-    (lib/member_skills.py snapshot_approval). yes when one names it at that hash; else no when one names another hash or leaves the pack out;
-    no record at all (and the cloud surface, whose apply keeps no hash) is unknown."""
+    """yes, no or unknown: whether a record of what the role gets on the runtime names the pack at the approved hash. The records: on the local
+    surface the render manifest of the runtime for the project, and for a skill the newest member-skill snapshot of a run prepared for the role on
+    the runtime (lib/member_skills.py snapshot_approval); on the cloud surface the last apply record of the role's cloud instance
+    (apply_delivery). yes when one names it at that hash; else no when one names another hash or leaves the pack out; no record at all is
+    unknown."""
+    if surface == "cloud":
+        return apply_delivery(project, role, pack, approved)
     if surface != "local" or not re.fullmatch(r"[a-z][a-z0-9-]*", runtime):
         return "unknown"
     seen = [render_delivery(project, role, runtime, pack, approved)]
@@ -1026,6 +1073,25 @@ def delivery(project, role, runtime, surface, pack, approved):
         got = MS.snapshot_approval(project, role, runtime, pack["name"])
         seen.append("unknown" if got is None else "yes" if approved and got == approved else "no")
     return "yes" if "yes" in seen else "no" if "no" in seen else "unknown"
+
+
+def apply_delivery(project, role, pack, approved):
+    """yes, no or unknown by the last apply record of the cloud instance PROJECT-ROLE (STATE/packs/applied/PROJECT-ROLE.json, which qargi packs
+    apply INSTANCE writes once the agent took the packs: the project, the role and each pack with the approved hash it was rendered from): the
+    pack at the approved hash is yes; another hash, or the pack not named, is no; no record, or one of another project or role, is unknown."""
+    inst = "%s-%s" % (project, role)
+    if not re.fullmatch(r"[a-z][a-z0-9]*-[a-z][a-z0-9-]*", inst):
+        return "unknown"
+    try:
+        m = json.loads(read_bytes(os.path.join(P.state(), "packs", "applied", inst + ".json")).decode("utf-8") or "null")
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        return "unknown"
+    if not isinstance(m, dict) or m.get("project") != project or m.get("role") != role or not isinstance(m.get("packs"), list):
+        return "unknown"
+    for p in m["packs"]:
+        if isinstance(p, dict) and p.get("kind") == pack["kind"] and p.get("name") == pack["name"]:
+            return "yes" if approved and p.get("sha256") == approved else "no"
+    return "no"
 
 
 def render_delivery(project, role, runtime, pack, approved):

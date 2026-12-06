@@ -163,7 +163,15 @@ echo "$out" | grep -q "custom skills:.*alpha-write" && ok "the apply plan lists 
 $DA packs apply alpha-write --asked "test" --approved x >/dev/null 2>&1 && no "applied without the plan token" || ok "apply refuses without the plan token"
 rm -f "$T/update.args"; out=$($DA packs apply alpha-write --asked "test" --plan "$tok" --approved "  " 2>&1); rc=$?
 { [ "$rc" = 2 ] && [ ! -e "$T/update.args" ] && grep -q "owner's words" <<<"$out"; } && ok "apply refuses --approved of blanks alone and does not touch the agent" || no "blank apply (rc=$rc): $out"
+[ ! -e "$T/s/packs/applied/alpha-write.json" ] && ok "a refused apply writes no apply record" || no "an apply record after a refused apply"
 $DA packs apply alpha-write --asked "test" --plan "$tok" --approved "test" >/dev/null 2>&1 && ok "apply runs with the token" || no "apply failed"
+# the apply record: each pack the instance got, with the approved hash it was rendered from (qargi capability close reads it for the cloud surface)
+ar=$T/s/packs/applied/alpha-write.json
+{ [ "$(stat -c %a "$ar" 2>/dev/null)" = 600 ] && [ "$(jq -r '[.schema, .instance, .project, .role, .agent, .version] | map(tostring) | join(" ")' "$ar")" = "1 alpha-write alpha write agent_x 5" ] \
+  && [ "$(jq -r '.packs[] | select(.kind == "skill" and .name == "alpha-write") | .sha256' "$ar")" = "$(jq -r .sha256 "$T/c/packs/skills/alpha-write/.pack.json")" ] \
+  && [ "$(jq -r '.packs[] | select(.kind == "tool" and .name == "issues") | .sha256' "$ar")" = "$(jq -r .sha256 "$T/c/packs/tools/issues.pack.json")" ] \
+  && [ -z "$(find "$T/s/packs/applied" -name '.*.tmp')" ]; } \
+  && ok "the apply records each pack it gave the instance with its approved hash (STATE/packs/applied/INSTANCE.json, mode 600)" || no "apply record: $(cat "$ar" 2>&1)"
 # the token binds each rendered file's path, mode and digest, and the render lives in a directory of this invocation alone
 [ ! -e "$T/s/packs/alpha-write/out" ] && ok "the cloud apply renders into a directory of its own invocation, not a shared one" || no "a shared render directory: $T/s/packs/alpha-write/out"
 apt() { $DA packs apply alpha-write --asked "test" | sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p'; }

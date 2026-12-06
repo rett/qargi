@@ -1301,7 +1301,9 @@ COMMANDS = {
             "apply": verb("Update an existing cloud agent, or render for a local runtime", [("INSTANCE|PROJECT", "instance")], [TARGET, ASKED, PLAN, APPROVED],
                           desc=("Without --target (or with managed-agents) this updates the existing cloud agent INSTANCE with its skills and tools; "
                                 "the lead's GitHub tool arrives this way when the project grants a cloud push. It needs --asked, and always needs --plan "
-                                "(QARGI_NESTED does not skip it); a local member's guard refuses it.\n"
+                                "(QARGI_NESTED does not skip it); a local member's guard refuses it. Once the agent took them it writes the apply record "
+                                "$QARGI_STATE/packs/applied/INSTANCE.json (mode 600): the project, the role, the agent and its version, and each pack it gave with the approved "
+                                "hash it was rendered from, which qargi capability close reads for the delivery of the cloud surface.\n"
                                 "With --target claude-code it takes PROJECT instead of INSTANCE and needs no --asked. Any eligible local target works the same way: TARGET is session.render_target in the existing provider registry. "
                                 "The member runtime resolves its own target directly; a secondary target must identify exactly one local runtime with a valid sealed definition, "
                                 "verified skills capability and project skills layout. Inapplicable project extensions refuse a secondary target. No member runtime or profile changes. "
@@ -2113,7 +2115,7 @@ COMMANDS = {
                              opt("--research", "the stored research report that goes with the import (its full digest), or none; a report of another "
                                  "entry is refused (research-entry-mismatch) before anything is planned or written", "DIGEST"),
                              opt("--capability", "the capability this serves (an id of qargi capability list, as capability decide --action install "
-                                 "prints it): a skill's import writes it into its audit line, where qargi capability close finds the pack, and an MCP "
+                                 "prints it): a skill's import writes it into its audit line and the pack's record, where qargi capability close finds the pack, and an MCP "
                                  "server's draft prints it in the tool import command; refused (exit 2) for a package or an agent tool", "CAP"),
                              opt("--compatible", "the providers the pack works with (default: the catalog entry's, else asked)", "LIST")],
                             desc="Interactive: it asks at the terminal, and your answers are the recorded approvals.",
@@ -2198,8 +2200,10 @@ COMMANDS = {
                           desc=("For each target (role, runtime, surface): linked (a link reaches the role and it has not disabled the pack; the packages in its apt list; the tool on the tools line of every registered member of the role, "
                                 "a member whose definition file is not there counting as one without it), "
                                 "eligible (the pack's providers include the runtime, its approval is present and matches its content) and delivered. The packs looked at are the one of the decided candidate and those "
-                                "imported or updated with --capability CAP. delivered is yes when the render manifest of the runtime for the project, or for a skill the newest member-skill snapshot of a run prepared for the role on that runtime "
-                                "(packs.member_skills), names the pack at the approved hash, no when such a record names another hash or does not name it, and unknown where qargi keeps no such record (the cloud surface, a runtime never rendered); it is printed and does not gate. A target that is not linked, or not "
+                                "imported or updated with --capability CAP, found by the audit line of that import or update or by the pack's record, which keeps the capability ids (so a rotated audit log loses no pack). "
+                                "delivered is yes when the render manifest of the runtime for the project, or for a skill the newest member-skill snapshot of a run prepared for the role on that runtime "
+                                "(packs.member_skills), or on the cloud surface the last apply record of the instance PROJECT-ROLE (qargi packs apply INSTANCE), names the pack at the approved hash, no when such a record "
+                                "names another hash or does not name it, and unknown where qargi keeps no such record (a runtime never rendered, an instance never applied); it is printed and does not gate. A target that is not linked, or not "
                                 "eligible, is refused with capability-not-met naming the runtime and the capability stays decided; otherwise it is satisfied. Writes an audit line, capability-close, naming the closure's "
                                 "transition id: a close stopped before that line is finished by the next close, which writes it once.")),
         },
@@ -2376,7 +2380,7 @@ FROM_RUN_NOTE = ("With --from-run RUN and no SOURCE it takes a member's draft: -
 COMMIT_OPT = opt("--commit", "pin the origin at this commit, its full 40-digit id, instead of a ref (not together with --ref)", "SHA")
 RESEARCH_OPT = opt("--research", "the stored research report that goes with the plan (its full 64-digit digest; qargi discover research ID --online makes one), or none; a report of another "
                    "candidate is refused (research-entry-mismatch) before anything is planned", "DIGEST")
-CAPABILITY_OPT = opt("--capability", "the capability this serves (an id of qargi capability list): it is written into the audit line, and qargi capability close looks at the pack", "CAP")
+CAPABILITY_OPT = opt("--capability", "the capability this serves (an id of qargi capability list): it is written into the audit line and into the pack's record, and qargi capability close looks at the pack", "CAP")
 PLAN_OUT_OPT = opt("--plan-out", "also write the plan's token, as one JSON object {token, verb, state}, to FILE, a file in a private directory (mode 700) of yours: the structured result "
                    "qargi --json reads the token from, never the review text", "FILE", "file")
 IMPORT_NOTE = ("SOURCE is an https URL of a git repository (userinfo, a query, a scheme other than https, a ref that starts with - and a path with .. are refused before any process starts) or a local "

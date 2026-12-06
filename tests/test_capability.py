@@ -834,6 +834,61 @@ class Closure(Env):
         self.ok(self.q(["close", cap]))
 
 
+class RecordAndCloud(Env):
+    """A pack whose record carries the capability is looked at however the audit log was rotated; the delivery of the cloud surface is read from
+    the last apply record of the role's cloud instance (STATE/packs/applied/PROJECT-ROLE.json, written by qargi packs apply)."""
+
+    def import_for(self, cap, name):
+        d = os.path.join(self.src, name)
+        self.w(os.path.join(d, "SKILL.md"), "---\nname: %s\ndescription: Use to render the manual page and check it.\n---\n\n# %s\n\nSteps.\n" % (name, name))
+        args = ["skill", "import", d, "--compatible", "any", "--capability", cap]
+        token = re.search(r"plan token: ([0-9a-f]{12})", self.ok(self.run_q(args)).stdout).group(1)
+        self.ok(self.run_q(args + ["--plan", token, "--approved", "the owner said so"]))
+        return json.loads(self.rd(os.path.join(self.conf, "packs", "skills", name, ".pack.json")))
+
+    def test_the_pack_record_carries_the_capability_and_close_finds_it_after_the_audit_line_is_gone(self):
+        cap = self.need()
+        rec = self.import_for(cap, "made")
+        self.assertEqual(rec["capability"], [cap])
+        other = self.need("another need")
+        self.import_for(other, "other-pack")
+        self.ok(self.q(["interpret", cap]))
+        self.ok(self.q(["decide", cap, "--candidate", "author:new", "--action", "author", "--why", "write it"]))
+        self.ok(self.run_q(["skill", "link", "made", "--scope", "project", "--project", "alpha"]))
+        os.unlink(os.path.join(self.state, "audit.log"))                                       # the audit log rotated away
+        self.ok(self.q(["close", cap]))
+        self.assertEqual(self.show(cap)["state"], "satisfied")
+        with open(os.path.join(self.conf, "packs", "skills", "made", "SKILL.md"), "a") as f:     # a seal keeps the field
+            f.write("\nMore steps.\n")
+        token = re.search(r"plan token: ([0-9a-f]{12})", self.ok(self.run_q(["skill", "seal", "made"])).stdout).group(1)
+        self.ok(self.run_q(["skill", "seal", "made", "--plan", token, "--approved", "the owner said so"]))
+        self.assertEqual(json.loads(self.rd(os.path.join(self.conf, "packs", "skills", "made", ".pack.json")))["capability"], [cap])
+        cap3 = self.need("a third need")                                                       # a pack whose record names another capability is not it
+        self.ok(self.q(["interpret", cap3]))
+        self.ok(self.q(["decide", cap3, "--candidate", "author:new", "--action", "author", "--why", "write it"]))
+        self.refused(self.q(["close", cap3]), "capability-not-met")
+
+    def test_the_cloud_delivery_is_read_from_the_last_apply_record_of_the_instance(self):
+        approved = self.pack("man-pages", "any")
+        applied = os.path.join(self.state, "packs", "applied", "alpha-write.json")
+
+        def cloud(doc):
+            if doc is not None:
+                self.w(applied, json.dumps(doc))
+                os.chmod(applied, 0o600)
+            cap = self.decided("man-pages")
+            self.ok(self.q(["close", cap]))
+            return {c["runtime"]: c["delivered"] for c in self.show(cap)["closure"]}["claude-platform"]
+
+        self.assertEqual(cloud(None), "unknown")                                                # no apply record
+        rec = {"schema": 1, "instance": "alpha-write", "project": "alpha", "role": "write", "agent": "agent_x", "version": 5, "at": "2026-12-01T00:00:00Z"}
+        self.assertEqual(cloud(dict(rec, packs=[{"kind": "skill", "name": "man-pages", "sha256": approved}])), "yes")
+        self.assertEqual(cloud(dict(rec, packs=[{"kind": "skill", "name": "man-pages", "sha256": "0" * 64}])), "no")
+        self.assertEqual(cloud(dict(rec, packs=[{"kind": "tool", "name": "man-pages", "sha256": approved}])), "no")
+        self.assertEqual(cloud(dict(rec, role="review", packs=[{"kind": "skill", "name": "man-pages", "sha256": approved}])), "unknown")
+        self.assertEqual(cloud(dict(rec, project="beta", packs=[{"kind": "skill", "name": "man-pages", "sha256": approved}])), "unknown")
+
+
 class Attribution(Env):
     def test_an_import_with_capability_writes_it_in_a_field_of_its_own(self):
         cap = self.need()

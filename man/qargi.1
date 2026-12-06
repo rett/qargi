@@ -1493,7 +1493,7 @@ the stored research report that goes with the plan (its full 64\-digit digest; q
 .RS
 .TP
 .BI "\-\-capability " "CAP"
-the capability this serves (an id of qargi capability list): it is written into the audit line, and qargi capability close looks at the pack.
+the capability this serves (an id of qargi capability list): it is written into the audit line and into the pack's record, and qargi capability close looks at the pack.
 .RE
 .RS
 .TP
@@ -1582,7 +1582,7 @@ the stored research report that goes with the plan (its full 64\-digit digest; q
 .RS
 .TP
 .BI "\-\-capability " "CAP"
-the capability this serves (an id of qargi capability list): it is written into the audit line, and qargi capability close looks at the pack.
+the capability this serves (an id of qargi capability list): it is written into the audit line and into the pack's record, and qargi capability close looks at the pack.
 .RE
 .RS
 .TP
@@ -1814,7 +1814,7 @@ the stored research report that goes with the plan (its full 64\-digit digest; q
 .RS
 .TP
 .BI "\-\-capability " "CAP"
-the capability this serves (an id of qargi capability list): it is written into the audit line, and qargi capability close looks at the pack.
+the capability this serves (an id of qargi capability list): it is written into the audit line and into the pack's record, and qargi capability close looks at the pack.
 .RE
 .RS
 .TP
@@ -1929,7 +1929,7 @@ the stored research report that goes with the plan (its full 64\-digit digest; q
 .RS
 .TP
 .BI "\-\-capability " "CAP"
-the capability this serves (an id of qargi capability list): it is written into the audit line, and qargi capability close looks at the pack.
+the capability this serves (an id of qargi capability list): it is written into the audit line and into the pack's record, and qargi capability close looks at the pack.
 .RE
 .RS
 .TP
@@ -2103,7 +2103,7 @@ the project (default: inferred from here).
 .BI "apply " "INSTANCE|PROJECT"
 Update an existing cloud agent, or render for a local runtime.
 .br
-Without \-\-target (or with managed\-agents) this updates the existing cloud agent INSTANCE with its skills and tools; the lead's GitHub tool arrives this way when the project grants a cloud push. It needs \-\-asked, and always needs \-\-plan (QARGI_NESTED does not skip it); a local member's guard refuses it.
+Without \-\-target (or with managed\-agents) this updates the existing cloud agent INSTANCE with its skills and tools; the lead's GitHub tool arrives this way when the project grants a cloud push. It needs \-\-asked, and always needs \-\-plan (QARGI_NESTED does not skip it); a local member's guard refuses it. Once the agent took them it writes the apply record $QARGI_STATE/packs/applied/INSTANCE.json (mode 600): the project, the role, the agent and its version, and each pack it gave with the approved hash it was rendered from, which qargi capability close reads for the delivery of the cloud surface.
 With \-\-target claude\-code it takes PROJECT instead of INSTANCE and needs no \-\-asked. Any eligible local target works the same way: TARGET is session.render_target in the existing provider registry. The member runtime resolves its own target directly; a secondary target must identify exactly one local runtime with a valid sealed definition, verified skills capability and project skills layout. Inapplicable project extensions refuse a secondary target. No member runtime or profile changes. Without \-\-approved it prints a plan token. With \-\-plan and \-\-approved it renders compatible enabled packs into $QARGI_STATE/render/PROJECT/RUNTIME (claude\-code for this target), replacing that runtime's render atomically. Renders live side by side; their skills, MCP and settings paths come from provider resources. The plan names project, runtime, target, selected resources and included/skipped packs, and prints the definition's launch line when available. For this example the launch line is `claude \-\-add\-dir ...` with MCP/settings flags when needed. Skills render under .claude/skills in this example; the definition chooses all resource paths. Role scoping is advisory: skills include the member\-role union and lead\-only instructions; MCP permissions retain the member\-role union without lead. Every included skill needs a present canonical library approval matching its content hash, including lead\-only skills on every local target. Passing review or approving this render cannot replace that prior approval; refusal preserves the live render. Rendered resources go to the selected runtime's state tree. Member write protections depend on the runtime's qualified sandbox and guard coverage.
 The plan refuses, naming the pack and writing nothing, a skill whose SKILL.md name differs from the pack name, whose front matter is not closed or has more than one name key; a skill and a tool with the same name; and a tool allowlist name outside letters, digits, _, . and \-. Each plan stages into its own hidden directory and a lock serializes concurrent applies; the second refuses if the render changed meanwhile. The swap installs only the tree the token approved; the manifest and token bind project, runtime, target, composed definition and file modes. A foreign manifest refuses replacement. Metadata without runtime identity is supported conservatively only for the member runtime; a fresh plan upgrades that metadata.
 .RS
@@ -2359,7 +2359,7 @@ the stored research report that goes with the import (its full digest), or none;
 .RS
 .TP
 .BI "\-\-capability " "CAP"
-the capability this serves (an id of qargi capability list, as capability decide \-\-action install prints it): a skill's import writes it into its audit line, where qargi capability close finds the pack, and an MCP server's draft prints it in the tool import command; refused (exit 2) for a package or an agent tool.
+the capability this serves (an id of qargi capability list, as capability decide \-\-action install prints it): a skill's import writes it into its audit line and the pack's record, where qargi capability close finds the pack, and an MCP server's draft prints it in the tool import command; refused (exit 2) for a package or an agent tool.
 .RE
 .RS
 .TP
@@ -2582,7 +2582,7 @@ print the brief as one document of kind qargi\-capability\-brief instead of its 
 .BI "close " "CAP"
 Check that the pack serves every target and close the capability.
 .br
-For each target (role, runtime, surface): linked (a link reaches the role and it has not disabled the pack; the packages in its apt list; the tool on the tools line of every registered member of the role, a member whose definition file is not there counting as one without it), eligible (the pack's providers include the runtime, its approval is present and matches its content) and delivered. The packs looked at are the one of the decided candidate and those imported or updated with \-\-capability CAP. delivered is yes when the render manifest of the runtime for the project, or for a skill the newest member\-skill snapshot of a run prepared for the role on that runtime (packs.member_skills), names the pack at the approved hash, no when such a record names another hash or does not name it, and unknown where qargi keeps no such record (the cloud surface, a runtime never rendered); it is printed and does not gate. A target that is not linked, or not eligible, is refused with capability\-not\-met naming the runtime and the capability stays decided; otherwise it is satisfied. Writes an audit line, capability\-close, naming the closure's transition id: a close stopped before that line is finished by the next close, which writes it once.
+For each target (role, runtime, surface): linked (a link reaches the role and it has not disabled the pack; the packages in its apt list; the tool on the tools line of every registered member of the role, a member whose definition file is not there counting as one without it), eligible (the pack's providers include the runtime, its approval is present and matches its content) and delivered. The packs looked at are the one of the decided candidate and those imported or updated with \-\-capability CAP, found by the audit line of that import or update or by the pack's record, which keeps the capability ids (so a rotated audit log loses no pack). delivered is yes when the render manifest of the runtime for the project, or for a skill the newest member\-skill snapshot of a run prepared for the role on that runtime (packs.member_skills), or on the cloud surface the last apply record of the instance PROJECT\-ROLE (qargi packs apply INSTANCE), names the pack at the approved hash, no when such a record names another hash or does not name it, and unknown where qargi keeps no such record (a runtime never rendered, an instance never applied); it is printed and does not gate. A target that is not linked, or not eligible, is refused with capability\-not\-met naming the runtime and the capability stays decided; otherwise it is satisfied. Writes an audit line, capability\-close, naming the closure's transition id: a close stopped before that line is finished by the next close, which writes it once.
 .RS
 .TP
 .BI "\-\-project " "PROJECT"

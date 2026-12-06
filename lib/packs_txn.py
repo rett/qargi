@@ -20,6 +20,8 @@ compatible_providers, the tool_list of a tool and the sorted list `exec` of the 
             `update NAME --set-origin` binds it to a fetched tree
   baseline  {files_sha, files: {path: sha256}, exec}: the files as they were fetched; the approved files that differ from it are a local fork
   research  {report: DIGEST}: the research report selected for the import or the update
+  capability  [CAP, ...]: the capabilities an import or update with --capability CAP served (capabilities_with), oldest first, at most
+            CAPABILITIES_MAX; qargi capability close finds the pack by it, whatever became of the audit line that names it
   txn       the transaction that wrote this generation of the pack
   tool_list_endpoint  the endpoint a tool's listing was taken for: a seal or an update keeps the listing only while the endpoint is that one
 
@@ -111,6 +113,7 @@ TEMPLATE_SKILL = "---\nname: %s\ndescription: <when to use this skill, in one or
 TEMPLATE_TOOL = {"name": "NAME", "url": "https://mcp.example.invalid/", "vault_ids": [], "tools": {"read_item": "always_allow"}}
 UNFETCHABLE = ("created", "dir", "authored")     # origin-none: nothing to fetch again
 UNCONFIRMED = ("unknown", "restored")            # origin-unconfirmed: contacted only once --set-origin confirms it
+CAPABILITIES_MAX = 32                            # the capability ids a pack record keeps, the newest
 
 
 def _point(name):
@@ -818,6 +821,16 @@ def check_capability(o):
         fail("--capability takes a capability id", 2)
 
 
+def capabilities_with(rec, cap):
+    """The capability field of a record after an import or update that served cap (None: none given): the ids the record holds, of the form of
+    an id, then cap when it is not among them, the newest CAPABILITIES_MAX; None when there are none (the field is left out)."""
+    old = rec.get("capability") if isinstance(rec, dict) else None
+    caps = [c for c in (old if isinstance(old, list) else []) if isinstance(c, str) and CAPABILITY.match(c)]
+    if cap is not None and cap not in caps:
+        caps.append(cap)
+    return caps[-CAPABILITIES_MAX:] or None
+
+
 def compat_given(o):
     try:
         c = json.loads(o.compat)
@@ -1114,7 +1127,7 @@ def import_content(o, kind, verb, content, res, compat, research, srcrec, origin
                    endpoint=tool_fields(content)["endpoint"] if kind == "tool" else None, kind=kind, path=res.get("path") or "", registry=registry)
     rec = new_record({}, source=srcrec, compatible_providers=compat, tool_list=tl, origin=origin,
                      tool_list_endpoint=tool_fields(content)["endpoint"] if tl is not None else None,
-                     research={"report": research} if research else None)
+                     research={"report": research} if research else None, capability=capabilities_with({}, o.capability))
     lib.lock()
     try:
         if taken(lib, name):
@@ -1547,7 +1560,8 @@ def update_apply(o, lib, kind, name, verb, old, origin, oldp, oldrec, content, r
         research_check(o, verb, name, endpoint=tool_fields(content)["endpoint"] if kind == "tool" else None, kind=kind, registry=registry,
                        **(research_args or {}))
         tl, tle, dropped = listing_for(o, kind, oldrec, content)
-        rec2 = new_record(oldrec, source=source, origin=neworigin, research={"report": research} if research else None, tool_list=tl, tool_list_endpoint=tle)
+        rec2 = new_record(oldrec, source=source, origin=neworigin, research={"report": research} if research else None, tool_list=tl, tool_list_endpoint=tle,
+                          capability=capabilities_with(oldrec, o.capability))
         work = private_dir("qargi-packs-plan.")
         o.cleanup.append(work)
         try:
