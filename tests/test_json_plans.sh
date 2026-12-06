@@ -203,4 +203,22 @@ if [ "$RC" = 0 ] && [ "$(j .token)" = null ] && [ "$(j .plan)" = null ] && grep 
   ok "branch prune --dry-run --json: no token (the report of the dry run follows the plan's token line, and a dry run is no plan to apply); the report is in output"; else no "branch prune --dry-run --json (rc=$RC)"; echo "$OUT" | head -5; cat "$T/err"; fi
 git -C "$PR" rev-parse -q --verify refs/heads/agent/t1 >/dev/null && ok "and neither call deleted the branch" || no "agent/t1 is gone"
 
+# --- 14. the kinds of the capability and research verbs are printed by them (the page and the registry files say so), and a read of them writes nothing
+mkdir -p "$T/s/capabilities"
+printf '{"repo": {"path": "%s"}, "models": {"provider": "claude-code"}, "roles": {"build": {}, "write": {}}}\n' "$T/co" >"$T/c/projects/capproj.json"
+OUT=$("$DA" capability need "render the manual page" --project capproj --role write --terms "man roff" 2>"$T/err"); RC=$?
+CAP=$(grep -o 'cap-[0-9a-f]*' <<<"$OUT" | head -1)
+{ [ "$RC" = 0 ] && [ -n "$CAP" ]; } && ok "(setup) a capability need is recorded: $CAP" || { no "(setup) capability need (rc=$RC)"; echo "$OUT" | head -3; cat "$T/err"; }
+before=$(find "$T/s" "$T/c" -type f -exec md5sum {} + | sort | md5sum)
+OUT=$("$DA" capability list --project capproj --json 2>"$T/err"); RC=$?
+if [ "$RC" = 0 ] && [ "$(j .kind)" = qargi-capability-list ] && [ "$(j 'has("verb")')" = false ] && $JK validate qargi-capability-list - <<<"$OUT" 2>"$T/v"; then
+  ok "capability list --json: the document of kind qargi-capability-list itself"; else no "capability list --json (rc=$RC)"; echo "$OUT" | head -5; cat "$T/err" "$T/v"; fi
+OUT=$("$DA" capability show "$CAP" --project capproj --json 2>"$T/err"); RC=$?
+if [ "$RC" = 0 ] && [ "$(j .kind)" = qargi-capability ] && [ "$(j .id)" = "$CAP" ] && $JK validate qargi-capability - <<<"$OUT" 2>"$T/v"; then
+  ok "capability show --json: the document of kind qargi-capability itself"; else no "capability show --json (rc=$RC)"; echo "$OUT" | head -5; cat "$T/err" "$T/v"; fi
+[ "$before" = "$(find "$T/s" "$T/c" -type f -exec md5sum {} + | sort | md5sum)" ] && ok "and neither wrote a file (the registry files say the forms write nothing)" || no "a capability read wrote something"
+OUT=$("$DA" discover research mcp-registry:io.example/none --json 2>"$T/err"); RC=$?
+{ [ "$RC" = 1 ] && [ -z "$OUT" ] && grep -q 'research-online-needed' "$T/err"; } && ok "discover research ID --json is the verb's own: with no stored report it refuses, and standard output stays empty (it is not wrapped)" || { no "discover research --json (rc=$RC)"; echo "$OUT" | head -3; cat "$T/err"; }
+grep -q 'no verb prints it yet\|no verb of this build prints' "$ROOT/docs/reference/json-output.md" "$ROOT"/lib/kinds/*.json && no "a page or a registry file still says that a kind is printed by no verb" || ok "no page or registry file says that a kind is printed by no verb"
+
 exit "$fail"

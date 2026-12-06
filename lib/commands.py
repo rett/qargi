@@ -2068,7 +2068,7 @@ COMMANDS = {
                  "and the qargi tool import command that takes it in. Nothing found online is installed on trust. A verb reaches an outside host only when it is given "
                  "--online; research keeps what it saw of one online entry as a report of signals, flags and quote indices (never the text a source wrote). install changes skills and "
                  "research and any verb given --online reach outside hosts, so a local member's run refuses them (member-lead-verb, exit 2) before anything is read or requested, and its guard refuses them too."),
-        "scripts": ["discover.py"],
+        "scripts": ["discover.py", "research.py"],     # research.py parses the options of discover research (--online, --refresh, --dry-run, --json, --quotes)
         "verbs": {
             "sources": verb("List what is searched: the catalog, the library and each source of catalog/sources.json with its hosts", []),
             "search": verb("Search the catalog, your library and, with --online, the registries", [("QUERY", "none")],
@@ -2101,7 +2101,8 @@ COMMANDS = {
                              [opt("--online", "fetch the pages (without it the newest stored report of the entry is printed, else research-online-needed)"),
                               opt("--refresh", "with --online: fetch again what the cache holds"),
                               opt("--dry-run", "with --online: print the requests it would make and fetch nothing"),
-                              opt("--quotes", "write the text the sources wrote (bounded quotes) to a private file for the owner to read, and print only its path")],
+                              opt("--quotes", "write the text the sources wrote (bounded quotes) to a private file for the owner to read, and print only its path"),
+                              opt("--json", "print the report as one document of kind qargi-research-report (signals, flags, classes and quote indices, never the text a source wrote) instead of its text; not together with --quotes")],
                              desc=("ID is SOURCE:NAME of a registry or a skills index of catalog/sources.json. Every request goes through the one fetcher "
                                    "(the source's hosts at every hop, public addresses, a budget of 25 requests, 8 MB and 90 seconds, the fetch log), and "
                                    "the report (STATE/research/reports/, named by its digest) holds typed values: the printed report shows "

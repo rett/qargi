@@ -6,11 +6,9 @@
   "since": "0.3.21",
   "stream": "stdout",
   "verbs": ["discover research ID --json"],
-  "about": "A research report on one candidate, as `qargi discover research ID --json` prints it from the cache: signals only. Registered ahead of its verb: no verb of this build prints it yet. The report is named by the full SHA-256 of its canonical form (`digest`) and is never rewritten; a refresh makes a new one. Every value is a number, a date, a boolean, an enumeration or an identifier that matched a strict pattern; a section whose pages failed or were not reached is null (unknown), never a default. No text a source wrote is in the document: of the quotes kept from free text only their count and, per quote, its index, field and source are given, and the classes of instruction-shaped text name quote indices, never their text. There is no score.",
+  "about": "A research report on one candidate, as `qargi discover research ID --json` prints it from the cache: signals only. The report is named by the full SHA-256 of its canonical form (`digest`) and is never rewritten; a refresh makes a new one. Every value is a number, a date, a boolean, an enumeration or an identifier that matched a strict pattern; a section whose pages failed or were not reached is null (unknown), never a default. No text a source wrote is in the document: of the quotes kept from free text only their count and, per quote, its index, field and source are given, and the classes of instruction-shaped text name quote indices, never their text. There is no score.",
   "writes": {
-    "discover research ID --json": [
-      {"target": "qargi-setup", "when": "the first load of qargi makes the directories and files of its setup that are missing"}
-    ]
+    "discover research ID --json": []
   },
   "forms": {"ignore": [], "precedence": []},
   "document": {
