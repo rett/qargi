@@ -112,7 +112,7 @@ out=$(guard local bar3); rc=$?
 
 # --- what the sandbox does not hold: the reads claim of a definition (dispatch.reads)
 CX=$SRC/lib/providers/codex.json
-[ "$(jq -r '.. | .reads? // empty | .confined' "$CX")" = false ] && jq -e '.dispatch.reads.exposes == ["~/.codex"] and (.dispatch.reads.note | test("sessions"))' "$CX" >/dev/null \
+[ "$(jq -r '.dispatch.reads.confined' "$CX")" = false ] && jq -e '.dispatch.reads.exposes == ["~/.codex"] and (.dispatch.reads.note | test("sessions"))' "$CX" >/dev/null \
   && ok "the shipped codex definition says that reads are not confined, and names ~/.codex" || no "codex.json: dispatch.reads"
 jq -e '.capabilities.read_only_barrier.note | test("sessions") and test("history") and test("~/.codex") and test("not its reads")' "$CX" >/dev/null \
   && ok "the barrier note of the shipped codex definition names the reads: ~/.codex, its sessions and history" || no "codex.json: the barrier note"
