@@ -113,6 +113,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi release plan` takes the start step's plan token only from the last line of that step's plan when the whole line is the token line, where it took every line that began `plan token:`, so a line another program printed while start staged the version (a git filter of the repository, say) could stand in the cut's plan for the start step's token. The plan it shows leaves out only that last line.
 - `qargi import` keeps the origin of each pack record it brings as written and marks it restored, so `qargi skill|tool update` refuses the pack (`origin-unconfirmed`, origin `restored`) and `qargi packs outdated` reports it as `restored`, with `--online` too, without a request, until `--set-origin` confirms an origin. An origin that came back from an archive was taken for a confirmed one and contacted.
 - A session under a coordinator label (`QARGI_ACTOR`) is refused `qargi packs load`, which writes the verified copies of the packs in the state (the coordinator table listed it as a read), and `qargi packs outdated --online`; `packs outdated` without `--online` and `capability list` and `show`, which only read, are open to it.
+- `qargi discover install` of a skill whose source is a repository URL, such as the catalog's `skill-pdf`, needs `--online` (`research-online-needed`) before it asks anything or starts the import: the rule follows the source the import would fetch, not the form of the ID. A local directory needs none, and `--dry-run` stays offline.
 
 ## [0.3.20] - 2026-12-05
 

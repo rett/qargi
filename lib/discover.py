@@ -20,7 +20,8 @@ The network: every request goes through lib/research_fetch.py (its own client, t
 addresses only, the budget, the fetch log), by the run of lib/research.py, which parses each page into typed values and keeps them in
 STATE/research/cache/; no URL or host is written here. A verb reaches it only with --online: an online ID (SOURCE:NAME of a registry or a
 skills index of catalog/sources.json) is shown, and install --dry-run plans it, from that local cache without --online, else
-research-online-needed (exit 1); install of an online ID needs --online. --dry-run with --online prints the URLs that would be requested
+research-online-needed (exit 1); install of an online ID needs --online, and so does install of a skill whose source is a repository
+URL, whatever its ID (the import fetches it; a local directory needs none). --dry-run with --online prints the URLs that would be requested
 and fetches nothing. An online call writes a `research` line in the audit log before its first request and one when it ends (the request
 count). The text a source wrote (a description) is never printed: research ID is the research of one entry by lib/research.py (its
 signals, flags and text classes in a stored report; --quotes writes the text to a private file for the owner and prints its path). In a
@@ -870,6 +871,13 @@ def pick_compat(e, opts, asking=True):
     return given
 
 
+def remote_source(e):
+    """True when installing the entry would contact a remote: a skill whose install names a URL, which its import acquires (any URL, whatever
+    the ID looks like). A local directory, the draft of an MCP server, a package and an agent tool reach no network here."""
+    inst = e.get("install") or {}
+    return e["kind"] == "skill" and bool(inst.get("url"))
+
+
 def cmd_install(args, transport=None):
     ident, opts, dry, online = None, {}, False, False
     i = 0
@@ -894,6 +902,8 @@ def cmd_install(args, transport=None):
         die("no entry '%s' (search first; online entries are found with: qargi discover search QUERY --online)" % ident)
     if e.get("installed"):
         die("%s is in your library already: link it with: qargi skill|tool link NAME --scope S" % ident)
+    if not online and not dry and remote_source(e):
+        return refuse("research-online-needed", [("verb", "discover install")])   # the import would fetch its repository: decided by the source, not by the ID
     if opts.get("capability") and e["kind"] not in ("skill", "mcp"):
         die("--capability goes with a skill or an MCP server, whose import records it; a %s has no import "
             "(qargi capability close %s reads where it is installed)" % (e["kind"], opts["capability"]), 2)
