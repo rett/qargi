@@ -1305,8 +1305,9 @@ COMMANDS = {
                           desc=("Without --target (or with managed-agents) this updates the existing cloud agent INSTANCE with its skills and tools; "
                                 "the lead's GitHub tool arrives this way when the project grants a cloud push. It needs --asked, and always needs --plan "
                                 "(QARGI_NESTED does not skip it); a local member's guard refuses it. Once the agent took them it writes the apply record "
-                                "$QARGI_STATE/packs/applied/INSTANCE.json (mode 600): the project, the role, the agent and its version, and each pack it gave with the approved "
-                                "hash it was rendered from, which qargi capability close reads for the delivery of the cloud surface.\n"
+                                "$QARGI_STATE/packs/applied/INSTANCE.json (mode 600): the project, the role, the deployment, the agent and the version the deployment was read back to pin, "
+                                "and each pack it gave with the approved hash it was rendered from, which qargi capability close reads for the delivery of the cloud surface. It is "
+                                "written under the instance's lock through a temporary file of its own; a version not read back, or a write that fails, removes the record that was there before.\n"
                                 "With --target claude-code it takes PROJECT instead of INSTANCE and needs no --asked. Any eligible local target works the same way: TARGET is session.render_target in the existing provider registry. "
                                 "The member runtime resolves its own target directly; a secondary target must identify exactly one local runtime with a valid sealed definition, "
                                 "verified skills capability and project skills layout. Inapplicable project extensions refuse a secondary target. No member runtime or profile changes. "
@@ -1337,13 +1338,14 @@ COMMANDS = {
                              desc=("Without PROJECT every pack of the library is reported, with it only the packs linked to a role of that project. Each pack is current, behind (the origin holds another commit than the pack's), ref gone (the "
                                    "origin no longer holds the ref), origin unreachable, origin refused, local fork (its files differ from the ones fetched at the origin), drift (its content differs from its approval), origin unknown "
                                    "(a record made before origins were recorded: qargi skill update NAME --set-origin binds it), restored (a record that came back through qargi import, "
-                                   "its origin a hint only and never asked, also with --online, until --set-origin confirms one), not checked (no online check has run, or the origin changed since it did), or has an origin with nothing "
+                                   "its origin a hint only and never asked, also with --online, until --set-origin confirms one), not checked (no online check has run, the origin changed since it did, or the research budget of that check ran out before its registry entry), or has an origin with nothing "
                                    "to fetch again (created here, copied from a directory, authored from a run, shipped with qargi). Offline, the last online observation is shown with its own age, and only while the pack's origin "
                                    "is still the one it was made of; it is kept in STATE/packs/origin-check.json. With --online each confirmed git origin is asked with git ls-remote (the confined acquisition: https only, public "
                                    "addresses, nothing fetched), the observations are stored and one audit line (packs-outdated) is written. The registry origin of a tool imported with --registry-entry ID is "
                                    "checked too: its entry is read again through the one fetcher of research (lib/research.py, audited) and the digest of its identity compared with the one the record holds; it is "
                                    "current, behind (with the version the registry gives now; qargi tool update NAME --online takes it), ref gone (the registry no longer lists the entry), origin unreachable "
-                                   "or origin refused. Exit 0, 1 when a pack is behind, 3 when an origin could not be reached."),
+                                   "or origin refused. All the registry entries of one run share one research budget of 25 requests, 8 MB and 90 seconds: an entry it does not reach is "
+                                   "not checked, with the reason research-budget. Exit 0, 1 when a pack is behind, 3 when an origin could not be reached."),
                              examples=["qargi packs outdated", "qargi packs outdated acme --online"]),
             "check": verb("Check a render for drift, or list what the runtimes read in the checkout (read only)", [("PROJECT", "project")],
                           [TARGET, opt("--archive-unmanaged", "without --target: plan moving the untracked, unmanaged files of the listing to STATE/backups/checkout/PROJECT/DATE/ (what is tracked is never moved); with --plan and --approved move them and record the move"),
@@ -2164,7 +2166,10 @@ COMMANDS = {
                           opt("--json", "print what the call did as one document of kind qargi-capability-transition (with the capability after the call) instead of its text")],
                          desc=("The need is stored cleaned: whitespace folded, at most 300 characters, secret-looking strings redacted. Terms are only what --terms gives: they are never "
                                "taken from the need. Targets are derived from models.provider (local and cloud) and the extra local runtimes; a project that names no runtime is refused. "
-                               "Writes an audit line, capability-need."),
+                               "Writes an audit line, capability-need; a need in words names its transition id there, and its record marks that line pending until it is written. "
+                               "The same call again (the same words, roles, kind, terms, source and evidence) after one that stopped before the line was marked written finishes "
+                               "that capability, writing the line once (with --json: changed false, audit_completed true); a need whose line is marked written is never "
+                               "taken for it, so the same call later records a new need."),
                          examples=["qargi capability need \"render the man page\" --role write --terms \"man roff\"",
                                    "qargi capability need \"render the man page\" --from-noticed 1a2b3c4d5e --role write"]),
             "list": verb("List the capabilities of a project", [], [PROJECT_OPT, opt("--json", "print the list as a document of kind qargi-capability-list")]),
@@ -2210,8 +2215,8 @@ COMMANDS = {
                                 "eligible (the pack's providers include the runtime, its approval is present and matches its content) and delivered. The packs looked at are the one of the decided candidate and those "
                                 "imported or updated with --capability CAP, found by the audit line of that import or update or by the pack's record, which keeps the capability ids (so a rotated audit log loses no pack). "
                                 "delivered is yes when the render manifest of the runtime for the project, or for a skill the newest member-skill snapshot of a run prepared for the role on that runtime "
-                                "(packs.member_skills), or on the cloud surface the last apply record of the instance PROJECT-ROLE (qargi packs apply INSTANCE), names the pack at the approved hash, no when such a record "
-                                "names another hash or does not name it, and unknown where qargi keeps no such record (a runtime never rendered, an instance never applied); it is printed and does not gate. A target that is not linked, or not "
+                                "(packs.member_skills), or on the cloud surface the last apply record of the instance PROJECT-ROLE (qargi packs apply INSTANCE) while the instance registered now under that name is the deployment, agent and version it names, names the pack at the approved hash, no when such a record "
+                                "names another hash or does not name it, and unknown where qargi keeps no such record (a runtime never rendered, an instance never applied, or removed or registered again since its apply); it is printed and does not gate. A target that is not linked, or not "
                                 "eligible, is refused with capability-not-met naming the runtime and the capability stays decided; otherwise it is satisfied. Writes an audit line, capability-close, naming the closure's "
                                 "transition id: a close stopped before that line is finished by the next close, which writes it once.")),
             "supersede": verb("Record that another capability takes the place of this one", [("CAP", "none")],
@@ -2395,10 +2400,12 @@ FROM_RUN_NOTE = ("With --from-run RUN and no SOURCE it takes a member's draft: -
                  "policy other than always_ask is refused (draft-binding, draft-write-ok, draft-policy). The review, the plan and its token are those of any import; "
                  "the plan also binds the run, its generation and the tip. The record's origin is authored, with the run, generation, tip, branch and path and the "
                  "requested and the observed member, runtime and model kept apart (unknown where no lead-owned record says). It prints the scratch branch to delete "
-                 "once the draft is stored: a draft is never merged.")
+                 "once the draft is stored: a draft is never merged. With --capability CAP and no --research, a research report the capability records is of the "
+                 "registry or index candidate it was interpreted with, never of the draft: it is refused (research-entry-mismatch, differs: entry) before the run "
+                 "is read, until --research names a report, held to the draft as any import holds it, or none.")
 COMMIT_OPT = opt("--commit", "pin the origin at this commit, its full 40-digit id, instead of a ref (not together with --ref)", "SHA")
 RESEARCH_OPT = opt("--research", "the stored research report that goes with the plan (its full 64-digit digest; qargi discover research ID --online makes one), or none; a report of another "
-                   "candidate is refused (research-entry-mismatch) before anything is planned", "DIGEST")
+                   "candidate, or of entries of another kind than the pack (an MCP server's for a skill), is refused (research-entry-mismatch) before anything is planned", "DIGEST")
 CAPABILITY_OPT = opt("--capability", "the capability this serves (an id of qargi capability list): it is written into the audit line and into the pack's record, and qargi capability close looks at the pack. "
                      "Without --research it selects the research report the capability records (capability interpret --candidate ID), which is then checked and bound as --research is; "
                      "it is a line of the plan, so another capability makes the token stale", "CAP")

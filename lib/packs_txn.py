@@ -777,13 +777,17 @@ def research_check(o, verb, name, url=None, endpoint=None, kind=None, path=None,
     report that names one must name the entry's, there being no git URL to compare with a local draft) and, where both give one, its
     version; the endpoint is still compared on its own. A tool without --registry-entry has no entry id, recorded or given, and its server
     alone cannot tell two entries of that server apart: a report that names an entry is refused for it (entry), and one that names none keeps
-    the server rule. A report of another entry is refused before any plan. A match prints the report's signals (flags), never its quote text."""
+    the server rule. The report is of entries of the pack's kind too: an MCP server and a skill may share a repository and a name, so a report
+    whose entry kind (its own, or its source's) is another than the pack's is refused (kind). A report of another entry is refused before any
+    plan. A match prints the report's signals (flags), never its quote text."""
     doc = getattr(o, "research_doc", None)
     if not doc:
         return
     import research as R
     ident = doc.get("identity") if isinstance(doc.get("identity"), dict) else {}
     differs, checked = [], False
+    if R.entry_kind_moved(doc, kind):
+        differs.append("kind")
     if registry is not None:
         if ident.get("repository") and norm_url(ident["repository"]) != norm_url(registry.get("repository") or ""):
             differs.append("repository")
@@ -807,9 +811,10 @@ def research_check(o, verb, name, url=None, endpoint=None, kind=None, path=None,
         differs.append("entry")
     if differs:
         refuse("research-entry-mismatch", [("verb", verb), ("report", o.research[:12]), ("name", name), ("moved", ",".join(differs))], verb)
-    flags = [f for f in doc.get("flags") or [] if isinstance(f, str)]
-    say("research report %s: entry %s of %s; flags: %s" % (o.research[:16], esc(ident.get("entry") or "?"), esc(ident.get("source") or "?"),
-                                                         esc(", ".join(flags)) if flags else "none"))
+    flags = R.review_flags(doc)          # the fixed vocabulary only: any other value is one signal, `unrecognised flags`, and no text
+    entry, source = (v if isinstance(v, str) and rx.fullmatch(v) else "?"
+                     for v, rx in ((ident.get("entry"), R.RF.PLACEHOLDERS["name"]), (ident.get("source"), R.RF.SOURCE_ID_RE)))
+    say("research report %s: entry %s of %s; flags: %s" % (o.research[:16], esc(entry), esc(source), ", ".join(flags) if flags else "none"))
     rest = R.endpoint_path(endpoint) if endpoint is not None and ident.get("remote_url") else ""
     if rest:
         say("research report %s names the server %s only: the endpoint's path %s is not compared, it is yours to review"
@@ -1475,8 +1480,13 @@ def scripts_in(path):
 
 
 def research_flags(o):
-    doc = getattr(o, "research_doc", None) or {}
-    return [f for f in doc.get("flags") or [] if isinstance(f, str)]
+    """The flags of the selected report a script review decides by: those of the research module's vocabulary, and `unrecognised flags`
+    for any other value (research.review_flags), so a report holding only text it should not still counts as flagged."""
+    doc = getattr(o, "research_doc", None)
+    if not doc:
+        return []
+    import research as R
+    return R.review_flags(doc)
 
 
 def cmd_update(o):
@@ -1935,18 +1945,31 @@ def observed_for(r, origin):
     return isinstance(r, dict) and all(r.get(k) == origin.get(k) for k in observed_keys(origin))
 
 
-def registry_observation(o, verb, kind, name, origin):
+BUDGET_DETAIL = ("research-budget: the one research budget of this check reached its limit of %s before this entry was read "
+                 "(qargi packs outdated --online again later, or with --project)")
+
+
+def registry_observation(o, verb, kind, name, origin, budget=None, spent=None):
     """The observation of a registry origin, online: the entry read again through lib/research.py (its source's entry page, by the one
     fetcher, under online_grant), its digest compared with the one the record holds. current, behind (with the version now), ref-gone (the
-    registry lists no such entry), origin-unreachable or origin-refused (the rule that stopped the read)."""
+    registry lists no such entry), origin-unreachable or origin-refused (the rule that stopped the read). budget is the one research budget
+    (research_fetch.Budget) of the invocation, shared by every entry it reads; spent, a list, gets the limit that ran out, and once it holds
+    one an entry is not read at all: it and every one the budget did not reach are not-checked, with the reason research-budget."""
     import packs_origin as PO
     import research as R
     import research_fetch as RF
     obs = {k: origin.get(k) for k in observed_keys(origin)}
+    if spent:
+        return dict(obs, state="not-checked", detail=BUDGET_DETAIL % spent[0])
     try:
         grant = RF.online_grant(verb, "%s entry=%s start" % (verb, origin["id"]))
-        ent = R.registry_entry(origin["id"], grant=grant, verb=verb, transport=o.transport)
+        ent = R.registry_entry(origin["id"], grant=grant, verb=verb, transport=o.transport, budget=budget)
     except PO.Refused as e:
+        if e.code == "research-budget":
+            limit = dict(e.pairs).get("limit") or "requests"
+            if spent is not None:
+                spent.append(limit)
+            return dict(obs, state="not-checked", detail=BUDGET_DETAIL % limit)
         return dict(obs, state="origin-unreachable" if e.code == "research-source-unreachable" else "origin-refused", detail=e.code)
     except LookupError:
         return dict(obs, state="ref-gone", detail="the registry lists no entry %s" % esc(origin["id"]))
@@ -1968,7 +1991,8 @@ def age_of(when):
 
 def cmd_outdated(o):
     """Each pack's state against its origin. Online (--online, audited) each confirmed git origin of the packs (of PROJECT, when it is given)
-    is asked for its ref, and the registry entry of each tool imported with --registry-entry is read again (registry_observation); each
+    is asked for its ref, and the registry entry of each tool imported with --registry-entry is read again (registry_observation), all of
+    them under one research budget (research_fetch.Budget: 25 requests, 8 MB, 90 seconds), the entries it does not reach not-checked; each
     observation is kept in STATE/packs/origin-check.json with what it was made of (observed_keys) and its own time; the others are kept as
     they were. Offline the last observation is shown with its age, and only while the pack's origin
     is still the one it was made of; otherwise the pack is `not-checked`."""
@@ -1989,7 +2013,9 @@ def cmd_outdated(o):
     stored = last.get("packs") if isinstance(last.get("packs"), dict) else {}
     if o.online:
         import packs_origin as PO
+        import research_fetch as RF
         checked = {}
+        budget, spent = RF.Budget(), []          # one research budget for every registry entry this invocation reads
         for kind, name in packs:
             st, origin = local_state(lib, kind, name)
             if st is not None and st != "local-fork":
@@ -1997,7 +2023,7 @@ def cmd_outdated(o):
             if st == "local-fork":
                 origin = record(lib.item(kind, name))["origin"]
             if origin.get("type") == "registry":
-                checked["%s:%s" % (kind, name)] = dict(registry_observation(o, verb, kind, name, origin), checked_at=now())
+                checked["%s:%s" % (kind, name)] = dict(registry_observation(o, verb, kind, name, origin, budget, spent), checked_at=now())
                 continue
             obs = {"url": origin.get("url"), "ref": origin.get("ref"), "commit": origin.get("commit"), "checked_at": now()}
             ref = origin.get("ref")
