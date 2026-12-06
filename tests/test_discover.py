@@ -585,6 +585,17 @@ class ResearchAtInstall(Env):
         self.assertIn("(differs: %s); no plan was made" % moved, r.stderr)
         self.assertNotIn("Continue?", self.rd(os.path.join(self.t, "out")) if os.path.exists(os.path.join(self.t, "out")) else "")
 
+    def test_the_help_of_research_says_what_is_compared(self):
+        """The help of install --research names what research_mismatch compares: the source, the name and the version of an online entry, the pack, a
+        skill's repository and an MCP server's endpoint of a catalog entry, and the report naming an entry that a catalog MCP server refuses."""
+        sys.path.insert(0, LIB)
+        import commands as C
+        h = " ".join(next(o for o in C.COMMANDS["discover"]["verbs"]["install"]["opts"] if o["flag"] == "--research")["help"].split())
+        for needle in ("of an online entry its source, its name and, when both give one, its version", "a skill's repository",
+                       "the server (scheme, host, port) of an MCP server's endpoint", "a report that names an entry is refused for a catalog MCP server",
+                       "(research-entry-mismatch) before anything is planned or written"):
+            self.assertIn(needle, h)
+
     def test_a_report_of_the_entry_goes_with_the_draft_import(self):
         d = self.report_of(ONLINE_ID)
         r = self.qd(["install", ONLINE_ID, "--online", "--research", d], answers=["y"])

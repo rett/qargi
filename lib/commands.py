@@ -2115,8 +2115,11 @@ COMMANDS = {
                                  "it would make, and nothing is fetched)"),
                              opt("--online", "ask an online ID's source for its entry; an install of an online ID, or of a skill whose source is a "
                                  "repository URL (its import fetches it), needs it (research-online-needed)"),
-                             opt("--research", "the stored research report that goes with the import (its full digest), or none; a report of another "
-                                 "entry is refused (research-entry-mismatch) before anything is planned or written", "DIGEST"),
+                             opt("--research", "the stored research report that goes with the import (its full digest), or none. It must be of this entry: "
+                                 "of an online entry its source, its name and, when both give one, its version; of a catalog entry the pack its entry names "
+                                 "and, when both give one, a skill's repository or the server (scheme, host, port) of an MCP server's endpoint, and a report "
+                                 "that names an entry is refused for a catalog MCP server. A report of another entry is refused (research-entry-mismatch) before "
+                                 "anything is planned or written", "DIGEST"),
                              opt("--capability", "the capability this serves (an id of qargi capability list, as capability decide --action install "
                                  "prints it): a skill's import writes it into its audit line and the pack's record, where qargi capability close finds the pack, and an MCP "
                                  "server's draft prints it in the tool import command; refused (exit 2) for a package or an agent tool", "CAP"),

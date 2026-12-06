@@ -30,6 +30,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `packs render` ends with exit 1 when it cannot copy a skill or add a tool into the render, instead of listing the skill and ending 0 with an incomplete render.
 - `capability need` without `--from-noticed` records a transition id and names it in its audit line, as `decide` and `close` do: the same call again after one that stopped before its audit line writes that line once instead of recording a second capability.
 - `discover install --research DIGEST` of an online entry also compares the version, when both the entry and the report give one: a report of another version is refused with `research-entry-mismatch` (differs: version).
+- The capability and research pages of the packs skill describe `capability supersede`, the `capability` field of the pack record that `capability close` finds packs by, the apply record of the cloud surface and the refusal of a report naming an entry for a tool imported without `--registry-entry`; the help of `discover install --research` says what the report is compared by.
 
 ### Security
 - A member's guard refuses writes in `STATE/plans`, the record of each plan a verb printed a token for (which `qargi plan show` prints), as in the lead's other state places; reading it stays allowed.
