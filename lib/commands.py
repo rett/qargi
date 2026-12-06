@@ -147,7 +147,7 @@ TAG_NOTE = ("When the tag VERSION exists it also warns about a tag that has no G
 HOTFIX_OPT = opt("--hotfix", "a hotfix: branch from master, finish into master and the open release branch (or develop)")
 
 GROUPS = [
-    ("Set up", ["project", "methodology", "cloud", "agent", "role", "provider", "provision", "env", "doctor", "instances", "skill", "tool", "packs", "discover"]),
+    ("Set up", ["project", "methodology", "cloud", "agent", "role", "provider", "provision", "env", "doctor", "instances", "skill", "tool", "packs", "discover", "capability"]),
     ("Run a task", ["feature", "marshal", "release", "branch", "changelog", "upstream", "backlog", "flow", "history", "suite", "campaign", "ref", "start", "send", "status", "report", "noticed", "plan", "watch", "collect", "stop", "close", "mark", "track", "local", "supervise"]),
     ("Review and apply", ["review", "team"]),
     ("Memory", ["memory", "canon"]),
@@ -2082,6 +2082,67 @@ COMMANDS = {
                                    "the report (STATE/research/reports/, named by its digest) holds typed values: the printed report shows "
                                    "signals, flags, text classes and quote indices, never the text a source wrote. A member run is refused."),
                              examples=["qargi discover research mcp-registry:io.example/files --online"]),
+        },
+    },
+    "capability": {
+        "summary": "A need of a project's agents: candidates, decision and closure",
+        "desc": ("A capability is what the agents of a project must be able to do that a plain checkout does not give them. It is recorded once, with the roles that "
+                 "need it and the targets derived from the project (each role on each runtime and surface the project uses), then interpreted into candidates, "
+                 "decided and closed. The record is STATE/capabilities/PROJECT.jsonl, a working record, not exported; the verbs change only that record and the audit log: "
+                 "nothing is installed, linked or imported by them. need, interpret, decide, brief, close and any verb given --online are the lead's: a member run "
+                 "refuses them (member-lead-verb, exit 2) before anything is read or requested; list and show only read."),
+        "scripts": ["capability.py"],
+        "verbs": {
+            "need": verb("Record a need", [("TEXT", "none", True)],
+                         [PROJECT_OPT,
+                          opt("--role", "a role that needs it, repeated or comma separated (default: every work role of the project)", "ROLE", ROLES),
+                          opt("--kind", "the kind of answer asked for", "KIND", ("skill", "mcp", "package", "agent-tool")),
+                          opt("--terms", "the search terms, at most six words of letters, digits and hyphens: the only words a later research sends out", "WORDS"),
+                          opt("--source", "who states it (default owner; noticed with --from-noticed)", "SOURCE", ("init", "lead", "noticed", "owner")),
+                          opt("--evidence", "what supports it, in words (repeatable)", "TEXT"),
+                          opt("--from-noticed", "make the need from this noticed note (qargi noticed list): its id decides the capability's id, so a second call, or one after a call that "
+                              "stopped half way, ends with one capability and the note resolved followup", "NOTE")],
+                         desc=("The need is stored cleaned: whitespace folded, at most 300 characters, secret-looking strings redacted. Terms are only what --terms gives: they are never "
+                               "taken from the need. Targets are derived from models.provider (local and cloud) and the extra local runtimes; a project that names no runtime is refused. "
+                               "Writes an audit line, capability-need."),
+                         examples=["qargi capability need \"render the man page\" --role write --terms \"man roff\"",
+                                   "qargi capability need --from-noticed 1a2b3c4d5e --role write"]),
+            "list": verb("List the capabilities of a project", [], [PROJECT_OPT, opt("--json", "print the list as a document of kind qargi-capability-list")]),
+            "show": verb("Show one capability: need, targets, candidates, decision and closure", [("CAP", "none")],
+                         [PROJECT_OPT, opt("--json", "print the capability as a document of kind qargi-capability")]),
+            "interpret": verb("List the candidates for a need: library, catalog, registry, external, author", [("CAP", "none")],
+                              [PROJECT_OPT,
+                               opt("--terms", "replace the terms of the need with these (the only words sent with --online)", "WORDS"),
+                               opt("--online", "also ask the registries and skills indexes of catalog/sources.json for the terms (audited; without terms nothing is asked)"),
+                               opt("--candidate", "name a candidate: an ID of qargi discover search, an https URL, or a directory (a path that starts with /, ./, ../ or ~); repeatable. "
+                                   "An online ID is answered from the local cache, else research-online-needed", "ID_OR_URL_OR_DIR")],
+                              desc=("Decides nothing, and the capability stays open. The classes come in this fixed order: library (packs the library holds), catalog (catalog/tools.json), "
+                                    "registry (only with --online), external (what you named) and author (always last). Library and catalog entries are matched here against the terms, or when there are none against the "
+                                    "words of the need; nothing of the need, the project or a role is ever sent. Each candidate shows eligible, for each runtime of the targets evaluated for that "
+                                    "runtime and surface alone (an entry that declares no providers yet counts as eligible: its declaration is given at import), have for each role, and risk."),
+                              examples=["qargi capability interpret cap-1a2b3c4d --terms \"man roff\"", "qargi capability interpret cap-1a2b3c4d --online --terms man"]),
+            "decide": verb("Record the decision on one candidate", [("CAP", "none")],
+                           [PROJECT_OPT,
+                            opt("--candidate", "the candidate's id, one of those interpret listed (none with decline)", "ID"),
+                            opt("--action", "link a library pack; install a catalog or registry skill or MCP server; import a registry or external one; author; package or agent-tool for a catalog entry of that kind; decline",
+                                "ACTION", ("link", "install", "import", "author", "package", "agent-tool", "decline")),
+                            opt("--why", "the reason, in words", "TEXT")],
+                           desc=("Changes only the record: nothing is installed, linked or imported. An action that does not fit the candidate's class, or package and agent-tool for a candidate that is not a catalog "
+                                 "entry of that kind, is refused (capability-action). A capability is decided once (capability-state afterwards); decline closes it. Writes an audit line, capability-decide.")),
+            "brief": verb("Print the task that has a member draft the pack of an author decision", [("CAP", "none")],
+                          [PROJECT_OPT,
+                           opt("--name", "the pack to draft: lower-case letters and digits in words joined by hyphens, at most 40 characters", "NAME"),
+                           opt("--kind", "skill or tool", "KIND", ("skill", "tool")),
+                           opt("--scripts", "the skill will carry scripts: the role is build, not write")],
+                          desc=("Dispatches nothing. The brief names the role, the need in the lead's own words, the scope (everything under .qargi-drafts/skills/NAME, or the tool's two files under .qargi-drafts/tools/) and the "
+                                "DONE check, qargi skill lint or qargi tool lint --draft, which qargi makes from the validated name; no research and no candidate text is in it. Only after a decision to author "
+                                "(capability-action otherwise).")),
+            "close": verb("Check that the pack serves every target and close the capability", [("CAP", "none")], [PROJECT_OPT],
+                          desc=("For each target (role, runtime, surface): linked (a link reaches the role and it has not disabled the pack; the packages in its apt list; the tool on every member's tools line), "
+                                "eligible (the pack's providers include the runtime, its approval is present and matches its content) and delivered. The packs looked at are the one of the decided candidate and those "
+                                "imported or updated with --capability CAP. delivered is yes when the render manifest of the runtime for the project names the pack at the approved hash for the role, no when it names another "
+                                "hash or does not name it, and unknown where qargi keeps no such record (the cloud surface, a runtime never rendered); it is printed and does not gate. A target that is not linked, or not "
+                                "eligible, is refused with capability-not-met naming the runtime and the capability stays decided; otherwise it is satisfied. Writes an audit line, capability-close.")),
         },
     },
     "export": {
