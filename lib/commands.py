@@ -88,7 +88,8 @@ REASONS = ("wrong-scope", "broke-check", "style", "too-slow", "too-costly", "ski
 
 # Options every verb takes, handled once by bin/qargi (lib/jsonplan.py), not by the verb. A verb that documents an option of the same name keeps it.
 GLOBAL_OPTS = [opt("--json", "print the result as one JSON object with the verb, the plan, the token, the command that applies it and the exit status "
-                             "(the output instead, when the verb printed no plan token); never supplies --plan or --approved")]
+                             "(the output instead, when the verb gave no token: skill|tool import, seal and update give it in a structured result, "
+                             "any other verb only as its last line, the token line in full); never supplies --plan or --approved")]
 
 PROJECT_OPT = opt("--project", "the project, instead of the one inferred from here", "PROJECT", "project")
 MEMBER_PROJECT_OPT = opt("--project", "the project the member belongs to (default: the one in effect when it has the member, else the only project that has it)", "PROJECT", "project")
@@ -2352,7 +2353,9 @@ TOPICS = {
         "matches and nothing happens.",
         "Add --json to any verb to get the plan as one JSON object instead of text: {verb, plan, token, apply, exit}, where apply is the command "
         "line to run once the person has agreed (the call as given, without --json, plus --plan TOKEN and --approved with a placeholder for the person's own words). "
-        "A verb that printed no plan token (it ran, or refused) gives {verb, plan: null, token: null, output, exit}; the exit status is the verb's and its error "
+        "The token is never searched for in the text: skill|tool import, seal and update write it to a structured result (--plan-out, in a private directory "
+        "--json makes), and any other verb gives one only when its last line is the token line in full. "
+        "A verb that gave no token (it ran, or refused, or printed the token elsewhere) gives {verb, plan: null, token: null, output, exit}; the exit status is the verb's and its error "
         "messages stay on stderr. --json never supplies --plan or --approved, and a call that carries them runs as it would without --json, wrapped the same way "
         "with a null token. A verb that describes a --json option of its own keeps it.",
         "A plan that a verb printed is kept so that it can be shown again: qargi plan show TOKEN (--json for the record) prints the verb, what it acts on and the labelled lines that were hashed, "

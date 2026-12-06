@@ -4,25 +4,40 @@
 bin/qargi hands every call that carries --json here (the one place; no verb knows about it). The call runs as it would without the flag,
 with the same standard input and error, and its standard output is captured and wrapped:
 
-  a plan token in the output   {"verb": "packs seed", "plan": TEXT, "token": HEX, "apply": COMMAND LINE, "exit": N}
-  none                         {"verb": "packs seed", "plan": null, "token": null, "output": TEXT, "exit": N}
+  a plan token     {"verb": "packs seed", "plan": TEXT, "token": HEX, "apply": COMMAND LINE, "exit": N}
+  none             {"verb": "packs seed", "plan": null, "token": null, "output": TEXT, "exit": N}
 
-TEXT is the output without the token line(s). COMMAND LINE is the call as given, without --json, plus --plan HEX and --approved "<the user's
-go-ahead>": the flag never supplies the approval, only the person's words do. A call that already carries --plan or --approved was
-not asking for a plan: it runs and its output is wrapped with a null token. A verb that has an option --json of its own
-(lib/commands.py) is left alone and sees the flag. The exit status is the verb's.
+Where the token comes from, never from a search of the printed text (a review prints lines a pack holds, and a pack may hold a line that
+looks like a token):
+
+- a pack verb that writes a structured result (skill|tool import, seal and update, which take --plan-out FILE; PLAN_OUT_VERBS): the call is
+  run with --plan-out in a private directory made for it, and the token is the one of the JSON object the verb writes there ({token, verb,
+  state}: the verb this call names, the state planned, a token of 12 hex digits). TEXT is the output without its last line when that line is
+  the token line of that token;
+- any other verb: the last line of the output that is not blank, when that whole line is the token line (`plan token: HEX`, then at most a
+  hint in parentheses); TEXT is the output without it. A token printed anywhere else (inside a longer line, or followed by more output) is
+  no token: the call is wrapped with a null token and its whole text in output.
+
+COMMAND LINE is the call as given, without --json, plus --plan HEX and --approved "<the user's go-ahead>": the flag never supplies the
+approval, only the person's words do. A call that already carries --plan or --approved was not asking for a plan: it runs and its output is
+wrapped with a null token. A verb that has an option --json of its own (lib/commands.py) is left alone and sees the flag. The exit status is
+the verb's.
 
 Usage (from bin/qargi): jsonplan.py AREA ARGUMENT...   (the arguments with --json in them). The program it runs is the bin/qargi beside this lib, never a
 name it is given: the guard judges the call by its words.
-"""
-import json, os, re, shlex, subprocess, sys
+
+Library: token_line(text) (the token of a final token line), read_plan_out(path, verb) (the token of a structured result), plan_out_dir()."""
+import json, os, re, shlex, shutil, stat, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-TOKEN = re.compile(r"plan token: ([0-9a-f]+)")
-# the hint after the token, to the end of its line: "   (apply with: ...)"
-HINT = re.compile(r"plan token: [0-9a-f]+(?:[ \t]*\([^\n]*\))?")
+# a whole line that is the token line: the token, then at most the hint in parentheses ("   (apply with: ...)")
+TOKEN_LINE = re.compile(r"plan token: ([0-9a-f]{12,64})(?:[ \t]+\([^\n]*\))?[ \t]*\Z")
+PLAN_TOKEN = re.compile(r"[0-9a-f]{12}\Z")        # the token of a structured result (lib/packs_txn.py, plan_out)
+PLAN_OUT_MAX = 4096                               # a structured result is read up to this size
 GO_AHEAD = "<the user's go-ahead>"
 GATE_FLAGS = ("--plan", "--approved")
+# the verbs that write their plan as a structured result with --plan-out FILE (lib/packs.sh, lib/packs_txn.py plan_out)
+PLAN_OUT_VERBS = {("skill", "import"), ("skill", "seal"), ("skill", "update"), ("tool", "import"), ("tool", "seal"), ("tool", "update")}
 
 
 def verb_name(args):
@@ -46,17 +61,63 @@ def carries_gate(args):
     return any(a in GATE_FLAGS or a.startswith(tuple(f + "=" for f in GATE_FLAGS)) for a in args)
 
 
-def plan_text(out):
-    """The output without the token line(s): a line that is only the token and its hint goes, a line that says more (plan only, ...; plan token: ...) keeps the rest."""
-    lines = []
-    for line in out.split("\n"):
-        if not TOKEN.search(line):
-            lines.append(line)
-            continue
-        rest = HINT.sub("", line).strip(" \t;,:")
-        if rest:
-            lines.append(rest)
+def last_line(out):
+    """(the index of the last line of out that is not blank, its text), or (None, None)."""
+    lines = out.split("\n")
+    for i in range(len(lines) - 1, -1, -1):
+        if lines[i].strip():
+            return i, lines[i]
+    return None, None
+
+
+def token_line(out):
+    """The token of out when its last line that is not blank is the token line in full, else None."""
+    _, line = last_line(out)
+    m = TOKEN_LINE.match(line or "")
+    return m.group(1) if m else None
+
+
+def plan_text(out, token):
+    """The output without its last line when that line is the token line of token."""
+    i, line = last_line(out)
+    lines = out.split("\n")
+    if i is not None and token_line(out) == token:
+        del lines[i]
     return "\n".join(lines).strip("\n")
+
+
+def plan_out_dir():
+    """A new private directory (mode 700, of this user) for a structured result: the caller removes it."""
+    return tempfile.mkdtemp(prefix="qargi-plan-out.")
+
+
+def read_plan_out(path, verb):
+    """The token of the structured result a pack verb wrote to path (--plan-out): one JSON object {token, verb, state} of the verb named, in
+    the state planned, with a token of 12 hex digits; else None (no result, a result of another verb, a verb that planned nothing). The
+    file is opened without following a link and must be a regular file of this user."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid():
+            return None
+        data = os.read(fd, PLAN_OUT_MAX + 1)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    if len(data) > PLAN_OUT_MAX:
+        return None
+    try:
+        doc = json.loads(data.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        return None
+    if not isinstance(doc, dict) or set(doc) != {"token", "verb", "state"} or doc["verb"] != verb or doc["state"] != "planned":
+        return None
+    token = doc["token"]
+    return token if isinstance(token, str) and PLAN_TOKEN.match(token) else None
 
 
 def main(argv):
@@ -66,13 +127,26 @@ def main(argv):
     env = dict(os.environ, QARGI_NO_JSON_WRAP="1")          # bin/qargi takes it out again: nothing below this call sees it
     if has_own_json(spec, vspec):
         os.execve(qargi, [qargi] + given, env)
-    r = subprocess.run([qargi] + args, stdout=subprocess.PIPE, env=env)
-    out = r.stdout.decode("utf-8", "replace")
+    area, verb = (args[0] if args else ""), (args[1] if len(args) > 1 else "")
+    structured = (area, verb) in PLAN_OUT_VERBS and not carries_gate(args) and not any(a == "--plan-out" or a.startswith("--plan-out=") for a in args)
+    work = plan_out_dir() if structured else None
+    try:
+        extra = ["--plan-out", os.path.join(work, "plan.json")] if work else []
+        r = subprocess.run([qargi] + args + extra, stdout=subprocess.PIPE, env=env)
+        out = r.stdout.decode("utf-8", "replace")
+        if carries_gate(args):
+            token = None
+        elif work:
+            token = read_plan_out(os.path.join(work, "plan.json"), "%s %s" % (area, verb))
+        else:
+            token = token_line(out)
+    finally:
+        if work:
+            shutil.rmtree(work, ignore_errors=True)
     code = r.returncode if r.returncode >= 0 else 128 - r.returncode
-    m = None if carries_gate(args) else TOKEN.search(out)
-    if m:
-        apply = " ".join(["qargi"] + [shlex.quote(a) for a in args] + ["--plan", m.group(1), "--approved", '"%s"' % GO_AHEAD])
-        doc = {"verb": name, "plan": plan_text(out), "token": m.group(1), "apply": apply, "exit": code}
+    if token:
+        apply = " ".join(["qargi"] + [shlex.quote(a) for a in args] + ["--plan", token, "--approved", '"%s"' % GO_AHEAD])
+        doc = {"verb": name, "plan": plan_text(out, token), "token": token, "apply": apply, "exit": code}
     else:
         doc = {"verb": name, "plan": None, "token": None, "output": out, "exit": code}
     sys.stdout.write(json.dumps(doc) + "\n")

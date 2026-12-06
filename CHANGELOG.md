@@ -74,6 +74,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A member's guard refuses a read of the state's `research/reports/` and `research/cache/` the way it refuses one of `research/quotes/`: `lib/research.py` keeps the bounded quote text in each report and each cached page. `ls` of them and `research/fetch.log` stay readable.
 - A member's guard refuses a recursive search (`grep -r`, `rg`, `ag`, `find` with an action, the Grep tool) that starts at the state, the home directory or any other directory above the research quotes, reports or cache, as it refuses one that starts at `research/`: such a search walks into them.
 - A member's guard reads `--online`, `--archive-unmanaged` and a word it cannot read among the arguments a qargi verb receives, not among its redirections: `qargi packs outdated demo < --online` and `qargi packs check demo --json < "$input"` are allowed again, while a quoted or escaped operator (`'<' --online`) still counts as an argument.
+- `qargi ... --json` no longer takes a plan token from anywhere in the printed text, where a line of a pack's review (a file name, a line its files hold) could supply one: `skill|tool import`, `seal` and `update` are run with `--plan-out` in a private directory and the token is the one of the JSON object they write, and any other verb gives a token only when its last line is the token line in full (a token inside a longer line or followed by more output gives `token: null` and the text in `output`).
 
 ## [0.3.20] - 2026-12-05
 
