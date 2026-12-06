@@ -248,12 +248,15 @@ class Install(Env):
         self.assertFalse(os.path.exists(os.path.join(self.conf, "packs", "skills", "demo")))
 
     def test_an_mcp_server_with_an_allowlist_becomes_a_tool_pack(self):
+        # The catalog's allowlist runs read_item always_allow, and the import records an origin (not created) with no tool listing: the
+        # canonical review refuses it ([tool-unlisted-unattended]) and nothing is stored or linked. T13 moves this install flow to drafts whose
+        # policies are all always_ask.
         r = self.q(["install", "mcp-demo", "--scope", "user-role", "--role", "review"], answers=["y", "y"])
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        pack = json.loads(self.rd(os.path.join(self.conf, "packs", "tools", "demo-mcp.json")))
-        self.assertEqual(pack["tools"], {"read_item": "always_allow"})
-        links = json.loads(self.rd(os.path.join(self.conf, "packs", "links.json")))["links"]
-        self.assertEqual(links[0]["scope"], "user-role")
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("[tool-unlisted-unattended] tools.read_item", r.stdout + r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.conf, "packs", "tools", "demo-mcp.json")))
+        links_file = os.path.join(self.conf, "packs", "links.json")
+        self.assertEqual(json.loads(self.rd(links_file))["links"] if os.path.exists(links_file) else [], [])
 
     def test_a_registry_server_without_a_known_allowlist_only_gets_a_draft(self):
         r = self.q(["install", "mcp-registry:io.example/weather"], answers=["y"])
