@@ -1337,13 +1337,14 @@ COMMANDS = {
                              desc=("Without PROJECT every pack of the library is reported, with it only the packs linked to a role of that project. Each pack is current, behind (the origin holds another commit than the pack's), ref gone (the "
                                    "origin no longer holds the ref), origin unreachable, origin refused, local fork (its files differ from the ones fetched at the origin), drift (its content differs from its approval), origin unknown "
                                    "(a record made before origins were recorded: qargi skill update NAME --set-origin binds it), restored (a record that came back through qargi import, "
-                                   "its origin a hint only and never asked, also with --online, until --set-origin confirms one), not checked (no online check has run, or the origin changed since it did), or has an origin with nothing "
+                                   "its origin a hint only and never asked, also with --online, until --set-origin confirms one), not checked (no online check has run, the origin changed since it did, or the research budget of that check ran out before its registry entry), or has an origin with nothing "
                                    "to fetch again (created here, copied from a directory, authored from a run, shipped with qargi). Offline, the last online observation is shown with its own age, and only while the pack's origin "
                                    "is still the one it was made of; it is kept in STATE/packs/origin-check.json. With --online each confirmed git origin is asked with git ls-remote (the confined acquisition: https only, public "
                                    "addresses, nothing fetched), the observations are stored and one audit line (packs-outdated) is written. The registry origin of a tool imported with --registry-entry ID is "
                                    "checked too: its entry is read again through the one fetcher of research (lib/research.py, audited) and the digest of its identity compared with the one the record holds; it is "
                                    "current, behind (with the version the registry gives now; qargi tool update NAME --online takes it), ref gone (the registry no longer lists the entry), origin unreachable "
-                                   "or origin refused. Exit 0, 1 when a pack is behind, 3 when an origin could not be reached."),
+                                   "or origin refused. All the registry entries of one run share one research budget of 25 requests, 8 MB and 90 seconds: an entry it does not reach is "
+                                   "not checked, with the reason research-budget. Exit 0, 1 when a pack is behind, 3 when an origin could not be reached."),
                              examples=["qargi packs outdated", "qargi packs outdated acme --online"]),
             "check": verb("Check a render for drift, or list what the runtimes read in the checkout (read only)", [("PROJECT", "project")],
                           [TARGET, opt("--archive-unmanaged", "without --target: plan moving the untracked, unmanaged files of the listing to STATE/backups/checkout/PROJECT/DATE/ (what is tracked is never moved); with --plan and --approved move them and record the move"),

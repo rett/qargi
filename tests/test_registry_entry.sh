@@ -250,6 +250,17 @@ out=$(X update tool "$TN" --online 2>&1); rc=$?
 { [ $rc = 0 ] && grep -q "^nothing to update: tool $TN is at version 1.5.0 of its entry $ID, with the same content" <<<"$out" && [ -z "$(tok <<<"$out")" ]; } \
   && ok "an update with nothing new says so and plans nothing" || no "update nothing (rc=$rc): $out"
 
+# --- 9. one outdated --online has one research budget (25 requests, 8 MB, 90 seconds) for all its registry entries: 26 registry origins (the
+# tool and 25 copies of its pack under other names) get 25 requests at most, and an entry the budget does not reach is not checked (research-budget)
+for i in $(seq -w 1 25); do cp "$PK/tools/$TN.json" "$PK/tools/copy-$i.json"; cp "$PK/tools/$TN.pack.json" "$PK/tools/copy-$i.pack.json"; done
+: > "$FAKE/requests.log"
+out=$(X outdated --online 2>&1); rc=$?
+nc=$(grep -c '^current tool ' <<<"$out"); nb=$(grep -c '^not checked tool [a-z0-9-]*: research-budget: the one research budget of this check reached its limit of requests' <<<"$out")
+{ [ $rc = 0 ] && [ "$(requests)" -le 25 ] && [ "$nc" = 25 ] && [ "$nb" = 1 ]; } \
+  && ok "26 registry origins in one outdated --online share one budget: 25 requests, the entry it does not reach not checked (research-budget)" \
+  || no "outdated budget (rc=$rc, requests $(requests), current $nc, not checked $nb): $out"
+rm -f "$PK"/tools/copy-*.json
+
 # --- 6. the option's own rules
 for c in "skill $T/w --registry-entry $ID --online" "tool https://forge.example/a/b.git --registry-entry $ID --online" \
          "tool $DRAFT --registry-entry anthropic-skills:pdf --online" "tool $DRAFT --registry-entry nosuch:x --online"; do
