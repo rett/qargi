@@ -332,6 +332,20 @@ class Compatible(Env):
         self.assertNotIn("(have)", row())
 
 
+class OptionValue(Env):
+    """An option that takes a value, given last with none, is a usage error (exit 2) of the verb, never a traceback."""
+    def test_an_option_given_last_without_its_value_is_a_usage_error(self):
+        calls = [["search", "pdf", "--kind"], ["search", "pdf", "--role"], ["recommend", "alpha", "--role"]]
+        calls += [["install", "skill-demo", "--dry-run", o] for o in ("--scope", "--project", "--role", "--compatible", "--research", "--capability")]
+        for args in calls:
+            with self.subTest(args=args):
+                r = self.q(args)
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertIn("qargi: %s needs a value (qargi help discover %s)" % (args[-1], args[0]), r.stderr)
+                self.assertNotIn("Traceback", r.stderr)
+                self.assertEqual(r.stdout, "")
+
+
 class Show(Env):
     def test_show_prints_risk_and_install_data(self):
         r = self.q(["show", "mcp-demo"])

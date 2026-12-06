@@ -52,6 +52,13 @@ def F(name):
     return "--" + name
 
 
+def value_of(args, i, verb):
+    """The value of the option args[i]: a usage error (exit 2) when the option is the last word and has none."""
+    if i + 1 >= len(args):
+        die("%s needs a value (qargi help %s)" % (args[i], verb), 2)
+    return args[i + 1]
+
+
 class Stop(Exception):
     pass
 
@@ -455,10 +462,10 @@ def cmd_export(args):
     i = 0
     while i < len(args):
         a = args[i]
-        if a == F("project"): projects_arg = args[i + 1]; i += 2
-        elif a == F("only"): only = args[i + 1]; i += 2
-        elif a == F("out"): out = args[i + 1]; i += 2
-        elif a == F("password-file"): pwfile = args[i + 1]; i += 2
+        if a == F("project"): projects_arg = value_of(args, i, "export"); i += 2
+        elif a == F("only"): only = value_of(args, i, "export"); i += 2
+        elif a == F("out"): out = value_of(args, i, "export"); i += 2
+        elif a == F("password-file"): pwfile = value_of(args, i, "export"); i += 2
         elif a == F("no-encrypt"): noenc = True; i += 1
         else: die("unknown option %s (qargi help export)" % a, 2)
     allp = project_files()
@@ -918,10 +925,10 @@ def cmd_import(args):
     i = 0
     while i < len(args):
         a = args[i]
-        if a == F("only"): only = args[i + 1]; i += 2
-        elif a == F("project"): projects_arg = args[i + 1]; i += 2
-        elif a == F("mode"): mode_arg = args[i + 1]; i += 2
-        elif a == F("password-file"): pwfile = args[i + 1]; i += 2
+        if a == F("only"): only = value_of(args, i, "import"); i += 2
+        elif a == F("project"): projects_arg = value_of(args, i, "import"); i += 2
+        elif a == F("mode"): mode_arg = value_of(args, i, "import"); i += 2
+        elif a == F("password-file"): pwfile = value_of(args, i, "import"); i += 2
         elif a == F("dry-run"): dry = True; i += 1
         elif a.startswith("-"): die("unknown option %s (qargi help import)" % a, 2)
         elif file is None: file = a; i += 1

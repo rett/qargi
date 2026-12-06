@@ -214,6 +214,13 @@ def F(name):
     return "--" + name
 
 
+def value_of(args, i, verb):
+    """The value of the option args[i]: a usage error (exit 2) when the option is the last word and has none."""
+    if i + 1 >= len(args):
+        die("%s needs a value (qargi help %s)" % (args[i], verb), 2)
+    return args[i + 1]
+
+
 def jload(path, default):
     try:
         with open(path) as f:
@@ -691,8 +698,8 @@ def cmd_search(args, transport=None):
     i = 0
     while i < len(args):
         a = args[i]
-        if a == F("kind"): kind = args[i + 1]; i += 2
-        elif a == F("role"): role = args[i + 1]; i += 2
+        if a == F("kind"): kind = value_of(args, i, "discover search"); i += 2
+        elif a == F("role"): role = value_of(args, i, "discover search"); i += 2
         elif a == F("online"): online = True; i += 1
         elif a == F("dry-run"): dry = True; i += 1
         elif a.startswith("-"): die("unknown option %s (qargi help discover search)" % a, 2)
@@ -740,7 +747,7 @@ def cmd_recommend(args):
     i = 0
     while i < len(args):
         a = args[i]
-        if a == F("role"): role = args[i + 1]; i += 2
+        if a == F("role"): role = value_of(args, i, "discover recommend"); i += 2
         elif a.startswith("-"): die("unknown option %s (qargi help discover recommend)" % a, 2)
         else: project = a; i += 1
     project = project or infer_project()
@@ -891,7 +898,7 @@ def cmd_install(args, transport=None):
     i = 0
     while i < len(args):
         a = args[i]
-        if a in (F("scope"), F("project"), F("role"), F("compatible"), F("research"), F("capability")): opts[a[2:]] = args[i + 1]; i += 2
+        if a in (F("scope"), F("project"), F("role"), F("compatible"), F("research"), F("capability")): opts[a[2:]] = value_of(args, i, "discover install"); i += 2
         elif a == F("dry-run"): dry = True; i += 1
         elif a == F("online"): online = True; i += 1
         elif a.startswith("-"): die("unknown option %s (qargi help discover install)" % a, 2)
