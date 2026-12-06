@@ -843,11 +843,23 @@ def packs_of(c):
 
 
 def delivery(project, role, runtime, surface, pack, approved):
-    """yes, no or unknown: whether the render manifest of the runtime for the project names the pack at the approved hash for the role. A
-    manifest that names another hash, or does not name the pack for the role, says no; no manifest (and the cloud surface, whose apply keeps no
-    hash) is unknown."""
+    """yes, no or unknown: whether a record of what the role gets on the runtime names the pack at the approved hash. The records: the render
+    manifest of the runtime for the project, and for a skill the newest member-skill snapshot of a run prepared for the role on the runtime
+    (lib/member_skills.py snapshot_approval). yes when one names it at that hash; else no when one names another hash or leaves the pack out;
+    no record at all (and the cloud surface, whose apply keeps no hash) is unknown."""
     if surface != "local" or not re.fullmatch(r"[a-z][a-z0-9-]*", runtime):
         return "unknown"
+    seen = [render_delivery(project, role, runtime, pack, approved)]
+    if pack["kind"] == "skill":
+        import member_skills as MS
+        got = MS.snapshot_approval(project, role, runtime, pack["name"])
+        seen.append("unknown" if got is None else "yes" if approved and got == approved else "no")
+    return "yes" if "yes" in seen else "no" if "no" in seen else "unknown"
+
+
+def render_delivery(project, role, runtime, pack, approved):
+    """yes, no or unknown by the render manifest of the runtime for the project: the pack at the approved hash for the role; another hash, or
+    the pack not named for the role, is no; no manifest is unknown."""
     path = os.path.join(P.state(), "render", project, runtime, "MANIFEST.json")
     try:
         m = json.loads(read_bytes(path).decode("utf-8") or "null")

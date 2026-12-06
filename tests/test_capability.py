@@ -586,6 +586,36 @@ class Closure(Env):
         self.ok(self.q(["close", cap5]))
         self.assertEqual({c["runtime"]: c["delivered"] for c in self.show(cap5)["closure"]}["claude-code"], "no")      # not for this role
 
+    def snapshot(self, run, packs):
+        """The member-skill snapshot a run prepared for role write on claude-code froze (STATE/attempts/RUN/skills.json, as lib/attempts.py writes it)."""
+        facts = {"project": "alpha", "role": "write", "runtime": "claude-code", "composition": "0" * 64, "destination": "home/x/skills",
+                 "delivery_root": "home/x", "links": [], "exclusions": [], "skipped": [],
+                 "packs": [{"name": n, "approved": h, "files": [], "dirs": [], "included": h is not None, "compatibility": "any"} for n, h in packs]}
+        p = os.path.join(self.state, "attempts", run, "skills.json")
+        self.w(p, json.dumps({"schema": 1, "facts": facts, "files": [], "dirs": []}))
+        os.chmod(p, 0o600)
+
+    def test_delivery_reads_the_member_skill_snapshot_of_the_role(self):
+        approved = self.pack("man-pages", "any")
+        self.snapshot("qargi.aaaaaa", [("man-pages", approved)])
+        cap = self.decided("man-pages")
+        self.ok(self.q(["close", cap]))
+        self.assertEqual({c["runtime"]: c["delivered"] for c in self.show(cap)["closure"]}["claude-code"], "unknown")   # member skills are not enabled
+        self.answers["packs"] = {"member_skills": True}
+        self.store()
+        cap2 = self.decided("man-pages")
+        self.ok(self.q(["close", cap2]))
+        got = {c["runtime"]: c["delivered"] for c in self.show(cap2)["closure"]}
+        self.assertEqual(got, {"claude-code": "yes", "codex": "unknown", "claude-platform": "unknown"})
+        self.snapshot("qargi.aaaaaa", [("man-pages", "0" * 16)])                                      # another hash
+        cap3 = self.decided("man-pages")
+        self.ok(self.q(["close", cap3]))
+        self.assertEqual({c["runtime"]: c["delivered"] for c in self.show(cap3)["closure"]}["claude-code"], "no")
+        self.snapshot("qargi.aaaaaa", [("man-pages", None)])                                          # left out
+        cap4 = self.decided("man-pages")
+        self.ok(self.q(["close", cap4]))
+        self.assertEqual({c["runtime"]: c["delivered"] for c in self.show(cap4)["closure"]}["claude-code"], "no")
+
     def test_a_pack_edited_after_its_approval_is_not_eligible(self):
         self.pack("man-pages", "any")
         cap = self.decided("man-pages")
