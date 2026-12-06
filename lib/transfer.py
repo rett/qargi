@@ -274,8 +274,43 @@ def store_notes(store):
     return notes
 
 
-def gather_local(comp, projects):
-    """{archive path: (bytes, project or None)} of the local items of a component for the given projects."""
+PACK_TMP = re.compile(r"\.tmp\.[0-9]+\Z")
+
+
+def pack_internal(rel):
+    """True for a path of the pack library (relative to CONF/packs) that is the library's transaction, not a pack: the lock .lock, the journal
+    .txn/ with its intents and the generations staged in it, and a record's temporary file (NAME.tmp.PID). None of them is exported or restored:
+    a staged record carries no restored mark, and recovery on the machine that restores it could publish it as if its origin were confirmed."""
+    parts = rel.replace(os.sep, "/").split("/")
+    return rel == ".lock" or parts[0] == ".txn" or bool(PACK_TMP.search(parts[-1]))
+
+
+@contextlib.contextmanager
+def library_locked(pk, lock):
+    """With lock, the pack library at pk held under its lock (lib/packs_txn.py Library.lock: the exclusive CONF/packs/.lock, then the transaction a
+    stopped verb left completed or rolled back) while the body reads it: an export takes one published generation of every pack, never a pack
+    half replaced. Without lock, or with no library, nothing is taken."""
+    if not lock or not os.path.isdir(pk) or os.path.islink(pk):
+        yield
+        return
+    import packs_txn as T
+    lib = None
+    try:
+        lib = T.Library(pk, STATE, CONF)
+        lib.lock()
+    except T.Stop:
+        if lib is not None:
+            lib.unlock()
+        die("the pack library %s could not be locked and brought to one published generation (see above); nothing was written" % pk)
+    try:
+        yield
+    finally:
+        lib.unlock()
+
+
+def gather_local(comp, projects, lock=False):
+    """{archive path: (bytes, project or None)} of the local items of a component for the given projects. lock (the export): the pack library is read
+    under its lock. Its transaction internals (pack_internal) are never gathered."""
     out, warn = {}, []
     if comp == "config":
         for p in projects:
@@ -292,13 +327,17 @@ def gather_local(comp, projects):
             if owner and os.path.isfile(os.path.join(pdir, f)):
                 out["config/profiles/" + f] = (read(os.path.join(pdir, f)), owner)
         pk = os.path.join(CONF, "packs")
-        for dp, _, fs in os.walk(pk):
-            for f in sorted(fs):
-                full = os.path.join(dp, f)
-                if os.path.isfile(full) and not os.path.islink(full):
-                    out["config/packs/" + os.path.relpath(full, pk)] = (read(full), None, bool(os.stat(full).st_mode & 0o100))
-                elif os.path.islink(full):
-                    warn.append("%s is a symbolic link: left out of the archive" % full)
+        with library_locked(pk, lock):
+            for dp, ds, fs in os.walk(pk):
+                ds[:] = [d for d in ds if not pack_internal(os.path.relpath(os.path.join(dp, d), pk))]
+                for f in sorted(fs):
+                    full = os.path.join(dp, f)
+                    if pack_internal(os.path.relpath(full, pk)):
+                        continue
+                    if os.path.isfile(full) and not os.path.islink(full):
+                        out["config/packs/" + os.path.relpath(full, pk)] = (read(full), None, bool(os.stat(full).st_mode & 0o100))
+                    elif os.path.islink(full):
+                        warn.append("%s is a symbolic link: left out of the archive" % full)
     elif comp == "definitions":
         inst = jload(os.path.join(CONF, "instances.json"), {})
         for name, v in sorted(inst.items()):
@@ -468,7 +507,7 @@ def cmd_export(args):
     # gather
     items, warns = {}, []
     for comp in comps:
-        got, w = gather_local(comp, projects)
+        got, w = gather_local(comp, projects, lock=True)
         items.update(got)
         warns += w
     if not items:
@@ -897,6 +936,12 @@ def cmd_import(args):
     bad = [k for k in archive if not valid_item(k)]
     if bad:
         die("the archive holds a name that is not valid for its folder (%r): refusing it" % bad[0][:80])
+    internal = sorted(k for k in archive if k.startswith("config/packs/") and pack_internal(k[len("config/packs/"):]))
+    for k in internal:   # the pack library's transaction (its lock, intents and staged generations) is never restored: only published packs, marked restored
+        del archive[k]
+    if internal:
+        print("note: %d file(s) of the pack library's transaction (its lock, .txn/ and staged records, such as %s) are left out: only published packs are restored"
+              % (len(internal), internal[0][:80]), file=sys.stderr)
     for path, keys in gate_answers(archive):
         theirs = [k for k in keys if k in PROVIDER_KEYS]
         lead = [k for k in keys if k not in PROVIDER_KEYS]
@@ -988,6 +1033,11 @@ def cmd_import(args):
             return refuse_id(refused)
         applied = mark_restored(archive)[0]
         applied.update(ids)
+        # every pack record written is marked restored before it is written (mark_restored), and the library is written under its lock, after the
+        # transaction a stopped verb of this machine left is completed or rolled back: a reader or a recovery never meets a record of the archive unmarked
+        if any(p.startswith("config/packs/") and a in ("add", "change", "delete") for p, a, c in plan):
+            os.makedirs(os.path.join(CONF, "packs"), exist_ok=True)
+            locks.enter_context(library_locked(os.path.join(CONF, "packs"), True))
         done, bdir = apply_plan(plan, applied, projects)
     audit("import", "%s from %s: %d added, %d changed, %d removed, %d appended" % (",".join(comps), os.path.basename(file), done["add"], done["change"], done["delete"], done["append"]), approval)
     print("\nDone: %d added, %d changed, %d removed. Backup of what was replaced: %s" % (done["add"], done["change"], done["delete"], bdir))
