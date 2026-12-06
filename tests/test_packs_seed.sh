@@ -54,7 +54,9 @@ has "add +skill alpha-pack \(content $H_A\)  compatible_providers any" && ok "ea
 empty_lib && ok "planning stores nothing" || no "planning stored: $(ls -A "$LIB/skills")"
 [ "$fail" = 0 ] || { echo "stopping: the cases that follow need a working plan"; exit 1; }
 
-# --- 2. a wrong token is refused and nothing is stored
+# --- 2. a wrong token is refused and nothing is stored; blanks are no owner's words
+OUT=$($DA packs seed --plan "$TOK" --approved "   " 2>&1); RC=$?
+{ [ "$RC" = 2 ] && empty_lib && grep -q "owner's words" <<<"$OUT"; } && ok "--approved of blanks alone is refused and stores nothing" || no "blank approval (rc=$RC): $OUT"
 OUT=$($DA packs seed --plan 000000000000 --approved x 2>&1); RC=$?
 { [ "$RC" != 0 ] && empty_lib; } && ok "a wrong token is refused and stores nothing" || no "wrong token (rc=$RC)"
 OUT=$($DA packs seed --plan "$TOK" 2>&1); RC=$?

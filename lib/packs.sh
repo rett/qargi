@@ -98,8 +98,9 @@ while [ $# -gt 0 ]; do
     *) ARGS+=("$1"); shift;;
   esac
 done
-# the owner's words are words: blanks alone are none
-[ -z "$APPROVED" ] || [ -n "${APPROVED//[[:space:]]/}" ] || usage_die "--approved needs the owner's words; blanks are none (nothing was changed)"
+# need_words: the owner's words are words, blanks alone are none; every verb here checks them before anything (and need_token again)
+need_words() { [ -z "$APPROVED" ] || [ -n "${APPROVED//[[:space:]]/}" ] || usage_die "--approved needs the owner's words; blanks are none (nothing was changed)"; }
+need_words
 export PLAN_ARG ASKED
 if [ "$KIND:$VERB" = packs:member-skills ]; then
   [ "${#ARGS[@]}" = 1 ] || usage_die "qargi packs member-skills PROJECT [--enable|--disable] [--plan TOKEN --approved WORDS]"
@@ -201,6 +202,7 @@ case $KIND in skill|tool|packs) ;; *) usage_die "usage: packs.sh skill|tool|pack
 # no environment variable stands in for it here.
 need_token() { # expected-token; never empty, and never skipped
   [ -n "${1:-}" ] || die "internal error: no plan token to check; nothing was changed"
+  need_words
   need_plan "$1"
 }
 mkdir -p "$PACKS/skills" "$PACKS/tools"; [ -f "$LINKS" ] || echo '{"links":[]}' > "$LINKS"

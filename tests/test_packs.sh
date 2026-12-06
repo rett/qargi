@@ -161,6 +161,8 @@ echo '{"alpha-write":{"location":"cloud","deployment_id":"depl_x","agent":{"id":
 out=$($DA packs apply alpha-write --asked "test"); tok=$(sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$out")
 echo "$out" | grep -q "custom skills:.*alpha-write" && ok "the apply plan lists the custom skills" || no "plan listing"
 $DA packs apply alpha-write --asked "test" --approved x >/dev/null 2>&1 && no "applied without the plan token" || ok "apply refuses without the plan token"
+rm -f "$T/update.args"; out=$($DA packs apply alpha-write --asked "test" --plan "$tok" --approved "  " 2>&1); rc=$?
+{ [ "$rc" = 2 ] && [ ! -e "$T/update.args" ] && grep -q "owner's words" <<<"$out"; } && ok "apply refuses --approved of blanks alone and does not touch the agent" || no "blank apply (rc=$rc): $out"
 $DA packs apply alpha-write --asked "test" --plan "$tok" --approved "test" >/dev/null 2>&1 && ok "apply runs with the token" || no "apply failed"
 # the token binds each rendered file's path, mode and digest, and the render lives in a directory of this invocation alone
 [ ! -e "$T/s/packs/alpha-write/out" ] && ok "the cloud apply renders into a directory of its own invocation, not a shared one" || no "a shared render directory: $T/s/packs/alpha-write/out"
