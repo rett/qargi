@@ -165,6 +165,11 @@ for st in started built; do
   out=$(IMP skill "$R1" .qargi-drafts/skills/demo 2>&1); rc=$?
   [ $rc = 1 ] && grep -q "\[draft-run-unverified\].*($st)" <<<"$out" && [ ! -e "$(lib_skill demo)" ] && ok "an apply record that says $st is refused" || no "$st: rc=$rc $out"
 done
+jq 'del(.series)' "$T/arec.keep" > "$T/arec.new" && cat "$T/arec.new" > "$(arec "$R1")"
+out=$(IMP skill "$R1" .qargi-drafts/skills/demo 2>&1); rc=$?
+[ $rc = 1 ] && grep -q '\[draft-run-unverified\].*(stale-generation)' <<<"$out" && [ ! -e "$(lib_skill demo)" ] \
+  && ok "an apply record that holds no digest of the series it applied names no generation (stale-generation)" || no "no series digest: rc=$rc $out"
+[[ $(jq -r .series "$T/arec.keep") =~ ^[0-9a-f]{64}$ ]] && ok "review apply records the digest of the series it applied" || no "apply record series: $(cat "$T/arec.keep")"
 cat "$T/arec.keep" > "$(arec "$R1")"
 
 # --- the generation and the branch
@@ -192,6 +197,17 @@ draft "$R5" && apply "$R5" || no "setup: the run with no SCOPE was not applied"
 out=$(IMP skill "$R5" .qargi-drafts/skills/demo 2>&1); rc=$?
 [ $rc = 1 ] && grep -q '\[import-path-form\].*(outside-scope)' <<<"$out" && grep -q 'records no SCOPE' <<<"$out" && [ "$(plans)" = 0 ] \
   && ok "a run whose task block records no SCOPE has no draft inside one (outside-scope)" || no "no scope: rc=$rc $out"
+
+# --- a verified series whose bytes differ from the applied one only in whitespace (the same stable patch ids) is another generation: the
+# saved copy stands for the generation a later attempt of the run verifies (the lifecycle refuses a changed OUT of the same attempt)
+sed -i 's/^+Follow the steps\.$/+Follow  the   steps./' "$p1"
+! cmp -s "$p1" "$T/patch.keep" && [ "$(git patch-id --stable < "$p1" | cut -d' ' -f1)" = "$(git patch-id --stable < "$T/patch.keep" | cut -d' ' -f1)" ] \
+  || no "setup: the whitespace edit of the saved patch changed no byte, or its stable patch id"
+out=$(IMP skill "$R1" .qargi-drafts/skills/demo 2>&1); rc=$?
+[ $rc = 1 ] && grep -q '\[draft-run-unverified\].*(stale-generation)' <<<"$out" && [ ! -e "$(lib_skill demo)" ] && [ -z "$(tok <<<"$out")" ] \
+  && ok "a verified series that differs from the applied one only in whitespace is refused (stale-generation), though its stable patch ids are the same" \
+  || no "whitespace generation: rc=$rc $out"
+cat "$T/patch.keep" > "$p1"
 
 # --- a valid skill draft, read from the recorded tip; a re-verify of the same series is the same draft
 $DA local verify "$R1" >/dev/null 2>&1 || no "setup: re-verify of the applied run"

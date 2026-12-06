@@ -15,9 +15,11 @@ What is read, and from where:
   verified generation (the saved copy the lifecycle accepted) and the lead's apply record of the run, which must say `done`. A run that is not in
   the registry, not verified, not applied, or whose apply is `started` or `built` is refused (draft-run-unverified, naming the state). The run's own
   `applied` file is a mirror a member can write: it is never read.
-- The generation the apply built is the current one: the patch ids of the series of the current verified saved copy are those of the commits of
-  the apply record's base..tip, in order (stale-generation otherwise), and the branch the apply made is still at the recorded tip (moved
-  otherwise, also when it is gone).
+- The generation the apply built is the current one: the series of the current verified saved copy is, byte for byte, the series the apply
+  applied (the digest lib/review.sh records in the apply record, the sha256 of the patches' own sha256 in order; a record without that digest
+  names no generation and is refused too), the patch ids of that series are those of the commits of the apply record's base..tip, in order
+  (stale-generation otherwise), and the branch the apply made is still at the recorded tip (moved otherwise, also when it is gone). A stable
+  patch id alone ignores whitespace: a re-verified series whose bytes differ only there is another generation, never the applied one.
 - The draft is read from the RECORDED TIP in the lead's repository, never from a branch name or from the member's clone, with the confinement of
   lib/packs_origin.py: every git is the trusted git with an environment built from nothing and the hardening configuration; the listing of the
   path at the tip is judged before any content is read (only modes 100644 and 100755: a symbolic link, a gitlink or any other entry is refused;
@@ -43,6 +45,7 @@ deleted once the draft is imported.
 RUN is the run directory or its id (qargi.XXXXXX); OPTIONS are those of lib/packs_txn.py (--packs --state --conf --plan --approved --asked
 --plan-out). Called by lib/packs.sh with descriptor 7 closed: the run's lifecycle lock is taken on it."""
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -317,13 +320,14 @@ def patch_ids(git, f):
 
 
 def saved_series(saved, git, verb, rid):
-    """The patch ids of the series of the verified saved copy (out/patches/*.patch, the regular files, in the order of their names: what review apply
-    applied), read through descriptors that follow no link."""
+    """(the patch ids, the series digest) of the series of the verified saved copy (out/patches/*.patch, the regular files, in the order of their
+    names: what review apply applied), read through descriptors that follow no link. The digest is the one lib/review.sh records in the apply
+    record: the sha256 of the lines "SHA256 of a patch" in that order, so it changes with any byte of any patch, whitespace included."""
     try:
         dfd = os.open(os.path.join(saved, "out", "patches"), T.NOFOLLOW_DIR)
     except OSError:
         unverified(verb, rid, "stale-generation")
-    ids = []
+    ids, lines = [], []
     try:
         for n in sorted(os.listdir(dfd), key=os.fsencode):
             if not n.endswith(".patch"):
@@ -335,19 +339,28 @@ def saved_series(saved, git, verb, rid):
             try:
                 os.set_blocking(fd, True)
                 with os.fdopen(fd, "rb", closefd=False) as f:
+                    h = hashlib.sha256()
+                    for chunk in iter(lambda: f.read(1 << 20), b""):
+                        h.update(chunk)
+                    lines.append(h.hexdigest() + "\n")
+                    f.seek(0)
                     ids += patch_ids(git, f)
             finally:
                 os.close(fd)
     finally:
         os.close(dfd)
-    return ids
+    return ids, hashlib.sha256("".join(lines).encode("ascii")).hexdigest()
 
 
 def check_generation(rs, git, verb):
-    """The apply record names the current generation: the branch it made is at its tip, and the commits of base..tip are the series of the current
-    verified saved copy, patch for patch. Refused stale-generation or moved otherwise."""
+    """The apply record names the current generation: the series it applied is the series of the current verified saved copy byte for byte (the
+    digest the apply recorded; a record without one is of no generation this can name), the branch it made is at its tip, and the commits of
+    base..tip are that series, patch for patch. Refused stale-generation or moved otherwise."""
     ap, rid = rs["applied"], rs["id"]
     tip, base, branch = ap["tip"], ap["base"], ap["branch"]
+    ids, series = saved_series(rs["saved"], git, verb, rid)
+    if not (isinstance(ap.get("series"), str) and re.fullmatch(r"[0-9a-f]{64}", ap["series"])) or ap["series"] != series:
+        unverified(verb, rid, "stale-generation")
     rc, _, _ = git(["cat-file", "-e", tip + "^{commit}"])
     if rc != 0:
         unverified(verb, rid, "moved")
@@ -363,7 +376,7 @@ def check_generation(rs, git, verb):
         T.fail("%s: git could not show the commits of the apply of %s (%s); nothing was read" % (verb, rid, T.esc(err.strip()[:200])))
     with open(log, "rb") as f:
         applied = patch_ids(git, f)
-    if not applied or applied != saved_series(rs["saved"], git, verb, rid):
+    if not applied or applied != ids:
         unverified(verb, rid, "stale-generation")
 
 
