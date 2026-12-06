@@ -51,7 +51,8 @@ refusal changes nothing.
    - A run that drafts a skill or a tool for the library (`qargi capability brief`) writes only under `.qargi-drafts/`, and that draft is
      never merged: `qargi feature merge` refuses a branch that adds or changes a path there, into a feature or a detached branch, and
      `qargi feature finish` refuses a feature that carries one, before its plan (`draft-not-mergeable`, exit 1, the paths named, nothing
-     changed; a branch that deletes its draft again merges). After `qargi review apply`, the draft enters the library by
+     changed; a branch that deletes its draft again merges). `qargi release push` refuses a release head that carries one the same way,
+     before its plan and again right before the push, so a release fix commit never sends a draft to origin. After `qargi review apply`, the draft enters the library by
      `qargi skill|tool import --from-run RUN`, with its own review, plan and approval ([Authoring through a member](../skills-tools-and-memory/finding-tools.md#authoring-through-a-member)).
    - A branch you make or push yourself while a run is out is accepted once you journal it with
      `qargi ref note BRANCH origin/BRANCH` (a ref that existed before the run still has to be explained). Note a hand move of a branch

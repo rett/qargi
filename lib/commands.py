@@ -1006,6 +1006,9 @@ COMMANDS = {
                               "before and after (checked, with the parents of the commit); otherwise nothing moves and nothing is pushed, and a join whose tree adds or changes a path under .qargi-drafts/ "
                               "is refused first by name (exit 1, code draft-not-mergeable). The plan token covers the join and master's head. "
                               "A branch that is checked out in a worktree with uncommitted changes is refused for the join. "
+                              "A head that adds or changes a path under .qargi-drafts/ since it parted from master (every path of the head when the two share no history, or when there is no master), "
+                              "a release fix commit that carries a draft for one, is refused the same way (exit 1, code draft-not-mergeable) before any plan, and the head that is pushed, the join included, "
+                              "is checked again right before the push: nothing is pushed. "
                               "When the project's answer release.changelog.fragments is set and the directory at the head of the branch still holds a fragment, or the section of VERSION in CHANGELOG.md has no notes, is missing, "
                               "or CHANGELOG.md is missing, it refuses with release-fragments-unfolded: fold them in the fix worktree, commit, then qargi release fix VERSION --record. "
                               "Commits since the cut last stood that change a path outside the cut's fix_paths refuse the cut's token with cut-fix-outside (see release fix --record). " + DRY_NOTE,
