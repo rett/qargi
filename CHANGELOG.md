@@ -37,6 +37,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `packs apply` ends with exit 1 when it cannot stage the rendered custom skills for the upload, before anything is uploaded or the agent changed, instead of uploading what the failed copy left.
 - `release push` refuses with `draft-not-mergeable` (exit 1, nothing pushed) a head that adds or changes a path under `.qargi-drafts/` since it parted from master, every path of it when the two share no history: a release fix commit that carried a draft reached origin before `release finish` refused it. The head is checked before the plan and again right before the push.
 - The parking branch takes no draft: `feature park` refuses with `draft-not-mergeable` (exit 1, the branch not moved) a develop whose tree adds or changes a path under `.qargi-drafts/` against it, and after a finish the parking branch is not fast-forwarded to such a develop (its line names the paths).
+- A snapshot of a pack's verified generation (`packs render`, `packs load`) prints the generation's path only when it published its own verified copy there or verified what is there: a damaged or incomplete directory that appeared at that name after its first check was printed as verified, and is now refused (exit 1, nothing delivered).
 
 ### Security
 - A member's guard refuses writes in `STATE/plans`, the record of each plan a verb printed a token for (which `qargi plan show` prints), as in the lead's other state places; reading it stays allowed.

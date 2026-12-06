@@ -1839,12 +1839,18 @@ def cmd_snapshot(o):
     if C.review(kind, copy, name=name)[1]:
         fail("attached pack %s:%s fails its review (qargi %s show %s); it is not delivered" % (kind, name, kind, name))
     final = os.path.join(root, "%s-%s-%s" % (kind, name, want))
-    if os.path.lexists(final) and not generation_ok(final, kind, name, want):
-        if os.path.isdir(final) and not os.path.islink(final):
-            shutil.rmtree(final)
-        else:
-            os.unlink(final)
-    if not os.path.lexists(final):
+    # final is printed only after one of two things: generation_ok verified what is there, or this verified copy was renamed there. A generation that
+    # does not verify is removed first; whatever appears at the name after that (another snapshot's, or a damaged or incomplete directory) meets the
+    # rename, which replaces only an empty directory, and is used only when it verifies.
+    if not generation_ok(final, kind, name, want):
+        if os.path.lexists(final):
+            try:
+                if os.path.isdir(final) and not os.path.islink(final):
+                    shutil.rmtree(final)
+                else:
+                    os.unlink(final)
+            except OSError:
+                pass                    # gone meanwhile, or not removable: the rename below meets it and verifies it
         os.chmod(scratch, 0o700)
         try:
             os.rename(scratch, final)

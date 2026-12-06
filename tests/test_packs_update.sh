@@ -589,6 +589,43 @@ out=$(race broken 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q "^qargi: attached pack skill:demo: its verified generation could not be published at " <<<"$out" && ! grep -q Traceback <<<"$out" \
   && ! compgen -G "$VR/.scratch.*" >/dev/null; } && ok "and one that does not verify is refused cleanly, its scratch copy removed" || no "snapshot race, broken (rc=$rc): $out"
 rm -rf "$VR"/skill-demo-*
+# a generation that appears right after the snapshot found none there (after its first existence check of the name, before its own copy is published): the
+# name is printed only when this snapshot published its verified copy there or verified the one that appeared; a damaged or incomplete one is refused
+appear() { python3 -I -c 'import os, shutil, sys
+sys.path.insert(0, sys.argv[1])
+import packs_txn as T
+real, how, done = os.path.lexists, sys.argv[2], []
+def lexists(p):
+    r = real(p)
+    if not done and os.path.basename(p).startswith("skill-demo-") and not r:
+        done.append(p)
+        os.mkdir(p, 0o700)
+        if how != "empty":
+            src = [os.path.join(os.path.dirname(p), n) for n in os.listdir(os.path.dirname(p)) if n.startswith(".scratch.")][0]
+            if how == "incomplete":
+                os.mkdir(os.path.join(p, "demo"), 0o700)
+            else:
+                shutil.copytree(os.path.join(src, "demo"), os.path.join(p, "demo"), symlinks=True)
+            if how == "damaged":
+                open(os.path.join(p, "demo", "SKILL.md"), "a").write("an edit after the review\n")
+    return r
+os.path.lexists = lexists
+sys.exit(T.main(sys.argv[3:]))' "$ROOT/lib" "$1" snapshot skill demo --packs "$PK" --state "$S" --verb "packs load"; }
+for how in damaged incomplete; do
+  out=$(appear "$how" 2>&1); rc=$?
+  { [ $rc = 1 ] && grep -q "^qargi: attached pack skill:demo: its verified generation could not be published at " <<<"$out" && ! grep -q Traceback <<<"$out" \
+    && ! compgen -G "$VR/.scratch.*" >/dev/null; } && ok "a $how generation that appears after the first check of the name is refused, never printed as verified" \
+    || no "snapshot, $how generation appearing (rc=$rc): $out"
+  rm -rf "$VR"/skill-demo-*
+done
+out=$(appear valid 2>&1); rc=$?
+{ [ $rc = 0 ] && [ "$out" = "$(ls -d "$VR"/skill-demo-*)" ] && cmp -s "$out/demo/SKILL.md" "$PK/skills/demo/SKILL.md" && ! compgen -G "$VR/.scratch.*" >/dev/null; } \
+  && ok "a valid generation that appears there is verified and used" || no "snapshot, valid generation appearing (rc=$rc): $out"
+rm -rf "$VR"/skill-demo-*
+out=$(appear empty 2>&1); rc=$?
+{ [ $rc = 0 ] && [ "$out" = "$(ls -d "$VR"/skill-demo-*)" ] && cmp -s "$out/demo/SKILL.md" "$PK/skills/demo/SKILL.md" && ! compgen -G "$VR/.scratch.*" >/dev/null; } \
+  && ok "an empty directory that appears there is replaced by this snapshot's verified copy" || no "snapshot, empty directory appearing (rc=$rc): $out"
+rm -rf "$VR"/skill-demo-*
 # the cloud render checks its copy of each skill: a copy that fails ends the render (exit 1), the skill not listed as rendered
 "$DA" packs render dl build "$T/rout0" >/dev/null 2>&1; grep -qx demo "$T/rout0/custom_skills.txt" 2>/dev/null || no "setup: the render of dl has no skill demo"
 mkdir -p "$T/cpfail"; printf '#!/bin/sh\ncase "$*" in *skills/demo*) echo "cp: failed" >&2; exit 1;; esac\nexec %s "$@"\n' "$(command -v cp)" > "$T/cpfail/cp"; chmod +x "$T/cpfail/cp"
