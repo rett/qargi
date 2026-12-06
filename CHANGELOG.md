@@ -41,6 +41,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security
 - A member's guard refuses writes in `STATE/plans`, the record of each plan a verb printed a token for (which `qargi plan show` prints), as in the lead's other state places; reading it stays allowed.
+- qargi's own writer of those records, `lib/refusal.py basis store` (and `basis scratch`, a dry run's copy), refuses a member's run itself (`member-lead-verb`, exit 2, nothing written; the token is still printed), and a member's guard refuses those verbs of the script by name; its other verbs, which print or read, stay open.
 
 ## [0.3.21] - 2026-12-06
 

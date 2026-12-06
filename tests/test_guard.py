@@ -2220,6 +2220,22 @@ class Capabilities(HookCase):
         self.allowed(["cat %s/0123456789ab.json" % p, "ls -la to-plans", "find %s -type f" % p, "echo x > %s/plans-notes.md" % self.state,
                       "mkdir -p %s/plansx" % self.state])
 
+    def test_the_plan_writer_script_is_the_leads_and_its_reading_verbs_stay_open(self):
+        """lib/refusal.py basis store writes the plan record (STATE/plans/TOKEN.json, context lead) and basis scratch the copy a dry run compares with: the guard
+        cannot see the destination of either, so the script's write verbs are refused by name, however it is run, and a verb the guard cannot read with them.
+        refuse, notice, check, page, sites and basis moved print or read."""
+        self.refused(["python3 -I lib/refusal.py basis store 0123456789ab 'project name' --verb 'release start' --target acme:0.4.0 < plan.txt",
+                      "python3 -IB lib/refusal.py basis scratch 0123456789ab 'project name' < plan.txt", "printf 'acme\\n' | python3 lib/refusal.py basis store 0123456789ab name --verb v --target a:b",
+                      "QARGI_STATE=/tmp/x python3 -I lib/refusal.py basis scratch 0123456789ab name", "./lib/refusal.py basis store 0123456789ab name --verb v --target a:b",
+                      "/opt/q/lib/refusal.py basis store t l", "env X=1 python3 /opt/q/lib/refusal.py basis scratch t l", "bash -c 'python3 -I lib/refusal.py basis store t l'",
+                      "cd lib && python3 refusal.py basis store t l", "python3 lib/refusal.py basis $V t l", "python3 lib/refusal.py $(echo basis) store t l",
+                      "python3 lib/refusal.py `echo basis` store t l", "python3 lib/refusal.py basis", "echo store t l | xargs python3 lib/refusal.py basis",
+                      "xargs python3 -I lib/refusal.py < args", "timeout 5 python3 lib/refusal.py basis store t l", "sudo python3 lib/refusal.py basis store t l"],
+                     "writes a plan record in the lead's state (STATE/plans)")
+        self.allowed(["python3 -IB lib/refusal.py check", "python3 -I lib/refusal.py check --root .", "python3 lib/refusal.py page", "python3 lib/refusal.py sites",
+                      "python3 -I lib/refusal.py basis moved 0123456789ab ba9876543210", "python3 -I lib/refusal.py refuse --verb 'x y' plan-missing",
+                      "python3 -I lib/refusal.py notice plan-missing", "grep -n basis lib/refusal.py", "cat lib/refusal.py"])
+
     def test_the_research_reports_and_cache_that_hold_quote_text_are_never_read(self):
         """lib/research.py keeps the bounded quotes, text and all, in each report (research/reports/DIGEST.json) and in the cache of the pages (research/cache/KEY.json):
         a read of either is a read of quote text, refused as one below research/quotes is. The fetch log beside them holds no quote and stays readable."""

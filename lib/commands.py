@@ -2769,9 +2769,9 @@ SUBTOPICS = {
         "and QARGI_NESTED stands in for no token of them. A sandbox holds a member of a runtime that has no hook (a Codex member): its writes go only to its clone, its .git, OUT and TMP and it has no network, so what the guard topic lists is held by that denial, not by a guard.",
         "Of capabilities, research and pack origins it refuses capability need, interpret, decide, brief, close and supersede (list and show read); research and discover research; skill and tool update, also with --set-origin; "
         "packs check with --archive-unmanaged; and any verb given --online, also abbreviated or with a value (discover search, discover show and packs outdated are open without it, but not with a word the guard "
-        "cannot read or through xargs). Run by name it refuses lib/capability.py (but for list and show), research.py, research_fetch.py, packs_origin.py, packs_txn.py, packs_run_draft.py, checkout_exclude.py and "
+        "cannot read or through xargs). Run by name it refuses lib/capability.py (but for list and show), research.py, research_fetch.py, packs_origin.py, packs_txn.py, packs_run_draft.py, checkout_exclude.py, refusal.py basis store|scratch (STATE/plans) and "
         "packs_audit.py archive-plan and archive-apply. skill lint, tool lint, capability list and show, packs outdated without --online and packs_audit.py inventory stay open.",
-        "It refuses writes in CONF/packs/.txn and .lock (the library's transaction), STATE/capabilities, STATE/research (cache, reports, fetch log, quotes), STATE/packs (origin check, verified copies), "
+        "It refuses writes in CONF/packs/.txn and .lock, STATE/capabilities, STATE/research (cache, reports, fetch log, quotes), STATE/packs (origin check, verified copies), "
         "STATE/backups/checkout and STATE/plans. A member is never handed research quote text: a read of STATE/research/quotes, reports or cache (the Read tool, Grep, a command that names a file there, or a search that starts at or above "
         "those directories) is refused as a read of the signing key is; ls, stat, test and cd stay allowed, and so does research/fetch.log. Ask the lead for signals, flags and counts, never for the text."]),
     },

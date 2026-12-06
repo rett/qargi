@@ -487,11 +487,12 @@ SCRIPTS = ("qargi", "packs.sh", "discover.py", "cloud.py", "upgrade.sh", "marsha
            "memory.sh", "tierwrite.sh", "tierplan.py", "memplan.py", "packs_link.py", "project_link.py", "gated_answers.py", "project.sh", "packs_audit.py", "marshal_handoff.py", "linker.py", "render.py", "local_run.py", "local.sh", "release.sh", "release_sign.py",
            "agent.sh", "team.sh", "env.py", "env_apply.py", "branch.sh", "changelog.sh", "changelog_numbers.py", "upstream.sh", "backlog.sh", "backlog.py", "campaign.py", "ref.sh", "jsonplan.py",
            "install.sh", "install_record.py", "history.py", "history_write.py", "suite.sh", "suite_queue.py", "review.sh", "transfer.py",
-           "capability.py", "research.py", "research_fetch.py", "packs_origin.py", "packs_txn.py", "packs_run_draft.py", "checkout_exclude.py")
+           "capability.py", "research.py", "research_fetch.py", "packs_origin.py", "packs_txn.py", "packs_run_draft.py", "checkout_exclude.py", "refusal.py")
 # the command and the scripts behind the refused verbs (packs_link.py is packs link|unlink, packs_audit.py store is skill accept|unaccept,
 # capability.py is qargi capability, research.py and research_fetch.py are research, packs_origin.py, packs_txn.py and packs_run_draft.py
 # are the acquisition, the library transaction and the draft import behind skill|tool import|update|seal, checkout_exclude.py writes the
-# checkout's exclude file and packs_audit.py archive-plan|archive-apply moves a checkout's unmanaged files: refused by name whether the file exists yet or not,
+# checkout's exclude file and packs_audit.py archive-plan|archive-apply moves a checkout's unmanaged files, refusal.py basis store|scratch writes the
+# plan records of STATE/plans (its other verbs print or read): refused by name whether the file exists yet or not,
 # marshal_handoff.py is marshal handoff: the shell verbs call them, and a member could call them directly with a hand-made inputs file;
 # linker.py, the link engine packs_link.py calls, is packs link, render.py renders member definitions and runs the command a definition names,
 # and install_record.py is the install engine install.sh runs: its uninstall and apply remove and relink what the install records list; review.sh is
@@ -7181,6 +7182,18 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
     if name == "packs_audit.py" and words[:1] and words[0].startswith("archive"):   # archive-plan and archive-apply move a checkout's unmanaged files into the lead's backups; inventory reads
         return OwnReason("packs_audit.py %s plans or moves the unmanaged files of a checkout into the lead's backups (qargi packs check --archive-unmanaged, from a plan and a "
                          "token) and is the lead's to run (packs_audit.py inventory only reads and is allowed); report the unmanaged files in your task output" % words[0])
+    if name == "refusal.py":
+        # basis store writes a plan record (STATE/plans/TOKEN.json, context lead, which qargi plan show presents as the lead's evidence) and basis scratch the
+        # copy a dry run compares with; refuse, notice, check, page, sites and basis moved print or read. A verb the guard cannot read (a variable, a
+        # substitution, a glob) could be either, and so could the standard input of xargs where no verb, or no word after basis, is written out
+        unread = [t for t in words[:2] if any(c in t for c in UNREADABLE)]
+        first, second = (words + ["", ""])[:2]
+        if (first == "basis" and second not in ("moved",)) or (unread and (first == "basis" or unread[0] == first)) \
+                or (via_xargs and (not words or first == "basis" or xargs_rep == "" or (xargs_rep and xargs_rep in first))):
+            return OwnReason("lib/refusal.py %s writes a plan record in the lead's state (STATE/plans), which qargi plan show presents as the lead's evidence, and "
+                             "is the lead's to run (refusal.py refuse, notice, check, page, sites and basis moved only print or read and are allowed, but a verb "
+                             "written out); report in your task output the plan you need" % (" ".join(words[:2]) or "(no verb)"))
+        return None
     if name == "capability.py":
         words = ["capability"] + words
     if name == "campaign.py" or (name in ("qargi", "jsonplan.py") and words[:1] == ["campaign"]):

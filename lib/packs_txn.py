@@ -488,7 +488,7 @@ class Plan:
         try:
             refusal.basis_store(self.token, self.labels, self.text, verb=self.verb, target=("library", "%s:%s" % (self.kind, self.name)),
                                 state=self.opts.state)
-        except (refusal.Defect, OSError, ValueError):
+        except (refusal.Defect, refusal.MemberRefused, OSError, ValueError):   # a member's run keeps no plan record (its verbs refuse it before they plan)
             sys.stderr.write("qargi: note: the plan was not kept, so a stale token will not say what moved\n")
 
     def gate(self, hint="apply it with"):

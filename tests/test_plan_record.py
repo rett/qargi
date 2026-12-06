@@ -190,6 +190,57 @@ class TheRecord(Scratch):
         self.assertNotEqual(a, b)
 
 
+class TheMemberRefusal(Scratch):
+    """The writers of STATE/plans are the lead's (the record says context lead, and plan show presents it as the lead's evidence): in a member's run, by the
+    variable the member is started with or by a working directory inside a run directory (the test `packs member-skills` uses), basis store and basis scratch
+    are refused with member-lead-verb (exit 2) before anything is read or written, whatever state directory they name, and basis_store refuses the same when it
+    is imported. plan_token still prints the token. basis moved only reads and stays open; the lead's dry run keeps its scratch copy in a state of its own."""
+
+    MEMBER = {"QARGI_MEMBER_RUN": "1"}
+
+    def test_plan_token_in_a_member_run_keeps_no_record_and_still_prints_the_token(self):
+        rc, tok, err = keep("acme\n0.4.0\n", "project version", **self.MEMBER)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(tok, hashlib.sha256(b"acme\n0.4.0\n").hexdigest()[:12])
+        self.assertEqual(contract(err)["code"], "member-lead-verb")
+        self.assertFalse(os.path.exists(plans_dir()), "nothing is made under the state")
+
+    def test_store_and_scratch_are_refused_whatever_state_they_name_and_moved_stays_open(self):
+        _, a, _ = keep("x\ny\n", "one two")
+        _, b, _ = keep("x\nz\n", "one two")
+        before = listing()
+        scratch = os.path.join(os.environ["QARGI_STATE"], "scratch")
+        for state in (os.environ["QARGI_STATE"], scratch):
+            for cmd in ('basis store 0123456789ab "one two" --verb "release start" --target acme:0.4.0', 'basis scratch 0123456789ab "one two"',
+                        'basis store %s "one two" --verb "release start" --target acme:0.4.0' % a):
+                rc, out, err = sh('printf "x\\ny\\n" | QARGI_STATE="$D" python3 -I "$QARGI_TOOL/lib/refusal.py" ' + cmd, D=state, QARGI_TOOL=ROOT, **self.MEMBER)
+                self.assertEqual(rc, 2, (cmd, err))
+                self.assertEqual(contract(err)["code"], "member-lead-verb", cmd)
+        self.assertEqual(listing(), before, "nothing was written, replaced or pruned")
+        self.assertFalse(os.path.exists(scratch))
+        rc, out, err = sh('python3 -I "$QARGI_TOOL/lib/refusal.py" basis moved "$A" "$B"', A=a, B=b, QARGI_TOOL=ROOT, **self.MEMBER)
+        self.assertEqual((rc, out.strip(), err), (0, "two", ""))
+
+    def test_a_working_directory_inside_a_run_directory_is_a_member_run(self):
+        run = os.path.join(os.environ["QARGI_STATE"], "run")
+        os.makedirs(os.path.join(run, "clone"))
+        for n in ("ability", "refs.before"):
+            with open(os.path.join(run, n), "w") as f:
+                f.write("x\n")
+        r = subprocess.run(["python3", "-I", os.path.join(LIB, "refusal.py"), "basis", "store", "0123456789ab", "one", "--verb", "release start", "--target", "acme:0.4.0"],
+                           input="x\n", stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, cwd=os.path.join(run, "clone"))
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertEqual(contract(r.stderr)["code"], "member-lead-verb")
+        self.assertFalse(os.path.exists(plans_dir()))
+
+    def test_the_writer_refuses_when_it_is_imported_too(self):
+        with mock.patch.dict(os.environ, self.MEMBER):
+            for kw in ({"verb": "release start", "target": ("acme", "0.4.0")}, {}):
+                with self.assertRaises(R.MemberRefused):
+                    R.basis_store(hashlib.sha256(b"x\n").hexdigest()[:12], [("one", "name")], "x\n", **kw)
+        self.assertFalse(os.path.exists(plans_dir()))
+
+
 def stored_scratch(d, token):
     with open(os.path.join(d, "plans", token + ".json"), encoding="utf-8") as f:
         return json.load(f)
