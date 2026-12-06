@@ -2351,14 +2351,35 @@ SKILL_VERBS["check"] = dict(PACK_VERBS["check"], desc=(
     "the shipped pack: stale skill NAME, the two hashes, and the command that takes the shipped text (qargi packs seed for an untouched older shipped "
     "copy; for an edited copy or one of your own with that name, unlink it, qargi skill remove NAME, then qargi packs seed). The lines only report: they "
     "change nothing and do not change the exit status."))
+SKILL_VERBS["lint"] = verb("Check one skill directory: the strict reader of its front matter and the review (read only)", [("DIR", "dir")],
+    [opt("--name", "the pack name the skill is meant to have (default: the directory's name); the front matter's name must equal it", "NAME")],
+    desc=("Prints the findings of the one strict reader of the front matter (lib/skill_meta.py: FAIL FILE:LINE [RULE] text, or NOTE for a key "
+          "outside the portable set, then the counts), the refusal skill-meta-invalid for the first one that fails, then the review an import gives the "
+          "directory (the front matter, the text policy, nested records, the files, scripts, URLs and network commands mentioned, secrets), and a last "
+          "line skill lint: ok or fail; it exits 1 when either fails. It reads the one directory, which it does not follow if it is a link, and changes "
+          "nothing, so a member may run it: it is the check of a skill draft's task (.qargi-drafts/skills/NAME)."),
+    examples=["qargi skill lint .qargi-drafts/skills/NAME --name NAME"])
 COMMANDS["skill"]["verbs"] = SKILL_VERBS
 TOOL_LIST = opt("--tool-list", "the server's own tool listing, saved to a file (the JSON result of MCP tools/list): the review also judges the pack's tools by it", "FILE", "file")
 TOOL_VERBS = dict(PACK_VERBS)
-TOOL_VERBS["import"] = dict(PACK_VERBS["import"], opts=PACK_VERBS["import"]["opts"] + [TOOL_LIST],
+TOOL_VERBS["import"] = dict(PACK_VERBS["import"], opts=PACK_VERBS["import"]["opts"] + [
+    TOOL_LIST,
+    opt("--registry-entry", "the registry entry the draft FILE was written for (SOURCE:NAME, as qargi discover install prints it): the entry is read again "
+        "and its server compared with the draft's endpoint", "ID", "entry"),
+    opt("--online", "with --registry-entry: let the import read the entry from its registry (research-online-needed without it)")],
     desc=(FROM_RUN_NOTE + " With --tool-list FILE a tool that the listing does not annotate readOnlyHint true, or does not name, may not be always_allow or auto unless "
           "the pack sets write_ok; a tool annotated destructiveHint true is reported. The sha256 of the listing and what it says of each tool of the "
           "pack are kept in the pack's record (tool_list) and are part of the content hash and of the plan token. qargi reads the file and never "
-          "contacts a server."))
+          "contacts a server. "
+          "With --registry-entry ID --online it takes the draft of a registry's MCP server that qargi discover install wrote, the command that "
+          "install prints: a member's run is refused, then a call without --online (research-online-needed), then a draft with vault_ids, write_ok "
+          "or a policy other than always_ask (draft-binding, draft-write-ok, draft-policy), each before any request. The entry is then read again "
+          "from its registry (the hosts of catalog/sources.json only, audited), and the draft's endpoint must be on the server the entry gives: "
+          "the scheme, the host and the port are compared, the path is printed for you to review (another server: research-entry-mismatch). The "
+          "plan binds the entry's id, version and digest, so an entry that changes before the apply makes it stale, and the record keeps the origin "
+          "registry (source, entry, id, version, remote URL, fetch time, entry digest) as read then: an edit of the draft does not change it. A "
+          "research report given with --research must be of that entry."),
+    examples=["qargi tool import x.tool.json --registry-entry mcp-registry:io.example/x --online --compatible any"])
 TOOL_VERBS["seal"] = dict(PACK_VERBS["seal"], opts=PACK_VERBS["seal"]["opts"] + [TOOL_LIST],
     desc=(PACK_VERBS["seal"]["desc"] + " --tool-list FILE judges the tools by the server's tool listing (see tool import) and replaces what the record "
           "keeps of it; without the option the record's stands, and a tool added since then counts as not listed."))
@@ -2387,7 +2408,7 @@ for _area, _names, _words in (
     ("project", "", "template show list validate profile"), ("agent", "", "list models for"), ("role", "", "list show prompt card check"),
     ("feature", "", "list"), ("marshal", "", "status check handoff"), ("upstream", "", "status review"), ("campaign", "", "show check log"),
     ("backlog", "", "graph list"), ("flow", "", "plan"), ("history", "", ""), ("suite", "", "status"), ("release", "", "plan status"), ("doctor", "", ""), ("env", "", "show check"),
-    ("instances", "", "list show"), ("skill", "", "list show effective check"), ("tool", "", "list show effective check"), ("packs", "", "load check"),
+    ("instances", "", "list show"), ("skill", "", "list show effective check lint"), ("tool", "", "list show effective check lint"), ("packs", "", "load check"),
     ("status", "", ""), ("report", "", ""), ("watch", "", ""), ("methodology", "", "list show check files deployment"),
     ("cloud", "", "list show check"), ("provider", "", "list show check addenda notes model"), ("noticed", "", "list"),
     ("team", "", "brief check contract"), ("memory", "", "lint get tiers check"), ("canon", "", "check plan audit"),
@@ -2402,6 +2423,8 @@ ACTOR_OPTS = {
     ("local", "clean"): ("--discard", "--applied", "--legacy", "--stale", "--orphans", "--yes"),   # only clean RUN: the other forms reach runs of other features
     ("marshal", "handoff"): ("--write",),                                                # a coordinator does not change who leads
     ("release", "plan"): ("--again",),                                                   # it discards a recorded cut
+    ("discover", "search"): ("--online",),                                               # it fetches from outside hosts (the research grant is the lead's)
+    ("discover", "show"): ("--online",),
 }
 ACTOR_ANY_OPTS = ("--approved", "--push")
 
@@ -2415,7 +2438,7 @@ TOPICS = {
         "before it changes anything (exit 2, \"a coordinator does not ...; the lead runs it\"): feature start, sync, merge, park and finish; every release verb but plan and status; "
         "branch prune; every verb or option that pushes; any command line with --approved; marshal claim, set, renew, release, take, takeover, finish, enable, disable, key, signers, "
         "resign and forget, and handoff --write; upgrade, install, export and import; the verbs of project, provider, packs, skill, tool, memory, canon, agent, instances, "
-        "cloud and env that change stored configuration; local close, report, clean --discard, --applied, --stale and --orphans; review save and apply.",
+        "cloud and env that change stored configuration; local close, report, clean --discard, --applied, --stale and --orphans; review save and apply; discover search and show with --online, which fetch from outside hosts.",
         "Allowed: the verbs that only read, local prepare, run, verify and clean RUN, local list, review check, feature status and verify, marshal check and status, role card, backlog list and graph, flow plan, history, suite status, plan show, "
         "lead usage, provider notes and doctor. It is narrowed by feature: local prepare needs --base feature/<the label's feature>; a local or review verb that names a run is "
         "refused when the run's base is another feature; a feature verb that names a feature is refused for another one. A coordinator may clean any run of its own feature, "

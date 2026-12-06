@@ -12,6 +12,9 @@ compatible_providers, the tool_list of a tool and the sorted list `exec` of the 
             {type: dir, source, path, fetched, baseline}                             imported from a local directory or file
             {type: authored, run, generation, tip, branch, path, requested, observed, fetched, baseline}   a member's draft taken from its run
             (`import --from-run`, lib/packs_run_draft.py): requested and observed are the member, runtime and model asked for and seen, apart
+            {type: registry, source, entry, id, version, remote_url, repository, fetched, entry_digest, draft, baseline}   a tool draft imported
+            with --registry-entry ID --online: the entry as the gate read it again (research.registry_entry), not as the draft says, so an
+            edit of the draft cannot change it; the draft's endpoint must be on the entry's server (scheme, host and port)
             {type: created} (`new`), {type: baseline, version} (`packs seed`), {type: unknown} or no field at all: a record made before origins
             were recorded is `origin unknown`; its `source` is shown as a hint and never contacted, parsed or used as a baseline until
             `update NAME --set-origin` binds it to a fetched tree
@@ -39,6 +42,10 @@ made against (or the publication had begun), back otherwise, and writes the pend
 
   packs_txn.py import KIND SOURCE --compat JSON [--name N] [--ref REF | --commit SHA] [--path SUB] [--tool-list-file F] [--research D|none]
                        [--capability CAP] [OPTIONS]
+  packs_txn.py import tool FILE --registry-entry ID --online --compat JSON [--research D|none] [--tool-list-file F] [OPTIONS]
+                                                the registry entry gate: a member's run, then no --online (research-online-needed), then the
+                                                draft rules (draft-binding, draft-write-ok, draft-policy) refuse before any request; the plan
+                                                adds the lines registry-entry, entry-version and entry-digest
   packs_txn.py seal KIND NAME [--compat JSON] [--tool-list-file F] [OPTIONS]
   packs_txn.py update KIND NAME [--ref REF | --commit SHA] [--replace-local] [--research D|none] [--capability CAP] [OPTIONS]
   packs_txn.py update KIND NAME --set-origin URL (--ref REF | --commit SHA) [--path SUB] [OPTIONS]
@@ -89,6 +96,8 @@ LABELS = [("operation", "label"), ("kind", "label"), ("name", "name"), ("origin"
           ("vault-bindings", "name"), ("policies", "name"), ("write-ok", "label"), ("research", "sha"), ("replace-local", "label")]
 # the lines a plan of an import from a run (lib/packs_run_draft.py) adds after LABELS: the run, its verified generation and the tip its apply recorded
 DRAFT_LABELS = [("run", "name"), ("generation", "name"), ("tip", "sha")]
+# the lines a plan of an import with --registry-entry adds after LABELS: the entry's id, its version and the digest of its identity as read at the gate
+REGISTRY_LABELS = [("registry-entry", "name"), ("entry-version", "name"), ("entry-digest", "sha")]
 TEMPLATE_SKILL = "---\nname: %s\ndescription: <when to use this skill, in one or two sentences>\n---\n\n# %s\n\n<the instructions the agent follows>\n"
 TEMPLATE_TOOL = {"name": "NAME", "url": "https://mcp.example.invalid/", "vault_ids": [], "tools": {"read_item": "always_allow"}}
 UNFETCHABLE = ("created", "dir", "authored")     # origin-none: nothing to fetch again
@@ -736,30 +745,41 @@ def norm_url(u):
     return re.sub(r"(\.git)?/*$", "", u.strip().lower()) if isinstance(u, str) else None
 
 
-def research_check(o, verb, name, url=None, endpoint=None):
-    """The selected report must describe this candidate: its repository is the git origin acquired, its remote URL the tool's endpoint, and
-    where it names neither, its entry is the pack's name; a report of another entry is refused before any plan. A match prints the report's
-    signals (flags), never its quote text."""
+def research_check(o, verb, name, url=None, endpoint=None, kind=None, path=None, registry=None):
+    """The selected report must describe this candidate: its repository is the git origin acquired, its remote URL names the server of the
+    tool's endpoint (scheme, host and port: research.same_origin; the report keeps no path, so the endpoint's path is printed for the owner
+    and not compared), and where it names neither, its entry is the pack's name. For a skill (kind skill, acquired from path) its entry is
+    bound too: every entry of a skills index shares its repository (research.skill_entry_moved). With --registry-entry (registry: the
+    entry read at the gate) the report is of that entry: its source and entry name. A report of another entry is refused before any plan. A match prints the report's signals (flags), never its quote text."""
     doc = getattr(o, "research_doc", None)
     if not doc:
         return
+    import research as R
     ident = doc.get("identity") if isinstance(doc.get("identity"), dict) else {}
     differs, checked = [], False
     if ident.get("repository"):
         checked = True
         if not url or norm_url(ident["repository"]) != norm_url(url):
             differs.append("repository")
+        if kind == "skill" and R.skill_entry_moved(ident, name, path):
+            differs.append("entry")
     if endpoint is not None and ident.get("remote_url"):
         checked = True
-        if norm_url(ident["remote_url"]) != norm_url(endpoint):
+        if not R.same_origin(ident["remote_url"], endpoint):
             differs.append("remote-url")
-    if not checked and ident.get("entry") != name:
+    if registry is not None and (ident.get("source"), ident.get("entry")) != (registry["source"], registry["entry"]) and "entry" not in differs:
+        differs.append("entry")
+    if not checked and registry is None and ident.get("entry") != name and "entry" not in differs:
         differs.append("entry")
     if differs:
         refuse("research-entry-mismatch", [("verb", verb), ("report", o.research[:12]), ("name", name), ("moved", ",".join(differs))], verb)
     flags = [f for f in doc.get("flags") or [] if isinstance(f, str)]
     say("research report %s: entry %s of %s; flags: %s" % (o.research[:16], esc(ident.get("entry") or "?"), esc(ident.get("source") or "?"),
                                                          esc(", ".join(flags)) if flags else "none"))
+    rest = R.endpoint_path(endpoint) if endpoint is not None and ident.get("remote_url") else ""
+    if rest:
+        say("research report %s names the server %s only: the endpoint's path %s is not compared, it is yours to review"
+            % (o.research[:16], esc(ident["remote_url"]), esc(rest)))
 
 
 def check_capability(o):
@@ -795,7 +815,8 @@ def tool_fields(path):
 def origin_fields(origin):
     o = origin if isinstance(origin, dict) else {}
     t = o.get("type") if isinstance(o.get("type"), str) else "unknown"
-    return {"origin": t, "origin_url": o.get("url") or o.get("source"), "ref": o.get("ref"), "ref_kind": o.get("ref_kind"),
+    url = o.get("remote_url") if t == "registry" else o.get("url") or o.get("source")    # a registry origin's source is the registry's id
+    return {"origin": t, "origin_url": url, "ref": o.get("ref"), "ref_kind": o.get("ref_kind"),
             "path": o.get("path") or None, "commit": o.get("commit"), "tree": o.get("tree"),
             "baseline": (o.get("baseline") or {}).get("files_sha") if isinstance(o.get("baseline"), dict) else None}
 
@@ -805,15 +826,21 @@ def origin_digest(origin):
     return None if origin is None else hashlib.sha256(canon(origin).encode()).hexdigest()[:16]
 
 
-def plan_for(opts, op, verb, g, old_exists, old, origin, research, replace_local=False, old_origin=None, draft=None):
-    """The plan of op; DRAFT ({run, generation, tip}) for an import from a run, whose plan has the lines of DRAFT_LABELS too."""
+def plan_for(opts, op, verb, g, old_exists, old, origin, research, replace_local=False, old_origin=None, draft=None, registry=None):
+    """The plan of op; DRAFT ({run, generation, tip}) for an import from a run, whose plan has the lines of DRAFT_LABELS too; REGISTRY (the
+    entry research.registry_entry read) for an import with --registry-entry, whose plan has the lines of REGISTRY_LABELS too."""
     rec = g.rec
     fields = origin_fields(origin)
     tl = rec.get("tool_list")
     extra = tool_fields(g.path) if g.kind == "tool" else {}
+    labels = None
     if draft:
         extra = dict(extra, run=draft["run"], generation=draft["generation"], tip=draft["tip"])
-    return Plan(opts, verb, g.kind, g.name, labels=LABELS + DRAFT_LABELS if draft else None, operation=op, old_approval=old if old_exists else None,
+        labels = LABELS + DRAFT_LABELS
+    if registry:
+        extra = dict(extra, registry_entry=registry["id"], entry_version=registry["version"], entry_digest=registry["digest"])
+        labels = LABELS + REGISTRY_LABELS
+    return Plan(opts, verb, g.kind, g.name, labels=labels, operation=op, old_approval=old if old_exists else None,
                 old_origin=origin_digest(old_origin), new_content=g.hash,
                 declaration=rec.get("compatible_providers"), tool_listing=tl.get("sha256", "")[:16] if isinstance(tl, dict) else None,
                 exec=rec.get("exec", []), research=research, replace_local=replace_local, **fields, **extra)
@@ -887,10 +914,99 @@ def git_origin(res, baseline):
             "path": res.get("path") or "", "tree": res.get("tree"), "fetched": res.get("fetched") or now(), "baseline": baseline}
 
 
+def registry_usage(o, kind, src, verb):
+    """The rules of --registry-entry ID before anything is read: a tool import of a draft file, ID an entry of a registry of MCP servers that
+    catalog/sources.json lists (exit 2 otherwise), and --online (research-online-needed otherwise: the gate reads the entry again)."""
+    if kind != "tool":
+        fail("--registry-entry goes with qargi tool import FILE (the draft discover install wrote)", 2)
+    if o.url_like(src) or o.ref or o.commit or o.path:
+        fail("--registry-entry takes the draft file as SOURCE, with no --ref, --commit or --path", 2)
+    import research as R
+    import research_fetch as RF
+    try:
+        sources = RF.load_sources()[0]
+        sid = R.parse_id(o.registry_entry, sources)[0]
+    except RF.SourcesError as e:
+        fail("%s: %s" % (verb, e))
+    except ValueError as e:
+        fail("--registry-entry %s: %s" % (esc(o.registry_entry), e), 2)
+    if sources[sid]["kind"] != "registry" or sources[sid].get("entry_kind") != "mcp":
+        fail("--registry-entry %s: the source %s is not a registry of MCP servers" % (esc(o.registry_entry), sid), 2)
+    if not o.online:
+        refuse("research-online-needed", [("verb", verb)], verb)
+
+
+def draft_refused(verb, code, tool):
+    """The first draft rule a tool draft breaks; a literal refusal.refuse("CODE", ...) for each code (the lint of lib/refusal.py reads them)."""
+    sys.stdout.flush()
+    pairs = [("verb", verb), ("tool", tool)]
+    if code == "draft-binding":
+        raise Stop(refusal.refuse("draft-binding", pairs))
+    if code == "draft-write-ok":
+        raise Stop(refusal.refuse("draft-write-ok", pairs))
+    raise Stop(refusal.refuse("draft-policy", pairs))
+
+
+def registry_gate(o, verb, content):
+    """The gate of --registry-entry ID, on the tool draft at content: the draft rules (lib/tool_lint.py draft_problems) before any request,
+    then the entry read again (research.registry_entry, through lib/research_fetch.py, under online_grant: the member test and the audit
+    line), and its remote URL compared with the draft's endpoint by scheme, host and port (research.same_origin; the path is printed, not
+    compared). Returns the entry; a draft rule, a refused or failed read, an entry that is not listed or another server ends the verb."""
+    import packs_origin as PO
+    import research as R
+    import research_fetch as RF
+    import tool_lint
+    ident = o.registry_entry
+    doc = C.read_tool(content)
+    broken = tool_lint.draft_problems(doc)
+    if broken:
+        name = tool_lint.tool_name(content, doc)
+        draft_refused(verb, broken[0], name if refusal.clean_text(name) else "?")
+    endpoint = tool_fields(content)["endpoint"]
+    try:
+        grant = RF.online_grant(verb, "%s entry=%s start" % (verb, ident))
+        ent = R.registry_entry(ident, grant=grant, verb=verb, transport=o.transport)
+    except PO.Refused as e:
+        sys.stdout.flush()
+        raise Stop(refuse_rule(e))
+    except (RF.StateError, RF.SourcesError) as e:
+        fail("%s: %s; nothing was planned" % (verb, e))
+    except LookupError as e:
+        fail("%s: %s; nothing was planned" % (verb, e))
+    say("registry entry %s: version %s, server %s (read now: %s; entry digest %s)"
+        % (ident, ent["version"] or "unknown", ent["remote_url"] or "none", ent["fetched"], ent["digest"][:16]))
+    if not ent["remote_url"] or not R.same_origin(ent["remote_url"], endpoint):
+        say("the draft's endpoint %s is not on the server the entry gives (%s): scheme, host and port are compared"
+            % (esc(endpoint or "none"), ent["remote_url"] or "the entry gives no remote URL"))
+        refuse("research-entry-mismatch", [("verb", verb), ("report", ent["digest"][:12]), ("name", ident), ("moved", "remote-url")], verb)
+    rest = R.endpoint_path(endpoint)
+    if rest:
+        say("the endpoint's path %s is not compared, it is yours to review (the entry gives the server only)" % esc(rest))
+    return ent
+
+
+def refuse_rule(e):
+    """Print the refusal of a rule of the network boundary that stopped the read of an entry and return its exit status. A literal
+    refusal.refuse("CODE", ...) for each code (the catalogue's lint reads them)."""
+    if e.code == "member-lead-verb":
+        return refusal.refuse("member-lead-verb", e.pairs)
+    if e.code == "research-online-needed":
+        return refusal.refuse("research-online-needed", e.pairs)
+    if e.code == "research-host-not-listed":
+        return refusal.refuse("research-host-not-listed", e.pairs)
+    if e.code == "research-address-refused":
+        return refusal.refuse("research-address-refused", e.pairs)
+    if e.code == "research-budget":
+        return refusal.refuse("research-budget", e.pairs)
+    return refusal.refuse("research-source-unreachable", e.pairs)
+
+
 def cmd_import(o):
     kind, src = o.args
     verb = "%s import" % kind
     require_lead(verb)
+    if o.registry_entry is not None:
+        registry_usage(o, kind, src, verb)       # before anything is read: the form, then --online
     compat = compat_given(o)
     research = check_research(o, verb)
     check_capability(o)
@@ -903,18 +1019,23 @@ def cmd_import(o):
         stage, res = acquire(o, verb, o.name, source=src, path=o.path)
         srcrec = src + (" path %s" % o.path if o.path else "")
     content = content_of(kind, stage, res, verb)
+    entry = registry_gate(o, verb, content) if o.registry_entry is not None else None
 
     def origin_for(base):
+        if entry is not None:            # the identity the gate read, not what the draft says: an edit of the draft cannot change it
+            return {"type": "registry", "source": entry["source"], "entry": entry["entry"], "id": entry["id"], "version": entry["version"],
+                    "remote_url": entry["remote_url"], "repository": entry["repository"], "fetched": entry["fetched"],
+                    "entry_digest": entry["digest"], "draft": os.path.abspath(src), "baseline": base}
         if res.get("type") == "git":
             return git_origin(res, base)
         return {"type": "dir", "source": os.path.abspath(src), "path": res.get("path") or "", "fetched": now(), "baseline": base}
-    return import_content(o, kind, verb, content, res, compat, research, srcrec, origin_for)
+    return import_content(o, kind, verb, content, res, compat, research, srcrec, origin_for, registry=entry)
 
 
-def import_content(o, kind, verb, content, res, compat, research, srcrec, origin_for, draft=None):
+def import_content(o, kind, verb, content, res, compat, research, srcrec, origin_for, draft=None, registry=None):
     """Review, plan and (with the token and the owner's words) store the pack at content, acquired as res says (its files and exec). origin_for
     makes the origin record from the baseline of what was acquired; draft ({run, generation, tip}) names the run an import from a run read it
-    from (lib/packs_run_draft.py), and its plan binds those too."""
+    from (lib/packs_run_draft.py), and its plan binds those too; registry, the entry the gate of --registry-entry read, is bound the same way."""
     ignored = False
     if kind == "skill" and os.path.lexists(os.path.join(content, ".pack.json")):
         ignored = True                       # qargi's own record of a library pack: not copied
@@ -932,7 +1053,7 @@ def import_content(o, kind, verb, content, res, compat, research, srcrec, origin
     base = baseline_of(files, execs)
     origin = origin_for(base)
     research_check(o, verb, name, url=res.get("url") if res.get("type") == "git" else None,
-                   endpoint=tool_fields(content)["endpoint"] if kind == "tool" else None)
+                   endpoint=tool_fields(content)["endpoint"] if kind == "tool" else None, kind=kind, path=res.get("path") or "", registry=registry)
     rec = new_record({}, source=srcrec, compatible_providers=compat, tool_list=tl, origin=origin,
                      tool_list_endpoint=tool_fields(content)["endpoint"] if tl is not None else None,
                      research={"report": research} if research else None)
@@ -952,7 +1073,7 @@ def import_content(o, kind, verb, content, res, compat, research, srcrec, origin
         if review(kind, g.path, name):
             sys.stderr.write("refused: fix the source first\n")
             raise Stop(1)
-        plan = plan_for(o, "import", verb, g, False, None, origin, research, draft=draft)
+        plan = plan_for(o, "import", verb, g, False, None, origin, research, draft=draft, registry=registry)
         plan.show()
         if not plan.gate("store it with"):
             return 0
@@ -1249,7 +1370,8 @@ def cmd_update(o):
             say("nothing to update: %s %s is at commit %s of its origin, with the same content" % (kind, name, res["commit"]))
             nothing_out(o, verb)
             return 0
-        research_check(o, verb, name, url=res["url"], endpoint=tool_fields(content)["endpoint"] if kind == "tool" else None)
+        research_check(o, verb, name, url=res["url"], endpoint=tool_fields(content)["endpoint"] if kind == "tool" else None, kind=kind,
+                       path=res.get("path") or "")
         files = res.get("files") or {}
         base = baseline_of(files, res.get("exec") or [])
         neworigin = dict(origin)
@@ -1692,11 +1814,11 @@ def cmd_outdated(o):
 
 class Opts:
     VALUED = ("packs", "state", "conf", "plan", "approved", "asked", "plan-out", "compat", "name", "ref", "commit", "path", "tool-list-file",
-              "research", "capability", "set-origin", "project", "source", "version", "hash", "verb", "detail")
+              "research", "capability", "set-origin", "project", "source", "version", "hash", "verb", "detail", "registry-entry")
     FLAGS = ("replace-local", "online", "json", "held")
 
     def __init__(self, argv):
-        self.args, self.cleanup, self.research_doc = [], [], None
+        self.args, self.cleanup, self.research_doc, self.transport = [], [], None, None
         for k in self.VALUED + self.FLAGS:
             setattr(self, k.replace("-", "_"), None)
         i = 0
@@ -1743,7 +1865,8 @@ VERBS = {"import": (cmd_import, 2), "seal": (cmd_seal, 2), "update": (cmd_update
          "recover": (cmd_recover, 0), "seed-one": (cmd_seed_one, 2), "hash": (cmd_hash, 1), "snapshot": (cmd_snapshot, 2)}
 
 
-def main(argv=None):
+def main(argv=None, transport=None):
+    """The command line. transport is for code that runs it in process (the tests: a fake that logs every request); the command line takes none."""
     argv = sys.argv[1:] if argv is None else argv
     if not argv or argv[0] not in VERBS:
         sys.stderr.write(__doc__.split("\n\n")[-2] + "\n")
@@ -1754,6 +1877,9 @@ def main(argv=None):
         if argv[0] not in ("outdated", "hash"):  # a member's run is refused before the arguments are read (outdated checks --online itself)
             require_lead(_verb_of(argv))
         o = Opts(argv[1:])
+        o.transport = transport
+        if o.registry_entry is not None and argv[0] != "import":
+            fail("--registry-entry goes with qargi tool import", 2)
         if len(o.args) != n:
             fail("%s takes %d argument(s)" % (argv[0], n), 2)
         if argv[0] in ("import", "seal", "update", "new", "snapshot") and o.args[0] not in ("skill", "tool"):

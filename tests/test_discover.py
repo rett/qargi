@@ -984,5 +984,33 @@ class LiteralPaths(unittest.TestCase):
         self.assertEqual(library, ["library:skill:demo", "library:tool:t"])
 
 
+class CoordinatorClass(unittest.TestCase):
+    """The coordinator table (lib/commands.py ACTOR_VERBS, ACTOR_OPTS) lists search and show as reads, but with --online they fetch from outside hosts,
+    which a member's guard refuses too: a coordinator label refuses them with --online and lets them through without it."""
+
+    def gate(self, argv):
+        import contextlib, io
+        sys.path.insert(0, LIB)
+        import help as H
+        saved = os.environ.get("QARGI_ACTOR")
+        os.environ["QARGI_ACTOR"] = "lead-1:coord:alpha:1"
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                return H.actor_gate(argv), err.getvalue()
+        finally:
+            if saved is None:
+                os.environ.pop("QARGI_ACTOR", None)
+            else:
+                os.environ["QARGI_ACTOR"] = saved
+
+    def test_online_is_not_a_coordinator_read(self):
+        for verb, word in (("show", ONLINE_ID), ("search", "weather")):
+            rc, err = self.gate(["discover", verb, word, "--online"])
+            self.assertEqual(rc, 2, (verb, err))
+            self.assertIn("run discover %s with --online" % verb, err)
+            self.assertEqual(self.gate(["discover", verb, word]), (0, ""), verb)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1638,6 +1638,18 @@ the plan token printed by the same command without \-\-approved.
 your go\-ahead for exactly that plan, in your words.
 .RE
 .RE
+.RS
+.TP
+.BI "lint " "DIR"
+Check one skill directory: the strict reader of its front matter and the review (read only).
+.br
+Prints the findings of the one strict reader of the front matter (lib/skill_meta.py: FAIL FILE:LINE [RULE] text, or NOTE for a key outside the portable set, then the counts), the refusal skill\-meta\-invalid for the first one that fails, then the review an import gives the directory (the front matter, the text policy, nested records, the files, scripts, URLs and network commands mentioned, secrets), and a last line skill lint: ok or fail; it exits 1 when either fails. It reads the one directory, which it does not follow if it is a link, and changes nothing, so a member may run it: it is the check of a skill draft's task (.qargi\-drafts/skills/NAME).
+.RS
+.TP
+.BI "\-\-name " "NAME"
+the pack name the skill is meant to have (default: the directory's name); the front matter's name must equal it.
+.RE
+.RE
 .TP
 .B qargi tool
 Create or import tools (MCP servers with an allowlist) and attach them by scope.
@@ -1658,7 +1670,7 @@ the providers the pack works with: runtime or family names, comma separated, or 
 .BI "import " "[SOURCE]"
 Import a pack from a directory, file or pinned git URL, after a review (a top\-level .pack.json in the source is qargi's own record: ignored, not copied).
 .br
-With \-\-from\-run RUN and no SOURCE it takes a member's draft: \-\-path .qargi\-drafts/skills/NAME (a skill) or .qargi\-drafts/tools/NAME.tool.json (a tool, with the server's tool listing beside it as NAME.tools\-list.json when the draft has one). The run must be in the lead's registry, verified, and applied by qargi review apply with its apply record done (refused otherwise, exit 1, code draft\-run\-unverified naming the state: unregistered, unverified, unapplied, started, built, stale\-generation when the series of the verified generation is not the one the apply built, moved when the branch the apply made is no longer at its tip); the run's own applied file is never read. The draft is read from the tip the apply recorded, never from a branch name or the member's clone: its listing is judged first (a symbolic link, a gitlink or another entry refuses it, import\-tree\-entry; up to 100 files and 2 MB), and every file must lie inside the run's SCOPE (import\-path\-form otherwise). A tool draft with vault_ids, write_ok or a policy other than always_ask is refused (draft\-binding, draft\-write\-ok, draft\-policy). The review, the plan and its token are those of any import; the plan also binds the run, its generation and the tip. The record's origin is authored, with the run, generation, tip, branch and path and the requested and the observed member, runtime and model kept apart (unknown where no lead\-owned record says). It prints the scratch branch to delete once the draft is stored: a draft is never merged. With \-\-tool\-list FILE a tool that the listing does not annotate readOnlyHint true, or does not name, may not be always_allow or auto unless the pack sets write_ok; a tool annotated destructiveHint true is reported. The sha256 of the listing and what it says of each tool of the pack are kept in the pack's record (tool_list) and are part of the content hash and of the plan token. qargi reads the file and never contacts a server.
+With \-\-from\-run RUN and no SOURCE it takes a member's draft: \-\-path .qargi\-drafts/skills/NAME (a skill) or .qargi\-drafts/tools/NAME.tool.json (a tool, with the server's tool listing beside it as NAME.tools\-list.json when the draft has one). The run must be in the lead's registry, verified, and applied by qargi review apply with its apply record done (refused otherwise, exit 1, code draft\-run\-unverified naming the state: unregistered, unverified, unapplied, started, built, stale\-generation when the series of the verified generation is not the one the apply built, moved when the branch the apply made is no longer at its tip); the run's own applied file is never read. The draft is read from the tip the apply recorded, never from a branch name or the member's clone: its listing is judged first (a symbolic link, a gitlink or another entry refuses it, import\-tree\-entry; up to 100 files and 2 MB), and every file must lie inside the run's SCOPE (import\-path\-form otherwise). A tool draft with vault_ids, write_ok or a policy other than always_ask is refused (draft\-binding, draft\-write\-ok, draft\-policy). The review, the plan and its token are those of any import; the plan also binds the run, its generation and the tip. The record's origin is authored, with the run, generation, tip, branch and path and the requested and the observed member, runtime and model kept apart (unknown where no lead\-owned record says). It prints the scratch branch to delete once the draft is stored: a draft is never merged. With \-\-tool\-list FILE a tool that the listing does not annotate readOnlyHint true, or does not name, may not be always_allow or auto unless the pack sets write_ok; a tool annotated destructiveHint true is reported. The sha256 of the listing and what it says of each tool of the pack are kept in the pack's record (tool_list) and are part of the content hash and of the plan token. qargi reads the file and never contacts a server. With \-\-registry\-entry ID \-\-online it takes the draft of a registry's MCP server that qargi discover install wrote, the command that install prints: a member's run is refused, then a call without \-\-online (research\-online\-needed), then a draft with vault_ids, write_ok or a policy other than always_ask (draft\-binding, draft\-write\-ok, draft\-policy), each before any request. The entry is then read again from its registry (the hosts of catalog/sources.json only, audited), and the draft's endpoint must be on the server the entry gives: the scheme, the host and the port are compared, the path is printed for you to review (another server: research\-entry\-mismatch). The plan binds the entry's id, version and digest, so an entry that changes before the apply makes it stale, and the record keeps the origin registry (source, entry, id, version, remote URL, fetch time, entry digest) as read then: an edit of the draft does not change it. A research report given with \-\-research must be of that entry.
 .RS
 .TP
 .BI "\-\-compatible " "LIST"
@@ -1698,6 +1710,16 @@ your go\-ahead for exactly that plan, in your words.
 .TP
 .BI "\-\-tool\-list " "FILE"
 the server's own tool listing, saved to a file (the JSON result of MCP tools/list): the review also judges the pack's tools by it.
+.RE
+.RS
+.TP
+.BI "\-\-registry\-entry " "ID"
+the registry entry the draft FILE was written for (SOURCE:NAME, as qargi discover install prints it): the entry is read again and its server compared with the draft's endpoint.
+.RE
+.RS
+.TP
+.B \-\-online
+with \-\-registry\-entry: let the import read the entry from its registry (research\-online\-needed without it).
 .RE
 .RE
 .RS

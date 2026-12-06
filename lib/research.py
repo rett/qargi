@@ -59,6 +59,7 @@ import secrets
 import sys
 import time
 import unicodedata
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -658,6 +659,84 @@ def parse_id(ident, sources):
     return m.group(1), m.group(2)
 
 
+# ---------------------------------------------------------------------------------------------------------------- identity at a gate
+# The one rule by which a gate (lib/packs_txn.py research_check and the registry entry gate of tool import, lib/discover.py install) judges
+# whether a remote URL that a report or a registry entry gives and a tool's endpoint name the same server: the scheme, the host and the port
+# are compared (the host in lower case, a port left out read as the scheme's own). A report keeps only the origin of a remote URL
+# (Reader.remote), so the path of an endpoint is never compared: it is the owner's to review, and the gate prints it.
+DEFAULT_PORTS = {"https": 443, "http": 80}
+
+
+def url_origin(url):
+    """(scheme, host, port) of an http or https URL, the scheme and the host in lower case and the port the URL gives or the scheme's own;
+    None for a URL that does not parse, names a user or a password, holds a blank or a control character, or has another scheme or no host."""
+    if not isinstance(url, str) or not url or any(ord(c) < 33 or ord(c) == 127 for c in url):
+        return None
+    try:
+        parts = urllib.parse.urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return None
+    scheme = parts.scheme.lower()
+    if scheme not in DEFAULT_PORTS or not parts.hostname or parts.username is not None or parts.password is not None:
+        return None
+    return scheme, parts.hostname.lower(), port if port is not None else DEFAULT_PORTS[scheme]
+
+
+def same_origin(remote, endpoint):
+    """True when the remote URL (of a report or a registry entry) and the endpoint name the same scheme, host and port."""
+    a = url_origin(remote)
+    return a is not None and a == url_origin(endpoint)
+
+
+def endpoint_path(endpoint):
+    """The part of an endpoint after its origin (its path and query), "" when there is none: what the owner reviews, never compared."""
+    try:
+        parts = urllib.parse.urlsplit(endpoint)
+    except (TypeError, ValueError, AttributeError):
+        return ""
+    rest = parts.path if parts.path not in ("", "/") else ""
+    return rest + ("?" + parts.query if parts.query else "")
+
+
+def pack_slug(name):
+    """The pack name an entry is installed under: lower-case letters, digits and hyphens, at most 40."""
+    return re.sub(r"[^a-z0-9-]+", "-", name.lower()).strip("-")[:40].strip("-") or "pack"
+
+
+def index_path(src, name):
+    """The path of an entry of a skills index in its repository: the directory its listing page lists (the part of the page's path after
+    /contents/, the listing the forge-listing parser reads), then the entry's name."""
+    path = urllib.parse.urlsplit(src["urls"].get("entry", "")).path
+    _, sep, rest = path.partition("/contents/")
+    rest = urllib.parse.unquote(rest).strip("/")
+    return "%s/%s" % (rest, name) if sep and rest else name
+
+
+def entry_names_pack(entry, name):
+    """True when an entry name is the pack name: its last part (after the last /) in lower case, or its pack slug."""
+    return isinstance(entry, str) and bool(entry) and name in (entry.split("/")[-1].lower(), pack_slug(entry))
+
+
+def skill_entry_moved(ident, name, path, sources=None):
+    """False when the report identity ident describes the skill acquired from path of the report's repository under the pack name: every
+    entry of a skills index shares that repository, so the entry decides. An entry of a skills index of catalog/sources.json must have that
+    path in the repository (index_path); an entry of any other source must name the pack (entry_names_pack). True otherwise, and for a report
+    that names no entry."""
+    entry = ident.get("entry") if isinstance(ident.get("entry"), str) else ""
+    if not entry:
+        return True
+    if sources is None:
+        try:
+            sources = RF.load_sources()[0]
+        except RF.SourcesError:
+            sources = {}
+    src = sources.get(ident.get("source")) if isinstance(ident.get("source"), str) else None
+    if src is not None and src.get("kind") == "skills-index":
+        return (path or "").strip("/") != index_path(src, entry)
+    return not entry_names_pack(entry, name)
+
+
 def forge_sources(sources, repository):
     """(repository source id, advisories source id, owner, repo) for a repository URL on a forge a source lists, else None."""
     if not repository:
@@ -839,6 +918,46 @@ def research(ident, *, grant=None, verb=VERB, transport=None, budget=None, refre
     elif run.refusal:
         stop = run.refusal
     return doc, stop
+
+
+def registry_entry(ident, *, grant, verb, transport=None, budget=None, now=None, sources=None):
+    """The identity of the entry ID of a registry, read again at a gate (tool import --registry-entry): its source's entry page fetched now
+    (not from the cache) by the Run of this module, so through lib/research_fetch.py, under grant (online_grant: the member test and the audit
+    line). Returns {source, entry, id, version, repository, remote_url, needs_secret, fetched, digest, requests}: typed values only, each
+    checked against its pattern again (None when it does not match), remote_url the origin the parser kept; digest is the sha256 of the
+    canonical identity (source, entry, version, repository, remote_url, needs_secret), not of the page, which lists other entries too.
+    ValueError for an ID that is not one of a registry; Refused as research() is when the page cannot be had (the rule, the budget, or
+    research-source-unreachable); LookupError when the registry does not list the entry. One audit line closes the read."""
+    RF.require_grant(grant, verb)
+    if sources is None:
+        sources, terms = RF.load_sources()
+    else:
+        sources, terms = sources
+    sid, name = parse_id(ident, sources)
+    if sources[sid]["kind"] != "registry" or sources[sid].get("entry_kind") != "mcp":
+        raise ValueError("%s is not an entry of a registry of MCP servers (research.py sources lists the sources)" % ident)
+    now = int(time.time()) if now is None else int(now)
+    run = Run(sources, terms, verb=verb, grant=grant, transport=transport, budget=budget, refresh=True, now=now)
+    check_state()
+    try:
+        status, result, rec = run.page(sid, "entry", run.fetcher.url(sid, "entry", name=name))
+    finally:
+        PE.audit("research", "%s entry=%s read again sources=%s requests=%d" % (verb, ident, sid, run.fetcher.budget.made))
+    if status != "ok":
+        if run.refusal:
+            raise PO.Refused(*run.refusal)
+        if run.stopped:
+            raise PO.Refused("research-budget", [("verb", verb), ("limit", run.stopped), ("sections", "identity")])
+        raise PO.Refused("research-source-unreachable", [("verb", verb), ("source", sid), ("sections", "identity")])
+    matches = [e for e in result.get("entries", []) if isinstance(e, dict) and e.get("name") == name]
+    if not matches:
+        raise LookupError("the source %s lists no entry %s" % (sid, name))
+    ent = next((e for e in matches if e.get("latest") is True), matches[0])
+    values = {"source": sid, "entry": name, "version": ident_ok(ent.get("version"), VERSION_RE),
+              "repository": ident_ok(ent.get("repository"), REPOSITORY_RE), "remote_url": ident_ok(ent.get("remote_url"), ORIGIN_RE),
+              "needs_secret": ent.get("needs_secret") if isinstance(ent.get("needs_secret"), bool) else None}
+    return dict(values, id=ident, fetched=rec.get("fetched") or PE.now(now), digest=hashlib.sha256(canonical(values)).hexdigest(),
+                requests=run.fetcher.budget.made)
 
 
 # ---------------------------------------------------------------------------------------------------------------- output

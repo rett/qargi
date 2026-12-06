@@ -82,6 +82,37 @@ out=$(QARGI_MEMBER_RUN=1 QARGI_STATE=$T/member-state QARGI_CONF=$T/member-conf $
 $DA tool lint "$T/lint/probe.tool.json" "$T/lint/bind.tool.json" >/dev/null 2>&1; [ $? = 2 ] && ok "tool lint takes one FILE" || no "lint two files"
 $DA skill seal x --draft >/dev/null 2>&1; [ $? = 2 ] && ok "--draft goes with tool lint only" || no "--draft elsewhere"
 
+# --- qargi skill lint DIR [--name NAME]: the strict reader and the review, read only, open to a member
+mkdir -p "$T/lint/skills/good" "$T/lint/skills/typed" "$T/lint/skills/secret"
+printf -- '---\nname: good\ndescription: Use when a test checks a skill draft with the lint.\n---\n\n# good\n\nSteps.\n' > "$T/lint/skills/good/SKILL.md"
+printf -- '---\nname: typed\ndescription: Use when a test checks a skill draft with the lint.\nlicense: yes\n---\n\n# typed\n' > "$T/lint/skills/typed/SKILL.md"
+printf -- '---\nname: secret\ndescription: Use when a test checks a skill draft with the lint.\n---\n\n# secret\n' > "$T/lint/skills/secret/SKILL.md"
+printf 'key sk-ant-%s\n' abcdefghijklmnopqrstuvwxyz > "$T/lint/skills/secret/notes.md"
+out=$($DA skill lint "$T/lint/skills/good" 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q '^skill good: 0 fail, 0 note$' <<<"$out" && grep -q '^== review$' <<<"$out" && grep -q '^files: 1, ' <<<"$out" && [ "$(tail -n 1 <<<"$out")" = "skill lint: ok" ]; } \
+  && ok "skill lint passes a skill the strict reader and the review accept, and prints both" || no "skill lint ok: rc=$rc $out"
+out=$($DA skill lint "$T/lint/skills/good" --name other 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q 'refused \[skill-meta-invalid\] skill lint: the front matter of skill other breaks' <<<"$out" && [ "$(tail -n 1 <<<"$out")" = "skill lint: fail" ]; } \
+  && ok "skill lint --name NAME: a front matter that names another pack fails with skill-meta-invalid" || no "skill lint name: rc=$rc $out"
+out=$($DA skill lint "$T/lint/skills/typed" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q '^FAIL SKILL.md:4 ' <<<"$out" && grep -q 'refused \[skill-meta-invalid\]' <<<"$out"; } \
+  && ok "skill lint fails a value a full reader would type, with its file and line" || no "skill lint typed: rc=$rc $out"
+out=$($DA skill lint "$T/lint/skills/secret" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q '^skill secret: 0 fail' <<<"$out" && grep -q '^FAIL: looks like a secret' <<<"$out" && ! grep -q 'skill-meta-invalid' <<<"$out"; } \
+  && ok "skill lint fails what the review fails though the strict reader passes it" || no "skill lint secret: rc=$rc $out"
+ln -s "$T/lint/skills/good" "$T/lint/skills/link"
+out=$($DA skill lint "$T/lint/skills/link" --name good 2>&1); rc=$?
+[ $rc = 1 ] && grep -q 'symbolic link' <<<"$out" && ok "skill lint does not follow a symbolic link" || no "skill lint link: rc=$rc $out"
+out=$(QARGI_MEMBER_RUN=1 QARGI_STATE=$T/member-state QARGI_CONF=$T/member-conf $DA skill lint "$T/lint/skills/good" 2>&1); rc=$?
+[ $rc = 0 ] && [ ! -e "$T/member-state" ] && [ ! -e "$T/member-conf" ] && ok "a member may run skill lint, and it makes no state or library directory" || no "member skill lint: rc=$rc $out"
+$DA skill lint "$T/lint/skills/good" "$T/lint/skills/typed" >/dev/null 2>&1; [ $? = 2 ] && ok "skill lint takes one DIR" || no "skill lint two dirs"
+# both lint verbs only read: a coordinator may run them
+for c in "skill lint $T/lint/skills/good" "tool lint $T/lint/probe.tool.json --draft"; do
+  read -ra a <<<"$c"
+  out=$(QARGI_ACTOR=lead-1:coord:alpha:1 $DA "${a[@]}" 2>&1); rc=$?
+  [ $rc = 0 ] && ok "a coordinator may run ${a[0]} lint" || no "coordinator ${a[0]} lint: rc=$rc $out"
+done
+
 # --- the runs: R1 a skill draft, R2 a tool draft with its listing, R3 three tool drafts that break a draft rule each, R4 hostile entries
 R1=$(prep sk '.qargi-drafts/skills/demo/**') || exit 1
 mkdir -p "$R1/clone/.qargi-drafts/skills/demo/scripts"; printf '%b' "$SKILL_MD" > "$R1/clone/.qargi-drafts/skills/demo/SKILL.md"

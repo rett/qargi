@@ -566,7 +566,7 @@ def main(argv=None):
         o = T.Opts(rest)
         if o.args or not run_arg or path is None:
             T.fail("import --from-run takes no SOURCE and needs --from-run RUN and --path PATH (%s)" % USAGE, 2)
-        given = [k for k in ("name", "ref", "commit", "research", "tool_list_file", "set_origin", "source") if getattr(o, k) is not None]
+        given = [k for k in ("name", "ref", "commit", "research", "tool_list_file", "set_origin", "source", "registry_entry") if getattr(o, k) is not None]
         if given:
             T.fail("import --from-run takes no --%s: the draft's path names the pack, and its tool listing is the draft's own NAME.tools-list.json"
                    % given[0].replace("_", "-"), 2)

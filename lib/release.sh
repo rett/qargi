@@ -1865,8 +1865,11 @@ case $verb in
     sargs=(start "$VER" --project "$PROJ" --date "$DATE"); [ -z "$HOTFIX" ] || sargs+=(--hotfix); [ -z "$ALLOW_EMPTY" ] || sargs+=(--allow-empty-notes)
     src=0; sout=$(bash "$0" "${sargs[@]}" 2>&1 </dev/null) || src=$?
     if [ "$src" != 0 ]; then printf '%s\n' "$sout" >&2; exit "$src"; fi
-    stok=$(sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$sout")
-    [ -n "$stok" ] || die "the plan of the start step has no token: $sout"
+    # the token of the start step is its last line when that whole line is the token line (lib/jsonplan.py token_line; release start writes
+    # no structured result), never a line found anywhere in its output, which holds what other programs printed (a git filter, a man page step)
+    stok=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import jsonplan; print(jsonplan.token_line(sys.stdin.read()) or "")' \
+      "$(dirname "$(readlink -f "$0")")" <<<"$sout") || stok=''
+    [ -n "$stok" ] || die "the plan of the start step does not end with its token line: $sout"
     b0=$(sha_of "$BASE"); msha=$(sha_of master)
     second=develop
     if [ "$KIND" = hotfix ]; then rels=$(open_release); [ "$(printf '%s' "$rels" | grep -c . || true)" != 1 ] || second=$rels; fi
@@ -1891,7 +1894,8 @@ case $verb in
     tok=$(printf '%s\n' "${tokv[@]}" | plan_token --basis "$tokl" --verb "release plan" --target "$PROJ:$VER")
     echo "cut $KIND $VER of $PROJ: one plan and one approval for the whole ceremony. Approve it once; then run each step with --plan $tok alone (the words are recorded once), and each step is refused, before anything moves, if what this plan fixed no longer holds."
     echo "1. start: create $BR from $BASE and bump the version (nothing is pushed). Its own plan:"
-    grep -v '^plan token:' <<<"$sout" | sed 's/^/     /'
+    python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import jsonplan; print(jsonplan.plan_text(sys.stdin.read(), sys.argv[2]))' \
+      "$(dirname "$(readlink -f "$0")")" "$stok" <<<"$sout" | sed 's/^/     /'
     n=2
     if [ -n "$haspush" ]; then
       echo "$n. push: push $BR to origin and open the pull request into master, so CI runs on the commit that will be released (a branch that shares no history with master is joined first). The cut covers the branch as start leaves it, and a fix that changes only these paths goes on under this approval: $fixl (docs/ and the manual pages are outside: a manual page is generated from the code). A commit that changes any other path is pushed with the push's own plan (release fix VER --push), shown and approved on its own, and the cut goes on from there. qargi release fix $VER --record journals the commits and says which of the two applies."
