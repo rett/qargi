@@ -290,7 +290,7 @@ class Render(unittest.TestCase):
         self.assertIn("guard", C.TOPICS)
         title, paras = C.TOPICS["guard"]
         text = " ".join(paras)
-        self.assertLessEqual(len(text.split()), 608)
+        self.assertLessEqual(len(text.split()), 940)
         for needle in ("QARGI_NESTED", "plan token", "OUT", "local verify", "report", "push", "quotes", "heredoc", "substitution",
                        "Wrapper options", "except for the read-only class's writes, an unknown one is judged with and without the next word", "source -p DIR NAME",
                        "($(, ${ or a backtick; not a plain $NAME)", "The install record is install.json, install.d and install.lock.", "best-effort",
@@ -413,12 +413,31 @@ class Render(unittest.TestCase):
         refused |= {v for _, v in pairs}
         refused |= set(G.ENV_LEAD)                                         # env plan and apply
         refused |= {"publish", "login", "unset", "accept"}                # release publish, cloud set|unset|login, provider accept
+        refused |= set(G.ORIGIN_VERBS)                                     # skill|tool update, and update --set-origin
+        capability = set(C.COMMANDS["capability"]["verbs"])
+        self.assertTrue(set(G.CAPABILITY_READ) - {""} < capability, "the reading verbs of capability moved")
+        refused |= capability - set(G.CAPABILITY_READ)                    # capability need, interpret, decide, brief and close, and any verb added later
         missing = sorted(v for v in refused if v not in words and v not in self.GUARD_TOPIC_EXEMPT)
         self.assertFalse(missing, "the guard topic does not name %s (add them to the topic, or to GUARD_TOPIC_EXEMPT with a reason)" % missing)
         for area in ("discover", "import", "upgrade", "release", "cloud", "local", "feature", "memory", "marshal", "provider"):
             self.assertIn(area, words, "the guard topic does not name the area %s" % area)
         for needle in ("QARGI_LEAD", "QARGI_NESTED", "journal", "plugin"):
             self.assertIn(needle, text)
+        flat = " ".join(text.split())
+        # what the guard reads as the options and verbs of the intake, as lib/guard.py names them
+        self.assertIn(G.ARCHIVE, text, "the topic does not name %s, which the guard refuses with packs check" % G.ARCHIVE)
+        self.assertIn(G.ONLINE, text)
+        self.assertEqual(sorted(G.ORIGIN_VERBS), ["set-origin", "update"])
+        self.assertIn("capability need, interpret, decide, brief and close (list and show read)", flat)
+        # the barrier of each runtime (spec 5.3): the hook, the native refusal of the verb and the sandbox, and the places and text the guard protects
+        for needle in ("A guard hook, where the adapter installs qargi __guard", "refuse a member's run themselves, on every runtime", "member-lead-verb (exit 2)", "A sandbox holds a member of a runtime that has no hook",
+                       "no network", "CONF/packs/.txn and .lock", "STATE/capabilities", "STATE/research (cache, reports, fetch log, quotes)", "STATE/packs", "STATE/backups/checkout",
+                       "never handed research quote text", "STATE/research/quotes, reports or cache", "research/fetch.log", "never for the text"):
+            self.assertIn(needle, flat)
+        for script in ("capability.py", "research.py", "research_fetch.py", "packs_origin.py", "packs_txn.py", "packs_run_draft.py", "checkout_exclude.py", "archive-plan", "archive-apply"):
+            self.assertIn(script, flat, "the topic does not name %s, which the guard refuses by name" % script)
+            if script.endswith(".py"):
+                self.assertIn(script, G.SCRIPTS)
         stale = sorted(v for v in self.GUARD_TOPIC_EXEMPT if v in words or v not in refused)
         self.assertFalse(stale, "stale exemptions: %s" % stale)
 
