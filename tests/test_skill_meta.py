@@ -149,7 +149,7 @@ class Stage(Scratch):
 class Shipped(unittest.TestCase):
     def test_every_shipped_skill_passes_and_argument_hint_is_a_note(self):
         files = shipped()
-        self.assertEqual(len(files), 21)
+        self.assertEqual(len(files), 22)
         for f in files:
             d = os.path.dirname(f)
             found = M.check(d, os.path.basename(d))
