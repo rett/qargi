@@ -55,6 +55,15 @@ class Local:
 PO.HttpsTransport = Local
 if "--kill" in opts:
     X._point = lambda n: os.kill(os.getpid(), signal.SIGKILL) if n == opts["--kill"] else None
+if "--at" in opts:                  # --at POINT --run CMD: run a command (another verb) when the transaction reaches POINT
+    import subprocess
+    before = X._point
+
+    def at(n):
+        if n == opts["--at"]:
+            subprocess.run(opts["--run"], shell=True)
+        before(n)
+    X._point = at
 if opts.get("--no-exchange"):
     def refuse_exchange(a, b):
         raise OSError(errno.EINVAL, "no exchange on this file system")
@@ -89,7 +98,7 @@ X -- import skill "$URL" --compat '["any"]' --ref main --path skills/demo > "$T/
   && ok "an import from a git origin prints the review and a 12-hex plan token" || no "git import plan (rc=$rc): $(out)"
 j=$("$DA" plan show "$tA" --json 2>&1)
 { [ "$(jq -r .verb <<<"$j")" = "skill import" ] && [ "$(jq -r '.target.object' <<<"$j")" = "skill:demo" ] \
-  && [ "$(jq -r '[.lines[].label] | join(" ")' <<<"$j")" = "operation kind name origin origin-url ref ref-kind path commit tree baseline old-approval new-content declaration tool-listing exec endpoint vault-bindings policies write-ok research replace-local" ] \
+  && [ "$(jq -r '[.lines[].label] | join(" ")' <<<"$j")" = "operation kind name origin origin-url ref ref-kind path commit tree baseline old-approval old-origin new-content declaration tool-listing exec endpoint vault-bindings policies write-ok research replace-local" ] \
   && [ "$(jq -r '.lines[] | select(.label=="commit") | .value' <<<"$j")" = "$C1" ]; } && ok "the plan is kept as a record: qargi plan show names the verb, the pack and every line" || no "plan record: $j"
 [ ! -e "$PK/skills/demo" ] && ok "planning stores nothing" || no "the plan stored the pack"
 t_of() { X -- import "$@" 2>/dev/null | tok; }
@@ -108,8 +117,8 @@ tN1=$(t_of tool "$URL" --compat '["any"]' --ref main --path tools/issues.json); 
 RD=$(python3 -I -c 'import json, os, sys
 sys.path.insert(0, sys.argv[1]); import research as R
 d = os.path.join(sys.argv[2], "research"); os.makedirs(os.path.join(d, "reports"), mode=0o700, exist_ok=True); os.chmod(d, 0o700); os.chmod(os.path.join(d, "reports"), 0o700)
-doc = {"schema": 1, "kind": R.KIND, "entry": "demo"}; doc["digest"] = R.digest_of(doc)
-p = os.path.join(d, "reports", doc["digest"] + ".json"); open(p, "w").write(json.dumps(doc)); os.chmod(p, 0o600); print(doc["digest"])' "$ROOT/lib" "$S")
+doc = {"schema": 1, "kind": R.KIND, "identity": {"source": "test", "entry": "demo", "repository": sys.argv[3]}, "flags": ["young"]}; doc["digest"] = R.digest_of(doc)
+p = os.path.join(d, "reports", doc["digest"] + ".json"); open(p, "w").write(json.dumps(doc)); os.chmod(p, 0o600); print(doc["digest"])' "$ROOT/lib" "$S" "$URL")
 tRS=$(t_of skill "$URL" --compat '["any"]' --ref main --path skills/demo --research "$RD")
 [ -n "$tRS" ] && [ "$tRS" != "$tA" ] && ok "the selected research report is covered by the token" || no "research token: $tRS $tA"
 X -- import skill "$URL" --compat '["any"]' --ref main --path skills/demo --research "$(printf '%064d' 0)" >/dev/null 2>&1 && no "an unknown research report was accepted" || ok "a research digest with no stored report is refused"
@@ -363,5 +372,50 @@ out=$(X -- update tool issues --replace-local 2>&1); rc=$?
 printf '%s\n' '{"name":"modetool","url":"https://mcp.example.net/m","tools":{"read_x":"always_ask"}}' > "$T/modetool.json"; chmod 755 "$T/modetool.json"
 tM=$("$DA" tool import "$T/modetool.json" --compatible any | tok); "$DA" tool import "$T/modetool.json" --compatible any --plan "$tM" --approved go >/dev/null 2>&1
 [ "$(stat -c %a "$PK/tools/modetool.json")" = 644 ] && ok "a tool file is stored mode 644 whatever the source's mode" || no "tool mode: $(stat -c %a "$PK/tools/modetool.json" 2>&1)"
+
+# --- 15. an update applies against one old generation; listing evidence and research describe this candidate
+# the research report must describe what was acquired: a report of another repository is refused before any plan
+RX=$(python3 -I -c 'import json, os, sys
+sys.path.insert(0, sys.argv[1]); import research as R
+doc = {"schema": 1, "kind": R.KIND, "identity": {"source": "test", "entry": "demo", "repository": "https://forge.example/other/repo.git"}, "flags": []}
+doc["digest"] = R.digest_of(doc)
+p = os.path.join(sys.argv[2], "research", "reports", doc["digest"] + ".json"); open(p, "w").write(json.dumps(doc)); os.chmod(p, 0o600); print(doc["digest"])' "$ROOT/lib" "$S")
+out=$(X -- import tool "$URL" --compat '["any"]' --ref main --path tools/issues.json --name issues3 --research "$RX" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q '\[research-entry-mismatch\]' <<<"$out" && grep -q 'differs: repository' <<<"$out" && ! grep -q '^plan token' <<<"$out"; } \
+  && ok "a research report of another repository is refused before any plan" || no "research mismatch (rc=$rc): $out"
+# the old generation and its origin are taken under the lock and must be the same after the fetch: a set-origin applied meanwhile makes it stale
+mkskill skills/demo demo "body, eighth version"; push eight >/dev/null
+X -- update skill demo --replace-local --research "$RD" > "$T/u8" 2>&1; tU=$(tok < "$T/u8")
+grep -q "^research report ${RD:0:16}: entry demo of test; flags: young" "$T/u8" && ok "a matching research report shows its signals before the review" || no "research signals: $(head -5 "$T/u8")"
+tO=$(X -- update skill demo --set-origin "$URL2" --ref main --path skills/demo | tok)
+setcmd=$(printf '%q ' python3 -I "$T/driver.py" "$ROOT/lib" "$T/repos.json" -- update skill demo --set-origin "$URL2" --ref main --path skills/demo \
+  --plan "$tO" --approved go --packs "$PK" --state "$S" --conf "$T/c")
+c8=$(rec demo .origin.commit)
+out=$(X --at acquired --run "$setcmd >/dev/null 2>&1" -- update skill demo --replace-local --research "$RD" --plan "$tU" --approved go 2>&1); rc=$?
+{ [ -n "$tU" ] && [ -n "$tO" ] && [ $rc = 1 ] && grep -q '\[plan-stale\]' <<<"$out" && grep -q 'old-origin' <<<"$out" && [ "$(rec demo .origin.url)" = "$URL2" ] \
+  && [ "$(rec demo .origin.commit)" != "" ] && [ "$c8" != "" ]; } \
+  && ok "an origin set while the update fetched makes the update stale (moved: old-origin), and the new origin stays" || no "origin moved during update (rc=$rc): $out"
+# a listing is evidence about the server it was taken from: a new endpoint drops it, and an unattended tool needs a new one
+printf '%s\n' '{"name":"lister","url":"https://mcp.example.net/a","tools":{"list_x":"always_allow"}}' > "$SRC/tools/lister.json"; push lister >/dev/null
+printf '%s\n' '{"tools":[{"name":"list_x","annotations":{"readOnlyHint":true}}]}' > "$T/lister-list.json"
+tL=$(X -- import tool "$URL" --compat '["any"]' --ref main --path tools/lister.json --tool-list-file "$T/lister-list.json" | tok)
+X -- import tool "$URL" --compat '["any"]' --ref main --path tools/lister.json --tool-list-file "$T/lister-list.json" --plan "$tL" --approved go >/dev/null 2>&1
+[ "$(trec lister .tool_list_endpoint)" = https://mcp.example.net/a ] && ok "the record keeps the endpoint its listing was taken for" || no "listing endpoint: $(cat "$PK/tools/lister.pack.json" 2>&1)"
+jq '.url = "https://mcp.example.net/b"' "$SRC/tools/lister.json" > "$T/l.json" && cp "$T/l.json" "$SRC/tools/lister.json"; push lister-b >/dev/null
+out=$(X -- update tool lister 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q '^tool listing: dropped: it was recorded for the endpoint https://mcp.example.net/a' <<<"$out" && grep -q 'tool-unlisted-unattended' <<<"$out" \
+  && ! grep -q '^plan token' <<<"$out"; } && ok "an update that moves the endpoint drops the old listing: the unattended tool is refused" || no "endpoint update (rc=$rc): $out"
+out=$(X -- update tool lister --tool-list-file "$T/lister-list.json" 2>&1)
+[ -n "$(tok <<<"$out")" ] && ok "with a listing given for the new endpoint the update plans" || no "update with a fresh listing: $out"
+jq '.url = "https://mcp.example.net/c"' "$PK/tools/lister.json" > "$T/l.json" && cp "$T/l.json" "$PK/tools/lister.json"
+out=$("$DA" tool seal lister 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q '^tool listing: dropped' <<<"$out" && grep -q 'tool-unlisted-unattended' <<<"$out"; } && ok "a seal after an endpoint edit drops the listing too" || no "endpoint seal (rc=$rc): $out"
+# a review copy kept for a long diff is shown only while it is what the plan stages
+seq 1 600 > "$SRC/skills/demo/long2.txt"; push long2 >/dev/null
+out=$(X -- update skill demo --replace-local 2>&1); tK=$(tok <<<"$out"); kept=$S/packs/staged/$tK/demo
+if [ -f "$kept/long2.txt" ]; then
+  echo forged > "$kept/long2.txt"; X -- update skill demo --replace-local >/dev/null 2>&1
+  cmp -s "$kept/long2.txt" "$SRC/skills/demo/long2.txt" && ok "a kept review copy changed since is made again from the staged tree" || no "the forged review copy was shown again"
+else no "setup: no kept review copy ($out)"; fi
 
 exit $fail

@@ -16,11 +16,12 @@ compatible_providers, the tool_list of a tool and the sorted list `exec` of the 
   baseline  {files_sha, files: {path: sha256}, exec}: the files as they were fetched; the approved files that differ from it are a local fork
   research  {report: DIGEST}: the research report selected for the import or the update
   txn       the transaction that wrote this generation of the pack
+  tool_list_endpoint  the endpoint a tool's listing was taken for: a seal or an update keeps the listing only while the endpoint is that one
 
 Every rewrite keeps the fields it does not set (a seal keeps origin and research; its exec is the list of the files it approves).
 
 Plans. A plan is one line per label (operation, kind, name, origin, origin-url, ref, ref-kind, path, commit, tree, baseline, old-approval,
-new-content, declaration, tool-listing, exec, endpoint, vault-bindings, policies, write-ok, research, replace-local); its token is the first 12
+old-origin (the digest of the origin record the pack had), new-content, declaration, tool-listing, exec, endpoint, vault-bindings, policies, write-ok, research, replace-local); its token is the first 12
 hex digits of the sha256 of those lines, kept as the plan record `qargi plan show TOKEN` prints. Identical bytes under another name, origin, ref,
 report or replace intent give another token. With --plan-out FILE (a file in a private directory of this user) the verb also writes one JSON
 object {token, verb, state} there: the structured result a caller reads the token from, never the review text. Apply needs --plan TOKEN and the
@@ -81,7 +82,7 @@ NOFOLLOW_FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 RENAME_EXCHANGE = 2
 AT_FDCWD = -100
 LABELS = [("operation", "label"), ("kind", "label"), ("name", "name"), ("origin", "label"), ("origin-url", "name"), ("ref", "ref"),
-          ("ref-kind", "label"), ("path", "path"), ("commit", "sha"), ("tree", "sha"), ("baseline", "sha"), ("old-approval", "sha"),
+          ("ref-kind", "label"), ("path", "path"), ("commit", "sha"), ("tree", "sha"), ("baseline", "sha"), ("old-approval", "sha"), ("old-origin", "sha"),
           ("new-content", "sha"), ("declaration", "name"), ("tool-listing", "sha"), ("exec", "name"), ("endpoint", "name"),
           ("vault-bindings", "name"), ("policies", "name"), ("write-ok", "label"), ("research", "sha"), ("replace-local", "label")]
 TEMPLATE_SKILL = "---\nname: %s\ndescription: <when to use this skill, in one or two sentences>\n---\n\n# %s\n\n<the instructions the agent follows>\n"
@@ -722,7 +723,38 @@ def check_research(o, verb):
         doc = None
     if doc is None:
         fail("%s: there is no stored research report %s (qargi discover research ... --online makes one); nothing was planned" % (verb, o.research))
+    o.research_doc = doc
     return o.research
+
+
+def norm_url(u):
+    return re.sub(r"(\.git)?/*$", "", u.strip().lower()) if isinstance(u, str) else None
+
+
+def research_check(o, verb, name, url=None, endpoint=None):
+    """The selected report must describe this candidate: its repository is the git origin acquired, its remote URL the tool's endpoint, and
+    where it names neither, its entry is the pack's name; a report of another entry is refused before any plan. A match prints the report's
+    signals (flags), never its quote text."""
+    doc = getattr(o, "research_doc", None)
+    if not doc:
+        return
+    ident = doc.get("identity") if isinstance(doc.get("identity"), dict) else {}
+    differs, checked = [], False
+    if ident.get("repository"):
+        checked = True
+        if not url or norm_url(ident["repository"]) != norm_url(url):
+            differs.append("repository")
+    if endpoint is not None and ident.get("remote_url"):
+        checked = True
+        if norm_url(ident["remote_url"]) != norm_url(endpoint):
+            differs.append("remote-url")
+    if not checked and ident.get("entry") != name:
+        differs.append("entry")
+    if differs:
+        refuse("research-entry-mismatch", [("verb", verb), ("report", o.research[:12]), ("name", name), ("moved", ",".join(differs))], verb)
+    flags = [f for f in doc.get("flags") or [] if isinstance(f, str)]
+    say("research report %s: entry %s of %s; flags: %s" % (o.research[:16], esc(ident.get("entry") or "?"), esc(ident.get("source") or "?"),
+                                                         esc(", ".join(flags)) if flags else "none"))
 
 
 def check_capability(o):
@@ -763,12 +795,17 @@ def origin_fields(origin):
             "baseline": (o.get("baseline") or {}).get("files_sha") if isinstance(o.get("baseline"), dict) else None}
 
 
-def plan_for(opts, op, verb, g, old_exists, old, origin, research, replace_local=False):
+def origin_digest(origin):
+    """What the plan binds of the origin a pack had before: the digest of its whole record (none for a new pack)."""
+    return None if origin is None else hashlib.sha256(canon(origin).encode()).hexdigest()[:16]
+
+
+def plan_for(opts, op, verb, g, old_exists, old, origin, research, replace_local=False, old_origin=None):
     rec = g.rec
     fields = origin_fields(origin)
     tl = rec.get("tool_list")
     extra = tool_fields(g.path) if g.kind == "tool" else {}
-    return Plan(opts, verb, g.kind, g.name, operation=op, old_approval=old if old_exists else None, new_content=g.hash,
+    return Plan(opts, verb, g.kind, g.name, operation=op, old_approval=old if old_exists else None, old_origin=origin_digest(old_origin), new_content=g.hash,
                 declaration=rec.get("compatible_providers"), tool_listing=tl.get("sha256", "")[:16] if isinstance(tl, dict) else None,
                 exec=rec.get("exec", []), research=research, replace_local=replace_local, **fields, **extra)
 
@@ -876,7 +913,10 @@ def cmd_import(o):
         origin = git_origin(res, base)
     else:
         origin = {"type": "dir", "source": os.path.abspath(src), "path": res.get("path") or "", "fetched": now(), "baseline": base}
+    research_check(o, verb, name, url=res.get("url") if res.get("type") == "git" else None,
+                   endpoint=tool_fields(content)["endpoint"] if kind == "tool" else None)
     rec = new_record({}, source=srcrec, compatible_providers=compat, tool_list=tl, origin=origin,
+                     tool_list_endpoint=tool_fields(content)["endpoint"] if tl is not None else None,
                      research={"report": research} if research else None)
     lib.lock()
     try:
@@ -938,12 +978,14 @@ def cmd_seal(o):
                      "separated by commas, or any)" % name)
             compat = json.loads(cur)
         curtl = rec.get("tool_list") if kind == "tool" else None
-        tl = tool_listing(o, p) if o.tool_list_file else curtl
+        tl, tle, dropped = listing_for(o, kind, rec, p)
         work = private_dir("qargi-packs-plan.")
         o.cleanup.append(work)
         say("== review of %s %s" % (kind, name))
+        if dropped:
+            say(dropped)
         try:
-            g = Gen(work, kind, name, p, new_record(rec, compatible_providers=compat, tool_list=tl))
+            g = Gen(work, kind, name, p, new_record(rec, compatible_providers=compat, tool_list=tl, tool_list_endpoint=tle))
         except NotPlain:
             review(kind, p, name)                     # the review of the library copy says what is not a plain file
             sys.stderr.write("refused: fix it first\n")
@@ -960,13 +1002,14 @@ def cmd_seal(o):
             say("tool listing changes: %s -> %s" % (was, tl.get("sha256", "")[:16]))
         if kind == "tool":
             tool_changes(p, g.path, curtl, tl)
-        plan = plan_for(o, "seal", verb, g, old_exists, old, rec.get("origin"), (rec.get("research") or {}).get("report") if isinstance(rec.get("research"), dict) else None)
+        plan = plan_for(o, "seal", verb, g, old_exists, old, rec.get("origin"), (rec.get("research") or {}).get("report") if isinstance(rec.get("research"), dict) else None,
+                        old_origin=rec.get("origin"))
         plan.show()
         if not plan.gate("approve this content with"):
             return 0
         it, where = start(lib, kind, name, True, old, "%s-seal" % kind, "%s %s token %s" % (name, g.hash, plan.token), o)
         try:
-            g2 = Gen(where, kind, name, p, new_record(rec, compatible_providers=compat, tool_list=tl), txn=it["id"])
+            g2 = Gen(where, kind, name, p, new_record(rec, compatible_providers=compat, tool_list=tl, tool_list_endpoint=tle), txn=it["id"])
         except NotPlain:
             refuse("plan-stale", [("verb", verb), ("moved", "new-content"), ("token", plan.token)], verb)
         if g2.hash != g.hash:
@@ -977,6 +1020,43 @@ def cmd_seal(o):
         return 0
     finally:
         lib.unlock()
+
+
+def listing_for(o, kind, rec, content):
+    """(tool_list, the endpoint it was taken for, a line saying it was dropped or ""): a listing given with --tool-list FILE is taken for the
+    content's endpoint; the record's is kept only while the endpoint is the one it was recorded for (a record that does not say is not
+    trusted), since what a server's listing says of its tools is no evidence about another server."""
+    if kind != "tool":
+        return None, None, ""
+    ep = tool_fields(content)["endpoint"]
+    if o.tool_list_file:
+        return tool_listing(o, content), ep, ""
+    tl, tle = rec.get("tool_list"), rec.get("tool_list_endpoint")
+    if tl is None:
+        return None, None, ""
+    if tle == ep:
+        return tl, tle, ""
+    return None, None, ("tool listing: dropped: it was recorded for the endpoint %s and the endpoint is %s; a tool that runs unattended needs "
+                        "a listing of this server (--tool-list FILE)" % (esc(tle or "(not recorded)"), esc(ep or "none")))
+
+
+def take_copy(lib, kind, name, where, verb):
+    """A private copy of the live pack and its record in where, read once; its approval must be present and match its content hash. The old
+    side of an update is reviewed and compared from it, never from the live library."""
+    p = lib.item(kind, name)
+    copy = os.path.join(where, name) if kind == "skill" else os.path.join(where, name + ".json")
+    try:
+        why = plain_copy(p, copy) or plain_copy_record(C.record_of(p), C.record_of(copy))
+    except OSError as e:
+        why = e.strerror or str(e)
+    if why:
+        fail("%s: the library copy of %s holds %s; nothing was changed" % (verb, name, why))
+    want = C.approved_of(copy)
+    if not want:
+        refuse("library-unapproved", [("verb", verb), ("name", name)], verb)
+    if C.content_hash(copy) != want:
+        refuse("library-drift", [("verb", verb), ("name", name)], verb)
+    return copy, record(copy), want
 
 
 def tool_changes(old_path, new_path, old_tl=None, new_tl=None):
@@ -1077,7 +1157,9 @@ def keep_staged(lib, token, path):
     """The staged tree, kept for reading at a private path until the plan expires; older ones are removed."""
     root = os.path.join(lib.state, "packs", "staged")
     os.makedirs(root, mode=0o700, exist_ok=True)
-    os.chmod(root, 0o700)
+    st = os.lstat(root)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) & 0o077:
+        fail("%s is not a private directory of this user; the review copy is not kept there" % esc(root))
     cutoff = time.time() - STAGED_DAYS * 86400
     for n in os.listdir(root):
         q = os.path.join(root, n)
@@ -1087,9 +1169,22 @@ def keep_staged(lib, token, path):
         except OSError:
             pass
     dest = os.path.join(root, token)
-    if not os.path.lexists(dest):
+    kept = os.path.join(dest, os.path.basename(path))
+    try:
+        st = os.lstat(dest)
+        same = (stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and not stat.S_IMODE(st.st_mode) & 0o077 and os.path.lexists(kept)
+                and not os.path.islink(kept) and files_of(kept) == files_of(path) and C.exec_files(kept) == C.exec_files(path)
+                and sorted(os.listdir(dest)) == [os.path.basename(path)])
+    except OSError:
+        same = False
+    if not same:                             # absent, or not what this plan stages: made again from the staged tree
+        if os.path.lexists(dest):
+            if os.path.isdir(dest) and not os.path.islink(dest):
+                shutil.rmtree(dest)
+            else:
+                os.unlink(dest)
         os.mkdir(dest, 0o700)
-        plain_copy(path, os.path.join(dest, os.path.basename(path)))
+        plain_copy(path, kept)
     return dest
 
 
@@ -1106,12 +1201,15 @@ def cmd_update(o):
     if o.path:
         fail("--path goes with --set-origin (an update keeps the path of its origin)", 2)
     lib = o.lib()
+    oldwork = private_dir("qargi-packs-old.")
+    o.cleanup.append(oldwork)
     lib.lock()                               # an unfinished transaction is completed or rolled back before the library is judged
-    try:
+    try:                                     # the old generation, its approval and its origin are taken together, under the lock
         p, rec, old, fork = update_refusals(lib, kind, name, verb, o)
+        oldp, oldrec, _ = take_copy(lib, kind, name, oldwork, verb)
     finally:
         lib.unlock()
-    origin = rec["origin"]
+    origin = oldrec["origin"]
     ref = o.ref if o.ref else (None if o.commit else origin.get("ref"))
     if not o.commit and not ref and not origin.get("ref") and origin.get("commit"):
         fail("%s: %s is pinned to commit %s; give --ref REF or --commit SHA" % (verb, name, origin["commit"]), 2)
@@ -1119,22 +1217,28 @@ def cmd_update(o):
         say("ref: %s -> %s" % (esc(origin.get("ref") or "none"), esc(o.ref)))
     stage, res = acquire(o, verb, name, url=origin["url"], ref=ref, commit=o.commit, path=origin.get("path") or "")
     content = content_of(kind, stage, res, verb)
+    _point("acquired")
     lib.lock()
     try:
-        p, rec, old, fork = update_refusals(lib, kind, name, verb, o)
-        same = files_of(content) == files_of(p) if kind == "skill" else list(files_of(content).values()) == list(files_of(p).values())
-        if res["commit"] == origin.get("commit") and same and C.exec_files(content) == C.exec_files(p):
+        p, rec, now_old, fork = update_refusals(lib, kind, name, verb, o)
+        moved = [lbl for lbl, same in (("old-approval", now_old == old), ("old-origin", canon(rec.get("origin")) == canon(origin))) if not same]
+        if moved:                            # the library moved while the origin was fetched: this is no longer the update that was planned
+            refuse("plan-stale", [("verb", verb), ("moved", ",".join(moved))], verb)
+        same = files_of(content) == files_of(oldp) if kind == "skill" else list(files_of(content).values()) == list(files_of(oldp).values())
+        if res["commit"] == origin.get("commit") and same and C.exec_files(content) == C.exec_files(oldp):
             say("nothing to update: %s %s is at commit %s of its origin, with the same content" % (kind, name, res["commit"]))
             nothing_out(o, verb)
             return 0
+        research_check(o, verb, name, url=res["url"], endpoint=tool_fields(content)["endpoint"] if kind == "tool" else None)
         files = res.get("files") or {}
         base = baseline_of(files, res.get("exec") or [])
         neworigin = dict(origin)
         neworigin.update(git_origin(res, base))
         if not o.ref and not o.commit:
             neworigin["ref"] = origin.get("ref")
-        rec2 = new_record(rec, source="%s@%s%s" % (res["url"], res["commit"], " path %s" % res["path"] if res.get("path") else ""), origin=neworigin,
-                          research={"report": research} if research else None)
+        tl, tle, dropped = listing_for(o, kind, oldrec, content)
+        rec2 = new_record(oldrec, source="%s@%s%s" % (res["url"], res["commit"], " path %s" % res["path"] if res.get("path") else ""), origin=neworigin,
+                          research={"report": research} if research else None, tool_list=tl, tool_list_endpoint=tle)
         work = private_dir("qargi-packs-plan.")
         o.cleanup.append(work)
         try:
@@ -1146,19 +1250,21 @@ def cmd_update(o):
                                                      esc(origin.get("commit") or "none"), res["commit"]))
         if fork:
             say("local changes replaced (--replace-local): %s" % ", ".join(esc(f) for f in fork))
-        changes = file_changes(kind, p, g.path)
+        changes = file_changes(kind, oldp, g.path)
         say("files:" if changes else "files: none changed")
         for ln in changes:
             say("  " + ln)
         if kind == "tool":
-            tool_changes(p, g.path, rec.get("tool_list"), g.rec.get("tool_list"))
+            if dropped:
+                say(dropped)
+            tool_changes(oldp, g.path, oldrec.get("tool_list"), g.rec.get("tool_list"))
         say("== review of the new content (new: what the review of the approved content did not say)")
-        oldtext, _ = C.review(kind, p, name=name)
+        oldtext, _ = C.review(kind, oldp, name=name)
         if review(kind, g.path, name, prefix_old=set(oldtext.split("\n"))):
             sys.stderr.write("refused: the new content fails its review; nothing was changed\n")
             raise Stop(1)
-        diff = text_diff(p, g.path, kind)
-        plan = plan_for(o, "update", verb, g, True, old, neworigin, research, replace_local=bool(o.replace_local))
+        diff = text_diff(oldp, g.path, kind)
+        plan = plan_for(o, "update", verb, g, True, old, neworigin, research, replace_local=bool(o.replace_local), old_origin=origin)
         if len(diff) > DIFF_MAX:
             where = keep_staged(lib, plan.token, g.path)
             say("diff: %d lines, more than %d: not printed; the new content is kept for reading at %s until the plan expires" % (len(diff), DIFF_MAX, esc(where)))
@@ -1192,7 +1298,7 @@ def set_origin(o, kind, name, verb):
     lib = o.lib()
     lib.lock()
     try:
-        update_refusals(lib, kind, name, verb, o, set_origin=True)
+        _, rec0, old0, _ = update_refusals(lib, kind, name, verb, o, set_origin=True)
     finally:
         lib.unlock()
     stage, res = acquire(o, verb, name, url=o.set_origin, ref=o.ref, commit=o.commit, path=o.path)
@@ -1200,6 +1306,9 @@ def set_origin(o, kind, name, verb):
     lib.lock()
     try:
         p, rec, old, _ = update_refusals(lib, kind, name, verb, o, set_origin=True)
+        moved = [lbl for lbl, same in (("old-approval", old == old0), ("old-origin", canon(rec.get("origin")) == canon(rec0.get("origin")))) if not same]
+        if moved:
+            refuse("plan-stale", [("verb", verb), ("moved", ",".join(moved))], verb)
         files = res.get("files") or {}
         base = baseline_of(files, res.get("exec") or [])
         origin = git_origin(res, base)
@@ -1219,7 +1328,8 @@ def set_origin(o, kind, name, verb):
         else:
             say("comparison: matches: the library copy is that tree; the baseline is established")
         say("content: unchanged (%s)" % old)
-        plan = plan_for(o, "set-origin", verb, g, True, old, origin, (rec.get("research") or {}).get("report") if isinstance(rec.get("research"), dict) else None)
+        plan = plan_for(o, "set-origin", verb, g, True, old, origin, (rec.get("research") or {}).get("report") if isinstance(rec.get("research"), dict) else None,
+                        old_origin=rec.get("origin"))
         plan.show()
         if not plan.gate():
             return 0
@@ -1519,7 +1629,7 @@ class Opts:
     FLAGS = ("replace-local", "online", "json", "held")
 
     def __init__(self, argv):
-        self.args, self.cleanup = [], []
+        self.args, self.cleanup, self.research_doc = [], [], None
         for k in self.VALUED + self.FLAGS:
             setattr(self, k.replace("-", "_"), None)
         i = 0

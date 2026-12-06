@@ -195,7 +195,7 @@ prov_need() { # project would field...: prov_of, then the refusals above
   for f; do pymod provider layout "$PROV" "$f" --would "$would" --project "$prj" --render-context >/dev/null || exit $?; done
 }
 case $KIND in skill|tool|packs) ;; *) usage_die "usage: packs.sh skill|tool|packs <verb> ...";; esac
-[ -z "$TOOL_LIST" ] || case $KIND:$VERB in tool:import|tool:seal) ;; *) usage_die "--tool-list FILE (the server's own tool listing) goes with qargi tool import and qargi tool seal";; esac
+[ -z "$TOOL_LIST" ] || case $KIND:$VERB in tool:import|tool:seal|tool:update) ;; *) usage_die "--tool-list FILE (the server's own tool listing) goes with qargi tool import, seal and update";; esac
 # Changing a skill needs a present person (library/SPEC.md, "Who may modify a skill"): need_plan always checks the token, so
 # no environment variable stands in for it here.
 need_token() { # expected-token; never empty, and never skipped
@@ -786,7 +786,7 @@ case "$VERB" in
     NAME=${ARGS[0]:-}; valid_slug "$NAME" || usage_die "update needs a NAME: qargi $KIND update NAME [--ref REF | --commit SHA] [--replace-local] or update NAME --set-origin URL (--ref REF | --commit SHA)"
     [ -z "$SUBPATH" ] || [ -n "$SET_ORIGIN" ] || usage_die "--path goes with --set-origin (an update keeps the path of its origin)"
     txn update "$KIND" "$NAME" ${REF:+--ref "$REF"} ${COMMIT:+--commit "$COMMIT"} ${REPLACE_LOCAL:+--replace-local} ${RESEARCH:+--research "$RESEARCH"} \
-      ${CAPABILITY:+--capability "$CAPABILITY"} ${SET_ORIGIN:+--set-origin "$SET_ORIGIN"} ${SUBPATH:+--path "$SUBPATH"}
+      ${CAPABILITY:+--capability "$CAPABILITY"} ${SET_ORIGIN:+--set-origin "$SET_ORIGIN"} ${SUBPATH:+--path "$SUBPATH"} ${TOOL_LIST:+--tool-list-file "$TOOL_LIST"}
     exit $?;;
   link|unlink)
     NAME=${ARGS[0]:-}; P=$(item_path "$KIND" "$NAME"); [ -e "$P" ] || die "no such $KIND in the library"
