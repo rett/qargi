@@ -138,15 +138,19 @@ kill "$sp"; wait "$sp" 2>/dev/null
 out=$($F finish busy 2>&1); rc=$?
 [ $rc != 0 ] && ! grep -q "another finish" <<<"$out" && [ ! -d "$INTENT/app-feature-busy.json.run" ] && ok "and once that process is gone the lock is taken over and removed at exit" || no "lock dead: rc=$rc $out"
 # --- two takers of a stale lock cannot both get it: twelve verbs find a lock whose process is gone, at the same moment; one holds it (the others find its live
-# pid and stop), and none enters while another holds it. The functions are the ones of lib/gitflow.sh (from intent_file to intent_unlock), run as they are.
+# pid and stop, or, started late, find the lock freed and take it in their turn), and none enters while another holds it. The functions are the ones of
+# lib/gitflow.sh (from intent_file to intent_unlock), run as they are; the racer only wraps proc_alive (renamed real_proc_alive in its copy) to record
+# which racer found the dead pid, and exactly one must.
 # with the opening and the checks of a lock (lib/lib.sh), which pid_lock calls
-{ sed -n '/^intent_file()/,/^intent_unlock()/p' lib/gitflow.sh
+{ sed -n '/^intent_file()/,/^intent_unlock()/p' lib/gitflow.sh | sed 's/^proc_alive()/real_proc_alive()/'
   sed -n '/^lock_check()/,/^}/p; /^lock_held()/p; /^lock_ok()/,/^}/p; /^lock_open()/,/^}/p; /^lock_open9()/p' lib/lib.sh; } > "$T/lockfns.sh"
 cat > "$T/racer.sh" <<'R'
 set -u
 die() { exit 7; }
 fail() { exit 7; }
-DA_STATE=$1; PROJ=app; . "$2"
+DA_STATE=$1; PROJ=app; DEAD=$5; STALE=$6; . "$2"
+# the racer's own evidence of a takeover: proc_alive is asked about the pid the lock holds; the racer that finds the dead pid there takes the stale lock
+proc_alive() { real_proc_alive "$@" && return 0; [ "$1" != "$DEAD" ] || echo "$$" >> "$STALE"; return 1; }
 : > "$3.up.$$"
 while [ ! -e "$3" ]; do :; done
 intent_lock race-key
@@ -154,7 +158,7 @@ intent_lock race-key
 echo "in $$" >> "$4"; sleep 0.5; echo out >> "$4"; intent_unlock
 R
 RL=$T/race/finish-intent/app-race-key.json.run; mkdir -p "$RL"; true & dead=$!; wait "$dead"; echo "$dead" > "$RL/pid"
-for _ in $(seq 12); do bash "$T/racer.sh" "$T/race" "$T/lockfns.sh" "$T/race.gate" "$T/race.log" 2>/dev/null & done
+for _ in $(seq 12); do bash "$T/racer.sh" "$T/race" "$T/lockfns.sh" "$T/race.gate" "$T/race.log" "$dead" "$T/race.stale" 2>/dev/null & done
 # all twelve racers are up and spinning on the gate before it opens (a deadline of 60 s)
 end=$((SECONDS + 60))
 until [ "$(find "$T" -maxdepth 1 -name 'race.gate.up.*' | wc -l)" -ge 12 ] || [ "$SECONDS" -ge "$end" ]; do sleep 0.05; done
@@ -163,6 +167,12 @@ nup=$(find "$T" -maxdepth 1 -name 'race.gate.up.*' | wc -l)
 [ "$nup" -ge 12 ] || no "not all twelve racers came up ($nup of 12)"
 : > "$T/race.gate"; wait
 nin=$(grep -c '^in ' "$T/race.log" 2>/dev/null); nin=${nin:-0}
-[ "$nin" = 1 ] && [ "$(grep -c '^out' "$T/race.log")" = 1 ] && ok "of twelve verbs that find the same stale lock exactly one takes it" || no "stale lock race: $(tr '\n' ' ' < "$T/race.log")"
+nout=$(grep -c '^out' "$T/race.log" 2>/dev/null); nout=${nout:-0}
+# no overlap: the log alternates in, out, in, out (never two ins before an out); a racer that started late may find the lock freed and take it normally
+alt=$(awk 'BEGIN { ok = 1; held = 0 } /^in / { if (held) ok = 0; held = 1; next } /^out/ { if (!held) ok = 0; held = 0 } END { print (ok && !held) ? "ok" : "bad" }' "$T/race.log" 2>/dev/null)
+[ "$nin" -ge 1 ] && [ "$nin" = "$nout" ] && [ "$alt" = ok ] && ok "of twelve verbs that find the same stale lock none enters while another holds it" || no "stale lock race: $(tr '\n' ' ' < "$T/race.log")"
+# exactly one racer found the dead pid in the lock and took it over, and that racer is one that entered
+nstale=$(grep -c . "$T/race.stale" 2>/dev/null); nstale=${nstale:-0}
+[ "$nstale" = 1 ] && grep -qx "in $(cat "$T/race.stale")" "$T/race.log" && ok "and exactly one of them takes over the stale lock" || no "stale lock race: $nstale racers found the dead pid ($(tr '\n' ' ' < "$T/race.stale" 2>/dev/null)); log: $(tr '\n' ' ' < "$T/race.log")"
 [ ! -d "$RL" ] || no "its lock is left behind"
 exit $fail
