@@ -1324,7 +1324,8 @@ COMMANDS = {
                               opt("--json", "print the packs as one document of kind qargi-packs-outdated: for each pack its name, kind and state, and the age of the oldest observation shown")],
                              desc=("Without PROJECT every pack of the library is reported, with it only the packs linked to a role of that project. Each pack is current, behind (the origin holds another commit than the pack's), ref gone (the "
                                    "origin no longer holds the ref), origin unreachable, origin refused, local fork (its files differ from the ones fetched at the origin), drift (its content differs from its approval), origin unknown "
-                                   "(a record made before origins were recorded: qargi skill update NAME --set-origin binds it), not checked (no online check has run, or the origin changed since it did), or has an origin with nothing "
+                                   "(a record made before origins were recorded: qargi skill update NAME --set-origin binds it), restored (a record that came back through qargi import, "
+                                   "its origin a hint only and never asked, also with --online, until --set-origin confirms one), not checked (no online check has run, or the origin changed since it did), or has an origin with nothing "
                                    "to fetch again (created here, copied from a directory, authored from a run, shipped with qargi). Offline, the last online observation is shown with its own age, and only while the pack's origin "
                                    "is still the one it was made of; it is kept in STATE/packs/origin-check.json. With --online each confirmed git origin is asked with git ls-remote (the confined acquisition: https only, public "
                                    "addresses, nothing fetched), the observations are stored and one audit line (packs-outdated) is written. Exit 0, 1 when a pack is behind, 3 when an origin could not be reached."),
@@ -2196,7 +2197,8 @@ COMMANDS = {
                  "parts and projects to import and, for each part, how to treat what already exists: merge (add what is missing), overwrite "
                  "(also replace what differs) or replace (make it match the archive, removing the rest). It then prints the plan and writes "
                  "nothing until you confirm; replaced and removed items are saved under the state directory first. The archive is treated as "
-                 "untrusted data: names and checksums are verified. Definitions are restored as files only (rebuild with provision). Memory "
+                 "untrusted data: names and checksums are verified. Definitions are restored as files only (rebuild with provision). The origin of a pack record it brings is kept as written "
+                 "and marked restored: qargi skill|tool update and packs outdated --online contact it only once --set-origin confirms one. Memory "
                  "notes go to the stores named in the project's answers. An archive's project answers never add or change models.extensions, "
                  "models.extra_runtimes, models.run_options or models.accept_no_barrier (they take a plan token and an approval: qargi provider enable, disable, accept), nor the lead's answers ci.not_gates, "
                  "methodology_accepted, review.reject_trailers, backlog.archive and backlog.section (a member's project set is refused them too); an archive may keep or drop "
@@ -2376,7 +2378,7 @@ PACK_VERBS = {
                          "transaction under the library's lock: the plan is made again from the library as it is, so an apply whose old approval moved is refused as plan-stale, and an interrupted one is completed "
                          "or rolled back by the next verb that takes the lock. Nothing is linked or rendered by it. When the origin holds the same commit and content it says so and plans nothing.\n"
                          "It refuses, before anything is fetched: a pack whose content differs from its approval (library-drift, library-unapproved); a pack with no origin to fetch (origin-none: created here, "
-                         "copied from a directory or authored from a run) or whose origin was never confirmed (origin-unconfirmed: a record made before origins were recorded, shown as origin unknown); "
+                         "copied from a directory or authored from a run) or whose origin was never confirmed (origin-unconfirmed: a record made before origins were recorded, shown as origin unknown, or one restored by qargi import, shown as restored); "
                          "a pack that qargi ships (qargi packs seed updates those); and a local fork, unless --replace-local is given (library-local-fork).\n"
                          "With --set-origin URL (and --ref REF or --commit SHA, and --path SUB where the pack lies in a subdirectory) nothing is replaced: the origin is fetched, compared with the pack, and recorded "
                          "as the pack's origin with the fetched files as its baseline; the plan says whether the pack matches that tree or is a local fork of it, and its content and approval stay as they were. "

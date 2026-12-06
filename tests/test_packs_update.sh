@@ -210,6 +210,27 @@ echo "edited here" >> "$PK/skills/legacy/SKILL.md"; tE=$("$DA" skill seal legacy
 out=$(X -- update skill legacy --set-origin "$URL" --ref main --path skills/legacy 2>&1)
 grep -q "^comparison: differs: the library copy is a local fork of that tree in SKILL.md" <<<"$out" && ok "--set-origin on a copy that differs records it as a local fork, with the files" || no "set-origin differs: $out"
 
+# --- 7b. a record restored from an archive (qargi import marks its origin restored): refused and contacted by nothing until --set-origin
+URL3=https://forge.example/acme/restored.git
+mkdir -p "$PK/skills/kept"; cp "$SRC/skills/legacy/SKILL.md" "$PK/skills/kept/"
+jq -n --arg u "$URL3" --arg c "$C4" '{kind: "skill", compatible_providers: ["any"], stored: "2026-01-01T00:00:00Z",
+  origin: {type: "git", url: $u, ref: "main", ref_kind: "branch", commit: $c, path: "skills/legacy", restored: true}}' > "$PK/skills/kept/.pack.json"
+jq --arg h "$(phash "$PK/skills/kept")" '.sha256 = $h' "$PK/skills/kept/.pack.json" > "$T/r" && cp "$T/r" "$PK/skills/kept/.pack.json"
+: > "$T/calls"; out=$(X --calls "$T/calls" -- update skill kept 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q '\[origin-unconfirmed\] skill update: the origin of pack kept is restored' <<<"$out" && [ ! -s "$T/calls" ]; } \
+  && ok "an update of a restored origin is refused (origin-unconfirmed, restored) and contacts nothing" || no "restored update (rc=$rc): $out"
+out=$("$DA" packs outdated 2>&1)
+grep -q "^restored skill kept: restored from an archive, not contacted until confirmed: qargi skill update kept --set-origin URL --ref REF (the archive's origin, a hint only: $URL3)$" <<<"$out" \
+  && ok "outdated calls it restored offline, with the archive's origin as a hint" || no "restored outdated: $out"
+: > "$T/calls"; out=$(X --calls "$T/calls" -- outdated --online 2>&1)
+{ grep -q "^restored skill kept: " <<<"$out" && ! grep -qF "$URL3" "$T/calls"; } && ok "outdated --online asks no request of a restored origin" || no "restored online: $out / $(cat "$T/calls")"
+out=$(X -- update skill kept --set-origin "$URL" --ref main --path skills/legacy 2>&1); tR=$(tok <<<"$out")
+{ grep -q "^was: restored$" <<<"$out" && [ -n "$tR" ]; } && ok "--set-origin plans a confirmed origin for a restored one" || no "restored set-origin plan: $out"
+X -- update skill kept --set-origin "$URL" --ref main --path skills/legacy --plan "$tR" --approved yes >/dev/null 2>&1
+{ [ "$(rec kept .origin.restored)" = null ] && [ "$(rec kept .origin.type)" = git ] && [ "$(rec kept .origin.url)" = "$URL" ] \
+  && ! "$DA" packs outdated 2>&1 | grep -q "^restored skill kept"; } && ok "the confirmed origin is no longer restored" || no "restored after set-origin: $(cat "$PK/skills/kept/.pack.json")"
+rm -rf "$PK/skills/kept"
+
 # --- 8. packs outdated: online only with --online, audited
 : > "$T/calls"; X --calls "$T/calls" -- outdated >/dev/null 2>&1; [ ! -s "$T/calls" ] && ok "outdated without --online contacts no origin" || no "offline outdated reached the origin"
 mkskill skills/demo demo "body, fifth version"; C5=$(push five)

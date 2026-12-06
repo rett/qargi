@@ -107,6 +107,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi discover install` and any discover verb given `--online` refuse a member's run themselves (`member-lead-verb`, exit 2), by the test `packs member-skills` uses, before anything is read, printed or requested, on every runtime, guard hook or not; `search`, `show` and `recommend` without `--online` stay open.
 - A session under a coordinator label (`QARGI_ACTOR`) is refused `qargi discover search` and `show` with `--online`, which fetch from outside hosts, as a member's guard refuses them: the coordinator table listed both as reads whatever their options. Without `--online` they stay open to it.
 - `qargi release plan` takes the start step's plan token only from the last line of that step's plan when the whole line is the token line, where it took every line that began `plan token:`, so a line another program printed while start staged the version (a git filter of the repository, say) could stand in the cut's plan for the start step's token. The plan it shows leaves out only that last line.
+- `qargi import` keeps the origin of each pack record it brings as written and marks it restored, so `qargi skill|tool update` refuses the pack (`origin-unconfirmed`, origin `restored`) and `qargi packs outdated` reports it as `restored`, with `--online` too, without a request, until `--set-origin` confirms an origin. An origin that came back from an archive was taken for a confirmed one and contacted.
 
 ## [0.3.20] - 2026-12-05
 

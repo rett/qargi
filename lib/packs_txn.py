@@ -1691,13 +1691,17 @@ def project_packs(lib, project):
 
 
 def local_state(lib, kind, name):
-    """(state, detail) known without the network: drift, origin unknown or none, a local fork; else None and the origin."""
+    """(state, detail) known without the network: drift, origin unknown, restored or none, a local fork; else None and the origin."""
     p = lib.item(kind, name)
     rec = record(p)
     want, have = C.approved_of(p), C.content_hash(p)
     if not want or want != have:
         return "drift", "the content is not the approved content (qargi %s check)" % kind
     t = origin_type(rec)
+    if t == "restored":     # came back through qargi import: the archive's origin is a hint, never contacted until --set-origin confirms one
+        url = rec["origin"].get("url")
+        return "restored", "restored from an archive, not contacted until confirmed: qargi %s update %s --set-origin URL --ref REF%s" % (
+            kind, name, " (the archive's origin, a hint only: %s)" % esc(url) if isinstance(url, str) and url else "")
     if t in UNCONFIRMED:
         hint = rec.get("source")
         return "origin-unknown", "confirm it with qargi %s update %s --set-origin URL --ref REF%s" % (kind, name, " (source hint: %s)" % esc(hint) if hint else "")
