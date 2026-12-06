@@ -1569,7 +1569,24 @@ def local_state(lib, kind, name):
     return None, rec["origin"]
 
 
+def observed_for(r, origin):
+    """True when the stored observation r was made of this origin: the same URL, ref and local commit (an origin set or updated since makes
+    it say nothing of the pack)."""
+    return isinstance(r, dict) and all(r.get(k) == origin.get(k) for k in ("url", "ref", "commit"))
+
+
+def age_of(when):
+    try:
+        return max(0, int(time.time() - __import__("calendar").timegm(time.strptime(when, "%Y-%m-%dT%H:%M:%SZ"))))
+    except (TypeError, ValueError):
+        return None
+
+
 def cmd_outdated(o):
+    """Each pack's state against its origin. Online (--online, audited) each confirmed git origin of the packs (of PROJECT, when it is given)
+    is asked for its ref, and each observation is kept in STATE/packs/origin-check.json with the URL, ref and local commit it was made of
+    and its own time; the others are kept as they were. Offline the last observation is shown with its age, and only while the pack's origin
+    is still the one it was made of; otherwise the pack is `not-checked`."""
     verb = "packs outdated"
     if o.online:
         require_lead(verb)
@@ -1577,7 +1594,6 @@ def cmd_outdated(o):
     path = os.path.join(lib.state, "packs", "origin-check.json")
     keys = project_packs(lib, o.project) if o.project else None
     packs = [(k, n) for k, n in library_packs(lib) if keys is None or "%s:%s" % (k, n) in keys]
-    last = {}
     try:
         with open(path, encoding="utf-8") as f:
             last = json.load(f)
@@ -1585,67 +1601,68 @@ def cmd_outdated(o):
             last = {}
     except (OSError, ValueError):
         last = {}
-    rows, rc = [], 0
-    checked = {}
+    stored = last.get("packs") if isinstance(last.get("packs"), dict) else {}
     if o.online:
         import packs_origin as PO
+        checked = {}
         for kind, name in packs:
             st, origin = local_state(lib, kind, name)
             if st is not None and st != "local-fork":
                 continue
             if st == "local-fork":
                 origin = record(lib.item(kind, name))["origin"]
+            obs = {"url": origin.get("url"), "ref": origin.get("ref"), "commit": origin.get("commit"), "checked_at": now()}
             ref = origin.get("ref")
             if not ref:
-                checked["%s:%s" % (kind, name)] = {"state": "current", "detail": "pinned to commit %s" % origin.get("commit")}
-                continue
-            try:
-                got = PO.ls_remote(origin["url"], ref, verb=verb, name=name)
-            except PO.Refused as e:
-                checked["%s:%s" % (kind, name)] = {"state": "origin-unreachable" if e.code == "origin-unreachable" else "origin-refused", "detail": e.code}
-                continue
-            except PO.OriginError as e:
-                checked["%s:%s" % (kind, name)] = {"state": "origin-unreachable", "detail": str(e)[:200]}
-                continue
-            if got["commit"] is None:
-                checked["%s:%s" % (kind, name)] = {"state": "ref-gone", "detail": "the origin holds no ref %s" % ref}
-            elif got["commit"] == origin.get("commit"):
-                checked["%s:%s" % (kind, name)] = {"state": "current", "detail": "commit %s" % got["commit"]}
+                obs.update(state="current", detail="pinned to commit %s" % origin.get("commit"))
             else:
-                checked["%s:%s" % (kind, name)] = {"state": "behind", "detail": "%s -> %s (qargi %s update %s)" % (origin.get("commit"), got["commit"], kind, name),
-                                                   "remote": got["commit"]}
-        prev = last.get("packs") if isinstance(last.get("packs"), dict) else {}
-        prev.update(checked)
-        last = {"schema": 1, "checked_at": now(), "packs": prev}
+                try:
+                    got = PO.ls_remote(origin["url"], ref, verb=verb, name=name)
+                    if got["commit"] is None:
+                        obs.update(state="ref-gone", detail="the origin holds no ref %s" % ref)
+                    elif got["commit"] == origin.get("commit"):
+                        obs.update(state="current", detail="commit %s" % got["commit"])
+                    else:
+                        obs.update(state="behind", detail="%s -> %s (qargi %s update %s)" % (origin.get("commit"), got["commit"], kind, name), remote=got["commit"])
+                except PO.Refused as e:
+                    obs.update(state="origin-unreachable" if e.code == "origin-unreachable" else "origin-refused", detail=e.code)
+                except PO.OriginError as e:
+                    obs.update(state="origin-unreachable", detail=str(e)[:200])
+            checked["%s:%s" % (kind, name)] = obs
+        stored = dict(stored)
+        stored.update(checked)
+        last = {"schema": 2, "checked_at": now(), "packs": stored}
         os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
         write_json(path, last)
         procenv.audit("packs-outdated", "online %d origin(s)%s" % (len(checked), " of %s" % o.project if o.project else ""), state=lib.state)
-    when = last.get("checked_at") if isinstance(last.get("checked_at"), str) else None
-    age = None
-    if when:
-        try:
-            age = max(0, int(time.time() - __import__("calendar").timegm(time.strptime(when, "%Y-%m-%dT%H:%M:%SZ"))))
-        except ValueError:
-            when, age = None, None
-    stored = last.get("packs") if isinstance(last.get("packs"), dict) else {}
+    rows, rc, times = [], 0, []
     for kind, name in packs:
         st, detail = local_state(lib, kind, name)
+        when = None
         if st is None:
             r = stored.get("%s:%s" % (kind, name))
-            if isinstance(r, dict) and isinstance(r.get("state"), str):
-                st, detail = r["state"], str(r.get("detail") or "")
+            if observed_for(r, detail) and isinstance(r.get("state"), str):
+                st, when = r["state"], r.get("checked_at")
+                detail = str(r.get("detail") or "")
+                if age_of(when) is not None:
+                    times.append(when)
+                    detail += " (checked %d seconds ago)" % age_of(when)
+            elif isinstance(r, dict):
+                st, detail = "not-checked", "its origin changed since the last check: qargi packs outdated --online"
             else:
                 st, detail = "not-checked", "no online check yet: qargi packs outdated --online"
         rows.append((kind, name, st, detail))
         if st == "origin-unreachable":
             rc = 3
-        elif st in ("behind",) and rc == 0:
+        elif st == "behind" and rc == 0:
             rc = 1
+    oldest = min(times) if times else None
     if o.json:
-        say(json.dumps({"schema": 1, "kind": "qargi-packs-outdated", "checked_at": when, "age_seconds": age,
+        say(json.dumps({"schema": 1, "kind": "qargi-packs-outdated", "checked_at": oldest, "age_seconds": age_of(oldest) if oldest else None,
                         "packs": [{"name": n, "pack_kind": k, "state": s, "advisories": []} for k, n, s, _ in rows]}, indent=1))
         return rc
-    say("origin check: %s" % ("last online check %s (%d seconds ago)" % (when, age) if when else "no online check has run (qargi packs outdated --online)"))
+    run = last.get("checked_at") if isinstance(last.get("checked_at"), str) else None
+    say("origin check: %s" % ("last online run %s; each result below has its own age" % run if run else "no online check has run (qargi packs outdated --online)"))
     for kind, name, st, detail in rows:
         say("%s %s %s: %s" % (st.replace("-", " "), kind, name, detail))
     if not rows:

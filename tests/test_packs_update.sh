@@ -215,7 +215,7 @@ grep -q "^comparison: differs: the library copy is a local fork of that tree in 
 mkskill skills/demo demo "body, fifth version"; C5=$(push five)
 out=$(X -- outdated --online 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q "^behind skill demo: $C4 -> $C5" <<<"$out" && tail -1 "$S/audit.log" | jq -e '.verb == "packs-outdated"' >/dev/null; } && ok "outdated --online reports a pack behind its origin (exit 1) and is audited" || no "outdated online (rc=$rc): $out"
-out=$("$DA" packs outdated 2>&1); { grep -q "^origin check: last online check .* seconds ago" <<<"$out" && grep -q "^behind skill demo" <<<"$out"; } && ok "offline, outdated shows the last result with its age" || no "outdated offline: $out"
+out=$("$DA" packs outdated 2>&1); { grep -q "^origin check: last online run " <<<"$out" && grep -q "^behind skill demo: .* (checked [0-9]* seconds ago)$" <<<"$out"; } && ok "offline, outdated shows the last result with its age" || no "outdated offline: $out"
 "$DA" packs outdated --json 2>/dev/null | jq -e . >/dev/null 2>&1 || python3 -I "$ROOT/lib/packs_txn.py" outdated --json --packs "$PK" --state "$S" > "$T/od.json"
 python3 -I "$ROOT/lib/packs_txn.py" outdated --json --packs "$PK" --state "$S" > "$T/od.json"; python3 -I "$ROOT/lib/jsonkind.py" validate qargi-packs-outdated "$T/od.json" >/dev/null 2>&1 \
   && ok "outdated --json is a qargi-packs-outdated document" || no "outdated json: $(head -c 400 "$T/od.json")"
@@ -437,5 +437,21 @@ if [ -n "$vg" ] && [ -f "$vg/scripts/run.sh" ]; then
   cmp -s "$vg/scripts/run.sh" "$T/run.approved" && ok "an edit of the library after the load does not reach the files it pointed at" || no "the load's files changed with the library"
   cp "$T/run.approved" "$PK/skills/demo/scripts/run.sh"
 fi
+
+# --- 17. outdated keeps each observation with the origin it was made of and its own time
+jq '.links += [{"pack":"tool:issues","scope":"project","project":"pa"}]' "$PK/links.json" > "$T/links.tmp" && cp "$T/links.tmp" "$PK/links.json"
+X -- outdated --online >/dev/null 2>&1
+d0=$(jq -r '.packs["skill:demo"].checked_at // empty' "$S/packs/origin-check.json")
+X -- outdated pa --online >/dev/null 2>&1
+{ [ -n "$d0" ] && [ "$(jq -r '.packs["skill:demo"].checked_at // empty' "$S/packs/origin-check.json")" = "$d0" ] \
+  && [ -n "$(jq -r '.packs["tool:issues"].checked_at // empty' "$S/packs/origin-check.json")" ] \
+  && [ "$(jq -r '.packs["skill:demo"] | [.url, .ref] | join(" ")' "$S/packs/origin-check.json")" = "$(rec demo '.origin | [.url, .ref] | join(" ")')" ]; } \
+  && ok "a check of one project's packs keeps the others' observations with their own time, each with the origin it was made of" || no "observation times: $(cat "$S/packs/origin-check.json")"
+grep -q "^behind tool issues" <<<"$("$DA" packs outdated 2>&1)" || no "setup: issues is not behind"
+tO2=$(X -- update tool issues --set-origin "$URL2" --ref main --path tools/issues.json | tok)
+X -- update tool issues --set-origin "$URL2" --ref main --path tools/issues.json --plan "$tO2" --approved go >/dev/null 2>&1
+out=$("$DA" packs outdated 2>&1)
+{ [ "$(trec issues .origin.url)" = "$URL2" ] && grep -q "^not checked tool issues: its origin changed since the last check" <<<"$out"; } \
+  && ok "after the origin changed, the old observation is not reported as the pack's state" || no "changed origin read as checked: $out"
 
 exit $fail
