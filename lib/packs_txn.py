@@ -811,9 +811,10 @@ def research_check(o, verb, name, url=None, endpoint=None, kind=None, path=None,
         differs.append("entry")
     if differs:
         refuse("research-entry-mismatch", [("verb", verb), ("report", o.research[:12]), ("name", name), ("moved", ",".join(differs))], verb)
-    flags = [f for f in doc.get("flags") or [] if isinstance(f, str)]
-    say("research report %s: entry %s of %s; flags: %s" % (o.research[:16], esc(ident.get("entry") or "?"), esc(ident.get("source") or "?"),
-                                                         esc(", ".join(flags)) if flags else "none"))
+    flags = R.review_flags(doc)          # the fixed vocabulary only: any other value is one signal, `unrecognised flags`, and no text
+    entry, source = (v if isinstance(v, str) and rx.fullmatch(v) else "?"
+                     for v, rx in ((ident.get("entry"), R.RF.PLACEHOLDERS["name"]), (ident.get("source"), R.RF.SOURCE_ID_RE)))
+    say("research report %s: entry %s of %s; flags: %s" % (o.research[:16], esc(entry), esc(source), ", ".join(flags) if flags else "none"))
     rest = R.endpoint_path(endpoint) if endpoint is not None and ident.get("remote_url") else ""
     if rest:
         say("research report %s names the server %s only: the endpoint's path %s is not compared, it is yours to review"
@@ -1479,8 +1480,13 @@ def scripts_in(path):
 
 
 def research_flags(o):
-    doc = getattr(o, "research_doc", None) or {}
-    return [f for f in doc.get("flags") or [] if isinstance(f, str)]
+    """The flags of the selected report a script review decides by: those of the research module's vocabulary, and `unrecognised flags`
+    for any other value (research.review_flags), so a report holding only text it should not still counts as flagged."""
+    doc = getattr(o, "research_doc", None)
+    if not doc:
+        return []
+    import research as R
+    return R.review_flags(doc)
 
 
 def cmd_update(o):

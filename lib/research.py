@@ -84,6 +84,7 @@ ITEMS_MAX = 200                     # entries of a listing, releases, advisories
 SECTIONS = ("maintenance", "adoption", "security", "licence")
 FLAGS = ("archived", "no-licence", "stale", "young", "single-release", "open-advisory", "look-alike", "needs-secret",
          "instruction-shaped-text", "source-unreachable")
+UNRECOGNISED_FLAGS = "unrecognised flags"    # the one signal a review shows for every value of a stored report's flags outside FLAGS
 SEVERITIES = ("low", "moderate", "high", "critical")
 ID_RE = re.compile(r"^([a-z][a-z0-9-]{1,40}):(.+)$")
 DIGEST_RE = re.compile(r"^[0-9a-f]{8,64}$")
@@ -738,6 +739,19 @@ def skill_entry_moved(ident, name, path, sources=None):
     if where is not None and (not isinstance(where, str) or (path or "").strip("/") != where.strip("/")):
         return True                     # the report names the directory of its entry: the skill comes from that one, or it is not of it
     return not entry_names_pack(entry, name)
+
+
+def review_flags(doc):
+    """The flags of a stored report as a review of a pack shows them and decides by: the values of the fixed vocabulary FLAGS, once each in
+    the report's order, then UNRECOGNISED_FLAGS when the report holds any other value (a digest names whatever a report holds, so one written
+    or edited by another hand passes load_report): every such value counts as that one signal and none of its text is shown."""
+    raw = doc.get("flags") if isinstance(doc, dict) else None
+    items = raw if isinstance(raw, list) else [] if raw is None else [raw]
+    known = []
+    for f in items:
+        if isinstance(f, str) and f in FLAGS and f not in known:
+            known.append(f)
+    return known + ([UNRECOGNISED_FLAGS] if any(not (isinstance(f, str) and f in FLAGS) for f in items) else [])
 
 
 ENTRY_KIND_OF = {"skill": "skill", "tool": "mcp"}     # the entry_kind (catalog/sources.json) of the entries a pack of that kind can be
