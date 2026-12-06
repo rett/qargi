@@ -383,6 +383,39 @@ p = os.path.join(sys.argv[2], "research", "reports", doc["digest"] + ".json"); o
 out=$(X -- import tool "$URL" --compat '["any"]' --ref main --path tools/issues.json --name issues3 --research "$RX" 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q '\[research-entry-mismatch\]' <<<"$out" && grep -q 'differs: repository' <<<"$out" && ! grep -q '^plan token' <<<"$out"; } \
   && ok "a research report of another repository is refused before any plan" || no "research mismatch (rc=$rc): $out"
+# mkrep IDENTITY: a stored research report of that identity (JSON); its digest on standard output
+mkrep() { python3 -I -c 'import json, os, sys
+sys.path.insert(0, sys.argv[1]); import research as R
+doc = {"schema": 1, "kind": R.KIND, "identity": json.loads(sys.argv[3]), "flags": []}; doc["digest"] = R.digest_of(doc)
+p = os.path.join(sys.argv[2], "research", "reports", doc["digest"] + ".json"); open(p, "w").write(json.dumps(doc)); os.chmod(p, 0o600); print(doc["digest"])' "$ROOT/lib" "$S" "$1"; }
+# a report keeps only the origin of a registry entry's remote URL: an endpoint with a path on that server is its entry (the path is shown, not
+# compared); an endpoint on another host, scheme or port is not
+RW=$(mkrep '{"source": "mcp-registry", "entry": "io.example/weather", "remote_url": "https://mcp.example.net"}')
+printf '%s\n' '{"name":"weather","url":"https://MCP.example.net:443/weather/v1","tools":{"forecast":"always_ask"}}' > "$T/weather.json"
+out=$(X -- import tool "$T/weather.json" --compat '["any"]' --research "$RW" 2>&1); rc=$?
+{ [ $rc = 0 ] && [ -n "$(tok <<<"$out")" ] && grep -q "^research report ${RW:0:16}: entry io.example/weather of mcp-registry" <<<"$out" \
+  && grep -q "the endpoint's path /weather/v1 is not compared, it is yours to review" <<<"$out"; } \
+  && ok "a report of the entry describes an endpoint with a path on the server it names: planned, the path shown" || no "path endpoint (rc=$rc): $out"
+for other in https://mcp.example.org/weather/v1 http://mcp.example.net/weather/v1 https://mcp.example.net:8443/weather/v1 https://user@mcp.example.net/weather/v1; do
+  jq --arg u "$other" '.url = $u' "$T/weather.json" > "$T/weather2.json"
+  out=$(X -- import tool "$T/weather2.json" --compat '["any"]' --research "$RW" 2>&1); rc=$?
+  { [ $rc = 1 ] && grep -q '\[research-entry-mismatch\]' <<<"$out" && grep -q 'differs: remote-url' <<<"$out" && [ -z "$(tok <<<"$out")" ]; } \
+    && ok "an endpoint of another server ($other) is not the report's entry: refused before any plan" || no "other server $other (rc=$rc): $out"
+done
+# every entry of a skills index shares its repository: the report's entry must be the skill imported (its path in the index), not only its repository
+mkskill skills/idx idx; mkdir -p "$SRC/alt/idx"; cp "$SRC/skills/idx/SKILL.md" "$SRC/alt/idx/SKILL.md"; push idx >/dev/null
+RS1=$(mkrep "$(jq -nc --arg r "$URL" '{source: "anthropic-skills", entry: "idx", repository: $r}')")
+RS2=$(mkrep "$(jq -nc --arg r "$URL" '{source: "anthropic-skills", entry: "pdf", repository: $r}')")
+RS3=$(mkrep "$(jq -nc --arg r "$URL" '{source: "test", entry: "other", repository: $r}')")
+out=$(X -- import skill "$URL" --compat '["any"]' --ref main --path skills/idx --research "$RS1" 2>&1); rc=$?
+{ [ $rc = 0 ] && [ -n "$(tok <<<"$out")" ] && grep -q "^research report ${RS1:0:16}: entry idx of anthropic-skills" <<<"$out"; } \
+  && ok "a skills index report of the entry at the path imported is accepted" || no "index entry (rc=$rc): $out"
+for c in "$RS2 skills/idx" "$RS1 alt/idx" "$RS3 skills/idx"; do
+  read -r rep sub <<<"$c"
+  out=$(X -- import skill "$URL" --compat '["any"]' --ref main --path "$sub" --research "$rep" 2>&1); rc=$?
+  { [ $rc = 1 ] && grep -q '\[research-entry-mismatch\]' <<<"$out" && grep -q 'differs: entry' <<<"$out" && [ -z "$(tok <<<"$out")" ]; } \
+    && ok "a report of another entry of the same repository is refused (report ${rep:0:8}, path $sub)" || no "skill entry ($c, rc=$rc): $out"
+done
 # the old generation and its origin are taken under the lock and must be the same after the fetch: a set-origin applied meanwhile makes it stale
 mkskill skills/demo demo "body, eighth version"; push eight >/dev/null
 X -- update skill demo --replace-local --research "$RD" > "$T/u8" 2>&1; tU=$(tok < "$T/u8")

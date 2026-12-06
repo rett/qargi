@@ -36,7 +36,7 @@ entry whose declaration the project's provider is not on, and install refuses it
 
 Code that runs main() in process may pass transport (the tests: a fake that logs every request); the command line takes none.
 """
-import errno, getpass, glob, json, os, re, shlex, shutil, stat, subprocess, sys, tempfile, time, urllib.parse
+import errno, getpass, glob, json, os, re, shlex, shutil, stat, subprocess, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import paths as P  # noqa: E402  where the data lives
@@ -342,17 +342,13 @@ def online_id(ident, srcs):
 
 
 def slug(name):
-    """The pack name an entry is installed under: lower-case letters, digits and hyphens, at most 40."""
-    return re.sub(r"[^a-z0-9-]+", "-", name.lower()).strip("-")[:40].strip("-") or "pack"
+    """The pack name an entry is installed under: lower-case letters, digits and hyphens, at most 40 (research.pack_slug)."""
+    return R.pack_slug(name)
 
 
 def index_path(src, name):
-    """The path of an entry of a skills index in its repository: the directory its listing page lists (the part of the page's path after
-    /contents/, the listing the forge-listing parser reads), then the entry's name."""
-    path = urllib.parse.urlsplit(src["urls"].get("entry", "")).path
-    _, sep, rest = path.partition("/contents/")
-    rest = urllib.parse.unquote(rest).strip("/")
-    return "%s/%s" % (rest, name) if sep and rest else name
+    """The path of an entry of a skills index in its repository (research.index_path: the import's gate binds a report to it too)."""
+    return R.index_path(src, name)
 
 
 def typed_entry(ent):
@@ -1004,18 +1000,12 @@ def research_mismatch(e, doc):
     inst = e.get("install") or {}
     moved = []
     entry = ident.get("entry") if isinstance(ident.get("entry"), str) else ""
-    if inst.get("name", e["name"]) not in (entry.split("/")[-1].lower(), slug(entry)):
+    if not R.entry_names_pack(entry, inst.get("name", e["name"])):
         moved.append("entry")
     if e["kind"] == "skill" and ident.get("repository") and inst.get("url") and norm_url(ident["repository"]) != norm_url(inst["url"]):
         moved.append("repository")
-    if e["kind"] == "mcp" and ident.get("remote_url") and inst.get("url"):
-        try:
-            u = urllib.parse.urlsplit(inst["url"])
-            origin = "%s://%s" % (u.scheme, u.netloc) if u.netloc else None
-        except ValueError:
-            origin = None
-        if not origin or norm_url(ident["remote_url"]) != norm_url(origin):
-            moved.append("remote-url")
+    if e["kind"] == "mcp" and ident.get("remote_url") and inst.get("url") and not R.same_origin(ident["remote_url"], inst["url"]):
+        moved.append("remote-url")      # the one rule of the gates: the scheme, the host and the port (research.same_origin)
     return moved
 
 

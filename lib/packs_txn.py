@@ -736,30 +736,39 @@ def norm_url(u):
     return re.sub(r"(\.git)?/*$", "", u.strip().lower()) if isinstance(u, str) else None
 
 
-def research_check(o, verb, name, url=None, endpoint=None):
-    """The selected report must describe this candidate: its repository is the git origin acquired, its remote URL the tool's endpoint, and
-    where it names neither, its entry is the pack's name; a report of another entry is refused before any plan. A match prints the report's
-    signals (flags), never its quote text."""
+def research_check(o, verb, name, url=None, endpoint=None, kind=None, path=None):
+    """The selected report must describe this candidate: its repository is the git origin acquired, its remote URL names the server of the
+    tool's endpoint (scheme, host and port: research.same_origin; the report keeps no path, so the endpoint's path is printed for the owner
+    and not compared), and where it names neither, its entry is the pack's name. For a skill (kind skill, acquired from path) its entry is
+    bound too: every entry of a skills index shares its repository (research.skill_entry_moved). A report of another entry is refused before
+    any plan. A match prints the report's signals (flags), never its quote text."""
     doc = getattr(o, "research_doc", None)
     if not doc:
         return
+    import research as R
     ident = doc.get("identity") if isinstance(doc.get("identity"), dict) else {}
     differs, checked = [], False
     if ident.get("repository"):
         checked = True
         if not url or norm_url(ident["repository"]) != norm_url(url):
             differs.append("repository")
+        if kind == "skill" and R.skill_entry_moved(ident, name, path):
+            differs.append("entry")
     if endpoint is not None and ident.get("remote_url"):
         checked = True
-        if norm_url(ident["remote_url"]) != norm_url(endpoint):
+        if not R.same_origin(ident["remote_url"], endpoint):
             differs.append("remote-url")
-    if not checked and ident.get("entry") != name:
+    if not checked and ident.get("entry") != name and "entry" not in differs:
         differs.append("entry")
     if differs:
         refuse("research-entry-mismatch", [("verb", verb), ("report", o.research[:12]), ("name", name), ("moved", ",".join(differs))], verb)
     flags = [f for f in doc.get("flags") or [] if isinstance(f, str)]
     say("research report %s: entry %s of %s; flags: %s" % (o.research[:16], esc(ident.get("entry") or "?"), esc(ident.get("source") or "?"),
                                                          esc(", ".join(flags)) if flags else "none"))
+    rest = R.endpoint_path(endpoint) if endpoint is not None and ident.get("remote_url") else ""
+    if rest:
+        say("research report %s names the server %s only: the endpoint's path %s is not compared, it is yours to review"
+            % (o.research[:16], esc(ident["remote_url"]), esc(rest)))
 
 
 def check_capability(o):
@@ -932,7 +941,7 @@ def import_content(o, kind, verb, content, res, compat, research, srcrec, origin
     base = baseline_of(files, execs)
     origin = origin_for(base)
     research_check(o, verb, name, url=res.get("url") if res.get("type") == "git" else None,
-                   endpoint=tool_fields(content)["endpoint"] if kind == "tool" else None)
+                   endpoint=tool_fields(content)["endpoint"] if kind == "tool" else None, kind=kind, path=res.get("path") or "")
     rec = new_record({}, source=srcrec, compatible_providers=compat, tool_list=tl, origin=origin,
                      tool_list_endpoint=tool_fields(content)["endpoint"] if tl is not None else None,
                      research={"report": research} if research else None)
@@ -1249,7 +1258,8 @@ def cmd_update(o):
             say("nothing to update: %s %s is at commit %s of its origin, with the same content" % (kind, name, res["commit"]))
             nothing_out(o, verb)
             return 0
-        research_check(o, verb, name, url=res["url"], endpoint=tool_fields(content)["endpoint"] if kind == "tool" else None)
+        research_check(o, verb, name, url=res["url"], endpoint=tool_fields(content)["endpoint"] if kind == "tool" else None, kind=kind,
+                       path=res.get("path") or "")
         files = res.get("files") or {}
         base = baseline_of(files, res.get("exec") or [])
         neworigin = dict(origin)
