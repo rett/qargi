@@ -1467,10 +1467,12 @@ PY
       while [ "${rel#/}" != "$rel" ]; do rel=${rel#/}; done
       [ -n "$rel" ] && printf '%s\n' "$rel"
     }
-    remove_refuse_tracked() { # SCAN: refuse when the repository tracks a member file the removal would delete
-      local files f rel
-      files=$(jq -r '.members[] | select(.file_exists) | .file' <<<"$1") || fail "the plan of the removal could not be read; nothing of $n was removed"
-      while IFS= read -r f; do
+    remove_refuse_tracked() { # SCAN: refuse when the repository tracks a member file the removal would delete: the exact name agents.json holds (file_raw), never the one the plan shows, which is cut
+      local files m f rel
+      files=$(jq -c '.members[] | select(.file_exists) | .file_raw' <<<"$1") || fail "the plan of the removal could not be read; nothing of $n was removed"
+      while IFS= read -r m; do       # one JSON string a line; read as the apply reads the name it deletes
+        [ -n "$m" ] || continue
+        f=$(jq -r . <<<"$m") || fail "the plan of the removal could not be read; nothing of $n was removed"
         rel=$(member_rel "$f") || continue
         python3 -I "$(dirname "$(readlink -f "$0")")/checkout_exclude.py" check --verb "project remove" --project "$n" "$rrepo" "$rel" || exit $?
       done <<<"$files"
