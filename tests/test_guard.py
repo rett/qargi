@@ -2195,6 +2195,30 @@ class Capabilities(HookCase):
         self.allowed(["cat %s/p/a1/record.json" % b, "ls -la to-backups/p", "find %s -type f" % b, "echo x > %s/backups-other" % self.state,
                       "mkdir -p %s/backups/other" % self.state])
 
+    def test_the_research_reports_and_cache_that_hold_quote_text_are_never_read(self):
+        """lib/research.py keeps the bounded quotes, text and all, in each report (research/reports/DIGEST.json) and in the cache of the pages (research/cache/KEY.json):
+        a read of either is a read of quote text, refused as one below research/quotes is. The fetch log beside them holds no quote and stays readable."""
+        r, out = os.path.join(self.state, "research"), os.path.join(self.t, "run/out")
+        for d, f in (("reports", "d0.json"), ("cache", "k.json")):
+            p = os.path.join(r, d, f)
+            cmds = ["cat %s" % p, "head -c 40 %s" % p, "jq . %s" % p, "python3 -m json.tool %s" % p, "grep -n text %s" % p, "cat to-research/%s/%s" % (d, f),
+                    "cat $QARGI_STATE/research/%s/%s" % (d, f), "cat < %s" % p, "cd %s/%s && cat %s" % (r, d, f), "cat %s/%s/*" % (r, d), "cat %s/%s/$X" % (r, d),
+                    "cp %s %s/x" % (p, out), "grep -r text %s/%s" % (r, d), "cp -r %s/%s %s/x" % (r, d, out), "tar cf %s/x.tar %s/%s" % (out, r, d),
+                    "bash -c 'cat %s'" % p, "echo $(cat %s)" % p, "python3 -c \"print(open('%s').read())\"" % p]
+            for c in cmds:
+                res = self.bash(c)
+                self.assertEqual(res.returncode, 2, (c, res.stderr))
+                self.assertIn("research quote text", res.stderr, c)
+            for tool, inp in (("Read", {"file_path": p}), ("Read", {"file_path": "to-research/%s/%s" % (d, f)}), ("Grep", {"pattern": "x", "path": os.path.join(r, d)}),
+                              ("Grep", {"pattern": "x", "path": p})):
+                res = self.call(tool, inp)
+                self.assertEqual(res.returncode, 2, (tool, inp, res.stderr))
+                self.assertIn("research quote text", res.stderr, (tool, inp))
+        self.allowed(["ls %s/reports %s/cache" % (r, r), "ls -la to-research/reports", "stat %s/reports/d0.json" % r, "cat %s/fetch.log" % r, "cat to-research/fetch.log",
+                      "find %s/reports -type f" % r, "cd %s/reports && ls" % r])
+        res = self.call("Read", {"file_path": os.path.join(r, "fetch.log")})
+        self.assertEqual(res.returncode, 0, res.stderr)
+
 
 class Marshal(HookCase):
     """The feature marshal is changed only by the lead: its records under $DA_STATE/features are protected, the verbs that

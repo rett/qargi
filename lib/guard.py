@@ -200,13 +200,14 @@ Signing key: the one credential a member may not even read is the lead's signing
   pushd and popd are followed like cd (a directory stack), a text scan reads `dir//key` and `dir/./key` as `dir/key`, and ln, mv and cp -s|-l
   are refused on a credentials directory (or a directory above one) as the recursive readers are, since a link made in the same command
   is a name the guard cannot resolve yet.
-Research quotes: a member is never handed research quote text, so a read below research/quotes of the state is refused as a read of the signing key is:
-  the Read tool on a file there, the Grep tool on the directory, a file there or research/ above it, and a Bash segment with a word that names such a file after
-  ~, variables, braces, globs and links are resolved (also in a `<` redirection and in the text of a -c program), a recursive reader (cp, rsync, tar, zip, ln, mv)
-  named on the quotes directory or a directory above it, a search (grep, rg, ag, find with an action) that starts at the quotes directory, below it or at
-  research/, and a word with a variable or a substitution after the quotes directory or research/. ls, stat and test of it, and cd into it, stay allowed, and
-  so does every other file of the state's research/: the reports and the cache hold the same bounded quotes inside their JSON and stay readable, so the refusal
-  covers the quote files the owner asked for, not every copy of the text. The limits of the key's reading hold here too.
+Research quotes: a member is never handed research quote text, and lib/research.py keeps it in three directories of the state's research/: quotes/ (the
+  files --quotes writes for the owner), reports/ (each report holds its bounded quotes, text and all) and cache/ (each cached page holds the quotes its parser
+  kept). A read below any of them is refused as a read of the signing key is: the Read tool on a file there, the Grep tool on one of the directories, a file
+  there or research/ above them, and a Bash segment with a word that names such a file after ~, variables, braces, globs and links are resolved (also in a `<`
+  redirection and in the text of a -c program), a recursive reader (cp, rsync, tar, zip, ln, mv) named on one of the directories or a directory above one, a
+  search (grep, rg, ag, find with an action) that starts at one of them, below one or at research/, and a word with a variable or a substitution after one of
+  them or research/. ls, stat and test of them, and cd into them, stay allowed, and so does research/fetch.log, which holds no quote. The guard holds a member
+  only: the lead's own session is not guarded here. The limits of the key's reading hold here too.
 Residual for marshal handoff: xargs in front of it is refused (its arguments come from standard input), but other ways to build a command line the
 guard does not parse (a shell loop that reads a file, `parallel`, a script written earlier) are not seen; the redirect form `... < args` into a
 loop is accepted as residual, and `qargi local verify` and the lead's review of the output are what catch a note written by a member.
@@ -4283,46 +4284,50 @@ def has_key_file(d):
         return False
 
 
-# --- the research quote text: a member is never handed it, so a read below STATE/research/quotes is refused as a read of the key is
+# --- the research quote text: a member is never handed it, so a read below STATE/research/quotes, reports or cache (lib/research.py keeps quote text in all
+# three) is refused as a read of the key is
 
 _QUOTE_DIRS = []
 
 
 class Quoted(str):
-    """What key_named gives back for a word that reads the research quote text (STATE/research/quotes) and not the signing key: the word, marked for its own reason."""
+    """What key_named gives back for a word that reads the research quote text (STATE/research/quotes, reports or cache) and not the signing key: the word, marked for
+    its own reason."""
 
 
 def quote_dirs():
-    """The research/quotes directories of the state (real paths), found like the other state directories (once per call of the hook)."""
+    """The directories of the state that hold research quote text (real paths): research/quotes (the files --quotes writes), research/reports (each report keeps its
+    bounded quotes, text and all) and research/cache (each cached page keeps the quotes its parser kept), found like the other state directories (once per call)."""
     if not _QUOTE_DIRS:
-        _QUOTE_DIRS.append(state_sub(os.path.join("research", "quotes")))
+        _QUOTE_DIRS.append(set().union(*(state_sub(os.path.join("research", d)) for d in ("quotes", "reports", "cache"))))
     return _QUOTE_DIRS[0]
 
 
 def is_quote(full):
-    """True when the real path full lies below a quotes directory (the directory itself is no quote: ls and cd stay allowed)."""
+    """True when the real path full lies below a directory that holds quote text (the directory itself is no quote: ls and cd stay allowed)."""
     return any(full != q and inside(full, q) for q in quote_dirs())
 
 
 def holds_quote(full):
-    """True when the real path full is a quotes directory that is there, or a directory above one: a recursive reader named on it carries the quotes along."""
+    """True when the real path full is a directory that holds quote text and is there, or a directory above one: a recursive reader named on it carries the quotes
+    along."""
     return any(inside(q, full) and os.path.isdir(q) for q in quote_dirs())
 
 
 def below_quote(full):
-    """True when a search that walks down from the real path full reaches the quotes: the quotes directory, a directory below it, or research/ that holds it (a search
-    that starts higher, at the state or the home directory, is a search of everything else, as for the key)."""
+    """True when a search that walks down from the real path full reaches quote text: a directory that holds it, a directory below one, or research/ that holds them
+    (a search that starts higher, at the state or the home directory, is a search of everything else, as for the key)."""
     return any(inside(full, q) or full == os.path.dirname(q) for q in quote_dirs())
 
 
 def near_quote(real):
-    """near_key for the quotes: every plain entry of a quotes directory, of a directory below one or of a directory above one."""
+    """near_key for the quotes: every plain entry of a directory that holds quote text, of a directory below one or of a directory above one."""
     return any(inside(real, q) or inside(q, real) for q in quote_dirs())
 
 
 def quote_refusal_text(prog, word, tool=None):
-    return OwnReason("%s on %s would read research quote text (research/quotes of the state), or names a path there the guard cannot read to the end; a member is never "
-                     "handed quote text: read the research report's signals and counts instead, and report in your task output what you need from a quote"
+    return OwnReason("%s on %s would read research quote text (research/quotes, reports or cache of the state), or names a path there the guard cannot read to the end; "
+                     "a member is never handed quote text: report in your task output what you need from the research, and the lead gives you its signals and counts"
                      % (tool or prog or "a redirection", word))
 
 
