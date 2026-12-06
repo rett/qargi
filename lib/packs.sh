@@ -97,6 +97,8 @@ while [ $# -gt 0 ]; do
     *) ARGS+=("$1"); shift;;
   esac
 done
+# the owner's words are words: blanks alone are none
+[ -z "$APPROVED" ] || [ -n "${APPROVED//[[:space:]]/}" ] || usage_die "--approved needs the owner's words; blanks are none (nothing was changed)"
 export PLAN_ARG ASKED
 if [ "$KIND:$VERB" = packs:member-skills ]; then
   [ "${#ARGS[@]}" = 1 ] || usage_die "qargi packs member-skills PROJECT [--enable|--disable] [--plan TOKEN --approved WORDS]"
@@ -168,8 +170,15 @@ txn() {
 lib_lock() {
   [ ! -L "$PACKS/.lock" ] || fail "$PACKS/.lock is a symbolic link; nothing was changed"
   exec 7>>"$PACKS/.lock" || fail "cannot open the lock file $PACKS/.lock"
+  lock_ok 7 "$PACKS/.lock"
   flock 7 || fail "cannot lock $PACKS/.lock"
   python3 -I "$TXNPY" recover --held --packs "$PACKS" --state "$DA_STATE" --conf "$DA_CONF" || exit $?
+}
+# lock_ok FD PATH: the lock opened on FD (for appending: an open never truncates it) is a regular file of this user with one name, else the verb ends
+lock_ok() {
+  local st; st=$(stat -L -c '%F|%u|%h' "/proc/self/fd/$1" 2>/dev/null) || fail "cannot read the lock $2; nothing was done"
+  case $st in "regular file|$(id -u)|1"|"regular empty file|$(id -u)|1") ;;
+    *) fail "the lock $2 is not a regular file of this user with one name; nothing was done";; esac
 }
 phash() { python3 -I "$CHECKPY" hash "$1"; }   # the content hash of a library pack, as its record binds it (lib/packs_check.py)
 
@@ -344,7 +353,8 @@ rn_lock() { # project: exclusive lock for plan+swap on render/.PROJECT.lock; the
   RN_LK=$RTOP/.$1.lock
   while :; do
     [ ! -L "$RN_LK" ] || rm -f "$RN_LK"
-    exec 9>"$RN_LK" || die "cannot open the lock file $RN_LK"
+    exec 9>>"$RN_LK" || die "cannot open the lock file $RN_LK"
+    lock_ok 9 "$RN_LK"
     flock 9 || die "cannot lock $RN_LK"
     [ /proc/self/fd/9 -ef "$RN_LK" ] && break
   done
@@ -459,7 +469,9 @@ ac_main() { # verb: accept|unaccept
   else PROV=$(project_provider "$prj" local 2>/dev/null) || PROV=''; fi
   AUPY=$(dirname "$(readlink -f "$0")")/packs_audit.py; ACC=$PACKS/accepted.json
   RN_W=$(mktemp -d); RN_LK=''; trap rn_cleanup EXIT
-  exec 8>"$ACC.lock" || die "cannot open the lock file $ACC.lock"
+  [ ! -L "$ACC.lock" ] || fail "the lock $ACC.lock is a symbolic link; nothing was done"
+  exec 8>>"$ACC.lock" || die "cannot open the lock file $ACC.lock"
+  lock_ok 8 "$ACC.lock"
   flock 8 || die "cannot lock $ACC.lock"
   if [ "$1" = accept ]; then
     rn_inputs "$prj" "$RN_W/cc.json"

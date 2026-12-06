@@ -170,10 +170,9 @@ class Library:
         except FileNotFoundError:
             os.mkdir(d, 0o700)
             st = os.lstat(d)
-        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
-            fail("%s is not a directory of this user; nothing was changed" % esc(d))
-        if stat.S_IMODE(st.st_mode) & 0o077:
-            os.chmod(d, 0o700)
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) & 0o077:
+            fail("%s is not a private directory of this user (mode 700): what it holds cannot be trusted; check it and set it right yourself "
+                 "(chmod 700, or move it aside); nothing was changed" % esc(d))
         return d
 
     def lock(self):
@@ -188,6 +187,10 @@ class Library:
         except OSError as e:
             os.close(fd)
             fail("cannot lock %s (%s); nothing was changed" % (esc(path), e.strerror or e))
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_nlink != 1:
+            os.close(fd)
+            fail("the lock file %s is not a regular file of this user with one name; nothing was changed" % esc(path))
         self.lock_fd = fd
         recover(self)
 
@@ -266,9 +269,10 @@ def bindings_shown(d):
 
 # ------------------------------------------------------------------------------------------------------------------------------ copies
 
-def plain_copy(src, dst, drop_record=True):
+def plain_copy(src, dst, drop_record=True, file_mode=None):
     """Copy the pack at src (a directory, or one file) to dst, which this makes: only directories and regular files of one name, nothing
-    followed, each file read through a descriptor that is still the entry judged. Returns None, or what is not plain (the review says more)."""
+    followed, each file read through a descriptor that is still the entry judged. Returns None, or what is not plain (the review says more).
+    A copy of one file gets FILE_MODE when it is given (a tool's file: 0644, so no executable bit comes in beside the approval)."""
     st = os.lstat(src)
     if stat.S_ISREG(st.st_mode):
         if st.st_nlink != 1:
@@ -280,7 +284,7 @@ def plain_copy(src, dst, drop_record=True):
             os.close(fd)
         if data is None:
             return "a file that changed while it was read"
-        _write(dst, data, 0o755 if st.st_mode & 0o111 else 0o644)
+        _write(dst, data, file_mode if file_mode is not None else 0o755 if st.st_mode & 0o111 else 0o644)
         return None
     if not stat.S_ISDIR(st.st_mode):
         return "not a regular file or a directory"
@@ -389,7 +393,7 @@ class Gen:
     def __init__(self, where, kind, name, content, rec, txn=None, bind_exec=True):
         self.kind, self.name = kind, name
         self.path = os.path.join(where, name) if kind == "skill" else os.path.join(where, name + ".json")
-        why = plain_copy(content, self.path)
+        why = plain_copy(content, self.path, file_mode=0o644 if kind == "tool" else None)
         if why:
             raise NotPlain(why)
         rec = dict(rec)
@@ -464,6 +468,8 @@ class Plan:
         """True when the verb applies: --approved with the token of this plan. Without --approved the token is printed (and written to
         --plan-out) and the verb ends; a missing or another token is refused, with the labels that moved."""
         o = self.opts
+        if o.approved is not None and o.approved and not o.approved.strip():
+            fail("--approved needs the owner's words; blanks are none (nothing was changed)", 2)
         self.keep()
         if not o.approved:
             say("plan token: %s   (%s: --plan %s --approved \"<the user's go-ahead after reading the review>\")" % (self.token, hint, self.token))
@@ -616,14 +622,24 @@ def recover(lib):
     """Complete or roll back every transaction an earlier verb left (its intent in .txn/), and remove staging nobody owns."""
     root = lib.txn_root()
     names = sorted(os.listdir(root))
+    for n in names:                          # nothing in the journal is followed: a link, a file with a second name or another's entry stops here
+        st = os.lstat(os.path.join(root, n))
+        plain = stat.S_ISDIR(st.st_mode) or (stat.S_ISREG(st.st_mode) and st.st_nlink == 1)
+        if not plain or st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) & 0o077:
+            fail("the journal %s holds %s, which is not a private file or directory of this user: it is not trusted; remove it once you "
+                 "have looked at it; nothing was changed" % (esc(root), esc(n)))
     intents = [n[:-5] for n in names if n.endswith(".json") and re.fullmatch(r"[0-9a-f]{16}", n[:-5])]
     for tid in intents:
         try:
-            with open(os.path.join(root, tid + ".json"), encoding="utf-8") as f:
-                it = json.load(f)
-            if not (isinstance(it, dict) and it.get("id") == tid and it.get("kind") in ("skill", "tool") and SLUG.match(str(it.get("name")))):
+            fd = os.open(os.path.join(root, tid + ".json"), NOFOLLOW_FILE)
+            try:
+                it = json.loads(_read_fd(fd, os.fstat(fd)).decode("utf-8"))
+            finally:
+                os.close(fd)
+            if not (isinstance(it, dict) and it.get("id") == tid and it.get("kind") in ("skill", "tool") and SLUG.match(str(it.get("name")))
+                    and isinstance(it.get("new"), str) and re.fullmatch(r"[0-9a-f]{16}", it["new"])):
                 raise ValueError("not an intent")
-        except (OSError, ValueError):
+        except (OSError, ValueError, AttributeError):
             os.replace(os.path.join(root, tid + ".json"), os.path.join(root, tid + ".bad"))
             sys.stderr.write("qargi: note: %s is not a transaction this can read; it was set aside as %s.bad\n" % (esc(tid + ".json"), tid))
             continue
@@ -632,6 +648,24 @@ def recover(lib):
         p = os.path.join(root, n)
         if re.fullmatch(r"[0-9a-f]{16}", n) and n not in intents and os.path.isdir(p) and not os.path.islink(p):
             shutil.rmtree(p, ignore_errors=True)        # staging of a verb that stopped before its intent was written: nothing was published
+
+
+def staged_is_new(lib, it, live, g, begun):
+    """True when what recovery would publish is the generation the intent names: its content hash and its record's approval are the intent's
+    new hash (for a tool whose file was already renamed in, the live file read with the staged record)."""
+    want = it["new"]
+    if it["kind"] == "skill":
+        return C.approved_of(g["gen"]) == want and C.content_hash(g["gen"]) == want
+    if not begun:
+        return C.approved_of(g["content"]) == want and C.content_hash(g["content"]) == want
+    work = tempfile.mkdtemp(prefix="qargi-recover.")
+    try:
+        pair = os.path.join(work, it["name"] + ".json")
+        if plain_copy(live, pair, file_mode=0o644) or plain_copy(g["record"], C.record_of(pair)):
+            return False
+        return C.approved_of(pair) == want and C.content_hash(pair) == want
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def recover_one(lib, it):
@@ -651,7 +685,7 @@ def recover_one(lib, it):
     else:
         begun = os.path.lexists(g["record"]) and not os.path.lexists(g["content"])
     as_planned = (os.path.lexists(live) == bool(it["old_exists"]) and (C.approved_of(live) if os.path.lexists(live) else "") == (it["old"] or ""))
-    if txn_in(staged_rec) == tid and (begun or (os.path.lexists(staged) and as_planned)):
+    if txn_in(staged_rec) == tid and (begun or (os.path.lexists(staged) and as_planned)) and staged_is_new(lib, it, live, g, begun):
         publish(lib, it)
         sys.stderr.write("qargi: note: completed the unfinished %s of %s %s (transaction %s)\n" % (it["audit"]["verb"], it["kind"], it["name"], tid))
         finish(lib, it)
@@ -1072,7 +1106,11 @@ def cmd_update(o):
     if o.path:
         fail("--path goes with --set-origin (an update keeps the path of its origin)", 2)
     lib = o.lib()
-    p, rec, old, fork = update_refusals(lib, kind, name, verb, o)
+    lib.lock()                               # an unfinished transaction is completed or rolled back before the library is judged
+    try:
+        p, rec, old, fork = update_refusals(lib, kind, name, verb, o)
+    finally:
+        lib.unlock()
     origin = rec["origin"]
     ref = o.ref if o.ref else (None if o.commit else origin.get("ref"))
     if not o.commit and not ref and not origin.get("ref") and origin.get("commit"):
@@ -1152,7 +1190,11 @@ def set_origin(o, kind, name, verb):
     if o.replace_local or o.research not in (None, "none"):
         fail("--set-origin changes no content: it takes no --replace-local or --research", 2)
     lib = o.lib()
-    update_refusals(lib, kind, name, verb, o, set_origin=True)
+    lib.lock()
+    try:
+        update_refusals(lib, kind, name, verb, o, set_origin=True)
+    finally:
+        lib.unlock()
     stage, res = acquire(o, verb, name, url=o.set_origin, ref=o.ref, commit=o.commit, path=o.path)
     content = content_of(kind, stage, res, verb)
     lib.lock()

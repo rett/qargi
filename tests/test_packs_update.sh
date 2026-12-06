@@ -245,7 +245,7 @@ for k in skill tool; do
   done
 done
 # a kill before the intent is written leaves staging nobody owns: removed, nothing published
-mkdir -p "$PK/.txn/0123456789abcdef/demo"; echo x > "$PK/.txn/0123456789abcdef/demo/SKILL.md"; h=$(rec demo .sha256)
+mkdir -m 700 "$PK/.txn/0123456789abcdef"; mkdir "$PK/.txn/0123456789abcdef/demo"; echo x > "$PK/.txn/0123456789abcdef/demo/SKILL.md"; h=$(rec demo .sha256)
 "$DA" skill seal demo >/dev/null 2>&1; { [ ! -e "$PK/.txn/0123456789abcdef" ] && [ "$(rec demo .sha256)" = "$h" ]; } && ok "staging without an intent is removed and nothing of it is published" || no "orphan staging"
 # a transaction whose library copy moved under it is rolled back, not forced
 kill_seal skill demo staged; id=$(intent); h=$(rec demo .sha256)
@@ -316,5 +316,52 @@ out=$("$DA" packs load demo --project dl --role build 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q '\[library-unapproved\]' <<<"$out" && ! grep -q '^== skill demo' <<<"$out"; } && ok "packs load refuses a pack with no approval" || no "load without approval (rc=$rc): $out"
 out=$("$DA" skill link demo --scope user 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q '\[library-unapproved\]' <<<"$out"; } && ok "link refuses a pack with no approval" || no "link without approval (rc=$rc): $out"
+
+# --- 14. the journal, the locks and the owner's words are checked, not trusted
+tD=$("$DA" skill seal demo | tok); "$DA" skill seal demo --plan "$tD" --approved yes >/dev/null 2>&1 || no "setup: seal demo again"
+# whitespace is no words: the apply is refused and nothing changes
+h=$(rec demo .sha256); c0=$(rec demo '.compatible_providers | join(",")'); c1=claude; [ "$c0" != claude ] || c1=any
+tW=$("$DA" skill seal demo --compatible "$c1" | tok)
+out=$("$DA" skill seal demo --compatible "$c1" --plan "$tW" --approved "   " 2>&1); rc=$?
+{ [ $rc = 2 ] && [ "$(rec demo .sha256)" = "$h" ] && [ "$(rec demo '.compatible_providers | join(",")')" = "$c0" ]; } && ok "--approved with only blanks is no owner's words: refused, nothing sealed" || no "blank approval (rc=$rc): $out"
+out=$(X -- seal skill demo --compat "[\"$c1\"]" --plan "$tW" --approved "  " 2>&1); rc=$?
+{ [ $rc = 2 ] && [ "$(rec demo '.compatible_providers | join(",")')" = "$c0" ]; } && ok "lib/packs_txn.py refuses blank words on its own too" || no "blank approval in packs_txn (rc=$rc): $out"
+# a journal directory others may write is refused, not made private and trusted
+chmod 755 "$PK/.txn"; out=$("$DA" skill seal demo 2>&1); rc=$?
+{ [ $rc != 0 ] && [ "$(stat -c %a "$PK/.txn")" = 755 ] && ! grep -q '^plan token' <<<"$out"; } && ok "a journal directory of mode 755 is refused and left as it is" || no "permissive journal (rc=$rc, mode $(stat -c %a "$PK/.txn")): $out"
+chmod 700 "$PK/.txn"
+# a linked entry in the journal is refused, not followed or set aside
+ln -s "$T/nowhere.json" "$PK/.txn/0123456789abcdef.json"; out=$("$DA" skill seal demo 2>&1); rc=$?
+{ [ $rc != 0 ] && [ -L "$PK/.txn/0123456789abcdef.json" ] && [ ! -e "$PK/.txn/0123456789abcdef.bad" ] && ! grep -q '^plan token' <<<"$out"; } \
+  && ok "a symbolic link in the journal is refused and left for the owner" || no "linked journal entry (rc=$rc): $out"
+rm -f "$PK/.txn/0123456789abcdef.json"
+# recovery publishes a staged generation only when it is the one its intent names
+kill_seal skill demo staged; id=$(intent); h=$(rec demo .sha256)
+echo "added after the approval" >> "$PK/.txn/$id/demo/SKILL.md"
+out=$("$DA" skill seal demo 2>&1)
+{ grep -q "rolled back the unfinished skill-seal of skill demo (transaction $id)" <<<"$out" && [ "$(rec demo .sha256)" = "$h" ] && ! grep -q "added after the approval" "$PK/skills/demo/SKILL.md" \
+  && [ "$(audits "$id")" = 0 ]; } && ok "a staged generation changed after its intent was written is rolled back, not published" || no "tampered staging: $out"
+# a lock name with a second link is refused and its other name is not truncated
+echo keep > "$T/victim"; rm -f "$PK/.lock"; ln "$T/victim" "$PK/.lock"
+"$DA" skill seal demo >/dev/null 2>&1 && no "the library lock with a second name was used" || ok "lib/packs_txn.py refuses a library lock with a second name"
+"$DA" skill unlink demo --scope project --project dl >/dev/null 2>&1 && no "the shell used the library lock with a second name" || ok "lib/packs.sh refuses a library lock with a second name"
+[ "$(cat "$T/victim")" = keep ] && ok "and the other name of the lock keeps its content" || no "the lock's other name was changed"
+rm -f "$PK/.lock"
+echo keep > "$T/victim2"; mkdir -p "$S/render"; rm -f "$S/render/.inv.lock"; ln "$T/victim2" "$S/render/.inv.lock"
+out=$("$DA" packs check inv 2>&1); rc=$?
+{ [ $rc != 0 ] && [ "$(cat "$T/victim2")" = keep ]; } && ok "packs check refuses a render lock with a second name and truncates nothing" || no "render lock (rc=$rc, victim: $(cat "$T/victim2")): $out"
+rm -f "$S/render/.inv.lock"
+# a tool update stopped between its two renames is completed by a retry of the same update
+jq '.description = "second"' "$SRC/tools/issues.json" > "$T/i.json" && cp "$T/i.json" "$SRC/tools/issues.json"; CT=$(push tool-two)
+tT=$(X -- update tool issues --replace-local | tok)
+X --kill between -- update tool issues --replace-local --plan "$tT" --approved go >/dev/null 2>&1; id=$(intent)
+out=$(X -- update tool issues --replace-local 2>&1); rc=$?
+{ [ -n "$id" ] && grep -q "completed the unfinished tool-update of tool issues (transaction $id)" <<<"$out" && grep -q "nothing to update" <<<"$out" \
+  && [ "$(trec issues .origin.commit)" = "$CT" ] && pcheck tool issues >/dev/null && [ "$(audits "$id")" = 1 ]; } \
+  && ok "a retried update completes the update stopped between its renames before it looks at the library" || no "retried update (rc=$rc): $out"
+# a tool's file is stored with a fixed mode: an executable bit of the source is not carried in under the approval
+printf '%s\n' '{"name":"modetool","url":"https://mcp.example.net/m","tools":{"read_x":"always_ask"}}' > "$T/modetool.json"; chmod 755 "$T/modetool.json"
+tM=$("$DA" tool import "$T/modetool.json" --compatible any | tok); "$DA" tool import "$T/modetool.json" --compatible any --plan "$tM" --approved go >/dev/null 2>&1
+[ "$(stat -c %a "$PK/tools/modetool.json")" = 644 ] && ok "a tool file is stored mode 644 whatever the source's mode" || no "tool mode: $(stat -c %a "$PK/tools/modetool.json" 2>&1)"
 
 exit $fail
