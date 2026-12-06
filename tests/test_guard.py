@@ -1975,6 +1975,121 @@ class Campaign(HookCase):
             self.assertEqual(result.returncode, 2, result.stderr)
 
 
+class Capabilities(HookCase):
+    """Capabilities on demand, research and pack origins: the verbs that record or decide a need, reach outside hosts or change the pack library, and the
+    scripts behind them, are the lead's; capability list|show, packs outdated without --online, packs_audit.py inventory and both lint verbs stay open."""
+    setUp_skills, tearDown, bash, call_skills = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
+
+    FORMS = ("qargi %s", "/opt/q/bin/qargi %s", "sudo qargi %s", "cd src && qargi %s", "echo ok; qargi %s", "bash -c 'qargi %s'", "sh -c \"cd /x && qargi %s\"",
+             "eval 'qargi %s'", "echo $(qargi %s)", "echo `qargi %s`", "env FOO=1 qargi %s", "timeout 5 qargi %s", "(qargi %s)", "python3 -I lib/jsonplan.py %s")
+
+    def setUp(self):
+        self.setUp_skills()
+        self.state = os.path.join(self.t, "state")
+        self.quotes = os.path.join(self.state, "research", "quotes")
+        for d in ("capabilities", "research/quotes", "research/reports", "research/cache", "packs"):
+            os.makedirs(os.path.join(self.state, d))
+        os.makedirs(os.path.join(self.lib, ".txn"))
+        for f in ("capabilities/p.jsonl", "research/quotes/d0.txt", "research/reports/d0.json", "research/cache/k.json", "research/fetch.log", "packs/origin-check.json"):
+            with open(os.path.join(self.state, f), "w") as fh:
+                fh.write("{}\n")
+        for f in (".lock", ".txn/intent.json"):
+            with open(os.path.join(self.lib, f), "w") as fh:
+                fh.write("{}\n")
+        os.symlink(self.quotes, os.path.join(self.clone, "to-quotes"))
+        os.symlink(os.path.join(self.state, "research"), os.path.join(self.clone, "to-research"))
+
+    def call(self, tool, inp, cwd=None, **env):
+        env.setdefault("QARGI_STATE", self.state)
+        return self.call_skills(tool, inp, cwd, **env)
+
+    def env(self):
+        return {"HOME": self.home, "QARGI_CONF": self.conf, "QARGI_STATE": self.state}
+
+    def refused(self, cmds, text=None):
+        for c in cmds:
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 2, (c, r.stderr))
+            self.assertIn("qargi guard:", r.stderr, c)
+            if text:
+                self.assertIn(text, r.stderr, c)
+
+    def allowed(self, cmds):
+        for c in cmds:
+            r = self.bash(c)
+            self.assertEqual(r.returncode, 0, (c, r.stderr))
+
+    def test_the_capability_verbs_that_record_or_decide_a_need_are_the_leads_however_they_are_run(self):
+        for v in ("need p --text x", "interpret c1", "interpret c1 --terms x", "decide c1 --choice 1", "brief c1", "close c1", "close c1 --json"):
+            for form in self.FORMS:
+                c = form % ("capability " + v)
+                r = self.bash(c)
+                self.assertEqual(r.returncode, 2, (c, r.stderr))
+                self.assertIn("qargi capability %s" % v.split()[0], r.stderr, c)
+                self.assertIn("[member-lead-verb]", r.stderr, c)
+        self.refused(["python3 lib/capability.py need p --text x", "python3 -I lib/capability.py decide c1", "./lib/capability.py close c1", "/opt/q/lib/capability.py brief c1",
+                      "python3 -B -I /opt/q/lib/capability.py interpret c1", "bash -c 'python3 lib/capability.py need p'", "cd lib && python3 capability.py need p",
+                      "env X=1 python3 lib/capability.py close c1", "sh lib/capability.py need p"], "qargi capability")
+
+    def test_a_capability_verb_the_guard_cannot_read_is_refused(self):
+        self.refused(["qargi capability $V c1", "V=need; qargi capability $V p", "qargi capability ${V} c1", "qargi capability $(echo need) p", "qargi capability `echo decide` c1",
+                      "qargi $A need p", "python3 lib/capability.py $V c1", "bash -c 'qargi capability $V c1'", "echo need p | xargs qargi capability",
+                      "echo c1 | xargs qargi capability show"])
+
+    def test_research_is_the_leads_in_every_spelling(self):
+        for v in ("research skill-x", "research skill-x --online", "discover research skill-x", "discover research skill-x --online --refresh", "discover research skill-x --quotes"):
+            for form in self.FORMS:
+                self.refused([form % v], "the lead's to")
+        self.refused(["python3 lib/research.py research x --online", "python3 -I lib/research.py show d0", "./lib/research.py show d0", "/opt/q/lib/research.py research x",
+                      "bash -c 'python3 -I lib/research.py show d0'", "cd lib && python3 research.py show d0", "python3 lib/research.py",
+                      "python3 lib/research_fetch.py", "./lib/research_fetch.py get x", "python3 -I /opt/q/lib/research_fetch.py x", "bash -c './lib/research_fetch.py x'",
+                      "python3 lib/discover.py research x --online", "python3 -I lib/discover.py research x"], "research")
+
+    def test_any_verb_with_online_is_the_leads(self):
+        verbs = ("packs outdated --online", "packs outdated p --online", "packs outdated p --online --json", "packs outdated p --onl", "packs outdated --online=1",
+                 "discover search pdf --online", "discover show skill-x --online", "discover install skill-x --online", "capability list --online", "capability show c1 --online",
+                 "skill list --online", "tool import f.json --registry-entry e --online")
+        for v in verbs:
+            for form in self.FORMS:
+                self.refused([form % v])
+        self.refused(["python3 lib/discover.py show x --online", "python3 -I lib/discover.py search pdf --online", "bash lib/packs.sh packs outdated --online",
+                      "./lib/packs.sh packs outdated p --online", "python3 lib/capability.py list --online"], "--online")
+        self.refused(["qargi packs outdated $OPT", "qargi packs outdated p $(echo --online)", "qargi packs outdated p `echo --online`", "O=--online; qargi packs outdated $O",
+                      "qargi discover show x $OPT", "qargi discover search pdf `echo --online`", "echo --online | xargs qargi packs outdated", "xargs qargi discover show < ids",
+                      "bash lib/packs.sh packs outdated $OPT"])
+
+    def test_the_verbs_that_change_the_library_from_an_origin_are_refused(self):
+        for v in ("skill import https://example.org/x.git", "tool import f.json", "skill import d --commit 0123456789abcdef0123456789abcdef01234567", "skill update x",
+                  "tool update x --plan 0123456789ab --approved go", "skill update x --set-origin https://example.org/x.git", "skill set-origin x", "tool set-origin x",
+                  "skill seal x", "tool seal x"):
+            for form in self.FORMS:
+                self.refused([form % v], "changes a skill and is not available to an agent")
+        self.refused(["bash lib/packs.sh skill update x", "./lib/packs.sh tool set-origin x", "bash lib/packs.sh tool update x --set-origin u"], "changes a skill")
+        self.refused(["python3 lib/packs_origin.py acquire --verb x --name n --url https://example.org/x.git --stage s", "./lib/packs_origin.py acquire",
+                      "python3 -I /opt/q/lib/packs_origin.py", "sh -c 'python3 lib/packs_origin.py acquire'", "cd lib && python3 packs_origin.py acquire",
+                      "python3 lib/packs_txn.py apply", "./lib/packs_txn.py", "python3 -I /opt/q/lib/packs_txn.py recover", "bash -c 'python3 lib/packs_txn.py x'",
+                      "python3 lib/packs_run_draft.py import x", "./lib/packs_run_draft.py", "/opt/q/lib/packs_run_draft.py x", "bash -c 'python3 lib/packs_run_draft.py x'"],
+                     "and is not available to an agent")
+
+    def test_the_exclude_writer_and_the_archive_of_unmanaged_files_are_refused(self):
+        self.refused(["python3 lib/checkout_exclude.py add . x", "./lib/checkout_exclude.py remove . x", "python3 -I /opt/q/lib/checkout_exclude.py add",
+                      "bash -c 'python3 lib/checkout_exclude.py add . x'", "cd lib && python3 checkout_exclude.py check . x", "python3 lib/checkout_exclude.py"],
+                     "exclude file")
+        self.refused(["python3 -I lib/packs_audit.py archive-plan in.json", "python3 -I lib/packs_audit.py archive-apply in.json 0123456789ab", "./lib/packs_audit.py archive-plan in.json",
+                      "bash -c 'python3 lib/packs_audit.py archive-apply in.json t'", "/opt/q/lib/packs_audit.py archive-apply in.json t", "cd lib && python3 packs_audit.py archive-plan i"],
+                     "packs_audit.py archive-")
+
+    def test_the_read_verbs_and_both_lint_verbs_stay_open(self):
+        self.allowed(["qargi capability list", "qargi capability list p --json", "qargi capability show c1", "qargi capability show c1 --json", "qargi capability --help",
+                      "bash -c 'qargi capability show c1'", "python3 lib/capability.py list", "python3 -I lib/capability.py show c1 --json", "./lib/capability.py list p",
+                      "python3 -I lib/jsonplan.py capability list", "qargi packs outdated", "qargi packs outdated p", "qargi packs outdated p --json",
+                      "bash lib/packs.sh packs outdated p", "qargi discover show skill-x", "qargi discover search pdf", "qargi discover sources",
+                      "qargi skill lint stage --name x", "qargi tool lint t.json --draft", "qargi tool lint t.json", "bash lib/packs.sh skill lint stage --name x",
+                      "qargi skill list", "qargi skill show x", "qargi tool show x", "python3 -I lib/packs_audit.py inventory in.json", "./lib/packs_audit.py inventory in.json",
+                      "python3 lib/skill_meta.py check stage --name x", "cat lib/research.py", "grep -n online lib/research_fetch.py", "grep -rn -- --online lib",
+                      "git diff lib/packs_txn.py lib/capability.py", "less lib/checkout_exclude.py", "sed -n 1,5p lib/packs_origin.py"])
+
+
 class Marshal(HookCase):
     """The feature marshal is changed only by the lead: its records under $DA_STATE/features are protected, the verbs that
     change it and the lead identity (QARGI_LEAD) are not available to a member. Reading and status/check stay allowed."""

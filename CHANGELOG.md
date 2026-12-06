@@ -51,6 +51,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi skill|tool check` fails a pack whose record holds no approval (no `sha256`, an empty one or `false`) with `[library-unapproved]` and prints `ok` only for a pack whose approval and review both pass (a drifted pack whose content passed the review got both lines), and the local render (`qargi packs apply --target`, `packs check --target`) refuses a tool pack with no approval as it did a skill; both accepted one and compared nothing.
 - The local render (`qargi packs apply --target`) renders each pack from a private copy it reads once with bounded no-follow reads and checks again (the approval of its inputs, matched by the copy's content hash, and a passing review): it read the library again after those checks, so an edit in between was rendered with its bytes and modes. The MCP file of a member run takes each tool pack's endpoint from the copy its tools were judged on, where it read the library again.
 
+### Security
+- A member's guard refuses the entry points of capabilities, research and pack origins: `qargi capability need|interpret|decide|brief|close`, `qargi research` and `qargi discover research`, any qargi verb given `--online`, `qargi skill|tool update|set-origin`, and, run by name, `lib/capability.py` (but for `list` and `show`), `lib/research.py`, `lib/research_fetch.py`, `lib/packs_origin.py`, `lib/packs_txn.py`, `lib/packs_run_draft.py`, `lib/checkout_exclude.py` and `lib/packs_audit.py archive-plan|archive-apply`; `capability list|show`, `packs outdated` without `--online`, `packs_audit.py inventory` and `skill|tool lint` stay open.
+
 ## [0.3.20] - 2026-12-05
 
 ### Fixed
