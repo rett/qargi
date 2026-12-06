@@ -702,6 +702,57 @@ class ResearchAtInstall(Env):
         self.assertIn("there is no stored research report", r.stderr)
 
 
+class ResearchGate(unittest.TestCase):
+    """The gate of skill|tool import and update (lib/packs_txn.py research_check), in process on a report the test gives: the report must be of
+    entries of the pack's kind (an MCP server and a skill may share a repository and a name), and a report that names the directory of its
+    entry binds the skill's path."""
+    REPO = "https://github.com/example/weather"
+
+    def setUp(self):
+        sys.path.insert(0, LIB)
+        import packs_txn as T
+        import research as R
+        self.T, self.R = T, R
+
+    def check(self, doc, name, **kw):
+        """(exit status, what was printed) of research_check of doc for the pack name."""
+        import contextlib, io, types
+        o = types.SimpleNamespace(research="a" * 64, research_doc=doc)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            try:
+                self.T.research_check(o, "%s import" % kw.get("kind", "skill"), name, **kw)
+                code = 0
+            except self.T.Stop as e:
+                code = e.code
+        return code, out.getvalue()
+
+    def test_an_mcp_report_does_not_support_a_skill_of_the_same_repository_and_name(self):
+        ident = {"source": "mcp-registry", "entry": "io.example/weather", "repository": self.REPO, "remote_url": "https://mcp.example.net"}
+        for doc in ({"identity": ident, "entry_kind": "mcp", "flags": []}, {"identity": ident, "flags": []}):   # its own kind, or its source's
+            code, text = self.check(doc, "weather", url=self.REPO, kind="skill", path="skills/weather")
+            self.assertEqual(code, 1, text)
+            self.assertIn("[research-entry-mismatch] skill import", text)
+            self.assertIn("(differs: kind)", text)
+            self.assertNotIn("flags:", text)
+        code, text = self.check({"identity": {"source": "anthropic-skills", "entry": "pdf"}, "entry_kind": "skill", "flags": []}, "demo-mcp",
+                                endpoint="https://mcp.example.net/demo", kind="tool")
+        self.assertEqual(code, 1, text)
+        self.assertIn("differs: kind", text)
+        code, text = self.check({"identity": {"source": "anthropic-skills", "entry": "pdf", "repository": "https://github.com/anthropics/skills"},
+                                 "entry_kind": "skill", "flags": []}, "pdf", url="https://github.com/anthropics/skills", kind="skill", path="skills/pdf")
+        self.assertEqual(code, 0, text)                               # a report of the skill's own entry still goes with it
+        self.assertIn("flags: none", text)
+
+    def test_a_report_that_names_the_directory_of_its_entry_binds_the_skills_path(self):
+        sources = {"skill-registry": {"kind": "registry", "entry_kind": "skill"}}
+        ident = {"source": "skill-registry", "entry": "io.example/weather", "repository": self.REPO, "path": "skills/weather"}
+        self.assertFalse(self.R.skill_entry_moved(ident, "weather", "skills/weather", sources))
+        self.assertTrue(self.R.skill_entry_moved(ident, "weather", "skills/other/weather", sources))
+        self.assertTrue(self.R.skill_entry_moved(ident, "weather", "", sources))
+        self.assertFalse(self.R.skill_entry_moved(dict(ident, path=None), "weather", "skills/other", sources))   # names none: the name decides
+
+
 class Member(Env):
     """In a member run (the test of `packs member-skills`: QARGI_MEMBER_RUN, or a directory below a run directory) install, research and
     any verb given --online refuse before anything is read or requested."""

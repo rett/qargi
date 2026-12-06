@@ -2398,7 +2398,7 @@ FROM_RUN_NOTE = ("With --from-run RUN and no SOURCE it takes a member's draft: -
                  "once the draft is stored: a draft is never merged.")
 COMMIT_OPT = opt("--commit", "pin the origin at this commit, its full 40-digit id, instead of a ref (not together with --ref)", "SHA")
 RESEARCH_OPT = opt("--research", "the stored research report that goes with the plan (its full 64-digit digest; qargi discover research ID --online makes one), or none; a report of another "
-                   "candidate is refused (research-entry-mismatch) before anything is planned", "DIGEST")
+                   "candidate, or of entries of another kind than the pack (an MCP server's for a skill), is refused (research-entry-mismatch) before anything is planned", "DIGEST")
 CAPABILITY_OPT = opt("--capability", "the capability this serves (an id of qargi capability list): it is written into the audit line and into the pack's record, and qargi capability close looks at the pack. "
                      "Without --research it selects the research report the capability records (capability interpret --candidate ID), which is then checked and bound as --research is; "
                      "it is a line of the plan, so another capability makes the token stale", "CAP")

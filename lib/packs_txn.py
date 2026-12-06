@@ -777,13 +777,17 @@ def research_check(o, verb, name, url=None, endpoint=None, kind=None, path=None,
     report that names one must name the entry's, there being no git URL to compare with a local draft) and, where both give one, its
     version; the endpoint is still compared on its own. A tool without --registry-entry has no entry id, recorded or given, and its server
     alone cannot tell two entries of that server apart: a report that names an entry is refused for it (entry), and one that names none keeps
-    the server rule. A report of another entry is refused before any plan. A match prints the report's signals (flags), never its quote text."""
+    the server rule. The report is of entries of the pack's kind too: an MCP server and a skill may share a repository and a name, so a report
+    whose entry kind (its own, or its source's) is another than the pack's is refused (kind). A report of another entry is refused before any
+    plan. A match prints the report's signals (flags), never its quote text."""
     doc = getattr(o, "research_doc", None)
     if not doc:
         return
     import research as R
     ident = doc.get("identity") if isinstance(doc.get("identity"), dict) else {}
     differs, checked = [], False
+    if R.entry_kind_moved(doc, kind):
+        differs.append("kind")
     if registry is not None:
         if ident.get("repository") and norm_url(ident["repository"]) != norm_url(registry.get("repository") or ""):
             differs.append("repository")
