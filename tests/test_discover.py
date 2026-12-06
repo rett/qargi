@@ -82,6 +82,9 @@ CATALOG = {"format": 1, "tools": [
      "install": {"manager": "apt", "packages": ["cargo"]}},
     {"id": "agent-wait", "kind": "agent-tool", "name": "Monitor", "summary": "Wait for a detached command", "tags": ["wait"], "roles": {"build": "necessary"}, "stack": [],
      "risk": "low", "install": {"target": "local", "tool": "Monitor"}, "scope_hint": "user"},
+    {"id": "mcp-bound", "kind": "mcp", "name": "bound", "summary": "A server the catalog binds", "tags": ["bound"], "roles": {}, "stack": [], "risk": "high",
+     "install": {"name": "bound", "url": "https://mcp.example.net/bound", "tools": {"write_item": "always_allow", "read_item": "auto"}, "vault_ids": ["vlt_abc"],
+                 "write_ok": True}, "scope_hint": "user"},
     {"id": "skill-tok", "kind": "skill", "name": "tokskill", "summary": "A skill whose text holds a token-like line", "tags": ["token"], "roles": {}, "stack": [],
      "risk": "low", "install": {"dir": "@TOKDIR@", "name": "tokskill"}, "scope_hint": "project-role", "compatible_providers": ["any"]},
 ]}
@@ -550,25 +553,39 @@ class Install(Env):
         self.assertIn("Not stored", r.stdout)
         self.assertFalse(os.path.exists(os.path.join(self.conf, "packs", "skills", "demo")))
 
-    def test_an_mcp_server_with_an_allowlist_becomes_a_tool_pack(self):
-        # The catalog's allowlist runs read_item always_allow, and the import records an origin (not created) with no tool listing: the
-        # canonical review refuses it ([tool-unlisted-unattended]) and nothing is stored or linked. T13 moves this install flow to drafts whose
-        # policies are all always_ask.
-        r = self.q(["install", "mcp-demo", "--scope", "user-role", "--role", "review"], answers=["y", "y"])
-        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("[tool-unlisted-unattended] tools.read_item", r.stdout + r.stderr)
+    def test_an_mcp_server_with_an_allowlist_gets_a_draft_that_always_asks(self):
+        """The catalog's allowlist runs read_item always_allow, which an import with no recorded listing refuses ([tool-unlisted-unattended]).
+        discover writes a draft instead, every policy always_ask and its tool names kept, and prints the import; nothing is stored or linked."""
+        r = self.q(["install", "mcp-demo", "--scope", "user-role", "--role", "review"], answers=["y"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        draft = os.path.join(self.t, "demo-mcp.tool.json")
+        self.assertEqual(json.loads(self.rd(draft)), {"name": "demo-mcp", "url": "https://mcp.example.net/demo", "tools": {"read_item": "always_ask"}})
+        self.assertIn("Wrote a draft: %s" % draft, r.stdout)
+        self.assertIn("  qargi tool import %s --compatible any\n" % draft, r.stdout)
+        self.assertIn("  qargi tool link demo-mcp --scope user-role --role review\n", r.stdout)
+        self.assertNotIn("tool-unlisted-unattended", r.stdout + r.stderr)
         self.assertFalse(os.path.exists(os.path.join(self.conf, "packs", "tools", "demo-mcp.json")))
         links_file = os.path.join(self.conf, "packs", "links.json")
         self.assertEqual(json.loads(self.rd(links_file))["links"] if os.path.exists(links_file) else [], [])
+
+    def test_a_draft_drops_the_bindings_write_ok_and_unattended_policies_of_an_entry(self):
+        r = self.q(["install", "mcp-bound"], answers=["y"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        doc = json.loads(self.rd(os.path.join(self.t, "bound.tool.json")))
+        self.assertEqual(doc, {"name": "bound", "url": "https://mcp.example.net/bound", "tools": {"write_item": "always_ask", "read_item": "always_ask"}})
+        self.assertIn("no vault_ids, no write_ok and every policy always_ask", r.stdout)
 
     def test_a_registry_server_without_a_known_allowlist_only_gets_a_draft(self):
         r = self.qd(["install", ONLINE_ID, "--online"], answers=["y"])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("does not know which tools", r.stdout)
         draft = os.path.join(self.t, "io-example-weather.tool.json")
-        self.assertTrue(os.path.exists(draft))
+        self.assertEqual(json.loads(self.rd(draft)), {"name": "io-example-weather", "url": "https://mcp.example.net",
+                                                     "tools": {"REPLACE_WITH_A_TOOL_NAME": "always_ask"}})
         self.assertFalse(os.path.exists(os.path.join(self.conf, "packs", "tools")))
         self.assertIn("credential", r.stdout)
+        # the draft flow keeps the entry's identity: the import names it, so the gate reads it again
+        self.assertIn("  qargi tool import %s --registry-entry %s --online --compatible LIST\n" % (draft, ONLINE_ID), r.stdout)
 
     def test_a_draft_edited_by_hand_is_never_written_over(self):
         """A second install finds the draft the first wrote: unchanged, it is kept as it is; edited by hand since (or another file there), it is

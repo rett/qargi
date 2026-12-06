@@ -31,7 +31,7 @@ entry whose declaration the project's provider is not on, and install refuses it
 
 Code that runs main() in process may pass transport (the tests: a fake that logs every request); the command line takes none.
 """
-import errno, getpass, glob, json, os, re, shutil, stat, subprocess, sys, tempfile, time, urllib.parse
+import errno, getpass, glob, json, os, re, shlex, shutil, stat, subprocess, sys, tempfile, time, urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import paths as P  # noqa: E402  where the data lives
@@ -86,12 +86,12 @@ def write_or_die(path, data, edited=()):
         die("cannot write %s: %s; it is unchanged%s" % (path, e.strerror or e, "; edited before it: " + ", ".join(edited) if edited else ""))
 
 
-def draft_refused(path, compat):
+def draft_refused(path, command):
     die("%s is already there and is not the draft discover writes (edited by hand since, or another file): it is left as it is and nothing "
-        "was written. Import it with: qargi tool import %s --compatible %s; or move it aside to get a new draft" % (path, path, compat))
+        "was written. Import it with: %s; or move it aside to get a new draft" % (path, command))
 
 
-def kept_draft(path, draft, compat):
+def kept_draft(path, draft, command):
     """True when the draft discover writes (draft, text) is at path already: nothing is written then. False when nothing is there. Anything else
     (a draft edited by hand since discover wrote it, or another file) stops the install, naming path, and is left as it is."""
     if not os.path.lexists(path):
@@ -104,7 +104,7 @@ def kept_draft(path, draft, compat):
         except OSError:
             pass
     if not same:
-        draft_refused(path, compat)
+        draft_refused(path, command)
     return True
 
 
@@ -133,7 +133,7 @@ def create_new(path, data):
         os.close(fd)
 
 
-def publish_new_draft(path, draft, compat):
+def publish_new_draft(path, draft, command):
     """Write the draft (text) where nothing is: a temporary file .qargi-*.tmp beside path, written, flushed and synced (the mode open would give a new
     file), then published at path in a way that fails when something is there by then (a draft an editor saved meanwhile stays and stops the
     install, named), the first of these the file system supports:
@@ -171,7 +171,7 @@ def publish_new_draft(path, draft, compat):
                 raise
         create_new(path, data)
     except FileExistsError:
-        draft_refused(path, compat)
+        draft_refused(path, command)
     except OSError as e:
         die("cannot write %s: %s; it is unchanged" % (path, e.strerror or e))
     finally:
@@ -886,7 +886,8 @@ def cmd_install(args, transport=None):
         print("  risk: " + e["risk_note"])
     if dry:
         print("\nPlan: %s" % {"skill": "import the skill (review, your approval), link it at the scope you choose, offer to apply it to the cloud agents it reaches",
-                              "mcp": "write the server as a tool pack (review, your approval), link it at the scope you choose, offer to apply it",
+                              "mcp": "write a draft tool record here (no vault_ids, no write_ok, every policy always_ask) and print the qargi tool import "
+                                     "command that takes it in, with its review and your approval",
                               "package": "add the package(s) to the role's apt list in the project answers (the environment is rebuilt by qargi provision)",
                               "agent-tool": "add the tool to the tools line of the local agent definition"}[e["kind"]])
         print("(dry run: nothing changed)")
@@ -901,46 +902,21 @@ def cmd_install(args, transport=None):
         print("Nothing changed.")
         return 1
     kind = e["kind"]
-    if kind in ("skill", "mcp"):
-        packkind = "skill" if kind == "skill" else "tool"
+    if kind == "mcp":
+        return tool_draft(e, opts)
+    if kind == "skill":
         name = inst.get("name") or e["name"]
-        tmp = None
-        if kind == "skill":
-            if not (inst.get("url") or inst.get("dir")):
-                die("%s names no repository or directory to import from; nothing was changed" % e["id"])
-            src = [inst["url"]] if inst.get("url") else [inst["dir"]]
-            if inst.get("path"): src += [F("path"), inst["path"]]
-            if inst.get("ref"): src += [F("ref"), inst["ref"]]
-            src += [F("name"), name]
-        else:
-            if not inst.get("tools"):
-                out = os.path.join(os.getcwd(), name + ".tool.json")
-                draft = json.dumps({"name": name, "url": inst.get("url", ""), "vault_ids": [], "tools": {"REPLACE_WITH_A_TOOL_NAME": "always_ask"}}, indent=2)
-                compat = pick_compat(e, opts, asking=False) or "LIST"
-                kept = kept_draft(out, draft, compat)
-                if not kept:
-                    publish_new_draft(out, draft, compat)
-                print("\nqargi does not know which tools this server exposes, and a tool pack must list them, each with a policy.")
-                print(("Kept the draft already there (the one discover writes, unchanged): %s" if kept else "Wrote a draft: %s") % out)
-                print("Edit it (the server's tool names; write-like tools stay always_ask; credentials are vault ids, never secrets), then:")
-                print("  qargi tool import %s --compatible %s" % (out, pick_compat(e, opts, asking=False) or "LIST"))
-                print("  qargi tool link %s --scope S [--project P] [--role R]" % name)
-                if inst.get("needs_secret"):
-                    print("It needs a credential: create a vault credential for it first (qargi help credential).")
-                return 0
-            tmp = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
-            json.dump({"name": name, "url": inst["url"], "vault_ids": inst.get("vault_ids", []), "tools": inst["tools"], **({"write_ok": True} if inst.get("write_ok") else {})}, tmp, indent=2)
-            tmp.close()
-            src = [tmp.name, F("name"), name]
-        try:
-            compat = pick_compat(e, opts)
-            if not step_import(packkind, src + [F("compatible"), compat], name):
-                return 1
-        finally:
-            if tmp:
-                os.unlink(tmp.name)
+        if not (inst.get("url") or inst.get("dir")):
+            die("%s names no repository or directory to import from; nothing was changed" % e["id"])
+        src = [inst["url"]] if inst.get("url") else [inst["dir"]]
+        if inst.get("path"): src += [F("path"), inst["path"]]
+        if inst.get("ref"): src += [F("ref"), inst["ref"]]
+        src += [F("name"), name]
+        compat = pick_compat(e, opts)
+        if not step_import("skill", src + [F("compatible"), compat], name):
+            return 1
         scope, project, role = pick_scope(e, opts, opts.get("project"), opts.get("role"))
-        largs = [packkind, "link", name, F("scope"), scope] + ([F("project"), project] if scope in ("project", "project-role") else []) + ([F("role"), role] if scope in ("user-role", "project-role") else [])
+        largs = ["skill", "link", name, F("scope"), scope] + ([F("project"), project] if scope in ("project", "project-role") else []) + ([F("role"), role] if scope in ("user-role", "project-role") else [])
         rc, out = run_q(largs)
         print(out.rstrip())
         if rc != 0:
@@ -994,6 +970,46 @@ def cmd_install(args, transport=None):
         print("Done. A member you add later starts from the shipped definition, which already has the tools qargi relies on.")
         return 0
     die("cannot install a '%s' entry" % kind)
+
+
+def tool_draft(e, opts):
+    """Write the draft tool record of an MCP-server entry here (never over another file: kept_draft, publish_new_draft) and print the command
+    that imports it. A draft carries no vault_ids, no write_ok and every policy always_ask, whatever the entry says (of a catalog's allowlist
+    it keeps the tool names): the owner adds a binding or raises a policy after the import, by an edit and a seal whose review shows the
+    change. For an online entry the command names it (--registry-entry ID --online), so the entry's identity goes with the draft to the
+    gate, whatever the edit."""
+    inst = e.get("install") or {}
+    name = inst.get("name") or e["name"]
+    named = [k for k in (inst.get("tools") or {}) if isinstance(k, str)]
+    path = os.path.join(os.getcwd(), name + ".tool.json")
+    draft = json.dumps({"name": name, "url": inst.get("url", ""), "tools": {k: "always_ask" for k in named} or {"REPLACE_WITH_A_TOOL_NAME": "always_ask"}},
+                       indent=2)
+    compat = pick_compat(e, opts, asking=False) or "LIST"
+    command = " ".join(shlex.quote(w) for w in ["qargi", "tool", "import", path] + (["--registry-entry", e["id"], "--online"] if e.get("online") else [])
+                       + ["--compatible", compat])
+    kept = kept_draft(path, draft, command)
+    if not kept:
+        publish_new_draft(path, draft, command)
+    if not named:
+        print("\nqargi does not know which tools this server exposes, and a tool pack must list them, each with a policy.")
+    print(("Kept the draft already there (the one discover writes, unchanged): %s" if kept else "Wrote a draft: %s") % path)
+    print("It has no vault_ids, no write_ok and every policy always_ask: add a binding or raise a policy after the import, by an edit and "
+          "qargi tool seal, whose review shows the change.")
+    if e.get("online"):
+        print("The endpoint is the origin the registry gives (a path it names is not kept: it may carry a credential); complete it from the "
+              "server's own documentation.")
+    print("Edit it (%scredentials are vault ids, never secrets), then:" % ("the server's tool names; " if not named else ""))
+    print("  " + command)
+    scope = opts.get("scope")
+    if scope:
+        print("  " + " ".join(shlex.quote(w) for w in ["qargi", "tool", "link", name, "--scope", scope]
+                              + (["--project", opts.get("project") or "P"] if scope in ("project", "project-role") else [])
+                              + (["--role", opts.get("role") or "R"] if scope in ("user-role", "project-role") else [])))
+    else:
+        print("  qargi tool link %s --scope S [--project P] [--role R]" % name)
+    if inst.get("needs_secret"):
+        print("It needs a credential: create a vault credential for it first (qargi help credential).")
+    return 0
 
 
 def cmd_research(args, transport=None):
