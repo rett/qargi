@@ -230,14 +230,17 @@ case $verb in
     echo "files rendered in $D"
     store_note memory "$PROJECT-memory" "$MEMID"
     store_note reference "$PROJECT-reference" "$REFID"
-    echo "plan token: $(plan_hash)   (apply with: --plan <token> --approved \"...\")"
+    tok=$(plan_hash)      # of the rendered files, before the dry run, as it always was
     setup_note
     if [ -n "$FORCE" ]; then
       echo "--force: the server's copy of any resource changed outside this config will be overwritten with this config"
-      (cd "$W" && ant apply --dry-run -v --force --lock-file "$LOCK" "${FILES[@]}")
+      (cd "$W" && ant apply --dry-run -v --force --lock-file "$LOCK" "${FILES[@]}"); rc=$?
     else
-      (cd "$W" && ant apply --dry-run -v --lock-file "$LOCK" "${FILES[@]}")
-    fi;;
+      (cd "$W" && ant apply --dry-run -v --lock-file "$LOCK" "${FILES[@]}"); rc=$?
+    fi
+    # the token line in full is the last line, so qargi ... --json reads it; the exit status stays the dry run's
+    echo "plan token: $tok   (apply with: --plan $tok --approved \"...\")"
+    exit "$rc";;
   apply)
     need_asked
     [ -n "$APPROVED" ] || die "apply needs --approved \"<the user's go-ahead for the plan shown by: plan $NAME>\""

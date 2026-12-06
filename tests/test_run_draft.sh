@@ -184,8 +184,14 @@ git -C "$A" branch "$br1" "$tip1"
 
 # --- the SCOPE of the run
 out=$(IMP skill "$R1" .qargi-drafts/skills/other 2>&1); rc=$?
-[ $rc = 1 ] && grep -q '\[import-path-form\].*(outside-drafts)' <<<"$out" && grep -q 'outside the SCOPE of run' <<<"$out" && [ ! -e "$(lib_skill other)" ] \
-  && ok "a draft at the tip outside the run's SCOPE is refused" || no "outside scope: rc=$rc $out"
+[ $rc = 1 ] && grep -q '\[import-path-form\].*(outside-scope)' <<<"$out" && grep -q 'outside the SCOPE of run' <<<"$out" && [ ! -e "$(lib_skill other)" ] \
+  && ok "a draft at the tip outside the run's SCOPE is refused (outside-scope)" || no "outside scope: rc=$rc $out"
+R5=$(prep noscope) || exit 1
+mkdir -p "$R5/clone/.qargi-drafts/skills/demo"; printf '%b' "$SKILL_MD" > "$R5/clone/.qargi-drafts/skills/demo/SKILL.md"
+draft "$R5" && apply "$R5" || no "setup: the run with no SCOPE was not applied"
+out=$(IMP skill "$R5" .qargi-drafts/skills/demo 2>&1); rc=$?
+[ $rc = 1 ] && grep -q '\[import-path-form\].*(outside-scope)' <<<"$out" && grep -q 'records no SCOPE' <<<"$out" && [ "$(plans)" = 0 ] \
+  && ok "a run whose task block records no SCOPE has no draft inside one (outside-scope)" || no "no scope: rc=$rc $out"
 
 # --- a valid skill draft, read from the recorded tip; a re-verify of the same series is the same draft
 $DA local verify "$R1" >/dev/null 2>&1 || no "setup: re-verify of the applied run"

@@ -25,7 +25,8 @@ What is read, and from where:
   tree mode. A git tree has no hard links: a file that was a second name of another in the member's clone is the blob that was committed, and
   nothing outside the tip is read.
 - Every file read lies inside the run's SCOPE: the SCOPE line of the task block in the verified saved copy (the lead's state) with the paths
-  qargi review widen added (the lead's registry line). A task block with no SCOPE is refused like a path outside it.
+  qargi review widen added (the lead's registry line). A path outside it is refused (import-path-form, problem outside-scope), and so is
+  a task block with no SCOPE.
 - A tool draft starts with no vault binding, no write_ok and every policy always_ask (lib/tool_lint.py draft_problems): draft-binding,
   draft-write-ok, draft-policy otherwise, before any plan. A skill draft is checked by the canonical review (the strict reader, lib/skill_meta.py,
   with NAME as the pack's name).
@@ -495,11 +496,11 @@ def cmd_import(o, kind, run_arg, path):
             T.fail("%s: the tool listing of a draft is one file %s; nothing was read" % (verb, lpath))
     scope = task_scope(rs["saved"])
     if scope is None:
-        path_refused(verb, "outside-drafts", "the task block of run %s records no SCOPE, so no draft of it lies inside one; nothing was read" % rid)
+        path_refused(verb, "outside-scope", "the task block of run %s records no SCOPE, so no draft of it lies inside one; nothing was read" % rid)
     scope = scope + [p for p in widened(rs["row"]) if p not in scope]
     outside = [e[4] for e in entries + listed if not in_scope(e[4], scope)]
     if outside:
-        path_refused(verb, "outside-drafts", "%s lies outside the SCOPE of run %s (%s); nothing was read"
+        path_refused(verb, "outside-scope", "%s lies outside the SCOPE of run %s (%s); nothing was read"
                      % (T.esc(outside[0]), rid, T.esc(", ".join(scope))))
     stage = os.path.join(work, "stage")
     if kind == "skill":

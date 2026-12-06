@@ -606,6 +606,31 @@ def read_definitions(projects):
     return out
 
 
+PACK_RECORD = re.compile(r"config/packs/(?:skills/[^/]+/\.pack\.json|tools/[^/]+\.pack\.json)\Z")
+
+
+def mark_restored(archive):
+    """The archive with the origin of every pack record in it marked restored (origin.restored true, the rest kept as written): an origin that
+    came back from an archive was confirmed by nobody here, so lib/packs_txn.py takes it for restored, and `update` and `outdated --online`
+    contact nothing for it until `update --set-origin` writes a confirmed one. A record with no origin (unknown already) or one that does not
+    parse is kept as it is. Returns (archive, the record paths marked)."""
+    out, marked = dict(archive), []
+    for k, v in archive.items():
+        if not PACK_RECORD.match(k):
+            continue
+        try:
+            d = json.loads(v[0].decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            continue
+        if not isinstance(d, dict) or not isinstance(d.get("origin"), dict):
+            continue
+        marked.append(k)
+        if d["origin"].get("restored") is not True:
+            d["origin"]["restored"] = True
+            out[k] = ((json.dumps(d, indent=2) + "\n").encode(),) + tuple(v[1:])
+    return out, marked
+
+
 def build_plan(archive, comps, projects, modes):
     """[(path, action, comp)] with action add|change|same|delete|append."""
     plan = []
@@ -904,7 +929,9 @@ def cmd_import(args):
     ids, refused = check_ids(archive, comps, projects)
     if refused:
         return refuse_id(refused)
-    planned = dict(archive)   # the plan is shown for the archive with the stored ids; `archive` stays as it was read, for the check under the locks
+    # the plan is shown for the archive with the stored ids and its pack origins marked restored; `archive` stays as it was read, for the check
+    # under the locks
+    planned, marked = mark_restored(archive)
     planned.update(ids)
     modes = {}
     for c in comps:
@@ -959,13 +986,17 @@ def cmd_import(args):
         ids, refused = check_ids(archive, comps, projects)
         if refused:
             return refuse_id(refused)
-        applied = dict(archive)
+        applied = mark_restored(archive)[0]
         applied.update(ids)
         done, bdir = apply_plan(plan, applied, projects)
     audit("import", "%s from %s: %d added, %d changed, %d removed, %d appended" % (",".join(comps), os.path.basename(file), done["add"], done["change"], done["delete"], done["append"]), approval)
     print("\nDone: %d added, %d changed, %d removed. Backup of what was replaced: %s" % (done["add"], done["change"], done["delete"], bdir))
     if "memories" in comps:
         print("Check the stores with: qargi memory lint STORE_ID")
+    restored = [p for p, a, c in plan if a in ("add", "change") and p in marked]
+    if restored:
+        print("The origins of %d pack(s) were marked restored: update and outdated --online contact none of them until the owner confirms "
+              "one with: qargi skill|tool update NAME --set-origin URL --ref REF" % len(restored))
     if "config" in comps:
         print("The project answers were imported as they were (apart from models.extensions, models.accept_no_barrier, models.extra_runtimes and models.run_options; the project id is the stored one, or the archive's where none was stored): check paths and ids with: qargi project show NAME")
     return 0

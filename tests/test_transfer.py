@@ -854,6 +854,38 @@ class RoundTrip(Env):
         self.assertTrue(os.access(script, os.X_OK))
         self.assertEqual(os.stat(script).st_mode & 0o777, 0o700)
 
+    def test_an_imported_pack_origin_is_marked_restored_and_contacted_by_nothing(self):
+        """A pack record that comes back through import keeps its origin as written, marked restored (spec 3.1): update refuses it with
+        origin-unconfirmed and outdated calls it restored, before anything is fetched; the same archive again is no change."""
+        skill = os.path.join(self.conf, "packs/skills/example-skill")
+        self.write(os.path.join(skill, "SKILL.md"), "---\nname: example-skill\ndescription: Use when testing an archive.\n---\n\n# example skill\n")
+        origin = {"type": "git", "url": "https://forge.example/acme/skills.git", "ref": "main", "ref_kind": "branch", "commit": "c" * 40,
+                  "path": "skills/example-skill", "tree": "d" * 40, "fetched": "2026-12-01T00:00:00Z"}
+        doc = {"kind": "skill", "compatible_providers": ["any"], "origin": origin}
+        self.write(os.path.join(skill, ".pack.json"), json.dumps(doc))
+        h = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "lib", "packs_check.py"), "hash", skill], capture_output=True, text=True, env=self.env)
+        self.assertEqual(h.returncode, 0, h.stderr)
+        doc["sha256"] = h.stdout.strip()
+        self.write(os.path.join(skill, ".pack.json"), json.dumps(doc))
+        arc = os.path.join(self.t, "o.tar.gz")
+        self.assertEqual(self.qargi(["export", "--only", "config", "--no-encrypt", "--out", arc]).returncode, 0)
+        t, conf, state, fake = self.fresh_target()
+        r = self.qargi(["import", arc, "--only", "config", "--project", "alpha", "--mode", "overwrite"], answers=["y"], env=t)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        got = jd(os.path.join(conf, "packs/skills/example-skill/.pack.json"))
+        self.assertEqual(got["origin"], dict(origin, restored=True))
+        self.assertEqual({k: v for k, v in got.items() if k != "origin"}, {k: v for k, v in doc.items() if k != "origin"})
+        self.assertIn("marked restored", r.stdout)
+        r = self.qargi(["packs", "outdated"], env=t)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertRegex(r.stdout, r"(?m)^restored skill example-skill: restored from an archive.*--set-origin URL --ref REF")
+        r = self.qargi(["skill", "update", "example-skill"], env=t)
+        self.assertEqual(r.returncode, 1, r.stderr + r.stdout)
+        self.assertIn("[origin-unconfirmed] skill update: the origin of pack example-skill is restored", r.stderr + r.stdout)
+        r = self.qargi(["import", arc, "--only", "config", "--project", "alpha", "--mode", "overwrite", "--dry-run"], env=t)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertNotIn("change config/packs/skills/example-skill/.pack.json", r.stdout)
+
 
 class Hostile(Env):
     def archive(self, entries, manifest_files=None, fmt=1):

@@ -462,14 +462,28 @@ jq '.provider = "fakein" | .resources.agents.link.project = "none"' "$LIB/defini
 make_repo "$T/reps"; lproj eps "$T/reps"; jq '.models.provider = "fakein"' "$T/c/projects/eps.json" > "$T/eps.json" && mv "$T/eps.json" "$T/c/projects/eps.json"
 $DA agent add scout --roles build --project eps >/dev/null 2>&1; SF=$(jq -r '.projects.eps.scout.file' "$T/c/agents.json")
 case $SF in "$T/reps/"*) [ -f "$SF" ] && ok "setup: the member file of a link-none runtime is in the checkout ($SF)";; *) no "setup eps: the member file is not in the checkout: $SF";; esac
-grep -qF "$(basename "$(dirname "$SF")")/$(basename "$SF")" "$T/reps/.git/info/exclude" && ok "setup: its line is in .git/info/exclude" || no "setup exclude: $(tail -2 "$T/reps/.git/info/exclude")"
+SL=$(python3 -I "$(dirname "$DA")/../lib/checkout_exclude.py" line "${SF#"$T/reps/"}")
+grep -qxF "$SL" "$T/reps/.git/info/exclude" && ok "setup: its line is in .git/info/exclude" || no "setup exclude: $(tail -2 "$T/reps/.git/info/exclude")"
+printf '%s\n' '/kept-by-the-owner' "${SL%.toml}" >> "$T/reps/.git/info/exclude"     # lines qargi did not write for it: they stay
+# a member file the repository tracks is neither deleted nor its line removed: checkout-tracked-conflict (exit 1), at the plan and at the apply
+run "$DA" project remove eps; rc=$?; etok=$(tokof)
+git -C "$T/reps" add -f "${SF#"$T/reps/"}" && git -C "$T/reps" commit -q -m "track the member file"
+exT=$(cat "$T/reps/.git/info/exclude")
+run "$DA" project remove eps; rc2=$?
+run "$DA" project remove eps --plan "$etok" --approved "retire eps"; rc3=$?
+{ [ $rc = 0 ] && [ -n "$etok" ] && [ $rc2 = 1 ] && [ $rc3 = 1 ] && grep -q '\[checkout-tracked-conflict\] project remove' "$T/e" && [ -f "$SF" ] && [ -f "$T/c/projects/eps.json" ] \
+  && [ "$exT" = "$(cat "$T/reps/.git/info/exclude")" ] && jq -e '.projects.eps.scout' "$T/c/agents.json" >/dev/null; } \
+  && ok "a tracked member file refuses the plan and the apply (checkout-tracked-conflict), nothing changed" || no "tracked member file: rc=$rc/$rc2/$rc3 $(out)"
+git -C "$T/reps" rm -q --cached "${SF#"$T/reps/"}" && git -C "$T/reps" commit -q -m "untrack it again"
 repo_e=$(repo_state "$T/reps"); ex0=$(cat "$T/reps/.git/info/exclude")
 run "$DA" project remove eps; rc=$?
-{ [ $rc = 0 ] && grep -qF "$SF" "$T/o" && grep -q "in the checkout: 1 member file(s) above are inside the work tree of the repository and are deleted from it" "$T/o" && grep -q "except the member files above" "$T/o" \
-  && ! grep -q "touches nothing\|nothing in the repository" "$T/o"; } && ok "the plan says the member file is in the checkout and is deleted (the contract wording is 'except the member files above')" || no "link none plan: rc=$rc $(out)"
+{ [ $rc = 0 ] && grep -qF "$SF" "$T/o" && grep -q "in the checkout: 1 member file(s) above are inside the work tree of the repository and are deleted from it, with the line qargi wrote for each in the repository's exclude file" "$T/o" \
+  && grep -q "except the member files above" "$T/o" && ! grep -q "touches nothing\|nothing in the repository" "$T/o"; } \
+  && ok "the plan says the member file is in the checkout and is deleted with its exclude line (the contract wording is 'except the member files above')" || no "link none plan: rc=$rc $(out)"
 run "$DA" project remove eps --plan "$(tokof)" --approved "retire eps"; rc=$?
-{ [ $rc = 0 ] && [ ! -e "$SF" ] && grep -q "touched only by the member files listed in the plan" "$T/o" && [ "$repo_e" = "$(repo_state "$T/reps")" ] && [ "$ex0" = "$(cat "$T/reps/.git/info/exclude")" ] && [ ! -e "$T/c/projects/eps.json" ]; } \
-  && ok "the apply deletes the member file in the checkout and nothing else of it: the same refs, a clean tree, the exclude line stays" || no "link none apply: rc=$rc $(out)"
+{ [ $rc = 0 ] && [ ! -e "$SF" ] && grep -q "touched only by the member files listed in the plan" "$T/o" && [ "$repo_e" = "$(repo_state "$T/reps")" ] && [ ! -e "$T/c/projects/eps.json" ] \
+  && [ "$(grep -vxF "$SL" <<<"$ex0")" = "$(cat "$T/reps/.git/info/exclude")" ] && grep -qxF '/kept-by-the-owner' "$T/reps/.git/info/exclude"; } \
+  && ok "the apply deletes the member file in the checkout and its exact exclude line, nothing else: the same refs, a clean tree, the other lines stay" || no "link none apply: rc=$rc $(out); $(cat "$T/reps/.git/info/exclude")"
 before=$(alpha_all)
 
 # --- nobody but the lead: a member's run, a member mark, a coordinator label

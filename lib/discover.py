@@ -5,7 +5,8 @@
   discover.py search QUERY [--kind K] [--role R] [--online [--dry-run]]
   discover.py recommend [PROJECT] [--role R]
   discover.py show ID [--online [--dry-run]]
-  discover.py install ID [--scope S] [--project P] [--role R] [--compatible LIST] [--research DIGEST|none] [--online] [--dry-run]
+  discover.py install ID [--scope S] [--project P] [--role R] [--compatible LIST] [--capability CAP] [--research DIGEST|none] [--online]
+                      [--dry-run]
   discover.py research ID [--online [--refresh | --dry-run]] [--quotes]
 
 A tool is a skill, an MCP server, a package for the sandbox or a built-in tool of the agent. The catalog
@@ -30,6 +31,11 @@ name; another entry: the pack name and, where both give one, the repository of a
 research-entry-mismatch before anything is planned or written; the import gets it (--research), which checks it again and binds it into
 the plan. --research none says that no report goes with it.
 
+install --capability CAP (an id of qargi capability list, as qargi capability decide --action install prints it) goes with the import:
+a skill's import gets it and writes it into its audit line, where qargi capability close finds the pack; an MCP server's draft prints it in
+the tool import command. A package or an agent tool has no import (capability close reads the project answers and the member files), so
+there it is refused (exit 2), as is an id of another form, before anything is asked or written.
+
 Every pack declares the providers that can use it (compatible_providers: runtime names, family names, or "any"). A catalog entry may
 say so (its compatible_providers); install takes it from there, from --compatible LIST, or asks. recommend leaves out, with a note, an
 entry whose declaration the project's provider is not on, and install refuses it for a project it does not fit.
@@ -50,6 +56,8 @@ import research_fetch as RF  # noqa: E402  the one fetcher: catalog/sources.json
 import packs_origin as PO  # noqa: E402  the member test (require_lead) and the refusal of a rule
 import refusal  # noqa: E402
 from procenv import die  # noqa: E402
+
+CAP_RE = re.compile(r"cap-[0-9a-f]{8}\Z")   # the id of a capability (lib/capability.py, which imports this module, has the same form)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -867,7 +875,7 @@ def cmd_install(args, transport=None):
     i = 0
     while i < len(args):
         a = args[i]
-        if a in (F("scope"), F("project"), F("role"), F("compatible"), F("research")): opts[a[2:]] = args[i + 1]; i += 2
+        if a in (F("scope"), F("project"), F("role"), F("compatible"), F("research"), F("capability")): opts[a[2:]] = args[i + 1]; i += 2
         elif a == F("dry-run"): dry = True; i += 1
         elif a == F("online"): online = True; i += 1
         elif a.startswith("-"): die("unknown option %s (qargi help discover install)" % a, 2)
@@ -877,6 +885,8 @@ def cmd_install(args, transport=None):
         die("install needs an ID (qargi discover search ...)", 2)
     if opts.get("research") is not None and opts["research"] != "none" and not re.fullmatch(r"[0-9a-f]{64}", opts["research"]):
         die("--research takes the full digest of a research report (64 hex digits) or none", 2)
+    if opts.get("capability") is not None and not CAP_RE.fullmatch(opts["capability"]):
+        die("--capability takes the id of a capability (qargi capability list)", 2)
     if not online and not dry and online_id(ident, load_sources()[0]):
         return refuse("research-online-needed", [("verb", "discover install")])   # it fetches the entry, and a skill's import its source
     e = find_entry(ident, "discover install", online, dry, transport)
@@ -884,6 +894,9 @@ def cmd_install(args, transport=None):
         die("no entry '%s' (search first; online entries are found with: qargi discover search QUERY --online)" % ident)
     if e.get("installed"):
         die("%s is in your library already: link it with: qargi skill|tool link NAME --scope S" % ident)
+    if opts.get("capability") and e["kind"] not in ("skill", "mcp"):
+        die("--capability goes with a skill or an MCP server, whose import records it; a %s has no import "
+            "(qargi capability close %s reads where it is installed)" % (e["kind"], opts["capability"]), 2)
     report = opts.get("research")
     if report and report != "none":
         rc = check_research(e, report)
@@ -902,6 +915,8 @@ def cmd_install(args, transport=None):
                               "agent-tool": "add the tool to the tools line of the local agent definition"}[e["kind"]])
         if report:
             print("Research: %s goes with the import (--research)" % ("no report" if report == "none" else "report %s, which describes this entry," % report))
+        if opts.get("capability"):
+            print("Capability: %s is recorded with the import (--capability)" % opts["capability"])
         print("(dry run: nothing changed)")
         return 0
     if not interactive():
@@ -926,6 +941,8 @@ def cmd_install(args, transport=None):
         src += [F("name"), name]
         if report:
             src += [F("research"), report]
+        if opts.get("capability"):
+            src += [F("capability"), opts["capability"]]
         compat = pick_compat(e, opts)
         if not step_import("skill", src + [F("compatible"), compat], name):
             return 1
@@ -1036,7 +1053,8 @@ def tool_draft(e, opts):
                        indent=2)
     compat = pick_compat(e, opts, asking=False) or "LIST"
     command = " ".join(shlex.quote(w) for w in ["qargi", "tool", "import", path] + (["--registry-entry", e["id"], "--online"] if e.get("online") else [])
-                       + (["--research", opts["research"]] if opts.get("research") else []) + ["--compatible", compat])
+                       + (["--research", opts["research"]] if opts.get("research") else []) + ["--compatible", compat]
+                       + (["--capability", opts["capability"]] if opts.get("capability") else []))
     kept = kept_draft(path, draft, command)
     if not kept:
         publish_new_draft(path, draft, command)

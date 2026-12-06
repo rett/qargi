@@ -564,6 +564,38 @@ class Member(Env):
         self.assertIn("skill-demo", r.stdout)
 
 
+class CapabilityAtInstall(Env):
+    """install --capability CAP (what qargi capability decide --action install prints): the import's audit line names the capability, which
+    is how qargi capability close finds the pack; an MCP server's draft command carries it; a malformed id, or one given with an entry that
+    has no import, stops the verb before anything is asked or written."""
+    CAP = "cap-0123abcd"
+
+    def test_the_skill_import_records_the_capability(self):
+        r = self.q(["install", "skill-demo", "--project", "alpha", "--role", "write", "--capability", self.CAP], answers=["y", "y", "project-role"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        lines = [a for a in self.audit() if a.get("verb") == "skill-import"]
+        self.assertTrue(lines, self.audit())
+        self.assertIn(" capability %s" % self.CAP, lines[-1]["detail"])
+
+    def test_the_draft_command_and_the_dry_run_name_it(self):
+        r = self.q(["install", "mcp-demo", "--capability", self.CAP], answers=["y"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("  qargi tool import %s --compatible any --capability %s\n" % (os.path.join(self.t, "demo-mcp.tool.json"), self.CAP), r.stdout)
+        r = self.q(["install", "skill-demo", "--dry-run", "--capability", self.CAP])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("Capability: %s is recorded with the import (--capability)" % self.CAP, r.stdout)
+
+    def test_a_malformed_id_or_an_entry_with_no_import_is_refused_first(self):
+        for ident, cap in (("skill-demo", "cap-1"), ("skill-demo", "--dry-run"), ("pkg-lint", self.CAP), ("agent-wait", self.CAP)):
+            with self.subTest(ident=ident, cap=cap):
+                r = self.q(["install", ident, "--capability", cap, "--project", "alpha", "--role", "build"], answers=["y", "y"])
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertNotIn("Continue?", self.rd(os.path.join(self.t, "out")))
+        self.assertEqual(json.loads(self.rd(os.path.join(self.conf, "projects", "alpha.json")))["roles"]["build"]["apt"], ["groff"])
+        self.assertEqual(self.rd(self.agent), "---\nname: x\ntools: Bash, Read, Edit\n---\nbody\n")
+        self.assertFalse(os.path.exists(os.path.join(self.conf, "packs", "skills", "demo")))
+
+
 class Install(Env):
     def test_dry_run_and_the_terminal_requirement(self):
         r = self.q(["install", "skill-demo", "--dry-run"])
