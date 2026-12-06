@@ -63,6 +63,40 @@ class TheCatalogue(unittest.TestCase):
             self.assertIn(c, codes)
         self.assertTrue(any(e["class"] in R.SEAT_CLASSES for e in codes.values()))
 
+    # The codes of the capability, research, import, library, run draft and checkout rules, by class: catalogued before the verbs that raise
+    # them, so each of those verbs raises a code that is already here. None starts with the reserved pack- and none exits 3 (only marshal-remote does).
+    CAPABILITY_RULES = {
+        "capability": ("capability-unknown", "capability-state", "capability-action", "capability-not-met"),
+        "research": ("research-online-needed", "research-host-not-listed", "research-address-refused", "research-budget", "research-source-unreachable",
+                     "research-entry-mismatch"),
+        "acquisition": ("import-url-form", "import-path-form", "import-tree-entry", "import-too-large"),
+        "library": ("origin-none", "origin-unconfirmed", "origin-unreachable", "library-drift", "library-local-fork", "library-unapproved"),
+        "packs": ("skill-meta-invalid", "tool-unlisted-unattended"),
+        "draft": ("draft-run-unverified", "draft-binding", "draft-write-ok", "draft-policy", "draft-not-mergeable", "draft-live-source"),
+        "checkout": ("checkout-tracked-conflict",),
+    }
+
+    def test_the_codes_of_the_capability_research_import_library_draft_and_checkout_rules_are_live_with_the_verbs_that_raise_them(self):
+        codes = real()["codes"]
+        want = {c: cls for cls, cs in self.CAPABILITY_RULES.items() for c in cs}
+        self.assertEqual(len(want), 29)
+        self.assertEqual(sorted(c for c, e in codes.items() if e["class"] in self.CAPABILITY_RULES), sorted(want), "the classes hold these codes and no other")
+        for code, cls in want.items():
+            with self.subTest(code=code):
+                e = codes[code]
+                self.assertEqual((e["class"], e["exit"], e["status"]), (cls, 1, "live"))
+                self.assertTrue(e.get("sites"), "a live code that no verb raises yet lists its sites")
+                for site in e.get("sites") or []:
+                    self.assertTrue(site["verbs"] and all(isinstance(v, str) and v.strip() for v in site["verbs"]), site)
+                    self.assertTrue(site["text"].startswith("qargi: refused [%s] " % code), site)
+                text, rc = R.render(real(), code, [])
+                self.assertEqual(rc, 1)
+                self.assertIn("qargi: refused [%s] " % code, text)
+        self.assertFalse([c for c in codes if c.startswith(R.RESERVED_PREFIX)])
+        self.assertNotIn("host", codes["research-host-not-listed"]["fields"], "the host of a redirect is text the source chose: it is not printed")
+        self.assertEqual(codes["import-url-form"]["fields"], {"verb": "verb", "part": "enum:scheme,userinfo,query,fragment,host,ref,commit"},
+                         "the URL, which may hold a credential, is never a field")
+
     def test_it_holds_the_six_codes_of_the_marshal_federation_as_live_codes_of_the_marshal_class(self):
         codes = real()["codes"]
         six = ("marshal-instance-invalid", "marshal-instance-moved", "marshal-switch-old", "marshal-remote-absent", "marshal-key-old",

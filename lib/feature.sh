@@ -111,6 +111,7 @@ merge_detached() {
   case $EXTRA in agent/*) ;; *) die "only an agent/* task branch is merged into the detached branch $d (not $EXTRA)";; esac
   t=$(sha_of "$EXTRA"); [ -n "$t" ] || die "no local branch $EXTRA (apply the verified series to a branch first: /qargi-verify)"
   g merge-base --is-ancestor "$t" "$h" && die "$EXTRA is already in $d"
+  draft_gate "$t" "$h" "feature merge" "$EXTRA"
   run_verified_gate "$EXTRA" "feature merge"
   detached_mix "$EXTRA" "$d"
   tok=$(printf '%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$d" "$h" "$EXTRA" "$t" | plan_token --basis "project:name detached:ref head:sha task:ref task-head:sha" --verb "feature merge" --target "$PROJ:$d")
@@ -119,7 +120,9 @@ merge_detached() {
   if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi feature merge $d $EXTRA --plan $tok --approved \"...\")"; return 0; fi
   need_plan "$tok"
   need_free "$d"
-  merge_step "$h" "refs/heads/$EXTRA" "detached-${d//\//_}-merge-${EXTRA//\//_}" "Merge branch '$EXTRA' into $d"
+  # the commits the gates and the plan saw (h, t) are the ones merged, and the merge as built is held to the draft rule before the ref moves
+  merge_step "$h" "$t" "detached-${d//\//_}-merge-${EXTRA//\//_}" "Merge branch '$EXTRA' into $d" "refs/heads/$EXTRA"
+  merge_draft_gate "$h" "$MERGED" "feature merge" "$EXTRA" "detached-${d//\//_}-merge-${EXTRA//\//_}"
   g update-ref "refs/heads/$d" "$MERGED" "$h" || die "could not move $d (it changed meanwhile)"
   journal_ref "$REPO" "refs/heads/$d" "$h" "$MERGED" feature:merge
   merge_forget "detached-${d//\//_}-merge-${EXTRA//\//_}"
@@ -547,10 +550,13 @@ case $verb in
     [ -n "$EXTRA" ] || usage_die "usage: qargi feature merge $NAME_ARG BRANCH"
     t=$(g rev-parse -q --verify "refs/heads/$EXTRA" || true); [ -n "$t" ] || die "no local branch $EXTRA (apply the verified series to a branch first: /qargi-verify)"
     g merge-base --is-ancestor "$t" "$h" && die "$EXTRA is already in $BR"
+    draft_gate "$t" "$h" "feature merge" "$EXTRA"
     run_verified_gate "$EXTRA" "feature merge"
     detached_mix "$EXTRA" "$BR"
     need_free_wt "$BR"
-    merge_step "$h" "refs/heads/$EXTRA" "feature-$NAME_ARG-merge-${EXTRA//\//_}" "Merge branch '$EXTRA' into $BR"
+    # the commits the gates saw (h, t) are the ones merged, and the merge as built is held to the draft rule before the ref moves
+    merge_step "$h" "$t" "feature-$NAME_ARG-merge-${EXTRA//\//_}" "Merge branch '$EXTRA' into $BR" "refs/heads/$EXTRA"
+    merge_draft_gate "$h" "$MERGED" "feature merge" "$EXTRA" "feature-$NAME_ARG-merge-${EXTRA//\//_}"
     g update-ref "refs/heads/$BR" "$MERGED" "$h" || die "could not move $BR (it changed meanwhile)"
     wt_follow "$BR" "$MERGED"
     journal_ref "$REPO" "refs/heads/$BR" "$h" "$MERGED" feature:merge
@@ -657,6 +663,8 @@ case $verb in
       ov=$(comm -12 <(g diff --name-only --no-renames "develop...$BR" | sort) <(g diff --name-only --no-renames "$BR...develop" | sort))
       [ -z "$ov" ] || die "$BR is behind develop, and both changed these files since they parted:"$'\n'"$(printf '%s\n' "$ov" | head -20 | sed 's/^/  /')"$'\n'"run qargi feature sync $NAME_ARG first (resolve any conflict), verify again, then finish. Nothing was changed."
     fi
+    # a draft that reached the feature some other way (a merge from before this rule, a commit made on the branch) is not carried into develop either
+    if branch_exists develop; then draft_gate "$h" develop "feature finish" "$BR"; fi
     cdups=$(changelog_check "$BR") || die "$BR has duplicate changelog item numbers (release.changelog.numbered):"$'\n'"$(printf '%s\n' "$cdups" | sed 's/^/  /')"$'\n'"Nothing was changed."
     [ "$(verified "$BR")" = "$h pass" ] || die "the whole suite has no passing run at the head of $BR (qargi feature verify $NAME_ARG); the branch must not move after it"
     d0=$(sha_of develop); [ -n "$d0" ] || die "no develop branch"
@@ -731,7 +739,9 @@ case $verb in
       MERGE_MSG_FILE=$(mktemp "$DA_STATE/proof-msg.XXXXXX") || fail "could not make a file for the merge message in $DA_STATE: nothing was changed"   # mode 600; removed by feat_exit from here on
       printf "Merge branch '%s' into develop\n\n%s\n\n%s\n" "$BR" "$PROOF_LINE" "$PROOF_CLAIM" > "$MERGE_MSG_FILE" || fail "could not write the merge message $MERGE_MSG_FILE: nothing was changed"
     fi
-    merge_step "$d0" "refs/heads/$BR" "$k" "Merge branch '$BR' into develop"
+    # the head the plan covered (h) is the one merged, and the merge as built is held to the draft rule before anything is recorded, pushed or moved
+    merge_step "$d0" "$h" "$k" "Merge branch '$BR' into develop" "refs/heads/$BR"
+    merge_draft_gate "$d0" "$MERGED" "feature finish" "$BR" "$k"
     # the stored message, from the first empty line of the commit, against what the plan approved. A hook or a setting can change it.
     #  - with a claim planned: a body equal to the planned one stays; a body that differs but whose claim line (the third) is still the planned one (a line appended, say) stays with a note,
     #    and CI's reader decides it as for any push (an appended line fails its shape check); a body whose claim line differs may have a field edited with the shape kept, so it is made again;

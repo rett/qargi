@@ -232,6 +232,10 @@ ftok=$(sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$out")
 [ $rc = 0 ] && grep -q 'apply --dry-run -v --force ' "$FAKE/ant.log" && ok "force: plan --force passes --force to ant apply --dry-run" || no "force plan (rc=$rc): $(cat "$FAKE/ant.log")"
 grep -qF -- "--force: the server's copy of any resource changed outside this config will be overwritten with this config" <<<"$out" && ok "force: the plan says what --force does" || no "force plan line: $out"
 [ -n "$ftok" ] && [ "$ftok" != "$tok" ] && ok "force: the token of a forced plan differs from the plain one" || no "tokens: '$tok' '$ftok'"
+# the token line in full is the last line of the plan, after the --force line and the dry run, so --json reads the token
+{ grep -q "^plan token: $ftok   (apply with: " <<<"$(sed '/^[[:space:]]*$/d' <<<"$out" | tail -n 1)" \
+  && [ "$($DA provision plan gamma-worker "${PA[@]}" --force --json 2>/dev/null | jq -r .token)" = "$ftok" ]; } \
+  && ok "provision plan ends with the token line in full, and --json gives its token" || no "provision plan token last: $(tail -3 <<<"$out")"
 : > "$FAKE/ant.log"
 out=$($DA provision apply gamma-worker "${PA[@]}" --force --asked "provision the worker" --approved go --plan "$tok" 2>&1); rc=$?
 [ $rc != 0 ] && grep -qi 'plan' <<<"$out" && ! grep -q 'apply --yes' "$FAKE/ant.log" && ok "force: apply --force refuses the token of a plan without --force" || no "force apply with a plain token (rc=$rc): $out"

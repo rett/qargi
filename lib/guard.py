@@ -34,7 +34,7 @@ reflog expire and delete, hash-object -w, unpack-objects and git lfs included).
 Skills: only a person, through qargi's own skills, changes a skill, so the guard refuses a member
   - the lead's runs and agents: qargi local run|prepare|verify|close|clean (`local clean --discard` removes another run with no token), agent remove, project new and remove,
     review apply|save|widen (also through lib/review.sh, and a review verb held in a variable), team run and task;
-  - the verbs that change one: qargi skill|tool new|import|seal|remove|unlink|link|enable|disable, qargi skill accept|unaccept
+  - the verbs that change one: qargi skill|tool new|import|seal|remove|unlink|link|enable|disable|update|set-origin (update with --set-origin too), qargi skill accept|unaccept
     (they record which skills the owner accepts, in <packs>/accepted.json), qargi discover
     install, qargi packs apply|seed|link|unlink|member-skills, qargi project link|unlink (they link the project's skills, agents and memory into the
     checkout and the runtime's memory directory, which changes what a session loads) and qargi import (it restores the pack library; also through lib/transfer.py).
@@ -68,7 +68,10 @@ Skills: only a person, through qargi's own skills, changes a skill, so the guard
     the home: for Claude Code ~/.claude/skills and ~/.claude/agents; project_dir, found in any path outside the run's clone, a project's
     installed ones: .claude/skills and .claude/agents), ~/.claude/plugins, and the installed copy of the tool (the tool_root in install.json:
     the skills there are linked from ~/.claude/skills), and the render/ directory of the state (the renders a runtime loads
-    its skills, tools and members from: what `packs apply --target RUNTIME` makes), the providers/ directory of the state, the memory tiers (<root>/memory and
+    its skills, tools and members from: what `packs apply --target RUNTIME` makes), the providers/ directory of the state, its capabilities/, research/ and packs/
+    directories (the lead's records of capability needs, research and the pack origins' last check; the library's transaction directory .txn and its lock .lock
+    are in the pack library, protected with it), its backups/checkout/ directory (where an archive of a checkout's unmanaged files moves them, with its
+    record), the memory tiers (<root>/memory and
     ~/.qargi/memory), ~/.config/anthropic, the lead's own git configuration (~/.gitconfig, ~/.config/git, ~/.git: `git config --global|--system`, `--file` outside
     the clone and `git init` of the home directory included) and the lead's session files (lead_files: ~/.claude/settings.json, settings.local.json, CLAUDE.md,
     commands/, hooks/, ~/.claude.json, the shell startup files such as ~/.bashrc, ~/.ssh/config and authorized_keys), and the files the shell of the session's runtime
@@ -100,6 +103,22 @@ and, with --push, pushes it) and `qargi release step` (it marks a project's afte
 lib/release.sh and lib/release_sign.py; the other release verbs stay allowed (they need a plan token and approval of their own).
 Changelog: `qargi changelog renumber` without --check (it rewrites the changelog of a work tree) is the lead's, found like the skill verbs, also through
 lib/changelog.sh and lib/changelog_numbers.py and when a word is held in a variable; `renumber --check` only reads and stays allowed.
+Capabilities, research and pack origins: `qargi capability need|interpret|decide|brief|close` (they record or decide a need in the lead's records, with an audit
+line) are the lead's, found like the skill verbs, also through lib/capability.py, as a verb held in a variable (capability is an area whose built verb is refused)
+and through xargs; `capability list|show` only read and stay allowed. Research is the lead's in every spelling: `qargi research`, `qargi discover research`,
+lib/research.py and lib/research_fetch.py in any use. Any qargi verb given --online (also --online=VALUE, and abbreviated down to --o) reaches outside hosts and
+is refused; of the open verbs that take it, `discover search|show` and `packs outdated` are refused too with a word the guard cannot read (a variable, a
+substitution, a brace or a glob) or through xargs, which could bring it, and stay allowed without it. lib/packs_origin.py, lib/packs_txn.py and
+lib/packs_run_draft.py (the acquisition, the library transaction and the draft import behind skill|tool import, update and seal), lib/checkout_exclude.py
+(it writes the checkout's exclude file) and lib/packs_audit.py archive-plan|archive-apply (any verb starting with archive: they plan and move a checkout's
+unmanaged files) are refused by name, whether the file is there yet or not; packs_audit.py inventory reads and stays allowed, and so do `qargi skill lint`
+and `qargi tool lint`. `qargi packs check --archive-unmanaged` (the verb in front of packs_audit.py archive-plan|archive-apply; with a value, abbreviated down to --a,
+or any --archive... word) is refused, and so is packs check with a word the guard cannot read or through xargs, which could bring it (a redirection and its
+file are no words qargi receives, unless an operator in the segment is quoted or escaped: `packs outdated demo < --online` and `packs check demo --json < "$f"`
+stay open, `packs outdated demo '<' --online` does not); packs check without it
+(--json too) only reads and stays allowed. packs_audit.py through xargs is refused with no verb written out, or with a replacement string (-I, -i, --replace,
+or an option cluster the guard cannot read) that may stand in the verb: the input could be store or archive-*; with the verb written out
+(`xargs -n1 python3 lib/packs_audit.py inventory`) the input is only operands, and a verb that only reads stays allowed.
 Marshal: the feature marshal (`qargi marshal`) is changed only by the lead. The guard refuses a member
   - the verbs that change it: qargi marshal claim|set|renew|release|take|takeover|finish|enable|disable, found like the skill verbs
     (after wrappers, in `sh -c`, `eval`, $(...), through a path to bin/qargi or marshal.sh). status and check stay allowed, and so
@@ -185,6 +204,15 @@ Signing key: the one credential a member may not even read is the lead's signing
   pushd and popd are followed like cd (a directory stack), a text scan reads `dir//key` and `dir/./key` as `dir/key`, and ln, mv and cp -s|-l
   are refused on a credentials directory (or a directory above one) as the recursive readers are, since a link made in the same command
   is a name the guard cannot resolve yet.
+Research quotes: a member is never handed research quote text, and lib/research.py keeps it in three directories of the state's research/: quotes/ (the
+  files --quotes writes for the owner), reports/ (each report holds its bounded quotes, text and all) and cache/ (each cached page holds the quotes its parser
+  kept). A read below any of them is refused as a read of the signing key is: the Read tool on a file there, the Grep tool on one of the directories, a file
+  there or research/ above them, and a Bash segment with a word that names such a file after ~, variables, braces, globs and links are resolved (also in a `<`
+  redirection and in the text of a -c program), a recursive reader (cp, rsync, tar, zip, ln, mv) named on one of the directories or a directory above one, a
+  search (grep, rg, ag, find with an action, and the Grep tool) that starts at one of them, below one, at research/ or at any directory above one that is there
+  (the state, the home directory: unlike a search above the key's directory, it walks into them), and a word with a variable or a substitution after one of
+  them or research/. ls, stat and test of them, and cd into them, stay allowed, and so does research/fetch.log, which holds no quote. The guard holds a member
+  only: the lead's own session is not guarded here. The limits of the key's reading hold here too.
 Residual for marshal handoff: xargs in front of it is refused (its arguments come from standard input), but other ways to build a command line the
 guard does not parse (a shell loop that reads a file, `parallel`, a script written earlier) are not seen; the redirect form `... < args` into a
 loop is accepted as residual, and `qargi local verify` and the lead's review of the output are what catch a note written by a member.
@@ -458,8 +486,12 @@ SKILL_VERBS = {"new", "import", "seal", "remove", "unlink", "link", "enable", "d
 SCRIPTS = ("qargi", "packs.sh", "discover.py", "cloud.py", "upgrade.sh", "marshal.sh", "feature.sh", "provider.py", "provider.sh",
            "memory.sh", "tierwrite.sh", "tierplan.py", "memplan.py", "packs_link.py", "project_link.py", "gated_answers.py", "project.sh", "packs_audit.py", "marshal_handoff.py", "linker.py", "render.py", "local_run.py", "local.sh", "release.sh", "release_sign.py",
            "agent.sh", "team.sh", "env.py", "env_apply.py", "branch.sh", "changelog.sh", "changelog_numbers.py", "upstream.sh", "backlog.sh", "backlog.py", "campaign.py", "ref.sh", "jsonplan.py",
-           "install.sh", "install_record.py", "history.py", "history_write.py", "suite.sh", "suite_queue.py", "review.sh", "transfer.py")
+           "install.sh", "install_record.py", "history.py", "history_write.py", "suite.sh", "suite_queue.py", "review.sh", "transfer.py",
+           "capability.py", "research.py", "research_fetch.py", "packs_origin.py", "packs_txn.py", "packs_run_draft.py", "checkout_exclude.py")
 # the command and the scripts behind the refused verbs (packs_link.py is packs link|unlink, packs_audit.py store is skill accept|unaccept,
+# capability.py is qargi capability, research.py and research_fetch.py are research, packs_origin.py, packs_txn.py and packs_run_draft.py
+# are the acquisition, the library transaction and the draft import behind skill|tool import|update|seal, checkout_exclude.py writes the
+# checkout's exclude file and packs_audit.py archive-plan|archive-apply moves a checkout's unmanaged files: refused by name whether the file exists yet or not,
 # marshal_handoff.py is marshal handoff: the shell verbs call them, and a member could call them directly with a hand-made inputs file;
 # linker.py, the link engine packs_link.py calls, is packs link, render.py renders member definitions and runs the command a definition names,
 # and install_record.py is the install engine install.sh runs: its uninstall and apply remove and relink what the install records list; review.sh is
@@ -532,7 +564,12 @@ ROOT_SCRIPTS = ("install.sh",)                                       # of those,
 MEMORY_VERBS = ("init", "move", "split", "merge", "copy")                          # qargi memory verbs that change a memory tier
 MEMORY_READ = ("tiers", "check", "get", "lint")
 PROVIDER_READ = ("", "list", "show", "effective", "require-barrier", "skills-dirs", "of", "layout", "require-skills", "launch", "addenda", "notes", "model", "runtimes", "reads-warning")   # the provider verbs that only read; the rest, and any verb added later, change the definitions or run code (check, adapter-run)
-BUILT_VERB_AREAS = {"skill", "tool", "packs", "discover", "project", "local", "cloud", "memory", "review"}   # a verb the shell builds in these is refused: one of the verbs that change something may be what it builds
+BUILT_VERB_AREAS = {"skill", "tool", "packs", "discover", "project", "local", "cloud", "memory", "review", "capability"}   # a verb the shell builds in these is refused: one of the verbs that change something may be what it builds
+ORIGIN_VERBS = ("update", "set-origin")                       # the skill|tool verbs that change a library pack from its origin (update, update --set-origin), refused beside SKILL_VERBS
+CAPABILITY_READ = ("", "list", "show")                        # the capability verbs that only read; need, interpret, decide, brief, close and any verb added later record or decide a need
+ONLINE = "--online"                                           # the option that lets a verb reach outside hosts: refused in any qargi verb, also abbreviated (--onl) or with a value
+ONLINE_OPEN = {("discover", "search"), ("discover", "show"), ("packs", "outdated")}   # the open verbs that take it: a word the guard cannot read, or xargs, could bring it
+ARCHIVE = "--archive-unmanaged"                               # packs check with it plans and moves a checkout's unmanaged files (packs_audit.py archive-plan|archive-apply)
 ENV_LEAD = ("plan", "apply")                                   # the verbs of qargi env that run a project's commands (lib/env_apply.py)
 LEAD_VERBS = {("local", "clean"), ("local", "close"), ("local", "prepare"), ("local", "verify"), ("agent", "remove"), ("project", "new"), ("project", "remove"), ("review", "apply"), ("review", "save"), ("review", "widen"), ("team", "run")}   # the lead's runs and agents: `local clean --discard` removes another run with no token
 MEMORY_NOTE = "propose it in your report"
@@ -671,6 +708,17 @@ def git_global(rest, redirs=False):
 def builds_word(w):
     """True when a variable or a substitution takes part in the word, so the guard cannot read what it stands for."""
     return "$" in w or "`" in w
+
+
+def online_word(w):
+    """True when the word is --online, with a value (--online=1) or abbreviated as a parser of long options takes it (--onl, down to --o)."""
+    return w == ONLINE or w.startswith(ONLINE + "=") or (len(w) > 2 and w.startswith("--") and ONLINE.startswith(w))
+
+
+def archive_word(w):
+    """True when the word is --archive-unmanaged, with a value, abbreviated (--arch, down to --a) or any longer --archive... spelling."""
+    base = w.split("=", 1)[0]
+    return base.startswith("--archive") or (len(base) > 2 and base.startswith("--") and ARCHIVE.startswith(base))
 
 
 def git_refusal(pre, rest):
@@ -3989,6 +4037,8 @@ def _protected_roots():
     roots.update(scrub_ok_roots(P, home))
     roots.update(history_roots(P, home))
     roots.update(resume_roots(P, home))
+    roots.update(intake_roots(P, home))
+    roots.update(backup_roots(P, home))
     roots.update(journal_roots(P, home))
     roots.update(memory_roots(P, home))
     roots.update(shell_setup_roots())
@@ -4076,6 +4126,19 @@ def resume_roots(P=None, home=None):
     return state_sub("finish-intent", P, home) | state_sub("apply", P, home)
 
 
+def intake_roots(P=None, home=None):
+    """The capabilities/, research/ and packs/ directories of the state: the lead's records of capability needs (STATE/capabilities/PROJECT.jsonl), of research (its
+    cache, its reports, its fetch log and the quotes the owner asked for) and of the pack origins' last check (STATE/packs/origin-check.json). A member does not
+    write them: a planted record would be a need, a report or a check the lead never made."""
+    return state_sub("capabilities", P, home) | state_sub("research", P, home) | state_sub("packs", P, home)
+
+
+def backup_roots(P=None, home=None):
+    """The backups/checkout/ directory of the state: where an archive of a checkout's unmanaged files (packs check --archive-unmanaged, packs_audit.py archive-apply)
+    moves them, with the record of the move. A member does not write it: a planted or changed backup is what a restore would put back."""
+    return state_sub(os.path.join("backups", "checkout"), P, home)
+
+
 def switch_roots(P=None, home=None):
     """The marshal/ directory of the state: the per-project `.enabled` switch files of the shared-refs backend."""
     return state_sub("marshal", P, home)
@@ -4155,6 +4218,12 @@ def refusal_text(what, dest, root):
     if root in resume_roots():
         return OwnReason("%s on %s would change %s, the lead's record of a finishing verb or of an apply that a re-run completes from (finish-intent/ and apply/); "
                          "a member does not write it" % (what, dest, root))
+    if root in intake_roots():
+        return OwnReason("%s on %s would change %s, the lead's records of capability needs, research and pack origins (capabilities/, research/ and packs/ of the state); "
+                         "a member does not write them: state a need in your task output" % (what, dest, root))
+    if root in backup_roots():
+        return OwnReason("%s on %s would change %s, the lead's backups of a checkout's unmanaged files and the record of their archive (backups/checkout/ of the "
+                         "state); a member does not write them: report the unmanaged files in your task output" % (what, dest, root))
     if root in switch_roots() and name.endswith(".signers"):
         return MarshalReason("%s on %s would change %s, the marshal's allowed signers (the keys whose records are accepted); %s"
                              % (what, dest, root, MARSHAL_NOTE))
@@ -4210,7 +4279,7 @@ def below_key_dir(full):
 def near_key(real, linked=False):
     """keep of glob_walk for the key checks: every plain entry of a credentials directory or of a directory above one (one of them can be the key, the directory
     that holds it or one above it), none elsewhere (a plain entry there is no key and holds none; a link there is followed)."""
-    return True if any(inside(d, real) for d in key_dirs()) else None
+    return True if any(inside(d, real) for d in key_dirs()) or near_quote(real) else None
 
 
 def has_key_file(d):
@@ -4218,6 +4287,54 @@ def has_key_file(d):
         return any(n.startswith(KEY_PREFIX) for n in os.listdir(d))
     except OSError:
         return False
+
+
+# --- the research quote text: a member is never handed it, so a read below STATE/research/quotes, reports or cache (lib/research.py keeps quote text in all
+# three) is refused as a read of the key is
+
+_QUOTE_DIRS = []
+
+
+class Quoted(str):
+    """What key_named gives back for a word that reads the research quote text (STATE/research/quotes, reports or cache) and not the signing key: the word, marked for
+    its own reason."""
+
+
+def quote_dirs():
+    """The directories of the state that hold research quote text (real paths): research/quotes (the files --quotes writes), research/reports (each report keeps its
+    bounded quotes, text and all) and research/cache (each cached page keeps the quotes its parser kept), found like the other state directories (once per call)."""
+    if not _QUOTE_DIRS:
+        _QUOTE_DIRS.append(set().union(*(state_sub(os.path.join("research", d)) for d in ("quotes", "reports", "cache"))))
+    return _QUOTE_DIRS[0]
+
+
+def is_quote(full):
+    """True when the real path full lies below a directory that holds quote text (the directory itself is no quote: ls and cd stay allowed)."""
+    return any(full != q and inside(full, q) for q in quote_dirs())
+
+
+def holds_quote(full):
+    """True when the real path full is a directory that holds quote text and is there, or a directory above one: a recursive reader named on it carries the quotes
+    along."""
+    return any(inside(q, full) and os.path.isdir(q) for q in quote_dirs())
+
+
+def below_quote(full):
+    """True when a search that walks down from the real path full reaches quote text from where it starts: a directory that holds it, a directory below one, or
+    research/ above them. A search that starts higher (the state, the home directory) reaches them too, unlike a search above the key's directory: the recursive
+    checks ask holds_quote for that."""
+    return any(inside(full, q) or full == os.path.dirname(q) for q in quote_dirs())
+
+
+def near_quote(real):
+    """near_key for the quotes: every plain entry of a directory that holds quote text, of a directory below one or of a directory above one."""
+    return any(inside(real, q) or inside(q, real) for q in quote_dirs())
+
+
+def quote_refusal_text(prog, word, tool=None):
+    return OwnReason("%s on %s would read research quote text (research/quotes, reports or cache of the state), or names a path there the guard cannot read to the end; "
+                     "a member is never handed quote text: report in your task output what you need from the research, and the lead gives you its signals and counts"
+                     % (tool or prog or "a redirection", word))
 
 
 def glob_walk(pattern, here=None, keep=None, missing=False):
@@ -4675,6 +4792,8 @@ def key_named(word, here, recursive, assigned=None):
                         dirs = [resolve(here, name(head) + "/" if head or b.startswith("/") else ".")]
                     if any(below_key_dir(x) for x in dirs):
                         return shown
+                    if any(below_quote(x) for x in dirs):
+                        return Quoted(shown)                  # QUOTES/$X, research/$X: the name it builds could be a quote
             b = extglob_as_glob(b)
             if "${" in b:
                 base = os.path.basename(TRIMMED.sub("x", b))      # ${f%%:*}, ${f%/*}, ${f##*/}: the * and the / belong to the pattern, not to the path
@@ -4684,10 +4803,14 @@ def key_named(word, here, recursive, assigned=None):
             for name, pattern in views:
                 if any(d + os.sep + KEY_PREFIX in name(plain) for d in key_dirs()):     # a path inside text, e.g. python -c "open('...')"
                     return shown
+                if any(q + os.sep in name(plain) for q in quote_dirs()):
+                    return Quoted(shown)
                 paths = [real for _, real in glob_walk(pattern(b), here, near_key)] if has_glob(b) else []      # every link it matches, and the plain entries near the key
                 for full in [resolve(here, name(b))] + paths:
                     if is_key(full) or (recursive == "tree" and holds_key(full)) or (recursive == "below" and below_key_dir(full)):
                         return shown
+                    if is_quote(full) or (recursive in ("tree", "below") and holds_quote(full)) or (recursive == "below" and below_quote(full)):
+                        return Quoted(shown)
     return None
 
 
@@ -4760,6 +4883,8 @@ def key_read(toks, i, here, assigned=None):
         if k in skip:
             continue
         named = key_named(t, here, mode, assigned)
+        if isinstance(named, Quoted):
+            return quote_refusal_text(prog, named)
         if named:
             return key_unsure_text(prog, named) if UNREAD.search(named) or unresolved_directory(named) else key_refusal_text(prog, named)
     return None
@@ -4848,6 +4973,8 @@ def skill_refusal(call):
         return many_names(call.name, fp, os.path.join(call.cwd, os.path.expanduser(fp))) if fp else None     # a second name of a file is that file (hard_linked)
     if call.kind in ("read", "search"):                  # the read tools: the signing key, alone or in a directory the search reaches
         full = resolve(call.cwd, fp) if fp else ""
+        if full and (is_quote(full) or (call.kind == "search" and (below_quote(full) or holds_quote(full)))):
+            return quote_refusal_text(call.name, fp)
         return key_refusal_text(call.name, fp) if full and (is_key(full) or (call.kind == "search" and below_key_dir(full))) else None
     if call.kind != "shell":
         return None
@@ -4887,6 +5014,8 @@ def separator_path_refusal(command, here):
             return refusal_text("a command", w, root)
         if is_key(full) or below_key_dir(full):
             return key_refusal_text("", w, "a command")
+        if is_quote(full) or below_quote(full):
+            return quote_refusal_text("", w, "a command")
     return None
 
 
@@ -4943,7 +5072,8 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
                     return why
                 continue
             if i < len(toks) and prog not in ("cd", "pushd", "popd"):
-                why = skill_verb(prog, rest, via_xargs=any(os.path.basename(t) == "xargs" for t in toks[:i]), here=at, exe=toks[i]) if verbs else None
+                why = skill_verb(prog, rest, via_xargs=any(os.path.basename(t) == "xargs" for t in toks[:i]), here=at, exe=toks[i],
+                                 quoted_ops=quoted_operator(seg), xargs_rep=xargs_replace_of(toks, i)) if verbs else None
                 if why:
                     return why
                 inner = shell_string(prog, rest) if depth < 3 else None
@@ -6961,20 +7091,43 @@ def own_named(prog, rest, script, here):
     return own_script(script, here)
 
 
-def skill_verb(prog, rest, via_xargs=False, here=".", exe=None):
+def quoted_operator(seg):
+    """True when the text of a segment may hold a redirection operator that is quoted or escaped, so that a word which reads as a redirection, and the word after
+    it, may be arguments the program receives: a blank-separated piece of the text with < or > and a quote or a backslash in it, or an ANSI-C or locale string
+    ($'..', $"..") anywhere (it may spell one). Fails closed: a quoted file name glued to its operator (<"$f") counts too."""
+    return "$'" in seg or '$"' in seg or any(("<" in c or ">" in c) and re.search(r"['\"\\]", c) for c in seg.split())
+
+
+def xargs_replace_of(toks, i):
+    """The replacement string of the last xargs before the program at i (xargs_replacement of its options), "" when an option may set one the guard cannot read
+    (a cluster of short options with I or i in it, an abbreviation of --replace), None with no xargs or no replacement."""
+    xs = [k for k in range(min(i, len(toks))) if os.path.basename(toks[k]) == "xargs"]
+    if not xs:
+        return None
+    opts = toks[xs[-1] + 1:i]
+    rep = xargs_replacement(opts)
+    if rep is None and any(re.match(r"^-[^-]*[Ii]", t) or (t.startswith("--r") and "--replace".startswith(t.split("=", 1)[0])) for t in opts):
+        return ""
+    return rep
+
+
+def skill_verb(prog, rest, via_xargs=False, here=".", exe=None, quoted_ops=True, xargs_rep=None):
     """The reason a qargi command (or the script behind it, run directly) is a verb that changes a skill, or None. via_xargs: xargs
     stands before the program, so its arguments come from standard input, where --write could be. here: the directory the command runs
     in, and exe: the word that names the program, for the scripts that are only the tool's own (OWN_ONLY). The words are read twice: as they are
     (a quoted '>' that reads as a redirection is an argument) and without the redirections (the shell takes them out, so a redirection written after
     the program or the area word hides no verb); the command is refused when either reading is a refused one."""
-    why = skill_verb_reading(prog, rest, via_xargs, here, exe, None, False)
+    why = skill_verb_reading(prog, rest, via_xargs, here, exe, None, False, quoted_ops, xargs_rep)
     if not why and any(is_redirection(t) and not quoted_string(t) for t in rest):
-        why = skill_verb_reading(prog, rest, via_xargs, here, exe, None, True)
+        why = skill_verb_reading(prog, rest, via_xargs, here, exe, None, True, quoted_ops, xargs_rep)
     return coded(why, "member-lead-verb") if why else None
 
 
-def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip):
-    """skill_verb for one reading of the words: strip True reads the words that name the area and the verb without the redirections and their targets."""
+def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=True, xargs_rep=None):
+    """skill_verb for one reading of the words: strip True reads the words that name the area and the verb without the redirections and their targets. quoted_ops
+    False says no operator of the segment is quoted or escaped (quoted_operator), so the options that open a verb to outside hosts or to the archive (--online,
+    --archive-unmanaged, a word the guard cannot read) are looked for in the words the script receives, without the redirections and their files. xargs_rep: the
+    replacement string of an xargs in front (xargs_replace_of), "" when it cannot be read."""
     # a ) with no ( in a word closes a substitution or group whose start the plain split cut off (`printf -v x 'b[%s(true; qargi upgrade)]' $`
     # runs `qargi upgrade` in an arithmetic subscript): the command ends there, so the verb is read without it
     cut = [t.split(")")[0] if ")" in t and "(" not in t else t for t in rest]
@@ -6983,7 +7136,7 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip):
     if prog not in SCRIPTS and at is None:               # also a script a shell runs, or sources into itself (`. install.sh` runs it as `sh install.sh` does)
         for k in scripts_of(prog, cut):                  # past the interpreter's options and their values (python3 -X dev, bash -o errexit); each word that may be it
             tick()
-            why = skill_verb_reading(prog, rest, via_xargs, here, exe, k, strip)
+            why = skill_verb_reading(prog, rest, via_xargs, here, exe, k, strip, quoted_ops, xargs_rep)
             if why:
                 return why
         return None
@@ -6992,6 +7145,33 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip):
         name, script, words = os.path.basename(cut[k]), cut[k], [t for t in (without_redirections(cut[k + 1:]) if strip else cut[k + 1:]) if not t.startswith("-")]
     if name in OWN_ONLY and not own_named(prog, cut, script, here):
         return None
+    argv = cut if prog in SCRIPTS else cut[k + 1:]       # the words the script is given, options too: with no quoted operator, without the redirections
+    if not quoted_ops:                                   # (`< --online` reads a file of that name, `< "$f"` names none); with one, a word read as a redirection may be an argument
+        argv = without_redirections(argv)
+    online = next((t for t in argv if online_word(t)), None)
+    if online:                                           # --online lets a verb reach outside hosts (research, a registry, an origin): the lead's, audited, in any verb
+        return OwnReason("%s with %s reaches outside hosts (research, a registry or a pack's origin), which is the lead's to do; run the verb without it, which reads the "
+                         "last result and fetches nothing, or report in your task output what you need looked up" % (name if name != "qargi" else "qargi " + " ".join(words[:2]), online))
+    if name in ("research.py", "research_fetch.py"):     # the research verb and its fetcher: any use reaches outside hosts or writes the lead's research records
+        return OwnReason("lib/%s is research (qargi discover research): it fetches from outside hosts and writes the lead's research records (STATE/research), and is the lead's "
+                         "to run; report in your task output what you need researched" % name)
+    if name in ("packs_origin.py", "packs_txn.py", "packs_run_draft.py"):   # the acquisition, the library transaction and the draft import behind skill|tool import, update and seal
+        return ("lib/%s is behind qargi skill|tool import, update and seal (it fetches a pack from its origin, changes the pack library or imports a run's draft) "
+                "and is not available to an agent" % name)
+    if name == "checkout_exclude.py":                    # the writer of the checkout's exclude file: only qargi's own link, agent and install verbs change it
+        return OwnReason("lib/checkout_exclude.py writes the checkout's exclude file (the line each qargi writer adds for a file it puts in a checkout), which only the "
+                         "lead's link, agent and install verbs change, and is not available to an agent; report in your task output a file that needs hiding")
+    if name == "packs_audit.py" and via_xargs and (not words or xargs_rep == "" or (xargs_rep and xargs_rep in words[0])):
+        # xargs appends its input after the words it is given: with the verb written out the input is operands; with none, or a replacement string that may
+        # stand in the verb, the input could be store or archive-apply
+        return OwnReason("packs_audit.py through xargs with no verb written out, or with a replacement string (-I, -i, --replace) that may stand in it, takes its verb "
+                         "from the standard input, where store (skill accept) or archive-plan|archive-apply (the archive of a checkout's unmanaged files) could be, and "
+                         "is not available to an agent; write the verb out (inventory, report and acceptance only read; scan and target write the file they are given)")
+    if name == "packs_audit.py" and words[:1] and words[0].startswith("archive"):   # archive-plan and archive-apply move a checkout's unmanaged files into the lead's backups; inventory reads
+        return OwnReason("packs_audit.py %s plans or moves the unmanaged files of a checkout into the lead's backups (qargi packs check --archive-unmanaged, from a plan and a "
+                         "token) and is the lead's to run (packs_audit.py inventory only reads and is allowed); report the unmanaged files in your task output" % words[0])
+    if name == "capability.py":
+        words = ["capability"] + words
     if name == "campaign.py" or (name in ("qargi", "jsonplan.py") and words[:1] == ["campaign"]):
         args = rest
         if prog not in SCRIPTS:
@@ -7121,6 +7301,25 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip):
                             else "fast-forwards the branch that carries the upstream line (and journals the move), from a plan and a token,"))
     if (name == "qargi" and builds_word(area)) or (area in BUILT_VERB_AREAS and builds_word(verb)):
         return "qargi %s %s: a verb that a variable or a substitution builds (it could be any of the verbs that change a skill or the marshal) is not available to an agent" % (area, verb)
+    if area == "research" or (area == "discover" and verb == "research"):
+        return OwnReason("qargi %s fetches from outside hosts and writes the lead's research records (STATE/research), and is the lead's to run; report in your task "
+                         "output what you need researched" % ("research" if area == "research" else "discover research"))
+    if area == "capability" and (via_xargs or verb not in CAPABILITY_READ):
+        # need, interpret, decide, brief and close record or decide a need in the lead's records, with an audit line; list and show only read. Through xargs the
+        # verb, or --online, comes from the standard input
+        return OwnReason("qargi capability %s records or decides a capability need in the lead's records (STATE/capabilities) and is the lead's to run (qargi capability "
+                         "list and show only read and are allowed, but not through xargs); state the need in your task output" % (verb or "(no verb)"))
+    if (area, verb) in ONLINE_OPEN and (via_xargs or any(any(c in t for c in UNREADABLE) for t in argv)):
+        return OwnReason("qargi %s %s with a word the guard cannot read (a variable, a substitution, a brace or a glob, or the input of xargs) could be given %s, which reaches "
+                         "outside hosts and is the lead's to do; write the words out" % (area, verb, ONLINE))
+    if (area, verb) == ("packs", "check") and (via_xargs or any(archive_word(t) or any(c in t for c in UNREADABLE) for t in argv)):
+        # packs check only reads; with --archive-unmanaged it plans, and with the token moves, a checkout's unmanaged files into the lead's backups. A word the
+        # guard cannot read, or the input of xargs, could be that flag
+        return OwnReason("qargi packs check with %s (or a word the guard cannot read, or the input of xargs, which could be it) plans or moves the unmanaged files of a "
+                         "checkout into the lead's backups and is the lead's to run (qargi packs check without it only reads and is allowed); report the unmanaged files "
+                         "in your task output" % ARCHIVE)
+    if area in ("skill", "tool") and verb in ORIGIN_VERBS:
+        return "qargi %s %s changes a skill and is not available to an agent" % (area, verb)
     if area == "memory" and words[1:2] != [] and (verb in MEMORY_VERBS or (verb not in MEMORY_READ and any(w in MEMORY_VERBS for w in words[1:4]))):
         which = verb if verb in MEMORY_VERBS else next(w for w in words[1:4] if w in MEMORY_VERBS)
         return MemoryReason("qargi memory %s changes a memory tier and is not available to an agent; %s" % (which, MEMORY_NOTE))
@@ -7881,7 +8080,7 @@ def clear_caches():
     _BRACE_WORK[0] = 0
     _HOLD[0] = HOLD_DIRS
     _QUOTED_LEAD[0] = False
-    for cache in (_RESOURCE_DIRS, _ROOTS, _KEY_DIRS, _STATE):          # read from the library, the environment and the state: a judge that outlives one call must not keep them
+    for cache in (_RESOURCE_DIRS, _ROOTS, _KEY_DIRS, _QUOTE_DIRS, _STATE):          # read from the library, the environment and the state: a judge that outlives one call must not keep them
         cache.clear()
     for f in (line_assignments, real_dir, resolve, run_like, in_a_clone, run_dir, protected, key_named, ability_of, run_class, brace_expand, run_tmps, tmp_run, pass_writes,
               command_program, program_effects):

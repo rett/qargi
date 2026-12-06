@@ -78,9 +78,15 @@ class Init(Base):
         before = e.snap()
         r = e.qargi("memory", "init", "shared", "--project", P)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertRegex(r.stdout, r"plan only, nothing was changed; plan token: [0-9a-f]{12}   \(apply with: --plan [0-9a-f]{12} --approved \"\.\.\.\"\)")
+        # the sentence on a line of its own, the token line in full as the last line (so --json reads the token)
+        self.assertRegex(r.stdout, r"(?m)^plan only, nothing was changed$")
+        self.assertRegex(r.stdout.rstrip("\n").split("\n")[-1], r"\Aplan token: [0-9a-f]{12}   \(apply with: --plan [0-9a-f]{12} --approved \"\.\.\.\"\)\Z")
         self.assertEqual(e.snap(), before)
         self.assertFalse(os.path.exists(e.d("shared")))
+        j = e.qargi("memory", "init", "shared", "--project", P, "--json")
+        self.assertEqual(j.returncode, 0, j.stdout + j.stderr)
+        self.assertEqual(json.loads(j.stdout)["token"], self.token_of(r))
+        self.assertEqual(e.snap(), before)
 
     def test_a_wrong_token_is_refused_and_writes_nothing(self):
         e = self.mk()
@@ -356,7 +362,8 @@ class Move(Base):
         before = e.snap()
         r = self.plan(e, "/roles/build/r.md")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertRegex(r.stdout, r"plan only, nothing was changed; plan token: [0-9a-f]{12}")
+        self.assertRegex(r.stdout, r"(?m)^plan only, nothing was changed$")
+        self.assertRegex(r.stdout.rstrip("\n").split("\n")[-1], r"\Aplan token: [0-9a-f]{12}   \(apply with: ")
         self.assertIn("WARNING: tier cloud unreachable; collisions with it not checked", r.stdout + r.stderr)    # no fixture for the store
         self.assertEqual(e.snap(), before)
 

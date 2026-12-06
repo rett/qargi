@@ -854,6 +854,88 @@ class RoundTrip(Env):
         self.assertTrue(os.access(script, os.X_OK))
         self.assertEqual(os.stat(script).st_mode & 0o777, 0o700)
 
+    def test_an_imported_pack_origin_is_marked_restored_and_contacted_by_nothing(self):
+        """A pack record that comes back through import keeps its origin as written, marked restored (spec 3.1): update refuses it with
+        origin-unconfirmed and outdated calls it restored, before anything is fetched; the same archive again is no change."""
+        skill = os.path.join(self.conf, "packs/skills/example-skill")
+        self.write(os.path.join(skill, "SKILL.md"), "---\nname: example-skill\ndescription: Use when testing an archive.\n---\n\n# example skill\n")
+        origin = {"type": "git", "url": "https://forge.example/acme/skills.git", "ref": "main", "ref_kind": "branch", "commit": "c" * 40,
+                  "path": "skills/example-skill", "tree": "d" * 40, "fetched": "2026-12-01T00:00:00Z"}
+        doc = {"kind": "skill", "compatible_providers": ["any"], "origin": origin}
+        self.write(os.path.join(skill, ".pack.json"), json.dumps(doc))
+        h = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "lib", "packs_check.py"), "hash", skill], capture_output=True, text=True, env=self.env)
+        self.assertEqual(h.returncode, 0, h.stderr)
+        doc["sha256"] = h.stdout.strip()
+        self.write(os.path.join(skill, ".pack.json"), json.dumps(doc))
+        arc = os.path.join(self.t, "o.tar.gz")
+        self.assertEqual(self.qargi(["export", "--only", "config", "--no-encrypt", "--out", arc]).returncode, 0)
+        t, conf, state, fake = self.fresh_target()
+        r = self.qargi(["import", arc, "--only", "config", "--project", "alpha", "--mode", "overwrite"], answers=["y"], env=t)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        got = jd(os.path.join(conf, "packs/skills/example-skill/.pack.json"))
+        self.assertEqual(got["origin"], dict(origin, restored=True))
+        self.assertEqual({k: v for k, v in got.items() if k != "origin"}, {k: v for k, v in doc.items() if k != "origin"})
+        self.assertIn("marked restored", r.stdout)
+        r = self.qargi(["packs", "outdated"], env=t)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertRegex(r.stdout, r"(?m)^restored skill example-skill: restored from an archive.*--set-origin URL --ref REF")
+        r = self.qargi(["skill", "update", "example-skill"], env=t)
+        self.assertEqual(r.returncode, 1, r.stderr + r.stdout)
+        self.assertIn("[origin-unconfirmed] skill update: the origin of pack example-skill is restored", r.stderr + r.stdout)
+        r = self.qargi(["import", arc, "--only", "config", "--project", "alpha", "--mode", "overwrite", "--dry-run"], env=t)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertNotIn("change config/packs/skills/example-skill/.pack.json", r.stdout)
+
+    def test_an_export_after_an_interrupted_import_restores_no_intent_and_only_marked_records(self):
+        """An import killed after its intent and its staged generation were written (lib/packs_txn.py, point staged) leaves .txn/ with an unmarked
+        staged record. The export reads the library under its lock, so that transaction is completed first and only published generations go
+        into the archive: no .txn/ and no .lock. Restored, every record with an origin is marked restored, and a later verb that takes the lock
+        (whose recovery would publish a staged record) finds no transaction to publish."""
+        src = os.path.join(self.t, "src", "demo")
+        self.write(os.path.join(src, "SKILL.md"), "---\nname: demo\ndescription: Use when testing an export taken after an interrupted import.\n---\n\n# demo\n")
+        pk = os.path.join(self.conf, "packs")
+        drive = ("import os, signal, sys\nsys.path.insert(0, sys.argv[1])\nimport packs_txn as X\n"
+                 "X._point = lambda n: os.kill(os.getpid(), signal.SIGKILL) if n == 'staged' else None\nsys.exit(X.main(sys.argv[2:]))\n")
+        argv = ["import", "skill", src, "--compat", '["any"]', "--packs", pk, "--state", self.state, "--conf", self.conf]
+        r = subprocess.run([sys.executable, "-I", "-c", drive, os.path.join(ROOT, "lib")] + argv, capture_output=True, text=True, env=self.env, cwd=self.t)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        token = [ln.split()[2] for ln in r.stdout.splitlines() if ln.startswith("plan token: ")][0]
+        r = subprocess.run([sys.executable, "-I", "-c", drive, os.path.join(ROOT, "lib")] + argv + ["--plan", token, "--approved", "go"],
+                           capture_output=True, text=True, env=self.env, cwd=self.t)
+        self.assertEqual(r.returncode, -9, r.stderr + r.stdout)
+        txn = os.path.join(pk, ".txn")
+        intents = [n for n in os.listdir(txn) if n.endswith(".json")]
+        self.assertEqual(len(intents), 1, os.listdir(txn))
+        staged = jd(os.path.join(txn, intents[0][:-5], "demo", ".pack.json"))
+        self.assertEqual(staged["origin"]["type"], "dir")
+        self.assertNotIn("restored", staged["origin"])
+        self.assertFalse(os.path.exists(os.path.join(pk, "skills", "demo")), "the import was stopped before publication")
+        arc = os.path.join(self.t, "t.tar.gz")
+        r = self.qargi(["export", "--only", "config", "--no-encrypt", "--out", arc])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        names = self.members(arc)
+        self.assertEqual([n for n in names if n.startswith("config/packs/.txn") or n == "config/packs/.lock"], [], sorted(names))
+        self.assertIn("config/packs/skills/demo/.pack.json", names, "the export completed the transaction, then took the published generation")
+        t, conf, state, fake = self.fresh_target()
+        r = self.qargi(["import", arc, "--only", "config", "--project", "alpha", "--mode", "overwrite"], answers=["y"], env=t)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+
+        def records():
+            out = {}
+            for dp, _, fs in os.walk(os.path.join(conf, "packs")):
+                for f in fs:
+                    if f.endswith(".pack.json"):
+                        out[os.path.relpath(os.path.join(dp, f), conf)] = jd(os.path.join(dp, f))
+            return out
+        for _ in range(2):
+            self.assertEqual([n for n in os.listdir(os.path.join(conf, "packs", ".txn")) if n.endswith(".json")] if os.path.isdir(os.path.join(conf, "packs", ".txn")) else [], [])
+            recs = records()
+            self.assertEqual(recs["packs/skills/demo/.pack.json"]["origin"]["restored"], True)
+            self.assertEqual({k: v["origin"].get("restored") for k, v in recs.items() if isinstance(v.get("origin"), dict)},
+                             {k: True for k, v in recs.items() if isinstance(v.get("origin"), dict)})
+            r = self.qargi(["packs", "outdated"], env=t)   # takes the library lock: a recovery would publish here
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+
 
 class Hostile(Env):
     def archive(self, entries, manifest_files=None, fmt=1):
@@ -927,6 +1009,20 @@ class Hostile(Env):
         for lock in (".import-ids.lock", ".alpha.lock"):
             r = self.dry(self.archive([("config/projects/" + lock, b"")]))
             self.assertIn("not valid for its folder", r.stderr, "a lock file is not an item of an archive")
+
+    def test_the_transaction_of_the_pack_library_in_an_archive_is_left_out(self):
+        """An archive that carries the library's lock, an intent of .txn/ and a record staged there (an export made before they were left out)
+        restores only the published pack: the others are named in a note and never written."""
+        intent = json.dumps({"schema": 1, "id": "0123456789abcdef", "kind": "skill", "name": "demo", "new": "0" * 16}).encode()
+        p = self.archive([("config/packs/.lock", b""), ("config/packs/.txn/0123456789abcdef.json", intent),
+                          ("config/packs/.txn/0123456789abcdef/demo/.pack.json", b'{"origin": {"type": "dir"}}'),
+                          ("config/packs/skills/other/.pack.json.tmp.42", b"{}"), ("config/packs/accepted.json", b"{}")])
+        r = self.dry(p)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("note: 4 file(s) of the pack library's transaction", r.stderr)
+        self.assertIn("add    config/packs/accepted.json", r.stdout)
+        self.assertNotIn(".txn", r.stdout)
+        self.assertNotIn("config/packs/.lock", r.stdout)
 
     def test_a_newer_format_and_a_non_archive_are_refused(self):
         self.assertIn("format 2", self.dry(self.archive([("config/profiles/a.md", b"x")], fmt=2)).stderr)

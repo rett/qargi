@@ -59,7 +59,7 @@ on `refs/qargi/r2/done/NAME`, of the project's remote (`lib/marshal_refs.py`). B
   render machinery, the take-in check, help, the site generator.
 - Providers are data: `lib/providers/NAME.json` describes a runtime (its tools, hook protocol, barrier, dispatch, renderers).
   Code reads the definition; the adapter of a runtime (`lib/providers/claude-code/adapter`) is the code for what data cannot say.
-- Packs are skills and tools with a content hash, imported, sealed and linked by scope. `packs/` ships ten skills, including opt-in [release documentation review guidance](../../packs/skills/release-docs-review/SKILL.md). Distribution and informational proposal hints leave activation to the existing approval workflow.
+- Packs are skills and tools with a content hash, imported, sealed and linked by scope. `packs/` ships eleven skills, including opt-in [release documentation review guidance](../../packs/skills/release-docs-review/SKILL.md). Distribution and informational proposal hints leave activation to the existing approval workflow.
 - A methodology (`methodologies/NAME/methodology.json` and `scaffold/`) is data read by `project new|attach|adopt`; see
   [Flow](../flow/README.md#methodologies) for what it configures.
 - `skills/`, `roles/`, `contract/` and `agents/` are prompts: the lead's skills, the role texts, the member contract and the

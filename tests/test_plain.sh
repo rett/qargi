@@ -16,6 +16,29 @@ export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_RUN_TMP=$T/shm GIT_AU
 unset QARGI_PROJECT
 mkdir -p "$HOME" "$T/c" "$T/shm" "$T/scr"
 tokof() { sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$1"; }
+routes() { # DIR FILE...: each path FILE names that is missing in DIR, one per line (nothing when all exist). A path named is an @ import line,
+           # the target of a link (with its #anchor, which must be a heading of the target), or a name in backticks with a / or ending .md
+  python3 -I - "$@" <<'EOF'
+import os, re, sys
+d = sys.argv[1]
+def slug(h):
+    return re.sub(r"[^a-z0-9 _-]", "", h.strip().lower()).replace(" ", "-")
+for f in sys.argv[2:]:
+    if not os.path.isfile(os.path.join(d, f)):
+        print("%s does not exist" % f)
+        continue
+    text = open(os.path.join(d, f), encoding="utf-8").read()
+    names = re.findall(r"(?m)^@(\S+)\s*$", text) + re.findall(r"\]\(([^)\s]+)\)", text)
+    names += [n for n in re.findall(r"`([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]*)*)`", text) if "/" in n or n.endswith(".md")]
+    for n in names:
+        path, _, anchor = n.partition("#")
+        p = os.path.normpath(os.path.join(d, os.path.dirname(f), path))
+        if not os.path.exists(p):
+            print("%s: %s does not exist" % (f, n))
+        elif anchor and anchor not in [slug(h) for h in re.findall(r"(?m)^#+ +(.*)$", open(p, encoding="utf-8").read())]:
+            print("%s: %s names no heading of %s" % (f, n, path))
+EOF
+}
 
 # --- methodology check: flow plain
 $DA methodology list | grep -q "^plain .*built-in" && $DA methodology check plain >/dev/null 2>&1 && ok "plain is a built-in methodology and passes methodology check" || no "plain: $($DA methodology check plain 2>&1)"
@@ -100,8 +123,8 @@ R=$T/notes
 out=$($DA project new notes --methodology plain --dir "$R" --url https://github.com/acme/notes 2>&1); tok=$(tokof "$out")
 [ -n "$tok" ] && [ ! -e "$R" ] && ok "the plan has a token and creates nothing" || no "plan: $out"
 files=$(sed -n '/^  files:$/,/^  [a-z]/p' <<<"$out" | grep '^    ' | sed 's/^ *//' | tr '\n' ' ')
-[ "$files" = "README.md CONTRIBUTING.md AGENTS.md artifacts/.gitkeep BACKLOG.md " ] && grep -q "^  git repository with the branches: main (the first is the initial one; work starts on the last)$" <<<"$out" \
-  && ok "the plan lists main only and the five files" || no "plan files '$files': $out"
+[ "$files" = "README.md CONTRIBUTING.md AGENTS.md CLAUDE.md artifacts/.gitkeep BACKLOG.md " ] && grep -q "^  git repository with the branches: main (the first is the initial one; work starts on the last)$" <<<"$out" \
+  && ok "the plan lists main only and the six files" || no "plan files '$files': $out"
 ! grep -qE 'VERSION|CHANGELOG|\.github|Makefile|release start|develop|master' <<<"$out" && ok "the plan names no version, changelog, CI, release, develop or master" || no "plan words: $(grep -E 'VERSION|CHANGELOG|\.github|release start|develop|master' <<<"$out")"
 jout=$($DA project new notes --methodology plain --dir "$R" --url https://github.com/acme/notes --json 2>&1)
 jq -e --arg t "$tok" '.verb == "project new" and .token == $t and .exit == 0 and (.plan | contains("main (the first is the initial one"))' <<<"$jout" >/dev/null \
@@ -113,8 +136,16 @@ out=$($DA project new notes --methodology plain --dir "$R" --url https://github.
 [ "$rc" = 0 ] && [ -d "$R/.git" ] && ok "the token from the json approves the same plan: the project is created" || no "create rc=$rc: $out"
 ! grep -q "release start" <<<"$out" && grep -q "git push -u origin main" <<<"$out" && ok "the next steps name main and no first release" || no "next steps: $out"
 [ "$(git -C "$R" branch --show-current)" = main ] && [ "$(git -C "$R" branch --format='%(refname:short)')" = main ] && ok "the repository is on main and has no other branch (no develop, no master)" || no "branches: $(git -C "$R" branch -a)"
-[ "$(git -C "$R" ls-files | tr '\n' ' ')" = "AGENTS.md BACKLOG.md CONTRIBUTING.md README.md artifacts/.gitkeep " ] && [ ! -e "$R/VERSION" ] && [ ! -e "$R/CHANGELOG.md" ] && [ ! -e "$R/.github" ] \
-  && [ "$(git -C "$R" log --oneline | wc -l)" = 1 ] && [ -z "$(git -C "$R" status --porcelain)" ] && ok "one first commit holding the five files, no VERSION, no changelog, no CI, a clean tree" || no "files: $(git -C "$R" ls-files)"
+[ "$(git -C "$R" ls-files | tr '\n' ' ')" = "AGENTS.md BACKLOG.md CLAUDE.md CONTRIBUTING.md README.md artifacts/.gitkeep " ] && [ ! -e "$R/VERSION" ] && [ ! -e "$R/CHANGELOG.md" ] && [ ! -e "$R/.github" ] \
+  && [ "$(git -C "$R" log --oneline | wc -l)" = 1 ] && [ -z "$(git -C "$R" status --porcelain)" ] && ok "one first commit holding the six files, no VERSION, no changelog, no CI, a clean tree" || no "files: $(git -C "$R" ls-files)"
+[ "$(cat "$R/CLAUDE.md")" = "@AGENTS.md" ] && [ "$(wc -l < "$R/CLAUDE.md")" = 1 ] && ok "CLAUDE.md is the one line @AGENTS.md: a runtime that reads it gets AGENTS.md" || no "CLAUDE.md: $(cat "$R/CLAUDE.md")"
+sed -n '/^## Rules$/,/^## /p' "$R/AGENTS.md" | grep -q '^- `main` holds the documents' && grep -qx '## Development environment' "$R/AGENTS.md" \
+  && [ "$(grep -n '^## ' "$R/AGENTS.md" | cut -d: -f2- | tr '\n' '|')" = '## Rules|## Development environment|' ] \
+  && ok "the shared rules are in AGENTS.md, before the Development environment section (the part adoption writes alone)" || no "AGENTS.md sections: $(grep -n '^## ' "$R/AGENTS.md")"
+out=$(routes "$R" CLAUDE.md AGENTS.md); [ -z "$out" ] && ok "every path the entry files name exists in the new project" || no "entry routes: $out"
+printf '@MISSING.md\nSee [it](AGENTS.md#no-such-heading), [env](AGENTS.md#development-environment) and `docs/none/`.\n' > "$T/entry.md"; cp "$R/AGENTS.md" "$T/AGENTS.md"
+[ "$(routes "$T" entry.md | wc -l)" = 3 ] && ok "(the path check finds a missing import, a missing heading and a missing directory)" || no "routes self-check: $(routes "$T" entry.md)"
+rm -f "$T/entry.md" "$T/AGENTS.md"
 grep -qx '## Development environment' "$R/AGENTS.md" && grep -q "^- \[some-id\]\|\`- \[some-id\]" "$R/BACKLOG.md" && ok "AGENTS.md has the Development environment section and the backlog file says how an item is written" || no "AGENTS.md or BACKLOG.md"
 grep -rqiE '(^|[^[:alnum:]])qargi([^[:alnum:]]|$)' "$R" --exclude-dir=.git && no "the plain project mentions qargi" || ok "nothing in the plain project mentions qargi"
 grep -rqE '\{\{[a-z_]+\}\}' "$R" --exclude-dir=.git && no "an unfilled placeholder remains" || ok "no placeholder is left"
@@ -123,6 +154,23 @@ jq -e '.methodology == "plain" and .repo.long_lived == ["main"] and .repo.path =
   && $DA project validate notes >/dev/null 2>&1 && ok "the stored answers name the plain methodology, main as the only long-lived branch and the backlog file, and validate" || no "answers: $(cat "$T/c/projects/notes.json")"
 git -C "$R" config user.name lead; git -C "$R" config user.email lead@example.net
 $DA project new gfp --dir "$T/gfp" --url https://github.com/acme/gfp --plan "$(tokof "$($DA project new gfp --dir "$T/gfp" --url https://github.com/acme/gfp)")" --approved go >/dev/null 2>&1
+# --- adoption: a repository's own CLAUDE.md is kept as it is; the AGENTS.md written beside it is the environment section only, and one with none gets the import
+adopted() { # NAME DIR -> attach DIR as NAME with the plain methodology, adopt it, apply; the plan on stdout
+  local out
+  out=$($DA project attach "$2" --name "$1" --methodology plain --url "https://github.com/acme/$1" 2>&1)
+  $DA project attach "$2" --name "$1" --methodology plain --url "https://github.com/acme/$1" --plan "$(tokof "$out")" --approved go >/dev/null 2>&1 || echo "attach $1 failed: $out"
+  out=$($DA project adopt "$1" 2>&1); echo "$out"
+  $DA project adopt "$1" --plan "$(tokof "$out")" --approved go >/dev/null 2>&1 || echo "adopt $1 failed"
+}
+Q=$T/own; git init -q -b main "$Q"; printf '# Mine\n\nmy rules\n' > "$Q/CLAUDE.md"; git -C "$Q" add -A; git -C "$Q" commit -q -m first
+out=$(adopted own "$Q")
+! grep -q "failed" <<<"$out" && ! grep -q '^    CLAUDE.md$' <<<"$out" && grep -q '^    AGENTS.md$' <<<"$out" && ok "adopt: the plan of a repository with its own CLAUDE.md writes AGENTS.md and no CLAUDE.md" || no "adopt own plan: $out"
+[ "$(git -C "$Q" show agent/adopt-plain:CLAUDE.md)" = "$(printf '# Mine\n\nmy rules')" ] && ok "adopt: the repository's own CLAUDE.md is kept byte for byte" || no "adopt own CLAUDE.md: $(git -C "$Q" show agent/adopt-plain:CLAUDE.md 2>&1)"
+a=$(git -C "$Q" show agent/adopt-plain:AGENTS.md)
+grep -qx '## Development environment' <<<"$a" && ! grep -q '^## Rules' <<<"$a" && ! grep -q 'Instructions for coding agents' <<<"$a" && ok "adopt: the AGENTS.md written there is the environment section only, no rules beside the repository's own" || no "adopt own AGENTS.md: $a"
+Q2=$T/bare; git init -q -b main "$Q2"; printf '# Bare\n' > "$Q2/README.md"; git -C "$Q2" add -A; git -C "$Q2" commit -q -m first
+out=$(adopted bare "$Q2")
+! grep -q "failed" <<<"$out" && [ "$(git -C "$Q2" show agent/adopt-plain:CLAUDE.md)" = "@AGENTS.md" ] && git -C "$Q2" show agent/adopt-plain:AGENTS.md | grep -qx '## Rules' && ok "adopt: a repository with neither file gets the one-line CLAUDE.md and the whole AGENTS.md" || no "adopt bare: $out"
 unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
 export QARGI_PROJECT=notes   # the project the verbs that take no --project act on
 

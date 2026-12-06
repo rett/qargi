@@ -50,6 +50,12 @@ $F merge docs-site agent/d1 >/dev/null 2>&1 && no "a merged task was offered aga
 # --- the other direction, and everything that would join them
 task fromdev develop x.txt
 out=$($F merge docs-site agent/fromdev 2>&1) && no "a task cut from develop went into the detached branch" || { grep -q "would bring in history of develop" <<<"$out" && ok "a task cut from develop is refused as a merge into the detached branch" || no "message: $out"; }
+# the draft gate of a branch that shares no history with the target counts every path of the branch: a draft in it is refused, the rest is left to the check above
+w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q -b agent/drdev "$w" develop; mkdir -p "$w/.qargi-drafts/skills"; echo x > "$w/.qargi-drafts/skills/x.md"
+git -C "$w" add -A; git -C "$w" commit -q -m "task drdev"; git -C "$R" worktree remove --force "$w"; dsd=$(git -C "$R" rev-parse docs-site)
+out=$($F merge docs-site agent/drdev 2>&1); rc=$?
+[ $rc = 1 ] && grep -q 'refused \[draft-not-mergeable\] feature merge: agent/drdev adds .qargi-drafts/skills/x.md under .qargi-drafts/' <<<"$out" && ! grep -q 'no merge base' <<<"$out" \
+  && [ "$(git -C "$R" rev-parse docs-site)" = "$dsd" ] && ok "a branch with no history in common with the detached branch that carries a draft is refused draft-not-mergeable" || no "unrelated draft: rc=$rc $out"
 out=$($F merge docs-site develop 2>&1) && no "develop went into the detached branch" || ok "develop cannot be merged into it (only agent/* branches)"
 $F start theme >/dev/null 2>&1; task dd docs-site more.md
 out=$($F merge theme docs-site 2>&1) && no "the detached branch went into a feature" || { grep -q "detached branch" <<<"$out" && ok "the detached branch cannot be merged into a feature" || no "message: $out"; }

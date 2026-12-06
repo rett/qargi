@@ -125,6 +125,7 @@ case $area in
   hook) exec "$lib/hook.sh" "$@";;
   supervise) exec "$lib/supervise.sh" "$@";;
   discover) exec python3 -I "$lib/discover.py" "$@";;
+  capability) exec python3 -I "$lib/capability.py" "$@";;
   export|import) exec python3 -I "$lib/transfer.py" "$area" "$@";;
   *) echo "qargi: unknown command '$area'. Try: qargi help" >&2; exit 2;;
 esac

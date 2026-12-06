@@ -1,14 +1,21 @@
 ---
 name: qargi-packs
 description: "Create or import skills and tools (MCP servers) into one library and attach them by scope: user, user-role, project, project-role. Review and approve at import, link to a scope, opt a role out, check for drift, and apply to provisioned or existing cloud agents. Names are globally unique, so there is no precedence to resolve."
-argument-hint: skill|tool new|import|seal [--compatible LIST]|link|unlink|enable|disable|list|show|effective|check|remove ... | packs seed [--install] | packs apply INSTANCE | packs apply|check|link|unlink --target RUNTIME PROJECT | project link PROJECT
+argument-hint: skill|tool new|import|update|seal [--compatible LIST]|link|unlink|enable|disable|list|show|effective|check|lint|remove ... | packs seed [--install] | packs outdated [PROJECT] | packs apply INSTANCE | packs apply|check|link|unlink --target RUNTIME PROJECT | project link PROJECT
 ---
 
 # qargi-packs
 
-A **skill** is a directory with `SKILL.md`. A **tool** is a JSON file describing an MCP server with an explicit allowlist of its tools and a permission policy for each. Both live in one library under the configured config directory (user default `~/.qargi/config`; dev mode can use checkout-local `.qargi`); a name is unique across skills and tools, so none collide. Runtimes, model catalogs and extensions are packs of another kind (`qargi-providers`). qargi ships ten skill packs (`packs/baseline.json`); load `seed.md` to store them.
+A **skill** is a directory with `SKILL.md`. A **tool** is a JSON file describing an MCP server with an explicit allowlist of its tools and a permission policy for each. Both live in one library under the configured config directory (user default `~/.qargi/config`; dev mode can use checkout-local `.qargi`); a name is unique across skills and tools, so none collide. Runtimes, model catalogs and extensions are packs of another kind (`qargi-providers`). qargi ships eleven skill packs (`packs/baseline.json`); load `seed.md` to store them.
 
 Only you, with the person present, change a pack: a member never does (`qargi help guard`; plan and token: `qargi help approvals`).
+
+## Load on demand
+
+- [capability.md](capability.md): load when a project's agents need something a plain checkout lacks.
+- [research.md](research.md): load before you judge an online candidate or use `--online`.
+- [authoring.md](authoring.md): load when a member drafts a pack or its draft comes back.
+- [update.md](update.md): load to check packs against their origin, update one or set its origin.
 
 ## Compatible providers
 
@@ -46,4 +53,4 @@ For opt-in command member snapshots, load [member-skills.md](member-skills.md). 
 
 An explicit target names an eligible local provider's `session.render_target`, independently of the member runtime and profiles. Use `qargi packs link|unlink PROJECT --target TARGET` for secondary skills only; keep `project link|unlink` for the default skills, agents and memory. Skill `accept|unaccept` also takes `--target TARGET`; approvals remain provider-bound.
 
-Qargi-managed rendering and apply use a plan, a token and the person's go-ahead. `qargi-provision` attaches a new instance's packs. For an existing cloud agent, `qargi packs apply INSTANCE --asked "..."` uploads the custom skills and replaces the agent's skill, MCP-server and tool lists. For a local session, `qargi packs apply --target RUNTIME PROJECT` renders the project's packs under the configured state directory; `packs check` reports drift; `packs link|unlink PROJECT` and `qargi project link PROJECT` link the render into a work tree. Vault credentials a tool needs are reported, never attached. Load `apply.md` before you render or apply, link, or handle unmanaged skills.
+Qargi-managed rendering and apply use a plan, a token and the person's go-ahead. `qargi-provision` attaches a new instance's packs. For an existing cloud agent, `qargi packs apply INSTANCE --asked "..."` uploads the custom skills and replaces the agent's skill, MCP-server and tool lists. For a local session, `qargi packs apply --target RUNTIME PROJECT` renders the project's packs under the configured state directory; `packs check` reports drift; `packs link|unlink PROJECT` and `qargi project link PROJECT` link the render into a work tree. Vault credentials a tool needs are reported, never attached. A link's paths are hidden through the repository's exclude file; `qargi packs check PROJECT` lists what the runtimes read in the checkout, and `--archive-unmanaged` plans moving the unmanaged files aside. Load `apply.md` before you render or apply, link, or handle unmanaged skills or files.

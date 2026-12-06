@@ -61,6 +61,16 @@
   },
   "resources": {
     "contract_addenda": ["local-run.md"],
+    "checkout": [
+      {"path": "AGENTS.md", "type": "instructions", "surface": "local", "reads": "yes", "verified_on": null, "source": "codex-cli 0.167.1, codex debug prompt-input with a scratch CODEX_HOME and HOME (offline), as the note of capabilities.headless_dispatch says: the checkout's AGENTS.md is in the prompt input, also in a checkout that is not trusted", "note": "the files of the directories between the checkout root and the working directory are read too"},
+      {"path": "AGENTS.override.md", "type": "instructions", "surface": "local", "reads": "yes", "verified_on": null, "source": "the Codex documentation of AGENTS.md: in a directory that has it, it is read in place of AGENTS.md"},
+      {"path": "CLAUDE.md", "type": "instructions", "surface": "local", "reads": "no", "verified_on": null, "source": "the Codex documentation of AGENTS.md: the instruction file names are AGENTS.override.md and AGENTS.md", "note": "read only when project_doc_fallback_filenames in a configuration names it"},
+      {"path": ".agents/skills", "type": "skills", "surface": "local", "reads": "yes", "verified_on": null, "source": "resources.skills.project_dir; the source of capabilities.skills: the checkout's .agents/skills are listed to the model, also in a checkout that is not trusted"},
+      {"path": ".codex/agents", "type": "agents", "surface": "local", "condition": "only when the user's Codex configuration marks the project trusted; the clone of a qargi local run is not", "reads": "unknown", "verified_on": null, "source": "not established: this definition has no agents (agents null), and no check has shown whether Codex reads agent definitions from a checkout"},
+      {"path": ".codex/config.toml", "type": "settings", "surface": "local", "condition": "only when the user's Codex configuration marks the project trusted; the clone of a qargi local run is not", "reads": "yes", "verified_on": null, "source": "codex-cli 0.167.1, codex debug prompt-input with a scratch CODEX_HOME and HOME (offline), as the note of capabilities.headless_dispatch says: the .codex/ of a checkout that no configuration marks trusted is not loaded, which a trust entry would change"},
+      {"path": ".codex/config.toml", "type": "mcp", "surface": "local", "condition": "only when the user's Codex configuration marks the project trusted; the clone of a qargi local run is not", "reads": "yes", "verified_on": null, "source": "codex-cli 0.167.1, codex debug prompt-input with a scratch CODEX_HOME and HOME (offline), as the note of capabilities.headless_dispatch says: the [mcp_servers] tables of a checkout's .codex/config.toml are not loaded while the checkout is not trusted"},
+      {"path": ".codex/config.toml", "type": "hooks", "surface": "local", "condition": "only when the user's Codex configuration marks the project trusted; the clone of a qargi local run is not", "reads": "unknown", "verified_on": null, "source": "not established: the note of capabilities.headless_dispatch names hooks among what an untrusted checkout's .codex/ does not load, without the file that holds them", "note": "the baseline of a qargi local run turns the hooks feature off"}
+    ],
     "skills": {
       "project_dir": ".agents/skills",
       "user_dir": "~/.codex/skills",

@@ -437,6 +437,70 @@ def lib_hashes(p, tg):
     return out
 
 
+# --- the private copy a render is made from
+# The inputs say what the library held when packs.sh asked (its hash, its approval, whether its review passed); the library can change after that.
+# So a plan reads each pack once, with bounded no-follow reads (lib/member_skills.py collect for a skill; the file and its record for a tool), into a
+# private directory, checks that copy again (its approval is the one of the inputs and matches its content hash, its review passes), and renders
+# the bytes, modes and tool settings of the copy alone. An edit of the library after the copy is not in the render; one before it is drift.
+MAX_TOOL_FILE = 4 * 1024 * 1024
+
+
+def copy_skill(src, dest):
+    """The skill directory SRC (its record included) copied into the new directory DEST/skills/NAME; the path of the copy."""
+    MS = lib_module("member_skills")
+    A = lib_module("attempts")
+    try:
+        files, dirs = MS.collect(os.path.join(os.path.realpath(os.path.dirname(src)), os.path.basename(src)))
+        root = os.path.join(dest, "skills")
+        os.makedirs(root, 0o700, exist_ok=True)
+        target = os.path.join(root, os.path.basename(src))
+        os.mkdir(target, 0o700)
+        MS.put_tree(target, files, dirs)
+    except (MS.Invalid, A.Refuse, OSError) as e:
+        raise ValueError(str(e))
+    return target
+
+
+def copy_tool(src, dest):
+    """The tool pack file SRC and its record copied into DEST/tools (bounded, no-follow reads of plain files of one name); the path of the copy."""
+    A = lib_module("attempts")
+    root = os.path.join(dest, "tools")
+    os.makedirs(root, 0o700, exist_ok=True)
+    name = os.path.basename(src)
+    try:
+        fd = A.directory(os.path.realpath(os.path.dirname(src)), private_leaf=False)
+        try:
+            got = {n: A.read_at(fd, n, MAX_TOOL_FILE) for n in (name, name[:-5] + ".pack.json")}
+        finally:
+            os.close(fd)
+    except (A.Refuse, OSError) as e:
+        raise ValueError(str(e))
+    for n, data in got.items():
+        with open(os.path.join(root, n), "xb") as f:
+            f.write(data)
+    return os.path.join(root, name)
+
+
+def private_copies(inp, dest):
+    """Point every pack of INP that exists at a private copy under DEST that is checked again: the approval the inputs carry, matched by the copy's
+    content hash, and a passing review. Refuses (die) a pack that cannot be copied or whose copy is not that approved content."""
+    C = lib_module("packs_check")
+    for p in inp["packs"]:
+        if not p["exists"]:
+            continue
+        e = p["kind"] + ":" + p["name"]
+        try:
+            copy = copy_skill(p["path"], dest) if p["kind"] == "skill" else copy_tool(p["path"], dest)
+        except ValueError as ex:
+            die("%s: cannot be copied for the render (%s); refusing" % (e, C.esc(str(ex))))
+        if not p["approved"] or C.approved_of(copy) != p["approved"] or C.content_hash(copy) != p["approved"]:
+            die("%s: library drift, the copy read for the render is not the content approved (%s); review it and seal it again; refusing"
+                % (e, C.esc(p["approved"])))
+        if C.review(p["kind"], copy, name=p["name"])[1] != 0:
+            die("%s: fails its review (qargi %s check); refusing" % (e, p["kind"]))
+        p["path"] = copy
+
+
 def vet(inp, strict):
     """Findings about the library side of each pack: missing, failing review, changed since approved."""
     bad = []
@@ -448,9 +512,9 @@ def vet(inp, strict):
             bad.append("%s: linked but not in the library" % e)
         elif not p["review_ok"]:
             bad.append("%s: fails its review (qargi %s check)" % (e, p["kind"]))
-        elif p["kind"] == "skill" and not p["approved"]:
-            bad.append("%s: has no content approval; review it and seal it before rendering" % e)
-        elif p["approved"] and p["approved"] != p["sha256"]:
+        elif not p["approved"]:                      # a tool pack too: without an approval nothing proves what it holds was reviewed
+            bad.append("%s: has no content approval [library-unapproved]; review it and seal it before rendering" % e)
+        elif p["approved"] != p["sha256"]:
             bad.append("%s: library drift, changed since it was approved (%s -> %s); review it and seal it again"
                        % (e, p["approved"], p["sha256"]))
         elif not isinstance(p.get("compatible_providers"), list) or not p["compatible_providers"]:
@@ -581,14 +645,14 @@ def role_read_only(name):
         return True
 
 
-def member_lists(conf, project, roles, read_only, form):
+def member_lists(conf, project, roles, read_only, form, path_of=None):
     """{pack: set of tool names as the pack writes them} of the tools a member may call for at least one of ROLES of PROJECT (read_only: {role: True
     when it is of the read-only class}): the answer of lib/packs_mcp.py (refusal), grouped by the pack that gives the tool. A name of the runtime that
-    stands for two tools gives neither."""
+    stands for two tools gives neither. PATH_OF(name) is the file each tool pack is read from (default: the library's)."""
     M = packs_mcp()
     out = {}
     for role in roles:
-        table = M.tools_of(conf, project, role, form)
+        table = M.tools_of(conf, project, role, form, path_of)
         for name, found in table.items():
             if M.refusal(conf, project, role, bool(read_only.get(role)), name, form, table) is None:
                 out.setdefault(found[0].pack, set()).add(found[0].tool)
@@ -623,13 +687,31 @@ def run_config(conf, project, roles, read_only, mcp):
         raise ValueError("the runtime's resources.mcp gives no file a run can be given (a format, a root pointer, an entry and tool lists)")
     M = packs_mcp()
     form = M.form_of(mcp)
-    got = member_lists(conf, project, roles, read_only, form)
-    if not got:
-        return None
     C = lib_module("packs_check")
+    copies, seen = tempfile.mkdtemp(prefix="qargi-packs-copy."), {}
+
+    def path_of(name):          # each pack read once into a private copy: its approval, review, tools and endpoint all come from that copy
+        if name not in seen:
+            try:
+                seen[name] = copy_tool(C.item_path(os.path.join(conf, "packs"), "tool", name), copies)
+            except ValueError:
+                seen[name] = os.path.join(copies, "unreadable", name + ".json")      # no file: the pack gives no tool
+        return seen[name]
+    try:
+        got = member_lists(conf, project, roles, read_only, form, path_of)
+        if not got:
+            return None
+        return run_file(mcp, lists, form, got, {pack: C.read_tool(path_of(pack)) for pack in got})
+    finally:
+        rmpath(copies)
+
+
+def run_file(mcp, lists, form, got, docs):
+    """The run file of run_config from the tools a member may call (GOT) and the documents of their packs (DOCS, read from the same copies)."""
+    M = packs_mcp()
     servers, every = {}, {}
     for pack in sorted(got):
-        doc = C.read_tool(C.item_path(os.path.join(conf, "packs"), "tool", pack))
+        doc = docs[pack]
         if not isinstance(doc, dict) or not isinstance(doc.get("url"), str) or not isinstance(doc.get("tools"), dict):
             raise M.McpError("the tool pack %s cannot be read as a tool pack" % pack)
         servers[pack] = fill(mcp["entry"], {"url": doc["url"], "name": pack})
@@ -891,9 +973,11 @@ def cmd_plan(inp, tokenfile):
     os.makedirs(base, exist_ok=True)
     sweep(base, inp["provider"])
     stage = tempfile.mkdtemp(prefix="." + inp["provider"] + ".new.", dir=base)
+    copies = tempfile.mkdtemp(prefix="qargi-packs-copy.")
     done = False
     try:
         os.chmod(stage, 0o755)
+        private_copies(inp, copies)
         packs, shared, creds, listed = render(inp, stage)
         old = owned_manifest(inp, live) if os.path.lexists(live) else None
         manifest = {"schema": 1, "project": inp["project"], "generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -909,6 +993,7 @@ def cmd_plan(inp, tokenfile):
         write_or_die(tokenfile, tok)
         done = True
     finally:
+        rmpath(copies)
         if not done:
             rmpath(stage)
 

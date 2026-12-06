@@ -26,8 +26,10 @@ manifest() { # names of the shipped packs
   local n; for n in "$@"; do jq -n --arg n "$n" '{kind:"skill",name:$n,propose:"tracked *.sh",compatible_providers:["any"]}'; done | jq -s '{schema:1,packs:.}' > "$T/tool/packs/baseline.json"; }
 shipped() { rm -rf "${SK:?}"/*; local n; for n in $NAMES; do mkpack "$n" "first text of $n"; done; manifest $NAMES; }
 files_hash() { (cd "$1" && find . -type f ! -name .pack.json -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16); }
-# the content hash covers the declaration: every pack here declares ["any"]
-hash_of() { printf '%s\ncompatible_providers=%s\n' "$(files_hash "$1")" '["any"]' | sha256sum | cut -c1-16; }
+# the content hash covers the declaration (every pack here declares ["any"]) and, since a seeded record binds the executable bit (exec), the sorted list
+# of the executable files, the empty list too
+exec_of() { (cd "$1" && find . -type f -perm /111 ! -path ./.pack.json | sed 's#^\./##' | LC_ALL=C sort | jq -R . | jq -sc .); }
+hash_of() { printf '%s\nexec=%s\n' "$(printf '%s\ncompatible_providers=%s\n' "$(files_hash "$1")" '["any"]' | sha256sum | cut -c1-16)" "$(exec_of "$1")" | sha256sum | cut -c1-16; }
 fresh() { rm -rf "$T/c" "$T/s"; export QARGI_CONF=$T/c QARGI_STATE=$T/s; mkdir -p "$T/c/projects" "$T/s"; LIB=$T/c/packs; shipped; }
 proj() { jq -n --arg p "$1" '{schema:1,project:$p,repo:{url:"https://github.com/example/x",path:"",long_lived:["main"]},
   roles:{build:{base:"@dispatcher",push:{mode:"none"},model:"claude-sonnet-5-5",effort:"high",apt:[],skills:[]}},
@@ -52,7 +54,9 @@ has "add +skill alpha-pack \(content $H_A\)  compatible_providers any" && ok "ea
 empty_lib && ok "planning stores nothing" || no "planning stored: $(ls -A "$LIB/skills")"
 [ "$fail" = 0 ] || { echo "stopping: the cases that follow need a working plan"; exit 1; }
 
-# --- 2. a wrong token is refused and nothing is stored
+# --- 2. a wrong token is refused and nothing is stored; blanks are no owner's words
+OUT=$($DA packs seed --plan "$TOK" --approved "   " 2>&1); RC=$?
+{ [ "$RC" = 2 ] && empty_lib && grep -q "owner's words" <<<"$OUT"; } && ok "--approved of blanks alone is refused and stores nothing" || no "blank approval (rc=$RC): $OUT"
 OUT=$($DA packs seed --plan 000000000000 --approved x 2>&1); RC=$?
 { [ "$RC" != 0 ] && empty_lib; } && ok "a wrong token is refused and stores nothing" || no "wrong token (rc=$RC)"
 OUT=$($DA packs seed --plan "$TOK" 2>&1); RC=$?
@@ -126,7 +130,7 @@ has "kept +skill beta-pack: the name belongs to a pack you created or imported" 
 
 # --- 9. a tool under a baseline name is not replaced either
 fresh
-printf '%s' '{"name":"gamma-pack","url":"https://mcp.example.net/","tools":{"list_things":"always_allow"}}' > "$T/tool.json"
+printf '%s' '{"name":"gamma-pack","url":"https://mcp.example.net/","tools":{"list_things":"always_ask"}}' > "$T/tool.json"
 ttok=$($DA tool import "$T/tool.json" --compatible any | tok_of); $DA tool import "$T/tool.json" --compatible any --plan "$ttok" --approved test >/dev/null 2>&1
 [ -f "$LIB/tools/gamma-pack.json" ] || no "setup: the fixture tool was not stored"
 plan
@@ -187,12 +191,12 @@ if [ -d "$PK/skills" ] && [ -f "$PK/baseline.json" ]; then
   done
   listed=$(jq -r '.packs[].name' "$PK/baseline.json" | sort); present=$(ls "$PK/skills" | sort)
   [ "$listed" = "$present" ] && ok "every packs/skills directory is listed in baseline.json and the reverse" || no "listed [$listed] vs present [$present]"
-  # the ten shipped packs: three process packs and seven practice packs, each text-only (a SKILL.md and nothing else)
-  want=$(printf '%s\n' bubble-tea campaign-coordination docs-site-member gitflow-member keep-a-changelog qargi-contributing release-docs-review review-findings secrets-scan shellcheck-gate)
-  [ "$listed" = "$want" ] && ok "the baseline ships exactly the ten expected packs (count $(wc -l <<<"$listed"))" || no "baseline packs are [$listed], expected [$want]"
+  # the eleven shipped packs: three process packs and eight practice packs, each text-only (a SKILL.md and nothing else)
+  want=$(printf '%s\n' bubble-tea campaign-coordination docs-site-member gitflow-member keep-a-changelog qargi-contributing release-docs-review review-findings secrets-scan shellcheck-gate skill-authoring)
+  [ "$listed" = "$want" ] && ok "the baseline ships exactly the eleven expected packs (count $(wc -l <<<"$listed"))" || no "baseline packs are [$listed], expected [$want]"
   textonly=1; for d in "$PK"/skills/*/; do [ "$(find "$d" -type f | wc -l)" = 1 ] && [ -f "${d}SKILL.md" ] || { textonly=0; echo "       | not text-only: $d"; }; done
   [ "$textonly" = 1 ] && ok "every shipped pack is a single SKILL.md" || no "a shipped pack holds more than SKILL.md"
-  for n in review-findings secrets-scan docs-site-member qargi-contributing bubble-tea campaign-coordination release-docs-review; do
+  for n in review-findings secrets-scan docs-site-member qargi-contributing bubble-tea campaign-coordination release-docs-review skill-authoring; do
     jq -e --arg n "$n" '.packs[] | select(.name==$n) | .kind=="skill" and (.propose|length>0) and .compatible_providers==["any"]' "$PK/baseline.json" >/dev/null \
       && ok "baseline.json lists $n with a propose value and [\"any\"]" || no "baseline.json entry for $n"
   done
@@ -207,7 +211,9 @@ if [ -d "$PK/skills" ] && [ -f "$PK/baseline.json" ]; then
     { [ "$(wc -l <<<"$fm")" = 2 ] && grep -q '^description: ' <<<"$fm"; } || bad="$bad front-matter-not-name+description"
     awk 'NR>1 && /^---$/{f=1} END{exit !f}' "$f" || bad="$bad unclosed-front-matter"
     grep -Eiqw 'curl|wget|ssh|scp|nc|ncat' "$f" && bad="$bad network-word"
-    grep -Eq 'qargi (skill|tool|packs|project|local|memory|discover|review|feature)' "$f" && bad="$bad names-a-qargi-verb"
+    # skill-authoring alone names a verb: the two read-only lints, open to a member, that check the draft it teaches
+    text=$(cat "$f"); [ "$n" != skill-authoring ] || text=$(sed -E 's/qargi (skill|tool) lint//g' "$f")
+    grep -Eq 'qargi (skill|tool|packs|project|local|memory|discover|review|feature)' <<<"$text" && bad="$bad names-a-qargi-verb"
     [ -z "$(find "$d" -type l)" ] || bad="$bad symlink"
     [ -z "$bad" ] && ok "shipped pack $n: front matter, name and wording" || no "shipped pack $n:$bad"
     fresh; out=$($DA skill import "$d" --compatible any 2>&1); rc=$?
@@ -217,11 +223,12 @@ else
   no "this repository ships no packs/ directory with baseline.json and skills/"
 fi
 
-# --- 14. a baseline pack seeded before packs declared compatible_providers is updated by the next seed (its record gets the field)
+# --- 14. a baseline pack seeded before packs declared compatible_providers (and before a record bound the executable bit) is updated by the next
+#         seed (its record gets the fields)
 fresh; apply
 for n in $NAMES; do
   lh=$(files_hash "$LIB/skills/$n")
-  jq --arg h "$lh" 'del(.compatible_providers) | .sha256 = $h | .shipped = $h' "$LIB/skills/$n/.pack.json" > "$T/rec.tmp" && cp "$T/rec.tmp" "$LIB/skills/$n/.pack.json"
+  jq --arg h "$lh" 'del(.compatible_providers, .exec, .origin, .txn) | .sha256 = $h | .shipped = $h' "$LIB/skills/$n/.pack.json" > "$T/rec.tmp" && cp "$T/rec.tmp" "$LIB/skills/$n/.pack.json"
 done
 plan
 { has "update +skill alpha-pack \(content [0-9a-f]+ -> $(hash_of "$SK/alpha-pack"); links: none\)  compatible_providers any" && [ -n "$TOK" ]; } && ok "an unedited pack with no declaration is an update that brings it" || { no "legacy update plan (rc=$RC)"; shown; }

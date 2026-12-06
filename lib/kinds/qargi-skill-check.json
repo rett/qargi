@@ -1,0 +1,39 @@
+{
+  "registry": 2,
+  "kind": "qargi-skill-check",
+  "schema": 1,
+  "status": "draft",
+  "since": "0.3.21",
+  "stream": "stdout",
+  "verbs": ["skill lint DIR --json"],
+  "about": "The check of a skill directory by the one strict reader of its front matter, as `qargi skill lint DIR --name NAME --json` prints it, alone on standard output (the refusal skill-meta-invalid and the lines of the review, when one fails, go to standard error, and the exit status is that of the call without --json). `ok` is true when no finding fails; a key outside the portable subset is a `note`, not a failure. Each finding names its file, its line (null when it is about the whole file) and its rule; its `text` is qargi's sentence and is never parsed.",
+  "writes": {
+    "skill lint DIR --json": []
+  },
+  "forms": {"ignore": ["--name"], "precedence": []},
+  "document": {
+    "type": "object",
+    "required": ["schema", "kind", "name", "ok", "findings"],
+    "properties": {
+      "schema": {"const": 1},
+      "kind": {"const": "qargi-skill-check"},
+      "name": {"type": "string", "description": "The intended name of the pack (--name), which the front matter's name must equal."},
+      "ok": {"type": "boolean", "description": "True when no finding has the severity fail."},
+      "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}, "x-ordered": true, "description": "In the order of the files and lines; empty when there is none."}
+    },
+    "$defs": {
+      "finding": {
+        "type": "object",
+        "required": ["severity", "file", "line", "rule", "text"],
+        "properties": {
+          "severity": {"enum": ["fail", "note"]},
+          "file": {"type": "string", "description": "The file, relative to the skill directory."},
+          "line": {"type": ["integer", "null"]},
+          "rule": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$", "description": "The id of the rule."},
+          "text": {"type": "string", "x-text": true}
+        }
+      }
+    }
+  },
+  "history": [{"schema": 1, "since": "0.3.21", "change": "first draft"}]
+}

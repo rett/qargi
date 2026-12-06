@@ -509,16 +509,27 @@ def drop_absent(text):
 
 
 def section_only(text):
-    """An AGENTS.md reduced to its title and the Development environment section (the part the environment detection reads)."""
+    """An AGENTS.md reduced to its title and the Development environment section (the part the environment detection reads): the section
+    ends at the next heading of level one or two outside a fenced block, so a section after it is not written."""
     lines = text.splitlines(True)
     at = next((i for i, l in enumerate(lines) if re.match(r"## +Development environment\s*$", l)), None)
     if at is None:
         return text
-    return "".join(lines[:1] + ["\n"] + lines[at:]) if lines and lines[0].startswith("# ") else "".join(lines[at:])
+    end, fence = len(lines), False
+    for i in range(at + 1, len(lines)):
+        if lines[i].lstrip().startswith("```"):
+            fence = not fence
+        elif not fence and re.match(r"##? ", lines[i]):
+            end = i
+            break
+    section = "".join(lines[at:end]).rstrip("\n") + "\n"
+    return "".join(lines[:1]) + "\n" + section if lines and lines[0].startswith("# ") else section
 
 
-def instruction_notes(tree, written):
-    """[{file, text}]: what the repository's own agent instructions (CLAUDE.md, AGENTS.md) are, and what adopt does about them. No existing file is edited."""
+def instruction_notes(tree, written, methodology):
+    """[{file, text}]: what the repository's own agent instructions (CLAUDE.md, AGENTS.md) are, and what adopt does about them. No existing file is edited.
+    With an AGENTS.md of the repository's own and no file importing it, the methodology's rules, which the scaffold keeps in its AGENTS.md, are not written:
+    a note says they reach agents through CONTRIBUTING.md."""
     a, c = tree.exists("AGENTS.md"), tree.exists("CLAUDE.md")
     if not (a or c):
         return []
@@ -528,6 +539,8 @@ def instruction_notes(tree, written):
         notes.append({"file": "AGENTS.md, CLAUDE.md", "text": "both exist: adopt writes neither and edits neither"})
     elif a:
         notes.append({"file": "AGENTS.md", "text": "exists and is not edited; adopt %s" % ("writes CLAUDE.md, which imports it (@AGENTS.md)" if "CLAUDE.md" in written else "writes no CLAUDE.md")})
+        notes.append({"file": "AGENTS.md", "text": "the %s rules reach agents through CONTRIBUTING.md (its Branches and Changes sections), not this AGENTS.md: "
+                                                   "point to CONTRIBUTING.md from it if agents should follow them" % methodology})
     else:
         notes.append({"file": "CLAUDE.md", "text": "exists and is not edited; adopt %s" % (
             "writes AGENTS.md with its Development environment section only (the environment detection reads AGENTS.md or README.md)" if "AGENTS.md" in written else "writes no AGENTS.md")})
@@ -610,7 +623,7 @@ def adopt_plan(project, answers_file, methodology=None):
             files.append(item)
     if adopt_exists:
         files = []
-    instructions = instruction_notes(tree, {f["dest"] for f in files})
+    instructions = instruction_notes(tree, {f["dest"] for f in files}, methodology)
     info = det["info"] + declared       # what the changelog or the answers say is so: not gaps, so not left for you to judge
     left = [g for g in det["gaps"] if g["kind"] in ("format", "tags", "ci")]
     left += [dict(g, why="not written: " + g["why"]) for g in ev["gaps"]]

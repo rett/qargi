@@ -2,6 +2,22 @@
 
 Instructions for coding agents and contributors. `README.md` describes the project and `CONTRIBUTING.md` its workflow.
 
+## Commands
+
+{{^gates}}
+- Whole test suite: `{{test_command}}`. Run it once after a set of related changes is merged, not after every edit.
+{{/gates}}
+{{#gates}}
+- Whole test suite: the declared gates the Tests line below lists. Run them once after a set of related changes is merged, not after every edit.
+{{/gates}}
+- While working on a task, run only the check that covers what you changed.
+
+## Rules
+
+- Branches follow git-flow: `master` (releases, tagged), `develop` (integration), feature branches merged into `develop` with `--no-ff`, `release/<version>` from `develop`, `hotfix/<version>` from `master`. Never commit to `master` or `develop` directly except by merging a branch.
+- Every user-visible change gets a changelog entry {{changelog_entry}}, in the same commit.
+- No private names (hosts, users, home paths, secrets) in files or commit messages.
+
 ## Development environment
 
 This project has no tool-specific setup file. The targets below are the specification; any agent or person sets a checkout up with them.

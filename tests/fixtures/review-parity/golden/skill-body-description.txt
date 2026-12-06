@@ -1,0 +1,4 @@
+compatible_providers: any
+files: 1, 174 bytes
+  SKILL.md
+exit 0

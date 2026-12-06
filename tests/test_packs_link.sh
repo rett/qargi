@@ -40,6 +40,14 @@ $DA skill link s-all --scope project --project alpha >/dev/null
 $DA skill link s-build --scope project --project alpha >/dev/null
 git init -q -b main "$R"; echo x > "$R/README"; $G -C "$R" add -A; $G -C "$R" commit -q -m one
 
+# --- the help says what link does to the exclude file
+flat() { tr '\n' ' ' | tr -s ' '; }   # the help wraps its lines: a phrase is read across the breaks
+out=$($DA help packs link 2>&1 | flat)
+{ ! grep -q "never edits that file" <<<"$out" && grep -q "apply edits the repository's local exclude file" <<<"$out" && grep -q "checkout-tracked-conflict" <<<"$out"; } \
+  && ok "help packs link says apply writes the exclude lines" || no "help packs link: $out"
+out=$($DA help packs unlink 2>&1 | flat)
+grep -q "Takes the exclude lines of the link and the backup out" <<<"$out" && ok "help packs unlink says it takes them out" || no "help packs unlink: $out"
+
 # --- refusals before anything exists
 out=$(lk 2>&1) && no "linked without a render" || { grep -q "packs apply --target claude-code alpha first" <<<"$out" && ok "a missing render is refused and the message names the fix" || no "no-render message: $out"; }
 [ ! -e "$R/.claude" ] && ok "a refused link writes nothing" || no "wrote .claude"
@@ -53,17 +61,20 @@ $DA packs link >/dev/null 2>&1 && no "link without PROJECT" || ok "link needs a 
 # --- the render exists; link into a checkout without .claude
 $DA packs apply --target claude-code alpha --plan "$($DA packs apply --target claude-code alpha | tok_of)" --approved test >/dev/null
 [ -d "$D/.claude/skills/s-all" ] || no "the render was not made"
+X=$R/.git/info/exclude; printf '# mine\nbuild/\n' > "$X"     # the owner's own lines, which every link and unlink keeps
 before=$(snap "$T/c" "$D")
 out=$(lk); tok=$(tok_of <<<"$out")
 [ -n "$tok" ] && grep -q "$R/.claude/skills" <<<"$out" && grep -q "$D/.claude/skills" <<<"$out" && [ ! -e "$R/.claude" ] && ok "the plan names the link and its target, prints a token and writes nothing" || no "absent plan: $out"
+{ grep -q "^  exclude: apply adds the line of each path qargi writes here to $X" <<<"$out" && grep -qx "    /.claude/skills" <<<"$out" && [ "$(cat "$X")" = "$(printf '# mine\nbuild/')" ]; } \
+  && ok "the plan shows the exact line it adds to the exclude file, and writes none" || no "exclude plan: $out"
 lk --approved x >/dev/null 2>&1 && no "applied without the plan token" || ok "apply refuses without the plan token"
 lk --plan 000000000000 --approved x >/dev/null 2>&1 && no "applied with a wrong token" || ok "apply refuses a wrong token"
 [ ! -e "$R/.claude" ] && ok "a refused apply changes nothing" || no "refused apply wrote .claude"
 out=$(lk --plan "$tok" --approved "go ahead")
 [ -L "$R/.claude/skills" ] && [ "$(readlink "$R/.claude/skills")" = "$D/.claude/skills" ] && [ -f "$R/.claude/skills/s-all/SKILL.md" ] && cmp -s "$R/.claude/skills/s-all/refs/r.md" "$T/c/packs/skills/s-all/refs/r.md" && ok "apply creates a symbolic link to the render, and it resolves" || no "apply: $out; $(ls -la "$R/.claude" 2>&1)"
 tail -1 "$T/s/audit.log" | jq -e '.verb=="packs-link" and .approved=="go ahead"' >/dev/null && ok "link is audit-logged" || no "audit: $(tail -1 "$T/s/audit.log")"
-grep -q "git does not ignore .claude/skills" <<<"$out" && grep -q "^    .claude/skills$" <<<"$out" && grep -q "info/exclude" <<<"$out" && ok "an unignored link prints the line to add to .git/info/exclude" || no "exclude hint: $out"
-[ ! -s "$R/.git/info/exclude" ] || ! grep -q "^.claude/skills" "$R/.git/info/exclude" && ok "the exclude file is not edited" || no "exclude edited"
+{ grep -q "^excluded: 1 line added to $X$" <<<"$out" && [ "$(cat "$X")" = "$(printf '# mine\nbuild/\n/.claude/skills')" ] && [ -z "$(git -C "$R" status --porcelain)" ]; } \
+  && ok "apply adds the anchored line to the exclude file, keeps the owner's lines, and git status is clean" || no "exclude apply: $out; $(cat "$X")"
 [ "$before" = "$(snap "$T/c" "$D")" ] && ok "neither the library nor the render changed" || no "library or render changed"
 # a pack the project's provider cannot use is not in the render, so the link never reaches it; the plan says so
 $DA skill new s-skip --compatible elsewhere >/dev/null; sed -i "s/^description: .*/description: Use for s-skip./" "$T/c/packs/skills/s-skip/SKILL.md"; seal s-skip
@@ -87,12 +98,13 @@ ul --plan 000000000000 --approved x >/dev/null 2>&1 && no "unlinked with a wrong
 [ -L "$R/.claude/skills" ] && ok "a refused unlink changes nothing" || no "refused unlink removed the link"
 ul --plan "$tok" --approved test >/dev/null
 [ ! -e "$R/.claude/skills" ] && [ ! -L "$R/.claude/skills" ] && [ -d "$D/.claude/skills/s-all" ] && [ -d "$R/.claude" ] && ok "unlink removes only the symlink; the render stays" || no "unlink result"
+[ "$(cat "$X")" = "$(printf '# mine\nbuild/')" ] && ok "and takes its line out of the exclude file, leaving the owner's" || no "unlink exclude: $(cat "$X")"
 tail -1 "$T/s/audit.log" | jq -e '.verb=="packs-unlink"' >/dev/null && ok "unlink is audit-logged" || no "unlink audit"
 ul >/dev/null 2>&1 && no "unlinked something that is not linked" || ok "unlink with nothing linked is refused"
 $DA packs check --target claude-code alpha 2>&1 | grep -qx "note: repo .claude/skills is not linked to the render (qargi packs link alpha)" && ok "check notes a checkout that is not linked, without failing" || no "check note"
 $DA packs check --target claude-code alpha >/dev/null 2>&1 && ok "the note does not change the exit status" || no "check status"
-echo ".claude/skills" >> "$R/.git/info/exclude"
-out=$(lk); [ -n "$(tok_of <<<"$out")" ] && ! grep -q "git does not ignore" <<<"$out" && ok "no hint once git ignores the path" || no "hint despite ignore: $out"
+echo ".claude/skills" >> "$X"
+out=$(lk); [ -n "$(tok_of <<<"$out")" ] && grep -qx "    /.claude/skills" <<<"$out" && ok "a line of the owner's that also ignores the path is not qargi's: the plan still adds the exact one" || no "owner line: $out"
 
 # --- a symlink somewhere else is never replaced
 tok=$(lplan); [ -n "$tok" ] || no "setup: a plan before the foreign symlink appears"   # a real token, taken in this same state
@@ -128,7 +140,9 @@ rmdir "$bk"
 out=$(lk --plan "$tok" --approved x 2>&1) && [ -L "$S" ] && [ "$(readlink "$S")" = "$D/.claude/skills" ] && [ -f "$S/s-all/SKILL.md" ] && ok "apply moves the directory away and links" || no "apply real dir: $out"
 grep -q "backup: $bk" <<<"$out" && diff -r "$T/snapshot" "$bk" >/dev/null && [ -L "$bk/mine/rl" ] && ok "the backup holds everything, byte for byte" || no "backup differs"
 [ ! -e "$S/mine" ] && ok "unimported skills no longer load" || no "mine still visible"
+grep -qx "/.claude/skills.qargi-backup" "$X" && [ -z "$(git -C "$R" status --porcelain)" ] && ok "the backup has its own exclude line, so git status stays clean" || no "backup exclude: $(cat "$X")"
 ul --plan "$(ulplan)" --approved x 2>&1 | grep -q "restored from" && [ -d "$S" ] && [ ! -L "$S" ] && [ ! -e "$bk" ] && diff -r "$T/snapshot" "$S" >/dev/null && [ -L "$S/mine/rl" ] && ok "unlink restores the directory byte for byte" || no "restore differs"
+! grep -q "qargi-backup\|/\.claude/skills$" "$X" && ok "and the lines of the link and the backup are out again" || no "restore exclude: $(cat "$X")"
 out=$(ul 2>&1) && no "unlink touched a real directory" || { grep -q "is not a symbolic link" <<<"$out" && ok "unlink refuses a real .claude/skills" || no "unlink real dir: $out"; }
 [ -d "$S" ] && diff -r "$T/snapshot" "$S" >/dev/null && ok "the real directory is untouched by the refusal" || no "real dir changed"
 
@@ -147,9 +161,12 @@ out=$(ul --plan "$tok" --approved x 2>&1)
 # --- tracked files: the repository's owner decides
 tok=$(lplan); [ -n "$tok" ] || no "setup: a plan before the skills are tracked"
 git -C "$R" add -f .claude/skills; $G -C "$R" commit -q -m "track skills"
-out=$(lk 2>&1) && no "planned over tracked skills" || { grep -q "tracked by git" <<<"$out" && grep -q "owner decides" <<<"$out" && ok "a directory with tracked files is refused and the owner decides" || no "tracked message: $out"; }
-out=$(lk --plan "$tok" --approved x 2>&1) && no "applied over tracked skills" || { grep -q "tracked by git" <<<"$out" && ok "skills that were tracked after the plan are refused at apply, with that reason" || no "tracked at apply: $out"; }
-[ -d "$S" ] && [ ! -L "$S" ] && diff -r "$T/snapshot" "$S" >/dev/null && ok "tracked files are untouched" || no "tracked changed"
+cp "$X" "$T/x.before"
+out=$(lk 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -q '^qargi-refusal/1 {"code":"checkout-tracked-conflict"' <<<"$out" && grep -q "refused \[checkout-tracked-conflict\] packs link: the repository tracks .claude/skills; nothing was written over it" <<<"$out"; } \
+  && ok "a directory with tracked files is refused with checkout-tracked-conflict" || no "tracked message: rc=$rc $out"
+out=$(lk --plan "$tok" --approved x 2>&1) && no "applied over tracked skills" || { grep -q "refused \[checkout-tracked-conflict\]" <<<"$out" && ok "skills that were tracked after the plan are refused at apply, with that code" || no "tracked at apply: $out"; }
+[ -d "$S" ] && [ ! -L "$S" ] && diff -r "$T/snapshot" "$S" >/dev/null && cmp -s "$T/x.before" "$X" && ok "tracked files and the exclude file are untouched" || no "tracked changed"
 rm -r "$S"; out=$(lk 2>&1) && no "planned over tracked, deleted skills" || ok "tracked files that were deleted from the work tree are still refused"
 git -C "$R" checkout -q -- .claude/skills; git -C "$R" rm -q -r --cached .claude/skills; $G -C "$R" commit -q -m untrack
 rm -rf "$S"
@@ -164,10 +181,15 @@ rm "$R/.claude"; printf 'file\n' > "$R/.claude"; lk >/dev/null 2>&1 && no ".clau
 rm "$R/.claude"
 
 # --- the whole round trip writes nothing outside the checkout's .claude
-before=$(snap "$T/c" "$D" "$R/README" "$R/.git/info" "$T/other")
+# the repository's own files: every entry of .git/info but the exclude file (checked line by line below), and the rest of .git's top level
+infos() { local e; for e in "$R"/.git/info/* "$R"/.git/info/.[!.]* "$R"/.git/HEAD "$R"/.git/config "$R"/.git/refs; do
+            { [ -e "$e" ] || [ -L "$e" ]; } && [ "$e" != "$X" ] && printf '%s\n' "$e"; done; }
+mapfile -t own < <(infos)
+before=$(snap "$T/c" "$D" "$R/README" "$T/other" "${own[@]}"); cp "$X" "$T/x.before"
 lgo >/dev/null; ulgo >/dev/null; lgo >/dev/null
-[ "$before" = "$(snap "$T/c" "$D" "$R/README" "$R/.git/info" "$T/other")" ] && ok "link and unlink leave the library, the render and the repository's own files alone" || no "outside changed"
-[ "$(git -C "$R" status --porcelain | grep -v '^?? .claude/' | wc -l)" = 0 ] && ok "git sees nothing tracked change" || no "git status: $(git -C "$R" status --porcelain)"
+[ "$before" = "$(snap "$T/c" "$D" "$R/README" "$T/other" "${own[@]}")" ] && ok "link and unlink leave the library, the render and the repository's own files alone" || no "outside changed"
+{ [ "$(grep -c -x "/.claude/skills" "$X")" = 1 ] && [ "$(grep -v -x "/.claude/skills" "$X")" = "$(cat "$T/x.before")" ]; } && ok "and change the exclude file by their one line only, written once" || no "exclude round trip: $(cat "$X")"
+[ -z "$(git -C "$R" status --porcelain)" ] && ok "git sees nothing change" || no "git status: $(git -C "$R" status --porcelain)"
 
 # --- the project's render is gone: a dangling link can still be removed
 mv "$D" "$T/render.gone"; out=$(lk 2>&1) && no "link with the render gone" || ok "link refuses when the render is gone"
@@ -182,10 +204,11 @@ mkreal() { rm -rf "$S" "$bk" "$R"/.claude/.qargi-*; mkdir -p "$S"; cp -a "$T/sna
 strays() { local f; for f in "$R"/.claude/.qargi-*; do [ -e "$f" ] || [ -L "$f" ] && echo "$f"; done; }   # the temporary links beside the skills directory
 nostray() { [ -z "$(strays)" ]; }
 same_as_snapshot() { [ -d "$1" ] && [ ! -L "$1" ] && diff -r "$T/snapshot" "$1" >/dev/null && [ -L "$1/mine/rl" ]; }
-mkreal; tok=$(lplan)
+mkreal; tok=$(lplan); cp "$X" "$T/x.before"; ! grep -qx "/.claude/skills" "$X" || no "setup: the line of an unlinked checkout"
 out=$(QARGI_TEST_FAULT=after-tmp-link lk --plan "$tok" --approved x 2>&1); rc=$?
 [ "$rc" != 0 ] && grep -q "injected fault after-tmp-link" <<<"$out" && grep -q "was not moved; nothing was changed" <<<"$out" && same_as_snapshot "$S" && [ ! -e "$bk" ] && nostray \
   && ok "link: a stop before the move changes nothing, and the temporary link is gone" || no "after-tmp-link: rc=$rc $out; $(ls -A "$R/.claude")"
+cmp -s "$T/x.before" "$X" && ok "link: and the line it added first is taken out again" || no "after-tmp-link exclude: $(cat "$X")"
 out=$(QARGI_TEST_FAULT=after-backup lk --plan "$tok" --approved x 2>&1); rc=$?
 [ "$rc" != 0 ] && grep -q "moved and put back; nothing was changed" <<<"$out" && same_as_snapshot "$S" && [ ! -e "$bk" ] && nostray \
   && ok "link: a stop after the move puts the directory back and says so" || no "after-backup: rc=$rc $out; $(ls -A "$R/.claude")"
@@ -193,18 +216,22 @@ out=$(QARGI_TEST_FAULT=after-backup,rollback lk --plan "$tok" --approved x 2>&1)
 [ "$rc" != 0 ] && grep -q "your skills are in $bk and $S does not exist" <<<"$out" && grep -q "qargi packs unlink alpha" <<<"$out" && grep -q "mv $bk $S" <<<"$out" && ! grep -q "nothing was changed" <<<"$out" \
   && [ ! -e "$S" ] && [ ! -L "$S" ] && same_as_snapshot "$bk" && nostray \
   && ok "link: when the directory cannot be put back, the message names the backup and the recovery, never 'nothing was changed'" || no "after-backup,rollback: rc=$rc $out; $(ls -A "$R/.claude")"
+grep -qx "/.claude/skills" "$X" && ok "link: a stop half way keeps its line (a run of the same command or the unlink finishes)" || no "half way exclude: $(cat "$X")"
 out=$(ul); tok2=$(tok_of <<<"$out")
 [ -n "$tok2" ] && grep -q "is not linked, but the backup $bk exists" <<<"$out" && ul --plan "$tok2" --approved x >/dev/null 2>&1 && same_as_snapshot "$S" && [ ! -e "$bk" ] \
   && ok "the recovery named in the message works: unlink moves the backup back" || no "recovery by unlink: $out; $(ls -A "$R/.claude")"
+cmp -s "$T/x.before" "$X" && ok "and takes the line out" || no "recovery exclude: $(cat "$X")"
 mkreal; lgo >/dev/null; [ -L "$S" ] && same_as_snapshot "$bk" || no "setup: a linked checkout with a backup"
 tok=$(ulplan)
 out=$(QARGI_TEST_FAULT=after-aside ul --plan "$tok" --approved x 2>&1); rc=$?
 [ "$rc" != 0 ] && grep -q "The link is in place and nothing was changed" <<<"$out" && [ "$(readlink "$S")" = "$D/.claude/skills" ] && same_as_snapshot "$bk" && nostray \
   && ok "unlink: a stop after the link was moved aside puts it back" || no "unlink after-aside: rc=$rc $out; $(ls -A "$R/.claude")"
+[ "$(grep -c -x "/.claude/skills" "$X")" = 1 ] && ok "unlink: and its line stays, as the link does" || no "unlink after-aside exclude: $(cat "$X")"
 out=$(QARGI_TEST_FAULT=after-aside,rollback ul --plan "$tok" --approved x 2>&1); rc=$?
 [ "$rc" != 0 ] && grep -q "your skills are in $bk" <<<"$out" && grep -q "it is at $R/.claude/.qargi-unlink\.[0-9]* and $S does not exist" <<<"$out" && ! grep -q "nothing was changed" <<<"$out" \
   && [ ! -e "$S" ] && [ ! -L "$S" ] && [ -n "$(strays)" ] && same_as_snapshot "$bk" \
   && ok "unlink: when the link cannot be put back, the message names where it is and where the skills are" || no "unlink after-aside,rollback: rc=$rc $out; $(ls -A "$R/.claude")"
+! grep -qx "/.claude/skills" "$X" && ok "unlink: a stop half way leaves the line out (there is no link at the path)" || no "unlink half way exclude: $(cat "$X")"
 out=$(ul); tok2=$(tok_of <<<"$out")
 [ -n "$tok2" ] && grep -q "is not linked, but the backup" <<<"$out" && ul --plan "$tok2" --approved x >/dev/null 2>&1 && same_as_snapshot "$S" && [ ! -e "$bk" ] \
   && ok "unlink finishes the job from there: the backup goes back" || no "unlink recovery: $out"
@@ -213,6 +240,7 @@ mkreal; lgo >/dev/null; tok=$(ulplan)
 out=$(QARGI_TEST_FAULT=after-restore ul --plan "$tok" --approved x 2>&1); rc=$?
 [ "$rc" != 0 ] && grep -q "The skills are back at $S" <<<"$out" && grep -q "a temporary symbolic link $R/.claude/.qargi-unlink\.[0-9]* remains" <<<"$out" && same_as_snapshot "$S" && [ ! -e "$bk" ] && [ -n "$(strays)" ] \
   && ok "unlink: a stop after the move back says the skills are back and names the leftover link" || no "unlink after-restore: rc=$rc $out; $(ls -A "$R/.claude")"
+! grep -qx "/.claude/skills" "$X" && ok "unlink: and its line is out, as after a whole unlink" || no "unlink after-restore exclude: $(cat "$X")"
 rm -f "$R"/.claude/.qargi-unlink.*
 
 # --- the checkout changed between the plan and the act: apply works through descriptors and refuses what is no longer as planned
@@ -224,10 +252,11 @@ mv "$R/.claude" "$T/claude.moved"; ln -s "$T/elsewhere2" "$R/.claude"; release
 [ "$HRC" != 0 ] && grep -q "is a symbolic link or not a directory now" <<<"$HOUT" && grep -q "nothing was changed" <<<"$HOUT" && [ -z "$(ls -A "$T/elsewhere2")" ] && same_as_snapshot "$T/claude.moved/skills" && [ ! -e "$T/claude.moved/skills.qargi-backup" ] \
   && ok "a .claude replaced by a symbolic link between the plan and the apply is refused, and nothing is written through it" || no "swapped .claude: rc=$HRC $HOUT; $(ls -A "$T/elsewhere2")"
 rm "$R/.claude"; mv "$T/claude.moved" "$R/.claude"
-tok=$(lplan); held lk --plan "$tok" --approved x || no "setup: the hold was not reached"
+tok=$(lplan); cp "$X" "$T/x.before"; held lk --plan "$tok" --approved x || no "setup: the hold was not reached"
 mkdir "$bk"; release
 [ "$HRC" != 0 ] && grep -q "$bk exists now" <<<"$HOUT" && same_as_snapshot "$S" && [ -z "$(ls -A "$bk")" ] && nostray \
   && ok "a backup that appears between the plan and the apply is not replaced" || no "late backup: rc=$HRC $HOUT"
+cmp -s "$T/x.before" "$X" && ok "and the refused apply leaves the exclude file as it was" || no "late backup exclude: $(cat "$X")"
 rmdir "$bk"
 rm -rf "$S"; tok=$(lplan); held lk --plan "$tok" --approved x || no "setup: the hold was not reached"
 mkdir -p "$S"; echo mine > "$S/f"; release
@@ -326,9 +355,10 @@ out=$(fl 2>&1); rc=$?
 mkdir -p "$D2/.agent/skills"; cp -r "$T/c/packs/skills/s-all" "$D2/.agent/skills/s-all"
 out=$(fl); tok=$(tok_of <<<"$out")
 [ -n "$tok" ] && grep -q "link:   $R2/.agent/skills" <<<"$out" && grep -q "target: $D2/.agent/skills" <<<"$out" && ! grep -q "\.claude" <<<"$out" && ok "another provider: the plan names the link and the render under the provider's own directories" || no "agentx plan: $out"
-grep -q "git does not ignore .agent/skills" <<<"$out" && grep -q "^    .agent/skills$" <<<"$out" && ok "another provider: the exclude hint names its skills directory" || no "agentx hint: $out"
+grep -qx "    /.agent/skills" <<<"$out" && ok "another provider: the exclude line names its skills directory" || no "agentx exclude line: $out"
 out=$(fl --plan "$tok" --approved go)
 [ -L "$R2/.agent/skills" ] && [ "$(readlink "$R2/.agent/skills")" = "$D2/.agent/skills" ] && [ ! -e "$R2/.claude" ] && ok "another provider: apply links .agent/skills and creates no .claude" || no "agentx apply: $out; $(ls -a "$R2")"
+grep -qx "/.agent/skills" "$R2/.git/info/exclude" && [ -z "$(git -C "$R2" status --porcelain)" ] && ok "another provider: and hides it with that line" || no "agentx exclude: $(cat "$R2/.git/info/exclude")"
 out=$(fl); grep -q "^already linked: $R2/.agent/skills" <<<"$out" && ok "another provider: linking again says already linked" || no "agentx again: $out"
 fu --plan "$(fu | tok_of)" --approved go >/dev/null; [ ! -e "$R2/.agent/skills" ] && [ -d "$D2/.agent/skills/s-all" ] && ok "another provider: unlink removes only the link" || no "agentx unlink"
 mkdir -p "$R2/.agent/skills/own"; printf -- '---\nname: own\ndescription: Use for own.\n---\n' > "$R2/.agent/skills/own/SKILL.md"
@@ -349,7 +379,7 @@ out=$($FX packs check --target claude-code gamma 2>&1); rc=$?
 out=$($FX packs apply --target claude-code beta 2>&1); rc=$?
 [ "$rc" != 0 ] && [ "$rc" != 3 ] && grep -q "render target 'claude-code' needs exactly one local runtime" <<<"$out" && ok "an ambiguous secondary render target refuses rather than guessing among the copied definitions" || no "wrong target: rc=$rc $out"
 out=$($FX packs check beta 2>&1); rc=$?
-[ "$rc" = 1 ] && [ "$out" = "qargi: --target is agentx-render (or managed-agents / none for a cloud instance); check needs --target agentx-render" ] && ok "check without --target names the project's provider's render target, not claude-code" || no "no target message: rc=$rc $out"
+[ "$rc" = 0 ] && grep -q "^places the runtimes read in the checkout" <<<"$out" && ok "check without --target prints the checkout inventory (packs check PROJECT)" || no "no target inventory: rc=$rc $out"
 out=$($FX packs apply --target none beta 2>&1); rc=$?
 [ "$rc" = 1 ] && grep -q "^qargi: --target is agentx-render (or managed-agents" <<<"$out" && ! grep -q claude <<<"$out" && ok "--target none names the provider's render target too" || no "target none message: rc=$rc $out"
 out=$($FX packs apply --target agentx-render beta 2>&1); rc=$?

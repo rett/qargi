@@ -185,6 +185,47 @@ class Shipped(Tree):
         self.assertEqual(sorted(CODE["agents"]["reserved_names"]),
                          sorted("general-purpose explore plan statusline-setup claude-code-guide claude output-style-setup".split()))
 
+    def test_each_local_runtime_lists_the_places_it_reads_in_a_checkout_and_the_cloud_runtime_none(self):
+        """resources.checkout: the instruction, skills, agents, settings and MCP places of each local runtime, each with reads; an absence is data."""
+        cx = shipped("codex.json")
+        for d, name in ((CODE, "claude-code"), (cx, "codex")):
+            with self.subTest(name):
+                places = d["resources"]["checkout"]
+                self.assertLessEqual({"instructions", "skills", "agents", "settings", "mcp"}, {p["type"] for p in places})
+                for p in places:
+                    self.assertEqual(p["surface"], "local", p)
+                    self.assertIn(p["reads"], ("yes", "no", "unknown"), p)
+                    self.assertTrue(p["source"], p)
+                    self.assertIsNone(p["verified_on"], p)                  # documentation and offline observations: no dated check yet
+                    self.assertTrue(P._plain_relative(p["path"]), p)
+                by = {(p["path"], p["type"]): p for p in places}
+                self.assertEqual(len(by), len(places))                       # a path once per type
+                res = d["resources"]
+                named = [(r["project_dir"], k) for k, r in ((k, res.get(k)) for k in ("skills", "agents")) if isinstance(r, dict)]
+                named += [(n, "instructions") for n in res.get("instructions", {}).get("project_file", [])]
+                named += [(f["path"], "settings") for f in res.get("settings", {}).get("files", []) if f["scope"] != "user"]
+                self.assertGreaterEqual(len(named), 2)
+                for k in named:
+                    self.assertEqual(by[k]["reads"], "yes", k)               # what another resource names in the checkout is listed and read
+        code = {(p["path"], p["type"]): p["reads"] for p in CODE["resources"]["checkout"]}
+        self.assertEqual({k: code[k] for k in (("CLAUDE.md", "instructions"), ("AGENTS.md", "instructions"), (".claude/skills", "skills"),
+                                               (".claude/agents", "agents"), (".claude/settings.json", "settings"),
+                                               (".claude/settings.local.json", "settings"), (".mcp.json", "mcp"), (".claude/settings.json", "hooks"))},
+                         {("CLAUDE.md", "instructions"): "yes", ("AGENTS.md", "instructions"): "no", (".claude/skills", "skills"): "yes",
+                          (".claude/agents", "agents"): "yes", (".claude/settings.json", "settings"): "yes",
+                          (".claude/settings.local.json", "settings"): "yes", (".mcp.json", "mcp"): "yes", (".claude/settings.json", "hooks"): "yes"})
+        self.assertIn("approved", [p for p in CODE["resources"]["checkout"] if p["path"] == ".mcp.json"][0]["condition"])
+        codex = {(p["path"], p["type"]): p for p in cx["resources"]["checkout"]}
+        self.assertEqual({k: codex[k]["reads"] for k in (("AGENTS.md", "instructions"), ("CLAUDE.md", "instructions"), (".agents/skills", "skills"),
+                                                         (".codex/agents", "agents"), (".codex/config.toml", "settings"), (".codex/config.toml", "mcp"))},
+                         {("AGENTS.md", "instructions"): "yes", ("CLAUDE.md", "instructions"): "no", (".agents/skills", "skills"): "yes",
+                          (".codex/agents", "agents"): "unknown", (".codex/config.toml", "settings"): "yes", (".codex/config.toml", "mcp"): "yes"})
+        for k in ((".codex/agents", "agents"), (".codex/config.toml", "settings"), (".codex/config.toml", "mcp"), (".codex/config.toml", "hooks")):
+            self.assertIn("trusted", codex[k]["condition"], k)               # a trust entry decides; a member's clone has none
+        for k in (("AGENTS.md", "instructions"), (".agents/skills", "skills")):
+            self.assertNotIn("condition", codex[k], k)                        # read in a checkout that is not trusted as well
+        self.assertEqual(PLATFORM["resources"]["checkout"], [])               # a hosted runtime reads no checkout: an empty list, not an absent one
+
 
 class Violations(unittest.TestCase):
     def one(self, d, needle, name="claude-code"):
@@ -910,6 +951,43 @@ class Schema2(unittest.TestCase):
         bad({"transcripts": {"user_dir": "~/t", "usage": {"select": {"type": "assistant"}}}}, "resources.transcripts.usage.select: 'type' is not a JSON pointer")
         bad({"transcripts": {"user_dir": "~/t", "usage": {"tokens": "usage"}}}, "resources.transcripts.usage.tokens: 'usage' is not a JSON pointer")
         bad({"mcp": {"file": "../x.json"}}, "resources.mcp.file: '../x.json' is not a path inside the checkout")
+
+    def test_the_checkout_places_are_paths_inside_the_checkout_of_the_definitions_surface(self):
+        def place(path="CLAUDE.md", **over):
+            d = {"path": path, "type": "instructions", "surface": "local", "reads": "yes", "verified_on": None, "source": "test"}
+            d.update(over)
+            return d
+
+        def res(*places, **more):
+            return dict({"checkout": list(places)}, **more)
+        for ok in ([], [place()], [place("a/b.md"), place(".x/skills", type="skills", condition="trusted", reads="unknown", note="n")],
+                   [place("x", type="settings"), place("x", type="hooks", reads="no", verified_on="2026-12-01")]):
+            self.assertEqual(P.validate2(runtime(resources=res(*ok)), "mylocal"), [], ok)
+        self.assertEqual(P.validate2(runtime(surface="cloud", resources=res()), "mylocal"), [])          # a hosted runtime: no place
+        self.assertEqual(P.validate2(runtime(resources={"checkout": None}), "mylocal"), [])               # not declared
+        for bad in ("../x", "a/../../x", "a/..", "/abs", "/", "~/x", "~", "./a", "a//b", "a/", "."):
+            self.one(runtime(resources=res(place(bad))), "resources.checkout[0].path: '%s' is not a path inside the checkout" % bad)
+        self.one(runtime(resources=res(place(), place("../up.md"))), "resources.checkout[1].path: '../up.md' is not a path inside the checkout")
+        self.one(runtime(resources=res(place(""))), "resources.checkout[0].path: is shorter than 1 character")
+        self.one(runtime(resources=res(place(surface="cloud"))), "resources.checkout[0].surface: 'cloud' is not the definition's surface 'local'")
+        self.one(runtime(resources=res(place(), place())), "resources.checkout[1]: 'CLAUDE.md' is listed twice as instructions")
+        self.one(runtime(resources=res(place(reads="maybe"))), "resources.checkout[0].reads: 'maybe' is not one of yes, no, unknown")
+        self.one(runtime(resources=res(place(type="rules"))), "resources.checkout[0].type: 'rules' is not one of instructions, skills, agents, settings, mcp, hooks")
+        p = place()
+        del p["reads"]
+        self.one(runtime(resources=res(p)), "resources.checkout[0]: missing required property 'reads'")
+        self.one(runtime(resources=res(place(extra=1))), "resources.checkout[0].extra: additional property is not allowed")
+        self.one(runtime(resources={"checkout": {"path": "x"}}), "resources.checkout: {\"path\": \"x\"} is not of type array, null")
+        whole = res(place(), place(".x/skills", type="skills"), skills={"project_dir": ".other/skills"})    # what another resource names is the data's to keep
+        self.assertEqual(P.validate2(runtime(resources=whole), "mylocal"), [])
+        # an extension's places are checked the same way, against its own surface
+        ext = {"schema": 2, "kind": "extension", "extension": "addon", "extends": "mylocal", "surface": "local", "provides": [],
+               "adds": {"resources": res(place("/etc/x"), place(surface="cloud"))}}
+        f = [m for lvl, m in P.validate2(ext, "addon") if lvl == "fail"]
+        self.assertIn("adds.resources.checkout[0].path: '/etc/x' is not a path inside the checkout (relative, no .., no ~, no . or empty part)", f)
+        self.assertIn("adds.resources.checkout[1].surface: 'cloud' is not the definition's surface 'local'", f)
+        ext["adds"]["resources"] = res(place())
+        self.assertEqual([m for lvl, m in P.validate2(ext, "addon") if lvl == "fail"], [])
 
     def test_the_tool_lists_of_an_mcp_entry_are_pointers_the_renderer_can_write(self):
         """resources.mcp.tool_lists (the tools of a server held in its own entry) and a TOML file's entry template: what the renderer can write, said
@@ -2005,7 +2083,7 @@ class ShippedClaude(unittest.TestCase):
 
     def test_claude_platform_has_no_local_resources_only_its_contract_addendum(self):
         doc = P.definition("claude-platform")
-        self.assertEqual((doc["resources"], doc["agents"]), ({"contract_addenda": ["cloud-run.md"]}, None))
+        self.assertEqual((doc["resources"], doc["agents"]), ({"contract_addenda": ["cloud-run.md"], "checkout": []}, None))   # no checkout read: an empty list
         texts = P.contract_addenda("claude-platform", "cloud")
         self.assertEqual(len(texts), 1)
         self.assertTrue(texts[0].startswith("# In a cloud run\n"))

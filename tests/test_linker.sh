@@ -62,7 +62,7 @@ ap link 000000000000 >/dev/null 2>&1 && no "applied with a wrong token" || ok "a
 [ ! -e "$R/.rt" ] && ok "agents: a refused apply writes nothing" || no "refused apply wrote"
 out=$(ap link "$tok" 2>&1)
 [ -L "$L" ] && [ "$(readlink "$L")" = "$SRC" ] && [ -f "$L/a.md" ] && grep -q "^linked: $L -> $SRC" <<<"$out" && ok "agents: apply creates the link, and it resolves" || no "apply: $out"
-grep -q "git does not ignore .rt/agents" <<<"$out" && grep -q "^    .rt/agents$" <<<"$out" && ok "agents: an unignored link prints the line for .git/info/exclude" || no "hint: $out"
+grep -q "^excluded: 1 line added to $R/.git/info/exclude$" <<<"$out" && grep -qx "/.rt/agents" "$R/.git/info/exclude" && [ -z "$(git -C "$R" status --porcelain)" ] && ok "agents: apply writes the anchored line of the link to .git/info/exclude" || no "exclude: $out"
 [ "$before" = "$(snap "$STATE")" ] && ok "agents: the source is not changed by linking" || no "source changed"
 out=$(pl link 2>&1); rc=$?
 [ "$rc" = 0 ] && grep -q "^already linked: $L -> $SRC" <<<"$out" && [ -z "$(tok_of <<<"$out")" ] && ok "agents: linking again says already linked, with no token" || no "again: rc=$rc $out"
@@ -91,7 +91,7 @@ out=$(pl unlink 2>&1) && no "removed a foreign link" || { grep -q "not to this p
 rm "$L"; mkdir "$bk"; out=$(pl link 2>&1) && no "planned over a backup" || { grep -q "already exists; qargi packs unlink alpha moves it back" <<<"$out" || grep -q "already exists; move it away first" <<<"$out" && ok "agents: an existing backup is refused" || no "backup: $out"; }
 rmdir "$bk"
 mkdir -p "$L"; echo t > "$L/t.md"; git -C "$R" add -f .rt/agents; $G -C "$R" commit -q -m track
-out=$(pl link 2>&1) && no "planned over tracked files" || { grep -q "tracked by git" <<<"$out" && grep -q "owner decides how its agents are loaded" <<<"$out" && ok "agents: tracked files are refused and the owner decides" || no "tracked: $out"; }
+out=$(pl link 2>&1) && no "planned over tracked files" || { grep -q "refused \[checkout-tracked-conflict\] packs link: the repository tracks .rt/agents; nothing was written over it" <<<"$out" && ok "agents: tracked files are refused with checkout-tracked-conflict" || no "tracked: $out"; }
 git -C "$R" rm -q -r --cached .rt/agents; $G -C "$R" commit -q -m untrack; rm -rf "$L"
 tok=$(ptok link); [ -n "$tok" ] || no "setup: a plan before .rt becomes a link"
 rm -rf "$R/.rt"; mkdir -p "$T/outside"; ln -s "$T/outside" "$R/.rt"
@@ -132,10 +132,17 @@ mkdir -p "$T/sub"; git init -q -b main "$T/unrelated"; mkdir -p "$T/wt/deep/er"
 rc_of() { jq -n --arg r "$1" --arg c "$2" '{repo:$r,cwd:$c}' > "$T/rc.json"; drv checkout x "$T/rc.json"; }
 [ "$(rc_of "$R" "$T/wt")" = "$(realpath "$T/wt")" ] && [ "$(rc_of "$R" "$T/wt/deep/er")" = "$(realpath "$T/wt")" ] && ok "worktree: the checkout is the top of the worktree the cwd is in" || no "checkout of a worktree: $(rc_of "$R" "$T/wt")"
 [ "$(rc_of "$R" "$R")" = "$(realpath "$R")" ] && [ "$(rc_of "$R" "$T/sub")" = "$R" ] && [ "$(rc_of "$R" "$T/unrelated")" = "$R" ] && ok "worktree: outside any worktree of the project, or in another repository, it is the project's own checkout" || no "checkout fallback"
-state_before=$(snap "$STATE"); main_before=$(snap "$R/.git" "$R/README"); wl=$(git -C "$R" worktree list)
+# the repository's own files, less its exclude file, which a link in any worktree writes (git reads that one file for them all); every other
+# entry of .git and of .git/info counts, dot files included
+gsnap() { local e a=(); for e in "$R"/.git/* "$R"/.git/.[!.]* "$R"/.git/info/* "$R"/.git/info/.[!.]*; do
+            [ -e "$e" ] || [ -L "$e" ] || continue
+            case $e in "$R/.git/info"|"$R/.git/info/exclude") ;; *) a+=("$e");; esac
+          done; snap "${a[@]}" "$R/README"; }
+state_before=$(snap "$STATE"); main_before=$(gsnap); wl=$(git -C "$R" worktree list)
 CO=$T/wt; out=$(go link 2>&1)
 [ -L "$T/wt/$DEST" ] && [ ! -e "$R/.rt" ] && [ ! -e "$T/wt 2/.rt" ] && ok "worktree: the link lands in that worktree only" || no "worktree link: $out"
-[ "$state_before" = "$(snap "$STATE")" ] && [ "$main_before" = "$(snap "$R/.git" "$R/README")" ] && [ "$wl" = "$(git -C "$R" worktree list)" ] && ok "worktree: nothing is recorded in the state directory or the repository, and no worktree list is kept" || no "recorded something"
+[ "$state_before" = "$(snap "$STATE")" ] && [ "$main_before" = "$(gsnap)" ] && [ "$wl" = "$(git -C "$R" worktree list)" ] && ok "worktree: nothing is recorded in the state directory or the repository, and no worktree list is kept" || no "recorded something"
+grep -qx "/$DEST" "$R/.git/info/exclude" && [ -z "$(git -C "$T/wt" status --porcelain)" ] && ok "worktree: the line goes to the exclude file git resolves for it, the repository's" || no "worktree exclude: $(cat "$R/.git/info/exclude")"
 ! grep -rIl "$T/wt" "$STATE" "$R/.git" 2>/dev/null | grep -v "^$R/.git/worktrees/" | grep -q . && ok "worktree: no stored file names the worktree" || no "a file names the worktree: $(grep -rIl "$T/wt" "$STATE" "$R/.git" 2>/dev/null | head -3)"
 out=$(go link 2>&1)
 CO=$R; out=$(pl link 2>&1); [ -n "$(tok_of <<<"$out")" ] && ok "worktree: the main checkout still has nothing linked" || no "main checkout: $out"
@@ -192,7 +199,7 @@ out=$(pl link 2>&1); tok=$(tok_of <<<"$out")
 out=$(ap link "$tok" 2>&1)
 [ -d "$L" ] && [ ! -L "$L" ] && [ -L "$L/a.md" ] && [ "$(readlink "$L/a.md")" = "$SRC/a.md" ] && [ -L "$L/sub" ] && [ -f "$L/sub/f" ] && [ ! -e "$L/.hidden" ] && [ ! -e "$L.qargi-backup" ] && ok "entries: the directory stays real and each entry is a link into the source, with no backup" || no "entries apply: $out"
 [ "$(cat "$L/mine.md")" = mine ] && [ ! -L "$L/mine.md" ] && [ "$(readlink "$L/ext.md")" = "$T/other" ] && ok "entries: the user's own file and a foreign link are untouched" || no "own entries changed"
-grep -q "^linked: $L: 3 entries from $SRC" <<<"$out" && grep -q "^  created a.md" <<<"$out" && grep -q "git does not ignore" <<<"$out" && grep -q "^    .rt2/agents/a.md$" <<<"$out" && ok "entries: the result is listed and the links git does not ignore are named" || no "entries output: $out"
+grep -q "^linked: $L: 3 entries from $SRC" <<<"$out" && grep -q "^  created a.md" <<<"$out" && grep -q "^excluded: 3 lines added to" <<<"$out" && grep -qx "/.rt2/agents/a.md" "$R/.git/info/exclude" && ok "entries: the result is listed and each link has its line in the exclude file" || no "entries output: $out"
 out=$(pl link 2>&1); rc=$?
 [ "$rc" = 0 ] && grep -q "^already linked: $L -> $SRC" <<<"$out" && [ -z "$(tok_of <<<"$out")" ] && ok "entries: running link again says already linked, with no token" || no "entries again: rc=$rc $out"
 out=$(ap link "$tok" 2>&1) && no "an old token was applied to a linked directory" || { grep -q "the plan changed since it was approved" <<<"$out" && ok "entries: the old token is refused once everything is linked" || no "old token: $out"; }
@@ -339,10 +346,10 @@ rm "$MF"; cp -a "$T/mf.snap" "$MF"
 out=$(pl link 2>&1); [ -z "$(tok_of <<<"$out")" ] && ok "copy: the manifest restored, the plan is back to already linked" || no "restored manifest: $out"
 # tracked
 git -C "$R" add -f .rt3/agents.qargi-copy.json; $G -C "$R" commit -q -m trk; printf 'c2\n' > "$SRC/c.md"
-out=$(pl link 2>&1) && no "planned over a tracked manifest" || { grep -q "tracked by git" <<<"$out" && ok "copy: a tracked manifest is refused" || no "tracked manifest: $out"; }
+out=$(pl link 2>&1) && no "planned over a tracked manifest" || { grep -q "refused \[checkout-tracked-conflict\]" <<<"$out" && ok "copy: a tracked manifest is refused" || no "tracked manifest: $out"; }
 git -C "$R" rm -q --cached .rt3/agents.qargi-copy.json; $G -C "$R" commit -q -m untrk; printf 'c\n' > "$SRC/c.md"
 git -C "$R" add -f .rt3/agents/a.md; $G -C "$R" commit -q -m trk; printf 'a3\n' > "$SRC/a.md"
-out=$(pl link 2>&1) && no "planned to update a tracked copy" || { grep -q "tracked by git" <<<"$out" && ok "copy: a tracked copy is refused" || no "tracked copy: $out"; }
+out=$(pl link 2>&1) && no "planned to update a tracked copy" || { grep -q "refused \[checkout-tracked-conflict\]" <<<"$out" && ok "copy: a tracked copy is refused" || no "tracked copy: $out"; }
 git -C "$R" rm -q --cached .rt3/agents/a.md; $G -C "$R" commit -q -m untrk; printf 'a2\n' > "$SRC/a.md"
 # the plan token covers the mode and the content, not only the names
 tok=$(ptok link); printf 'a4\n' > "$SRC/a.md"; out=$(ap link "$tok" 2>&1) && no "applied after the source content changed" || { grep -q "the plan changed since it was approved" <<<"$out" && ok "token: a changed source file with the same listing makes the plan stale" || no "token content: $out"; }
@@ -405,9 +412,9 @@ mkdir -p "$T/elsewhere4"; ln -s "$T/elsewhere4" "$R/.rt3"; release
 [ "$HRC" != 0 ] && grep -q "is a symbolic link or not a directory now" <<<"$HOUT" && [ -z "$(ls -A "$T/elsewhere4")" ] && ok "copy: a parent that became a link between the plan and the apply is refused and nothing is written through it" || no "copy swapped parent: rc=$HRC $HOUT"
 rm "$R/.rt3"
 # the worktree: the copies and the manifest are in it, nothing elsewhere
-state_before=$(snap "$STATE"); main_before=$(snap "$R/.git" "$R/README")
+state_before=$(snap "$STATE"); main_before=$(gsnap)
 CO=$T/wt; out=$(go link 2>&1)
-[ -f "$T/wt/$DEST/a.md" ] && [ -f "$T/wt/$DEST.qargi-copy.json" ] && [ ! -e "$R/.rt3" ] && [ "$state_before" = "$(snap "$STATE")" ] && [ "$main_before" = "$(snap "$R/.git" "$R/README")" ] && ok "copy: in a worktree the copies and their manifest are in that worktree only" || no "copy worktree: $out"
+[ -f "$T/wt/$DEST/a.md" ] && [ -f "$T/wt/$DEST.qargi-copy.json" ] && [ ! -e "$R/.rt3" ] && [ "$state_before" = "$(snap "$STATE")" ] && [ "$main_before" = "$(gsnap)" ] && ok "copy: in a worktree the copies and their manifest are in that worktree only" || no "copy worktree: $out"
 ap unlink "$(ptok unlink)" >/dev/null 2>&1; [ ! -e "$T/wt/$DEST.qargi-copy.json" ] && ok "copy: unlink in the worktree removes its copies and manifest" || no "copy worktree unlink"; CO=$R
 # a member run never applies
 tok=$(ptok link); spec

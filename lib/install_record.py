@@ -296,6 +296,26 @@ def linked_ancestor(p, tops):
     return None
 
 
+def refuse_tracked(project, paths):
+    """checkout-tracked-conflict (exit 1) when the repository the project directory is in tracks one of paths (a path itself or a file
+    below it), before anything changes: an install never removes or replaces a file the repository tracks. Nothing to ask when the
+    directory is gone or in no git work tree; a git directory that cannot be confirmed is a refusal."""
+    if not project or not os.path.isdir(project):
+        return
+    import checkout_exclude as CE
+    rels = [os.path.relpath(p, project) for p in paths if under(p, project)]
+    if not rels:
+        return
+    try:
+        if CE.locate(project) is None:
+            return
+        t = CE.tracked(project, rels)
+    except (CE.Failure, ValueError) as e:
+        raise Refused("%s; nothing was changed" % e)
+    if t:
+        CE.refuse_tracked(t[0])
+
+
 def remove(m, say, keep=frozenset()):
     """Remove exactly the paths m lists, except the (kind, path) pairs in keep. A link goes only while it points at a target the manifest
     records; a directory only once it is empty (the bytecode Python wrote inside a copied directory goes with it); c lines are left to the
@@ -554,6 +574,11 @@ def apply(conf, text, force):
     for part in parts:
         part.state = {p: slot_state(p, t, part.old, force) for p, t in part.links}
         part.state.update({p: slot_state(p, None, part.old, force) for p, _, _ in part.copies})
+    # in a project, nothing the repository tracks is written over or removed, --force or not
+    for part in parts:
+        if part.header.get("kind") == "project":
+            old = [p for k, p, _ in (part.old.lines if part.old else []) if k in "LCfd"]
+            refuse_tracked(part.header.get("project"), list(part.state) + old)
     if not os.path.isdir(records):
         os.mkdir(records, 0o700)
     os.chmod(records, 0o700)
@@ -636,6 +661,9 @@ def state(conf, data, key):
 def uninstall(conf, files, drop_record, say):
     tidy(conf)
     ms = [read(norm(os.path.abspath(f))) for f in files]      # every one is checked before anything is removed
+    for m in ms:                                               # and nothing a project's repository tracks is removed
+        if m.header.get("kind") == "project":
+            refuse_tracked(m.header.get("project"), [p for k, p, _ in m.lines if k in "LCfd"])
     created = set()
     for m in ms:
         created |= {p for k, p, _ in m.lines if k == "c"}

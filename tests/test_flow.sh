@@ -639,5 +639,71 @@ cl9 develop > "$T/cl9"; sect=$(bash lib/changelog_section.sh 0.2.0 "$T/cl9")
 [ "$(sed -n '/^## \[Unreleased\]$/,/^## \[0\.2\.0\]/p' "$T/cl9" | grep -cx -- '- entry from develop during the release')" = 1 ] && ! grep -q 'during the release' <<<"$sect" && grep -qx -- '- entry from uc' <<<"$sect" \
   && ok "and the entry made on develop during the release stays under the unreleased heading, out of the section of 0.2.0" || no "union release placement: $(cat "$T/cl9")"
 ! cl9 master | grep -q 'during the release' && once master '## [0.2.0] - 2026-01-02' && ok "and master holds the release's changelog as it was cut" || no "union release master: $(cl9 master)"
+
+# --- a draft is never merged: a branch that adds a path under .qargi-drafts/ is refused by feature merge (into a feature or a detached branch) and by
+# feature finish, nothing moved; the draft enters the library through qargi skill|tool import --from-run, and a branch that drops it again merges
+R10=$T/app10; git init -q -b master "$R10"; echo 0.1.0 > "$R10/VERSION"
+git -C "$R10" add -A && git -C "$R10" commit -q -m one && git -C "$R10" branch develop && git -C "$R10" branch pages && git -C "$R10" checkout -q -b parked
+jq -n --arg p "$R10" '{schema:1, project:"app10", methodology:"gitflow", repo:{url:"https://github.com/acme/app10", path:$p, long_lived:["master","develop","pages"], detached:["pages"]}, test_command:"true"}' > "$T/c/projects/app10.json"
+export QARGI_PROJECT=app10
+dtask() { # name base: agent/NAME from BASE with one commit that adds code and a skill draft
+  git -C "$R10" branch "agent/$1" "$2"; local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R10" worktree add -q "$w" "agent/$1"
+  mkdir -p "$w/.qargi-drafts/skills/$1"; printf -- '---\nname: %s\n---\n' "$1" > "$w/.qargi-drafts/skills/$1/SKILL.md"; echo "$1" > "$w/$1.txt"
+  git -C "$w" add -A; git -C "$w" commit -q -m "task $1 with a draft"; git -C "$R10" worktree remove --force "$w"
+}
+$F start dr >/dev/null 2>&1; dtask d1 develop; h10=$(git -C "$R10" rev-parse feature/dr)
+out=$($F merge dr agent/d1 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q 'refused \[draft-not-mergeable\] feature merge: agent/d1 adds .qargi-drafts/skills/d1/SKILL.md under .qargi-drafts/; nothing was merged' <<<"$out" \
+  && [ "$(git -C "$R10" rev-parse feature/dr)" = "$h10" ] && [ "$(git -C "$R10" rev-list --merges --count develop..feature/dr)" = 0 ]; } \
+  && ok "feature merge refuses a branch that adds a path under .qargi-drafts/, and the feature does not move" || no "draft merge rc=$rc: $out"
+w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R10" worktree add -q "$w" agent/d1; git -C "$w" rm -q -r .qargi-drafts; git -C "$w" commit -q -m "drop the draft"; git -C "$R10" worktree remove --force "$w"
+out=$($F merge dr agent/d1 2>&1); rc=$?
+[ $rc = 0 ] && git -C "$R10" cat-file -e feature/dr:d1.txt && ! git -C "$R10" cat-file -e feature/dr:.qargi-drafts 2>/dev/null && ok "a branch that drops its draft again merges, with its code" || no "dropped draft merge rc=$rc: $out"
+dtask d2 pages; p10=$(git -C "$R10" rev-parse pages)
+out=$($F merge pages agent/d2 2>&1); rc=$?
+[ $rc = 1 ] && grep -q 'refused \[draft-not-mergeable\] feature merge: agent/d2 adds' <<<"$out" && [ "$(git -C "$R10" rev-parse pages)" = "$p10" ] && [ -z "$(tok <<<"$out")" ] \
+  && ok "and so does a merge into a detached branch, before its plan" || no "detached draft merge rc=$rc: $out"
+# a draft that reached the feature another way (a commit made on the feature branch itself) is not carried into develop
+w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R10" worktree add -q "$w" feature/dr; mkdir -p "$w/.qargi-drafts/tools"; echo '{}' > "$w/.qargi-drafts/tools/t.tool.json"
+git -C "$w" add -A; git -C "$w" commit -q -m "a draft on the feature"; git -C "$R10" worktree remove --force "$w"
+$F verify dr >/dev/null 2>&1; d10=$(git -C "$R10" rev-parse develop)
+out=$($F finish dr 2>&1); rc=$?
+[ $rc = 1 ] && grep -q 'refused \[draft-not-mergeable\] feature finish: feature/dr adds .qargi-drafts/tools/t.tool.json under .qargi-drafts/' <<<"$out" && [ -z "$(tok <<<"$out")" ] \
+  && [ "$(git -C "$R10" rev-parse develop)" = "$d10" ] && ok "feature finish refuses a feature that carries a draft, before its plan, develop unmoved" || no "draft finish rc=$rc: $out"
+out=$($F finish dr --dry-run 2>&1); rc=$?
+[ $rc = 1 ] && grep -q '\[draft-not-mergeable\]' <<<"$out" && grep -q '"detail":"dry=1 ' <<<"$out" && ok "and its dry run names the same refusal" || no "draft finish dry run rc=$rc: $out"
+# the merge as built is held to the rule too: neither side adds a draft, but the resolution of a conflict stages one. Refused after the resolution, before any ref
+# moves, and the kept resolution is named; for feature finish (whose merge cannot conflict: develop is in the feature) a kept resolution of its merge stands for it
+fe() { local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R10" worktree add -q "$w" "$1"; printf '%s\n' "$3" > "$w/$2"; git -C "$w" add -A; git -C "$w" commit -q -m "$2 on $1"; git -C "$R10" worktree remove --force "$w"; }
+# rdraft DIR: resolve the conflict in DIR, a file each way, and stage a draft with the resolution
+rdraft() { local f; for f in $(git -C "$1" diff --name-only --diff-filter=U); do printf 'resolved\n' > "$1/$f"; done
+  mkdir -p "$1/.qargi-drafts/skills/res"; printf -- '---\nname: res\n---\n' > "$1/.qargi-drafts/skills/res/SKILL.md"; git -C "$1" add -A; git -C "$1" commit -q --no-edit; }
+$F start cf >/dev/null 2>&1; git -C "$R10" branch agent/c1 feature/cf; fe feature/cf c.txt "on the feature"; fe agent/c1 c.txt "on the task"; hcf=$(git -C "$R10" rev-parse feature/cf)
+out=$($F merge cf agent/c1 2>&1); rc=$?; cw=$T/s/conflicts/app10-feature-cf-merge-agent_c1
+if [ $rc = 3 ] && [ -d "$cw" ]; then
+  rdraft "$cw"; out=$($F merge cf agent/c1 --resolved 2>&1); rc=$?
+  { [ $rc = 1 ] && grep -q 'refused \[draft-not-mergeable\] feature merge: agent/c1 adds .qargi-drafts/skills/res/SKILL.md under .qargi-drafts/' <<<"$out" \
+    && grep -qF "The merge you resolved by hand is kept ($cw.done)" <<<"$out" && [ "$(git -C "$R10" rev-parse feature/cf)" = "$hcf" ]; } \
+    && ok "feature merge: a conflict resolution that stages a draft is refused with --resolved, the feature unmoved, the kept resolution named" || no "resolved draft merge rc=$rc: $out"
+  out=$($F merge cf agent/c1 --resolved 2>&1); rc=$?
+  [ $rc = 1 ] && grep -q '\[draft-not-mergeable\]' <<<"$out" && [ "$(git -C "$R10" rev-parse feature/cf)" = "$hcf" ] && ok "and run again it refuses the same way" || no "resolved draft merge again rc=$rc: $out"
+else no "(setup) feature merge of agent/c1 did not conflict: rc=$rc $out"; fi
+git -C "$R10" branch agent/c2 pages; fe agent/c2 p.txt "on the task"; fe pages p.txt "on pages"; p10=$(git -C "$R10" rev-parse pages)
+t=$($F merge pages agent/c2 | tok); out=$($F merge pages agent/c2 --plan "$t" --approved go 2>&1); rc=$?; cw=$T/s/conflicts/app10-detached-pages-merge-agent_c2
+if [ $rc = 3 ] && [ -d "$cw" ]; then
+  rdraft "$cw"; out=$($F merge pages agent/c2 --resolved --plan "$t" --approved go 2>&1); rc=$?
+  [ $rc = 1 ] && grep -q 'refused \[draft-not-mergeable\] feature merge: agent/c2 adds .qargi-drafts/skills/res/SKILL.md' <<<"$out" && [ "$(git -C "$R10" rev-parse pages)" = "$p10" ] \
+    && ok "a merge into a detached branch: a resolution that stages a draft is refused, the branch unmoved" || no "resolved detached draft merge rc=$rc: $out"
+else no "(setup) the detached merge of agent/c2 did not conflict: rc=$rc $out"; fi
+$F start ff >/dev/null 2>&1; fe feature/ff f.txt "on the feature"; $F verify ff >/dev/null 2>&1
+hff=$(git -C "$R10" rev-parse feature/ff); d10=$(git -C "$R10" rev-parse develop)
+w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R10" worktree add -q --detach "$w" "$hff"; mkdir -p "$w/.qargi-drafts/tools"; echo '{}' > "$w/.qargi-drafts/tools/r.tool.json"
+git -C "$w" add -A; git -C "$w" commit -q -m "a tree with a draft"; mt=$(git -C "$w" rev-parse 'HEAD^{tree}'); git -C "$R10" worktree remove --force "$w"
+mm=$(git -C "$R10" commit-tree "$mt" -p "$d10" -p "$hff" -m "Merge branch 'feature/ff' into develop"); mkdir -p "$T/s/conflicts"
+printf '%s %s %s\n' "$d10" "$hff" "$mm" > "$T/s/conflicts/app10-feature-ff-into-develop.done"
+t=$($F finish ff | tok); out=$($F finish ff --resolved --plan "$t" --approved go 2>&1); rc=$?
+{ [ -n "$t" ] && [ $rc = 1 ] && grep -q 'refused \[draft-not-mergeable\] feature finish: feature/ff adds .qargi-drafts/tools/r.tool.json under .qargi-drafts/' <<<"$out" \
+  && [ "$(git -C "$R10" rev-parse develop)" = "$d10" ] && [ "$(git -C "$R10" rev-parse feature/ff)" = "$hff" ] && [ ! -e "$T/s/finish-intent/app10-feature-ff.json" ]; } \
+  && ok "feature finish: a kept resolution of its merge that adds a draft is refused before the intent record, develop and the feature unmoved" || no "resolved draft finish rc=$rc: $out"
 rm -rf "$T"
 exit $fail

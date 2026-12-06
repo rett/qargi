@@ -59,7 +59,7 @@
       "note": "MCP servers in the provisioned agent"
     }
   },
-  "resources": {"contract_addenda": ["cloud-run.md"]},
+  "resources": {"contract_addenda": ["cloud-run.md"], "checkout": []},
   "notes": {
     "clone-dir": "/workspace",
     "output-dir": "/mnt/session/outputs"

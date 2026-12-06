@@ -1,0 +1,4 @@
+compatible_providers: any
+NOTE: write_ok is set: write-like tools may run unattended
+tools: delete_item=always_allow
+exit 0

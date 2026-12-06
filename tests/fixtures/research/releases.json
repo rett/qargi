@@ -1,0 +1,72 @@
+[
+ {
+  "tag_name": "v1.0.0",
+  "name": "HOSTILE-MARK-RELEASE 0",
+  "published_at": "2026-01-20T10:00:00Z"
+ },
+ {
+  "tag_name": "v1.1.0",
+  "name": "HOSTILE-MARK-RELEASE 1",
+  "published_at": "2026-02-20T10:00:00Z"
+ },
+ {
+  "tag_name": "v1.2.0",
+  "name": "HOSTILE-MARK-RELEASE 2",
+  "published_at": "2026-03-20T10:00:00Z"
+ },
+ {
+  "tag_name": "v1.3.0",
+  "name": "HOSTILE-MARK-RELEASE 3",
+  "published_at": "2026-04-20T10:00:00Z"
+ },
+ {
+  "tag_name": "v1.4.0",
+  "name": "HOSTILE-MARK-RELEASE 4",
+  "published_at": "2026-05-20T10:00:00Z"
+ },
+ {
+  "tag_name": "v1.5.0",
+  "name": "HOSTILE-MARK-RELEASE 5",
+  "published_at": "2026-06-20T10:00:00Z"
+ },
+ {
+  "tag_name": "v1.6.0",
+  "name": "HOSTILE-MARK-RELEASE 6",
+  "published_at": "2026-07-20T10:00:00Z"
+ },
+ {
+  "tag_name": "v1.7.0",
+  "name": "HOSTILE-MARK-RELEASE 7",
+  "published_at": "2026-08-20T10:00:00Z"
+ },
+ {
+  "tag_name": "v1.8.0",
+  "name": "HOSTILE-MARK-RELEASE 8",
+  "published_at": "2026-09-20T10:00:00Z"
+ },
+ {
+  "tag_name": "v1.9.0",
+  "name": "HOSTILE-MARK-RELEASE 9",
+  "published_at": "2026-10-20T10:00:00Z"
+ },
+ {
+  "tag_name": "v1.10.0",
+  "name": "HOSTILE-MARK-RELEASE 10",
+  "published_at": "2026-11-20T10:00:00Z"
+ },
+ {
+  "tag_name": "v1.11.0",
+  "name": "HOSTILE-MARK-RELEASE 11",
+  "published_at": "2026-01-20T10:00:00Z"
+ },
+ {
+  "tag_name": "v1.12.0",
+  "name": "HOSTILE-MARK-RELEASE 12",
+  "published_at": "2026-02-20T10:00:00Z"
+ },
+ {
+  "tag_name": "v1.13.0",
+  "name": "HOSTILE-MARK-RELEASE 13",
+  "published_at": "2026-03-20T10:00:00Z"
+ }
+]

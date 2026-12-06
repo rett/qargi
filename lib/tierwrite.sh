@@ -54,7 +54,8 @@ fi
 tok=$(jq -S -c . "$tmp/plan.json" | plan_token)
 python3 -I "$here/tierplan.py" show "$tmp/plan.json" || exit 1
 if [ -z "$APPROVED" ]; then
-  echo "plan only, nothing was changed; plan token: $tok   (apply with: --plan $tok --approved \"...\")"; exit 0
+  echo "plan only, nothing was changed"          # on a line of its own: the token line in full is the last line, so --json reads it
+  echo "plan token: $tok   (apply with: --plan $tok --approved \"...\")"; exit 0
 fi
 [ -n "$tok" ] || die "no plan token could be computed; nothing was changed"
 [ -n "$PLAN_ARG" ] || die "$v needs --plan $tok (the token of the plan shown above) with --approved; nothing was changed"
