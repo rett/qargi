@@ -257,14 +257,5 @@ lib/memory.sh:sk-ant-
 lib/canon.py:sk-ant-
 lib/conformance/review.py:sk-ant-
 
-# the catalog of skills a vendor publishes, for `qargi discover --online` (a catalog source in data, backlog item a)
-lib/discover.py:repository could not be listed
-lib/discover.py:anthropics/skills
-lib/discover.py:--online, the official MCP registry and Anthropic
-lib/discover.py:"""Entries from the official MCP registry and Anthropic
-lib/discover.py:anthropic-skills:" \+ d
-lib/discover.py:"source": "anthropic-skills"
-lib/discover.py:startswith\(\("mcp-registry:", "anthropic-skills:"\)\)
-lib/discover.py:anthropic-skills  %s
-lib/discover.py:Try --online to search
+# lib/canon.py: its docstring names the command line its executor runs (the cloud runtime's)
 lib/canon.py:executor \(canon\.sh\) applies the steps with `ant`

@@ -88,7 +88,8 @@ REASONS = ("wrong-scope", "broke-check", "style", "too-slow", "too-costly", "ski
 
 # Options every verb takes, handled once by bin/qargi (lib/jsonplan.py), not by the verb. A verb that documents an option of the same name keeps it.
 GLOBAL_OPTS = [opt("--json", "print the result as one JSON object with the verb, the plan, the token, the command that applies it and the exit status "
-                             "(the output instead, when the verb printed no plan token); never supplies --plan or --approved")]
+                             "(the output instead, when the verb gave no token: skill|tool import, seal and update give it in a structured result, "
+                             "any other verb only as its last line, the token line in full); never supplies --plan or --approved")]
 
 PROJECT_OPT = opt("--project", "the project, instead of the one inferred from here", "PROJECT", "project")
 MEMBER_PROJECT_OPT = opt("--project", "the project the member belongs to (default: the one in effect when it has the member, else the only project that has it)", "PROJECT", "project")
@@ -2037,9 +2038,10 @@ COMMANDS = {
         "desc": ("A tool is a skill, an MCP server, a package for the sandbox or a built-in tool of the agent. search looks in the reviewed "
                  "catalog and your library and, with --online, in the official MCP registry and Anthropic's skills. recommend ranks the catalog for "
                  "each role of a project by the stack it sees in the repository, leaving out what the role has. install asks which scope the tool "
-                 "should reach (user, user-role, project, project-role), then goes through the existing gates: a skill or an MCP server is "
+                 "should reach (user, user-role, project, project-role), then goes through the existing gates: a skill is "
                  "imported with its review and your approval of exactly that content, linked at the scope, and offered to the cloud agents it "
-                 "reaches with the plan shown first. Nothing found online is installed on trust. install changes skills, so a local "
+                 "reaches with the plan shown first; an MCP server gets a draft tool record (no vault_ids, no write_ok, every policy always_ask) "
+                 "and the qargi tool import command that takes it in. Nothing found online is installed on trust. install changes skills, so a local "
                  "member's guard refuses it."),
         "scripts": ["discover.py"],
         "verbs": {
@@ -2047,19 +2049,39 @@ COMMANDS = {
             "search": verb("Search the catalog, your library and, with --online, the registries", [("QUERY", "none")],
                            [opt("--kind", "only this kind: skill, mcp, package or agent-tool", "KIND", ("skill", "mcp", "package", "agent-tool")),
                             opt("--role", "only tools recommended for this role", "ROLE", ROLES),
-                            opt("--online", "also search the MCP registry and Anthropic's skills")],
+                            opt("--online", "also search the MCP registry and Anthropic's skills"),
+                            opt("--dry-run", "with --online: print the requests the search would make (only the words of the query that are terms: "
+                                "lower-case letters, digits and hyphens) and fetch nothing")],
                            examples=["qargi discover search pdf", "qargi discover search github --online --kind mcp"]),
             "recommend": verb("Rank the catalog for the roles of a project", [("PROJECT", "project", True)],
                               [opt("--role", "only this role", "ROLE", ROLES)], examples=["qargi discover recommend acme --role build"]),
-            "show": verb("Show one entry: what it is, its risk and how it installs", [("ID", "entry")]),
+            "show": verb("Show one entry: what it is, its risk and how it installs", [("ID", "entry")],
+                         [opt("--online", "ask an online ID's source for its entry (without it the local cache answers, else research-online-needed)"),
+                          opt("--dry-run", "with --online: print the request it would make and fetch nothing")],
+                         desc=("An online ID (SOURCE:NAME of a source of catalog/sources.json) is shown without the text its source wrote: "
+                               "its name, version, risk and how it installs, and when it was fetched.")),
             "install": verb("Install an entry: review, approval, scope, link", [("ID", "entry")],
                             [opt("--scope", "user, user-role, project or project-role (default: ask)", "SCOPE", ("user", "user-role", "project", "project-role")),
                              opt("--project", "the project, for the project scopes", "PROJECT", "project"),
                              opt("--role", "the role, for the role scopes", "ROLE", ROLES),
-                             opt("--dry-run", "print the plan and stop; changes nothing"),
+                             opt("--dry-run", "print the plan and stop; changes nothing (an online ID from the local cache; with --online, the request "
+                                 "it would make, and nothing is fetched)"),
+                             opt("--online", "ask an online ID's source for its entry; an install of an online ID needs it (research-online-needed)"),
+                             opt("--research", "the stored research report that goes with the import (its full digest), or none; a report of another "
+                                 "entry is refused (research-entry-mismatch) before anything is planned or written", "DIGEST"),
                              opt("--compatible", "the providers the pack works with (default: the catalog entry's, else asked)", "LIST")],
                             desc="Interactive: it asks at the terminal, and your answers are the recorded approvals.",
                             examples=["qargi discover install skill-pdf --project acme --role write"]),
+            "research": verb("Research one online entry: signals and flags of its public pages, kept as a report", [("ID", "entry")],
+                             [opt("--online", "fetch the pages (without it the newest stored report of the entry is printed, else research-online-needed)"),
+                              opt("--refresh", "with --online: fetch again what the cache holds"),
+                              opt("--dry-run", "with --online: print the requests it would make and fetch nothing"),
+                              opt("--quotes", "write the text the sources wrote (bounded quotes) to a private file for the owner to read, and print only its path")],
+                             desc=("ID is SOURCE:NAME of a registry or a skills index of catalog/sources.json. Every request goes through the one fetcher "
+                                   "(the source's hosts at every hop, public addresses, a budget of 25 requests, 8 MB and 90 seconds, the fetch log), and "
+                                   "the report (STATE/research/reports/, named by its digest) holds typed values: the printed report shows "
+                                   "signals, flags, text classes and quote indices, never the text a source wrote. A member run is refused."),
+                             examples=["qargi discover research mcp-registry:io.example/files --online"]),
         },
     },
     "export": {
@@ -2376,7 +2398,9 @@ TOPICS = {
         "matches and nothing happens.",
         "Add --json to any verb to get the plan as one JSON object instead of text: {verb, plan, token, apply, exit}, where apply is the command "
         "line to run once the person has agreed (the call as given, without --json, plus --plan TOKEN and --approved with a placeholder for the person's own words). "
-        "A verb that printed no plan token (it ran, or refused) gives {verb, plan: null, token: null, output, exit}; the exit status is the verb's and its error "
+        "The token is never searched for in the text: skill|tool import, seal and update write it to a structured result (--plan-out, in a private directory "
+        "--json makes), and any other verb gives one only when its last line is the token line in full. "
+        "A verb that gave no token (it ran, or refused, or printed the token elsewhere) gives {verb, plan: null, token: null, output, exit}; the exit status is the verb's and its error "
         "messages stay on stderr. --json never supplies --plan or --approved, and a call that carries them runs as it would without --json, wrapped the same way "
         "with a null token. A verb that describes a --json option of its own keeps it.",
         "A plan that a verb printed is kept so that it can be shown again: qargi plan show TOKEN (--json for the record) prints the verb, what it acts on and the labelled lines that were hashed, "

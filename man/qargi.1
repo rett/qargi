@@ -15,7 +15,7 @@ Every command takes \fB\-\-help\fR. Request, plan and approval requirements are 
 .SH GLOBAL OPTIONS
 .TP
 .B \-\-json
-print the result as one JSON object with the verb, the plan, the token, the command that applies it and the exit status (the output instead, when the verb printed no plan token); never supplies \-\-plan or \-\-approved.
+print the result as one JSON object with the verb, the plan, the token, the command that applies it and the exit status (the output instead, when the verb gave no token: skill|tool import, seal and update give it in a structured result, any other verb only as its last line, the token line in full); never supplies \-\-plan or \-\-approved.
 .SH CONCEPTS
 Task: you describe one task and an executable check that decides it is done. An agent works on it in its own clone and hands back numbered patches, one per commit, with a manifest. Members are instructed to return patches without pushing; lead grants are described in qargi help push.
 .PP
@@ -29,7 +29,7 @@ A command that requires a plan token prints a plan first. The plan ends with a p
 .PP
 To apply, run the same command with \-\-plan TOKEN \-\-approved "your words". If the plan changed in between, the token no longer matches and nothing happens.
 .PP
-Add \-\-json to any verb to get the plan as one JSON object instead of text: {verb, plan, token, apply, exit}, where apply is the command line to run once the person has agreed (the call as given, without \-\-json, plus \-\-plan TOKEN and \-\-approved with a placeholder for the person's own words). A verb that printed no plan token (it ran, or refused) gives {verb, plan: null, token: null, output, exit}; the exit status is the verb's and its error messages stay on stderr. \-\-json never supplies \-\-plan or \-\-approved, and a call that carries them runs as it would without \-\-json, wrapped the same way with a null token. A verb that describes a \-\-json option of its own keeps it.
+Add \-\-json to any verb to get the plan as one JSON object instead of text: {verb, plan, token, apply, exit}, where apply is the command line to run once the person has agreed (the call as given, without \-\-json, plus \-\-plan TOKEN and \-\-approved with a placeholder for the person's own words). The token is never searched for in the text: skill|tool import, seal and update write it to a structured result (\-\-plan\-out, in a private directory \-\-json makes), and any other verb gives one only when its last line is the token line in full. A verb that gave no token (it ran, or refused, or printed the token elsewhere) gives {verb, plan: null, token: null, output, exit}; the exit status is the verb's and its error messages stay on stderr. \-\-json never supplies \-\-plan or \-\-approved, and a call that carries them runs as it would without \-\-json, wrapped the same way with a null token. A verb that describes a \-\-json option of its own keeps it.
 .PP
 A plan that a verb printed is kept so that it can be shown again: qargi plan show TOKEN (\-\-json for the record) prints the verb, what it acts on and the labelled lines that were hashed, with the values in clear and a kind for each (ref, path, name, sha, label or count), from STATE/plans/TOKEN.json (mode 600, seven days, nothing in a dry run). It changes nothing and works in a dry run. The plans of the verbs docs/reference/plan\-record.md lists keep it (plain lines or one line of words; packs seed, provider enable and disable, local clean \-\-orphans, qargi upgrade and the link verbs keep none yet); a token of a plan that keeps none is not known to it (plan\-unknown), and a plan whose record could not be kept still prints its token. The record is a draft, schema qargi.plan/0, and the token stays the first 12 hex digits of its input_sha256: a record whose lines (or input_newline) were edited no longer hashes to its token and is not shown (plan\-record\-invalid), and one past its seven days is not shown either (plan\-expired). The hash binds the lines only: the verb, the target, the context, the labels, the kinds and the times are not under it. They are checked for their form, and expires must be created plus seven days, but a hand edit that keeps them well formed (another verb, say) is shown as it stands: the file belongs to the owner, and the record is a reading aid, not a signature; applying a plan does not check its age.
 .PP
@@ -1980,7 +1980,7 @@ your go\-ahead for exactly that plan, in your words.
 .B qargi discover
 Find, recommend and install tools for the roles of a project.
 .PP
-A tool is a skill, an MCP server, a package for the sandbox or a built\-in tool of the agent. search looks in the reviewed catalog and your library and, with \-\-online, in the official MCP registry and Anthropic's skills. recommend ranks the catalog for each role of a project by the stack it sees in the repository, leaving out what the role has. install asks which scope the tool should reach (user, user\-role, project, project\-role), then goes through the existing gates: a skill or an MCP server is imported with its review and your approval of exactly that content, linked at the scope, and offered to the cloud agents it reaches with the plan shown first. Nothing found online is installed on trust. install changes skills, so a local member's guard refuses it.
+A tool is a skill, an MCP server, a package for the sandbox or a built\-in tool of the agent. search looks in the reviewed catalog and your library and, with \-\-online, in the official MCP registry and Anthropic's skills. recommend ranks the catalog for each role of a project by the stack it sees in the repository, leaving out what the role has. install asks which scope the tool should reach (user, user\-role, project, project\-role), then goes through the existing gates: a skill is imported with its review and your approval of exactly that content, linked at the scope, and offered to the cloud agents it reaches with the plan shown first; an MCP server gets a draft tool record (no vault_ids, no write_ok, every policy always_ask) and the qargi tool import command that takes it in. Nothing found online is installed on trust. install changes skills, so a local member's guard refuses it.
 .RS
 .TP
 .B sources
@@ -2005,6 +2005,11 @@ only tools recommended for this role.
 .B \-\-online
 also search the MCP registry and Anthropic's skills.
 .RE
+.RS
+.TP
+.B \-\-dry\-run
+with \-\-online: print the requests the search would make (only the words of the query that are terms: lower\-case letters, digits and hyphens) and fetch nothing.
+.RE
 .RE
 .RS
 .TP
@@ -2020,6 +2025,18 @@ only this role.
 .TP
 .BI "show " "ID"
 Show one entry: what it is, its risk and how it installs.
+.br
+An online ID (SOURCE:NAME of a source of catalog/sources.json) is shown without the text its source wrote: its name, version, risk and how it installs, and when it was fetched.
+.RS
+.TP
+.B \-\-online
+ask an online ID's source for its entry (without it the local cache answers, else research\-online\-needed).
+.RE
+.RS
+.TP
+.B \-\-dry\-run
+with \-\-online: print the request it would make and fetch nothing.
+.RE
 .RE
 .RS
 .TP
@@ -2045,12 +2062,49 @@ the role, for the role scopes.
 .RS
 .TP
 .B \-\-dry\-run
-print the plan and stop; changes nothing.
+print the plan and stop; changes nothing (an online ID from the local cache; with \-\-online, the request it would make, and nothing is fetched).
+.RE
+.RS
+.TP
+.B \-\-online
+ask an online ID's source for its entry; an install of an online ID needs it (research\-online\-needed).
+.RE
+.RS
+.TP
+.BI "\-\-research " "DIGEST"
+the stored research report that goes with the import (its full digest), or none; a report of another entry is refused (research\-entry\-mismatch) before anything is planned or written.
 .RE
 .RS
 .TP
 .BI "\-\-compatible " "LIST"
 the providers the pack works with (default: the catalog entry's, else asked).
+.RE
+.RE
+.RS
+.TP
+.BI "research " "ID"
+Research one online entry: signals and flags of its public pages, kept as a report.
+.br
+ID is SOURCE:NAME of a registry or a skills index of catalog/sources.json. Every request goes through the one fetcher (the source's hosts at every hop, public addresses, a budget of 25 requests, 8 MB and 90 seconds, the fetch log), and the report (STATE/research/reports/, named by its digest) holds typed values: the printed report shows signals, flags, text classes and quote indices, never the text a source wrote. A member run is refused.
+.RS
+.TP
+.B \-\-online
+fetch the pages (without it the newest stored report of the entry is printed, else research\-online\-needed).
+.RE
+.RS
+.TP
+.B \-\-refresh
+with \-\-online: fetch again what the cache holds.
+.RE
+.RS
+.TP
+.B \-\-dry\-run
+with \-\-online: print the requests it would make and fetch nothing.
+.RE
+.RS
+.TP
+.B \-\-quotes
+write the text the sources wrote (bounded quotes) to a private file for the owner to read, and print only its path.
 .RE
 .RE
 .SS Run a task

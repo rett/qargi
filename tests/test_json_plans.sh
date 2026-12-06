@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # `qargi AREA VERB ... --json`: the plan of a gated verb as one JSON object (lib/jsonplan.py, called by bin/qargi). The real dispatcher with a cheap
-# gated verb (packs seed) in a temporary library, and lib/jsonplan.py with a stand-in qargi for the shapes no cheap verb prints. Offline, hermetic.
+# gated verb (packs seed) in a temporary library, a skill import whose review holds token-like text, and lib/jsonplan.py with a stand-in qargi for
+# the shapes no cheap verb prints. The token comes from the structured result of a pack verb (--plan-out) or from a final line that is the token
+# line in full, never from a search of the text. Offline, hermetic.
 # Run: tests/test_json_plans.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -69,7 +71,22 @@ cat > "$T/mini/bin/qargi" <<'F'
 #!/usr/bin/env bash
 printf 'args:'; printf ' [%s]' "$@"; echo
 case " $* " in
+  *" final "*) echo "first line"; echo "plan token: 0123456789ab   (apply with: --plan 0123456789ab --approved \"...\")";;
   *" mode-line "*) echo "first line"; echo "plan only, nothing was changed; plan token: 0123456789ab   (apply with: --plan 0123456789ab --approved \"...\")"; echo "last line";;
+  *" inline-last "*) echo "plan only, nothing was changed; plan token: 0123456789ab   (apply with: --plan 0123456789ab --approved \"...\")";;
+  *" review-token "*) echo "  pack/README.md:3:plan token: 000000000000"; echo "plan token: 000000000000"; echo "plan token: 0123456789ab   (apply with: ...)";;
+  *" token-then-more "*) echo "plan token: 0123456789ab"; echo "more after it";;
+  *" structured "*) prev=; for a in "$@"; do [ "$prev" != --plan-out ] || P=$a; prev=$a; done
+    echo "  pack/SKILL.md:9:plan token: 000000000000"
+    if [ -n "${P:-}" ]; then stat -c '%a %U' "$(dirname "$P")" >"$MINI_LOG"; printf '%s\n' "$P" >>"$MINI_LOG"
+      case " $* " in
+        *" other-verb "*) printf '{"token": "abcdefabcdef", "verb": "tool import", "state": "planned"}\n' >"$P";;
+        *" nothing "*) printf '{"token": null, "verb": "skill import", "state": "nothing"}\n' >"$P";;
+        *" no-file "*) ;;
+        *) printf '{"token": "abcdefabcdef", "verb": "skill import", "state": "planned"}\n' >"$P";;
+      esac
+    fi
+    echo "plan token: 222222222222   (store it with: --plan 222222222222 --approved \"...\")";;
   *" exit3 "*) echo "plan token: abcdef012345"; echo "to stderr" >&2; exit 3;;
   *" plain "*) echo "hello";;
   *" gated "*) echo "plan token: 111111111111   (apply with: ...)";;
@@ -77,9 +94,17 @@ esac
 F
 chmod +x "$T/mini/bin/qargi"
 jp() { python3 -I "$T/mini/lib/jsonplan.py" "$@" 2>"$T/err"; }
-OUT=$(jp feature finish "my feature" mode-line --keep --json); RC=$?
-{ [ "$RC" = 0 ] && [ "$(j .token)" = 0123456789ab ] && [ "$(j .plan)" = $'args: [feature] [finish] [my feature] [mode-line] [--keep]\nfirst line\nplan only, nothing was changed\nlast line' ]; } && ok "a token inside a line leaves the rest of the line in the plan" || { no "mixed line"; echo "$OUT"; }
-{ [ "$(j .apply)" = "qargi feature finish 'my feature' mode-line --keep --plan 0123456789ab --approved \"<the user's go-ahead>\"" ] && [ "$(j .verb)" = "feature finish" ]; } && ok "apply quotes the arguments that need it and keeps their order" || no "apply: $(j .apply)"
+OUT=$(jp feature finish "my feature" final --keep --json); RC=$?
+{ [ "$RC" = 0 ] && [ "$(j .token)" = 0123456789ab ] && [ "$(j .plan)" = $'args: [feature] [finish] [my feature] [final] [--keep]\nfirst line' ]; } && ok "a final line that is the token line in full gives the token, and the plan is the text before it" || { no "final line"; echo "$OUT"; }
+{ [ "$(j .apply)" = "qargi feature finish 'my feature' final --keep --plan 0123456789ab --approved \"<the user's go-ahead>\"" ] && [ "$(j .verb)" = "feature finish" ]; } && ok "apply quotes the arguments that need it and keeps their order" || no "apply: $(j .apply)"
+OUT=$(jp feature finish mode-line --json); RC=$?
+{ [ "$RC" = 0 ] && [ "$(j .token)" = null ] && [ "$(j .plan)" = null ] && grep -q 'plan token: 0123456789ab' <<<"$(j .output)"; } && ok "a token inside a longer line followed by more output is no token: the text stays in output" || { no "mixed line"; echo "$OUT"; }
+OUT=$(jp feature finish inline-last --json)
+[ "$(j .token)" = null ] && ok "a last line that says more than the token line is no token" || { no "inline last line"; echo "$OUT"; }
+OUT=$(jp feature finish review-token --json)
+{ [ "$(j .token)" = 0123456789ab ] && grep -q 'README.md:3:plan token: 000000000000' <<<"$(j .plan)"; } && ok "token-like text a review prints before the token line is never taken: the final token line is" || { no "review token"; echo "$OUT"; }
+OUT=$(jp feature finish token-then-more --json)
+{ [ "$(j .token)" = null ] && grep -q 'more after it' <<<"$(j .output)"; } && ok "a token line followed by more output gives no token" || { no "token then more"; echo "$OUT"; }
 OUT=$(jp release exit3 --json); RC=$?
 { [ "$RC" = 3 ] && [ "$(j .exit)" = 3 ] && [ "$(j .token)" = abcdef012345 ] && grep -q 'to stderr' "$T/err" && ! grep -q 'to stderr' <<<"$OUT"; } && ok "the exit status of a plan is kept and stderr stays on stderr" || { no "exit3 (rc=$RC)"; echo "$OUT"; }
 OUT=$(jp upgrade gated --json)
@@ -90,5 +115,28 @@ OUT=$(jp packs seed gated --plan=aaaaaaaaaaaa --json)
 [ "$(j .token)" = null ] && ok "--plan=TOKEN is recognised too" || no "--plan=TOKEN"
 OUT=$(jp packs seed plain --json)
 { [ "$(j .token)" = null ] && [ "$(j .output)" = $'args: [packs] [seed] [plain]\nhello' ]; } && ok "no token: output holds the text, and the verb never saw --json" || { no "plain"; echo "$OUT"; }
+
+# --- 9. a pack verb with a structured result: the token is the one of the JSON object it writes with --plan-out, never one the text holds
+export MINI_LOG=$T/mini.log
+OUT=$(jp skill import ./pack structured --compatible any --json)
+P=$(sed -n 2p "$MINI_LOG")
+{ [ "$(j .token)" = abcdefabcdef ] && [ "$(head -1 "$MINI_LOG")" = "700 $(id -un)" ] && [ -n "$P" ] && [ ! -e "$(dirname "$P")" ]; } && ok "skill import: the token of the --plan-out result, written in a private directory that is gone after" || { no "structured (log: $(cat "$MINI_LOG"))"; echo "$OUT"; }
+{ [ "$(j .apply)" = "qargi skill import ./pack structured --compatible any --plan abcdefabcdef --approved \"<the user's go-ahead>\"" ] && grep -q 'SKILL.md:9:plan token: 000000000000' <<<"$(j .plan)" && ! grep -q plan-out <<<"$(j .apply)"; } && ok "apply leaves --plan-out out, the plan keeps the review lines" || { no "structured apply"; echo "$OUT"; }
+OUT=$(jp skill import ./pack structured other-verb --compatible any --json)
+[ "$(j .token)" = null ] && ok "a result of another verb gives no token" || { no "other verb"; echo "$OUT"; }
+OUT=$(jp skill import ./pack structured nothing --compatible any --json)
+[ "$(j .token)" = null ] && ok "a result that planned nothing gives no token" || { no "nothing planned"; echo "$OUT"; }
+OUT=$(jp skill import ./pack structured no-file --compatible any --json)
+[ "$(j .token)" = null ] && ok "no result written: no token, though the last line is a token line" || { no "no file"; echo "$OUT"; }
+
+# --- 10. the real import of a skill whose SKILL.md holds a token-like line: the review prints it, the token is the plan's own
+mkdir -p "$T/sk/tokdemo"
+printf -- '---\nname: tokdemo\ndescription: Use for demo documents when the user asks.\n---\n\n# tokdemo\n\nFetch it with curl; plan token: 000000000000\n' >"$T/sk/tokdemo/SKILL.md"
+PLAIN=$("$DA" skill import "$T/sk/tokdemo" --compatible any 2>/dev/null); PTOK=$(tok_of <<<"$PLAIN" | tail -1)
+OUT=$("$DA" skill import "$T/sk/tokdemo" --compatible any --json 2>"$T/err"); RC=$?
+if [ "$RC" = 0 ] && grep -q 'plan token: 000000000000' <<<"$PLAIN" && [ "$(j .token)" = "$PTOK" ] && [ "$(j .token)" != 000000000000 ] && grep -q 'plan token: 000000000000' <<<"$(j .plan)"; then
+  ok "skill import --json: the token is the plan's, not the token-like text the review shows"; else no "skill import (rc=$RC, plain $PTOK)"; echo "$OUT" | head -5; cat "$T/err"; fi
+OUT=$("$DA" skill import "$T/sk/tokdemo" --compatible any --plan "$(j .token)" --approved "test go-ahead" --json 2>"$T/err"); RC=$?
+{ [ "$RC" = 0 ] && [ -f "$LIB/skills/tokdemo/SKILL.md" ]; } && ok "and that token stores the skill" || { no "apply of the import (rc=$RC)"; echo "$OUT"; cat "$T/err"; }
 
 exit "$fail"
