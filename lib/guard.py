@@ -70,7 +70,8 @@ Skills: only a person, through qargi's own skills, changes a skill, so the guard
     the skills there are linked from ~/.claude/skills), and the render/ directory of the state (the renders a runtime loads
     its skills, tools and members from: what `packs apply --target RUNTIME` makes), the providers/ directory of the state, its capabilities/, research/ and packs/
     directories (the lead's records of capability needs, research and the pack origins' last check; the library's transaction directory .txn and its lock .lock
-    are in the pack library, protected with it), the memory tiers (<root>/memory and
+    are in the pack library, protected with it), its backups/checkout/ directory (where an archive of a checkout's unmanaged files moves them, with its
+    record), the memory tiers (<root>/memory and
     ~/.qargi/memory), ~/.config/anthropic, the lead's own git configuration (~/.gitconfig, ~/.config/git, ~/.git: `git config --global|--system`, `--file` outside
     the clone and `git init` of the home directory included) and the lead's session files (lead_files: ~/.claude/settings.json, settings.local.json, CLAUDE.md,
     commands/, hooks/, ~/.claude.json, the shell startup files such as ~/.bashrc, ~/.ssh/config and authorized_keys), and the files the shell of the session's runtime
@@ -4031,6 +4032,7 @@ def _protected_roots():
     roots.update(history_roots(P, home))
     roots.update(resume_roots(P, home))
     roots.update(intake_roots(P, home))
+    roots.update(backup_roots(P, home))
     roots.update(journal_roots(P, home))
     roots.update(memory_roots(P, home))
     roots.update(shell_setup_roots())
@@ -4125,6 +4127,12 @@ def intake_roots(P=None, home=None):
     return state_sub("capabilities", P, home) | state_sub("research", P, home) | state_sub("packs", P, home)
 
 
+def backup_roots(P=None, home=None):
+    """The backups/checkout/ directory of the state: where an archive of a checkout's unmanaged files (packs check --archive-unmanaged, packs_audit.py archive-apply)
+    moves them, with the record of the move. A member does not write it: a planted or changed backup is what a restore would put back."""
+    return state_sub(os.path.join("backups", "checkout"), P, home)
+
+
 def switch_roots(P=None, home=None):
     """The marshal/ directory of the state: the per-project `.enabled` switch files of the shared-refs backend."""
     return state_sub("marshal", P, home)
@@ -4207,6 +4215,9 @@ def refusal_text(what, dest, root):
     if root in intake_roots():
         return OwnReason("%s on %s would change %s, the lead's records of capability needs, research and pack origins (capabilities/, research/ and packs/ of the state); "
                          "a member does not write them: state a need in your task output" % (what, dest, root))
+    if root in backup_roots():
+        return OwnReason("%s on %s would change %s, the lead's backups of a checkout's unmanaged files and the record of their archive (backups/checkout/ of the "
+                         "state); a member does not write them: report the unmanaged files in your task output" % (what, dest, root))
     if root in switch_roots() and name.endswith(".signers"):
         return MarshalReason("%s on %s would change %s, the marshal's allowed signers (the keys whose records are accepted); %s"
                              % (what, dest, root, MARSHAL_NOTE))

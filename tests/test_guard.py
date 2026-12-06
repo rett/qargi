@@ -2171,6 +2171,30 @@ class Capabilities(HookCase):
         self.allowed(["qargi packs check p", "qargi packs check p --json", "qargi packs check --json", "qargi packs check", "bash lib/packs.sh packs check p --json",
                       "python3 -I lib/jsonplan.py packs check p", "python3 -I lib/packs_audit.py inventory in.json", "python3 -I lib/packs_audit.py report in.json"])
 
+    def test_the_backups_of_a_checkout_are_protected_for_writes_and_readable(self):
+        """STATE/backups/checkout holds what an archive of a checkout's unmanaged files moved there, with its record: a member must not plant, change or remove it."""
+        b = os.path.join(self.state, "backups", "checkout")
+        os.makedirs(os.path.join(b, "p", "a1"))
+        with open(os.path.join(b, "p", "a1", "record.json"), "w") as fh:
+            fh.write("{}\n")
+        os.symlink(b, os.path.join(self.clone, "to-backups"))
+        for p in (os.path.join(b, "p", "a1", "record.json"), os.path.join(b, "p", "new"), os.path.join(b, "new")):
+            for tool, key in (("Edit", "file_path"), ("Write", "file_path"), ("NotebookEdit", "notebook_path")):
+                for cls in ((), ("--class", "read-only")):
+                    res = self.hook(list(cls), {"tool_name": tool, "tool_input": {key: p}, "cwd": self.clone}, self.env())
+                    self.assertEqual(res.returncode, 2, (tool, p, cls, res.stderr))
+                    self.assertIn("backups of a checkout", res.stderr, (tool, p))
+            self.refused(["echo x > %s" % p, "printf x | tee %s" % p, "cp a.txt %s" % p, "mv a.txt %s" % p, "ln -s /x %s" % p, "rm -f %s" % p, "touch %s" % p,
+                          "bash -c 'echo x > %s'" % p], "backups of a checkout")
+        self.refused(["echo x > $QARGI_STATE/backups/checkout/p/x", "echo x > to-backups/p/x", "rm -rf %s" % b, "rm -rf %s/backups" % self.state, "mv %s /tmp/x" % b,
+                      "mkdir -p %s/p/a2" % b, "cd %s && echo x > y" % b, "cp -r a %s/p/a2" % b])
+        for root, env in ((os.path.join(self.home, ".qargi", "state"), {"QARGI_STATE": None}),
+                          (os.path.join(self.t, "alternate", "state"), {"QARGI_STATE": None, "QARGI_HOME": os.path.join(self.t, "alternate")})):
+            res = self.call("Write", {"file_path": os.path.join(root, "backups", "checkout", "new")}, **env)
+            self.assertEqual(res.returncode, 2, (root, res.stderr))
+        self.allowed(["cat %s/p/a1/record.json" % b, "ls -la to-backups/p", "find %s -type f" % b, "echo x > %s/backups-other" % self.state,
+                      "mkdir -p %s/backups/other" % self.state])
+
 
 class Marshal(HookCase):
     """The feature marshal is changed only by the lead: its records under $DA_STATE/features are protected, the verbs that
