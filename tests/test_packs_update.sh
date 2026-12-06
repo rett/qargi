@@ -136,6 +136,16 @@ mkdir -m 755 "$T/open"; "$DA" skill import "$T/hostile" --compatible any --plan-
 
 # --- 4. apply: the record keeps a structured origin, exec and the bound hash
 X -- import skill "$URL" --compat '["any"]' --ref main --path skills/demo --research "$RD" > "$T/o" 2>&1; tRS=$(tokof)
+# a first import of a skill with scripts whose report has a flag (young): the exact bytes acquired are kept readable until the plan is applied or expires
+KD=$S/packs/staged/$tRS/demo
+{ [ ! -e "$S/packs/staged/$tA" ] && grep -q "^research flags young and 1 script(s): the exact content is kept for reading at $KD until the plan is applied or expires" "$T/o" \
+  && cmp -s "$KD/SKILL.md" <(git -C "$SRC" show "$C1:skills/demo/SKILL.md") && cmp -s "$KD/scripts/run.sh" <(git -C "$SRC" show "$C1:skills/demo/scripts/run.sh") \
+  && [ -x "$KD/scripts/run.sh" ] && [ ! -e "$KD/.pack.json" ] && [ "$(stat -c %a "$S/packs/staged/$tRS")" = 700 ]; } \
+  && ok "a flagged first import with scripts keeps the exact acquired bytes at a private path the review names; an unflagged one keeps none" || no "flagged import keep: $(cat "$T/o")"
+tRS2=$(t_of skill "$URL" --compat '["claude"]' --ref main --path skills/demo --research "$RD")
+[ -n "$tRS2" ] && [ -d "$S/packs/staged/$tRS2/demo" ] && [ ! -e "$S/packs/staged/$tRS" ] && ok "a new plan of the pack replaces the kept copy of the earlier one" || no "new plan keep: $(ls "$S/packs/staged")"
+X -- import skill "$URL" --compat '["any"]' --ref main --path skills/demo --research "$RD" > "$T/o" 2>&1
+[ "$(tokof)" = "$tRS" ] && [ -d "$KD" ] && [ ! -e "$S/packs/staged/$tRS2" ] || no "setup: the plan $tRS again"
 X -- import skill "$URL" --compat '["any"]' --ref main --path skills/demo --research "$RD" --plan "$tA" --approved "read it" >/dev/null 2>&1 \
   && no "an import applied with the token of another plan (no report)" || ok "an apply needs the token of the very plan (the report is part of it)"
 X -- import skill "$URL" --compat '["any"]' --ref main --path skills/demo --research "$RD" --plan "$tRS" --approved "read it" > "$T/o" 2>&1; rc=$?
@@ -143,6 +153,7 @@ X -- import skill "$URL" --compat '["any"]' --ref main --path skills/demo --rese
   && [[ $(rec demo .origin.baseline.files_sha) =~ ^[0-9a-f]{16}$ ]] && [ "$(rec demo '.origin.baseline.files | keys | join(",")')" = "SKILL.md,scripts/run.sh" ] \
   && [ "$(rec demo '.origin.baseline.exec | join(",")')" = scripts/run.sh ] && [[ $(rec demo .origin.tree) =~ ^[0-9a-f]{40}$ ]]; } \
   && ok "the import records the origin: url, ref and its kind, commit, path, tree and the baseline of the files" || no "origin record (rc=$rc): $(cat "$PK/skills/demo/.pack.json" 2>&1) $(cat "$T/o")"
+[ ! -e "$S/packs/staged/$tRS" ] && [ -z "$(ls -A "$S/packs/staged")" ] && ok "the apply removes the kept copy" || no "kept copy after the apply: $(ls -R "$S/packs/staged")"
 { [ "$(rec demo '.exec | join(",")')" = scripts/run.sh ] && [ -x "$PK/skills/demo/scripts/run.sh" ] && [ "$(rec demo .sha256)" = "$(phash "$PK/skills/demo")" ] \
   && [ "$(rec demo .sha256)" = "$(phash "$PK/skills/demo" --bind-exec)" ] && [ "$(rec demo .research.report)" = "$RD" ]; } \
   && ok "the record keeps exec, the research report, and the hash lib/packs_check.py gives with the bit bound" || no "exec and hash: $(cat "$PK/skills/demo/.pack.json")"
@@ -191,6 +202,7 @@ out=$(X -- update skill demo --replace-local 2>&1); tL=$(tok <<<"$out")
 { grep -q "^diff: [0-9]* lines, more than 400: not printed; the new content is kept for reading at $S/packs/staged/$tL" <<<"$out" && [ -f "$S/packs/staged/$tL/demo/long.txt" ] \
   && [ "$(stat -c %a "$S/packs/staged")" = 700 ]; } && ok "a long diff is replaced by the kept staged tree at a private path" || no "long diff: $(tail -5 <<<"$out")"
 X -- update skill demo --replace-local --plan "$tL" --approved go >/dev/null 2>&1 && [ "$(rec demo .origin.commit)" = "$C4" ] || no "setup: the long update did not apply"
+[ ! -e "$S/packs/staged/$tL" ] && ok "and the apply of the update removes it" || no "long diff copy after the apply: $(ls "$S/packs/staged")"
 
 # --- 7. a record made before origins: origin unknown until --set-origin
 mkdir -p "$PK/skills/legacy"; cp "$SRC/skills/legacy/SKILL.md" "$PK/skills/legacy/"

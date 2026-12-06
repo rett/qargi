@@ -1099,6 +1099,16 @@ def import_content(o, kind, verb, content, res, compat, research, srcrec, origin
             sys.stderr.write("refused: fix the source first\n")
             raise Stop(1)
         plan = plan_for(o, "import", verb, g, False, None, origin, research, draft=draft, registry=registry)
+        flags = research_flags(o)
+        scripts = scripts_in(g.path) if kind == "skill" else []
+        if flags and scripts and not o.approved:
+            # Q2: a first import of a skill with scripts whose research report has a flag; the owner decides, so the exact bytes acquired stay
+            # readable until the plan is applied or expires (the kept copy of the plan, as for a long update diff)
+            kept = kept_for_reading(lib, plan.token, g.path, verb)
+            say("research flags %s and %d script(s): the exact content is kept for reading at %s until the plan is applied or expires; read the "
+                "scripts there before you approve" % (esc(", ".join(flags)), len(scripts), esc(kept)))
+        elif not o.approved:
+            drop_staged(lib, os.path.basename(g.path))  # a new plan with nothing to keep: the copy of an earlier plan of this pack goes
         plan.show()
         if not plan.gate("store it with"):
             return 0
@@ -1110,6 +1120,7 @@ def import_content(o, kind, verb, content, res, compat, research, srcrec, origin
             refuse("plan-stale", [("verb", verb), ("moved", "new-content"), ("token", plan.token)], verb)
         it["new"] = g2.hash
         transact(lib, where, it)
+        drop_staged(lib, os.path.basename(g.path))      # the copies kept for reading the plans of this pack: applied, they go
         say("stored %s %s (content %s); link it to a scope to attach it" % (kind, name, g2.hash))
         return 0
     finally:
@@ -1319,9 +1330,31 @@ def file_changes(kind, old_path, new_path):
     return lines
 
 
+def staged_root(lib):
+    return os.path.join(lib.state, "packs", "staged")
+
+
+def drop_staged(lib, base, keep=None):
+    """Remove the kept copies of the plans of one pack (base: the name of its kept tree, NAME for a skill, NAME.json for a tool), but keep's: a new
+    plan replaces the copy of an earlier one, and an apply removes them all."""
+    root = staged_root(lib)
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return
+    for n in names:
+        q = os.path.join(root, n)
+        try:
+            if n != keep and not os.path.islink(q) and os.path.isdir(q) and os.listdir(q) == [base]:
+                shutil.rmtree(q, ignore_errors=True)
+        except OSError:
+            pass
+
+
 def keep_staged(lib, token, path):
-    """The staged tree, kept for reading at a private path until the plan expires; older ones are removed."""
-    root = os.path.join(lib.state, "packs", "staged")
+    """The staged tree, kept for reading at a private path until the plan is applied or expires; older ones are removed, and so are the copies of
+    earlier plans of the same pack (a new plan)."""
+    root = staged_root(lib)
     os.makedirs(root, mode=0o700, exist_ok=True)
     st = os.lstat(root)
     if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) & 0o077:
@@ -1351,7 +1384,32 @@ def keep_staged(lib, token, path):
                 os.unlink(dest)
         os.mkdir(dest, 0o700)
         plain_copy(path, kept)
+    drop_staged(lib, os.path.basename(path), keep=token)
     return dest
+
+
+def kept_for_reading(lib, token, path, verb):
+    """keep_staged, then the kept copy verified again against the staged tree the review read (every file's bytes and the executable files): the
+    path returned is the one the review names. A copy that is not those bytes ends the verb, and no token is printed."""
+    dest = keep_staged(lib, token, path)
+    kept = os.path.join(dest, os.path.basename(path))
+    if os.path.islink(kept) or files_of(kept) != files_of(path) or C.exec_files(kept) != C.exec_files(path):
+        fail("%s: the copy kept for reading at %s is not the content the review read; nothing was planned" % (verb, esc(kept)))
+    return kept
+
+
+def scripts_in(path):
+    """The files of a skill the review calls scripts (executable, or of a script suffix: lib/packs_check.py skill_review)."""
+    out = []
+    for rel, st, _ in C.walk(C.to_b(path)):
+        if stat.S_ISREG(st.st_mode) and rel != b".pack.json" and (st.st_mode & 0o111 or os.path.basename(rel).endswith(C.SCRIPT_SUFFIX)):
+            out.append(C.to_s(rel))
+    return sorted(out)
+
+
+def research_flags(o):
+    doc = getattr(o, "research_doc", None) or {}
+    return [f for f in doc.get("flags") or [] if isinstance(f, str)]
 
 
 def cmd_update(o):
@@ -1433,8 +1491,8 @@ def cmd_update(o):
         diff = text_diff(oldp, g.path, kind)
         plan = plan_for(o, "update", verb, g, True, old, neworigin, research, replace_local=bool(o.replace_local), old_origin=origin)
         if len(diff) > DIFF_MAX:
-            where = keep_staged(lib, plan.token, g.path)
-            say("diff: %d lines, more than %d: not printed; the new content is kept for reading at %s until the plan expires" % (len(diff), DIFF_MAX, esc(where)))
+            where = kept_for_reading(lib, plan.token, g.path, verb)
+            say("diff: %d lines, more than %d: not printed; the new content is kept for reading at %s until the plan is applied or expires" % (len(diff), DIFF_MAX, esc(where)))
         elif diff:
             say("diff:")
             for ln in diff:
@@ -1450,6 +1508,7 @@ def cmd_update(o):
             refuse("plan-stale", [("verb", verb), ("moved", "new-content"), ("token", plan.token)], verb)
         it["new"] = g2.hash
         transact(lib, where, it)
+        drop_staged(lib, os.path.basename(g.path))
         say("updated %s %s to commit %s (content %s); its links are kept" % (kind, name, res["commit"], g2.hash))
         follow_ups(lib, kind, name)
         return 0
