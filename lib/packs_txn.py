@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The pack library's plans and its one transaction: import, seal, update and --set-origin of a skill or a tool, `new`, the shipped packs of
-`packs seed`, and the origin check of `packs outdated`.
+`packs seed`, the origin check of `packs outdated`, and the verified private copy the cloud render and `packs load` deliver from.
 
 lib/packs.sh parses the options and calls this script for those verbs; the review is the canonical one (lib/packs_check.py review), the
 acquisition the confined one (lib/packs_origin.py), the content hash the one of lib/packs_check.py (the executable files bound).
@@ -44,6 +44,9 @@ made against (or the publication had begun), back otherwise, and writes the pend
   packs_txn.py recover [--held] [OPTIONS]
   packs_txn.py seed-one NAME SHIPPED_DIR --compat JSON --source TEXT --version V --hash H [--held] [OPTIONS]
   packs_txn.py hash PATH --compat JSON          the content hash a new approval of the pack at PATH (no record) stores: the executable files bound
+  packs_txn.py snapshot KIND NAME DEST --verb VERB [OPTIONS]
+                                                a private copy of the pack in DEST, read once, whose recorded approval is present and matches it
+                                                and whose review passes; exit 1 (library-unapproved, library-drift, or the review) otherwise
   OPTIONS: --packs DIR --state DIR [--conf DIR] [--plan TOKEN] [--approved WORDS] [--asked WORDS] [--plan-out FILE]
 
 The mutating and online verbs refuse a member's run (member-lead-verb) before anything is read, planned or fetched."""
@@ -1296,6 +1299,47 @@ def cmd_recover(o):
     return 0
 
 
+def cmd_snapshot(o):
+    """A private copy of the pack, read once, verified (a present approval that matches, a passing review): what the cloud render and
+    `packs load` deliver, so that a change of the library after the check reaches nothing."""
+    kind, name, dest = o.args
+    verb = o.verb or "packs render"
+    lib = o.lib()
+    p = lib.item(kind, name)
+    if not os.path.lexists(p):
+        fail("attached pack %s:%s is not in the library" % (kind, name))
+    copy = os.path.join(dest, name) if kind == "skill" else os.path.join(dest, name + ".json")
+    try:
+        why = plain_copy(p, copy)
+    except OSError as e:
+        why = e.strerror or str(e)
+    if why is None:
+        lr = C.record_of(p)
+        try:
+            why = plain_copy_record(lr, C.record_of(copy))
+        except FileNotFoundError:
+            refuse("library-unapproved", [("verb", verb), ("name", name)], verb)
+        except OSError as e:
+            why = e.strerror or str(e)
+    if why:
+        fail("pack %s:%s is not what was approved (it holds %s); it is not delivered" % (kind, name, why))
+    want = C.approved_of(copy)
+    if not want:
+        refuse("library-unapproved", [("verb", verb), ("name", name)], verb)
+    if C.content_hash(copy) != want:
+        refuse("library-drift", [("verb", verb), ("name", name)], verb)
+    if C.review(kind, copy, name=name)[1]:
+        fail("attached pack %s:%s fails its review (qargi %s show %s); it is not delivered" % (kind, name, kind, name))
+    return 0
+
+
+def plain_copy_record(src, dst):
+    st = os.lstat(src)
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+        return "a record that is not a plain file"
+    return plain_copy(src, dst)
+
+
 # ------------------------------------------------------------------------------------------------------------------------------ outdated
 
 def library_packs(lib):
@@ -1466,7 +1510,7 @@ class Opts:
 
 
 VERBS = {"import": (cmd_import, 2), "seal": (cmd_seal, 2), "update": (cmd_update, 2), "new": (cmd_new, 2), "outdated": (cmd_outdated, 0),
-         "recover": (cmd_recover, 0), "seed-one": (cmd_seed_one, 2), "hash": (cmd_hash, 1)}
+         "recover": (cmd_recover, 0), "seed-one": (cmd_seed_one, 2), "hash": (cmd_hash, 1), "snapshot": (cmd_snapshot, 3)}
 
 
 def main(argv=None):
@@ -1480,9 +1524,9 @@ def main(argv=None):
         o = Opts(argv[1:])
         if len(o.args) != n:
             fail("%s takes %d argument(s)" % (argv[0], n), 2)
-        if argv[0] in ("import", "seal", "update", "new") and o.args[0] not in ("skill", "tool"):
+        if argv[0] in ("import", "seal", "update", "new", "snapshot") and o.args[0] not in ("skill", "tool"):
             fail("KIND is skill or tool", 2)
-        if argv[0] in ("seal", "update", "new") and not SLUG.match(o.args[1]):
+        if argv[0] in ("seal", "update", "new", "snapshot") and not SLUG.match(o.args[1]):
             fail("not a pack name: %s" % esc(o.args[1]), 2)
         if argv[0] == "seed-one" and not SLUG.match(o.args[0]):
             fail("not a pack name: %s" % esc(o.args[0]), 2)

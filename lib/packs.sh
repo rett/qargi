@@ -508,14 +508,14 @@ if [ "$KIND" = packs ]; then
       PRJ=${ARGS[0]:-}; ROL=${ARGS[1]:-}; OUT=${ARGS[2]:-}; [ -n "$OUT" ] || usage_die "render needs PROJECT ROLE OUTDIR"
       rm -rf "$OUT"; mkdir -p "$OUT/skills"; : > "$OUT/custom_skills.txt"; echo '[]' > "$OUT/mcp.json"
       compat_filter "$PRJ" "$ROL" cloud; skip_say "note: " >&2   # the cloud render is for the project's cloud provider
+      # each pack is rendered from a private copy read once, whose approval is present and matches and whose review passes (packs_txn.py snapshot):
+      # a change of the library after the check reaches nothing
+      SNAP=$(mktemp -d) || fail "cannot make a private directory for the render"; trap 'rm -rf "$SNAP"' EXIT
       for e in ${CP_OK[@]+"${CP_OK[@]}"}; do
-        k=${e%%:*}; n=${e#*:}; P=$(item_path "$k" "$n")
-        [ -e "$P" ] || die "attached pack $e is not in the library"
-        review "$k" "$P" >/dev/null || die "attached pack $e fails its review (qargi $k check $PRJ $ROL)"
-        want=$(jq -r '.sha256 // ""' "$(record_of "$P")" 2>/dev/null)
-        { [ -z "$want" ] || [ "$want" = "$(phash "$P")" ]; } || die "attached pack $e changed since it was approved (drift); review it and re-import"
-        if [ "$k" = skill ]; then cp -r "$P" "$OUT/skills/$n"; rm -f "$OUT/skills/$n/.pack.json"; echo "$n" >> "$OUT/custom_skills.txt"
-        else jq -c --slurpfile t "$P" '. + $t' "$OUT/mcp.json" > "$OUT/mcp.json.tmp" && mv "$OUT/mcp.json.tmp" "$OUT/mcp.json"; fi
+        k=${e%%:*}; n=${e#*:}
+        python3 -I "$TXNPY" snapshot "$k" "$n" "$SNAP" --packs "$PACKS" --state "$DA_STATE" --verb "packs render" || exit $?
+        if [ "$k" = skill ]; then cp -r "$SNAP/$n" "$OUT/skills/$n"; rm -f "$OUT/skills/$n/.pack.json"; echo "$n" >> "$OUT/custom_skills.txt"
+        else jq -c --slurpfile t "$SNAP/$n.json" '. + $t' "$OUT/mcp.json" > "$OUT/mcp.json.tmp" && mv "$OUT/mcp.json.tmp" "$OUT/mcp.json"; fi
       done
       # The lead's GitHub tool, when the project grants a cloud push: a fixed allowlist, read tools and
       # branch/commit/pull-request writes unattended, merges asked of the person, nothing destructive.
@@ -626,18 +626,17 @@ if [ "$KIND" = packs ]; then
       PRJ=${PROJECT:-$(pymod help infer)}; ROL=$ROLE; LN=${ARGS[0]:-}
       [ -n "$PRJ" ] || usage_die "load: name the project with --project P (none was inferred from here)"
       valid_role "$ROL" || usage_die "load: --role is one of: $DA_ROLES"
-      vet() { # kind name -> dies unless the pack is sound; sets P
-        P=$(item_path "$1" "$2"); [ -e "$P" ] || die "attached pack $1:$2 is not in the library"
-        review "$1" "$P" >/dev/null || die "pack $1:$2 fails its review (qargi $1 check $PRJ $ROL)"
-        want=$(jq -r '.sha256 // ""' "$(record_of "$P")" 2>/dev/null)
-        { [ -z "$want" ] || [ "$want" = "$(phash "$P")" ]; } || die "pack $1:$2 changed since it was approved (drift); it is not loaded"
+      LSNAP=$(mktemp -d) || fail "cannot make a private directory for the load"; trap 'rm -rf "$LSNAP"' EXIT
+      vet() { # kind name -> ends the verb unless the pack is sound; sets P (its library path) and S (the verified private copy its text is read from)
+        P=$(item_path "$1" "$2"); S=$LSNAP/$2; [ "$1" = skill ] || S=$LSNAP/$2.json
+        python3 -I "$TXNPY" snapshot "$1" "$2" "$LSNAP" --packs "$PACKS" --state "$DA_STATE" --verb "packs load" || exit $?
       }
       if [ -z "$LN" ]; then
         echo "enabled for $PRJ/$ROL (qargi packs load NAME --role $ROL --project $PRJ prints one):"
         compat_filter "$PRJ" "$ROL" local,cloud; skip_say "  "
         for e in ${CP_OK[@]+"${CP_OK[@]}"}; do
           k=${e%%:*}; n=${e#*:}; vet "$k" "$n"
-          if [ "$k" = skill ]; then d=$(sed -n 's/^description: *//p' "$P/SKILL.md" | head -1); echo "  skill $n: ${d:-no description}"
+          if [ "$k" = skill ]; then d=$(sed -n 's/^description: *//p' "$S/SKILL.md" | head -1); echo "  skill $n: ${d:-no description}"
           else echo "  tool  $n (MCP server; not loaded into a session by this verb)"; fi
         done
         exit 0
@@ -652,10 +651,10 @@ if [ "$KIND" = packs ]; then
       fi
       k=${e%%:*}; vet "$k" "$LN"
       if [ "$k" = skill ]; then
-        echo "== skill $LN (approved library content; files beside it: $P)"; cat "$P/SKILL.md"
-        others=$(cd "$P" && find . -type f ! -path ./.pack.json ! -name SKILL.md | sed 's#^\./#  #' | sort)
+        echo "== skill $LN (approved library content; files beside it: $P)"; cat "$S/SKILL.md"
+        others=$(cd "$S" && find . -type f ! -path ./.pack.json ! -name SKILL.md | sed 's#^\./#  #' | sort)
         [ -z "$others" ] || { echo; echo "== other files of $LN, relative to $P"; echo "$others"; }
-      else echo "== tool $LN (MCP server definition)"; cat "$P"; fi
+      else echo "== tool $LN (MCP server definition)"; cat "$S"; fi
       exit 0;;
     apply)
       INST=${ARGS[0]:-}; need_asked; ant_ok
@@ -752,6 +751,7 @@ case "$VERB" in
     if [ "$VERB" = link ]; then
       review "$KIND" "$P" >/dev/null || die "the pack fails its review: qargi $KIND show $NAME"
       want=$(jq -r '.sha256 // ""' "$(record_of "$P")" 2>/dev/null)
+      [ -n "$want" ] || refuse library-unapproved verb="$KIND link" name="$NAME"
       [ "$want" = "$(phash "$P")" ] || die "$NAME changed since it was approved; review and approve it: qargi $KIND seal $NAME"
       json_update "$LINKS" '.links = ((.links + [$l]) | unique)' --argjson l "$L"
     else json_update "$LINKS" '.links = (.links | map(select(. != $l)))' --argjson l "$L"; fi

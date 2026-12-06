@@ -2,7 +2,7 @@
 # The pack library's one transaction (lib/packs_txn.py, called by lib/packs.sh): import through the confined acquisition with a recorded origin,
 # plan records whose token moves with everything the plan covers, --plan-out, seal keeping origin, research and exec, the origin of a record made
 # before origins (unknown until --set-origin), `skill|tool update` with its diff review, `packs outdated`, the lock and the recovery of an
-# interrupted publication for a skill and a tool, and the native refusal of a member's run.
+# interrupted publication for a skill and a tool, the native refusal of a member's run, and the delivery paths that refuse a pack with no approval.
 # The origin is a local bare repository served through a transport the test injects in code (a small driver that replaces the https transport of
 # lib/packs_origin.py in its own process and then runs lib/packs_txn.py): no network, no variable that production reads. The same driver stops a
 # transaction at a named point (packs_txn._point) with SIGKILL. Run: tests/test_packs_update.sh
@@ -284,5 +284,20 @@ done
 : > "$T/calls"; out=$(QARGI_MEMBER_RUN=1 X --calls "$T/calls" -- update skill demo 2>&1); { [ ! -s "$T/calls" ] && grep -q '\[member-lead-verb\]' <<<"$out"; } && ok "lib/packs_txn.py refuses a member on its own too, before any fetch" || no "txn member: $out"
 { [ "$(plans)" = "$before" ] && [ "$lib0" = "$(find "$PK" -type f -newer "$T/repos.json" | sort | xargs -r sha256sum | sha256sum)" ]; } && ok "the refusals stored no plan and changed nothing in the library" || no "a member refusal left something"
 out=$(QARGI_MEMBER_RUN=1 "$DA" packs outdated 2>&1); { grep -q "^origin check: " <<<"$out" && ! grep -q 'member-lead-verb' <<<"$out"; } && ok "outdated offline is open to a member (it reads only)" || no "offline outdated refused to a member: $out"
+
+# --- 12. delivery needs a present approval: the cloud render and packs load refuse a pack with none, and deliver the approved bytes
+jq -n '{schema:1,project:"dl",repo:{url:"https://github.com/example/x",path:"",long_lived:["main"]},
+  roles:{build:{base:"main",push:{mode:"none"},model:"m",effort:"high",apt:[],skills:[]}},models:{provider:{local:"claude-code",cloud:"claude-platform"}},
+  memory:{memory_store:"",reference_store:""},budget_cents:5}' > "$T/c/projects/dl.json"
+"$DA" skill link demo --scope project --project dl >/dev/null 2>&1 || no "setup: link demo"
+"$DA" packs render dl build "$T/r1" >/dev/null 2>&1 && cmp -s "$T/r1/skills/demo/SKILL.md" "$PK/skills/demo/SKILL.md" && [ -x "$T/r1/skills/demo/scripts/run.sh" ] \
+  && ok "the cloud render delivers the approved bytes and modes" || no "render of an approved pack"
+jq 'del(.sha256)' "$PK/skills/demo/.pack.json" > "$T/r" && cp "$T/r" "$PK/skills/demo/.pack.json"
+out=$("$DA" packs render dl build "$T/r2" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q '\[library-unapproved\]' <<<"$out" && [ ! -e "$T/r2/skills/demo" ]; } && ok "the cloud render refuses a pack with no approval" || no "render without approval (rc=$rc): $out"
+out=$("$DA" packs load demo --project dl --role build 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q '\[library-unapproved\]' <<<"$out" && ! grep -q '^== skill demo' <<<"$out"; } && ok "packs load refuses a pack with no approval" || no "load without approval (rc=$rc): $out"
+out=$("$DA" skill link demo --scope user 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q '\[library-unapproved\]' <<<"$out"; } && ok "link refuses a pack with no approval" || no "link without approval (rc=$rc): $out"
 
 exit $fail
