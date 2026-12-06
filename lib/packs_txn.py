@@ -1725,7 +1725,8 @@ def cmd_snapshot(o):
     """The verified generation of a pack: a copy read once into scratch storage of this verb, whose approval is present and matches it and
     whose review passes, then (and only then) published as STATE/packs/verified/KIND-NAME-APPROVAL, which the cloud render copies from and
     `packs load` points at; its path is printed. A change of the library after the check reaches nothing, and a copy that fails is
-    discarded. A generation that is there already is used only when it verifies again; others of the pack older than a week are removed."""
+    discarded. A generation that is there already is used only when it verifies again; others of the pack (KIND-NAME-APPROVAL, the approval alone
+    after the name, so never a generation of a pack whose name begins like this one) older than a week are removed."""
     kind, name = o.args
     verb = o.verb or "packs render"
     lib = o.lib()
@@ -1748,9 +1749,10 @@ def cmd_snapshot(o):
         os.chmod(scratch, 0o700)
         os.rename(scratch, final)
     cutoff = time.time() - STAGED_DAYS * 86400
+    prefix = "%s-%s-" % (kind, name)
     for n in os.listdir(root):
         q = os.path.join(root, n)
-        if n.startswith("%s-%s-" % (kind, name)) and q != final:
+        if n.startswith(prefix) and re.fullmatch(r"[0-9a-f]+", n[len(prefix):]) and q != final:
             try:
                 if os.lstat(q).st_mtime < cutoff:
                     shutil.rmtree(q, ignore_errors=True)

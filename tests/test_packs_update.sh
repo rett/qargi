@@ -509,6 +509,12 @@ if [ -n "$vg" ] && [ -f "$vg/scripts/run.sh" ]; then
   cmp -s "$vg/scripts/run.sh" "$T/run.approved" && ok "an edit of the library after the load does not reach the files it pointed at" || no "the load's files changed with the library"
   cp "$T/run.approved" "$PK/skills/demo/scripts/run.sh"
 fi
+# the old verified generations a snapshot removes are its own pack's: a pack whose name begins like it (demo-x) keeps its own
+VR=$S/packs/verified; mkdir -p "$VR/skill-demo-x-0123456789abcdef" "$VR/skill-demo-fedcba9876543210"
+echo keep > "$VR/skill-demo-x-0123456789abcdef/f"; touch -d '30 days ago' "$VR/skill-demo-x-0123456789abcdef" "$VR/skill-demo-fedcba9876543210"
+python3 -I "$ROOT/lib/packs_txn.py" snapshot skill demo --packs "$PK" --state "$S" --verb "packs load" >/dev/null 2>&1
+{ [ -f "$VR/skill-demo-x-0123456789abcdef/f" ] && [ ! -e "$VR/skill-demo-fedcba9876543210" ]; } \
+  && ok "a snapshot removes the old generations of its own pack, never those of a pack whose name begins like it" || no "snapshot cleanup: $(ls "$VR")"
 
 # --- 17. outdated keeps each observation with the origin it was made of and its own time
 jq '.links += [{"pack":"tool:issues","scope":"project","project":"pa"}]' "$PK/links.json" > "$T/links.tmp" && cp "$T/links.tmp" "$PK/links.json"
