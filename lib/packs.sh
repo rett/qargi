@@ -767,7 +767,9 @@ if [ "$KIND" = packs ]; then
       need_token "$tok"; audit_log packs-apply "$INST agent $aid v$aver"
       cust='[]'
       if [ -s "$W/out/custom_skills.txt" ]; then
-        mkdir -p "$W/apply/skills"; cp -r "$W/out/skills/." "$W/apply/skills/"
+        # staged from this invocation's render, checked as the render checks its own copy: a copy that fails ends the apply before any upload
+        { mkdir -p "$W/apply/skills" && cp -r "$W/out/skills/." "$W/apply/skills/"; } \
+          || fail "could not stage the custom skills of the render for the upload; nothing was uploaded and the agent was not changed"
         mapfile -t names < "$W/out/custom_skills.txt"
         (cd "$W/apply" && ant apply --yes --lock-file "$W/lock.json" "${names[@]/#/skills/}" </dev/null) || die "uploading the custom skills failed; the agent was not changed"
         for n in "${names[@]}"; do
