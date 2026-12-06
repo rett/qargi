@@ -2,23 +2,33 @@
 """qargi discover: find, recommend and install tools for the roles of a project.
 
   discover.py sources
-  discover.py search QUERY [--kind K] [--role R] [--online]
-  discover.py recommend [PROJECT] [--role R] [--online]
-  discover.py show ID
-  discover.py install ID [--scope S] [--project P] [--role R] [--compatible LIST] [--dry-run]
+  discover.py search QUERY [--kind K] [--role R] [--online [--dry-run]]
+  discover.py recommend [PROJECT] [--role R]
+  discover.py show ID [--online [--dry-run]]
+  discover.py install ID [--scope S] [--project P] [--role R] [--compatible LIST] [--online] [--dry-run]
 
 A tool is a skill, an MCP server, a package for the sandbox or a built-in tool of the agent. The catalog
 (catalog/tools.json, reviewed with the repository) is searched first, then the local library, then, with
---online, the official MCP registry and Anthropic's skills repository. Installing never skips a gate: a skill or
-an MCP server goes through `qargi skill|tool import` (the review, then your approval of exactly that content),
-is linked at the scope you choose, and may be applied to existing cloud agents (`qargi packs apply`, again with
-its plan shown first). Nothing found online is installed on trust.
+--online, the registries and skills indexes catalog/sources.json lists. Installing never skips a gate: a skill
+goes through `qargi skill import` (the review, then your approval of exactly that content), is linked at the
+scope you choose, and may be applied to existing cloud agents (`qargi packs apply`, again with its plan shown
+first). Nothing found online is installed on trust.
+
+The network: every request goes through lib/research_fetch.py (its own client, the hosts of catalog/sources.json at every hop, public
+addresses only, the budget, the fetch log), by the run of lib/research.py, which parses each page into typed values and keeps them in
+STATE/research/cache/; no URL or host is written here. A verb reaches it only with --online: an online ID (SOURCE:NAME of a registry or a
+skills index of catalog/sources.json) is shown, and install --dry-run plans it, from that local cache without --online, else
+research-online-needed (exit 1); install of an online ID needs --online. --dry-run with --online prints the URLs that would be requested
+and fetches nothing. An online call writes a `research` line in the audit log before its first request and one when it ends (the request
+count). The text a source wrote (a description) is never printed.
 
 Every pack declares the providers that can use it (compatible_providers: runtime names, family names, or "any"). A catalog entry may
 say so (its compatible_providers); install takes it from there, from --compatible LIST, or asks. recommend leaves out, with a note, an
 entry whose declaration the project's provider is not on, and install refuses it for a project it does not fit.
+
+Code that runs main() in process may pass transport (the tests: a fake that logs every request); the command line takes none.
 """
-import errno, getpass, glob, json, os, re, shutil, stat, subprocess, sys, tempfile, urllib.parse
+import errno, getpass, glob, json, os, re, shutil, stat, subprocess, sys, tempfile, time, urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import paths as P  # noqa: E402  where the data lives
@@ -27,6 +37,10 @@ import linker  # noqa: E402  renameat2, the rename that does not replace
 import packs_render as PR  # noqa: E402  the checked writer (write_whole)
 import procenv as PE  # noqa: E402  the time stamp
 import jsonplan as J  # noqa: E402  the token of a plan: the structured result of a pack verb, or a final token line
+import research as R  # noqa: E402  the sources' run: pages parsed into typed values, the cache
+import research_fetch as RF  # noqa: E402  the one fetcher: catalog/sources.json, the grant, the state places
+import packs_origin as PO  # noqa: E402  the member test (require_lead) and the refusal of a rule
+import refusal  # noqa: E402
 from procenv import die  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -171,9 +185,8 @@ TTY_OUT = os.environ.get("QARGI_TTY_OUT", "/dev/tty")
 KINDS = ("skill", "mcp", "package", "agent-tool")
 LEVELS = {"necessary": 3, "recommended": 2, "optional": 1}
 SCOPES = ("user", "user-role", "project", "project-role")
-MCP_REGISTRY = "https://registry.modelcontextprotocol.io/v0/servers"
-SKILLS_API = "https://api.github.com/repos/anthropics/skills/contents/skills"
-SKILLS_URL = "https://github.com/anthropics/skills"
+SEARCH_TERMS_MAX = 5           # the terms one online search sends to a source that searches by term (one request each)
+ONLINE_SUMMARY = "found online, not reviewed by qargi (its own description is not shown)"
 
 
 def F(name):
@@ -294,44 +307,244 @@ def library_entries():
     return out
 
 
-def fetch(url):
+# --- the sources and the network (catalog/sources.json, lib/research.py, lib/research_fetch.py) ------------------------------------
+def load_sources():
+    """(sources {id: source}, issue terms) of catalog/sources.json; a file that is not of its form stops the verb."""
     try:
-        r = subprocess.run(["curl", "-sS", "-m", "15", "-L", "-H", "Accept: application/json", url], capture_output=True, text=True, timeout=25)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if r.returncode != 0:
-        return None
-    try:
-        return json.loads(r.stdout)
-    except ValueError:
-        return None
+        return RF.load_sources()
+    except RF.SourcesError as e:
+        die(str(e))
 
 
-def online_entries(query):
-    """Entries from the official MCP registry and Anthropic's skills; (entries, notes)."""
-    out, notes = [], []
-    q = (query or "").strip()
-    data = fetch("%s?search=%s&limit=15" % (MCP_REGISTRY, urllib.parse.quote(q))) if q else None
-    if q and data is None:
-        notes.append("the MCP registry could not be reached")
-    for s in (data or {}).get("servers", []):
-        sv = s.get("server", {})
-        remotes = sv.get("remotes") or []
-        need_secret = any(h.get("isSecret") for r in remotes for h in (r.get("headers") or []))
-        out.append({"id": "mcp-registry:" + sv.get("name", "?"), "kind": "mcp", "name": sv.get("name", "?"), "summary": (sv.get("description") or "")[:140],
-                    "tags": [], "roles": {}, "stack": [], "risk": "high" if need_secret else "medium", "source": "mcp-registry",
-                    "risk_note": "found online, not reviewed by qargi; the registry does not list the server's tools, so you must write the allowlist yourself",
-                    "install": {"name": re.sub(r"[^a-z0-9-]+", "-", sv.get("name", "x").lower()).strip("-")[:40], "url": (remotes[0].get("url") if remotes else ""),
-                                "tools": {}, "needs_secret": need_secret, "repository": (sv.get("repository") or {}).get("url", "")}})
-    listing = fetch(SKILLS_API)
-    if listing is None:
-        notes.append("Anthropic's skills repository could not be listed")
-    for d in listing or []:
-        if d.get("type") == "dir" and (not q or q.lower() in d["name"].lower()):
-            out.append({"id": "anthropic-skills:" + d["name"], "kind": "skill", "name": d["name"], "summary": "Anthropic skill (found online, not reviewed by qargi)",
-                        "tags": [], "roles": {}, "stack": [], "risk": "medium", "source": "anthropic-skills",
-                        "install": {"url": SKILLS_URL, "path": "skills/" + d["name"], "name": d["name"]}})
-    return out, notes
+def entry_sources(srcs):
+    """The ids of the sources whose entries discover lists: a registry or a skills index."""
+    return [sid for sid, s in srcs.items() if s["kind"] in R.ENTRY_KINDS]
+
+
+def online_id(ident, srcs):
+    """(source, name) of an online ID (SOURCE:NAME, a registry or a skills index of catalog/sources.json), None for any other ID. An ID of
+    such a source whose name is not of the form is a usage error."""
+    m = R.ID_RE.fullmatch(ident or "")
+    if not m or m.group(1) not in srcs or srcs[m.group(1)]["kind"] not in R.ENTRY_KINDS:
+        return None
+    try:
+        return R.parse_id(ident, srcs)
+    except ValueError as e:
+        die("%s: %s" % (ident, e), 2)
+
+
+def slug(name):
+    """The pack name an entry is installed under: lower-case letters, digits and hyphens, at most 40."""
+    return re.sub(r"[^a-z0-9-]+", "-", name.lower()).strip("-")[:40].strip("-") or "pack"
+
+
+def index_path(src, name):
+    """The path of an entry of a skills index in its repository: the directory its listing page lists (the part of the page's path after
+    /contents/, the listing the forge-listing parser reads), then the entry's name."""
+    path = urllib.parse.urlsplit(src["urls"].get("entry", "")).path
+    _, sep, rest = path.partition("/contents/")
+    rest = urllib.parse.unquote(rest).strip("/")
+    return "%s/%s" % (rest, name) if sep and rest else name
+
+
+def typed_entry(ent):
+    """The values of an entry a parser kept (a page just fetched, or the cache, a file of the state), each checked again against its
+    pattern: a value that is not of its form is None. None when the name is not of its form."""
+    if not isinstance(ent, dict) or not isinstance(ent.get("name"), str) or not RF.PLACEHOLDERS["name"].fullmatch(ent["name"]):
+        return None
+    return {"name": ent["name"], "version": R.ident_ok(ent.get("version"), R.VERSION_RE),
+            "repository": R.ident_ok(ent.get("repository"), R.REPOSITORY_RE), "remote_url": R.ident_ok(ent.get("remote_url"), R.ORIGIN_RE),
+            "needs_secret": ent.get("needs_secret") if isinstance(ent.get("needs_secret"), bool) else None, "latest": ent.get("latest") is True}
+
+
+def entry_of(sid, src, ent, fetched=None, term=None):
+    """The discover entry of a typed entry of the source sid. The text the source wrote about it is not kept: the summary is fixed."""
+    name = ent["name"]
+    e = {"id": "%s:%s" % (sid, name), "kind": "mcp" if src.get("entry_kind") == "mcp" else "skill", "name": name, "summary": ONLINE_SUMMARY,
+         "tags": [term] if term else [], "roles": {}, "stack": [], "source": sid, "online": True}
+    if ent.get("version"):
+        e["version"] = ent["version"]
+    if fetched:
+        e["fetched"] = fetched
+    if e["kind"] == "mcp":
+        secret = ent.get("needs_secret") is True
+        e.update(risk="high" if secret else "medium",
+                 risk_note="found online, not reviewed by qargi; the registry does not list the server's tools, so you must write the allowlist yourself",
+                 install={"name": slug(name), "url": ent.get("remote_url") or "", "tools": {}, "needs_secret": secret,
+                          "repository": ent.get("repository") or ""})
+    else:
+        e.update(risk="medium", install={"url": src.get("repository") or "", "path": index_path(src, name), "name": slug(name)})
+    return e
+
+
+def refuse(code, pairs):
+    """Print the refusal of a rule of the network boundary and return its exit status. A literal refusal.refuse("CODE", ...) for each code
+    (the catalogue's lint reads them)."""
+    if code == "research-online-needed":
+        return refusal.refuse("research-online-needed", pairs)
+    if code == "research-host-not-listed":
+        return refusal.refuse("research-host-not-listed", pairs)
+    if code == "research-address-refused":
+        return refusal.refuse("research-address-refused", pairs)
+    if code == "research-budget":
+        return refusal.refuse("research-budget", pairs)
+    if code == "member-lead-verb":
+        return refusal.refuse("member-lead-verb", pairs)
+    return refusal.refuse("research-source-unreachable", pairs)
+
+
+class Online:
+    """One online operation of a discover verb. The grant first (lib/research_fetch.py online_grant: the member test, then the audit line
+    `research DETAIL start`), the research state checked, then each page through the run of lib/research.py (the hosts of the source at
+    every hop, public addresses, the budget, the fetch log, the cache of typed values). end() writes the closing audit line."""
+
+    def __init__(self, verb, detail, srcs, terms, transport):
+        self.verb, self.detail, self.srcs = verb, detail, srcs
+        grant = RF.online_grant(verb, "%s start" % detail)
+        R.check_state()
+        self.run = R.Run(srcs, terms, verb=verb, grant=grant, transport=transport, budget=None, refresh=False, now=int(time.time()))
+
+    def page(self, sid, page, **values):
+        """(status, the parser's result or None, the page's record) of one page of the source."""
+        return self.run.page(sid, page, self.run.fetcher.url(sid, page, **values))
+
+    def end(self):
+        PE.audit("research", "%s sources=%s requests=%d" % (self.detail, ",".join(sorted({p["source"] for p in self.run.pages})) or "none",
+                                                           self.run.fetcher.budget.made))
+
+    def stop(self, sid):
+        """(code, pairs) of the refusal of a page that could not be had: the rule that stopped it, the budget, or unreachable."""
+        if self.run.refusal:
+            return self.run.refusal
+        if self.run.stopped:
+            return "research-budget", [("verb", self.verb), ("limit", self.run.stopped), ("sections", "identity")]
+        return "research-source-unreachable", [("verb", self.verb), ("source", sid), ("sections", "identity")]
+
+
+def search_plan(srcs, words):
+    """([(source, values for its search page)], the words that are no term) of an online search: a source whose search page takes a term
+    gets one request per term (at most SEARCH_TERMS_MAX), one whose page takes nothing gets one. A term is a word of the query, lower-case,
+    of the form a URL may carry (lib/research_fetch.py PLACEHOLDERS term); nothing else of the query is sent."""
+    terms, skipped = [], []
+    for w in words:
+        t = w.lower()
+        if not RF.PLACEHOLDERS["term"].fullmatch(t):
+            skipped.append(w)
+        elif t not in terms:
+            terms.append(t)
+    skipped += terms[SEARCH_TERMS_MAX:]
+    terms = terms[:SEARCH_TERMS_MAX]
+    plan = []
+    for sid in entry_sources(srcs):
+        tpl = srcs[sid]["urls"].get("search")
+        holes = RF.PLACEHOLDER.findall(tpl or "")
+        if tpl and holes == ["term"]:
+            plan += [(sid, {"term": t}) for t in terms]
+        elif tpl and not holes:
+            plan.append((sid, {}))
+    return plan, skipped
+
+
+def online_entries(words, transport=None):
+    """(entries, notes) of an online search of the sources of catalog/sources.json for the words."""
+    srcs, terms = load_sources()
+    plan, skipped = search_plan(srcs, words)
+    notes = ["not sent: %s (a term is lower-case letters, digits and hyphens; at most %d are sent)" % (", ".join(skipped), SEARCH_TERMS_MAX)] if skipped else []
+    sent = [v["term"] for _, v in plan if v]
+    o = Online("discover search", "search terms=%s" % (",".join(dict.fromkeys(sent)) or "none"), srcs, terms, transport)
+    out, failed = {}, []
+    try:
+        for sid, values in plan:
+            status, result, rec = o.page(sid, "search", **values)
+            if status != "ok":
+                failed.append((sid, status))
+                continue
+            for ent in result.get("entries", []):
+                t = typed_entry(ent)
+                if t is None:
+                    continue
+                if not values and words and not any(w.lower() in t["name"].lower() for w in words):
+                    continue                   # a listing holds every entry: keep the ones the query names
+                e = entry_of(sid, srcs[sid], t, rec.get("fetched"), values.get("term"))
+                if e["id"] in out:
+                    out[e["id"]]["tags"] = sorted(set(out[e["id"]]["tags"]) | set(e["tags"]))
+                else:
+                    out[e["id"]] = e
+    finally:
+        o.end()
+    for sid, status in dict.fromkeys(failed):
+        notes.append({"refused": "the source %s was refused by a rule of the network boundary (%s)" % (sid, (o.run.refusal or ("?",))[0]),
+                      "not-reached": "the budget of this search ended before the source %s" % sid}.get(status, "the source %s could not be reached" % sid))
+    return list(out.values()), notes
+
+
+def cached_entry(srcs, sid, name):
+    """The entry name of the source sid as the local cache of lib/research.py holds it (a page of the source that listed it, typed values
+    only; the newest such page, an entry marked latest first), or None. The cache is read through its directory's descriptor without
+    following a link; a cache directory that is not there is not made."""
+    if not os.path.isdir(R.research_path("cache")):
+        return None
+    best = None
+    with RF.StateDir("cache") as d:
+        for n in sorted(os.listdir(d)):
+            if not R.DIGEST_NAME_RE.fullmatch(n):
+                continue
+            doc = R.parse_json(RF.read_file(d, n, R.REPORT_MAX))
+            if (not doc or doc.get("schema") != 1 or doc.get("source") != sid or doc.get("status") != "ok" or not isinstance(doc.get("epoch"), int)
+                    or not R._shape_ok(doc.get("result"))):
+                continue
+            for ent in doc["result"].get("entries", []):
+                t = typed_entry(ent)
+                if t and t["name"] == name:
+                    key = (t["latest"], doc["epoch"])
+                    if best is None or key > best[0]:
+                        best = (key, t, doc.get("fetched") if isinstance(doc.get("fetched"), str) and R.ISO_RE.fullmatch(doc["fetched"]) else None)
+    if best is None:
+        return None
+    e = entry_of(sid, srcs[sid], best[1], best[2])
+    e["cached"] = True
+    return e
+
+
+def dry_urls(srcs, plan, title):
+    print("%s would request (nothing was fetched):" % title)
+    for sid, page, values in plan:
+        print("  %-18s %-8s %s" % (sid, page, RF.build_url(srcs, sid, page, **values)))
+    print("Each request goes to a host of its source only (catalog/sources.json), at every redirect hop.")
+
+
+def find_entry(ident, verb="discover show", online=False, dry=False, transport=None):
+    """The entry ID names: of the catalog or the library, else an online ID. An online ID without online comes from the local cache, else
+    research-online-needed; with online its source's entry page is asked (dry: its URL is printed and nothing is fetched; the verb ends
+    then). A page that cannot be had ends the verb with the rule that stopped it. None when no entry has the ID."""
+    for e in load_catalog() + library_entries():
+        if e["id"] == ident:
+            return e
+    srcs, terms = load_sources()
+    oid = online_id(ident, srcs)
+    if oid is None:
+        return None
+    sid, name = oid
+    if online and dry:
+        dry_urls(srcs, [(sid, "entry", {"name": name})], "The entry %s" % ident)
+        raise SystemExit(0)
+    if not online:
+        e = cached_entry(srcs, sid, name)
+        if e is None:
+            raise SystemExit(refuse("research-online-needed", [("verb", verb)]))
+        return e
+    o = Online(verb, "entry=%s" % ident, srcs, terms, transport)
+    try:
+        status, result, rec = o.page(sid, "entry", name=name)
+    finally:
+        o.end()
+    if status != "ok":
+        code, pairs = o.stop(sid)
+        raise SystemExit(refuse(code, pairs))
+    got = [t for t in (typed_entry(x) for x in result.get("entries", [])) if t and t["name"] == name]
+    if not got:
+        return None
+    return entry_of(sid, srcs[sid], next((t for t in got if t["latest"]), got[0]), rec.get("fetched"))
 
 
 def score(e, words):
@@ -345,19 +558,6 @@ def score(e, words):
             s += 10
         s += 4 * (w in hay["name"]) + 3 * (w in hay["tags"]) + 2 * (w in hay["id"]) + (w in hay["summary"])
     return s
-
-
-def find_entry(ident, online=False):
-    for e in load_catalog() + library_entries():
-        if e["id"] == ident:
-            return e
-    if ident.startswith(("mcp-registry:", "anthropic-skills:")):
-        name = ident.split(":", 1)[1]
-        got, _ = online_entries(name.split("/")[-1])
-        for e in got:
-            if e["id"] == ident:
-                return e
-    return None
 
 
 # --- the project and what it already has -------------------------------------------------------------------------
@@ -455,29 +655,41 @@ def cmd_sources(args):
     print("Sources searched, in this order:")
     print("  catalog           %d reviewed entries (%s)" % (len(cat), os.path.relpath(CATALOG, ROOT) if CATALOG.startswith(ROOT) else CATALOG))
     print("  library           %d pack(s) you already imported" % len(library_entries()))
-    print("  mcp-registry      %s   (with --online)" % MCP_REGISTRY)
-    print("  anthropic-skills  %s   (with --online)" % SKILLS_URL)
+    srcs = load_sources()[0]
+    for sid in entry_sources(srcs):
+        print("  %-17s %s on %s   (with --online)" % (sid, srcs[sid]["kind"], ", ".join(srcs[sid]["hosts"])))
+    print("The pages discover and research may request are the ones catalog/sources.json lists, on its hosts only.")
     print("Online results are never installed on trust: install shows the review of the content and asks first.")
     return 0
 
 
-def cmd_search(args):
-    query, kind, role, online = [], None, None, False
+def cmd_search(args, transport=None):
+    query, kind, role, online, dry = [], None, None, False, False
     i = 0
     while i < len(args):
         a = args[i]
         if a == F("kind"): kind = args[i + 1]; i += 2
         elif a == F("role"): role = args[i + 1]; i += 2
         elif a == F("online"): online = True; i += 1
+        elif a == F("dry-run"): dry = True; i += 1
         elif a.startswith("-"): die("unknown option %s (qargi help discover search)" % a, 2)
         else: query.append(a); i += 1
     if kind and kind not in KINDS:
         die("--kind is one of: %s" % ", ".join(KINDS))
+    if dry and not online:
+        die("--dry-run goes with --online (it prints the requests an online search would make)", 2)
     words = [w for q in query for w in q.split()]
+    if dry:
+        srcs = load_sources()[0]
+        plan, skipped = search_plan(srcs, words)
+        dry_urls(srcs, [(sid, "search", v) for sid, v in plan], "An online search for '%s'" % " ".join(words))
+        if skipped:
+            print("not sent: %s" % ", ".join(skipped))
+        return 0
     pool = load_catalog() + library_entries()
     notes = []
     if online:
-        got, notes = online_entries(" ".join(words))
+        got, notes = online_entries(words, transport)
         pool += got
     rows = []
     for e in pool:
@@ -490,7 +702,7 @@ def cmd_search(args):
             rows.append((s, e))
     rows.sort(key=lambda r: (-r[0], r[1]["id"]))
     if not rows:
-        print("Nothing found for '%s'.%s" % (" ".join(words), "" if online else " Try --online to search the MCP registry and Anthropic's skills."))
+        print("Nothing found for '%s'.%s" % (" ".join(words), "" if online else " Try --online to search the sources qargi discover sources lists."))
     for s, e in rows[:40]:
         print(show_row(e, "  [installed]" if e.get("installed") else ""))
     for n in notes:
@@ -545,14 +757,27 @@ def cmd_recommend(args):
     return 0
 
 
-def cmd_show(args):
-    if not args:
+def cmd_show(args, transport=None):
+    ident, online, dry = None, False, False
+    for a in args:
+        if a == F("online"): online = True
+        elif a == F("dry-run"): dry = True
+        elif a.startswith("-"): die("unknown option %s (qargi help discover show)" % a, 2)
+        elif ident is None: ident = a
+        else: die("one ID at a time", 2)
+    if not ident:
         die("show needs an ID (qargi discover search ...)", 2)
-    e = find_entry(args[0])
+    if dry and not online:
+        die("--dry-run goes with --online (it prints the request show --online would make)", 2)
+    e = find_entry(ident, "discover show", online, dry, transport)
     if not e:
-        die("no entry '%s' (search the catalog, or --online, first)" % args[0])
+        die("no entry '%s' (search the catalog, or --online, first)" % ident)
     print("%s  (%s, from %s)" % (e["id"], e["kind"], e["source"]))
     print("  %s" % e.get("summary", ""))
+    if e.get("online"):
+        print("  %s %s" % ("from the local cache: fetched" if e.get("cached") else "fetched", e.get("fetched") or "at an unknown time"))
+        if e.get("version"):
+            print("  version: %s" % e["version"])
     if e.get("roles"):
         print("  roles: " + ", ".join("%s=%s" % kv for kv in sorted(e["roles"].items())))
     if e.get("stack"):
@@ -630,19 +855,22 @@ def pick_compat(e, opts, asking=True):
     return given
 
 
-def cmd_install(args):
-    ident, opts, dry = None, {}, False
+def cmd_install(args, transport=None):
+    ident, opts, dry, online = None, {}, False, False
     i = 0
     while i < len(args):
         a = args[i]
         if a in (F("scope"), F("project"), F("role"), F("compatible")): opts[a[2:]] = args[i + 1]; i += 2
         elif a == F("dry-run"): dry = True; i += 1
+        elif a == F("online"): online = True; i += 1
         elif a.startswith("-"): die("unknown option %s (qargi help discover install)" % a, 2)
         elif ident is None: ident = a; i += 1
         else: die("one ID at a time")
     if not ident:
         die("install needs an ID (qargi discover search ...)", 2)
-    e = find_entry(ident)
+    if not online and not dry and online_id(ident, load_sources()[0]):
+        return refuse("research-online-needed", [("verb", "discover install")])   # it fetches the entry, and a skill's import its source
+    e = find_entry(ident, "discover install", online, dry, transport)
     if not e:
         die("no entry '%s' (search first; online entries are found with: qargi discover search QUERY --online)" % ident)
     if e.get("installed"):
@@ -674,7 +902,9 @@ def cmd_install(args):
         name = inst.get("name") or e["name"]
         tmp = None
         if kind == "skill":
-            src = [inst["url"]] if "url" in inst else [inst["dir"]]
+            if not (inst.get("url") or inst.get("dir")):
+                die("%s names no repository or directory to import from; nothing was changed" % e["id"])
+            src = [inst["url"]] if inst.get("url") else [inst["dir"]]
             if inst.get("path"): src += [F("path"), inst["path"]]
             if inst.get("ref"): src += [F("ref"), inst["ref"]]
             src += [F("name"), name]
@@ -781,7 +1011,8 @@ def apply_to_cloud(project, role, scope):
             print("No plan token ended the plan above, so nothing was applied. Later: qargi packs apply %s --asked \"...\"" % n)
 
 
-def main(argv):
+def main(argv, transport=None):
+    """The command line. transport is for code that runs it in process (the tests); the command line takes none."""
     if not argv:
         print("usage: discover.py sources|search|recommend|show|install ...", file=sys.stderr)
         return 2
@@ -790,7 +1021,15 @@ def main(argv):
     if not fn:
         print("qargi: unknown discover verb '%s' (qargi help discover)" % v, file=sys.stderr)
         return 2
-    return fn(rest)
+    try:
+        if v in ("search", "show", "install"):
+            return fn(rest, transport)
+        return fn(rest)
+    except RF.StateError as e:
+        print("qargi: discover %s: %s; nothing was read, written or removed through it" % (v, e), file=sys.stderr)
+        return 1
+    except PO.Refused as e:                    # a rule the grant or the fetcher refused before a page
+        return refuse(e.code, e.pairs)
 
 
 if __name__ == "__main__":

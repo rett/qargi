@@ -1981,6 +1981,11 @@ only tools recommended for this role.
 .B \-\-online
 also search the MCP registry and Anthropic's skills.
 .RE
+.RS
+.TP
+.B \-\-dry\-run
+with \-\-online: print the requests the search would make (only the words of the query that are terms: lower\-case letters, digits and hyphens) and fetch nothing.
+.RE
 .RE
 .RS
 .TP
@@ -1996,6 +2001,18 @@ only this role.
 .TP
 .BI "show " "ID"
 Show one entry: what it is, its risk and how it installs.
+.br
+An online ID (SOURCE:NAME of a source of catalog/sources.json) is shown without the text its source wrote: its name, version, risk and how it installs, and when it was fetched.
+.RS
+.TP
+.B \-\-online
+ask an online ID's source for its entry (without it the local cache answers, else research\-online\-needed).
+.RE
+.RS
+.TP
+.B \-\-dry\-run
+with \-\-online: print the request it would make and fetch nothing.
+.RE
 .RE
 .RS
 .TP
@@ -2021,7 +2038,12 @@ the role, for the role scopes.
 .RS
 .TP
 .B \-\-dry\-run
-print the plan and stop; changes nothing.
+print the plan and stop; changes nothing (an online ID from the local cache; with \-\-online, the request it would make, and nothing is fetched).
+.RE
+.RS
+.TP
+.B \-\-online
+ask an online ID's source for its entry; an install of an online ID needs it (research\-online\-needed).
 .RE
 .RS
 .TP
