@@ -18,7 +18,7 @@ Every pack declares the providers that can use it (compatible_providers: runtime
 say so (its compatible_providers); install takes it from there, from --compatible LIST, or asks. recommend leaves out, with a note, an
 entry whose declaration the project's provider is not on, and install refuses it for a project it does not fit.
 """
-import errno, getpass, glob, json, os, re, shutil, subprocess, sys, tempfile, urllib.parse
+import errno, getpass, glob, json, os, re, shutil, stat, subprocess, sys, tempfile, urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import paths as P  # noqa: E402  where the data lives
@@ -246,15 +246,51 @@ def load_catalog():
     return items
 
 
+SUMMARY_MAX = 140
+
+
+def skill_description(path):
+    """The description of the skill at path, read by the strict reader (lib/skill_meta.py), folded onto one line, control and bidi
+    characters written out, at most SUMMARY_MAX characters; None when SKILL.md is not a regular file, not UTF-8 or its description does not
+    read."""
+    import skill_meta as SM
+    try:
+        fd = os.open(os.path.join(path, "SKILL.md"), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        os.set_blocking(fd, True)
+        data = os.read(fd, SM.MAX_BYTES + 1)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    try:
+        values = SM.front_matter(data.decode("utf-8"))[0]
+    except (UnicodeDecodeError, ValueError):
+        return None
+    d = values.get("description")
+    if not isinstance(d, str) or not d.strip():
+        return None
+    d = "".join(c if c.isprintable() else "\\x%02x" % ord(c) if ord(c) < 0x100 else "\\u%04x" % ord(c) for c in " ".join(d.split()))
+    return d if len(d) <= SUMMARY_MAX else d[:SUMMARY_MAX - 3] + "..."
+
+
 def library_entries():
+    """The packs of the library: a skill with its name and the description of its front matter (lib/skill_meta.py), a tool by its name."""
     out = []
     base = os.path.join(CONF, "packs")
     for p in sorted(glob.glob(os.path.join(glob.escape(base), "skills", "*"))):
         n = os.path.basename(p)
-        out.append({"id": "library:skill:" + n, "kind": "skill", "name": n, "summary": "in your library already", "tags": [], "roles": {}, "stack": [], "risk": "low", "source": "library", "installed": True})
+        d = skill_description(p)
+        out.append({"id": "library:skill:" + n, "kind": "skill", "name": n,
+                    "summary": "in your library: %s" % d if d else "in your library (its front matter gives no description: qargi skill check)",
+                    "tags": [], "roles": {}, "stack": [], "risk": "low", "source": "library", "installed": True})
     for p in sorted(glob.glob(os.path.join(glob.escape(base), "tools", "*.json"))):
         n = os.path.basename(p)[:-5]
-        out.append({"id": "library:tool:" + n, "kind": "mcp", "name": n, "summary": "in your library already", "tags": [], "roles": {}, "stack": [], "risk": "low", "source": "library", "installed": True})
+        out.append({"id": "library:tool:" + n, "kind": "mcp", "name": n, "summary": "tool pack in your library", "tags": [], "roles": {}, "stack": [], "risk": "low", "source": "library", "installed": True})
     return out
 
 

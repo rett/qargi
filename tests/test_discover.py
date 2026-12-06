@@ -126,6 +126,24 @@ class Search(Env):
         self.w(os.path.join(self.conf, "packs", "skills", "mine", "SKILL.md"), "x")
         self.assertIn("[installed]", self.q(["search", "mine"]).stdout)
 
+    def test_a_library_skill_shows_the_description_its_front_matter_gives(self):
+        """The description is read by the strict reader (lib/skill_meta.py): a quoted one with ': ' in it reads, a typed one does not, and
+        a control character fails it."""
+        skills = os.path.join(self.conf, "packs", "skills")
+        self.w(os.path.join(skills, "quoted", "SKILL.md"), '---\nname: quoted\ndescription: "Use for ledgers: totals and colours."\n---\nbody\n')
+        self.w(os.path.join(skills, "control", "SKILL.md"), '---\nname: control\ndescription: "Use for \\x1b[31m red."\n---\nbody\n')
+        self.w(os.path.join(skills, "typed", "SKILL.md"), "---\nname: typed\ndescription: true\n---\nbody\n")
+        self.w(os.path.join(skills, "body-only", "SKILL.md"), "# body-only\n\ndescription: only in the body\n")
+        r = self.q(["show", "library:skill:quoted"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("in your library: Use for ledgers: totals and colours.", r.stdout)
+        self.assertIn("library:skill:quoted", self.q(["search", "ledgers"]).stdout)
+        for n in ("typed", "body-only", "control"):
+            out = self.q(["show", "library:skill:" + n]).stdout
+            self.assertIn("gives no description", out, n)
+            self.assertNotIn("only in the body", out)
+            self.assertNotIn("\x1b", out)
+
 
 class Recommend(Env):
     def test_ranks_by_role_and_stack_and_leaves_out_what_the_role_has(self):
