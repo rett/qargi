@@ -60,6 +60,12 @@
       "name": "bubble-tea",
       "propose": "Go terminal UI with Bubble Tea, including terminal-console clients",
       "compatible_providers": ["any"]
+    },
+    {
+      "kind": "skill",
+      "name": "skill-authoring",
+      "propose": "a capability decided as author, a draft under .qargi-drafts/",
+      "compatible_providers": ["any"]
     }
   ]
 }

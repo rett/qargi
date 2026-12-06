@@ -21,6 +21,7 @@ packs/skills/release-docs-review/SKILL.md 249 # raised: inspect complete shared 
 packs/skills/review-findings/SKILL.md 215 # raised: require evidence-based cohesion review, supporting tests/docs/changelog, buildable boundaries, one patch per actual commit and independent source acceptance while retaining every finding obligation
 packs/skills/secrets-scan/SKILL.md 93
 packs/skills/shellcheck-gate/SKILL.md 358 # raised: two lines of guidance (a disable names the shellcheck version that introduced the code; the project's own lint severity wins); for the lead's review
+packs/skills/skill-authoring/SKILL.md 563
 provision/templates/base-system.md 89
 provision/templates/cloud-preamble.md 139
 roles/build/ROLE.md 135 # lowered: the role delegates check cadence to the contract
@@ -32,11 +33,15 @@ skills/qargi-flow/marshal.md 481 # raised: says to raise marshal.lease_minutes b
 skills/qargi-instances/SKILL.md 901 # raised: a profile may name a runtime, and agent for prints it as a fifth word when the project has extra runtimes (the runtime-per-profile work); for the lead's review
 skills/qargi-memory/SKILL.md 933
 skills/qargi-memory/curate.md 281
-skills/qargi-packs/SKILL.md 926 # raised: route opt-in member delivery to its canonical reference
-skills/qargi-packs/apply.md 1001 # raised: distinguish local rendering from gated member snapshots
+skills/qargi-packs/SKILL.md 1020 # raised: route opt-in member delivery to its canonical reference; raised: a Load on demand list of four lines routes the capability, research, authoring and update companions, and the argument hint names update, lint and packs outdated (62 words); raised: one sentence on the checkout rule, the exclude file, the inventory and the archive (32 words)
+skills/qargi-packs/apply.md 1118 # raised: distinguish local rendering from gated member snapshots; raised: the checkout rule, one clause on the exclude line of a link and one bullet on the inventory of packs check and --archive-unmanaged (117 words)
+skills/qargi-packs/authoring.md 460
+skills/qargi-packs/capability.md 485
 skills/qargi-packs/member-skills.md 643
+skills/qargi-packs/research.md 439
 skills/qargi-packs/seed.md 250
-skills/qargi-project/SKILL.md 976 # raised: clauses a lead needs, restored after the verify.environment line took them out: public repositories need no credential, where the team fields are listed and how to set them, the path of the context window answer (eighteen words); one line naming the answer lead.context_window (null derives the window from the model); for the lead's review; raised: one clause, models.extra_runtimes.local is stored only by provider enable --runtime (the runtime-per-profile work); raised: one line, project new|template --methodology plain and validate refusing a methodology that fails methodology check (15 words); for the lead's review; raised: one paragraph, qargi project id NAME makes or prints the immutable project id, and on several machines it is made on one and carried by export and import before the others run it (35 words); for the lead's review
+skills/qargi-packs/update.md 454
+skills/qargi-project/SKILL.md 1029 # raised: one questionnaire question, what the agents must be able to do that a plain checkout does not give them, each answer recorded with qargi capability need --source init (53 words; the capability work of 0.3.21); clauses a lead needs, restored after the verify.environment line took them out: public repositories need no credential, where the team fields are listed and how to set them, the path of the context window answer (eighteen words); one line naming the answer lead.context_window (null derives the window from the model); for the lead's review; raised: one clause, models.extra_runtimes.local is stored only by provider enable --runtime (the runtime-per-profile work); raised: one line, project new|template --methodology plain and validate refusing a methodology that fails methodology check (15 words); for the lead's review; raised: one paragraph, qargi project id NAME makes or prints the immutable project id, and on several machines it is made on one and carried by export and import before the others run it (35 words); for the lead's review
 skills/qargi-project/repository.md 206
 skills/qargi-providers/SKILL.md 837 # raised: a short section on provider enable|disable --runtime, the reads phrase the owner's words must carry and the reading review (the runtime-per-profile work); for the lead's review
 skills/qargi-providers/definition.md 810 # raised: one line under notes telling the author of a definition to list in lead_notes the topics about the lead's own session (38 words; asked for by the review of the lead runtime notes); pretty-print the complete JSON example with each nested value on its own line; one clause for dispatch.hidden_paths (the places a sandbox hides, what each class shows, a run there refused); the run_config clause names its baseline (settings in every run) beside the MCP servers (ten words); one clause each for dispatch.home, dispatch.run_config, dispatch.output.usage, resources.mcp.tool_lists and the {final_message} placeholder, the command-runtime fields the codex runtime brought; for the lead's review
