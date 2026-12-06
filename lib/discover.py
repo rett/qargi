@@ -1061,8 +1061,9 @@ def tool_draft(e, opts):
     """Write the draft tool record of an MCP-server entry here (never over another file: kept_draft, publish_new_draft) and print the command
     that imports it. A draft carries no vault_ids, no write_ok and every policy always_ask, whatever the entry says (of a catalog's allowlist
     it keeps the tool names): the owner adds a binding or raises a policy after the import, by an edit and a seal whose review shows the
-    change. For an online entry the command names it (--registry-entry ID --online), so the entry's identity goes with the draft to the
-    gate, whatever the edit."""
+    change. The draft is the owner's own file, so the command is an ordinary import that holds it to those rules: for a catalog entry
+    --draft, for an online entry --registry-entry ID --online, whose gate applies them too and reads the entry again, so its identity goes with
+    the draft whatever the edit."""
     inst = e.get("install") or {}
     name = inst.get("name") or e["name"]
     named = [k for k in (inst.get("tools") or {}) if isinstance(k, str)]
@@ -1070,7 +1071,7 @@ def tool_draft(e, opts):
     draft = json.dumps({"name": name, "url": inst.get("url", ""), "tools": {k: "always_ask" for k in named} or {"REPLACE_WITH_A_TOOL_NAME": "always_ask"}},
                        indent=2)
     compat = pick_compat(e, opts, asking=False) or "LIST"
-    command = " ".join(shlex.quote(w) for w in ["qargi", "tool", "import", path] + (["--registry-entry", e["id"], "--online"] if e.get("online") else [])
+    command = " ".join(shlex.quote(w) for w in ["qargi", "tool", "import", path] + (["--registry-entry", e["id"], "--online"] if e.get("online") else ["--draft"])
                        + (["--research", opts["research"]] if opts.get("research") else []) + ["--compatible", compat]
                        + (["--capability", opts["capability"]] if opts.get("capability") else []))
     kept = kept_draft(path, draft, command)
@@ -1084,7 +1085,8 @@ def tool_draft(e, opts):
     if e.get("online"):
         print("The endpoint is the origin the registry gives (a path it names is not kept: it may carry a credential); complete it from the "
               "server's own documentation.")
-    print("Edit it (%scredentials are vault ids, never secrets), then:" % ("the server's tool names; " if not named else ""))
+    print("Edit it (%sno vault_ids, no write_ok and no policy but always_ask yet: the import refuses a draft with one), then:"
+          % ("the server's tool names; " if not named else ""))
     print("  " + command)
     scope = opts.get("scope")
     if scope:

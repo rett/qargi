@@ -445,7 +445,9 @@ COMMANDS = {
                                 "local verify, the merge is refused (exit 1, code feature-merge-unverified, with the runs and the qargi local verify command for each) and nothing is changed; "
                                 "a run that is cleaned or whose directory is gone does not count. A BRANCH that adds or changes a path under .qargi-drafts/ since it parted from "
                                 "the target is refused (exit 1, code draft-not-mergeable, the paths named) and nothing is changed: a member's draft enters the library through "
-                                "qargi skill|tool import --from-run, and a branch that deletes the draft again merges. " + FLOW_UNREACHABLE_NOTE)),
+                                "qargi skill|tool import --from-run, and a branch that deletes the draft again merges. "
+                                "The merge as built is held to the same rule before the target moves: a merge whose tree adds or changes such a path against the target "
+                                "(a conflict resolved by hand with --resolved included) is refused the same way, nothing moved, and a kept resolution is named. " + FLOW_UNREACHABLE_NOTE)),
             "status": verb("Show the feature: commits ahead of develop and whether the whole suite passed at its head", [("NAME", "none")], [PROJECT_OPT],
                            desc=REMOTE_NOTE + " With declared gates a 'gates:' line lists each with its result at the last run. Flags worktrees outside the worktree root like list. When the whole-suite result is for an older head it says why (the commits on the branch since the run, a merge of a task branch or of develop named as such) and that the next step is qargi feature verify NAME."),
             "verify": verb("Run the project's whole test suite on the feature's head and record the result", [("NAME", "none")], [PROJECT_OPT, FLOW_UNREACHABLE_OPT, WAIVE_ENV_OPT, QUEUE_WAIT_OPT, PLAN, APPROVED],
@@ -463,7 +465,8 @@ COMMANDS = {
                                  "and the same command with --resolved applies exactly that merge. It is refused first (exit 1, nothing changed) while a run prepared against feature/NAME is open, and lists "
                                  "each one: prepared and not verified, verified and not applied, or applied and not merged. A run that was cleaned, discarded (local clean --discard), closed "
                                  "(local close --applied-by-am) or applied and merged is not open. A feature that adds or changes a path under .qargi-drafts/ since it parted from develop "
-                                 "is refused too (exit 1, code draft-not-mergeable), before the plan. "
+                                 "is refused too (exit 1, code draft-not-mergeable), before the plan, and so is a merge into develop whose tree adds one (a kept resolution of it included), "
+                                 "before anything is recorded, pushed or moved. "
                                  "The plan prints a proof line, 'proof line: [qargi-proof] v1 tree ...', which finish writes into the body of its merge into develop (the message is exactly five lines, whatever merge.log says), "
                                  "or 'proof line: none (the reason)' when the verify record is not one qargi stands behind (it names no tree, another tree than the head's, or another command or verify.environment); "
                                  "the plan token covers the line. CI runs only the fast tier for that push when .github/proof.py accepts a line that says run command and names a command listed in .github/proof-commands.txt, "
@@ -1010,6 +1013,8 @@ COMMANDS = {
                             PLAN, APPROVED, RESOLVED_OPT],
                            desc=("A release or hotfix branch that adds or changes a path under .qargi-drafts/ since it parted from master is refused (exit 1, code draft-not-mergeable), before the plan: "
                                  "a draft enters the library from its run (qargi skill|tool import --from-run), and merged into master it would ship pack content nobody approved as a pack. "
+                                 "Each merge it builds, into master and into the second target, is held to the same rule before anything is tagged, recorded, pushed or moved: "
+                                 "a merge whose tree adds such a path (a conflict resolved by hand with --resolved included) is refused the same way and the kept resolution is named. "
                                  "The plan names the merge destinations ('merge into: master ...', then the tag into develop or the open release) and whether it pushes ('push: yes, to origin/master, origin/develop and the tag', or 'push: no' when the repository has no origin). "
                                  "The plan lists the checks of the branch's pull request (gh pr checks: one line per check, pass, fail or pending) and refuses, without a token, while one fails or is pending, "
                                  "unless --ignore-checks WORDS is given; the plan token covers the words. A missing gh, no pull request or no checks is a warning in the plan, and the apply then refuses "
@@ -2189,7 +2194,9 @@ COMMANDS = {
                  "definitions (the cloud agents, deployments and environment as they are now, secrets removed), memories (every note of the "
                  "memory and reference stores), state (session tracker, audit log) and credentials (token files; only in an encrypted "
                  "archive). It asks what to include and for an optional password; with one, the whole archive is encrypted by gpg (AES-256) and "
-                 "the password never goes into a command line. It only reads: nothing is changed or deleted."),
+                 "the password never goes into a command line. It only reads, with one exception: the skill and tool library is read under its lock, and like every "
+                 "verb that takes that lock the export first completes or rolls back the transaction a stopped verb left, so the archive holds one published "
+                 "generation of each pack and never the library's lock, its .txn/ journal or a record's temporary file."),
         "scripts": ["transfer.py"],
         "usage": [],
         "opts": [opt("--project", "only these projects, comma separated (default: ask, or all)", "NAMES", "project"),
@@ -2206,7 +2213,9 @@ COMMANDS = {
                  "(also replace what differs) or replace (make it match the archive, removing the rest). It then prints the plan and writes "
                  "nothing until you confirm; replaced and removed items are saved under the state directory first. The archive is treated as "
                  "untrusted data: names and checksums are verified. Definitions are restored as files only (rebuild with provision). The origin of a pack record it brings is kept as written "
-                 "and marked restored: qargi skill|tool update and packs outdated --online contact it only once --set-origin confirms one. Memory "
+                 "and marked restored: qargi skill|tool update and packs outdated --online contact it only once --set-origin confirms one. The pack library is "
+                 "written under its lock, and its transaction (the lock, the intents and staged records of .txn/, a record's temporary file) is never restored: a note "
+                 "names what is left out. Memory "
                  "notes go to the stores named in the project's answers. An archive's project answers never add or change models.extensions, "
                  "models.extra_runtimes, models.run_options or models.accept_no_barrier (they take a plan token and an approval: qargi provider enable, disable, accept), nor the lead's answers ci.not_gates, "
                  "methodology_accepted, review.reject_trailers, backlog.archive and backlog.section (a member's project set is refused them too); an archive may keep or drop "
@@ -2339,7 +2348,8 @@ COMMANDS = {
 FROM_RUN_NOTE = ("With --from-run RUN and no SOURCE it takes a member's draft: --path .qargi-drafts/skills/NAME (a skill) or .qargi-drafts/tools/NAME.tool.json "
                  "(a tool, with the server's tool listing beside it as NAME.tools-list.json when the draft has one). The run must be in the lead's registry, verified, "
                  "and applied by qargi review apply with its apply record done (refused otherwise, exit 1, code draft-run-unverified naming the state: unregistered, "
-                 "unverified, unapplied, started, built, stale-generation when the series of the verified generation is not the one the apply built, moved when the "
+                 "unverified, unapplied, started, built, stale-generation when the series of the verified generation is not, byte for byte, the one the apply built "
+                 "(the apply record keeps its digest), moved when the "
                  "branch the apply made is no longer at its tip); the run's own applied file is never read. The draft is read from the tip the apply recorded, never "
                  "from a branch name or the member's clone: its listing is judged first (a symbolic link, a gitlink or another entry refuses it, import-tree-entry; "
                  "up to 100 files and 2 MB), and every file must lie inside the run's SCOPE (import-path-form otherwise). A tool draft with vault_ids, write_ok or a "
@@ -2357,7 +2367,11 @@ IMPORT_NOTE = ("SOURCE is an https URL of a git repository (userinfo, a query, a
                "directory (a file for a tool). It is acquired confined, from the one ref or commit: no checkout, no hook, no filter and no configuration of the host is used; a tree with a symbolic link, a gitlink "
                "or an oversize listing is refused before a blob is read. The origin (URL, ref, commit, path, tree) is recorded with the pack, outside its content hash, and what was fetched is the baseline "
                "that a later edit is a local fork of. The review, the plan token and the owner's words are those of any import: the plan changes with the name, the origin, the ref, the path, the commit, "
-               "the report and the content. A member's run is refused (member-lead-verb, exit 2) before anything is planned or fetched, on every runtime. ")
+               "the report and the content. A member's run is refused (member-lead-verb, exit 2) before anything is planned or fetched, on every runtime. "
+               "A member's draft is never read from a working copy: a SOURCE or --path with a .qargi-drafts component, or a local SOURCE in or at a run directory "
+               "that the lead's registry of runs names (a link to one too), is refused before anything is read (exit 1, code draft-live-source); take it in "
+               "with --from-run RUN. A skill with scripts planned with a research report (--research) that has a flag keeps the exact content acquired readable "
+               "at a private path the review names (STATE/packs/staged/TOKEN/NAME) until the plan is applied or expires; a new plan of the pack replaces it. ")
 # skill and tool share one set of verbs
 PACK_VERBS = {
     "new": verb("Create a pack from a template", [("NAME", "none")], [opt("--compatible", "the providers the pack works with: runtime or family names, comma separated, or any", "LIST")]),
@@ -2382,7 +2396,8 @@ PACK_VERBS = {
                     opt("--set-origin", "do not update: record that the pack comes from this https git URL, at --ref or --commit (and --path), and whether its content matches the tree fetched there", "URL"),
                     opt("--path", "with --set-origin: the subdirectory of the origin that holds the pack", "SUB"), PLAN_OUT_OPT, PLAN, APPROVED],
                    desc=("Fetches the pack's confirmed origin again (the confined acquisition of qargi skill import), prints what changed (a diff of the text files, scripts first; a review line that is new is marked) "
-                         "and a plan token that covers the old approval, the old origin, the new commit and content, the report and the replace intent. With --plan and --approved it replaces the pack as one "
+                         "and a plan token that covers the old approval, the old origin, the new commit and content, the report and the replace intent; a diff of more than 400 lines is "
+                         "not printed, and the new content is kept for reading in a private directory it names until the plan is applied or expires. With --plan and --approved it replaces the pack as one "
                          "transaction under the library's lock: the plan is made again from the library as it is, so an apply whose old approval moved is refused as plan-stale, and an interrupted one is completed "
                          "or rolled back by the next verb that takes the lock. Nothing is linked or rendered by it. When the origin holds the same commit and content it says so and plans nothing.\n"
                          "It refuses, before anything is fetched: a pack whose content differs from its approval (library-drift, library-unapproved); a pack with no origin to fetch (origin-none: created here, "
@@ -2441,7 +2456,9 @@ TOOL_VERBS["import"] = dict(PACK_VERBS["import"], opts=PACK_VERBS["import"]["opt
     TOOL_LIST,
     opt("--registry-entry", "the registry entry the draft FILE was written for (SOURCE:NAME, as qargi discover install prints it): the entry is read again "
         "and its server compared with the draft's endpoint", "ID", "entry"),
-    opt("--online", "with --registry-entry: let the import read the entry from its registry (research-online-needed without it)")],
+    opt("--online", "with --registry-entry: let the import read the entry from its registry (research-online-needed without it)"),
+    opt("--draft", "FILE is a tool draft (as qargi discover install prints it for a catalog entry): apply the draft rules, no vault_ids, no write_ok and "
+        "every policy always_ask, before any plan (draft-binding, draft-write-ok, draft-policy)")],
     desc=(IMPORT_NOTE + FROM_RUN_NOTE + " With --tool-list FILE a tool that the listing does not annotate readOnlyHint true, or does not name, may not be always_allow or auto unless "
           "the pack sets write_ok; a tool annotated destructiveHint true is reported. The sha256 of the listing and what it says of each tool of the "
           "pack are kept in the pack's record (tool_list) and are part of the content hash and of the plan token. qargi reads the file and never "

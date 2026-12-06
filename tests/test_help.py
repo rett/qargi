@@ -145,8 +145,10 @@ class Sync(unittest.TestCase):
         # an argument of systemd-run and no flag of `qargi doctor`; rolecard.py looks for the flag --plan in the command description to list the verbs that
         # take a plan on the lead's card, and parses none of it; review_check.py runs git mailsplit `--keep-cr` and git apply `--numstat` to read a
         # patch as git am does, arguments of git and no flags of `qargi review check`; discover.py prints the command that takes in the draft of an online
-        # server (tool import FILE --registry-entry ID --online) and parses no --registry-entry: that flag is described under tool import
-        passed_on = {("doctor.py", "--version"), ("rolecard.py", "--plan"), ("review_check.py", "--keep-cr"), ("review_check.py", "--numstat"), ("discover.py", "--registry-entry")}
+        # server (tool import FILE --registry-entry ID --online) and of a catalog entry (tool import FILE --draft) and parses no --registry-entry and no
+        # --draft: those flags are described under tool import
+        passed_on = {("doctor.py", "--version"), ("rolecard.py", "--plan"), ("review_check.py", "--keep-cr"), ("review_check.py", "--numstat"), ("discover.py", "--registry-entry"),
+                     ("discover.py", "--draft")}
         for s, documented in by_script.items():
             src = slurp(os.path.join(LIB, s))
             found = set()

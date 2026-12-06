@@ -12,7 +12,9 @@
 #
 #   packs.sh skill|tool new     NAME --compatible LIST
 #   packs.sh skill|tool import  SOURCE --compatible LIST [--name N] [--ref REF | --commit SHA] [--path SUB] [--research DIGEST|none] [--capability CAP]
-#                               [--plan TOKEN --approved "..."]   SOURCE: an https git URL or a local directory (a file for a tool), acquired confined (lib/packs_origin.py)
+#                               [--plan TOKEN --approved "..."]   SOURCE: an https git URL or a local directory (a file for a tool), acquired confined (lib/packs_origin.py);
+#                               a member's draft (a SOURCE or --path with a .qargi-drafts component, a SOURCE inside a run directory of the lead's registry) is refused
+#                               (draft-live-source): it comes in with --from-run. tool import FILE --draft applies the rules of a tool draft (discover install's)
 #   packs.sh tool import        FILE --registry-entry ID --online --compatible LIST [--research DIGEST|none] [--plan TOKEN --approved "..."]
 #                               a registry's MCP server as the draft discover install wrote: the entry read again, its server compared with the draft's
 #                               endpoint (scheme, host, port), the registry origin recorded (lib/packs_txn.py registry_gate)
@@ -112,7 +114,8 @@ done
 need_words() { [ -z "$APPROVED" ] || [ -n "${APPROVED//[[:space:]]/}" ] || usage_die "--approved needs the owner's words; blanks are none (nothing was changed)"; }
 need_words
 export PLAN_ARG ASKED
-[ -z "$DRAFT" ] || [ "${KIND:-}:${VERB:-}" = tool:lint ] || usage_die "--draft goes with qargi tool lint FILE"
+[ -z "$DRAFT" ] || { [ "${KIND:-}:${VERB:-}" = tool:lint ] || { [ "${KIND:-}:${VERB:-}" = tool:import ] && [ -z "$FROM_RUN" ]; }; } \
+  || usage_die "--draft goes with qargi tool lint FILE and qargi tool import FILE (a run draft always gets the draft rules)"
 if [ "$KIND:$VERB" = tool:lint ]; then
   # read only, and open to a member (the DONE of a tool draft's task): the review of the one file and, with --draft, the rules of a draft. It reads no
   # library, state or project, so it runs before anything of them is made
@@ -809,7 +812,7 @@ case "$VERB" in
     COMPAT=$(compat_need) || exit 1   # before anything is fetched: the declaration is part of what is approved
     txn import "$KIND" "$SRC" --compat "$COMPAT" ${NAME:+--name "$NAME"} ${REF:+--ref "$REF"} ${COMMIT:+--commit "$COMMIT"} ${SUBPATH:+--path "$SUBPATH"} \
       ${TOOL_LIST:+--tool-list-file "$TOOL_LIST"} ${RESEARCH:+--research "$RESEARCH"} ${CAPABILITY:+--capability "$CAPABILITY"} \
-      ${REGISTRY_ENTRY:+--registry-entry "$REGISTRY_ENTRY"} ${ONLINE:+--online}
+      ${REGISTRY_ENTRY:+--registry-entry "$REGISTRY_ENTRY"} ${ONLINE:+--online} ${DRAFT:+--draft}
     exit $?;;
   list)
     PRJ=${ARGS[0]:-}; ROL=${ARGS[1]:-}; lopts=()

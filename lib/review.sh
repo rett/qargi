@@ -926,11 +926,16 @@ case $verb in
     # the author of the applied commits: the lead's (answer git.author, else the repository's user.name/user.email), unless the answer review.keep_author
     # is true or neither identity exists; the committer is the one above. What the member wrote is recorded in the ref journal and the audit log.
     pick_author
+    # the series this apply applies, byte for byte: the sha256 of the lines "SHA256 of a patch" of the copy in $AP, in the order git am takes them (the copy is
+    # the saved generation's series, same_as_copy above). A take-in of a draft from the run (lib/packs_run_draft.py) compares it with the series of the current
+    # verified generation: a stable patch id ignores whitespace, so it cannot tell two generations apart whose bytes differ only there
+    series=$(set -o pipefail; for p in "${patches[@]}"; do sha256sum < "$p" | cut -c1-64 || exit 1; done | sha256sum | cut -c1-64) && [[ $series =~ ^[0-9a-f]{64}$ ]] \
+      || fail "could not read the digest of the patches in $AP: nothing was applied"
     # the apply record is made before the branch is, in the lead's state (made exclusively: a second apply of the run finds it)
     mkdir -p "$(dirname "$amark")"
     ( set -C; umask 077; jq -nc --arg run "$RUN" --arg src "$SRC" --arg b "$BRANCH" --arg base "$sha" --arg at "$(now)" \
-        --arg pid "$$" --arg ptoken "$(proc_token $$)" \
-        '{schema:1, run:$run, src:$src, branch:$b, base:$base, status:"started", steps:[], at:$at, pid:($pid|tonumber), ptoken:$ptoken}' > "$amark" ) 2>/dev/null \
+        --arg pid "$$" --arg ptoken "$(proc_token $$)" --arg series "$series" \
+        '{schema:1, run:$run, src:$src, branch:$b, base:$base, series:$series, status:"started", steps:[], at:$at, pid:($pid|tonumber), ptoken:$ptoken}' > "$amark" ) 2>/dev/null \
       || die "could not make the apply record $amark (is another apply of $RUN under way?): nothing was applied"
     WT=$(mktemp -d "$DA_STATE/apply-wt.$appid.XXXXXX")
     g worktree add -q -b "$BRANCH" "$WT" "$sha" 2>/dev/null || { rm -rf "$WT"; WT=''; rm -f "$amark" "$amark.lock"; die "could not make a temporary worktree for $BRANCH"; }

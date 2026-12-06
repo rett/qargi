@@ -150,6 +150,20 @@ $DA skill import "$R1" --from-run "$R1" --path .qargi-drafts/skills/demo --compa
 $DA skill import --from-run "$R1" --path .qargi-drafts/skills/demo --compatible any --name x >/dev/null 2>&1; [ $? = 2 ] && ok "--from-run takes no --name" || no "from-run with --name"
 $DA skill seal demo --from-run "$R1" >/dev/null 2>&1; [ $? = 2 ] && ok "--from-run goes with import only" || no "--from-run on seal"
 
+# --- an ordinary import never reads a member's draft from a working copy: refused draft-live-source, naming --from-run, before anything is read
+# (the rule: a SOURCE or --path with a .qargi-drafts component, or a local SOURCE in or at a run directory of the lead's registry, a link to one too)
+mkdir -p "$R1/clone/notes" "$T/own/.qargi-drafts/skills/demo"; printf '%b' "$SKILL_MD" > "$R1/clone/notes/SKILL.md"; printf '%b' "$SKILL_MD" > "$T/own/.qargi-drafts/skills/demo/SKILL.md"
+ln -s "$R1/clone/notes" "$T/notes-link"
+for c in "skill|$R1/clone/.qargi-drafts/skills/demo||drafts-path" "skill|$R1/clone|.qargi-drafts/skills/demo|drafts-path" "skill|$T/own/.qargi-drafts/skills/demo||drafts-path" \
+         "skill|https://forge.example/acme/app.git|.qargi-drafts/skills/demo|drafts-path" "skill|$R1/clone/notes||run-directory" "skill|$T/notes-link||run-directory" \
+         "skill|$R1/clone|notes|run-directory" "tool|$R2/clone/.qargi-drafts/tools/probe.tool.json||drafts-path"; do
+  IFS='|' read -r k s p want <<<"$c"
+  out=$($DA "$k" import "$s" ${p:+--path "$p"} --compatible any 2>&1); rc=$?
+  { [ $rc = 1 ] && grep -q "refused \[draft-live-source\] $k import: the source is a member's draft ($want)" <<<"$out" && grep -q 'next: .*--from-run RUN' <<<"$out" \
+    && [ "$(plans)" = 0 ] && [ -z "$(tok <<<"$out")" ]; } && ok "an ordinary $k import of $(basename "$s")${p:+ --path $p} is refused ($want), naming --from-run" || no "live draft $s $p: rc=$rc $out"
+done
+rm -rf "$R1/clone/notes" "$T/notes-link"
+
 # --- the state of the run: unverified, unapplied, started, built
 R0=$(prep raw '.qargi-drafts/skills/demo/**') || exit 1
 out=$(IMP skill "$R0" .qargi-drafts/skills/demo 2>&1); rc=$?
@@ -165,6 +179,11 @@ for st in started built; do
   out=$(IMP skill "$R1" .qargi-drafts/skills/demo 2>&1); rc=$?
   [ $rc = 1 ] && grep -q "\[draft-run-unverified\].*($st)" <<<"$out" && [ ! -e "$(lib_skill demo)" ] && ok "an apply record that says $st is refused" || no "$st: rc=$rc $out"
 done
+jq 'del(.series)' "$T/arec.keep" > "$T/arec.new" && cat "$T/arec.new" > "$(arec "$R1")"
+out=$(IMP skill "$R1" .qargi-drafts/skills/demo 2>&1); rc=$?
+[ $rc = 1 ] && grep -q '\[draft-run-unverified\].*(stale-generation)' <<<"$out" && [ ! -e "$(lib_skill demo)" ] \
+  && ok "an apply record that holds no digest of the series it applied names no generation (stale-generation)" || no "no series digest: rc=$rc $out"
+[[ $(jq -r .series "$T/arec.keep") =~ ^[0-9a-f]{64}$ ]] && ok "review apply records the digest of the series it applied" || no "apply record series: $(cat "$T/arec.keep")"
 cat "$T/arec.keep" > "$(arec "$R1")"
 
 # --- the generation and the branch
@@ -192,6 +211,17 @@ draft "$R5" && apply "$R5" || no "setup: the run with no SCOPE was not applied"
 out=$(IMP skill "$R5" .qargi-drafts/skills/demo 2>&1); rc=$?
 [ $rc = 1 ] && grep -q '\[import-path-form\].*(outside-scope)' <<<"$out" && grep -q 'records no SCOPE' <<<"$out" && [ "$(plans)" = 0 ] \
   && ok "a run whose task block records no SCOPE has no draft inside one (outside-scope)" || no "no scope: rc=$rc $out"
+
+# --- a verified series whose bytes differ from the applied one only in whitespace (the same stable patch ids) is another generation: the
+# saved copy stands for the generation a later attempt of the run verifies (the lifecycle refuses a changed OUT of the same attempt)
+sed -i 's/^+Follow the steps\.$/+Follow  the   steps./' "$p1"
+! cmp -s "$p1" "$T/patch.keep" && [ "$(git patch-id --stable < "$p1" | cut -d' ' -f1)" = "$(git patch-id --stable < "$T/patch.keep" | cut -d' ' -f1)" ] \
+  || no "setup: the whitespace edit of the saved patch changed no byte, or its stable patch id"
+out=$(IMP skill "$R1" .qargi-drafts/skills/demo 2>&1); rc=$?
+[ $rc = 1 ] && grep -q '\[draft-run-unverified\].*(stale-generation)' <<<"$out" && [ ! -e "$(lib_skill demo)" ] && [ -z "$(tok <<<"$out")" ] \
+  && ok "a verified series that differs from the applied one only in whitespace is refused (stale-generation), though its stable patch ids are the same" \
+  || no "whitespace generation: rc=$rc $out"
+cat "$T/patch.keep" > "$p1"
 
 # --- a valid skill draft, read from the recorded tip; a re-verify of the same series is the same draft
 $DA local verify "$R1" >/dev/null 2>&1 || no "setup: re-verify of the applied run"
