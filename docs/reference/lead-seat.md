@@ -853,6 +853,15 @@ placeholder and edits that file for no lead: every qargi verb that writes
 `<clone>/.git/info/exclude` is class `owner` (R51), and the broker writes nothing below a clone.
 Refusal: `not-assigned`, exit 77, from the gate for such a verb (R59 to R63).
 
+The verbs that change the pack library, that write the checkout's exclude file, and those of the capability and research records, by the class R51 gives them:
+
+| Class | Verbs | Why |
+| --- | --- | --- |
+| `owner` | `skill` and `tool` `new`, `import` (with `--from-run` or `--registry-entry` too), `seal`, `update` (with `--set-origin` too), `remove`, `link`, `unlink`, `enable` and `disable`; `skill accept` and `unaccept`; `packs seed`; `packs member-skills` with `--enable` or `--disable`; `discover install` | they write below `$CONF`: the pack library and its transaction, the links, the project's answers, the acceptances |
+| `owner` | `packs link` and `unlink`, `project link` and `unlink`, `agent add`, `rename`, `refresh` and `remove`, and the installer's project form | they write `<clone>/.git/info/exclude` (R99) and the clone's runtime files |
+| `lead-write` | `capability need`, `interpret`, `decide`, `brief` and `close`; `discover research`, `discover search` and `discover show` with `--online`; `packs outdated --online`; `packs check` with `--archive-unmanaged`; `packs apply` and `packs load` | they write below `$STATE`: the records of capabilities, research and origin checks, the archive of a checkout's files, a render, the verified copies of packs; the records are working records, not configuration, so they are not class `owner` |
+| `read` | `capability list` and `show`; `discover sources`, `search` and `show` without `--online`; `packs outdated` without `--online`; `packs check PROJECT`; `skill lint` and `tool lint`; `skill` and `tool` `list`, `show`, `effective` and `check` | they change nothing |
+
 **R100** (a hidden tracked copy is an intake item). Where the repository tracks a path that such a
 bind covers, the lead sees the bound file and not the tracked copy. The supervising layer lists
 every such path in `hidden_tracked` of the assignment, and the note carries the list unchanged
