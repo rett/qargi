@@ -149,4 +149,32 @@ if [ "$RC" = 0 ] && [ "$(j .kind)" = qargi-packs-outdated ] && [ "$(j 'has("verb
 PLAIN=$("$DA" packs outdated 2>&1)
 grep -q 'tokdemo' <<<"$PLAIN" && ok "and the text form of the same call is the report of the verb" || no "packs outdated text: $PLAIN"
 
+# --- 12. skill lint --json and packs check PROJECT --json print their own documents; with --target or --archive-unmanaged the wrapper still reads the call
+mkdir -p "$T/sk/lintok" "$T/sk/lintbad"
+printf -- '---\nname: lintok\ndescription: Use for demo documents when the user asks.\n---\n\n# lintok\n' >"$T/sk/lintok/SKILL.md"
+printf -- '---\nname: lintbad\ndescription: Load when: the user asks.\n---\n\n# lintbad\n' >"$T/sk/lintbad/SKILL.md"
+OUT=$("$DA" skill lint "$T/sk/lintok" --json 2>"$T/err"); RC=$?
+if [ "$RC" = 0 ] && [ "$(j .kind)" = qargi-skill-check ] && [ "$(j .ok)" = true ] && [ ! -s "$T/err" ] && $JK validate qargi-skill-check - <<<"$OUT" 2>"$T/v"; then
+  ok "skill lint --json: the document of kind qargi-skill-check alone on standard output, exit 0, nothing on standard error"; else no "skill lint --json (rc=$RC)"; echo "$OUT" | head -5; cat "$T/err" "$T/v"; fi
+OUT=$("$DA" skill lint "$T/sk/lintbad" --json 2>"$T/err"); RC=$?
+if [ "$RC" = 1 ] && [ "$(j .ok)" = false ] && [ "$(j '.findings[0].rule')" = plain-colon ] && grep -q 'qargi-refusal/1 .*skill-meta-invalid' "$T/err" && $JK validate qargi-skill-check - <<<"$OUT" 2>"$T/v"; then
+  ok "a finding that fails: the document says ok false, the refusal is on standard error, exit 1"; else no "skill lint --json, bad front matter (rc=$RC)"; echo "$OUT" | head -8; cat "$T/err" "$T/v"; fi
+TEXT=$("$DA" skill lint "$T/sk/lintbad" 2>/dev/null); RC=$?
+{ [ "$RC" = 1 ] && grep -q '^FAIL SKILL.md:3 \[plain-colon\]' <<<"$TEXT" && grep -q '^skill lintbad: 1 fail, 0 note$' <<<"$TEXT" && grep -q '^skill lint: fail$' <<<"$TEXT"; } \
+  && ok "and without --json the text form is as it was" || { no "skill lint text (rc=$RC)"; echo "$TEXT" | head -8; }
+OUT=$("$DA" tool lint "$T/sk/none.tool.json" --json 2>/dev/null)
+[ "$(j .verb)" = "tool lint" ] && ok "a lint verb that describes no --json of its own is still wrapped" || { no "tool lint --json"; echo "$OUT" | head -3; }
+
+mkdir -p "$T/co"; git init -q "$T/co"
+printf '{"repo": {"path": "%s"}, "models": {"provider": "claude-code"}}\n' "$T/co" >"$T/c/projects/proj.json"
+rm -rf "$T/s/render"
+OUT=$("$DA" packs check proj --json 2>"$T/err"); RC=$?
+if [ "$RC" = 0 ] && [ "$(j .kind)" = qargi-checkout-inventory ] && [ "$(j .project)" = proj ] && $JK validate qargi-checkout-inventory - <<<"$OUT" 2>"$T/v"; then
+  ok "packs check PROJECT --json: the inventory of the checkout, a document of kind qargi-checkout-inventory"; else no "packs check --json (rc=$RC)"; echo "$OUT" | head -5; cat "$T/err" "$T/v"; fi
+[ ! -e "$T/s/render" ] && ok "and the read made no render directory in the state" || no "packs check PROJECT made $T/s/render"
+OUT=$("$DA" packs check proj --archive-unmanaged --json 2>/dev/null); RC=$?
+[ "$(j .verb)" = "packs check" ] && [ "$(j 'has("items")')" = false ] && ok "--archive-unmanaged with --json is still the wrapper's: the plan, not the inventory" || { no "archive with --json"; echo "$OUT" | head -3; }
+OUT=$("$DA" packs check --target claude-code proj --json 2>/dev/null); RC=$?
+[ "$(j .verb)" = "packs check" ] && [ "$(j 'has("items")')" = false ] && [ "$(j .exit)" = "$RC" ] && ok "--target with --json is still the wrapper's: the render check, its exit status kept" || { no "target with --json (rc=$RC)"; echo "$OUT" | head -3; }
+
 exit "$fail"

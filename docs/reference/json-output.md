@@ -93,8 +93,8 @@ The forms of every kind, pinned and draft, with what each may write (`qargi help
 | `qargi-capability-list` | `capability list --json` | `qargi-setup` |
 | `qargi-research-report` | `discover research ID --json` | `qargi-setup` |
 | `qargi-packs-outdated` | `packs outdated --json` | `qargi-setup` |
-| `qargi-skill-check` | `skill lint DIR --json` | `qargi-setup` |
-| `qargi-checkout-inventory` | `packs check PROJECT --json` | `qargi-setup` |
+| `qargi-skill-check` | `skill lint DIR --json` | nothing |
+| `qargi-checkout-inventory` | `packs check PROJECT --json` | `qargi-setup`, `temp-file` |
 
 `qargi-setup` is on every form whose script loads `lib/lib.sh` without `DA_NOSETUP`, or runs the project load of the flow without `QARGI_DRY=1`: that is every form above but the `--no-write` ones, which set both, the refusal line, and the verbs that run natively in Python (`flow plan check`, `history`). A marshal handoff reads the shared records like a dry run does, from the cache this machine holds: it makes no lock file, no observation cache and no acceptance marks, so on a machine whose cache no `marshal status` has touched it leaves nothing behind but what the setup makes. That includes the packs library, which the render check of the packs in the note (`qargi packs check`) makes when it is missing, as any packs verb does.
 
@@ -163,8 +163,8 @@ The draft is not pinned: it has no fixtures, and its integer may be raised witho
 | `qargi-capability-list` | 1 | `capability list --json` (no verb prints it yet) | standard output |
 | `qargi-research-report` | 1 | `discover research ID --json` (no verb prints it yet) | standard output |
 | `qargi-packs-outdated` | 1 | `packs outdated --json` | standard output |
-| `qargi-skill-check` | 1 | `skill lint DIR --json` (no verb prints it yet) | standard output |
-| `qargi-checkout-inventory` | 1 | `packs check PROJECT --json` (no verb prints it yet) | standard output |
+| `qargi-skill-check` | 1 | `skill lint DIR --json` | standard output |
+| `qargi-checkout-inventory` | 1 | `packs check PROJECT --json` | standard output |
 
 Six draft kinds are registered ahead of the verbs of 0.3.21 that will print them, so that `qargi help json KIND` shows their fields before a verb does: `qargi-capability` and `qargi-capability-list` (the capabilities of a project), `qargi-research-report` (the signals of research on one candidate, with no text a source wrote), `qargi-packs-outdated` (the packs that are behind their origin), `qargi-skill-check` (the check of a skill's front matter) and `qargi-checkout-inventory` (what the runtimes read in a checkout). No verb of this build prints them, and like every draft they have no fixtures until they are pinned.
 

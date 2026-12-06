@@ -6,11 +6,9 @@
   "since": "0.3.21",
   "stream": "stdout",
   "verbs": ["skill lint DIR --json"],
-  "about": "The check of a skill directory by the one strict reader of its front matter, as `qargi skill lint DIR --name NAME --json` prints it. Registered ahead of its verb: no verb of this build prints it yet. `ok` is true when no finding fails; a key outside the portable subset is a `note`, not a failure. Each finding names its file, its line (null when it is about the whole file) and its rule; its `text` is qargi's sentence and is never parsed.",
+  "about": "The check of a skill directory by the one strict reader of its front matter, as `qargi skill lint DIR --name NAME --json` prints it, alone on standard output (the refusal skill-meta-invalid and the lines of the review, when one fails, go to standard error, and the exit status is that of the call without --json). `ok` is true when no finding fails; a key outside the portable subset is a `note`, not a failure. Each finding names its file, its line (null when it is about the whole file) and its rule; its `text` is qargi's sentence and is never parsed.",
   "writes": {
-    "skill lint DIR --json": [
-      {"target": "qargi-setup", "when": "the first load of qargi makes the directories and files of its setup that are missing, and the first run of a packs verb makes the packs library"}
-    ]
+    "skill lint DIR --json": []
   },
   "forms": {"ignore": ["--name"], "precedence": []},
   "document": {

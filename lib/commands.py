@@ -1329,6 +1329,7 @@ COMMANDS = {
                              examples=["qargi packs outdated", "qargi packs outdated acme --online"]),
             "check": verb("Check a render for drift, or list what the runtimes read in the checkout (read only)", [("PROJECT", "project")],
                           [TARGET, opt("--archive-unmanaged", "without --target: plan moving the untracked, unmanaged files of the listing to STATE/backups/checkout/PROJECT/DATE/ (what is tracked is never moved); with --plan and --approved move them and record the move"),
+                           opt("--json", "without --target and --archive-unmanaged: print the listing as one document of kind qargi-checkout-inventory on standard output (with either option the call is the render check or the archive plan, whose text and plan token --json wraps)"),
                            PLAN, APPROVED],
                           desc=("Without --target it prints the places the project's runtimes read in its checkout and what each file found there is (tracked, "
                                 "managed, accepted or unmanaged), reads only and exits 0, whether or not a runtime's skills claim is verified; a link that leads outside the checkout is reported and not followed. "
@@ -2409,7 +2410,8 @@ SKILL_VERBS["check"] = dict(PACK_VERBS["check"], desc=(
     "copy; for an edited copy or one of your own with that name, unlink it, qargi skill remove NAME, then qargi packs seed). The lines only report: they "
     "change nothing and do not change the exit status."))
 SKILL_VERBS["lint"] = verb("Check one skill directory: the strict reader of its front matter and the review (read only)", [("DIR", "dir")],
-    [opt("--name", "the pack name the skill is meant to have (default: the directory's name); the front matter's name must equal it", "NAME")],
+    [opt("--name", "the pack name the skill is meant to have (default: the directory's name); the front matter's name must equal it", "NAME"),
+     opt("--json", "print the findings of the strict reader as one document of kind qargi-skill-check, and nothing else, on standard output; the refusal and the lines of the review, when one fails, go to standard error, and the exit status is the same")],
     desc=("Prints the findings of the one strict reader of the front matter (lib/skill_meta.py: FAIL FILE:LINE [RULE] text, or NOTE for a key "
           "outside the portable set, then the counts), the refusal skill-meta-invalid for the first one that fails, then the review an import gives the "
           "directory (the front matter, the text policy, nested records, the files, scripts, URLs and network commands mentioned, secrets), and a last "

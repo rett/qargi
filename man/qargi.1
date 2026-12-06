@@ -1737,6 +1737,11 @@ Prints the findings of the one strict reader of the front matter (lib/skill_meta
 .BI "\-\-name " "NAME"
 the pack name the skill is meant to have (default: the directory's name); the front matter's name must equal it.
 .RE
+.RS
+.TP
+.B \-\-json
+print the findings of the strict reader as one document of kind qargi\-skill\-check, and nothing else, on standard output; the refusal and the lines of the review, when one fails, go to standard error, and the exit status is the same.
+.RE
 .RE
 .TP
 .B qargi tool
@@ -2154,6 +2159,11 @@ claude\-code renders for a local session; any eligible local session.render_targ
 .TP
 .B \-\-archive\-unmanaged
 without \-\-target: plan moving the untracked, unmanaged files of the listing to STATE/backups/checkout/PROJECT/DATE/ (what is tracked is never moved); with \-\-plan and \-\-approved move them and record the move.
+.RE
+.RS
+.TP
+.B \-\-json
+without \-\-target and \-\-archive\-unmanaged: print the listing as one document of kind qargi\-checkout\-inventory on standard output (with either option the call is the render check or the archive plan, whose text and plan token \-\-json wraps).
 .RE
 .RS
 .TP

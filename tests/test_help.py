@@ -240,7 +240,8 @@ class Render(unittest.TestCase):
             self.assertIn("--plan-out", flags(kind, "seal"))
         self.assertIn("--tool-list", flags("tool", "update"))
         self.assertLessEqual({"--online", "--json"}, flags("packs", "outdated"))
-        self.assertLessEqual({"--archive-unmanaged", "--plan", "--approved"}, flags("packs", "check"))
+        self.assertLessEqual({"--archive-unmanaged", "--plan", "--approved", "--json"}, flags("packs", "check"))
+        self.assertIn("--json", flags("skill", "lint"))       # the verbs that print a document of their own (lib/jsonplan.py leaves them the flag)
         for text, needles in ((H.show_command("skill", "update"), ("origin-none", "origin-unconfirmed", "library-local-fork", "member-lead-verb", "--set-origin URL")),
                               (H.show_command("packs", "outdated"), ("STATE/packs/origin-check.json", "packs-outdated", "local fork", "qargi-packs-outdated")),
                               (H.show_command("packs", "check"), ("STATE/backups/checkout/PROJECT/DATE/", "the lead's")),

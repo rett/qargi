@@ -19,7 +19,7 @@
    "kind": "qargi-checkout-inventory",
    "status": "draft",
    "schema": 1,
-   "sha256": "98cff39a47825620d512610062ad62a8ad8e2f226dccbab257af96e8ae7fdbe3",
+   "sha256": "5e887a069dc19ef8eebec46d2ecd2938598fde978dc3db4aa64f19c50ffdde23",
    "frozen": {}
   },
   {
@@ -118,7 +118,7 @@
    "kind": "qargi-skill-check",
    "status": "draft",
    "schema": 1,
-   "sha256": "dc44e96a4ae4bcb007304b1897afb20cdcdeb1113083507d967d14de6307f328",
+   "sha256": "50faeae3dbb20b0cd0d852e40881900261d9a7b5cc1887d361a5527e569f2fb7",
    "frozen": {}
   },
   {
