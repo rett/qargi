@@ -113,7 +113,9 @@ lib/packs_run_draft.py (the acquisition, the library transaction and the draft i
 (it writes the checkout's exclude file) and lib/packs_audit.py archive-plan|archive-apply (any verb starting with archive: they plan and move a checkout's
 unmanaged files) are refused by name, whether the file is there yet or not; packs_audit.py inventory reads and stays allowed, and so do `qargi skill lint`
 and `qargi tool lint`. `qargi packs check --archive-unmanaged` (the verb in front of packs_audit.py archive-plan|archive-apply; with a value, abbreviated down to --a,
-or any --archive... word) is refused, and so is packs check with a word the guard cannot read or through xargs, which could bring it; packs check without it
+or any --archive... word) is refused, and so is packs check with a word the guard cannot read or through xargs, which could bring it (a redirection and its
+file are no words qargi receives, unless an operator in the segment is quoted or escaped: `packs outdated demo < --online` and `packs check demo --json < "$f"`
+stay open, `packs outdated demo '<' --online` does not); packs check without it
 (--json too) only reads and stays allowed. packs_audit.py through xargs is refused whatever it is given (its verb could be store or archive-*).
 Marshal: the feature marshal (`qargi marshal`) is changed only by the lead. The guard refuses a member
   - the verbs that change it: qargi marshal claim|set|renew|release|take|takeover|finish|enable|disable, found like the skill verbs
@@ -5068,7 +5070,8 @@ def bash_skill_refusal(command, here, depth, outer=None, verbs=True):
                     return why
                 continue
             if i < len(toks) and prog not in ("cd", "pushd", "popd"):
-                why = skill_verb(prog, rest, via_xargs=any(os.path.basename(t) == "xargs" for t in toks[:i]), here=at, exe=toks[i]) if verbs else None
+                why = skill_verb(prog, rest, via_xargs=any(os.path.basename(t) == "xargs" for t in toks[:i]), here=at, exe=toks[i],
+                                 quoted_ops=quoted_operator(seg)) if verbs else None
                 if why:
                     return why
                 inner = shell_string(prog, rest) if depth < 3 else None
@@ -7086,20 +7089,29 @@ def own_named(prog, rest, script, here):
     return own_script(script, here)
 
 
-def skill_verb(prog, rest, via_xargs=False, here=".", exe=None):
+def quoted_operator(seg):
+    """True when the text of a segment may hold a redirection operator that is quoted or escaped, so that a word which reads as a redirection, and the word after
+    it, may be arguments the program receives: a blank-separated piece of the text with < or > and a quote or a backslash in it, or an ANSI-C or locale string
+    ($'..', $"..") anywhere (it may spell one). Fails closed: a quoted file name glued to its operator (<"$f") counts too."""
+    return "$'" in seg or '$"' in seg or any(("<" in c or ">" in c) and re.search(r"['\"\\]", c) for c in seg.split())
+
+
+def skill_verb(prog, rest, via_xargs=False, here=".", exe=None, quoted_ops=True):
     """The reason a qargi command (or the script behind it, run directly) is a verb that changes a skill, or None. via_xargs: xargs
     stands before the program, so its arguments come from standard input, where --write could be. here: the directory the command runs
     in, and exe: the word that names the program, for the scripts that are only the tool's own (OWN_ONLY). The words are read twice: as they are
     (a quoted '>' that reads as a redirection is an argument) and without the redirections (the shell takes them out, so a redirection written after
     the program or the area word hides no verb); the command is refused when either reading is a refused one."""
-    why = skill_verb_reading(prog, rest, via_xargs, here, exe, None, False)
+    why = skill_verb_reading(prog, rest, via_xargs, here, exe, None, False, quoted_ops)
     if not why and any(is_redirection(t) and not quoted_string(t) for t in rest):
-        why = skill_verb_reading(prog, rest, via_xargs, here, exe, None, True)
+        why = skill_verb_reading(prog, rest, via_xargs, here, exe, None, True, quoted_ops)
     return coded(why, "member-lead-verb") if why else None
 
 
-def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip):
-    """skill_verb for one reading of the words: strip True reads the words that name the area and the verb without the redirections and their targets."""
+def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=True):
+    """skill_verb for one reading of the words: strip True reads the words that name the area and the verb without the redirections and their targets. quoted_ops
+    False says no operator of the segment is quoted or escaped (quoted_operator), so the options that open a verb to outside hosts or to the archive (--online,
+    --archive-unmanaged, a word the guard cannot read) are looked for in the words the script receives, without the redirections and their files."""
     # a ) with no ( in a word closes a substitution or group whose start the plain split cut off (`printf -v x 'b[%s(true; qargi upgrade)]' $`
     # runs `qargi upgrade` in an arithmetic subscript): the command ends there, so the verb is read without it
     cut = [t.split(")")[0] if ")" in t and "(" not in t else t for t in rest]
@@ -7108,7 +7120,7 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip):
     if prog not in SCRIPTS and at is None:               # also a script a shell runs, or sources into itself (`. install.sh` runs it as `sh install.sh` does)
         for k in scripts_of(prog, cut):                  # past the interpreter's options and their values (python3 -X dev, bash -o errexit); each word that may be it
             tick()
-            why = skill_verb_reading(prog, rest, via_xargs, here, exe, k, strip)
+            why = skill_verb_reading(prog, rest, via_xargs, here, exe, k, strip, quoted_ops)
             if why:
                 return why
         return None
@@ -7117,7 +7129,9 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip):
         name, script, words = os.path.basename(cut[k]), cut[k], [t for t in (without_redirections(cut[k + 1:]) if strip else cut[k + 1:]) if not t.startswith("-")]
     if name in OWN_ONLY and not own_named(prog, cut, script, here):
         return None
-    argv = cut if prog in SCRIPTS else cut[k + 1:]       # the words the script is given, options too
+    argv = cut if prog in SCRIPTS else cut[k + 1:]       # the words the script is given, options too: with no quoted operator, without the redirections
+    if not quoted_ops:                                   # (`< --online` reads a file of that name, `< "$f"` names none); with one, a word read as a redirection may be an argument
+        argv = without_redirections(argv)
     online = next((t for t in argv if online_word(t)), None)
     if online:                                           # --online lets a verb reach outside hosts (research, a registry, an origin): the lead's, audited, in any verb
         return OwnReason("%s with %s reaches outside hosts (research, a registry or a pack's origin), which is the lead's to do; run the verb without it, which reads the "

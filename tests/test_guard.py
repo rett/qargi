@@ -2238,6 +2238,17 @@ class Capabilities(HookCase):
             res = self.call("Grep", {"pattern": "x", "path": path})
             self.assertEqual(res.returncode, 0, (path, res.stderr))
 
+    def test_a_redirection_is_no_argument_of_the_online_and_archive_checks(self):
+        """The shell takes a redirection and its file out of the words before qargi sees them: `< --online` reads a file named --online, and `< "$input"` names no
+        argument. A quoted or escaped operator is a word qargi receives, and so is the word after it; an option after a real redirection is an argument."""
+        self.allowed(['input=/dev/null; qargi packs check demo --json < "$input"', "qargi packs outdated demo < --online", "qargi packs check demo < --archive-unmanaged",
+                      "qargi packs outdated demo > $OUT/x.txt", "qargi packs check demo --json 2>/dev/null > out.json", "qargi discover show x < --online",
+                      "qargi packs outdated demo <--online", "bash -c 'qargi packs outdated demo < --online'", 'qargi packs check demo --json < "$input" > o.json'])
+        self.refused(["qargi packs outdated demo '<' --online", 'qargi packs outdated demo "<" --online', "qargi packs outdated demo \\< --online",
+                      "qargi packs check demo '<' --archive-unmanaged", "qargi packs outdated demo < x --online", "qargi packs check demo < x --archive-unmanaged",
+                      "qargi packs outdated demo 2>/dev/null --online", "qargi packs check demo < x $OPT", "qargi packs outdated demo '>' --onl",
+                      "qargi packs outdated demo $'<' --online", "qargi packs check demo '<x' --archive-unmanaged"])
+
 
 class Marshal(HookCase):
     """The feature marshal is changed only by the lead: its records under $DA_STATE/features are protected, the verbs that
