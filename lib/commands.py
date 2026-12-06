@@ -2094,6 +2094,9 @@ COMMANDS = {
                              opt("--online", "ask an online ID's source for its entry; an install of an online ID needs it (research-online-needed)"),
                              opt("--research", "the stored research report that goes with the import (its full digest), or none; a report of another "
                                  "entry is refused (research-entry-mismatch) before anything is planned or written", "DIGEST"),
+                             opt("--capability", "the capability this serves (an id of qargi capability list, as capability decide --action install "
+                                 "prints it): a skill's import writes it into its audit line, where qargi capability close finds the pack, and an MCP "
+                                 "server's draft prints it in the tool import command; refused (exit 2) for a package or an agent tool", "CAP"),
                              opt("--compatible", "the providers the pack works with (default: the catalog entry's, else asked)", "LIST")],
                             desc="Interactive: it asks at the terminal, and your answers are the recorded approvals.",
                             examples=["qargi discover install skill-pdf --project acme --role write"]),
