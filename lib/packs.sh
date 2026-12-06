@@ -209,12 +209,6 @@ lib_lock() {
   flock 7 || fail "cannot lock $PACKS/.lock"
   python3 -I "$TXNPY" recover --held --packs "$PACKS" --state "$DA_STATE" --conf "$DA_CONF" || exit $?
 }
-# lock_ok FD PATH: the lock opened on FD (for appending: an open never truncates it) is a regular file of this user with one name, else the verb ends
-lock_ok() {
-  local st; st=$(stat -L -c '%F|%u|%h' "/proc/self/fd/$1" 2>/dev/null) || fail "cannot read the lock $2; nothing was done"
-  case $st in "regular file|$(id -u)|1"|"regular empty file|$(id -u)|1") ;;
-    *) fail "the lock $2 is not a regular file of this user with one name; nothing was done";; esac
-}
 phash() { python3 -I "$CHECKPY" hash "$1"; }   # the content hash of a library pack, as its record binds it (lib/packs_check.py)
 
 # The provider of a project serves a verb only when its descriptor says so (lib/provider.py layout, require-skills): a null layout

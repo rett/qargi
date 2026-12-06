@@ -944,6 +944,19 @@ cp $JU/d.json $T/before.json
 msg=$(ju $JU/d.json '.n = ' 2>&1); rc=$?
 { [ $rc != 0 ] && grep -q 'could not update' <<<"$msg" && cmp -s $T/before.json $JU/d.json && [ -z "$(leftover $JU)" ]; } && vok "write: json_update whose jq fails says so, leaves the file as it was and no temporary file" \
   || vno "write: json_update with a failing jq (rc=$rc, left: $(leftover $JU))" "$msg"
+# its lock is opened without truncation and must be a regular file of this user with one name: a lock that is a second name of another file (a hard link)
+# or a symbolic link is refused, and neither that file nor FILE changes
+echo keep > $JU/other; ln -f $JU/other $JU/d.json.lock
+msg=$(ju $JU/d.json '.n = 4' 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "the lock $JU/d.json.lock is not a regular file of this user with one name" <<<"$msg" && [ "$(cat $JU/other)" = keep ] && cmp -s $T/before.json $JU/d.json; } \
+  && vok "write: json_update refuses a lock file with a second name (a hard link) and truncates neither it nor the file" || vno "write: json_update hard-linked lock (rc=$rc, other: $(cat $JU/other))" "$msg"
+rm -f $JU/d.json.lock; ln -s $JU/other $JU/d.json.lock
+msg=$(ju $JU/d.json '.n = 4' 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "the lock $JU/d.json.lock is a symbolic link" <<<"$msg" && [ "$(cat $JU/other)" = keep ] && cmp -s $T/before.json $JU/d.json; } \
+  && vok "write: json_update refuses a lock that is a symbolic link and writes nothing through it" || vno "write: json_update symlinked lock (rc=$rc, other: $(cat $JU/other))" "$msg"
+rm -f $JU/d.json.lock; echo held > $JU/d.json.lock
+msg=$(ju $JU/d.json '.n = 5' 2>&1); rc=$?
+{ [ $rc = 0 ] && [ "$(jq .n $JU/d.json)" = 5 ] && [ "$(cat $JU/d.json.lock)" = held ]; } && vok "write: json_update takes an existing lock file as it is, without truncating it" || vno "write: json_update existing lock (rc=$rc): $(cat $JU/d.json.lock)" "$msg"
 # a file that is a symbolic link (answers kept as a template elsewhere): the write replaces the link itself, the named entry, as the rename always did, and
 # the file it pointed at stays byte for byte
 echo "$base" | jq '.project = "wl"' > $T/wl.json

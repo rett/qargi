@@ -861,15 +861,25 @@ need_asked() {
   [ -n "${ASKED:-}" ] || die "cloud verbs need --asked \"<the user's request that names this cloud instance>\"; cloud is never chosen automatically"
 }
 
+# lock_ok FD PATH: the lock opened on FD (for appending: an open never truncates it) is a regular file of this user with one name, else the verb ends
+lock_ok() {
+  local st; st=$(stat -L -c '%F|%u|%h' "/proc/self/fd/$1" 2>/dev/null) || fail "cannot read the lock $2; nothing was done"
+  case $st in "regular file|$(id -u)|1"|"regular empty file|$(id -u)|1") ;;
+    *) fail "the lock $2 is not a regular file of this user with one name; nothing was done";; esac
+}
 # json_update FILE JQ_FILTER [jq args...]: atomic, locked in-place update. Under the lock FILE.lock, jq's whole output is taken and written by the checked
 # writer (lib/packs_render.py write_whole): a temporary file .qargi-*.tmp in the directory of FILE, written, synced and given the owner, group, mode and
 # extended attributes (the access ACL among them) of FILE, then renamed over the name FILE, the name the lock is taken for: a symbolic link there is
 # replaced, never written through. A step that fails (the lock, jq, the write) says so and leaves FILE as it was and no temporary file; the status is then
-# not 0.
+# not 0. The lock is opened for appending, so the open never truncates it, and it must be a regular file of this user with one name (lock_ok): a
+# symbolic link there, or a second name of another file, is refused before anything is written.
 json_update() {
   dry_stop json_update
   local file=$1 filter=$2; shift 2
   (
+    [ ! -L "$file.lock" ] || fail "the lock $file.lock is a symbolic link; $file is as it was"
+    exec 9>>"$file.lock" || fail "could not open the lock $file.lock; $file is as it was"
+    lock_ok 9 "$file.lock"
     flock 9 || { echo "qargi: could not take the lock $file.lock; $file is as it was" >&2; exit 1; }
     python3 -I -c 'import os, subprocess, sys
 sys.path.insert(0, sys.argv[1])
@@ -885,7 +895,7 @@ try:
     PR.write_whole(f, r.stdout, None if os.path.exists(f) else 0o600)
 except OSError as e:
     sys.exit("qargi: could not write %s (%s): it is as it was" % (f, e.strerror or e))' "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" "$file" "$filter" "$@"
-  ) 9> "$file.lock"
+  )
 }
 
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
