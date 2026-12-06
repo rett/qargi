@@ -45,9 +45,9 @@ made against (or the publication had begun), back otherwise, and writes the pend
   packs_txn.py recover [--held] [OPTIONS]
   packs_txn.py seed-one NAME SHIPPED_DIR --compat JSON --source TEXT --version V --hash H [--held] [OPTIONS]
   packs_txn.py hash PATH --compat JSON          the content hash a new approval of the pack at PATH (no record) stores: the executable files bound
-  packs_txn.py snapshot KIND NAME DEST --verb VERB [OPTIONS]
-                                                a private copy of the pack in DEST, read once, whose recorded approval is present and matches it
-                                                and whose review passes; exit 1 (library-unapproved, library-drift, or the review) otherwise
+  packs_txn.py snapshot KIND NAME --verb VERB [OPTIONS]
+                                                the verified generation of the pack (cmd_snapshot): its path on standard output; exit 1
+                                                (library-unapproved, library-drift, or the review) otherwise
   OPTIONS: --packs DIR --state DIR [--conf DIR] [--plan TOKEN] [--approved WORDS] [--asked WORDS] [--plan-out FILE]
 
 The mutating and online verbs refuse a member's run (member-lead-verb) before anything is read, planned or fetched."""
@@ -1045,8 +1045,10 @@ def take_copy(lib, kind, name, where, verb):
     side of an update is reviewed and compared from it, never from the live library."""
     p = lib.item(kind, name)
     copy = os.path.join(where, name) if kind == "skill" else os.path.join(where, name + ".json")
+    if not os.path.lexists(C.record_of(p)):
+        refuse("library-unapproved", [("verb", verb), ("name", name)], verb)
     try:
-        why = plain_copy(p, copy) or plain_copy_record(C.record_of(p), C.record_of(copy))
+        why = plain_copy(p, copy, file_mode=0o644 if kind == "tool" else None) or plain_copy_record(C.record_of(p), C.record_of(copy))
     except OSError as e:
         why = e.strerror or str(e)
     if why:
@@ -1451,37 +1453,67 @@ def cmd_recover(o):
     return 0
 
 
+def verified_root(lib):
+    """STATE/packs/verified: the private directory the verified generations of the delivery paths live in."""
+    root = os.path.join(lib.state, "packs", "verified")
+    os.makedirs(root, mode=0o700, exist_ok=True)
+    st = os.lstat(root)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) & 0o077:
+        fail("%s is not a private directory of this user; nothing is delivered from it" % esc(root))
+    return root
+
+
+def generation_ok(final, kind, name, want):
+    """True when the directory final holds exactly the pack (and its record) whose approval is want, matching it, with a passing review."""
+    try:
+        st = os.lstat(final)
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) & 0o077:
+            return False
+        names = sorted(os.listdir(final))
+    except OSError:
+        return False
+    copy = os.path.join(final, name) if kind == "skill" else os.path.join(final, name + ".json")
+    if names != ([name] if kind == "skill" else sorted([name + ".json", name + ".pack.json"])) or os.path.islink(copy):
+        return False
+    return C.approved_of(copy) == want and C.content_hash(copy) == want and C.review(kind, copy, name=name)[1] == 0
+
+
 def cmd_snapshot(o):
-    """A private copy of the pack, read once, verified (a present approval that matches, a passing review): what the cloud render and
-    `packs load` deliver, so that a change of the library after the check reaches nothing."""
-    kind, name, dest = o.args
+    """The verified generation of a pack: a copy read once into scratch storage of this verb, whose approval is present and matches it and
+    whose review passes, then (and only then) published as STATE/packs/verified/KIND-NAME-APPROVAL, which the cloud render copies from and
+    `packs load` points at; its path is printed. A change of the library after the check reaches nothing, and a copy that fails is
+    discarded. A generation that is there already is used only when it verifies again; others of the pack older than a week are removed."""
+    kind, name = o.args
     verb = o.verb or "packs render"
     lib = o.lib()
     p = lib.item(kind, name)
     if not os.path.lexists(p):
         fail("attached pack %s:%s is not in the library" % (kind, name))
-    copy = os.path.join(dest, name) if kind == "skill" else os.path.join(dest, name + ".json")
-    try:
-        why = plain_copy(p, copy)
-    except OSError as e:
-        why = e.strerror or str(e)
-    if why is None:
-        lr = C.record_of(p)
-        try:
-            why = plain_copy_record(lr, C.record_of(copy))
-        except FileNotFoundError:
-            refuse("library-unapproved", [("verb", verb), ("name", name)], verb)
-        except OSError as e:
-            why = e.strerror or str(e)
-    if why:
-        fail("pack %s:%s is not what was approved (it holds %s); it is not delivered" % (kind, name, why))
-    want = C.approved_of(copy)
-    if not want:
-        refuse("library-unapproved", [("verb", verb), ("name", name)], verb)
-    if C.content_hash(copy) != want:
-        refuse("library-drift", [("verb", verb), ("name", name)], verb)
+    root = verified_root(lib)
+    scratch = tempfile.mkdtemp(prefix=".scratch.", dir=root)
+    o.cleanup.append(scratch)
+    copy, _, want = take_copy(lib, kind, name, scratch, verb)
     if C.review(kind, copy, name=name)[1]:
         fail("attached pack %s:%s fails its review (qargi %s show %s); it is not delivered" % (kind, name, kind, name))
+    final = os.path.join(root, "%s-%s-%s" % (kind, name, want))
+    if os.path.lexists(final) and not generation_ok(final, kind, name, want):
+        if os.path.isdir(final) and not os.path.islink(final):
+            shutil.rmtree(final)
+        else:
+            os.unlink(final)
+    if not os.path.lexists(final):
+        os.chmod(scratch, 0o700)
+        os.rename(scratch, final)
+    cutoff = time.time() - STAGED_DAYS * 86400
+    for n in os.listdir(root):
+        q = os.path.join(root, n)
+        if n.startswith("%s-%s-" % (kind, name)) and q != final:
+            try:
+                if os.lstat(q).st_mtime < cutoff:
+                    shutil.rmtree(q, ignore_errors=True)
+            except OSError:
+                pass
+    say(final)
     return 0
 
 
@@ -1661,8 +1693,19 @@ class Opts:
         return Library(self.packs, self.state, self.conf)
 
 
+def _verb_of(argv):
+    """The verb a refusal names, before the arguments are judged."""
+    kind = argv[1] if len(argv) > 1 and argv[1] in ("skill", "tool") else None
+    if argv[0] in ("import", "seal", "update", "new") and kind:
+        return "%s %s" % (kind, argv[0])
+    if argv[0] == "snapshot":
+        i = argv.index("--verb") if "--verb" in argv else -1
+        return argv[i + 1] if 0 <= i < len(argv) - 1 and refusal.VERB_RE.fullmatch(argv[i + 1] or "") else "packs render"
+    return {"seed-one": "packs seed", "recover": "packs recover"}.get(argv[0], "packs " + argv[0])
+
+
 VERBS = {"import": (cmd_import, 2), "seal": (cmd_seal, 2), "update": (cmd_update, 2), "new": (cmd_new, 2), "outdated": (cmd_outdated, 0),
-         "recover": (cmd_recover, 0), "seed-one": (cmd_seed_one, 2), "hash": (cmd_hash, 1), "snapshot": (cmd_snapshot, 3)}
+         "recover": (cmd_recover, 0), "seed-one": (cmd_seed_one, 2), "hash": (cmd_hash, 1), "snapshot": (cmd_snapshot, 2)}
 
 
 def main(argv=None):
@@ -1673,6 +1716,8 @@ def main(argv=None):
     fn, n = VERBS[argv[0]]
     o = None
     try:
+        if argv[0] not in ("outdated", "hash"):  # a member's run is refused before the arguments are read (outdated checks --online itself)
+            require_lead(_verb_of(argv))
         o = Opts(argv[1:])
         if len(o.args) != n:
             fail("%s takes %d argument(s)" % (argv[0], n), 2)

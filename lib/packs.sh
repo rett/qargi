@@ -149,7 +149,7 @@ member_refuse() {
 case $KIND:$VERB in
   skill:new|tool:new|skill:import|tool:import|skill:seal|tool:seal|skill:update|tool:update|skill:link|tool:link|skill:unlink|tool:unlink) member_refuse;;
   skill:remove|tool:remove|skill:enable|tool:enable|skill:disable|tool:disable|skill:accept|skill:unaccept) member_refuse;;
-  packs:seed|packs:apply|packs:link|packs:unlink) member_refuse;;
+  packs:seed|packs:apply|packs:link|packs:unlink|packs:render|packs:load) member_refuse;;
   packs:check) [ -z "$ARCHIVE" ] || member_refuse;;
   packs:outdated) [ -z "$ONLINE" ] || member_refuse;;
 esac
@@ -552,12 +552,11 @@ if [ "$KIND" = packs ]; then
       PRJ=${ARGS[0]:-}; ROL=${ARGS[1]:-}; OUT=${ARGS[2]:-}; [ -n "$OUT" ] || usage_die "render needs PROJECT ROLE OUTDIR"
       rm -rf "$OUT"; mkdir -p "$OUT/skills"; : > "$OUT/custom_skills.txt"; echo '[]' > "$OUT/mcp.json"
       compat_filter "$PRJ" "$ROL" cloud; skip_say "note: " >&2   # the cloud render is for the project's cloud provider
-      # each pack is rendered from a private copy read once, whose approval is present and matches and whose review passes (packs_txn.py snapshot):
-      # a change of the library after the check reaches nothing
-      SNAP=$(mktemp -d) || fail "cannot make a private directory for the render"; trap 'rm -rf "$SNAP"' EXIT
+      # each pack is rendered from its verified generation (packs_txn.py snapshot: a copy read once, whose approval is present and matches and
+      # whose review passes, published only then): a change of the library after the check reaches nothing
       for e in ${CP_OK[@]+"${CP_OK[@]}"}; do
         k=${e%%:*}; n=${e#*:}
-        python3 -I "$TXNPY" snapshot "$k" "$n" "$SNAP" --packs "$PACKS" --state "$DA_STATE" --verb "packs render" || exit $?
+        SNAP=$(python3 -I "$TXNPY" snapshot "$k" "$n" --packs "$PACKS" --state "$DA_STATE" --verb "packs render") || exit $?
         if [ "$k" = skill ]; then cp -r "$SNAP/$n" "$OUT/skills/$n"; rm -f "$OUT/skills/$n/.pack.json"; echo "$n" >> "$OUT/custom_skills.txt"
         else jq -c --slurpfile t "$SNAP/$n.json" '. + $t' "$OUT/mcp.json" > "$OUT/mcp.json.tmp" && mv "$OUT/mcp.json.tmp" "$OUT/mcp.json"; fi
       done
@@ -665,15 +664,17 @@ if [ "$KIND" = packs ]; then
       done
       exit 0;;
     load)
-      # Read-only and evaluated from the links when called: the index of what the role has enabled, or one pack's text and
-      # the library path of its files. Refuses what render refuses (a pack that fails its review or changed since approved).
+      # Evaluated from the links when called: the index of what the role has enabled, or one pack's text and the path of its files in the
+      # pack's verified generation (STATE/packs/verified). Refuses what render refuses (a pack that fails its review or changed since
+      # approved), and a member's run.
       PRJ=${PROJECT:-$(pymod help infer)}; ROL=$ROLE; LN=${ARGS[0]:-}
       [ -n "$PRJ" ] || usage_die "load: name the project with --project P (none was inferred from here)"
       valid_role "$ROL" || usage_die "load: --role is one of: $DA_ROLES"
-      LSNAP=$(mktemp -d) || fail "cannot make a private directory for the load"; trap 'rm -rf "$LSNAP"' EXIT
-      vet() { # kind name -> ends the verb unless the pack is sound; sets P (its library path) and S (the verified private copy its text is read from)
-        P=$(item_path "$1" "$2"); S=$LSNAP/$2; [ "$1" = skill ] || S=$LSNAP/$2.json
-        python3 -I "$TXNPY" snapshot "$1" "$2" "$LSNAP" --packs "$PACKS" --state "$DA_STATE" --verb "packs load" || exit $?
+      vet() { # kind name -> ends the verb unless the pack is sound; sets S, the pack in its verified generation (packs_txn.py snapshot), which the
+        # text is read from and the consumer is pointed at: it outlives this command, and an edit of the library does not reach it
+        local g
+        g=$(python3 -I "$TXNPY" snapshot "$1" "$2" --packs "$PACKS" --state "$DA_STATE" --verb "packs load") || exit $?
+        S=$g/$2; [ "$1" = skill ] || S=$g/$2.json
       }
       if [ -z "$LN" ]; then
         echo "enabled for $PRJ/$ROL (qargi packs load NAME --role $ROL --project $PRJ prints one):"
@@ -695,16 +696,17 @@ if [ "$KIND" = packs ]; then
       fi
       k=${e%%:*}; vet "$k" "$LN"
       if [ "$k" = skill ]; then
-        echo "== skill $LN (approved library content; files beside it: $P)"; cat "$S/SKILL.md"
+        echo "== skill $LN (approved library content; files beside it: $S)"; cat "$S/SKILL.md"
         others=$(cd "$S" && find . -type f ! -path ./.pack.json ! -name SKILL.md | sed 's#^\./#  #' | sort)
-        [ -z "$others" ] || { echo; echo "== other files of $LN, relative to $P"; echo "$others"; }
+        [ -z "$others" ] || { echo; echo "== other files of $LN, relative to $S"; echo "$others"; }
       else echo "== tool $LN (MCP server definition)"; cat "$S"; fi
       exit 0;;
     apply)
       INST=${ARGS[0]:-}; need_asked; ant_ok
       i=$(inst_get "$INST") || exit 1; [ "$(jq -r .location <<<"$i")" = cloud ] || die "apply is for cloud instances"
       split_instance "$INST"; aid=$(jq -r .agent.id <<<"$i"); did=$(jq -r .deployment_id <<<"$i")
-      W=$DA_STATE/packs/$INST; rm -rf "$W/out" "$W/apply"; mkdir -p "$W"
+      # rendered, hashed and uploaded from a directory of this invocation alone: another apply cannot replace what this one approved
+      W=$(mktemp -d) || fail "cannot make a private directory for the apply"; trap 'rm -rf "$W"' EXIT
       "$0" packs render "$PROJECT" "$ROLE" "$W/out" || exit 1
       ag=$(ant beta:agents retrieve --agent-id "$aid" </dev/null 2>/dev/null) || die "cannot read the agent"
       aver=$(jq -r .version <<<"$ag")
@@ -716,7 +718,9 @@ if [ "$KIND" = packs ]; then
       off=$(tools_off "$ROLE" "$DA_CONF/projects/$PROJECT.json"); echo "  built-in tools off: ${off// /, }"
       vids=$(jq -r '[.[].vault_ids // [] | .[]] | unique | join(" ")' "$W/out/mcp.json")
       [ -z "$vids" ] || echo "  note: these tools use vault(s) $vids; attach them to the deployment, they are not attached by this command"
-      tok=$({ find "$W/out" -type f -print0 | sort -z | xargs -0 cat; printf '%s|%s|%s|%s' "$aid" "$aver" "$anth" "$off"; } | plan_token)
+      # the token binds each rendered file by its path, its mode and its digest, then the agent and its settings
+      tok=$({ (cd "$W/out" && find . -type f -printf '%P\t%m\n' | LC_ALL=C sort | while IFS=$'\t' read -r f m; do printf '%s\t%s\t%s\n' "$f" "$m" "$(sha256sum < "$f" | cut -c1-64)"; done)
+              printf '%s|%s|%s|%s' "$aid" "$aver" "$anth" "$off"; } | plan_token)
       if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: --plan $tok --approved \"<the user's go-ahead>\")"; exit 0; fi
       need_token "$tok"; audit_log packs-apply "$INST agent $aid v$aver"
       cust='[]'

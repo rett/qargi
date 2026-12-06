@@ -418,4 +418,24 @@ if [ -f "$kept/long2.txt" ]; then
   cmp -s "$kept/long2.txt" "$SRC/skills/demo/long2.txt" && ok "a kept review copy changed since is made again from the staged tree" || no "the forged review copy was shown again"
 else no "setup: no kept review copy ($out)"; fi
 
+# --- 16. what members may not reach, and what a load points at
+tD=$("$DA" skill seal demo | tok); "$DA" skill seal demo --plan "$tD" --approved yes >/dev/null 2>&1
+grep -q '"pack":"skill:demo","scope":"project","project":"dl"' "$PK/links.json" || "$DA" skill link demo --scope project --project dl >/dev/null 2>&1
+# packs render removes its output directory: a member's run is refused before that
+mkdir -p "$T/victim-out"; echo keep > "$T/victim-out/file"
+out=$(QARGI_MEMBER_RUN=1 "$DA" packs render dl build "$T/victim-out" 2>&1); rc=$?
+{ [ $rc = 2 ] && grep -q '\[member-lead-verb\]' <<<"$out" && [ "$(cat "$T/victim-out/file" 2>/dev/null)" = keep ]; } && ok "packs render refuses a member's run before it removes anything" || no "member render (rc=$rc): $out"
+# lib/packs_txn.py snapshot refuses a member when it is run directly, before anything is read or made
+out=$(QARGI_MEMBER_RUN=1 python3 -I "$ROOT/lib/packs_txn.py" snapshot skill demo --packs "$PK" --state "$S" --verb "packs load" 2>&1); rc=$?
+{ [ $rc = 2 ] && grep -q '\[member-lead-verb\]' <<<"$out"; } && ok "packs_txn.py snapshot run directly refuses a member's run" || no "member snapshot (rc=$rc): $out"
+# packs load points the consumer at a verified generation that outlives the command, not at the live library
+out=$("$DA" packs load demo --project dl --role build 2>&1); vg=$(sed -n 's/^== skill demo (approved library content; files beside it: \(.*\))$/\1/p' <<<"$out")
+{ [ -n "$vg" ] && [ "${vg#"$PK"}" = "$vg" ] && [ -f "$vg/scripts/run.sh" ] && cmp -s "$vg/SKILL.md" "$PK/skills/demo/SKILL.md"; } \
+  && ok "packs load names a verified copy of the approved generation for the files beside it, outside the library" || no "load companions: [$vg] $out"
+if [ -n "$vg" ] && [ -f "$vg/scripts/run.sh" ]; then
+  cp "$vg/scripts/run.sh" "$T/run.approved"; echo "echo changed" >> "$PK/skills/demo/scripts/run.sh"
+  cmp -s "$vg/scripts/run.sh" "$T/run.approved" && ok "an edit of the library after the load does not reach the files it pointed at" || no "the load's files changed with the library"
+  cp "$T/run.approved" "$PK/skills/demo/scripts/run.sh"
+fi
+
 exit $fail
