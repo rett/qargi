@@ -277,12 +277,14 @@ def as_dict(v):
 
 def fold(project, data=None, txns=None):
     """{id: capability document} of the project's events (of its bytes, data, when given), in the order they were first recorded (kind
-    qargi-capability, schema 1). txns, a dict, gets {id: {"decide"|"close": txn}}: the transition id of each decision and closure the fold
-    took."""
+    qargi-capability, schema 1). txns, a dict, gets {id: {"need"|"decide"|"close": txn}}: the transition id of each need in words, decision and
+    closure the fold took."""
     caps = {}
     for e in events_of(project, data):
         cid, ev = e["id"], e["ev"]
         if ev == "need" and cid not in caps:
+            if txns is not None and isinstance(e.get("txn"), str):
+                txns.setdefault(cid, {})["need"] = e["txn"]      # a need in words (not from a note) carries one
             caps[cid] = {"schema": 1, "kind": "qargi-capability", "id": cid, "project": project, "state": "open", "need": str(e.get("need") or ""),
                          "terms": as_list(e.get("terms")), "roles": as_list(e.get("roles")), "kind_wanted": e.get("kind_wanted"),
                          "targets": as_list(e.get("targets")), "source": as_dict(e.get("source")), "evidence": as_list(e.get("evidence")),
@@ -348,7 +350,7 @@ def audit_has_txn(verb, txn):
 
 
 def finish_audit(project, cid, ev, detail):
-    """Under the record's lock: when the capability's decision or closure (ev) is recorded and its audit line is not (a call stopped between
+    """Under the record's lock: when the capability's need in words, decision or closure (ev) is recorded and its audit line is not (a call stopped between
     the two), write that line, detail then its transition id, once; True when it did."""
     with locked(project):
         txns = {}
@@ -688,12 +690,25 @@ def cmd_need(pos, opts, multi):
     if not text and not note:
         usage("need", "a need is given in words (TEXT), or by --from-noticed ID")
     caps = fold(project)
+    txn = None
     if note:
         cid = "cap-" + hashlib.sha256(("noticed\0%s\0%s" % (project, note_id)).encode()).hexdigest()[:8]
         if cid not in caps and note["disposition"] != "open":
             fail("note %s was given the disposition %s; only an open note becomes a capability" % (vis(note_id), note["disposition"]))
     else:
-        cid = new_id(project, caps)
+        # a need in words carries a transition id, as a decision and a closure do: the same call again after one that stopped between its event and
+        # its audit line finds that open capability, with the same words, roles, kind, terms and source, and writes the line it left out, once
+        txns = {}
+        fold(project, txns=txns)
+        src_type, want_roles = STORED_SOURCE[source], list(dict.fromkeys(roles))
+        for c0 in caps.values():
+            t0 = txns.get(c0["id"], {}).get("need")
+            if (c0["state"] == "open" and isinstance(t0, str) and TXN_RE.fullmatch(t0) and c0["need"] == text and c0["roles"] == want_roles
+                    and c0["kind_wanted"] == kind and c0["terms"] == terms and c0["source"].get("type") == src_type
+                    and finish_audit(project, c0["id"], "need", "%s project=%s roles=%s source=%s" % (c0["id"], project, ",".join(c0["roles"]), src_type))):
+                print("capability %s: open, recorded already; the audit line a stopped call left out is written now" % c0["id"])
+                return 0
+        cid, txn = new_id(project, caps), new_txn()
     made = False
     if cid not in caps:
         targets = targets_of(answers, project, roles)
@@ -701,13 +716,16 @@ def cmd_need(pos, opts, multi):
             fail("project %s names no runtime on any surface, so a capability has nowhere to be met (qargi project set %s models.provider NAME)" % (project, project))
         evidence = [{"type": "noticed", "ref": note_id}] if note else []
         evidence += [{"type": "lead" if source == "lead" else "owner", "ref": clean(t)} for t in multi.get("--evidence", []) if clean(t)]
-        made = append(project, [{"ev": "need", "id": cid, "at": now(), "need": text, "terms": terms, "roles": roles, "kind_wanted": kind, "targets": targets,
-                                 "source": {"type": STORED_SOURCE[source], "ref": note_id if note else None, "at": now()}, "evidence": evidence}],
-                      check=lambda caps: cid not in caps)
+        ev = {"ev": "need", "id": cid, "at": now(), "need": text, "terms": terms, "roles": roles, "kind_wanted": kind, "targets": targets,
+              "source": {"type": STORED_SOURCE[source], "ref": note_id if note else None, "at": now()}, "evidence": evidence}
+        if txn:
+            ev["txn"] = txn
+        made = append(project, [ev], check=lambda caps: cid not in caps)
     _point("need-appended")
     c = fold(project)[cid]
     if made or not audit_has("capability-need", cid):
-        PE.audit("capability-need", "%s project=%s roles=%s source=%s" % (cid, project, ",".join(c["roles"]), c["source"].get("type")))
+        PE.audit("capability-need", "%s project=%s roles=%s source=%s%s" % (cid, project, ",".join(c["roles"]), c["source"].get("type"),
+                                                                            " txn %s" % txn if txn else ""))
     _point("need-audited")
     resolved = False
     if note and N.fold(N.read_events()).get(note_id, {}).get("disposition") == "open":

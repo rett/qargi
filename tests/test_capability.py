@@ -335,6 +335,26 @@ class Noticed(Env):
             self.assertEqual(len([a for a in self.audit() if a["verb"] == "capability-need" and a["detail"].startswith(cap)]), 1)
             self.assertEqual(len([a for a in self.audit() if a["verb"] == "capability-need"]) - before, 0 if audited_before else 1)
 
+    def test_a_need_in_words_stopped_before_its_audit_line_is_finished_by_the_same_call_again(self):
+        """A need without --from-noticed carries a transition id, as a decision and a closure do: a call stopped between its event and its audit line is
+        finished by the same call again (the line written once, naming the id), not answered with a second capability; a later call is a need of its own."""
+        args = ["need", NEED, "--role", "write"]
+        needs = lambda: [a for a in self.audit() if a["verb"] == "capability-need"]  # noqa: E731
+        r = self.qd(args, env={"STOP_AT": "need-appended"})
+        self.assertEqual(r.returncode, 137, r.stdout + r.stderr)
+        cap = self.caps()[0]["id"]
+        self.assertEqual((len(self.caps()), needs()), (1, []))
+        r = self.ok(self.q(args))
+        self.assertIn("audit line a stopped call left out is written now", r.stdout)
+        self.assertEqual([c["id"] for c in self.caps()], [cap])
+        self.assertEqual(len(needs()), 1)
+        self.assertRegex(needs()[0]["detail"], r"^%s project=alpha roles=write source=owner txn [0-9a-f]{16}$" % cap)
+        r = self.ok(self.q(args))
+        self.assertEqual(len(self.caps()), 2)
+        self.assertEqual(len(needs()), 2)
+        self.assertRegex(needs()[1]["detail"], r"^cap-[0-9a-f]{8} project=alpha roles=write source=owner txn [0-9a-f]{16}$")
+        self.assertNotEqual(needs()[1]["detail"].split()[-1], needs()[0]["detail"].split()[-1])
+
     def test_a_note_that_is_not_open_or_not_there_makes_no_capability(self):
         r = self.q(["need", "--from-noticed", "missing", "--role", "write"])
         self.assertEqual(r.returncode, 1, r.stderr)

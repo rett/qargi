@@ -17,6 +17,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A snapshot of a pack's verified generation (`packs render`, `packs load`) removes old generations of that pack only, no longer those of a pack whose name begins with its name and a hyphen.
 - Two first snapshots of one pack at the same time no longer end the second with a traceback: it uses the generation the first published when that verifies, and otherwise refuses (exit 1) and delivers nothing.
 - `packs render` ends with exit 1 when it cannot copy a skill or add a tool into the render, instead of listing the skill and ending 0 with an incomplete render.
+- `capability need` without `--from-noticed` records a transition id and names it in its audit line, as `decide` and `close` do: the same call again after one that stopped before its audit line writes that line once instead of recording a second capability.
 
 ## [0.3.21] - 2026-12-06
 
