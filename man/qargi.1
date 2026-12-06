@@ -43,12 +43,6 @@ These best\-effort checks apply when the runtime adapter installs qargi __guard 
 .PP
 It refuses verbs that change shared state: skill and tool new, import, seal, remove, unlink, link, enable, disable, accept and unaccept; discover install; import; packs apply, seed, link, unlink, member\-skills; project set (models, release, test_command, gates, env, site, backlog, packs, runs, upstream, git, review, roles), init, new, remove, link and unlink; provider new, import, seal, remove, enable, disable, attest, accept, check and adapter\-run (the rest read); release publish, sign, site, assets and fix; marshal claim, set, renew, release, take, takeover, finish, enable, disable, key, signers and resign (handoff only with \-\-write); feature start, finish, verify and park; branch prune; changelog renumber without \-\-check; upstream status, sync; backlog done; ref record; memory init, move, split, merge and copy; cloud set, unset and login; upgrade; local run, prepare, verify and clean; agent remove; review apply, save and widen; env plan and apply; team run and task.
 .PP
-Which barrier holds depends on the runtime (qargi provider show RUNTIME). A guard hook, where the adapter installs qargi __guard, holds everything below. The verbs that change the pack library, its links, a render or a checkout, and any verb given \-\-online, also refuse a member's run themselves, on every runtime with or without a hook: before any plan, request or write they end with member\-lead\-verb (exit 2), and QARGI_NESTED stands in for no token of them. A sandbox holds a member of a runtime that has no hook (a Codex member): its writes go only to its clone, its .git, OUT and TMP and it has no network, so what is listed here is held by that denial, not by a guard.
-.PP
-Of capabilities, research and pack origins it refuses capability need, interpret, decide, brief, close and supersede (list and show read); research and discover research; skill and tool update, also with \-\-set\-origin; packs check with \-\-archive\-unmanaged; and any verb given \-\-online, also abbreviated or with a value (discover search, discover show and packs outdated are open without it, but not with a word the guard cannot read or through xargs). Run by name it refuses lib/capability.py (but for list and show), research.py, research_fetch.py, packs_origin.py, packs_txn.py, packs_run_draft.py, checkout_exclude.py and packs_audit.py archive\-plan and archive\-apply. skill lint, tool lint, capability list and show, packs outdated without \-\-online and packs_audit.py inventory stay open.
-.PP
-It refuses writes in CONF/packs/.txn and .lock (the library's transaction), STATE/capabilities, STATE/research (cache, reports, fetch log, quotes), STATE/packs (origin check, verified copies), STATE/backups/checkout and STATE/plans. A member is never handed research quote text: a read of STATE/research/quotes, reports or cache (the Read tool, Grep, a command that names a file there, or a search that starts at or above those directories) is refused as a read of the signing key is; ls, stat, test and cd stay allowed, and so does research/fetch.log. Ask the lead for signals, flags and counts, never for the text.
-.PP
 It refuses writes in the pack library, credentials, the install record, the runtime's skills, agents and plugin directories, the installed copy, the state's render, providers, marshal, feature and saved\-run directories, its ref journal, the memory tiers, ~/.config/anthropic, and the lead's git configuration, session and shell setup files. It refuses the tool's own install.sh and lib/install_record.py (its engine) in any use. The install record is install.json, install.d and install.lock. Reading stays allowed except the lead's signing key. It refuses git push, send\-email, imap\-send, p4 submit, daemon, remote changes, \-c or config of keys that run programs (alias.*, core.worktree), exporting GIT_DIR, rsync to a host. A git write is judged where \-C, \-\-work\-tree or \-\-git\-dir name it.
 .PP
 A command is cut at every ; && || | and newline, inside quotes and heredocs, and a substitution is a command. A piece that starts with git push, git tag NAME, ssh, scp, sftp or gh is refused even in text (not mid\-sentence); any other refused verb is text when every command is echo, cat, tee, grep, egrep, fgrep or git commit|log|status|diff|show|add (head, tail, wc, true and false may stand beside them; with a lead verb so may cd, pushd, popd, printf without \-v, unless git does) and the line has no comment, substitution or backslash that could move a quote or a separator (none at all beside a heredoc), as is a heredoc body cat or tee gets, bar lines starting qargi, and a commit message in a quoted heredoc that is the whole \-m word (only recognized literal git commit options before it). Shell programs piped in or here\-strings are read; curl | sh and bash < f are refused. A cd it cannot read refuses relative writes.
@@ -60,6 +54,14 @@ The read\-only class (review) may write only OUT and TMP. It runs build, vet and
 Setting QARGI_NESTED (skips a plan token), or changing QARGI_LEAD or QARGI_INSTANCE, is refused.
 .PP
 A refusal is a result: report it.
+.SS GUARD BARRIERS
+Which barrier holds on each runtime, and the places the guard protects.
+.PP
+Which barrier holds depends on the runtime (qargi provider show RUNTIME). A guard hook, where the adapter installs qargi __guard, holds everything the guard topic lists. The verbs that change the pack library, its links, a render or a checkout, and any verb given \-\-online, also refuse a member's run themselves, on every runtime with or without a hook: before any plan, request or write they end with member\-lead\-verb (exit 2), and QARGI_NESTED stands in for no token of them. A sandbox holds a member of a runtime that has no hook (a Codex member): its writes go only to its clone, its .git, OUT and TMP and it has no network, so what the guard topic lists is held by that denial, not by a guard.
+.PP
+Of capabilities, research and pack origins it refuses capability need, interpret, decide, brief, close and supersede (list and show read); research and discover research; skill and tool update, also with \-\-set\-origin; packs check with \-\-archive\-unmanaged; and any verb given \-\-online, also abbreviated or with a value (discover search, discover show and packs outdated are open without it, but not with a word the guard cannot read or through xargs). Run by name it refuses lib/capability.py (but for list and show), research.py, research_fetch.py, packs_origin.py, packs_txn.py, packs_run_draft.py, checkout_exclude.py and packs_audit.py archive\-plan and archive\-apply. skill lint, tool lint, capability list and show, packs outdated without \-\-online and packs_audit.py inventory stay open.
+.PP
+It refuses writes in CONF/packs/.txn and .lock (the library's transaction), STATE/capabilities, STATE/research (cache, reports, fetch log, quotes), STATE/packs (origin check, verified copies), STATE/backups/checkout and STATE/plans. A member is never handed research quote text: a read of STATE/research/quotes, reports or cache (the Read tool, Grep, a command that names a file there, or a search that starts at or above those directories) is refused as a read of the signing key is; ls, stat, test and cd stay allowed, and so does research/fetch.log. Ask the lead for signals, flags and counts, never for the text.
 .SH REFUSAL
 A command that a rule stops prints, on standard error, a line that starts qargi\-refusal/1 and holds one JSON object (the code, the exit status, the verb, the project, the role and, in detail, qargi's own text: the typed fields as key=value, with dry=1 first in a dry run), then 'qargi: refused [CODE] message', a 'why:' line and a 'next:' line. The code names the rule once, in the catalogue lib/refusals.json. qargi help refusal lists the codes; qargi help refusal CODE prints the entry of one (an unknown code exits 2): the rule, why it exists, its class and exit status, its status, the fields its message fills, the message, and the next step for a lead and for the owner's own session.
 .PP
@@ -1493,7 +1495,7 @@ the stored research report that goes with the plan (its full 64\-digit digest; q
 .RS
 .TP
 .BI "\-\-capability " "CAP"
-the capability this serves (an id of qargi capability list): it is written into the audit line and into the pack's record, and qargi capability close looks at the pack.
+the capability this serves (an id of qargi capability list): it is written into the audit line and into the pack's record, and qargi capability close looks at the pack. Without \-\-research it selects the research report the capability records (capability interpret \-\-candidate ID), which is then checked and bound as \-\-research is; it is a line of the plan, so another capability makes the token stale.
 .RE
 .RS
 .TP
@@ -1582,7 +1584,7 @@ the stored research report that goes with the plan (its full 64\-digit digest; q
 .RS
 .TP
 .BI "\-\-capability " "CAP"
-the capability this serves (an id of qargi capability list): it is written into the audit line and into the pack's record, and qargi capability close looks at the pack.
+the capability this serves (an id of qargi capability list): it is written into the audit line and into the pack's record, and qargi capability close looks at the pack. Without \-\-research it selects the research report the capability records (capability interpret \-\-candidate ID), which is then checked and bound as \-\-research is; it is a line of the plan, so another capability makes the token stale.
 .RE
 .RS
 .TP
@@ -1814,7 +1816,7 @@ the stored research report that goes with the plan (its full 64\-digit digest; q
 .RS
 .TP
 .BI "\-\-capability " "CAP"
-the capability this serves (an id of qargi capability list): it is written into the audit line and into the pack's record, and qargi capability close looks at the pack.
+the capability this serves (an id of qargi capability list): it is written into the audit line and into the pack's record, and qargi capability close looks at the pack. Without \-\-research it selects the research report the capability records (capability interpret \-\-candidate ID), which is then checked and bound as \-\-research is; it is a line of the plan, so another capability makes the token stale.
 .RE
 .RS
 .TP
@@ -1929,7 +1931,7 @@ the stored research report that goes with the plan (its full 64\-digit digest; q
 .RS
 .TP
 .BI "\-\-capability " "CAP"
-the capability this serves (an id of qargi capability list): it is written into the audit line and into the pack's record, and qargi capability close looks at the pack.
+the capability this serves (an id of qargi capability list): it is written into the audit line and into the pack's record, and qargi capability close looks at the pack. Without \-\-research it selects the research report the capability records (capability interpret \-\-candidate ID), which is then checked and bound as \-\-research is; it is a line of the plan, so another capability makes the token stale.
 .RE
 .RS
 .TP
@@ -2354,12 +2356,12 @@ ask an online ID's source for its entry; an install of an online ID, or of a ski
 .RS
 .TP
 .BI "\-\-research " "DIGEST"
-the stored research report that goes with the import (its full digest), or none; a report of another entry is refused (research\-entry\-mismatch) before anything is planned or written.
+the stored research report that goes with the import (its full digest), or none. It must be of this entry: of an online entry its source, its name and, when both give one, its version; of a catalog entry the pack its entry names and, when both give one, a skill's repository or the server (scheme, host, port) of an MCP server's endpoint, and a report that names an entry is refused for a catalog MCP server. A report of another entry is refused (research\-entry\-mismatch) before anything is planned or written.
 .RE
 .RS
 .TP
 .BI "\-\-capability " "CAP"
-the capability this serves (an id of qargi capability list, as capability decide \-\-action install prints it): a skill's import writes it into its audit line and the pack's record, where qargi capability close finds the pack, and an MCP server's draft prints it in the tool import command; refused (exit 2) for a package or an agent tool.
+the capability this serves (an id of qargi capability list, as capability decide \-\-action install prints it): a skill's import writes it into its audit line and the pack's record, where qargi capability close finds the pack, and an MCP server's draft prints it in the tool import command; refused (exit 2) for a package or an agent tool. Without \-\-research it selects the research report the capability records (capability interpret \-\-candidate ID), held to the entry and given to the import as \-\-research.
 .RE
 .RS
 .TP
@@ -2505,7 +2507,7 @@ also ask the registries and skills indexes of catalog/sources.json for the terms
 .RS
 .TP
 .BI "\-\-candidate " "ID_OR_URL_OR_DIR"
-name a candidate: an ID of qargi discover search, an https URL, or a directory (a path that starts with /, ./, ../ or ~); repeatable. An online ID is answered from the local cache, else research\-online\-needed.
+name a candidate: an ID of qargi discover search, an https URL, or a directory (a path that starts with /, ./, ../ or ~); repeatable. An online ID is answered from the local cache, else research\-online\-needed. When one online ID is named, the newest stored research report of it (made by discover research) is recorded on the capability, nothing more being fetched; an interpretation that names none, or more than one, records none.
 .RE
 .RS
 .TP
@@ -5343,7 +5345,7 @@ your go\-ahead for exactly that plan, in your words.
 .B qargi help
 Show help.
 .PP
-qargi help shows the commands; qargi help COMMAND the verbs and options of one; qargi help TOPIC explains an idea. Every command also takes \-\-help.
+qargi help shows the commands; qargi help COMMAND the verbs and options of one; qargi help TOPIC explains an idea, and qargi help TOPIC SUBTOPIC one part of it that the topic lists (qargi help guard barriers). Every command also takes \-\-help.
 .RS
 .nf
 qargi help [COMMAND|TOPIC]

@@ -109,4 +109,13 @@ concurrent_round() { # own|shared -> ten prepares at once, ten verifies at once,
 }
 concurrent_round own
 concurrent_round shared
+# the registry's lock is opened for appending and checked when the run's line is added: a lock that became a hard link of another file after the
+# lifecycle's own check of it (planted here by a python3 on PATH, right after lc init) ends the prepare (exit 1), that file keeps its bytes and the
+# registry gains no line
+cp "$REG" "$T/reg.before"; echo keep > "$T/other"; scr=$T/hl; mkdir -p "$scr" "$T/pyshim"
+printf '#!/bin/sh\n%s "$@"; rc=$?\ncase "$*" in *"attempts.py init "*) ln -f "%s" "%s";; esac\nexit $rc\n' "$(command -v python3)" "$T/other" "$REG.lock" > "$T/pyshim/python3"
+chmod +x "$T/pyshim/python3"
+o=$(PATH=$T/pyshim:$PATH ./bin/qargi local prepare --repo "$T/r" --base main --slug hardlinked --scratch "$scr" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "the lock $REG.lock is not a regular file of this user with one name" <<<"$o" && [ "$(cat "$T/other")" = keep ] && cmp -s "$T/reg.before" "$REG"; } \
+  && ok "a prepare whose registry lock is a hard link of another file ends with exit 1, and neither file changes" || no "hard-linked registry lock: rc=$rc other=$(cat "$T/other") $o"
 exit $fail

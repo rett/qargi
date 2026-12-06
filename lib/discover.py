@@ -984,6 +984,8 @@ def cmd_install(args, transport=None):
         die("--capability goes with a skill or an MCP server, whose import records it; a %s has no import "
             "(qargi capability close %s reads where it is installed)" % (e["kind"], opts["capability"]), 2)
     report = opts.get("research")
+    if report is None and opts.get("capability"):
+        report = opts["research"] = capability_report(opts["capability"])    # the report the capability records, given to the import as --research
     if report and report != "none":
         rc = check_research(e, report)
         if rc:
@@ -1116,6 +1118,18 @@ def research_mismatch(e, doc):
     if e["kind"] == "mcp" and ident.get("remote_url") and inst.get("url") and not R.same_origin(ident["remote_url"], inst["url"]):
         moved.append("remote-url")      # the one rule of the gates: the scheme, the host and the port (research.same_origin)
     return moved
+
+
+def capability_report(cap):
+    """The digest of the research report the capability cap records (its last interpretation's, lib/capability.py selected_research), or
+    None; says which, or that there is none. The install holds it to the entry (check_research) and gives it to the import as --research."""
+    import capability as CAPS        # here, not at the top: lib/capability.py imports this module
+    found, r = CAPS.selected_research(cap, STATE)
+    if r is None:
+        print("Research: none (capability %s %s)" % (cap, "records no research report" if found else "is in no project's record"))
+        return None
+    print("Research: report %s, which capability %s records for %s, goes with the import" % (r["report"], cap, R.vis(r["candidate"])))
+    return r["report"]
 
 
 def check_research(e, digest):

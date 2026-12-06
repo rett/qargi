@@ -1677,7 +1677,8 @@ WRAP
        + (if $actor == "" then {} else {actor:$actor, feature:$afeat} end)
        + (if $request == null then {} else {command_request:1} end)
        + (if $rt == "" then {} else {runtime:$rt, model_confirmed:($mc == "true")} + (if $md == "" or $md == "-" then {} else {model:$md} end) end)
-       + (if $ru == "" then {repo:$rp} else {url:$ru} + (if $rc == "" then {} else {cred:$rc} end) end)' | ( umask 077; flock 9 && cat >> "$DA_STATE/local-runs.jsonl" ) 9> "$DA_STATE/local-runs.jsonl.lock"
+       + (if $ru == "" then {repo:$rp} else {url:$ru} + (if $rc == "" then {} else {cred:$rc} end) end)' | ( umask 077; lock_open9 "$DA_STATE/local-runs.jsonl.lock"; flock 9 && cat >> "$DA_STATE/local-runs.jsonl" ) \
+      || fail "could not add the run $RUN to the lead's registry of runs $DA_STATE/local-runs.jsonl (its lock, or the append, failed); the run directory is there but not recorded"
     chmod 600 "$DA_STATE/local-runs.jsonl" 2>/dev/null || true
     render_warning "$REPO" "$URL"
     if [ -n "$TASKF" ]; then

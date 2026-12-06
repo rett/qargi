@@ -98,7 +98,7 @@ X -- import skill "$URL" --compat '["any"]' --ref main --path skills/demo > "$T/
   && ok "an import from a git origin prints the review and a 12-hex plan token" || no "git import plan (rc=$rc): $(out)"
 j=$("$DA" plan show "$tA" --json 2>&1)
 { [ "$(jq -r .verb <<<"$j")" = "skill import" ] && [ "$(jq -r '.target.object' <<<"$j")" = "skill:demo" ] \
-  && [ "$(jq -r '[.lines[].label] | join(" ")' <<<"$j")" = "operation kind name origin origin-url ref ref-kind path commit tree baseline old-approval old-origin new-content declaration tool-listing exec endpoint vault-bindings policies write-ok research replace-local" ] \
+  && [ "$(jq -r '[.lines[].label] | join(" ")' <<<"$j")" = "operation kind name origin origin-url ref ref-kind path commit tree baseline old-approval old-origin new-content declaration tool-listing exec endpoint vault-bindings policies write-ok research replace-local capability" ] \
   && [ "$(jq -r '.lines[] | select(.label=="commit") | .value' <<<"$j")" = "$C1" ]; } && ok "the plan is kept as a record: qargi plan show names the verb, the pack and every line" || no "plan record: $j"
 [ ! -e "$PK/skills/demo" ] && ok "planning stores nothing" || no "the plan stored the pack"
 t_of() { X -- import "$@" 2>/dev/null | tok; }
@@ -122,6 +122,27 @@ p = os.path.join(d, "reports", doc["digest"] + ".json"); open(p, "w").write(json
 tRS=$(t_of skill "$URL" --compat '["any"]' --ref main --path skills/demo --research "$RD")
 [ -n "$tRS" ] && [ "$tRS" != "$tA" ] && ok "the selected research report is covered by the token" || no "research token: $tRS $tA"
 X -- import skill "$URL" --compat '["any"]' --ref main --path skills/demo --research "$(printf '%064d' 0)" >/dev/null 2>&1 && no "an unknown research report was accepted" || ok "a research digest with no stored report is refused"
+# --capability CAP without --research selects the report the capability's record holds (its last interpretation's): the review shows its signals,
+# the plan binds it, and the capability is a line of the plan, so another capability makes the token stale
+mkdir -m 700 "$S/capabilities"
+for c in cap-0000aaaa cap-0000bbbb cap-0000cccc; do
+  r=null; [ $c = cap-0000cccc ] || r=$(jq -nc --arg d "$RD" '{report: $d, candidate: "test:demo"}')
+  printf '%s\n' "{\"ev\":\"need\",\"id\":\"$c\",\"need\":\"a need\",\"roles\":[\"write\"]}" "{\"ev\":\"interpret\",\"id\":\"$c\",\"candidates\":[],\"research\":$r}"
+done > "$S/capabilities/pp.jsonl"; chmod 600 "$S/capabilities/pp.jsonl"
+out=$(X -- import skill "$URL" --compat '["any"]' --ref main --path skills/demo --capability cap-0000aaaa 2>&1); tCA=$(tok <<<"$out")
+tCR=$(t_of skill "$URL" --compat '["any"]' --ref main --path skills/demo --research "$RD" --capability cap-0000aaaa)
+{ grep -q "^research: report ${RD:0:16}, which capability cap-0000aaaa records for test:demo, goes with this skill import$" <<<"$out" \
+  && grep -q "^research report ${RD:0:16}: entry demo of test; flags: young$" <<<"$out" && grep -q "^  research: $RD$" <<<"$out" && [ -n "$tCA" ] && [ "$tCA" = "$tCR" ]; } \
+  && ok "--capability selects the report its record holds: the review shows its flags and the plan is that of --research with it" || no "capability report ($tCA $tCR): $out"
+out=$(X -- import skill "$URL" --compat '["any"]' --ref main --path skills/demo --capability cap-0000cccc 2>&1)
+{ grep -q "^research: none (capability cap-0000cccc records no research report)$" <<<"$out" && ! grep -q "^research report" <<<"$out" && [ -n "$(tok <<<"$out")" ]; } \
+  && ok "a capability that records no report selects none, and says so" || no "capability without a report: $out"
+out=$(X -- import skill "$URL" --compat '["any"]' --ref main --path skills/demo --capability cap-0000dddd 2>&1)
+grep -q "^research: none (capability cap-0000dddd is in no project's record)$" <<<"$out" && ok "a capability in no record selects none, and says so" || no "unknown capability: $out"
+out=$(X -- import skill "$URL" --compat '["any"]' --ref main --path skills/demo --capability cap-0000bbbb --plan "$tCA" --approved go 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q '\[plan-stale\]' <<<"$out" && grep -q 'moved: capability' <<<"$out" && [ ! -e "$PK/skills/demo" ]; } \
+  && ok "the plan of one capability is stale for another (moved: capability), and nothing is imported" || no "another capability (rc=$rc): $out"
+rm -r "$S/capabilities"
 
 # --- 3. --plan-out carries the token; a review that holds a 'plan token:' line cannot supply one
 # (the review cuts a line that names a network command at 150 characters, the staged path in front of it included, so how much of the text

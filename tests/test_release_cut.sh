@@ -39,15 +39,18 @@ out=$(PATH=$HERMETIC/bin:$T/farm $REL finish 0.2.0 2>&1); rc=$?
 out=$($REL finish 0.2.0 2>&1); grep -q "could not take the lock" <<<"$out" && no "an ordinary finish was refused by the lock: $out" || ok "with flock the lock is taken as before (the verb goes on to its own checks)"
 # the intent record and the ref journal take the same kind of lock: the functions of lib/gitflow.sh, run as they are
 LIBD=${DA%/bin/qargi}/lib
-{ sed -n '/^intent_file()/,/^intent_unlock()/p' "$LIBD/gitflow.sh"; sed -n '/^journal_line()/,/^}/p' "$LIBD/gitflow.sh"; } > "$T/lockfns.sh"
+{ sed -n '/^intent_file()/,/^intent_unlock()/p' "$LIBD/gitflow.sh"; sed -n '/^journal_line()/,/^}/p' "$LIBD/gitflow.sh"
+  sed -n '/^lock_ok()/,/^}/p; /^lock_open9()/,/^}/p' "$LIBD/lib.sh"; } > "$T/lockfns.sh"   # the opening of a lock, which those functions call
 cat > "$T/lockrun.sh" <<'S'
 set -u
 die() { echo "die: $*"; exit 1; }
+fail() { echo "fail: $*" >&2; exit 1; }   # on standard error as lib/lib.sh's (pid_lock keeps the standard output of its subshell)
 now() { echo 2026-01-01T00:00:00Z; }
 dry_stop() { :; }   # lib/lib.sh's: the helpers under test stop in a dry run, which is not this case
 DA_STATE=$1; PROJ=app; . "$2"
 case $3 in
   intent) intent_write k '{"a":1}';;
+  pidlock) pid_lock "$1/finish-intent/app-k.json.run" "finish of k"; echo "locked=$INTENT_LOCK";;
   journal) journal_line "$1" refs/heads/x "" abc123 test:verb "";;
   journal-rc) journal_line "$1" refs/heads/x "" abc123 test:verb ""; echo "plain=$?"; journal_line "$1" refs/heads/x "" abc123 test:verb "" "" strict; echo "strict=$?"; JOURNAL_STRICT=1 journal_line "$1" refs/heads/x "" abc123 test:verb ""; echo "env=$?";;
 esac
@@ -77,6 +80,20 @@ grep -qx "plain=0" <<<"$out" && grep -qx "strict=1" <<<"$out" && grep -qx "env=0
 rm -rf "$T/ls"; mkdir -p "$T/ls"
 out=$(bash "$T/lockrun.sh" "$T/ls" "$T/lockfns.sh" journal-rc 2>&1)
 grep -qx "plain=0" <<<"$out" && grep -qx "strict=0" <<<"$out" && [ "$(wc -l < "$T/ls/ref-journal.jsonl")" = 3 ] && ok "journal_line that writes returns 0 in both modes" || no "journal_line status with flock: $out"
+# their locks are opened for appending and checked: a lock that is a hard link of another file is refused, and that file keeps its bytes
+for how in intent journal pidlock; do
+  rm -rf "$T/ls"; mkdir -p "$T/ls/finish-intent"; echo keep > "$T/ls/other"
+  case $how in intent) lk=$T/ls/finish-intent/app-k.json.lock;; journal) lk=$T/ls/ref-journal.jsonl.lock;; pidlock) lk=$T/ls/finish-intent/.pidlock;; esac
+  ln -f "$T/ls/other" "$lk"
+  out=$(bash "$T/lockrun.sh" "$T/ls" "$T/lockfns.sh" $how 2>&1); rc=$?
+  { grep -q "fail: the lock $lk is not a regular file of this user with one name" <<<"$out" && [ "$(cat "$T/ls/other")" = keep ] \
+    && [ ! -e "$T/ls/finish-intent/app-k.json" ] && [ ! -e "$T/ls/ref-journal.jsonl" ] && [ ! -e "$T/ls/finish-intent/app-k.json.run" ] \
+    && case $how in journal) [ $rc = 0 ] && grep -q "warning: the ref journal could not be written" <<<"$out";; *) [ $rc = 1 ];; esac; } \
+    && ok "$how: a lock that is a hard link of another file is refused, that file is not truncated and nothing is written" || no "$how hard-linked lock: rc=$rc $out; other: $(cat "$T/ls/other")"
+done
+rm -rf "$T/ls"; mkdir -p "$T/ls/finish-intent"
+out=$(bash "$T/lockrun.sh" "$T/ls" "$T/lockfns.sh" pidlock 2>&1); rc=$?
+[ $rc = 0 ] && grep -qx "locked=$T/ls/finish-intent/app-k.json.run" <<<"$out" && ok "pid_lock with an ordinary lock takes the lock directory as before" || no "pid_lock: rc=$rc $out"
 
 # --- the bookkeeping file of a merge a finish parked belongs to the release that was given up: starting the version again removes it
 mk stale

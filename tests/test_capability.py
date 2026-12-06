@@ -295,6 +295,50 @@ class Terms(Env):
         self.assertEqual([a["verb"] for a in self.audit() if a["verb"] == "research"], ["research", "research"])
 
 
+class ResearchRecorded(Env):
+    """The research of a capability (the design's 1.1 and 2.4): an interpretation that names one online candidate with --candidate records the
+    newest stored report of that entry, {report, candidate}, which skill|tool import|update and discover install with --capability CAP select;
+    nothing more is fetched for it, and each interpretation says again which report, if any, goes with the capability."""
+
+    def report(self, entry, fetched):
+        sys.path.insert(0, LIB)
+        try:
+            import research as R
+        finally:
+            sys.path.remove(LIB)
+        doc = {"schema": 1, "kind": R.KIND, "identity": {"source": "mcp-registry", "entry": entry, "version": "1.2.0"}, "fetched": fetched, "flags": ["young"]}
+        doc["digest"] = R.digest_of(doc)
+        d = os.path.join(self.state, "research", "reports")
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        os.chmod(os.path.join(self.state, "research"), 0o700)
+        p = os.path.join(d, doc["digest"] + ".json")
+        self.w(p, json.dumps(doc))
+        os.chmod(p, 0o600)
+        return doc["digest"]
+
+    def test_one_named_online_candidate_records_its_newest_report(self):
+        cap = self.need("weather forecasts", "--terms", "weather")
+        r = self.ok(self.qd(["interpret", cap, "--online", "--candidate", ONLINE_ID]))
+        self.assertIn("there is no stored research report of %s: qargi discover research %s --online makes one" % (ONLINE_ID, ONLINE_ID), r.stderr)
+        self.assertIsNone(self.show(cap)["research"])
+        n = len(self.requests())
+        self.report("io.example/other", "2026-12-05T00:00:00Z")                 # another entry's report is not this candidate's
+        old = self.report("io.example/weather", "2026-12-01T00:00:00Z")
+        new = self.report("io.example/weather", "2026-12-04T00:00:00Z")
+        r = self.ok(self.qd(["interpret", cap, "--candidate", ONLINE_ID]))       # from the cache: nothing is fetched for the report
+        self.assertEqual(len(self.requests()), n)
+        self.assertNotEqual(old, new)
+        self.assertEqual(self.show(cap)["research"], {"report": new, "candidate": ONLINE_ID})
+        self.assertIn("research: report %s of %s goes with the capability" % (new, ONLINE_ID), r.stdout)
+        doc = json.loads(self.ok(self.qd(["interpret", cap, "--candidate", ONLINE_ID, "--json"])).stdout)
+        self.assertEqual(doc["capability"]["research"], {"report": new, "candidate": ONLINE_ID})
+        self.ok(self.q(["interpret", cap]))                                      # an interpretation that names none selects none
+        self.assertIsNone(self.show(cap)["research"])
+        r = self.ok(self.qd(["interpret", cap, "--online", "--candidate", ONLINE_ID, "--candidate", "mcp-registry:io.example/other"], driver=ECHO_DRIVER))
+        self.assertIn("name one online candidate", r.stderr)
+        self.assertIsNone(self.show(cap)["research"])
+
+
 class Noticed(Env):
     def note(self, nid="n1", text="the write role cannot render the man page"):
         with open(os.path.join(self.state, "events.jsonl"), "a") as f:
@@ -574,6 +618,31 @@ class Integrity(Env):
         self.assertEqual(len(self.decide_audits()), 1)
         events = [json.loads(l) for l in self.rd(os.path.join(self.state, "capabilities", "alpha.jsonl")).splitlines()]
         self.assertEqual([e["ev"] for e in events].count("decide"), 1)
+
+    def test_a_capability_gone_from_the_record_under_the_lock_is_unknown_not_a_defect(self):
+        """The check under the lock finds the capability no longer in the record (the file was replaced meanwhile): capability-unknown, exit 1,
+        nothing written; never capability-state with a state the catalogue does not have (a defect, exit 70)."""
+        cap = self.need()
+        self.ok(self.q(["interpret", cap]))
+        path = os.path.join(self.state, "capabilities", "alpha.jsonl")
+        hold = os.path.join(self.t, "hold")
+        a = subprocess.Popen([sys.executable, "-I", "-B", "-c", DRIVER, LIB, self.t, "decide", cap, "--candidate", "author:new", "--action", "author",
+                              "--why", "first", "--project", "alpha"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=self.t,
+                             env=dict(self.env, HOLD_AT="decide-checked", HOLD_FILE=hold), stdin=subprocess.DEVNULL)
+        for _ in range(300):
+            if os.path.exists(hold + ".reached") or a.poll() is not None:
+                break
+            time.sleep(0.1)
+        with open(path, "w") as f:                              # the record without the capability
+            f.write("")
+        before = self.audit()
+        open(hold + ".go", "w").close()
+        out, err = a.communicate(timeout=60)
+        self.assertEqual(a.returncode, 1, out + err)
+        self.assertIn("[capability-unknown]", err)
+        self.assertIn("hold no capability %s" % cap, err)
+        self.assertEqual(self.rd(path), "")
+        self.assertEqual(self.audit(), before)
 
     def test_an_append_past_the_size_readers_read_is_refused(self):
         cap = self.need()

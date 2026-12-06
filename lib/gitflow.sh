@@ -139,14 +139,15 @@ journal_push() {
 # one first, in that same write, so the new lines never join the end of an old one into a line that is not JSON; the check is made under the lock.
 # The batch is a mode of this function and not a function of its own on purpose, and the helper is a script in it and not a file beside this one:
 # tests/test_release_cut.sh cuts journal_line out of this file with sed (from its name to the first line that is a lone closing brace) and runs it
-# alone for the lock cases, from another directory, so neither a second function that journal_line called nor a path to a file of lib/ would be there.
+# alone for the lock cases, from another directory, so neither a second function that journal_line called nor a path to a file of lib/ would be there;
+# the one exception is lock_open9 with lock_ok, the opening of its lock, which that test cuts out of lib/lib.sh the same way.
 journal_line() {
   dry_stop journal_line
   local repo ref=$2 verb=$5 zero=0000000000000000000000000000000000000000 f=${DA_STATE:-}/ref-journal.jsonl jrc=0
   if [ "${3:-}" != - ]; then journal_line "$1" "$2" - '' "$5" "$6" "${7:-}" "${8:-}" <<<"${3:-$zero} ${4:-$zero}"; return; fi
   repo=$(readlink -f "$1" 2>/dev/null) || repo=$1
   [ -n "${DA_STATE:-}" ] && case $ref in refs/heads/?*|refs/tags/?*) ;; *) false;; esac \
-    && ( umask 077; flock 9 || exit 4
+    && ( umask 077; lock_open9 "$f.lock"; flock 9 || exit 4
          lines=$(jq -Rc --arg at "$(now)" --argjson ep "$(date +%s)" --arg v "$verb" --arg p "${PROJ:-}" --arg r "$repo" \
            --arg ref "$ref" --arg by "$(id -un 2>/dev/null || echo unknown)@$(hostname 2>/dev/null || echo unknown)" \
            --arg u "$6" --arg w "${7:-}" \
@@ -166,7 +167,7 @@ try:
         view = view[n:]
     os.close(fd)
 except OSError as e:
-    sys.exit("qargi: " + str(e))' "$f" ) 9> "$f.lock" \
+    sys.exit("qargi: " + str(e))' "$f" ) \
     || { jrc=$?; echo "qargi: warning: the ref journal could not be written for $ref ($verb)$([ "$jrc" != 4 ] || { command -v flock >/dev/null 2>&1 && echo ": flock on $f.lock failed" || echo ": the flock command (util-linux) is not installed"; }); a later 'qargi local verify' of a run prepared before this may not accept the change" >&2; }
   [ -z "${8:-}" ] || [ "$jrc" = 0 ]   # best effort for every caller; a caller that passes STRICT (not an environment variable: nothing a user exports changes it) gets the append's own result (release site says whether the push was journaled)
 }
@@ -757,10 +758,10 @@ suite_env_claim() {
     [ -e "$f" ] || die "verify-env-waiver-dir: the claim $f of the waiver cannot be made; nothing was run or recorded"
     die "verify-env-waive-used: another verify at this head used the waiver at the same moment; nothing was run or recorded"
   fi
-  ( umask 077; flock 9 || exit 4
+  ( umask 077; lock_open9 "$d/.lock"; flock 9 || exit 4
     c=$(cat "$d/$SE_KEY.count" 2>/dev/null); case $c in ''|*[!0-9]*) c=0;; esac
     [ "$c" -ge $((SE_GEN + 1)) ] || { printf '%s\n' $((SE_GEN + 1)) > "$d/$SE_KEY.count.tmp" && mv -f "$d/$SE_KEY.count.tmp" "$d/$SE_KEY.count"; }
-  ) 9>"$d/.lock" || rc=$?
+  ) || rc=$?
   [ "$rc" = 0 ] || die "verify-env-waiver-dir: the count of the waivers made at this head could not be kept in $d (status $rc: the lock or the write failed); nothing was run or recorded"
   SE_GEN=$((SE_GEN + 1))
   audit_log "verify:environment-waived" "$PROJ $SE_BR ${SE_HEAD:0:12} parts: $1$2"
@@ -1214,7 +1215,7 @@ intent_write() { # KEY JSON: create or replace the record, atomically, under its
   local f; f=$(intent_file "$1")
   mkdir -p "$(dirname "$f")" && chmod 700 "$(dirname "$f")" 2>/dev/null
   # a flock that failed (or is not installed) took no lock: say so, never write as if it had (status 4, as in pid_lock)
-  ( umask 077; flock 9 || exit 4; printf '%s\n' "$2" > "$f.tmp" && mv -f "$f.tmp" "$f" ) 9> "$f.lock" || {
+  ( umask 077; lock_open9 "$f.lock"; flock 9 || exit 4; printf '%s\n' "$2" > "$f.tmp" && mv -f "$f.tmp" "$f" ) || {
     [ $? != 4 ] || flock_die "the intent record $f" "$f.lock"
     die "could not write the intent record $f: nothing was changed"
   }
@@ -1236,7 +1237,7 @@ proc_alive() { local t; kill -0 "$1" 2>/dev/null || return 1; [ -n "${2:-}" ] ||
 pid_lock() {
   local d=$1 rc=0 out
   mkdir -p "$(dirname "$d")" && chmod 700 "$(dirname "$d")" 2>/dev/null
-  out=$( ( flock 9 || exit 4   # a flock that failed (or is not installed) took no lock: say so, never go on as if it had
+  out=$( ( lock_open9 "$(dirname "$d")/.pidlock"; flock 9 || exit 4   # a flock that failed (or is not installed) took no lock: say so, never go on as if it had
     if ! mkdir "$d" 2>/dev/null; then
       pid='' tok=''; { read -r pid tok <"$d/pid"; } 2>/dev/null || true
       if [ -n "$pid" ]; then
@@ -1244,7 +1245,7 @@ pid_lock() {
       elif [ -n "$(find "$d" -maxdepth 0 -newermt '-10 seconds' 2>/dev/null)" ]; then echo unknown; exit 3; fi   # no pid yet: a lock made in the last seconds is being taken
       rm -rf -- "$d"; mkdir "$d" || exit 1
     fi
-    echo "$$ $(proc_token $$)" > "$d/pid" ) 9>"$(dirname "$d")/.pidlock" ) || rc=$?
+    echo "$$ $(proc_token $$)" > "$d/pid" ) ) || rc=$?
   case $rc in
     0) INTENT_LOCK=$d;;
     3) die "another $2 is running (process $out, $d); nothing was changed";;

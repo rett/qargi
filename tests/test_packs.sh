@@ -182,6 +182,15 @@ chmod 644 "$T/c/packs/skills/alpha-write/refs/a.md"; mv "$T/c/packs/skills/alpha
   && ok "the apply token moves with a file's executable bit and with its name, the bytes the same" || no "apply tokens: $t1 $t2 $t3"
 rm -rf "$T/c/packs/skills/alpha-write/refs"; seal alpha-write
 u=$(cat "$T/update.args" 2>/dev/null)
+# the skills are staged for the upload by a checked copy: a copy that fails (a file it cannot read) ends the apply with exit 1, before anything is uploaded
+# or the agent changed, and no apply record is written
+tS=$(apt); mkdir -p "$T/cpfail"
+printf '#!/bin/sh\ncase "$*" in */apply/skills/*) echo "cp: cannot open a file for reading: Permission denied" >&2; exit 1;; esac\nexec %s "$@"\n' "$(command -v cp)" > "$T/cpfail/cp"
+chmod +x "$T/cpfail/cp"; rm -f "$T/update.args" "$T/calls.log" "$T/s/packs/applied/alpha-write.json"
+out=$(PATH=$T/cpfail:$PATH $DA packs apply alpha-write --asked "test" --plan "$tS" --approved "test" 2>&1); rc=$?
+{ [ -n "$tS" ] && [ $rc = 1 ] && grep -q "could not stage the custom skills of the render for the upload; nothing was uploaded" <<<"$out" && [ ! -e "$T/update.args" ] \
+  && ! grep -q '^apply ' "$T/calls.log" 2>/dev/null && [ ! -e "$T/s/packs/applied/alpha-write.json" ]; } \
+  && ok "a staging copy that fails ends the apply (exit 1): nothing uploaded, the agent unchanged, no apply record" || no "staging copy (rc=$rc): $out; calls: $(cat "$T/calls.log" 2>&1)"
 grep -q -- '--skill' <<<"$u" && grep -q '"type":"custom"' <<<"$u" && grep -q 'skill_alpha-write' <<<"$u" && grep -q '"skill_id":"pdf"' <<<"$u" && ok "the agent gets its anthropic and custom skills" || no "skills in the update: $u"
 
 # --- QARGI_NESTED does not stand in for the plan token of a skill-changing verb
