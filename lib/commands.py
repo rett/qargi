@@ -2161,7 +2161,9 @@ COMMANDS = {
                                 "ACTION", ("link", "install", "import", "author", "package", "agent-tool", "decline")),
                             opt("--why", "the reason, in words", "TEXT")],
                            desc=("Changes only the record: nothing is installed, linked or imported. An action that does not fit the candidate's class, or package and agent-tool for a candidate that is not a catalog "
-                                 "entry of that kind, is refused (capability-action). A capability is decided once (capability-state afterwards); decline closes it. Writes an audit line, capability-decide.")),
+                                 "entry of that kind, is refused (capability-action). A capability is decided once (capability-state afterwards, also for a call that "
+                                 "read it open while another decided it); decline closes it. Writes an audit line, capability-decide, naming the decision's transition id: "
+                                 "a call stopped before that line is finished by the same decide again, which writes it once.")),
             "brief": verb("Print the task that has a member draft the pack of an author decision", [("CAP", "none")],
                           [PROJECT_OPT,
                            opt("--name", "the pack to draft: lower-case letters and digits in words joined by hyphens, at most 40 characters", "NAME"),
@@ -2176,7 +2178,8 @@ COMMANDS = {
                                 "eligible (the pack's providers include the runtime, its approval is present and matches its content) and delivered. The packs looked at are the one of the decided candidate and those "
                                 "imported or updated with --capability CAP. delivered is yes when the render manifest of the runtime for the project, or for a skill the newest member-skill snapshot of a run prepared for the role on that runtime "
                                 "(packs.member_skills), names the pack at the approved hash, no when such a record names another hash or does not name it, and unknown where qargi keeps no such record (the cloud surface, a runtime never rendered); it is printed and does not gate. A target that is not linked, or not "
-                                "eligible, is refused with capability-not-met naming the runtime and the capability stays decided; otherwise it is satisfied. Writes an audit line, capability-close.")),
+                                "eligible, is refused with capability-not-met naming the runtime and the capability stays decided; otherwise it is satisfied. Writes an audit line, capability-close, naming the closure's "
+                                "transition id: a close stopped before that line is finished by the next close, which writes it once.")),
         },
     },
     "export": {

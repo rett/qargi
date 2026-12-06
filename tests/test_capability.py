@@ -6,7 +6,7 @@ passes main() a fake transport (FAKE_TRANSPORT, injected by code: it logs every 
 pages); no environment variable selects it. A curl first on PATH logs any call to FAKE/curl.log: capability never runs it. The catalog is the
 shipped one (catalog/tools.json); the library is made with the real verbs (qargi skill import, link) under a scratch configuration."""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import json, os, re, shutil, subprocess, sys, tempfile, unittest
+import json, os, re, shutil, subprocess, sys, tempfile, time, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "bin", "qargi")
@@ -71,8 +71,11 @@ class Echo(Fake):
 '''
 # main() in process with the fake transport; the name of a point of the need (a crash, as a test makes one) in the first word after the library path
 DRIVER = ("import sys, os\nsys.path.insert(0, sys.argv[1])\nsys.path.insert(0, sys.argv[2])\nimport capability as K\nimport fake_transport\n"
-          "stop = os.environ.get('STOP_AT')\n"
-          "if stop:\n    def point(name):\n        if name == stop:\n            os._exit(137)\n    K._point = point\n"
+          "stop, hold = os.environ.get('STOP_AT'), os.environ.get('HOLD_AT')\n"
+          "if stop or hold:\n    import time\n    def point(name):\n        if name == stop:\n            os._exit(137)\n"
+          "        if name == hold:\n            open(os.environ['HOLD_FILE'] + '.reached', 'w').close()\n"
+          "            for _ in range(300):\n                if os.path.exists(os.environ['HOLD_FILE'] + '.go'):\n                    break\n                time.sleep(0.1)\n"
+          "    K._point = point\n"
           "sys.exit(K.main(sys.argv[3:], transport=fake_transport.Fake()))\n")
 ECHO_DRIVER = DRIVER.replace("import fake_transport\n", "import fake_transport, echo_transport\n").replace("fake_transport.Fake()", "echo_transport.Echo()")
 
@@ -476,6 +479,86 @@ class Budget(Env):
         self.assertEqual(len(self.requests()), 25)                                               # 24 entries, then one of the two search pages
         self.assertIn("the budget of this search ended before the source", r.stderr)
         self.assertEqual(len([c for c in self.show(cap)["candidates"] if c["class"] == "registry"]), 8)
+
+
+class Integrity(Env):
+    """The record's writer checks under its lock: a transition another call made meanwhile refuses this one, and a file past the size its
+    readers read is never written. A decision or closure stopped before its audit line is finished by the next call of the same verb."""
+
+    def decide_audits(self):
+        return [a for a in self.audit() if a["verb"] == "capability-decide"]
+
+    def test_two_decisions_at_once_record_one_and_refuse_the_other(self):
+        cap = self.need()
+        self.ok(self.q(["interpret", cap]))
+        hold = os.path.join(self.t, "hold")
+        a = subprocess.Popen([sys.executable, "-I", "-B", "-c", DRIVER, LIB, self.t, "decide", cap, "--candidate", "author:new", "--action", "author",
+                              "--why", "first", "--project", "alpha"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=self.t,
+                             env=dict(self.env, HOLD_AT="decide-checked", HOLD_FILE=hold), stdin=subprocess.DEVNULL)
+        for _ in range(300):                                   # the first has read the state (open) and is about to append
+            if os.path.exists(hold + ".reached") or a.poll() is not None:
+                break
+            time.sleep(0.1)
+        b = self.q(["decide", cap, "--action", "decline", "--why", "second"])
+        open(hold + ".go", "w").close()
+        out, err = a.communicate(timeout=60)
+        self.assertEqual(b.returncode, 0, b.stdout + b.stderr)
+        self.assertEqual(a.returncode, 1, out + err)
+        self.assertIn("[capability-state]", err)
+        doc = self.show(cap)
+        self.assertEqual((doc["state"], doc["decision"]["action"]), ("declined", "decline"))
+        self.assertEqual(len(self.decide_audits()), 1)
+        events = [json.loads(l) for l in self.rd(os.path.join(self.state, "capabilities", "alpha.jsonl")).splitlines()]
+        self.assertEqual([e["ev"] for e in events].count("decide"), 1)
+
+    def test_an_append_past_the_size_readers_read_is_refused(self):
+        cap = self.need()
+        path = os.path.join(self.state, "capabilities", "alpha.jsonl")
+        with open(path, "ab") as f:                            # a line no reader takes, up to the limit exactly
+            f.write(b"#" * (8 * 1024 * 1024 - os.path.getsize(path) - 1) + b"\n")
+        size = os.path.getsize(path)
+        self.assertEqual(size, 8 * 1024 * 1024)
+        self.assertEqual(self.show(cap)["state"], "open")      # the reader reads a file at the limit
+        r = self.q(["decide", cap, "--action", "decline", "--why", "x"])
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("past the 8388608 bytes its readers read; nothing was changed", r.stderr)
+        self.assertEqual(os.path.getsize(path), size)
+        self.assertEqual(self.show(cap)["state"], "open")
+        self.assertEqual(self.decide_audits(), [])
+
+    def test_a_decision_stopped_before_its_audit_line_is_finished_by_the_same_call_again(self):
+        cap = self.need()
+        self.ok(self.q(["interpret", cap]))
+        args = ["decide", cap, "--candidate", "author:new", "--action", "author", "--why", "write it"]
+        r = self.qd(args, env={"STOP_AT": "decide-appended"})
+        self.assertEqual(r.returncode, 137, r.stdout + r.stderr)
+        self.assertEqual((self.show(cap)["state"], self.decide_audits()), ("decided", []))
+        self.refused(self.q(["decide", cap, "--action", "decline", "--why", "x"]), "capability-state")    # another decision: refused, nothing written
+        self.assertEqual(self.decide_audits(), [])
+        r = self.ok(self.q(args))
+        self.assertIn("audit line a stopped call left out is written now", r.stdout)
+        lines = self.decide_audits()
+        self.assertEqual(len(lines), 1)
+        self.assertRegex(lines[0]["detail"], r"^%s project=alpha action=author candidate=author:new txn [0-9a-f]{16}$" % cap)
+        self.refused(self.q(args), "capability-state")         # finished: a third call is the plain refusal
+        self.assertEqual(len(self.decide_audits()), 1)
+
+    def test_a_closure_stopped_before_its_audit_line_is_finished_by_the_next_close(self):
+        self.answers["roles"]["write"]["apt"] = ["groff"]
+        self.store()
+        cap = self.need(NEED, "--terms", "man roff")
+        self.ok(self.q(["interpret", cap]))
+        self.ok(self.q(["decide", cap, "--candidate", "pkg-groff", "--action", "package", "--why", "x"]))
+        r = self.qd(["close", cap], env={"STOP_AT": "close-appended"})
+        self.assertEqual(r.returncode, 137, r.stdout + r.stderr)
+        closes = lambda: [a for a in self.audit() if a["verb"] == "capability-close"]  # noqa: E731
+        self.assertEqual((self.show(cap)["state"], closes()), ("satisfied", []))
+        r = self.ok(self.q(["close", cap]))
+        self.assertIn("audit line a stopped call left out is written now", r.stdout)
+        self.assertEqual(len(closes()), 1)
+        self.assertRegex(closes()[0]["detail"], r"^%s project=alpha targets=3 txn [0-9a-f]{16}$" % cap)
+        self.refused(self.q(["close", cap]), "capability-state")
+        self.assertEqual(len(closes()), 1)
 
 
 class Brief(Env):
