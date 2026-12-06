@@ -436,7 +436,8 @@ COMMANDS = {
                                "The parking branch is never pushed or merged.")),
             "sync": verb("Merge develop into the feature (after another feature landed, before this one's checkpoint)", [("NAME", "none")], [PROJECT_OPT, RESOLVED_OPT, FLOW_UNREACHABLE_OPT],
                          desc=("With the answer release.changelog.numbered true it then checks the changelog for duplicate item numbers and warns (exit status unchanged); "
-                               "feature finish refuses them. See qargi changelog. " + FLOW_UNREACHABLE_NOTE)),
+                               "feature finish refuses them. See qargi changelog. A merge whose tree adds or changes a path under .qargi-drafts/ against the feature "
+                               "(a conflict resolved by hand with --resolved included) is refused (exit 1, code draft-not-mergeable) and the feature does not move. " + FLOW_UNREACHABLE_NOTE)),
             "merge": verb("Merge a verified task branch into feature/NAME with --no-ff", [("NAME", "none"), ("BRANCH", "branch")], [PROJECT_OPT, PLAN, APPROVED, RESOLVED_OPT, FLOW_UNREACHABLE_OPT],
                           desc=("NAME may be a detached long-lived branch of the answers (repo.detached) instead of a feature: BRANCH must then be an agent/* branch, "
                                 "and the merge, local only, prints a plan and token like a merge into develop (--plan, --approved). A detached branch never meets develop, master, "
@@ -663,7 +664,8 @@ COMMANDS = {
                          desc=("Refused when the branch has commits of its own (not a fast-forward): it carries the upstream line only. Creates the branch at the upstream tip "
                                "when it does not exist yet. The move is journaled; nothing is pushed and nothing is merged into develop: the next step is printed. With "
                                "upstream.overlay_check set, the command then runs on a trial merge of the branch into develop in a temporary worktree (the fast-forward "
-                               "stands either way; a failure or a merge conflict exits 1)."),
+                               "stands either way; a failure or a merge conflict exits 1). An upstream line that adds or changes a path under .qargi-drafts/ against the branch (every path when the "
+                               "branch is made anew) is refused (exit 1, code draft-not-mergeable), before the plan and again with a token, and the branch does not move."),
                          examples=["qargi upstream sync", "qargi upstream sync --plan TOKEN --approved \"yes, take the upstream commits\""]),
         },
     },
@@ -1001,7 +1003,8 @@ COMMANDS = {
                               "When master and the branch share no history (no merge base: git would refuse to merge unrelated histories, as with a master that is one parentless snapshot commit) "
                               "the plan has the line 'join the history of master': once approved, master is merged into the branch with -s ours --allow-unrelated-histories, in a temporary worktree, "
                               "as a new commit after the version bump and before the push, so CI runs on the joined head and release finish is an ordinary --no-ff merge. The tree of the branch must be the same "
-                              "before and after (checked, with the parents of the commit); otherwise nothing moves and nothing is pushed. The plan token covers the join and master's head. "
+                              "before and after (checked, with the parents of the commit); otherwise nothing moves and nothing is pushed, and a join whose tree adds or changes a path under .qargi-drafts/ "
+                              "is refused first by name (exit 1, code draft-not-mergeable). The plan token covers the join and master's head. "
                               "A branch that is checked out in a worktree with uncommitted changes is refused for the join. "
                               "When the project's answer release.changelog.fragments is set and the directory at the head of the branch still holds a fragment, or the section of VERSION in CHANGELOG.md has no notes, is missing, "
                               "or CHANGELOG.md is missing, it refuses with release-fragments-unfolded: fold them in the fix worktree, commit, then qargi release fix VERSION --record. "

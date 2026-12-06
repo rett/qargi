@@ -1160,20 +1160,25 @@ draft_diff_gate() {
   [ "$n" -le 20 ] || REFUSE_MORE="$n paths under .qargi-drafts/ in all; the first twenty are named${REFUSE_MORE:+. $REFUSE_MORE}"
   refuse draft-not-mergeable verb="$verb" branch="$branch" files="$files"
 }
+empty_tree() { # -> the id of the empty tree in the repository's object format
+  case $(g rev-parse --show-object-format 2>/dev/null) in
+    sha256) echo 6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321;;
+    *) echo 4b825dc642cb6eb9a060e54bf8d69288fbee4904;;
+  esac
+}
 # draft_gate BRANCH INTO VERB [LABEL] -> refuses (draft-not-mergeable, exit 1, nothing changed) when BRANCH adds or changes a path under .qargi-drafts/ since it
 # parted from INTO (feature merge, feature finish, release finish): a member's draft enters the library through qargi skill|tool import --from-run, never with the
 # code of a merge, and a branch that deletes a draft again is not refused. BRANCH and INTO may be the commits the verb pinned; LABEL (default BRANCH) is the name the
 # refusal gives. The diff is from their merge base (git diff INTO...BRANCH would be the same), or, when the two share no history (a detached branch, a snapshot
 # master), from the empty tree: every path of BRANCH counts as added, so a draft in it is still refused, and the verb's own check of unrelated history speaks after.
-# The merge itself is held to the same rule (merge_draft_gate): a resolution of a conflict can stage a draft that neither side had.
+# The merge itself is held to the same rule (merge_draft_gate): a resolution of a conflict can stage a draft that neither side had. So is every other merge
+# into a branch that is not an agent branch: feature sync (develop into a feature), the join of master's history in release push, and the fast-forward
+# of upstream sync, which brings the upstream line into upstream.into (draft_diff_gate on what it brings).
 draft_gate() {
   local base rc=0
   base=$(g merge-base "$2" "$1" 2>/dev/null) || rc=$?
   if [ "$rc" = 1 ] && [ -z "$base" ]; then
-    case $(g rev-parse --show-object-format 2>/dev/null) in
-      sha256) base=6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321;;
-      *) base=4b825dc642cb6eb9a060e54bf8d69288fbee4904;;
-    esac
+    base=$(empty_tree)
   elif [ "$rc" != 0 ] || [ -z "$base" ]; then
     fail "could not find where ${4:-$1} parted from $2, so it is not known whether it carries a draft (.qargi-drafts/): nothing was changed"
   fi

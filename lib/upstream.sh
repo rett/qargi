@@ -96,6 +96,12 @@ case $verb in
       die "$INTO carries the upstream line only; keep those commits on a branch of their own (git branch NAME $INTO) and put $INTO back on the line (git branch -f $INTO \$(git merge-base $INTO $RT)), or set upstream.into to the branch that follows upstream"
     fi
     [ -z "$H" ] || need_free_wt "$INTO"
+    # the upstream line arrives in INTO by this fast-forward, as by a merge: a path under .qargi-drafts/ it adds or changes is refused (draft-not-mergeable)
+    # before the plan, and again with a token, nothing moved; a branch made anew counts every path of the line
+    REFUSE_MORE="the fast-forward of $INTO to $UREM/$UBR (${U:0:7}) would bring them; $INTO was not moved"
+    draft_diff_gate "upstream sync" "$UREM/$UBR" "what $UREM/$UBR brings into $INTO" "${H:-$(empty_tree)}" "$U"
+    # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse
+    REFUSE_MORE=''
     if [ -n "$H" ]; then n=$(g rev-list --count "$INTO..$RT"); else n=$(g rev-list --count "$RT"); fi
     tok=$(printf '%s\n%s\n%s\n%s\n' "$PROJ" "$INTO" "$H" "$U" | plan_token --basis "project:name into:ref head:sha upstream:sha" --verb "upstream sync" --target "$PROJ:$INTO")
     if [ -n "$H" ]; then

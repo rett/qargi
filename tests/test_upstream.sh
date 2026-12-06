@@ -158,6 +158,24 @@ grep -q "create upstream at upstream/main (${tip5:0:7})" <<<"$out" && [ -n "$t" 
 out=$($UP sync --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(sha upstream)" = "$tip5" ] && jhas upstream "$Z" "$tip5" upstream:sync && ok "sync creates the branch at the tip and journals the creation" || no "create: rc=$rc $out"
 
+# --- a draft never arrives: an upstream line that adds a path under .qargi-drafts/ is refused (draft-not-mergeable) before the plan and with a token,
+# the branch unmoved and nothing journaled; so is a branch made anew from such a line
+mkdir -p "$U/.qargi-drafts/skills/x"; printf -- '---\nname: x\n---\n' > "$U/.qargi-drafts/skills/x/SKILL.md"; uc "upstream: a draft"; tip6=$(git -C "$U" rev-parse main)
+$UP status >/dev/null 2>&1; n=$(wc -l < "$J")
+out=$($UP sync 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q 'refused \[draft-not-mergeable\] upstream sync: upstream/main adds .qargi-drafts/skills/x/SKILL.md under .qargi-drafts/; nothing was merged' <<<"$out" \
+  && grep -q "the fast-forward of upstream to upstream/main (${tip6:0:7}) would bring them; upstream was not moved" <<<"$out" && [ -z "$(tok <<<"$out")" ] && [ "$(sha upstream)" = "$tip5" ]; } \
+  && ok "sync refuses an upstream line that adds a draft, before the plan, the branch unmoved" || no "draft sync plan: rc=$rc $out"
+t=$(printf '%s\n%s\n%s\n%s\n' app upstream "$tip5" "$tip6" | sha256sum | cut -c1-12)
+out=$($UP sync --plan "$t" --approved go 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q '\[draft-not-mergeable\] upstream sync' <<<"$out" && [ "$(sha upstream)" = "$tip5" ] && [ "$(wc -l < "$J")" = "$n" ]; } \
+  && ok "and with a token too: the branch and the journal are unchanged" || no "draft sync apply: rc=$rc $out"
+git -C "$R" branch -q -D upstream
+out=$($UP sync 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q 'refused \[draft-not-mergeable\] upstream sync: upstream/main adds .qargi-drafts/skills/x/SKILL.md' <<<"$out" && [ "$(sha upstream)" = none ]; } \
+  && ok "a branch made anew from a line that holds a draft is refused too" || no "draft create: rc=$rc $out"
+git -C "$R" branch -q upstream "$tip5"
+
 # --- the answer upstream.into names another branch
 jq '.upstream.into="vendor"' "$T/keep.json" > "$T/c/projects/app.json"
 git -C "$R" branch vendor "$base"

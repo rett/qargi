@@ -307,6 +307,8 @@ join_history() {
   out=$(git -C "$WT" -c core.hooksPath=/dev/null merge -q --no-ff --no-gpg-sign -s ours --allow-unrelated-histories -m "Join the history of master" -m "master and $BR had no merge base. This merge keeps the tree of $BR as it was (-s ours), so the release changes nothing; it only makes the later merge into master an ordinary --no-ff merge." "$m" 2>&1) \
     || { cleanup; die "joining the history of master failed: $out"$'\n'"nothing was changed"; }
   JOINED=$(git -C "$WT" rev-parse HEAD); t1=$(git -C "$WT" rev-parse 'HEAD^{tree}')
+  # the join as built carries no draft (.qargi-drafts/) into the branch, whatever edited it: refused by name before the tree check (the exit trap removes WT)
+  merge_draft_gate "$old" "$JOINED" "release push" master "$KIND-$VER-join"
   if [ "$t0" != "$t1" ] || [ "$(git -C "$WT" rev-parse 'HEAD^1')" != "$old" ] || [ "$(git -C "$WT" rev-parse 'HEAD^2')" != "$m" ]; then
     cleanup; die "the join with master would change the tree of $BR (${t0:0:7} before, ${t1:0:7} after) or is not a merge of $BR and master: refused, nothing was changed"
   fi

@@ -12,6 +12,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A session under the coordinator label is refused `packs check` with `--archive-unmanaged` (exit 2, the lead runs it), whose plan and apply move files out of a checkout; `packs check` without it stays open to the coordinator.
 - `project set|unset` of a change that loosens `verify.environment` prints its plan token as a line of its own, the last line of standard output, so `--json` reads it; the refusal and "nothing changed" stay on standard error.
 - `discover search`, `recommend` and `install`, `export` and `import` end with a usage error (exit 2, "OPTION needs a value") when an option that takes a value is given last without one, instead of a traceback.
+- `feature sync`, the join of master's history in `release push` and `upstream sync` refuse with `draft-not-mergeable` (exit 1, nothing moved) a merge or fast-forward that would bring a path under `.qargi-drafts/` into the branch, as feature merge, feature finish and release finish do.
 
 ## [0.3.21] - 2026-12-06
 
