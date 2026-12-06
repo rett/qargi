@@ -196,9 +196,18 @@ def show_command(cmd, verb=None):
     return "\n".join(out)
 
 
-def show_topic(t):
+def show_topic(t, sub=None):
+    """A topic, or one of its subtopics (C.SUBTOPICS[t][sub]); a topic that has subtopics ends with their list."""
+    if sub:
+        title, paras = C.SUBTOPICS[t][sub]
+        return "\n\n".join([b(title)] + [wrap(p) for p in paras])
     title, paras = C.TOPICS[t]
-    return "\n\n".join([b(title)] + [wrap(p) for p in paras])
+    out = [b(title)] + [wrap(p) for p in paras]
+    subs = C.SUBTOPICS.get(t)
+    if subs:
+        w = max(len(k) for k in subs) + 2
+        out.append("\n".join([b("Subtopics") + "  (qargi help %s SUBTOPIC)" % t] + ["  " + k.ljust(w) + v[0] for k, v in subs.items()]))
+    return "\n\n".join(out)
 
 
 def refusal_codes():
@@ -434,7 +443,11 @@ def show(args):
     if name == "json":
         return show_json(args[1:])
     if name in C.TOPICS:
-        print(show_topic(name))
+        sub = args[1] if len(args) > 1 else None
+        if sub and sub not in C.SUBTOPICS.get(name, {}) and C.SUBTOPICS.get(name):
+            print("qargi help %s has no subtopic '%s'. Subtopics: %s" % (name, sub, ", ".join(C.SUBTOPICS[name])), file=sys.stderr)
+            return 2
+        print(show_topic(name, sub if sub in C.SUBTOPICS.get(name, {}) else None))
         return 0
     if name in C.COMMANDS:
         txt = show_command(name, args[1] if len(args) > 1 else None)
@@ -509,6 +522,12 @@ def man(date_from=None):
         for i, p in enumerate(paras):
             w(".PP" if i else "")
             w(esc(p))
+        for sub, (stitle, sparas) in C.SUBTOPICS.get(t, {}).items():
+            w(".SS " + esc(t.upper() + " " + sub.upper()))
+            w(esc(stitle + "."))
+            for p in sparas:
+                w(".PP")
+                w(esc(p))
     w(".SH COMMANDS")
     for title, cmds in C.GROUPS:
         w(".SS " + esc(title))
@@ -879,6 +898,8 @@ def _candidates(cur, prev):
                 return [(c, e["rule"]) for c, e in refusal_codes().items()] if len(prev) == 2 else []
             except (OSError, ValueError, KeyError):
                 return []
+        if prev[1] in C.SUBTOPICS:
+            return [(k, v[0]) for k, v in C.SUBTOPICS[prev[1]].items()] if len(prev) == 2 else []
         vs = verbs_of(prev[1]) if prev[1] in C.COMMANDS else None
         return [(v, vs[v]["summary"]) for v in vs] if vs and len(prev) == 2 else []
     if prev[0] not in C.COMMANDS:

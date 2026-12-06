@@ -2369,7 +2369,7 @@ COMMANDS = {
     },
     "help": {
         "summary": "Show help",
-        "desc": "qargi help shows the commands; qargi help COMMAND the verbs and options of one; qargi help TOPIC explains an idea. Every command also takes --help.",
+        "desc": "qargi help shows the commands; qargi help COMMAND the verbs and options of one; qargi help TOPIC explains an idea, and qargi help TOPIC SUBTOPIC one part of it that the topic lists (qargi help guard barriers). Every command also takes --help.",
         "scripts": [],
         "usage": [("COMMAND|TOPIC", "help", True)],
         "opts": [opt("--man", "print the manual page source (roff); view it with: qargi help --man | man -l -")],
@@ -2653,16 +2653,6 @@ TOPICS = {
         "takeover, finish, enable, disable, key, signers and resign (handoff only with --write); feature start, finish, verify and park; branch prune; changelog renumber without --check; "
         "upstream status, sync; backlog done; ref record; memory init, "
         "move, split, merge and copy; cloud set, unset and login; upgrade; local run, prepare, verify and clean; agent remove; review apply, save and widen; env plan and apply; team run and task.",
-        "Which barrier holds depends on the runtime (qargi provider show RUNTIME). A guard hook, where the adapter installs qargi __guard, holds everything below. The verbs that change the pack library, its links, "
-        "a render or a checkout, and any verb given --online, also refuse a member's run themselves, on every runtime with or without a hook: before any plan, request or write they end with member-lead-verb (exit 2), "
-        "and QARGI_NESTED stands in for no token of them. A sandbox holds a member of a runtime that has no hook (a Codex member): its writes go only to its clone, its .git, OUT and TMP and it has no network, so what is listed here is held by that denial, not by a guard.",
-        "Of capabilities, research and pack origins it refuses capability need, interpret, decide, brief, close and supersede (list and show read); research and discover research; skill and tool update, also with --set-origin; "
-        "packs check with --archive-unmanaged; and any verb given --online, also abbreviated or with a value (discover search, discover show and packs outdated are open without it, but not with a word the guard "
-        "cannot read or through xargs). Run by name it refuses lib/capability.py (but for list and show), research.py, research_fetch.py, packs_origin.py, packs_txn.py, packs_run_draft.py, checkout_exclude.py and "
-        "packs_audit.py archive-plan and archive-apply. skill lint, tool lint, capability list and show, packs outdated without --online and packs_audit.py inventory stay open.",
-        "It refuses writes in CONF/packs/.txn and .lock (the library's transaction), STATE/capabilities, STATE/research (cache, reports, fetch log, quotes), STATE/packs (origin check, verified copies), "
-        "STATE/backups/checkout and STATE/plans. A member is never handed research quote text: a read of STATE/research/quotes, reports or cache (the Read tool, Grep, a command that names a file there, or a search that starts at or above "
-        "those directories) is refused as a read of the signing key is; ls, stat, test and cd stay allowed, and so does research/fetch.log. Ask the lead for signals, flags and counts, never for the text.",
         "It refuses writes in the pack library, credentials, the install record, the runtime's skills, agents and plugin directories, the installed copy, "
         "the state's render, providers, marshal, feature and saved-run directories, its ref journal, the memory tiers, ~/.config/anthropic, and the "
         "lead's git configuration, session and shell setup files. "
@@ -2756,6 +2746,23 @@ TOPICS = {
         "QARGI_HOME, QARGI_CONF or QARGI_STATE, when set, win: QARGI_HOME=~/.qargi makes a dev run use live data on purpose.",
         "help, version, completion, the guard and the run-event hooks print no banner. Hook-enabled runtimes call qargi __guard from PATH, which normally resolves to the installed "
         "copy; put <checkout>/bin first on PATH to test the guard or the hooks of a branch."]),
+}
+
+# A topic may have subtopics (qargi help TOPIC SUBTOPIC): text that is read on its own and kept out of the topic so that this stays short. TOPIC: {SUBTOPIC: (title, [paragraphs])}.
+SUBTOPICS = {
+    "guard": {
+        "barriers": ("Which barrier holds on each runtime, and the places the guard protects", [
+        "Which barrier holds depends on the runtime (qargi provider show RUNTIME). A guard hook, where the adapter installs qargi __guard, holds everything the guard topic lists. The verbs that change the pack library, its links, "
+        "a render or a checkout, and any verb given --online, also refuse a member's run themselves, on every runtime with or without a hook: before any plan, request or write they end with member-lead-verb (exit 2), "
+        "and QARGI_NESTED stands in for no token of them. A sandbox holds a member of a runtime that has no hook (a Codex member): its writes go only to its clone, its .git, OUT and TMP and it has no network, so what the guard topic lists is held by that denial, not by a guard.",
+        "Of capabilities, research and pack origins it refuses capability need, interpret, decide, brief, close and supersede (list and show read); research and discover research; skill and tool update, also with --set-origin; "
+        "packs check with --archive-unmanaged; and any verb given --online, also abbreviated or with a value (discover search, discover show and packs outdated are open without it, but not with a word the guard "
+        "cannot read or through xargs). Run by name it refuses lib/capability.py (but for list and show), research.py, research_fetch.py, packs_origin.py, packs_txn.py, packs_run_draft.py, checkout_exclude.py and "
+        "packs_audit.py archive-plan and archive-apply. skill lint, tool lint, capability list and show, packs outdated without --online and packs_audit.py inventory stay open.",
+        "It refuses writes in CONF/packs/.txn and .lock (the library's transaction), STATE/capabilities, STATE/research (cache, reports, fetch log, quotes), STATE/packs (origin check, verified copies), "
+        "STATE/backups/checkout and STATE/plans. A member is never handed research quote text: a read of STATE/research/quotes, reports or cache (the Read tool, Grep, a command that names a file there, or a search that starts at or above "
+        "those directories) is refused as a read of the signing key is; ls, stat, test and cd stay allowed, and so does research/fetch.log. Ask the lead for signals, flags and counts, never for the text."]),
+    },
 }
 
 ENVIRONMENT = [

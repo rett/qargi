@@ -13,6 +13,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 - `qargi capability close` also finds the packs whose record carries the capability (the field `capability`, which `skill|tool import|update --capability CAP` now writes into the pack record and every rewrite keeps), so a rotated audit log loses no pack; on the cloud surface `delivered` is read from the instance's last apply record, `STATE/packs/applied/INSTANCE.json`, which `qargi packs apply INSTANCE` now writes with each pack and its approved hash (`unknown` while there is none).
+- `qargi help TOPIC SUBTOPIC` prints one part of a topic, which the topic lists at its end: the barrier of each runtime and the places the guard protects are now `qargi help guard barriers`, so `qargi help guard` is back within its word ceiling; the manual page, the completion and the help topics page of the site carry the subtopic, and an unknown subtopic of a topic that has some exits 2.
 
 ### Fixed
 - The finding-tools page and the research page of the packs skill name `--online` where `qargi discover install` needs it: for a registry entry and for a skill from a repository URL.
