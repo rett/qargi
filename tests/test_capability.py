@@ -214,8 +214,8 @@ class Record(Env):
         self.assertEqual(oct(os.stat(os.path.join(d, "alpha.jsonl")).st_mode & 0o777), "0o600")
         self.assertEqual([n for n in os.listdir(d) if n.startswith(".qargi-")], [])           # no temporary file of the whole-file write is left
         lines = self.rd(os.path.join(d, "alpha.jsonl")).splitlines()
-        self.assertEqual(len(lines), 2)
-        self.assertTrue(all(json.loads(l)["ev"] == "need" for l in lines))
+        self.assertEqual([json.loads(l)["ev"] for l in lines], ["need", "need-audited"] * 2)     # each need in words, then the mark of its audit line
+        self.assertEqual([json.loads(l)["audit"] for l in lines[::2]], ["pending"] * 2)
         with open(os.path.join(d, "alpha.jsonl"), "a") as f:                                   # a line cut off by a crash
             f.write('{"ev": "need", "id": "cap-1')
         cap3 = self.need("a need after the torn line")
