@@ -404,6 +404,94 @@ class Noticed(Env):
         self.assertRegex(needs()[1]["detail"], r"^cap-[0-9a-f]{8} project=alpha roles=write source=owner txn [0-9a-f]{16}$")
         self.assertNotEqual(needs()[1]["detail"].split()[-1], needs()[0]["detail"].split()[-1])
 
+    def needs_of(self, cap):
+        return [a for a in self.audit() if a["verb"] == "capability-need" and a["detail"].split(" ", 1)[0] == cap]
+
+    def cap_of(self, r):
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return re.search(r"cap-[0-9a-f]{8}", r.stdout).group(0)
+
+    def driver(self, args, env):
+        """capability in the driver, started and left running (a point of the need held, HOLD_AT, until HOLD_FILE.go exists)."""
+        return subprocess.Popen([sys.executable, "-I", "-B", "-c", DRIVER, LIB, self.t] + args + ["--project", "alpha"], stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, env=dict(self.env, **env), cwd=self.t, stdin=subprocess.DEVNULL)
+
+    def reached(self, hold, p):
+        for _ in range(300):
+            if os.path.exists(hold + ".reached") or p.poll() is not None:
+                break
+            time.sleep(0.1)
+        self.assertTrue(os.path.exists(hold + ".reached"), "the held point was not reached")
+
+    def test_a_completed_need_is_never_taken_for_a_retry_after_the_audit_log_rotated(self):
+        """The retry of a need in words is known by the durable mark of its pending audit line in the record and by every field of the request,
+        its evidence too, never by a line missing from the audit log: after a rotation a completed need is not returned for a new call."""
+        args = ["need", NEED, "--role", "write", "--evidence", "first"]
+        cap = self.cap_of(self.q(args))
+        os.unlink(os.path.join(self.state, "audit.log"))                      # the audit log rotated away
+        r = self.q(["need", NEED, "--role", "write", "--evidence", "second"])
+        cap2 = self.cap_of(r)
+        self.assertNotEqual(cap2, cap)
+        self.assertNotIn("recorded already", r.stdout)
+        self.assertEqual(self.show(cap2)["evidence"], [{"type": "owner", "ref": "second"}])
+        cap3 = self.cap_of(self.q(args))                                       # the same words and evidence: a need of its own too
+        self.assertNotIn(cap3, (cap, cap2))
+        self.assertEqual(self.needs_of(cap), [])
+
+    def test_a_stopped_need_is_finished_only_by_a_call_with_the_same_evidence(self):
+        r = self.qd(["need", NEED, "--role", "write", "--evidence", "first"], env={"STOP_AT": "need-appended"})
+        self.assertEqual(r.returncode, 137, r.stdout + r.stderr)
+        cap = json.loads(self.ok(self.q(["list", "--json"])).stdout)["capabilities"][0]["id"]
+        other = self.cap_of(self.q(["need", NEED, "--role", "write", "--evidence", "second"]))
+        self.assertNotEqual(other, cap)
+        self.assertEqual(self.needs_of(cap), [])
+        r = self.q(["need", NEED, "--role", "write", "--evidence", "first"])
+        self.assertEqual(self.cap_of(r), cap)
+        self.assertIn("audit line a stopped call left out is written now", r.stdout)
+        self.assertEqual(len(self.needs_of(cap)), 1)
+
+    def test_a_retry_that_overlaps_the_call_it_repeats_writes_no_second_audit_line(self):
+        """The event, the audit line and the mark that it is written are one section under the record's lock: a retry started while the first
+        call is between its event and its audit line waits for it, and then finds a completed need (a need of its own), not one to finish."""
+        hold = os.path.join(self.t, "hold")
+        args = ["need", NEED, "--role", "write"]
+        first = self.driver(args, {"HOLD_AT": "need-appended", "HOLD_FILE": hold})
+        self.reached(hold, first)
+        cap = json.loads(self.ok(self.q(["list", "--json"])).stdout)["capabilities"][0]["id"]
+        retry = self.driver(args, {})
+        for _ in range(15):                                                    # the retry is under way, at the lock
+            if retry.poll() is not None:
+                break
+            time.sleep(0.1)
+        open(hold + ".go", "w").close()
+        out1, err1 = first.communicate(timeout=60)
+        out2, err2 = retry.communicate(timeout=60)
+        self.assertEqual((first.returncode, retry.returncode), (0, 0), out1 + err1 + out2 + err2)
+        self.assertEqual(len(self.needs_of(cap)), 1, self.audit())
+        self.assertIn(cap, out1)
+        self.assertNotIn(cap, out2)
+
+    def test_two_overlapping_recoveries_write_the_audit_line_once(self):
+        args = ["need", NEED, "--role", "write"]
+        r = self.qd(args, env={"STOP_AT": "need-appended"})
+        self.assertEqual(r.returncode, 137, r.stdout + r.stderr)
+        cap = json.loads(self.ok(self.q(["list", "--json"])).stdout)["capabilities"][0]["id"]
+        hold = os.path.join(self.t, "hold")
+        one = self.driver(args, {"HOLD_AT": "need-recovering", "HOLD_FILE": hold})
+        self.reached(hold, one)
+        two = self.driver(args, {})
+        for _ in range(15):
+            if two.poll() is not None:
+                break
+            time.sleep(0.1)
+        open(hold + ".go", "w").close()
+        out1, err1 = one.communicate(timeout=60)
+        out2, err2 = two.communicate(timeout=60)
+        self.assertEqual((one.returncode, two.returncode), (0, 0), out1 + err1 + out2 + err2)
+        self.assertEqual(len(self.needs_of(cap)), 1, self.audit())
+        self.assertIn("capability %s: open, recorded already" % cap, out1)
+        self.assertNotIn(cap, out2)                                            # the need was complete: the second call is a need of its own
+
     def test_a_note_that_is_not_open_or_not_there_makes_no_capability(self):
         r = self.q(["need", "--from-noticed", "missing", "--role", "write"])
         self.assertEqual(r.returncode, 1, r.stderr)
@@ -1114,6 +1202,14 @@ class Json(Env):
         self.assertEqual(r.returncode, 137, r.stderr)
         d = self.transition(self.q(args + ["--json"]), "decide", cap)
         self.assertEqual((d["changed"], d["audit_completed"], d["state"]), (False, True, "decided"))
+
+    def test_a_stopped_need_finished_again_prints_its_transition_document(self):
+        args = ["need", NEED, "--role", "write"]
+        r = self.qd(args, env={"STOP_AT": "need-appended"})
+        self.assertEqual(r.returncode, 137, r.stderr)
+        cap = json.loads(self.ok(self.q(["list", "--json"])).stdout)["capabilities"][0]["id"]
+        d = self.transition(self.q(args + ["--json"]), "need", cap)
+        self.assertEqual((d["changed"], d["audit_completed"], d["state"], d["next"]), (False, True, "open", None))
 
     def test_the_brief_is_a_document_of_its_own_kind(self):
         cap = self.need("a skill that renders the manual page")

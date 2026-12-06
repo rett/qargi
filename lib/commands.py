@@ -2166,7 +2166,10 @@ COMMANDS = {
                           opt("--json", "print what the call did as one document of kind qargi-capability-transition (with the capability after the call) instead of its text")],
                          desc=("The need is stored cleaned: whitespace folded, at most 300 characters, secret-looking strings redacted. Terms are only what --terms gives: they are never "
                                "taken from the need. Targets are derived from models.provider (local and cloud) and the extra local runtimes; a project that names no runtime is refused. "
-                               "Writes an audit line, capability-need."),
+                               "Writes an audit line, capability-need; a need in words names its transition id there, and its record marks that line pending until it is written. "
+                               "The same call again (the same words, roles, kind, terms, source and evidence) after one that stopped before the line was marked written finishes "
+                               "that capability, writing the line once (with --json: changed false, audit_completed true); a need whose line is marked written is never "
+                               "taken for it, so the same call later records a new need."),
                          examples=["qargi capability need \"render the man page\" --role write --terms \"man roff\"",
                                    "qargi capability need \"render the man page\" --from-noticed 1a2b3c4d5e --role write"]),
             "list": verb("List the capabilities of a project", [], [PROJECT_OPT, opt("--json", "print the list as a document of kind qargi-capability-list")]),
