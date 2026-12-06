@@ -1160,6 +1160,25 @@ draft_diff_gate() {
   [ "$n" -le 20 ] || REFUSE_MORE="$n paths under .qargi-drafts/ in all; the first twenty are named${REFUSE_MORE:+. $REFUSE_MORE}"
   refuse draft-not-mergeable verb="$verb" branch="$branch" files="$files"
 }
+# draft_gate BRANCH INTO VERB [LABEL] -> refuses (draft-not-mergeable, exit 1, nothing changed) when BRANCH adds or changes a path under .qargi-drafts/ since it
+# parted from INTO (feature merge, feature finish, release finish): a member's draft enters the library through qargi skill|tool import --from-run, never with the
+# code of a merge, and a branch that deletes a draft again is not refused. BRANCH and INTO may be the commits the verb pinned; LABEL (default BRANCH) is the name the
+# refusal gives. The diff is from their merge base (git diff INTO...BRANCH would be the same), or, when the two share no history (a detached branch, a snapshot
+# master), from the empty tree: every path of BRANCH counts as added, so a draft in it is still refused, and the verb's own check of unrelated history speaks after.
+# The merge itself is held to the same rule (merge_draft_gate): a resolution of a conflict can stage a draft that neither side had.
+draft_gate() {
+  local base rc=0
+  base=$(g merge-base "$2" "$1" 2>/dev/null) || rc=$?
+  if [ "$rc" = 1 ] && [ -z "$base" ]; then
+    case $(g rev-parse --show-object-format 2>/dev/null) in
+      sha256) base=6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321;;
+      *) base=4b825dc642cb6eb9a060e54bf8d69288fbee4904;;
+    esac
+  elif [ "$rc" != 0 ] || [ -z "$base" ]; then
+    fail "could not find where ${4:-$1} parted from $2, so it is not known whether it carries a draft (.qargi-drafts/): nothing was changed"
+  fi
+  draft_diff_gate "$3" "${4:-$1}" "${4:-$1} since it parted from $2" "$base" "$1"
+}
 # merge_draft_gate INTO MERGED VERB LABEL KEY -> the draft gate on the RESULT of a merge, after merge_step built it and before any ref is updated, tagged or published:
 # refuses (draft-not-mergeable, exit 1) when the tree of the merge commit MERGED adds or changes a path under .qargi-drafts/ against INTO, the destination commit it
 # was built on. Both inputs may pass the gate on the branch (draft_gate) while a conflict resolved by hand stages a draft, so the merge is held to the rule itself.

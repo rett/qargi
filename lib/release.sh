@@ -1299,11 +1299,6 @@ finish_changelog() {
 
 # rel_valid: the release answers of the project must be valid before a verb relies on them
 rel_valid() { python3 -I "$RS" config "$af" || die "the release answers of $PROJ are not valid (qargi project validate $PROJ)"; }
-# draft_gate BRANCH INTO VERB [LABEL]: refuses (draft-not-mergeable, exit 1, nothing changed) when BRANCH adds or changes a path under .qargi-drafts/ since it
-# parted from INTO, as lib/feature.sh does for feature merge and feature finish (lib/gitflow.sh draft_diff_gate): a draft enters the library from its run, and
-# merged into master it would ship pack content that nobody approved as a pack. A release or a hotfix is held to master, which is what it delivers; LABEL
-# (default BRANCH) is the name the refusal gives. Each merge finish builds is held to the rule too (merge_draft_gate), a resolution by hand included.
-draft_gate() { draft_diff_gate "$3" "${4:-$1}" "${4:-$1} since it parted from $2" "$2...$1"; }
 # man_pages_at REF: the manual pages a release dates, one per line: release.man_pages, else the man/*.1 files tracked at REF
 man_pages_at() {
   if jq -e '(.release? // {}) | has("man_pages")' "$af" >/dev/null 2>&1; then jq -r '.release.man_pages[]' "$af"

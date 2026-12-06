@@ -130,12 +130,6 @@ merge_detached() {
   echo "merged $EXTRA into the detached branch $d ($(g rev-parse --short "$d"))"
 }
 
-# draft_gate BRANCH INTO VERB [LABEL] -> refuses (draft-not-mergeable, exit 1, nothing changed) when BRANCH adds or changes a path under .qargi-drafts/ since it
-# parted from INTO (git diff INTO...BRANCH; lib/gitflow.sh draft_diff_gate): a member's draft enters the library through qargi skill|tool import --from-run, with
-# its own review and plan, never with the code of a merge. A branch that deletes a draft again changes nothing there and is not refused. BRANCH and INTO may be
-# the commits the verb pinned; LABEL (default BRANCH) is the name the refusal gives. The merge itself is held to the same rule (merge_draft_gate), since a
-# resolution of a conflict can stage a draft that neither side had.
-draft_gate() { draft_diff_gate "$3" "${4:-$1}" "${4:-$1} since it parted from $2" "$2...$1"; }
 # run_verified_gate BRANCH VERB -> refuses (feature-merge-unverified, exit 1: the count and the names of the runs, and a `more:` line with the command that verifies each) when a run
 # of BRANCH (an agent/SLUG branch: the registry's line with that slug, of this repository, not cleaned, its directory still there) has no passing verify (neither the
 # registry's mark nor RUN/verified): its refs were never checked. Nothing is changed; a branch with no such run passes.
