@@ -6,10 +6,11 @@
   "since": "0.3.21",
   "stream": "stdout",
   "verbs": ["packs check PROJECT --json"],
-  "about": "What the runtimes of a project read in its checkout, as the inventory of `qargi packs check PROJECT --json` reports it: one row for each place a runtime definition lists (`resources.checkout`) and each file found there. Registered ahead of its verb: no verb of this build prints it yet. A file is classified by the evidence of who owns it: `managed` (a render manifest, the agents registry or the install record names it), `accepted` (an acceptance names it), `tracked` (the repository's own) or `unmanaged`. Unmanaged files are reported, never changed. A link that leads outside the checkout is reported and not followed.",
+  "about": "What the runtimes of a project read in its checkout, as the inventory of `qargi packs check PROJECT --json` reports it: one row for each place a runtime definition lists (`resources.checkout`) and each file found there. The call is `packs check PROJECT --json`, without `--target` and `--archive-unmanaged` (with either the call is the render check or the plan of the archive, which `--json` wraps as for any plan). A file is classified by the evidence of who owns it: `managed` (a render manifest, the agents registry or the install record names it), `accepted` (an acceptance names it), `tracked` (the repository's own) or `unmanaged`. Unmanaged files are reported, never changed. A link that leads outside the checkout is reported and not followed.",
   "writes": {
     "packs check PROJECT --json": [
-      {"target": "qargi-setup", "when": "the first load of qargi makes the directories and files of its setup that are missing, and the first run of a packs verb makes the packs library"}
+      {"target": "qargi-setup", "when": "the first load of qargi makes the directories and files of its setup that are missing, and the first run of a packs verb makes the packs library"},
+      {"target": "temp-file", "when": "where the state holds a render directory the call takes the project's render lock, a file there that it removes before it exits; it makes no render directory"}
     ]
   },
   "forms": {"ignore": [], "precedence": []},

@@ -20,8 +20,8 @@ looks like a token):
 
 COMMAND LINE is the call as given, without --json, plus --plan HEX and --approved "<the user's go-ahead>": the flag never supplies the
 approval, only the person's words do. A call that already carries --plan or --approved was not asking for a plan: it runs and its output is
-wrapped with a null token. A verb that has an option --json of its own (lib/commands.py) is left alone and sees the flag. The exit status is
-the verb's.
+wrapped with a null token. A verb that has an option --json of its own (lib/commands.py) is left alone and sees the flag (but `packs check` with
+--target or --archive-unmanaged, whose findings and plan are the wrapper's: OWN_JSON_NOT_WITH). The exit status is the verb's.
 
 Usage (from bin/qargi): jsonplan.py AREA ARGUMENT...   (the arguments with --json in them). The program it runs is the bin/qargi beside this lib, never a
 name it is given: the guard judges the call by its words.
@@ -51,9 +51,17 @@ def verb_name(args):
     return (area + " " + verb).strip(), spec, verbs.get(verb) if verb else None
 
 
-def has_own_json(spec, verb_spec):
-    """True when the verb (or, for a command without verbs, the command) documents --json for itself."""
+# the options that make a call of a verb that describes --json take the wrapper after all: `packs check PROJECT --json` prints the inventory of the checkout
+# itself, but with --target the call is the render check (text, exit 1 on a finding) and with --archive-unmanaged it plans a move and prints a token, which
+# are the wrapper's to read
+OWN_JSON_NOT_WITH = {("packs", "check"): ("--target", "--archive-unmanaged")}
+
+
+def has_own_json(spec, verb_spec, args=(), key=("", "")):
+    """True when the verb (or, for a command without verbs, the command) documents --json for itself and the call is of the form that prints it."""
     opts = (verb_spec["opts"] if verb_spec else spec.get("opts", []))
+    if any(a == w or a.startswith(w + "=") for a in args for w in OWN_JSON_NOT_WITH.get(key, ())):
+        return False
     return any(o["flag"] == "--json" for o in opts)
 
 
@@ -125,9 +133,9 @@ def main(argv):
     args = [a for a in given if a != "--json"]
     name, spec, vspec = verb_name(args)
     env = dict(os.environ, QARGI_NO_JSON_WRAP="1")          # bin/qargi takes it out again: nothing below this call sees it
-    if has_own_json(spec, vspec):
-        os.execve(qargi, [qargi] + given, env)
     area, verb = (args[0] if args else ""), (args[1] if len(args) > 1 else "")
+    if has_own_json(spec, vspec, args[2:], (area, verb)):
+        os.execve(qargi, [qargi] + given, env)
     structured = (area, verb) in PLAN_OUT_VERBS and not carries_gate(args) and not any(a == "--plan-out" or a.startswith("--plan-out=") for a in args)
     work = plan_out_dir() if structured else None
     try:

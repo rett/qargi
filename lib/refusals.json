@@ -1327,9 +1327,9 @@
       "status": "live",
       "fields": {"verb": "verb"},
       "message": "{verb} would reach the network and was not given --online, and the local cache does not answer it",
-      "next": {"lead": "run {verb} again with --online (each request is logged and sends only the typed terms), or with --online --dry-run to see the requests first; nothing was fetched", "host": "run {verb} again with --online (each request is logged and sends only the typed terms), or with --online --dry-run to see the requests first; nothing was fetched"},
+      "next": {"lead": "run {verb} again with --online (each request is logged and sends only the typed terms); discover search, show, install and research take --online --dry-run to print the requests first, tool import and packs outdated do not; nothing was fetched", "host": "run {verb} again with --online (each request is logged and sends only the typed terms); discover search, show, install and research take --online --dry-run to print the requests first, tool import and packs outdated do not; nothing was fetched"},
       "sites": [
-        {"verbs": ["capability interpret", "discover search", "discover show", "discover install", "discover research", "packs outdated"], "text": "qargi: refused [research-online-needed] VERB would reach the network and was not given --online, and the local cache does not answer it"}
+        {"verbs": ["capability interpret", "discover search", "discover show", "discover install", "discover research", "tool import", "packs outdated"], "text": "qargi: refused [research-online-needed] VERB would reach the network and was not given --online, and the local cache does not answer it"}
       ]
     },
     "research-host-not-listed": {
@@ -1342,7 +1342,7 @@
       "message": "{verb}: a redirect or a link of the source {source} leads to a host it does not list; no request was made to that host",
       "next": {"lead": "qargi discover sources lists each source with its hosts; the sections that needed the other host stay unknown, and a source gains a host only by an edit of its entry that the owner reviews", "host": "qargi discover sources lists each source with its hosts; the sections that needed the other host stay unknown, and a source gains a host only by an edit of its entry that the owner reviews"},
       "sites": [
-        {"verbs": ["capability interpret", "discover search", "discover show", "discover install", "discover research", "packs outdated"], "text": "qargi: refused [research-host-not-listed] VERB: a redirect or a link of the source SOURCE leads to a host it does not list; no request was made to that host"}
+        {"verbs": ["capability interpret", "discover search", "discover show", "discover install", "discover research", "tool import", "packs outdated"], "text": "qargi: refused [research-host-not-listed] VERB: a redirect or a link of the source SOURCE leads to a host it does not list; no request was made to that host"}
       ]
     },
     "research-address-refused": {
@@ -1355,7 +1355,7 @@
       "message": "{verb}: {host} resolves to a {range} address; no request was made to it",
       "next": {"lead": "nothing was fetched from that host and its sections stay unknown; behind a proxy or a resolver that gives private addresses research fails closed: run it where the source is reached directly", "host": "nothing was fetched from that host and its sections stay unknown; behind a proxy or a resolver that gives private addresses research fails closed: run it where the source is reached directly"},
       "sites": [
-        {"verbs": ["capability interpret", "discover search", "discover show", "discover install", "discover research", "packs outdated"], "text": "qargi: refused [research-address-refused] VERB: HOST resolves to a RANGE address; no request was made to it"}
+        {"verbs": ["capability interpret", "discover search", "discover show", "discover install", "discover research", "tool import", "packs outdated"], "text": "qargi: refused [research-address-refused] VERB: HOST resolves to a RANGE address; no request was made to it"}
       ]
     },
     "research-budget": {
@@ -1368,20 +1368,20 @@
       "message": "{verb} reached its limit of {limit}; the sections it did not reach are unknown: {sections}",
       "next": {"lead": "the report keeps what was fetched; read it as it is, or run {verb} again later with --refresh for the unknown sections", "host": "the report keeps what was fetched; read it as it is, or run {verb} again later with --refresh for the unknown sections"},
       "sites": [
-        {"verbs": ["capability interpret", "discover search", "discover show", "discover install", "discover research", "packs outdated"], "text": "qargi: refused [research-budget] VERB reached its limit of LIMIT; the sections it did not reach are unknown: SECTIONS"}
+        {"verbs": ["capability interpret", "discover search", "discover show", "discover install", "discover research", "tool import", "packs outdated"], "text": "qargi: refused [research-budget] VERB reached its limit of LIMIT; the sections it did not reach are unknown: SECTIONS"}
       ]
     },
     "research-entry-mismatch": {
-      "rule": "A research report selected at a gate describes the entry being imported",
-      "why": "the report is bound into the plan the owner approves, and a report of another entry, version or repository would put another candidate's signals in front of the owner",
+      "rule": "A research report, or the registry entry a draft was written for, describes the entry being imported",
+      "why": "the report is bound into the plan the owner approves, and a report of another entry, version or repository would put another candidate's signals in front of the owner; a registry draft is held to the server its entry names, or an edited endpoint would be approved as that entry",
       "class": "research",
       "exit": 1,
       "status": "live",
       "fields": {"verb": "verb", "report": "sha", "name": "name", "moved": "label-list"},
-      "message": "{verb}: research report {report} describes another entry than {name} (differs: {moved}); no plan was made",
-      "next": {"lead": "select a report of this entry with --research DIGEST (qargi discover research ID --online makes one), or go on with --research none", "host": "select a report of this entry with --research DIGEST (qargi discover research ID --online makes one), or go on with --research none"},
+      "message": "{verb}: the research report or registry entry {report} describes another entry than {name} (differs: {moved}); no plan was made",
+      "next": {"lead": "select a report of this entry with --research DIGEST (qargi discover research ID --online makes one), or go on with --research none; for a registry draft whose server is not the one its entry names (differs: remote-url) write the draft again with qargi discover install ID", "host": "select a report of this entry with --research DIGEST (qargi discover research ID --online makes one), or go on with --research none; for a registry draft whose server is not the one its entry names (differs: remote-url) write the draft again with qargi discover install ID"},
       "sites": [
-        {"verbs": ["discover install", "skill import", "tool import", "skill update", "tool update"], "text": "qargi: refused [research-entry-mismatch] VERB: research report REPORT describes another entry than NAME (differs: PARTS); no plan was made"}
+        {"verbs": ["discover install", "skill import", "tool import", "skill update", "tool update"], "text": "qargi: refused [research-entry-mismatch] VERB: the research report or registry entry REPORT describes another entry than NAME (differs: PARTS); no plan was made"}
       ]
     },
     "import-url-form": {
@@ -1399,13 +1399,13 @@
     },
     "import-path-form": {
       "rule": "The path of a pack in its source is relative and stays inside the source",
-      "why": "an absolute path or a `..` reads outside the source, a leading dash is taken by git as an option and a control character hides in what is printed; a run draft is read only under .qargi-drafts/",
+      "why": "an absolute path or a `..` reads outside the source, a leading dash is taken by git as an option and a control character hides in what is printed; a run draft is read only under .qargi-drafts/ and only where the run's SCOPE allows",
       "class": "acquisition",
       "exit": 1,
       "status": "live",
-      "fields": {"verb": "verb", "problem": "enum:absolute,parent,leading-dash,control,outside-drafts"},
+      "fields": {"verb": "verb", "problem": "enum:absolute,parent,leading-dash,control,outside-drafts,outside-scope"},
       "message": "{verb}: the path in the source was refused ({problem}); nothing was read",
-      "next": {"lead": "give --path relative to the source, with no '..', no leading '-' and no control character (for a run draft, under .qargi-drafts/)", "host": "give --path relative to the source, with no '..', no leading '-' and no control character (for a run draft, under .qargi-drafts/)"},
+      "next": {"lead": "give --path relative to the source, with no '..', no leading '-' and no control character (for a run draft, under .qargi-drafts/ and inside the run's SCOPE)", "host": "give --path relative to the source, with no '..', no leading '-' and no control character (for a run draft, under .qargi-drafts/ and inside the run's SCOPE)"},
       "sites": [
         {"verbs": ["skill import", "tool import", "skill update", "tool update"], "text": "qargi: refused [import-path-form] VERB: the path in the source was refused (PROBLEM); nothing was read"}
       ]
@@ -1524,7 +1524,7 @@
       "message": "{verb}: {branch} adds {files} under .qargi-drafts/; nothing was merged",
       "next": {"lead": "import the draft with qargi skill import or qargi tool import --from-run RUN, drop the draft from the branch (or delete the scratch branch), then run {verb} again", "host": "import the draft with qargi skill import or qargi tool import --from-run RUN, drop the draft from the branch (or delete the scratch branch), then run {verb} again"},
       "sites": [
-        {"verbs": ["feature merge"], "text": "qargi: refused [draft-not-mergeable] VERB: BRANCH adds FILES under .qargi-drafts/; nothing was merged"}
+        {"verbs": ["feature merge", "feature finish", "release finish"], "text": "qargi: refused [draft-not-mergeable] VERB: BRANCH adds FILES under .qargi-drafts/; nothing was merged"}
       ]
     },
     "checkout-tracked-conflict": {
@@ -1550,7 +1550,7 @@
       "message": "{verb}: the source {source} could not be reached; these sections are unknown: {sections}",
       "next": {"lead": "run {verb} again later with --online --refresh; the report keeps what the other sources gave", "host": "run {verb} again later with --online --refresh; the report keeps what the other sources gave"},
       "sites": [
-        {"verbs": ["capability interpret", "discover search", "discover show", "discover install", "discover research", "packs outdated"], "text": "qargi: refused [research-source-unreachable] VERB: the source SOURCE could not be reached; these sections are unknown: SECTIONS"}
+        {"verbs": ["capability interpret", "discover search", "discover show", "discover install", "discover research", "tool import", "packs outdated"], "text": "qargi: refused [research-source-unreachable] VERB: the source SOURCE could not be reached; these sections are unknown: SECTIONS"}
       ]
     },
     "origin-none": {

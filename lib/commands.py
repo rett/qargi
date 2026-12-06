@@ -89,7 +89,7 @@ REASONS = ("wrong-scope", "broke-check", "style", "too-slow", "too-costly", "ski
 # Options every verb takes, handled once by bin/qargi (lib/jsonplan.py), not by the verb. A verb that documents an option of the same name keeps it.
 GLOBAL_OPTS = [opt("--json", "print the result as one JSON object with the verb, the plan, the token, the command that applies it and the exit status "
                              "(the output instead, when the verb gave no token: skill|tool import, seal and update give it in a structured result, "
-                             "any other verb only as its last line, the token line in full); never supplies --plan or --approved")]
+                             "any other verb only as its last line, the token line in full, so a --dry-run, which ends with its own report, gives none); never supplies --plan or --approved")]
 
 PROJECT_OPT = opt("--project", "the project, instead of the one inferred from here", "PROJECT", "project")
 MEMBER_PROJECT_OPT = opt("--project", "the project the member belongs to (default: the one in effect when it has the member, else the only project that has it)", "PROJECT", "project")
@@ -289,8 +289,13 @@ COMMANDS = {
                          [opt("--resource", "what to link: skills, agents, memory (comma separated; default every one the runtime links and that exists)", "LIST", ("skills", "agents", "memory")), PLAN, APPROVED],
                          desc=("One plan and one token for every resource, each placed and linked the way the project's runtime says (a directory link, one link per entry, or a copy). "
                                "A real directory in the way is moved to NAME.qargi-backup, never deleted. Run it inside a work tree to link that one; nothing records which work trees exist. "
+                               "It writes the repository's local exclude file: the plan shows, and the apply adds before it links, an exact line for each path it writes in the checkout (a link, each entry link or copy, the "
+                               "copy manifest, and a backup while there is one), in .git/info/exclude (the repository's own for a linked work tree), so git status does not show them; the lines already there stay and a "
+                               "second call adds nothing. A path the repository tracks is refused (checkout-tracked-conflict) and nothing is written over it. "
                                "A member's guard refuses it.")),
-            "unlink": verb("Undo project link in this work tree and restore the backups", [("PROJECT", "project", True)], [opt("--resource", "what to link: skills, agents, memory (comma separated; default every one the runtime links and that exists)", "LIST", ("skills", "agents", "memory")), PLAN, APPROVED]),
+            "unlink": verb("Undo project link in this work tree and restore the backups", [("PROJECT", "project", True)], [opt("--resource", "what to link: skills, agents, memory (comma separated; default every one the runtime links and that exists)", "LIST", ("skills", "agents", "memory")), PLAN, APPROVED],
+                           desc=("Takes the exclude lines of the links and backups that are gone out of the repository's local exclude file (.git/info/exclude), except a line that another work tree's link still needs. "
+                                 "A member's guard refuses it.")),
             "remove": verb("Retire a project: remove its stored answers and its members, behind a plan", [("NAME", "project:named")], [PLAN, APPROVED],
                            desc=("Without --approved it prints the plan and a token and changes nothing. The plan lists exactly what the apply removes: the stored answers (~/.qargi/config/projects/NAME.json), "
                                  "the members of the project (what qargi agent remove takes away for each: the member file, the copy of its render under ~/.qargi/config/agents/NAME and its entry in agents.json), "
@@ -328,7 +333,9 @@ COMMANDS = {
                          opt("--effort", "effort level, written into the definition and recorded with the member (default as for --model)", "LEVEL", EFFORTS),
                          opt("--project", "the project the member belongs to (required): its models.provider renders it, the render is kept in the configuration directory (agents/PROJECT/) and the runtime's file goes where the runtime links project agents (the checkout, hidden from git, or the project render once `project link` is applied)", "PROJECT", "project")],
                         desc=("A member belongs to a project, and the definition is rendered by the provider of that project. "
-                              "Refuses a name that exists, a name that is not kebab-case, the name of a built-in agent type of that provider, no --project (exit 2), and a project with no provider (exit 2: there is no default provider). Nothing is written to a runtime's user-level directory."),
+                              "Refuses a name that exists, a name that is not kebab-case, the name of a built-in agent type of that provider, no --project (exit 2), and a project with no provider (exit 2: there is no default provider). Nothing is written to a runtime's user-level directory. "
+                              "A runtime that reads its member files in the checkout itself (no link) gets the exact line of the file in the repository's local exclude file (.git/info/exclude) before the file is written; "
+                              "a file the repository tracks is refused (checkout-tracked-conflict, exit 1) and nothing is written. refresh does the same for a file that comes back, rename moves the line and remove takes it out."),
                         examples=["qargi agent add forge --roles build,test --project myproject", "qargi agent add scribe --roles write --model opus --project myproject",
                                   "qargi agent add worker --project myproject    # the write-class base: build, write and test"]),
             "list": verb("List the members of every project, their roles and definitions", [],
@@ -1000,7 +1007,9 @@ COMMANDS = {
                            [PROJECT_OPT, HOTFIX_OPT, opt("--keep", "keep the branch"),
                             opt("--ignore-checks", "finish although the pull request's checks fail, are pending or cannot be read; WORDS are your reason, in your own words, recorded in the output and the audit log", "WORDS"),
                             PLAN, APPROVED, RESOLVED_OPT],
-                           desc=("The plan names the merge destinations ('merge into: master ...', then the tag into develop or the open release) and whether it pushes ('push: yes, to origin/master, origin/develop and the tag', or 'push: no' when the repository has no origin). "
+                           desc=("A release or hotfix branch that adds or changes a path under .qargi-drafts/ since it parted from master is refused (exit 1, code draft-not-mergeable), before the plan: "
+                                 "a draft enters the library from its run (qargi skill|tool import --from-run), and merged into master it would ship pack content nobody approved as a pack. "
+                                 "The plan names the merge destinations ('merge into: master ...', then the tag into develop or the open release) and whether it pushes ('push: yes, to origin/master, origin/develop and the tag', or 'push: no' when the repository has no origin). "
                                  "The plan lists the checks of the branch's pull request (gh pr checks: one line per check, pass, fail or pending) and refuses, without a token, while one fails or is pending, "
                                  "unless --ignore-checks WORDS is given; the plan token covers the words. A missing gh, no pull request or no checks is a warning in the plan, and the apply then refuses "
                                  "(the checks are read again) unless --ignore-checks is given. A clean worktree that release fix made is removed with the branch. "
@@ -1239,8 +1248,9 @@ COMMANDS = {
         "desc": ("Skills and tools share one library with globally unique names; a link attaches one at a scope: user (every project "
                  "and role), user-role, project, or project-role. Imported content is shown, hashed and approved before it is stored, and "
                  "any later change is drift until you seal it again. Only you, with the person present, change a skill: a local member's "
-                 "guard refuses the verbs new, import, seal, remove, link, unlink, accept, unaccept, enable and disable, and writes in the pack library, "
-                 "and QARGI_NESTED does not stand in for the plan token of import and seal. The review of a skill fails it when its name or "
+                 "guard refuses the verbs new, import, seal, update, remove, link, unlink, accept, unaccept, enable and disable, and writes in the pack library, "
+                 "and QARGI_NESTED does not stand in for the plan token of import, seal and update; the verbs that change the library refuse a member's run themselves too (member-lead-verb, exit 2), on every runtime, "
+                 "guard hook or not. A pack imported from a git repository or a directory keeps its origin (qargi skill show NAME), which qargi skill update follows and qargi packs outdated reports on. The review of a skill fails it when its name or "
                  "description (the SKILL.md front matter) holds an XML-like tag, a < followed by a letter or /, or when its name holds a word "
                  "the cloud skills API reserves (the rules are the data of packs/skill-rules.json): the API refuses such a skill with a 400 at the upload."),
         "scripts": ["packs.sh"],
@@ -1309,10 +1319,24 @@ COMMANDS = {
                                "(add, update, current or kept) and a plan token. A pack you edited and sealed, or one of your own with the same name, is kept and "
                                "never overwritten; an untouched shipped copy is updated when qargi ships a newer text. Seeding never links a pack: nothing "
                                "reaches a project or an agent until you link it.")),
-            "check": verb("Check a render for drift, or list what the runtimes read in the checkout (read only)", [("PROJECT", "project")], [TARGET],
+            "outdated": verb("Report whether the packs are behind their origin", [("PROJECT", "project", True)],
+                             [opt("--online", "ask each confirmed git origin for its ref (audited; the lead's: a member's run and the guard refuse it); without it nothing leaves the host and the last answer is shown"),
+                              opt("--json", "print the packs as one document of kind qargi-packs-outdated: for each pack its name, kind and state, and the age of the oldest observation shown")],
+                             desc=("Without PROJECT every pack of the library is reported, with it only the packs linked to a role of that project. Each pack is current, behind (the origin holds another commit than the pack's), ref gone (the "
+                                   "origin no longer holds the ref), origin unreachable, origin refused, local fork (its files differ from the ones fetched at the origin), drift (its content differs from its approval), origin unknown "
+                                   "(a record made before origins were recorded: qargi skill update NAME --set-origin binds it), not checked (no online check has run, or the origin changed since it did), or has an origin with nothing "
+                                   "to fetch again (created here, copied from a directory, authored from a run, shipped with qargi). Offline, the last online observation is shown with its own age, and only while the pack's origin "
+                                   "is still the one it was made of; it is kept in STATE/packs/origin-check.json. With --online each confirmed git origin is asked with git ls-remote (the confined acquisition: https only, public "
+                                   "addresses, nothing fetched), the observations are stored and one audit line (packs-outdated) is written. Exit 0, 1 when a pack is behind, 3 when an origin could not be reached."),
+                             examples=["qargi packs outdated", "qargi packs outdated acme --online"]),
+            "check": verb("Check a render for drift, or list what the runtimes read in the checkout (read only)", [("PROJECT", "project")],
+                          [TARGET, opt("--archive-unmanaged", "without --target: plan moving the untracked, unmanaged files of the listing to STATE/backups/checkout/PROJECT/DATE/ (what is tracked is never moved); with --plan and --approved move them and record the move"),
+                           opt("--json", "without --target and --archive-unmanaged: print the listing as one document of kind qargi-checkout-inventory on standard output (with either option the call is the render check or the archive plan, whose text and plan token --json wraps)"),
+                           PLAN, APPROVED],
                           desc=("Without --target it prints the places the project's runtimes read in its checkout and what each file found there is (tracked, "
-                                "managed, accepted or unmanaged), reads only and exits 0; --archive-unmanaged plans moving the untracked, unmanaged paths to "
-                                "STATE/backups/checkout/PROJECT/, and with --plan and --approved moves them. "
+                                "managed, accepted or unmanaged), reads only and exits 0, whether or not a runtime's skills claim is verified; a link that leads outside the checkout is reported and not followed. "
+                                "--archive-unmanaged plans moving the untracked, unmanaged paths to STATE/backups/checkout/PROJECT/DATE/ and prints the list with a plan token (nothing to move prints no token); "
+                                "with --plan and --approved (the owner's words, after reading the list) it moves them and records the move. It is the lead's: a member's run and the guard refuse it. "
                                 "With --target claude-code for that runtime, or another eligible local target selected as for apply, it checks that render: it writes nothing and exits 1 on any finding: library drift (a pack changed or failed review since it "
                                 "was rendered), rendered tampering (a file differs from the manifest, or an extra or missing file), enablement drift (a pack "
                                 "enabled or disabled, or its roles changed, since the render), shadowing of a rendered skill by ~/.claude/skills or by the "
@@ -2036,20 +2060,21 @@ COMMANDS = {
     "discover": {
         "summary": "Find, recommend and install tools for the roles of a project",
         "desc": ("A tool is a skill, an MCP server, a package for the sandbox or a built-in tool of the agent. search looks in the reviewed "
-                 "catalog and your library and, with --online, in the official MCP registry and Anthropic's skills. recommend ranks the catalog for "
+                 "catalog and your library and, with --online, in the registries and skills indexes that catalog/sources.json lists (sources lists them). recommend ranks the catalog for "
                  "each role of a project by the stack it sees in the repository, leaving out what the role has. install asks which scope the tool "
                  "should reach (user, user-role, project, project-role), then goes through the existing gates: a skill is "
                  "imported with its review and your approval of exactly that content, linked at the scope, and offered to the cloud agents it "
                  "reaches with the plan shown first; an MCP server gets a draft tool record (no vault_ids, no write_ok, every policy always_ask) "
-                 "and the qargi tool import command that takes it in. Nothing found online is installed on trust. install changes skills, so a local "
-                 "member's guard refuses it."),
-        "scripts": ["discover.py"],
+                 "and the qargi tool import command that takes it in. Nothing found online is installed on trust. A verb reaches an outside host only when it is given "
+                 "--online; research keeps what it saw of one online entry as a report of signals, flags and quote indices (never the text a source wrote). install changes skills and "
+                 "research and any verb given --online reach outside hosts, so a local member's run refuses them (member-lead-verb, exit 2) before anything is read or requested, and its guard refuses them too."),
+        "scripts": ["discover.py", "research.py"],     # research.py parses the options of discover research (--online, --refresh, --dry-run, --json, --quotes)
         "verbs": {
-            "sources": verb("List what is searched", []),
+            "sources": verb("List what is searched: the catalog, the library and each source of catalog/sources.json with its hosts", []),
             "search": verb("Search the catalog, your library and, with --online, the registries", [("QUERY", "none")],
                            [opt("--kind", "only this kind: skill, mcp, package or agent-tool", "KIND", ("skill", "mcp", "package", "agent-tool")),
                             opt("--role", "only tools recommended for this role", "ROLE", ROLES),
-                            opt("--online", "also search the MCP registry and Anthropic's skills"),
+                            opt("--online", "also search the registries and skills indexes of catalog/sources.json (audited; only the words of the query that are terms are sent)"),
                             opt("--dry-run", "with --online: print the requests the search would make (only the words of the query that are terms: "
                                 "lower-case letters, digits and hyphens) and fetch nothing")],
                            examples=["qargi discover search pdf", "qargi discover search github --online --kind mcp"]),
@@ -2076,7 +2101,8 @@ COMMANDS = {
                              [opt("--online", "fetch the pages (without it the newest stored report of the entry is printed, else research-online-needed)"),
                               opt("--refresh", "with --online: fetch again what the cache holds"),
                               opt("--dry-run", "with --online: print the requests it would make and fetch nothing"),
-                              opt("--quotes", "write the text the sources wrote (bounded quotes) to a private file for the owner to read, and print only its path")],
+                              opt("--quotes", "write the text the sources wrote (bounded quotes) to a private file for the owner to read, and print only its path"),
+                              opt("--json", "print the report as one document of kind qargi-research-report (signals, flags, classes and quote indices, never the text a source wrote) instead of its text; not together with --quotes")],
                              desc=("ID is SOURCE:NAME of a registry or a skills index of catalog/sources.json. Every request goes through the one fetcher "
                                    "(the source's hosts at every hop, public addresses, a budget of 25 requests, 8 MB and 90 seconds, the fetch log), and "
                                    "the report (STATE/research/reports/, named by its digest) holds typed values: the printed report shows "
@@ -2308,17 +2334,52 @@ FROM_RUN_NOTE = ("With --from-run RUN and no SOURCE it takes a member's draft: -
                  "the plan also binds the run, its generation and the tip. The record's origin is authored, with the run, generation, tip, branch and path and the "
                  "requested and the observed member, runtime and model kept apart (unknown where no lead-owned record says). It prints the scratch branch to delete "
                  "once the draft is stored: a draft is never merged.")
+COMMIT_OPT = opt("--commit", "pin the origin at this commit, its full 40-digit id, instead of a ref (not together with --ref)", "SHA")
+RESEARCH_OPT = opt("--research", "the stored research report that goes with the plan (its full 64-digit digest; qargi discover research ID --online makes one), or none; a report of another "
+                   "candidate is refused (research-entry-mismatch) before anything is planned", "DIGEST")
+CAPABILITY_OPT = opt("--capability", "the capability this serves (an id of qargi capability list): it is written into the audit line, and qargi capability close looks at the pack", "CAP")
+PLAN_OUT_OPT = opt("--plan-out", "also write the plan's token, as one JSON object {token, verb, state}, to FILE, a file in a private directory (mode 700) of yours: the structured result "
+                   "qargi --json reads the token from, never the review text", "FILE", "file")
+IMPORT_NOTE = ("SOURCE is an https URL of a git repository (userinfo, a query, a scheme other than https, a ref that starts with - and a path with .. are refused before any process starts) or a local "
+               "directory (a file for a tool). It is acquired confined, from the one ref or commit: no checkout, no hook, no filter and no configuration of the host is used; a tree with a symbolic link, a gitlink "
+               "or an oversize listing is refused before a blob is read. The origin (URL, ref, commit, path, tree) is recorded with the pack, outside its content hash, and what was fetched is the baseline "
+               "that a later edit is a local fork of. The review, the plan token and the owner's words are those of any import: the plan changes with the name, the origin, the ref, the path, the commit, "
+               "the report and the content. A member's run is refused (member-lead-verb, exit 2) before anything is planned or fetched, on every runtime. ")
 # skill and tool share one set of verbs
 PACK_VERBS = {
     "new": verb("Create a pack from a template", [("NAME", "none")], [opt("--compatible", "the providers the pack works with: runtime or family names, comma separated, or any", "LIST")]),
     "import": verb("Import a pack from a directory, file or pinned git URL, after a review (a top-level .pack.json in the source is qargi's own record: ignored, not copied)", [("SOURCE", "file", True)],
-                   [opt("--compatible", "the providers the pack works with: runtime or family names, comma separated, or any", "LIST"), opt("--name", "store it under this name", "NAME"), opt("--ref", "the git ref to pin", "REF"), opt("--path", "a subdirectory of the source", "SUB"),
-                    opt("--from-run", "take a member's draft from this run (a run directory or its id) instead of a SOURCE: --path names it under .qargi-drafts/", "RUN", "dir"), PLAN, APPROVED],
-                   desc=FROM_RUN_NOTE),
+                   [opt("--compatible", "the providers the pack works with: runtime or family names, comma separated, or any", "LIST"), opt("--name", "store it under this name", "NAME"),
+                    opt("--ref", "the branch, tag or other ref of a git source to take (not together with --commit)", "REF"), COMMIT_OPT, opt("--path", "a subdirectory of the source", "SUB"),
+                    opt("--from-run", "take a member's draft from this run (a run directory or its id) instead of a SOURCE: --path names it under .qargi-drafts/", "RUN", "dir"),
+                    RESEARCH_OPT, CAPABILITY_OPT, PLAN_OUT_OPT, PLAN, APPROVED],
+                   desc=IMPORT_NOTE + FROM_RUN_NOTE),
     "list": verb("List the library, or what a project and role get", [("PROJECT", "project", True), ("ROLE", "role", True)]),
-    "show": verb("Show a pack", [("NAME", "pack")]),
-    "seal": verb("Approve the current content of a pack (after you edited it)", [("NAME", "pack")], [opt("--compatible", "the providers the pack works with: runtime or family names, comma separated, or any", "LIST"), PLAN, APPROVED],
-                 desc="A pack with no compatible_providers needs --compatible once; giving it again changes the declaration and the plan says so."),
+    "show": verb("Show a pack", [("NAME", "pack")],
+                 desc=("Prints the path, the record, the origin (the type; for a git origin its URL, ref, commit and path), the last origin check of that very origin (qargi packs outdated --online; "
+                       "none of this origin when the origin changed since), the links and the review. A pack whose origin was never recorded reads \"origin: unknown\", with its source as a hint only.")),
+    "seal": verb("Approve the current content of a pack (after you edited it)", [("NAME", "pack")], [opt("--compatible", "the providers the pack works with: runtime or family names, comma separated, or any", "LIST"), PLAN_OUT_OPT, PLAN, APPROVED],
+                 desc=("A pack with no compatible_providers needs --compatible once; giving it again changes the declaration and the plan says so. A seal keeps the record's origin and research report, and records "
+                       "the executable files it approves (exec, whose executable bit the approval then binds): a seal that only changes the declaration is no local fork. A member's run is refused "
+                       "(member-lead-verb, exit 2) before anything is planned.")),
+    "update": verb("Take a newer commit of a pack's origin, or record where a pack comes from", [("NAME", "pack")],
+                   [opt("--ref", "take this ref of the origin instead of the one the pack was imported at (not together with --commit)", "REF"), COMMIT_OPT,
+                    opt("--replace-local", "go on although the pack's files differ from the ones fetched at its origin (a local fork): the plan lists them and the update replaces them"),
+                    RESEARCH_OPT, CAPABILITY_OPT,
+                    opt("--set-origin", "do not update: record that the pack comes from this https git URL, at --ref or --commit (and --path), and whether its content matches the tree fetched there", "URL"),
+                    opt("--path", "with --set-origin: the subdirectory of the origin that holds the pack", "SUB"), PLAN_OUT_OPT, PLAN, APPROVED],
+                   desc=("Fetches the pack's confirmed origin again (the confined acquisition of qargi skill import), prints what changed (a diff of the text files, scripts first; a review line that is new is marked) "
+                         "and a plan token that covers the old approval, the old origin, the new commit and content, the report and the replace intent. With --plan and --approved it replaces the pack as one "
+                         "transaction under the library's lock: the plan is made again from the library as it is, so an apply whose old approval moved is refused as plan-stale, and an interrupted one is completed "
+                         "or rolled back by the next verb that takes the lock. Nothing is linked or rendered by it. When the origin holds the same commit and content it says so and plans nothing.\n"
+                         "It refuses, before anything is fetched: a pack whose content differs from its approval (library-drift, library-unapproved); a pack with no origin to fetch (origin-none: created here, "
+                         "copied from a directory or authored from a run) or whose origin was never confirmed (origin-unconfirmed: a record made before origins were recorded, shown as origin unknown); "
+                         "a pack that qargi ships (qargi packs seed updates those); and a local fork, unless --replace-local is given (library-local-fork).\n"
+                         "With --set-origin URL (and --ref REF or --commit SHA, and --path SUB where the pack lies in a subdirectory) nothing is replaced: the origin is fetched, compared with the pack, and recorded "
+                         "as the pack's origin with the fetched files as its baseline; the plan says whether the pack matches that tree or is a local fork of it, and its content and approval stay as they were. "
+                         "This is how a pack of unknown origin becomes one that update and packs outdated can follow. Both forms are the lead's: a member's run is refused (member-lead-verb, exit 2) before "
+                         "anything is read or fetched, and the guard refuses them too."),
+                   examples=["qargi skill update pdf-tools --ref v2", "qargi skill update pdf --set-origin https://example.com/a/b.git --ref main"]),
     "link": verb("Attach a pack at a scope", [("NAME", "pack")],
                  [opt("--scope", "where it applies", "SCOPE", ("user", "user-role", "project", "project-role")),
                   opt("--project", "for the project scopes", "PROJECT", "project"), opt("--role", "for the role scopes", "ROLE", ROLES)]),
@@ -2352,7 +2413,8 @@ SKILL_VERBS["check"] = dict(PACK_VERBS["check"], desc=(
     "copy; for an edited copy or one of your own with that name, unlink it, qargi skill remove NAME, then qargi packs seed). The lines only report: they "
     "change nothing and do not change the exit status."))
 SKILL_VERBS["lint"] = verb("Check one skill directory: the strict reader of its front matter and the review (read only)", [("DIR", "dir")],
-    [opt("--name", "the pack name the skill is meant to have (default: the directory's name); the front matter's name must equal it", "NAME")],
+    [opt("--name", "the pack name the skill is meant to have (default: the directory's name); the front matter's name must equal it", "NAME"),
+     opt("--json", "print the findings of the strict reader as one document of kind qargi-skill-check, and nothing else, on standard output; the refusal and the lines of the review, when one fails, go to standard error, and the exit status is the same")],
     desc=("Prints the findings of the one strict reader of the front matter (lib/skill_meta.py: FAIL FILE:LINE [RULE] text, or NOTE for a key "
           "outside the portable set, then the counts), the refusal skill-meta-invalid for the first one that fails, then the review an import gives the "
           "directory (the front matter, the text policy, nested records, the files, scripts, URLs and network commands mentioned, secrets), and a last "
@@ -2367,7 +2429,7 @@ TOOL_VERBS["import"] = dict(PACK_VERBS["import"], opts=PACK_VERBS["import"]["opt
     opt("--registry-entry", "the registry entry the draft FILE was written for (SOURCE:NAME, as qargi discover install prints it): the entry is read again "
         "and its server compared with the draft's endpoint", "ID", "entry"),
     opt("--online", "with --registry-entry: let the import read the entry from its registry (research-online-needed without it)")],
-    desc=(FROM_RUN_NOTE + " With --tool-list FILE a tool that the listing does not annotate readOnlyHint true, or does not name, may not be always_allow or auto unless "
+    desc=(IMPORT_NOTE + FROM_RUN_NOTE + " With --tool-list FILE a tool that the listing does not annotate readOnlyHint true, or does not name, may not be always_allow or auto unless "
           "the pack sets write_ok; a tool annotated destructiveHint true is reported. The sha256 of the listing and what it says of each tool of the "
           "pack are kept in the pack's record (tool_list) and are part of the content hash and of the plan token. qargi reads the file and never "
           "contacts a server. "
@@ -2380,6 +2442,10 @@ TOOL_VERBS["import"] = dict(PACK_VERBS["import"], opts=PACK_VERBS["import"]["opt
           "registry (source, entry, id, version, remote URL, fetch time, entry digest) as read then: an edit of the draft does not change it. A "
           "research report given with --research must be of that entry."),
     examples=["qargi tool import x.tool.json --registry-entry mcp-registry:io.example/x --online --compatible any"])
+TOOL_VERBS["update"] = dict(PACK_VERBS["update"], opts=PACK_VERBS["update"]["opts"] + [TOOL_LIST],
+    desc=(PACK_VERBS["update"]["desc"] + "\nWith --tool-list FILE the tools are judged by the server's own listing (see tool import); without it the record's listing stands only while "
+          "the tool's endpoint is the one it was taken for, and a tool added since counts as not listed."),
+    examples=["qargi tool update files --ref v2 --tool-list files.tools-list.json"])
 TOOL_VERBS["seal"] = dict(PACK_VERBS["seal"], opts=PACK_VERBS["seal"]["opts"] + [TOOL_LIST],
     desc=(PACK_VERBS["seal"]["desc"] + " --tool-list FILE judges the tools by the server's tool listing (see tool import) and replaces what the record "
           "keeps of it; without the option the record's stands, and a tool added since then counts as not listed."))
@@ -2509,6 +2575,16 @@ TOPICS = {
         "takeover, finish, enable, disable, key, signers and resign (handoff only with --write); feature start, finish, verify and park; branch prune; changelog renumber without --check; "
         "upstream status, sync; backlog done; ref record; memory init, "
         "move, split, merge and copy; cloud set, unset and login; upgrade; local run, prepare, verify and clean; agent remove; review apply, save and widen; env plan and apply; team run and task.",
+        "Which barrier holds depends on the runtime (qargi provider show RUNTIME). A guard hook, where the adapter installs qargi __guard, holds everything below. The verbs that change the pack library, its links, "
+        "a render or a checkout, and any verb given --online, also refuse a member's run themselves, on every runtime with or without a hook: before any plan, request or write they end with member-lead-verb (exit 2), "
+        "and QARGI_NESTED stands in for no token of them. A sandbox holds a member of a runtime that has no hook (a Codex member): its writes go only to its clone, its .git, OUT and TMP and it has no network, so what is listed here is held by that denial, not by a guard.",
+        "Of capabilities, research and pack origins it refuses capability need, interpret, decide, brief and close (list and show read); research and discover research; skill and tool update, also with --set-origin; "
+        "packs check with --archive-unmanaged; and any verb given --online, also abbreviated or with a value (discover search, discover show and packs outdated are open without it, but not with a word the guard "
+        "cannot read or through xargs). Run by name it refuses lib/capability.py (but for list and show), research.py, research_fetch.py, packs_origin.py, packs_txn.py, packs_run_draft.py, checkout_exclude.py and "
+        "packs_audit.py archive-plan and archive-apply. skill lint, tool lint, capability list and show, packs outdated without --online and packs_audit.py inventory stay open.",
+        "It refuses writes in CONF/packs/.txn and .lock (the library's transaction), STATE/capabilities, STATE/research (cache, reports, fetch log, quotes), STATE/packs (origin check, verified copies) and "
+        "STATE/backups/checkout. A member is never handed research quote text: a read of STATE/research/quotes, reports or cache (the Read tool, Grep, a command that names a file there, or a search that starts at or above "
+        "those directories) is refused as a read of the signing key is; ls, stat, test and cd stay allowed, and so does research/fetch.log. Ask the lead for signals, flags and counts, never for the text.",
         "It refuses writes in the pack library, credentials, the install record, the runtime's skills, agents and plugin directories, the installed copy, "
         "the state's render, providers, marshal, feature and saved-run directories, its ref journal, the memory tiers, ~/.config/anthropic, and the "
         "lead's git configuration, session and shell setup files. "

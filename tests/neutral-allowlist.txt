@@ -223,8 +223,6 @@ lib/commands.py:the memory tiers, ~/\.config/anthropic
 lib/commands.py:"subagent-stop": verb
 lib/commands.py:cannot message a local subagent
 lib/commands.py:your Claude Code settings\.json
-lib/commands.py:and Anthropic's skills\. recommend
-lib/commands.py:Anthropic's skills"\)
 
 # lib/lead.sh, lib/project.sh, lib/transfer.py, lib/discover.py: "from Claude Code run it with !" and the like
 lib/lead.sh:from Claude Code: !

@@ -6,11 +6,9 @@
   "since": "0.3.21",
   "stream": "stdout",
   "verbs": ["capability show CAP --json"],
-  "about": "One capability of a project: a need that the owner, the lead, the project's init or a member's noticed note stated, folded from the events of `STATE/capabilities/PROJECT.jsonl` into its current state. Registered ahead of its verb: no verb of this build prints it yet. `state` goes from `open` to `decided` and then to `satisfied`, `declined` or `superseded`; research is an attribute, not a state. `need`, the `why` of a decision and evidence text are written by the owner or the lead and stored cleaned; a reader never parses them. `terms` are the only text that may leave the host in a research query, and are typed, never derived from the need. `targets` are derived from the project's runtimes, one for each role and runtime. `closure` says per target whether the pack is linked and eligible, and whether it was delivered (`yes`, `no`, or `unknown` where qargi has no record); `satisfied` needs linked and eligible on every target, and delivery does not gate it.",
+  "about": "One capability of a project: a need that the owner, the lead, the project's init or a member's noticed note stated, folded from the events of `STATE/capabilities/PROJECT.jsonl` into its current state. `state` goes from `open` to `decided` and then to `satisfied`, `declined` or `superseded`; research is an attribute, not a state. `need`, the `why` of a decision and evidence text are written by the owner or the lead and stored cleaned; a reader never parses them. `terms` are the only text that may leave the host in a research query, and are typed, never derived from the need. `targets` are derived from the project's runtimes, one for each role and runtime. `closure` says per target whether the pack is linked and eligible, and whether it was delivered (`yes`, `no`, or `unknown` where qargi has no record); `satisfied` needs linked and eligible on every target, and delivery does not gate it.",
   "writes": {
-    "capability show CAP --json": [
-      {"target": "qargi-setup", "when": "the first load of qargi makes the directories and files of its setup that are missing"}
-    ]
+    "capability show CAP --json": []
   },
   "forms": {"ignore": [], "precedence": []},
   "document": {

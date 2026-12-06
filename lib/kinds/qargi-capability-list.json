@@ -6,11 +6,9 @@
   "since": "0.3.21",
   "stream": "stdout",
   "verbs": ["capability list --json"],
-  "about": "The capabilities of one project, one row each, as `qargi capability list` shows them; `qargi capability show CAP --json` prints one whole (kind qargi-capability). Registered ahead of its verb: no verb of this build prints it yet. A row carries the id, the state, the need in words (cleaned when it was stored; a reader never parses it), the kind asked for and the action of the decision, null while there is none.",
+  "about": "The capabilities of one project, one row each, as `qargi capability list` shows them; `qargi capability show CAP --json` prints one whole (kind qargi-capability). A row carries the id, the state, the need in words (cleaned when it was stored; a reader never parses it), the kind asked for and the action of the decision, null while there is none.",
   "writes": {
-    "capability list --json": [
-      {"target": "qargi-setup", "when": "the first load of qargi makes the directories and files of its setup that are missing"}
-    ]
+    "capability list --json": []
   },
   "forms": {"ignore": [], "precedence": []},
   "document": {

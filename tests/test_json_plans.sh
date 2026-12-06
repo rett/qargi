@@ -139,4 +139,86 @@ if [ "$RC" = 0 ] && grep -q 'plan token: 000000000000' <<<"$PLAIN" && [ "$(j .to
 OUT=$("$DA" skill import "$T/sk/tokdemo" --compatible any --plan "$(j .token)" --approved "test go-ahead" --json 2>"$T/err"); RC=$?
 { [ "$RC" = 0 ] && [ -f "$LIB/skills/tokdemo/SKILL.md" ]; } && ok "and that token stores the skill" || { no "apply of the import (rc=$RC)"; echo "$OUT"; cat "$T/err"; }
 
+# --- 11. a verb that describes --json for itself prints its own document, not the wrapper's: packs outdated (the pack of section 10 is in the library)
+JK="python3 -I $ROOT/lib/jsonkind.py"
+OUT=$("$DA" packs outdated --json 2>"$T/err"); RC=$?
+if [ "$RC" = 0 ] && [ "$(j .kind)" = qargi-packs-outdated ] && [ "$(j 'has("verb") or has("token")')" = false ] && $JK validate qargi-packs-outdated - <<<"$OUT" 2>"$T/v"; then
+  ok "packs outdated --json is the document of kind qargi-packs-outdated itself, not wrapped"; else no "packs outdated --json (rc=$RC)"; echo "$OUT" | head -5; cat "$T/err" "$T/v"; fi
+{ [ "$(j '[.packs[] | select(.name == "tokdemo")] | length')" = 1 ] && [ "$(j '.packs[] | select(.name == "tokdemo") | .pack_kind')" = skill ] && [ "$(j '.checked_at')" = null ]; } \
+  && ok "it lists the pack of the library with its state, and no online check has run" || { no "packs outdated rows"; echo "$OUT" | head -12; }
+PLAIN=$("$DA" packs outdated 2>&1)
+grep -q 'tokdemo' <<<"$PLAIN" && ok "and the text form of the same call is the report of the verb" || no "packs outdated text: $PLAIN"
+
+# --- 12. skill lint --json and packs check PROJECT --json print their own documents; with --target or --archive-unmanaged the wrapper still reads the call
+mkdir -p "$T/sk/lintok" "$T/sk/lintbad"
+printf -- '---\nname: lintok\ndescription: Use for demo documents when the user asks.\n---\n\n# lintok\n' >"$T/sk/lintok/SKILL.md"
+printf -- '---\nname: lintbad\ndescription: Load when: the user asks.\n---\n\n# lintbad\n' >"$T/sk/lintbad/SKILL.md"
+OUT=$("$DA" skill lint "$T/sk/lintok" --json 2>"$T/err"); RC=$?
+if [ "$RC" = 0 ] && [ "$(j .kind)" = qargi-skill-check ] && [ "$(j .ok)" = true ] && [ ! -s "$T/err" ] && $JK validate qargi-skill-check - <<<"$OUT" 2>"$T/v"; then
+  ok "skill lint --json: the document of kind qargi-skill-check alone on standard output, exit 0, nothing on standard error"; else no "skill lint --json (rc=$RC)"; echo "$OUT" | head -5; cat "$T/err" "$T/v"; fi
+OUT=$("$DA" skill lint "$T/sk/lintbad" --json 2>"$T/err"); RC=$?
+if [ "$RC" = 1 ] && [ "$(j .ok)" = false ] && [ "$(j '.findings[0].rule')" = plain-colon ] && grep -q 'qargi-refusal/1 .*skill-meta-invalid' "$T/err" && $JK validate qargi-skill-check - <<<"$OUT" 2>"$T/v"; then
+  ok "a finding that fails: the document says ok false, the refusal is on standard error, exit 1"; else no "skill lint --json, bad front matter (rc=$RC)"; echo "$OUT" | head -8; cat "$T/err" "$T/v"; fi
+TEXT=$("$DA" skill lint "$T/sk/lintbad" 2>/dev/null); RC=$?
+{ [ "$RC" = 1 ] && grep -q '^FAIL SKILL.md:3 \[plain-colon\]' <<<"$TEXT" && grep -q '^skill lintbad: 1 fail, 0 note$' <<<"$TEXT" && grep -q '^skill lint: fail$' <<<"$TEXT"; } \
+  && ok "and without --json the text form is as it was" || { no "skill lint text (rc=$RC)"; echo "$TEXT" | head -8; }
+OUT=$("$DA" tool lint "$T/sk/none.tool.json" --json 2>/dev/null)
+[ "$(j .verb)" = "tool lint" ] && ok "a lint verb that describes no --json of its own is still wrapped" || { no "tool lint --json"; echo "$OUT" | head -3; }
+
+mkdir -p "$T/co"; git init -q "$T/co"
+printf '{"repo": {"path": "%s"}, "models": {"provider": "claude-code"}}\n' "$T/co" >"$T/c/projects/proj.json"
+rm -rf "$T/s/render"
+OUT=$("$DA" packs check proj --json 2>"$T/err"); RC=$?
+if [ "$RC" = 0 ] && [ "$(j .kind)" = qargi-checkout-inventory ] && [ "$(j .project)" = proj ] && $JK validate qargi-checkout-inventory - <<<"$OUT" 2>"$T/v"; then
+  ok "packs check PROJECT --json: the inventory of the checkout, a document of kind qargi-checkout-inventory"; else no "packs check --json (rc=$RC)"; echo "$OUT" | head -5; cat "$T/err" "$T/v"; fi
+[ ! -e "$T/s/render" ] && ok "and the read made no render directory in the state" || no "packs check PROJECT made $T/s/render"
+OUT=$("$DA" packs check proj --archive-unmanaged --json 2>/dev/null); RC=$?
+[ "$(j .verb)" = "packs check" ] && [ "$(j 'has("items")')" = false ] && ok "--archive-unmanaged with --json is still the wrapper's: the plan, not the inventory" || { no "archive with --json"; echo "$OUT" | head -3; }
+OUT=$("$DA" packs check --target claude-code proj --json 2>/dev/null); RC=$?
+[ "$(j .verb)" = "packs check" ] && [ "$(j 'has("items")')" = false ] && [ "$(j .exit)" = "$RC" ] && ok "--target with --json is still the wrapper's: the render check, its exit status kept" || { no "target with --json (rc=$RC)"; echo "$OUT" | head -3; }
+
+# --- 13. a plan whose token stands in a longer line or before more output is no token: memory copy, split and merge end their plan with the token line in full;
+#         a dry run (feature finish, branch prune, release start, push and finish with --dry-run) ends with its own report, so it gives no token
+mkdir -p "$T/mem/a/shared" "$T/mem/b"
+printf '# note\nKind: rule\n\nbody\n' >"$T/mem/a/shared/n.md"
+PLAIN=$("$DA" memory copy "$T/mem/a" "$T/mem/b" 2>"$T/err"); RC=$?
+PTOK=$(tok_of <<<"$PLAIN")
+LAST=$(sed -e '/^[[:space:]]*$/d' <<<"$PLAIN" | tail -n 1)
+if [ "$RC" = 0 ] && [ -n "$PTOK" ] && grep -Eq "^plan token: $PTOK( |$)" <<<"$LAST" && grep -q '^plan only, nothing was changed$' <<<"$PLAIN"; then
+  ok "memory copy: the plan ends with the token line in full, and says on a line of its own that nothing was changed"; else no "memory copy plan (rc=$RC)"; echo "$PLAIN" | tail -5; cat "$T/err"; fi
+OUT=$("$DA" memory copy "$T/mem/a" "$T/mem/b" --json 2>"$T/err"); RC=$?
+if [ "$RC" = 0 ] && [ -n "$PTOK" ] && [ "$(j .token)" = "$PTOK" ] && [ "$(j .verb)" = "memory copy" ] && ! grep -q 'plan token' <<<"$(j .plan)"; then
+  ok "memory copy --json: the token of the plan, the apply command and the plan text without the token line"; else no "memory copy --json (rc=$RC)"; echo "$OUT" | head -5; cat "$T/err"; fi
+OUT=$("$DA" memory copy "$T/mem/a" "$T/mem/b" --plan "$PTOK" --approved "test go-ahead" --json 2>"$T/err"); RC=$?
+{ [ "$RC" = 0 ] && [ -f "$T/mem/b/shared/n.md" ]; } && ok "and that token applies the copy" || { no "memory copy apply (rc=$RC)"; echo "$OUT" | head -5; cat "$T/err"; }
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
+PR=$T/prn; git init -q -b master "$PR"; echo 0.1.0 >"$PR/VERSION"; git -C "$PR" add -A; git -C "$PR" commit -q -m one; git -C "$PR" branch develop
+git -C "$PR" checkout -q -b agent/t1 develop; echo t1 >"$PR/t1.txt"; git -C "$PR" add -A; git -C "$PR" commit -q -m "task t1"
+git -C "$PR" checkout -q develop; git -C "$PR" merge -q --no-ff -m "merge t1" agent/t1; git -C "$PR" checkout -q -b parked
+jq -n --arg p "$PR" '{schema:1, project:"prn", methodology:"gitflow", repo:{url:"https://github.com/acme/x", path:$p, long_lived:["master","develop"]}, test_command:"true"}' >"$T/c/projects/prn.json"
+OUT=$(QARGI_PROJECT=prn "$DA" branch prune --json 2>"$T/err"); RC=$?
+{ [ "$RC" = 0 ] && [[ $(j .token) =~ ^[0-9a-f]{12}$ ]] && [ "$(j .verb)" = "branch prune" ]; } && ok "branch prune --json: the plan's token (its token line is the last)" || { no "branch prune --json (rc=$RC)"; echo "$OUT" | head -5; cat "$T/err"; }
+OUT=$(QARGI_PROJECT=prn "$DA" branch prune --dry-run --json 2>"$T/err"); RC=$?
+if [ "$RC" = 0 ] && [ "$(j .token)" = null ] && [ "$(j .plan)" = null ] && grep -q '^plan token: ' <<<"$(j .output)" && grep -q 'dry-run: 0 would refuse; nothing was changed$' <<<"$(j .output)"; then
+  ok "branch prune --dry-run --json: no token (the report of the dry run follows the plan's token line, and a dry run is no plan to apply); the report is in output"; else no "branch prune --dry-run --json (rc=$RC)"; echo "$OUT" | head -5; cat "$T/err"; fi
+git -C "$PR" rev-parse -q --verify refs/heads/agent/t1 >/dev/null && ok "and neither call deleted the branch" || no "agent/t1 is gone"
+
+# --- 14. the kinds of the capability and research verbs are printed by them (the page and the registry files say so), and a read of them writes nothing
+mkdir -p "$T/s/capabilities"
+printf '{"repo": {"path": "%s"}, "models": {"provider": "claude-code"}, "roles": {"build": {}, "write": {}}}\n' "$T/co" >"$T/c/projects/capproj.json"
+OUT=$("$DA" capability need "render the manual page" --project capproj --role write --terms "man roff" 2>"$T/err"); RC=$?
+CAP=$(grep -o 'cap-[0-9a-f]*' <<<"$OUT" | head -1)
+{ [ "$RC" = 0 ] && [ -n "$CAP" ]; } && ok "(setup) a capability need is recorded: $CAP" || { no "(setup) capability need (rc=$RC)"; echo "$OUT" | head -3; cat "$T/err"; }
+before=$(find "$T/s" "$T/c" -type f -exec md5sum {} + | sort | md5sum)
+OUT=$("$DA" capability list --project capproj --json 2>"$T/err"); RC=$?
+if [ "$RC" = 0 ] && [ "$(j .kind)" = qargi-capability-list ] && [ "$(j 'has("verb")')" = false ] && $JK validate qargi-capability-list - <<<"$OUT" 2>"$T/v"; then
+  ok "capability list --json: the document of kind qargi-capability-list itself"; else no "capability list --json (rc=$RC)"; echo "$OUT" | head -5; cat "$T/err" "$T/v"; fi
+OUT=$("$DA" capability show "$CAP" --project capproj --json 2>"$T/err"); RC=$?
+if [ "$RC" = 0 ] && [ "$(j .kind)" = qargi-capability ] && [ "$(j .id)" = "$CAP" ] && $JK validate qargi-capability - <<<"$OUT" 2>"$T/v"; then
+  ok "capability show --json: the document of kind qargi-capability itself"; else no "capability show --json (rc=$RC)"; echo "$OUT" | head -5; cat "$T/err" "$T/v"; fi
+[ "$before" = "$(find "$T/s" "$T/c" -type f -exec md5sum {} + | sort | md5sum)" ] && ok "and neither wrote a file (the registry files say the forms write nothing)" || no "a capability read wrote something"
+OUT=$("$DA" discover research mcp-registry:io.example/none --json 2>"$T/err"); RC=$?
+{ [ "$RC" = 1 ] && [ -z "$OUT" ] && grep -q 'research-online-needed' "$T/err"; } && ok "discover research ID --json is the verb's own: with no stored report it refuses, and standard output stays empty (it is not wrapped)" || { no "discover research --json (rc=$RC)"; echo "$OUT" | head -3; cat "$T/err"; }
+grep -q 'no verb prints it yet\|no verb of this build prints' "$ROOT/docs/reference/json-output.md" "$ROOT"/lib/kinds/*.json && no "a page or a registry file still says that a kind is printed by no verb" || ok "no page or registry file says that a kind is printed by no verb"
+
 exit "$fail"

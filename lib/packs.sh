@@ -19,7 +19,7 @@
 #   packs.sh skill|tool import  --from-run RUN --path .qargi-drafts/... --compatible LIST [--capability CAP] [--plan TOKEN --approved "..."]
 #                               a member's draft, read from the tip the lead's apply of RUN recorded (lib/packs_run_draft.py); no SOURCE
 #   packs.sh tool lint          FILE [--draft]     the review of one tool pack file; --draft adds the rules of a tool draft (lib/tool_lint.py; read only, open to a member)
-#   packs.sh skill lint         DIR [--name NAME]  the strict reader's check and the review of one skill directory (lib/skill_lint.py; read only, open to a member)
+#   packs.sh skill lint         DIR [--name NAME] [--json]  the strict reader's check and the review of one skill directory (lib/skill_lint.py; read only, open to a member)
 #   packs.sh skill|tool list    [PROJECT [ROLE]]
 #   packs.sh skill|tool show    NAME
 #   packs.sh skill|tool seal    NAME [--compatible LIST] [--plan TOKEN --approved "..."]    approve the current content (after you edited it)
@@ -40,8 +40,8 @@
 #   packs.sh packs apply INSTANCE --asked "..." [--plan TOKEN --approved "..."]   (existing cloud agent)
 #   packs.sh packs apply --target T PROJECT [--plan TOKEN --approved "..."]   render for a local session of the project's runtime
 #   packs.sh packs check --target T PROJECT                                  drift of that render, then the skills a session would load (read only)
-#   packs.sh packs check PROJECT [--archive-unmanaged [--plan TOKEN --approved "..."]]   the places the runtimes read in the checkout (lib/packs_audit.py
-#                                                                       inventory, read only); --archive-unmanaged plans the move of the untracked unmanaged ones
+#   packs.sh packs check PROJECT [--json | --archive-unmanaged [--plan TOKEN --approved "..."]]   the places the runtimes read in the checkout (lib/packs_audit.py
+#                                                                       inventory, read only; --json prints its document); --archive-unmanaged plans the move of the untracked unmanaged ones
 #   packs.sh packs outdated [PROJECT] [--online] [--json]               whether the packs are behind their origin (online only with --online, audited)
 #                      (T is the render target of the project's local runtime, session.render_target in lib/providers/NAME.json: claude-code for Claude Code)
 #   packs.sh packs link|unlink PROJECT [--plan TOKEN --approved "..."]   make the checkout's project skills directory a symlink to that render, or undo it
@@ -98,7 +98,7 @@ while [ $# -gt 0 ]; do
     --draft) DRAFT=1; shift;;
     --replace-local) REPLACE_LOCAL=1; shift;;
     --online) ONLINE=1; shift;;
-    --json) [ "$KIND:$VERB" = packs:outdated ] || usage_die "unknown option $1"; JSON_OUT=1; shift;;   # another verb takes no --json (bin/qargi wraps it)
+    --json) case $KIND:$VERB in packs:outdated|packs:check|skill:lint) JSON_OUT=1; shift;; *) usage_die "unknown option $1";; esac;;   # the verbs that describe --json (lib/commands.py); bin/qargi wraps it for any other
     --archive-unmanaged) ARCHIVE=1; shift;;
     --install) INSTALL=1; shift;;
     --enable|--disable) [ "$MEMBER_CHOICE" = status ] || usage_die "choose --enable or --disable, once"; MEMBER_CHOICE=${1#--}; shift;;
@@ -121,8 +121,8 @@ if [ "$KIND:$VERB" = tool:lint ]; then
 fi
 if [ "$KIND:$VERB" = skill:lint ]; then
   # read only, and open to a member (the DONE of a skill draft's task), like tool lint: it reads no library, state or project
-  [ "${#ARGS[@]}" = 1 ] || usage_die "usage: qargi skill lint DIR [--name NAME]"
-  exec python3 -I "$(dirname "$(readlink -f "$0")")/skill_lint.py" "${ARGS[0]}" ${NAME:+--name "$NAME"}
+  [ "${#ARGS[@]}" = 1 ] || usage_die "usage: qargi skill lint DIR [--name NAME] [--json]"
+  exec python3 -I "$(dirname "$(readlink -f "$0")")/skill_lint.py" "${ARGS[0]}" ${NAME:+--name "$NAME"} ${JSON_OUT:+--json}
 fi
 if [ "$KIND:$VERB" = packs:member-skills ]; then
   [ "${#ARGS[@]}" = 1 ] || usage_die "qargi packs member-skills PROJECT [--enable|--disable] [--plan TOKEN --approved WORDS]"
@@ -183,7 +183,11 @@ esac
 [ -z "$PLAN_OUT" ] || case $KIND:$VERB in skill:import|tool:import|skill:seal|tool:seal|skill:update|tool:update) ;; *) usage_die "--plan-out goes with qargi skill|tool import, seal and update";; esac
 [ -z "$FROM_RUN" ] || case $KIND:$VERB in skill:import|tool:import) ;; *) usage_die "--from-run goes with qargi skill|tool import";; esac
 [ -z "$REGISTRY_ENTRY" ] || [ "$KIND:$VERB" = tool:import ] || usage_die "--registry-entry goes with qargi tool import FILE"
-[ -z "$JSON_OUT" ] || [ "$KIND:$VERB" = packs:outdated ] || usage_die "--json goes with qargi packs outdated"
+[ -z "$JSON_OUT" ] || case $KIND:$VERB in
+  packs:outdated|skill:lint) ;;
+  packs:check) [ -z "$TARGET$ARCHIVE" ] || usage_die "--json goes with qargi packs check PROJECT, without --target or --archive-unmanaged (the listing of the checkout is the document)";;
+  *) usage_die "--json goes with qargi packs outdated, qargi packs check PROJECT and qargi skill lint DIR";;
+esac
 [ -z "$ONLINE" ] || [ "$KIND:$VERB" = packs:outdated ] || { [ "$KIND:$VERB" = tool:import ] && [ -n "$REGISTRY_ENTRY" ]; } \
   || usage_die "--online goes with qargi packs outdated and qargi tool import FILE --registry-entry ID"
 [ -z "$ARCHIVE" ] || [ "$KIND:$VERB" = packs:check ] || usage_die "--archive-unmanaged goes with qargi packs check PROJECT"
@@ -547,12 +551,13 @@ inv_main() {
   [ -f "$DA_CONF/projects/$prj.json" ] || die "no stored answers for project '$prj'"
   [ -n "$ARCHIVE" ] || [ -z "$PLAN_ARG$APPROVED" ] || usage_die "packs check PROJECT reads only: --plan and --approved go with --archive-unmanaged"
   AUPY=$(dirname "$(readlink -f "$0")")/packs_audit.py
-  RTOP=$DA_STATE/render; mkdir -p "$RTOP" || fail "cannot make $RTOP"
+  RTOP=$DA_STATE/render
   RN_W=$(mktemp -d); RN_LK=''; trap rn_cleanup EXIT
-  rn_lock "$prj"
+  # the listing makes no directory in the state: it takes the render lock only where there is a render directory to lock, and the archive makes it
+  if [ -n "$ARCHIVE" ] || [ -d "$RTOP" ]; then mkdir -p "$RTOP" || fail "cannot make $RTOP"; rn_lock "$prj"; fi
   jq -n --arg p "$prj" --arg c "$(jq -r '.repo.path // ""' "$DA_CONF/projects/$prj.json")" --arg s "$DA_STATE" --arg h "$HOME" --arg f "$DA_CONF" \
     '{project:$p, checkout:$c, state:$s, home:$h, conf:$f}' > "$RN_W/inv.json"
-  if [ -z "$ARCHIVE" ]; then python3 -I "$AUPY" inventory "$RN_W/inv.json"; exit $?; fi
+  if [ -z "$ARCHIVE" ]; then python3 -I "$AUPY" inventory "$RN_W/inv.json" ${JSON_OUT:+--json}; exit $?; fi
   python3 -I "$AUPY" archive-plan "$RN_W/inv.json" "$RN_W/token" || exit $?
   tok=$(cat "$RN_W/token")
   [ -n "$tok" ] || exit 0   # nothing to archive: no plan, no token

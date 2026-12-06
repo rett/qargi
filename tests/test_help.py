@@ -144,8 +144,9 @@ class Sync(unittest.TestCase):
         # (script, flag) pairs that a script hands to another program and does not parse itself: doctor.py asks systemd-run `--version`, which is
         # an argument of systemd-run and no flag of `qargi doctor`; rolecard.py looks for the flag --plan in the command description to list the verbs that
         # take a plan on the lead's card, and parses none of it; review_check.py runs git mailsplit `--keep-cr` and git apply `--numstat` to read a
-        # patch as git am does, arguments of git and no flags of `qargi review check`
-        passed_on = {("doctor.py", "--version"), ("rolecard.py", "--plan"), ("review_check.py", "--keep-cr"), ("review_check.py", "--numstat")}
+        # patch as git am does, arguments of git and no flags of `qargi review check`; discover.py prints the command that takes in the draft of an online
+        # server (tool import FILE --registry-entry ID --online) and parses no --registry-entry: that flag is described under tool import
+        passed_on = {("doctor.py", "--version"), ("rolecard.py", "--plan"), ("review_check.py", "--keep-cr"), ("review_check.py", "--numstat"), ("discover.py", "--registry-entry")}
         for s, documented in by_script.items():
             src = slurp(os.path.join(LIB, s))
             found = set()
@@ -227,11 +228,69 @@ class Render(unittest.TestCase):
         """`qargi help NAME` shows the topic first when NAME is one, so a topic named like a command would hide that command's help."""
         self.assertEqual(sorted(set(C.TOPICS) & set(C.COMMANDS)), [])
 
+    def test_the_origin_verbs_of_the_pack_library_are_described_with_every_option_lib_packs_sh_takes(self):
+        """skill|tool update, packs outdated, the archive of packs check and the options of import, seal and update that lib/packs.sh parses are described
+        (the generic check only knows a flag by its name): each with the option that qargi --json, the plan and the owner's words need."""
+        def flags(cmd, verb):
+            return {o["flag"] for o in C.COMMANDS[cmd]["verbs"][verb]["opts"]}
+        origin = {"--ref", "--commit", "--replace-local", "--research", "--capability", "--set-origin", "--path", "--plan-out", "--plan", "--approved"}
+        for kind in ("skill", "tool"):
+            self.assertLessEqual(origin, flags(kind, "update"), "%s update lacks %s" % (kind, sorted(origin - flags(kind, "update"))))
+            self.assertLessEqual({"--commit", "--research", "--capability", "--plan-out", "--from-run"}, flags(kind, "import"))
+            self.assertIn("--plan-out", flags(kind, "seal"))
+        self.assertIn("--tool-list", flags("tool", "update"))
+        self.assertLessEqual({"--online", "--json"}, flags("packs", "outdated"))
+        self.assertLessEqual({"--archive-unmanaged", "--plan", "--approved", "--json"}, flags("packs", "check"))
+        self.assertIn("--json", flags("skill", "lint"))       # the verbs that print a document of their own (lib/jsonplan.py leaves them the flag)
+        for text, needles in ((H.show_command("skill", "update"), ("origin-none", "origin-unconfirmed", "library-local-fork", "member-lead-verb", "--set-origin URL")),
+                              (H.show_command("packs", "outdated"), ("STATE/packs/origin-check.json", "packs-outdated", "local fork", "qargi-packs-outdated")),
+                              (H.show_command("packs", "check"), ("STATE/backups/checkout/PROJECT/DATE/", "the lead's")),
+                              (H.show_command("skill", "import"), ("confined", "member-lead-verb", "40-digit")),
+                              (H.show_command("tool", "update"), ("--tool-list FILE",))):
+            flat = " ".join(text.split())
+            for n in needles:
+                self.assertIn(n, flat)
+        self.assertIn("skill update", " ".join(C.COMMANDS["skill"]["desc"].split()))
+
+    def test_the_verbs_that_write_the_checkouts_exclude_file_say_so(self):
+        """packs link and unlink, project link and unlink and agent add name the exclude file they write and the conflict a tracked path gives (spec 6)."""
+        for cmd, verb in (("packs", "link"), ("packs", "unlink"), ("project", "link"), ("project", "unlink"), ("agent", "add")):
+            flat = " ".join(H.show_command(cmd, verb).split())
+            self.assertIn("exclude file", flat, "%s %s says nothing of the exclude file" % (cmd, verb))
+        for cmd, verb in (("packs", "link"), ("project", "link"), ("agent", "add")):
+            self.assertIn("checkout-tracked-conflict", " ".join(H.show_command(cmd, verb).split()))
+        self.assertNotIn("never edits that file", " ".join(H.show_command("packs", "link").split()))
+
+    def test_the_refusal_catalogue_names_the_verbs_that_raise_the_intake_codes(self):
+        """The sites of the codes the intake verbs raise are the verbs that raise them (lib/refusals.json is the catalogue, qargi help refusal CODE prints it): the
+        merge gates of a draft, the research codes a registry read of tool import meets, the SCOPE of a run's draft, and the words that fit tool import."""
+        codes = json.loads(slurp(os.path.join(LIB, "refusals.json")))["codes"]
+
+        def sites(code):
+            return {v for s in codes[code]["sites"] for v in s["verbs"]}
+        self.assertLessEqual({"feature merge", "feature finish", "release finish"}, sites("draft-not-mergeable"))
+        for code in ("research-online-needed", "research-host-not-listed", "research-address-refused", "research-budget", "research-source-unreachable", "research-entry-mismatch"):
+            self.assertIn("tool import", sites(code), code)
+        self.assertIn("outside-scope", codes["import-path-form"]["fields"]["problem"])
+        # tool import and packs outdated take --online and no --dry-run, so the hint of research-online-needed must not offer it for them
+        hint = codes["research-online-needed"]["next"]["lead"]
+        self.assertIn("tool import and packs outdated do not", hint)
+        self.assertEqual({o["flag"] for o in C.COMMANDS["tool"]["verbs"]["import"]["opts"]} & {"--dry-run"}, set())
+        self.assertEqual({o["flag"] for o in C.COMMANDS["packs"]["verbs"]["outdated"]["opts"]} & {"--dry-run"}, set())
+        for verb in sites("research-online-needed"):
+            area, v = verb.split(" ", 1)
+            self.assertIn(v, C.COMMANDS[area]["verbs"], "the catalogue names %s, which is no verb" % verb)
+        # a registry entry digest is named where the mismatch is the draft's endpoint
+        self.assertIn("registry entry", codes["research-entry-mismatch"]["message"])
+        out = " ".join(subprocess.run([BIN, "help", "refusal", "research-entry-mismatch"], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                                      env=dict(os.environ, QARGI_HOME=tempfile.mkdtemp())).stdout.split())
+        self.assertIn("registry entry", out)
+
     def test_the_guard_topic_is_listed_renders_and_is_in_the_man_page(self):
         self.assertIn("guard", C.TOPICS)
         title, paras = C.TOPICS["guard"]
         text = " ".join(paras)
-        self.assertLessEqual(len(text.split()), 608)
+        self.assertLessEqual(len(text.split()), 940)
         for needle in ("QARGI_NESTED", "plan token", "OUT", "local verify", "report", "push", "quotes", "heredoc", "substitution",
                        "Wrapper options", "except for the read-only class's writes, an unknown one is judged with and without the next word", "source -p DIR NAME",
                        "($(, ${ or a backtick; not a plain $NAME)", "The install record is install.json, install.d and install.lock.", "best-effort",
@@ -354,12 +413,31 @@ class Render(unittest.TestCase):
         refused |= {v for _, v in pairs}
         refused |= set(G.ENV_LEAD)                                         # env plan and apply
         refused |= {"publish", "login", "unset", "accept"}                # release publish, cloud set|unset|login, provider accept
+        refused |= set(G.ORIGIN_VERBS)                                     # skill|tool update, and update --set-origin
+        capability = set(C.COMMANDS["capability"]["verbs"])
+        self.assertTrue(set(G.CAPABILITY_READ) - {""} < capability, "the reading verbs of capability moved")
+        refused |= capability - set(G.CAPABILITY_READ)                    # capability need, interpret, decide, brief and close, and any verb added later
         missing = sorted(v for v in refused if v not in words and v not in self.GUARD_TOPIC_EXEMPT)
         self.assertFalse(missing, "the guard topic does not name %s (add them to the topic, or to GUARD_TOPIC_EXEMPT with a reason)" % missing)
         for area in ("discover", "import", "upgrade", "release", "cloud", "local", "feature", "memory", "marshal", "provider"):
             self.assertIn(area, words, "the guard topic does not name the area %s" % area)
         for needle in ("QARGI_LEAD", "QARGI_NESTED", "journal", "plugin"):
             self.assertIn(needle, text)
+        flat = " ".join(text.split())
+        # what the guard reads as the options and verbs of the intake, as lib/guard.py names them
+        self.assertIn(G.ARCHIVE, text, "the topic does not name %s, which the guard refuses with packs check" % G.ARCHIVE)
+        self.assertIn(G.ONLINE, text)
+        self.assertEqual(sorted(G.ORIGIN_VERBS), ["set-origin", "update"])
+        self.assertIn("capability need, interpret, decide, brief and close (list and show read)", flat)
+        # the barrier of each runtime (spec 5.3): the hook, the native refusal of the verb and the sandbox, and the places and text the guard protects
+        for needle in ("A guard hook, where the adapter installs qargi __guard", "refuse a member's run themselves, on every runtime", "member-lead-verb (exit 2)", "A sandbox holds a member of a runtime that has no hook",
+                       "no network", "CONF/packs/.txn and .lock", "STATE/capabilities", "STATE/research (cache, reports, fetch log, quotes)", "STATE/packs", "STATE/backups/checkout",
+                       "never handed research quote text", "STATE/research/quotes, reports or cache", "research/fetch.log", "never for the text"):
+            self.assertIn(needle, flat)
+        for script in ("capability.py", "research.py", "research_fetch.py", "packs_origin.py", "packs_txn.py", "packs_run_draft.py", "checkout_exclude.py", "archive-plan", "archive-apply"):
+            self.assertIn(script, flat, "the topic does not name %s, which the guard refuses by name" % script)
+            if script.endswith(".py"):
+                self.assertIn(script, G.SCRIPTS)
         stale = sorted(v for v in self.GUARD_TOPIC_EXEMPT if v in words or v not in refused)
         self.assertFalse(stale, "stale exemptions: %s" % stale)
 
