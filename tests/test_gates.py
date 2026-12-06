@@ -280,7 +280,7 @@ class Cli(unittest.TestCase):
 COORD_ALLOWED = {
     "project": "template show list validate profile", "agent": "list models for", "role": "list show prompt card check", "feature": "list status verify",
     "marshal": "status check handoff", "upstream": "status review", "campaign": "show check log", "backlog": "graph list", "flow": "plan", "history": "", "suite": "status", "release": "plan status",
-    "doctor": "", "env": "show check", "instances": "list show", "skill": "list show effective check", "tool": "list show effective check",
+    "doctor": "", "env": "show check", "instances": "list show", "skill": "list show effective check lint", "tool": "list show effective check lint",
     "packs": "load check", "status": "", "report": "", "watch": "", "methodology": "list show check files deployment", "cloud": "list show check",
     "provider": "list show check addenda notes model", "noticed": "list", "team": "brief check contract", "memory": "lint get tiers check",
     "canon": "check plan audit", "credential": "check", "discover": "sources search recommend show", "lead": "usage compact-check status",
