@@ -1307,7 +1307,7 @@ COMMANDS = {
                                 "(QARGI_NESTED does not skip it); a local member's guard refuses it. Once the agent took them it writes the apply record "
                                 "$QARGI_STATE/packs/applied/INSTANCE.json (mode 600): the project, the role, the deployment, the agent and the version the deployment was read back to pin, "
                                 "and each pack it gave with the approved hash it was rendered from, which qargi capability close reads for the delivery of the cloud surface. It is "
-                                "written under the instance's lock through a temporary file of its own; a version not read back, or a write that fails, removes the older record.\n"
+                                "written under the instance's lock through a temporary file of its own; a version not read back, or a write that fails, removes the record that was there before.\n"
                                 "With --target claude-code it takes PROJECT instead of INSTANCE and needs no --asked. Any eligible local target works the same way: TARGET is session.render_target in the existing provider registry. "
                                 "The member runtime resolves its own target directly; a secondary target must identify exactly one local runtime with a valid sealed definition, "
                                 "verified skills capability and project skills layout. Inapplicable project extensions refuse a secondary target. No member runtime or profile changes. "

@@ -192,7 +192,7 @@ out=$(PATH=$T/cpfail:$PATH $DA packs apply alpha-write --asked "test" --plan "$t
   && ! grep -q '^apply ' "$T/calls.log" 2>/dev/null && [ ! -e "$T/s/packs/applied/alpha-write.json" ]; } \
   && ok "a staging copy that fails ends the apply (exit 1): nothing uploaded, the agent unchanged, no apply record" || no "staging copy (rc=$rc): $out; calls: $(cat "$T/calls.log" 2>&1)"
 # the apply record names the deployment, the agent and the version read back, and is written under the instance's lock into a temporary file of
-# its own: a replacement that fails removes the older record (capability close then reads unknown, never yes from the earlier apply)
+# its own: a replacement that fails removes the record there before (capability close then reads unknown, never yes from the earlier apply)
 tR=$(apt); $DA packs apply alpha-write --asked "test" --plan "$tR" --approved "test" >/dev/null 2>&1
 { [ "$(jq -r '[.deployment, .agent, .version] | map(tostring) | join(" ")' "$ar" 2>&1)" = "depl_x agent_x 5" ] && [ -f "$T/s/packs/applied/.alpha-write.lock" ]; } \
   && ok "the apply record names the deployment, the agent and the version the deployment pins, written under the instance's lock" || no "apply record target: $(cat "$ar" 2>&1)"
@@ -200,9 +200,9 @@ mkdir -p "$T/mvfail"
 printf '#!/bin/sh\ncase "$*" in */packs/applied/*) echo "mv: cannot move: No space left on device" >&2; exit 1;; esac\nexec %s "$@"\n' "$(command -v mv)" > "$T/mvfail/mv"
 chmod +x "$T/mvfail/mv"; tR=$(apt)
 out=$(PATH=$T/mvfail:$PATH $DA packs apply alpha-write --asked "test" --plan "$tR" --approved "test" 2>&1); rc=$?
-{ [ $rc = 0 ] && grep -q "could not be written (an older one is removed); capability close reads the cloud delivery as unknown" <<<"$out" && [ ! -e "$ar" ] \
+{ [ $rc = 0 ] && grep -q "could not be written (the one there before is removed); capability close reads the cloud delivery as unknown" <<<"$out" && [ ! -e "$ar" ] \
   && [ -z "$(find "$T/s/packs/applied" -name '.*.tmp')" ]; } \
-  && ok "an apply record that cannot replace the older one removes it and leaves no temporary file" || no "failed record replacement (rc=$rc): $out; $(ls -a "$T/s/packs/applied")"
+  && ok "an apply record that cannot replace the one there before removes it and leaves no temporary file" || no "failed record replacement (rc=$rc): $out; $(ls -a "$T/s/packs/applied")"
 grep -q -- '--skill' <<<"$u" && grep -q '"type":"custom"' <<<"$u" && grep -q 'skill_alpha-write' <<<"$u" && grep -q '"skill_id":"pdf"' <<<"$u" && ok "the agent gets its anthropic and custom skills" || no "skills in the update: $u"
 
 # --- QARGI_NESTED does not stand in for the plan token of a skill-changing verb

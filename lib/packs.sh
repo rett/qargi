@@ -792,7 +792,7 @@ if [ "$KIND" = packs ]; then
       # mode 600), and the deployment, the agent and the version the deployment was read back to pin; qargi capability close reads it for the
       # delivery of the cloud surface, and only while the instance registered under that name is that deployment, agent and version. It is written
       # under the instance's lock (lock_open9: applies of one instance one at a time) into a temporary file of its own (mktemp, an exclusive
-      # create) renamed over the record; a version that was not read back, or a write that fails, removes the older record, so the delivery
+      # create) renamed over the record; a version that was not read back, or a write that fails, removes the record that was there before, so the delivery
       # reads unknown and never yes from an earlier apply.
       AP=$DA_STATE/packs/applied; mkdir -p "$AP" && chmod 700 "$AP"
       ( umask 077; lock_open9 "$AP/.$INST.lock"; flock 9 || exit 1
@@ -802,7 +802,7 @@ if [ "$KIND" = packs ]; then
             '{schema: 1, instance: $i, project: $p, role: $r, deployment: $d, agent: $a, version: $v, at: $t,
               packs: (split("\n") | map(select(length > 0) | split("\t") | {kind: .[0], name: .[1], sha256: .[2]}))}' "$W/out/packs.tsv" > "$tmp" \
           && mv -f -- "$tmp" "$AP/$INST.json"; } || { rm -f -- "$tmp" "$AP/$INST.json"; exit 1; } ) \
-        || { rm -f -- "$AP/$INST.json"; echo "note: the apply record $AP/$INST.json could not be written (an older one is removed); capability close reads the cloud delivery as unknown" >&2; }
+        || { rm -f -- "$AP/$INST.json"; echo "note: the apply record $AP/$INST.json could not be written (the one there before is removed); capability close reads the cloud delivery as unknown" >&2; }
       echo "applied; the deployment now pins agent v$nv";;
     *) usage_die "usage: packs.sh packs render|load|apply|link|unlink|check|seed|outdated ...";;
   esac
