@@ -957,6 +957,24 @@ msg=$(ju $JU/d.json '.n = 4' 2>&1); rc=$?
 rm -f $JU/d.json.lock; echo held > $JU/d.json.lock
 msg=$(ju $JU/d.json '.n = 5' 2>&1); rc=$?
 { [ $rc = 0 ] && [ "$(jq .n $JU/d.json)" = 5 ] && [ "$(cat $JU/d.json.lock)" = held ]; } && vok "write: json_update takes an existing lock file as it is, without truncating it" || vno "write: json_update existing lock (rc=$rc): $(cat $JU/d.json.lock)" "$msg"
+# the other locks of lib/lib.sh are opened the same way: the audit log's and the registry of runs' (reg_rewrite). A lock that is a hard link of another
+# file is refused, that file keeps its bytes and nothing is written; a symbolic link is refused too
+LK=$T/lk; mkdir -p $LK; echo keep > $LK/other; ln -f $LK/other $LK/audit.log.lock
+msg=$(QARGI_STATE=$LK bash -c '. lib/lib.sh; audit_log test:verb detail' 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "the lock $LK/audit.log.lock is not a regular file of this user with one name" <<<"$msg" && [ "$(cat $LK/other)" = keep ] && [ ! -e $LK/audit.log ]; } \
+  && vok "write: audit_log refuses a lock that is a hard link of another file, truncates neither and writes no line" || vno "write: audit_log hard-linked lock (rc=$rc, other: $(cat $LK/other))" "$msg"
+rm -f $LK/audit.log.lock; ln -s $LK/other $LK/audit.log.lock
+msg=$(QARGI_STATE=$LK bash -c '. lib/lib.sh; audit_log test:verb detail' 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "the lock $LK/audit.log.lock is a symbolic link" <<<"$msg" && [ "$(cat $LK/other)" = keep ] && [ ! -e $LK/audit.log ]; } \
+  && vok "write: audit_log refuses a lock that is a symbolic link" || vno "write: audit_log symlinked lock (rc=$rc)" "$msg"
+rm -f $LK/audit.log.lock; echo '{"run":"/r/a"}' > $LK/local-runs.jsonl; cp $LK/local-runs.jsonl $T/lk.before; ln -f $LK/other $LK/local-runs.jsonl.lock
+msg=$(QARGI_STATE=$LK bash -c '. lib/lib.sh; drop1() { drop=1; }; reg_rewrite drop1' 2>&1); rc=$?
+{ [ $rc != 0 ] && grep -q "the lock $LK/local-runs.jsonl.lock is not a regular file of this user with one name" <<<"$msg" && [ "$(cat $LK/other)" = keep ] && cmp -s $T/lk.before $LK/local-runs.jsonl; } \
+  && vok "write: reg_rewrite refuses a hard-linked lock and leaves the registry as it was" || vno "write: reg_rewrite hard-linked lock (rc=$rc, other: $(cat $LK/other))" "$msg"
+rm -f $LK/local-runs.jsonl.lock
+msg=$(QARGI_STATE=$LK bash -c '. lib/lib.sh; drop1() { drop=1; }; reg_rewrite drop1 && audit_log test:verb detail' 2>&1); rc=$?
+{ [ $rc = 0 ] && [ ! -s $LK/local-runs.jsonl ] && [ "$(jq -r .verb $LK/audit.log)" = test:verb ] && [ "$(stat -c %a $LK/audit.log.lock)" = 600 ]; } \
+  && vok "write: with ordinary locks reg_rewrite and audit_log write as before" || vno "write: ordinary locks (rc=$rc)" "$msg"
 # a file that is a symbolic link (answers kept as a template elsewhere): the write replaces the link itself, the named entry, as the rename always did, and
 # the file it pointed at stays byte for byte
 echo "$base" | jq '.project = "wl"' > $T/wl.json

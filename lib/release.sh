@@ -390,11 +390,12 @@ after_rec_write() {
   mkdir -p "$(dirname "$AFTERREC")"
   (
     local tmp
+    lock_open9 "$AFTERREC.lock"
     flock 9 || exit 1
     tmp=$(mktemp "$AFTERREC.XXXXXX") || exit 1
     if jq "$@" > "$tmp" && mv "$tmp" "$AFTERREC"; then exit 0; fi
     rm -f "$tmp"; exit 1
-  ) 9> "$AFTERREC.lock"
+  )
 }
 after_steps_record() {
   local st

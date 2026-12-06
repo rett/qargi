@@ -428,7 +428,7 @@ saved_aside() {
 # that fails, or with --hit no line hit, leaves the registry as it was (non-zero). The caller sees that the registry exists: a missing one is a failure here.
 reg_rewrite() {
   local f=$DA_STATE/local-runs.jsonl
-  ( flock 9 || exit 1; file_rewrite "$f" "$DA_STATE" _reg_lines "$f" "$@" ) 9> "$f.lock"
+  ( lock_open9 "$f.lock"; flock 9 || exit 1; file_rewrite "$f" "$DA_STATE" _reg_lines "$f" "$@" )
 }
 _reg_lines() { # FILE [--hit] FN [ARGS...]
   local f=$1 need=0 hits=0 line drop hit regtext reglines=(); shift
@@ -784,7 +784,7 @@ audit_log() { # verb [detail]
     '{ts:$t, verb:$v, detail:$d, asked:$a, approved:$p, nested:($n != "")} + (if $o == "" then {} else {origin:$o} end)') || return 1
   # one whole line, appended under an exclusive flock on audit.log.lock beside the log (the python writers take the same lock); a flock
   # that failed (or is not installed) took no lock: say so and write nothing, as pid_lock does
-  ( umask 077; flock 9 || exit 4; printf '%s\n' "$line" >> "$f" ) 9> "$f.lock" || rc=$?
+  ( umask 077; lock_open9 "$f.lock"; flock 9 || exit 4; printf '%s\n' "$line" >> "$f" ) || rc=$?
   case $rc in
     0) ;;
     4) command -v flock >/dev/null 2>&1 || die "could not take the lock $f.lock: the flock command (util-linux) is not installed, so two writers of the audit log could not be kept apart; nothing was written"
@@ -866,6 +866,14 @@ lock_ok() {
   local st; st=$(stat -L -c '%F|%u|%h' "/proc/self/fd/$1" 2>/dev/null) || fail "cannot read the lock $2; nothing was done"
   case $st in "regular file|$(id -u)|1"|"regular empty file|$(id -u)|1") ;;
     *) fail "the lock $2 is not a regular file of this user with one name; nothing was done";; esac
+}
+# lock_open9 PATH: the lock PATH opened on descriptor 9 of the calling shell (run it in the subshell that holds the lock) for appending, so the open
+# never truncates it, and checked: a symbolic link there, or a file that is not a regular file of this user with one name (lock_ok: a hard link of
+# another file), ends the shell before anything is written. The caller then takes flock 9 on it as before.
+lock_open9() {
+  [ ! -L "$1" ] || fail "the lock $1 is a symbolic link; nothing was done"
+  exec 9>>"$1" || fail "could not open the lock $1; nothing was done"
+  lock_ok 9 "$1"
 }
 # json_update FILE JQ_FILTER [jq args...]: atomic, locked in-place update. Under the lock FILE.lock, jq's whole output is taken and written by the checked
 # writer (lib/packs_render.py write_whole): a temporary file .qargi-*.tmp in the directory of FILE, written, synced and given the owner, group, mode and
