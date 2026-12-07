@@ -582,8 +582,10 @@ if [ "$KIND" = packs ]; then
   esac
   case $VERB in
     manifest)
-      # the manifest of the library (no argument, or --all) or of the packs a role gets (PROJECT ROLE: what skill|tool effective print): lib/packs_manifest.py,
-      # which writes nothing and reads no file through a link. Open to a member.
+      # the manifest of the library (no argument, or --all) or of the packs a role gets (PROJECT ROLE: what skill|tool effective print, less what the
+      # compatibility filter skips): lib/packs_manifest.py, which writes nothing and reads no file through a link. It reads links.json and the role's
+      # disable list and applies the filter itself, from the records it reads through descriptors (compat_filter here would open each record by its
+      # path). Open to a member.
       case ${#ARGS[@]} in
         0) ;;
         2) [ -z "$ALL" ] || usage_die "packs manifest takes PROJECT ROLE or --all, not both";;
@@ -595,9 +597,7 @@ if [ "$KIND" = packs ]; then
       valid_project "${ARGS[0]}" || usage_die "not a project name: ${ARGS[0]}"
       [ -f "$DA_CONF/projects/${ARGS[0]}.json" ] || fail "no stored answers for project '${ARGS[0]}'"
       valid_role "${ARGS[1]}" || usage_die "not a role: ${ARGS[1]}"
-      if [ -f "$LINKS" ]; then compat_filter "${ARGS[0]}" "${ARGS[1]}" local,cloud; else CP_OK=(); fi
-      printf '%s\n' ${CP_OK[@]+"${CP_OK[@]}"} | python3 -I "$MANIFESTPY" "$PACKS" ${JSON_OUT:+--json} --scope "${ARGS[0]}" "${ARGS[1]}"
-      exit $?;;
+      exec python3 -I "$MANIFESTPY" "$PACKS" ${JSON_OUT:+--json} --scope "${ARGS[0]}" "${ARGS[1]}" --conf "$DA_CONF";;
     outdated)
       # whether the packs are behind their origin: offline the last online check and what the library itself shows (drift, a local fork, an
       # origin that is unknown); --online asks each confirmed origin (lib/packs_txn.py, audited)

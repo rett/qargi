@@ -180,6 +180,24 @@ man alpha build --json > "$T/m6.json"; $JK validate qargi-pack-manifest "$T/m6.j
 man alpha build | grep -q '^tool issues: ' && ok "the text of a role lists its packs" || no "role text"
 $DA skill disable alpha build style >/dev/null; [ "$(man alpha build --json | jq -r '[.packs[] | .name] | join(",")')" = issues ] && ok "a pack the role disabled is not listed" || no "disabled pack listed"
 $DA skill enable alpha build style >/dev/null
+cp "$PK/links.json" "$T/links.bak"
+$DA skill new narrow --compatible nosuchruntime >/dev/null; printf -- '---\nname: narrow\ndescription: Use for a runtime nobody here uses.\n---\n# narrow\n' > "$PK/skills/narrow/SKILL.md"
+seal skill narrow; $DA skill link narrow --scope user >/dev/null
+{ [ "$(man alpha build --json | jq -r '[.packs[] | .name] | join(",")')" = style,issues ] && [ "$($DA skill effective alpha build 2>&1 | paste -sd, -)" = "style,skipped skill narrow: project alpha names no provider to match against (it declares nosuchruntime)" ]; } \
+  && ok "a pack the project's provider cannot use is left out, as effective leaves it out" || no "compatibility filter: $(man alpha build --json | jq -c '[.packs[].name]') effective: $($DA skill effective alpha build 2>&1 | paste -sd, -)"
+# a record that is a pipe: the role's packs are decided from the records read through descriptors, so nothing blocks on it
+mkdir -p "$PK/skills/piped"; printf -- '---\nname: piped\ndescription: x\n---\n' > "$PK/skills/piped/SKILL.md"; mkfifo "$PK/skills/piped/.pack.json"
+jq '.links += [{pack: "skill:piped", scope: "user"}]' "$T/links.bak" > "$PK/links.json"
+timeout 20 "$DA" packs manifest alpha build --json > "$T/m6b.json" 2>"$T/e"; rc=$?
+{ [ "$rc" = 0 ] && jq -e '.packs[] | select(.name == "piped") | .approval == "unverified" and (.files | map(select(.path == ".pack.json")) | .[0].refused == "not-regular")' "$T/m6b.json" >/dev/null; } \
+  && ok "a linked pack whose record is a pipe blocks nothing: its record is refused and its approval unverified" || no "pipe record (rc=$rc): $(head -c 300 "$T/e") $(jq -c '.packs[] | select(.name == "piped")' "$T/m6b.json" 2>/dev/null)"
+rm -rf "$PK/skills/piped" "$PK/skills/narrow"
+# links.json that is not what qargi writes: the verb fails, it prints no empty document
+for bad in 'not json' '{"links": {}}' '{"links": [{"scope": "user", "pack": 7}]}' '{"links": [{"scope": "user", "pack": "skill:../x"}]}'; do
+  printf '%s' "$bad" > "$PK/links.json"; out=$(man alpha build --json 2>/dev/null); rc=$?
+  { [ "$rc" = 1 ] && [ -z "$out" ]; } && ok "links.json $bad: exit 1 and no document" || no "damaged links.json ($bad): rc=$rc $(head -c 100 <<<"$out")"
+done
+cp "$T/links.bak" "$PK/links.json"
 
 # --- calls that are wrong
 man alpha >/dev/null 2>&1; [ $? = 2 ] && ok "one argument is a usage error (exit 2)" || no "one argument accepted"

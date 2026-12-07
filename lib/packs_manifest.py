@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """`qargi packs manifest`: the pack manifest, one record for each pack of the library (or for each pack a role gets), read only.
 
-  packs_manifest.py PACKS [--json] [--scope PROJECT ROLE]     stdin with --scope: the KIND:NAME lines of the packs the role gets (lib/packs.sh
-                                                               asks `effective` and the compatibility filter); without it every pack of the library
+  packs_manifest.py PACKS [--json] [--scope PROJECT ROLE --conf CONF]
+      without --scope every pack of the library; with it the packs the role gets: those linked at a scope that reaches it (PACKS/links.json),
+      less its packs_off (CONF/projects/PROJECT.json), less what the compatibility filter of lib/packs_check.py skips, decided from the records
+      read here (role_packs, usable): no record is opened by its path, so a pipe at a record's name blocks nothing
 
 For each pack: its name and kind, its compatible_providers, the content hash that approval stores (16 hex digits, lib/packs_check.py), the full
 SHA-256 of its files (content_sha256, below), its files, its origin, and its approval as `check` reports it. The document is of the kind
@@ -27,8 +29,8 @@ else 0; the path is relative to the pack's directory with `/` between its parts;
 is left out, as it is in the content hash. For a tool pack the one file is its JSON file, its path the name of that file. A refused entry is
 no line of the text; a pack with one is not described whole by its hash, and every reader looks at `refused` before it trusts it.
 
-Exit status: 0 with the document or the text, 2 for a wrong call, 70 for a document that breaks its registry file, 1 when standard output cannot
-take the text."""
+Exit status: 0 with the document or the text, 2 for a wrong call, 1 when what the document needs cannot be read (Failure) or standard output
+cannot take the text, 70 for a document that breaks its registry file."""
 import errno
 import hashlib
 import json
@@ -40,6 +42,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import packs_check as C  # noqa: E402
+import packs_compat  # noqa: E402
 
 KIND = "qargi-pack-manifest"
 SCHEMA = 1
@@ -401,13 +404,109 @@ class Library:
         return res
 
 
-def build(lib, wanted, project, role):
+class Failure(Exception):
+    """What the manifest cannot be made without: the verb fails (exit 1) with this sentence, and prints no document."""
+
+
+def read_json_at(dir_fd, name, what):
+    """The JSON document NAME below DIR_FD, read once through a descriptor without following a link or blocking; None when there is none. Failure
+    when it is no plain file, cannot be read, changed while it was read or is no JSON document."""
+    try:
+        lst = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raise Failure("%s cannot be read (%s)" % (what, e.strerror))
+    if not stat.S_ISREG(lst.st_mode):
+        raise Failure("%s is no plain file" % what)
+    why, _, _, _, raw = read_at(dir_fd, name, lst, RECORD_MAX)
+    if why:
+        raise Failure("%s cannot be read (%s)" % (what, why))
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError):
+        raise Failure("%s is no JSON document" % what) from None
+
+
+def project_answers(conf, project):
+    """The project's stored answers (CONF/projects/PROJECT.json), read through a descriptor; None when there are none."""
+    try:
+        fd = os.open(os.path.join(conf, "projects"), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raise Failure("the projects' answers cannot be read (%s)" % e.strerror)
+    try:
+        d = read_json_at(fd, project + ".json", "the answers of project %s" % project)
+    finally:
+        os.close(fd)
+    if d is not None and not isinstance(d, dict):
+        raise Failure("the answers of project %s are no JSON object" % project)
+    return d
+
+
+def role_packs(lib, answers, project, role):
+    """[(kind, name)] of the packs the role gets: what `effective` of lib/packs.sh prints (every pack linked at a scope that reaches the role, less
+    the role's packs_off), read from links.json through the library's descriptor. A link whose pack is no KIND:NAME is validated before anything
+    is looked up, and fails the verb, as does a links.json that is not the document qargi writes."""
+    links = read_json_at(lib.root, "links.json", "the links of the pack library (links.json)") if lib.root is not None else None
+    if links is None:
+        return []
+    damaged = "the links of the pack library (links.json) are not what qargi writes"
+    if not (isinstance(links, dict) and isinstance(links.get("links"), list)):
+        raise Failure(damaged)
+    off = []
+    roles = answers.get("roles") if answers else None
+    r = roles.get(role) if isinstance(roles, dict) else None
+    if roles is not None and not isinstance(roles, dict) or r is not None and not isinstance(r, dict):
+        raise Failure("the answers of project %s hold no roles object" % project)
+    v = r.get("packs_off") if r else None
+    if v not in (None, False):
+        if not (isinstance(v, list) and all(isinstance(x, str) for x in v)):
+            raise Failure("packs_off of role %s of project %s is no list of packs" % (role, project))
+        off = v
+    picked = set()
+    for x in links["links"]:
+        if not (isinstance(x, dict) and isinstance(x.get("scope"), str)):
+            raise Failure(damaged)
+        s = x["scope"]
+        if (s == "user" or (s == "user-role" and x.get("role") == role) or (s == "project" and x.get("project") == project)
+                or (s == "project-role" and x.get("project") == project and x.get("role") == role)):
+            k = x.get("pack")
+            if not isinstance(k, str):
+                raise Failure(damaged)
+            if k not in off:
+                picked.add(k)
+    wanted = []
+    for k in sorted(picked):
+        kind, _, name = k.partition(":")
+        if kind not in ("skill", "tool") or not SLUG.match(name):
+            raise Failure("the links of the pack library (links.json) name %s, which is no pack (KIND:NAME)" % C.esc(k))
+        wanted.append((kind, name))
+    return wanted
+
+
+def usable(row, answers, project):
+    """True unless the compatibility filter of lib/packs_check.py (usable) skips the pack for the role: only a pack whose record declares a valid
+    list other than "any", which is approved or has no approval (a drifted or unverified one stays, to fail loudly where it is used), and that names
+    no provider of the project on the local or the cloud surface, is skipped. Decided from the record the manifest read, never by its path."""
+    declared = row["compatible_providers"]
+    if not declared or declared == ["any"] or row["approval"] not in ("approved", "unapproved") or packs_compat.problem(declared) is not None:
+        return True
+    try:
+        ok, _ = packs_compat.evaluate(declared, answers, project, list(packs_compat.SURFACES))
+    except Exception:  # noqa: BLE001  the filter's own script fails then, which skips nothing it would keep: the pack is not usable
+        return False
+    return ok
+
+
+def build(lib, wanted, project, role, answers=None):
     rows, missing = [], []
     for kind, name in wanted:
         row = pack_of(lib.fds[kind], kind, name)
         if row is None:
             missing.append("%s:%s" % (kind, name))
-        else:
+        elif project is None or usable(row, answers, project):
             rows.append(row)
     return {"schema": SCHEMA, "kind": KIND, "scope": "library" if project is None else "role", "project": project, "role": role, "packs": rows}, missing
 
@@ -454,26 +553,27 @@ def main(argv):
     args = list(argv)
     as_json = "--json" in args
     args = [a for a in args if a != "--json"]
-    project = role = None
+    project = role = conf = None
     if "--scope" in args:
         i = args.index("--scope")
-        if len(args) < i + 3:
+        if len(args) < i + 5 or args[i + 3] != "--conf":
             return usage()
-        project, role = args[i + 1], args[i + 2]
-        del args[i:i + 3]
+        project, role, conf = args[i + 1], args[i + 2], args[i + 4]
+        del args[i:i + 5]
     if len(args) != 1:
         return usage()
     lib = Library(args[0])
-    if project is None:
-        wanted = lib.names()
-    else:
-        wanted = []
-        for line in sys.stdin.read().split("\n"):
-            k, _, n = line.strip().partition(":")
-            if k in ("skill", "tool") and SLUG.match(n):
-                wanted.append((k, n))
-        wanted = sorted(set(wanted), key=lambda e: (e[0], e[1]))
-    doc, missing = build(lib, wanted, project, role)
+    answers = None
+    try:
+        if project is None:
+            wanted = lib.names()
+        else:
+            answers = project_answers(conf, project)
+            wanted = role_packs(lib, answers, project, role)
+        doc, missing = build(lib, wanted, project, role, answers)
+    except Failure as e:
+        print("qargi: %s; no manifest is printed" % e, file=sys.stderr)
+        return 1
     for m in missing:
         sys.stderr.write("note: %s is linked but not in the library\n" % C.esc(m))
     text, why = checked_text(doc)
@@ -490,7 +590,7 @@ def main(argv):
 
 
 def usage():
-    print("usage: packs_manifest.py PACKS [--json] [--scope PROJECT ROLE]", file=sys.stderr)
+    print("usage: packs_manifest.py PACKS [--json] [--scope PROJECT ROLE --conf CONF]", file=sys.stderr)
     return 2
 
 
