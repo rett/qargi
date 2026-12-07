@@ -73,10 +73,15 @@
 # reported, and the record keeps the listing's sha256 and what it says of the pack's tools (tool_list). tool_list is covered by the
 # content hash like compatible_providers, so it is approved with the pack; a seal without --tool-list keeps the record's.
 case ${1:-}:${2:-} in packs:member-skills|packs:manifest|tool:lint|skill:lint) export DA_NOSETUP=1;; esac   # read-only verbs open to a member: nothing of the state is made
+# an option where the verb goes (`packs --json manifest`; bin/qargi moves its --json after the verb) is no verb: refused before lib.sh makes anything
+case ${2:-} in -*) echo "qargi: ${1:-} ${2}: an option goes after the verb (qargi ${1:-} VERB ... ${2})" >&2; exit 2;; esac
 . "$(dirname "$0")/lib.sh"
 
 PACKS=$DA_CONF/packs; LINKS=$PACKS/links.json
 KIND=${1:-}; VERB=${2:-}; shift 2 || true
+if [ "$KIND:$VERB" = packs:manifest ]; then   # its options are --all and --json, nothing else (no option of another verb is taken and ignored)
+  for _a in "$@"; do case $_a in --all|--json) ;; -*) usage_die "packs manifest [PROJECT ROLE | --all] [--json]: no option $_a";; esac; done
+fi
 COMPAT_ARG='' INSTALL='' USER_SCOPE='' RENDER_ONLY='' TARGET='' SCOPE='' PROJECT='' ROLE='' NAME='' REF='' SUBPATH='' APPROVED='' PLAN_ARG='' TOOL_LIST='' ARGS=()
 ALL='' COMMIT='' REPLACE_LOCAL='' RESEARCH='' CAPABILITY='' SET_ORIGIN='' ONLINE='' JSON_OUT='' ARCHIVE='' PLAN_OUT='' FROM_RUN='' DRAFT='' REGISTRY_ENTRY=''
 MEMBER_CHOICE=status

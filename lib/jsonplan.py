@@ -23,7 +23,8 @@ looks like a token):
 COMMAND LINE is the call as given, without --json, plus --plan HEX and --approved "<the user's go-ahead>": the flag never supplies the
 approval, only the person's words do. A call that already carries --plan or --approved was not asking for a plan: it runs and its output is
 wrapped with a null token. A verb that has an option --json of its own (lib/commands.py) is left alone and sees the flag (but `packs check` with
---target or --archive-unmanaged, whose findings and plan are the wrapper's: OWN_JSON_NOT_WITH). The exit status is the verb's.
+--target or --archive-unmanaged, whose findings and plan are the wrapper's: OWN_JSON_NOT_WITH); a flag written before such a verb
+(`qargi packs --json manifest`) is moved after it, so the verb's script never takes it for its verb. The exit status is the verb's.
 
 Usage (from bin/qargi): jsonplan.py AREA ARGUMENT...   (the arguments with --json in them). The program it runs is the bin/qargi beside this lib, never a
 name it is given: the guard judges the call by its words.
@@ -157,6 +158,8 @@ def main(argv):
     env = dict(os.environ, QARGI_NO_JSON_WRAP="1")          # bin/qargi takes it out again: nothing below this call sees it
     area, verb = (args[0] if args else ""), (args[1] if len(args) > 1 else "")
     if has_own_json(spec, vspec, args[2:], (area, verb)):
+        if vspec is not None and given[:2] != args[:2]:   # `packs --json manifest`: a flag where the verb goes would reach the verb's script as its verb (which
+            given = args[:2] + ["--json"] + args[2:]       # can make the state before it says so); the call goes on in the verb's own form, the flag after the verb
         os.execve(qargi, [qargi] + given, env)
     converted = (area, verb) in PLAN_OUT_VERBS and not carries_gate(args)
     given, path = plan_out_given(args) if converted else (False, None)

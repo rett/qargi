@@ -136,6 +136,12 @@ man alpha nosuchrole >/dev/null 2>&1; [ $? = 2 ] && ok "a role that is not one i
 man --online >/dev/null 2>&1; [ $? = 2 ] && ok "an option the verb has not is refused" || no "--online accepted"
 man --target claude-code >/dev/null 2>&1; [ $? = 2 ] && ok "so is an option of another verb (--target)" || no "--target accepted"
 $DA skill manifest >/dev/null 2>&1; [ $? = 2 ] && ok "skill manifest is no verb" || no "skill manifest"
+o=1; for opt in "--ref main" "--path sub" "--name x" "--commit 0123456789012345678901234567890123456789" "--plan-out f" "--research r" "--draft" "-x" "--al"; do
+  # shellcheck disable=SC2086  # the option and its value are two words
+  man $opt >/dev/null 2>&1; [ $? = 2 ] || { o=0; no "packs manifest took $opt"; }
+  # shellcheck disable=SC2086
+  man alpha build $opt >/dev/null 2>&1; [ $? = 2 ] || { o=0; no "packs manifest PROJECT ROLE took $opt"; }
+done; [ "$o" = 1 ] && ok "every option but --all and --json is refused (exit 2), --ref and --path among them"
 
 # --- it prints no content, no credential, no path of the state
 printf 'ghp_abcdefghijklmnopqrstuvwxyz0123456789 and sk-ant-secret\n' > "$SD/sub/creds.md"
@@ -151,6 +157,15 @@ E=$T/empty; mkdir -p "$E/c" "$E/s"
 out=$(QARGI_CONF=$E/c QARGI_STATE=$E/s "$DA" packs manifest 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ "$out" = "no packs" ] && [ -z "$(find "$E/c" "$E/s" -mindepth 1)" ]; } && ok "on a configuration with no library it says no packs and makes nothing" || no "empty: rc=$rc $out $(find "$E" | head -5)"
 QARGI_CONF=$E/c QARGI_STATE=$E/s "$DA" packs manifest --json | jq -e '.packs == []' >/dev/null && ok "and its document has no packs" || no "empty document"
+# --json written before the verb (the global flag of bin/qargi): the same document, and still nothing made; packs.sh called with an option for its verb
+# refuses before any setup
+out=$(QARGI_CONF=$E/c QARGI_STATE=$E/s "$DA" packs --json manifest 2>&1); rc=$?
+{ [ "$rc" = 0 ] && jq -e '.kind == "qargi-pack-manifest" and .packs == []' <<<"$out" >/dev/null && [ -z "$(find "$E/c" "$E/s" -mindepth 1)" ]; } \
+  && ok "qargi packs --json manifest is the verb's own document and makes nothing" || no "packs --json manifest: rc=$rc $(head -c 200 <<<"$out") $(find "$E" -mindepth 2 | head -5)"
+out=$(QARGI_CONF=$E/c QARGI_STATE=$E/s "$DA" packs --json manifest alpha build 2>&1); rc=$?
+{ [ "$rc" != 0 ] && [ -z "$(find "$E/c" "$E/s" -mindepth 1)" ]; } && ok "and with a project that has no answers it fails, making nothing" || no "packs --json manifest alpha build: rc=$rc $(find "$E" -mindepth 2 | head -5)"
+QARGI_CONF=$E/c QARGI_STATE=$E/s "$ROOT/lib/packs.sh" packs --json manifest >/dev/null 2>&1; rc=$?
+{ [ "$rc" = 2 ] && [ -z "$(find "$E/c" "$E/s" -mindepth 1)" ]; } && ok "lib/packs.sh with an option where the verb goes is exit 2 before any setup" || no "packs.sh packs --json manifest: rc=$rc $(find "$E" -mindepth 2 | head -5)"
 
 # --- a member may run it
 a=$(snap); mout=$(QARGI_MEMBER_RUN=1 man --json 2>&1); mrc=$?
