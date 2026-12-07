@@ -1528,7 +1528,7 @@ class Skills(HookCase):
 
     def test_lets_the_read_only_verbs_through(self):
         for c in ("qargi skill list", "qargi skill show x", "qargi tool check p build", "qargi skill effective p build", "qargi discover search pdf",
-                  "qargi packs render p build /tmp/o", "qargi packs load style --role build", "qargi packs check --target claude-code p",
+                  "qargi packs manifest p build --json", "qargi packs check --target claude-code p", "echo qargi packs render p build /tmp/o",
                   "echo qargi skill accept p x", "git commit -m 'qargi skill unaccept p x'", "qargi export a.tgz", "qargi help skill",
                   "git commit -m 'qargi skill new is refused for members'", "grep -rn 'qargi skill link' docs", "echo qargi skill remove x",
                   "ls skills", "qargi local list"):
@@ -1859,12 +1859,15 @@ class RenderTree(HookCase):
                   "git -C %s checkout ." % r, "git -C %s/render add -A" % self.state, "cd %s && echo y > CLAUDE.md" % r, "cd %s && rm -r skills" % r,
                   "tar xf a.tgz -C %s" % r, "unzip -o a.zip -d %s" % r, "curl -o %s/x http://h/f" % r, "find %s -name '*.md' -delete" % r,
                   "echo y > to-render/CLAUDE.md", "rm -rf to-renders/proj", "bash -c 'echo y > %s/CLAUDE.md'" % r, "eval 'rm %s/CLAUDE.md'" % r,
-                  "echo $(echo y > %s/CLAUDE.md)" % r, "echo y > $QARGI_STATE/render/proj/claude-code/CLAUDE.md", "qargi packs render p build %s" % r,
-                  "qargi packs render p build --out %s" % r):
+                  "echo $(echo y > %s/CLAUDE.md)" % r, "echo y > $QARGI_STATE/render/proj/claude-code/CLAUDE.md"):
             res = self.bash(c)
             self.assertEqual(res.returncode, 2, (c, res.stderr))
             self.assertIn("qargi guard:", res.stderr)
             self.assertIn("managed by qargi and changed only by the lead", res.stderr)
+        for c in ("qargi packs render p build %s" % r, "qargi packs render p build --out %s" % r):    # the verb itself is a writer, refused by name first
+            res = self.bash(c)
+            self.assertEqual(res.returncode, 2, (c, res.stderr))
+            self.assertIn("qargi packs render writes the packs a role gets", res.stderr)
 
     def test_the_render_is_found_like_the_other_qargi_paths(self):
         home_state = os.path.join(self.home, ".qargi/state/render/proj")
@@ -1886,14 +1889,16 @@ class RenderTree(HookCase):
                   ". -p 2>/dev/null /x/qargi lib/packs.sh packs render p build %s" % r):     # a -p directory named like a script: every such word is read
             res = self.bash(c)
             self.assertEqual(res.returncode, 2, (c, res.stderr))
-            self.assertIn("managed by qargi and changed only by the lead", res.stderr)
-        self.assertEqual(self.bash("bash -o errexit lib/packs.sh packs render p build %s/run/out/r" % self.t).returncode, 0)
+            self.assertIn("qargi guard:", res.stderr, c)       # by name (render is a writer) or, where the verb is not read, by its operand in the render
+        res = self.bash("bash -o errexit lib/packs.sh packs render p build %s/run/out/r" % self.t)   # elsewhere too: render is a verb that writes, refused by name
+        self.assertEqual(res.returncode, 2, res.stderr)
+        self.assertIn("qargi packs render writes the packs a role gets", res.stderr)
 
     def test_reads_of_the_render_stay_allowed(self):
         r = self.render
         for c in ("cat %s/CLAUDE.md" % r, "ls -la %s" % r, "grep -rn foo %s" % r, "cp %s/CLAUDE.md %s/run/out/" % (r, self.t),
                   "cat %s/CLAUDE.md > %s/run/out/c.md" % (r, self.t), "tar czf %s/run/out/r.tgz -C %s ." % (self.t, r),
-                  "find %s -name '*.md'" % r, "cd %s && ls" % r, "git -C %s log" % r, "diff -r %s/skills skills" % r, "qargi packs render p build %s/run/out/r" % self.t):
+                  "find %s -name '*.md'" % r, "cd %s && ls" % r, "git -C %s log" % r, "diff -r %s/skills skills" % r):
             res = self.bash(c)
             self.assertEqual(res.returncode, 0, (c, res.stderr))
 
@@ -1916,7 +1921,7 @@ class RenderTree(HookCase):
             res = self.bash(c)
             self.assertEqual(res.returncode, 2, c)
             self.assertIn("is not available to an agent", res.stderr)
-        self.assertEqual(self.bash("qargi packs render p build /tmp/o").returncode, 0)
+        self.assertEqual(self.bash("qargi packs render p build /tmp/o").returncode, 2)
 
     def test_the_directory_of_the_earlier_layout_is_not_special_any_more(self):
         old = os.path.join(self.state, "claude", "proj")
@@ -2171,6 +2176,22 @@ class Capabilities(HookCase):
                       "echo $(python3 lib/packs_audit.py archive-plan in.json)"])
         self.allowed(["qargi packs check p", "qargi packs check p --json", "qargi packs check --json", "qargi packs check", "bash lib/packs.sh packs check p --json",
                       "python3 -I lib/jsonplan.py packs check p", "python3 -I lib/packs_audit.py inventory in.json", "python3 -I lib/packs_audit.py report in.json"])
+
+    def test_packs_manifest_only_reads_and_stays_open_to_a_member_in_every_spelling(self):
+        """packs manifest prints each pack's files, hashes, origin and approval and writes nothing (lib/packs_manifest.py behind it); the guard leaves it and its
+        script open, and the neighbouring verbs that change packs stay refused."""
+        for v in ("packs manifest", "packs manifest --json", "packs manifest --all", "packs manifest --all --json", "packs manifest p build", "packs manifest p build --json"):
+            for form in self.FORMS:
+                self.allowed([form % v])
+        self.allowed(["bash lib/packs.sh packs manifest p build --json", "python3 -I lib/packs_manifest.py /lib/packs --json", "./lib/packs.sh packs manifest --all"])
+        self.refused(["qargi packs seed", "qargi packs link p", "qargi packs apply --target t p", "qargi packs member-skills p --enable"])
+        # render writes a render directory and load the verified copies of the packs in the state: both are writers, refused by name in every spelling
+        # (lib/packs.sh refuses them in a member run too)
+        for v in ("packs load style --project p --role build", "packs load --project p --role build", "packs render p build generated",
+                  "packs render p build /tmp/o"):
+            for form in self.FORMS:
+                self.refused([form % v])
+        self.refused(["bash lib/packs.sh packs render p build generated", "./lib/packs.sh packs load style --project p --role build"])
 
     def test_the_backups_of_a_checkout_are_protected_for_writes_and_readable(self):
         """STATE/backups/checkout holds what an archive of a checkout's unmanaged files moved there, with its record: a member must not plant, change or remove it."""

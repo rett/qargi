@@ -6,7 +6,7 @@ argument-hint: skill|tool new|import|update|seal [--compatible LIST]|link|unlink
 
 # qargi-packs
 
-A **skill** is a directory with `SKILL.md`. A **tool** is a JSON file describing an MCP server with an explicit allowlist of its tools and a permission policy for each. Both live in one library under the configured config directory (user default `~/.qargi/config`; dev mode can use checkout-local `.qargi`); a name is unique across skills and tools, so none collide. Runtimes, model catalogs and extensions are packs of another kind (`qargi-providers`). qargi ships eleven skill packs (`packs/baseline.json`); load `seed.md` to store them.
+A **skill** is a directory with `SKILL.md`. A **tool** is a JSON file describing an MCP server with an explicit allowlist of its tools and a permission policy for each. Both live in one library under the configured config directory (user default `~/.qargi/config`; dev mode can use checkout-local `.qargi`); a name is unique across skills and tools. Runtimes, model catalogs and extensions are packs of another kind (`qargi-providers`). qargi ships eleven skill packs (`packs/baseline.json`); load `seed.md` to store them.
 
 Only you, with the person present, change a pack: a member never does (`qargi help guard`; plan and token: `qargi help approvals`).
 
@@ -15,7 +15,7 @@ Only you, with the person present, change a pack: a member never does (`qargi he
 - [capability.md](capability.md): load when a project's agents need something a plain checkout lacks.
 - [research.md](research.md): load before you judge an online candidate or use `--online`.
 - [authoring.md](authoring.md): load when a member drafts a pack or its draft comes back.
-- [update.md](update.md): load to check packs against their origin, update one or set its origin.
+- [update.md](update.md): load to check packs against their origin, update one, set its origin, or see what a pack holds (`qargi packs manifest`).
 
 ## Compatible providers
 
@@ -23,7 +23,7 @@ Every skill and tool declares `compatible_providers`: the runtimes it works with
 
 - `qargi skill|tool new NAME --compatible LIST` and `import SOURCE --compatible LIST` take it, and so does the install verb of `qargi discover` (it asks when the catalog entry has none).
 - A pack with none fails review: `qargi skill|tool seal NAME --compatible LIST` adds it.
-- Ask the person what a pack needs. Plain text works with `any`; a skill that calls a tool or a file layout of one runtime names that runtime or its family.
+- Ask the person what a pack needs: `any` for plain text, else the runtime or family of the tool or file layout a skill calls.
 
 ## Attach by scope (a link)
 

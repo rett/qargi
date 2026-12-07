@@ -1352,6 +1352,22 @@ COMMANDS = {
                                    "or origin refused. All the registry entries of one run share one research budget of 25 requests, 8 MB and 90 seconds: an entry it does not reach is "
                                    "not checked, with the reason research-budget. Exit 0, 1 when a pack is behind, 3 when an origin could not be reached."),
                              examples=["qargi packs outdated", "qargi packs outdated acme --online"]),
+            "manifest": verb("Print each pack's files, hashes, origin and approval (read only)", [("PROJECT", "project", True), ("ROLE", "role", True)],
+                             [opt("--all", "every pack of the library (the same as no PROJECT and ROLE)"),
+                              opt("--json", "print the manifest as one document of kind qargi-pack-manifest")],
+                             desc=("The pack-manifest record, for a person or a program that has to know exactly what a pack holds before it trusts it or delivers it elsewhere. Without arguments, or with --all, it covers every pack of the library; "
+                                   "with PROJECT ROLE it covers the packs the role gets (the ones qargi skill|tool effective print). For each pack it prints the name, the kind (skill or tool), compatible_providers, the content hash that approval stores (16 hex digits), "
+                                   "content_sha256, the files, the origin the record names (null for none) and the approval as qargi skill|tool check reports it: approved, drift (the content is not the approved content) or unapproved (no approval recorded), or unverified when the content hash cannot be computed from what was read. "
+                                   "content_sha256 is the SHA-256 of the lines `<exec bit> <sha256 of the file> <path>`, one for each regular file, sorted by the bytes of its path, each ended by a newline: the exec bit is 1 when the file's mode has an execute bit and 0 when it has none, "
+                                   "the path is relative to the pack and its top-level .pack.json (the record) is left out; for a tool pack its one file is its JSON file. Each file has its path, SHA-256, exec bit and size. "
+                                   "Each pack is read once, as bytes, through directory descriptors, and the files, content_sha256 and the approval come from that one reading (a file that changes while it is read is refused as changed); nothing is followed: a symbolic link and a file that is no regular file are listed as refused entries (with the reason) and no line of the hash, so a pack with a refused file is not described whole by its hash. "
+                                   "A file or the record with a second name (a hard link) is refused and not read, and an empty directory is listed as refused (empty-dir): a supervisor rejects a pack that has any refused entry. "
+                                   "It prints no file content, no credential and no path outside the library (the origin only the fields of its type that an import's validators take, compatible_providers only a valid declaration; file names are printed, so a name is no place for a secret), writes nothing (no plan, no audit line, no lock, no stored file) and works offline. A member may run it. A linked pack the library does not hold is listed as missing. Exit 0 whatever the approvals say; "
+                                   "exit 1, with no document, when the library (or its skills or tools directory), links.json or the project's answers are there but cannot be read as qargi writes them: "
+                                   "only an absent or empty library is an empty manifest.\n"
+                                   "exec_bound says whether the approval covers which files are executable (an approval made before the bit was bound does not): deliver an executable file only when it does. "
+                                   "The text form is one line for each pack (kind, name, approval, content sha256, hash, whether the exec bits are bound, compatible providers, origin and file count) followed by one line for each of its files. --json prints the document of kind qargi-pack-manifest (qargi help json qargi-pack-manifest)."),
+                             examples=["qargi packs manifest", "qargi packs manifest acme build --json"]),
             "check": verb("Check a render for drift, or list what the runtimes read in the checkout (read only)", [("PROJECT", "project")],
                           [TARGET, opt("--archive-unmanaged", "without --target: plan moving the untracked, unmanaged files of the listing to STATE/backups/checkout/PROJECT/DATE/ (what is tracked is never moved); with --plan and --approved move them and record the move"),
                            opt("--json", "without --target and --archive-unmanaged: print the listing as one document of kind qargi-checkout-inventory on standard output (with either option the call is the render check or the archive plan, whose text and plan token --json wraps)"),
@@ -2567,7 +2583,7 @@ for _area, _names, _words in (
     ("project", "", "template show list validate profile"), ("agent", "", "list models for"), ("role", "", "list show prompt card check"),
     ("feature", "", "list"), ("marshal", "", "status check handoff"), ("upstream", "", "status review"), ("campaign", "", "show check log"),
     ("backlog", "", "graph list"), ("flow", "", "plan"), ("history", "", ""), ("suite", "", "status"), ("release", "", "plan status"), ("doctor", "", ""), ("env", "", "show check"),
-    ("instances", "", "list show"), ("skill", "", "list show effective check lint"), ("tool", "", "list show effective check lint"), ("packs", "", "check outdated"),
+    ("instances", "", "list show"), ("skill", "", "list show effective check lint"), ("tool", "", "list show effective check lint"), ("packs", "", "check outdated manifest"),
     ("capability", "", "list show"),
     ("status", "", ""), ("report", "", ""), ("watch", "", ""), ("methodology", "", "list show check files deployment"),
     ("cloud", "", "list show check"), ("provider", "", "list show check addenda notes model"), ("noticed", "", "list"),

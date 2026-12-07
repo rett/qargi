@@ -273,7 +273,12 @@ def _record(p):
 
 def compat_of(p):
     """compat_of of the shell: the record's compatible_providers as compact, sorted JSON; empty when there is none."""
-    d = _record(p)
+    return compat_from(_record(p), lambda args: jq(args, record_of(p)))
+
+
+def compat_from(d, ask):
+    """compat_of for the record D (as _record returns it); ASK(jq arguments) runs jq on the record's text, for a value the plain code does not
+    read. lib/packs_manifest.py gives the record it read through a descriptor, so the record is read once."""
     if d is MISSING:
         return ""
     if isinstance(d, dict):
@@ -282,12 +287,16 @@ def compat_of(p):
             return ""
         if isinstance(v, list) and all(isinstance(x, str) and re.fullmatch(SIMPLE, x) for x in v):
             return json.dumps(sorted(set(v)), separators=(",", ":"))
-    return jq(["-cS", '.compatible_providers | select(. != null) | if type == "array" then unique else . end'], record_of(p))[1]
+    return ask(["-cS", '.compatible_providers | select(. != null) | if type == "array" then unique else . end'])[1]
 
 
 def approved_of(p):
     """The sha256 the record holds (empty when none)."""
-    d = _record(p)
+    return approved_from(_record(p), lambda args: jq(args, record_of(p)))
+
+
+def approved_from(d, ask):
+    """approved_of for the record D, as compat_from."""
     if d is MISSING:
         return ""
     if isinstance(d, dict):
@@ -296,7 +305,7 @@ def approved_of(p):
             return ""
         if isinstance(v, str):
             return v.rstrip("\n")
-    return jq(["-r", '.sha256 // ""'], record_of(p))[1]
+    return ask(["-r", '.sha256 // ""'])[1]
 
 
 def tool_list_text(p):
@@ -304,7 +313,11 @@ def tool_list_text(p):
     none, and for a directory (a skill has none)."""
     if os.path.isdir(p):
         return ""
-    d = _record(p)
+    return tool_list_from(_record(p), lambda args: jq(args, record_of(p)))
+
+
+def tool_list_from(d, ask):
+    """tool_list_text for the record D of a tool pack, as compat_from."""
     if d is MISSING:
         return ""
     if isinstance(d, dict):
@@ -313,7 +326,7 @@ def tool_list_text(p):
             return ""
         if listing_problem(v) is None:               # names and words in ASCII: this is the text `jq -cS` prints
             return json.dumps(v, sort_keys=True, separators=(",", ":"))
-    return jq(["-cS", ".tool_list | select(. != null)"], record_of(p))[1]
+    return ask(["-cS", ".tool_list | select(. != null)"])[1]
 
 
 def tool_list_of(p):

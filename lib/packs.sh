@@ -48,6 +48,7 @@
 #   packs.sh packs check PROJECT [--json | --archive-unmanaged [--plan TOKEN --approved "..."]]   the places the runtimes read in the checkout (lib/packs_audit.py
 #                                                                       inventory, read only; --json prints its document); --archive-unmanaged plans the move of the untracked unmanaged ones
 #   packs.sh packs outdated [PROJECT] [--online] [--json]               whether the packs are behind their origin (online only with --online, audited)
+#   packs.sh packs manifest [PROJECT ROLE | --all] [--json]            the files, hashes, origin and approval of each pack (lib/packs_manifest.py), read only: open to a member
 #                      (T is the render target of the project's local runtime, session.render_target in lib/providers/NAME.json: claude-code for Claude Code)
 #   packs.sh packs link|unlink PROJECT [--plan TOKEN --approved "..."]   make the checkout's project skills directory a symlink to that render, or undo it
 #                                                                       (link plans also list the skills a session would load)
@@ -71,13 +72,18 @@
 # does not mark readOnlyHint true is then refused as always_allow or auto without write_ok, one it marks destructiveHint true is
 # reported, and the record keeps the listing's sha256 and what it says of the pack's tools (tool_list). tool_list is covered by the
 # content hash like compatible_providers, so it is approved with the pack; a seal without --tool-list keeps the record's.
-case ${1:-}:${2:-} in packs:member-skills|tool:lint|skill:lint) export DA_NOSETUP=1;; esac   # read-only verbs open to a member: nothing of the state is made
+case ${1:-}:${2:-} in packs:member-skills|packs:manifest|tool:lint|skill:lint) export DA_NOSETUP=1;; esac   # read-only verbs open to a member: nothing of the state is made
+# an option where the verb goes (`packs --json manifest`; bin/qargi moves its --json after the verb) is no verb: refused before lib.sh makes anything
+case ${2:-} in -*) echo "qargi: ${1:-} ${2}: an option goes after the verb (qargi ${1:-} VERB ... ${2})" >&2; exit 2;; esac
 . "$(dirname "$0")/lib.sh"
 
 PACKS=$DA_CONF/packs; LINKS=$PACKS/links.json
 KIND=${1:-}; VERB=${2:-}; shift 2 || true
+if [ "$KIND:$VERB" = packs:manifest ]; then   # its options are --all and --json, nothing else (no option of another verb is taken and ignored)
+  for _a in "$@"; do case $_a in --all|--json) ;; -*) usage_die "packs manifest [PROJECT ROLE | --all] [--json]: no option $_a";; esac; done
+fi
 COMPAT_ARG='' INSTALL='' USER_SCOPE='' RENDER_ONLY='' TARGET='' SCOPE='' PROJECT='' ROLE='' NAME='' REF='' SUBPATH='' APPROVED='' PLAN_ARG='' TOOL_LIST='' ARGS=()
-COMMIT='' REPLACE_LOCAL='' RESEARCH='' CAPABILITY='' SET_ORIGIN='' ONLINE='' JSON_OUT='' ARCHIVE='' PLAN_OUT='' FROM_RUN='' DRAFT='' REGISTRY_ENTRY=''
+ALL='' COMMIT='' REPLACE_LOCAL='' RESEARCH='' CAPABILITY='' SET_ORIGIN='' ONLINE='' JSON_OUT='' ARCHIVE='' PLAN_OUT='' FROM_RUN='' DRAFT='' REGISTRY_ENTRY=''
 MEMBER_CHOICE=status
 while [ $# -gt 0 ]; do
   case $1 in
@@ -103,7 +109,8 @@ while [ $# -gt 0 ]; do
     --draft) DRAFT=1; shift;;
     --replace-local) REPLACE_LOCAL=1; shift;;
     --online) ONLINE=1; shift;;
-    --json) case $KIND:$VERB in packs:outdated|packs:check|skill:lint) JSON_OUT=1; shift;; *) usage_die "unknown option $1";; esac;;   # the verbs that describe --json (lib/commands.py); bin/qargi wraps it for any other
+    --all) [ "$KIND:$VERB" = packs:manifest ] || usage_die "unknown option $1"; ALL=1; shift;;
+    --json) case $KIND:$VERB in packs:outdated|packs:check|packs:manifest|skill:lint) JSON_OUT=1; shift;; *) usage_die "unknown option $1";; esac;;   # the verbs that describe --json (lib/commands.py); bin/qargi wraps it for any other
     --archive-unmanaged) ARCHIVE=1; shift;;
     --install) INSTALL=1; shift;;
     --enable|--disable) [ "$MEMBER_CHOICE" = status ] || usage_die "choose --enable or --disable, once"; MEMBER_CHOICE=${1#--}; shift;;
@@ -190,9 +197,9 @@ esac
 [ -z "$FROM_RUN" ] || case $KIND:$VERB in skill:import|tool:import) ;; *) usage_die "--from-run goes with qargi skill|tool import";; esac
 [ -z "$REGISTRY_ENTRY" ] || [ "$KIND:$VERB" = tool:import ] || usage_die "--registry-entry goes with qargi tool import FILE"
 [ -z "$JSON_OUT" ] || case $KIND:$VERB in
-  packs:outdated|skill:lint) ;;
+  packs:outdated|packs:manifest|skill:lint) ;;
   packs:check) [ -z "$TARGET$ARCHIVE" ] || usage_die "--json goes with qargi packs check PROJECT, without --target or --archive-unmanaged (the listing of the checkout is the document)";;
-  *) usage_die "--json goes with qargi packs outdated, qargi packs check PROJECT and qargi skill lint DIR";;
+  *) usage_die "--json goes with qargi packs outdated, qargi packs manifest, qargi packs check PROJECT and qargi skill lint DIR";;
 esac
 [ -z "$ONLINE" ] || [ "$KIND:$VERB" = packs:outdated ] || [ "$KIND:$VERB" = tool:update ] || { [ "$KIND:$VERB" = tool:import ] && [ -n "$REGISTRY_ENTRY" ]; } \
   || usage_die "--online goes with qargi packs outdated, qargi tool update NAME (a registry origin) and qargi tool import FILE --registry-entry ID"
@@ -234,7 +241,8 @@ need_token() { # expected-token; never empty, and never skipped
   need_words
   need_plan "$1"
 }
-mkdir -p "$PACKS/skills" "$PACKS/tools"; [ -f "$LINKS" ] || echo '{"links":[]}' > "$LINKS"
+# packs manifest only reads (DA_NOSETUP above): it makes no library, and a library that is missing has no packs
+[ "$KIND:$VERB" = packs:manifest ] || { mkdir -p "$PACKS/skills" "$PACKS/tools"; [ -f "$LINKS" ] || echo '{"links":[]}' > "$LINKS"; }
 
 item_path() { if [ "$1" = skill ]; then echo "$PACKS/skills/$2"; else echo "$PACKS/tools/$2.json"; fi; }
 record_of() { if [ -d "$1" ]; then echo "$1/.pack.json"; else echo "${1%.json}.pack.json"; fi; }
@@ -573,6 +581,23 @@ if [ "$KIND" = packs ]; then
     apply:*|check:*) [ -z "$ARCHIVE" ] || usage_die "--archive-unmanaged goes with packs check PROJECT, without --target"; rt_main "$VERB";;
   esac
   case $VERB in
+    manifest)
+      # the manifest of the library (no argument, or --all) or of the packs a role gets (PROJECT ROLE: what skill|tool effective print, less what the
+      # compatibility filter skips): lib/packs_manifest.py, which writes nothing and reads no file through a link. It reads links.json and the role's
+      # disable list and applies the filter itself, from the records it reads through descriptors (compat_filter here would open each record by its
+      # path). Open to a member.
+      case ${#ARGS[@]} in
+        0) ;;
+        2) [ -z "$ALL" ] || usage_die "packs manifest takes PROJECT ROLE or --all, not both";;
+        *) usage_die "packs manifest [PROJECT ROLE | --all] [--json]";;
+      esac
+      [ -z "$TARGET$PLAN_ARG$APPROVED$SCOPE$PROJECT$ROLE$NAME$COMPAT_ARG$INSTALL$USER_SCOPE" ] || usage_die "packs manifest takes only PROJECT ROLE or --all, and --json"
+      MANIFESTPY=$(dirname "$(readlink -f "$0")")/packs_manifest.py
+      [ "${#ARGS[@]}" != 0 ] || exec python3 -I "$MANIFESTPY" "$PACKS" ${JSON_OUT:+--json}
+      valid_project "${ARGS[0]}" || usage_die "not a project name: ${ARGS[0]}"
+      [ -f "$DA_CONF/projects/${ARGS[0]}.json" ] || fail "no stored answers for project '${ARGS[0]}'"
+      valid_role "${ARGS[1]}" || usage_die "not a role: ${ARGS[1]}"
+      exec python3 -I "$MANIFESTPY" "$PACKS" ${JSON_OUT:+--json} --scope "${ARGS[0]}" "${ARGS[1]}" --conf "$DA_CONF";;
     outdated)
       # whether the packs are behind their origin: offline the last online check and what the library itself shows (drift, a local fork, an
       # origin that is unknown); --online asks each confirmed origin (lib/packs_txn.py, audited)
@@ -801,7 +826,7 @@ if [ "$KIND" = packs ]; then
           && mv -f -- "$tmp" "$AP/$INST.json"; } || { rm -f -- "$tmp" "$AP/$INST.json"; exit 1; } ) \
         || { rm -f -- "$AP/$INST.json"; echo "note: the apply record $AP/$INST.json could not be written (the one there before is removed); capability close reads the cloud delivery as unknown" >&2; }
       echo "applied; the deployment now pins agent v$nv";;
-    *) usage_die "usage: packs.sh packs render|load|apply|link|unlink|check|seed|outdated ...";;
+    *) usage_die "usage: packs.sh packs render|load|apply|link|unlink|check|seed|outdated|manifest ...";;
   esac
   exit 0
 fi
