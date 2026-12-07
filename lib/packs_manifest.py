@@ -83,8 +83,9 @@ class Item:
         self.refused, self.target, self.kids, self.listed = refused, target, kids, listed
 
     def blocks_hash(self):
-        """True when the content hash needs what this entry did not give: its bytes (a file not read), its name (an unsafe one) or what is below it."""
-        return self.refused not in (None, "symlink", "not-regular")
+        """True when the content hash needs what this entry did not give: its bytes (a file not read), its name (an unsafe one) or what is below it.
+        A link, a special file and an empty directory give all it needs (their kind, links, name and a link's target), though they are refused."""
+        return self.refused not in (None, "symlink", "not-regular", "empty-dir")
 
     def row(self):
         return entry(shown(self.rel), self.sha, self.exec_bit, self.size, self.refused)
@@ -99,9 +100,10 @@ def same_file(a, b):
     return (a.st_dev, a.st_ino, stat.S_IFMT(a.st_mode)) == (b.st_dev, b.st_ino, stat.S_IFMT(b.st_mode))
 
 
-def read_at(dir_fd, name, lst, limit=None):
+def read_at(dir_fd, name, lst, limit=None, one_link=False):
     """Read the regular file NAME below DIR_FD, which lstat saw as LST: (why it is refused or None, its fstat, sha256 hex, size, its bytes when a
-    LIMIT is given). The descriptor must still be the entry LST judged, and its fstat after the read must be the one before it."""
+    LIMIT is given). The descriptor must still be the entry LST judged, and its fstat after the read must be the one before it. ONE_LINK (a file
+    of a pack, or its record): a file with another name too is refused as hard-link and not read, since it can be changed through that name."""
     try:
         fd = os.open(name, FILE_FLAGS, dir_fd=dir_fd)
     except OSError as e:
@@ -112,6 +114,8 @@ def read_at(dir_fd, name, lst, limit=None):
             return "changed", st, None, None, None
         if not stat.S_ISREG(st.st_mode):
             return "not-regular", st, None, None, None
+        if one_link and st.st_nlink != 1:
+            return "hard-link", st, None, None, None
         h, n, kept = hashlib.sha256(), 0, ([] if limit is not None else None)
         while True:
             try:
@@ -179,10 +183,12 @@ def walk_dir(dfd, prefix, depth, items):
                 d = Item(rel, kind, st.st_nlink, listed=False)
                 items.append(d)
                 d.kids = walk_dir(sub, rel + "/", depth + 1, items)
+                if d.kids == 0:              # listed, as the content hash covers it, and refused: qargi takes in no pack with one
+                    d.listed, d.refused = True, "empty-dir"
             finally:
                 os.close(sub)
         elif stat.S_ISREG(st.st_mode):
-            why, fst, sha, size, _ = read_at(dfd, name, st)
+            why, fst, sha, size, _ = read_at(dfd, name, st, one_link=True)
             items.append(Item(rel, kind, st.st_nlink, refused=why) if why else
                          Item(rel, kind, fst.st_nlink, sha, bool(fst.st_mode & 0o111), size))
         else:
@@ -213,7 +219,7 @@ class Record:
         if not stat.S_ISREG(lst.st_mode):
             self.refused = "not-regular"
             return
-        why, fst, _, _, raw = read_at(dir_fd, name, lst, RECORD_MAX)
+        why, fst, _, _, raw = read_at(dir_fd, name, lst, RECORD_MAX, one_link=True)
         if why:
             self.refused = why
             return
@@ -296,7 +302,7 @@ def collect(kind, kind_fd, name):
         return [Item(root, refused="symlink" if stat.S_ISLNK(st.st_mode) else "not-regular")], None, True
     if kind == "tool":
         rec = Record(kind_fd, name + ".pack.json", name + ".pack.json")
-        why, fst, sha, size, _ = read_at(kind_fd, base, st)
+        why, fst, sha, size, _ = read_at(kind_fd, base, st, one_link=True)
         items = [Item(base, b"f", st.st_nlink, refused=why) if why else Item(base, b"f", fst.st_nlink, sha, bool(fst.st_mode & 0o111), size)]
         rec.check_unchanged()
         return items, rec, False

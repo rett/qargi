@@ -111,6 +111,20 @@ rm -f "$SD"/bad*
 ln -s "$T/outside.txt" "$SD/link.md"; mkfifo "$SD/pipe"; mkdir "$SD/emptydir"
 [ "$(man --json | jq -r '.packs[0].content_hash')" = "$(python3 -I "$ROOT/lib/packs_check.py" hash "$SD")" ] && ok "with a link, a pipe and an empty directory the content hash is still the one approval computes" || no "content hash parity"
 rm -rf "$SD/link.md" "$SD/pipe" "$SD/emptydir"
+# entries the content hash binds and qargi takes in no pack with: an empty directory, and a file or record with a second name (a hard link), which can be
+# changed through that name. Each is a refused entry, so the hash and the files list agree on what the pack holds
+mkdir "$SD/emptydir"; man --json > "$T/m4g.json" 2>/dev/null
+{ [ "$(jq -c '[.packs[0].files[] | select(.refused != null) | [.path, .refused]]' "$T/m4g.json")" = '[["emptydir","empty-dir"]]' ] && [ "$(jq -r '.packs[0].approval' "$T/m4g.json")" = drift ] \
+  && [ "$(jq -r '.packs[0].content_hash' "$T/m4g.json")" = "$(python3 -I "$ROOT/lib/packs_check.py" hash "$SD")" ]; } \
+  && ok "an empty directory is a refused entry (empty-dir), and the drift it is to the approval shows" || no "empty directory: $(jq -c '.packs[0] | [.approval, [.files[] | select(.refused != null)]]' "$T/m4g.json")"
+rmdir "$SD/emptydir"
+ln "$SD/SKILL.md" "$T/second-name"; man --json > "$T/m4h.json" 2>/dev/null; rm -f "$T/second-name"
+[ "$(jq -c '[.packs[0].files[] | select(.path == "SKILL.md") | [.refused, .sha256]] + [.packs[0].approval, .packs[0].content_hash]' "$T/m4h.json")" = '[["hard-link",null],"unverified",null]' ] \
+  && ok "a file with a second name is refused (hard-link), not read, and the approval is unverified" || no "hard-linked file: $(jq -c '.packs[0] | [.approval, .content_hash, [.files[] | select(.path == "SKILL.md")]]' "$T/m4h.json")"
+ln "$SD/.pack.json" "$T/second-record"; man --json > "$T/m4i.json" 2>/dev/null; rm -f "$T/second-record"
+[ "$(jq -c '[.packs[0].files[] | select(.path == ".pack.json") | .refused] + [.packs[0].approval, .packs[0].origin]' "$T/m4i.json")" = '["hard-link","unverified",null]' ] \
+  && ok "so is a record with a second name: its approval and origin are not read" || no "hard-linked record: $(jq -c '.packs[0] | [.approval, .origin, [.files[] | select(.path == ".pack.json")]]' "$T/m4i.json")"
+[ "$(man --json | jq -r '.packs[0].approval')" = approved ] || no "test setup: the pack is not approved again"
 # a hook in the reader: DURING appends to SKILL.md while it is read; AFTER puts the approved SKILL.md back once the changed one was read (a second
 # read of the pack would see the approved bytes)
 race() { python3 -I - "$ROOT/lib" "$PK" "$SD/SKILL.md" "$1" "$T/approved.md" <<'EOF'
