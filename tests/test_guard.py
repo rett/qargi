@@ -2172,6 +2172,15 @@ class Capabilities(HookCase):
         self.allowed(["qargi packs check p", "qargi packs check p --json", "qargi packs check --json", "qargi packs check", "bash lib/packs.sh packs check p --json",
                       "python3 -I lib/jsonplan.py packs check p", "python3 -I lib/packs_audit.py inventory in.json", "python3 -I lib/packs_audit.py report in.json"])
 
+    def test_packs_manifest_only_reads_and_stays_open_to_a_member_in_every_spelling(self):
+        """packs manifest prints each pack's files, hashes, origin and approval and writes nothing (lib/packs_manifest.py behind it); the guard leaves it and its
+        script open, and the neighbouring verbs that change packs stay refused."""
+        for v in ("packs manifest", "packs manifest --json", "packs manifest --all", "packs manifest --all --json", "packs manifest p build", "packs manifest p build --json"):
+            for form in self.FORMS:
+                self.allowed([form % v])
+        self.allowed(["bash lib/packs.sh packs manifest p build --json", "python3 -I lib/packs_manifest.py /lib/packs --json", "./lib/packs.sh packs manifest --all"])
+        self.refused(["qargi packs seed", "qargi packs link p", "qargi packs apply --target t p", "qargi packs member-skills p --enable"])
+
     def test_the_backups_of_a_checkout_are_protected_for_writes_and_readable(self):
         """STATE/backups/checkout holds what an archive of a checkout's unmanaged files moved there, with its record: a member must not plant, change or remove it."""
         b = os.path.join(self.state, "backups", "checkout")

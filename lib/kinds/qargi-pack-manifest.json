@@ -1,0 +1,56 @@
+{
+  "registry": 2,
+  "kind": "qargi-pack-manifest",
+  "schema": 1,
+  "status": "draft",
+  "since": "0.3.22",
+  "stream": "stdout",
+  "verbs": ["packs manifest --json", "packs manifest PROJECT ROLE --json"],
+  "about": "The packs of the library, or the packs a role gets, as `qargi packs manifest --json` prints them: for each pack its name and kind, its compatible_providers, the content hash that approval stores (16 hex digits), the full SHA-256 of its files (`content_sha256`), the files with their own SHA-256, exec bit and size, its origin and its approval as `check` reports it. `content_sha256` is the SHA-256 of the text that holds one line for each regular file that was read, sorted by the bytes of its path, `<exec bit> <sha256 of the file> <path>` and a newline: the exec bit is 1 when the file's mode has an execute bit (user, group or other), else 0; the path is relative to the pack's directory, with `/` between its parts; the top-level .pack.json (the record, which holds the approval) is left out, and for a tool pack the one file is its JSON file. A symbolic link and a file that is no regular file are never followed or read: they are files with `refused` set to the reason and no line of the hash, so a pack with a refused file is not described whole by its hash. `approval` is `approved` (the record holds an approval and the content hash matches it), `drift` (it does not) or `unapproved` (the record holds none); `drift` says the same as `approval` being `drift`. With PROJECT ROLE the packs are those that `skill effective` and `tool effective` print for the role; otherwise every pack of the library, skills before tools, each in the order of their names. No file content, no credential and no path outside the library is in the document. The verb exits 0 with a document and prints nothing else on standard output; a document that fails the check of this registry file is exit 70 with one line on standard error and no document, and a wrong call is exit 2.",
+  "writes": {
+    "packs manifest --json": [],
+    "packs manifest PROJECT ROLE --json": []
+  },
+  "forms": {"ignore": ["--all"], "precedence": []},
+  "document": {
+    "type": "object",
+    "required": ["schema", "kind", "scope", "project", "role", "packs"],
+    "properties": {
+      "schema": {"const": 1},
+      "kind": {"const": "qargi-pack-manifest"},
+      "scope": {"enum": ["library", "role"], "description": "Whose packs: every pack of the library, or the packs PROJECT ROLE gets."},
+      "project": {"type": ["string", "null"], "description": "The project of a role scope; null for the library."},
+      "role": {"type": ["string", "null"], "description": "The role of a role scope; null for the library."},
+      "packs": {"type": "array", "items": {"$ref": "#/$defs/pack"}, "x-ordered": true, "description": "One row for each pack: skills before tools, each in the order of their names; empty when there is none."}
+    },
+    "$defs": {
+      "pack": {
+        "type": "object",
+        "required": ["name", "pack_kind", "compatible_providers", "content_hash", "content_sha256", "files", "origin", "approval", "drift"],
+        "properties": {
+          "name": {"type": "string"},
+          "pack_kind": {"enum": ["skill", "tool"]},
+          "compatible_providers": {"type": ["array", "null"], "items": {"type": "string"}, "description": "What the record declares; null when it declares none or something that is no list of names."},
+          "content_hash": {"type": ["string", "null"], "pattern": "^[0-9a-f]{16}$", "description": "The 16-hex content hash approval stores (it covers the declaration and the other things the record binds); null when the pack's path or its record is a link or no plain file."},
+          "content_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The SHA-256 of the lines of the files that were read, as the `about` of this kind defines it."},
+          "files": {"type": "array", "items": {"$ref": "#/$defs/file"}, "x-ordered": true, "description": "Every file of the pack, sorted by the bytes of its path; a refused one is listed too."},
+          "origin": {"type": ["object", "null"], "additionalProperties": {"type": ["string", "boolean", "null"]}, "description": "Where the record says the pack came from: type, url, ref, commit, path, id, version (each a string or null) and restored (boolean); null when the record names none. A URL that holds a user or a password is null."},
+          "approval": {"enum": ["approved", "drift", "unapproved"]},
+          "drift": {"type": "boolean", "description": "True when approval is drift."}
+        }
+      },
+      "file": {
+        "type": "object",
+        "required": ["path", "sha256", "exec", "size", "refused"],
+        "properties": {
+          "path": {"type": "string", "x-text": true, "description": "Relative to the pack's directory; for a tool pack the name of its JSON file. A name that is no valid UTF-8 or holds a control character is written with those bytes escaped (and refused as unsafe-name)."},
+          "sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$", "description": "The SHA-256 of the file's bytes; null for a refused entry."},
+          "exec": {"type": "boolean", "description": "True when the file's mode has an execute bit; false for a refused entry."},
+          "size": {"type": ["integer", "null"], "description": "The bytes read; null for a refused entry."},
+          "refused": {"enum": [null, "symlink", "not-regular", "unreadable", "unsafe-name", "too-deep"], "x-open": true, "description": "null for a file that was read; else why it was not: symlink, not-regular, unreadable, unsafe-name or too-deep. A reader treats a word it does not know as a refusal."}
+        }
+      }
+    }
+  },
+  "history": [{"schema": 1, "since": "0.3.22", "change": "first draft"}]
+}

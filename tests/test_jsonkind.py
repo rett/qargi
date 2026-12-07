@@ -17,7 +17,8 @@ FIRST_KINDS = ("qargi-refusal", "qargi-handoff", "qargi-marshal-status", "qargi-
 DRAFT_KINDS = ("qargi-local-list", "qargi-run-plan", "qargi-run-plan-check", "qargi-history", "qargi-history-entry", "qargi-suite-queue")      # registered, not pinned: no fixtures yet (tests/test_json_registry.py skips them)
 CAPABILITY_KINDS = ("qargi-capability", "qargi-capability-list", "qargi-research-report", "qargi-packs-outdated", "qargi-skill-check",
                     "qargi-checkout-inventory")      # drafts of 0.3.21, registered ahead of the verbs that print them; fixtures come with a pin
-VERB_KINDS = ("qargi-discover-search", "qargi-discover-entry", "qargi-discover-recommend", "qargi-capability-transition", "qargi-capability-brief")      # drafts of 0.3.22: the --json of discover search|show|recommend and of the capability verbs
+VERB_KINDS = ("qargi-discover-search", "qargi-discover-entry", "qargi-discover-recommend", "qargi-capability-transition", "qargi-capability-brief",
+              "qargi-pack-manifest")      # drafts of 0.3.22: the --json of discover search|show|recommend, of the capability verbs and of packs manifest
 MAX_NEST = J.MAX_DEPTH
 RULE_NAMES = list(J.RULES)
 DOC_RULES = RULE_NAMES[:RULE_NAMES.index("registry-not-object")]
@@ -113,6 +114,14 @@ VERB_DOCS = {
         "need": "render the manual page", "task": ["Draft a skill."], "done": "qargi skill lint .qargi-drafts/skills/man-pages --name man-pages",
         "scope": [".qargi-drafts/skills/man-pages/**"], "dispatch": "qargi local prepare ...", "agent": "qargi agent for write --project acme",
         "take_in": "qargi skill import --from-run RUN"},
+    "qargi-pack-manifest": lambda: {
+        "schema": 1, "kind": "qargi-pack-manifest", "scope": "role", "project": "acme", "role": "build",
+        "packs": [{"name": "style", "pack_kind": "skill", "compatible_providers": ["any"], "content_hash": "0123456789abcdef", "content_sha256": "a" * 64,
+                   "files": [{"path": "SKILL.md", "sha256": "b" * 64, "exec": False, "size": 12, "refused": None},
+                             {"path": "link.md", "sha256": None, "exec": False, "size": None, "refused": "symlink"}],
+                   "origin": {"type": "git", "url": "https://forge.example/a/b.git", "ref": "main", "commit": None, "path": None, "id": None, "version": None,
+                              "restored": False},
+                   "approval": "drift", "drift": True}]},
 }
 
 
@@ -756,7 +765,8 @@ class RegistryFormat(Tmp):
                     self.assertIn("required-missing" if field not in ("schema", "kind") else field + "-missing",
                                   [f.rule for f in J.validate(os.path.join(KINDS, kind + ".json"), dump(short))], field)
         for kind, form in (("qargi-discover-search", "discover search QUERY --json"), ("qargi-discover-entry", "discover show ID --json"),
-                           ("qargi-capability-brief", "capability brief CAP --json")):
+                           ("qargi-capability-brief", "capability brief CAP --json"), ("qargi-pack-manifest", "packs manifest --json"),
+                           ("qargi-pack-manifest", "packs manifest PROJECT ROLE --json")):
             self.assertEqual(registry(kind)["writes"][form], [], form)
         writes = registry("qargi-capability-transition")["writes"]
         self.assertEqual({f: [w["target"] for w in t] for f, t in writes.items()},

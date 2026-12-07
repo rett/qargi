@@ -113,6 +113,13 @@
    }
   },
   {
+   "kind": "qargi-pack-manifest",
+   "status": "draft",
+   "schema": 1,
+   "sha256": "f11fc69d9b364e84c40a8506ec6c90d15a30951b8c6f26f3d6adc4e5541b9669",
+   "frozen": {}
+  },
+  {
    "kind": "qargi-packs-outdated",
    "status": "draft",
    "schema": 1,

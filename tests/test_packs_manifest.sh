@@ -1,0 +1,170 @@
+#!/usr/bin/env bash
+# qargi packs manifest [PROJECT ROLE | --all] [--json]: the read-only pack-manifest record (lib/packs_manifest.py, the kind qargi-pack-manifest). Output stable
+# from run to run, content_sha256 as the docs define it (checked here by an independent computation), an exec bit change changing it, a symbolic link and a
+# pipe listed as refused entries and never read, drift and unapproved as `check` reports them, the packs of a role as `effective` prints them, a document that
+# validates, the verb open to a member and the guard, and nothing in the configuration or the state changed. Offline, hermetic.
+# Run: tests/test_packs_manifest.sh
+set -u
+cd "$(dirname "$0")/.." || exit 1
+ROOT=$PWD
+# shellcheck source=hermetic.sh
+. tests/hermetic.sh
+T=$(mktemp -d); trap 'rm -rf "$T" "$HERMETIC"' EXIT; fail=0
+# shellcheck source=fixtures.sh
+. tests/fixtures.sh
+export QARGI_CONF=$T/c QARGI_STATE=$T/s; mkdir -p "$T/c/projects" "$T/s" "$T/bin" "$T/w"
+printf '#!/usr/bin/env bash\ncase "$1" in auth) exit 0;; *) echo "{}";; esac\n' > "$T/bin/ant"; chmod 755 "$T/bin/ant"; export PATH=$T/bin:$PATH
+DA=$ROOT/bin/qargi; PK=$T/c/packs; SD=$PK/skills/style
+cd "$T/w" || exit 1   # not below the checkout: when that is a member's run directory, every verb here would be refused as a member's
+JK="python3 -I $ROOT/lib/jsonkind.py"
+proj() { jq -n --arg p "$1" '{schema:1,project:$p,repo:{url:"https://github.com/example/x",path:"",long_lived:["main"]},
+  roles:{build:{base:"@dispatcher",push:{mode:"none"},model:"claude-sonnet-5-5",effort:"high",apt:[],skills:[]},
+         write:{base:"gh-pages",push:{mode:"none"},model:"claude-opus-5-5",effort:"medium",apt:[],skills:["pdf"]}},
+  memory:{memory_store:"",reference_store:""},budget_cents:500}' > "$T/c/projects/$1.json"; }
+proj alpha
+seal() { local tok; tok=$($DA "$1" seal "$2" | tok_of); $DA "$1" seal "$2" --plan "$tok" --approved test >/dev/null; }
+man() { "$DA" packs manifest "$@"; }
+# the state of the configuration and the state directories: every path with its type, mode, size and time, and the bytes of every file
+snap() { { find "$T/c" "$T/s" -printf '%p %y %m %s %T@\n'; find "$T/c" "$T/s" -type f -print0 | sort -z | xargs -0 -r sha256sum; } | sort | sha256sum; }
+
+# --- a library of two packs: a skill with a script and a subdirectory, and a tool
+$DA skill new style --compatible any >/dev/null
+mkdir -p "$SD/sub" "$SD/bin"
+printf -- '---\nname: style\ndescription: Use when writing release notes in the house style.\n---\n# style\nBe brief.\n' > "$SD/SKILL.md"
+printf '#!/bin/sh\necho hi\n' > "$SD/bin/run.sh"; chmod 755 "$SD/bin/run.sh"
+printf 'the SECRET-PAYLOAD-7731 text\n' > "$SD/sub/doc.md"
+seal skill style
+$DA skill link style --scope user >/dev/null
+printf '%s' '{"name":"issues","url":"https://mcp.example.net/","tools":{"list_issues":"always_ask"}}' > "$T/t.json"
+tok=$($DA tool import "$T/t.json" --compatible any | tok_of); $DA tool import "$T/t.json" --compatible any --plan "$tok" --approved test >/dev/null
+$DA tool link issues --scope project-role --project alpha --role build >/dev/null
+[ -f "$PK/tools/issues.json" ] && ok "the library holds the skill style and the tool issues" || no "test setup: no tool"
+
+# --- the document: valid, of the kind, one row for each pack, skills before tools
+man --json > "$T/m1.json" 2> "$T/e"; rc=$?
+{ [ "$rc" = 0 ] && $JK validate qargi-pack-manifest "$T/m1.json" 2>"$T/v"; } && ok "--json prints a document that validates against its registry file" || { no "--json (rc=$rc)"; head -c 600 "$T/m1.json" "$T/e" "$T/v"; }
+[ "$(jq -r '[.kind, .schema, .scope, .project, .role] | map(tostring) | join(" ")' "$T/m1.json")" = "qargi-pack-manifest 1 library null null" ] && ok "kind, schema and the library scope" || no "envelope: $(head -c 200 "$T/m1.json")"
+[ "$(jq -r '[.packs[] | .pack_kind + ":" + .name] | join(",")' "$T/m1.json")" = "skill:style,tool:issues" ] && ok "one row for each pack, skills before tools" || no "rows: $(jq -c '[.packs[].name]' "$T/m1.json")"
+
+# --- the same twice, in text and in JSON, with --all or with no argument
+man --json > "$T/m2.json" 2>/dev/null; cmp -s "$T/m1.json" "$T/m2.json" && ok "the document is the same on a second run" || no "unstable JSON"
+man --all --json > "$T/m3.json" 2>/dev/null; cmp -s "$T/m1.json" "$T/m3.json" && ok "--all is the same as no argument" || no "--all differs"
+man > "$T/t1" 2>/dev/null; man > "$T/t2" 2>/dev/null; { [ -s "$T/t1" ] && cmp -s "$T/t1" "$T/t2"; } && ok "the text is the same on a second run" || no "unstable text"
+[ "$(grep -c '^[a-z]' "$T/t1")" = 2 ] && grep -q '^skill style: approved, content sha256 [0-9a-f]\{64\}, hash [0-9a-f]\{16\}, compatible any, ' "$T/t1" \
+  && grep -q '^  1 [0-9a-f]\{64\} [0-9]* bin/run.sh$' "$T/t1" && ok "the text is one line for each pack and one for each of its files" || { no "text form"; cat "$T/t1"; }
+
+# --- content_sha256 as the docs define it, computed apart: the lines `<exec bit> <sha256 of the file> <path>`, sorted by path, of the regular files but .pack.json
+lines() { (cd "$SD" && find . -type f ! -path ./.pack.json -print | sed 's#^\./##' | LC_ALL=C sort | while IFS= read -r f; do
+  if [ -x "$f" ]; then b=1; else b=0; fi; printf '%s %s %s\n' "$b" "$(sha256sum < "$f" | cut -d' ' -f1)" "$f"; done); }
+want=$(lines | sha256sum | cut -d' ' -f1)
+[ "$(jq -r '.packs[0].content_sha256' "$T/m1.json")" = "$want" ] && ok "content_sha256 is the SHA-256 of the sorted lines '<exec bit> <sha256> <path>'" || no "content_sha256 $(jq -r '.packs[0].content_sha256' "$T/m1.json") != $want"
+[ "$(jq -r '.packs[0].files | map(.path) | join(",")' "$T/m1.json")" = "SKILL.md,bin/run.sh,sub/doc.md" ] && ok "the files are listed by path, a subdirectory's too, the record left out" || no "files: $(jq -c '.packs[0].files | map(.path)' "$T/m1.json")"
+f=$(jq -c '.packs[0].files[] | select(.path == "bin/run.sh") | [.exec, .size, .refused]' "$T/m1.json")
+[ "$f" = "[true,$(wc -c < "$SD/bin/run.sh"),null]" ] && ok "a file has its exec bit from the mode and its size" || no "run.sh entry: $f"
+want=$(printf '0 %s issues.json\n' "$(sha256sum < "$PK/tools/issues.json" | cut -d' ' -f1)" | sha256sum | cut -d' ' -f1)
+[ "$(jq -r '.packs[1].content_sha256' "$T/m1.json")" = "$want" ] && [ "$(jq -r '.packs[1].files | map(.path) | join(",")' "$T/m1.json")" = "issues.json" ] \
+  && ok "a tool pack's one file is its JSON file" || no "tool content_sha256: $(jq -c '.packs[1]' "$T/m1.json")"
+[ "$(jq -r '.packs[0].content_hash' "$T/m1.json")" = "$(python3 -I "$ROOT/lib/packs_check.py" hash "$SD")" ] && [ "$(jq -r '.packs[1].content_hash' "$T/m1.json")" = "$(python3 -I "$ROOT/lib/packs_check.py" hash "$PK/tools/issues.json")" ] \
+  && ok "content_hash is the 16-hex hash that approval stores" || no "content_hash"
+[ "$(jq -c '[.packs[] | .compatible_providers]' "$T/m1.json")" = '[["any"],["any"]]' ] && ok "compatible_providers is the record's list" || no "compatible_providers: $(jq -c '[.packs[].compatible_providers]' "$T/m1.json")"
+[ "$(jq -c '[.packs[] | [.approval, .drift]]' "$T/m1.json")" = '[["approved",false],["approved",false]]' ] && ok "approved packs are approved, not drift" || no "approval: $(jq -c '[.packs[] | [.approval, .drift]]' "$T/m1.json")"
+
+# --- the origin comes from the record (null when it names none)
+jq -e '.packs[0].origin | type == "object" and (.type | type == "string") and has("url") and has("restored")' "$T/m1.json" >/dev/null && ok "the origin of a pack that has one is an object with its type" || no "origin: $(jq -c '.packs[0].origin' "$T/m1.json")"
+cp "$SD/.pack.json" "$T/rec.bak"; jq 'del(.origin)' "$T/rec.bak" > "$SD/.pack.json"
+[ "$(man --json | jq -c '.packs[0].origin')" = null ] && ok "a record with no origin gives origin null" || no "no-origin pack"
+jq '.origin = {type:"git", url:"https://user:pw@forge.example/a/b.git", ref:"main", commit:"0123456789012345678901234567890123456789", path:"x"}' "$T/rec.bak" > "$SD/.pack.json"
+o=$(man --json | jq -c '.packs[0].origin'); { jq -e '.type == "git" and .url == null and .ref == "main" and .path == "x"' <<<"$o" >/dev/null && ! grep -q 'pw@' <<<"$(man --json)"; } && ok "a URL with a user or a password is not printed" || no "origin url: $o"
+jq '.origin = {type:"git", url:"https://forge.example/a/b.git", ref:"main", commit:"0123456789012345678901234567890123456789"}' "$T/rec.bak" > "$SD/.pack.json"
+[ "$(man --json | jq -r '.packs[0].origin.url')" = https://forge.example/a/b.git ] && ok "a git origin carries its URL, ref and commit" || no "git origin"
+cp "$T/rec.bak" "$SD/.pack.json"
+
+# --- an exec bit change changes content_sha256 (and, as the approval binds the bit, is drift)
+before=$(man --json | jq -r '.packs[0].content_sha256'); chmod 755 "$SD/SKILL.md"
+after=$(man --json | jq -r '.packs[0].content_sha256')
+{ [ "$before" != "$after" ] && [ "$(man --json | jq -r '.packs[0].files[] | select(.path == "SKILL.md") | .exec')" = true ]; } && ok "an exec bit change changes content_sha256 and shows in the file" || no "chmod: $before $after"
+[ "$(man --json | jq -r '.packs[0].approval')" = drift ] && ok "and it is drift, as the content hash binds the exec bit" || no "chmod drift"
+chmod 644 "$SD/SKILL.md"; [ "$(man --json | jq -r '.packs[0].content_sha256')" = "$before" ] && [ "$(man --json | jq -r '.packs[0].approval')" = approved ] && ok "undone, it is the same and approved again" || no "chmod undone"
+
+# --- a symbolic link, a link to a directory and a pipe are refused entries and never read; the pack is not modified
+printf 'host-name-line-4417\n' > "$T/outside.txt"; mkdir "$T/outdir"; printf 'inner-line-4417\n' > "$T/outdir/behind-the-link-4417.txt"
+ln -s "$T/outside.txt" "$SD/link.md"; ln -s "$T/outdir" "$SD/linkdir"; mkfifo "$SD/pipe"
+snap_pack() { find "$PK" -printf '%p %y %m %s %T@\n' | sort | sha256sum; }
+sp=$(snap_pack)
+timeout 20 "$DA" packs manifest --json > "$T/m4.json" 2>"$T/e"; rc=$?
+[ "$rc" = 0 ] && $JK validate qargi-pack-manifest "$T/m4.json" 2>/dev/null && ok "a pack with a link and a pipe still gives a valid document (and a pipe blocks nothing)" || { no "refused entries (rc=$rc)"; head -c 400 "$T/e"; }
+[ "$(jq -c '[.packs[0].files[] | select(.refused != null) | [.path, .refused, .sha256, .size, .exec]]' "$T/m4.json")" = '[["link.md","symlink",null,null,false],["linkdir","symlink",null,null,false],["pipe","not-regular",null,null,false]]' ] \
+  && ok "a symlink (to a file or a directory) and a pipe are listed as refused entries" || no "refused list: $(jq -c '[.packs[0].files[] | select(.refused != null)]' "$T/m4.json")"
+! grep -q 'behind-the-link-4417\|inner-line-4417\|host-name-line-4417' "$T/m4.json" && ok "nothing behind a link is read or listed" || no "a link was followed"
+[ "$(jq -r '.packs[0].content_sha256' "$T/m4.json")" = "$before" ] && ok "a refused entry is no line of content_sha256" || no "hash with refused entries changed"
+[ "$(snap_pack)" = "$sp" ] && ok "the pack directory is not modified" || no "the library changed"
+rm -f "$SD/link.md" "$SD/linkdir" "$SD/pipe"
+printf 'x\n' > "$SD/$(printf 'bad\nname')"; printf 'y\n' > "$SD/$(printf 'bad\377byte')"
+man --json > "$T/m4b.json" 2>/dev/null; [ "$(jq -c '[.packs[0].files[] | select(.refused != null) | [.path, .refused]]' "$T/m4b.json")" = '[["bad\\x0aname","unsafe-name"],["bad\\xffbyte","unsafe-name"]]' ] \
+  && ok "a name with a newline or a byte that is no UTF-8 is a refused entry, written with the bytes escaped" || no "unsafe names: $(jq -c '[.packs[0].files[] | select(.refused != null)]' "$T/m4b.json")"
+man | grep -c '^  refused unsafe-name ' | grep -qx 2 && ok "and the text keeps each on one line" || no "unsafe names in the text"
+rm -f "$SD"/bad*
+ln -s "$PK/tools/issues.json" "$PK/tools/aliased.json"
+man --json > "$T/m5.json" 2>/dev/null; jq -e '[.packs[] | select(.name == "aliased")] | length == 1 and (.[0].files | length == 1 and .[0].refused == "symlink" and .[0].sha256 == null)' "$T/m5.json" >/dev/null \
+  && ok "a tool pack that is itself a link is a refused entry" || no "linked tool pack: $(jq -c '.packs[] | select(.name == "aliased")' "$T/m5.json")"
+rm -f "$PK/tools/aliased.json"
+
+# --- drift and unapproved, as check reports them
+echo "more" >> "$SD/SKILL.md"
+{ [ "$(man --json | jq -c '.packs[0] | [.approval, .drift]')" = '["drift",true]' ] && ! $DA skill check alpha build >/dev/null 2>&1; } && ok "a changed pack is drift, as skill check says" || no "drift"
+man | grep -q '^skill style: drift, ' && ok "the text says drift" || no "text drift"
+sed -i '$d' "$SD/SKILL.md"
+[ "$(man --json | jq -r '.packs[0].approval')" = approved ] && ok "reverted, it is approved again" || no "revert"
+jq 'del(.sha256)' "$T/rec.bak" > "$SD/.pack.json"
+{ [ "$(man --json | jq -c '.packs[0] | [.approval, .drift]')" = '["unapproved",false]' ] && $DA skill check alpha build 2>&1 | grep -q 'library-unapproved'; } && ok "a record with no approval is unapproved, as skill check says" || no "unapproved"
+cp "$T/rec.bak" "$SD/.pack.json"
+
+# --- the packs of a role, as effective prints them
+[ "$(man alpha build --json | jq -r '[.scope, .project, .role, ([.packs[] | .name] | join(","))] | join(" ")')" = "role alpha build style,issues" ] && ok "PROJECT ROLE lists the packs the role gets" || no "role scope: $(man alpha build --json | jq -c '[.scope, .project, .role, [.packs[].name]]')"
+[ "$(man alpha build --json | jq -r '[.packs[] | .name] | sort | join(",")')" = "$({ $DA skill effective alpha build; $DA tool effective alpha build; } | sort | paste -sd, -)" ] && ok "the same names as skill effective and tool effective" || no "differs from effective"
+[ "$(man alpha write --json | jq -r '[.packs[] | .name] | join(",")')" = style ] && ok "a role that does not get the tool does not list it" || no "alpha write"
+man alpha build --json > "$T/m6.json"; $JK validate qargi-pack-manifest "$T/m6.json" 2>/dev/null && ok "the document of a role validates too" || no "role document invalid"
+man alpha build | grep -q '^tool issues: ' && ok "the text of a role lists its packs" || no "role text"
+$DA skill disable alpha build style >/dev/null; [ "$(man alpha build --json | jq -r '[.packs[] | .name] | join(",")')" = issues ] && ok "a pack the role disabled is not listed" || no "disabled pack listed"
+$DA skill enable alpha build style >/dev/null
+
+# --- calls that are wrong
+man alpha >/dev/null 2>&1; [ $? = 2 ] && ok "one argument is a usage error (exit 2)" || no "one argument accepted"
+man alpha build --all >/dev/null 2>&1; [ $? = 2 ] && ok "PROJECT ROLE with --all is a usage error" || no "--all with PROJECT ROLE"
+man nosuch build >/dev/null 2>&1; [ $? != 0 ] && ok "a project with no stored answers is refused" || no "unknown project"
+man alpha nosuchrole >/dev/null 2>&1; [ $? = 2 ] && ok "a role that is not one is a usage error" || no "unknown role"
+man --online >/dev/null 2>&1; [ $? = 2 ] && ok "an option the verb has not is refused" || no "--online accepted"
+man --target claude-code >/dev/null 2>&1; [ $? = 2 ] && ok "so is an option of another verb (--target)" || no "--target accepted"
+$DA skill manifest >/dev/null 2>&1; [ $? = 2 ] && ok "skill manifest is no verb" || no "skill manifest"
+
+# --- it prints no content, no credential, no path of the state
+printf 'ghp_abcdefghijklmnopqrstuvwxyz0123456789 and sk-ant-secret\n' > "$SD/sub/creds.md"
+all=$(man --json; man; man alpha build --json; man alpha build 2>&1)
+{ ! grep -q 'SECRET-PAYLOAD-7731\|ghp_abcdef\|sk-ant-secret\|the SECRET' <<<"$all" && ! grep -qF "$T" <<<"$all" && ! grep -q '/home/\|vlt_' <<<"$all"; } && ok "no file content, no credential and no path outside the pack names is printed" || no "leak: $(grep -n "$T\|SECRET" <<<"$all" | head -3)"
+rm -f "$SD/sub/creds.md"
+
+# --- nothing is written: no configuration, state, plan or audit line, and no library made where there is none
+a=$(snap); man >/dev/null 2>&1; man --json >/dev/null 2>&1; man alpha build >/dev/null 2>&1; man alpha build --json >/dev/null 2>&1; man --all >/dev/null 2>&1
+[ "$(snap)" = "$a" ] && ok "the configuration and the state are the same before and after (files, directories, modes and times)" || no "state changed"
+n=$(wc -l < "$T/s/audit.log" 2>/dev/null || echo 0); man --json >/dev/null; [ "$(wc -l < "$T/s/audit.log" 2>/dev/null || echo 0)" = "$n" ] && ok "no audit line is written" || no "audit line written"
+E=$T/empty; mkdir -p "$E/c" "$E/s"
+out=$(QARGI_CONF=$E/c QARGI_STATE=$E/s "$DA" packs manifest 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ "$out" = "no packs" ] && [ -z "$(find "$E/c" "$E/s" -mindepth 1)" ]; } && ok "on a configuration with no library it says no packs and makes nothing" || no "empty: rc=$rc $out $(find "$E" | head -5)"
+QARGI_CONF=$E/c QARGI_STATE=$E/s "$DA" packs manifest --json | jq -e '.packs == []' >/dev/null && ok "and its document has no packs" || no "empty document"
+
+# --- a member may run it
+a=$(snap); mout=$(QARGI_MEMBER_RUN=1 man --json 2>&1); mrc=$?
+{ [ "$mrc" = 0 ] && [ "$mout" = "$(cat "$T/m1.json")" ] && [ "$(snap)" = "$a" ]; } && ok "a member's run gets the same document and changes nothing" || no "member run (rc=$mrc): $(head -c 300 <<<"$mout")"
+mrole=$(QARGI_MEMBER_RUN=1 man alpha build 2>&1); { [ $? = 0 ] && grep -q '^tool issues: ' <<<"$mrole"; } && ok "a member may ask for a role's packs" || no "member role: $mrole"
+guard() { jq -nc --arg c "$1" '{tool_name:"Bash", tool_input:{command:$c}, cwd:"/"}' | $DA __guard 2>&1; }
+g=1; for c in "qargi packs manifest" "qargi packs manifest --all --json" "qargi packs manifest alpha build --json" "bash lib/packs.sh packs manifest alpha build" "python3 -I lib/packs_manifest.py /x/packs --json"; do
+  guard "$c" >/dev/null || { g=0; no "the guard refused: $c"; }; done
+[ "$g" = 1 ] && ok "the guard allows packs manifest and its script"
+guard "qargi packs seed" >/dev/null && no "the guard allowed packs seed" || ok "and still refuses packs seed (a member gains no write)"
+guard "qargi packs apply --target claude-code alpha" >/dev/null && no "the guard allowed packs apply" || ok "and packs apply"
+
+# --- the help, the completion and the document are described
+$DA packs manifest --help 2>&1 | grep -q 'qargi-pack-manifest' && ok "help describes the verb and its kind" || no "help"
+$DA help json qargi-pack-manifest 2>&1 | grep -q 'content_sha256' && ok "qargi help json lists its fields" || no "help json"
+
+[ "$fail" = 0 ] && echo "all ok" || { echo "FAILED"; exit 1; }
