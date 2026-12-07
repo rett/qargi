@@ -198,6 +198,19 @@ for bad in 'not json' '{"links": {}}' '{"links": [{"scope": "user", "pack": 7}]}
   { [ "$rc" = 1 ] && [ -z "$out" ]; } && ok "links.json $bad: exit 1 and no document" || no "damaged links.json ($bad): rc=$rc $(head -c 100 <<<"$out")"
 done
 cp "$T/links.bak" "$PK/links.json"
+# a linked pack the library does not hold is a row of its own, not a note on standard error
+jq '.links += [{pack: "skill:ghost", scope: "user"}]' "$T/links.bak" > "$PK/links.json"
+man alpha build --json > "$T/m6c.json" 2>"$T/e"; rc=$?
+{ [ "$rc" = 0 ] && $JK validate qargi-pack-manifest "$T/m6c.json" 2>/dev/null \
+  && jq -e '[.packs[] | select(.name == "ghost")] | length == 1 and .[0].approval == "missing" and .[0].files == [] and .[0].content_sha256 == null and .[0].drift == false' "$T/m6c.json" >/dev/null; } \
+  && ok "a linked pack missing from the library is a row with approval missing" || no "missing pack (rc=$rc): $(jq -c '.packs[] | select(.name == "ghost")' "$T/m6c.json" 2>/dev/null) $(head -c 200 "$T/e")"
+man alpha build | grep -qx 'skill ghost: missing (linked, but the library holds no such pack)' && ok "and the text says so on its line" || no "missing pack text: $(man alpha build 2>&1 | head -3)"
+cp "$T/links.bak" "$PK/links.json"
+# a library that is there but cannot be read is a failure, never an empty document
+chmod 000 "$PK/skills"; out=$(man --json 2>"$T/e"); rc=$?; chmod 755 "$PK/skills"
+{ [ "$rc" = 1 ] && [ -z "$out" ] && grep -q 'skills directory of the pack library cannot be read' "$T/e"; } && ok "an unreadable skills directory: exit 1, no document" || no "unreadable skills (rc=$rc): $(head -c 200 <<<"$out") $(cat "$T/e")"
+mv "$PK/skills" "$T/skills.real"; ln -s "$T/skills.real" "$PK/skills"; out=$(man alpha build --json 2>"$T/e"); rc=$?; rm -f "$PK/skills"; mv "$T/skills.real" "$PK/skills"
+{ [ "$rc" = 1 ] && [ -z "$out" ]; } && ok "a skills directory that is a link: exit 1, no document (for a role too)" || no "linked skills directory (rc=$rc): $(head -c 200 <<<"$out")"
 
 # --- calls that are wrong
 man alpha >/dev/null 2>&1; [ $? = 2 ] && ok "one argument is a usage error (exit 2)" || no "one argument accepted"
@@ -228,6 +241,8 @@ E=$T/empty; mkdir -p "$E/c" "$E/s"
 out=$(QARGI_CONF=$E/c QARGI_STATE=$E/s "$DA" packs manifest 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ "$out" = "no packs" ] && [ -z "$(find "$E/c" "$E/s" -mindepth 1)" ]; } && ok "on a configuration with no library it says no packs and makes nothing" || no "empty: rc=$rc $out $(find "$E" | head -5)"
 QARGI_CONF=$E/c QARGI_STATE=$E/s "$DA" packs manifest --json | jq -e '.packs == []' >/dev/null && ok "and its document has no packs" || no "empty document"
+E2=$T/empty2; mkdir -p "$E2/c/packs/skills" "$E2/s"
+QARGI_CONF=$E2/c QARGI_STATE=$E2/s "$DA" packs manifest --json | jq -e '.packs == []' >/dev/null && ok "a library with an empty skills directory and no tools directory is empty, exit 0" || no "empty library parts"
 # --json written before the verb (the global flag of bin/qargi): the same document, and still nothing made; packs.sh called with an option for its verb
 # refuses before any setup
 out=$(QARGI_CONF=$E/c QARGI_STATE=$E/s "$DA" packs --json manifest 2>&1); rc=$?

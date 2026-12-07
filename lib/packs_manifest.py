@@ -370,22 +370,32 @@ def pack_of(kind_fd, kind, name):
             "drift": approval == "drift"}
 
 
+class Failure(Exception):
+    """What the manifest cannot be made without: the verb fails (exit 1) with this sentence, and prints no document."""
+
+
 class Library:
     """The library's directory, opened once as the configuration names it (the trusted anchor), and its skills and tools directories opened from
-    it without following a link. A part that is not there is None."""
+    it without following a link. A part that is not there is None: an empty library is one whose parts are missing or empty, nothing else.
+    A part that is there but cannot be opened or listed (no permission, a link, no directory) is a Failure, never an empty list."""
 
     def __init__(self, packs):
         self.fds = {"skill": None, "tool": None}
+        self.root = None
         try:
             self.root = os.open(packs, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
-        except OSError:
-            self.root = None
+        except FileNotFoundError:
             return
+        except OSError as e:
+            raise Failure("the pack library cannot be read (%s)" % e.strerror) from None
         for kind, sub in (("skill", "skills"), ("tool", "tools")):
             try:
                 self.fds[kind] = os.open(sub, DIR_FLAGS, dir_fd=self.root)
-            except OSError:
+            except FileNotFoundError:
                 pass
+            except OSError as e:
+                why = "it is a link, which is not followed" if e.errno == errno.ELOOP else e.strerror
+                raise Failure("the %s directory of the pack library cannot be read (%s)" % (sub, why)) from None
 
     def names(self):
         """[(kind, name)] of the library, skills then tools, each in the order of their names."""
@@ -395,17 +405,13 @@ class Library:
                 continue
             try:
                 names = os.listdir(self.fds[kind])
-            except OSError:
-                continue
+            except OSError as e:
+                raise Failure("the %ss directory of the pack library cannot be listed (%s)" % (kind, e.strerror)) from None
             for n in sorted(names):
                 n = n[:-5] if kind == "tool" and n.endswith(".json") and not n.endswith(".pack.json") else (None if kind == "tool" else n)
                 if n is not None and SLUG.match(n):
                     res.append((kind, n))
         return res
-
-
-class Failure(Exception):
-    """What the manifest cannot be made without: the verb fails (exit 1) with this sentence, and prints no document."""
 
 
 def read_json_at(dir_fd, name, what):
@@ -500,15 +506,22 @@ def usable(row, answers, project):
     return ok
 
 
+def missing_row(kind, name):
+    """The row of a pack that is linked (or was listed) but is not in the library: approval `missing`, nothing else known."""
+    return {"name": name, "pack_kind": kind, "compatible_providers": None, "content_hash": None, "content_sha256": None, "files": [], "origin": None,
+            "approval": "missing", "drift": False}
+
+
 def build(lib, wanted, project, role, answers=None):
-    rows, missing = [], []
+    """The document; a pack in WANTED that the library does not hold is a row of its own (missing_row), never left out."""
+    rows = []
     for kind, name in wanted:
         row = pack_of(lib.fds[kind], kind, name)
         if row is None:
-            missing.append("%s:%s" % (kind, name))
+            rows.append(missing_row(kind, name))
         elif project is None or usable(row, answers, project):
             rows.append(row)
-    return {"schema": SCHEMA, "kind": KIND, "scope": "library" if project is None else "role", "project": project, "role": role, "packs": rows}, missing
+    return {"schema": SCHEMA, "kind": KIND, "scope": "library" if project is None else "role", "project": project, "role": role, "packs": rows}
 
 
 def checked_text(doc):
@@ -538,6 +551,9 @@ def text_of(doc):
     lines = []
     for r in doc["packs"]:
         c = r["compatible_providers"]
+        if r["approval"] == "missing":
+            lines.append("%s %s: missing (linked, but the library holds no such pack)" % (r["pack_kind"], C.esc(r["name"])))
+            continue
         lines.append("%s %s: %s, content sha256 %s, hash %s, compatible %s, origin %s, %d file%s" % (
             r["pack_kind"], C.esc(r["name"]), r["approval"], r["content_sha256"], r["content_hash"] or "none",
             ", ".join(c) if c else "not declared", C.esc(origin_text(r["origin"])), len(r["files"]), "" if len(r["files"]) == 1 else "s"))
@@ -562,20 +578,18 @@ def main(argv):
         del args[i:i + 5]
     if len(args) != 1:
         return usage()
-    lib = Library(args[0])
     answers = None
     try:
+        lib = Library(args[0])
         if project is None:
             wanted = lib.names()
         else:
             answers = project_answers(conf, project)
             wanted = role_packs(lib, answers, project, role)
-        doc, missing = build(lib, wanted, project, role, answers)
+        doc = build(lib, wanted, project, role, answers)
     except Failure as e:
         print("qargi: %s; no manifest is printed" % e, file=sys.stderr)
         return 1
-    for m in missing:
-        sys.stderr.write("note: %s is linked but not in the library\n" % C.esc(m))
     text, why = checked_text(doc)
     if text is None:
         print("qargi: %s; this is a defect of qargi, not of a pack" % why, file=sys.stderr)
