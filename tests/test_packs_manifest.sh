@@ -103,7 +103,60 @@ printf 'x\n' > "$SD/$(printf 'bad\nname')"; printf 'y\n' > "$SD/$(printf 'bad\37
 man --json > "$T/m4b.json" 2>/dev/null; [ "$(jq -c '[.packs[0].files[] | select(.refused != null) | [.path, .refused]]' "$T/m4b.json")" = '[["bad\\x0aname","unsafe-name"],["bad\\xffbyte","unsafe-name"]]' ] \
   && ok "a name with a newline or a byte that is no UTF-8 is a refused entry, written with the bytes escaped" || no "unsafe names: $(jq -c '[.packs[0].files[] | select(.refused != null)]' "$T/m4b.json")"
 man | grep -c '^  refused unsafe-name ' | grep -qx 2 && ok "and the text keeps each on one line" || no "unsafe names in the text"
+[ "$(jq -c '.packs[0] | [.content_hash, .approval, .drift]' "$T/m4b.json")" = '[null,"unverified",false]' ] \
+  && ok "a file that was not read (an unsafe name) leaves no content hash: the approval is unverified, never approved or drift" || no "unsafe names, approval: $(jq -c '.packs[0] | [.content_hash, .approval]' "$T/m4b.json")"
 rm -f "$SD"/bad*
+
+# --- one collection: the content hash is computed from the bytes and modes the files list shows, never by a second read
+ln -s "$T/outside.txt" "$SD/link.md"; mkfifo "$SD/pipe"; mkdir "$SD/emptydir"
+[ "$(man --json | jq -r '.packs[0].content_hash')" = "$(python3 -I "$ROOT/lib/packs_check.py" hash "$SD")" ] && ok "with a link, a pipe and an empty directory the content hash is still the one approval computes" || no "content hash parity"
+rm -rf "$SD/link.md" "$SD/pipe" "$SD/emptydir"
+# a hook in the reader: DURING appends to SKILL.md while it is read; AFTER puts the approved SKILL.md back once the changed one was read (a second
+# read of the pack would see the approved bytes)
+race() { python3 -I - "$ROOT/lib" "$PK" "$SD/SKILL.md" "$1" "$T/approved.md" <<'EOF'
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import packs_manifest as M
+packs, target, mode, approved = sys.argv[2:6]
+ino, real_read, done = os.stat(target).st_ino, os.read, []
+def hooked(fd, n):
+    data = real_read(fd, n)
+    if not done and os.fstat(fd).st_ino == ino and (data if mode == "during" else not data):
+        done.append(1)
+        if mode == "during":
+            with open(target, "ab") as f:
+                f.write(b"a line appended while it was read\n")
+        else:
+            with open(approved, "rb") as f, open(target + ".new", "wb") as g:
+                g.write(f.read())
+            os.rename(target + ".new", target)
+    return data
+os.read = hooked
+sys.exit(M.main([packs, "--json"]))
+EOF
+}
+cp "$SD/SKILL.md" "$T/approved.md"
+race during > "$T/m4c.json" 2>/dev/null
+[ "$(jq -c '[.packs[0].files[] | select(.path == "SKILL.md") | .refused] + [.packs[0].approval, .packs[0].content_hash]' "$T/m4c.json")" = '["changed","unverified",null]' ] \
+  && ok "a file that changes while it is read is refused as changed, and the approval is unverified" || no "change during the read: $(jq -c '.packs[0] | [.approval, .content_hash, [.files[] | select(.path == "SKILL.md")]]' "$T/m4c.json")"
+cp "$T/approved.md" "$SD/SKILL.md"; echo "an edit nobody approved" >> "$SD/SKILL.md"; edited=$(sha256sum < "$SD/SKILL.md" | cut -d' ' -f1)
+race after > "$T/m4d.json" 2>/dev/null
+r=$(jq -r --arg e "$edited" '.packs[0] | [.approval, ([.files[] | select(.path == "SKILL.md") | .sha256] | first // "none")] | join(" ")' "$T/m4d.json")
+[ "$r" != "approved $edited" ] && [ "$(jq -r '.packs[0].approval' "$T/m4d.json")" = unverified ] \
+  && ok "a pack replaced after its files were read is never approved with the bytes it listed (one collection; the change is seen)" || no "swap after the read: $r"
+cp "$T/approved.md" "$SD/SKILL.md"; [ "$(man --json | jq -r '.packs[0].approval')" = approved ] || no "test setup: SKILL.md not restored"
+
+# --- nothing is read through a link above or at the pack: not a linked skills directory, nor the record behind a linked pack
+ln -s "$SD" "$PK/skills/alias"
+man --json > "$T/m4e.json" 2>/dev/null
+jq -e '.packs[] | select(.name == "alias") | .approval == "unverified" and .origin == null and .compatible_providers == null and .content_hash == null and (.files | map(.refused) == ["symlink"])' "$T/m4e.json" >/dev/null \
+  && ok "a skill that is a link: refused, and its target's record is not read (no approval, origin or compatible_providers from it)" || no "linked skill: $(jq -c '.packs[] | select(.name == "alias")' "$T/m4e.json")"
+rm -f "$PK/skills/alias"
+mkdir -p "$T/elsewhere/skills/hidden"; printf -- '---\nname: hidden\ndescription: x\n---\nhidden-pack-4417\n' > "$T/elsewhere/skills/hidden/SKILL.md"
+mv "$PK/skills" "$T/skills.real"; ln -s "$T/elsewhere/skills" "$PK/skills"
+man --json > "$T/m4f.json" 2>/dev/null
+! jq -e '.packs[] | select(.name == "hidden")' "$T/m4f.json" >/dev/null 2>&1 && ok "a skills directory that is a link is not followed: no pack behind it is listed" || no "linked skills directory followed: $(head -c 300 "$T/m4f.json")"
+rm -f "$PK/skills"; mv "$T/skills.real" "$PK/skills"
 ln -s "$PK/tools/issues.json" "$PK/tools/aliased.json"
 man --json > "$T/m5.json" 2>/dev/null; jq -e '[.packs[] | select(.name == "aliased")] | length == 1 and (.[0].files | length == 1 and .[0].refused == "symlink" and .[0].sha256 == null)' "$T/m5.json" >/dev/null \
   && ok "a tool pack that is itself a link is a refused entry" || no "linked tool pack: $(jq -c '.packs[] | select(.name == "aliased")' "$T/m5.json")"

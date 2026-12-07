@@ -8,11 +8,18 @@ For each pack: its name and kind, its compatible_providers, the content hash tha
 SHA-256 of its files (content_sha256, below), its files, its origin, and its approval as `check` reports it. The document is of the kind
 qargi-pack-manifest (lib/kinds/qargi-pack-manifest.json), checked against its registry file before it is printed.
 
-The files are read as bytes, below the pack's directory and no further: every directory is opened without following a link (O_NOFOLLOW from the
-directory above it), so a symbolic link is listed as a refused entry and never read, nor is anything it points to; a special file (a pipe, a
-socket, a device) is refused and never opened for reading, so a pipe cannot block the verb. A name that is not valid UTF-8 or holds a control
-character is refused too (its path is written out with the bytes escaped). The pack is not modified, no lock is taken, nothing is written,
-and nothing is printed of a file but its path, its size and its SHA-256: no file content, no credential, no path outside the library.
+The pack is read once, through descriptors: the library's directory is opened, then `skills` or `tools` from it, the pack from that, and
+every directory and file below it from the directory above it, each without following a link (O_NOFOLLOW); nothing is opened again by its
+path. That one collection gives the files, their SHA-256 and exec bits, content_sha256 and the content hash that approval stores (the hash
+of lib/packs_check.py, computed here from the same bytes and modes, never by a second walk). Every file is read through a descriptor that is
+still the entry the listing judged (device and inode), and its fstat before and after the read must agree (inode, mode, links, size, times),
+as must the fstat of each directory before and after its walk and the record's: an entry that changed while it was read is refused
+(`changed`), and the approval is then `unverified`. A symbolic link is listed as a refused entry and never read, nor is anything it points to;
+a special file (a pipe, a socket, a device) is refused and never opened for reading, so a pipe cannot block the verb. A name that is not
+valid UTF-8 or holds a control character is refused too (its path is written out with the bytes escaped), as is a directory deeper than
+MAX_DEPTH: neither is read, so the content hash, which would need them, is not computed (null, approval `unverified`). The pack is not
+modified, no lock is taken, nothing is written, and nothing is printed of a file but its path, its size and its SHA-256: no file content, no
+credential, no path outside the library.
 
 content_sha256 is the SHA-256 (64 hex digits) of the text that holds one line for each regular file that was read, sorted by the bytes of its
 path, `<exec bit> <sha256 of the file> <path>` and a newline: the exec bit is 1 when the file's mode has an execute bit (user, group or other),
@@ -22,6 +29,7 @@ no line of the text; a pack with one is not described whole by its hash, and eve
 
 Exit status: 0 with the document or the text, 2 for a wrong call, 70 for a document that breaks its registry file, 1 when standard output cannot
 take the text."""
+import errno
 import hashlib
 import json
 import os
@@ -38,6 +46,7 @@ SCHEMA = 1
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,40}\Z")
 MAX_DEPTH = 32                       # directories below the pack's own; deeper is refused, not followed
 CHUNK = 1 << 20
+RECORD_MAX = 16 << 20                # a record is read whole (the approval hash covers what it declares); a larger one is refused
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -62,104 +71,246 @@ def entry(path, sha=None, exec_bit=False, size=None, refused=None):
     return {"path": path, "sha256": sha, "exec": exec_bit, "size": size, "refused": refused}
 
 
-def read_file(name, dir_fd, rel):
-    """The entry of the regular file NAME below the directory DIR_FD: its SHA-256, exec bit and size; a refused entry when it is no regular file."""
+class Item:
+    """One entry of a pack's collection: what the files list shows, and what the content hash needs (its kind, links, link target, entries)."""
+    __slots__ = ("rel", "kind", "nlink", "sha", "exec_bit", "size", "refused", "target", "kids", "listed")
+
+    def __init__(self, rel, kind=b"U", nlink=1, sha=None, exec_bit=False, size=None, refused=None, target=b"", kids=None, listed=True):
+        self.rel, self.kind, self.nlink, self.sha, self.exec_bit, self.size = rel, kind, nlink, sha, exec_bit, size
+        self.refused, self.target, self.kids, self.listed = refused, target, kids, listed
+
+    def blocks_hash(self):
+        """True when the content hash needs what this entry did not give: its bytes (a file not read), its name (an unsafe one) or what is below it."""
+        return self.refused not in (None, "symlink", "not-regular")
+
+    def row(self):
+        return entry(shown(self.rel), self.sha, self.exec_bit, self.size, self.refused)
+
+
+def ident(st):
+    """What must not change while an entry is read: the file it is, its type and mode, its links, its size and its times."""
+    return (st.st_dev, st.st_ino, st.st_mode, st.st_nlink, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+def same_file(a, b):
+    return (a.st_dev, a.st_ino, stat.S_IFMT(a.st_mode)) == (b.st_dev, b.st_ino, stat.S_IFMT(b.st_mode))
+
+
+def read_at(dir_fd, name, lst, limit=None):
+    """Read the regular file NAME below DIR_FD, which lstat saw as LST: (why it is refused or None, its fstat, sha256 hex, size, its bytes when a
+    LIMIT is given). The descriptor must still be the entry LST judged, and its fstat after the read must be the one before it."""
     try:
         fd = os.open(name, FILE_FLAGS, dir_fd=dir_fd)
-    except OSError:
-        return entry(rel, refused="unreadable")
+    except OSError as e:
+        return ("changed" if e.errno in (errno.ELOOP, errno.ENOENT, errno.ENXIO) else "unreadable"), None, None, None, None
     try:
         st = os.fstat(fd)
+        if not same_file(st, lst):
+            return "changed", st, None, None, None
         if not stat.S_ISREG(st.st_mode):
-            return entry(rel, refused="not-regular")
-        h, n = hashlib.sha256(), 0
+            return "not-regular", st, None, None, None
+        h, n, kept = hashlib.sha256(), 0, ([] if limit is not None else None)
         while True:
             try:
                 chunk = os.read(fd, CHUNK)
             except OSError:
-                return entry(rel, refused="unreadable")
+                return "unreadable", st, None, None, None
             if not chunk:
                 break
             h.update(chunk)
             n += len(chunk)
-        return entry(rel, h.hexdigest(), bool(st.st_mode & 0o111), n)
+            if kept is not None:
+                if n > limit:
+                    return "unreadable", st, None, None, None
+                kept.append(chunk)
+        if ident(os.fstat(fd)) != ident(st) or n != st.st_size:
+            return "changed", st, None, None, None
+        return None, st, h.hexdigest(), n, (b"".join(kept) if kept is not None else None)
     finally:
         os.close(fd)
 
 
-def walk_dir(dfd, prefix, depth, out):
-    """Every entry below the open directory DFD into OUT, each one by lstat first: a link and a special file are refused, a directory is entered."""
+def walk_dir(dfd, prefix, depth, items):
+    """Every entry below the open directory DFD into ITEMS, each one by lstat first: a link and a special file are refused, a directory is entered.
+    Returns the number of names the directory holds (None when it cannot be listed); a directory whose fstat changed during its walk adds a
+    `changed` entry."""
+    before = os.fstat(dfd)
     try:
-        with os.scandir(dfd) as it:
-            names = sorted(e.name for e in it)
+        names = sorted(os.listdir(dfd))
     except OSError:
-        out.append(entry(shown(prefix.rstrip("/")) or ".", refused="unreadable"))
-        return
+        items.append(Item(prefix.rstrip("/") or ".", b"d", refused="unreadable"))
+        return None
     for name in names:
         rel = prefix + name
+        if not prefix and name == ".pack.json":
+            continue                 # the record: it holds the approval and is no file of the pack's content (Record reads it)
         if not safe_name(name):
-            out.append(entry(shown(rel), refused="unsafe-name"))
+            items.append(Item(rel, refused="unsafe-name"))
             continue
         try:
             st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
         except OSError:
-            out.append(entry(rel, refused="unreadable"))
+            items.append(Item(rel, refused="unreadable"))
             continue
-        if not prefix and name == ".pack.json" and stat.S_ISREG(st.st_mode):
-            continue                 # the record: it holds the approval and is no file of the pack's content (a link or a special file here is refused below)
+        kind = C.kind_char(st.st_mode)
         if stat.S_ISLNK(st.st_mode):
-            out.append(entry(rel, refused="symlink"))
+            try:
+                target = os.readlink(os.fsencode(name), dir_fd=dfd)
+            except OSError:
+                items.append(Item(rel, kind, st.st_nlink, refused="unreadable"))
+                continue
+            items.append(Item(rel, kind, st.st_nlink, refused="symlink", target=target))
         elif stat.S_ISDIR(st.st_mode):
             if depth >= MAX_DEPTH:
-                out.append(entry(rel, refused="too-deep"))
+                items.append(Item(rel, kind, st.st_nlink, refused="too-deep"))
                 continue
             try:
                 sub = os.open(name, DIR_FLAGS, dir_fd=dfd)
             except OSError:
-                out.append(entry(rel, refused="unreadable"))
+                items.append(Item(rel, kind, st.st_nlink, refused="unreadable"))
                 continue
             try:
-                walk_dir(sub, rel + "/", depth + 1, out)
+                if not same_file(os.fstat(sub), st):
+                    items.append(Item(rel, kind, st.st_nlink, refused="changed"))
+                    continue
+                d = Item(rel, kind, st.st_nlink, listed=False)
+                items.append(d)
+                d.kids = walk_dir(sub, rel + "/", depth + 1, items)
             finally:
                 os.close(sub)
         elif stat.S_ISREG(st.st_mode):
-            out.append(read_file(name, dfd, rel))
+            why, fst, sha, size, _ = read_at(dfd, name, st)
+            items.append(Item(rel, kind, st.st_nlink, refused=why) if why else
+                         Item(rel, kind, fst.st_nlink, sha, bool(fst.st_mode & 0o111), size))
         else:
-            out.append(entry(rel, refused="not-regular"))
+            items.append(Item(rel, kind, st.st_nlink, refused="not-regular"))
+    if ident(os.fstat(dfd)) != ident(before):
+        items.append(Item(prefix.rstrip("/") or ".", b"d", refused="changed"))
+    return len(names)
 
 
-def files_of(kind, p):
-    """(entries sorted by path, whether the pack's own path is itself refused) of the pack at P."""
-    out = []
-    parent, base = os.path.split(p)
-    try:
-        st = os.lstat(p)
-    except OSError:
-        return [entry(shown(base), refused="unreadable")], True
+class Record:
+    """The pack's record (.pack.json), read once through the descriptor of the directory that holds it. data is what packs_check._record gives
+    for it (MISSING when there is none, BAD when it is no clean JSON document); refused says why it was not read when it is there but no plain
+    file, could not be read, or changed."""
+
+    def __init__(self, dir_fd, name, label):
+        self.dir_fd, self.name, self.label = dir_fd, name, label
+        self.data, self.raw, self.refused, self.lst = C.MISSING, b"", None, None
+        try:
+            lst = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return
+        except OSError:
+            self.refused = "unreadable"
+            return
+        if stat.S_ISLNK(lst.st_mode):
+            self.refused = "symlink"
+            return
+        if not stat.S_ISREG(lst.st_mode):
+            self.refused = "not-regular"
+            return
+        why, fst, _, _, raw = read_at(dir_fd, name, lst, RECORD_MAX)
+        if why:
+            self.refused = why
+            return
+        self.lst, self.raw = fst, raw
+        try:
+            self.data = json.loads(raw.decode("utf-8"))
+        except (ValueError, RecursionError):
+            self.data = C.BAD
+
+    def check_unchanged(self):
+        """Refuse the record as `changed` when it is no longer the one read (asked after the pack's walk, so the approval binds the collection it
+        was read with)."""
+        if self.refused:
+            return
+        try:
+            now = os.stat(self.name, dir_fd=self.dir_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            now = None
+        except OSError:
+            self.refused = "unreadable"
+            return
+        if (now is None) != (self.lst is None) or (now is not None and ident(now) != ident(self.lst)):
+            self.refused = "changed"
+
+    def ask(self, args):
+        """jq on the record's text, for the values the plain code of packs_check does not read."""
+        return C.jq(args, text=self.raw.decode("utf-8", "surrogateescape"))
+
+    def row(self):
+        return entry(self.label, refused=self.refused)
+
+
+def approval_hash(kind, items, rec):
+    """The content hash of lib/packs_check.py (content_hash) of the collection ITEMS with the record REC, computed from what was read; None when the
+    collection does not hold what the hash needs (a file not read, an unsafe name, an entry below the depth limit, an entry or a record that
+    changed or could not be read)."""
+    if rec.refused or any(it.blocks_hash() for it in items):
+        return None
+    regs = [it for it in items if it.kind == b"f" and it.refused is None]
     if kind == "skill":
-        if not stat.S_ISDIR(st.st_mode):
-            return [entry(".", refused="symlink" if stat.S_ISLNK(st.st_mode) else "not-regular")], True
-        try:
-            dfd = os.open(p, DIR_FLAGS)
-        except OSError:
-            return [entry(".", refused="unreadable")], True
-        try:
-            walk_dir(dfd, "", 0, out)
-        finally:
-            os.close(dfd)
+        by_name = {b"./" + os.fsencode(it.rel): it.sha for it in regs}
+        lines = []
+        for name in sorted(by_name, key=C.coll):
+            esc, name_shown = C.sha256sum_name(name)
+            lines.append((b"\\" if esc else b"") + by_name[name].encode() + b"  " + name_shown + b"\n")
+        if not lines:                      # sha256sum of nothing read its empty standard input
+            lines.append(hashlib.sha256(b"").hexdigest().encode() + b"  -\n")
+        h = hashlib.sha256(b"".join(lines)).hexdigest()[:16]
+        odd = [it.kind + b" " + str(it.nlink).encode() + b" " + os.fsencode(it.rel) + b" -> " + it.target for it in items
+               if it.kind not in (b"f", b"d") or (it.kind == b"d" and it.kids == 0) or (it.kind == b"f" and it.nlink > 1)]
+        x = b"".join(o + b"\n" for o in sorted(odd)).rstrip(b"\n")
+        if x:
+            h = hashlib.sha256(h.encode() + b"\nnon-regular entries\n" + x + b"\n").hexdigest()[:16]
+        execs = [C.to_s(r) for r in sorted(os.fsencode(it.rel) for it in regs if it.exec_bit)]
     else:
-        if not stat.S_ISREG(st.st_mode):
-            return [entry(base, refused="symlink" if stat.S_ISLNK(st.st_mode) else "not-regular")], True
-        try:
-            pfd = os.open(parent, DIR_FLAGS)
-        except OSError:
-            return [entry(base, refused="unreadable")], True
-        try:
-            out.append(read_file(base, pfd, base))
-        finally:
-            os.close(pfd)
-    out.sort(key=lambda e: e["path"].encode("utf-8"))
-    return out, False
+        h, execs = regs[0].sha[:16], []
+    c = C.compat_from(rec.data, rec.ask)
+    if c:
+        h = hashlib.sha256(("%s\ncompatible_providers=%s\n" % (h, c)).encode("utf-8", "surrogateescape")).hexdigest()[:16]
+    t = C.tool_list_from(rec.data, rec.ask) if kind == "tool" else ""
+    if t:
+        h = hashlib.sha256(("%s\ntool_list=%s\n" % (h, t)).encode("utf-8", "surrogateescape")).hexdigest()[:16]
+    if isinstance(rec.data, dict) and "exec" in rec.data:   # the record binds the exec bits: the hash covers the list, an empty one too
+        h = hashlib.sha256(("%s\nexec=%s\n" % (h, json.dumps(execs, separators=(",", ":")))).encode("utf-8")).hexdigest()[:16]
+    return h
+
+
+def collect(kind, kind_fd, name):
+    """(items, record, whether the pack's own path is refused) of the pack NAME below the open directory KIND_FD (skills or tools), read once;
+    None when there is no such entry."""
+    base = name if kind == "skill" else name + ".json"
+    root = "." if kind == "skill" else base
+    try:
+        st = os.stat(base, dir_fd=kind_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return [Item(root, refused="unreadable")], None, True
+    if not (stat.S_ISDIR if kind == "skill" else stat.S_ISREG)(st.st_mode):
+        return [Item(root, refused="symlink" if stat.S_ISLNK(st.st_mode) else "not-regular")], None, True
+    if kind == "tool":
+        rec = Record(kind_fd, name + ".pack.json", name + ".pack.json")
+        why, fst, sha, size, _ = read_at(kind_fd, base, st)
+        items = [Item(base, b"f", st.st_nlink, refused=why) if why else Item(base, b"f", fst.st_nlink, sha, bool(fst.st_mode & 0o111), size)]
+        rec.check_unchanged()
+        return items, rec, False
+    try:
+        dfd = os.open(base, DIR_FLAGS, dir_fd=kind_fd)
+    except OSError:
+        return [Item(root, refused="unreadable")], None, True
+    try:
+        if not same_file(os.fstat(dfd), st):
+            return [Item(root, refused="changed")], None, True
+        rec = Record(dfd, ".pack.json", ".pack.json")
+        items = []
+        walk_dir(dfd, "", 0, items)
+        rec.check_unchanged()
+        return items, rec, False
+    finally:
+        os.close(dfd)
 
 
 def content_sha256(files):
@@ -168,9 +319,9 @@ def content_sha256(files):
     return hashlib.sha256(lines).hexdigest()
 
 
-def origin_of(p):
+def origin_of(rec):
     """The origin the record names, as strings only (a URL with a user or a password in it is left out), or None."""
-    d = C._record(p)
+    d = rec.data
     o = d.get("origin") if isinstance(d, dict) else None
     if not (isinstance(o, dict) and isinstance(o.get("type"), str) and o["type"]):
         return None
@@ -184,51 +335,76 @@ def origin_of(p):
     return res
 
 
-def compat_of(p):
+def compat_of(rec):
     try:
-        v = json.loads(C.compat_of(p) or "null")
+        v = json.loads(C.compat_from(rec.data, rec.ask) or "null")
     except (ValueError, RecursionError):
         return None
     return v if isinstance(v, list) and all(isinstance(x, str) for x in v) else None
 
 
-def pack_of(packs, kind, name):
-    """The record of the pack, or None when the library holds no such pack."""
-    p = C.item_path(packs, kind, name)
-    if not os.path.lexists(p):
+def pack_of(kind_fd, kind, name):
+    """The row of the pack, or None when the library holds no such pack. Everything in it comes from one collection (collect)."""
+    got = collect(kind, kind_fd, name) if kind_fd is not None else None
+    if got is None:
         return None
-    files, root_refused = files_of(kind, p)
-    try:                     # a record that is a link or no plain file is not read, as no file of the pack is: the pack has no approval then
-        record_ok = stat.S_ISREG(os.lstat(C.record_of(p)).st_mode)
-    except OSError:
-        record_ok = False
-    want = C.approved_of(p) if record_ok else ""
-    have = None if root_refused or not record_ok else C.content_hash(p)
-    approval = "unapproved" if not want else ("approved" if want == have else "drift")
-    return {"name": name, "pack_kind": kind, "compatible_providers": compat_of(p) if record_ok else None, "content_hash": have,
-            "content_sha256": content_sha256(files), "files": files, "origin": origin_of(p) if record_ok else None, "approval": approval,
+    items, rec, root_refused = got
+    files = [it.row() for it in items if it.listed]
+    if rec is not None and rec.refused:
+        files.append(rec.row())
+    files.sort(key=lambda e: e["path"].encode("utf-8"))
+    record_ok = rec is not None and not rec.refused
+    have = None if root_refused or rec is None else approval_hash(kind, items, rec)
+    want = C.approved_from(rec.data, rec.ask) if record_ok else ""
+    if not record_ok:
+        approval = "unverified"          # the pack's own path or its record is there but was not read: whether it is approved is not known
+    elif not want:
+        approval = "unapproved"
+    else:
+        approval = "unverified" if have is None else "approved" if want == have else "drift"
+    return {"name": name, "pack_kind": kind, "compatible_providers": compat_of(rec) if record_ok else None, "content_hash": have,
+            "content_sha256": content_sha256(files), "files": files, "origin": origin_of(rec) if record_ok else None, "approval": approval,
             "drift": approval == "drift"}
 
 
-def library_names(packs):
-    """[(kind, name)] of the library, skills then tools, each in the order of their names."""
-    res = []
-    for kind, sub in (("skill", "skills"), ("tool", "tools")):
+class Library:
+    """The library's directory, opened once as the configuration names it (the trusted anchor), and its skills and tools directories opened from
+    it without following a link. A part that is not there is None."""
+
+    def __init__(self, packs):
+        self.fds = {"skill": None, "tool": None}
         try:
-            names = os.listdir(os.path.join(packs, sub))
+            self.root = os.open(packs, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
         except OSError:
-            continue
-        for n in sorted(names):
-            n = n[:-5] if kind == "tool" and n.endswith(".json") and not n.endswith(".pack.json") else (None if kind == "tool" else n)
-            if n is not None and SLUG.match(n):
-                res.append((kind, n))
-    return res
+            self.root = None
+            return
+        for kind, sub in (("skill", "skills"), ("tool", "tools")):
+            try:
+                self.fds[kind] = os.open(sub, DIR_FLAGS, dir_fd=self.root)
+            except OSError:
+                pass
+
+    def names(self):
+        """[(kind, name)] of the library, skills then tools, each in the order of their names."""
+        res = []
+        for kind in ("skill", "tool"):
+            if self.fds[kind] is None:
+                continue
+            try:
+                names = os.listdir(self.fds[kind])
+            except OSError:
+                continue
+            for n in sorted(names):
+                n = n[:-5] if kind == "tool" and n.endswith(".json") and not n.endswith(".pack.json") else (None if kind == "tool" else n)
+                if n is not None and SLUG.match(n):
+                    res.append((kind, n))
+        return res
 
 
-def build(packs, wanted, project, role):
+def build(lib, wanted, project, role):
     rows, missing = [], []
     for kind, name in wanted:
-        row = pack_of(packs, kind, name)
+        row = pack_of(lib.fds[kind], kind, name)
         if row is None:
             missing.append("%s:%s" % (kind, name))
         else:
@@ -287,9 +463,9 @@ def main(argv):
         del args[i:i + 3]
     if len(args) != 1:
         return usage()
-    packs = args[0]
+    lib = Library(args[0])
     if project is None:
-        wanted = library_names(packs)
+        wanted = lib.names()
     else:
         wanted = []
         for line in sys.stdin.read().split("\n"):
@@ -297,7 +473,7 @@ def main(argv):
             if k in ("skill", "tool") and SLUG.match(n):
                 wanted.append((k, n))
         wanted = sorted(set(wanted), key=lambda e: (e[0], e[1]))
-    doc, missing = build(packs, wanted, project, role)
+    doc, missing = build(lib, wanted, project, role)
     for m in missing:
         sys.stderr.write("note: %s is linked but not in the library\n" % C.esc(m))
     text, why = checked_text(doc)
