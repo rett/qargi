@@ -43,6 +43,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import packs_check as C  # noqa: E402
 import packs_compat  # noqa: E402
+import packs_origin as PO  # noqa: E402
 
 KIND = "qargi-pack-manifest"
 SCHEMA = 1
@@ -53,7 +54,8 @@ RECORD_MAX = 16 << 20                # a record is read whole (the approval hash
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-ORIGIN_STRINGS = ("type", "url", "ref", "commit", "path", "id", "version")
+ORIGIN_TYPE = re.compile(r"[a-z][a-z0-9-]{0,39}")
+TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@+:/-]{0,199}")
 
 
 def shown(rel):
@@ -328,28 +330,52 @@ def content_sha256(files):
     return hashlib.sha256(lines).hexdigest()
 
 
-def origin_of(rec):
-    """The origin the record names, as strings only (a URL with a user or a password in it is left out), or None."""
-    d = rec.data
-    o = d.get("origin") if isinstance(d, dict) else None
-    if not (isinstance(o, dict) and isinstance(o.get("type"), str) and o["type"]):
+def checked(check, v):
+    """V when the validator of lib/packs_origin.py CHECK takes it as it is (an import refuses anything else), else None."""
+    try:
+        got = check(v, "manifest")
+    except PO.Refused:
         return None
-    res = {"type": o["type"], "url": None, "ref": None, "commit": None, "path": None, "id": None, "version": None, "restored": bool(o.get("restored"))}
-    for k in ORIGIN_STRINGS[1:]:
-        v = o.get(k)
-        if isinstance(v, str) and len(v) <= 1024:
-            res[k] = v
-    if res["url"] and re.match(r"[A-Za-z][A-Za-z0-9+.-]*://[^/]*@", res["url"]):
-        res["url"] = None
+    return v if (got.url if check is PO.check_url else got) == v else None
+
+
+def token(v):
+    """V when it is a plain token (an id or a version), else None."""
+    return v if isinstance(v, str) and TOKEN.fullmatch(v) else None
+
+
+def origin_of(rec):
+    """The origin the record names, or None when it names none. Only the fields of its type are given, and only values that the validators
+    of an import (lib/packs_origin.py) take: an https URL with no user, password, query or fragment, a strict ref, a 40-hex commit, a
+    relative path in the source; an id or a version is a plain token. Anything else is null, so no credential, no absolute local path (the
+    `source` of a dir origin is never given) and no line break reaches the document. A type that is no word is `unknown`."""
+    d = rec.data
+    if not (isinstance(d, dict) and "origin" in d):
+        return None
+    o = d["origin"]
+    res = {"type": "unknown", "url": None, "ref": None, "commit": None, "path": None, "id": None, "version": None, "restored": False}
+    if not (isinstance(o, dict) and isinstance(o.get("type"), str) and ORIGIN_TYPE.fullmatch(o["type"])):
+        return res
+    t, res["type"], res["restored"] = o["type"], o["type"], o.get("restored") is True
+    if t == "git":
+        res.update(url=checked(PO.check_url, o.get("url")), ref=checked(PO.check_ref, o.get("ref")),
+                   commit=checked(PO.check_commit, o.get("commit")), path=checked(PO.check_path, o.get("path")) or None)
+    elif t == "registry":
+        res.update(url=checked(PO.check_url, o.get("remote_url")), id=token(o.get("id")), version=token(o.get("version")))
+    elif t == "dir":
+        res["path"] = checked(PO.check_path, o.get("path")) or None
+    elif t == "baseline":
+        res["version"] = token(o.get("version"))
     return res
 
 
 def compat_of(rec):
+    """The record's compatible_providers when packs_compat takes it as a declaration (runtime or family names, or any), else None."""
     try:
         v = json.loads(C.compat_from(rec.data, rec.ask) or "null")
     except (ValueError, RecursionError):
         return None
-    return v if isinstance(v, list) and all(isinstance(x, str) for x in v) else None
+    return v if packs_compat.problem(v) is None else None
 
 
 def pack_of(kind_fd, kind, name):
@@ -562,7 +588,7 @@ def text_of(doc):
             continue
         lines.append("%s %s: %s, content sha256 %s, hash %s, exec bits %s, compatible %s, origin %s, %d file%s" % (
             r["pack_kind"], C.esc(r["name"]), r["approval"], r["content_sha256"], r["content_hash"] or "none", "bound" if r["exec_bound"] else "not bound",
-            ", ".join(c) if c else "not declared", C.esc(origin_text(r["origin"])), len(r["files"]), "" if len(r["files"]) == 1 else "s"))
+            C.esc(", ".join(c)) if c else "not declared", C.esc(origin_text(r["origin"])), len(r["files"]), "" if len(r["files"]) == 1 else "s"))
         for f in r["files"]:
             if f["refused"]:
                 lines.append("  refused %s %s" % (f["refused"], C.esc(f["path"])))

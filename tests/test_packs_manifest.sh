@@ -77,6 +77,26 @@ jq '.origin = {type:"git", url:"https://user:pw@forge.example/a/b.git", ref:"mai
 o=$(man --json | jq -c '.packs[0].origin'); { jq -e '.type == "git" and .url == null and .ref == "main" and .path == "x"' <<<"$o" >/dev/null && ! grep -q 'pw@' <<<"$(man --json)"; } && ok "a URL with a user or a password is not printed" || no "origin url: $o"
 jq '.origin = {type:"git", url:"https://forge.example/a/b.git", ref:"main", commit:"0123456789012345678901234567890123456789"}' "$T/rec.bak" > "$SD/.pack.json"
 [ "$(man --json | jq -r '.packs[0].origin.url')" = https://forge.example/a/b.git ] && ok "a git origin carries its URL, ref and commit" || no "git origin"
+# only what the validators of an import take, and only the fields of the origin's type: a query or a fragment (which can carry a credential), an
+# absolute local path, a ref with a line break are null; a dir origin gives no source; a type that is no word is unknown
+o1() { jq --argjson o "$1" '.origin = $o' "$T/rec.bak" > "$SD/.pack.json"; man --json | jq -c '.packs[0].origin'; }
+c=1
+for u in 'https://forge.example/a/b.git?token=QSECRET-4417' 'https://forge.example/a/b.git#QSECRET-4417' 'http://forge.example/a/b.git' 'https://forge.example/a/../b.git'; do
+  o=$(o1 "$(jq -nc --arg u "$u" '{type:"git", url:$u, ref:"main"}')"); jq -e '.url == null and .ref == "main"' <<<"$o" >/dev/null || { c=0; no "git url $u: $o"; }
+done
+o=$(o1 '{"type":"git","url":"https://forge.example/a/b.git","ref":"main\nfake: line","commit":"xyz","path":"/home/someone/secret"}')
+jq -e '.url == "https://forge.example/a/b.git" and .ref == null and .commit == null and .path == null' <<<"$o" >/dev/null || { c=0; no "git fields: $o"; }
+o=$(o1 '{"type":"dir","source":"/home/someone/src","path":"/abs/sub","url":"https://forge.example/a/b.git","ref":"main"}')
+[ "$o" = '{"commit":null,"id":null,"path":null,"ref":null,"restored":false,"type":"dir","url":null,"version":null}' ] || { c=0; no "dir origin: $o"; }
+o=$(o1 '{"type":"dir","source":"/home/someone/src","path":"skills/x"}'); jq -e '.path == "skills/x"' <<<"$o" >/dev/null || { c=0; no "dir path: $o"; }
+o=$(o1 '{"type":"registry","remote_url":"https://mcp.example.net/mcp?key=QSECRET-4417","id":"io.example/server","version":"1.2.0","url":"https://x.example/y"}')
+jq -e '.url == null and .id == "io.example/server" and .version == "1.2.0"' <<<"$o" >/dev/null || { c=0; no "registry origin: $o"; }
+o=$(o1 '{"type":"Not A Word\nx","url":"https://forge.example/a/b.git"}'); jq -e '.type == "unknown" and .url == null' <<<"$o" >/dev/null || { c=0; no "odd type: $o"; }
+{ [ "$c" = 1 ] && ! man --json | grep -q 'QSECRET\|/home/someone'; } && ok "an origin gives only the valid fields of its type: no query, fragment, absolute path or line break, no dir source"
+# compatible_providers: only a declaration packs_compat takes; a name with a line break makes no second line of the text
+jq '.compatible_providers = ["any", "bad\nskill other: approved"]' "$T/rec.bak" > "$SD/.pack.json"
+{ [ "$(man --json | jq -c '.packs[0].compatible_providers')" = null ] && [ "$(man | grep -c '^skill ')" = 1 ]; } \
+  && ok "a compatible_providers that is no valid declaration is null, and no value makes a second line" || no "compatible_providers: $(man --json | jq -c '.packs[0].compatible_providers') $(man | grep -c '^skill ')"
 cp "$T/rec.bak" "$SD/.pack.json"
 
 # --- an exec bit change changes content_sha256 (and, as the approval binds the bit, is drift)
