@@ -26,7 +26,7 @@
     "$defs": {
       "pack": {
         "type": "object",
-        "required": ["name", "pack_kind", "compatible_providers", "content_hash", "content_sha256", "files", "origin", "approval", "drift"],
+        "required": ["name", "pack_kind", "compatible_providers", "content_hash", "content_sha256", "files", "origin", "approval", "drift", "exec_bound"],
         "properties": {
           "name": {"type": "string"},
           "pack_kind": {"enum": ["skill", "tool"]},
@@ -36,7 +36,8 @@
           "files": {"type": "array", "items": {"$ref": "#/$defs/file"}, "x-ordered": true, "description": "Every file of the pack, sorted by the bytes of its path; a refused one is listed too."},
           "origin": {"type": ["object", "null"], "additionalProperties": {"type": ["string", "boolean", "null"]}, "description": "Where the record says the pack came from: type, url, ref, commit, path, id, version (each a string or null) and restored (boolean); null when the record names none. A URL that holds a user or a password is null."},
           "approval": {"enum": ["approved", "drift", "unapproved", "unverified", "missing"], "description": "missing (the pack is linked but the library holds none of that name: every other field is null or empty), approved (the record holds an approval and the content hash matches it), drift (it does not), unapproved (the record holds none) or unverified (the record holds one but the content hash could not be computed from what was read: the pack's path or its record is refused, or an entry the hash needs was refused)."},
-          "drift": {"type": "boolean", "description": "True when approval is drift."}
+          "drift": {"type": "boolean", "description": "True when approval is drift."},
+          "exec_bound": {"type": "boolean", "description": "True when the record that was read has its exec field: its approval covers which files are executable, so a changed exec bit is drift. False otherwise (an approval made before the bit was bound, or a record not read): an approved pack whose exec_bound is false is approved for its bytes only, and a supervisor delivers its executable files only when exec_bound is true."}
         }
       },
       "file": {

@@ -121,7 +121,7 @@ VERB_DOCS = {
                              {"path": "link.md", "sha256": None, "exec": False, "size": None, "refused": "symlink"}],
                    "origin": {"type": "git", "url": "https://forge.example/a/b.git", "ref": "main", "commit": None, "path": None, "id": None, "version": None,
                               "restored": False},
-                   "approval": "drift", "drift": True}]},
+                   "approval": "drift", "drift": True, "exec_bound": True}]},
 }
 
 

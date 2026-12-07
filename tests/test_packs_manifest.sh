@@ -50,7 +50,7 @@ man --json > "$T/m1.json" 2> "$T/e"; rc=$?
 man --json > "$T/m2.json" 2>/dev/null; cmp -s "$T/m1.json" "$T/m2.json" && ok "the document is the same on a second run" || no "unstable JSON"
 man --all --json > "$T/m3.json" 2>/dev/null; cmp -s "$T/m1.json" "$T/m3.json" && ok "--all is the same as no argument" || no "--all differs"
 man > "$T/t1" 2>/dev/null; man > "$T/t2" 2>/dev/null; { [ -s "$T/t1" ] && cmp -s "$T/t1" "$T/t2"; } && ok "the text is the same on a second run" || no "unstable text"
-[ "$(grep -c '^[a-z]' "$T/t1")" = 2 ] && grep -q '^skill style: approved, content sha256 [0-9a-f]\{64\}, hash [0-9a-f]\{16\}, compatible any, ' "$T/t1" \
+[ "$(grep -c '^[a-z]' "$T/t1")" = 2 ] && grep -q '^skill style: approved, content sha256 [0-9a-f]\{64\}, hash [0-9a-f]\{16\}, exec bits bound, compatible any, ' "$T/t1" \
   && grep -q '^  1 [0-9a-f]\{64\} [0-9]* bin/run.sh$' "$T/t1" && ok "the text is one line for each pack and one for each of its files" || { no "text form"; cat "$T/t1"; }
 
 # --- content_sha256 as the docs define it, computed apart: the lines `<exec bit> <sha256 of the file> <path>`, sorted by path, of the regular files but .pack.json
@@ -85,6 +85,14 @@ after=$(man --json | jq -r '.packs[0].content_sha256')
 { [ "$before" != "$after" ] && [ "$(man --json | jq -r '.packs[0].files[] | select(.path == "SKILL.md") | .exec')" = true ]; } && ok "an exec bit change changes content_sha256 and shows in the file" || no "chmod: $before $after"
 [ "$(man --json | jq -r '.packs[0].approval')" = drift ] && ok "and it is drift, as the content hash binds the exec bit" || no "chmod drift"
 chmod 644 "$SD/SKILL.md"; [ "$(man --json | jq -r '.packs[0].content_sha256')" = "$before" ] && [ "$(man --json | jq -r '.packs[0].approval')" = approved ] && ok "undone, it is the same and approved again" || no "chmod undone"
+# exec_bound: whether the approval covers the exec bits. A record approved before the bit was bound (no exec field) stays approved after a chmod,
+# and says so with exec_bound false, so a reader does not take a new exec bit for an approved one
+[ "$(man --json | jq -c '[.packs[0].exec_bound, .packs[0].approval]')" = '[true,"approved"]' ] && ok "a pack sealed now has exec_bound true" || no "exec_bound: $(man --json | jq -c '.packs[0] | [.exec_bound, .approval]')"
+jq 'del(.exec)' "$T/rec.bak" > "$SD/.pack.json"; h=$(python3 -I "$ROOT/lib/packs_check.py" hash "$SD"); jq --arg h "$h" 'del(.exec) | .sha256 = $h' "$T/rec.bak" > "$SD/.pack.json"
+chmod 755 "$SD/SKILL.md"
+{ [ "$(man --json | jq -c '[.packs[0].exec_bound, .packs[0].approval]')" = '[false,"approved"]' ] && man | grep -q '^skill style: approved, .* exec bits not bound, '; } \
+  && ok "an approval made before the bit was bound: approved with a new exec bit, and exec_bound false says the bit is not covered" || no "unbound exec: $(man --json | jq -c '.packs[0] | [.exec_bound, .approval]')"
+chmod 644 "$SD/SKILL.md"; cp "$T/rec.bak" "$SD/.pack.json"
 
 # --- a symbolic link, a link to a directory and a pipe are refused entries and never read; the pack is not modified
 printf 'host-name-line-4417\n' > "$T/outside.txt"; mkdir "$T/outdir"; printf 'inner-line-4417\n' > "$T/outdir/behind-the-link-4417.txt"

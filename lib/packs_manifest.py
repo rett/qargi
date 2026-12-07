@@ -373,7 +373,7 @@ def pack_of(kind_fd, kind, name):
         approval = "unverified" if have is None else "approved" if want == have else "drift"
     return {"name": name, "pack_kind": kind, "compatible_providers": compat_of(rec) if record_ok else None, "content_hash": have,
             "content_sha256": content_sha256(files), "files": files, "origin": origin_of(rec) if record_ok else None, "approval": approval,
-            "drift": approval == "drift"}
+            "drift": approval == "drift", "exec_bound": record_ok and isinstance(rec.data, dict) and "exec" in rec.data}
 
 
 class Failure(Exception):
@@ -515,7 +515,7 @@ def usable(row, answers, project):
 def missing_row(kind, name):
     """The row of a pack that is linked (or was listed) but is not in the library: approval `missing`, nothing else known."""
     return {"name": name, "pack_kind": kind, "compatible_providers": None, "content_hash": None, "content_sha256": None, "files": [], "origin": None,
-            "approval": "missing", "drift": False}
+            "approval": "missing", "drift": False, "exec_bound": False}
 
 
 def build(lib, wanted, project, role, answers=None):
@@ -560,8 +560,8 @@ def text_of(doc):
         if r["approval"] == "missing":
             lines.append("%s %s: missing (linked, but the library holds no such pack)" % (r["pack_kind"], C.esc(r["name"])))
             continue
-        lines.append("%s %s: %s, content sha256 %s, hash %s, compatible %s, origin %s, %d file%s" % (
-            r["pack_kind"], C.esc(r["name"]), r["approval"], r["content_sha256"], r["content_hash"] or "none",
+        lines.append("%s %s: %s, content sha256 %s, hash %s, exec bits %s, compatible %s, origin %s, %d file%s" % (
+            r["pack_kind"], C.esc(r["name"]), r["approval"], r["content_sha256"], r["content_hash"] or "none", "bound" if r["exec_bound"] else "not bound",
             ", ".join(c) if c else "not declared", C.esc(origin_text(r["origin"])), len(r["files"]), "" if len(r["files"]) == 1 else "s"))
         for f in r["files"]:
             if f["refused"]:
