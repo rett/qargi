@@ -36,9 +36,10 @@ Skills: only a person, through qargi's own skills, changes a skill, so the guard
     review apply|save|widen (also through lib/review.sh, and a review verb held in a variable), team run and task;
   - the verbs that change one: qargi skill|tool new|import|seal|remove|unlink|link|enable|disable|update|set-origin (update with --set-origin too), qargi skill accept|unaccept
     (they record which skills the owner accepts, in <packs>/accepted.json), qargi discover
-    install, qargi packs apply|seed|link|unlink|member-skills, qargi project link|unlink (they link the project's skills, agents and memory into the
+    install, qargi packs apply|seed|link|unlink|member-skills|render|load (render writes a render directory, load the verified copies of the packs in
+    the state; lib/packs.sh refuses both in a member run too), qargi project link|unlink (they link the project's skills, agents and memory into the
     checkout and the runtime's memory directory, which changes what a session loads) and qargi import (it restores the pack library; also through lib/transfer.py).
-    Read-only verbs (list, show, check, effective, search, render, export) stay allowed. The verb is found after wrappers, inside `sh|bash -c STRING` and
+    Read-only verbs (list, show, check, effective, search, manifest, export) stay allowed. The verb is found after wrappers, inside `sh|bash -c STRING` and
     `eval STRING`, in the program a shell reads on its standard input (below), inside $(...) and backticks, and when the script is named directly or sourced (packs.sh, discover.py, and the scripts the shell
     verbs call: env_apply.py is env apply in any use (qargi env plan and apply run the project's dry-run and bootstrap commands: project code; env.py is env,
     found like linker.py, so env show stays open), jsonplan.py (the --json wrapper) is the verb it is given, packs_link.py is packs link|unlink and project_link.py is project link|unlink in any use, packs_audit.py store is skill accept|unaccept, marshal_handoff.py is marshal handoff,
@@ -7441,7 +7442,8 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
     if (area, verb) in LEAD_VERBS or area == "task":
         return ("qargi %s%s is the lead's (it prepares, verifies or removes runs and agents, or dispatches work, with the lead's credentials and its own record) and is not "
                 "available to an agent; report what you need in your task output" % (area, " " + verb if verb else ""))
-    if (area in ("skill", "tool") and verb in SKILL_VERBS) or (area, verb) in (("packs", "member-skills"), ("discover", "install"), ("packs", "apply"), ("packs", "seed"), ("packs", "link"), ("packs", "unlink"), ("local", "run")) \
+    if (area in ("skill", "tool") and verb in SKILL_VERBS) or (area, verb) in (("packs", "member-skills"), ("discover", "install"), ("packs", "apply"), ("packs", "seed"), ("packs", "link"), ("packs", "unlink"),
+                                                                     ("packs", "render"), ("packs", "load"), ("local", "run")) \
             or (area == "import" and name in ("qargi", "transfer.py")) or (area == "cloud" and verb in ("set", "unset", "login")) or area == "upgrade":
         if area == "upgrade":
             return "qargi upgrade changes the installed tool and its skills and is not available to an agent"
@@ -7449,6 +7451,9 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
             return "qargi cloud %s changes which cloud workspace a project uses and is not available to an agent" % verb
         if area == "local":
             return "qargi local run starts the runtime's command for the lead, with the environment it names, and is not available to an agent"
+        if area == "packs" and verb in ("render", "load"):
+            return ("qargi packs %s writes the packs a role gets (%s) and is not available to an agent"
+                    % (verb, "a render directory" if verb == "render" else "their verified copies in the state"))
         return "%s changes a skill and is not available to an agent" % ("qargi import" if area == "import" else "qargi %s %s" % (area, verb))
     return None
 
