@@ -29,8 +29,8 @@ A medium pack is a directory: medium.json (lib/medium-schema.json), spec.schema.
 schema subset below), rubrics/ID/{rubric.md, judge-prompt.md, anchors/*.json}, checks/ (optional executables, each a declared check) and
 review/template. Anything else in it is refused. The schema subset (for medium.json and for spec.schema.json): type, enum, const, pattern,
 required, properties, additionalProperties (false or a schema), items, minItems, maxItems, uniqueItems, minLength, maxLength, minimum, maximum,
-a local $ref to #/$defs, and the annotations $schema, $id, title, description and $comment; any other keyword is refused, so a schema never
-says more than this validator reads."""
+a local $ref to #/$defs (beside which only $defs and annotations may stand), and the annotations $schema, $id, title, description and
+$comment; any other keyword is refused, so a schema never says more than this validator reads."""
 import hashlib
 import json
 import os
@@ -146,6 +146,10 @@ def schema_problems(s, root, where="", depth=0):
     if not isinstance(s, dict):
         return ["%s: a schema is a JSON object" % (where or "the schema")]
     at = where or "the schema"
+    beside = sorted(set(s) - {"$ref", "$defs"} - SCHEMA_NOTES) if "$ref" in s else []
+    if beside:                                    # resolve() would let them replace the referenced schema's own, so a check could only weaken
+        out.append("%s: %s beside $ref: a schema with $ref holds only $defs and annotations (%s), as this validator reads one schema there, not two"
+                   % (at, ", ".join(esc(k) for k in beside), ", ".join(sorted(SCHEMA_NOTES))))
     for k, v in s.items():
         if k in SCHEMA_NOTES:
             if k != "$schema" and k != "$id" and not isinstance(v, str):

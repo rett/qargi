@@ -253,6 +253,12 @@ refused check-params "a reading level that gates with no bounds" "mj '.evidence.
 refused check-name "the reserved name schema" "mj '.evidence.checks[0].name = \"schema\"'"
 refused spec-schema "a keyword the validator does not read" "jq '.properties.title.oneOf = []' spec.schema.json > s.tmp && mv s.tmp spec.schema.json"
 refused spec-schema "a missing spec schema" "rm spec.schema.json"
+refused spec-schema "a validation keyword beside \$ref, which would replace the one it refers to" \
+  "jq '.[\"\$defs\"].title = {type: \"string\", minLength: 5} | .properties.title = {\"\$ref\": \"#/\$defs/title\", minLength: 2}' spec.schema.json > s.tmp && mv s.tmp spec.schema.json"
+d=$T/refnote/tale; mkdir -p "$T/refnote"; cp -r "$FX/tale" "$d"
+jq '.["$defs"].title = {type: "string", minLength: 1} | .properties.title = {"$ref": "#/$defs/title", description: "the title of the tale"}' "$FX/tale/spec.schema.json" > "$d/spec.schema.json"
+run "$DA" medium lint "$d"
+{ [ "$RC" = 0 ] && has '^medium lint: ok$'; } && ok "an annotation beside \$ref is allowed" || { no "annotation beside \$ref (rc=$RC)"; shown; }
 refused spec-path "an egress field the spec does not have" "mj '.egress.allowed = [\"pages[].secret_notes\"]'"
 refused review-template "a review template with markup" "printf '<script>x</script>\n' >> review/template"
 refused review-template "a review template that loads an address" "printf 'see https://example.invalid/\n' >> review/template"
