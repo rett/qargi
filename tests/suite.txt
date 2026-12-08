@@ -167,6 +167,8 @@ full | par | 480 | 160 | bash tests/test_medium.sh | lib/medium.py lib/medium_ju
 full | par | 300 | 36 | bash tests/test_packs_update.sh | lib/packs*.sh lib/packs*.py lib/refusals.json
 fast | par | 300 | 21 | bash tests/test_packs_manifest.sh | lib/packs.sh lib/packs_manifest.py lib/packs_check.py lib/kinds/qargi-pack-manifest.json lib/commands.py
 fast | par | 300 | 6 | bash tests/test_registry_entry.sh | lib/packs.sh lib/packs_txn.py lib/research.py lib/research_fetch.py lib/discover.py lib/tool_lint.py lib/refusals.json
+# The artifact store (lib/artifact.py, qargi artifact): 100 checks measured 42s alone in a member run on a loaded host (not the reference machine); budget ceil(42 * 1.1) = 47s.
+full | par | 300 | 47 | bash tests/test_artifact.sh | lib/artifact.py lib/kinds/qargi-artifact-*.json lib/medium.py lib/medium-schema.json lib/guard.py lib/commands.py lib/packs_manifest.py lib/history.py bin/qargi tests/fixtures/media/tale/*
 full | par | 300 | 40 | bash tests/test_run_draft.sh | lib/packs*.sh lib/packs*.py lib/tool_lint.py lib/attempts.py lib/review.sh lib/local.sh lib/skill_meta.py lib/refusals.json
 full | par | 300 | 3 | python3 tests/test_skill_frontmatter.py | packs/skills/*/SKILL.md skills/*/SKILL.md lib/skill_meta.py packs/skill-rules.json
 fast | par | 300 | 4 | python3 tests/test_skill_meta.py | lib/skill_meta.py packs/skill-rules.json packs/skills/*/SKILL.md skills/*/SKILL.md tests/fixtures/skill-meta/* tests/test_skill_meta.py

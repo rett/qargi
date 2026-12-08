@@ -285,6 +285,7 @@ COORD_ALLOWED = {
     "provider": "list show check addenda notes model", "noticed": "list", "team": "brief check contract", "memory": "lint get tiers check",
     "canon": "check plan audit", "credential": "check", "discover": "sources search recommend show", "lead": "usage compact-check status",
     "supervise": "status hooks", "local": "list prepare run verify clean", "review": "check", "plan": "show",
+    "artifact": "check",
 }
 LABEL = "lead-1:coord:alpha:1"
 sys.path.insert(0, ROOT + "/lib")

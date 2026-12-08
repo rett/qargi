@@ -618,6 +618,9 @@ def lint(root, name=None):
         out.append(finding("render-needs-generator", "medium.json", "mode render needs generator_needs: what the trusted side's generator must offer"))
     if mode == "patch" and "generator_needs" in medium:
         out.append(finding("patch-has-generator", "medium.json", "mode patch produces text through the patch chain and names no generator; generator_needs goes with mode render"))
+    for k, b in sorted(((medium.get("generator_needs") or {}).get("constraints") or {}).items()):     # the bounds qargi artifact check --medium reads
+        if b["min"] > b["max"]:
+            out.append(finding("schema", "medium.json", "generator_needs.constraints.%s: min %d is above max %d" % (k, b["min"], b["max"])))
     # spec.schema.json
     spec_root = None
     if "spec.schema.json" not in files:

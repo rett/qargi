@@ -149,7 +149,7 @@ HOTFIX_OPT = opt("--hotfix", "a hotfix: branch from master, finish into master a
 GROUPS = [
     ("Set up", ["project", "methodology", "cloud", "agent", "role", "provider", "provision", "env", "doctor", "instances", "skill", "tool", "packs", "medium", "discover", "capability"]),
     ("Run a task", ["feature", "marshal", "release", "branch", "changelog", "upstream", "backlog", "flow", "history", "suite", "campaign", "ref", "start", "send", "status", "report", "noticed", "plan", "watch", "collect", "stop", "close", "mark", "track", "local", "supervise"]),
-    ("Review and apply", ["review", "team"]),
+    ("Review and apply", ["review", "team", "artifact"]),
     ("Memory", ["memory", "canon"]),
     ("Lead and credentials", ["lead", "credential", "hook"]),
     ("Export and import", ["export", "import"]),
@@ -2682,6 +2682,62 @@ COMMANDS["medium"] = {
     },
 }
 
+# The artifact store (lib/artifact.py): the bytes of a medium's binary items on the lead's side, a text pointer in git for each
+COMMANDS["artifact"] = {
+    "summary": "The lead's store of a medium's binary items, and the check of a pointer to one",
+    "desc": ("A binary item of a medium (an image in this stage) never goes into git or into a patch. A small text pointer does, at PATH.pointer.json "
+             "(kind qargi-artifact-pointer: the item's path, sha256, size, media type, the production record's sha256 or null, and the digests it was derived "
+             "from), and goes through the patch chain unchanged; the bytes live in the lead's store, STATE/artifacts (mode 700), as "
+             "sha256/AB/REST (mode 400), found by their sha256, so an item you keep outlives the run it came from and its cleanup. import, show and list are "
+             "the lead's; check is open to a member, which checks there only the form of a pointer of its own clone and never reads the store: the lead runs "
+             "qargi artifact check on the pointer, at verify or after review apply. The words are checked and not checked: an item of the store is not "
+             "judged and not accepted by any verb here. No verb deletes an object (retention is a later stage). The page is "
+             "docs/skills-tools-and-memory/artifacts.md."),
+    "scripts": ["artifact.py"],
+    "verbs": {
+        "import": verb("Import a file into the artifact store by its content, and record the import in the index (the lead's)", [("FILE", "file")],
+                       [opt("--media-type", "what the bytes are: image/png, image/jpeg or image/webp (each with a size bound of 32 MiB); the bytes must parse as it", "T"),
+                        opt("--from-run", "the run the file came from, recorded in the index (a run id, or its directory, of which the name is kept)", "RUN"),
+                        opt("--production-record", "the sha256 of the record of how the item was made, recorded in the index", "SHA256")],
+                       desc=("FILE is read once by descriptor: no symbolic link anywhere in its path, a regular file of one name (a link, a FIFO, a device and a "
+                             "file with a second name are refused before a byte is read), at most the bound of its media type, and the descriptor must still be "
+                             "the entry lstat judged and unchanged by the read. The bytes read are parsed as the media type (the checks of qargi artifact check), "
+                             "hashed and kept: written to a temporary file in the store, fsynced, mode 400, and linked into place in one step, which never "
+                             "replaces a file. An object already there is read again and must hash to its name (stored: present); it is never written over. "
+                             "Each import, a present one too, appends one line to STATE/artifacts/index.jsonl (time, sha256, size, media type, width, height, "
+                             "run, production record, new or present) by one write under an flock, O_APPEND, fsynced; a damaged index gets nothing and no "
+                             "object is stored. It prints stored or present with the sha256, then the fields of the pointer to commit. Exit 0, 1 when the "
+                             "file or the store refuses it, 2 on a usage error or in a member's run."),
+                       examples=["qargi artifact import out/page-1.png --media-type image/png --from-run qargi.Ab12Cd"]),
+        "check": verb("Check a pointer file: its form and name, and in the lead's session the object in the store, its size and its format (read only)",
+                      [("POINTER_FILE", "file")],
+                      [opt("--medium", "also check the pointer's media type against the medium's media_types and the image's width and height against the "
+                                       "bounds of the medium's generator_needs.constraints (the medium must be approved, as for qargi medium check)", "NAME"),
+                       opt("--json", "print one document of kind qargi-artifact-check (qargi help json qargi-artifact-check) and nothing else on standard output; the exit status is the same")],
+                      desc=("The pointer file is read by descriptor as import reads a file (at most 64 KiB) and checked in order: pointer (the form of kind "
+                            "qargi-artifact-pointer, exactly its fields, a size within its media type's bound), name (the file is the item's path with "
+                            ".pointer.json added), store (the object of that sha256 is in STATE/artifacts and hashes to it), size, and format (the bytes parse "
+                            "as the media type with the standard library: PNG signature, IHDR first with valid fields and every chunk's CRC, IDAT, IEND last; "
+                            "JPEG SOI, the segments, one SOF with its width and height, the scan, EOI last; WebP RIFF and its size, WEBP, chunks that fill the "
+                            "file, VP8, VP8L or VP8X with its dimensions). The width and height are reported. The last line says checked when every check passed, "
+                            "else not checked, then judged: no and accepted: no. In a member's run the store is never read: the pointer must be a file of the "
+                            "run's own clone (else exit 2), store, size and format are not-run, the state is not checked, and the exit status is 0 when the "
+                            "pointer's form and name pass; the lead runs the check on the pointer itself. Exit 0 when checked, 1 when not, 2 on a usage error."),
+                      examples=["qargi artifact check images/page-1.png.pointer.json", "qargi artifact check images/page-1.png.pointer.json --medium storybook --json"]),
+        "show": verb("Show one object of the artifact store: its size, media type, dimensions, whether it still hashes to its name, and its imports (the lead's; reads only)",
+                     [("DIGEST", "none")],
+                     desc=("DIGEST is the object's full sha256. The object is read by descriptor and hashed again; the index lines that name it are listed, oldest "
+                           "first. Exit 0 when the object is there and hashes to its name, 1 when it is missing, changed or unknown, 2 on a usage error or in a "
+                           "member's run. It writes nothing."),
+                     examples=["qargi artifact show DIGEST"]),
+        "list": verb("List the objects of the artifact store, by the index (the lead's; reads only)", [],
+                     desc=("One line per object, in the order of its first import: sha256, size, media type, width x height, the time of the first import, the "
+                           "number of imports, the run, and MISSING when the object is gone from the store. A damaged index is reported (exit 1, the line and "
+                           "why) and nothing is listed. It writes nothing; a member's run is refused (exit 2)."),
+                     examples=["qargi artifact list"]),
+    },
+}
+
 # The coordinator label (QARGI_ACTOR): a session that carries a valid one is of coordinator class. It may run the verbs listed here and no other: a
 # verb that is not listed is the lead's, and so is every verb added later until it is listed (tests/test_gates.py, ActorVerbTable, checks that each name here is a
 # verb, and lists what is allowed). The label is attribution, not an identity: it grants nothing, it only narrows (lib/help.py actor_gate decides, once, in
@@ -2699,6 +2755,7 @@ for _area, _names, _words in (
     ("backlog", "", "graph list"), ("flow", "", "plan"), ("history", "", ""), ("suite", "", "status"), ("release", "", "plan status"), ("doctor", "", ""), ("env", "", "show check"),
     ("instances", "", "list show"), ("skill", "", "list show effective check lint"), ("tool", "", "list show effective check lint"), ("packs", "", "check outdated manifest"), ("medium", "", "list show check lint"),
     ("capability", "", "list show"),
+    ("artifact", "", "check"),
     ("status", "", ""), ("report", "", ""), ("watch", "", ""), ("methodology", "", "list show check files deployment"),
     ("cloud", "", "list show check"), ("provider", "", "list show check addenda notes model"), ("noticed", "", "list"),
     ("team", "", "brief check contract"), ("memory", "", "lint get tiers check"), ("canon", "", "check plan audit"),

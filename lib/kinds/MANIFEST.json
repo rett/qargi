@@ -2,6 +2,20 @@
  "manifest": 1,
  "kinds": [
   {
+   "kind": "qargi-artifact-check",
+   "status": "draft",
+   "schema": 1,
+   "sha256": "071f3a2667e3a13909a519e595b2e47b337c5135038c105dc9e0d5bd98a8e9ac",
+   "frozen": {}
+  },
+  {
+   "kind": "qargi-artifact-pointer",
+   "status": "draft",
+   "schema": 1,
+   "sha256": "a5626fff8a2c75f044c6804f497968a3b648c5ab8ece5b093ac0455b0c078497",
+   "frozen": {}
+  },
+  {
    "kind": "qargi-capability",
    "status": "draft",
    "schema": 1,
