@@ -3,7 +3,8 @@
 # copied to a temporary directory with fixture media (tests/fixtures/media) and their baseline manifest, seeded with qargi packs seed, so the
 # shipped text is under the test's control. Covers: a valid pack, each refusal of the validator, a good spec passing every check and each bad one
 # failing the right check (the shipped storybook too, section 9), the output never using the word a code check earns, the guard allowing the read verbs and refusing any other, and no
-# state change from the read verbs. Offline, hermetic.
+# state change from the read verbs. Section 10: the judge (medium judge, judge-record, judged), with the answer of a fake judge written into a prepared
+# read-only run (no model is called): judged pass, block and uncalibrated, each refused answer, the member refused and the append-only judge log. Offline, hermetic.
 # Run: bash tests/test_medium.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -19,7 +20,7 @@ JK="python3 -I $ROOT/lib/jsonkind.py"
 
 # The tool under test: a copy of bin, lib and VERSION, with the fixture media and their manifest.
 mkdir -p "$T/tool/packs/media"
-cp -r bin lib VERSION "$T/tool/"
+cp -r bin lib VERSION roles contract "$T/tool/"   # roles and contract: a judge's run is prepared from the copy (section 10)
 cp packs/skill-rules.json "$T/tool/packs/"
 cp -r "$FX/tale" "$FX/tale-exec" "$T/tool/packs/media/"
 # tale-escape: the executable check of tale-exec made to write outside its scratch (a file of the test's own directory, by its absolute path):
@@ -290,6 +291,9 @@ refused judge-anchors "a judge with anchors of one verdict only" "rm rubrics/fit
 refused judge-anchors "an anchor the spec schema refuses" "jq '.item.extra = 1' rubrics/fit/anchors/bad.json > a.tmp && mv a.tmp rubrics/fit/anchors/bad.json"
 refused judge-rubric "a judge with no judge prompt" "rm rubrics/fit/judge-prompt.md"
 refused judge-rubric "a rubric no judge names" "cp -r rubrics/fit rubrics/other"
+refused schema "a judge with no criteria" "mj 'del(.evidence.judges[0].criteria)'"
+refused schema "a judge with a criterion that is no field name" "mj '.evidence.judges[0].criteria = [\"Fit level\"]'"
+refused judge-rubric "a criterion the judge prompt never names" "mj '.evidence.judges[0].criteria += [\"style\"]'"
 refused credential-field "a credential-looking field" "mj '.produce.api_key = \"x\"'"
 refused credential-field "a vault binding" "mj '.vault_ids = [\"vlt_0123456789\"]'"
 refused credential-field "a credential-looking field in the spec schema" "jq '.properties.token = {type: \"string\"}' spec.schema.json > s.tmp && mv s.tmp spec.schema.json"
@@ -388,14 +392,17 @@ QARGI_ACTOR=lead-1:coord:alpha:1 "$DA" medium list >/dev/null 2>&1 && ok "a coor
 QARGI_ACTOR=lead-1:coord:alpha:1 "$DA" medium check tale "$GOOD" >/dev/null 2>&1 && ok "and medium check" || no "coordinator medium check"
 guard() { jq -nc --arg c "$1" '{tool_name:"Bash", tool_input:{command:$c}, cwd:"/"}' | "$DA" __guard >/dev/null 2>&1; }
 g=1; for c in "qargi medium list" "qargi medium show tale" "qargi medium check tale book.json" "qargi medium check tale book.json --json" "qargi medium lint .qargi-drafts/media/tale" \
-              "python3 -I lib/medium.py check tale book.json"; do
+              "python3 -I lib/medium.py check tale book.json" "python3 -I $T/tool/lib/medium.py check tale book.json" "python3 medium.py judge-record x"; do
   guard "$c" || { g=0; no "the guard refused: $c"; }; done
 [ "$g" = 1 ] && ok "the guard allows the read verbs of qargi medium"
 g=1; for c in "qargi medium import ./tale" "qargi medium seal tale" "qargi medium link tale --scope user" "qargi medium unlink tale --scope user" "qargi medium remove tale" \
-              "qargi medium update tale" "qargi packs seed" "qargi packs seed --install" "v=seal; qargi medium \$v tale" "echo seal | xargs qargi medium"; do
+              "qargi medium update tale" "qargi packs seed" "qargi packs seed --install" "v=seal; qargi medium \$v tale" "echo seal | xargs qargi medium" \
+              "qargi medium judge tale book.json --rubric fit --scratch $T/x" "qargi medium judge-record $T/x/qargi.abc" "qargi medium judged tale" \
+              "python3 -I $T/tool/lib/medium.py judge-record $T/x/qargi.abc" "echo judged | xargs qargi medium"; do
   guard "$c" && { g=0; no "the guard allowed: $c"; }; done
-[ "$g" = 1 ] && ok "the guard refuses every other medium verb, a built one, and packs seed"
+[ "$g" = 1 ] && ok "the guard refuses every other medium verb, a built one, packs seed, and the judge's verbs (judge, judge-record, judged), by name or through lib/medium.py"
 guard "printf x > $LIB/media/tale/medium.json" && no "the guard allowed a write into a library medium" || ok "the guard refuses a write into a medium of the library"
+guard "printf x >> $T/s/media/judge/judged.jsonl" && no "the guard allowed a write into the judge log" || ok "the guard refuses a write into the lead's judge log (STATE/media)"
 
 # --- 9. the shipped storybook (packs/media/storybook): a valid pack, seeded with the baseline; a good book is checked and each bad one fails the check it breaks
 SB=$ROOT/packs/media/storybook
@@ -462,5 +469,122 @@ jq '.pages[0].text = "Pip and Juno contemplated extraordinarily complicated mete
 run "$QA" medium check storybook "$T/book-hard.json" --json
 { [ "$RC" = 0 ] && jq -e '.checked and (.checks[] | select(.name=="reading-level") | .result=="report" and (.gate|not))' <<<"$OUT" >/dev/null; } \
   && ok "a harder text raises the reported reading level and gates nothing" || { no "reading level report (rc=$RC)"; echo "$OUT" | head; }
+
+# --- 10. the judge: a read-only review run prepared from a brief, the answer of a fake judge (no model is called), and the lead's append-only judge log
+fresh; "$DA" packs seed --install >/dev/null 2>&1
+export QARGI_RUN_TMP=$T/rt; mkdir -p "$T/rt" "$T/scr"
+R=$T/repo; git init -q -b main "$R"; echo "# notes" > "$R/README.md"; git -C "$R" add -A; git -C "$R" -c user.name=t -c user.email=t@example.net commit -qm init
+jq -n --arg p "$R" '{schema:1, project:"tproj", repo:{url:"https://github.com/example/tproj", path:$p, long_lived:["main"]}, models:{provider:{local:"claude-code", cloud:"claude-platform"}}}' \
+  > "$T/c/projects/tproj.json"
+JPATH=$T/tool/bin:$PATH        # the DONE of a judge's run, qargi review check ../out, names qargi, which prepare finds on PATH
+JLOG=$T/s/media/judge/judged.jsonl
+judge() { run env PATH="$JPATH" "$DA" medium judge "$@"; }
+jrun() { sed -n 's/^RUN=//p' <<<"$OUT"; }
+key() { cat "$T/s/media/judge/pending/$(basename "$1").json"; }
+answer() { # RUN JQ [JQ-ARGS...]: the report of a fake judge, its one json block made by JQ from the key of the brief, and the manifest beside it
+  local r=$1 doc; shift
+  doc=$(key "$r" | jq "$@") || return 1
+  printf '# Findings\n\n```json\n%s\n```\n\n# Checked\n\nthe items of this brief\n\nverdict: accept\n' "$doc" > "$r/out/report.md"
+  printf '{"status":"DONE","commits":[],"artifacts":[{"path":"report.md","kind":"report"}]}\n' > "$r/out/manifest.json"
+}
+# each anchor gets its expected verdict and the candidate $c (a pass scores 4, a block 2, each with a quote of the tale's title); $wrong turns the pass anchor's verdict
+HONEST='def v: if .role == "anchor" then (if .expect == "pass" and $wrong == "yes" then "block" else .expect end) else $c end;
+  def s(x): if x == "pass" then 4 else 2 end;
+  {items: [.items[] | v as $v | {id, scores: {fit: s($v)}, verdict: $v, evidence: [{criterion: "fit", quote: .item.title}]}]}'
+honest() { answer "$1" --arg c "$2" --arg wrong "${3:-no}" "$HONEST"; }
+records() { [ -f "$JLOG" ] && wc -l < "$JLOG" || echo 0; }
+SPECSHA=$(sha256sum < "$GOOD" | cut -c1-64)
+
+judge tale "$GOOD" --rubric fit --scratch "$T/scr" --repo "$R"
+J1=$(jrun)
+{ [ "$RC" = 0 ] && [ -d "$J1" ] && has '^judge brief: medium tale 0\.1\.0, rubric fit@[0-9a-f]{12}, 3 items under neutral ids \(2 anchors and the candidate' \
+  && has "^then: qargi medium judge-record $J1\$" && noword; } && ok "medium judge prepares a run and prints RUN, the pins and how to start and record it" || { no "judge (rc=$RC)"; shown; }
+TASKB=$(sed -n '/^TASK:$/,/^DONE: /p' "$J1/task.md")
+{ grep -q '^ROLE: review (class read-only)$' "$J1/task.md" && grep -q '^DONE: qargi review check \.\./out$' "$J1/task.md" && [ "$(cat "$J1/class")" = read-only ]; } \
+  && ok "the judge's run is a read-only review whose DONE is qargi review check ../out" || no "task block of the judge: $(head -3 "$J1/task.md")"
+{ grep -q '^### item-1$' <<<"$TASKB" && grep -q '^### item-3$' <<<"$TASKB" && grep -q 'on the one criterion fit' <<<"$TASKB" && grep -q '^# Fit$' <<<"$TASKB" \
+  && ! grep -Eqi 'anchor|expect|candidate|good\.json|bad\.json|producer' <<<"$TASKB"; } \
+  && ok "the brief holds the rubric, the judge prompt and three items under neutral ids, with no label and nothing of the producer" || { no "brief"; echo "$TASKB" | head -30; }
+{ [ "$(key "$J1" | jq -S -c '[.items[] | select(.role=="candidate") | .item]')" = "$(jq -S -c '[.]' "$GOOD")" ] && [ "$(key "$J1" | jq -r .spec.sha256)" = "$SPECSHA" ] \
+  && key "$J1" | jq -e '(.seed|type)=="number" and ([.items[].role] | sort) == ["anchor","anchor","candidate"]' >/dev/null \
+  && [ "$(stat -c %a "$T/s/media/judge/pending/$(basename "$J1").json")" = 600 ] && [ "$(stat -c %a "$T/s/media")" = 700 ]; } \
+  && ok "the key of the brief (the candidate's spec, its sha256, the seed, which id is an anchor) stays in the lead's state, mode 600" || { no "key of the brief"; key "$J1" | head -20; }
+
+honest "$J1" pass
+run "$DA" review check "$J1"
+{ [ "$RC" = 0 ] && has 'OK report-only'; } && ok "the fake judge's report passes the run's DONE, qargi review check, unchanged" || { no "review check of the judge's report (rc=$RC)"; shown; }
+run "$DA" medium judge-record "$J1"
+{ [ "$RC" = 0 ] && has '^judged: pass \(anchors 2/2\) rubric fit@[0-9a-f]{12} model ' && has 'reported: unknown' && has 'never accepts one' && noword && [ "$(records)" = 1 ] \
+  && [ "$(stat -c %a "$JLOG")" = 600 ]; } && ok "judge-record of an answer that passes every anchor and the candidate prints judged: pass and appends one record" || { no "record pass (rc=$RC)"; shown; }
+cp "$JLOG" "$T/log1"
+run "$DA" medium judge-record "$J1"
+{ [ "$RC" = 1 ] && has 'recorded once' && cmp -s "$JLOG" "$T/log1"; } && ok "a run is recorded once: a second judge-record appends nothing" || { no "second record (rc=$RC)"; shown; }
+
+judge tale "$GOOD" --rubric fit --scratch "$T/scr" --repo "$R" --producer claude-code
+J2=$(jrun); honest "$J2" block
+run "$DA" medium judge-record "$J2" --json
+DOC=$OUT
+{ [ "$RC" = 0 ] && $JK validate qargi-medium-judge - <<<"$DOC" 2>"$T/v" && jq -e --arg s "$SPECSHA" --argjson seed "$(key "$J2" | jq .seed)" \
+    --arg p "$(sha256sum < "$LIB/media/tale/rubrics/fit/judge-prompt.md" | cut -c1-64)" --arg c "$(jq -r .sha256 "$LIB/media/tale/.pack.json")" \
+    '.judged=="block" and .counts and .accepted==false and .candidate.verdict=="block" and .candidate.score==2 and .anchors.agreed==2 and .anchors.total==2
+     and .spec.sha256==$s and .rubric.prompt_sha256==$p and .medium.content==$c and .order.seed==$seed and (.order.ids|length)==3
+     and .judge.runtime=="claude-code" and .judge.family=="claude" and .judge.model_reported=="unknown" and .judge.profile=="review"
+     and .producer=={runtime:"claude-code",family:"claude"} and .independence=="same-family"' <<<"$DOC" >/dev/null; } \
+  && ok "--json prints a valid qargi-medium-judge record: judged block, pinned to the pack, the prompt, the spec and the seed, same-family with the producer" \
+  || { no "record block --json (rc=$RC)"; cat "$T/v"; echo "$DOC" | head -40; }
+
+judge tale "$GOOD" --rubric fit --scratch "$T/scr" --repo "$R" --producer codex
+J3=$(jrun); honest "$J3" pass yes
+run "$DA" medium judge-record "$J3"
+{ [ "$RC" = 0 ] && has '^judged: uncalibrated \(anchors 1/2\) rubric fit@' && has 'expected pass, judged block  \(wrong\)' && has 'does not count' && has 'independence different-family' && noword; } \
+  && ok "an anchor judged wrong leaves the record uncalibrated: the candidate's pass counts for nothing" || { no "record uncalibrated (rc=$RC)"; shown; }
+[ "$(tail -n 1 "$JLOG" | jq -r '.judged + " " + (.counts|tostring) + " " + .candidate.verdict')" = "uncalibrated false pass" ] && ok "the record keeps the candidate's verdict and says it does not count" || no "uncalibrated record: $(tail -n 1 "$JLOG")"
+
+# answers outside the closed schema are refused, and nothing is recorded
+judge tale "$GOOD" --rubric fit --scratch "$T/scr" --repo "$R"
+J4=$(jrun); n=$(records); cp "$JLOG" "$T/log3"
+refusedanswer() { # RULE WHAT JQ-OF-THE-HONEST-ANSWER: the answer HONEST makes for a passing candidate, changed by the program, is refused with RULE
+  answer "$J4" --arg c pass --arg wrong no "$HONEST | $3"
+  run "$DA" medium judge-record "$J4"
+  { [ "$RC" = 1 ] && has "refused \[medium-judge-answer\] medium judge-record: the judge's answer in run $(basename "$J4") breaks $1; nothing was recorded" && [ "$(records)" = "$n" ] && noword; } \
+    && ok "an answer with $2 is refused ($1) and nothing is recorded" || { no "answer with $2 (rc=$RC)"; shown; }
+}
+refusedanswer quote "a quote that is not in its item" '.items[0].evidence[0].quote = "A line this tale never had."'
+refusedanswer schema "an extra field" '.items[0].comment = "a fine tale"'
+refusedanswer schema "an extra field at the top" '.summary = "all fine"'
+refusedanswer schema "a score off the scale" '.items[1].scores.fit = 9'
+refusedanswer schema "a criterion the rubric does not have" '.items[1].scores.style = 4'
+refusedanswer verdict "a verdict that does not follow from its score" '.items[2].verdict = (if .items[2].verdict == "pass" then "block" else "pass" end)'
+refusedanswer evidence "a low score without a quote" '.items[0].evidence = []'
+refusedanswer items "an item missing" '.items = .items[1:]'
+refusedanswer items "an item answered twice" '.items[2] = (.items[1])'
+printf '# Findings\n\nThe tale passes: it is excellent.\n\nverdict: accept\n' > "$J4/out/report.md"
+run "$DA" medium judge-record "$J4"
+{ [ "$RC" = 1 ] && has 'holds 0 fenced blocks marked json' && has 'breaks document' && ! has 'excellent' && [ "$(records)" = "$n" ]; } \
+  && ok "free text is never a verdict: a report with no json block is refused (document) and its text is not shown" || { no "free text (rc=$RC)"; shown; }
+cmp -s "$T/log3" "$JLOG" && ok "a refused answer leaves the judge log as it was" || no "the judge log changed on a refusal"
+cmp -s "$T/log1" <(head -n 1 "$JLOG") && ok "the judge log is append-only: the first record is byte for byte what it was" || no "the first record changed"
+
+# the lead's verbs, refused to a member; a spec the schema refuses is never judged
+mkdir -p "$T/scr2"
+run env QARGI_MEMBER_RUN="$J4" PATH="$JPATH" "$DA" medium judge tale "$GOOD" --rubric fit --scratch "$T/scr2" --repo "$R"
+{ [ "$RC" = 2 ] && has "is the lead's" && [ -z "$(ls "$T/scr2")" ]; } && ok "a member's run is refused medium judge, and nothing is prepared" || { no "member judge (rc=$RC)"; shown; }
+answer "$J4" --arg c pass --arg wrong no "$HONEST"
+run env QARGI_MEMBER_RUN="$J4" "$DA" medium judge-record "$J4"
+{ [ "$RC" = 2 ] && has "is the lead's" && [ "$(records)" = "$n" ]; } && ok "a member's run is refused medium judge-record, and nothing is recorded" || { no "member judge-record (rc=$RC)"; shown; }
+judge tale "$T/bad-schema.json" --rubric fit --scratch "$T/scr2" --repo "$R"
+{ [ "$RC" = 1 ] && has 'is not judged' && [ -z "$(ls "$T/scr2")" ]; } && ok "a spec that fails the schema step is not judged, and no run is prepared" || { no "judge of a bad spec (rc=$RC)"; shown; }
+judge tale "$GOOD" --rubric nosuch --scratch "$T/scr2" --repo "$R"
+{ [ "$RC" = 1 ] && has 'has no judge of rubric nosuch' && [ -z "$(ls "$T/scr2")" ]; } && ok "a rubric the medium does not judge with is refused" || { no "unknown rubric (rc=$RC)"; shown; }
+
+# judged lists the records
+run "$DA" medium judged tale
+{ [ "$RC" = 0 ] && has '^TIME +RUBRIC +SPEC +JUDGED +ANCHORS +MODEL +INDEPENDENCE +RUN$' && [ "$(grep -cE ' fit@[0-9a-f]{12} ' <<<"$OUT")" = 3 ] \
+  && has ' pass +2/2 ' && has ' block +2/2 ' && has ' uncalibrated +1/2 ' && noword; } && ok "medium judged lists every record of the medium" || { no "judged (rc=$RC)"; shown; }
+run "$DA" medium judged tale "${SPECSHA:0:8}"
+{ [ "$RC" = 0 ] && [ "$(grep -cE ' fit@' <<<"$OUT")" = 3 ]; } && ok "and of one spec, by a prefix of its sha256" || { no "judged by sha (rc=$RC)"; shown; }
+run "$DA" medium judged tale 0000
+{ [ "$RC" = 0 ] && has '^no judge records of medium tale and spec 0000'; } && ok "a prefix no record has lists nothing" || { no "judged none (rc=$RC)"; shown; }
+! grep -rqi verified "$T/s/media" && ok "no judge record or key uses the word a code check earns" || no "the judge's state says verified"
 
 [ "$fail" = 0 ] && echo "all ok" || { echo "FAILED"; exit 1; }

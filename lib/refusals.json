@@ -1459,7 +1459,7 @@
       "message": "{verb}: the medium pack {name} breaks {rule} in {file}",
       "next": {"lead": "read the findings with qargi medium lint DIR --name {name} (or qargi medium show {name}), fix the pack where it is made, then seed or seal it again", "host": "read the findings with qargi medium lint DIR --name {name} (or qargi medium show {name}), fix the pack where it is made, then seed or seal it again"},
       "sites": [
-        {"verbs": ["medium lint", "medium check"], "text": "qargi: refused [medium-invalid] VERB: the medium pack NAME breaks RULE in FILE"}
+        {"verbs": ["medium lint", "medium check", "medium judge"], "text": "qargi: refused [medium-invalid] VERB: the medium pack NAME breaks RULE in FILE"}
       ]
     },
     "medium-unapproved": {
@@ -1472,7 +1472,7 @@
       "message": "{verb}: the medium pack {name} is {approval}: its content is not the content its record approves; nothing was run",
       "next": {"lead": "see what changed with qargi medium show {name}; a shipped medium comes back with qargi packs seed (a plan, then the owner's go-ahead)", "host": "see what changed with qargi medium show {name}; a shipped medium comes back with qargi packs seed (a plan, then the owner's go-ahead)"},
       "sites": [
-        {"verbs": ["medium check"], "text": "qargi: refused [medium-unapproved] VERB: the medium pack NAME is APPROVAL: its content is not the content its record approves; nothing was run"}
+        {"verbs": ["medium check", "medium judge"], "text": "qargi: refused [medium-unapproved] VERB: the medium pack NAME is APPROVAL: its content is not the content its record approves; nothing was run"}
       ]
     },
     "medium-member-exec": {
@@ -1486,6 +1486,19 @@
       "next": {"lead": "a member reports the spec file in its task output; the lead checks it from its own session, where qargi medium check {name} SPEC_FILE reads the lead's library", "host": "a member reports the spec file in its task output; the lead checks it from its own session, where qargi medium check {name} SPEC_FILE reads the lead's library"},
       "sites": [
         {"verbs": ["medium check"], "text": "qargi: refused [medium-member-exec] VERB: the medium pack NAME declares an executable check, and a member's run checks no such medium; nothing was run"}
+      ]
+    },
+    "medium-judge-answer": {
+      "rule": "A judge's answer is one JSON document of the closed schema, quoting only its items",
+      "why": "a judge is advice, and only an answer qargi can read whole counts: free text is never a verdict, a field outside the schema is a promise nobody checks, and a quote that is not in its item is evidence the judge made up",
+      "class": "packs",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "run": "name", "rule": "label"},
+      "message": "{verb}: the judge's answer in run {run} breaks {rule}; nothing was recorded",
+      "next": {"lead": "read the line above the refusal for what broke the rule; prepare the judge again with qargi medium judge (a new run) rather than edit the answer", "host": "read the line above the refusal for what broke the rule; prepare the judge again with qargi medium judge (a new run) rather than edit the answer"},
+      "sites": [
+        {"verbs": ["medium judge-record"], "text": "qargi: refused [medium-judge-answer] VERB: the judge's answer in run RUN breaks RULE; nothing was recorded"}
       ]
     },
     "tool-unlisted-unattended": {

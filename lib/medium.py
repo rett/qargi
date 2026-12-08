@@ -17,12 +17,15 @@ and the one validator of the format. Standard library only.
   medium.py lint DIR [--name NAME]       the validator on one pack directory (a draft, or a pack before it is shipped): exit 0 when it breaks no
                                          rule, 1 when it does (the refusal medium-invalid for the first finding), 2 on a usage error
 
+  medium.py judge | judge-record | judged  the judge of a medium (lib/medium_judge.py): the lead prepares a read-only review run that scores a spec
+                                         against a rubric, records its answer in the lead's judge log, and lists the records
+
 The states an item of a medium reaches are three and never merged (docs/skills-tools-and-memory/media.md): checked (a mechanical check ran and its
 exit status decided), judged (a pinned judge scored it against a pinned rubric; it may block an item, never accept it) and accepted (the owner's
-own decision). This stage has checks only: no judge runs and no verb records an acceptance, so a document says judged false and accepted false.
-The word that the lead's re-run of a code check earns is not used for a medium.
+own decision). `check` decides checked alone, so its document says judged false and accepted false; a judge's record is kept apart (medium_judge.py),
+and no verb records an acceptance yet. The word that the lead's re-run of a code check earns is not used for a medium.
 
-Every verb reads and writes nothing of the library, the state or a project: `check` copies the pack into a private temporary directory, binds the
+The verbs list, show, check and lint read and write nothing of the library, the state or a project: `check` copies the pack into a private temporary directory, binds the
 copy to the pack's approval (the content hash lib/packs_check.py computes, the executable files included), runs the checks from the copy and
 removes it. A pack that is not approved, or whose content moved from its approval, is refused (medium-unapproved) before anything runs. A medium
 pack enters the library through `qargi packs seed` (the shipped ones); import, seal and link of a medium are a later stage.
@@ -685,7 +688,10 @@ def lint(root, name=None):
             out.append(finding("judge-rubric", base, "%s: the rubric directory is missing" % where))
             continue
         text_of(files, base + "rubric.md", out, "judge-rubric")
-        text_of(files, base + "judge-prompt.md", out, "judge-rubric")
+        prompt = text_of(files, base + "judge-prompt.md", out, "judge-rubric")
+        for c in j["criteria"] if prompt is not None else []:      # a criterion is a field of the judge's answer: the prompt names it by that word
+            if not re.search(r"(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])" % re.escape(c), prompt):
+                out.append(finding("judge-rubric", base + "judge-prompt.md", "%s: the judge prompt never names the criterion %s, which the judge's answer scores" % (where, c)))
         verdicts = {"pass": 0, "block": 0}
         for rel in sorted(r for r in files if r.startswith(base + "anchors/")):
             a, why = load_json(files[rel][0], rel)
@@ -1119,7 +1125,7 @@ def cmd_show(args):
         print("  %-20s %-6s %s" % ("schema", "gate", "built in: the spec matches spec.schema.json (always first)"))
         for c in ev["checks"]:
             print(esc("  %-20s %-6s %s" % (c["name"], "gate" if gates(c) else "report", describe_check(c))))
-        print("judges (data only in this stage: no judge runs; a judge may block an item, never accept it):")
+        print("judges (qargi medium judge runs one as a read-only review; a judge may block an item, never accept it):")
         if not ev["judges"]:
             print("  none")
         for j in ev["judges"]:
@@ -1130,8 +1136,9 @@ def cmd_show(args):
                     a, _ = load_json(raw, rel)
                     if isinstance(a, dict) and a.get("expect") in counts:
                         counts[a["expect"]] += 1
-            print("  %-20s scale %d to %d, blocks below %d, anchors %d pass and %d block, anchor pass rate %d%%, independence %s"
-                  % (j["rubric"], j["scale"][0], j["scale"][1], j["blocks_below"], counts["pass"], counts["block"], j["anchors_pass_rate"], j["independence"]))
+            print("  %-20s scale %d to %d, blocks below %d, anchors %d pass and %d block, anchor pass rate %d%%, independence %s, criteria %s"
+                  % (j["rubric"], j["scale"][0], j["scale"][1], j["blocks_below"], counts["pass"], counts["block"], j["anchors_pass_rate"], j["independence"],
+                     ", ".join(j["criteria"])))
         pv = ev["provenance"]
         print("provenance: embedded %s, sidecar %s, signature %s; hashes %s" % (pv["embedded"], pv["sidecar"], pv["signature"], ev["hashes"]))
         rv = m["review"]
@@ -1143,7 +1150,7 @@ def cmd_show(args):
         rt = m["rights"]
         print(esc("rights: terms %s, dated %s; recorded per item: %s; consent required for: %s" % (rt["terms_ref"] or "none", rt["terms_date"] or "none",
                                                                                               ", ".join(rt["record"]) or "nothing", ", ".join(rt["consent_required_for"]) or "nothing")))
-        print("states: checked (qargi medium check), judged (a later stage), accepted (the owner's decision, a later stage)")
+        print("states: checked (qargi medium check), judged (qargi medium judge, then judge-record; qargi medium judged lists them), accepted (the owner's decision, a later stage)")
     return 0
 
 
@@ -1293,7 +1300,7 @@ def cmd_check(args):
             for x in r["findings"]:
                 print(esc("  %s: %s" % (x["where"], x["text"])))
         failed = sum(1 for r in results if r["gate"] and r["result"] != "pass")
-        print("state: %s; judged: no (no judge runs in this stage); accepted: no (the owner's decision)"
+        print("state: %s; judged: no (a judge's record is apart from the checks: qargi medium judged NAME); accepted: no (the owner's decision)"
               % ("checked" if checked else "not checked (%d of %d gating checks did not pass)" % (failed, sum(1 for r in results if r["gate"]))))
         return 0 if checked else 1
     finally:
@@ -1308,14 +1315,19 @@ def c_formula(m, name):
 
 
 VERBS = {"list": cmd_list, "show": cmd_show, "check": cmd_check, "lint": cmd_lint}
+JUDGE_VERBS = ("judge", "judge-record", "judged")      # lib/medium_judge.py
 
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
-    if not argv or argv[0] not in VERBS:
-        sys.stderr.write("usage: qargi medium list | show NAME | check NAME SPEC_FILE [--json] | lint DIR [--name NAME]\n")
+    if not argv or (argv[0] not in VERBS and argv[0] not in JUDGE_VERBS):
+        sys.stderr.write("usage: qargi medium list | show NAME | check NAME SPEC_FILE [--json] | lint DIR [--name NAME] | judge NAME SPEC_FILE --rubric ID --scratch DIR "
+                         "| judge-record RUN [--json] | judged NAME [SPEC_SHA]\n")
         return 2
     try:
+        if argv[0] in JUDGE_VERBS:
+            import medium_judge
+            return medium_judge.VERBS[argv[0]](argv[1:])
         return VERBS[argv[0]](argv[1:])
     except Usage as e:
         sys.stderr.write("qargi: %s\n" % e)

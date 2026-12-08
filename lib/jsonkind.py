@@ -85,6 +85,7 @@ WRITE_TARGETS = {
     "capability-record": "$QARGI_STATE/capabilities/PROJECT.jsonl (mode 600, in a directory of mode 700, written whole beside itself and renamed over) and its lock file $QARGI_STATE/capabilities/.PROJECT.lock",
     "noticed-events": "a disposition line appended to $QARGI_STATE/events.jsonl, the events of the noticed notes",
     "research-cache": "$QARGI_STATE/research/cache/ (the typed values of each page fetched) and the request log $QARGI_STATE/research/fetch.log, mode 600 in directories of mode 700",
+    "judge-log": "one line appended to $QARGI_STATE/media/judge/judged.jsonl, the lead's judge log (mode 600, in directories of mode 700)",
 }
 
 # Every rule a finding can name, with its sentence. The first group is the rules of a document (R-J1 to R-J6 and section 5.2 of the design),

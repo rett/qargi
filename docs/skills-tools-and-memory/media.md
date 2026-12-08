@@ -2,7 +2,7 @@
 
 qargi governs code through one chain: a member returns patches, the lead re-runs the check itself, merges into a feature, runs the whole suite and releases with your approval. A **medium** is a kind of output beside code, such as the text and spec of a storybook. It is an added attribute of a task, and the code chain stays exactly as it is: a medium never changes how `local verify`, `review check`, `review apply`, a feature or a release work.
 
-A **medium pack** describes one medium as data: how it is produced, which evidence decides it, how you review it and what may leave the machine. This page describes the format, its validator and the read-only verbs of the first stage. In this stage a medium is text that goes through the patch chain unchanged (mode `patch`): there is no generator call, no spend, no binary file and no judge run yet.
+A **medium pack** describes one medium as data: how it is produced, which evidence decides it, how you review it and what may leave the machine. This page describes the format, its validator, the read-only verbs and the judge of the first stage. In this stage a medium is text that goes through the patch chain unchanged (mode `patch`): there is no generator call, no spend and no binary file yet, and a judge runs as a read-only review that you start.
 
 - [The three states](#the-three-states)
 - [The pack](#the-pack)
@@ -10,6 +10,7 @@ A **medium pack** describes one medium as data: how it is produced, which eviden
 - [The checks](#the-checks)
 - [What a pack can never do](#what-a-pack-can-never-do)
 - [The verbs](#the-verbs)
+- [Judges](#judges)
 - [The storybook medium](#the-storybook-medium)
 - [What comes later](#what-comes-later)
 
@@ -20,10 +21,10 @@ An item of a medium reaches three states, each bound to the exact bytes it was d
 | State | What it means | Who decides |
 |---|---|---|
 | **checked** | every mechanical check that gates ran and its exit status said pass | the check (`qargi medium check`) |
-| **judged** | a pinned judge scored the item against a pinned rubric; a score below the medium's threshold blocks the item from reaching you | a judge, which may block an item and never accept it (a later stage) |
+| **judged** | a pinned judge scored the item against a pinned rubric; a score below the medium's threshold blocks the item from reaching you | a judge, which may block an item and never accept it (`qargi medium judge`, then `judge-record`) |
 | **accepted** | you accept the item, by plan token and your own words, over the list of its hashes | you, and only you (a later stage) |
 
-The word that the lead's re-run of a code check earns is not used for a medium: a medium's output is checked, judged or accepted, and qargi says which. `qargi medium check` prints `state: checked` or `state: not checked`, then `judged: no` and `accepted: no`; its document has the three as separate fields.
+The word that the lead's re-run of a code check earns is not used for a medium: a medium's output is checked, judged or accepted, and qargi says which. `qargi medium check` prints `state: checked` or `state: not checked`, then `judged: no` and `accepted: no`; its document has the three as separate fields. A judge's record is kept apart, and says `judged: pass`, `judged: block` or `judged: uncalibrated` ([Judges](#judges)).
 
 ## The pack
 
@@ -56,13 +57,13 @@ Unknown fields are refused at every level.
 | `media_types` | the media types the medium produces (`application/json`) |
 | `produce` | `mode` (`patch`: the output is text through the patch chain; `render`: a spec rendered on the trusted side, a later stage), `modality` (`text`, `image`, `audio`), `requires_skills` (pack names), `roles` (of `build`, `write`, `review`, `test`) and `spec`, the file name of the production spec |
 | `generator_needs` | with mode `render` only, and required there: the modality, the `unit` the trusted side counts (`calls`, `images`, `characters`, `seconds`) and `constraints`, an empty object in this stage, which defines no constraint and refuses any field in it; never a model, a price or a cap |
-| `evidence` | `hashes` (`sha256`), `checks` (below), `provenance` (`embedded` `preserve` or `none`, `sidecar` `required` or `none`, `signature` `off` or `ssh`), `previews` and `judges`: each with its `rubric`, `scale` (low and high), `anchors_pass_rate` (the share of anchors, in percent, the judge must reproduce before its scores count), `independence` and `blocks_below` |
+| `evidence` | `hashes` (`sha256`), `checks` (below), `provenance` (`embedded` `preserve` or `none`, `sidecar` `required` or `none`, `signature` `off` or `ssh`), `previews` and `judges`: each with its `rubric`, `criteria` (the names of what the judge scores, each on the scale, as the judge prompt names them), `scale` (low and high), `anchors_pass_rate` (the share of anchors, in percent, the judge must reproduce before its scores count; `judge-record` counts a score only when every anchor got its verdict), `independence` and `blocks_below` |
 | `review` | the spec `fields` you see, the `decisions` you can make (`accept`, `reject`, `redo`) and `template` (`review/template`) |
 | `acceptance` | `by` is always `owner`; `grain` (`single` or `set`) and `requires`, the states an item reaches before you are asked |
 | `egress` | `allowed`, the spec fields that may leave the machine in a later stage, and `everything_else: stays` |
 | `rights` | `terms_ref` and `terms_date` (the generator's terms and their date, null while there is none), `record` (what is recorded per item) and `consent_required_for` (`voice-reference`, `likeness`) |
 
-A judge needs a rubric directory with `rubric.md`, `judge-prompt.md` and anchors of both verdicts, at least one `pass` and one `block`, each of whose items the spec schema accepts. A rubric no judge names is refused. In this stage the rubric and its anchors are data: no judge runs.
+A judge needs a rubric directory with `rubric.md`, `judge-prompt.md` and anchors of both verdicts, at least one `pass` and one `block`, each of whose items the spec schema accepts, and a judge prompt that names each of its criteria by the word `criteria` gives it. A rubric no judge names is refused.
 
 ## The checks
 
@@ -93,12 +94,28 @@ The refusal of a pack that breaks a rule is `medium-invalid`, with the rule: `sc
 
 ## The verbs
 
-Every verb reads and changes nothing: no file of the library, the state or a project is written, and `check` removes its temporary directory. A member and a coordinator may run them; a member's guard refuses any other `medium` verb, and the pack library is protected from a member's writes as it is for skills.
+`list`, `show`, `check` and `lint` read and change nothing: no file of the library, the state or a project is written, and `check` removes its temporary directory. A member and a coordinator may run them; a member's guard refuses any other `medium` verb, the judge's verbs (below) among them, and the pack library is protected from a member's writes as it is for skills.
 
 - `qargi medium list`: each medium of the library with its version, mode, approval and description; a pack that breaks a rule shows its approval, `invalid` and its count of findings, and none of its fields.
 - `qargi medium show NAME`: what the medium produces, each check and whether it gates, the judges with their anchors, review, acceptance, egress, rights and the approval; a pack that breaks a rule shows its approval and each finding, none of its fields, and exits 1. Neither verb prints a field of a pack that breaks a rule: its declaration is not the format, and a field may hold a value the secret scan flags. No finding, of these verbs, of `lint` or of the schema check, quotes a value or a key the secret scan flags.
 - `qargi medium check NAME SPEC_FILE [--json]`: the checks above. Exit 0 when the spec is checked, 1 when it is not or the pack is refused. `--json` prints the document of kind `qargi-medium-check` ([JSON output](../reference/json-output.md#the-checks-of-a-medium)).
 - `qargi medium lint DIR [--name NAME]`: the validator on a pack directory before it is shipped or seeded; `FAIL FILE [RULE] text` per finding, then `medium lint: ok` or `fail`.
+
+## Judges
+
+A judge is advice. It scores one spec against one rubric of the medium and its result is **judged**, never checked and never accepted: a judge may block an item (a score below the rubric's `blocks_below`), and it can never accept one. Acceptance is yours. Three verbs are yours as the lead; a member's guard refuses them, and the verbs refuse a member's run themselves (exit 2).
+
+- `qargi medium judge NAME SPEC_FILE --rubric ID --scratch DIR [--profile P] [--repo DIR] [--base BRANCH] [--producer RUNTIME]` prepares the judge. The spec is read as `check` reads it and must pass the schema step: a spec the schema refuses is never judged. The rubric, its judge prompt and its anchors are read from a private copy of the approved pack (`medium-unapproved` and `medium-invalid` as for `check`). The verb writes the **brief**: the rubric, the judge prompt, the anchors and the candidate, shuffled by a recorded seed and named `item-1`, `item-2` and so on, without labels, so the judge cannot tell an anchor from the candidate, and the closed answer schema. It prepares a read-only review run with the brief as its task, through `qargi local prepare --role review` and the DONE check `qargi review check ../out`, from the stored project's repository (`--repo`, default the work tree you are in; `--base`, default the project's `roles.review.base`, else its first long-lived branch). The key of the brief (which id is an anchor and the verdict it expects, the items, the hashes and the seed) stays in your state, `STATE/media/judge/pending/RUN.json`, which the run never gets. It prints `RUN=`, the pins, how to start the run (`qargi local run RUN` for a command runtime, or the task block as for any review), and the next verb.
+- `qargi medium judge-record RUN [--json]` records the answer: see below. `--json` prints the record, kind `qargi-medium-judge` ([JSON output](../reference/json-output.md#the-record-of-a-judge)).
+- `qargi medium judged NAME [SPEC_SHA]` lists the records of the medium, oldest first, of one spec when `SPEC_SHA` (a hex prefix of its sha256) is given: when, the rubric and its hash, the spec, the result, the anchors that got their verdict, the model asked for, the independence and the run. It only reads.
+
+**Independence.** The judge gets the frozen bytes of the spec, the rubric, the judge prompt and the anchors, and nothing of how the spec was made: no transcript, no self-report and no score of the producer. Its run's clone is the project's base branch, as for any review. The guard is a barrier, not a sandbox: a judge running as your user could still read files of your host, so the brief tells it to judge each item from its text alone.
+
+**The answer.** The judge writes its report as any review (`# Findings`, `# Checked`, a last line `verdict: accept`, which here only says the report is complete) with one fenced block marked `json` that holds one document, `{"items": [...]}`, and nothing else; its final message ends with the same document. Each item has exactly `id`, `scores` (one whole number on the scale for each criterion), `verdict` (`pass`, or `block` when its lowest score is below `blocks_below`) and `evidence` (for each criterion scored below the top of the scale, at least one `{"criterion", "quote"}`, the quote copied from a text of that item). `judge-record` reads `RUN/out/report.md` and refuses the answer, with `medium-judge-answer` and the rule it breaks, and records nothing, when the report holds no json block or more than one (`document`), when a field is outside the schema or missing, a score is off the scale or a criterion unknown (`schema`), when an item of the brief is missing or answered twice (`items`), when a verdict does not follow from the lowest score (`verdict`), when a low score has no quote (`evidence`), or when a quote is not text of its item (`quote`). Free text is never shown as a verdict. A refused answer is not repaired: prepare the judge again.
+
+**Anchors.** A score counts only when every anchor got its expected verdict. Then the result is the candidate's verdict, `judged: pass` or `judged: block`; otherwise it is `judged: uncalibrated` and the candidate's score counts for nothing, neither pass nor block.
+
+**The record.** `judge-record` appends one record to `STATE/media/judge/judged.jsonl`, the judge log: one line written by one write on a descriptor opened with `O_APPEND` under a lock on the file, and synced, as the history is written. A line is never rewritten and a run is recorded once. The record pins the profile, the runtime and its family, the model asked for and the model the runtime reported (`unknown`: no runtime reports the model that answered yet), the hash of the rubric's directory in the approved pack, the hash of the judge prompt, the spec's sha256, the seed and order of the items, and the sha256 of the brief and of the report. It says `independence: different-family` or `same-family` when `--producer` named the runtime that produced the spec, else `unknown`; in this stage that is recorded and never refused. The last line printed is the state: `judged: pass|block|uncalibrated (anchors N/M) rubric R@HASH model X`. A member's guard refuses a write into `STATE/media`.
 
 ## The storybook medium
 
@@ -106,9 +123,9 @@ qargi ships one medium, `storybook` (`packs/media/storybook`): a picture book fo
 
 - **The spec** (`spec.schema.json`): `title`; `audience.age_band` (`0-2`, `3-5`, `6-8` or `9-12`); `names`, which must be `fictional`: every name in the book is invented, and a book that names a real person is not this medium, because its text would leave the machine under an egress rule only you can give; `characters`, each with a `name` and a `description`; and `pages`, each with its `text`, the `illustration_brief` of its picture and its `narration_text`.
 - **The checks**: 2 to 16 pages (`page-count`); 1 to 60 words of text on each page (`words-per-page`); the narration of each page says the words of its text, case and punctuation aside (`narration`, rule `normalized`); the reading level of the text, reported and never a gate (`reading-level`); each character named in the book and spelled as the sheet spells it, in the text, the briefs and the narration (`character-names`); and no control, bidirectional or invisible formatting character, a newline included (`plain-text`).
-- **The judge** (data only in this stage): the rubric `age-fit-continuity` scores age fit and continuity from 1 to 5, and a book scored below 3 is blocked. Its anchors are two books a judge must pass and two it must block: one whose words are far beyond its age band, and one whose fox becomes a bear. Both of these pass every mechanical check, which is why a judge is needed and why its scores count only once it reproduces the anchors.
+- **The judge**: the rubric `age-fit-continuity` scores the criteria `age_fit` and `continuity` from 1 to 5, and a book scored below 3 is blocked (`qargi medium judge storybook book.json --rubric age-fit-continuity --scratch DIR`). Its anchors are two books a judge must pass and two it must block: one whose words are far beyond its age band, and one whose fox becomes a bear. Both of these pass every mechanical check, which is why a judge is needed and why its scores count only once it reproduces the anchors.
 - **Review, acceptance, egress and rights**: you see the title, the age band, the characters and every page; you accept the book as a set, once it is checked and judged; only the illustration briefs and the narration may leave the machine in a later stage, everything else stays; each item records the generator's terms and their date (none yet), and a reference voice or a likeness needs a consent record.
 
 ## What comes later
 
-The later stages are each a task of their own, and none changes the code chain: the import, seal and link of a medium; images and voice with a content-addressed store and a small pointer file in git for each binary; a render on the lead's side with a unit cap in your approved plan and a ledger; a judge run with a pinned model and the anchors proved first; a review page and acceptance by your token over the hashes.
+The later stages are each a task of their own, and none changes the code chain: the import, seal and link of a medium; images and voice with a content-addressed store and a small pointer file in git for each binary; a render on the lead's side with a unit cap in your approved plan and a ledger; a judge whose runtime reports the model that answered; a review page and acceptance by your token over the hashes.

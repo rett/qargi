@@ -18,7 +18,7 @@
     "provenance": {"embedded": "none", "sidecar": "none", "signature": "off"},
     "previews": [],
     "judges": [
-      {"rubric": "age-fit-continuity", "scale": [1, 5], "anchors_pass_rate": 100, "independence": "different-family-or-recorded", "blocks_below": 3}
+      {"rubric": "age-fit-continuity", "criteria": ["age_fit", "continuity"], "scale": [1, 5], "anchors_pass_rate": 100, "independence": "different-family-or-recorded", "blocks_below": 3}
     ]
   },
   "review": {

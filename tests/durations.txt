@@ -45,7 +45,7 @@
 61 python3 tests/test_provider_adapter.py
 39 python3 tests/test_tierplan.py
 71 bash tests/test_packs_seed.sh
-34 bash tests/test_medium.sh
+51 bash tests/test_medium.sh
 32 bash tests/test_packs_update.sh
 8 python3 tests/test_packs_check.py
 2 python3 tests/test_packs_mcp.py
