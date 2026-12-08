@@ -194,6 +194,12 @@
         }
       }
     },
+    "instruction_budget": {
+      "files": ["AGENTS.override.md", "AGENTS.md"],
+      "max_bytes": 32768,
+      "config_key": "project_doc_max_bytes",
+      "note": "codex-cli 0.174.0, codex debug prompt-input and codex exec --strict-config with a scratch CODEX_HOME and HOME (offline, no sign-in): the checkout's AGENTS.md is cut at project_doc_max_bytes, which is 32768 bytes when the configuration does not set it (a 50000-byte file lost its last line, and kept it with project_doc_max_bytes = 70000 in the config.toml of the CODEX_HOME); --strict-config knows the key and refuses a misspelt one and a text value (expected usize); an AGENTS.override.md in the same directory is read in place of AGENTS.md; the instruction files of the directories below the root count against the same budget, which qargi does not measure (a run's working directory is the clone's root)"
+    },
     "reads": {"confined": false, "exposes": ["~/.codex"], "note": "sessions, history, sign-in"},
     "hidden_paths": {
       "prefixes": ["/dev"],

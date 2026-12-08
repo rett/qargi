@@ -150,6 +150,18 @@
                 }
               }
             },
+            "instruction_budget": {
+              "description": "mode command only, with run_config: how many bytes of a project's instruction file the runtime reads: the tail of a longer file never reaches the member, and nothing says so. files: the instruction file names in the order the runtime prefers them; the first one that exists in the clone's root is the file (a runtime may read an override file in place of the usual one). max_bytes: the budget the runtime has when nothing sets it (a whole number from 1 to 262144). config_key: the key at the root of the run's configuration file (dispatch.run_config) that sets the budget; the baseline must not set it. qargi local prepare prints a warning, and writes it in the task block's notes, when the clone's file is longer than the budget; it never raises the budget: the project answer models.instruction_budget.RUNTIME (bytes, at most 262144) does, by writing config_key into each run's file. Absent or null: the runtime's budget is not known to qargi.",
+              "type": ["object", "null"],
+              "additionalProperties": false,
+              "required": ["files", "max_bytes", "config_key"],
+              "properties": {
+                "files": {"type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$"}},
+                "max_bytes": {"type": "integer", "minimum": 1, "maximum": 262144},
+                "config_key": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"},
+                "note": {"type": "string", "minLength": 1, "description": "what the budget is known from and what it leaves out"}
+              }
+            },
             "hidden_paths": {
               "description": "mode command only: the places the runtime's sandbox hides from the member's commands, so a run there would leave the member without its clone or its contract (a sandbox that mounts a /dev of its own hides everything under /dev/shm). prefixes: absolute, normalised paths other than /. shown: per class (read-only, write), the run paths the sandbox shows anyway, such as the directories it binds in as writable (clone, contract, git, out, tmp). note: why. A run path the member of the class works with (CLONE, CONTRACT and GIT, and for a write run OUT and TMP too; the task block reaches it in the prompt) whose path or real path lies under a prefix, and that its class does not show, refuses the run: qargi local prepare before it makes anything, qargi local run before it starts anything (exit 2), naming the path, the prefix and the fix. Absent or null: the sandbox hides no place a run uses.",
               "type": ["object", "null"],
