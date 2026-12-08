@@ -22,6 +22,9 @@ FX=$ROOT/tests/fixtures/media
 
 copy_tool "$ROOT" "$T/tool"
 DA=$T/tool/bin/qargi
+# The verbs run from the test's own directory: a checkout inside a run directory (a member's clone) would make every call a member's run, which
+# section 9 makes on purpose and nothing else should
+cd "$T" || exit 1
 fresh() { rm -rf "$T/c" "$T/s"; export QARGI_CONF=$T/c QARGI_STATE=$T/s; mkdir -p "$T/c/projects" "$T/s"; STORE=$T/s/artifacts; }
 run() { OUT=$("$@" 2>&1); RC=$?; }
 has() { grep -Eq -- "$1" <<<"$OUT"; }
