@@ -161,7 +161,9 @@ full | par | 300 | 37 | bash tests/test_taskblock.sh | lib/local.sh lib/done_wor
 fast | par | 300 | 2 | bash tests/test_cred.sh | lib/cred.sh
 full | par | 480 | 107 | bash tests/test_packs.sh | lib/packs.sh
 full | par | 300 | 79 | bash tests/test_packs_seed.sh | lib/packs*.sh lib/packs*.py packs/baseline.json packs/skills/*/SKILL.md packs/media/*
-full | par | 300 | 120 | bash tests/test_medium.sh | lib/medium.py lib/medium_judge.py lib/medium-schema.json lib/packs.sh lib/packs_check.py lib/packs_txn.py lib/guard.py lib/commands.py lib/refusals.json lib/kinds/qargi-medium-check.json lib/kinds/qargi-medium-judge.json lib/history.py lib/local.sh lib/review_check.py bin/qargi packs/baseline.json packs/media/* tests/fixtures/media/* lib/medium_task.py
+# The medium test verifies each judge's run whose answer judge-record reads (a verified run's output does not change, so an answer is a run of its own)
+# and applies each medium task's series at verify: measured 133 to 160s alone on a loaded member host (91s before); budget ceil(145 * 1.1) = 160s, timeout 3 times.
+full | par | 480 | 160 | bash tests/test_medium.sh | lib/medium.py lib/medium_judge.py lib/medium-schema.json lib/packs.sh lib/packs_check.py lib/packs_txn.py lib/guard.py lib/commands.py lib/refusals.json lib/kinds/qargi-medium-check.json lib/kinds/qargi-medium-judge.json lib/history.py lib/local.sh lib/review_check.py bin/qargi packs/baseline.json packs/media/* tests/fixtures/media/* lib/medium_task.py lib/attempts.py lib/packs_manifest.py
 full | par | 300 | 36 | bash tests/test_packs_update.sh | lib/packs*.sh lib/packs*.py lib/refusals.json
 fast | par | 300 | 21 | bash tests/test_packs_manifest.sh | lib/packs.sh lib/packs_manifest.py lib/packs_check.py lib/kinds/qargi-pack-manifest.json lib/commands.py
 fast | par | 300 | 6 | bash tests/test_registry_entry.sh | lib/packs.sh lib/packs_txn.py lib/research.py lib/research_fetch.py lib/discover.py lib/tool_lint.py lib/refusals.json
