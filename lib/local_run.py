@@ -103,7 +103,13 @@ made of comes from the definition's `dispatch` (schema 2, mode `command`); nothi
                        is empty when no tool pack gives the role a tool: then nothing is written and a file of that name left there is removed.
                        It is written without following a link a member may have put in the run directory. --dry-run prints its path, the tool
                        names and the baseline (RUN_CONFIG=, RUN_CONFIG_TOOLS=, RUN_CONFIG_BASELINE=, and RUN_CONFIG_OPTIONS= with the settings of the
-                       run's options when it has any), never the servers' addresses. The run prints RUN_OPTIONS= when it has options.
+                       run's options when it has any, and RUN_CONFIG_INSTRUCTION_BUDGET=KEY=BYTES with the project's budget below), never the servers' addresses.
+                       The run prints RUN_OPTIONS= when it has options.
+  dispatch.instruction_budget {files, max_bytes, config_key}: how many bytes of the checkout's instruction file the runtime reads (provider.py
+                       instruction_budget_problems). The project answer models.instruction_budget.RUNTIME (bytes) is written at the root of the
+                       run's configuration file under config_key, and nothing is written for a project that has no such answer; it is bound in the
+                       prepared request, so a run is refused (drift) when the answer changed since prepare. The prepare of the run warns when the
+                       clone's file is longer than the budget (lib/local.sh).
   dispatch.hidden_paths {prefixes, shown, note}: the places the runtime's sandbox hides from the member's commands (a sandbox that mounts a /dev
                        of its own hides everything under /dev/shm), and, per class, the run paths it shows anyway (the places it binds in,
                        such as the writable directories of a write class). A run path the member of the class works with (provider.MEMBER_NEEDS:
@@ -1326,13 +1332,28 @@ def plan_run_config(disp, doc, run, home, project, cls, runtime, chosen=(), decl
     mcp = (doc.get("resources") or {}).get("mcp")
     base = rc.get("baseline") or None
     plan = {"in": rc["in"], "file": rc["file"], "path": os.path.join(where, rc["file"]), "data": None, "tools": [], "servers": {}, "role": None,
-            "baseline": base, "options": {n: (declared or {})[n]["set"] for n in chosen}, "note": None}
+            "baseline": base, "options": {n: (declared or {})[n]["set"] for n in chosen}, "instruction_budget": None, "note": None}
     effective = base
     if plan["options"]:
         import copy
         effective = copy.deepcopy(base)
         for add in plan["options"].values():
             apply_set(effective, add)
+    # the project's budget for the runtime's instruction file (models.instruction_budget.RUNTIME, bytes) is written at the root of the file under the key the
+    # definition names (dispatch.instruction_budget.config_key); the baseline stays the definition's own, and a project with no such answer gets the file it always had
+    ibytes = P.instruction_budget_of(P.project_answers(project) or {}).get(runtime)
+    if ibytes is not None:
+        spec = disp.get("instruction_budget")
+        why = P.instruction_budget_problems(disp)
+        if why:
+            fail("%s of %s" % (why[0], runtime))
+        if not isinstance(spec, dict):
+            plan["note"] = "models.instruction_budget.%s is set, but the definition of %s declares no instruction budget (dispatch.instruction_budget): nothing is written for it" % (runtime, runtime)
+        else:
+            import copy
+            effective = copy.deepcopy(effective) if effective else {}
+            effective[spec["config_key"]] = ibytes
+            plan["instruction_budget"] = {"key": spec["config_key"], "bytes": ibytes}
     import packs_mcp
     import packs_render
     role = registry_line(run).get("ability")
@@ -1896,6 +1917,8 @@ def dry(plan, run):
             print("RUN_CONFIG_BASELINE=" + json.dumps(rc["baseline"], sort_keys=True, separators=(",", ":")))
         if rc["options"]:                                  # what each option of the run's profile applies over the baseline
             print("RUN_CONFIG_OPTIONS=" + json.dumps(rc["options"], sort_keys=True, separators=(",", ":")))
+        if rc["instruction_budget"]:                       # the project's budget for the instruction file, written under the definition's key
+            print("RUN_CONFIG_INSTRUCTION_BUDGET=%s=%d" % (rc["instruction_budget"]["key"], rc["instruction_budget"]["bytes"]))
     print("PROMPT_VIA=" + plan["via"])
     print("PROMPT_FILE=" + plan["prompt_file"])
     print("TRANSCRIPT=" + os.path.join(run, "out", "transcript"))
@@ -3136,6 +3159,8 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
             rec["run_config"]["baseline"] = rc["baseline"]
         if rc["options"]:                                  # the names of the options applied over the baseline, only for a run that has some
             rec["run_config"]["options"] = list(rc["options"])
+        if rc["instruction_budget"]:                       # the key and the bytes the project's answer wrote
+            rec["run_config"]["instruction_budget"] = dict(rc["instruction_budget"])
     if report:
         rec["report"] = report
     if manifest:

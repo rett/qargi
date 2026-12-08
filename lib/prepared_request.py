@@ -149,6 +149,9 @@ def _prepare(project, runtime, role, cls, selector=None):
     chosen, enabled, declared = run_options(project, runtime, selection["profile"], cls, comp)
     if chosen or enabled:
         policy["run_options"] = {"enabled": enabled, "selected": chosen}
+    budget = P.instruction_budget_of(P.project_answers(project) or {}).get(runtime)
+    if budget is not None:                          # the project's instruction-file budget (models.instruction_budget.RUNTIME) binds only when set, as the options do
+        policy["instruction_budget"] = budget
     profiles = (P.project_answers(project) or {}).get("profiles")
     selected_input = {"present": isinstance(profiles, dict) and selection["profile"] in profiles,
                       "value": profiles.get(selection["profile"]) if isinstance(profiles, dict) else None}

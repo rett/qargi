@@ -295,6 +295,25 @@ if _ro is not None:
                 if _ol and _rn not in _en_o:
                     bad.append("%s: %s is not enabled for this project, so it has no options (its own runtime or one of models.extra_runtimes.local)" % (_p, _rn))
                 _ro_local[_rn] = [x for x in _ol]
+# models.instruction_budget.RUNTIME: the bytes of the checkout's instruction file a member of the runtime reads (dispatch.instruction_budget of its definition),
+# which a run writes into its configuration file; a whole number from 1 to provider.INSTRUCTION_BUDGET_MAX, for the project's own runtime or an extra one.
+# Whether the definition declares a budget changes outside the answers (a run says so in its notes), so it is not checked here
+_ib = _m.get("instruction_budget") if isinstance(_m, dict) else None
+if _ib is not None:
+    if not isinstance(_ib, dict):
+        bad.append("models.instruction_budget: an object like {RUNTIME: bytes} (set one with: qargi project set PROJECT models.instruction_budget.RUNTIME BYTES)")
+    else:
+        try: _own_b = provider.resolve_project(c, "local")[0]
+        except provider.ProviderError: _own_b = None
+        _en_b = ([_own_b] if _own_b else []) + [x for x in provider.extra_runtimes_of(c) if x != _own_b]
+        for _rn, _bv in _ib.items():
+            _p = "models.instruction_budget.%s" % _rn
+            if not (isinstance(_rn, str) and provider.NAME_RE.match(_rn)):
+                bad.append("%s: a runtime name" % _p); continue
+            if not (type(_bv) is int and 1 <= _bv <= provider.INSTRUCTION_BUDGET_MAX):
+                bad.append("%s: a whole number of bytes from 1 to %d, the bytes of the instruction file a member of %s reads" % (_p, provider.INSTRUCTION_BUDGET_MAX, _rn))
+            elif _rn not in _en_b:
+                bad.append("%s: %s is not enabled for this project (its own runtime, models.provider.local, or one of models.extra_runtimes.local)" % (_p, _rn))
 seen = set(); Ds = [d for d in Ds if not ((d["provider"], d["surface"]) in seen or seen.add((d["provider"], d["surface"])))]
 if Ds:
     _pats = [re.compile(d["model_pattern"]) for d in Ds]

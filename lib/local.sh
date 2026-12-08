@@ -1388,7 +1388,7 @@ taskblock_check() {
 
 # taskblock_write RUN ROLE CLASS REPO URL BASE BSHA TMP DONE TASKFILE SCOPE...: RUN/task.md, the sections in a fixed order: ROLE, ABILITY (the role's text), TASK,
 # DONE, PROFILE (the repository's profile, CONFIG/profiles/<repository>.md, when there is one), BASE, BASE_SHA, SCOPE (paths comma separated; none without any), then the paths,
-# SUBMODULES (the submodules checked out for the role, when there are any) and CARD: the role's card (lib/rolecard.py, with the run's real paths), what the guard and the
+# SUBMODULES (the submodules checked out for the role, when there are any), NOTES (INOTE, the warning of an instruction file longer than the runtime reads, when there is one) and CARD: the role's card (lib/rolecard.py, with the run's real paths), what the guard and the
 # verbs hold the role to, so that a member reads a limit before it is refused by it. The card is chosen by the runtime the run is prepared for (R, empty for a repository
 # in no project) and the role's class, from the runtime's definition as the project (CPJ) composes it: a read-only role whose runtime returns the member's final message as
 # the report is told so, and to write nothing (rolecard.py run-card). The card is one block with no blank line in it (the memory packet, when prepare adds one,
@@ -1408,6 +1408,7 @@ taskblock_write() {
     printf '\nBASE: %s\nBASE_SHA: %s\nSCOPE: %s\nRUN_DIR: %s\nCLONE: %s/clone\nOUT: %s/out\nTMP: %s\nGIT: %s/git\nCONTRACT: %s/contract\n' \
       "$base" "$bsha" "${sc:-none}" "$run" "$run" "$run" "$tmpd" "$run" "$run"
     [ -z "${SUBS:-}" ] || printf 'SUBMODULES: %s\n' "${SUBS#SUBMODULES=}"
+    [ -z "${INOTE:-}" ] || printf '\nNOTES:\n- %s\n' "$INOTE"
     printf '\nCARD:\n%s\n' "$card"
   } > "$out" && mv -f "$out" "$run/task.md"
 }
@@ -1642,6 +1643,13 @@ case $verb in
     git -C "$RUN/clone" rev-parse --verify -q "origin/$BASE" >/dev/null || die "no branch $BASE in the repository"
     git -C "$RUN/clone" checkout -q -b "agent/$SLUG" "origin/$BASE"
     BSHA=$(git -C "$RUN/clone" rev-parse "origin/$BASE")
+    # the instruction file of the clone against the budget of the runtime (dispatch.instruction_budget; models.instruction_budget.RUNTIME sets it for the project): a runtime
+    # reads no more of it than that, so the member never sees the tail of a longer file. One warning line says so, and the task block's NOTES section carries it (INOTE)
+    INOTE=''
+    if [ -n "$R" ]; then
+      INOTE=$(pymod provider instruction-check "$R" local "$RUN/clone" --project "$CPJ" </dev/null 2>/dev/null) || INOTE=''
+      [ -z "$INOTE" ] || echo "qargi: warning: $INOTE" >&2
+    fi
     # the submodules the role declares (roles.ROLE.tools, kind submodule) are checked out in the clone from the lead's copy of their objects,
     # offline (lib/tools.py checkout): a commit that is not on this host, or a run cloned from a URL, is a note on stderr and nothing is fetched
     SUBS='' SPROJ=$(project_of "$REPO" "$URL")

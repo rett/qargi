@@ -159,6 +159,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import sys
 import unicodedata
 from datetime import datetime
@@ -1509,6 +1510,114 @@ def output_usage_problems(out, shape=False):
     return bad
 
 
+# ---- the instruction-file budget of a runtime (dispatch.instruction_budget) -------------------------------------------------------------
+# A runtime reads a project's instruction file only up to a byte budget of its own: the tail of a longer file never reaches the member, and nothing says so.
+# A definition declares the file names, the default budget and the key of the run's configuration file that moves it; the prepare of a run warns when the
+# clone's file is longer, and the project answer models.instruction_budget.RUNTIME (bytes) writes the key into the run's file. Raising it is the project's
+# decision, so nothing raises it by itself.
+INSTRUCTION_BUDGET_KEYS = ("files", "max_bytes", "config_key", "note")
+INSTRUCTION_BUDGET_MAX = 262144          # the largest value models.instruction_budget.RUNTIME takes (bytes)
+INSTRUCTION_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}\Z")
+
+
+def instruction_budget_problems(disp, shape=True):
+    """The findings of a dispatch's instruction_budget: file names (plain, distinct), a default budget in bytes (a whole number from 1 to INSTRUCTION_BUDGET_MAX),
+    the key of the run's configuration file that sets it (a key at the root that the baseline does not already set), a runtime that qargi local run starts and
+    that has such a file (dispatch.run_config). shape: also the keys and types the schema states."""
+    ib = disp.get("instruction_budget") if isinstance(disp, dict) else None
+    if ib is None:
+        return []
+    if not isinstance(ib, dict):
+        return ["dispatch.instruction_budget: %s is not an object {files, max_bytes, config_key}" % _show(ib)] if shape else []
+    bad = []
+    files, mb, key = ib.get("files"), ib.get("max_bytes"), ib.get("config_key")
+    if shape:
+        bad += ["dispatch.instruction_budget.%s: additional property is not allowed" % k for k in ib if k not in INSTRUCTION_BUDGET_KEYS]
+        for k in ("files", "max_bytes", "config_key"):
+            if k not in ib:
+                bad.append("dispatch.instruction_budget: missing required property '%s'" % k)
+        if "note" in ib and not (isinstance(ib["note"], str) and ib["note"].strip()):
+            bad.append("dispatch.instruction_budget.note: %s is not a text" % _show(ib["note"]))
+    if "files" in ib:
+        if not isinstance(files, list) or not files:
+            bad.append("dispatch.instruction_budget.files: %s is not a non-empty list of file names" % _show(files))
+        else:
+            for f in files:
+                if not isinstance(f, str) or not HOME_LINK_NAME.match(f):
+                    bad.append("dispatch.instruction_budget.files: %s is not a plain file name (letters, digits, . _ and -, no /)" % _show(f))
+            if len({f for f in files if isinstance(f, str)}) != len(files):
+                bad.append("dispatch.instruction_budget.files: a file name is listed twice")
+    if "max_bytes" in ib and not (type(mb) is int and 1 <= mb <= INSTRUCTION_BUDGET_MAX):
+        bad.append("dispatch.instruction_budget.max_bytes: %s is not a whole number of bytes from 1 to %d" % (_show(mb), INSTRUCTION_BUDGET_MAX))
+    if "config_key" in ib and not (isinstance(key, str) and INSTRUCTION_KEY.match(key)):
+        bad.append("dispatch.instruction_budget.config_key: %s is not a configuration key (letters, digits and _, starting with a letter or _)" % _show(key))
+    if disp.get("mode") != "command":
+        bad.append("dispatch.instruction_budget: only a runtime that qargi local run starts (dispatch.mode command) has a run's configuration file to set it in")
+    rc = disp.get("run_config")
+    if not isinstance(rc, dict) or not rc.get("file"):
+        bad.append("dispatch.instruction_budget: needs dispatch.run_config, the file of the run that config_key is written to")
+    elif isinstance(key, str) and isinstance(rc.get("baseline"), dict) and key in rc["baseline"]:
+        bad.append("dispatch.instruction_budget.config_key: %s is already set by dispatch.run_config.baseline; the project answer sets it, so the baseline must not" % _show(key))
+    return bad
+
+
+def instruction_budget_of(answers):
+    """{runtime: bytes} of models.instruction_budget of the answers: the budget the project chose for each runtime's instruction file (qargi project set PROJECT
+    models.instruction_budget.RUNTIME BYTES). {} when the answer is absent or not an object; a value that is not a whole number from 1 to INSTRUCTION_BUDGET_MAX is
+    left out (the validation of the answers refuses it)."""
+    models = answers.get("models") if isinstance(answers, dict) else None
+    ib = models.get("instruction_budget") if isinstance(models, dict) else None
+    return {k: v for k, v in ib.items() if isinstance(k, str) and type(v) is int and 1 <= v <= INSTRUCTION_BUDGET_MAX} if isinstance(ib, dict) else {}
+
+
+def instruction_file(spec, root):
+    """(name, size): the first of the declared file names that is a regular file in the directory ROOT (a runtime reads the first it finds there in place of the
+    others) and its size in bytes; None when there is none. A link is not followed."""
+    for name in spec["files"]:
+        try:
+            st = os.lstat(os.path.join(root, name))
+        except OSError:
+            continue
+        if stat.S_ISREG(st.st_mode):
+            return name, st.st_size
+    return None
+
+
+def instruction_warning(runtime, spec, root, answer=None):
+    """The one-line warning when the instruction file in ROOT is longer than the budget a member of RUNTIME reads, else None. The budget is the project's answer
+    (answer, bytes) when it has one, else the definition's default; the line names the file, its size and the budget, and says what is lost."""
+    found = instruction_file(spec, root)
+    budget = answer if answer is not None else spec["max_bytes"]
+    if found is None or found[1] <= budget:
+        return None
+    name, size = found
+    source = "set by models.instruction_budget.%s" % runtime if answer is not None else "the default of %s" % runtime
+    return ("%s is %d bytes and the instruction budget of a member of %s is %d bytes (%s): the last %d bytes of it never reach the member "
+            "(raising the budget is the project's decision: qargi project set PROJECT models.instruction_budget.%s BYTES, at most %d)"
+            % (name, size, runtime, budget, source, size - budget, runtime, INSTRUCTION_BUDGET_MAX))
+
+
+def cmd_instruction_check(args):
+    """instruction-check NAME SURFACE CLONE [--project P]: print the warning line (instruction_warning) when the instruction file in CLONE is longer than the budget
+    of the runtime, as the project composes it and as its answers set it, and nothing when it is not, or the runtime declares no budget; exit 0 either way. The
+    prepare of a run asks it once the clone is made."""
+    project = None
+    if len(args) == 5 and args[3] == "--project":
+        project, args = args[4], args[:3]
+    if len(args) != 3 or args[1] not in SURFACES:
+        print("usage: qargi provider instruction-check NAME local|cloud CLONE [--project P]", file=sys.stderr)
+        return 2
+    name, surface, clone = args
+    disp = compose(name, surface, project)["definition"].get("dispatch")
+    spec = disp.get("instruction_budget") if isinstance(disp, dict) else None
+    if not isinstance(spec, dict) or instruction_budget_problems(disp):
+        return 0
+    line = instruction_warning(name, spec, clone, instruction_budget_of(project_answers(project) or {}).get(name))
+    if line:
+        print(line)
+    return 0
+
+
 # ---- the places a runtime's sandbox hides from its member (dispatch.hidden_paths) --------------------------------------------------------
 # The run paths of a task block that a member works with, by class: a read-only member reads its clone and its contract and runs git through
 # its wrapper; a write member also writes OUT and makes its temporary directories in TMP. The task file is not among them: the task block
@@ -1757,6 +1866,7 @@ def validate2(d, name=None):
         out += [("fail", m) for m in output_usage_problems(disp.get("output"))]
         out += [("fail", m) for m in run_config_problems(disp, d.get("resources"), shape=False)]
         out += [("fail", m) for m in hidden_paths_problems(disp, shape=False)]
+        out += [("fail", m) for m in instruction_budget_problems(disp, shape=False)]
         out += [("fail", m) for m in _reads_problems(disp)]
     notes = d.get("notes")
     if d.get("surface") == "local" and isinstance(disp, dict) and disp.get("mode") == "in-session" and not (isinstance(notes, dict) and "spawn" in notes):
@@ -3959,6 +4069,8 @@ def main(argv):
             return cmd_hidden_paths(rest)
         if verb == "hides":
             return cmd_hides(rest)
+        if verb == "instruction-check":
+            return cmd_instruction_check(rest)
         if verb == "notes":
             return cmd_notes(rest)
         if verb == "option-info":
