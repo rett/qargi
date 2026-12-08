@@ -19,6 +19,7 @@ CAPABILITY_KINDS = ("qargi-capability", "qargi-capability-list", "qargi-research
                     "qargi-checkout-inventory")      # drafts of 0.3.21, registered ahead of the verbs that print them; fixtures come with a pin
 VERB_KINDS = ("qargi-discover-search", "qargi-discover-entry", "qargi-discover-recommend", "qargi-capability-transition", "qargi-capability-brief",
               "qargi-pack-manifest")      # drafts of 0.3.22: the --json of discover search|show|recommend, of the capability verbs and of packs manifest
+MEDIA_KINDS = ("qargi-medium-check", "qargi-medium-judge")      # drafts of the media feature: the --json of medium check and the record of medium judge-record
 MAX_NEST = J.MAX_DEPTH
 RULE_NAMES = list(J.RULES)
 DOC_RULES = RULE_NAMES[:RULE_NAMES.index("registry-not-object")]
@@ -550,7 +551,7 @@ class RegistryFormat(Tmp):
         self.assertEqual(list(r["writes"].values()), ["emitter"])
         self.assertEqual(J.WRITE_TARGETS and list(J.WRITE_TARGETS), ["marshal-record", "refs-cache", "observation-cache", "acceptance-marks", "audit-log", "named-file",
                                                                        "handoff-stamp", "qargi-setup", "temp-file", "capability-record", "noticed-events",
-                                                                       "research-cache"])
+                                                                       "research-cache", "judge-log"])
 
     def test_every_form_of_every_file_has_an_entry_and_nothing_else_has(self):
         for kind in J.kind_names():
@@ -707,7 +708,7 @@ class RegistryFormat(Tmp):
             self.assertTrue(J.RULES[r].strip(), r)
 
     def test_the_four_first_kinds_are_pinned_at_the_first_release_and_named_after_their_files(self):
-        self.assertEqual(J.kind_names(), sorted(FIRST_KINDS + DRAFT_KINDS + CAPABILITY_KINDS + VERB_KINDS))
+        self.assertEqual(J.kind_names(), sorted(FIRST_KINDS + DRAFT_KINDS + CAPABILITY_KINDS + VERB_KINDS + MEDIA_KINDS))
         for kind in FIRST_KINDS:
             r = registry(kind)
             schema = {"qargi-marshal-status": 4, "qargi-marshal-check": 4, "qargi-handoff": 2}.get(kind, 1)      # 0.3.10: the required `integrity`; 0.3.11: the lead is {id, instance, since}; 0.3.12: observed_at, snapshot, fetched_at, project_id
@@ -783,7 +784,7 @@ class CommandLine(Tmp):
     def test_check_of_the_directory(self):
         rc, out, err = run("check")
         self.assertEqual((rc, err), (0, ""), err)
-        self.assertTrue(out.startswith("ok: %d registry files" % len(FIRST_KINDS + DRAFT_KINDS + CAPABILITY_KINDS + VERB_KINDS)), out)
+        self.assertTrue(out.startswith("ok: %d registry files" % len(FIRST_KINDS + DRAFT_KINDS + CAPABILITY_KINDS + VERB_KINDS + MEDIA_KINDS)), out)
 
     def test_check_file_and_stdin(self):
         p = os.path.join(KINDS, "qargi-handoff.json")
