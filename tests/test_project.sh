@@ -980,11 +980,11 @@ msg=$(QARGI_STATE=$LK bash -c '. lib/lib.sh; drop1() { drop=1; }; reg_rewrite dr
 # alone (a locale that names the file type in another language does not matter), and again once flock holds it: a lock renamed over after it was opened is
 # refused before anything is written
 LO=$T/lo; mkdir -p $LO; echo keep > $LO/other; echo '{"n":1}' > $LO/d.json; cp $LO/d.json $T/lo.before
-held() { timeout 20 bash -c '. lib/lib.sh; ( lock_open9 "$1"; flock 9 || exit 4; lock_ok 9 "$1"; echo "the lock was taken" )' held "$1" 2>&1; }
+held9() { timeout 20 bash -c '. lib/lib.sh; ( lock_open9 "$1"; flock 9 || exit 4; lock_ok 9 "$1"; echo "the lock was taken" )' held9 "$1" 2>&1; }
 for kind in fifo link dangling hardlink dir; do
   rm -rf $LO/k.lock $LO/nowhere
   case $kind in fifo) mkfifo $LO/k.lock;; link) ln -s $LO/other $LO/k.lock;; dangling) ln -s $LO/nowhere $LO/k.lock;; hardlink) ln $LO/other $LO/k.lock;; dir) mkdir $LO/k.lock;; esac
-  msg=$(held $LO/k.lock); rc=$?
+  msg=$(held9 $LO/k.lock); rc=$?
   case $kind in link|dangling) want="the lock $LO/k.lock is a symbolic link";; *) want="the lock $LO/k.lock is not a regular file of this user with one name";; esac
   { [ $rc = 1 ] && grep -q "$want" <<<"$msg" && ! grep -qx "the lock was taken" <<<"$msg" && [ "$(cat $LO/other)" = keep ] && [ ! -e $LO/nowhere ]; } \
     && vok "write: lock_open refuses a lock that is a $kind at once, and writes or makes nothing through it" || vno "write: lock_open $kind (rc=$rc)" "$msg"
