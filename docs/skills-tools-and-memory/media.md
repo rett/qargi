@@ -27,7 +27,7 @@ The word that the lead's re-run of a code check earns is not used for a medium: 
 
 ## The pack
 
-A medium pack is a directory in the pack library, `QARGI_CONF/packs/media/NAME/`, as a skill is `QARGI_CONF/packs/skills/NAME/`. Its record (`.pack.json`) holds its approval: the content hash of its files, the executable files included, so a changed file or a changed executable bit is drift. Names are unique across skills, tools and media. In this stage a medium enters the library only through `qargi packs seed` (the media qargi ships, listed in `packs/baseline.json` with `kind` `medium` and kept under `packs/media/`); `import`, `seal` and `link` of a medium are a later stage.
+A medium pack is a directory in the pack library, `QARGI_CONF/packs/media/NAME/`, as a skill is `QARGI_CONF/packs/skills/NAME/`. Its record (`.pack.json`) holds its approval: the content hash of its files, the executable files included, so a changed file or a changed executable bit is drift. Names are unique across skills, tools and media; `qargi packs seed` refuses a `packs/baseline.json` that names a pack twice, of one kind or of two, before it plans anything. In this stage a medium enters the library only through `qargi packs seed` (the media qargi ships, listed in `packs/baseline.json` with `kind` `medium` and kept under `packs/media/`); `import`, `seal` and `link` of a medium are a later stage.
 
 | File | What it holds |
 |---|---|

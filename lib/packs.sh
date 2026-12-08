@@ -644,6 +644,10 @@ if [ "$KIND" = packs ]; then
       ROOT=$(dirname "$(dirname "$(readlink -f "$0")")"); SHIP=$ROOT/packs
       [ -f "$SHIP/baseline.json" ] || die "no baseline packs shipped at $SHIP"
       jq -e '.schema == 1 and (.packs | type == "array")' "$SHIP/baseline.json" >/dev/null 2>&1 || die "$SHIP/baseline.json is not a baseline manifest"
+      # a name is unique across skills, tools and media: two entries of one name would each plan an add against the same empty library, and
+      # the apply would install the first before the second failed, so a manifest that names a pack twice is refused before any plan
+      dup=$(jq -r '[.packs[].name] | group_by(.) | map(select(length > 1) | .[0]) | first // empty' "$SHIP/baseline.json")
+      [ -z "$dup" ] || fail "$SHIP/baseline.json names the pack $dup more than once: a name is unique across skills, tools and media; nothing was planned"
       SRC="qargi-baseline $(cat "$ROOT/VERSION" 2>/dev/null || echo unknown)"
       # an apply (and --install) plans under the library lock, so what it stores is what it planned
       [ -z "$APPROVED$INSTALL" ] || lib_lock

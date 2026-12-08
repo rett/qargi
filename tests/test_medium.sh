@@ -334,6 +334,18 @@ cp -r "$T/tool" "$T/tool2"; jq '.extra = 1' "$FX/tale/medium.json" > "$T/tool2/p
 fresh; run "$T/tool2/bin/qargi" packs seed --install
 { [ "$RC" != 0 ] && has 'the shipped pack tale fails its review' && [ ! -e "$LIB/media/tale" ]; } && ok "packs seed refuses a shipped medium that fails its review" || { no "seed invalid (rc=$RC)"; shown; }
 rm -rf "$T/tool2"
+# names are unique across kinds: a baseline that names a pack twice (of one kind, or a skill and a medium) is refused before any plan
+cp -r "$T/tool" "$T/tool2"
+for dup in '[{"kind":"medium","name":"tale"},{"kind":"medium","name":"tale"}]' '[{"kind":"skill","name":"tale"},{"kind":"medium","name":"tale"}]'; do
+  jq -n --argjson p "$dup" '{schema:1,packs:($p | map(. + {propose:"a short tale",compatible_providers:["any"]}))}' > "$T/tool2/packs/baseline.json"
+  for mode in plan install; do
+    fresh; if [ "$mode" = plan ]; then run "$T/tool2/bin/qargi" packs seed; else run "$T/tool2/bin/qargi" packs seed --install; fi
+    { [ "$RC" != 0 ] && has 'names the pack tale more than once: a name is unique across skills, tools and media' && ! has '^add ' && [ ! -e "$LIB/media" ]; } \
+      && ok "packs seed ($mode) refuses a baseline that names a pack twice: $(jq -r '[.packs[].kind] | join(" and ")' "$T/tool2/packs/baseline.json")" \
+      || { no "seed duplicate ($mode, rc=$RC)"; shown; }
+  done
+done
+rm -rf "$T/tool2"
 
 # --- 8. the read verbs change nothing, also in a member's run; the guard allows them and refuses every other medium verb
 fresh; "$DA" packs seed --install >/dev/null 2>&1
