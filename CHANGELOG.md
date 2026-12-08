@@ -17,6 +17,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The validator of medium packs refuses any field in `generator_needs.constraints`, which is now an empty object: this stage defines no constraint, and an open object let a pack declare an undefined field, such as one for a credential or a spending limit, that nothing checks (`medium-invalid`, rule `schema`).
 - The validator of medium packs refuses a validation keyword beside `$ref` in a spec schema (`medium-invalid`, rule `spec-schema`); only `$defs` and annotations may stand there. Such a keyword replaced the referenced schema's own, so a `minLength: 2` beside a reference to `minLength: 5` let a three-character value pass both the lint and the check.
 - The built-in medium check `count` checks every array its path selects: with a path through an array (`groups[].items`) it counted the first group's items only, so a spec passed with the other groups empty or too long.
+- The built-in medium check `plain-text`, and the validator's rule for the text files of a pack, refuse characters by Unicode category: every control (Cc), format (Cf), surrogate (Cs) and line or paragraph separator (Zl, Zp) character, in a key or a value, a newline only where the check allows it. The hand-kept ranges let invisible formatting characters through, such as the zero width joiner and the soft hyphen.
 
 ## [0.3.22] - 2026-12-08
 

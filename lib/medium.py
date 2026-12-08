@@ -77,10 +77,10 @@ CREDENTIAL_KEY = re.compile(r"(^|[_-])(api[_-]?keys?|apikeys?|tokens?|secrets?|p
 CAP_KEY = re.compile(r"(^|[_-])(cap|caps|budget|budgets|spend|spending|cents|cost|costs|price|prices)([_-]|$)|^max[_-]?units$", re.I)
 ACCEPT_KEY = re.compile(r"(^|[_-])(auto[_-]?accept\w*|self[_-]?accept\w*|accept(s|ed)?[_-](above|below|at|if|when|by))([_-]|$)", re.I)
 SECRET_TEXT = re.compile(C.SECRET_SKILL.decode("ascii") + r"|Bearer [A-Za-z0-9._-]{20,}|\bvlt_[A-Za-z0-9]{8,}")   # the review's patterns of a skill, a bearer token and a vault id
-# Control, escape, bidi and invisible formatting characters: refused in every text of a pack and, by the plain-text check, in a spec (a newline
-# only where the check allows it). Tab counts as a control character.
-BAD_CHAR = re.compile("[\x00-\x09\x0b-\x1f\x7f-\x9f؜​‎‏  ‪-‮⁠⁦-⁩﻿\ud800-\udfff]|\r")
-BAD_CHAR_NL = re.compile("[\x00-\x09\x0b-\x1f\x7f-\x9f؜​‎‏  ‪-‮⁠⁦-⁩﻿\ud800-\udfff]|\r|\n")
+# The characters that can change what a reader sees, by Unicode category: control (Cc: escape, tab, carriage return, newline), format (Cf: the
+# bidi controls, zero width and invisible characters, soft hyphen, byte order mark), surrogate (Cs) and line or paragraph separator (Zl, Zp).
+# Refused in every text of a pack and, by the plain-text check, in each key and value of a spec (a newline only where the check allows it).
+BAD_CATEGORIES = frozenset(("Cc", "Cf", "Cs", "Zl", "Zp"))
 WORD = re.compile(r"[^\W_]+(?:['’][^\W_]+)*")
 TAG = re.compile(r"<[A-Za-z/!?]")
 PLACEHOLDER = re.compile(r"\{\{\s*([^{}]*?)\s*\}\}")
@@ -97,6 +97,14 @@ def esc(text):
 
 def finding(rule, file, text):
     return {"rule": rule, "file": file, "text": text}
+
+
+def bad_char(text, newline=False):
+    """The first character of text of a category in BAD_CATEGORIES, or None; a newline counts only when NEWLINE is false."""
+    for ch in text:
+        if unicodedata.category(ch) in BAD_CATEGORIES and not (newline and ch == "\n"):
+            return ch
+    return None
 
 
 # ---------------------------------------------------------------------------------------------------------------------------- JSON and the schema
@@ -554,7 +562,7 @@ def lint(root, name=None):
                                               "checks/NAME, review/template)"))
         if files[rel][1] and parts[0] != "checks":
             out.append(finding("undeclared-exec", rel, "is executable outside checks/: only a declared check may be"))
-    # the texts: UTF-8, no control or bidi character, no secret
+    # the texts: UTF-8, no control, bidi or invisible formatting character (bad_char), no secret
     for rel in sorted(files):
         raw = files[rel][0]
         if files[rel][1]:
@@ -567,9 +575,10 @@ def lint(root, name=None):
             out.append(finding("plain-text", rel, "is not UTF-8 text"))
             continue
         for n, line in enumerate(text.split("\n"), 1):
-            m = BAD_CHAR.search(line)
-            if m:
-                out.append(finding("plain-text", rel, "line %d has a control or bidi character (U+%04X), which can change what a reader sees" % (n, ord(m.group()))))
+            ch = bad_char(line)
+            if ch:
+                out.append(finding("plain-text", rel, "line %d has a control, bidi or invisible formatting character (U+%04X), which can change what a reader sees"
+                                   % (n, ord(ch))))
                 break
         if SECRET_TEXT.search(text):
             out.append(finding("credential-field", rel, "holds text that looks like a credential"))
@@ -828,23 +837,24 @@ def run_builtin(c, spec):
                         break
         return ("fail" if f else "pass"), None, f[:MAX_FINDINGS]
     if b == "plain-text":
-        bad = BAD_CHAR if p.get("allow_newline") else BAD_CHAR_NL
+        newline = bool(p.get("allow_newline"))
 
         def walk(x, path):
             if isinstance(x, dict):
                 for k, v in x.items():
                     here = "%s.%s" % (path, k) if path else str(k)
-                    m = BAD_CHAR_NL.search(k)
-                    if m:
-                        f.append({"where": esc(here), "text": "the key has a control or bidi character (U+%04X)" % ord(m.group())})
+                    ch = bad_char(k)
+                    if ch:
+                        f.append({"where": esc(here), "text": "the key has a control, bidi or invisible formatting character (U+%04X)" % ord(ch)})
                     walk(v, here)
             elif isinstance(x, list):
                 for i, v in enumerate(x):
                     walk(v, "%s[%d]" % (path, i))
             elif isinstance(x, str):
-                m = bad.search(x)
-                if m:
-                    f.append({"where": path, "text": "has a control or bidi character (U+%04X), which can change what a reader sees" % ord(m.group())})
+                ch = bad_char(x, newline)
+                if ch:
+                    f.append({"where": esc(path), "text": "has a control, bidi or invisible formatting character (U+%04X), which can change what a reader sees"
+                              % ord(ch)})
         walk(spec, "")
         return ("fail" if f else "pass"), None, f[:MAX_FINDINGS]
     raise ValueError(b)
@@ -1057,7 +1067,7 @@ def describe_check(c):
     elif b == "names-consistent":
         what = "the names of %s, as written in %s" % (p["names"], ", ".join(p["texts"]))
     else:
-        what = "no control or bidi character in any text%s" % (" (a newline allowed)" if p.get("allow_newline") else "")
+        what = "no control, bidi or invisible formatting character in any key or text%s" % (" (a newline allowed)" if p.get("allow_newline") else "")
     return "built in %s: %s" % (b, what)
 
 

@@ -2613,7 +2613,7 @@ COMMANDS["medium"] = {
                            "names a credential, a cap or an acceptance the pack gives itself, mode render with generator_needs and mode patch without, spec.schema.json "
                            "in the schema subset the validator reads, each check built in with valid parameters or an executable under checks/, every executable a "
                            "declared check, each judge with a rubric, a judge prompt and anchors of both verdicts the spec schema accepts, a plain-text review template, "
-                           "and no control or bidi character in any text. It prints FAIL FILE [RULE] text per finding, then medium lint: ok or fail, and the "
+                           "and no control, bidi or invisible formatting character in any text (by Unicode category). It prints FAIL FILE [RULE] text per finding, then medium lint: ok or fail, and the "
                            "refusal medium-invalid for the first finding (exit 1). It reads the one directory and changes nothing."),
                      examples=["qargi medium lint DIR"]),
     },

@@ -137,7 +137,7 @@ import medium as M
 what, check, spec, want, wheres = sys.argv[2], json.loads(sys.argv[3]), json.loads(sys.argv[4]), sys.argv[5], json.loads(sys.argv[6])
 result, _, found = M.run_builtin(check, spec)
 got = sorted(f["where"] for f in found)
-if result != want or got != sorted(wheres):
+if result != want or (wheres is not None and got != sorted(wheres)):
     print("       | %s: %s %s, want %s %s" % (what, result, got, want, sorted(wheres)))
     sys.exit(1)
 PY
@@ -148,6 +148,17 @@ bcase "count covers every array a path selects, not the first alone" '{"builtin"
 bcase "count passes when every selected array is within its bounds" '{"builtin":"count","params":{"path":"groups[].items","min":1,"max":3}}' \
   '{"groups":[{"items":[1]},{"items":[1,2]}]}' pass '[]'
 bcase "count of a path the spec does not have counts none" '{"builtin":"count","params":{"path":"pages","min":1,"max":3}}' '{}' fail '["pages"]'
+# plain-text goes by Unicode category: every format (Cf, the bidi controls among them), control (Cc), surrogate and line or paragraph separator
+# character is refused, in a key or a value; a newline only where the check allows it
+PT='{"builtin":"plain-text"}'; PTN='{"builtin":"plain-text","params":{"allow_newline":true}}'
+bcase "plain-text refuses a zero width joiner" "$PT" '{"title":"a‍b"}' fail '["title"]'
+bcase "plain-text refuses a soft hyphen" "$PT" '{"pages":[{"text":"a­b"}]}' fail '["pages[0].text"]'
+bcase "plain-text refuses a word joiner and a line separator" "$PT" '{"a":"x⁠y","b":"x y"}' fail '["a","b"]'
+bcase "plain-text refuses a format character in a key" "$PT" '{"ti​tle":"x"}' fail null
+bcase "plain-text refuses a bidi override" "$PT" '{"title":"a‮b"}' fail '["title"]'
+bcase "plain-text refuses a newline unless allowed" "$PT" '{"title":"a\nb"}' fail '["title"]'
+bcase "plain-text allows a newline where the check says so, and a tab nowhere" "$PTN" '{"title":"a\nb","note":"a\tb"}' fail '["note"]'
+bcase "plain-text allows letters, punctuation and a no-break space" "$PT" '{"title":"Mira and the “lantern” — café"}' pass '[]'
 
 # --- 5. an executable check: not run in this stage, approved or not. No runner here gives it only the approved inputs, a scratch of its own and
 # no file or socket of the host, so it is not-run with the reason, and a spec of a medium with one is never checked. The launcher kept for the
@@ -286,6 +297,7 @@ refused name "a name that is not the directory's" "mj '.name = \"story\"'"
 refused layout "a file that is no part of a medium pack" "printf 'notes\n' > NOTES.md"
 refused entry "a symbolic link" "ln -s medium.json link.json"
 refused plain-text "a bidi character in a rubric" "printf 'a \342\200\256 b\n' >> rubrics/fit/rubric.md"
+refused plain-text "a zero width joiner in a rubric" "printf 'a\342\200\215b\n' >> rubrics/fit/rubric.md"
 refused schema "medium.json that is not JSON" "printf '{' > medium.json"
 run "$DA" medium lint "$FX/tale" --name other
 { [ "$RC" = 1 ] && has '\[name\]'; } && ok "--name names the pack the directory is meant to be" || { no "lint --name (rc=$RC)"; shown; }
