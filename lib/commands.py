@@ -2667,7 +2667,7 @@ COMMANDS["medium"] = {
         "judged": verb("List the judge records of a medium, of one spec when SPEC_SHA is given (the lead's; reads only)", [("NAME", "none"), ("SPEC_SHA", "none", True)],
                        desc=("One line per record of the lead's judge log, oldest first: when, the rubric and its hash, the spec's sha256, judged pass, block or "
                              "uncalibrated, the anchors that got their verdict, the model asked for, the independence and the run. SPEC_SHA is a hex prefix of a "
-                             "spec's sha256 (4 to 64 digits). It writes nothing. Each line of the log is read against the registry file of its kind and the "
+                             "spec's sha256 (4 to 64 digits). It writes nothing, and a member's run is refused (exit 2). Each line of the log is read against the registry file of its kind and the "
                              "rules of a record; a log with any other line is damaged: it is reported (exit 1, the line and why) and nothing is listed."),
                        examples=["qargi medium judged storybook", "qargi medium judged storybook 3f2a9c"]),
     },

@@ -71,8 +71,8 @@ def say(text):
 def lead_only(verb):
     """None in the lead's session; an exit status after the message in a member's run (QARGI_MEMBER_RUN, or a directory in a run)."""
     if M.member_run():
-        say("%s is the lead's: it prepares a run or writes the lead's judge log, and is not available in a member's run; report the spec file in your "
-            "task output and the lead judges it" % verb)
+        say("%s is the lead's: it prepares a judge's run, or writes or reads the lead's judge log, and is not available in a member's run; report the "
+            "spec file in your task output and the lead judges it" % verb)
         return 2
     return None
 
@@ -750,6 +750,9 @@ def cmd_record(args):
 def cmd_judged(args):
     if not 1 <= len(args) <= 2 or any(a.startswith("-") for a in args):
         raise M.Usage("usage: qargi medium judged NAME [SPEC_SHA]")
+    refused = lead_only("medium judged")
+    if refused is not None:
+        return refused
     name = args[0]
     if not M.SLUG.match(name):
         raise M.Usage("medium judged: %s is not a pack name" % M.esc(name))

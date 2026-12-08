@@ -586,6 +586,8 @@ run env QARGI_MEMBER_RUN="$J4" PATH="$JPATH" "$DA" medium judge tale "$GOOD" --r
 answer "$J4" --arg c pass --arg wrong no "$HONEST"
 run env QARGI_MEMBER_RUN="$J4" "$DA" medium judge-record "$J4"
 { [ "$RC" = 2 ] && has "is the lead's" && [ "$(records)" = "$n" ]; } && ok "a member's run is refused medium judge-record, and nothing is recorded" || { no "member judge-record (rc=$RC)"; shown; }
+run env QARGI_MEMBER_RUN="$J4" "$DA" medium judged tale
+{ [ "$RC" = 2 ] && has "is the lead's" && ! has '^TIME ' && ! has ' fit@'; } && ok "a member's run is refused medium judged, and reads no record" || { no "member judged (rc=$RC)"; shown; }
 judge tale "$T/bad-schema.json" --rubric fit --scratch "$T/scr2" --repo "$R"
 { [ "$RC" = 1 ] && has 'is not judged' && [ -z "$(ls "$T/scr2")" ]; } && ok "a spec that fails the schema step is not judged, and no run is prepared" || { no "judge of a bad spec (rc=$RC)"; shown; }
 judge tale "$GOOD" --rubric nosuch --scratch "$T/scr2" --repo "$R"
