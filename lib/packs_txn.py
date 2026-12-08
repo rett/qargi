@@ -63,8 +63,9 @@ made against (or the publication had begun), back otherwise, and writes the pend
                                                 with --online each git origin is asked for its ref and each registry origin's entry is
                                                 read again (registry_observation)
   packs_txn.py recover [--held] [OPTIONS]
-  packs_txn.py seed-one NAME SHIPPED_DIR --compat JSON --source TEXT --version V --hash H [--kind skill|medium] [--held] [OPTIONS]
-                                                a medium (lib/medium.py) is a directory under media/ as a skill is under skills/
+  packs_txn.py seed-one NAME SHIPPED_DIR --compat JSON --source TEXT --version V --hash H [--kind skill|medium|generator] [--held] [OPTIONS]
+                                                a medium (lib/medium.py) is a directory under media/ as a skill is under skills/, and a generator
+                                                (lib/generator.py) one under generators/
   packs_txn.py hash PATH --compat JSON          the content hash a new approval of the pack at PATH (no record) stores: the executable files bound
   packs_txn.py snapshot KIND NAME --verb VERB [OPTIONS]
                                                 the verified generation of the pack (cmd_snapshot): its path on standard output; exit 1
@@ -112,7 +113,7 @@ DRAFT_LABELS = [("run", "name"), ("generation", "name"), ("tip", "sha")]
 REGISTRY_LABELS = [("registry-entry", "name"), ("entry-version", "name"), ("entry-digest", "sha")]
 TEMPLATE_SKILL = "---\nname: %s\ndescription: <when to use this skill, in one or two sentences>\n---\n\n# %s\n\n<the instructions the agent follows>\n"
 TEMPLATE_TOOL = {"name": "NAME", "url": "https://mcp.example.invalid/", "vault_ids": [], "tools": {"read_item": "always_allow"}}
-DIR_KINDS = ("skill", "medium")                 # the kinds whose pack is a directory with its record inside (a tool is a file and its record beside it)
+DIR_KINDS = ("skill", "medium", "generator")                 # the kinds whose pack is a directory with its record inside (a tool is a file and its record beside it)
 UNFETCHABLE = ("created", "dir", "authored")     # origin-none: nothing to fetch again
 UNCONFIRMED = ("unknown", "restored")            # origin-unconfirmed: contacted only once --set-origin confirms it
 CAPABILITIES_MAX = 32                            # the capability ids a pack record keeps, the newest
@@ -676,7 +677,7 @@ def recover(lib):
                 it = json.loads(_read_fd(fd, os.fstat(fd)).decode("utf-8"))
             finally:
                 os.close(fd)
-            if not (isinstance(it, dict) and it.get("id") == tid and it.get("kind") in ("skill", "tool", "medium") and SLUG.match(str(it.get("name")))
+            if not (isinstance(it, dict) and it.get("id") == tid and it.get("kind") in ("skill", "tool", "medium", "generator") and SLUG.match(str(it.get("name")))
                     and isinstance(it.get("new"), str) and re.fullmatch(r"[0-9a-f]{16}", it["new"])):
                 raise ValueError("not an intent")
         except (OSError, ValueError, AttributeError):
@@ -747,7 +748,7 @@ def recover_one(lib, it):
 # ------------------------------------------------------------------------------------------------------------------------------ the verbs
 
 def taken(lib, name):
-    return any(os.path.lexists(lib.item(k, name)) for k in ("skill", "tool", "medium"))
+    return any(os.path.lexists(lib.item(k, name)) for k in ("skill", "tool", "medium", "generator"))
 
 
 def check_research(o, verb):
@@ -1736,7 +1737,7 @@ def cmd_new(o):
         if os.path.lexists(lib.item(kind, name)):
             fail("%s already exists in the library (names are unique)" % name)
         if taken(lib, name):
-            fail("%s is already used by another pack (skills, tools and media share one namespace)" % name)
+            fail("%s is already used by another pack (skills, tools, media and generators share one namespace)" % name)
         work = private_dir("qargi-packs-new.")
         o.cleanup.append(work)
         if kind == "skill":
@@ -1763,17 +1764,17 @@ def cmd_seed_one(o):
     compat = compat_given(o)
     kind = o.kind or "skill"
     if kind not in DIR_KINDS:
-        fail("--kind is skill or medium (the kinds qargi ships)", 2)
+        fail("--kind is skill, medium or generator (the kinds qargi ships)", 2)
     lib = o.lib()
     if not o.held:
         lib.lock()
     try:
         live = lib.item(kind, name)
-        if kind == "medium":
-            os.makedirs(os.path.dirname(live), mode=0o755, exist_ok=True)    # media/ is made by the first medium the library gets
+        if kind in ("medium", "generator"):
+            os.makedirs(os.path.dirname(live), mode=0o755, exist_ok=True)    # media/ and generators/ are made by the first pack of the kind the library gets
         old_exists = os.path.lexists(live)
         old = C.approved_of(live) if old_exists else None
-        detail = "%s %s%s (content %s)" % (o.detail or "seed", "" if kind == "skill" else "medium ", name, o.hash)
+        detail = "%s %s%s (content %s)" % (o.detail or "seed", "" if kind == "skill" else kind + " ", name, o.hash)
         it, where = start(lib, kind, name, old_exists, old, "packs-seed", detail, o)
         rec = new_record(record(live) if old_exists else {}, source=o.source, compatible_providers=compat,
                          origin={"type": "baseline", "version": o.version}, shipped=o.hash, research=None)

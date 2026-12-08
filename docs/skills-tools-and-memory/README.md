@@ -8,6 +8,7 @@ The skills and the one command behind them, the packs a session loads, how memor
 - [Memory](memory.md): memory tiers; splitting, merging and moving memory
 - [Media and medium packs](media.md): output beside code as data, the three states checked, judged and accepted, `qargi medium`
 - [The artifact store](artifacts.md): a medium's binary items by content on the lead's side, the text pointer in git, `qargi artifact`
+- [Generator packs](generators.md): a media service as data, its enforced unit, its estimated prices and its rights decision, `qargi generator`
 - [Finding tools](finding-tools.md): `qargi discover`, [capabilities on demand](finding-tools.md#capabilities-on-demand), research, authoring through a member, keeping imported packs current
 
 ## Skills and command

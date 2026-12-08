@@ -96,6 +96,7 @@ compares them with that page.
 | [`methodology-no-flow`](#methodology-no-flow) | methodology | 2 | live | A verb of the git-flow shape runs only on a project whose methodology has that flow |
 | [`skill-meta-invalid`](#skill-meta-invalid) | packs | 1 | live | The front matter of a skill is the portable subset that the one strict reader reads |
 | [`medium-invalid`](#medium-invalid) | packs | 1 | live | A medium pack is the format its one validator reads, and nothing more |
+| [`generator-invalid`](#generator-invalid) | packs | 1 | live | A generator pack is the format its one validator reads, and nothing more |
 | [`medium-unapproved`](#medium-unapproved) | packs | 1 | live | A medium's checks run only from content its approval covers |
 | [`medium-member-exec`](#medium-member-exec) | packs | 1 | live | A member's run checks no medium that declares an executable check |
 | [`medium-judge-answer`](#medium-judge-answer) | packs | 1 | live | A judge's answer is one JSON document of the closed schema, quoting only its items |
@@ -684,6 +685,16 @@ compares them with that page.
 - Fields: `verb` (verb), `name` (name), `file` (path), `rule` (label).
 - Message: `{verb}: the medium pack {name} breaks {rule} in {file}`
 - Next, for a lead: read the findings with qargi medium lint DIR --name {name} (or qargi medium show {name}), fix the pack where it is made, then seed or seal it again
+- Printed at 1 site; the catalogue lists them.
+
+### generator-invalid
+
+- Rule: A generator pack is the format its one validator reads, and nothing more.
+- Why: a field the validator does not know is a promise nobody checks; a pack that holds a credential, sets its own cap or accepts its own output would take a decision that is the owner's or the lead's, and a price or a rights decision that its sources do not support would be believed.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name), `file` (path), `rule` (label).
+- Message: `{verb}: the generator pack {name} breaks {rule} in {file}`
+- Next, for a lead: read the findings with qargi generator lint DIR --name {name} (or qargi generator show {name}), fix the pack where it is made, then seed it again
 - Printed at 1 site; the catalogue lists them.
 
 ### medium-unapproved

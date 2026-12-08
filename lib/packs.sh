@@ -636,33 +636,33 @@ if [ "$KIND" = packs ]; then
         fi
       fi;;
     seed)
-      # The baseline packs shipped in packs/ (manifest packs/baseline.json, one directory per skill under packs/skills/ and per medium under packs/media/,
-      # which the library keeps in skills/ and media/).
+      # The baseline packs shipped in packs/ (manifest packs/baseline.json, one directory per skill under packs/skills/, per medium under packs/media/ and
+      # per generator under packs/generators/, which the library keeps in skills/, media/ and generators/).
       # A pack is stored with source "qargi-baseline VERSION" and the hash it shipped with ("shipped"), so a later run can tell
       # a copy nobody edited (replaced when a newer version ships) from one the user edited (never overwritten).
       # Links are never touched. --install only adds what is missing, needs no token and never updates.
       ROOT=$(dirname "$(dirname "$(readlink -f "$0")")"); SHIP=$ROOT/packs
       [ -f "$SHIP/baseline.json" ] || die "no baseline packs shipped at $SHIP"
       jq -e '.schema == 1 and (.packs | type == "array")' "$SHIP/baseline.json" >/dev/null 2>&1 || die "$SHIP/baseline.json is not a baseline manifest"
-      # a name is unique across skills, tools and media: two entries of one name would each plan an add against the same empty library, and
+      # a name is unique across skills, tools, media and generators: two entries of one name would each plan an add against the same empty library, and
       # the apply would install the first before the second failed, so a manifest that names a pack twice is refused before any plan
       dup=$(jq -r '[.packs[].name] | group_by(.) | map(select(length > 1) | .[0]) | first // empty' "$SHIP/baseline.json")
-      [ -z "$dup" ] || fail "$SHIP/baseline.json names the pack $dup more than once: a name is unique across skills, tools and media; nothing was planned"
+      [ -z "$dup" ] || fail "$SHIP/baseline.json names the pack $dup more than once: a name is unique across skills, tools, media and generators; nothing was planned"
       SRC="qargi-baseline $(cat "$ROOT/VERSION" 2>/dev/null || echo unknown)"
       # an apply (and --install) plans under the library lock, so what it stores is what it planned
       [ -z "$APPROVED$INSTALL" ] || lib_lock
       ST=() PL=() NOTE='' CMP=()   # ST: "kind|name|status|hs|old" in manifest order; PL: add/update plan lines; CMP: the declaration of each, in the same order
       cmp_of() { local x; for x in "${CMP[@]}"; do [ "${x%% *}" != "$1" ] || { jq -r 'join(",")' <<<"${x#* }"; return; }; done; }
-      sub_of() { if [ "$1" = medium ]; then echo media; else echo skills; fi; }   # the directory of a shipped kind, in packs/ and in the library
+      sub_of() { case $1 in medium) echo media;; generator) echo generators;; *) echo skills;; esac; }   # the directory of a shipped kind, in packs/ and in the library
       while IFS=$'\t' read -r k n c; do
-        case $k in skill) top=SKILL.md;; medium) top=medium.json;; *) die "the baseline manifest names a $k pack ($n); only skills and media are shipped";; esac
+        case $k in skill) top=SKILL.md;; medium) top=medium.json;; generator) top=generator.json;; *) die "the baseline manifest names a $k pack ($n); only skills, media and generators are shipped";; esac
         valid_slug "$n" || die "the baseline manifest names '$n', not a pack name"
         { c=$(jq -cS 'if type == "array" then unique else . end' <<<"$c" 2>/dev/null) && python3 -I "$COMPATPY" valid "$c" >/dev/null; } || die "the baseline manifest gives the pack $n no valid compatible_providers (a list of runtime or family names, or [\"any\"])"
         D=$SHIP/$(sub_of "$k")/$n; [ -f "$D/$top" ] || die "the shipped pack $n is missing at $D"
         review "$k" "$D" "$c" >/dev/null 2>&1 || die "the shipped pack $n fails its review (qargi skill show cannot reach it; run it through review by hand)"
         hs=$(python3 -I "$TXNPY" hash "$D" --compat "$c") || exit 1; P=$PACKS/$(sub_of "$k")/$n; old=''; CMP+=("$n $c")
-        other=$PACKS/skills/$n; [ "$k" = skill ] && other=$PACKS/media/$n   # a pack of another kind with the name
-        if [ -e "$PACKS/tools/$n.json" ] || [ -e "$other" ]; then
+        other=''; for x in skills media generators; do [ "$x" = "$(sub_of "$k")" ] || [ ! -e "$PACKS/$x/$n" ] || other=1; done   # a pack of another kind with the name
+        if [ -e "$PACKS/tools/$n.json" ] || [ -n "$other" ]; then
           st=belongs
         elif [ ! -e "$P" ]; then st=add
         else

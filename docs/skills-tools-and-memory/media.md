@@ -2,7 +2,7 @@
 
 qargi governs code through one chain: a member returns patches, the lead re-runs the check itself, merges into a feature, runs the whole suite and releases with your approval. A **medium** is a kind of output beside code, such as the text and spec of a storybook. It is an added attribute of a task, and the code chain stays exactly as it is: a medium never changes how `review check`, `review apply`, a feature or a release work, and a task without a medium runs `local prepare` and `local verify` exactly as before (a task with one adds the section and the check described in [A medium task](#a-medium-task)).
 
-A **medium pack** describes one medium as data: how it is produced, which evidence decides it, how you review it and what may leave the machine. This page describes the format, its validator, the read-only verbs, the task attribute `--medium` and the judge of the first stage. In this stage a medium is text that goes through the patch chain unchanged (mode `patch`): there is no generator call, no spend and no binary file yet, and a judge runs as a read-only review that you start.
+A **medium pack** describes one medium as data: how it is produced, which evidence decides it, how you review it and what may leave the machine. This page describes the format, its validator, the read-only verbs, the task attribute `--medium` and the judge of the first stage. In this stage a medium is text that goes through the patch chain unchanged (mode `patch`): there is no generator call, no spend and no binary file yet, and a judge runs as a read-only review that you start. The service that will make a binary output is described in a [generator pack](generators.md), as data: a medium of mode `render` only says what it needs from one.
 
 A binary item of a medium, such as an image, never goes into git or into a patch: a text pointer does, and the bytes live in the lead's content-addressed store. [The artifact store](artifacts.md) describes the store, the pointer and `qargi artifact import`, `check`, `show` and `list`.
 
@@ -31,7 +31,7 @@ The word that the lead's re-run of a code check earns is not used for a medium: 
 
 ## The pack
 
-A medium pack is a directory in the pack library, `QARGI_CONF/packs/media/NAME/`, as a skill is `QARGI_CONF/packs/skills/NAME/`. Its record (`.pack.json`) holds its approval: the content hash of its files, the executable files included, so a changed file or a changed executable bit is drift. Names are unique across skills, tools and media; `qargi packs seed` refuses a `packs/baseline.json` that names a pack twice, of one kind or of two, before it plans anything. In this stage a medium enters the library only through `qargi packs seed` (the media qargi ships, listed in `packs/baseline.json` with `kind` `medium` and kept under `packs/media/`); `import`, `seal` and `link` of a medium are a later stage.
+A medium pack is a directory in the pack library, `QARGI_CONF/packs/media/NAME/`, as a skill is `QARGI_CONF/packs/skills/NAME/`. Its record (`.pack.json`) holds its approval: the content hash of its files, the executable files included, so a changed file or a changed executable bit is drift. Names are unique across skills, tools, media and generators; `qargi packs seed` refuses a `packs/baseline.json` that names a pack twice, of one kind or of two, before it plans anything. In this stage a medium enters the library only through `qargi packs seed` (the media qargi ships, listed in `packs/baseline.json` with `kind` `medium` and kept under `packs/media/`); `import`, `seal` and `link` of a medium are a later stage.
 
 | File | What it holds |
 |---|---|
@@ -161,4 +161,4 @@ The registry line of the run records the medium and its content hash (`medium`, 
 
 ## What comes later
 
-The later stages are each a task of their own, and none changes the code chain: the import, seal and link of a medium; voice, in the [artifact store](artifacts.md) that holds images now, with a small pointer file in git for each binary, and a retention verb for that store; a render on the lead's side with a unit cap in your approved plan and a ledger; a judge whose runtime reports the model that answered; a review page and acceptance by your token over the hashes.
+The later stages are each a task of their own, and none changes the code chain: the import, seal and link of a medium (and of a [generator pack](generators.md), which describes the service a render calls); voice, in the [artifact store](artifacts.md) that holds images now, with a small pointer file in git for each binary, and a retention verb for that store; a render on the lead's side with a unit cap in your approved plan and a ledger; a judge whose runtime reports the model that answered; a review page and acceptance by your token over the hashes.

@@ -72,7 +72,7 @@ class TheCatalogue(unittest.TestCase):
         "acquisition": ("import-url-form", "import-path-form", "import-tree-entry", "import-too-large"),
         "library": ("origin-none", "origin-unconfirmed", "origin-unreachable", "library-drift", "library-local-fork", "library-unapproved"),
         "packs": ("skill-meta-invalid", "tool-unlisted-unattended", "medium-invalid", "medium-unapproved", "medium-member-exec", "medium-judge-answer", "medium-unknown", "medium-role", "medium-mode",
-                  "medium-egress"),
+                  "medium-egress", "generator-invalid"),
         "draft": ("draft-run-unverified", "draft-binding", "draft-write-ok", "draft-policy", "draft-not-mergeable", "draft-live-source"),
         "checkout": ("checkout-tracked-conflict",),
     }
@@ -80,7 +80,7 @@ class TheCatalogue(unittest.TestCase):
     def test_the_codes_of_the_capability_research_import_library_draft_and_checkout_rules_are_live_with_the_verbs_that_raise_them(self):
         codes = real()["codes"]
         want = {c: cls for cls, cs in self.CAPABILITY_RULES.items() for c in cs}
-        self.assertEqual(len(want), 37)
+        self.assertEqual(len(want), 38)
         self.assertEqual(sorted(c for c, e in codes.items() if e["class"] in self.CAPABILITY_RULES), sorted(want), "the classes hold these codes and no other")
         for code, cls in want.items():
             with self.subTest(code=code):

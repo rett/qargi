@@ -147,7 +147,7 @@ TAG_NOTE = ("When the tag VERSION exists it also warns about a tag that has no G
 HOTFIX_OPT = opt("--hotfix", "a hotfix: branch from master, finish into master and the open release branch (or develop)")
 
 GROUPS = [
-    ("Set up", ["project", "methodology", "cloud", "agent", "role", "provider", "provision", "env", "doctor", "instances", "skill", "tool", "packs", "medium", "discover", "capability"]),
+    ("Set up", ["project", "methodology", "cloud", "agent", "role", "provider", "provision", "env", "doctor", "instances", "skill", "tool", "packs", "medium", "generator", "discover", "capability"]),
     ("Run a task", ["feature", "marshal", "release", "branch", "changelog", "upstream", "backlog", "flow", "history", "suite", "campaign", "ref", "start", "send", "status", "report", "noticed", "plan", "watch", "collect", "stop", "close", "mark", "track", "local", "supervise"]),
     ("Review and apply", ["review", "team", "artifact"]),
     ("Memory", ["memory", "canon"]),
@@ -2738,6 +2738,45 @@ COMMANDS["artifact"] = {
     },
 }
 
+COMMANDS["generator"] = {
+    "summary": "The generator packs: a media service as data, its units, prices and rights",
+    "desc": ("A generator pack describes one media service (an image, speech, audio or text model behind an API) as data: the hosts it is called at, its models "
+             "(each with the date a real call answered with it, null until then, and a source), the unit of its use that the lead's meter counts (image, character, "
+             "second or token) and how the worst case of a request is computed from its parameters, its list prices (an estimate as of a date, never a cap and never "
+             "what a call cost), which fields of its answer report usage or cost, its limits, the credential it needs (a reference by name, never a value), what "
+             "provenance its output carries, its terms (commercial use, training licence, opt-out, children's content, required disclosure, each with its address and "
+             "the date it was read), the rights decision made from them (go, conditional or no-go, with its conditions), what is recorded for each item and which "
+             "parts of a request the service receives. It is not a runtime: a media model hosts no agent, so it has no tier and no effort. A generator is a directory "
+             "in the pack library (packs/generators/NAME), approved by content hash like a skill; it comes in through qargi packs seed (import, seal and link of a "
+             "generator are a later stage). A pack never holds a credential, never sets a cap and never accepts an output: the validator refuses a key that looks "
+             "like any of them, and a value that looks like a secret. Nothing here makes a call or spends: the paid call, its cap and the acceptance of its output "
+             "are later stages, and the lead's and yours. list, show and lint read and change nothing, so a member and a coordinator may run them; a member's guard "
+             "refuses any other generator verb. The format is docs/skills-tools-and-memory/generators.md."),
+    "scripts": ["generator.py"],
+    "verbs": {
+        "list": verb("List the generator packs of the library: name, version, modality, unit, rights decision, approval and description (read only)", [],
+                     desc=("One line per generator of QARGI_CONF/packs/generators. The approval is approved, drift (the content is not the approved content) or "
+                           "unapproved. A pack that breaks a rule of the format shows its approval and its count of findings (invalid) and none of its fields, as one "
+                           "may be a value the secret scan flags: qargi generator show NAME prints the findings.")),
+        "show": verb("Show one generator pack: service, models, unit, price table (an estimate), usage report, limits, terms, rights decision and approval (read only)", [("NAME", "none")],
+                     desc=("The price table is printed as an estimate as of its date, with its source: a list price read on that date, which the vendor can change, "
+                           "never a cap and never what a call cost; a promotion is shown with its end date and is not in the estimate. The rights decision is printed "
+                           "with its conditions, and each term with its address and the date it was read. A model that no real call has answered with is shown as "
+                           "not verified. When the pack breaks a rule of the format its approval and each finding, as an invalid line, are printed, none of its "
+                           "fields, and the exit status is 1.")),
+        "lint": verb("Check one generator pack directory against the format (read only)", [("DIR", "dir")],
+                     [opt("--name", "the pack name the directory is meant to have (default: its base name); generator.json's name must equal it", "NAME")],
+                     desc=("The one validator of the format: generator.json against lib/generator-schema.json (unknown fields are refused at every level), no key that "
+                           "names a credential (credential.credential_ref, a name, excepted), a cap or an acceptance, no value that looks like a secret, hosts as exact "
+                           "hostnames, every source with its address and the date it was read, the enforced unit and the worst-case formula agreeing with the "
+                           "modality and the price table, a rights decision that agrees with the terms and names its conditions, what is recorded per item (the plan "
+                           "tier and the date the terms were read among it), and no control, bidi or invisible formatting character in any text (by Unicode category). It "
+                           "prints FAIL FILE [RULE] text per finding, then generator lint: ok or fail, and the refusal generator-invalid for the first finding (exit 1). "
+                           "It reads the one directory and changes nothing."),
+                     examples=["qargi generator lint DIR"]),
+    },
+}
+
 # The coordinator label (QARGI_ACTOR): a session that carries a valid one is of coordinator class. It may run the verbs listed here and no other: a
 # verb that is not listed is the lead's, and so is every verb added later until it is listed (tests/test_gates.py, ActorVerbTable, checks that each name here is a
 # verb, and lists what is allowed). The label is attribution, not an identity: it grants nothing, it only narrows (lib/help.py actor_gate decides, once, in
@@ -2756,6 +2795,7 @@ for _area, _names, _words in (
     ("instances", "", "list show"), ("skill", "", "list show effective check lint"), ("tool", "", "list show effective check lint"), ("packs", "", "check outdated manifest"), ("medium", "", "list show check lint"),
     ("capability", "", "list show"),
     ("artifact", "", "check"),
+    ("generator", "", "list show lint"),
     ("status", "", ""), ("report", "", ""), ("watch", "", ""), ("methodology", "", "list show check files deployment"),
     ("cloud", "", "list show check"), ("provider", "", "list show check addenda notes model"), ("noticed", "", "list"),
     ("team", "", "brief check contract"), ("memory", "", "lint get tiers check"), ("canon", "", "check plan audit"),
