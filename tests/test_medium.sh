@@ -18,9 +18,10 @@ trap 'rm -rf "$T" "$HERMETIC"' EXIT
 FX=$ROOT/tests/fixtures/media
 JK="python3 -I $ROOT/lib/jsonkind.py"
 
-# The tool under test: a copy of bin, lib and VERSION, with the fixture media and their manifest.
-mkdir -p "$T/tool/packs/media"
-cp -r bin lib VERSION roles contract "$T/tool/"   # roles and contract: a judge's run is prepared from the copy (section 10)
+# The tool under test: a copy of the tool (copy_tool: roles and contract are in it, a judge's run is prepared from the copy in section 10),
+# whose packs are replaced by the fixture media, their manifest and the skill rules.
+copy_tool "$ROOT" "$T/tool"
+rm -rf "$T/tool/packs"; mkdir -p "$T/tool/packs/media"
 cp packs/skill-rules.json "$T/tool/packs/"
 cp -r "$FX/tale" "$FX/tale-exec" "$T/tool/packs/media/"
 # tale-escape: the executable check of tale-exec made to write outside its scratch (a file of the test's own directory, by its absolute path):
