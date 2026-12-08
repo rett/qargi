@@ -597,6 +597,11 @@ msg=$(vset vdemo verify.environment '{"ci_fds":[1,2]}' 2>&1); rc=$?
 t1=$(vset vdemo verify.environment '{"fds":"close"}' 2>&1 | vtok); t1b=$(vset vdemo verify.environment '{"fds":"close"}' 2>&1 | vtok)
 t2=$(vset vdemo verify.environment '{"env_pass":["LANG"]}' 2>&1 | vtok)
 { [ -n "$t1" ] && [ "$t1" = "$t1b" ] && [ "$t1" != "$t2" ]; } && vok "the token is stable for one change and differs for another" || vno "tokens: $t1 $t1b $t2"
+# the token is a line of its own, the last of standard output, so --json reads it; the refusal and "nothing changed" stay on standard error
+before=$(vsnap vdemo); out=$(vset vdemo verify.environment '{"fds":"close"}' 2>/dev/null); rc=$?
+js=$(vset vdemo verify.environment '{"fds":"close"}' --json 2>/dev/null); rcj=$?
+{ [ $rc = 1 ] && [ $rcj = 1 ] && [ "$(tail -n1 <<<"$out" | vtok)" = "$t1" ] && [ "$(jq -r '.token + " " + (.exit | tostring)' <<<"$js")" = "$t1 1" ] \
+  && [ "$before" = "$(vsnap vdemo)" ]; } && vok "the loosening's token is the last line of standard output, and --json reads it" || vno "token line (rc=$rc/$rcj)" "$out / $js"
 for args in "--plan $t2 --approved words" "--plan 000000000000 --approved words" "--plan $t1" "--approved words" "--plan $t1 --approved"; do
   before=$(vsnap vdemo)
   # shellcheck disable=SC2086
@@ -650,7 +655,7 @@ msg=$(vset vdemo verify.environment null 2>&1); tok=$(vtok <<<"$msg")
 grep -q "apply with: qargi project set vdemo verify.environment VALUE --plan $tok " <<<"$msg" && vok "set: the apply hint names a VALUE" || vno "set apply hint" "$msg"
 msg=$(project_unset vdemo verify.environment 2>&1); utok=$(vtok <<<"$msg")
 # (the whole line, anchored at its end: nothing, no VALUE and no ellipsis, stands between the key and --plan)
-grep -q "apply with: qargi project unset vdemo verify.environment --plan $utok --approved \"<the owner's words>\"); nothing changed\$" <<<"$msg" && vok "unset: the apply hint takes no value" || vno "unset apply hint" "$msg"
+grep -q "apply with: qargi project unset vdemo verify.environment --plan $utok --approved \"<the owner's words>\")\$" <<<"$msg" && vok "unset: the apply hint takes no value" || vno "unset apply hint" "$msg"
 
 # a member run never changes the declaration, with the token or without: the token is printed to whoever asks, so the owner's words are the only barrier
 # and an agent's words are no one's approval (as unset, and as the guard's refusal of project set of verify)
@@ -939,6 +944,79 @@ cp $JU/d.json $T/before.json
 msg=$(ju $JU/d.json '.n = ' 2>&1); rc=$?
 { [ $rc != 0 ] && grep -q 'could not update' <<<"$msg" && cmp -s $T/before.json $JU/d.json && [ -z "$(leftover $JU)" ]; } && vok "write: json_update whose jq fails says so, leaves the file as it was and no temporary file" \
   || vno "write: json_update with a failing jq (rc=$rc, left: $(leftover $JU))" "$msg"
+# its lock is opened without truncation and must be a regular file of this user with one name: a lock that is a second name of another file (a hard link)
+# or a symbolic link is refused, and neither that file nor FILE changes
+echo keep > $JU/other; ln -f $JU/other $JU/d.json.lock
+msg=$(ju $JU/d.json '.n = 4' 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "the lock $JU/d.json.lock is not a regular file of this user with one name" <<<"$msg" && [ "$(cat $JU/other)" = keep ] && cmp -s $T/before.json $JU/d.json; } \
+  && vok "write: json_update refuses a lock file with a second name (a hard link) and truncates neither it nor the file" || vno "write: json_update hard-linked lock (rc=$rc, other: $(cat $JU/other))" "$msg"
+rm -f $JU/d.json.lock; ln -s $JU/other $JU/d.json.lock
+msg=$(ju $JU/d.json '.n = 4' 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "the lock $JU/d.json.lock is a symbolic link" <<<"$msg" && [ "$(cat $JU/other)" = keep ] && cmp -s $T/before.json $JU/d.json; } \
+  && vok "write: json_update refuses a lock that is a symbolic link and writes nothing through it" || vno "write: json_update symlinked lock (rc=$rc, other: $(cat $JU/other))" "$msg"
+rm -f $JU/d.json.lock; echo held > $JU/d.json.lock
+msg=$(ju $JU/d.json '.n = 5' 2>&1); rc=$?
+{ [ $rc = 0 ] && [ "$(jq .n $JU/d.json)" = 5 ] && [ "$(cat $JU/d.json.lock)" = held ]; } && vok "write: json_update takes an existing lock file as it is, without truncating it" || vno "write: json_update existing lock (rc=$rc): $(cat $JU/d.json.lock)" "$msg"
+# the other locks of lib/lib.sh are opened the same way: the audit log's and the registry of runs' (reg_rewrite). A lock that is a hard link of another
+# file is refused, that file keeps its bytes and nothing is written; a symbolic link is refused too
+LK=$T/lk; mkdir -p $LK; echo keep > $LK/other; ln -f $LK/other $LK/audit.log.lock
+msg=$(QARGI_STATE=$LK bash -c '. lib/lib.sh; audit_log test:verb detail' 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "the lock $LK/audit.log.lock is not a regular file of this user with one name" <<<"$msg" && [ "$(cat $LK/other)" = keep ] && [ ! -e $LK/audit.log ]; } \
+  && vok "write: audit_log refuses a lock that is a hard link of another file, truncates neither and writes no line" || vno "write: audit_log hard-linked lock (rc=$rc, other: $(cat $LK/other))" "$msg"
+rm -f $LK/audit.log.lock; ln -s $LK/other $LK/audit.log.lock
+msg=$(QARGI_STATE=$LK bash -c '. lib/lib.sh; audit_log test:verb detail' 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "the lock $LK/audit.log.lock is a symbolic link" <<<"$msg" && [ "$(cat $LK/other)" = keep ] && [ ! -e $LK/audit.log ]; } \
+  && vok "write: audit_log refuses a lock that is a symbolic link" || vno "write: audit_log symlinked lock (rc=$rc)" "$msg"
+rm -f $LK/audit.log.lock; echo '{"run":"/r/a"}' > $LK/local-runs.jsonl; cp $LK/local-runs.jsonl $T/lk.before; ln -f $LK/other $LK/local-runs.jsonl.lock
+msg=$(QARGI_STATE=$LK bash -c '. lib/lib.sh; drop1() { drop=1; }; reg_rewrite drop1' 2>&1); rc=$?
+{ [ $rc != 0 ] && grep -q "the lock $LK/local-runs.jsonl.lock is not a regular file of this user with one name" <<<"$msg" && [ "$(cat $LK/other)" = keep ] && cmp -s $T/lk.before $LK/local-runs.jsonl; } \
+  && vok "write: reg_rewrite refuses a hard-linked lock and leaves the registry as it was" || vno "write: reg_rewrite hard-linked lock (rc=$rc, other: $(cat $LK/other))" "$msg"
+rm -f $LK/local-runs.jsonl.lock
+msg=$(QARGI_STATE=$LK bash -c '. lib/lib.sh; drop1() { drop=1; }; reg_rewrite drop1 && audit_log test:verb detail' 2>&1); rc=$?
+{ [ $rc = 0 ] && [ ! -s $LK/local-runs.jsonl ] && [ "$(jq -r .verb $LK/audit.log)" = test:verb ] && [ "$(stat -c %a $LK/audit.log.lock)" = 600 ]; } \
+  && vok "write: with ordinary locks reg_rewrite and audit_log write as before" || vno "write: ordinary locks (rc=$rc)" "$msg"
+# the opening of a lock (lock_open, lib/lib.sh) follows no link and never blocks: a FIFO, a symbolic link (to a file, or to nothing), a second name of another
+# file and a directory are refused at once, nothing made or written through them; a lock is checked on the descriptor it holds by the numeric fields of stat
+# alone (a locale that names the file type in another language does not matter), and again once flock holds it: a lock renamed over after it was opened is
+# refused before anything is written
+LO=$T/lo; mkdir -p $LO; echo keep > $LO/other; echo '{"n":1}' > $LO/d.json; cp $LO/d.json $T/lo.before
+held9() { timeout 20 bash -c '. lib/lib.sh; ( lock_open9 "$1"; flock 9 || exit 4; lock_ok 9 "$1"; echo "the lock was taken" )' held9 "$1" 2>&1; }
+for kind in fifo link dangling hardlink dir; do
+  rm -rf $LO/k.lock $LO/nowhere
+  case $kind in fifo) mkfifo $LO/k.lock;; link) ln -s $LO/other $LO/k.lock;; dangling) ln -s $LO/nowhere $LO/k.lock;; hardlink) ln $LO/other $LO/k.lock;; dir) mkdir $LO/k.lock;; esac
+  msg=$(held9 $LO/k.lock); rc=$?
+  case $kind in link|dangling) want="the lock $LO/k.lock is a symbolic link";; *) want="the lock $LO/k.lock is not a regular file of this user with one name";; esac
+  { [ $rc = 1 ] && grep -q "$want" <<<"$msg" && ! grep -qx "the lock was taken" <<<"$msg" && [ "$(cat $LO/other)" = keep ] && [ ! -e $LO/nowhere ]; } \
+    && vok "write: lock_open refuses a lock that is a $kind at once, and writes or makes nothing through it" || vno "write: lock_open $kind (rc=$rc)" "$msg"
+done
+rm -rf $LO/k.lock; mkfifo $LO/d.json.lock
+msg=$(timeout 20 bash -c '. lib/lib.sh; json_update "$1" ".n = 2"' ju $LO/d.json 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "the lock $LO/d.json.lock is not a regular file of this user with one name" <<<"$msg" && cmp -s $T/lo.before $LO/d.json && [ -p $LO/d.json.lock ]; } \
+  && vok "write: json_update refuses a lock that is a FIFO at once, without waiting for a reader, and leaves the file as it was" || vno "write: json_update FIFO lock (rc=$rc)" "$msg"
+rm -f $LO/d.json.lock; mkfifo $LO/audit.log.lock
+msg=$(QARGI_STATE=$LO timeout 20 bash -c '. lib/lib.sh; audit_log test:verb detail' 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "the lock $LO/audit.log.lock is not a regular file of this user with one name" <<<"$msg" && [ ! -e $LO/audit.log ]; } \
+  && vok "write: audit_log refuses a lock that is a FIFO at once and writes no line" || vno "write: audit_log FIFO lock (rc=$rc)" "$msg"
+rm -f $LO/audit.log.lock
+# a flock that runs after something renamed another file over the lock it was given: the descriptor holds the old file, the name the new one
+mkdir -p $T/flk; printf '#!/bin/sh\necho swapped > "$LOCKSWAP.new" && mv -f "$LOCKSWAP.new" "$LOCKSWAP"\nexec %s "$@"\n' "$(command -v flock)" > $T/flk/flock; chmod +x $T/flk/flock
+msg=$(LOCKSWAP=$LO/d.json.lock PATH=$T/flk:$PATH timeout 20 bash -c '. lib/lib.sh; json_update "$1" ".n = 2"' ju $LO/d.json 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "the lock $LO/d.json.lock was replaced or removed after it was opened" <<<"$msg" && cmp -s $T/lo.before $LO/d.json; } \
+  && vok "write: json_update refuses a lock whose name was replaced after it was opened, and leaves the file as it was" || vno "write: json_update replaced lock (rc=$rc)" "$msg"
+msg=$(QARGI_STATE=$LO LOCKSWAP=$LO/audit.log.lock PATH=$T/flk:$PATH timeout 20 bash -c '. lib/lib.sh; audit_log test:verb detail' 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "the lock $LO/audit.log.lock was replaced or removed after it was opened" <<<"$msg" && [ ! -e $LO/audit.log ]; } \
+  && vok "write: audit_log refuses a lock whose name was replaced after it was opened and writes no line" || vno "write: audit_log replaced lock (rc=$rc)" "$msg"
+rm -f $LO/d.json.lock $LO/audit.log.lock
+# the locale: German names a regular file "reguläre Datei"; with that locale on the host it is used, else a stat that answers %F so stands in for it
+if locale -a 2>/dev/null | grep -qix 'de_DE\.utf-\?8'; then loc=(env LC_ALL=de_DE.UTF-8); where="the de_DE.UTF-8 locale"
+else
+  mkdir -p $T/lstat; printf '#!/usr/bin/env bash\nset -o pipefail\n%s "$@" | sed "s/regular empty file/leere reguläre Datei/; s/regular file/reguläre Datei/"\n' "$(command -v stat)" > $T/lstat/stat; chmod +x $T/lstat/stat
+  loc=(env "PATH=$T/lstat:$PATH"); where="a stat that names the file type in German"
+fi
+msg=$("${loc[@]}" bash -c '. lib/lib.sh; json_update "$1" ".n = 3"' ju $LO/d.json 2>&1); rc=$?
+{ [ $rc = 0 ] && [ "$(jq .n $LO/d.json)" = 3 ]; } && vok "write: json_update takes a valid lock under $where" || vno "write: json_update under $where (rc=$rc)" "$msg"
+msg=$(QARGI_STATE=$LO "${loc[@]}" bash -c '. lib/lib.sh; audit_log test:verb detail' 2>&1); rc=$?
+{ [ $rc = 0 ] && [ "$(jq -r .verb $LO/audit.log)" = test:verb ]; } && vok "write: audit_log takes a valid lock under $where" || vno "write: audit_log under $where (rc=$rc)" "$msg"
 # a file that is a symbolic link (answers kept as a template elsewhere): the write replaces the link itself, the named entry, as the rename always did, and
 # the file it pointed at stays byte for byte
 echo "$base" | jq '.project = "wl"' > $T/wl.json

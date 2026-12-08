@@ -700,8 +700,9 @@ code, sys.argv = sys.argv[3], ["-c"] + sys.argv[4:]   # run as: python3 -I -c CO
 try:
     exec(compile(code, "-c", "exec"), {"__name__": "__main__"})
 finally:
-    with open(os.environ["QARGI_TEST_WRITES"], "a") as f:
-        f.write(" ".join(calls) + "\n")
+    if calls:                  # a python3 that wrote nothing (the opening and the checks of a lock) is not the writer
+        with open(os.environ["QARGI_TEST_WRITES"], "a") as f:
+            f.write(" ".join(calls) + "\n")
 PY
 export QARGI_TEST_WRITES=$T/writes
 seq 1 500 | awk -v a="$h1" -v b="$h2" '{print a " " b}' > "$T/steps500"

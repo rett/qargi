@@ -1,0 +1,251 @@
+{
+  "registry": 2,
+  "kind": "qargi-capability-transition",
+  "schema": 1,
+  "status": "draft",
+  "since": "0.3.22",
+  "stream": "stdout",
+  "verbs": [
+    "capability need TEXT --json",
+    "capability interpret CAP --json",
+    "capability interpret CAP --json --online",
+    "capability decide CAP --json",
+    "capability close CAP --json",
+    "capability supersede CAP --json"
+  ],
+  "about": "What a verb that records or decides a capability did, as `capability need|interpret|decide|close|supersede --json` print it: the verb, the capability's state after the call, whether the call added to the record (`changed`; false for a call that found it there already), whether it wrote the audit line a stopped call left out (`audit_completed`), the noticed note of `need --from-noticed`, the next step in words and the notes of the call, and the capability whole as the record holds it after the call (`capability`, a document of kind qargi-capability: its candidates after interpret, its decision after decide, its closure after close). A refusal prints no document. `next` and `notes` are text for reading; a reader never parses them.",
+  "writes": {
+    "capability need TEXT --json": [
+      {
+        "target": "audit-log",
+        "when": "the capability-need line of a capability recorded, or of the lead's words added to one"
+      },
+      {
+        "target": "capability-record",
+        "when": "a capability recorded, or the lead's words added to one made from a note"
+      },
+      {
+        "target": "noticed-events",
+        "when": "with --from-noticed: the disposition followup of the note, once"
+      }
+    ],
+    "capability interpret CAP --json": [
+      {
+        "target": "capability-record",
+        "when": "the candidates, one line"
+      }
+    ],
+    "capability interpret CAP --json --online": [
+      {
+        "target": "audit-log",
+        "when": "with --online: the research lines that open and close the online operation"
+      },
+      {
+        "target": "capability-record",
+        "when": "the candidates, one line"
+      },
+      {
+        "target": "research-cache",
+        "when": "with --online: the typed values of each page fetched, and a line for each request"
+      }
+    ],
+    "capability decide CAP --json": [
+      {
+        "target": "audit-log",
+        "when": "the capability-decide line, once for each decision"
+      },
+      {
+        "target": "capability-record",
+        "when": "the decision, once"
+      }
+    ],
+    "capability close CAP --json": [
+      {
+        "target": "audit-log",
+        "when": "the capability-close line, once for each closure"
+      },
+      {
+        "target": "capability-record",
+        "when": "the closure, when every target is linked and eligible"
+      }
+    ],
+    "capability supersede CAP --json": [
+      {
+        "target": "audit-log",
+        "when": "the capability-supersede line, once for each supersession"
+      },
+      {
+        "target": "capability-record",
+        "when": "the supersession, once"
+      }
+    ]
+  },
+  "forms": {
+    "ignore": [
+      "--project",
+      "--role",
+      "--kind",
+      "--terms",
+      "--source",
+      "--evidence",
+      "--from-noticed",
+      "--candidate",
+      "--action",
+      "--why",
+      "--by"
+    ],
+    "precedence": [
+      "--online"
+    ]
+  },
+  "document": {
+    "type": "object",
+    "required": [
+      "schema",
+      "kind",
+      "verb",
+      "project",
+      "id",
+      "state",
+      "changed",
+      "audit_completed",
+      "note",
+      "next",
+      "notes",
+      "capability"
+    ],
+    "properties": {
+      "schema": {
+        "const": 1
+      },
+      "kind": {
+        "const": "qargi-capability-transition"
+      },
+      "verb": {
+        "enum": [
+          "need",
+          "interpret",
+          "decide",
+          "close",
+          "supersede"
+        ],
+        "x-open": true,
+        "description": "The verb of the call."
+      },
+      "project": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9]{0,23}$"
+      },
+      "id": {
+        "type": "string",
+        "pattern": "^cap-[0-9a-f]{8}$",
+        "description": "The capability."
+      },
+      "state": {
+        "enum": [
+          "open",
+          "decided",
+          "satisfied",
+          "declined",
+          "superseded"
+        ],
+        "description": "The state after the call."
+      },
+      "changed": {
+        "type": "boolean",
+        "description": "The call added a line to the capability's record."
+      },
+      "audit_completed": {
+        "type": "boolean",
+        "description": "The call wrote the audit line that a call stopped before it left out, and changed nothing else."
+      },
+      "note": {
+        "$ref": "#/$defs/note",
+        "description": "The noticed note of need --from-noticed; null otherwise."
+      },
+      "next": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-text": true,
+        "description": "The next step, in words; null when there is none."
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "x-text": true
+        },
+        "description": "What the call says beside its result (a source not reached, a need that has no words of the lead yet); empty otherwise."
+      },
+      "capability": {
+        "type": "object",
+        "required": [
+          "schema",
+          "kind",
+          "id",
+          "state"
+        ],
+        "properties": {
+          "schema": {
+            "const": 1
+          },
+          "kind": {
+            "const": "qargi-capability"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^cap-[0-9a-f]{8}$"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "decided",
+              "satisfied",
+              "declined",
+              "superseded"
+            ]
+          }
+        },
+        "description": "The capability after the call: a whole document of kind qargi-capability (qargi help json qargi-capability)."
+      }
+    },
+    "$defs": {
+      "note": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "required": [
+          "id",
+          "disposition",
+          "resolved"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "disposition": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The note's disposition after the call (followup once it is resolved)."
+          },
+          "resolved": {
+            "type": "boolean",
+            "description": "This call gave the note its disposition."
+          }
+        }
+      }
+    }
+  },
+  "history": [
+    {
+      "schema": 1,
+      "since": "0.3.22",
+      "change": "first draft"
+    }
+  ]
+}

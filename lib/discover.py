@@ -207,11 +207,19 @@ KINDS = ("skill", "mcp", "package", "agent-tool")
 LEVELS = {"necessary": 3, "recommended": 2, "optional": 1}
 SCOPES = ("user", "user-role", "project", "project-role")
 SEARCH_TERMS_MAX = 5           # the terms one online search sends to a source that searches by term (one request each)
+SEARCH_ROWS = 40               # the entries a search shows, best first
 ONLINE_SUMMARY = "found online, not reviewed by qargi (its own description is not shown)"
 
 
 def F(name):
     return "--" + name
+
+
+def value_of(args, i, verb):
+    """The value of the option args[i]: a usage error (exit 2) when the option is the last word and has none."""
+    if i + 1 >= len(args):
+        die("%s needs a value (qargi help %s)" % (args[i], verb), 2)
+    return args[i + 1]
 
 
 def jload(path, default):
@@ -639,17 +647,25 @@ def run_q(args, extra_env=None):
     return rc, out + err
 
 
-def compat_note(e, project):
-    """None when the entry may be used with the project's provider (it declares no list, or the list names it or says any), else the note
-    that says why it is left out."""
+def compat_why(e, project):
+    """None when the entry may be used with the project's provider (it declares no list, or the list names it or says any), else why it is
+    left out, a sentence without the entry's id."""
     declared = e.get("compatible_providers")
     if declared is None:
         return None
     try:
         ok, why = C.evaluate(declared, jload(os.path.join(CONF, "projects", project + ".json"), None), project, ["local", "cloud"])
     except ValueError as ex:
-        return "%s declares an invalid compatible_providers: %s" % (e["id"], ex)
-    return None if ok else "%s: %s" % (e["id"], why)
+        return "it declares an invalid compatible_providers: %s" % ex
+    return None if ok else why
+
+
+def compat_note(e, project):
+    """None when the entry may be used with the project's provider, else the note that says why it is left out: its id, then compat_why."""
+    why = compat_why(e, project)
+    if why is None:
+        return None
+    return "%s%s" % (e["id"], why[2:] if why.startswith("it declares ") else ": " + why)
 
 
 def already_has(e, project, role):
@@ -686,21 +702,35 @@ def cmd_sources(args):
     return 0
 
 
+def search_row(s, e):
+    """One entry of a search as the document qargi-discover-search holds it."""
+    return {"id": e["id"], "entry_kind": e["kind"], "name": e["name"], "source": e["source"], "risk": e.get("risk") or None,
+            "summary": e.get("summary") or "", "installed": e.get("installed") is True, "online": e.get("online") is True, "score": s}
+
+
+def emit(doc):
+    """Print a document of a draft kind (lib/kinds/) whole, on standard output."""
+    print(json.dumps(doc, indent=2))
+
+
 def cmd_search(args, transport=None):
-    query, kind, role, online, dry = [], None, None, False, False
+    query, kind, role, online, dry, as_json = [], None, None, False, False, False
     i = 0
     while i < len(args):
         a = args[i]
-        if a == F("kind"): kind = args[i + 1]; i += 2
-        elif a == F("role"): role = args[i + 1]; i += 2
+        if a == F("kind"): kind = value_of(args, i, "discover search"); i += 2
+        elif a == F("role"): role = value_of(args, i, "discover search"); i += 2
         elif a == F("online"): online = True; i += 1
         elif a == F("dry-run"): dry = True; i += 1
+        elif a == F("json"): as_json = True; i += 1
         elif a.startswith("-"): die("unknown option %s (qargi help discover search)" % a, 2)
         else: query.append(a); i += 1
     if kind and kind not in KINDS:
         die("--kind is one of: %s" % ", ".join(KINDS))
     if dry and not online:
         die("--dry-run goes with --online (it prints the requests an online search would make)", 2)
+    if dry and as_json:
+        die("--json does not go with --dry-run (the requests a search would make are printed as text)", 2)
     words = [w for q in query for w in q.split()]
     if dry:
         srcs = load_sources()[0]
@@ -724,9 +754,13 @@ def cmd_search(args, transport=None):
         if s > 0:
             rows.append((s, e))
     rows.sort(key=lambda r: (-r[0], r[1]["id"]))
+    if as_json:
+        emit({"schema": 1, "kind": "qargi-discover-search", "query": words, "entry_kind": kind, "role": role, "online": online,
+              "entries": [search_row(s, e) for s, e in rows[:SEARCH_ROWS]], "notes": notes})
+        return 0
     if not rows:
         print("Nothing found for '%s'.%s" % (" ".join(words), "" if online else " Try --online to search the sources qargi discover sources lists."))
-    for s, e in rows[:40]:
+    for s, e in rows[:SEARCH_ROWS]:
         print(show_row(e, "  [installed]" if e.get("installed") else ""))
     for n in notes:
         print("note: " + n, file=sys.stderr)
@@ -736,11 +770,12 @@ def cmd_search(args, transport=None):
 
 
 def cmd_recommend(args):
-    project, role = None, None
+    project, role, as_json = None, None, False
     i = 0
     while i < len(args):
         a = args[i]
-        if a == F("role"): role = args[i + 1]; i += 2
+        if a == F("role"): role = value_of(args, i, "discover recommend"); i += 2
+        elif a == F("json"): as_json = True; i += 1
         elif a.startswith("-"): die("unknown option %s (qargi help discover recommend)" % a, 2)
         else: project = a; i += 1
     project = project or infer_project()
@@ -749,9 +784,8 @@ def cmd_recommend(args):
     answers = project_answers(project)
     roles = [role] if role else [r for r in list((answers.get("roles") or {})) + (["lead"] if answers.get("teams") else [])]
     stack = detect_stack(answers)
-    print("Project %s; stack seen in the repository: %s" % (project, ", ".join(stack) or "nothing detected"))
     cat = load_catalog()
-    shown = 0
+    found = []
     for r in roles:
         rows, skipped = [], []
         for e in cat:
@@ -760,19 +794,29 @@ def cmd_recommend(args):
                 continue
             if e.get("stack") and not set(e["stack"]) & set(stack):
                 continue   # fits other repositories than this one
-            why = compat_note(e, project)
+            why = compat_why(e, project)
             if why:
-                skipped.append(why)   # the project's provider cannot use it: said, not offered
+                skipped.append((e, why))   # the project's provider cannot use it: said, not offered
                 continue
             s = LEVELS.get(lv, 1) * 10 + 3 * len(set(e.get("stack", [])) & set(stack))
             rows.append((s, lv, e, already_has(e, project, r)))
         rows.sort(key=lambda x: (-x[0], x[2]["id"]))
+        found.append((r, rows, skipped))
+    if as_json:
+        emit({"schema": 1, "kind": "qargi-discover-recommend", "project": project, "stack": stack,
+              "roles": [{"role": r, "entries": [{"id": e["id"], "entry_kind": e["kind"], "level": lv, "have": bool(have), "risk": e.get("risk") or None,
+                                                 "summary": e.get("summary") or "", "score": s} for s, lv, e, have in rows],
+                         "skipped": [{"id": e["id"], "why": why} for e, why in skipped]} for r, rows, skipped in found]})
+        return 0
+    print("Project %s; stack seen in the repository: %s" % (project, ", ".join(stack) or "nothing detected"))
+    shown = 0
+    for r, rows, skipped in found:
         print("\n== %s" % r)
         for s, lv, e, have in rows:
             print("  %-18s %s" % (lv + (" (have)" if have else ""), show_row(e)))
             shown += 1
-        for why in skipped:
-            print("  skipped %s" % why)
+        for e, why in skipped:
+            print("  skipped %s" % (e["id"] + why[2:] if why.startswith("it declares ") else "%s: %s" % (e["id"], why)))
         if not rows:
             print("  nothing to add")
     if shown:
@@ -780,11 +824,30 @@ def cmd_recommend(args):
     return 0
 
 
+def entry_doc(e):
+    """The document qargi-discover-entry of one entry: what show prints of it, typed; the text of a summary, a risk note or a verify line is
+    for reading, never parsed."""
+    online = e.get("online") is True
+    roles = e.get("roles") if isinstance(e.get("roles"), dict) else {}
+    return {"schema": 1, "kind": "qargi-discover-entry", "id": e["id"], "entry_kind": e["kind"], "name": e["name"], "source": e["source"],
+            "summary": e.get("summary") or "", "online": online, "cached": e.get("cached") is True,
+            "fetched": e.get("fetched") if online and isinstance(e.get("fetched"), str) else None,
+            "version": e.get("version") if isinstance(e.get("version"), str) else None,
+            "roles": {k: v for k, v in sorted(roles.items()) if isinstance(k, str) and isinstance(v, str)},
+            "stack": [x for x in e.get("stack") or [] if isinstance(x, str)],
+            "compatible_providers": e.get("compatible_providers") if isinstance(e.get("compatible_providers"), list) else None,
+            "risk": e.get("risk") or None, "risk_note": e.get("risk_note") if isinstance(e.get("risk_note"), str) else None,
+            "install": e.get("install") if isinstance(e.get("install"), dict) else {},
+            "verify": e.get("verify") if isinstance(e.get("verify"), str) else None,
+            "scope_hint": e.get("scope_hint") if isinstance(e.get("scope_hint"), str) else None}
+
+
 def cmd_show(args, transport=None):
-    ident, online, dry = None, False, False
+    ident, online, dry, as_json = None, False, False, False
     for a in args:
         if a == F("online"): online = True
         elif a == F("dry-run"): dry = True
+        elif a == F("json"): as_json = True
         elif a.startswith("-"): die("unknown option %s (qargi help discover show)" % a, 2)
         elif ident is None: ident = a
         else: die("one ID at a time", 2)
@@ -792,9 +855,14 @@ def cmd_show(args, transport=None):
         die("show needs an ID (qargi discover search ...)", 2)
     if dry and not online:
         die("--dry-run goes with --online (it prints the request show --online would make)", 2)
+    if dry and as_json:
+        die("--json does not go with --dry-run (the request show would make is printed as text)", 2)
     e = find_entry(ident, "discover show", online, dry, transport)
     if not e:
         die("no entry '%s' (search the catalog, or --online, first)" % ident)
+    if as_json:
+        emit(entry_doc(e))
+        return 0
     print("%s  (%s, from %s)" % (e["id"], e["kind"], e["source"]))
     print("  %s" % e.get("summary", ""))
     if e.get("online"):
@@ -891,7 +959,7 @@ def cmd_install(args, transport=None):
     i = 0
     while i < len(args):
         a = args[i]
-        if a in (F("scope"), F("project"), F("role"), F("compatible"), F("research"), F("capability")): opts[a[2:]] = args[i + 1]; i += 2
+        if a in (F("scope"), F("project"), F("role"), F("compatible"), F("research"), F("capability")): opts[a[2:]] = value_of(args, i, "discover install"); i += 2
         elif a == F("dry-run"): dry = True; i += 1
         elif a == F("online"): online = True; i += 1
         elif a.startswith("-"): die("unknown option %s (qargi help discover install)" % a, 2)
@@ -916,6 +984,8 @@ def cmd_install(args, transport=None):
         die("--capability goes with a skill or an MCP server, whose import records it; a %s has no import "
             "(qargi capability close %s reads where it is installed)" % (e["kind"], opts["capability"]), 2)
     report = opts.get("research")
+    if report is None and opts.get("capability"):
+        report = opts["research"] = capability_report(opts["capability"])    # the report the capability records, given to the import as --research
     if report and report != "none":
         rc = check_research(e, report)
         if rc:
@@ -1026,22 +1096,40 @@ def norm_url(u):
 
 
 def research_mismatch(e, doc):
-    """The labels of what the identity of a research report says otherwise than the entry: for an online entry its source and its name; for
+    """The labels of what the identity of a research report says otherwise than the entry: for an online entry its source, its name and, where both
+    give one, its version; for
     another entry the pack name (the last part of the report's entry name) and, where both give one, the repository of a skill or the origin
-    of an MCP server's endpoint. Empty when the report describes the entry."""
+    of an MCP server's endpoint. An MCP server of the catalog is imported without --registry-entry, so it has no entry id to hold a report's
+    entry to, and its server alone cannot tell two entries of that server apart: a report that names an entry is not of it (entry), as the
+    import's gate refuses it too. Empty when the report describes the entry."""
     ident = doc.get("identity") if isinstance(doc.get("identity"), dict) else {}
     if e.get("online"):
-        return [k for k, want in (("source", e["source"]), ("entry", e["name"])) if ident.get(k) != want]
+        moved = [k for k, want in (("source", e["source"]), ("entry", e["name"])) if ident.get(k) != want]
+        if e.get("version") and ident.get("version") and ident["version"] != e["version"]:
+            moved.append("version")
+        return moved
     inst = e.get("install") or {}
     moved = []
     entry = ident.get("entry") if isinstance(ident.get("entry"), str) else ""
-    if not R.entry_names_pack(entry, inst.get("name", e["name"])):
+    if not R.entry_names_pack(entry, inst.get("name", e["name"])) or (e["kind"] == "mcp" and entry):
         moved.append("entry")
     if e["kind"] == "skill" and ident.get("repository") and inst.get("url") and norm_url(ident["repository"]) != norm_url(inst["url"]):
         moved.append("repository")
     if e["kind"] == "mcp" and ident.get("remote_url") and inst.get("url") and not R.same_origin(ident["remote_url"], inst["url"]):
         moved.append("remote-url")      # the one rule of the gates: the scheme, the host and the port (research.same_origin)
     return moved
+
+
+def capability_report(cap):
+    """The digest of the research report the capability cap records (its last interpretation's, lib/capability.py selected_research), or
+    None; says which, or that there is none. The install holds it to the entry (check_research) and gives it to the import as --research."""
+    import capability as CAPS        # here, not at the top: lib/capability.py imports this module
+    found, r = CAPS.selected_research(cap, STATE)
+    if r is None:
+        print("Research: none (capability %s %s)" % (cap, "records no research report" if found else "is in no project's record"))
+        return None
+    print("Research: report %s, which capability %s records for %s, goes with the import" % (r["report"], cap, R.vis(r["candidate"])))
+    return r["report"]
 
 
 def check_research(e, digest):

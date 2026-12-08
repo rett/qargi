@@ -1,0 +1,170 @@
+{
+  "registry": 2,
+  "kind": "qargi-discover-search",
+  "schema": 1,
+  "status": "draft",
+  "since": "0.3.22",
+  "stream": "stdout",
+  "verbs": [
+    "discover search QUERY --json",
+    "discover search QUERY --json --online"
+  ],
+  "about": "The entries a search found, as `qargi discover search QUERY --json` prints them: the catalog, the library and, with `--online`, the registries and skills indexes of catalog/sources.json, best first and at most 40. `query` holds the words of the query; `entry_kind` and `role` the filters given (null when none was). `notes` says what an online search did not send or could not reach. A summary and a note are text for reading; a reader never parses them.",
+  "writes": {
+    "discover search QUERY --json": [],
+    "discover search QUERY --json --online": [
+      {
+        "target": "audit-log",
+        "when": "with --online: the research lines that open and close the online operation"
+      },
+      {
+        "target": "research-cache",
+        "when": "with --online: the typed values of each page fetched, and a line for each request"
+      }
+    ]
+  },
+  "forms": {
+    "ignore": [
+      "--kind",
+      "--role"
+    ],
+    "precedence": [
+      "--online"
+    ]
+  },
+  "document": {
+    "type": "object",
+    "required": [
+      "schema",
+      "kind",
+      "query",
+      "entry_kind",
+      "role",
+      "online",
+      "entries",
+      "notes"
+    ],
+    "properties": {
+      "schema": {
+        "const": 1
+      },
+      "kind": {
+        "const": "qargi-discover-search"
+      },
+      "query": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "x-text": true
+        },
+        "description": "The words of the query, as typed."
+      },
+      "entry_kind": {
+        "enum": [
+          "skill",
+          "mcp",
+          "package",
+          "agent-tool",
+          null
+        ],
+        "description": "The kind --kind asked for; null for every kind."
+      },
+      "role": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "The role --role asked for; null for every role."
+      },
+      "online": {
+        "type": "boolean",
+        "description": "The registries and skills indexes were searched too."
+      },
+      "entries": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/entry"
+        },
+        "x-ordered": true,
+        "description": "The entries found, best first, at most 40; empty when nothing was."
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "x-text": true
+        },
+        "description": "What an online search did not send or could not reach; empty otherwise."
+      }
+    },
+    "$defs": {
+      "entry": {
+        "type": "object",
+        "required": [
+          "id",
+          "entry_kind",
+          "name",
+          "source",
+          "risk",
+          "summary",
+          "installed",
+          "online",
+          "score"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The entry's id: an id of the catalog, library:skill:NAME or library:tool:NAME, or SOURCE:NAME of an online source."
+          },
+          "entry_kind": {
+            "enum": [
+              "skill",
+              "mcp",
+              "package",
+              "agent-tool"
+            ],
+            "x-open": true
+          },
+          "name": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "description": "catalog, library, or the id of the source of catalog/sources.json the entry was found in."
+          },
+          "risk": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The risk of the entry (low, medium or high in the catalog); null where none is given."
+          },
+          "summary": {
+            "type": "string",
+            "x-text": true,
+            "description": "What the entry is, for reading: the catalog's words, the description of a library skill's front matter, or a fixed sentence for an online entry (the text its source wrote is never kept)."
+          },
+          "installed": {
+            "type": "boolean",
+            "description": "The entry is a pack of the library."
+          },
+          "online": {
+            "type": "boolean",
+            "description": "The entry was found online (--online)."
+          },
+          "score": {
+            "type": "integer",
+            "description": "How well the words of the query name the entry; the entries come best first."
+          }
+        }
+      }
+    }
+  },
+  "history": [
+    {
+      "schema": 1,
+      "since": "0.3.22",
+      "change": "first draft"
+    }
+  ]
+}

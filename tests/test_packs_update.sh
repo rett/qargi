@@ -98,7 +98,7 @@ X -- import skill "$URL" --compat '["any"]' --ref main --path skills/demo > "$T/
   && ok "an import from a git origin prints the review and a 12-hex plan token" || no "git import plan (rc=$rc): $(out)"
 j=$("$DA" plan show "$tA" --json 2>&1)
 { [ "$(jq -r .verb <<<"$j")" = "skill import" ] && [ "$(jq -r '.target.object' <<<"$j")" = "skill:demo" ] \
-  && [ "$(jq -r '[.lines[].label] | join(" ")' <<<"$j")" = "operation kind name origin origin-url ref ref-kind path commit tree baseline old-approval old-origin new-content declaration tool-listing exec endpoint vault-bindings policies write-ok research replace-local" ] \
+  && [ "$(jq -r '[.lines[].label] | join(" ")' <<<"$j")" = "operation kind name origin origin-url ref ref-kind path commit tree baseline old-approval old-origin new-content declaration tool-listing exec endpoint vault-bindings policies write-ok research replace-local capability" ] \
   && [ "$(jq -r '.lines[] | select(.label=="commit") | .value' <<<"$j")" = "$C1" ]; } && ok "the plan is kept as a record: qargi plan show names the verb, the pack and every line" || no "plan record: $j"
 [ ! -e "$PK/skills/demo" ] && ok "planning stores nothing" || no "the plan stored the pack"
 t_of() { X -- import "$@" 2>/dev/null | tok; }
@@ -122,6 +122,27 @@ p = os.path.join(d, "reports", doc["digest"] + ".json"); open(p, "w").write(json
 tRS=$(t_of skill "$URL" --compat '["any"]' --ref main --path skills/demo --research "$RD")
 [ -n "$tRS" ] && [ "$tRS" != "$tA" ] && ok "the selected research report is covered by the token" || no "research token: $tRS $tA"
 X -- import skill "$URL" --compat '["any"]' --ref main --path skills/demo --research "$(printf '%064d' 0)" >/dev/null 2>&1 && no "an unknown research report was accepted" || ok "a research digest with no stored report is refused"
+# --capability CAP without --research selects the report the capability's record holds (its last interpretation's): the review shows its signals,
+# the plan binds it, and the capability is a line of the plan, so another capability makes the token stale
+mkdir -m 700 "$S/capabilities"
+for c in cap-0000aaaa cap-0000bbbb cap-0000cccc; do
+  r=null; [ $c = cap-0000cccc ] || r=$(jq -nc --arg d "$RD" '{report: $d, candidate: "test:demo"}')
+  printf '%s\n' "{\"ev\":\"need\",\"id\":\"$c\",\"need\":\"a need\",\"roles\":[\"write\"]}" "{\"ev\":\"interpret\",\"id\":\"$c\",\"candidates\":[],\"research\":$r}"
+done > "$S/capabilities/pp.jsonl"; chmod 600 "$S/capabilities/pp.jsonl"
+out=$(X -- import skill "$URL" --compat '["any"]' --ref main --path skills/demo --capability cap-0000aaaa 2>&1); tCA=$(tok <<<"$out")
+tCR=$(t_of skill "$URL" --compat '["any"]' --ref main --path skills/demo --research "$RD" --capability cap-0000aaaa)
+{ grep -q "^research: report ${RD:0:16}, which capability cap-0000aaaa records for test:demo, goes with this skill import$" <<<"$out" \
+  && grep -q "^research report ${RD:0:16}: entry demo of test; flags: young$" <<<"$out" && grep -q "^  research: $RD$" <<<"$out" && [ -n "$tCA" ] && [ "$tCA" = "$tCR" ]; } \
+  && ok "--capability selects the report its record holds: the review shows its flags and the plan is that of --research with it" || no "capability report ($tCA $tCR): $out"
+out=$(X -- import skill "$URL" --compat '["any"]' --ref main --path skills/demo --capability cap-0000cccc 2>&1)
+{ grep -q "^research: none (capability cap-0000cccc records no research report)$" <<<"$out" && ! grep -q "^research report" <<<"$out" && [ -n "$(tok <<<"$out")" ]; } \
+  && ok "a capability that records no report selects none, and says so" || no "capability without a report: $out"
+out=$(X -- import skill "$URL" --compat '["any"]' --ref main --path skills/demo --capability cap-0000dddd 2>&1)
+grep -q "^research: none (capability cap-0000dddd is in no project's record)$" <<<"$out" && ok "a capability in no record selects none, and says so" || no "unknown capability: $out"
+out=$(X -- import skill "$URL" --compat '["any"]' --ref main --path skills/demo --capability cap-0000bbbb --plan "$tCA" --approved go 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q '\[plan-stale\]' <<<"$out" && grep -q 'moved: capability' <<<"$out" && [ ! -e "$PK/skills/demo" ]; } \
+  && ok "the plan of one capability is stale for another (moved: capability), and nothing is imported" || no "another capability (rc=$rc): $out"
+rm -r "$S/capabilities"
 
 # --- 3. --plan-out carries the token; a review that holds a 'plan token:' line cannot supply one
 # (the review cuts a line that names a network command at 150 characters, the staged path in front of it included, so how much of the text
@@ -236,6 +257,10 @@ jq --arg h "$(phash "$PK/skills/kept")" '.sha256 = $h' "$PK/skills/kept/.pack.js
 out=$("$DA" packs outdated 2>&1)
 grep -q "^restored skill kept: restored from an archive, not contacted until confirmed: qargi skill update kept --set-origin URL --ref REF (the archive's origin, a hint only: $URL3)$" <<<"$out" \
   && ok "outdated calls it restored offline, with the archive's origin as a hint" || no "restored outdated: $out"
+python3 -I "$ROOT/lib/packs_txn.py" outdated --json --packs "$PK" --state "$S" > "$T/odr.json"
+{ jq -e '.packs[] | select(.name == "kept") | .state == "restored"' "$T/odr.json" >/dev/null \
+  && python3 -I "$ROOT/lib/jsonkind.py" validate qargi-packs-outdated "$T/odr.json" >/dev/null 2>&1; } \
+  && ok "outdated --json names the restored state, one of the kind's states" || no "restored outdated json: $(head -c 400 "$T/odr.json")"
 : > "$T/calls"; out=$(X --calls "$T/calls" -- outdated --online 2>&1)
 { grep -q "^restored skill kept: " <<<"$out" && ! grep -qF "$URL3" "$T/calls"; } && ok "outdated --online asks no request of a restored origin" || no "restored online: $out / $(cat "$T/calls")"
 out=$(X -- update skill kept --set-origin "$URL" --ref main --path skills/legacy 2>&1); tR=$(tok <<<"$out")
@@ -299,13 +324,32 @@ out=$("$DA" skill seal demo 2>&1); { grep -q "rolled back the unfinished skill-s
 jq --arg h "$h" '.sha256 = $h' "$PK/skills/demo/.pack.json" > "$T/r" && cp "$T/r" "$PK/skills/demo/.pack.json"
 
 # --- 10. a competing update and seal: the lock serializes them and the second is stale
+# The seal must change the approval (a different --compatible list than the current one), or whichever takes the lock second would find nothing
+# changed and apply too: the outcome would depend on which process wins the lock. With a changed approval and a changed library copy, exactly one
+# of the two is stale in either order.
+cc=$(rec demo '.compatible_providers | join(",")'); c1=claude; [ "$cc" != claude ] || c1=any
 mkskill skills/demo demo "body, sixth version"; push six >/dev/null
-tUp=$(X -- update skill demo --replace-local | tok); tSe=$("$DA" skill seal demo --compatible claude | tok)
+tUp=$(X -- update skill demo --replace-local | tok); tSe=$("$DA" skill seal demo --compatible "$c1" | tok)
 X -- update skill demo --replace-local --plan "$tUp" --approved go > "$T/u.out" 2>&1 & pu=$!
-"$DA" skill seal demo --compatible claude --plan "$tSe" --approved go > "$T/s.out" 2>&1 & ps=$!
+"$DA" skill seal demo --compatible "$c1" --plan "$tSe" --approved go > "$T/s.out" 2>&1 & ps=$!
 wait $pu; ru=$?; wait $ps; rs=$?
 { [ $((ru + rs)) = 1 ] && grep -q '\[plan-stale\]' "$T/u.out" "$T/s.out" && pcheck skill demo >/dev/null && [ -z "$(intent)" ]; } \
   && ok "a competing update and seal: one applies, the other is stale, and the pair is consistent" || no "competing (update $ru, seal $rs): $(cat "$T/u.out" "$T/s.out")"
+# the order the race may take either way, made explicit: the seal first (the update then finds the approval changed), then the update first
+cc=$(rec demo '.compatible_providers | join(",")'); c1=claude; [ "$cc" != claude ] || c1=any
+mkskill skills/demo demo "body, sixth and a half version"; push sixh >/dev/null
+tUp=$(X -- update skill demo --replace-local | tok); tSe=$("$DA" skill seal demo --compatible "$c1" | tok)
+"$DA" skill seal demo --compatible "$c1" --plan "$tSe" --approved go > "$T/s.out" 2>&1; rs=$?
+X -- update skill demo --replace-local --plan "$tUp" --approved go > "$T/u.out" 2>&1; ru=$?
+{ [ $rs = 0 ] && [ $ru = 1 ] && grep -q '\[plan-stale\]' "$T/u.out" && [ "$(rec demo '.compatible_providers | join(",")')" = "$c1" ] && pcheck skill demo >/dev/null; } \
+  && ok "the seal first: it applies and the update planned before it is stale" || no "seal first (seal $rs, update $ru): $(cat "$T/s.out" "$T/u.out")"
+cc=$(rec demo '.compatible_providers | join(",")'); c1=claude; [ "$cc" != claude ] || c1=any
+mkskill skills/demo demo "body, sixth and three quarters version"; push sixq >/dev/null
+tUp=$(X -- update skill demo --replace-local | tok); tSe=$("$DA" skill seal demo --compatible "$c1" | tok)
+X -- update skill demo --replace-local --plan "$tUp" --approved go > "$T/u.out" 2>&1; ru=$?
+"$DA" skill seal demo --compatible "$c1" --plan "$tSe" --approved go > "$T/s.out" 2>&1; rs=$?
+{ [ $ru = 0 ] && [ $rs = 1 ] && grep -q '\[plan-stale\]' "$T/s.out" && pcheck skill demo >/dev/null; } \
+  && ok "the update first: it applies and the seal planned before it is stale" || no "update first (update $ru, seal $rs): $(cat "$T/u.out" "$T/s.out")"
 mkskill skills/demo demo "body, seventh version"; C7=$(push seven)
 tUp=$(X -- update skill demo --replace-local | tok); tSe=$("$DA" skill seal demo --compatible any | tok)
 X --kill staged -- update skill demo --replace-local --plan "$tUp" --approved go >/dev/null 2>&1; id=$(intent)
@@ -423,12 +467,12 @@ mkrep() { python3 -I -c 'import json, os, sys
 sys.path.insert(0, sys.argv[1]); import research as R
 doc = {"schema": 1, "kind": R.KIND, "identity": json.loads(sys.argv[3]), "flags": []}; doc["digest"] = R.digest_of(doc)
 p = os.path.join(sys.argv[2], "research", "reports", doc["digest"] + ".json"); open(p, "w").write(json.dumps(doc)); os.chmod(p, 0o600); print(doc["digest"])' "$ROOT/lib" "$S" "$1"; }
-# a report keeps only the origin of a registry entry's remote URL: an endpoint with a path on that server is its entry (the path is shown, not
-# compared); an endpoint on another host, scheme or port is not
-RW=$(mkrep '{"source": "mcp-registry", "entry": "io.example/weather", "remote_url": "https://mcp.example.net"}')
+# a report keeps only the origin of a registry entry's remote URL: an endpoint with a path on that server is the server it names (the path is
+# shown, not compared); an endpoint on another host, scheme or port is not. A report that names no entry keeps this server rule
+RW=$(mkrep '{"source": "mcp-registry", "remote_url": "https://mcp.example.net"}')
 printf '%s\n' '{"name":"weather","url":"https://MCP.example.net:443/weather/v1","tools":{"forecast":"always_ask"}}' > "$T/weather.json"
 out=$(X -- import tool "$T/weather.json" --compat '["any"]' --research "$RW" 2>&1); rc=$?
-{ [ $rc = 0 ] && [ -n "$(tok <<<"$out")" ] && grep -q "^research report ${RW:0:16}: entry io.example/weather of mcp-registry" <<<"$out" \
+{ [ $rc = 0 ] && [ -n "$(tok <<<"$out")" ] && grep -q "^research report ${RW:0:16}: entry ? of mcp-registry" <<<"$out" \
   && grep -q "the endpoint's path /weather/v1 is not compared, it is yours to review" <<<"$out"; } \
   && ok "a report of the entry describes an endpoint with a path on the server it names: planned, the path shown" || no "path endpoint (rc=$rc): $out"
 for other in https://mcp.example.org/weather/v1 http://mcp.example.net/weather/v1 https://mcp.example.net:8443/weather/v1 https://user@mcp.example.net/weather/v1; do
@@ -436,6 +480,14 @@ for other in https://mcp.example.org/weather/v1 http://mcp.example.net/weather/v
   out=$(X -- import tool "$T/weather2.json" --compat '["any"]' --research "$RW" 2>&1); rc=$?
   { [ $rc = 1 ] && grep -q '\[research-entry-mismatch\]' <<<"$out" && grep -q 'differs: remote-url' <<<"$out" && [ -z "$(tok <<<"$out")" ]; } \
     && ok "an endpoint of another server ($other) is not the report's entry: refused before any plan" || no "other server $other (rc=$rc): $out"
+done
+# a report that names an entry is not held to a tool by its server alone: two entries of one server look alike, and a tool imported without
+# --registry-entry has no entry id, recorded or given, to compare with (the gate of --registry-entry binds one)
+for e in io.example/weather io.example/weather-two; do
+  RN=$(mkrep "$(jq -nc --arg e "$e" '{source: "mcp-registry", entry: $e, remote_url: "https://mcp.example.net"}')")
+  out=$(X -- import tool "$T/weather.json" --compat '["any"]' --research "$RN" 2>&1); rc=$?
+  { [ $rc = 1 ] && grep -q '\[research-entry-mismatch\]' <<<"$out" && grep -q 'differs: entry)' <<<"$out" && [ -z "$(tok <<<"$out")" ] && [ ! -e "$PK/tools/weather.json" ]; } \
+    && ok "a report of the entry $e on the tool's server is refused for a tool imported without --registry-entry (moved: entry)" || no "named entry $e (rc=$rc): $out"
 done
 # every entry of a skills index shares its repository: the report's entry must be the skill imported (its path in the index), not only its repository
 mkskill skills/idx idx; mkdir -p "$SRC/alt/idx"; cp "$SRC/skills/idx/SKILL.md" "$SRC/alt/idx/SKILL.md"; push idx >/dev/null
@@ -455,6 +507,9 @@ done
 mkskill skills/demo demo "body, eighth version"; push eight >/dev/null
 X -- update skill demo --replace-local --research "$RD" > "$T/u8" 2>&1; tU=$(tok < "$T/u8")
 grep -q "^research report ${RD:0:16}: entry demo of test; flags: young" "$T/u8" && ok "a matching research report shows its signals before the review" || no "research signals: $(head -5 "$T/u8")"
+out=$(X -- update skill demo --replace-local --online 2>&1); rc=$?
+{ [ $rc = 2 ] && grep -q -- '--online goes with the update of a tool whose origin is a registry entry' <<<"$out" && [ -z "$(tok <<<"$out")" ]; } \
+  && ok "--online is refused for the update of a git origin (exit 2), which is fetched without it" || no "git update --online (rc=$rc): $out"
 tO=$(X -- update skill demo --set-origin "$URL2" --ref main --path skills/demo | tok)
 setcmd=$(printf '%q ' python3 -I "$T/driver.py" "$ROOT/lib" "$T/repos.json" -- update skill demo --set-origin "$URL2" --ref main --path skills/demo \
   --plan "$tO" --approved go --packs "$PK" --state "$S" --conf "$T/c")
@@ -505,6 +560,78 @@ if [ -n "$vg" ] && [ -f "$vg/scripts/run.sh" ]; then
   cmp -s "$vg/scripts/run.sh" "$T/run.approved" && ok "an edit of the library after the load does not reach the files it pointed at" || no "the load's files changed with the library"
   cp "$T/run.approved" "$PK/skills/demo/scripts/run.sh"
 fi
+# the old verified generations a snapshot removes are its own pack's: a pack whose name begins like it (demo-x) keeps its own
+VR=$S/packs/verified; mkdir -p "$VR/skill-demo-x-0123456789abcdef" "$VR/skill-demo-fedcba9876543210"
+echo keep > "$VR/skill-demo-x-0123456789abcdef/f"; touch -d '30 days ago' "$VR/skill-demo-x-0123456789abcdef" "$VR/skill-demo-fedcba9876543210"
+python3 -I "$ROOT/lib/packs_txn.py" snapshot skill demo --packs "$PK" --state "$S" --verb "packs load" >/dev/null 2>&1
+{ [ -f "$VR/skill-demo-x-0123456789abcdef/f" ] && [ ! -e "$VR/skill-demo-fedcba9876543210" ]; } \
+  && ok "a snapshot removes the old generations of its own pack, never those of a pack whose name begins like it" || no "snapshot cleanup: $(ls "$VR")"
+# two first snapshots of one pack at once: the second meets the generation the first published under the same name; it uses it when it verifies,
+# and refuses cleanly (exit 1, no traceback) when it does not
+race() { python3 -I -c 'import os, shutil, sys
+sys.path.insert(0, sys.argv[1])
+import packs_txn as T
+real, how = os.rename, sys.argv[2]
+def rename(a, b, *k, **kw):
+    if os.path.basename(a).startswith(".scratch.") and not os.path.lexists(b):
+        shutil.copytree(a, b, symlinks=True)
+        if how == "broken":
+            open(os.path.join(b, "extra"), "w").close()
+    return real(a, b, *k, **kw)
+os.rename = rename
+sys.exit(T.main(sys.argv[3:]))' "$ROOT/lib" "$1" snapshot skill demo --packs "$PK" --state "$S" --verb "packs load"; }
+rm -rf "$VR"/skill-demo-*
+out=$(race good 2>&1); rc=$?
+{ [ $rc = 0 ] && [ "$out" = "$(ls -d "$VR"/skill-demo-*)" ] && ! compgen -G "$VR/.scratch.*" >/dev/null; } \
+  && ok "a second first snapshot of a pack uses the generation the first published" || no "snapshot race (rc=$rc): $out"
+rm -rf "$VR"/skill-demo-*
+out=$(race broken 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "^qargi: attached pack skill:demo: its verified generation could not be published at " <<<"$out" && ! grep -q Traceback <<<"$out" \
+  && ! compgen -G "$VR/.scratch.*" >/dev/null; } && ok "and one that does not verify is refused cleanly, its scratch copy removed" || no "snapshot race, broken (rc=$rc): $out"
+rm -rf "$VR"/skill-demo-*
+# a generation that appears right after the snapshot found none there (after its first existence check of the name, before its own copy is published): the
+# name is printed only when this snapshot published its verified copy there or verified the one that appeared; a damaged or incomplete one is refused
+appear() { python3 -I -c 'import os, shutil, sys
+sys.path.insert(0, sys.argv[1])
+import packs_txn as T
+real, how, done = os.path.lexists, sys.argv[2], []
+def lexists(p):
+    r = real(p)
+    if not done and os.path.basename(p).startswith("skill-demo-") and not r:
+        done.append(p)
+        os.mkdir(p, 0o700)
+        if how != "empty":
+            src = [os.path.join(os.path.dirname(p), n) for n in os.listdir(os.path.dirname(p)) if n.startswith(".scratch.")][0]
+            if how == "incomplete":
+                os.mkdir(os.path.join(p, "demo"), 0o700)
+            else:
+                shutil.copytree(os.path.join(src, "demo"), os.path.join(p, "demo"), symlinks=True)
+            if how == "damaged":
+                open(os.path.join(p, "demo", "SKILL.md"), "a").write("an edit after the review\n")
+    return r
+os.path.lexists = lexists
+sys.exit(T.main(sys.argv[3:]))' "$ROOT/lib" "$1" snapshot skill demo --packs "$PK" --state "$S" --verb "packs load"; }
+for how in damaged incomplete; do
+  out=$(appear "$how" 2>&1); rc=$?
+  { [ $rc = 1 ] && grep -q "^qargi: attached pack skill:demo: its verified generation could not be published at " <<<"$out" && ! grep -q Traceback <<<"$out" \
+    && ! compgen -G "$VR/.scratch.*" >/dev/null; } && ok "a $how generation that appears after the first check of the name is refused, never printed as verified" \
+    || no "snapshot, $how generation appearing (rc=$rc): $out"
+  rm -rf "$VR"/skill-demo-*
+done
+out=$(appear valid 2>&1); rc=$?
+{ [ $rc = 0 ] && [ "$out" = "$(ls -d "$VR"/skill-demo-*)" ] && cmp -s "$out/demo/SKILL.md" "$PK/skills/demo/SKILL.md" && ! compgen -G "$VR/.scratch.*" >/dev/null; } \
+  && ok "a valid generation that appears there is verified and used" || no "snapshot, valid generation appearing (rc=$rc): $out"
+rm -rf "$VR"/skill-demo-*
+out=$(appear empty 2>&1); rc=$?
+{ [ $rc = 0 ] && [ "$out" = "$(ls -d "$VR"/skill-demo-*)" ] && cmp -s "$out/demo/SKILL.md" "$PK/skills/demo/SKILL.md" && ! compgen -G "$VR/.scratch.*" >/dev/null; } \
+  && ok "an empty directory that appears there is replaced by this snapshot's verified copy" || no "snapshot, empty directory appearing (rc=$rc): $out"
+rm -rf "$VR"/skill-demo-*
+# the cloud render checks its copy of each skill: a copy that fails ends the render (exit 1), the skill not listed as rendered
+"$DA" packs render dl build "$T/rout0" >/dev/null 2>&1; grep -qx demo "$T/rout0/custom_skills.txt" 2>/dev/null || no "setup: the render of dl has no skill demo"
+mkdir -p "$T/cpfail"; printf '#!/bin/sh\ncase "$*" in *skills/demo*) echo "cp: failed" >&2; exit 1;; esac\nexec %s "$@"\n' "$(command -v cp)" > "$T/cpfail/cp"; chmod +x "$T/cpfail/cp"
+out=$(PATH=$T/cpfail:$PATH "$DA" packs render dl build "$T/rout" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "could not copy skill demo into the render" <<<"$out" && ! grep -qx demo "$T/rout/custom_skills.txt" 2>/dev/null; } \
+  && ok "a skill the cloud render could not copy ends the render (exit 1), not listed as rendered" || no "render cp (rc=$rc): $out"
 
 # --- 17. outdated keeps each observation with the origin it was made of and its own time
 jq '.links += [{"pack":"tool:issues","scope":"project","project":"pa"}]' "$PK/links.json" > "$T/links.tmp" && cp "$T/links.tmp" "$PK/links.json"

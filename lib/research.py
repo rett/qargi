@@ -84,6 +84,7 @@ ITEMS_MAX = 200                     # entries of a listing, releases, advisories
 SECTIONS = ("maintenance", "adoption", "security", "licence")
 FLAGS = ("archived", "no-licence", "stale", "young", "single-release", "open-advisory", "look-alike", "needs-secret",
          "instruction-shaped-text", "source-unreachable")
+UNRECOGNISED_FLAGS = "unrecognised flags"    # the one signal a review shows for every value of a stored report's flags outside FLAGS
 SEVERITIES = ("low", "moderate", "high", "critical")
 ID_RE = re.compile(r"^([a-z][a-z0-9-]{1,40}):(.+)$")
 DIGEST_RE = re.compile(r"^[0-9a-f]{8,64}$")
@@ -721,8 +722,8 @@ def entry_names_pack(entry, name):
 def skill_entry_moved(ident, name, path, sources=None):
     """False when the report identity ident describes the skill acquired from path of the report's repository under the pack name: every
     entry of a skills index shares that repository, so the entry decides. An entry of a skills index of catalog/sources.json must have that
-    path in the repository (index_path); an entry of any other source must name the pack (entry_names_pack). True otherwise, and for a report
-    that names no entry."""
+    path in the repository (index_path); an entry of any other source must name the pack (entry_names_pack) and, when the identity names the
+    directory of the entry in its repository (path), be acquired from that directory. True otherwise, and for a report that names no entry."""
     entry = ident.get("entry") if isinstance(ident.get("entry"), str) else ""
     if not entry:
         return True
@@ -734,7 +735,43 @@ def skill_entry_moved(ident, name, path, sources=None):
     src = sources.get(ident.get("source")) if isinstance(ident.get("source"), str) else None
     if src is not None and src.get("kind") == "skills-index":
         return (path or "").strip("/") != index_path(src, entry)
+    where = ident.get("path")
+    if where is not None and (not isinstance(where, str) or (path or "").strip("/") != where.strip("/")):
+        return True                     # the report names the directory of its entry: the skill comes from that one, or it is not of it
     return not entry_names_pack(entry, name)
+
+
+def review_flags(doc):
+    """The flags of a stored report as a review of a pack shows them and decides by: the values of the fixed vocabulary FLAGS, once each in
+    the report's order, then UNRECOGNISED_FLAGS when the report holds any other value (a digest names whatever a report holds, so one written
+    or edited by another hand passes load_report): every such value counts as that one signal and none of its text is shown."""
+    raw = doc.get("flags") if isinstance(doc, dict) else None
+    items = raw if isinstance(raw, list) else [] if raw is None else [raw]
+    known = []
+    for f in items:
+        if isinstance(f, str) and f in FLAGS and f not in known:
+            known.append(f)
+    return known + ([UNRECOGNISED_FLAGS] if any(not (isinstance(f, str) and f in FLAGS) for f in items) else [])
+
+
+ENTRY_KIND_OF = {"skill": "skill", "tool": "mcp"}     # the entry_kind (catalog/sources.json) of the entries a pack of that kind can be
+
+
+def entry_kind_moved(doc, kind, sources=None):
+    """True when the report doc describes entries of another kind than a pack of kind (skill or tool): the entry_kind the report records, or
+    the one catalog/sources.json gives the source it names, is given and is not ENTRY_KIND_OF[kind]. An MCP server and a skill may share a
+    repository and a name, so their identities alone do not tell them apart."""
+    want = ENTRY_KIND_OF.get(kind)
+    if want is None:
+        return False
+    if sources is None:
+        try:
+            sources = RF.load_sources()[0]
+        except RF.SourcesError:
+            sources = {}
+    ident = _dict(doc.get("identity"))
+    src = sources.get(ident.get("source")) if isinstance(ident.get("source"), str) else None
+    return any(k is not None and k != want for k in (doc.get("entry_kind"), _dict(src).get("entry_kind")))
 
 
 def forge_sources(sources, repository):

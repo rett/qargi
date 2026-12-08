@@ -131,6 +131,9 @@ mkdir -p "$R4/clone/.qargi-drafts/skills/linked" "$R4/clone/.qargi-drafts/skills
 printf '%b' "${SKILL_MD//demo/linked}" > "$R4/clone/.qargi-drafts/skills/linked/SKILL.md"; ln -s SKILL.md "$R4/clone/.qargi-drafts/skills/linked/also.md"
 printf '%b' "${SKILL_MD//demo/hard}" > "$R4/clone/.qargi-drafts/skills/hard/SKILL.md"
 echo "committed text" > "$T/outside.txt"; ln "$T/outside.txt" "$R4/clone/.qargi-drafts/skills/hard/notes.md"
+# and a draft directory that holds two names of one file of its own, before the commit
+mkdir -p "$R4/clone/.qargi-drafts/skills/twin"; printf '%b' "${SKILL_MD//demo/twin}" > "$R4/clone/.qargi-drafts/skills/twin/SKILL.md"
+echo "twin text" > "$R4/clone/.qargi-drafts/skills/twin/notes.md"; ln "$R4/clone/.qargi-drafts/skills/twin/notes.md" "$R4/clone/.qargi-drafts/skills/twin/copy.md"
 draft "$R4" && apply "$R4" || no "setup: the hostile run was not applied"
 
 # --- refusals before anything is read
@@ -244,6 +247,24 @@ prof=$(jq -r --arg r "$R1" 'select(.run == $r) | .profile' "$T/s/local-runs.json
   && ok "requested ($prof) and observed (unknown) identity are recorded apart, unknown kept" || no "identity: $(recof skills/demo/.pack.json .origin)"
 grep -q "skill-import.*demo from run $(rid "$R1")" "$T/s/audit.log" && ok "the store writes its audit line" || no "audit: $(tail -2 "$T/s/audit.log" 2>&1)"
 
+# --- the research report a capability records is of the registry candidate it was interpreted with, never of a member's draft: --capability
+# alone is refused (research-entry-mismatch) before the review and the plan, until the lead names a report with --research DIGEST or none
+mkdir -m 700 "$T/s/capabilities"
+REP=$(printf '%064d' 7 | tr 0 b)
+jq -nc --arg r "$REP" '{ev: "need", id: "cap-0000aaaa", need: "a probe", roles: ["write"]},
+  {ev: "interpret", id: "cap-0000aaaa", candidates: [], research: {report: $r, candidate: "mcp-registry:io.example/probe"}},
+  {ev: "need", id: "cap-0000cccc", need: "another probe", roles: ["write"]}' > "$T/s/capabilities/app.jsonl"
+chmod 600 "$T/s/capabilities/app.jsonl"; n0=$(plans)
+out=$(IMP tool "$R2" .qargi-drafts/tools/probe.tool.json --capability cap-0000aaaa 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q 'refused \[research-entry-mismatch\] tool import: .* (differs: entry)' <<<"$out" && grep -q "capability cap-0000aaaa records for mcp-registry:io.example/probe" <<<"$out" \
+  && ! grep -q '^== review' <<<"$out" && [ -z "$(tok <<<"$out")" ] && [ "$(plans)" = "$n0" ] && [ ! -e "$(lib_tool probe)" ]; } \
+  && ok "the report a capability records for another candidate is refused for a draft before the review and the plan" || no "capability research: rc=$rc $out"
+out=$(IMP tool "$R2" .qargi-drafts/tools/probe.tool.json --capability cap-0000aaaa --research none 2>&1); rc=$?
+{ [ $rc = 0 ] && [ -n "$(tok <<<"$out")" ] && ! grep -q "$REP" <<<"$out"; } && ok "--research none takes the draft in for the capability with no report" || no "research none: rc=$rc $out"
+out=$(IMP tool "$R2" .qargi-drafts/tools/probe.tool.json --capability cap-0000cccc 2>&1); rc=$?
+{ [ $rc = 0 ] && [ -n "$(tok <<<"$out")" ] && grep -q '^research: none (capability cap-0000cccc records no research report)' <<<"$out"; } \
+  && ok "a capability that records no report selects none and the draft goes on" || no "capability without research: rc=$rc $out"
+
 # --- a valid tool draft with its listing
 mkdir -m 700 "$T/po"
 out=$(IMP tool "$R2" .qargi-drafts/tools/probe.tool.json --plan-out "$T/po/plan.json" 2>&1); rc=$?; t=$(tok <<<"$out")
@@ -268,5 +289,17 @@ out=$(IMP skill "$R4" .qargi-drafts/skills/hard 2>&1); rc=$?; t=$(tok <<<"$out")
 IMP skill "$R4" .qargi-drafts/skills/hard --plan "$t" --approved go >/dev/null 2>&1
 [ "$(cat "$(lib_skill hard)/notes.md" 2>&1)" = "committed text" ] \
   && ok "a file that was a hard link in the clone is the committed blob: no second name is followed, the outside file is not read" || no "hard link: $(cat "$(lib_skill hard)/notes.md" 2>&1)"
+# What is refused and what is not. A hard link on the producer's side is NOT refused: the import reads the committed tree, and a git tree cannot hold a
+# hard link (it records each name as an entry of its own, with the blob's mode), so by the time the draft is read the second name is gone. The two
+# cases here, a name that was linked to a file outside the clone (above) and two names of one file inside the draft directory (below), are taken in as
+# regular files with the committed text, each with one link, and nothing outside is read or written. What IS refused is what a tree can hold that
+# reads another file: a symbolic link, a gitlink or any entry that is not a regular file or a directory (import-tree-entry, the case above); and a
+# pack in the library that gains a second name for a file is refused by the seal (tests/test_packs.sh), so the library never keeps one.
+out=$(IMP skill "$R4" .qargi-drafts/skills/twin 2>&1); rc=$?; t=$(tok <<<"$out")
+IMP skill "$R4" .qargi-drafts/skills/twin --plan "$t" --approved go >/dev/null 2>&1; d=$(lib_skill twin)
+{ [ $rc = 0 ] && [ -n "$t" ] && [ "$(cat "$d/notes.md" 2>&1)" = "twin text" ] && [ "$(cat "$d/copy.md" 2>&1)" = "twin text" ] \
+  && [ "$(stat -c %h "$d/notes.md" 2>&1)" = 1 ] && [ "$(stat -c %h "$d/copy.md" 2>&1)" = 1 ] && [ "$(stat -c %i "$d/notes.md")" != "$(stat -c %i "$d/copy.md")" ]; } \
+  && ok "two names of one file in a draft directory reach the library as two regular files, each with one link: a hard link is not refused, it does not survive the commit" \
+  || no "twin hard link (rc=$rc): $out; $(stat -c '%n %h %i' "$d"/*.md 2>&1)"
 
 exit $fail

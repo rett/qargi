@@ -40,7 +40,11 @@ unknown requested value stays `unknown` too, never guessed. The plan binds run, 
 scratch branch of the run is printed: a draft is never merged (qargi feature merge refuses a branch that adds .qargi-drafts/), the branch is
 deleted once the draft is imported.
 
-  packs_run_draft.py import KIND --from-run RUN --path PATH --compat JSON [--capability CAP] OPTIONS
+With --capability CAP and no --research, a research report the capability records is of the registry or index candidate its interpretation
+named, never of the draft, which has no registry entry: it is refused (research-entry-mismatch, differs: entry) before the run is read, until
+the lead names --research DIGEST, held to the draft as any import holds it, or --research none.
+
+  packs_run_draft.py import KIND --from-run RUN --path PATH --compat JSON [--capability CAP] [--research DIGEST|none] OPTIONS
 
 The same registry decides what an ordinary import (lib/packs_txn.py cmd_import) refuses as a member's draft read from a working copy
 (draft-live-source, live_source): a SOURCE or --path with a .qargi-drafts component, or a local SOURCE in or at a run directory it names.
@@ -72,7 +76,7 @@ TEXT_MAX = 1 << 20                  # a task block, a git answer that is a few l
 LOG_MAX = 256 * 1024 * 1024         # the diff of the applied series, as git writes it to a file
 REGISTRY_MAX = 8 * 1024 * 1024
 LOCK_FD = 7
-USAGE = "usage: packs_run_draft.py import skill|tool --from-run RUN --path PATH --compat JSON [--capability CAP] [OPTIONS]"
+USAGE = "usage: packs_run_draft.py import skill|tool --from-run RUN --path PATH --compat JSON [--capability CAP] [--research DIGEST|none] [OPTIONS]"
 
 
 # ------------------------------------------------------------------------------------------------------------------------------ refusals
@@ -538,11 +542,33 @@ def extract(git, entries, strip, stage, verb):
     return files, sorted(execs)
 
 
+def capability_research(o, verb, name):
+    """--capability CAP without --research: the report the capability records (lib/capability.py selected_research) is of the candidate its
+    interpretation named, an entry of a registry or a skills index. A draft from a run has no such entry, so that report describes another
+    candidate than the draft: it is refused (research-entry-mismatch, differs: entry) before the run is read and before the review and the
+    plan, until the lead names one, --research DIGEST (held to the draft as any import holds it) or --research none. A capability that no
+    record holds, or that records no report, selects none, and the review says so."""
+    if o.research is not None or o.capability is None or not o.state:
+        return
+    import capability as CAPS
+    found, r = CAPS.selected_research(o.capability, os.path.abspath(o.state))
+    if not found:
+        T.say("research: none (capability %s is in no project's record)" % T.esc(o.capability))
+    elif r is None:
+        T.say("research: none (capability %s records no research report)" % T.esc(o.capability))
+    else:
+        T.say("research: report %s, which capability %s records for %s, describes that candidate, not this draft: name a report with "
+              "--research DIGEST, or go on with --research none" % (r["report"][:16], T.esc(o.capability), T.esc(r["candidate"])))
+        T.refuse("research-entry-mismatch", [("verb", verb), ("report", r["report"][:12]), ("name", name), ("moved", "entry")], verb)
+
+
 def cmd_import(o, kind, run_arg, path):
     verb = "%s import" % kind
     compat = T.compat_given(o)
     T.check_capability(o)
     sub, name = draft_path(kind, path, verb)
+    capability_research(o, verb, name)          # before the run is read: the report a capability records is of another candidate
+    research = T.check_research(o, verb)        # --research DIGEST: loaded here, held to the draft by the import (research_check)
     rs = resolve(run_arg, verb)
     rid, ap = rs["id"], rs["applied"]
     work = T.private_dir("qargi-draft.")
@@ -605,7 +631,7 @@ def cmd_import(o, kind, run_arg, path):
     T.say("observed: member %s, runtime %s, model %s (no lead-owned record shows the identity of the runtime)"
           % (observed["member"], observed["runtime"], observed["model"]))
     srcrec = "run %s generation %s tip %s path %s" % (rid, rs["generation"], tip[:12], sub)
-    rc = T.import_content(o, kind, verb, content, content_res, compat, None, srcrec, origin_for, draft=draft)
+    rc = T.import_content(o, kind, verb, content, content_res, compat, research, srcrec, origin_for, draft=draft)
     if rc == 0:
         T.say("scratch branch: %s holds the draft and is never merged (qargi feature merge refuses it); once the draft is stored, delete it: "
               "git branch -D %s" % (T.esc(ap["branch"]), T.esc(ap["branch"])))
@@ -640,7 +666,7 @@ def main(argv=None):
         o = T.Opts(rest)
         if o.args or not run_arg or path is None:
             T.fail("import --from-run takes no SOURCE and needs --from-run RUN and --path PATH (%s)" % USAGE, 2)
-        given = [k for k in ("name", "ref", "commit", "research", "tool_list_file", "set_origin", "source", "registry_entry") if getattr(o, k) is not None]
+        given = [k for k in ("name", "ref", "commit", "tool_list_file", "set_origin", "source", "registry_entry") if getattr(o, k) is not None]
         if given:
             T.fail("import --from-run takes no --%s: the draft's path names the pack, and its tool listing is the draft's own NAME.tools-list.json"
                    % given[0].replace("_", "-"), 2)

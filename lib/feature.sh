@@ -502,15 +502,21 @@ case $verb in
     branch_exists develop || die "no develop branch to park on"
     [ -z "$(git -C "$REPO" status --porcelain --untracked-files=no)" ] || die "the main checkout $REPO has uncommitted changes: commit or discard them, then qargi feature park"
     w=$(held "$PARK"); [ -z "$w" ] || [ "$(readlink -f "$w")" = "$(readlink -f "$REPO")" ] || die "$PARK is checked out in $w, not in the main checkout: leave it there first"
-    old=$(sha_of "$PARK")
-    if [ -n "$old" ] && [ "$(g rev-list --count "develop..$PARK")" != 0 ]; then
+    old=$(sha_of "$PARK"); dev=$(sha_of develop)   # the commit of develop that is checked is the one the parking branch is set to
+    if [ -n "$old" ] && [ "$(g rev-list --count "$dev..$PARK")" != 0 ]; then
       echo "qargi: $PARK has commit(s) that develop lacks (not refreshed):" >&2
-      g log --format='  %h %s' "develop..$PARK" | head -20 >&2
+      g log --format='  %h %s' "$dev..$PARK" | head -20 >&2
       die "re-implement them with an agent task based on develop (qargi local prepare --base develop), or keep them on a branch of their own (git branch NAME $PARK), then run qargi feature park again"
     fi
-    git -C "$REPO" checkout -q --no-overwrite-ignore -B "$PARK" develop || die "could not check out $PARK in $REPO"
+    # the parking branch takes no draft (.qargi-drafts/): a develop whose tree adds or changes one against the parking branch (every path of develop when there is
+    # no parking branch yet) is refused before the ref moves
+    # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
+    REFUSE_MORE="$PARK was not moved and nothing was checked out"
+    draft_diff_gate "feature park" develop "develop against ${old:-the empty tree}" "${old:-$(empty_tree)}" "$dev"
+    REFUSE_MORE=''
+    git -C "$REPO" checkout -q --no-overwrite-ignore -B "$PARK" "$dev" || die "could not check out $PARK in $REPO"
     journal_ref "$REPO" "refs/heads/$PARK" "$old" "$(sha_of "$PARK")" feature:park
-    echo "$REPO is on $PARK at develop ($(g rev-parse --short develop))$([ -n "$old" ] || echo "; created $PARK")";;
+    echo "$REPO is on $PARK at develop ($(g rev-parse --short "$dev"))$([ -n "$old" ] || echo "; created $PARK")";;
   start)
     branch_exists "$BR" && die "$BR exists already"
     branch_exists develop || die "no develop branch to start from"
@@ -571,6 +577,8 @@ case $verb in
     detached_mix develop "$BR"
     need_free_wt "$BR"
     merge_step "$h" refs/heads/develop "feature-$NAME_ARG-sync" "Merge branch 'develop' into $BR"
+    # the merge as built (a conflict resolution included) carries no draft into the feature, before the ref moves
+    merge_draft_gate "$h" "$MERGED" "feature sync" develop "feature-$NAME_ARG-sync"
     g update-ref "refs/heads/$BR" "$MERGED" "$h" || die "could not move $BR (it changed meanwhile)"
     wt_follow "$BR" "$MERGED"
     journal_ref "$REPO" "refs/heads/$BR" "$h" "$MERGED" feature:sync

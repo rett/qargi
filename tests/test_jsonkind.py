@@ -17,6 +17,8 @@ FIRST_KINDS = ("qargi-refusal", "qargi-handoff", "qargi-marshal-status", "qargi-
 DRAFT_KINDS = ("qargi-local-list", "qargi-run-plan", "qargi-run-plan-check", "qargi-history", "qargi-history-entry", "qargi-suite-queue")      # registered, not pinned: no fixtures yet (tests/test_json_registry.py skips them)
 CAPABILITY_KINDS = ("qargi-capability", "qargi-capability-list", "qargi-research-report", "qargi-packs-outdated", "qargi-skill-check",
                     "qargi-checkout-inventory")      # drafts of 0.3.21, registered ahead of the verbs that print them; fixtures come with a pin
+VERB_KINDS = ("qargi-discover-search", "qargi-discover-entry", "qargi-discover-recommend", "qargi-capability-transition", "qargi-capability-brief",
+              "qargi-pack-manifest")      # drafts of 0.3.22: the --json of discover search|show|recommend, of the capability verbs and of packs manifest
 MAX_NEST = J.MAX_DEPTH
 RULE_NAMES = list(J.RULES)
 DOC_RULES = RULE_NAMES[:RULE_NAMES.index("registry-not-object")]
@@ -83,6 +85,43 @@ CAPABILITY_DOCS = {
         "schema": 1, "kind": "qargi-checkout-inventory", "project": "acme",
         "items": [{"runtime": "rt-a", "place": "skills", "type": "skills", "reads": "yes", "path": "skills/x/SKILL.md", "ownership": "unmanaged",
                    "outside_link": False}]},
+}
+
+# a document of each draft kind of 0.3.22 (no fixtures either: these are the test's own)
+VERB_DOCS = {
+    "qargi-discover-search": lambda: {
+        "schema": 1, "kind": "qargi-discover-search", "query": ["pdf"], "entry_kind": None, "role": "write", "online": True,
+        "entries": [{"id": "registry-a:io.example/files", "entry_kind": "mcp", "name": "io.example/files", "source": "registry-a", "risk": "medium",
+                     "summary": "found online", "installed": False, "online": True, "score": 4}],
+        "notes": ["the source registry-b could not be reached"]},
+    "qargi-discover-entry": lambda: {
+        "schema": 1, "kind": "qargi-discover-entry", "id": "mcp-files", "entry_kind": "mcp", "name": "files", "source": "catalog", "summary": "files",
+        "online": False, "cached": False, "fetched": None, "version": None, "roles": {"write": "recommended"}, "stack": [], "compatible_providers": ["any"],
+        "risk": "medium", "risk_note": None, "install": {"name": "files", "url": "https://mcp.example.net/files", "tools": {"read_file": "always_ask"},
+                                                         "needs_secret": False},
+        "verify": None, "scope_hint": "project-role"},
+    "qargi-discover-recommend": lambda: {
+        "schema": 1, "kind": "qargi-discover-recommend", "project": "acme", "stack": ["go"],
+        "roles": [{"role": "build", "entries": [{"id": "pkg-lint", "entry_kind": "package", "level": "recommended", "have": False, "risk": "low", "summary": "a linter",
+                                                 "score": 23}],
+                   "skipped": [{"id": "skill-x", "why": "not compatible with rt-a"}]}]},
+    "qargi-capability-transition": lambda: {
+        "schema": 1, "kind": "qargi-capability-transition", "verb": "need", "project": "acme", "id": CAP, "state": "open", "changed": True,
+        "audit_completed": False, "note": {"id": "n1", "disposition": "followup", "resolved": True}, "next": "qargi capability interpret %s" % CAP, "notes": [],
+        "capability": CAPABILITY_DOCS["qargi-capability"]()},
+    "qargi-capability-brief": lambda: {
+        "schema": 1, "kind": "qargi-capability-brief", "project": "acme", "id": CAP, "role": "write", "pack_kind": "skill", "name": "man-pages",
+        "need": "render the manual page", "task": ["Draft a skill."], "done": "qargi skill lint .qargi-drafts/skills/man-pages --name man-pages",
+        "scope": [".qargi-drafts/skills/man-pages/**"], "dispatch": "qargi local prepare ...", "agent": "qargi agent for write --project acme",
+        "take_in": "qargi skill import --from-run RUN"},
+    "qargi-pack-manifest": lambda: {
+        "schema": 1, "kind": "qargi-pack-manifest", "scope": "role", "project": "acme", "role": "build",
+        "packs": [{"name": "style", "pack_kind": "skill", "compatible_providers": ["any"], "content_hash": "0123456789abcdef", "content_sha256": "a" * 64,
+                   "files": [{"path": "SKILL.md", "sha256": "b" * 64, "exec": False, "size": 12, "refused": None},
+                             {"path": "link.md", "sha256": None, "exec": False, "size": None, "refused": "symlink"}],
+                   "origin": {"type": "git", "url": "https://forge.example/a/b.git", "ref": "main", "commit": None, "path": None, "id": None, "version": None,
+                              "restored": False},
+                   "approval": "drift", "drift": True, "exec_bound": True}]},
 }
 
 
@@ -510,7 +549,8 @@ class RegistryFormat(Tmp):
         self.assertEqual(J.check_registry(r), [])
         self.assertEqual(list(r["writes"].values()), ["emitter"])
         self.assertEqual(J.WRITE_TARGETS and list(J.WRITE_TARGETS), ["marshal-record", "refs-cache", "observation-cache", "acceptance-marks", "audit-log", "named-file",
-                                                                       "handoff-stamp", "qargi-setup", "temp-file"])
+                                                                       "handoff-stamp", "qargi-setup", "temp-file", "capability-record", "noticed-events",
+                                                                       "research-cache"])
 
     def test_every_form_of_every_file_has_an_entry_and_nothing_else_has(self):
         for kind in J.kind_names():
@@ -667,7 +707,7 @@ class RegistryFormat(Tmp):
             self.assertTrue(J.RULES[r].strip(), r)
 
     def test_the_four_first_kinds_are_pinned_at_the_first_release_and_named_after_their_files(self):
-        self.assertEqual(J.kind_names(), sorted(FIRST_KINDS + DRAFT_KINDS + CAPABILITY_KINDS))
+        self.assertEqual(J.kind_names(), sorted(FIRST_KINDS + DRAFT_KINDS + CAPABILITY_KINDS + VERB_KINDS))
         for kind in FIRST_KINDS:
             r = registry(kind)
             schema = {"qargi-marshal-status": 4, "qargi-marshal-check": 4, "qargi-handoff": 2}.get(kind, 1)      # 0.3.10: the required `integrity`; 0.3.11: the lead is {id, instance, since}; 0.3.12: observed_at, snapshot, fetched_at, project_id
@@ -707,13 +747,43 @@ class RegistryFormat(Tmp):
         self.assertEqual(texts, {"fetched"}, "the one text field of a research report is the time of the fetch")
         self.assertFalse(names & {"text", "summary", "title", "body", "description"}, "no field of a research report carries text a source wrote")
 
+    def test_the_kinds_of_the_verbs_given_json_in_0_3_22_are_drafts_with_no_fixtures_and_a_document_of_each_is_valid(self):
+        """discover search|show|recommend --json and the capability verbs that record, decide or brief: well formed drafts of 0.3.22 on standard output, no
+        fixture directory, a document of each valid and invalid with any required field removed; every form says what it writes, and an offline form
+        of discover writes nothing."""
+        for kind in VERB_KINDS:
+            with self.subTest(kind=kind):
+                r = registry(kind)
+                self.assertEqual((r["registry"], r["schema"], r["status"], r["since"], r["stream"]), (2, 1, "draft", "0.3.22", "stdout"))
+                self.assertEqual(r["history"], [{"schema": 1, "since": "0.3.22", "change": "first draft"}])
+                self.assertEqual(J.check_registry(r), [])
+                self.assertFalse(os.path.exists(os.path.join(ROOT, "tests", "fixtures", "json", kind)), "a draft has no fixtures")
+                doc = VERB_DOCS[kind]()
+                self.assertEqual([f.line() for f in J.validate(os.path.join(KINDS, kind + ".json"), dump(doc))], [])
+                for field in r["document"]["required"]:
+                    short = {k: v for k, v in doc.items() if k != field}
+                    self.assertIn("required-missing" if field not in ("schema", "kind") else field + "-missing",
+                                  [f.rule for f in J.validate(os.path.join(KINDS, kind + ".json"), dump(short))], field)
+        for kind, form in (("qargi-discover-search", "discover search QUERY --json"), ("qargi-discover-entry", "discover show ID --json"),
+                           ("qargi-capability-brief", "capability brief CAP --json"), ("qargi-pack-manifest", "packs manifest --json"),
+                           ("qargi-pack-manifest", "packs manifest PROJECT ROLE --json")):
+            self.assertEqual(registry(kind)["writes"][form], [], form)
+        writes = registry("qargi-capability-transition")["writes"]
+        self.assertEqual({f: [w["target"] for w in t] for f, t in writes.items()},
+                         {"capability need TEXT --json": ["audit-log", "capability-record", "noticed-events"],
+                          "capability interpret CAP --json": ["capability-record"],
+                          "capability interpret CAP --json --online": ["audit-log", "capability-record", "research-cache"],
+                          "capability decide CAP --json": ["audit-log", "capability-record"],
+                          "capability close CAP --json": ["audit-log", "capability-record"],
+                          "capability supersede CAP --json": ["audit-log", "capability-record"]})
+
 
 
 class CommandLine(Tmp):
     def test_check_of_the_directory(self):
         rc, out, err = run("check")
         self.assertEqual((rc, err), (0, ""), err)
-        self.assertTrue(out.startswith("ok: %d registry files" % len(FIRST_KINDS + DRAFT_KINDS + CAPABILITY_KINDS)), out)
+        self.assertTrue(out.startswith("ok: %d registry files" % len(FIRST_KINDS + DRAFT_KINDS + CAPABILITY_KINDS + VERB_KINDS)), out)
 
     def test_check_file_and_stdin(self):
         p = os.path.join(KINDS, "qargi-handoff.json")
