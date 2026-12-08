@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- The review role and the contract no longer tell a reviewer to write `OUT/report.md` and run `qargi review check` where its runtime's card says to write nothing: the report reaches OUT by the file tool or, where the card says so, as the final message qargi publishes; DONE is the DONE line of the task block, not a fixed command; a reviewer that writes nothing names a DONE that reads OUT as not run (the read-only final card and the Codex run text say so too).
+
 ## [0.3.22] - 2026-12-08
 
 ### Added

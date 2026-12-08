@@ -1,6 +1,6 @@
 Class read-only (a barrier, not a sandbox):
 - Read what the review needs; write nothing, not even in OUT or TMP: qargi writes OUT/report.md and OUT/manifest.json for you.
 - Your final message is the report, published as OUT/report.md when the run ends: make it the whole report, in the read-only shape of output-format.md, ending with its verdict line.
-- Do not run the whole suite, only the checks covering what you review; a check that writes files is a write too: name it in the report as not run.
+- Do not run the whole suite, only the checks covering what you review; one that writes files, or a DONE that reads OUT, is not run: say so in the report.
 - Read BASE with `git show BASE_SHA:PATH` and `git diff BASE_SHA`, and a patch as text: nothing can be applied.
 - A write that is refused is not to be worked round: say in the report what it stopped.
