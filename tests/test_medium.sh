@@ -239,6 +239,29 @@ run "$DA" medium check tale "$GOOD"
 { [ "$RC" = 1 ] && has 'refused \[medium-invalid\] medium check: the medium pack tale breaks size in rubrics/fit/big.md' && ! has '^schema '; } \
   && ok "a library pack past the size limit is refused before it is copied whole" || { no "oversized pack (rc=$RC)"; shown; }
 rm "$LIB/media/tale/rubrics/fit/big.md"
+# show and list of a pack that breaks a rule: the findings first and no field of the pack, so a declaration that is not the format is never
+# formatted (a count with no min) and a value the secret scan flags is never printed
+MJ=$LIB/media/tale/medium.json; cp "$MJ" "$T/mj.keep"
+jq 'del(.evidence.checks[0].params.min)' "$T/mj.keep" > "$MJ"
+run "$DA" medium show tale
+{ [ "$RC" = 1 ] && has '^invalid: medium.json \[check-params\] .*min is missing' && ! has 'Traceback' && ! has '^checks, in order'; } \
+  && ok "medium show of a pack with a broken check prints its findings, not the declaration" || { no "show broken check (rc=$RC)"; shown; }
+jq '.description = ("gh" + "p_" + "0123456789abcdefghijABCDEFGHIJ")' "$T/mj.keep" > "$MJ"
+run "$DA" medium show tale
+{ [ "$RC" = 1 ] && has '^invalid: medium.json \[credential-field\]' && ! has 'p_0123456789'; } \
+  && ok "medium show never prints a field the secret scan flags" || { no "show secret (rc=$RC)"; shown; }
+run "$DA" medium list
+{ [ "$RC" = 0 ] && has '^tale +.* invalid' && ! has 'p_0123456789' && has '^tale-exec +0\.1\.0 '; } \
+  && ok "medium list shows an invalid pack as invalid, none of its fields" || { no "list secret (rc=$RC)"; shown; }
+jq '.version = ("gh" + "p_" + "0123456789abcdefghijABCDEFGHIJ")' "$T/mj.keep" > "$MJ"
+run "$DA" medium show tale
+{ [ "$RC" = 1 ] && has '^invalid: medium.json \[credential-field\]' && has '^invalid: medium.json \[schema\] version: ' && ! has 'p_0123456789'; } \
+  && ok "nor does a finding quote a value the secret scan flags" || { no "show secret in a finding (rc=$RC)"; shown; }
+jq '.produce[("gh" + "p_" + "0123456789abcdefghijABCDEFGHIJ")] = 1' "$T/mj.keep" > "$MJ"
+run "$DA" medium show tale
+{ [ "$RC" = 1 ] && has '^invalid: \(a file name\) \[schema\] \(a finding that quotes text that looks like a credential\)' && ! has 'p_0123456789'; } \
+  && ok "nor a key the secret scan flags" || { no "show secret key (rc=$RC)"; shown; }
+cp "$T/mj.keep" "$MJ"
 
 # --- 7. the validator: a valid pack, and each refusal
 run "$DA" medium lint "$FX/tale"

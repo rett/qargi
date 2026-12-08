@@ -2584,11 +2584,14 @@ COMMANDS["medium"] = {
     "scripts": ["medium.py"],
     "verbs": {
         "list": verb("List the medium packs of the library: name, version, mode, approval and description (read only)", [],
-                     desc="One line per medium of QARGI_CONF/packs/media. The approval is approved, drift (the content is not the approved content) or unapproved."),
+                     desc=("One line per medium of QARGI_CONF/packs/media. The approval is approved, drift (the content is not the approved content) or unapproved. "
+                           "A pack that breaks a rule of the format shows its approval and its count of findings (invalid) and none of its fields, as one may be "
+                           "a value the secret scan flags: qargi medium show NAME prints the findings.")),
         "show": verb("Show one medium pack: what it produces, its checks, judges, review, acceptance, egress, rights and approval (read only)", [("NAME", "none")],
                      desc=("Each check is shown with whether it gates or only reports (a reading level reports unless the pack declares bounds and gate). The judges "
                            "are shown with their scale, the score below which an item is blocked and the count of anchors of each verdict; no judge runs in this stage. "
-                           "When the pack breaks a rule of the format each finding is printed as an invalid line and the exit status is 1.")),
+                           "When the pack breaks a rule of the format its approval and each finding, as an invalid line, are printed, none of its fields (a "
+                           "declaration that is not the format is never formatted, and a field may be a value the secret scan flags), and the exit status is 1.")),
         "check": verb("Check a spec file against a medium: its schema, then the medium's mechanical checks (read only)", [("NAME", "none"), ("SPEC_FILE", "file")],
                       [opt("--json", "print one document of kind qargi-medium-check (qargi help json qargi-medium-check) and nothing else on standard output; the exit status is the same")],
                       desc=("The spec file is read once, by descriptor, each part of its path opened without following a link: a symbolic link anywhere in "

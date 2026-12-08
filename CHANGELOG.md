@@ -18,6 +18,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The validator of medium packs refuses a validation keyword beside `$ref` in a spec schema (`medium-invalid`, rule `spec-schema`); only `$defs` and annotations may stand there. Such a keyword replaced the referenced schema's own, so a `minLength: 2` beside a reference to `minLength: 5` let a three-character value pass both the lint and the check.
 - The built-in medium check `count` checks every array its path selects: with a path through an array (`groups[].items`) it counted the first group's items only, so a spec passed with the other groups empty or too long.
 - The built-in medium check `plain-text`, and the validator's rule for the text files of a pack, refuse characters by Unicode category: every control (Cc), format (Cf), surrogate (Cs) and line or paragraph separator (Zl, Zp) character, in a key or a value, a newline only where the check allows it. The hand-kept ranges let invisible formatting characters through, such as the zero width joiner and the soft hyphen.
+- `qargi medium show` and `qargi medium list` print no field of a medium pack that breaks a rule of the format: `show` prints the approval and each finding and exits 1, `list` the approval and `invalid` with the count of findings. `show` formatted the declaration first, so a check missing a parameter ended in a traceback, and both printed a description the secret scan flags. A finding of `show`, `lint` or the schema check of `check` no longer quotes a value or a key the secret scan flags.
 
 ## [0.3.22] - 2026-12-08
 

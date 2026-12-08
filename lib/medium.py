@@ -2,9 +2,11 @@
 """Medium packs: one kind of output beside code (a storybook's text and spec today), described as data. The read-only verbs of `qargi medium`
 and the one validator of the format. Standard library only.
 
-  medium.py list                         the medium packs of the library (QARGI_CONF/packs/media/NAME/): name, version, mode, approval, description
+  medium.py list                         the medium packs of the library (QARGI_CONF/packs/media/NAME/): name, version, mode, approval, description;
+                                         for a pack that breaks a rule its approval and its count of findings, and none of its fields
   medium.py show NAME                    one medium pack: what it produces, its checks, its judges (data only in this stage), review, acceptance,
-                                         egress and rights, its approval; the findings of the validator when it breaks a rule (exit 1)
+                                         egress and rights, its approval; when it breaks a rule its approval and the findings of the validator,
+                                         and none of its fields (exit 1)
   medium.py check NAME SPEC_FILE [--json]
                                          the spec file against the medium's spec.schema.json, then the medium's mechanical checks in their order:
                                          a check is built in (named in medium.json) or an executable of the pack's checks/ directory that the
@@ -218,6 +220,9 @@ def type_ok(v, t):
 
 
 def shown(v):
+    """A value as a finding quotes it: at most 60 characters, and never a value the secret scan flags (judged whole, before it is shortened)."""
+    if SECRET_TEXT.search(json.dumps(v, ensure_ascii=False)):
+        return "(a value that looks like a credential)"
     t = json.dumps(v, ensure_ascii=True)
     return esc(t if len(t) <= 60 else t[:57] + "...")
 
@@ -1038,17 +1043,22 @@ def cmd_list(args):
     for n in names:
         p = os.path.join(media_dir(), n)
         state = approval(p)[0]
-        try:
-            with open(os.path.join(p, "medium.json"), "rb") as f:
-                m, _ = load_json(f.read(MAX_JSON + 1), "medium.json")
-        except OSError:
-            m = None
-        m = m if isinstance(m, dict) else {}
-        ver = m.get("version") if isinstance(m.get("version"), str) else "?"
-        mode = (m.get("produce") or {}).get("mode") if isinstance(m.get("produce"), dict) else None
-        desc = m.get("description") if isinstance(m.get("description"), str) else ""
-        print(esc("%-20s %-8s %-6s %-10s %s" % (n, ver, mode if isinstance(mode, str) else "?", state, desc)))
+        found, pack = lint(p, n)
+        if found:                                 # no field of a pack that breaks a rule is printed: it may be one the secret scan flags
+            print("%-20s %-8s %-6s %-10s invalid: %d finding%s (qargi medium show %s)" % (n, "?", "?", state, len(found), "" if len(found) == 1 else "s", n))
+            continue
+        m = pack["medium"]
+        print(esc("%-20s %-8s %-6s %-10s %s" % (n, m["version"], m["produce"]["mode"], state, m["description"])))
     return 0
+
+
+def finding_line(head, f):
+    """One printed line of a validator finding: HEAD FILE [RULE] text, escaped; a finding whose file or text the secret scan flags (a key or
+    a name it quotes) is printed without them."""
+    line = "%s %s [%s] %s" % (head, f["file"], f["rule"], f["text"])
+    if SECRET_TEXT.search(line):
+        line = "%s (a file name) [%s] (a finding that quotes text that looks like a credential)" % (head, f["rule"])
+    return esc(line)
 
 
 def describe_check(c):
@@ -1085,13 +1095,17 @@ def cmd_show(args):
     found, pack = lint(p)
     rec = record(p)
     origin = rec.get("origin") if isinstance(rec.get("origin"), dict) else {}
-    m = pack["medium"] if pack else None
+    m = pack["medium"] if pack and not found else None
     if m:
         print(esc("medium %s %s: %s" % (m["name"], m["version"], m["description"])))
     else:
         print("medium %s" % args[0])
     print("approval: %s (content %s%s%s)" % (state, have, ", approved %s" % want if want and want != have else "",
                                                "; origin %s" % esc(origin.get("type")) + (" %s" % esc(origin.get("version")) if origin.get("version") else "") if origin.get("type") else ""))
+    if found:                                     # the findings, and no field of the pack: its declaration is not the format, and may hold what the
+        for f in found:                           # secret scan flags
+            print(finding_line("invalid:", f))
+        return 1
     if m:
         pr = m["produce"]
         print("produce: mode %s, modality %s, spec %s, roles %s; requires skills: %s" % (pr["mode"], pr["modality"], pr["spec"], ", ".join(pr["roles"]),
@@ -1130,9 +1144,7 @@ def cmd_show(args):
         print(esc("rights: terms %s, dated %s; recorded per item: %s; consent required for: %s" % (rt["terms_ref"] or "none", rt["terms_date"] or "none",
                                                                                               ", ".join(rt["record"]) or "nothing", ", ".join(rt["consent_required_for"]) or "nothing")))
         print("states: checked (qargi medium check), judged (a later stage), accepted (the owner's decision, a later stage)")
-    for f in found:
-        print(esc("invalid: %s [%s] %s" % (f["file"], f["rule"], f["text"])))
-    return 1 if found else 0
+    return 0
 
 
 def cmd_lint(args):
@@ -1151,7 +1163,7 @@ def cmd_lint(args):
         raise Usage("usage: qargi medium lint DIR [--name NAME]")
     found, _ = lint(rest[0], name)
     for f in found:
-        print(esc("FAIL %s [%s] %s" % (f["file"], f["rule"], f["text"])))
+        print(finding_line("FAIL", f))
     print("medium lint: %s" % ("fail (%d)" % len(found) if found else "ok"))
     sys.stdout.flush()
     if found:

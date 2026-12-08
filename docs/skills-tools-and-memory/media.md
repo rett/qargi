@@ -95,8 +95,8 @@ The refusal of a pack that breaks a rule is `medium-invalid`, with the rule: `sc
 
 Every verb reads and changes nothing: no file of the library, the state or a project is written, and `check` removes its temporary directory. A member and a coordinator may run them; a member's guard refuses any other `medium` verb, and the pack library is protected from a member's writes as it is for skills.
 
-- `qargi medium list`: each medium of the library with its version, mode, approval and description.
-- `qargi medium show NAME`: what the medium produces, each check and whether it gates, the judges with their anchors, review, acceptance, egress, rights and the approval; a pack that breaks a rule shows each finding and exits 1.
+- `qargi medium list`: each medium of the library with its version, mode, approval and description; a pack that breaks a rule shows its approval, `invalid` and its count of findings, and none of its fields.
+- `qargi medium show NAME`: what the medium produces, each check and whether it gates, the judges with their anchors, review, acceptance, egress, rights and the approval; a pack that breaks a rule shows its approval and each finding, none of its fields, and exits 1. Neither verb prints a field of a pack that breaks a rule: its declaration is not the format, and a field may hold a value the secret scan flags. No finding, of these verbs, of `lint` or of the schema check, quotes a value or a key the secret scan flags.
 - `qargi medium check NAME SPEC_FILE [--json]`: the checks above. Exit 0 when the spec is checked, 1 when it is not or the pack is refused. `--json` prints the document of kind `qargi-medium-check` ([JSON output](../reference/json-output.md#the-checks-of-a-medium)).
 - `qargi medium lint DIR [--name NAME]`: the validator on a pack directory before it is shipped or seeded; `FAIL FILE [RULE] text` per finding, then `medium lint: ok` or `fail`.
 
