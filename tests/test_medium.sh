@@ -599,6 +599,23 @@ run "$DA" medium judged tale "${SPECSHA:0:8}"
 { [ "$RC" = 0 ] && [ "$(grep -cE ' fit@' <<<"$OUT")" = 3 ]; } && ok "and of one spec, by a prefix of its sha256" || { no "judged by sha (rc=$RC)"; shown; }
 run "$DA" medium judged tale 0000
 { [ "$RC" = 0 ] && has '^no judge records of medium tale and spec 0000'; } && ok "a prefix no record has lists nothing" || { no "judged none (rc=$RC)"; shown; }
+# a damaged judge log is reported, never trusted: a line the writer could not have written is neither shown as a result nor taken for a run
+cp "$JLOG" "$T/log-good"; nl=$(( $(wc -l < "$JLOG") + 1 ))
+head -n 1 "$T/log-good" | jq -c '.accepted = true | .judged = "accepted"' >> "$JLOG"
+run "$DA" medium judged tale
+{ [ "$RC" = 1 ] && has "judge log .* is damaged: line $nl breaks the registry file" && ! has '^TIME ' && ! has ' accepted +2/2 '; } \
+  && ok "medium judged refuses a log with a row that says accepted, and lists nothing" || { no "judged of a log with an accepted row (rc=$RC)"; shown; }
+cp "$T/log-good" "$JLOG"; tail -n 1 "$T/log-good" | jq -c '.judged = "pass"' >> "$JLOG"
+run "$DA" medium judged tale
+{ [ "$RC" = 1 ] && has "is damaged: line $nl has a result that does not follow" && ! has '^TIME '; } \
+  && ok "and a row whose result does not follow from its anchors (an uncalibrated record turned pass)" || { no "judged of a log with a changed result (rc=$RC)"; shown; }
+cp "$T/log-good" "$JLOG"; jq -nc --arg r "$(basename "$J4")" '{kind: "qargi-medium-judge", run: $r}' >> "$JLOG"; cp "$JLOG" "$T/log-partial"
+run "$DA" medium judge-record "$J4"
+{ [ "$RC" = 1 ] && has "is damaged: line $nl " && has 'nothing was recorded' && cmp -s "$JLOG" "$T/log-partial"; } \
+  && ok "judge-record appends nothing to a damaged log: a partial row naming the run does not stand for its record" || { no "record into a damaged log (rc=$RC)"; shown; }
+cp "$T/log-good" "$JLOG"
+run "$DA" medium judge-record "$J4"
+{ [ "$RC" = 0 ] && [ "$(records)" = "$nl" ]; } && ok "with the log put back, the run is recorded" || { no "record after the log is put back (rc=$RC)"; shown; }
 ! grep -rqi verified "$T/s/media" && ok "no judge record or key uses the word a code check earns" || no "the judge's state says verified"
 
 # --- 11. a task of a medium: qargi local prepare --medium NAME writes the MEDIUM section and records the medium; qargi local verify checks the returned spec

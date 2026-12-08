@@ -141,13 +141,25 @@ def read_small(path, limit, what):
         os.close(dfd)
 
 
+class Damaged(Exception):
+    """The judge log holds a line that is not a valid record: [(line number, the reason)]. A damaged log is reported, never read in part."""
+
+    def __init__(self, lines):
+        Exception.__init__(self, "line %d: %s" % lines[0])
+        self.lines = lines
+
+    def text(self):
+        more = len(self.lines) - 1
+        return "line %d %s%s" % (self.lines[0][0], self.lines[0][1], " (and %d more line%s)" % (more, "" if more == 1 else "s") if more else "")
+
+
 def read_log():
-    """(records, skipped) of the judge log, in file order; no file is no record."""
+    """The records of the judge log, in file order; no file is no record. Damaged when a line is not a valid record."""
     import history as H
     try:
         fd = os.open(log_path(), os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
     except FileNotFoundError:
-        return [], 0
+        return []
     try:
         data = H.read_all(fd)
     finally:
@@ -155,21 +167,46 @@ def read_log():
     return parse_log(data)
 
 
+def row_problem(raw):
+    """None when the line raw (bytes) is a record the writer could have written: its registry file's schema (lib/kinds/qargi-medium-judge.json:
+    accepted is false, judged is pass, block or uncalibrated, every field of its type) and the invariants of a record, which the schema cannot say.
+    Else the reason."""
+    import jsonkind as K
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return "is not UTF-8 text"
+    found = K.validate(K.registry_path(KIND), text)
+    if found:
+        return "breaks the registry file of %s at %s (%s)" % (KIND, found[0].path, found[0].rule)
+    rec = json.loads(text)
+    a, cand = rec["anchors"], rec["candidate"]
+    if a["total"] != len(a["items"]) or a["agreed"] != sum(1 for x in a["items"] if x["verdict"] == x["expect"]):
+        return "counts anchors that its items do not hold"
+    if rec["counts"] != (a["agreed"] == a["total"]) or rec["judged"] != (cand["verdict"] if rec["counts"] else "uncalibrated"):
+        return "has a result that does not follow from its anchors and its candidate"
+    if not cand["scores"] or cand["score"] != min(cand["scores"].values()):
+        return "has a score that is not the lowest of its scores"
+    if not RUN_RE.match(rec["run"]):
+        return "names no run directory"
+    return None
+
+
 def parse_log(data):
-    out, skipped = [], 0
-    for raw in data.split(b"\n"):
+    """The records of the log's bytes, in file order; Damaged when any line that is not blank is not a valid record (row_problem): a partial or changed
+    line is never shown as a result, and never stands for a run in the check that records a run once."""
+    out, bad = [], []
+    for n, raw in enumerate(data.split(b"\n"), 1):
         if not raw.strip():
             continue
-        try:
-            doc = json.loads(raw.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError, RecursionError):
-            skipped += 1
-            continue
-        if isinstance(doc, dict) and doc.get("kind") == KIND:
-            out.append(doc)
+        why = row_problem(raw)
+        if why:
+            bad.append((n, why))
         else:
-            skipped += 1
-    return out, skipped
+            out.append(json.loads(raw.decode("utf-8")))
+    if bad:
+        raise Damaged(bad)
+    return out
 
 
 def check_record(rec):
@@ -184,7 +221,7 @@ def check_record(rec):
 
 def append_record(rec):
     """Appends the record to the judge log: one write on a descriptor opened with O_APPEND under an flock, fsynced. A run already in the log is not
-    written again (False)."""
+    written again (False). A damaged log (Damaged) gets nothing."""
     import fcntl
     import history as H
     text = check_record(rec)
@@ -194,7 +231,7 @@ def append_record(rec):
         fcntl.flock(fd, fcntl.LOCK_EX)
         os.fchmod(fd, 0o600)
         data = H.read_all(fd)
-        if any(r.get("run") == rec["run"] for r in parse_log(data)[0]):
+        if any(r["run"] == rec["run"] for r in parse_log(data)):
             return False
         prefix = b"\n" if data and not data.endswith(b"\n") else b""
         H.write_all(fd, prefix + text.encode("ascii") + b"\n")
@@ -686,6 +723,10 @@ def cmd_record(args):
     except OSError as e:
         say("%s: the judge log %s cannot be written (%s); nothing was recorded" % (verb, log_path(), e.strerror or e))
         return 1
+    except Damaged as e:
+        say("%s: the judge log %s is damaged: %s; nothing was recorded. A line that is not a record the writer could have written is never read "
+            "in part: move the log aside, look at it, and record again" % (verb, log_path(), e.text()))
+        return 1
     if not written:
         say("%s: the run %s is in the judge log already: a run is recorded once (qargi medium judged %s); nothing was recorded" % (verb, name, key["medium"]["name"]))
         return 1
@@ -716,24 +757,22 @@ def cmd_judged(args):
     if sha is not None and not HEX_RE.match(sha):
         raise M.Usage("medium judged: %s is not a hex prefix of a spec's sha256 (4 to 64 digits)" % M.esc(args[1]))
     try:
-        recs, skipped = read_log()
+        recs = read_log()
     except OSError as e:
         say("medium judged: the judge log cannot be read (%s)" % (e.strerror or e))
         return 1
-    if skipped:
-        say("warning: medium judged: skipped %d line(s) of the judge log that cannot be read" % skipped)
-    rows = [r for r in recs if isinstance(r.get("medium"), dict) and r["medium"].get("name") == name
-            and (sha is None or str((r.get("spec") or {}).get("sha256", "")).startswith(sha))]
+    except Damaged as e:
+        say("medium judged: the judge log %s is damaged: %s. No record is listed, as a line that is not a record the writer could have written "
+            "could show any result: move the log aside and look at it" % (log_path(), e.text()))
+        return 1
+    rows = [r for r in recs if r["medium"]["name"] == name and (sha is None or r["spec"]["sha256"].startswith(sha))]
     if not rows:
         print("no judge records of medium %s%s (qargi medium judge prepares a judge, judge-record records its answer)" % (name, " and spec %s" % sha if sha else ""))
         return 0
     table = [("TIME", "RUBRIC", "SPEC", "JUDGED", "ANCHORS", "MODEL", "INDEPENDENCE", "RUN")]
     for r in rows:
-        try:
-            table.append((r["time"], "%s@%s" % (r["rubric"]["id"], r["rubric"]["sha256"][:12]), r["spec"]["sha256"][:12], r["judged"],
-                          "%d/%d" % (r["anchors"]["agreed"], r["anchors"]["total"]), r["judge"]["model_requested"] or "unknown", r["independence"], r["run"]))
-        except (KeyError, TypeError):
-            continue
+        table.append((r["time"], "%s@%s" % (r["rubric"]["id"], r["rubric"]["sha256"][:12]), r["spec"]["sha256"][:12], r["judged"],
+                      "%d/%d" % (r["anchors"]["agreed"], r["anchors"]["total"]), r["judge"]["model_requested"] or "unknown", r["independence"], r["run"]))
     widths = [max(len(M.esc(row[i])) for row in table) for i in range(len(table[0]))]
     for row in table:
         print("  ".join(M.esc(c).ljust(widths[i]) for i, c in enumerate(row)).rstrip())
