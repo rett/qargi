@@ -18,9 +18,10 @@ trap 'rm -rf "$T" "$HERMETIC"' EXIT
 FX=$ROOT/tests/fixtures/media
 JK="python3 -I $ROOT/lib/jsonkind.py"
 
-# The tool under test: a copy of bin, lib and VERSION, with the fixture media and their manifest.
-mkdir -p "$T/tool/packs/media"
-cp -r bin lib VERSION roles contract "$T/tool/"   # roles and contract: a judge's run is prepared from the copy (section 10)
+# The tool under test: a copy of the tool (copy_tool: roles and contract are in it, a judge's run is prepared from the copy in section 10),
+# whose packs are replaced by the fixture media, their manifest and the skill rules.
+copy_tool "$ROOT" "$T/tool"
+rm -rf "$T/tool/packs"; mkdir -p "$T/tool/packs/media"
 cp packs/skill-rules.json "$T/tool/packs/"
 cp -r "$FX/tale" "$FX/tale-exec" "$T/tool/packs/media/"
 # tale-escape: the executable check of tale-exec made to write outside its scratch (a file of the test's own directory, by its absolute path):
@@ -197,11 +198,10 @@ def alive(pid):
     try:
         with open("/proc/%d/stat" % pid) as f:
             return f.read().rsplit(")", 1)[1].split()[0] != "Z"
-    except OSError:
+    except (OSError, IndexError):      # gone between the open and the read, or read half way: not alive
         return False
-for _ in range(40):
-    if not alive(pid):
-        break
+deadline = time.monotonic() + 30      # a generous bound: the kill of the group reaches the child at once, a loaded host reaps it late
+while alive(pid) and time.monotonic() < deadline:
     time.sleep(0.05)
 problems = []
 if result != "fail" or not any("did not finish" in x["text"] for x in found):
@@ -212,7 +212,10 @@ if grew > 50000:
     problems.append("kept %d KiB of output" % grew)
 if alive(pid):
     problems.append("the child %d of the check still runs" % pid)
-    os.kill(pid, 9)
+    try:
+        os.kill(pid, 9)
+    except ProcessLookupError:      # it left between the check and the kill: nothing to stop
+        pass
 for p in problems:
     print("       | " + p)
 sys.exit(1 if problems else 0)
