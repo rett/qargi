@@ -41,7 +41,7 @@ case $area in
       case $_a in -h|--help) exec python3 -I -c "$PYMOD_SRC" "$lib" help show flow "${1:-}";; esac
     done
     exec python3 -B -I "$lib/run_plan.py" "$@";;
-  medium) # The medium packs (qargi medium list|show|check|lint): read only, no project or state setup, and its own --json, so before the JSON wrapper too.
+  medium) # The medium packs (qargi medium list|show|check|lint read only; judge, judge-record and judged keep the lead's judge log in STATE/media): no project or state setup, and its own --json, so before the JSON wrapper too.
     _v=${1:-}; case $_v in -*) _v='';; esac
     for _a in "$@"; do
       case $_a in -h|--help) exec python3 -I -c "$PYMOD_SRC" "$lib" help show medium ${_v:+"$_v"};; esac

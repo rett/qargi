@@ -98,6 +98,7 @@ compares them with that page.
 | [`medium-invalid`](#medium-invalid) | packs | 1 | live | A medium pack is the format its one validator reads, and nothing more |
 | [`medium-unapproved`](#medium-unapproved) | packs | 1 | live | A medium's checks run only from content its approval covers |
 | [`medium-member-exec`](#medium-member-exec) | packs | 1 | live | A member's run checks no medium that declares an executable check |
+| [`medium-judge-answer`](#medium-judge-answer) | packs | 1 | live | A judge's answer is one JSON document of the closed schema, quoting only its items |
 | [`tool-unlisted-unattended`](#tool-unlisted-unattended) | packs | 1 | live | A tool of a pack the owner did not create has a recorded listing before its policy is always_allow or auto |
 | [`plan-missing`](#plan-missing) | plan | 1 | live | A token covers the plan the person saw |
 | [`plan-stale`](#plan-stale) | plan | 1 | live | A token covers the plan the person saw |
@@ -699,6 +700,16 @@ compares them with that page.
 - Fields: `verb` (verb), `name` (name).
 - Message: `{verb}: the medium pack {name} declares an executable check, and a member's run checks no such medium; nothing was run`
 - Next, for a lead: a member reports the spec file in its task output; the lead checks it from its own session, where qargi medium check {name} SPEC_FILE reads the lead's library
+- Printed at 1 site; the catalogue lists them.
+
+### medium-judge-answer
+
+- Rule: A judge's answer is one JSON document of the closed schema, quoting only its items.
+- Why: a judge is advice, and only an answer qargi can read whole counts: free text is never a verdict, a field outside the schema is a promise nobody checks, and a quote that is not in its item is evidence the judge made up.
+- Exit 1, live.
+- Fields: `verb` (verb), `run` (name), `rule` (label).
+- Message: `{verb}: the judge's answer in run {run} breaks {rule}; nothing was recorded`
+- Next, for a lead: read the line above the refusal for what broke the rule; prepare the judge again with qargi medium judge (a new run) rather than edit the answer
 - Printed at 1 site; the catalogue lists them.
 
 ### tool-unlisted-unattended

@@ -2569,19 +2569,21 @@ TOOL_VERBS["lint"] = verb("Review one tool pack file; with --draft also the rule
 COMMANDS["tool"]["verbs"] = TOOL_VERBS
 
 MEDIUM_STATES = ("An item of a medium reaches three states, which are never merged: checked (a mechanical check ran and its exit status decided), judged (a pinned judge "
-                 "scored it against a pinned rubric; a judge may block an item, never accept it) and accepted (your own decision). This stage has checks only: "
-                 "no judge runs and no verb records an acceptance. The word a lead's re-run of a code check earns is not used for a medium.")
+                 "scored it against a pinned rubric; a judge may block an item, never accept it) and accepted (your own decision). A check decides checked, a "
+                 "judge's record (medium judge, then judge-record) says judged, and no verb records an acceptance yet. The word a lead's re-run of a code check "
+                 "earns is not used for a medium.")
 COMMANDS["medium"] = {
-    "summary": "Read the medium packs: output beside code, its spec and its mechanical checks",
+    "summary": "The medium packs: output beside code, its spec, its mechanical checks and its judges",
     "desc": ("A medium pack describes one kind of output beside code as data: how it is produced "
              "(mode patch: the text goes through the patch chain unchanged), the shape of the production spec a member writes (spec.schema.json), the checks "
-             "that decide it mechanically, the judges and their rubrics with anchors (data only in this stage), how you review it, that acceptance is yours, "
+             "that decide it mechanically, the judges and their rubrics with anchors, how you review it, that acceptance is yours, "
              "what may leave the machine (egress) and its rights fields. A medium is a directory in the pack library (packs/media/NAME), approved by content "
              "hash like a skill; it comes in through qargi packs seed (import, seal and link of a medium are a later stage). A pack never holds a credential, "
              "never sets its own cap and never accepts its own output: the validator refuses a key that looks like any of them. " + MEDIUM_STATES + " "
-             "Every verb here reads and changes nothing, so a member and a coordinator may run them; any other medium verb is refused by a member's guard. "
+             "list, show, check and lint read and change nothing, so a member and a coordinator may run them; judge, judge-record and judged are the lead's, "
+             "and a member's guard refuses them and any other medium verb. "
              "The format is docs/skills-tools-and-memory/media.md."),
-    "scripts": ["medium.py"],
+    "scripts": ["medium.py", "medium_judge.py"],
     "verbs": {
         "list": verb("List the medium packs of the library: name, version, mode, approval and description (read only)", [],
                      desc=("One line per medium of QARGI_CONF/packs/media. The approval is approved, drift (the content is not the approved content) or unapproved. "
@@ -2589,7 +2591,7 @@ COMMANDS["medium"] = {
                            "a value the secret scan flags: qargi medium show NAME prints the findings.")),
         "show": verb("Show one medium pack: what it produces, its checks, judges, review, acceptance, egress, rights and approval (read only)", [("NAME", "none")],
                      desc=("Each check is shown with whether it gates or only reports (a reading level reports unless the pack declares bounds and gate). The judges "
-                           "are shown with their scale, the score below which an item is blocked and the count of anchors of each verdict; no judge runs in this stage. "
+                           "are shown with their scale, the score below which an item is blocked, the count of anchors of each verdict and the criteria a judge scores. "
                            "When the pack breaks a rule of the format its approval and each finding, as an invalid line, are printed, none of its fields (a "
                            "declaration that is not the format is never formatted, and a field may be a value the secret scan flags), and the exit status is 1.")),
         "check": verb("Check a spec file against a medium: its schema, then the medium's mechanical checks (read only)", [("NAME", "none"), ("SPEC_FILE", "file")],
@@ -2619,6 +2621,40 @@ COMMANDS["medium"] = {
                            "and no control, bidi or invisible formatting character in any text (by Unicode category). It prints FAIL FILE [RULE] text per finding, then medium lint: ok or fail, and the "
                            "refusal medium-invalid for the first finding (exit 1). It reads the one directory and changes nothing."),
                      examples=["qargi medium lint DIR"]),
+        "judge": verb("Prepare a judge: a read-only review run that scores a spec against one rubric of the medium (the lead's)", [("NAME", "none"), ("SPEC_FILE", "file")],
+                      [opt("--rubric", "the rubric the judge scores against (a judge of medium.json)", "ID"),
+                       opt("--scratch", "where to put the run, as for qargi local prepare", "DIR", "dir"),
+                       opt("--profile", "the profile to dispatch the judge under (default the review role's own)", "NAME"),
+                       opt("--repo", "the stored project's repository the run is prepared from (default: the work tree of the current directory)", "DIR", "dir"),
+                       opt("--base", "the branch the run's clone is cut from (default: the project's roles.review.base, else its first long-lived branch)", "BRANCH"),
+                       opt("--producer", "the runtime that produced the spec, when known: the record says whether the judge is of the same family", "RUNTIME")],
+                      desc=("The spec is read as medium check reads it and must pass the schema step (a spec the schema refuses is never judged). The rubric, its "
+                            "judge prompt and its anchors are read from a private copy of the approved pack (medium-unapproved, medium-invalid as for check). The "
+                            "brief holds the rubric, the prompt, the anchors and the candidate, shuffled by a recorded seed under neutral ids (item-1, item-2 ...), "
+                            "without labels, and the closed answer schema: per item its id, a score per criterion, the verdict pass or block and quotes from the "
+                            "item. It holds nothing of how the spec was made. The run is prepared through qargi local prepare, role review (read-only), DONE "
+                            "qargi review check ../out, with the brief as its task; the key of the brief (which id is an anchor, the items and the pins) stays in "
+                            "the lead's state (STATE/media/judge/pending), which the run never gets. It prints RUN, the pins, how to start the run and then "
+                            "qargi medium judge-record RUN. A judge is advice: it may block an item and never accepts one. A member's run is refused (exit 2)."),
+                      examples=["qargi medium judge storybook book.json --rubric age-fit-continuity --scratch ~/.cache/qargi-runs"]),
+        "judge-record": verb("Record a judge's answer: validate it against the closed schema and append it to the lead's judge log (the lead's)", [("RUN", "dir")],
+                             [opt("--json", "print the record, one document of kind qargi-medium-judge (qargi help json qargi-medium-judge), and nothing else on standard output")],
+                             desc=("Reads RUN/out/report.md and takes its one fenced block marked json. The answer is refused (medium-judge-answer, exit 1, nothing "
+                                   "recorded) when there is no such block or more than one, when it is not one strict JSON document, when it has a field outside the "
+                                   "schema or misses one, when an item of the brief is missing or answered twice, when a score is off the scale, when a verdict does "
+                                   "not follow from the lowest score, when a criterion scored below the top has no quote, or when a quote is not text of its item. "
+                                   "Free text is never shown as a verdict. Every anchor must get its expected verdict for the candidate's verdict to count: then the "
+                                   "result is judged pass or judged block, else uncalibrated (neither). One record is appended to STATE/media/judge/judged.jsonl "
+                                   "(O_APPEND under an flock, fsynced, never rewritten), and a run is recorded once. The record pins the profile, runtime, family, the "
+                                   "model asked for and the model reported (unknown: no runtime reports one), the rubric's hash, the judge prompt's hash, the spec's "
+                                   "sha256 and the seed, and says different-family, same-family or unknown against the producer. The last line is the state: "
+                                   "judged: pass|block|uncalibrated (anchors N/M) rubric R@HASH model X. A member's run is refused (exit 2)."),
+                             examples=["qargi medium judge-record RUN", "qargi medium judge-record RUN --json"]),
+        "judged": verb("List the judge records of a medium, of one spec when SPEC_SHA is given (the lead's; reads only)", [("NAME", "none"), ("SPEC_SHA", "none", True)],
+                       desc=("One line per record of the lead's judge log, oldest first: when, the rubric and its hash, the spec's sha256, judged pass, block or "
+                             "uncalibrated, the anchors that got their verdict, the model asked for, the independence and the run. SPEC_SHA is a hex prefix of a "
+                             "spec's sha256 (4 to 64 digits). It writes nothing."),
+                       examples=["qargi medium judged storybook", "qargi medium judged storybook 3f2a9c"]),
     },
 }
 
