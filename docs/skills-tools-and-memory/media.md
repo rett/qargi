@@ -1,0 +1,114 @@
+# Media and medium packs
+
+qargi governs code through one chain: a member returns patches, the lead re-runs the check itself, merges into a feature, runs the whole suite and releases with your approval. A **medium** is a kind of output beside code, such as the text and spec of a storybook. It is an added attribute of a task, and the code chain stays exactly as it is: a medium never changes how `local verify`, `review check`, `review apply`, a feature or a release work.
+
+A **medium pack** describes one medium as data: how it is produced, which evidence decides it, how you review it and what may leave the machine. This page describes the format, its validator and the read-only verbs of the first stage. In this stage a medium is text that goes through the patch chain unchanged (mode `patch`): there is no generator call, no spend, no binary file and no judge run yet.
+
+- [The three states](#the-three-states)
+- [The pack](#the-pack)
+- [medium.json](#mediumjson)
+- [The checks](#the-checks)
+- [What a pack can never do](#what-a-pack-can-never-do)
+- [The verbs](#the-verbs)
+- [The storybook medium](#the-storybook-medium)
+- [What comes later](#what-comes-later)
+
+## The three states
+
+An item of a medium reaches three states, each bound to the exact bytes it was decided on, and they are never merged into one:
+
+| State | What it means | Who decides |
+|---|---|---|
+| **checked** | every mechanical check that gates ran and its exit status said pass | the check (`qargi medium check`) |
+| **judged** | a pinned judge scored the item against a pinned rubric; a score below the medium's threshold blocks the item from reaching you | a judge, which may block an item and never accept it (a later stage) |
+| **accepted** | you accept the item, by plan token and your own words, over the list of its hashes | you, and only you (a later stage) |
+
+The word that the lead's re-run of a code check earns is not used for a medium: a medium's output is checked, judged or accepted, and qargi says which. `qargi medium check` prints `state: checked` or `state: not checked`, then `judged: no` and `accepted: no`; its document has the three as separate fields.
+
+## The pack
+
+A medium pack is a directory in the pack library, `QARGI_CONF/packs/media/NAME/`, as a skill is `QARGI_CONF/packs/skills/NAME/`. Its record (`.pack.json`) holds its approval: the content hash of its files, the executable files included, so a changed file or a changed executable bit is drift. Names are unique across skills, tools and media; `qargi packs seed` refuses a `packs/baseline.json` that names a pack twice, of one kind or of two, before it plans anything. In this stage a medium enters the library only through `qargi packs seed` (the media qargi ships, listed in `packs/baseline.json` with `kind` `medium` and kept under `packs/media/`); `import`, `seal` and `link` of a medium are a later stage.
+
+| File | What it holds |
+|---|---|
+| `medium.json` | the declaration, below |
+| `spec.schema.json` | the shape of the production spec a member writes (for a storybook, `book.json`) |
+| `rubrics/ID/rubric.md` | the criteria a judge scores, its scale and what blocks |
+| `rubrics/ID/judge-prompt.md` | the judge's fixed prompt |
+| `rubrics/ID/anchors/*.json` | known items with the verdict a judge must give them: `{expect: pass or block, why, item}`, the item a spec the schema accepts |
+| `checks/NAME` | optional executables, each a declared check |
+| `review/template` | how an item is shown to you: plain text with `{{field}}` placeholders, no markup and no address |
+
+Nothing else may be in a medium pack: a stray file, a symbolic link, a special file, a file with a second name or an empty directory is refused.
+
+The validator reads `medium.json` and `spec.schema.json` with one subset of JSON Schema: `type`, `enum`, `const`, `pattern`, `required`, `properties`, `additionalProperties` (false or a schema), `items`, `minItems`, `maxItems`, `uniqueItems`, `minLength`, `maxLength`, `minimum`, `maximum`, a local `$ref` to `$defs`, and the annotations `$schema`, `$id`, `title`, `description` and `$comment`. A spec schema that uses any other keyword is refused, so a schema never promises more than the validator checks. Beside a `$ref` only `$defs` and the annotations may stand: a validation keyword there (a `minLength` beside a reference to a schema with its own) is refused, as the validator reads the one schema the reference names. The schema of `medium.json` itself is `lib/medium-schema.json`.
+
+A field of the spec is named by a path: names joined by dots, with `[]` after a name for each item of its array, so `pages[].text` is the text of every page. The egress list, the review fields, the parameters of the checks and the placeholders of the review template name fields this way, and each must be a field of the spec schema.
+
+## medium.json
+
+Unknown fields are refused at every level.
+
+| Field | What it says |
+|---|---|
+| `schema` | `1` |
+| `name`, `version`, `description` | the pack's name (its directory's), a version `X.Y.Z` and one sentence |
+| `media_types` | the media types the medium produces (`application/json`) |
+| `produce` | `mode` (`patch`: the output is text through the patch chain; `render`: a spec rendered on the trusted side, a later stage), `modality` (`text`, `image`, `audio`), `requires_skills` (pack names), `roles` (of `build`, `write`, `review`, `test`) and `spec`, the file name of the production spec |
+| `generator_needs` | with mode `render` only, and required there: the modality, the `unit` the trusted side counts (`calls`, `images`, `characters`, `seconds`) and `constraints`, an empty object in this stage, which defines no constraint and refuses any field in it; never a model, a price or a cap |
+| `evidence` | `hashes` (`sha256`), `checks` (below), `provenance` (`embedded` `preserve` or `none`, `sidecar` `required` or `none`, `signature` `off` or `ssh`), `previews` and `judges`: each with its `rubric`, `scale` (low and high), `anchors_pass_rate` (the share of anchors, in percent, the judge must reproduce before its scores count), `independence` and `blocks_below` |
+| `review` | the spec `fields` you see, the `decisions` you can make (`accept`, `reject`, `redo`) and `template` (`review/template`) |
+| `acceptance` | `by` is always `owner`; `grain` (`single` or `set`) and `requires`, the states an item reaches before you are asked |
+| `egress` | `allowed`, the spec fields that may leave the machine in a later stage, and `everything_else: stays` |
+| `rights` | `terms_ref` and `terms_date` (the generator's terms and their date, null while there is none), `record` (what is recorded per item) and `consent_required_for` (`voice-reference`, `likeness`) |
+
+A judge needs a rubric directory with `rubric.md`, `judge-prompt.md` and anchors of both verdicts, at least one `pass` and one `block`, each of whose items the spec schema accepts. A rubric no judge names is refused. In this stage the rubric and its anchors are data: no judge runs.
+
+## The checks
+
+`qargi medium check NAME SPEC_FILE` reads the spec file once, by descriptor, each part of its path opened without following a link: a symbolic link anywhere in the path, a file with a second name (a hard link), anything but a regular file and a file over 1 MiB are refused before a byte of it is read (name a file behind a linked directory by a path without the link, such as a relative one). The pack is read the same way, bounded by its size limit, into the private copy its checks run from. The check first checks the spec against `spec.schema.json` (the check `schema`, always first; a spec with a duplicate key, or one that is not JSON, fails it). When the schema check fails, no other check runs. Then each check `medium.json` declares runs, in its order. A check gates (its failure leaves the spec not checked) unless it says `"gate": false`; a check that does not gate reports.
+
+The built-in checks take their parameters from `medium.json`:
+
+| Built-in | Parameters | Passes when |
+|---|---|---|
+| `count` | `path` (an array), `min`, `max` | every array the path selects (`groups[].items` selects one per group) has `min` to `max` items; a path the spec does not have counts as no items |
+| `words` | `path` (text), `min`, `max` | each text has `min` to `max` words |
+| `derived-text` | `items` (an array of objects), `field`, `from`, `rule` | the `field` of each item is derived from its `from` by the rule: `equal` (the same characters), `normalized` (the same words, ignoring case and punctuation) or `words-of` (only words of `from`, in its order) |
+| `reading-level` | `path` (text), `formula` (`flesch-kincaid-grade`), optional `min` and `max` | reports the grade of all the texts together, an estimate for English text; it gates only when the check says `"gate": true` and gives bounds |
+| `names-consistent` | `names` (text), `texts` (a list of text fields) | no name is given twice, each name appears in the texts, no word is a name written in another case, and no capitalised word in the middle of a sentence is a word of a name spelled one letter apart (two for a word longer than six letters) |
+| `plain-text` | optional `allow_newline` | no key or text of the spec holds a control, escape, bidirectional or invisible formatting character (a newline only when allowed). It goes by Unicode category: every control (Cc, a tab included), format (Cf: the bidirectional controls, zero width characters, the soft hyphen, the byte order mark), surrogate (Cs) and line or paragraph separator (Zl, Zp) character; the same rule holds for every text file of a pack |
+
+An **executable check** is a file of the pack's `checks/` directory, declared as `{"name": ..., "run": "checks/NAME"}`. It always gates, takes no parameters and gets the spec file as its one argument; its exit status is to decide (0 passes, anything else fails). **In this stage an executable check is never run**: its result is `not-run`, with the reason, so the spec of a medium that declares one is not checked. A process with no network still reads and writes with your permissions: the files of your host (the state, the pack library, sign-in files), its sockets, and the copy of the pack and the spec it would be checked from. An executable check will run only under a runner that gives it the approved inputs read only, a writable scratch of its own and no other file or socket of the host, and only from a private copy of the pack that matches its approval, when the approval names the file among the pack's executables. When it runs, it runs with a minimal environment and no network (the namespace helper `unshare` and its probe are taken from `/usr/bin` and `/bin`, never from your `PATH`), only the last 4096 bytes of its output are kept (its last lines are shown), and after 60 seconds its whole process group is stopped and the check fails. The shipped storybook has built-in checks only, and they run.
+
+## What a pack can never do
+
+The trusted side keeps what a pack never does, and the validator refuses a key anywhere in `medium.json` or `spec.schema.json` that looks like one of them:
+
+- **hold a credential**: a key that names an API key, a token, a secret, a password, a credential, a vault binding, authorization or a cookie, or a value that looks like a secret, in any file (`credential-field`);
+- **set its own cap or price**: a key that names a cap, a budget, spending, cents, a cost or a price, or `max_units` (`own-cap`): a cap is a line of your approved plan, never of a pack;
+- **accept its own output**: `acceptance.by` is always `owner`, and a key such as `auto_accept` or `accept_above` is refused (`own-acceptance`); a judge has `blocks_below` and nothing that accepts.
+
+The refusal of a pack that breaks a rule is `medium-invalid`, with the rule: `schema`, `name`, `layout`, `entry`, `size`, `plain-text`, `credential-field`, `own-cap`, `own-acceptance`, `render-needs-generator`, `patch-has-generator`, `spec-schema`, `spec-path`, `check-name`, `check-kind`, `check-params`, `check-exec`, `undeclared-exec`, `judge-rubric`, `judge-scale`, `judge-anchors` or `review-template`. A medium whose content is not the content its record approves (`drift`), or that has no approval (`unapproved`), is refused with `medium-unapproved` before anything runs. In a member's run, `qargi medium check` of a medium that declares an executable check is refused with `medium-member-exec`, whatever configuration the run names: a member's run reads the library of a configuration the member can choose and fill (`QARGI_CONF`, or the home of its run), where the record that approves a pack vouches for itself, so only the lead's own library says which code is approved. A member reports its spec file, and the lead checks it. The three refusals are in the [refusal catalogue](../reference/refusals.md).
+
+## The verbs
+
+Every verb reads and changes nothing: no file of the library, the state or a project is written, and `check` removes its temporary directory. A member and a coordinator may run them; a member's guard refuses any other `medium` verb, and the pack library is protected from a member's writes as it is for skills.
+
+- `qargi medium list`: each medium of the library with its version, mode, approval and description; a pack that breaks a rule shows its approval, `invalid` and its count of findings, and none of its fields.
+- `qargi medium show NAME`: what the medium produces, each check and whether it gates, the judges with their anchors, review, acceptance, egress, rights and the approval; a pack that breaks a rule shows its approval and each finding, none of its fields, and exits 1. Neither verb prints a field of a pack that breaks a rule: its declaration is not the format, and a field may hold a value the secret scan flags. No finding, of these verbs, of `lint` or of the schema check, quotes a value or a key the secret scan flags.
+- `qargi medium check NAME SPEC_FILE [--json]`: the checks above. Exit 0 when the spec is checked, 1 when it is not or the pack is refused. `--json` prints the document of kind `qargi-medium-check` ([JSON output](../reference/json-output.md#the-checks-of-a-medium)).
+- `qargi medium lint DIR [--name NAME]`: the validator on a pack directory before it is shipped or seeded; `FAIL FILE [RULE] text` per finding, then `medium lint: ok` or `fail`.
+
+## The storybook medium
+
+qargi ships one medium, `storybook` (`packs/media/storybook`): a picture book for young children, as text. `qargi packs seed` stores it in the library with the shipped skills. A member writes `book.json`, which goes through the patch chain like any text, and `qargi medium check storybook book.json` checks it.
+
+- **The spec** (`spec.schema.json`): `title`; `audience.age_band` (`0-2`, `3-5`, `6-8` or `9-12`); `names`, which must be `fictional`: every name in the book is invented, and a book that names a real person is not this medium, because its text would leave the machine under an egress rule only you can give; `characters`, each with a `name` and a `description`; and `pages`, each with its `text`, the `illustration_brief` of its picture and its `narration_text`.
+- **The checks**: 2 to 16 pages (`page-count`); 1 to 60 words of text on each page (`words-per-page`); the narration of each page says the words of its text, case and punctuation aside (`narration`, rule `normalized`); the reading level of the text, reported and never a gate (`reading-level`); each character named in the book and spelled as the sheet spells it, in the text, the briefs and the narration (`character-names`); and no control, bidirectional or invisible formatting character, a newline included (`plain-text`).
+- **The judge** (data only in this stage): the rubric `age-fit-continuity` scores age fit and continuity from 1 to 5, and a book scored below 3 is blocked. Its anchors are two books a judge must pass and two it must block: one whose words are far beyond its age band, and one whose fox becomes a bear. Both of these pass every mechanical check, which is why a judge is needed and why its scores count only once it reproduces the anchors.
+- **Review, acceptance, egress and rights**: you see the title, the age band, the characters and every page; you accept the book as a set, once it is checked and judged; only the illustration briefs and the narration may leave the machine in a later stage, everything else stays; each item records the generator's terms and their date (none yet), and a reference voice or a likeness needs a consent record.
+
+## What comes later
+
+The later stages are each a task of their own, and none changes the code chain: the import, seal and link of a medium; images and voice with a content-addressed store and a small pointer file in git for each binary; a render on the lead's side with a unit cap in your approved plan and a ledger; a judge run with a pinned model and the anchors proved first; a review page and acceptance by your token over the hashes.

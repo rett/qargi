@@ -23,7 +23,8 @@ pack (the approval hash of the library is stored with every pack, so it may not 
   packs_check.py hash PATH [--bind-exec]      the content hash of one pack (what the shell function content_hash printed); the executable files count
                                               when its record has exec, or with --bind-exec (the hash a new approval, which records exec, stores)
   packs_check.py review KIND PATH [--compat JSON] [--tool-list JSON] [--name NAME] [--origin TYPE|none]
-                                              the canonical review of one pack (review below): its lines, exit 1 when one fails. Without an option the
+                                              the canonical review of one pack (review below; KIND skill, tool or medium, whose review is the
+                                              validator of lib/medium.py): its lines, exit 1 when one fails. Without an option the
                                               record's declaration, tool_list and origin; --name is the pack's name when PATH is a staged copy
   packs_check.py exec PATH                    the exec list a new approval records: the executable files of the pack, sorted, as one JSON array
   packs_check.py toolmsgs PATH [TOOL_LIST]    the findings of the review about a tool pack file: its name, its URL, its tools map, the name and the
@@ -249,6 +250,8 @@ def jq(args, path=None, text=None):
 
 # --- the pack and its record
 def item_path(packs, kind, name):
+    if kind == "medium":                              # a medium pack is a directory like a skill (lib/medium.py)
+        return os.path.join(packs, "media", name)
     return os.path.join(packs, "skills", name) if kind == "skill" else os.path.join(packs, "tools", name + ".json")
 
 
@@ -997,8 +1000,26 @@ def review(kind, p, c=None, tl=MISSING, name=None, origin=MISSING):
         head, rc = "FAIL: compatible_providers: %s\n" % esc(bad), 1
     else:
         head, rc = "compatible_providers: %s\n" % ", ".join(declared), 0
-    body, brc = skill_review(p, c, name) if kind == "skill" else tool_review(p, c, tl, origin, name)
+    if kind == "medium":
+        body, brc = medium_review(p, name)
+    else:
+        body, brc = skill_review(p, c, name) if kind == "skill" else tool_review(p, c, tl, origin, name)
     return head + body, 1 if (rc or brc) else 0
+
+
+def medium_review(p, name=None):
+    """The review of a medium pack: the findings of its one validator (lib/medium.py lint), each a FAIL line, then its files and the executable
+    ones (the checks the pack runs, approved by name with the content), and its status."""
+    import medium
+    found, _ = medium.lint(p, os.path.basename(os.path.abspath(p)) if name is None else name)
+    o = ["FAIL: [medium-invalid] %s [%s] %s\n" % (esc(f["file"]), f["rule"], esc(f["text"])) for f in found]
+    n, size = regular_files(p, os.path.islink(p))
+    o.append("files: %d, %d bytes\n" % (n, size))
+    x = exec_files(p)
+    if x:
+        o.append("executable files (the checks it runs, with no network):\n")
+        o.append("".join("  %s\n" % esc(f) for f in x))
+    return "".join(o), 1 if found else 0
 
 
 # --- check
@@ -1215,7 +1236,7 @@ def main(argv):
         if verb == "hash" and (len(argv) == 2 or (len(argv) == 3 and argv[2] == "--bind-exec")):
             out(content_hash(argv[1], quiet=False, bind_exec=True if len(argv) == 3 else None) + "\n")
             return 0
-        if verb == "review" and len(argv) >= 3 and argv[1] in ("skill", "tool"):
+        if verb == "review" and len(argv) >= 3 and argv[1] in ("skill", "tool", "medium"):
             opts, i = {}, 3
             while i < len(argv):
                 if argv[i] in ("--compat", "--tool-list", "--name", "--origin") and i + 1 < len(argv) and argv[i] not in opts:

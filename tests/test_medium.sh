@@ -1,0 +1,466 @@
+#!/usr/bin/env bash
+# qargi medium: the medium pack format, its one validator (lib/medium.py lint) and the read-only verbs list, show, check and lint. The tool is
+# copied to a temporary directory with fixture media (tests/fixtures/media) and their baseline manifest, seeded with qargi packs seed, so the
+# shipped text is under the test's control. Covers: a valid pack, each refusal of the validator, a good spec passing every check and each bad one
+# failing the right check (the shipped storybook too, section 9), the output never using the word a code check earns, the guard allowing the read verbs and refusing any other, and no
+# state change from the read verbs. Offline, hermetic.
+# Run: bash tests/test_medium.sh
+set -u
+cd "$(dirname "$0")/.." || exit 1
+ROOT=$PWD
+# shellcheck source=hermetic.sh
+. tests/hermetic.sh
+T=$(mktemp -d); fail=0
+trap 'rm -rf "$T" "$HERMETIC"' EXIT
+# shellcheck source=fixtures.sh
+. tests/fixtures.sh
+FX=$ROOT/tests/fixtures/media
+JK="python3 -I $ROOT/lib/jsonkind.py"
+
+# The tool under test: a copy of bin, lib and VERSION, with the fixture media and their manifest.
+mkdir -p "$T/tool/packs/media"
+cp -r bin lib VERSION "$T/tool/"
+cp packs/skill-rules.json "$T/tool/packs/"
+cp -r "$FX/tale" "$FX/tale-exec" "$T/tool/packs/media/"
+# tale-escape: the executable check of tale-exec made to write outside its scratch (a file of the test's own directory, by its absolute path):
+# approved like any, it must still never run, as no runner here hides the host's files
+cp -r "$FX/tale-exec" "$T/tool/packs/media/tale-escape"
+jq '.name = "tale-escape"' "$FX/tale-exec/medium.json" > "$T/tool/packs/media/tale-escape/medium.json"
+printf '#!/bin/sh\necho reached > "%s/escaped"\nexit 0\n' "$T" > "$T/tool/packs/media/tale-escape/checks/title-offline"
+jq -n '{schema:1,packs:([("tale","tale-exec","tale-escape") | {kind:"medium",name:.,propose:"a short tale",compatible_providers:["any"]}])}' > "$T/tool/packs/baseline.json"
+DA=$T/tool/bin/qargi
+fresh() { rm -rf "$T/c" "$T/s"; export QARGI_CONF=$T/c QARGI_STATE=$T/s; mkdir -p "$T/c/projects" "$T/s"; LIB=$T/c/packs; }
+run() { OUT=$("$@" 2>&1); RC=$?; }
+has() { grep -Eq -- "$1" <<<"$OUT"; }
+shown() { echo "$OUT" | head -12 | sed 's/^/       | /'; }
+snap() { (cd "$T" && find c s -printf '%p %s %m %T@\n' | LC_ALL=C sort && find c s -type f -exec sha256sum {} + | LC_ALL=C sort); }
+noword() { ! grep -qi 'verified' <<<"$OUT"; }
+
+# --- 1. seeding: a medium is a pack of the library like a skill, planned, approved by content hash and stored under media/
+fresh
+run "$DA" packs seed
+{ [ "$RC" = 0 ] && has '^add +medium tale \(content [0-9a-f]{16}\)  compatible_providers any' && has '^add +medium tale-exec ' && [ ! -e "$LIB/media" ]; } \
+  && ok "the seed plan adds each shipped medium with its content hash, and planning stores nothing" || { no "seed plan (rc=$RC)"; shown; }
+TOK=$(tok_of <<<"$OUT")
+run "$DA" packs seed --plan "$TOK" --approved "test go-ahead"
+{ [ "$RC" = 0 ] && has '^seeded medium tale \(content [0-9a-f]{16}\)' && [ -f "$LIB/media/tale/medium.json" ] && [ -f "$LIB/media/tale/.pack.json" ]; } \
+  && ok "the apply stores each medium under media/ with its record" || { no "seed apply (rc=$RC)"; shown; }
+rec=$LIB/media/tale/.pack.json
+{ [ "$(jq -r .kind "$rec")" = medium ] && [ "$(jq -r .sha256 "$rec")" = "$(python3 -I lib/packs_check.py hash "$LIB/media/tale")" ] && [ "$(jq -r .shipped "$rec")" = "$(jq -r .sha256 "$rec")" ] \
+  && [ "$(jq -c .exec "$LIB/media/tale-exec/.pack.json")" = '["checks/title-offline"]' ]; } \
+  && ok "the record says kind medium, approves the content hash and names the executable check" || no "medium record: $(cat "$rec")"
+jq -s -e 'map(select(.verb=="packs-seed" and (.detail|test(" medium tale-exec ")))) | length == 1' "$T/s/audit.log" >/dev/null && ok "the seed of each medium is in the audit log" || no "audit lines: $(cat "$T/s/audit.log")"
+run "$DA" packs seed
+{ [ "$RC" = 0 ] && has '^current +medium tale$' && has 'nothing to seed'; } && ok "a second plan finds the media current" || { no "second seed plan (rc=$RC)"; shown; }
+fresh
+run "$DA" packs seed --install
+{ [ "$RC" = 0 ] && has '^seeded medium tale ' && [ -d "$LIB/media/tale-exec" ]; } && ok "seed --install adds the media without a token" || { no "seed --install (rc=$RC)"; shown; }
+
+# --- 2. the read verbs
+run "$DA" medium list
+{ [ "$RC" = 0 ] && has '^tale +0\.1\.0 +patch +approved +A test medium' && has '^tale-exec '; } && ok "medium list shows each medium with its version, mode and approval" || { no "medium list (rc=$RC)"; shown; }
+run "$DA" medium show tale
+{ [ "$RC" = 0 ] && has '^approval: approved \(content [0-9a-f]{16}; origin baseline ' && has '^  page-count +gate +built in count: pages has 2 to 4 items' \
+  && has '^  reading-level +report ' && has 'anchors 1 pass and 1 block' && has '^acceptance: by the owner only' && has '^egress .*only pages\[\]\.narration_text may leave' \
+  && has '^states: checked .*judged .*accepted' && noword; } && ok "medium show describes the checks, the judge, acceptance, egress and the three states" || { no "medium show (rc=$RC)"; shown; }
+run "$DA" medium show nosuch
+{ [ "$RC" = 1 ] && has 'no medium nosuch in the library'; } && ok "medium show of an unknown medium exits 1" || { no "show unknown (rc=$RC)"; shown; }
+run "$DA" medium show ../tale
+[ "$RC" = 2 ] && ok "a name that is no pack name is a usage error" || { no "show ../tale (rc=$RC)"; shown; }
+run "$DA" medium list --json
+[ "$RC" = 2 ] && ok "medium list takes no --json (exit 2)" || { no "list --json (rc=$RC)"; shown; }
+run "$DA" medium --help
+{ [ "$RC" = 0 ] && has '^  qargi medium check NAME SPEC_FILE' && has 'checked'; } && ok "qargi medium --help describes the verbs and the states" || { no "medium --help (rc=$RC)"; shown; }
+run "$DA" medium check --help
+{ [ "$RC" = 0 ] && has 'qargi-medium-check'; } && ok "qargi medium check --help names its document" || { no "medium check --help (rc=$RC)"; shown; }
+run "$DA" help json qargi-medium-check
+{ [ "$RC" = 0 ] && has 'checked' && has 'judged'; } && ok "qargi help json lists the fields of qargi-medium-check" || { no "help json (rc=$RC)"; shown; }
+
+# --- 3. a good spec passes every check
+GOOD=$FX/tale-good.json
+run "$DA" medium check tale "$GOOD"
+{ [ "$RC" = 0 ] && has '^schema +pass' && has '^page-count +pass' && has '^narration +pass' && has '^names +pass' && has '^plain-text +pass' \
+  && has '^reading-level +report \(gates nothing\)  flesch-kincaid-grade -?[0-9]+\.[0-9]{2}$' && has '^state: checked; judged: no .*; accepted: no' && noword; } \
+  && ok "a good spec passes every check and is checked, neither judged nor accepted" || { no "good spec (rc=$RC)"; shown; }
+run "$DA" medium check tale "$GOOD" --json
+DOC=$OUT
+{ [ "$RC" = 0 ] && $JK validate qargi-medium-check - <<<"$DOC" 2>"$T/v" && jq -e '.checked and (.judged|not) and (.accepted|not) and .medium.approval=="approved"
+  and ([.checks[].name] == ["schema","page-count","page-words","narration","reading-level","names","plain-text"])
+  and (.checks[] | select(.name=="reading-level") | .result=="report" and (.measure|type=="number") and (.gate|not))' <<<"$DOC" >/dev/null; } \
+  && ok "--json prints a valid qargi-medium-check document: checked, judged and accepted false, the reading level as hundredths" || { no "good spec --json (rc=$RC)"; cat "$T/v"; echo "$DOC" | head -20; }
+[ "$(jq -r .spec.sha256 <<<"$DOC")" = "$(sha256sum < "$GOOD" | cut -c1-64)" ] && ok "the document binds the result to the sha256 of the spec's bytes" || no "spec sha256"
+! grep -qi verified <<<"$DOC" && ok "the document does not use the word a code check earns" || no "document says verified"
+
+# --- 4. each bad spec fails the check it breaks, and only that one
+bad() { # name jq-program check: the spec the program makes from the good one fails CHECK alone (and is not checked)
+  jq "$2" "$GOOD" > "$T/bad-$1.json"
+  run "$DA" medium check tale "$T/bad-$1.json" --json
+  local failed
+  failed=$(jq -r '[.checks[] | select(.result=="fail") | .name] | join(",")' <<<"$OUT" 2>/dev/null)
+  { [ "$RC" = 1 ] && [ "$failed" = "$3" ] && jq -e '.checked == false' <<<"$OUT" >/dev/null && $JK validate qargi-medium-check - <<<"$OUT" 2>/dev/null && noword; } \
+    && ok "bad spec $1 fails $3 alone and is not checked" || { no "bad spec $1: failed [$failed], want [$3] (rc=$RC)"; echo "$OUT" | head -30 | sed 's/^/       | /'; }
+}
+bad too-many-pages '.pages += [.pages[0], .pages[0], .pages[1]]' page-count
+bad long-page '.pages[0].text = "Mira " + ([range(25)] | map("walked") | join(" ")) | .pages[0].narration_text = .pages[0].text' page-words
+bad narration '.pages[1].narration_text = "She carried it home to show Tobin and the dog."' narration
+bad misspelled-name '.pages[1].text = "She carried it home to show Tobyn." | .pages[1].narration_text = .pages[1].text' names
+bad bidi '.pages[0].text = "Mira found a small lantern ‮by the river." | .pages[0].narration_text = .pages[0].text' plain-text
+jq '.extra = 1' "$GOOD" > "$T/bad-schema.json"
+run "$DA" medium check tale "$T/bad-schema.json" --json
+{ [ "$RC" = 1 ] && jq -e '(.checks[0] | .name=="schema" and .result=="fail" and (.findings[0].where=="extra")) and ([.checks[1:][] | .result] | all(.=="not-run"))' <<<"$OUT" >/dev/null; } \
+  && ok "a spec with an unknown field fails the schema check, and no other check runs" || { no "bad schema (rc=$RC)"; echo "$OUT" | head -20; }
+printf '{"title": "x", "title": "y"}' > "$T/dup.json"
+run "$DA" medium check tale "$T/dup.json"
+{ [ "$RC" = 1 ] && has "^schema +fail" && has "appears twice" && has '^state: not checked'; } && ok "a spec with a duplicate key fails the schema check" || { no "duplicate key (rc=$RC)"; shown; }
+run "$DA" medium check tale "$T/nonesuch.json"
+{ [ "$RC" = 1 ] && has 'cannot be read'; } && ok "a missing spec file exits 1" || { no "missing spec (rc=$RC)"; shown; }
+# The spec is read by descriptor, each part of its path opened without following a link: a link, a linked directory, a file with a second
+# name and a special file are refused before a byte is read, and a pipe does not block the verb.
+ln -s "$GOOD" "$T/link.json"
+run "$DA" medium check tale "$T/link.json"
+{ [ "$RC" = 1 ] && has 'cannot be read \(.*symbolic link' && ! has '^schema '; } && ok "a spec that is a symbolic link is not read" || { no "linked spec (rc=$RC)"; shown; }
+ln -s "$FX" "$T/fxlink"
+run "$DA" medium check tale "$T/fxlink/tale-good.json"
+{ [ "$RC" = 1 ] && has 'cannot be read \(.*symbolic link' && ! has '^schema '; } && ok "a spec reached through a linked directory is not read" || { no "spec through a link (rc=$RC)"; shown; }
+cp "$GOOD" "$T/first.json"; ln "$T/first.json" "$T/second.json"
+run "$DA" medium check tale "$T/second.json"
+{ [ "$RC" = 1 ] && has 'cannot be read \(.*second name' && ! has '^schema '; } && ok "a spec with a second name (a hard link) is not read" || { no "hard-linked spec (rc=$RC)"; shown; }
+mkfifo "$T/pipe.json"
+run timeout 20 "$DA" medium check tale "$T/pipe.json"
+{ [ "$RC" = 1 ] && has 'cannot be read \(not a regular file'; } && ok "a spec that is a pipe is refused without blocking" || { no "pipe spec (rc=$RC)"; shown; }
+(cd "$FX" && run "$DA" medium check tale tale-good.json && [ "$RC" = 0 ]) && ok "a spec named by a relative path is read from the current directory" || no "relative spec"
+# The built-ins on specs no fixture pack has, called in memory: (name, check, spec, the result it must give, the places its findings name).
+builtin_case() { python3 -I - "$ROOT/lib" "$1" "$2" "$3" "$4" "$5" <<'PY'
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import medium as M
+what, check, spec, want, wheres = sys.argv[2], json.loads(sys.argv[3]), json.loads(sys.argv[4]), sys.argv[5], json.loads(sys.argv[6])
+result, _, found = M.run_builtin(check, spec)
+got = sorted(f["where"] for f in found)
+if result != want or (wheres is not None and got != sorted(wheres)):
+    print("       | %s: %s %s, want %s %s" % (what, result, got, want, sorted(wheres)))
+    sys.exit(1)
+PY
+}
+bcase() { builtin_case "$@" && ok "built in: $1" || no "built in: $1"; }
+bcase "count covers every array a path selects, not the first alone" '{"builtin":"count","params":{"path":"groups[].items","min":1,"max":3}}' \
+  '{"groups":[{"items":[1]},{"items":[]},{"items":[1,2,3,4]}]}' fail '["groups[1].items","groups[2].items"]'
+bcase "count passes when every selected array is within its bounds" '{"builtin":"count","params":{"path":"groups[].items","min":1,"max":3}}' \
+  '{"groups":[{"items":[1]},{"items":[1,2]}]}' pass '[]'
+bcase "count of a path the spec does not have counts none" '{"builtin":"count","params":{"path":"pages","min":1,"max":3}}' '{}' fail '["pages"]'
+# plain-text goes by Unicode category: every format (Cf, the bidi controls among them), control (Cc), surrogate and line or paragraph separator
+# character is refused, in a key or a value; a newline only where the check allows it
+PT='{"builtin":"plain-text"}'; PTN='{"builtin":"plain-text","params":{"allow_newline":true}}'
+bcase "plain-text refuses a zero width joiner" "$PT" '{"title":"a‍b"}' fail '["title"]'
+bcase "plain-text refuses a soft hyphen" "$PT" '{"pages":[{"text":"a­b"}]}' fail '["pages[0].text"]'
+bcase "plain-text refuses a word joiner and a line separator" "$PT" '{"a":"x⁠y","b":"x y"}' fail '["a","b"]'
+bcase "plain-text refuses a format character in a key" "$PT" '{"ti​tle":"x"}' fail null
+bcase "plain-text refuses a bidi override" "$PT" '{"title":"a‮b"}' fail '["title"]'
+bcase "plain-text refuses a newline unless allowed" "$PT" '{"title":"a\nb"}' fail '["title"]'
+bcase "plain-text allows a newline where the check says so, and a tab nowhere" "$PTN" '{"title":"a\nb","note":"a\tb"}' fail '["note"]'
+bcase "plain-text allows letters, punctuation and a no-break space" "$PT" '{"title":"Mira and the “lantern” — café"}' pass '[]'
+
+# --- 5. an executable check: not run in this stage, approved or not. No runner here gives it only the approved inputs, a scratch of its own and
+# no file or socket of the host, so it is not-run with the reason, and a spec of a medium with one is never checked. The launcher kept for the
+# day one exists bounds what it keeps of the output and stops the whole process group at the time limit.
+run "$DA" medium check tale-exec "$GOOD" --json
+{ [ "$RC" = 1 ] && jq -e '(.checked|not) and (.checks[1] | .source=="exec" and .result=="not-run" and (.findings[0].text|test("no runner")))' <<<"$OUT" >/dev/null \
+  && $JK validate qargi-medium-check - <<<"$OUT" 2>/dev/null; } \
+  && ok "an approved executable check is not run, with the reason, and the spec is not checked" || { no "exec check (rc=$RC)"; echo "$OUT" | head -20; }
+run "$DA" medium check tale-escape "$GOOD"
+{ [ "$RC" = 1 ] && has '^title-offline +not-run' && has 'no runner' && [ ! -e "$T/escaped" ]; } \
+  && ok "an executable check that would write outside its scratch never runs" || { no "exec escape (rc=$RC, escaped: $(cat "$T/escaped" 2>/dev/null))"; shown; }
+run "$DA" medium show tale-exec
+{ [ "$RC" = 0 ] && has '^  title-offline +gate +executable checks/title-offline, not run in this stage' && ! has 'run with no network'; } \
+  && ok "medium show says an executable check is not run" || { no "show exec (rc=$RC)"; shown; }
+jq 'del(.title)' "$GOOD" | jq '.' > "$T/notitle.json"
+run "$DA" medium check tale-exec "$T/notitle.json"
+{ [ "$RC" = 1 ] && has '^schema +fail' && has '^title-offline +not-run'; } && ok "after a schema failure the executable does not run" || { no "exec after schema (rc=$RC)"; shown; }
+python3 -I - "$ROOT/lib" "$T" <<'PY' && ok "the launcher keeps a bounded tail of the output and stops the whole process group at its time limit" || no "the launcher's bounds"
+import os, resource, sys, time
+sys.path.insert(0, sys.argv[1])
+import medium as M
+t = sys.argv[2]
+M.EXEC_SECONDS = 3
+with open(os.path.join(t, "noisy"), "w") as f:
+    f.write("#!/bin/sh\n(sleep 60 >/dev/null 2>&1 & echo $! > child.pid)\nhead -c 100000000 /dev/zero | tr '\\0' x\necho\necho the last line\nexec sleep 60\n")
+os.chmod(os.path.join(t, "noisy"), 0o700)
+rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+start = time.monotonic()
+result, found = M.run_exec({"run": "noisy"}, t, "spec", t, [])
+took = time.monotonic() - start
+grew = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - rss
+with open(os.path.join(t, "child.pid")) as f:
+    pid = int(f.read())
+def alive(pid):
+    try:
+        with open("/proc/%d/stat" % pid) as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return False
+for _ in range(40):
+    if not alive(pid):
+        break
+    time.sleep(0.05)
+problems = []
+if result != "fail" or not any("did not finish" in x["text"] for x in found):
+    problems.append("result %s %s" % (result, found))
+if took > 20:
+    problems.append("took %.1f s" % took)
+if grew > 50000:
+    problems.append("kept %d KiB of output" % grew)
+if alive(pid):
+    problems.append("the child %d of the check still runs" % pid)
+    os.kill(pid, 9)
+for p in problems:
+    print("       | " + p)
+sys.exit(1 if problems else 0)
+PY
+
+# --- 6. the approval: a medium whose content moved, or that has no approval, runs nothing
+cp "$LIB/media/tale/spec.schema.json" "$T/spec.keep"
+jq '.properties.title.maxLength = 81' "$T/spec.keep" > "$LIB/media/tale/spec.schema.json"
+run "$DA" medium check tale "$GOOD"
+{ [ "$RC" = 1 ] && has 'refused \[medium-unapproved\] medium check: the medium pack tale is drift' && ! has '^schema '; } \
+  && ok "a medium whose content moved since its approval is refused (medium-unapproved), nothing run" || { no "drift (rc=$RC)"; shown; }
+run "$DA" medium list
+has '^tale +0\.1\.0 +patch +drift ' && ok "medium list shows the drift" || { no "list drift"; shown; }
+cp "$T/spec.keep" "$LIB/media/tale/spec.schema.json"
+printf '#!/bin/sh\nexit 0\n' > "$T/x"; cp "$LIB/media/tale-exec/checks/title-offline" "$T/exec.keep"; cp "$T/x" "$LIB/media/tale-exec/checks/title-offline"
+run "$DA" medium check tale-exec "$GOOD"
+{ [ "$RC" = 1 ] && has '\[medium-unapproved\]'; } && ok "a changed executable check is refused before it runs" || { no "changed exec (rc=$RC)"; shown; }
+cp "$T/exec.keep" "$LIB/media/tale-exec/checks/title-offline"
+jq 'del(.sha256)' "$rec" > "$T/rec" && cp "$rec" "$T/rec.keep" && cp "$T/rec" "$rec"
+run "$DA" medium check tale "$GOOD"
+{ [ "$RC" = 1 ] && has 'tale is unapproved'; } && ok "a medium with no approval is refused" || { no "unapproved (rc=$RC)"; shown; }
+cp "$T/rec.keep" "$rec"
+run "$DA" medium check tale "$GOOD"
+[ "$RC" = 0 ] && ok "restored, it is checked again" || { no "restored (rc=$RC)"; shown; }
+# The copy is read by descriptor and bounded: a file that takes the pack past its size is refused before the copy reads it whole.
+head -c 3000000 /dev/zero > "$LIB/media/tale/rubrics/fit/big.md"
+run "$DA" medium check tale "$GOOD"
+{ [ "$RC" = 1 ] && has 'refused \[medium-invalid\] medium check: the medium pack tale breaks size in rubrics/fit/big.md' && ! has '^schema '; } \
+  && ok "a library pack past the size limit is refused before it is copied whole" || { no "oversized pack (rc=$RC)"; shown; }
+rm "$LIB/media/tale/rubrics/fit/big.md"
+# show and list of a pack that breaks a rule: the findings first and no field of the pack, so a declaration that is not the format is never
+# formatted (a count with no min) and a value the secret scan flags is never printed
+MJ=$LIB/media/tale/medium.json; cp "$MJ" "$T/mj.keep"
+jq 'del(.evidence.checks[0].params.min)' "$T/mj.keep" > "$MJ"
+run "$DA" medium show tale
+{ [ "$RC" = 1 ] && has '^invalid: medium.json \[check-params\] .*min is missing' && ! has 'Traceback' && ! has '^checks, in order'; } \
+  && ok "medium show of a pack with a broken check prints its findings, not the declaration" || { no "show broken check (rc=$RC)"; shown; }
+jq '.description = ("gh" + "p_" + "0123456789abcdefghijABCDEFGHIJ")' "$T/mj.keep" > "$MJ"
+run "$DA" medium show tale
+{ [ "$RC" = 1 ] && has '^invalid: medium.json \[credential-field\]' && ! has 'p_0123456789'; } \
+  && ok "medium show never prints a field the secret scan flags" || { no "show secret (rc=$RC)"; shown; }
+run "$DA" medium list
+{ [ "$RC" = 0 ] && has '^tale +.* invalid' && ! has 'p_0123456789' && has '^tale-exec +0\.1\.0 '; } \
+  && ok "medium list shows an invalid pack as invalid, none of its fields" || { no "list secret (rc=$RC)"; shown; }
+jq '.version = ("gh" + "p_" + "0123456789abcdefghijABCDEFGHIJ")' "$T/mj.keep" > "$MJ"
+run "$DA" medium show tale
+{ [ "$RC" = 1 ] && has '^invalid: medium.json \[credential-field\]' && has '^invalid: medium.json \[schema\] version: ' && ! has 'p_0123456789'; } \
+  && ok "nor does a finding quote a value the secret scan flags" || { no "show secret in a finding (rc=$RC)"; shown; }
+jq '.produce[("gh" + "p_" + "0123456789abcdefghijABCDEFGHIJ")] = 1' "$T/mj.keep" > "$MJ"
+run "$DA" medium show tale
+{ [ "$RC" = 1 ] && has '^invalid: \(a file name\) \[schema\] \(a finding that quotes text that looks like a credential\)' && ! has 'p_0123456789'; } \
+  && ok "nor a key the secret scan flags" || { no "show secret key (rc=$RC)"; shown; }
+cp "$T/mj.keep" "$MJ"
+
+# --- 7. the validator: a valid pack, and each refusal
+run "$DA" medium lint "$FX/tale"
+{ [ "$RC" = 0 ] && has '^medium lint: ok$'; } && ok "the fixture pack is valid" || { no "valid pack (rc=$RC)"; shown; }
+case_n=0
+refused() { # rule what edit...: a copy of the fixture pack, changed by the edit (run in the copy), breaks RULE and is refused
+  local rule=$1 what=$2; shift 2
+  case_n=$((case_n + 1)); local d=$T/lint$case_n/tale
+  rm -rf "$T/lint$case_n"; mkdir -p "$T/lint$case_n"; cp -r "$FX/tale" "$d"
+  (cd "$d" && eval "$*")
+  run "$DA" medium lint "$d"
+  { [ "$RC" = 1 ] && has "\[$rule\]" && has "refused \[medium-invalid\] medium lint: the medium pack tale breaks [a-z-]+ in" && has '^medium lint: fail'; } \
+    && ok "refused: $what ($rule)" || { no "not refused as $rule: $what (rc=$RC)"; shown; }
+}
+mj() { jq "$1" medium.json > m.tmp && mv m.tmp medium.json; }
+refused schema "an unknown field at the top" "mj '.extra = 1'"
+refused schema "an unknown field inside produce" "mj '.produce.extra = 1'"
+refused schema "an unknown field inside a judge" "mj '.evidence.judges[0].accept = true'"
+refused render-needs-generator "mode render without generator_needs" "mj '.produce.mode = \"render\"'"
+refused patch-has-generator "mode patch with generator_needs" "mj '.generator_needs = {modality: \"image\", unit: \"images\", constraints: {}}'"
+refused judge-anchors "a judge without anchors" "rm -r rubrics/fit/anchors"
+refused judge-anchors "a judge with anchors of one verdict only" "rm rubrics/fit/anchors/bad.json"
+refused judge-anchors "an anchor the spec schema refuses" "jq '.item.extra = 1' rubrics/fit/anchors/bad.json > a.tmp && mv a.tmp rubrics/fit/anchors/bad.json"
+refused judge-rubric "a judge with no judge prompt" "rm rubrics/fit/judge-prompt.md"
+refused judge-rubric "a rubric no judge names" "cp -r rubrics/fit rubrics/other"
+refused credential-field "a credential-looking field" "mj '.produce.api_key = \"x\"'"
+refused credential-field "a vault binding" "mj '.vault_ids = [\"vlt_0123456789\"]'"
+refused credential-field "a credential-looking field in the spec schema" "jq '.properties.token = {type: \"string\"}' spec.schema.json > s.tmp && mv s.tmp spec.schema.json"
+refused credential-field "a value that looks like a secret" "printf 'ghp_%s\n' 0123456789abcdefghijABCDEFGHIJ >> rubrics/fit/rubric.md"
+refused own-cap "a cap the pack sets itself" "mj '.evidence.budget_cents = 500'"
+refused own-cap "a unit cap the pack sets itself" "mj '.generator_needs = {modality: \"image\", unit: \"images\", constraints: {}, max_units: 3} | .produce.mode = \"render\"'"
+refused schema "a generator constraint this stage does not define" "mj '.generator_needs = {modality: \"image\", unit: \"images\", constraints: {unspecified_field: 1}} | .produce.mode = \"render\"'"
+refused own-acceptance "an acceptance the pack gives itself" "mj '.acceptance.auto_accept = true'"
+refused schema "an acceptance by anyone but the owner" "mj '.acceptance.by = \"judge\"'"
+refused undeclared-exec "an executable no check declares" "mkdir -p checks && printf '#!/bin/sh\nexit 0\n' > checks/extra && chmod 755 checks/extra"
+refused undeclared-exec "an executable outside checks/" "chmod 755 rubrics/fit/rubric.md"
+refused check-exec "a declared executable check that is missing" "mj '.evidence.checks += [{name: \"run-me\", run: \"checks/run-me\"}]'"
+refused check-kind "a check both built in and run" "mj '.evidence.checks[0].run = \"checks/x\"'"
+refused check-params "a built-in check with an unknown parameter" "mj '.evidence.checks[0].params.color = 1'"
+refused check-params "a built-in check on a field the spec does not have" "mj '.evidence.checks[1].params.path = \"pages[].words\"'"
+refused check-params "a reading level that gates with no bounds" "mj '.evidence.checks[3].gate = true'"
+refused check-name "the reserved name schema" "mj '.evidence.checks[0].name = \"schema\"'"
+refused spec-schema "a keyword the validator does not read" "jq '.properties.title.oneOf = []' spec.schema.json > s.tmp && mv s.tmp spec.schema.json"
+refused spec-schema "a missing spec schema" "rm spec.schema.json"
+refused spec-schema "a validation keyword beside \$ref, which would replace the one it refers to" \
+  "jq '.[\"\$defs\"].title = {type: \"string\", minLength: 5} | .properties.title = {\"\$ref\": \"#/\$defs/title\", minLength: 2}' spec.schema.json > s.tmp && mv s.tmp spec.schema.json"
+d=$T/refnote/tale; mkdir -p "$T/refnote"; cp -r "$FX/tale" "$d"
+jq '.["$defs"].title = {type: "string", minLength: 1} | .properties.title = {"$ref": "#/$defs/title", description: "the title of the tale"}' "$FX/tale/spec.schema.json" > "$d/spec.schema.json"
+run "$DA" medium lint "$d"
+{ [ "$RC" = 0 ] && has '^medium lint: ok$'; } && ok "an annotation beside \$ref is allowed" || { no "annotation beside \$ref (rc=$RC)"; shown; }
+refused spec-path "an egress field the spec does not have" "mj '.egress.allowed = [\"pages[].secret_notes\"]'"
+refused review-template "a review template with markup" "printf '<script>x</script>\n' >> review/template"
+refused review-template "a review template that loads an address" "printf 'see https://example.invalid/\n' >> review/template"
+refused review-template "a placeholder that is no field of the spec" "printf '{{pages[].nothing}}\n' >> review/template"
+refused name "a name that is not the directory's" "mj '.name = \"story\"'"
+refused layout "a file that is no part of a medium pack" "printf 'notes\n' > NOTES.md"
+refused entry "a symbolic link" "ln -s medium.json link.json"
+refused plain-text "a bidi character in a rubric" "printf 'a \342\200\256 b\n' >> rubrics/fit/rubric.md"
+refused plain-text "a zero width joiner in a rubric" "printf 'a\342\200\215b\n' >> rubrics/fit/rubric.md"
+refused schema "medium.json that is not JSON" "printf '{' > medium.json"
+run "$DA" medium lint "$FX/tale" --name other
+{ [ "$RC" = 1 ] && has '\[name\]'; } && ok "--name names the pack the directory is meant to be" || { no "lint --name (rc=$RC)"; shown; }
+run "$DA" medium lint
+[ "$RC" = 2 ] && ok "medium lint without DIR is a usage error" || { no "lint usage (rc=$RC)"; shown; }
+# a shipped medium that breaks a rule is never seeded
+cp -r "$T/tool" "$T/tool2"; jq '.extra = 1' "$FX/tale/medium.json" > "$T/tool2/packs/media/tale/medium.json"
+fresh; run "$T/tool2/bin/qargi" packs seed --install
+{ [ "$RC" != 0 ] && has 'the shipped pack tale fails its review' && [ ! -e "$LIB/media/tale" ]; } && ok "packs seed refuses a shipped medium that fails its review" || { no "seed invalid (rc=$RC)"; shown; }
+rm -rf "$T/tool2"
+# names are unique across kinds: a baseline that names a pack twice (of one kind, or a skill and a medium) is refused before any plan
+cp -r "$T/tool" "$T/tool2"
+for dup in '[{"kind":"medium","name":"tale"},{"kind":"medium","name":"tale"}]' '[{"kind":"skill","name":"tale"},{"kind":"medium","name":"tale"}]'; do
+  jq -n --argjson p "$dup" '{schema:1,packs:($p | map(. + {propose:"a short tale",compatible_providers:["any"]}))}' > "$T/tool2/packs/baseline.json"
+  for mode in plan install; do
+    fresh; if [ "$mode" = plan ]; then run "$T/tool2/bin/qargi" packs seed; else run "$T/tool2/bin/qargi" packs seed --install; fi
+    { [ "$RC" != 0 ] && has 'names the pack tale more than once: a name is unique across skills, tools and media' && ! has '^add ' && [ ! -e "$LIB/media" ]; } \
+      && ok "packs seed ($mode) refuses a baseline that names a pack twice: $(jq -r '[.packs[].kind] | join(" and ")' "$T/tool2/packs/baseline.json")" \
+      || { no "seed duplicate ($mode, rc=$RC)"; shown; }
+  done
+done
+rm -rf "$T/tool2"
+
+# --- 8. the read verbs change nothing, also in a member's run; the guard allows them and refuses every other medium verb
+fresh; "$DA" packs seed --install >/dev/null 2>&1
+before=$(snap); tmp_before=$(find "$TMPDIR" -maxdepth 1 -name 'qargi-medium.*' | wc -l)
+for who in lead member; do
+  env=(); [ "$who" = member ] && env=(QARGI_MEMBER_RUN=1)
+  env "${env[@]}" "$DA" medium list >/dev/null 2>&1
+  env "${env[@]}" "$DA" medium show tale >/dev/null 2>&1
+  env "${env[@]}" "$DA" medium check tale "$GOOD" >/dev/null 2>&1; r1=$?
+  env "${env[@]}" "$DA" medium check tale "$GOOD" --json >/dev/null 2>&1; r2=$?
+  env "${env[@]}" "$DA" medium check tale "$T/bad-narration.json" >/dev/null 2>&1
+  env "${env[@]}" "$DA" medium lint "$FX/tale" >/dev/null 2>&1; r3=$?
+  [ "$r1$r2$r3" = 000 ] && ok "the read verbs work in a $who's run" || no "read verbs in a $who's run: $r1 $r2 $r3"
+done
+# A member's run reads a library the member can choose (QARGI_CONF, or its run's own home), whose record would vouch for itself: it checks no
+# medium that declares an executable check. The lead's run gets the check, its executable not run.
+run env QARGI_MEMBER_RUN=1 "$DA" medium check tale-exec "$GOOD"
+{ [ "$RC" = 1 ] && has 'refused \[medium-member-exec\] medium check: the medium pack tale-exec declares an executable check' && ! has '^schema '; } \
+  && ok "a member's run is refused the check of a medium with an executable check (medium-member-exec)" || { no "member exec check (rc=$RC)"; shown; }
+run "$DA" medium check tale-exec "$GOOD"
+{ [ "$RC" = 1 ] && has '^title-offline +not-run' && ! has 'medium-member-exec'; } && ok "the lead's run of the same check is not refused" || { no "lead exec check (rc=$RC)"; shown; }
+# The namespace helper and its probe come from the system's directories with a minimal environment, never from the caller's PATH.
+mkdir -p "$T/fakebin"
+for t in unshare true; do printf '#!/bin/sh\necho called > "%s/fake-%s"\nexit 0\n' "$T" "$t" > "$T/fakebin/$t"; chmod 755 "$T/fakebin/$t"; done
+PATH="$T/fakebin:$PATH" python3 -I - "$ROOT/lib" <<'PY' >"$T/o" 2>&1; rc=$?
+import sys
+sys.path.insert(0, sys.argv[1])
+import medium as M
+prefix, why = M.no_network()
+print(prefix, why)
+sys.exit(0 if prefix is None or prefix[0] in ("/usr/bin/unshare", "/bin/unshare") else 1)
+PY
+{ [ "$rc" = 0 ] && [ ! -e "$T/fake-unshare" ] && [ ! -e "$T/fake-true" ]; } && ok "no_network runs unshare and its probe from the system's directories, not the caller's PATH" \
+  || no "no_network used the caller's PATH (rc=$rc): $(cat "$T/o") $(cd "$T" && echo fake-*)"
+[ "$(snap)" = "$before" ] && ok "the read verbs change nothing in the configuration or the state" || { no "the read verbs changed the state"; diff <(echo "$before") <(snap) | head; }
+[ "$(find "$TMPDIR" -maxdepth 1 -name 'qargi-medium.*' | wc -l)" = "$tmp_before" ] && ok "medium check removes its temporary directory" || no "a temporary directory of medium check is left"
+E=$T/empty; QARGI_CONF=$E/c QARGI_STATE=$E/s "$DA" medium list >"$T/o" 2>&1; rc=$?
+{ [ "$rc" = 0 ] && grep -q 'no medium packs in the library' "$T/o" && [ ! -e "$E" ]; } && ok "medium list on no library makes nothing" || no "empty list (rc=$rc): $(cat "$T/o")"
+QARGI_ACTOR=lead-1:coord:alpha:1 "$DA" medium list >/dev/null 2>&1 && ok "a coordinator may run medium list" || no "coordinator medium list"
+QARGI_ACTOR=lead-1:coord:alpha:1 "$DA" medium check tale "$GOOD" >/dev/null 2>&1 && ok "and medium check" || no "coordinator medium check"
+guard() { jq -nc --arg c "$1" '{tool_name:"Bash", tool_input:{command:$c}, cwd:"/"}' | "$DA" __guard >/dev/null 2>&1; }
+g=1; for c in "qargi medium list" "qargi medium show tale" "qargi medium check tale book.json" "qargi medium check tale book.json --json" "qargi medium lint .qargi-drafts/media/tale" \
+              "python3 -I lib/medium.py check tale book.json"; do
+  guard "$c" || { g=0; no "the guard refused: $c"; }; done
+[ "$g" = 1 ] && ok "the guard allows the read verbs of qargi medium"
+g=1; for c in "qargi medium import ./tale" "qargi medium seal tale" "qargi medium link tale --scope user" "qargi medium unlink tale --scope user" "qargi medium remove tale" \
+              "qargi medium update tale" "qargi packs seed" "qargi packs seed --install" "v=seal; qargi medium \$v tale" "echo seal | xargs qargi medium"; do
+  guard "$c" && { g=0; no "the guard allowed: $c"; }; done
+[ "$g" = 1 ] && ok "the guard refuses every other medium verb, a built one, and packs seed"
+guard "printf x > $LIB/media/tale/medium.json" && no "the guard allowed a write into a library medium" || ok "the guard refuses a write into a medium of the library"
+
+# --- 9. the shipped storybook (packs/media/storybook): a valid pack, seeded with the baseline; a good book is checked and each bad one fails the check it breaks
+SB=$ROOT/packs/media/storybook
+run "$DA" medium lint "$SB"
+{ [ "$RC" = 0 ] && has '^medium lint: ok$'; } && ok "the shipped storybook is a valid medium pack" || { no "storybook lint (rc=$RC)"; shown; }
+jq -e '.packs[] | select(.name=="storybook") | .kind=="medium" and .compatible_providers==["any"]' "$ROOT/packs/baseline.json" >/dev/null \
+  && ok "packs/baseline.json lists storybook as a medium for any runtime" || no "baseline entry of storybook"
+jq -e '.produce.mode=="patch" and (has("generator_needs")|not) and .egress.allowed==["pages[].illustration_brief","pages[].narration_text"] and .egress.everything_else=="stays"
+  and .acceptance.by=="owner" and (.rights|has("terms_ref") and has("terms_date"))' "$SB/medium.json" >/dev/null \
+  && ok "storybook is mode patch, lets only the illustration briefs and the narration leave, is accepted by the owner and records terms and their date" || no "storybook declaration"
+jq -e '.properties.names.const=="fictional" and (.required|index("names")) and (.["$defs"].page.required==["text","illustration_brief","narration_text"])
+  and (.properties.audience.properties|has("age_band")) and (.["$defs"].character.required==["name","description"])' "$SB/spec.schema.json" >/dev/null \
+  && ok "book.json has a title, an age band, pages of text, brief and narration, a character sheet, and fictional names only" || no "storybook spec schema"
+A=$SB/rubrics/age-fit-continuity/anchors
+{ [ "$(jq -s 'map(select(.expect=="pass")) | length' "$A"/*.json)" -ge 2 ] && [ "$(jq -s 'map(select(.expect=="block")) | length' "$A"/*.json)" -ge 2 ] \
+  && [ -s "$SB/rubrics/age-fit-continuity/judge-prompt.md" ] && [ -s "$SB/rubrics/age-fit-continuity/rubric.md" ]; } \
+  && ok "the rubric age-fit-continuity has a judge prompt and at least two pass and two block anchors" || no "storybook rubric and anchors"
+[ -z "$(find "$SB" -type f -perm /111)" ] && [ ! -e "$SB/checks" ] && ok "the shipped storybook holds no executable: its checks are built in" || no "storybook holds an executable"
+fresh; run "$ROOT/bin/qargi" packs seed --install
+{ [ "$RC" = 0 ] && has '^seeded medium storybook \(content [0-9a-f]{16}\)' && [ -f "$LIB/media/storybook/.pack.json" ] \
+  && [ "$(jq -r .sha256 "$LIB/media/storybook/.pack.json")" = "$(python3 -I lib/packs_check.py hash "$LIB/media/storybook")" ]; } \
+  && ok "packs seed --install stores the shipped storybook with its approval" || { no "seed storybook (rc=$RC)"; shown; }
+QA=$ROOT/bin/qargi
+run "$QA" medium show storybook
+{ [ "$RC" = 0 ] && has '^medium storybook 1\.0\.0: ' && has 'age-fit-continuity +scale 1 to 5, blocks below 3, anchors 2 pass and 2 block' \
+  && has '^egress .*only pages\[\]\.illustration_brief, pages\[\]\.narration_text may leave the machine' && has '^rights: terms none, dated none; recorded per item: terms_ref, terms_date' \
+  && has '^  reading-level +report ' && noword; } && ok "medium show storybook shows its checks, its judge, egress and rights" || { no "show storybook (rc=$RC)"; shown; }
+BOOK=$FX/book-good.json
+run "$QA" medium check storybook "$BOOK"
+{ [ "$RC" = 0 ] && has '^state: checked; judged: no' && noword; } && ok "a good book passes every check of storybook" || { no "good book (rc=$RC)"; shown; }
+run "$QA" medium check storybook "$BOOK" --json
+{ [ "$RC" = 0 ] && $JK validate qargi-medium-check - <<<"$OUT" 2>/dev/null \
+  && jq -e '[.checks[].name]==["schema","page-count","words-per-page","narration","reading-level","character-names","plain-text"] and ([.checks[] | select(.gate) | .result] | all(.=="pass"))' <<<"$OUT" >/dev/null; } \
+  && ok "its document lists the schema check and the six checks of storybook, every gate passed" || { no "good book --json (rc=$RC)"; echo "$OUT" | head -20; }
+for a in "$A"/*.json; do
+  [ "$(jq -r .expect "$a")" = pass ] || continue
+  jq .item "$a" > "$T/anchor.json"; run "$QA" medium check storybook "$T/anchor.json"
+  [ "$RC" = 0 ] && ok "the pass anchor $(basename "$a") passes the mechanical checks" || { no "anchor $(basename "$a") (rc=$RC)"; shown; }
+done
+jq .item "$A/bad-1.json" > "$T/anchor.json"; run "$QA" medium check storybook "$T/anchor.json" --json
+{ [ "$RC" = 0 ] && jq -e '.checks[] | select(.name=="reading-level") | .result=="report" and .measure > 1000' <<<"$OUT" >/dev/null; } \
+  && ok "a block anchor for age fit passes every mechanical check and reports a high reading level: a judge, not a check, blocks it" || { no "bad-1 anchor (rc=$RC)"; echo "$OUT" | head; }
+sbad() { # name jq-program check: the book the program makes from the good one fails CHECK alone
+  jq "$2" "$BOOK" > "$T/book-$1.json"
+  run "$QA" medium check storybook "$T/book-$1.json" --json
+  local failed
+  failed=$(jq -r '[.checks[] | select(.result=="fail") | .name] | join(",")' <<<"$OUT" 2>/dev/null)
+  { [ "$RC" = 1 ] && [ "$failed" = "$3" ] && jq -e '.checked == false' <<<"$OUT" >/dev/null && noword; } \
+    && ok "bad book $1 fails $3 alone" || { no "bad book $1: failed [$failed], want [$3] (rc=$RC)"; echo "$OUT" | grep -A3 '"fail"' | head -12 | sed 's/^/       | /'; }
+}
+sbad real-names '.names = "real"' schema
+sbad no-brief 'del(.pages[1].illustration_brief)' schema
+sbad unknown-age '.audience.age_band = "adult"' schema
+sbad one-page '.pages = [.pages[0]]' page-count
+sbad seventeen-pages '.pages as $p | .pages = [range(17) | $p[0]]' page-count
+sbad long-page '.pages[0].text = "Pip and Juno " + ([range(60)] | map("ran") | join(" ")) + "." | .pages[0].narration_text = .pages[0].text' words-per-page
+sbad narration '.pages[1].narration_text = "The wind took the kite. Pip cried and cried."' narration
+sbad misspelled '.pages[1].text = "The wind took the kite away from Pipp." | .pages[1].narration_text = .pages[1].text' character-names
+sbad brief-name '.pages[2].illustration_brief = "The kite hangs in the third tree, and Juna points at it."' character-names
+sbad unnamed-character '.characters += [{name: "Bramble", description: "a hedgehog who never appears"}]' character-names
+sbad control '.pages[0].text = "Pip and Juno ran up the hill\u0007 with a yellow kite." | .pages[0].narration_text = .pages[0].text' plain-text
+sbad bidi '.pages[2].illustration_brief = "Juno points at the third tree ⁧where the kite hangs."' plain-text
+jq '.pages[0].text = "Pip and Juno contemplated extraordinarily complicated meteorological observations." | .pages[0].narration_text = .pages[0].text' "$BOOK" > "$T/book-hard.json"
+run "$QA" medium check storybook "$T/book-hard.json" --json
+{ [ "$RC" = 0 ] && jq -e '.checked and (.checks[] | select(.name=="reading-level") | .result=="report" and (.gate|not))' <<<"$OUT" >/dev/null; } \
+  && ok "a harder text raises the reported reading level and gates nothing" || { no "reading level report (rc=$RC)"; echo "$OUT" | head; }
+
+[ "$fail" = 0 ] && echo "all ok" || { echo "FAILED"; exit 1; }

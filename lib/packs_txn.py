@@ -63,7 +63,8 @@ made against (or the publication had begun), back otherwise, and writes the pend
                                                 with --online each git origin is asked for its ref and each registry origin's entry is
                                                 read again (registry_observation)
   packs_txn.py recover [--held] [OPTIONS]
-  packs_txn.py seed-one NAME SHIPPED_DIR --compat JSON --source TEXT --version V --hash H [--held] [OPTIONS]
+  packs_txn.py seed-one NAME SHIPPED_DIR --compat JSON --source TEXT --version V --hash H [--kind skill|medium] [--held] [OPTIONS]
+                                                a medium (lib/medium.py) is a directory under media/ as a skill is under skills/
   packs_txn.py hash PATH --compat JSON          the content hash a new approval of the pack at PATH (no record) stores: the executable files bound
   packs_txn.py snapshot KIND NAME --verb VERB [OPTIONS]
                                                 the verified generation of the pack (cmd_snapshot): its path on standard output; exit 1
@@ -111,6 +112,7 @@ DRAFT_LABELS = [("run", "name"), ("generation", "name"), ("tip", "sha")]
 REGISTRY_LABELS = [("registry-entry", "name"), ("entry-version", "name"), ("entry-digest", "sha")]
 TEMPLATE_SKILL = "---\nname: %s\ndescription: <when to use this skill, in one or two sentences>\n---\n\n# %s\n\n<the instructions the agent follows>\n"
 TEMPLATE_TOOL = {"name": "NAME", "url": "https://mcp.example.invalid/", "vault_ids": [], "tools": {"read_item": "always_allow"}}
+DIR_KINDS = ("skill", "medium")                 # the kinds whose pack is a directory with its record inside (a tool is a file and its record beside it)
 UNFETCHABLE = ("created", "dir", "authored")     # origin-none: nothing to fetch again
 UNCONFIRMED = ("unknown", "restored")            # origin-unconfirmed: contacted only once --set-origin confirms it
 CAPABILITIES_MAX = 32                            # the capability ids a pack record keeps, the newest
@@ -187,7 +189,7 @@ class Library:
         self.lock_fd = None
 
     def item(self, kind, name):
-        return os.path.join(self.packs, "skills", name) if kind == "skill" else os.path.join(self.packs, "tools", name + ".json")
+        return C.item_path(self.packs, kind, name)
 
     def txn_root(self):
         d = os.path.join(self.packs, ".txn")
@@ -418,7 +420,7 @@ class Gen:
 
     def __init__(self, where, kind, name, content, rec, txn=None, bind_exec=True):
         self.kind, self.name = kind, name
-        self.path = os.path.join(where, name) if kind == "skill" else os.path.join(where, name + ".json")
+        self.path = os.path.join(where, name) if kind in DIR_KINDS else os.path.join(where, name + ".json")
         why = plain_copy(content, self.path, file_mode=0o644 if kind == "tool" else None)
         if why:
             raise NotPlain(why)
@@ -561,7 +563,7 @@ def intent_path(lib, tid):
 
 def gen_paths(lib, it):
     d = os.path.join(lib.txn_root(), it["id"])
-    if it["kind"] == "skill":
+    if it["kind"] in DIR_KINDS:
         return {"dir": d, "gen": os.path.join(d, it["name"]), "aside": os.path.join(d, "old")}
     return {"dir": d, "content": os.path.join(d, it["name"] + ".json"), "record": os.path.join(d, it["name"] + ".pack.json"),
             "old_content": os.path.join(d, "old.json"), "old_record": os.path.join(d, "old.pack.json")}
@@ -572,7 +574,7 @@ def publish(lib, it):
     live = lib.item(it["kind"], it["name"])
     g = gen_paths(lib, it)
     parent = os.path.dirname(live)
-    if it["kind"] == "skill":
+    if it["kind"] in DIR_KINDS:
         if os.path.lexists(live):
             try:
                 exchange(g["gen"], live)
@@ -674,7 +676,7 @@ def recover(lib):
                 it = json.loads(_read_fd(fd, os.fstat(fd)).decode("utf-8"))
             finally:
                 os.close(fd)
-            if not (isinstance(it, dict) and it.get("id") == tid and it.get("kind") in ("skill", "tool") and SLUG.match(str(it.get("name")))
+            if not (isinstance(it, dict) and it.get("id") == tid and it.get("kind") in ("skill", "tool", "medium") and SLUG.match(str(it.get("name")))
                     and isinstance(it.get("new"), str) and re.fullmatch(r"[0-9a-f]{16}", it["new"])):
                 raise ValueError("not an intent")
         except (OSError, ValueError, AttributeError):
@@ -692,7 +694,7 @@ def staged_is_new(lib, it, live, g, begun):
     """True when what recovery would publish is the generation the intent names: its content hash and its record's approval are the intent's
     new hash (for a tool whose file was already renamed in, the live file read with the staged record)."""
     want = it["new"]
-    if it["kind"] == "skill":
+    if it["kind"] in DIR_KINDS:
         return C.approved_of(g["gen"]) == want and C.content_hash(g["gen"]) == want
     if not begun:
         return C.approved_of(g["content"]) == want and C.content_hash(g["content"]) == want
@@ -715,10 +717,10 @@ def recover_one(lib, it):
         sys.stderr.write("qargi: note: completed the unfinished %s of %s %s (transaction %s): it was published, its audit line is written\n"
                          % (it["audit"]["verb"], it["kind"], it["name"], tid))
         return
-    staged = g["gen"] if it["kind"] == "skill" else g["content"]
-    staged_rec = C.record_of(g["gen"]) if it["kind"] == "skill" else g["record"]
+    staged = g["gen"] if it["kind"] in DIR_KINDS else g["content"]
+    staged_rec = C.record_of(g["gen"]) if it["kind"] in DIR_KINDS else g["record"]
     begun = False
-    if it["kind"] == "skill":
+    if it["kind"] in DIR_KINDS:
         begun = not os.path.lexists(live) and os.path.lexists(g["aside"])
     else:
         begun = os.path.lexists(g["record"]) and not os.path.lexists(g["content"])
@@ -729,7 +731,7 @@ def recover_one(lib, it):
         finish(lib, it)
         return
     # back: the library keeps the generation it holds (an aside or a replaced content is put back)
-    if it["kind"] == "skill" and not os.path.lexists(live) and os.path.lexists(g["aside"]):
+    if it["kind"] in DIR_KINDS and not os.path.lexists(live) and os.path.lexists(g["aside"]):
         os.rename(g["aside"], live)
     if it["kind"] == "tool" and not os.path.lexists(g["content"]) and os.path.lexists(g["old_content"]):
         os.replace(g["old_content"], live)
@@ -745,7 +747,7 @@ def recover_one(lib, it):
 # ------------------------------------------------------------------------------------------------------------------------------ the verbs
 
 def taken(lib, name):
-    return os.path.lexists(lib.item("skill", name)) or os.path.lexists(lib.item("tool", name))
+    return any(os.path.lexists(lib.item(k, name)) for k in ("skill", "tool", "medium"))
 
 
 def check_research(o, verb):
@@ -1734,7 +1736,7 @@ def cmd_new(o):
         if os.path.lexists(lib.item(kind, name)):
             fail("%s already exists in the library (names are unique)" % name)
         if taken(lib, name):
-            fail("%s is already used by another pack (skills and tools share one namespace)" % name)
+            fail("%s is already used by another pack (skills, tools and media share one namespace)" % name)
         work = private_dir("qargi-packs-new.")
         o.cleanup.append(work)
         if kind == "skill":
@@ -1759,19 +1761,25 @@ def cmd_seed_one(o):
     name, shipped = o.args
     require_lead("packs seed")
     compat = compat_given(o)
+    kind = o.kind or "skill"
+    if kind not in DIR_KINDS:
+        fail("--kind is skill or medium (the kinds qargi ships)", 2)
     lib = o.lib()
     if not o.held:
         lib.lock()
     try:
-        live = lib.item("skill", name)
+        live = lib.item(kind, name)
+        if kind == "medium":
+            os.makedirs(os.path.dirname(live), mode=0o755, exist_ok=True)    # media/ is made by the first medium the library gets
         old_exists = os.path.lexists(live)
         old = C.approved_of(live) if old_exists else None
-        it, where = start(lib, "skill", name, old_exists, old, "packs-seed", "%s %s (content %s)" % (o.detail or "seed", name, o.hash), o)
+        detail = "%s %s%s (content %s)" % (o.detail or "seed", "" if kind == "skill" else "medium ", name, o.hash)
+        it, where = start(lib, kind, name, old_exists, old, "packs-seed", detail, o)
         rec = new_record(record(live) if old_exists else {}, source=o.source, compatible_providers=compat,
                          origin={"type": "baseline", "version": o.version}, shipped=o.hash, research=None)
         rec = {k: v for k, v in rec.items() if k in ("kind", "source", "compatible_providers", "origin", "shipped", "stored")}
         try:
-            g = Gen(where, "skill", name, shipped, rec, txn=it["id"])
+            g = Gen(where, kind, name, shipped, rec, txn=it["id"])
         except NotPlain as e:
             shutil.rmtree(where, ignore_errors=True)
             fail("the shipped pack %s holds %s" % (name, e))
@@ -2094,7 +2102,7 @@ def cmd_outdated(o):
 
 class Opts:
     VALUED = ("packs", "state", "conf", "plan", "approved", "asked", "plan-out", "compat", "name", "ref", "commit", "path", "tool-list-file",
-              "research", "capability", "set-origin", "project", "source", "version", "hash", "verb", "detail", "registry-entry")
+              "research", "capability", "set-origin", "project", "source", "version", "hash", "verb", "detail", "registry-entry", "kind")
     FLAGS = ("replace-local", "online", "json", "held", "draft")
 
     def __init__(self, argv):

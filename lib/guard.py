@@ -97,6 +97,8 @@ read-only role run there) is refused to a member, found like the skill verbs, an
 definitions (new, import, seal, remove, rename, enable, disable, attest, and any verb added later: only the ones in
 PROVIDER_READ, list, show, effective, require-barrier, skills-dirs, of, layout, require-skills, launch, addenda, notes, model, runtimes and reads-warning, stay allowed;
 check records what it verified and may run a pack's code, and adapter-run runs the adapter, so both are refused with their own reasons).
+Medium: `qargi medium list|show|check|lint` only read (MEDIUM_READ) and stay allowed; any other medium verb, and one added later, is refused (it would change
+a medium pack of the library, which is protected with the rest of it).
 Release: `qargi release publish` (it creates the GitHub release of a tag), `qargi release sign` (it signs the release files with the
 lead's key), `qargi release site` (it commits the built documentation site on the lead's site branch), `qargi release assets` (it runs the
 project's release.assets_command, project code, in a worktree of the tag), `qargi release fix` (it makes a worktree on the release branch
@@ -566,8 +568,9 @@ ROOT_SCRIPTS = ("install.sh",)                                       # of those,
 MEMORY_VERBS = ("init", "move", "split", "merge", "copy")                          # qargi memory verbs that change a memory tier
 MEMORY_READ = ("tiers", "check", "get", "lint")
 PROVIDER_READ = ("", "list", "show", "effective", "require-barrier", "skills-dirs", "of", "layout", "require-skills", "launch", "addenda", "notes", "model", "runtimes", "reads-warning")   # the provider verbs that only read; the rest, and any verb added later, change the definitions or run code (check, adapter-run)
-BUILT_VERB_AREAS = {"skill", "tool", "packs", "discover", "project", "local", "cloud", "memory", "review", "capability"}   # a verb the shell builds in these is refused: one of the verbs that change something may be what it builds
+BUILT_VERB_AREAS = {"skill", "tool", "packs", "discover", "project", "local", "cloud", "memory", "review", "capability", "medium"}   # a verb the shell builds in these is refused: one of the verbs that change something may be what it builds
 ORIGIN_VERBS = ("update", "set-origin")                       # the skill|tool verbs that change a library pack from its origin (update, update --set-origin), refused beside SKILL_VERBS
+MEDIUM_READ = ("", "list", "show", "check", "lint")           # the medium verbs that only read (lib/medium.py); any verb added later (import, seal, link) changes the pack library
 CAPABILITY_READ = ("", "list", "show")                        # the capability verbs that only read; need, interpret, decide, brief, close, supersede and any verb added later record or decide a need
 ONLINE = "--online"                                           # the option that lets a verb reach outside hosts: refused in any qargi verb, also abbreviated (--onl) or with a value
 ONLINE_OPEN = {("discover", "search"), ("discover", "show"), ("packs", "outdated")}   # the open verbs that take it: a word the guard cannot read, or xargs, could bring it
@@ -7334,6 +7337,10 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         # verb, or --online, comes from the standard input
         return OwnReason("qargi capability %s records or decides a capability need in the lead's records (STATE/capabilities) and is the lead's to run (qargi capability "
                          "list and show only read and are allowed, but not through xargs); state the need in your task output" % (verb or "(no verb)"))
+    if area == "medium" and (via_xargs or verb not in MEDIUM_READ):
+        # list, show, check and lint read a medium pack and change nothing; every other verb, and one added later, is the lead's (through xargs the verb comes from the input)
+        return ("qargi medium %s changes a medium pack in the library and is not available to an agent (qargi medium list, show, check and lint only read and are allowed, "
+                "but not through xargs)" % (verb or "(no verb)"))
     if (area, verb) in ONLINE_OPEN and (via_xargs or any(any(c in t for c in UNREADABLE) for t in argv)):
         return OwnReason("qargi %s %s with a word the guard cannot read (a variable, a substitution, a brace or a glob, or the input of xargs) could be given %s, which reaches "
                          "outside hosts and is the lead's to do; write the words out" % (area, verb, ONLINE))

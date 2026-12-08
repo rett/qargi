@@ -1,0 +1,69 @@
+{
+  "registry": 2,
+  "kind": "qargi-medium-check",
+  "schema": 1,
+  "status": "draft",
+  "since": "0.3.23",
+  "stream": "stdout",
+  "verbs": ["medium check NAME SPEC_FILE --json"],
+  "about": "The mechanical checks of one spec file against one medium pack, as `qargi medium check NAME SPEC_FILE --json` prints it, alone on standard output (a refusal, medium-unapproved, medium-invalid or medium-member-exec, goes to standard error with no document). `checks` holds the schema check first, then each check of the medium in its order, each with its result; `checked` is true when every check that gates passed. `judged` and `accepted` are separate states and are false in this schema: no judge runs and no verb records an acceptance yet. A finding's `text` is qargi's sentence and is never parsed.",
+  "writes": {
+    "medium check NAME SPEC_FILE --json": []
+  },
+  "forms": {"ignore": [], "precedence": []},
+  "document": {
+    "type": "object",
+    "required": ["schema", "kind", "medium", "spec", "checks", "checked", "judged", "accepted"],
+    "properties": {
+      "schema": {"const": 1},
+      "kind": {"const": "qargi-medium-check"},
+      "medium": {
+        "type": "object",
+        "required": ["name", "version", "content", "approval"],
+        "properties": {
+          "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+          "version": {"type": "string"},
+          "content": {"type": "string", "pattern": "^[0-9a-f]{16}$", "description": "The content hash of the pack the checks ran from, the one its approval stores."},
+          "approval": {"const": "approved", "description": "A pack that is not approved is refused before any check runs, so a document only exists for an approved one."}
+        }
+      },
+      "spec": {
+        "type": "object",
+        "required": ["path", "sha256", "bytes"],
+        "properties": {
+          "path": {"type": "string", "x-text": true, "description": "The spec file as the call named it."},
+          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The SHA-256 of the bytes the checks read: the result binds to them."},
+          "bytes": {"type": "integer"}
+        }
+      },
+      "checks": {"type": "array", "items": {"$ref": "#/$defs/check"}, "x-ordered": true, "description": "The schema check, then the medium's checks in the order medium.json declares them."},
+      "checked": {"type": "boolean", "description": "True when every check that gates passed."},
+      "judged": {"const": false, "description": "No judge runs in this schema."},
+      "accepted": {"const": false, "description": "Acceptance is the owner's decision; no verb records one in this schema."}
+    },
+    "$defs": {
+      "check": {
+        "type": "object",
+        "required": ["name", "source", "builtin", "gate", "result", "measure", "findings"],
+        "properties": {
+          "name": {"type": "string"},
+          "source": {"enum": ["schema", "builtin", "exec"]},
+          "builtin": {"type": ["string", "null"], "description": "The built-in check (count, words, derived-text, reading-level, names-consistent, plain-text); null for the schema check and an executable."},
+          "gate": {"type": "boolean", "description": "True when the result decides checked; false when the check only reports."},
+          "result": {"enum": ["pass", "fail", "report", "not-run"]},
+          "measure": {"type": ["integer", "null"], "description": "A reported number in hundredths (a reading level of grade 2.14 is 214); null for a check that reports none."},
+          "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}, "x-ordered": true}
+        }
+      },
+      "finding": {
+        "type": "object",
+        "required": ["where", "text"],
+        "properties": {
+          "where": {"type": "string", "x-text": true, "description": "The field of the spec (pages[2].text), or the check's executable."},
+          "text": {"type": "string", "x-text": true}
+        }
+      }
+    }
+  },
+  "history": [{"schema": 1, "since": "0.3.23", "change": "first draft"}]
+}

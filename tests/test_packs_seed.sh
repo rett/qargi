@@ -172,12 +172,13 @@ apply
 # --- 13. the packs shipped in this repository
 PK=$ROOT/packs
 if [ -d "$PK/skills" ] && [ -f "$PK/baseline.json" ]; then
-  jq -e '.schema==1 and (.packs|length)>0 and all(.packs[]; .kind=="skill" and (.name|test("^[a-z0-9-]+$")) and (.propose|length>0))' "$PK/baseline.json" >/dev/null \
+  jq -e '.schema==1 and (.packs|length)>0 and all(.packs[]; (.kind=="skill" or .kind=="medium") and (.name|test("^[a-z0-9-]+$")) and (.propose|length>0))' "$PK/baseline.json" >/dev/null \
     && ok "baseline.json is well formed" || no "baseline.json shape"
   jq -e 'all(.packs[]; .compatible_providers == ["any"])' "$PK/baseline.json" >/dev/null && ok "every shipped baseline pack declares compatible_providers [\"any\"]" || no "baseline.json compatible_providers"
   fresh; out=$($ROOT/bin/qargi packs seed --install 2>&1); rc=$?
-  { [ "$rc" = 0 ] && [ "$(ls "$LIB/skills" | wc -l)" = "$(jq '.packs|length' "$PK/baseline.json")" ] \
-    && [ -z "$(for f in "$LIB"/skills/*/.pack.json; do jq -e '.compatible_providers == ["any"]' "$f" >/dev/null || echo bad; done)" ]; } \
+  { [ "$rc" = 0 ] && [ "$(ls "$LIB/skills" | wc -l)" = "$(jq '[.packs[] | select(.kind=="skill")] | length' "$PK/baseline.json")" ] \
+    && [ "$(ls "$LIB/media" | wc -l)" = "$(jq '[.packs[] | select(.kind=="medium")] | length' "$PK/baseline.json")" ] \
+    && [ -z "$(for f in "$LIB"/skills/*/.pack.json "$LIB"/media/*/.pack.json; do jq -e '.compatible_providers == ["any"]' "$f" >/dev/null || echo bad; done)" ]; } \
     && ok "the shipped baseline seeds into a library, every record declaring [\"any\"]" || { no "seeding the shipped baseline (rc=$rc)"; echo "$out" | sed 's/^/       | /'; }
   # the numbering rule lives in keep-a-changelog alone, and a seeded shipped pack has its own content hash as both the record and the shipped hash
   grep -q "unnumbered" "$LIB/skills/keep-a-changelog/SKILL.md" && grep -q "renumber" "$LIB/skills/keep-a-changelog/SKILL.md" && ! grep -q "unnumbered" "$LIB/skills/gitflow-member/SKILL.md" \
@@ -189,8 +190,11 @@ if [ -d "$PK/skills" ] && [ -f "$PK/baseline.json" ]; then
   for n in gitflow-member keep-a-changelog release-docs-review; do
     [ "$(jq -r .sha256 "$LIB/skills/$n/.pack.json")" = "$(jq -r .shipped "$LIB/skills/$n/.pack.json")" ] && [ "$(jq -r .sha256 "$LIB/skills/$n/.pack.json")" = "$(hash_of "$PK/skills/$n")" ] && ok "shipped pack $n is recorded with the content hash of packs/skills/$n" || no "shipped pack $n hash"
   done
-  listed=$(jq -r '.packs[].name' "$PK/baseline.json" | sort); present=$(ls "$PK/skills" | sort)
+  listed=$(jq -r '.packs[] | select(.kind=="skill") | .name' "$PK/baseline.json" | sort); present=$(ls "$PK/skills" | sort)
   [ "$listed" = "$present" ] && ok "every packs/skills directory is listed in baseline.json and the reverse" || no "listed [$listed] vs present [$present]"
+  # the shipped media (tests/test_medium.sh checks the storybook itself): each packs/media directory is listed as a medium and the reverse
+  mlisted=$(jq -r '.packs[] | select(.kind=="medium") | .name' "$PK/baseline.json" | sort); mpresent=$(ls "$PK/media" | sort)
+  [ "$mlisted" = "$mpresent" ] && [ "$mlisted" = storybook ] && ok "the baseline ships one medium, storybook, and every packs/media directory is listed" || no "media listed [$mlisted] vs present [$mpresent]"
   # the eleven shipped packs: three process packs and eight practice packs, each text-only (a SKILL.md and nothing else)
   want=$(printf '%s\n' bubble-tea campaign-coordination docs-site-member gitflow-member keep-a-changelog qargi-contributing release-docs-review review-findings secrets-scan shellcheck-gate skill-authoring)
   [ "$listed" = "$want" ] && ok "the baseline ships exactly the eleven expected packs (count $(wc -l <<<"$listed"))" || no "baseline packs are [$listed], expected [$want]"

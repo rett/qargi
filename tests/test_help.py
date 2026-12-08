@@ -146,9 +146,10 @@ class Sync(unittest.TestCase):
         # take a plan on the lead's card, and parses none of it; review_check.py runs git mailsplit `--keep-cr` and git apply `--numstat` to read a
         # patch as git am does, arguments of git and no flags of `qargi review check`; discover.py prints the command that takes in the draft of an online
         # server (tool import FILE --registry-entry ID --online) and of a catalog entry (tool import FILE --draft) and parses no --registry-entry and no
-        # --draft: those flags are described under tool import
+        # --draft: those flags are described under tool import; medium.py runs an executable check under unshare `--user`, `--map-current-user` (or
+        # `--map-root-user`) and `--net`, arguments of unshare and no flags of `qargi medium check`
         passed_on = {("doctor.py", "--version"), ("rolecard.py", "--plan"), ("review_check.py", "--keep-cr"), ("review_check.py", "--numstat"), ("discover.py", "--registry-entry"),
-                     ("discover.py", "--draft")}
+                     ("discover.py", "--draft"), ("medium.py", "--user"), ("medium.py", "--map-current-user"), ("medium.py", "--map-root-user"), ("medium.py", "--net")}
         for s, documented in by_script.items():
             src = slurp(os.path.join(LIB, s))
             found = set()
