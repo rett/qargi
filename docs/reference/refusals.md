@@ -99,6 +99,9 @@ compares them with that page.
 | [`medium-unapproved`](#medium-unapproved) | packs | 1 | live | A medium's checks run only from content its approval covers |
 | [`medium-member-exec`](#medium-member-exec) | packs | 1 | live | A member's run checks no medium that declares an executable check |
 | [`medium-judge-answer`](#medium-judge-answer) | packs | 1 | live | A judge's answer is one JSON document of the closed schema, quoting only its items |
+| [`medium-unknown`](#medium-unknown) | packs | 1 | live | A task names a medium that is in the lead's library |
+| [`medium-role`](#medium-role) | packs | 1 | live | A medium is produced only by the roles its pack names |
+| [`medium-mode`](#medium-mode) | packs | 1 | live | A task takes a medium only by a mode this build has |
 | [`tool-unlisted-unattended`](#tool-unlisted-unattended) | packs | 1 | live | A tool of a pack the owner did not create has a recorded listing before its policy is always_allow or auto |
 | [`plan-missing`](#plan-missing) | plan | 1 | live | A token covers the plan the person saw |
 | [`plan-stale`](#plan-stale) | plan | 1 | live | A token covers the plan the person saw |
@@ -710,6 +713,36 @@ compares them with that page.
 - Fields: `verb` (verb), `run` (name), `rule` (label).
 - Message: `{verb}: the judge's answer in run {run} breaks {rule}; nothing was recorded`
 - Next, for a lead: read the line above the refusal for what broke the rule; prepare the judge again with qargi medium judge (a new run) rather than edit the answer
+- Printed at 1 site; the catalogue lists them.
+
+### medium-unknown
+
+- Rule: A task names a medium that is in the lead's library.
+- Why: a task block that names a medium nobody approved would hand a member a spec format and checks the lead cannot run; the medium is read from the lead's own library, by its name, before anything is made.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name).
+- Message: `{verb}: no medium {name} in the library; nothing was made`
+- Next, for a lead: see the media of the library with qargi medium list; a shipped medium comes with qargi packs seed (a plan, then the owner's go-ahead)
+- Printed at 1 site; the catalogue lists them.
+
+### medium-role
+
+- Rule: A medium is produced only by the roles its pack names.
+- Why: a medium's pack says which roles produce it (produce.roles), as the skills the role needs and the checks that follow are made for them; a task of another role would hand a member a spec it was not built for.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name), `role` (label), `roles` (label-list).
+- Message: `{verb}: the medium {name} is produced by the roles {roles}, not by {role}; nothing was made`
+- Next, for a lead: prepare the task with one of those roles (--role), or with another medium; qargi medium show {name} lists what it produces
+- Printed at 1 site; the catalogue lists them.
+
+### medium-mode
+
+- Rule: A task takes a medium only by a mode this build has.
+- Why: mode patch (the spec as text, through the unchanged chain) is built; mode render, a render on the lead's side with a meter and a cap, is a later stage, and a task block cannot promise what no verb does yet.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name), `mode` (label).
+- Message: `{verb}: the medium {name} is made by mode {mode}, which is not built yet (only mode patch is); nothing was made`
+- Next, for a lead: use a medium of mode patch (qargi medium list shows each medium's mode); a render comes in a later stage
 - Printed at 1 site; the catalogue lists them.
 
 ### tool-unlisted-unattended
