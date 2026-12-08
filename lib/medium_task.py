@@ -12,20 +12,30 @@
                                             --linked lists the skills the role gets (qargi skill effective), and the section warns of a skill the
                                             medium requires that is not among them; --no-project says the repository is in no project, so no skill
                                             is linked
-  medium_task.py verify NAME HASH CLONE     the check of a returned spec at the verify of a run: `qargi medium check NAME SPEC_FILE` through
-                                            lib/medium.py, SPEC_FILE being the medium's spec path in the CLONE, with the medium bound to the HASH
-                                            recorded at prepare: the pack is read once into a private copy whose content hash must be HASH and whose
-                                            approval must hold, and every check runs from that copy (medium.py check_copy). Prints what the check prints
-                                            and one line `medium check: ...`. Exit 0 when the spec is checked, 1 when it is not (a failing check,
-                                            or a medium whose content moved since prepare)
+  medium_task.py verify NAME HASH RUN       the check of a returned spec at the verify of a run: the checks of `qargi medium check` (lib/medium.py
+                                            check_copy) on the spec as the returned series holds it. The patches of RUN/out/patches are copied once into a
+                                            private directory and applied, as review apply applies them (git am --3way --keep-cr), on the run's base
+                                            commit in a throw-away shared clone of the repository the lead's registry names for the run; the spec is the
+                                            regular file at the medium's spec path in the tip of that series, never a file of the run's work tree. A
+                                            series without it, a spec there that is not a regular file, or a work tree whose spec differs from it is not
+                                            checked. The medium is bound to the HASH recorded at prepare: the pack is read once into a private copy whose
+                                            content hash must be HASH and whose approval must hold, and every check runs from that copy. Prints what the
+                                            check prints, a line `medium series: sha256 DIGEST of N patch(es) ...` (series-digest of the copy checked)
+                                            and one line `medium check: ...`. Exit 0 when the spec is checked, 1 when it is not
+  medium_task.py series-digest DIR          the digest of the patches of DIR (the *.patch regular files directly in it, in byte order of their names):
+                                            the sha256 of one line `NAME NUL SHA256` per patch. local verify compares the saved output's with the one the
+                                            check printed, so the series saved is the series checked
 
 The vocabulary of a medium is checked, judged and accepted, never the word a code check earns (docs/skills-tools-and-memory/media.md). The
 medium is read once from a private copy that is bound to the approval, as `qargi medium check` reads it. Nothing of the library, the state
 or a project is written; the one file written is the copy of the schema in the run."""
 import contextlib
+import hashlib
 import io
 import os
 import shutil
+import stat
+import subprocess
 import sys
 import tempfile
 
@@ -149,11 +159,125 @@ def cmd_section(args):
     return 0
 
 
+MAX_SERIES = 64 << 20                     # the bytes of all the patches of a series that verify copies
+
+
+def copy_patches(src, dst):
+    """Copies the *.patch entries directly in src into the new directory dst, each read once by a descriptor opened without following a link and
+    required to be a regular file of one name: [(name, sha256)] in byte order of the names. OSError with the reason."""
+    import packs_manifest as PM
+    os.mkdir(dst, 0o700)
+    dfd = os.open(src, PM.DIR_FLAGS)
+    out, total = [], 0
+    try:
+        for n in sorted(os.listdir(dfd)):
+            if not n.endswith(".patch"):
+                continue
+            lst = os.stat(n, dir_fd=dfd, follow_symlinks=False)
+            if not stat.S_ISREG(lst.st_mode):
+                raise OSError(0, "%s is not a regular file" % M.esc(n))
+            total += lst.st_size
+            if total > MAX_SERIES:
+                raise OSError(0, "the patches are larger than %d bytes" % MAX_SERIES)
+            why, _, _, _, raw = PM.read_at(dfd, n, lst, limit=MAX_SERIES, one_link=True)
+            if why:
+                raise OSError(0, "%s %s" % (M.esc(n), {"hard-link": "has a second name", "changed": "changed while it was read"}.get(why, "cannot be read")))
+            fd = os.open(os.path.join(dst, n), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "wb") as f:
+                f.write(raw)
+            out.append((n, hashlib.sha256(raw).hexdigest()))
+    finally:
+        os.close(dfd)
+    return out
+
+
+def digest_of(listing):
+    h = hashlib.sha256()
+    for n, sha in listing:
+        h.update(n.encode("utf-8") + b"\0" + sha.encode("ascii") + b"\n")
+    return h.hexdigest()
+
+
+def git(*args, cwd=None):
+    """git with the lead's own configuration, no hook and no signing, its output as bytes; CalledProcessError when it fails."""
+    return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "user.name=qargi-medium",
+                           "-c", "user.email=medium@localhost"] + list(args), cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, check=True).stdout
+
+
+def series_spec(run, rel, work):
+    """(raw bytes, the series' description, None) of the spec at rel in the tip of the run's returned series, or (None, None, the reason). The series is
+    the copy of RUN/out/patches (copy_patches) applied on the run's base commit, as review apply applies it, in a shared clone made in work of the
+    repository the lead's registry names for the run; the base commit is the one the run's lifecycle recorded at prepare. Nothing of the run's work
+    tree or of its own git directory is read."""
+    import attempts as A
+    try:
+        st = A.Store(run)
+        repo = st.authority().get("repo")
+        base = st.show()["prepared"]["base_sha"]
+    except Exception as e:  # noqa: BLE001  the lifecycle's refusal, or a record it cannot read
+        return None, None, "the lead's records of the run cannot be read (%s)" % str(e)[:200]
+    if not isinstance(repo, str) or not repo:
+        return None, None, "the lead's registry names no local repository for the run, so its series cannot be applied as review apply applies it"
+    try:
+        listing = copy_patches(os.path.join(run, "out", "patches"), os.path.join(work, "patches"))
+    except FileNotFoundError:
+        listing = []
+    except OSError as e:
+        return None, None, "the patches of the run cannot be read (%s)" % (e.strerror or e)
+    if not listing:
+        return None, None, "the run returned no patch, so its series holds no %s" % M.esc(rel)
+    t = os.path.join(work, "t")
+    try:
+        git("clone", "-q", "--shared", "--no-checkout", "--", repo, t)
+        git("-c", "advice.detachedHead=false", "checkout", "-q", "--detach", base, cwd=t)
+    except (subprocess.CalledProcessError, OSError):
+        return None, None, "a throw-away checkout of the base commit %s cannot be made" % base[:12]
+    for n, _ in listing:
+        try:
+            git("am", "-q", "--3way", "--keep-cr", "--patch-format=mbox", os.path.join(work, "patches", n), cwd=t)
+        except (subprocess.CalledProcessError, OSError):
+            return None, None, "the patch %s does not apply on %s" % (M.esc(n), base[:12])
+    try:
+        tip = git("rev-parse", "--verify", "-q", "HEAD", cwd=t).decode("ascii").strip()
+        entry = git("ls-tree", "-z", "--full-tree", tip, "--", rel, cwd=t).split(b"\0")[0].decode("utf-8", "replace")
+    except (subprocess.CalledProcessError, OSError, UnicodeDecodeError):
+        return None, None, "the tip of the applied series cannot be read"
+    meta, _, path = entry.partition("\t")
+    if path != rel:
+        return None, None, "the returned series holds no %s at the tip of its %d patch(es)" % (M.esc(rel), len(listing))
+    mode, kind, oid = (meta.split(" ") + ["", "", ""])[:3]
+    if kind != "blob" or mode not in ("100644", "100755"):
+        return None, None, "%s in the returned series is not a regular file (mode %s)" % (M.esc(rel), M.esc(mode))
+    try:
+        raw = git("cat-file", "blob", oid, cwd=t)
+    except (subprocess.CalledProcessError, OSError):
+        return None, None, "%s cannot be read from the returned series" % M.esc(rel)
+    if len(raw) > M.MAX_SPEC:
+        return None, None, "%s in the returned series is larger than %d bytes" % (M.esc(rel), M.MAX_SPEC)
+    return raw, "medium series: sha256 %s of %d patch(es), applied on %s: tip %s" % (digest_of(listing), len(listing), base[:12], tip[:12]), None
+
+
+def cmd_digest(args):
+    if len(args) != 1:
+        sys.stderr.write("usage: medium_task.py series-digest DIR\n")
+        return 2
+    work = tempfile.mkdtemp(prefix="qargi-medium.")
+    try:
+        print(digest_of(copy_patches(args[0], os.path.join(work, "patches"))))
+        return 0
+    except OSError as e:
+        sys.stderr.write("qargi: the patches of %s cannot be read (%s)\n" % (M.esc(args[0]), M.esc(e.strerror or e)))
+        return 1
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def cmd_verify(args):
     if len(args) != 3:
-        sys.stderr.write("usage: medium_task.py verify NAME HASH CLONE\n")
+        sys.stderr.write("usage: medium_task.py verify NAME HASH RUN\n")
         return 2
-    name, want, clone = args
+    name, want, run = args
     p = os.path.join(M.media_dir(), name)
     head = "medium check: %s" % M.esc(name)
     if not M.SLUG.match(name) or not os.path.isdir(p) or os.path.islink(p):
@@ -180,16 +304,23 @@ def cmd_verify(args):
             print("%s: not checked: the medium pack breaks %s in %s (qargi medium show %s)" % (head, M.esc(found[0]["rule"]), M.esc(found[0]["file"]), name))
             return 1
         rel = pack["medium"]["produce"]["spec"]
-        spec = os.path.join(clone, rel)
+        # the spec as the returned series holds it: the bytes review apply would apply, never the run's work tree
+        raw, series, why = series_spec(run, rel, work)
+        if why:
+            print("%s: not checked: %s" % (head, why))
+            return 1
+        print(series)
+        try:
+            tree = M.read_spec(os.path.join(run, "clone", rel))
+        except OSError:
+            tree = None
+        if tree != raw:
+            print("%s: not checked: %s in the run's work tree %s the one the returned series holds: the member commits the spec as it is and "
+                  "collects again" % (head, M.esc(rel), "is not" if tree is not None else "is missing or unreadable, and is not"))
+            return 1
         buf, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
-            try:
-                raw = M.read_spec(spec)
-            except OSError as e:
-                sys.stderr.write("qargi: medium check: the spec file %s cannot be read (%s)\n" % (M.esc(spec), M.esc(e.strerror or e)))
-                rc = 1
-            else:
-                rc = M.check_copy("medium check", name, copy, raw, spec)
+            rc = M.check_copy("medium check", name, copy, raw, "%s (the returned series)" % rel)
         sys.stdout.write(buf.getvalue())
         sys.stdout.write(err.getvalue())
         print("%s: %s (spec %s, medium content %s)" % (head, "checked" if rc == 0 else "not checked", M.esc(rel), have))
@@ -198,13 +329,13 @@ def cmd_verify(args):
         shutil.rmtree(work, ignore_errors=True)
 
 
-VERBS = {"check": cmd_check, "section": cmd_section, "verify": cmd_verify}
+VERBS = {"check": cmd_check, "section": cmd_section, "verify": cmd_verify, "series-digest": cmd_digest}
 
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
     if not argv or argv[0] not in VERBS:
-        sys.stderr.write("usage: medium_task.py check NAME ROLE | section NAME ROLE HASH RUN | verify NAME HASH CLONE\n")
+        sys.stderr.write("usage: medium_task.py check NAME ROLE | section NAME ROLE HASH RUN | verify NAME HASH RUN | series-digest DIR\n")
         return 2
     return VERBS[argv[0]](argv[1:])
 

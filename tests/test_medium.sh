@@ -832,7 +832,7 @@ verified() { regline "$1" | jq -e '.verified' >/dev/null 2>&1; }
 member_book "$MRUN" '.'
 run "$QA" local verify "$MRUN"
 { [ "$RC" = 0 ] && has '^medium storybook 1\.0\.0 \(content [0-9a-f]{16}, approved\)' && has '^state: checked; judged: no' && has "^medium check: storybook: checked \(spec book\.json, medium content $SBHASH\)\$" \
-  && verified "$MRUN"; } \
+  && has '^medium series: sha256 [0-9a-f]{64} of 1 patch\(es\), applied on [0-9a-f]{12}: tip [0-9a-f]{12}$' && has '^spec book\.json \(the returned series\) sha256 ' && verified "$MRUN"; } \
   && ok "verify of a run that returned a good book.json passes, prints the check and its result line, and records the verify" || { no "verify of a good book (rc=$RC)"; shown; echo "$OUT" | tail -8; }
 mprep --slug badbook --role write --medium storybook
 BRUN=$RUN
@@ -843,20 +843,37 @@ run "$QA" local verify "$BRUN"
 mprep --slug nobook --role write --medium storybook
 NRUN=$RUN
 run "$QA" local verify "$NRUN"
-{ [ "$RC" = 1 ] && has 'the spec file .*book\.json cannot be read' && has '^medium check: storybook: not checked' && ! verified "$NRUN"; } \
+{ [ "$RC" = 1 ] && has '^medium check: storybook: not checked: the run returned no patch, so its series holds no book\.json' && ! verified "$NRUN"; } \
   && ok "and a run that returned no book.json fails" || { no "verify without a book (rc=$RC)"; shown; }
+# the spec checked is the one the returned series holds, the bytes review apply would apply, never the work tree's: a good book.json left in the work
+# tree does not stand for a series that leaves it out, or that holds a bad one
+mprep --slug treebook --role write --medium storybook
+TRUN=$RUN
+printf 'notes\n' > "$TRUN/clone/notes.txt"
+git -C "$TRUN/clone" add notes.txt && git -C "$TRUN/clone" -c user.name=t -c user.email=t@example.net commit -q -m "notes, no book"
+mkdir -p "$TRUN/out/patches" && git -C "$TRUN/clone" format-patch -q -o "$TRUN/out/patches" origin/main
+cp "$BOOK" "$TRUN/clone/book.json"
+run "$QA" local verify "$TRUN"
+{ [ "$RC" = 1 ] && has '^medium check: storybook: not checked: the returned series holds no book\.json at the tip of its 1 patch\(es\)' && ! has '^schema ' && ! verified "$TRUN"; } \
+  && ok "a series without book.json is not checked, whatever good book.json the work tree holds" || { no "verify of a series without the book (rc=$RC)"; shown; }
+mprep --slug badseries --role write --medium storybook
+SRUN=$RUN
+member_book "$SRUN" '.names = "real"'
+cp "$BOOK" "$SRUN/clone/book.json"
+run "$QA" local verify "$SRUN"
+{ [ "$RC" = 1 ] && has "^medium check: storybook: not checked: book\.json in the run's work tree is not the one the returned series holds" && ! has '^schema +pass' && ! verified "$SRUN"; } \
+  && ok "a series whose book.json is bad is not checked by the good one the work tree holds" || { no "verify of a bad series with a good work tree (rc=$RC)"; shown; }
 # the pack is read once at verify, into a private copy bound to the content hash prepare recorded: an approved pack that takes the library's place
 # while verify runs (here, right after the first lint) decides nothing, and the checks are those of the content the run was prepared with
 SBK=$T/sb-kept; STRICT=$T/sb-strict; rm -rf "$SBK" "$STRICT"; cp -r "$LIB/media/storybook" "$SBK"; cp -r "$SBK" "$STRICT"
 jq '.evidence.checks[0].params.max = 2' "$SBK/medium.json" > "$STRICT/medium.json"
 jq --arg h "$(python3 -I lib/packs_check.py hash "$STRICT")" '.sha256 = $h' "$SBK/.pack.json" > "$STRICT/.pack.json"
-mkdir -p "$T/swapclone"; cp "$BOOK" "$T/swapclone/book.json"
-OUT=$(python3 -I - "$ROOT/lib" "$LIB/media/storybook" "$STRICT" "$SBHASH" "$T/swapclone" 2>&1 <<'PY'
+OUT=$(python3 -I - "$ROOT/lib" "$LIB/media/storybook" "$STRICT" "$SBHASH" "$MRUN" 2>&1 <<'PY'
 import shutil, sys
 sys.path.insert(0, sys.argv[1])
 import medium as M
 import medium_task as MT
-lib, strict, want, clone = sys.argv[2:6]
+lib, strict, want, run = sys.argv[2:6]
 orig, swapped = M.lint, []
 def lint(root, name=None):
     found = orig(root, name)
@@ -866,7 +883,7 @@ def lint(root, name=None):
         shutil.copytree(strict, lib)
     return found
 M.lint = lint
-sys.exit(MT.main(["verify", "storybook", want, clone]))
+sys.exit(MT.main(["verify", "storybook", want, run]))
 PY
 ); RC=$?
 { [ "$RC" = 0 ] && has "^medium check: storybook: checked \(spec book\.json, medium content $SBHASH\)\$" && has '^page-count +pass' \
