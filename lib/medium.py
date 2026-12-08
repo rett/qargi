@@ -8,7 +8,8 @@ and the one validator of the format. Standard library only.
   medium.py check NAME SPEC_FILE [--json]
                                          the spec file against the medium's spec.schema.json, then the medium's mechanical checks in their order:
                                          a check is built in (named in medium.json) or an executable of the pack's checks/ directory that the
-                                         pack's approval names, run with no network; its exit status decides. Exit 0 when the spec is checked
+                                         pack's approval names, which is not run in this stage (no runner gives it only the approved inputs, a
+                                         scratch of its own and no file or socket of the host), so its spec is not checked. Exit 0 when the spec is checked
                                          (every gating check passed), 1 when it is not, 2 on a usage error. --json prints the document of kind
                                          qargi-medium-check and nothing else on standard output
   medium.py lint DIR [--name NAME]       the validator on one pack directory (a draft, or a pack before it is shipped): exit 0 when it breaks no
@@ -34,11 +35,14 @@ import hashlib
 import json
 import os
 import re
+import select
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -50,7 +54,14 @@ SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,40}\Z")
 PATH_RE = re.compile(r"[a-z_][a-z0-9_]*(\[\])?(\.[a-z_][a-z0-9_]*(\[\])?)*\Z")
 MAX_FILES, MAX_BYTES, MAX_JSON, MAX_SPEC = 200, 2000000, 262144, 1 << 20
 MAX_FINDINGS = 20                     # findings kept per check
-EXEC_SECONDS = 60                     # an executable check that runs longer is stopped and fails
+EXEC_SECONDS = 60                     # an executable check that runs longer is stopped, with its whole process group, and fails
+EXEC_TAIL = 4096                      # the bytes of an executable check's output that are kept (its last ones); the rest is read and dropped
+# Why an executable check is not run. A user and network namespace (no_network) takes the network away, but the check would still read and write
+# with the caller's permissions: every file of the host (the lead's state, the pack library, sign-in files), the host's sockets, and the copy of
+# the pack and the spec it is checked from. An executable check runs only under a runner that gives it the approved inputs read only, a writable
+# scratch of its own and nothing else of the host; until there is one, exec_runner gives none and every executable check is not-run.
+NO_RUNNER = ("no runner here gives an executable check only the approved inputs, read only, a writable scratch of its own and no file or socket "
+             "of the host, so executable checks are not run in this stage")
 TOP = {"medium.json", "spec.schema.json", "rubrics", "checks", "review", ".pack.json"}
 BUILTINS = ("count", "words", "derived-text", "reading-level", "names-consistent", "plain-text")
 SCHEMA_KEYS = {"type", "enum", "const", "pattern", "required", "properties", "additionalProperties", "items", "minItems", "maxItems", "uniqueItems",
@@ -780,7 +791,8 @@ def run_builtin(c, spec):
 # ---------------------------------------------------------------------------------------------------------------------------- the executable checks
 
 def no_network():
-    """(the argv prefix that runs a command in a network namespace of its own, None) or (None, why it cannot be made)."""
+    """(the argv prefix that runs a command in a network namespace of its own, None) or (None, why it cannot be made). It takes the network away
+    and nothing else: the part of a runner that exec_runner will need, never a runner on its own (NO_RUNNER)."""
     u = shutil.which("unshare")
     if not u:
         return None, "unshare is not on PATH"
@@ -799,22 +811,59 @@ def no_network():
     return None, "a user and network namespace cannot be made here (unshare: %s)" % esc(why)
 
 
+def exec_runner():
+    """(the argv prefix of the runner an executable check runs under, None) or (None, why there is none). There is none in this stage (NO_RUNNER)."""
+    return None, NO_RUNNER
+
+
+def kill_group(pgid):
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except OSError:
+        pass
+
+
 def run_exec(c, copy, spec_file, work, prefix):
-    """(result, findings) of an executable check: run from the verified copy, the spec file its one argument, in a network namespace of its own."""
+    """(result, findings) of an executable check under the runner PREFIX (exec_runner): run from the verified copy, the spec file its one argument,
+    in a process group of its own. Only the last EXEC_TAIL bytes of its output are kept. When EXEC_SECONDS have passed the whole group is killed,
+    as is what is left of it when the check exits. With no runner (PREFIX None) the check is not run."""
     if prefix is None:
         return "not-run", []
     env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": work, "TMPDIR": work}
     try:
-        r = subprocess.run(prefix + [os.path.join(copy, c["run"]), spec_file], cwd=work, env=env, stdin=subprocess.DEVNULL,
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=EXEC_SECONDS)
-    except subprocess.TimeoutExpired:
-        return "fail", [{"where": c["run"], "text": "did not finish in %d seconds" % EXEC_SECONDS}]
+        proc = subprocess.Popen(prefix + [os.path.join(copy, c["run"]), spec_file], cwd=work, env=env, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     except OSError as e:
         return "not-run", [{"where": c["run"], "text": "could not be started (%s)" % esc(e.strerror or e)}]
-    if r.returncode == 0:
+    deadline, tail, late = time.monotonic() + EXEC_SECONDS, b"", False
+    try:
+        fd = proc.stdout.fileno()
+        while True:                               # read until the output ends (every writer closed it) or the time is up
+            left = deadline - time.monotonic()
+            if left <= 0:
+                late = True
+                break
+            if not select.select([fd], [], [], left)[0]:
+                continue
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            tail = (tail + chunk)[-EXEC_TAIL:]
+        if not late:
+            try:
+                proc.wait(timeout=max(0.0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                late = True
+    finally:
+        kill_group(proc.pid)                      # the whole group when the time is up; else whatever the check left running
+        proc.stdout.close()
+        proc.wait()
+    if late:
+        return "fail", [{"where": c["run"], "text": "did not finish in %d seconds" % EXEC_SECONDS}]
+    if proc.returncode == 0:
         return "pass", []
-    lines = r.stdout[-4096:].decode("utf-8", "replace").splitlines()[-8:]
-    return "fail", [{"where": c["run"], "text": "exit %d" % r.returncode}] + [{"where": c["run"], "text": esc(ln)} for ln in lines]
+    lines = tail.decode("utf-8", "replace").splitlines()[-8:]
+    return "fail", [{"where": c["run"], "text": "exit %d" % proc.returncode}] + [{"where": c["run"], "text": esc(ln)} for ln in lines]
 
 
 # ---------------------------------------------------------------------------------------------------------------------------- the library
@@ -1073,9 +1122,9 @@ def cmd_check(args):
             validate(spec, spec_root, spec_root, "", bad)
         results.append({"name": "schema", "source": "schema", "builtin": None, "gate": True, "result": "fail" if bad else "pass", "measure": None,
                         "findings": [{"where": esc(w) or "the spec", "text": t} for w, t in bad[:MAX_FINDINGS]]})
-        prefix, nonet = (None, None)
+        prefix, why_not = (None, None)
         if any("run" in c for c in m["evidence"]["checks"]) and not bad:
-            prefix, nonet = no_network()
+            prefix, why_not = exec_runner()
         spec_copy = os.path.join(work, m["produce"]["spec"])
         with open(spec_copy, "wb") as f:
             f.write(raw)
@@ -1091,7 +1140,7 @@ def cmd_check(args):
                 else:
                     row["result"], row["findings"] = run_exec(c, copy, spec_copy, work, prefix)
                     if prefix is None:
-                        row["findings"] = [{"where": c["run"], "text": "not run: %s; an executable check runs with no network or not at all" % nonet}]
+                        row["findings"] = [{"where": c["run"], "text": "not run: %s" % why_not}]
             else:
                 row["result"], row["measure"], row["findings"] = run_builtin(c, spec)
             if not row["gate"] and row["result"] == "fail":

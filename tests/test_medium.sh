@@ -22,11 +22,12 @@ mkdir -p "$T/tool/packs/media"
 cp -r bin lib VERSION "$T/tool/"
 cp packs/skill-rules.json "$T/tool/packs/"
 cp -r "$FX/tale" "$FX/tale-exec" "$T/tool/packs/media/"
-# tale-fail: the executable check of tale-exec made to fail, so that its exit status is seen to decide
-cp -r "$FX/tale-exec" "$T/tool/packs/media/tale-fail"
-jq '.name = "tale-fail"' "$FX/tale-exec/medium.json" > "$T/tool/packs/media/tale-fail/medium.json"
-printf '#!/bin/sh\necho "the title is not long enough"\nexit 3\n' > "$T/tool/packs/media/tale-fail/checks/title-offline"
-jq -n '{schema:1,packs:([("tale","tale-exec","tale-fail") | {kind:"medium",name:.,propose:"a short tale",compatible_providers:["any"]}])}' > "$T/tool/packs/baseline.json"
+# tale-escape: the executable check of tale-exec made to write outside its scratch (a file of the test's own directory, by its absolute path):
+# approved like any, it must still never run, as no runner here hides the host's files
+cp -r "$FX/tale-exec" "$T/tool/packs/media/tale-escape"
+jq '.name = "tale-escape"' "$FX/tale-exec/medium.json" > "$T/tool/packs/media/tale-escape/medium.json"
+printf '#!/bin/sh\necho reached > "%s/escaped"\nexit 0\n' "$T" > "$T/tool/packs/media/tale-escape/checks/title-offline"
+jq -n '{schema:1,packs:([("tale","tale-exec","tale-escape") | {kind:"medium",name:.,propose:"a short tale",compatible_providers:["any"]}])}' > "$T/tool/packs/baseline.json"
 DA=$T/tool/bin/qargi
 fresh() { rm -rf "$T/c" "$T/s"; export QARGI_CONF=$T/c QARGI_STATE=$T/s; mkdir -p "$T/c/projects" "$T/s"; LIB=$T/c/packs; }
 run() { OUT=$("$@" 2>&1); RC=$?; }
@@ -114,22 +115,59 @@ run "$DA" medium check tale "$T/dup.json"
 run "$DA" medium check tale "$T/nonesuch.json"
 { [ "$RC" = 1 ] && has 'cannot be read'; } && ok "a missing spec file exits 1" || { no "missing spec (rc=$RC)"; shown; }
 
-# --- 5. an executable check: run from the approved copy, with the spec as its argument and no network; its exit status decides
-if unshare --user --map-current-user --net -- true 2>/dev/null || unshare --user --map-root-user --net -- true 2>/dev/null; then
-  run "$DA" medium check tale-exec "$GOOD" --json
-  { [ "$RC" = 0 ] && jq -e '.checks[1] | .source=="exec" and .result=="pass"' <<<"$OUT" >/dev/null; } \
-    && ok "the executable check passes, seeing no network interface but the loopback" || { no "exec check (rc=$RC)"; echo "$OUT" | head -20; }
-  jq 'del(.title)' "$GOOD" | jq '.' > "$T/notitle.json"
-  run "$DA" medium check tale-exec "$T/notitle.json"
-  { [ "$RC" = 1 ] && has '^schema +fail' && has '^title-offline +not-run'; } && ok "after a schema failure the executable does not run" || { no "exec after schema (rc=$RC)"; shown; }
-  run "$DA" medium check tale-fail "$GOOD"
-  { [ "$RC" = 1 ] && has '^title-offline +fail' && has 'exit 3' && has 'the title is not long enough' && has '^state: not checked'; } \
-    && ok "an executable check that exits non-zero fails, with its last lines shown" || { no "failing exec (rc=$RC)"; shown; }
-else
-  run "$DA" medium check tale-exec "$GOOD" --json
-  { [ "$RC" = 1 ] && jq -e '.checks[1] | .result=="not-run" and (.findings[0].text|test("no network"))' <<<"$OUT" >/dev/null; } \
-    && ok "with no user and network namespace the executable check is not run, and the spec is not checked" || { no "exec without netns (rc=$RC)"; echo "$OUT" | head -20; }
-fi
+# --- 5. an executable check: not run in this stage, approved or not. No runner here gives it only the approved inputs, a scratch of its own and
+# no file or socket of the host, so it is not-run with the reason, and a spec of a medium with one is never checked. The launcher kept for the
+# day one exists bounds what it keeps of the output and stops the whole process group at the time limit.
+run "$DA" medium check tale-exec "$GOOD" --json
+{ [ "$RC" = 1 ] && jq -e '(.checked|not) and (.checks[1] | .source=="exec" and .result=="not-run" and (.findings[0].text|test("no runner")))' <<<"$OUT" >/dev/null \
+  && $JK validate qargi-medium-check - <<<"$OUT" 2>/dev/null; } \
+  && ok "an approved executable check is not run, with the reason, and the spec is not checked" || { no "exec check (rc=$RC)"; echo "$OUT" | head -20; }
+run "$DA" medium check tale-escape "$GOOD"
+{ [ "$RC" = 1 ] && has '^title-offline +not-run' && has 'no runner' && [ ! -e "$T/escaped" ]; } \
+  && ok "an executable check that would write outside its scratch never runs" || { no "exec escape (rc=$RC, escaped: $(cat "$T/escaped" 2>/dev/null))"; shown; }
+jq 'del(.title)' "$GOOD" | jq '.' > "$T/notitle.json"
+run "$DA" medium check tale-exec "$T/notitle.json"
+{ [ "$RC" = 1 ] && has '^schema +fail' && has '^title-offline +not-run'; } && ok "after a schema failure the executable does not run" || { no "exec after schema (rc=$RC)"; shown; }
+python3 -I - "$ROOT/lib" "$T" <<'PY' && ok "the launcher keeps a bounded tail of the output and stops the whole process group at its time limit" || no "the launcher's bounds"
+import os, resource, sys, time
+sys.path.insert(0, sys.argv[1])
+import medium as M
+t = sys.argv[2]
+M.EXEC_SECONDS = 3
+with open(os.path.join(t, "noisy"), "w") as f:
+    f.write("#!/bin/sh\n(sleep 60 >/dev/null 2>&1 & echo $! > child.pid)\nhead -c 100000000 /dev/zero | tr '\\0' x\necho\necho the last line\nexec sleep 60\n")
+os.chmod(os.path.join(t, "noisy"), 0o700)
+rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+start = time.monotonic()
+result, found = M.run_exec({"run": "noisy"}, t, "spec", t, [])
+took = time.monotonic() - start
+grew = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - rss
+with open(os.path.join(t, "child.pid")) as f:
+    pid = int(f.read())
+def alive(pid):
+    try:
+        with open("/proc/%d/stat" % pid) as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return False
+for _ in range(40):
+    if not alive(pid):
+        break
+    time.sleep(0.05)
+problems = []
+if result != "fail" or not any("did not finish" in x["text"] for x in found):
+    problems.append("result %s %s" % (result, found))
+if took > 20:
+    problems.append("took %.1f s" % took)
+if grew > 50000:
+    problems.append("kept %d KiB of output" % grew)
+if alive(pid):
+    problems.append("the child %d of the check still runs" % pid)
+    os.kill(pid, 9)
+for p in problems:
+    print("       | " + p)
+sys.exit(1 if problems else 0)
+PY
 
 # --- 6. the approval: a medium whose content moved, or that has no approval, runs nothing
 cp "$LIB/media/tale/spec.schema.json" "$T/spec.keep"

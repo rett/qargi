@@ -2595,9 +2595,10 @@ COMMANDS["medium"] = {
                             "files included), else the refusal medium-unapproved and nothing runs; a pack that breaks a rule of the format is the refusal medium-invalid. "
                             "Then the spec is checked against the medium's spec.schema.json (the check schema, always first) and, when it matches, each check "
                             "medium.json declares, in order: a built-in one (count, words, derived-text, reading-level, names-consistent, plain-text, with its parameters "
-                            "from medium.json) or an executable of the pack's checks/ directory that the approval names, run from the copy with the spec file as its one "
-                            "argument, a minimal environment and no network (a user and network namespace of its own; where none can be made it is not run, and the "
-                            "spec is not checked), for at most 60 seconds: its exit status decides. A check that gates passes or fails; one that does not reports. "
+                            "from medium.json) or an executable of the pack's checks/ directory that the approval names. An executable check is not run in this "
+                            "stage (not-run, with the reason), so the spec of a medium with one is not checked: no network is not enough, as it would still read "
+                            "and write the host's files and sockets with your permissions, and no runner here gives it only the approved inputs, a scratch of its "
+                            "own and nothing else of the host. A check that gates passes or fails; one that does not reports. "
                             "The last line says checked when every check that gates passed, else not checked, then judged: no and accepted: no. Exit 0 when the "
                             "spec is checked, 1 when it is not or the pack is refused, 2 on a usage error. It writes nothing but its temporary directory, which it removes. "
                             + MEDIUM_STATES),
