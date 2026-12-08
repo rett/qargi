@@ -1,0 +1,22 @@
+{
+ "purpose": "Output media beside code: medium packs, book spec, judges, generator packs, lead-side render with unit caps, review page (storybook pilot, stages 1-4)",
+ "started": "2026-12-08T06:46:03Z",
+ "goal": "Output media beside code: medium packs, book spec, judges, generator packs, lead-side render with unit caps, review page (storybook pilot, stages 1-4)",
+ "plan": "",
+ "note": "",
+ "status": "active",
+ "lead": {
+  "id": "d58d54383df2ace617bc21e9ee9b73f8",
+  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
+  "since": "2026-12-08T06:46:03Z",
+  "worktree": "2cdb56d93550c225"
+ },
+ "renewed_at": "2026-12-08T06:46:03Z",
+ "finished_at": null,
+ "updated_by": "d58d54383df2ace617bc21e9ee9b73f8",
+ "record": 2,
+ "rev": 1,
+ "updated_at": "2026-12-08T06:46:03Z",
+ "feature": "media",
+ "project": "qargi"
+}
