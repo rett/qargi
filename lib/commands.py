@@ -2648,12 +2648,15 @@ COMMANDS["medium"] = {
                             "works: the order comes from a seed that is an HMAC of a nonce under the lead's salt (STATE/media/judge/salt, mode 600), and the "
                             "pending file (STATE/media/judge/pending, named by an HMAC of the run's path) keeps the pins, the nonce, the candidate's text and a "
                             "commitment to the key; judge-record rebuilds the key and records only when it matches. A process of the lead's user can still read "
-                            "the salt and the pack's anchors: see media.md. It prints RUN, the pins, how to start the run and then "
-                            "qargi medium judge-record RUN. A judge is advice: it may block an item and never accepts one. A member's run is refused (exit 2)."),
+                            "the salt and the pack's anchors: see media.md. It prints RUN, the pins, how to start the run and then qargi local verify RUN "
+                            "(the report counts only once verify saved it) and qargi medium judge-record RUN. A judge is advice: it may block an item and never accepts one. A member's run is refused (exit 2)."),
                       examples=["qargi medium judge storybook book.json --rubric age-fit-continuity --scratch ~/.cache/qargi-runs"]),
         "judge-record": verb("Record a judge's answer: validate it against the closed schema and append it to the lead's judge log (the lead's)", [("RUN", "dir")],
                              [opt("--json", "print the record, one document of kind qargi-medium-judge (qargi help json qargi-medium-judge), and nothing else on standard output")],
-                             desc=("Reads RUN/out/report.md and takes its one fenced block marked json. The answer is refused (medium-judge-answer, exit 1, nothing "
+                             desc=("RUN must be the run medium judge prepared for the brief (its lifecycle identity, prepared request and registry line as judge "
+                                   "pinned them), a read-only review of the pinned profile that a qargi local verify passed; the report is the one that verify "
+                                   "saved of the run's output, never a file at RUN/out/report.md, and anything else records nothing. It takes the report's one "
+                                   "fenced block marked json. The answer is refused (medium-judge-answer, exit 1, nothing "
                                    "recorded) when there is no such block, or any other fenced block (of backticks or tildes, of any length), when it is not one "
                                    "strict JSON document, when it has a field outside the "
                                    "schema or misses one, when an item of the brief is missing or answered twice, when a score is off the scale, when a verdict does "

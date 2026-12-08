@@ -13,7 +13,9 @@ The verbs judge, judge-record and judged of `qargi medium` (lib/medium.py hands 
         how to start and record it.
   medium.py judge-record RUN [--json]
         the lead's: rebuilds the key of the brief from the pending file, the salt and a private copy of the pinned pack (refused unless it matches the
-        commitment), reads RUN/out/report.md, takes its one fenced block, marked json (any other fenced block, of backticks or tildes, is refused),
+        commitment), checks that RUN is the run prepared for the brief (its lifecycle identity, prepared request and registry line as judge pinned
+        them, a read-only review of the pinned profile, a passing qargi local verify), reads the report.md that verify saved of the run's output (never
+        RUN/out/report.md), takes its one fenced block, marked json (any other fenced block, of backticks or tildes, is refused),
         refuses it (medium-judge-answer) when it is outside the closed schema or
         quotes text that is not in its item, and appends one record (kind qargi-medium-judge) to STATE/media/judge/judged.jsonl: the result is
         `judged` pass or block when every anchor got its expected verdict, else uncalibrated (the candidate's score counts for nothing).
@@ -410,6 +412,59 @@ def registry_line(run):
     return out
 
 
+BOUND_FIELDS = ("lifecycle", "run", "slug", "ability", "profile", "base", "started", "class", "project", "runtime", "model", "repo", "url")
+
+
+def binding_of(run):
+    """What binds a judge's record to the run prepared for it, read from the lead's own records (never the run directory's): the run's lifecycle
+    identity (unique to one prepare), the sha256 of its prepared request (null for a run without one), the sha256 of the fields of its registry line
+    that prepare writes and nothing later changes, and its class, role and profile. Raises the lifecycle's refusal (attempts.Refuse) or OSError."""
+    import attempts as A
+    st = A.Store(run)
+    row = st.authority()
+    prepared = st.show()["prepared"]
+
+    def digest(doc):
+        return hashlib.sha256(json.dumps(doc, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
+    return {"identity": prepared["identity"], "request_sha256": digest(prepared.get("request")),
+            "registry_sha256": digest({k: row.get(k) for k in BOUND_FIELDS}),
+            "class": row.get("class"), "ability": row.get("ability"), "profile": row.get("profile") or None}
+
+
+def collected_report(run):
+    """(the report of the run's current saved generation, None) or (None, the reason): the report a passing `qargi local verify` saved into the
+    lead's state, read under the run's lifecycle lock, never RUN/out/report.md, which the run can still write."""
+    import fcntl
+    import attempts as A
+    st = A.Store(run)
+    try:
+        os.fstat(7)
+        held = True                                       # a caller that holds the run's lock passes it on fd 7, as lib.sh lc_lock does
+    except OSError:
+        held = False
+    try:
+        if not held:
+            f = st.open_lock()
+            os.dup2(f, 7)
+            os.close(f)
+            try:
+                fcntl.flock(7, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return None, "its lifecycle is busy (a verify, a run or a clean of it is going on); record again when that ends"
+        saved = st.saved_copy()
+        return read_small(os.path.join(saved, "out", "report.md"), MAX_REPORT, "the report"), None
+    except (A.Refuse, FileNotFoundError):
+        return None, "no passing qargi local verify %s has saved its output: the report counts only from there" % run
+    except OSError as e:
+        return None, "the report of its saved generation cannot be read (%s)" % (e.strerror or e)
+    finally:
+        if not held:
+            try:
+                os.close(7)
+            except OSError:
+                pass
+
+
 def family(runtime):
     import history as H
     return H.vendor_of(runtime)
@@ -545,6 +600,12 @@ def cmd_judge(args):
             return 1
         run = os.path.realpath(run)
         reg = registry_line(run)
+        try:
+            bound = binding_of(run)
+        except Exception as e:  # noqa: BLE001  the lifecycle's refusal, or a record it cannot read: the run is not one a record can bind to
+            say("%s: the lead's record of the prepared run %s cannot be read (%s); it cannot be recorded: remove it with qargi local clean %s --discard"
+                % (verb, run, str(e)[:300], run))
+            return 1
         runtime = reg.get("runtime") if isinstance(reg.get("runtime"), str) else own_runtime(answers)
         model = kv.get("MODEL") or (reg.get("model") if isinstance(reg.get("model"), str) else None)
         producer = opts.get("--producer")
@@ -559,7 +620,7 @@ def cmd_judge(args):
                          "model_requested": model if model and model != "-" else None},
                "producer": {"runtime": producer, "family": family(producer)} if producer else None,
                "nonce": nonce, "commitment": commitment(salt, seed, entries), "candidate_text": raw.decode("utf-8"),
-               "brief_sha256": hashlib.sha256(brief.encode("utf-8")).hexdigest()}
+               "brief_sha256": hashlib.sha256(brief.encode("utf-8")).hexdigest(), "binding": bound}
         try:
             write_private(pending_path(run, salt), json.dumps(key, indent=1, sort_keys=True, ensure_ascii=False) + "\n")
         except OSError as e:
@@ -573,6 +634,7 @@ def cmd_judge(args):
         print(M.esc("judge: profile %s, runtime %s, model %s; a read-only review run of project %s from %s; DONE %s"
                     % (key["judge"]["profile"] or "-", runtime or "unknown", key["judge"]["model_requested"] or "unknown", project, base, DONE)))
         print("start: qargi local run %s (a command runtime), or hand %s/task.md to the judge as for any review run" % (run, run))
+        print("then: qargi local verify %s (it saves the run's output: the report counts only from there)" % run)
         print("then: qargi medium judge-record %s" % run)
         return 0
     finally:
@@ -794,11 +856,28 @@ def cmd_record(args):
     if why:
         say("%s: the key of the brief of %s cannot be rebuilt: %s; nothing was recorded" % (verb, run, why))
         return 1
+    # the run is the one prepared for this brief, a read-only review of the pinned profile, and its report is the output local verify saved
     try:
-        report = read_small(os.path.join(run, "out", "report.md"), MAX_REPORT, "the report")
-    except OSError as e:
-        say("%s: the report of %s cannot be read (%s): the judge has not answered yet, or answered elsewhere; nothing was recorded"
-            % (verb, run, e.strerror or e))
+        bound = binding_of(run)
+    except Exception as e:  # noqa: BLE001  the lifecycle's refusal, or a record it cannot read
+        say("%s: the lead's record of the run %s cannot be read (%s); nothing was recorded" % (verb, run, str(e)[:300]))
+        return 1
+    want = pend.get("binding") if isinstance(pend.get("binding"), dict) else {}
+    why = None
+    if bound["class"] != "read-only" or bound["ability"] != "review":
+        why = "it is not a read-only review run"
+    elif bound["profile"] != want.get("profile"):
+        why = "its profile is not the judge's recorded profile"
+    elif any(bound[k] != want.get(k) for k in ("identity", "request_sha256", "registry_sha256")):
+        why = "the lead's records of it (its lifecycle identity, its prepared request or its registry line) are not the ones of the run the judge was prepared on"
+    elif not (registry_line(run) or {}).get("verified"):
+        why = "no qargi local verify %s has passed: its report counts only once one has" % run
+    if why:
+        say("%s: the run %s is not the judge's run as it was prepared: %s; nothing was recorded" % (verb, run, why))
+        return 1
+    report, why = collected_report(run)
+    if why:
+        say("%s: the report of %s is not the run's collected output: %s; nothing was recorded" % (verb, run, why))
         return 1
     try:
         answers = closed(extract(report), key)
