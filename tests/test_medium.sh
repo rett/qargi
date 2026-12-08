@@ -129,6 +129,25 @@ mkfifo "$T/pipe.json"
 run timeout 20 "$DA" medium check tale "$T/pipe.json"
 { [ "$RC" = 1 ] && has 'cannot be read \(not a regular file'; } && ok "a spec that is a pipe is refused without blocking" || { no "pipe spec (rc=$RC)"; shown; }
 (cd "$FX" && run "$DA" medium check tale tale-good.json && [ "$RC" = 0 ]) && ok "a spec named by a relative path is read from the current directory" || no "relative spec"
+# The built-ins on specs no fixture pack has, called in memory: (name, check, spec, the result it must give, the places its findings name).
+builtin_case() { python3 -I - "$ROOT/lib" "$1" "$2" "$3" "$4" "$5" <<'PY'
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import medium as M
+what, check, spec, want, wheres = sys.argv[2], json.loads(sys.argv[3]), json.loads(sys.argv[4]), sys.argv[5], json.loads(sys.argv[6])
+result, _, found = M.run_builtin(check, spec)
+got = sorted(f["where"] for f in found)
+if result != want or got != sorted(wheres):
+    print("       | %s: %s %s, want %s %s" % (what, result, got, want, sorted(wheres)))
+    sys.exit(1)
+PY
+}
+bcase() { builtin_case "$@" && ok "built in: $1" || no "built in: $1"; }
+bcase "count covers every array a path selects, not the first alone" '{"builtin":"count","params":{"path":"groups[].items","min":1,"max":3}}' \
+  '{"groups":[{"items":[1]},{"items":[]},{"items":[1,2,3,4]}]}' fail '["groups[1].items","groups[2].items"]'
+bcase "count passes when every selected array is within its bounds" '{"builtin":"count","params":{"path":"groups[].items","min":1,"max":3}}' \
+  '{"groups":[{"items":[1]},{"items":[1,2]}]}' pass '[]'
+bcase "count of a path the spec does not have counts none" '{"builtin":"count","params":{"path":"pages","min":1,"max":3}}' '{}' fail '["pages"]'
 
 # --- 5. an executable check: not run in this stage, approved or not. No runner here gives it only the approved inputs, a scratch of its own and
 # no file or socket of the host, so it is not-run with the reason, and a spec of a medium with one is never checked. The launcher kept for the

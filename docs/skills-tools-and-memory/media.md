@@ -72,7 +72,7 @@ The built-in checks take their parameters from `medium.json`:
 
 | Built-in | Parameters | Passes when |
 |---|---|---|
-| `count` | `path` (an array), `min`, `max` | the array has `min` to `max` items |
+| `count` | `path` (an array), `min`, `max` | every array the path selects (`groups[].items` selects one per group) has `min` to `max` items; a path the spec does not have counts as no items |
 | `words` | `path` (text), `min`, `max` | each text has `min` to `max` words |
 | `derived-text` | `items` (an array of objects), `field`, `from`, `rule` | the `field` of each item is derived from its `from` by the rule: `equal` (the same characters), `normalized` (the same words, ignoring case and punctuation) or `words-of` (only words of `from`, in its order) |
 | `reading-level` | `path` (text), `formula` (`flesch-kincaid-grade`), optional `min` and `max` | reports the grade of all the texts together, an estimate for English text; it gates only when the check says `"gate": true` and gives bounds |

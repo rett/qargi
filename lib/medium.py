@@ -748,11 +748,11 @@ def run_builtin(c, spec):
     b, p = c["builtin"], c.get("params") or {}
     f = []
     if b == "count":
-        vals = path_values(spec, p["path"])
-        n = len(vals[0][1]) if vals and isinstance(vals[0][1], list) else 0
-        if not p["min"] <= n <= p["max"]:
-            f.append({"where": p["path"], "text": "%d items, outside %d to %d" % (n, p["min"], p["max"])})
-        return ("fail" if f else "pass"), None, f
+        for where, v in path_values(spec, p["path"]) or [(p["path"], [])]:   # every array the path selects; none selected counts as no items
+            n = len(v) if isinstance(v, list) else 0
+            if not p["min"] <= n <= p["max"]:
+                f.append({"where": where, "text": "%d items, outside %d to %d" % (n, p["min"], p["max"])})
+        return ("fail" if f else "pass"), None, f[:MAX_FINDINGS]
     if b == "words":
         for where, v in path_values(spec, p["path"]):
             n = len(words(v)) if isinstance(v, str) else 0
