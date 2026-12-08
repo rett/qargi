@@ -170,6 +170,9 @@ run "$DA" medium check tale-exec "$GOOD" --json
 run "$DA" medium check tale-escape "$GOOD"
 { [ "$RC" = 1 ] && has '^title-offline +not-run' && has 'no runner' && [ ! -e "$T/escaped" ]; } \
   && ok "an executable check that would write outside its scratch never runs" || { no "exec escape (rc=$RC, escaped: $(cat "$T/escaped" 2>/dev/null))"; shown; }
+run "$DA" medium show tale-exec
+{ [ "$RC" = 0 ] && has '^  title-offline +gate +executable checks/title-offline, not run in this stage' && ! has 'run with no network'; } \
+  && ok "medium show says an executable check is not run" || { no "show exec (rc=$RC)"; shown; }
 jq 'del(.title)' "$GOOD" | jq '.' > "$T/notitle.json"
 run "$DA" medium check tale-exec "$T/notitle.json"
 { [ "$RC" = 1 ] && has '^schema +fail' && has '^title-offline +not-run'; } && ok "after a schema failure the executable does not run" || { no "exec after schema (rc=$RC)"; shown; }

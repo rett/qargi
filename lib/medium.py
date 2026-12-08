@@ -1063,7 +1063,7 @@ def finding_line(head, f):
 
 def describe_check(c):
     if "run" in c:
-        return "executable %s, run with no network; its exit status decides" % c["run"]
+        return "executable %s, not run in this stage (no runner hides the host from it), so the spec is not checked" % c["run"]
     p = c.get("params") or {}
     b = c["builtin"]
     if b == "count":
