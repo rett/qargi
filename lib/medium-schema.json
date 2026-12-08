@@ -1,0 +1,139 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "qargi-medium-1",
+  "title": "medium.json: the declaration of a qargi medium pack, schema 1",
+  "description": "A medium pack says how one kind of output beside code is produced, which evidence it needs and how the owner sees it. It is a directory in the pack library (QARGI_CONF/packs/media/NAME/), approved by content hash like a skill. lib/medium.py validates medium.json against this schema with a stdlib subset of JSON Schema (type, enum, const, pattern, required, properties, additionalProperties, items, minItems, maxItems, uniqueItems, minLength, maxLength, minimum, maximum and a local $ref) and then checks what a schema cannot say: no key anywhere looks like a credential, a cap or an acceptance the pack gives itself; mode render needs generator_needs and mode patch has none; every check names a known built-in or an executable under checks/, and every executable is a declared check; every judge has a rubric with a rubric, a judge prompt and anchors of both verdicts that the spec schema accepts; every path of the egress, review and check parameters names a field of the spec schema. Unknown fields are refused at every level.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "name", "version", "description", "media_types", "produce", "evidence", "review", "acceptance", "egress", "rights"],
+  "properties": {
+    "schema": {"const": 1},
+    "name": {"$ref": "#/$defs/name"},
+    "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+    "description": {"type": "string", "minLength": 1, "maxLength": 400},
+    "media_types": {"type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z]+/[a-z0-9][a-z0-9.+-]{0,60}$"}},
+    "produce": {"$ref": "#/$defs/produce"},
+    "generator_needs": {"$ref": "#/$defs/generator_needs"},
+    "evidence": {"$ref": "#/$defs/evidence"},
+    "review": {"$ref": "#/$defs/review"},
+    "acceptance": {"$ref": "#/$defs/acceptance"},
+    "egress": {"$ref": "#/$defs/egress"},
+    "rights": {"$ref": "#/$defs/rights"}
+  },
+  "$defs": {
+    "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,40}$"},
+    "path": {"type": "string", "pattern": "^[a-z_][a-z0-9_]*(\\[\\])?(\\.[a-z_][a-z0-9_]*(\\[\\])?)*$", "description": "A field of the spec: names joined by dots, [] after a name for each item of its array (pages[].text)."},
+    "date": {"type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+    "produce": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "modality", "requires_skills", "roles", "spec"],
+      "properties": {
+        "mode": {"enum": ["patch", "render"], "description": "patch: the output is text that goes through the patch chain unchanged; render: a spec is rendered on the lead's side (a later stage)."},
+        "modality": {"enum": ["text", "image", "audio"]},
+        "requires_skills": {"type": "array", "maxItems": 16, "uniqueItems": true, "items": {"$ref": "#/$defs/name"}},
+        "roles": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["build", "write", "review", "test"]}},
+        "spec": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,60}\\.json$", "description": "The file name of the production spec a member writes (book.json)."}
+      }
+    },
+    "generator_needs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["modality", "unit", "constraints"],
+      "properties": {
+        "modality": {"enum": ["text", "image", "audio"]},
+        "unit": {"enum": ["calls", "images", "characters", "seconds"]},
+        "constraints": {"type": "object", "additionalProperties": {"type": ["string", "integer", "boolean"]}}
+      }
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": {"$ref": "#/$defs/name"},
+        "builtin": {"enum": ["count", "words", "derived-text", "reading-level", "names-consistent", "plain-text"]},
+        "run": {"type": "string", "pattern": "^checks/[a-z0-9][a-z0-9._-]{0,60}$"},
+        "params": {"type": "object"},
+        "gate": {"type": "boolean"},
+        "about": {"type": "string", "maxLength": 300}
+      }
+    },
+    "judge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rubric", "scale", "anchors_pass_rate", "independence", "blocks_below"],
+      "properties": {
+        "rubric": {"$ref": "#/$defs/name"},
+        "scale": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer", "minimum": 0, "maximum": 100}},
+        "anchors_pass_rate": {"type": "integer", "minimum": 1, "maximum": 100, "description": "The share of anchors, in percent, the judge must give their expected verdict before its scores count."},
+        "independence": {"enum": ["different-family", "different-family-or-recorded"]},
+        "blocks_below": {"type": "integer", "minimum": 0, "maximum": 100, "description": "A score below this keeps the item from the owner. A judge can block an item, never accept it."}
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hashes", "checks", "provenance", "previews", "judges"],
+      "properties": {
+        "hashes": {"const": "sha256"},
+        "checks": {"type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/check"}},
+        "provenance": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["embedded", "sidecar", "signature"],
+          "properties": {
+            "embedded": {"enum": ["preserve", "none"]},
+            "sidecar": {"enum": ["required", "none"]},
+            "signature": {"enum": ["off", "ssh"]}
+          }
+        },
+        "previews": {"type": "array", "maxItems": 8, "items": {
+          "type": "object", "additionalProperties": false, "required": ["name", "from"],
+          "properties": {"name": {"$ref": "#/$defs/name"}, "from": {"$ref": "#/$defs/path"}}
+        }},
+        "judges": {"type": "array", "maxItems": 8, "items": {"$ref": "#/$defs/judge"}}
+      }
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fields", "decisions", "template"],
+      "properties": {
+        "fields": {"type": "array", "minItems": 1, "maxItems": 32, "uniqueItems": true, "items": {"$ref": "#/$defs/path"}},
+        "decisions": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["accept", "reject", "redo"]}},
+        "template": {"const": "review/template"}
+      }
+    },
+    "acceptance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["by", "grain", "requires"],
+      "properties": {
+        "by": {"const": "owner", "description": "Acceptance is always the owner's decision; a pack cannot give it to anyone or anything else."},
+        "grain": {"enum": ["single", "set"]},
+        "requires": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["checked", "judged"]}, "description": "The states an item must reach before the owner is asked."}
+      }
+    },
+    "egress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["allowed", "everything_else"],
+      "properties": {
+        "allowed": {"type": "array", "maxItems": 16, "uniqueItems": true, "items": {"$ref": "#/$defs/path"}, "description": "The spec fields that may leave the machine in a later stage, and nothing else."},
+        "everything_else": {"const": "stays"}
+      }
+    },
+    "rights": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["terms_ref", "terms_date", "record", "consent_required_for"],
+      "properties": {
+        "terms_ref": {"type": ["string", "null"], "maxLength": 300},
+        "terms_date": {"$ref": "#/$defs/date"},
+        "record": {"type": "array", "uniqueItems": true, "items": {"enum": ["terms_ref", "terms_date", "generator", "model", "consent_ref"]}},
+        "consent_required_for": {"type": "array", "uniqueItems": true, "items": {"enum": ["voice-reference", "likeness"]}}
+      }
+    }
+  }
+}

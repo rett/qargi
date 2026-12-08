@@ -147,7 +147,7 @@ TAG_NOTE = ("When the tag VERSION exists it also warns about a tag that has no G
 HOTFIX_OPT = opt("--hotfix", "a hotfix: branch from master, finish into master and the open release branch (or develop)")
 
 GROUPS = [
-    ("Set up", ["project", "methodology", "cloud", "agent", "role", "provider", "provision", "env", "doctor", "instances", "skill", "tool", "packs", "discover", "capability"]),
+    ("Set up", ["project", "methodology", "cloud", "agent", "role", "provider", "provision", "env", "doctor", "instances", "skill", "tool", "packs", "medium", "discover", "capability"]),
     ("Run a task", ["feature", "marshal", "release", "branch", "changelog", "upstream", "backlog", "flow", "history", "suite", "campaign", "ref", "start", "send", "status", "report", "noticed", "plan", "watch", "collect", "stop", "close", "mark", "track", "local", "supervise"]),
     ("Review and apply", ["review", "team"]),
     ("Memory", ["memory", "canon"]),
@@ -2568,6 +2568,52 @@ TOOL_VERBS["lint"] = verb("Review one tool pack file; with --draft also the rule
     examples=["qargi tool lint .qargi-drafts/tools/NAME.tool.json --draft"])
 COMMANDS["tool"]["verbs"] = TOOL_VERBS
 
+MEDIUM_STATES = ("An item of a medium reaches three states, which are never merged: checked (a mechanical check ran and its exit status decided), judged (a pinned judge "
+                 "scored it against a pinned rubric; a judge may block an item, never accept it) and accepted (your own decision). This stage has checks only: "
+                 "no judge runs and no verb records an acceptance. The word a lead's re-run of a code check earns is not used for a medium.")
+COMMANDS["medium"] = {
+    "summary": "Read the medium packs: output beside code, its spec and its mechanical checks",
+    "desc": ("A medium pack describes one kind of output beside code as data: how it is produced "
+             "(mode patch: the text goes through the patch chain unchanged), the shape of the production spec a member writes (spec.schema.json), the checks "
+             "that decide it mechanically, the judges and their rubrics with anchors (data only in this stage), how you review it, that acceptance is yours, "
+             "what may leave the machine (egress) and its rights fields. A medium is a directory in the pack library (packs/media/NAME), approved by content "
+             "hash like a skill; it comes in through qargi packs seed (import, seal and link of a medium are a later stage). A pack never holds a credential, "
+             "never sets its own cap and never accepts its own output: the validator refuses a key that looks like any of them. " + MEDIUM_STATES + " "
+             "Every verb here reads and changes nothing, so a member and a coordinator may run them; any other medium verb is refused by a member's guard. "
+             "The format is docs/skills-tools-and-memory/media.md."),
+    "scripts": ["medium.py"],
+    "verbs": {
+        "list": verb("List the medium packs of the library: name, version, mode, approval and description (read only)", [],
+                     desc="One line per medium of QARGI_CONF/packs/media. The approval is approved, drift (the content is not the approved content) or unapproved."),
+        "show": verb("Show one medium pack: what it produces, its checks, judges, review, acceptance, egress, rights and approval (read only)", [("NAME", "none")],
+                     desc=("Each check is shown with whether it gates or only reports (a reading level reports unless the pack declares bounds and gate). The judges "
+                           "are shown with their scale, the score below which an item is blocked and the count of anchors of each verdict; no judge runs in this stage. "
+                           "When the pack breaks a rule of the format each finding is printed as an invalid line and the exit status is 1.")),
+        "check": verb("Check a spec file against a medium: its schema, then the medium's mechanical checks (read only)", [("NAME", "none"), ("SPEC_FILE", "file")],
+                      [opt("--json", "print one document of kind qargi-medium-check (qargi help json qargi-medium-check) and nothing else on standard output; the exit status is the same")],
+                      desc=("The pack is copied into a private temporary directory and the copy must match the pack's approval (its content hash, the executable "
+                            "files included), else the refusal medium-unapproved and nothing runs; a pack that breaks a rule of the format is the refusal medium-invalid. "
+                            "Then the spec is checked against the medium's spec.schema.json (the check schema, always first) and, when it matches, each check "
+                            "medium.json declares, in order: a built-in one (count, words, derived-text, reading-level, names-consistent, plain-text, with its parameters "
+                            "from medium.json) or an executable of the pack's checks/ directory that the approval names, run from the copy with the spec file as its one "
+                            "argument, a minimal environment and no network (a user and network namespace of its own; where none can be made it is not run, and the "
+                            "spec is not checked), for at most 60 seconds: its exit status decides. A check that gates passes or fails; one that does not reports. "
+                            "The last line says checked when every check that gates passed, else not checked, then judged: no and accepted: no. Exit 0 when the "
+                            "spec is checked, 1 when it is not or the pack is refused, 2 on a usage error. It writes nothing but its temporary directory, which it removes. "
+                            + MEDIUM_STATES),
+                      examples=["qargi medium check storybook book.json", "qargi medium check storybook book.json --json"]),
+        "lint": verb("Check one medium pack directory against the format (read only)", [("DIR", "dir")],
+                     [opt("--name", "the pack name the directory is meant to have (default: its base name); medium.json's name must equal it", "NAME")],
+                     desc=("The one validator of the format: medium.json against lib/medium-schema.json (unknown fields are refused at every level), no key that "
+                           "names a credential, a cap or an acceptance the pack gives itself, mode render with generator_needs and mode patch without, spec.schema.json "
+                           "in the schema subset the validator reads, each check built in with valid parameters or an executable under checks/, every executable a "
+                           "declared check, each judge with a rubric, a judge prompt and anchors of both verdicts the spec schema accepts, a plain-text review template, "
+                           "and no control or bidi character in any text. It prints FAIL FILE [RULE] text per finding, then medium lint: ok or fail, and the "
+                           "refusal medium-invalid for the first finding (exit 1). It reads the one directory and changes nothing."),
+                     examples=["qargi medium lint DIR"]),
+    },
+}
+
 # The coordinator label (QARGI_ACTOR): a session that carries a valid one is of coordinator class. It may run the verbs listed here and no other: a
 # verb that is not listed is the lead's, and so is every verb added later until it is listed (tests/test_gates.py, ActorVerbTable, checks that each name here is a
 # verb, and lists what is allowed). The label is attribution, not an identity: it grants nothing, it only narrows (lib/help.py actor_gate decides, once, in
@@ -2583,7 +2629,7 @@ for _area, _names, _words in (
     ("project", "", "template show list validate profile"), ("agent", "", "list models for"), ("role", "", "list show prompt card check"),
     ("feature", "", "list"), ("marshal", "", "status check handoff"), ("upstream", "", "status review"), ("campaign", "", "show check log"),
     ("backlog", "", "graph list"), ("flow", "", "plan"), ("history", "", ""), ("suite", "", "status"), ("release", "", "plan status"), ("doctor", "", ""), ("env", "", "show check"),
-    ("instances", "", "list show"), ("skill", "", "list show effective check lint"), ("tool", "", "list show effective check lint"), ("packs", "", "check outdated manifest"),
+    ("instances", "", "list show"), ("skill", "", "list show effective check lint"), ("tool", "", "list show effective check lint"), ("packs", "", "check outdated manifest"), ("medium", "", "list show check lint"),
     ("capability", "", "list show"),
     ("status", "", ""), ("report", "", ""), ("watch", "", ""), ("methodology", "", "list show check files deployment"),
     ("cloud", "", "list show check"), ("provider", "", "list show check addenda notes model"), ("noticed", "", "list"),

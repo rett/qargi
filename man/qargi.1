@@ -2264,6 +2264,49 @@ your go\-ahead for exactly that plan, in your words.
 .RE
 .RE
 .TP
+.B qargi medium
+Read the medium packs: output beside code, its spec and its mechanical checks.
+.PP
+A medium pack describes one kind of output beside code as data: how it is produced (mode patch: the text goes through the patch chain unchanged), the shape of the production spec a member writes (spec.schema.json), the checks that decide it mechanically, the judges and their rubrics with anchors (data only in this stage), how you review it, that acceptance is yours, what may leave the machine (egress) and its rights fields. A medium is a directory in the pack library (packs/media/NAME), approved by content hash like a skill; it comes in through qargi packs seed (import, seal and link of a medium are a later stage). A pack never holds a credential, never sets its own cap and never accepts its own output: the validator refuses a key that looks like any of them. An item of a medium reaches three states, which are never merged: checked (a mechanical check ran and its exit status decided), judged (a pinned judge scored it against a pinned rubric; a judge may block an item, never accept it) and accepted (your own decision). This stage has checks only: no judge runs and no verb records an acceptance. The word a lead's re\-run of a code check earns is not used for a medium. Every verb here reads and changes nothing, so a member and a coordinator may run them; any other medium verb is refused by a member's guard. The format is docs/skills\-tools\-and\-memory/media.md.
+.RS
+.TP
+.B list
+List the medium packs of the library: name, version, mode, approval and description (read only).
+.br
+One line per medium of QARGI_CONF/packs/media. The approval is approved, drift (the content is not the approved content) or unapproved.
+.RE
+.RS
+.TP
+.BI "show " "NAME"
+Show one medium pack: what it produces, its checks, judges, review, acceptance, egress, rights and approval (read only).
+.br
+Each check is shown with whether it gates or only reports (a reading level reports unless the pack declares bounds and gate). The judges are shown with their scale, the score below which an item is blocked and the count of anchors of each verdict; no judge runs in this stage. When the pack breaks a rule of the format each finding is printed as an invalid line and the exit status is 1.
+.RE
+.RS
+.TP
+.BI "check " "NAME SPEC_FILE"
+Check a spec file against a medium: its schema, then the medium's mechanical checks (read only).
+.br
+The pack is copied into a private temporary directory and the copy must match the pack's approval (its content hash, the executable files included), else the refusal medium\-unapproved and nothing runs; a pack that breaks a rule of the format is the refusal medium\-invalid. Then the spec is checked against the medium's spec.schema.json (the check schema, always first) and, when it matches, each check medium.json declares, in order: a built\-in one (count, words, derived\-text, reading\-level, names\-consistent, plain\-text, with its parameters from medium.json) or an executable of the pack's checks/ directory that the approval names, run from the copy with the spec file as its one argument, a minimal environment and no network (a user and network namespace of its own; where none can be made it is not run, and the spec is not checked), for at most 60 seconds: its exit status decides. A check that gates passes or fails; one that does not reports. The last line says checked when every check that gates passed, else not checked, then judged: no and accepted: no. Exit 0 when the spec is checked, 1 when it is not or the pack is refused, 2 on a usage error. It writes nothing but its temporary directory, which it removes. An item of a medium reaches three states, which are never merged: checked (a mechanical check ran and its exit status decided), judged (a pinned judge scored it against a pinned rubric; a judge may block an item, never accept it) and accepted (your own decision). This stage has checks only: no judge runs and no verb records an acceptance. The word a lead's re\-run of a code check earns is not used for a medium.
+.RS
+.TP
+.B \-\-json
+print one document of kind qargi\-medium\-check (qargi help json qargi\-medium\-check) and nothing else on standard output; the exit status is the same.
+.RE
+.RE
+.RS
+.TP
+.BI "lint " "DIR"
+Check one medium pack directory against the format (read only).
+.br
+The one validator of the format: medium.json against lib/medium\-schema.json (unknown fields are refused at every level), no key that names a credential, a cap or an acceptance the pack gives itself, mode render with generator_needs and mode patch without, spec.schema.json in the schema subset the validator reads, each check built in with valid parameters or an executable under checks/, every executable a declared check, each judge with a rubric, a judge prompt and anchors of both verdicts the spec schema accepts, a plain\-text review template, and no control or bidi character in any text. It prints FAIL FILE [RULE] text per finding, then medium lint: ok or fail, and the refusal medium\-invalid for the first finding (exit 1). It reads the one directory and changes nothing.
+.RS
+.TP
+.BI "\-\-name " "NAME"
+the pack name the directory is meant to have (default: its base name); medium.json's name must equal it.
+.RE
+.RE
+.TP
 .B qargi discover
 Find, recommend and install tools for the roles of a project.
 .PP

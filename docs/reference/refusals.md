@@ -95,6 +95,8 @@ compares them with that page.
 | [`marshal-remote-unreachable`](#marshal-remote-unreachable) | marshal-remote | 3 | live | A verb that needs the answer of the shared records does not go on from a cache without being told to |
 | [`methodology-no-flow`](#methodology-no-flow) | methodology | 2 | live | A verb of the git-flow shape runs only on a project whose methodology has that flow |
 | [`skill-meta-invalid`](#skill-meta-invalid) | packs | 1 | live | The front matter of a skill is the portable subset that the one strict reader reads |
+| [`medium-invalid`](#medium-invalid) | packs | 1 | live | A medium pack is the format its one validator reads, and nothing more |
+| [`medium-unapproved`](#medium-unapproved) | packs | 1 | live | A medium's checks run only from content its approval covers |
 | [`tool-unlisted-unattended`](#tool-unlisted-unattended) | packs | 1 | live | A tool of a pack the owner did not create has a recorded listing before its policy is always_allow or auto |
 | [`plan-missing`](#plan-missing) | plan | 1 | live | A token covers the plan the person saw |
 | [`plan-stale`](#plan-stale) | plan | 1 | live | A token covers the plan the person saw |
@@ -666,6 +668,26 @@ compares them with that page.
 - Fields: `verb` (verb), `name` (name), `file` (path), `line` (count), `rule` (label).
 - Message: `{verb}: the front matter of skill {name} breaks {rule} at {file} line {line}`
 - Next, for a lead: fix the front matter (quote a value that holds ': ' or that a full reader would type), check it with qargi skill lint DIR --name {name}, then seal the pack
+- Printed at 1 site; the catalogue lists them.
+
+### medium-invalid
+
+- Rule: A medium pack is the format its one validator reads, and nothing more.
+- Why: a field the validator does not know is a promise nobody checks; a pack that names a credential, sets its own cap or accepts its own output would take a decision that is the owner's, and a judge without anchors gives scores nobody has proved.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name), `file` (path), `rule` (label).
+- Message: `{verb}: the medium pack {name} breaks {rule} in {file}`
+- Next, for a lead: read the findings with qargi medium lint DIR --name {name} (or qargi medium show {name}), fix the pack where it is made, then seed or seal it again
+- Printed at 1 site; the catalogue lists them.
+
+### medium-unapproved
+
+- Rule: A medium's checks run only from content its approval covers.
+- Why: a check is code or data the owner approved by its content hash; content that moved since, or that was never approved, runs nothing, as a drifted skill reaches no agent.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name), `approval` (enum:unapproved,drift).
+- Message: `{verb}: the medium pack {name} is {approval}: its content is not the content its record approves; nothing was run`
+- Next, for a lead: see what changed with qargi medium show {name}; a shipped medium comes back with qargi packs seed (a plan, then the owner's go-ahead)
 - Printed at 1 site; the catalogue lists them.
 
 ### tool-unlisted-unattended

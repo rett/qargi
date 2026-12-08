@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- Medium packs, the first stage of output beside code, which leaves the code chain as it is: a medium is a directory pack of the library (`media/NAME`: `medium.json`, `spec.schema.json`, rubrics with a judge prompt and anchors, optional executable checks, a review template), approved by content hash like a skill and stored by `qargi packs seed` (`kind` `medium` in `packs/baseline.json`, shipped under `packs/media/`). `qargi medium list|show|check|lint` only read and are open to a member and a coordinator; a member's guard refuses any other medium verb. `qargi medium check NAME SPEC_FILE [--json]` checks a spec against the medium's schema, then its built-in checks (`count`, `words`, `derived-text`, `reading-level`, `names-consistent`, `plain-text`) and its executable checks, which run from a copy bound to the approval and with no network; it reports the state checked, apart from judged and accepted, which no verb reaches yet (draft kind `qargi-medium-check`). The validator refuses unknown fields, mode `render` without `generator_needs`, a judge without anchors of both verdicts, an undeclared executable, and any key that names a credential, a cap or an acceptance the pack would give itself (refusal `medium-invalid`); a medium whose content moved from its approval runs nothing (`medium-unapproved`). Import, seal and link of a medium are a later stage. See docs/skills-tools-and-memory/media.md.
+
 ## [0.3.22] - 2026-12-08
 
 ### Added

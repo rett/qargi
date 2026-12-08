@@ -1,0 +1,8 @@
+{
+  "title": "The Lantern",
+  "pages": [
+    {"text": "Mira found a small lantern by the river.", "narration_text": "Mira found a small lantern by the river."},
+    {"text": "She carried it home to show Tobin.", "narration_text": "She carried it home to show Tobin!"}
+  ],
+  "characters": [{"name": "Mira"}, {"name": "Tobin"}]
+}

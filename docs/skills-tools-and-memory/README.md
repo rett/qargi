@@ -6,6 +6,7 @@ The skills and the one command behind them, the packs a session loads, how memor
 - [Answers and verbs the lead reaches for](#answers-and-verbs-the-lead-reaches-for)
 - [Skills and tools in a local Claude Code session](local-session.md), with [the checkout rule](local-session.md#the-checkout-rule) and the baseline packs
 - [Memory](memory.md): memory tiers; splitting, merging and moving memory
+- [Media and medium packs](media.md): output beside code as data, the three states checked, judged and accepted, `qargi medium`
 - [Finding tools](finding-tools.md): `qargi discover`, [capabilities on demand](finding-tools.md#capabilities-on-demand), research, authoring through a member, keeping imported packs current
 
 ## Skills and command
