@@ -6,4 +6,4 @@ patches/NNNN-*.patch: one patch per commit, in order, from `git format-patch --b
 ## Two shapes
 A role that changes the repository returns patches: everything above.
 
-A read-only role returns `report.md` and `manifest.json`, nothing else (`status`, `commits: []`, the report in `artifacts[]`). `report.md` has `# Findings` (per finding: severity high|medium|low, file:line, what is wrong, the evidence, a suggested fix as a fenced diff), then `# Checked` (what you ran with its exit status; what you only read), and ends with one line: `verdict: accept` or `verdict: revise`.
+A read-only role returns `report.md` and `manifest.json`, nothing else (`status`, `commits: []`, the report in `artifacts[]`). Where your card says your final message is the report, that message is `report.md` and qargi writes the manifest. `report.md` has `# Findings` (per finding: severity high|medium|low, file:line, what is wrong, the evidence, a suggested fix as a fenced diff), then `# Checked` (what you ran with its exit status; what you only read), and ends with one line: `verdict: accept` or `verdict: revise`.
