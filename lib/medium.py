@@ -685,7 +685,10 @@ def lint(root, name=None):
             out.append(finding("judge-rubric", base, "%s: the rubric directory is missing" % where))
             continue
         text_of(files, base + "rubric.md", out, "judge-rubric")
-        text_of(files, base + "judge-prompt.md", out, "judge-rubric")
+        prompt = text_of(files, base + "judge-prompt.md", out, "judge-rubric")
+        for c in j["criteria"] if prompt is not None else []:      # a criterion is a field of the judge's answer: the prompt names it by that word
+            if not re.search(r"(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])" % re.escape(c), prompt):
+                out.append(finding("judge-rubric", base + "judge-prompt.md", "%s: the judge prompt never names the criterion %s, which the judge's answer scores" % (where, c)))
         verdicts = {"pass": 0, "block": 0}
         for rel in sorted(r for r in files if r.startswith(base + "anchors/")):
             a, why = load_json(files[rel][0], rel)

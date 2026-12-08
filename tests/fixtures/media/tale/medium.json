@@ -17,7 +17,7 @@
     ],
     "provenance": {"embedded": "none", "sidecar": "none", "signature": "off"},
     "previews": [],
-    "judges": [{"rubric": "fit", "scale": [1, 5], "anchors_pass_rate": 100, "independence": "different-family-or-recorded", "blocks_below": 3}]
+    "judges": [{"rubric": "fit", "criteria": ["fit"], "scale": [1, 5], "anchors_pass_rate": 100, "independence": "different-family-or-recorded", "blocks_below": 3}]
   },
   "review": {"fields": ["title", "pages[].text"], "decisions": ["accept", "reject", "redo"], "template": "review/template"},
   "acceptance": {"by": "owner", "grain": "set", "requires": ["checked"]},

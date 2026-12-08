@@ -56,13 +56,13 @@ Unknown fields are refused at every level.
 | `media_types` | the media types the medium produces (`application/json`) |
 | `produce` | `mode` (`patch`: the output is text through the patch chain; `render`: a spec rendered on the trusted side, a later stage), `modality` (`text`, `image`, `audio`), `requires_skills` (pack names), `roles` (of `build`, `write`, `review`, `test`) and `spec`, the file name of the production spec |
 | `generator_needs` | with mode `render` only, and required there: the modality, the `unit` the trusted side counts (`calls`, `images`, `characters`, `seconds`) and `constraints`, an empty object in this stage, which defines no constraint and refuses any field in it; never a model, a price or a cap |
-| `evidence` | `hashes` (`sha256`), `checks` (below), `provenance` (`embedded` `preserve` or `none`, `sidecar` `required` or `none`, `signature` `off` or `ssh`), `previews` and `judges`: each with its `rubric`, `scale` (low and high), `anchors_pass_rate` (the share of anchors, in percent, the judge must reproduce before its scores count), `independence` and `blocks_below` |
+| `evidence` | `hashes` (`sha256`), `checks` (below), `provenance` (`embedded` `preserve` or `none`, `sidecar` `required` or `none`, `signature` `off` or `ssh`), `previews` and `judges`: each with its `rubric`, `criteria` (the names of what the judge scores, each on the scale, as the judge prompt names them), `scale` (low and high), `anchors_pass_rate` (the share of anchors, in percent, the judge must reproduce before its scores count), `independence` and `blocks_below` |
 | `review` | the spec `fields` you see, the `decisions` you can make (`accept`, `reject`, `redo`) and `template` (`review/template`) |
 | `acceptance` | `by` is always `owner`; `grain` (`single` or `set`) and `requires`, the states an item reaches before you are asked |
 | `egress` | `allowed`, the spec fields that may leave the machine in a later stage, and `everything_else: stays` |
 | `rights` | `terms_ref` and `terms_date` (the generator's terms and their date, null while there is none), `record` (what is recorded per item) and `consent_required_for` (`voice-reference`, `likeness`) |
 
-A judge needs a rubric directory with `rubric.md`, `judge-prompt.md` and anchors of both verdicts, at least one `pass` and one `block`, each of whose items the spec schema accepts. A rubric no judge names is refused. In this stage the rubric and its anchors are data: no judge runs.
+A judge needs a rubric directory with `rubric.md`, `judge-prompt.md` and anchors of both verdicts, at least one `pass` and one `block`, each of whose items the spec schema accepts, and a judge prompt that names each of its criteria by the word `criteria` gives it. A rubric no judge names is refused. In this stage the rubric and its anchors are data: no judge runs.
 
 ## The checks
 
