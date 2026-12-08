@@ -21,6 +21,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - `qargi packs seed` refuses a `packs/baseline.json` that names a pack more than once, of one kind or across kinds (a skill and a medium), before it plans anything. Each entry planned an add against the same empty library, and the apply stored the first before the second failed.
+- The validator of medium packs accepts only `anchors_pass_rate: 100` for a judge (`medium-invalid`, rule `schema`): `qargi medium judge-record` counts a score only when every anchor got its expected verdict, so a lower rate, which the schema allowed and `qargi medium show` printed, was a threshold the runner never applied.
 
 ### Security
 - `qargi medium check` runs no executable check of a medium pack: its result is `not-run`, with the reason, and the spec of a medium that declares one is not checked; `qargi medium show` says so of each executable check. A network namespace alone left the check reading and writing the host's files and sockets with the caller's permissions, and able to change the copy it was checked from. An executable check waits for a runner that gives it only the approved inputs, read only, and a scratch of its own; the launcher kept for it keeps only the last 4096 bytes of the output and stops the whole process group after 60 seconds. Built-in checks, which the shipped storybook uses, run as before.
