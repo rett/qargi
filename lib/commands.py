@@ -1807,9 +1807,12 @@ COMMANDS = {
                                  "For --repo runs, snapshots cover local refs and available origin heads/tags, excluding refs/qargi/. --repo-url observes only the URL's heads/tags. When the remote is unavailable at both observations, verification may pass while remote refs remain unobserved. A change in availability fails the comparison. Transient activity and other destinations require separate evidence. "
                                  "Run it on every run before merging any of them. "
                                  "A passing verify saves OUT in <state>/runs/<run id>/ bound to the prepared identity, attempt and generation. Repeated live or --saved verification reuses that copy and advances the private ref snapshot; identical observations consume no history. --saved and review apply --from-saved require the current verified generation. Earlier copies and historical verifications are each bounded to 32 per attempt; a failed save requires re-verification from the run. Legacy inspection warns about its writable snapshots; missing new-schema authority fails closed.\n"
-                                 "A run prepared with --medium is also checked as a medium run: before anything is saved, qargi medium check NAME runs on the spec the member left in its clone at the medium's spec path, "
-                                 "bound to the content hash the run was prepared with, and its output follows the refs lines with one line, medium check: NAME: checked or not checked. A spec that is not checked (a failing gate, "
-                                 "no spec file, a medium whose content moved since prepare) fails the verify (exit 1) as a failing gate does, and records nothing. A run without --medium, and --saved, run no medium check.")),
+                                 "A run prepared with --medium is also checked as a medium run: before anything is saved, the checks of qargi medium check NAME run on the spec as the returned series holds it "
+                                 "(the patches of OUT, copied once and applied on the run's base commit as review apply applies them, in a throw-away clone of the registry's repository; never the clone's work tree), "
+                                 "bound to the content hash the run was prepared with, and the output follows the refs lines with a line medium series: sha256 DIGEST of N patch(es) and one line, medium check: NAME: "
+                                 "checked or not checked. A spec that is not checked (a failing gate, a series without the spec or with one that is no regular file, a work tree whose spec differs from the series', "
+                                 "a medium whose content moved since prepare) fails the verify (exit 1) as a failing gate does, and records nothing; so does a saved output whose patches are not the series checked. "
+                                 "A run without --medium, and --saved, run no medium check.")),
             "close": verb("Close a verified run whose patches you applied by hand (git am): it is no longer open", [("RUN_DIR", "dir")],
                           [opt("--applied-by-am", "the way the run was taken in: you applied its patches by hand with git am (the only way close knows; required)")],
                           desc=("Marks the run in the lead's registry (closed: the time, closed_by: applied-by-am), never in the run directory, which a member can write; the files are kept. "
@@ -2641,19 +2644,28 @@ COMMANDS["medium"] = {
                        opt("--producer", "the runtime that produced the spec, when known: the record says whether the judge is of the same family", "RUNTIME")],
                       desc=("The spec is read as medium check reads it and must pass the schema step (a spec the schema refuses is never judged). The rubric, its "
                             "judge prompt and its anchors are read from a private copy of the approved pack (medium-unapproved, medium-invalid as for check). The "
-                            "brief holds the rubric, the prompt, the anchors and the candidate, shuffled by a recorded seed under neutral ids (item-1, item-2 ...), "
+                            "brief holds the rubric, the prompt, the anchors and the candidate, shuffled under neutral ids (item-1, item-2 ...), "
                             "without labels, and the closed answer schema: per item its id, a score per criterion, the verdict pass or block and quotes from the "
                             "item. It holds nothing of how the spec was made. The run is prepared through qargi local prepare, role review (read-only), DONE "
-                            "qargi review check ../out, with the brief as its task; the key of the brief (which id is an anchor, the items and the pins) stays in "
-                            "the lead's state (STATE/media/judge/pending), which the run never gets. It prints RUN, the pins, how to start the run and then "
-                            "qargi medium judge-record RUN. A judge is advice: it may block an item and never accepts one. A member's run is refused (exit 2)."),
+                            "qargi review check ../out, with the brief as its task. The key of the brief (which id is an anchor) is not written while the judge "
+                            "works: the order comes from a seed that is an HMAC of a nonce under the lead's salt (STATE/media/judge/salt, mode 600), and the "
+                            "pending file (STATE/media/judge/pending, named by an HMAC of the run's path) keeps the pins, the nonce, the candidate's text and a "
+                            "commitment to the key; judge-record rebuilds the key and records only when it matches. A process of the lead's user can still read "
+                            "the salt and the pack's anchors: see media.md. It prints RUN, the pins, how to start the run and then qargi local verify RUN "
+                            "(the report counts only once verify saved it) and qargi medium judge-record RUN. A judge is advice: it may block an item and never accepts one. A member's run is refused (exit 2)."),
                       examples=["qargi medium judge storybook book.json --rubric age-fit-continuity --scratch ~/.cache/qargi-runs"]),
         "judge-record": verb("Record a judge's answer: validate it against the closed schema and append it to the lead's judge log (the lead's)", [("RUN", "dir")],
                              [opt("--json", "print the record, one document of kind qargi-medium-judge (qargi help json qargi-medium-judge), and nothing else on standard output")],
-                             desc=("Reads RUN/out/report.md and takes its one fenced block marked json. The answer is refused (medium-judge-answer, exit 1, nothing "
-                                   "recorded) when there is no such block or more than one, when it is not one strict JSON document, when it has a field outside the "
+                             desc=("RUN must be the run medium judge prepared for the brief (its lifecycle identity, prepared request and registry line as judge "
+                                   "pinned them), a read-only review of the pinned profile that a qargi local verify passed; the report is the one that verify "
+                                   "saved of the run's output, never a file at RUN/out/report.md, and anything else records nothing. It takes the report's one "
+                                   "fenced block marked json. The answer is refused (medium-judge-answer, exit 1, nothing "
+                                   "recorded) when there is no such block, or any other fenced block (of backticks or tildes, of any length), when it is not one "
+                                   "strict JSON document, when it has a field outside the "
                                    "schema or misses one, when an item of the brief is missing or answered twice, when a score is off the scale, when a verdict does "
-                                   "not follow from the lowest score, when a criterion scored below the top has no quote, or when a quote is not text of its item. "
+                                   "not follow from the lowest score, when a criterion scored below the top has no quote, or when a quote is not text of its item: "
+                                   "the item's own characters after Unicode NFC alone (no space collapsed or trimmed), at least 8 of them unless it is a "
+                                   "whole text of the item. "
                                    "Free text is never shown as a verdict. Every anchor must get its expected verdict for the candidate's verdict to count: then the "
                                    "result is judged pass or judged block, else uncalibrated (neither). One record is appended to STATE/media/judge/judged.jsonl "
                                    "(O_APPEND under an flock, fsynced, never rewritten), and a run is recorded once. The record pins the profile, runtime, family, the "
@@ -2664,7 +2676,8 @@ COMMANDS["medium"] = {
         "judged": verb("List the judge records of a medium, of one spec when SPEC_SHA is given (the lead's; reads only)", [("NAME", "none"), ("SPEC_SHA", "none", True)],
                        desc=("One line per record of the lead's judge log, oldest first: when, the rubric and its hash, the spec's sha256, judged pass, block or "
                              "uncalibrated, the anchors that got their verdict, the model asked for, the independence and the run. SPEC_SHA is a hex prefix of a "
-                             "spec's sha256 (4 to 64 digits). It writes nothing."),
+                             "spec's sha256 (4 to 64 digits). It writes nothing, and a member's run is refused (exit 2). Each line of the log is read against the registry file of its kind and the "
+                             "rules of a record; a log with any other line is damaged: it is reported (exit 1, the line and why) and nothing is listed."),
                        examples=["qargi medium judged storybook", "qargi medium judged storybook 3f2a9c"]),
     },
 }

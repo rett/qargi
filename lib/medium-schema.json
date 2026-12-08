@@ -68,7 +68,7 @@
         "criteria": {"type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,40}$"},
                      "description": "The criteria the judge scores, each on the scale: the fields of an answer's scores, and the words the judge prompt names them by."},
         "scale": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer", "minimum": 0, "maximum": 100}},
-        "anchors_pass_rate": {"type": "integer", "minimum": 1, "maximum": 100, "description": "The share of anchors, in percent, the judge must give their expected verdict before its scores count; qargi medium judge-record counts a score only when every anchor got it."},
+        "anchors_pass_rate": {"type": "integer", "const": 100, "description": "The share of anchors, in percent, the judge must give their expected verdict before its scores count. In this stage it is 100 and nothing else: qargi medium judge-record counts a score only when every anchor got its expected verdict, so a lower rate would be a promise the runner does not keep."},
         "independence": {"enum": ["different-family", "different-family-or-recorded"]},
         "blocks_below": {"type": "integer", "minimum": 0, "maximum": 100, "description": "A score below this keeps the item from the owner. A judge can block an item, never accept it."}
       }
@@ -123,6 +123,7 @@
       "required": ["allowed", "everything_else"],
       "properties": {
         "allowed": {"type": "array", "maxItems": 16, "uniqueItems": true, "items": {"$ref": "#/$defs/path"}, "description": "The spec fields that may leave the machine in a later stage, and nothing else."},
+        "judge": {"type": "array", "maxItems": 32, "uniqueItems": true, "items": {"$ref": "#/$defs/path"}, "description": "The spec fields a judge may receive. A judge's brief holds the whole candidate, and every runtime qargi dispatches a judge to sends the brief to a hosted model, so qargi medium judge refuses a candidate with a field outside this list (medium-egress) and redacts nothing. A field names itself and every field below it. Absent or empty: no hosted judge."},
         "everything_else": {"const": "stays"}
       }
     },

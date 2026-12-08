@@ -1431,17 +1431,31 @@ medium_block() {
   MEDSEC=$(python3 -I "$(dirname "$0")/medium_task.py" "${margs[@]}" </dev/null) || return 1
 }
 
-# medium_verify RUN -> MEDOUT: for a run prepared with --medium (its registry line names the medium and the content hash prepare recorded), `qargi medium check` of the spec
-# the member wrote in the clone, through lib/medium_task.py verify, which also refuses a medium whose content moved since prepare. Status 1 when the spec is not checked.
-# A run without --medium has no such field: nothing is asked and MEDOUT is empty. Never run for a saved copy (it holds no clone) or for the refs-only observation.
+# medium_verify RUN -> MEDOUT: for a run prepared with --medium (its registry line names the medium and the content hash prepare recorded), the checks of `qargi medium
+# check` on the spec as the run's returned series holds it, through lib/medium_task.py verify: the patches of OUT, copied once, applied on the run's base commit as review
+# apply applies them, in a throw-away clone of the registry's repository, never the clone's work tree; a medium whose content moved since prepare is refused there too.
+# Status 1 when the spec is not checked. MEDOUT holds a line `medium series: sha256 DIGEST ...` of the series checked, which medium_saved compares with the saved output.
+# A run without --medium has no such field: nothing is asked and MEDOUT is empty. Never run for a saved copy or for the refs-only observation.
 medium_verify() {
   local run=$1 mn mh mrc=0
   MEDOUT=''
   reg_val mn "$run" medium
   [ -n "$mn" ] || return 0
   reg_val mh "$run" medium_content
-  MEDOUT=$(python3 -I "$(dirname "$0")/medium_task.py" verify "$mn" "$mh" "$run/clone" </dev/null 2>&1) || mrc=$?
+  MEDOUT=$(python3 -I "$(dirname "$0")/medium_task.py" verify "$mn" "$mh" "$run" </dev/null 2>&1) || mrc=$?
   return "$mrc"
+}
+
+# medium_saved RUN: after the save of a run whose spec medium_verify checked, the saved output's patches are the series that was checked (the digest MEDOUT names),
+# else status 1 with the reason: a series that changed between the check and the save was never checked. Nothing to compare (0) when MEDOUT is empty.
+medium_saved() {
+  local want have
+  [ -n "${MEDOUT:-}" ] || return 0
+  want=$(sed -n 's/^medium series: sha256 \([0-9a-f]\{64\}\) .*/\1/p' <<<"$MEDOUT" | head -n 1)
+  have=$(python3 -I "$(dirname "$0")/medium_task.py" series-digest "$DA_STATE/runs/${1##*/}/out/patches" </dev/null) || have=''
+  [ -n "$want" ] && [ "$want" = "$have" ] && return 0
+  echo "qargi: the patches saved of $1 are not the series whose spec the medium check checked (they changed between the check and the save), so this run is not verified: verify it again" >&2
+  return 1
 }
 
 verb=${1:-}; shift || true
@@ -1903,6 +1917,7 @@ WRAP
         if [ "$LC_SCHEMA" = true ]; then
           if [ -z "$SAVED" ]; then
             jq -nc --rawfile refs "$CHECK_DIR/refs.after" '{refs:$refs}' | lc save-product "$RUN" >/dev/null || die "saving verification failed; re-verification required"
+            medium_saved "$RUN" || { tm_lap save; tm_done verify_timings "$RUN"; exit 1; }
             echo "saved a copy of the run's output in $DA_STATE/runs/${RUN##*/} (current verified generation; repeated observation reuses it)"
           else
             lc current "$RUN" >/dev/null || exit 3
@@ -1912,6 +1927,7 @@ WRAP
           # the copy first, with the snapshot of this verify in it: a save that fails ends the verify with no new verified mark (RUN/verified, the
           # registry), and the run keeps the saved copy and the marks of its last passing verify, if it has one
           [ -n "$SAVED" ] || save_run "$RUN" "$CHECK_DIR/refs.after" || fail "this verify marked nothing verified (the marks and the saved copy of an earlier passing verify, if any, stay as they were): verify again once its copy can be saved"
+          [ -n "$SAVED" ] || medium_saved "$RUN" || { tm_lap save; tm_done verify_timings "$RUN"; exit 1; }
           # RUN/verified is the snapshot the run's next verify compares against: staged in CHECK_DIR (the lead's state) and published by file_rewrite, through a
           # temporary file in the directory of SRC, synced and renamed there, never by a mv across filesystems, which leaves a partial file when it is cut off
           file_rewrite "$SRC/verified" "$CHECK_DIR" fw_file "$CHECK_DIR/refs.after" || exit 3
