@@ -198,11 +198,10 @@ def alive(pid):
     try:
         with open("/proc/%d/stat" % pid) as f:
             return f.read().rsplit(")", 1)[1].split()[0] != "Z"
-    except OSError:
+    except (OSError, IndexError):      # gone between the open and the read, or read half way: not alive
         return False
-for _ in range(40):
-    if not alive(pid):
-        break
+deadline = time.monotonic() + 30      # a generous bound: the kill of the group reaches the child at once, a loaded host reaps it late
+while alive(pid) and time.monotonic() < deadline:
     time.sleep(0.05)
 problems = []
 if result != "fail" or not any("did not finish" in x["text"] for x in found):
@@ -213,7 +212,10 @@ if grew > 50000:
     problems.append("kept %d KiB of output" % grew)
 if alive(pid):
     problems.append("the child %d of the check still runs" % pid)
-    os.kill(pid, 9)
+    try:
+        os.kill(pid, 9)
+    except ProcessLookupError:      # it left between the check and the kill: nothing to stop
+        pass
 for p in problems:
     print("       | " + p)
 sys.exit(1 if problems else 0)
