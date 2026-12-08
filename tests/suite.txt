@@ -161,7 +161,7 @@ full | par | 300 | 37 | bash tests/test_taskblock.sh | lib/local.sh lib/done_wor
 fast | par | 300 | 2 | bash tests/test_cred.sh | lib/cred.sh
 full | par | 480 | 107 | bash tests/test_packs.sh | lib/packs.sh
 full | par | 300 | 79 | bash tests/test_packs_seed.sh | lib/packs*.sh lib/packs*.py packs/baseline.json packs/skills/*/SKILL.md packs/media/*
-full | par | 300 | 38 | bash tests/test_medium.sh | lib/medium.py lib/medium-schema.json lib/packs.sh lib/packs_check.py lib/packs_txn.py lib/guard.py lib/commands.py lib/refusals.json lib/kinds/qargi-medium-check.json bin/qargi packs/baseline.json packs/media/* tests/fixtures/media/*
+full | par | 300 | 85 | bash tests/test_medium.sh | lib/medium.py lib/medium_task.py lib/local.sh lib/medium-schema.json lib/packs.sh lib/packs_check.py lib/packs_txn.py lib/guard.py lib/commands.py lib/refusals.json lib/kinds/qargi-medium-check.json bin/qargi packs/baseline.json packs/media/* tests/fixtures/media/*
 full | par | 300 | 36 | bash tests/test_packs_update.sh | lib/packs*.sh lib/packs*.py lib/refusals.json
 fast | par | 300 | 21 | bash tests/test_packs_manifest.sh | lib/packs.sh lib/packs_manifest.py lib/packs_check.py lib/kinds/qargi-pack-manifest.json lib/commands.py
 fast | par | 300 | 6 | bash tests/test_registry_entry.sh | lib/packs.sh lib/packs_txn.py lib/research.py lib/research_fetch.py lib/discover.py lib/tool_lint.py lib/refusals.json

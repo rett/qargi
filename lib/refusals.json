@@ -1472,7 +1472,7 @@
       "message": "{verb}: the medium pack {name} is {approval}: its content is not the content its record approves; nothing was run",
       "next": {"lead": "see what changed with qargi medium show {name}; a shipped medium comes back with qargi packs seed (a plan, then the owner's go-ahead)", "host": "see what changed with qargi medium show {name}; a shipped medium comes back with qargi packs seed (a plan, then the owner's go-ahead)"},
       "sites": [
-        {"verbs": ["medium check"], "text": "qargi: refused [medium-unapproved] VERB: the medium pack NAME is APPROVAL: its content is not the content its record approves; nothing was run"}
+        {"verbs": ["medium check", "local prepare"], "text": "qargi: refused [medium-unapproved] VERB: the medium pack NAME is APPROVAL: its content is not the content its record approves; nothing was run"}
       ]
     },
     "medium-member-exec": {
@@ -1486,6 +1486,45 @@
       "next": {"lead": "a member reports the spec file in its task output; the lead checks it from its own session, where qargi medium check {name} SPEC_FILE reads the lead's library", "host": "a member reports the spec file in its task output; the lead checks it from its own session, where qargi medium check {name} SPEC_FILE reads the lead's library"},
       "sites": [
         {"verbs": ["medium check"], "text": "qargi: refused [medium-member-exec] VERB: the medium pack NAME declares an executable check, and a member's run checks no such medium; nothing was run"}
+      ]
+    },
+    "medium-unknown": {
+      "rule": "A task names a medium that is in the lead's library",
+      "why": "a task block that names a medium nobody approved would hand a member a spec format and checks the lead cannot run; the medium is read from the lead's own library, by its name, before anything is made",
+      "class": "packs",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "name": "name"},
+      "message": "{verb}: no medium {name} in the library; nothing was made",
+      "next": {"lead": "see the media of the library with qargi medium list; a shipped medium comes with qargi packs seed (a plan, then the owner's go-ahead)", "host": "see the media of the library with qargi medium list; a shipped medium comes with qargi packs seed (a plan, then the owner's go-ahead)"},
+      "sites": [
+        {"verbs": ["local prepare"], "text": "qargi: refused [medium-unknown] VERB: no medium NAME in the library; nothing was made"}
+      ]
+    },
+    "medium-role": {
+      "rule": "A medium is produced only by the roles its pack names",
+      "why": "a medium's pack says which roles produce it (produce.roles), as the skills the role needs and the checks that follow are made for them; a task of another role would hand a member a spec it was not built for",
+      "class": "packs",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "name": "name", "role": "label", "roles": "label-list"},
+      "message": "{verb}: the medium {name} is produced by the roles {roles}, not by {role}; nothing was made",
+      "next": {"lead": "prepare the task with one of those roles (--role), or with another medium; qargi medium show {name} lists what it produces", "host": "prepare the task with one of those roles (--role), or with another medium; qargi medium show {name} lists what it produces"},
+      "sites": [
+        {"verbs": ["local prepare"], "text": "qargi: refused [medium-role] VERB: the medium NAME is produced by the roles ROLES, not by ROLE; nothing was made"}
+      ]
+    },
+    "medium-mode": {
+      "rule": "A task takes a medium only by a mode this build has",
+      "why": "mode patch (the spec as text, through the unchanged chain) is built; mode render, a render on the lead's side with a meter and a cap, is a later stage, and a task block cannot promise what no verb does yet",
+      "class": "packs",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "name": "name", "mode": "label"},
+      "message": "{verb}: the medium {name} is made by mode {mode}, which is not built yet (only mode patch is); nothing was made",
+      "next": {"lead": "use a medium of mode patch (qargi medium list shows each medium's mode); a render comes in a later stage", "host": "use a medium of mode patch (qargi medium list shows each medium's mode); a render comes in a later stage"},
+      "sites": [
+        {"verbs": ["local prepare"], "text": "qargi: refused [medium-mode] VERB: the medium NAME is made by mode MODE, which is not built yet (only mode patch is); nothing was made"}
       ]
     },
     "tool-unlisted-unattended": {

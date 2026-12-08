@@ -1,8 +1,8 @@
 # Media and medium packs
 
-qargi governs code through one chain: a member returns patches, the lead re-runs the check itself, merges into a feature, runs the whole suite and releases with your approval. A **medium** is a kind of output beside code, such as the text and spec of a storybook. It is an added attribute of a task, and the code chain stays exactly as it is: a medium never changes how `local verify`, `review check`, `review apply`, a feature or a release work.
+qargi governs code through one chain: a member returns patches, the lead re-runs the check itself, merges into a feature, runs the whole suite and releases with your approval. A **medium** is a kind of output beside code, such as the text and spec of a storybook. It is an added attribute of a task, and the code chain stays exactly as it is: a medium never changes how `review check`, `review apply`, a feature or a release work, and a task without a medium runs `local prepare` and `local verify` exactly as before (a task with one adds the section and the check described in [A medium task](#a-medium-task)).
 
-A **medium pack** describes one medium as data: how it is produced, which evidence decides it, how you review it and what may leave the machine. This page describes the format, its validator and the read-only verbs of the first stage. In this stage a medium is text that goes through the patch chain unchanged (mode `patch`): there is no generator call, no spend, no binary file and no judge run yet.
+A **medium pack** describes one medium as data: how it is produced, which evidence decides it, how you review it and what may leave the machine. This page describes the format, its validator, the read-only verbs and the task attribute `--medium` of the first stage. In this stage a medium is text that goes through the patch chain unchanged (mode `patch`): there is no generator call, no spend, no binary file and no judge run yet.
 
 - [The three states](#the-three-states)
 - [The pack](#the-pack)
@@ -11,6 +11,7 @@ A **medium pack** describes one medium as data: how it is produced, which eviden
 - [What a pack can never do](#what-a-pack-can-never-do)
 - [The verbs](#the-verbs)
 - [The storybook medium](#the-storybook-medium)
+- [A medium task](#a-medium-task)
 - [What comes later](#what-comes-later)
 
 ## The three states
@@ -108,6 +109,31 @@ qargi ships one medium, `storybook` (`packs/media/storybook`): a picture book fo
 - **The checks**: 2 to 16 pages (`page-count`); 1 to 60 words of text on each page (`words-per-page`); the narration of each page says the words of its text, case and punctuation aside (`narration`, rule `normalized`); the reading level of the text, reported and never a gate (`reading-level`); each character named in the book and spelled as the sheet spells it, in the text, the briefs and the narration (`character-names`); and no control, bidirectional or invisible formatting character, a newline included (`plain-text`).
 - **The judge** (data only in this stage): the rubric `age-fit-continuity` scores age fit and continuity from 1 to 5, and a book scored below 3 is blocked. Its anchors are two books a judge must pass and two it must block: one whose words are far beyond its age band, and one whose fox becomes a bear. Both of these pass every mechanical check, which is why a judge is needed and why its scores count only once it reproduces the anchors.
 - **Review, acceptance, egress and rights**: you see the title, the age band, the characters and every page; you accept the book as a set, once it is checked and judged; only the illustration briefs and the narration may leave the machine in a later stage, everything else stays; each item records the generator's terms and their date (none yet), and a reference voice or a likeness needs a consent record.
+
+## A medium task
+
+`qargi local prepare ... --task-file F --done CMD --medium NAME` makes a task of a medium. It is an added attribute: the run is the run `prepare` always makes (a clone, a task block, a report and patches in OUT), and the member's work reaches you through the patch chain unchanged. `--medium` needs `--task-file`, since the section it adds lives in the task block.
+
+Before anything is made, `prepare` reads the medium from your library, bound to its approval as `qargi medium check` reads it, and refuses (exit 1, nothing made or registered):
+
+- `medium-unknown`: no medium of that name in the library (`qargi medium list`);
+- `medium-unapproved`: the medium has no approval, or its content is not the content its record approves (`drift`), or it breaks a rule of the format (`medium-invalid`);
+- `medium-role`: the task's role is not one of the medium's `produce.roles` (the storybook is written by role `write`);
+- `medium-mode`: the medium is made by mode `render`, which is not built yet. Only mode `patch`, text that goes through the chain, is.
+
+The task block then holds a `MEDIUM` section, between the paths and the card, and `prepare` prints `MEDIUM=NAME VERSION CONTENT_HASH`:
+
+- the name, the version and the content hash of the medium;
+- the spec path: the member writes the spec as text in its clone at the path `medium.json` names (`book.json` for the storybook), commits it with its change and names it in its report;
+- the spec schema: a copy of the medium's `spec.schema.json` is placed in the run at `RUN/medium/spec.schema.json`, where the member reads it;
+- the mechanical checks that will run on the spec, in order, and which of them gate and which only report;
+- the egress rule: which fields may leave the machine later, and that every other field stays;
+- the words for the states: **checked**, **judged**, **accepted**, and no other. The word a code check earns is not used for a medium;
+- the skills the medium requires (`requires_skills`), listed, with a warning when the role of the run is not linked to one of them (`qargi skill effective PROJECT ROLE`), on `prepare`'s standard error and in the section. Nothing here changes how a member receives its skills: qargi lists and warns, and linking a skill stays your decision.
+
+The registry line of the run records the medium and its content hash (`medium`, `medium_content`).
+
+`qargi local verify RUN` of such a run does what it does for any run, and before it records anything runs `qargi medium check NAME SPEC` on the spec file in the run's clone, bound to the content hash recorded at `prepare`. The output of the check follows the lines about refs, and ends with one line, `medium check: NAME: checked (spec book.json, medium content HASH)` or `medium check: NAME: not checked`. A spec that is not checked fails the verify (exit 1) as a failing gate does, and nothing is recorded: a failing mechanical check, a spec file that is missing or is not a plain regular file, and a medium whose content moved since `prepare` (prepare the task again). `checked` is all that this says: the spec is not judged, and it is not accepted. Only the file in the clone is checked here; the patch that carries it is read by `review check` and applied by `review apply`, as for any text. A run without `--medium`, and a saved copy (`verify --saved`), run no medium check.
 
 ## What comes later
 

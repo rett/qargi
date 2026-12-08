@@ -463,4 +463,125 @@ run "$QA" medium check storybook "$T/book-hard.json" --json
 { [ "$RC" = 0 ] && jq -e '.checked and (.checks[] | select(.name=="reading-level") | .result=="report" and (.gate|not))' <<<"$OUT" >/dev/null; } \
   && ok "a harder text raises the reported reading level and gates nothing" || { no "reading level report (rc=$RC)"; echo "$OUT" | head; }
 
+# --- 10. a task of a medium: qargi local prepare --medium NAME writes the MEDIUM section and records the medium; qargi local verify checks the returned spec
+# (lib/medium_task.py). The shipped storybook is seeded into the library; a variant of it (a copy approved by its own hash) stands for a medium of mode render, one that
+# requires a skill, and one that is not approved. A run without --medium is compared with the same run of a task with one: only the section and the registry fields differ.
+fresh; run "$QA" packs seed --install
+[ "$RC" = 0 ] && ok "the library of the task tests holds the shipped storybook" || { no "seed for the task tests (rc=$RC)"; shown; }
+MR=$T/mrepo; MS=$T/mruns; mkdir -p "$MS"
+git init -q -b main "$MR" && mkdir -p "$MR/tests" && printf '#!/bin/sh\nexit 0\n' > "$MR/tests/check.sh" && chmod +x "$MR/tests/check.sh"
+git -C "$MR" add -A && git -C "$MR" -c user.name=t -c user.email=t@example.net commit -q -m one
+printf 'Write a short picture book about a lost kite.\n' > "$T/mtask.txt"
+REGF=$T/s/local-runs.jsonl
+mprep() { # ARGS...: prepare in the repository of the task tests, a run each; RUN is set from its output
+  QARGI_RUN_TMP=$T run "$QA" local prepare --repo "$MR" --base main --scratch "$MS" --task-file "$T/mtask.txt" --done 'bash tests/check.sh' "$@"
+  RUN=$(sed -n '1,/^$/s/^RUN=//p' <<<"$OUT"); TMPD=$(sed -n '1,/^$/s/^TMP=//p' <<<"$OUT")
+}
+mruns() { find "$MS" -maxdepth 1 -name 'qargi.??????' | wc -l; }
+regline() { jq -c --arg r "$1" 'select(.run == $r)' "$REGF"; }
+SBHASH=$(python3 -I lib/packs_check.py hash "$LIB/media/storybook")
+
+mprep --slug sb --role write --medium storybook
+{ [ "$RC" = 0 ] && [ -f "$RUN/task.md" ] && has "^MEDIUM=storybook 1\.0\.0 $SBHASH\$" && has '^TASK_FILE='; } && ok "prepare --medium storybook makes the run and prints the medium, its version and content hash" || { no "prepare --medium (rc=$RC)"; shown; }
+MRUN=$RUN; MTMP=$TMPD
+TB=$MRUN/task.md
+{ grep -qx "MEDIUM: storybook 1.0.0 (content $SBHASH)" "$TB" && grep -qF 'write the spec as plain text (application/json) in your clone at book.json' "$TB" && grep -qF "$MRUN/medium/spec.schema.json" "$TB" \
+  && grep -qE '^  produce: mode patch, modality text, for role write$' "$TB"; } \
+  && ok "the task block has a MEDIUM section: name, version, content hash, the spec path and the schema's place" || { no "MEDIUM section head"; sed -n '/^MEDIUM:/,/^CARD:/p' "$TB" | head -30; }
+cmp -s "$MRUN/medium/spec.schema.json" "$SB/spec.schema.json" && ok "a copy of spec.schema.json is in the run, where the member reads it" || no "schema copy in the run"
+{ grep -qE '^    - schema \(gate\): ' "$TB" && grep -qE '^    - page-count \(gate\): built in count: pages has 2 to 16 items' "$TB" && grep -qE '^    - reading-level \(report\): ' "$TB" \
+  && grep -qE '^    - plain-text \(gate\): ' "$TB"; } && ok "it lists the mechanical checks that will run, which gate and which only report" || { no "MEDIUM checks"; sed -n '/^MEDIUM:/,/^CARD:/p' "$TB" | head -30; }
+grep -qF 'egress: only pages[].illustration_brief, pages[].narration_text may leave the machine later' "$TB" \
+  && ok "it states the egress rule" || { no "MEDIUM egress"; sed -n '/^MEDIUM:/,/^CARD:/p' "$TB" | head -30; }
+{ grep -qE '^  vocabulary: .*checked .*judged .*accepted ' "$TB" && grep -qx '  requires skills: none' "$TB"; } && ok "it names the three states, and the skills the medium requires (none)" || no "MEDIUM vocabulary"
+sed -n '/^MEDIUM:/,/^CARD:/p' "$TB" | grep -qi 'verified' && no "the MEDIUM section uses the word of a code check" || ok "the MEDIUM section never uses the word a code check earns"
+{ [ "$(grep -n '^MEDIUM:' "$TB" | cut -d: -f1)" -lt "$(grep -n '^CARD:' "$TB" | cut -d: -f1)" ] && [ "$(grep -n '^RUN_DIR:' "$TB" | cut -d: -f1)" -lt "$(grep -n '^MEDIUM:' "$TB" | cut -d: -f1)" ] \
+  && ! grep -E '^(SCOPE|DONE|BASE|BASE_SHA):' <(sed -n '/^MEDIUM:/,/^CARD:/p' "$TB") >/dev/null; } && ok "the section stands between the paths and the CARD and starts none of the lines review check reads" || no "MEDIUM section place"
+[ "$(regline "$MRUN" | jq -r '.medium + " " + .medium_content')" = "storybook $SBHASH" ] && ok "the registry line records the medium name and its content hash" || no "registry line: $(regline "$MRUN")"
+# a run without --medium: the same task block and registry line but for what the medium adds
+mprep --slug plain --role write
+PRUN=$RUN; PTMP=$TMPD
+norm_tb() { sed -e "s|$1|<RUN>|g" -e "s|$2|<TMP>|g" "$3"; }
+{ [ "$RC" = 0 ] && ! has '^MEDIUM=' && ! grep -q 'MEDIUM' "$PRUN/task.md" && [ ! -e "$PRUN/medium" ] && regline "$PRUN" | jq -e '(has("medium") or has("medium_content")) | not' >/dev/null; } \
+  && ok "a run without --medium has no MEDIUM section, line, directory or registry field" || { no "plain run (rc=$RC)"; shown; }
+diff <(norm_tb "$PRUN" "$PTMP" "$PRUN/task.md") <(norm_tb "$MRUN" "$MTMP" "$TB" | awk '/^MEDIUM:/ {skip = 1} skip && /^$/ {skip = 0; next} !skip') >/dev/null \
+  && ok "the task block of a medium run is the plain one with the MEDIUM section added, byte for byte" || { no "the task block of a plain run differs from the medium run's but for the section"; diff <(norm_tb "$PRUN" "$PTMP" "$PRUN/task.md") <(norm_tb "$MRUN" "$MTMP" "$TB") | head -8; }
+
+# the refusals: each makes nothing
+n0=$(mruns); l0=$(wc -l < "$REGF")
+mprep --slug nosuch --role write --medium nosuch
+{ [ "$RC" = 1 ] && has 'refused \[medium-unknown\] local prepare: no medium nosuch in the library' && [ "$(mruns)" = "$n0" ] && [ "$(wc -l < "$REGF")" = "$l0" ]; } \
+  && ok "an unknown medium is refused (medium-unknown), and nothing is made or registered" || { no "unknown medium (rc=$RC)"; shown; }
+mprep --slug badrole --role build --medium storybook
+{ [ "$RC" = 1 ] && has 'refused \[medium-role\] local prepare: the medium storybook is produced by the roles write, not by build' && [ "$(mruns)" = "$n0" ]; } \
+  && ok "a role the medium does not name is refused (medium-role)" || { no "wrong role (rc=$RC)"; shown; }
+addmed() { # NAME JQ: a copy of the library's storybook named NAME, its medium.json edited by JQ, approved by its own content hash
+  local d=$LIB/media/$1; rm -rf "$d"; cp -r "$LIB/media/storybook" "$d"
+  jq --arg n "$1" "$2 | .name = \$n" "$d/medium.json" > "$d/m.tmp" && mv "$d/m.tmp" "$d/medium.json"
+  jq --arg h "$(python3 -I lib/packs_check.py hash "$d")" '.sha256 = $h' "$d/.pack.json" > "$d/p.tmp" && mv "$d/p.tmp" "$d/.pack.json"
+}
+addmed storybook-render '.produce.mode = "render" | .generator_needs = {modality: "image", unit: "images", constraints: {}}'
+run "$QA" medium lint "$LIB/media/storybook-render" --name storybook-render
+[ "$RC" = 0 ] && ok "the render variant is a valid medium of mode render" || { no "render variant lint (rc=$RC)"; shown; }
+mprep --slug render --role write --medium storybook-render
+{ [ "$RC" = 1 ] && has 'refused \[medium-mode\] local prepare: the medium storybook-render is made by mode render, which is not built yet' && [ "$(mruns)" = "$n0" ] && [ "$(wc -l < "$REGF")" = "$l0" ]; } \
+  && ok "mode render is refused with a clear not-yet refusal (medium-mode)" || { no "render mode (rc=$RC)"; shown; }
+addmed storybook-un '.description = "an unapproved copy"'; rm "$LIB/media/storybook-un/.pack.json"
+mprep --slug un --role write --medium storybook-un
+{ [ "$RC" = 1 ] && has 'refused \[medium-unapproved\] local prepare: the medium pack storybook-un is unapproved' && [ "$(mruns)" = "$n0" ]; } \
+  && ok "a medium without an approval is refused (medium-unapproved)" || { no "unapproved medium (rc=$RC)"; shown; }
+addmed storybook-dr '.description = "a drifted copy"'; printf 'x' >> "$LIB/media/storybook-dr/review/template"
+mprep --slug dr --role write --medium storybook-dr
+{ [ "$RC" = 1 ] && has 'refused \[medium-unapproved\] local prepare: the medium pack storybook-dr is drift' && [ "$(mruns)" = "$n0" ]; } \
+  && ok "a medium whose content moved from its approval is refused too" || { no "drifted medium (rc=$RC)"; shown; }
+mprep --slug ../x --role write --medium storybook
+[ "$RC" = 2 ] && ok "a bad slug is still a usage error" || { no "slug (rc=$RC)"; shown; }
+QARGI_RUN_TMP=$T run "$QA" local prepare --repo "$MR" --base main --scratch "$MS" --slug nofile --role write --medium storybook
+{ [ "$RC" = 2 ] && has -- '--medium goes with --task-file' && [ "$(mruns)" = "$n0" ]; } && ok "--medium without --task-file is a usage error" || { no "medium without a task file (rc=$RC)"; shown; }
+
+# the skills a medium requires are listed, and a skill the role is not linked to is warned of (the delivery of skills is not changed)
+addmed storybook-skill '.produce.requires_skills = ["picture-book-style"]'
+mprep --slug skill --role write --medium storybook-skill
+{ [ "$RC" = 0 ] && grep -qx '  requires skills: picture-book-style' "$RUN/task.md" && grep -q '^  warning: this repository is in no project, so no skill is linked' "$RUN/task.md" \
+  && has 'warning: the medium storybook-skill requires picture-book-style'; } \
+  && ok "a required skill is listed in the task block, with a warning when no skill is linked to the role" || { no "required skills (rc=$RC)"; shown; }
+jq -n --arg p "$MR" '{schema:1,project:"medproj",repo:{url:"https://github.com/example/medproj",path:$p,long_lived:["main"]},roles:{write:{base:"main",push:{mode:"none"}}},models:{provider:{local:"claude-code",cloud:"claude-platform"}},memory:{},budget_cents:500}' > "$T/c/projects/medproj.json"
+mprep --slug skillp --role write --medium storybook-skill
+{ [ "$RC" = 0 ] && grep -q '^  warning: not linked to the role of this run: picture-book-style' "$RUN/task.md" && has 'requires picture-book-style, not linked to the role'; } \
+  && ok "and in a project, a warning that names the skill the role is not linked to" || { no "required skills in a project (rc=$RC)"; shown; }
+rm -f "$T/c/projects/medproj.json"
+
+# verify: a run returning a good book passes and its output carries the check's result line; a bad book, or none, fails and records nothing
+member_book() { # RUN JQ: the member's part: the book (the good one edited by JQ) committed in the clone at book.json, its patch in OUT
+  jq "$2" "$BOOK" > "$1/clone/book.json"
+  git -C "$1/clone" add book.json && git -C "$1/clone" -c user.name=t -c user.email=t@example.net commit -q -m "the book"
+  mkdir -p "$1/out/patches" && git -C "$1/clone" format-patch -q -o "$1/out/patches" origin/main
+}
+verified() { regline "$1" | jq -e '.verified' >/dev/null 2>&1; }
+member_book "$MRUN" '.'
+run "$QA" local verify "$MRUN"
+{ [ "$RC" = 0 ] && has '^medium storybook 1\.0\.0 \(content [0-9a-f]{16}, approved\)' && has '^state: checked; judged: no' && has "^medium check: storybook: checked \(spec book\.json, medium content $SBHASH\)\$" \
+  && verified "$MRUN"; } \
+  && ok "verify of a run that returned a good book.json passes, prints the check and its result line, and records the verify" || { no "verify of a good book (rc=$RC)"; shown; echo "$OUT" | tail -8; }
+mprep --slug badbook --role write --medium storybook
+BRUN=$RUN
+member_book "$BRUN" '.names = "real"'
+run "$QA" local verify "$BRUN"
+{ [ "$RC" = 1 ] && has '^schema +fail' && has '^medium check: storybook: not checked' && has 'the medium check of the spec failed, so this run is not verified' && ! verified "$BRUN"; } \
+  && ok "verify of a run that returned a bad book.json fails, like a failing gate, and records no verify" || { no "verify of a bad book (rc=$RC)"; shown; echo "$OUT" | tail -8; }
+mprep --slug nobook --role write --medium storybook
+NRUN=$RUN
+run "$QA" local verify "$NRUN"
+{ [ "$RC" = 1 ] && has 'the spec file .*book\.json cannot be read' && has '^medium check: storybook: not checked' && ! verified "$NRUN"; } \
+  && ok "and a run that returned no book.json fails" || { no "verify without a book (rc=$RC)"; shown; }
+printf 'x' >> "$LIB/media/storybook/review/template"
+member_book "$NRUN" '.'
+run "$QA" local verify "$NRUN"
+{ [ "$RC" = 1 ] && has "^medium check: storybook: not checked: the medium's content is not the content this run was prepared with" && ! verified "$NRUN"; } \
+  && ok "a medium whose content moved since prepare is not checked and fails the verify" || { no "drifted medium at verify (rc=$RC)"; shown; }
+
+# a run without --medium: verify says nothing of a medium
+run "$QA" local verify "$PRUN"
+{ [ "$RC" = 0 ] && ! grep -qi 'medium' <<<"$OUT"; } && ok "verify of a run without --medium prints nothing of a medium" || { no "verify of a plain run (rc=$RC)"; shown; }
+
 [ "$fail" = 0 ] && echo "all ok" || { echo "FAILED"; exit 1; }
