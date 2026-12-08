@@ -1,0 +1,128 @@
+{
+  "schema": 1,
+  "name": "gpt-image-2-6-flare",
+  "version": "1.0.0",
+  "description": "GPT-Image-2.6 Flare, the hosted image model of OpenAI, priced per million tokens; go for illustrations with the generated art disclosed and cleared references.",
+  "modality": "image",
+  "service": {
+    "vendor": "OpenAI",
+    "hosts": ["api.openai.com"],
+    "regions": ["global"],
+    "notes": [
+      "Batch support for this exact model was unverified, so none is assumed.",
+      "The formerly common GPT Image 1.5 endpoint shut down on 1 December 2026: a plan pins the endpoint and the price basis it was made with."
+    ]
+  },
+  "models": [
+    {
+      "id": "gpt-image-2.6-flare",
+      "verified_on": null,
+      "source": {"url": "https://developers.openai.com/api/docs/models/gpt-image-2.6-flare", "accessed": "2026-12-08"},
+      "note": "The id is the name on the model page, not one a real call has answered with."
+    }
+  ],
+  "units": {
+    "enforced": "token",
+    "worst_case": {
+      "formula": "per_million_tokens",
+      "input_tokens": "counted-before-call",
+      "max_output_tokens": 8192,
+      "note": "The ceiling is a figure this pack declares for the worst case, not one the vendor publishes: the output tokens of an image depend on its size and quality, and a page count alone cannot bound the cost. The render refuses a request whose size and quality could exceed it, and the first real call is to confirm it."
+    }
+  },
+  "price_table": {
+    "currency": "USD",
+    "as_of": "2026-12-08",
+    "source": {"url": "https://developers.openai.com/api/docs/models/gpt-image-2.6-flare", "accessed": "2026-12-08"},
+    "estimate_only": true,
+    "list_prices": [
+      {"name": "per_million_text_input_tokens", "amount": "5", "applies_to": "standard rate"},
+      {"name": "per_million_image_input_tokens", "amount": "8", "applies_to": "standard rate: reference images"},
+      {"name": "per_million_image_output_tokens", "amount": "30", "applies_to": "standard rate: the generated image"},
+      {"name": "per_million_cached_text_input_tokens", "amount": "1.25", "applies_to": "cached input, not assumed by the worst case"},
+      {"name": "per_million_cached_image_input_tokens", "amount": "2", "applies_to": "cached input, not assumed by the worst case"}
+    ]
+  },
+  "usage_report": {
+    "fields": [
+      {"path": "usage.input_tokens", "reports": "usage", "unit": "tokens", "nullable": false},
+      {"path": "usage.output_tokens", "reports": "usage", "unit": "tokens", "nullable": false},
+      {"path": "usage.input_tokens_details.text_tokens", "reports": "usage", "unit": "tokens", "nullable": false},
+      {"path": "usage.input_tokens_details.image_tokens", "reports": "usage", "unit": "tokens", "nullable": false}
+    ],
+    "reports_money": false,
+    "source": {"url": "https://developers.openai.com/api/reference/resources/images/methods/generate", "accessed": "2026-12-08"}
+  },
+  "limits": {
+    "concurrency": null,
+    "rate": {
+      "per_minute": null,
+      "note": "The rate card directs customers to organisation-specific limits; none was read. Prepaid credit and the delayed hard-limit controls of the account apply."
+    },
+    "max_references": null,
+    "output_formats": ["png", "jpeg", "webp"],
+    "max_size": {
+      "megapixels": null,
+      "note": "Not read: the size is set per request, and the output token ceiling of the worst case bounds the cost."
+    },
+    "result_lifetime_seconds": null,
+    "sources": [
+      {"url": "https://developers.openai.com/api/docs/models/gpt-image-2.6-flare", "accessed": "2026-12-08"},
+      {"url": "https://developers.openai.com/api/docs/guides/image-generation", "accessed": "2026-12-08"}
+    ]
+  },
+  "credential": {"credential_ref": "openai"},
+  "provenance": {
+    "c2pa_expected": true,
+    "watermark": "synthid",
+    "note": "Covered API images carry C2PA credentials and SynthID. Keep the original downloaded file when resizing or transcoding, and record what happens to the credentials.",
+    "sources": [{"url": "https://help.openai.com/en/articles/8912793-provenance-signals-in-content-processed-by-openai-tools", "accessed": "2026-12-08"}]
+  },
+  "terms": {
+    "commercial_use": {
+      "allowed": "yes",
+      "summary": "Section 4 of the Services Agreement assigns the vendor's rights in the output to the customer, to the extent the law permits, which supports covers, interior pages, ebooks and marketing. The publisher must have rights to its reference inputs, and others may receive similar output.",
+      "sources": [{"url": "https://openai.com/policies/services-agreement/", "accessed": "2026-12-08"}]
+    },
+    "training_licence": {
+      "inputs": "opt-in",
+      "outputs": "opt-in",
+      "summary": "Foundation-model improvement from API content requires opt-in. The vendor separately says it may use API content from a limited subset of customers for safety-classifier training and evaluations without that opt-in; a universal self-service opt-out for that use was not verified.",
+      "sources": [
+        {"url": "https://openai.com/policies/services-agreement/", "accessed": "2026-12-08"},
+        {"url": "https://help.openai.com/en/articles/10306912-sharing-feedback-evaluation-and-fine-tuning-data-and-api-inputs-and-outputs-with-openai", "accessed": "2026-12-08"}
+      ]
+    },
+    "opt_out": {
+      "available": "yes",
+      "procedure": "Sharing for model improvement is off unless the organisation opts in, and an organisation owner can turn voluntary input and output sharing off for the organisation or a project in Data Controls. No opt-out was verified for the safety-classifier use: a contract that requires no training of any kind needs account-specific confirmation.",
+      "sources": [{"url": "https://help.openai.com/en/articles/10306912-sharing-feedback-evaluation-and-fine-tuning-data-and-api-inputs-and-outputs-with-openai", "accessed": "2026-12-08"}]
+    },
+    "children_content": {
+      "summary": "The usage policies prohibit exploiting or endangering minors. Parental-consent and under-18 API safeguards apply to minors who use the service; a child who only reads a fixed book supplies no prompt.",
+      "sources": [
+        {"url": "https://openai.com/policies/usage-policies/", "accessed": "2026-12-08"},
+        {"url": "https://developers.openai.com/api/docs/guides/safety-checks/under-18-api-guidance", "accessed": "2026-12-08"}
+      ]
+    },
+    "required_disclosure": {
+      "required": "yes",
+      "summary": "The sharing and publication policy asks for human review, attribution to the publisher or creator and a conspicuous AI identification of shared generations. For a book, identify the actual contribution in the front matter (for example, that the illustrations were generated with AI and selected and edited by the publisher), only where that is accurate. Its reach to an illustration-only contribution was not verified.",
+      "sources": [{"url": "https://openai.com/policies/sharing-publication-policy/", "accessed": "2026-12-08"}]
+    }
+  },
+  "rights_decision": {
+    "decision": "go",
+    "conditions": [
+      "The generated art is disclosed in the book and in shared promotions, with the publisher credited as responsible, in words that are accurate.",
+      "The publisher holds the rights to every reference input it uploads.",
+      "A contract that requires no training of any kind, the safety-classifier use included, is confirmed with the account before the generator is used."
+    ],
+    "decided_on": "2026-12-08"
+  },
+  "record_per_item": ["terms_urls", "terms_accessed", "plan_tier", "region", "model_id", "account_training_setting", "reference_hashes", "request_sha256", "response_sha256", "usage_report"],
+  "egress": {
+    "receives": ["prompt", "reference_images", "style_reference", "size", "output_format"],
+    "everything_else": "stays"
+  }
+}

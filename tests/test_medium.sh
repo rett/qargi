@@ -349,7 +349,7 @@ for dup in '[{"kind":"medium","name":"tale"},{"kind":"medium","name":"tale"}]' '
   jq -n --argjson p "$dup" '{schema:1,packs:($p | map(. + {propose:"a short tale",compatible_providers:["any"]}))}' > "$T/tool2/packs/baseline.json"
   for mode in plan install; do
     fresh; if [ "$mode" = plan ]; then run "$T/tool2/bin/qargi" packs seed; else run "$T/tool2/bin/qargi" packs seed --install; fi
-    { [ "$RC" != 0 ] && has 'names the pack tale more than once: a name is unique across skills, tools and media' && ! has '^add ' && [ ! -e "$LIB/media" ]; } \
+    { [ "$RC" != 0 ] && has 'names the pack tale more than once: a name is unique across skills, tools, media and generators' && ! has '^add ' && [ ! -e "$LIB/media" ]; } \
       && ok "packs seed ($mode) refuses a baseline that names a pack twice: $(jq -r '[.packs[].kind] | join(" and ")' "$T/tool2/packs/baseline.json")" \
       || { no "seed duplicate ($mode, rc=$RC)"; shown; }
   done

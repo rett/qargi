@@ -1462,6 +1462,19 @@
         {"verbs": ["medium lint", "medium check", "medium judge"], "text": "qargi: refused [medium-invalid] VERB: the medium pack NAME breaks RULE in FILE"}
       ]
     },
+    "generator-invalid": {
+      "rule": "A generator pack is the format its one validator reads, and nothing more",
+      "why": "a field the validator does not know is a promise nobody checks; a pack that holds a credential, sets its own cap or accepts its own output would take a decision that is the owner's or the lead's, and a price or a rights decision that its sources do not support would be believed",
+      "class": "packs",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "name": "name", "file": "path", "rule": "label"},
+      "message": "{verb}: the generator pack {name} breaks {rule} in {file}",
+      "next": {"lead": "read the findings with qargi generator lint DIR --name {name} (or qargi generator show {name}), fix the pack where it is made, then seed it again", "host": "read the findings with qargi generator lint DIR --name {name} (or qargi generator show {name}), fix the pack where it is made, then seed it again"},
+      "sites": [
+        {"verbs": ["generator lint"], "text": "qargi: refused [generator-invalid] VERB: the generator pack NAME breaks RULE in FILE"}
+      ]
+    },
     "medium-unapproved": {
       "rule": "A medium's checks run only from content its approval covers",
       "why": "a check is code or data the owner approved by its content hash; content that moved since, or that was never approved, runs nothing, as a drifted skill reaches no agent",

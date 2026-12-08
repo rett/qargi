@@ -172,13 +172,14 @@ apply
 # --- 13. the packs shipped in this repository
 PK=$ROOT/packs
 if [ -d "$PK/skills" ] && [ -f "$PK/baseline.json" ]; then
-  jq -e '.schema==1 and (.packs|length)>0 and all(.packs[]; (.kind=="skill" or .kind=="medium") and (.name|test("^[a-z0-9-]+$")) and (.propose|length>0))' "$PK/baseline.json" >/dev/null \
+  jq -e '.schema==1 and (.packs|length)>0 and all(.packs[]; (.kind=="skill" or .kind=="medium" or .kind=="generator") and (.name|test("^[a-z0-9-]+$")) and (.propose|length>0))' "$PK/baseline.json" >/dev/null \
     && ok "baseline.json is well formed" || no "baseline.json shape"
   jq -e 'all(.packs[]; .compatible_providers == ["any"])' "$PK/baseline.json" >/dev/null && ok "every shipped baseline pack declares compatible_providers [\"any\"]" || no "baseline.json compatible_providers"
   fresh; out=$($ROOT/bin/qargi packs seed --install 2>&1); rc=$?
   { [ "$rc" = 0 ] && [ "$(ls "$LIB/skills" | wc -l)" = "$(jq '[.packs[] | select(.kind=="skill")] | length' "$PK/baseline.json")" ] \
     && [ "$(ls "$LIB/media" | wc -l)" = "$(jq '[.packs[] | select(.kind=="medium")] | length' "$PK/baseline.json")" ] \
-    && [ -z "$(for f in "$LIB"/skills/*/.pack.json "$LIB"/media/*/.pack.json; do jq -e '.compatible_providers == ["any"]' "$f" >/dev/null || echo bad; done)" ]; } \
+    && [ "$(ls "$LIB/generators" | wc -l)" = "$(jq '[.packs[] | select(.kind=="generator")] | length' "$PK/baseline.json")" ] \
+    && [ -z "$(for f in "$LIB"/skills/*/.pack.json "$LIB"/media/*/.pack.json "$LIB"/generators/*/.pack.json; do jq -e '.compatible_providers == ["any"]' "$f" >/dev/null || echo bad; done)" ]; } \
     && ok "the shipped baseline seeds into a library, every record declaring [\"any\"]" || { no "seeding the shipped baseline (rc=$rc)"; echo "$out" | sed 's/^/       | /'; }
   # the numbering rule lives in keep-a-changelog alone, and a seeded shipped pack has its own content hash as both the record and the shipped hash
   grep -q "unnumbered" "$LIB/skills/keep-a-changelog/SKILL.md" && grep -q "renumber" "$LIB/skills/keep-a-changelog/SKILL.md" && ! grep -q "unnumbered" "$LIB/skills/gitflow-member/SKILL.md" \
