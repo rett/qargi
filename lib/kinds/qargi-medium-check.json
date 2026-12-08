@@ -6,7 +6,7 @@
   "since": "0.3.23",
   "stream": "stdout",
   "verbs": ["medium check NAME SPEC_FILE --json"],
-  "about": "The mechanical checks of one spec file against one medium pack, as `qargi medium check NAME SPEC_FILE --json` prints it, alone on standard output (a refusal, medium-unapproved or medium-invalid, goes to standard error with no document). `checks` holds the schema check first, then each check of the medium in its order, each with its result; `checked` is true when every check that gates passed. `judged` and `accepted` are separate states and are false in this schema: no judge runs and no verb records an acceptance yet. A finding's `text` is qargi's sentence and is never parsed.",
+  "about": "The mechanical checks of one spec file against one medium pack, as `qargi medium check NAME SPEC_FILE --json` prints it, alone on standard output (a refusal, medium-unapproved, medium-invalid or medium-member-exec, goes to standard error with no document). `checks` holds the schema check first, then each check of the medium in its order, each with its result; `checked` is true when every check that gates passed. `judged` and `accepted` are separate states and are false in this schema: no judge runs and no verb records an acceptance yet. A finding's `text` is qargi's sentence and is never parsed.",
   "writes": {
     "medium check NAME SPEC_FILE --json": []
   },

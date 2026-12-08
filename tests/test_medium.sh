@@ -263,6 +263,26 @@ for who in lead member; do
   env "${env[@]}" "$DA" medium lint "$FX/tale" >/dev/null 2>&1; r3=$?
   [ "$r1$r2$r3" = 000 ] && ok "the read verbs work in a $who's run" || no "read verbs in a $who's run: $r1 $r2 $r3"
 done
+# A member's run reads a library the member can choose (QARGI_CONF, or its run's own home), whose record would vouch for itself: it checks no
+# medium that declares an executable check. The lead's run gets the check, its executable not run.
+run env QARGI_MEMBER_RUN=1 "$DA" medium check tale-exec "$GOOD"
+{ [ "$RC" = 1 ] && has 'refused \[medium-member-exec\] medium check: the medium pack tale-exec declares an executable check' && ! has '^schema '; } \
+  && ok "a member's run is refused the check of a medium with an executable check (medium-member-exec)" || { no "member exec check (rc=$RC)"; shown; }
+run "$DA" medium check tale-exec "$GOOD"
+{ [ "$RC" = 1 ] && has '^title-offline +not-run' && ! has 'medium-member-exec'; } && ok "the lead's run of the same check is not refused" || { no "lead exec check (rc=$RC)"; shown; }
+# The namespace helper and its probe come from the system's directories with a minimal environment, never from the caller's PATH.
+mkdir -p "$T/fakebin"
+for t in unshare true; do printf '#!/bin/sh\necho called > "%s/fake-%s"\nexit 0\n' "$T" "$t" > "$T/fakebin/$t"; chmod 755 "$T/fakebin/$t"; done
+PATH="$T/fakebin:$PATH" python3 -I - "$ROOT/lib" <<'PY' >"$T/o" 2>&1; rc=$?
+import sys
+sys.path.insert(0, sys.argv[1])
+import medium as M
+prefix, why = M.no_network()
+print(prefix, why)
+sys.exit(0 if prefix is None or prefix[0] in ("/usr/bin/unshare", "/bin/unshare") else 1)
+PY
+{ [ "$rc" = 0 ] && [ ! -e "$T/fake-unshare" ] && [ ! -e "$T/fake-true" ]; } && ok "no_network runs unshare and its probe from the system's directories, not the caller's PATH" \
+  || no "no_network used the caller's PATH (rc=$rc): $(cat "$T/o") $(cd "$T" && echo fake-*)"
 [ "$(snap)" = "$before" ] && ok "the read verbs change nothing in the configuration or the state" || { no "the read verbs changed the state"; diff <(echo "$before") <(snap) | head; }
 [ "$(find "$TMPDIR" -maxdepth 1 -name 'qargi-medium.*' | wc -l)" = "$tmp_before" ] && ok "medium check removes its temporary directory" || no "a temporary directory of medium check is left"
 E=$T/empty; QARGI_CONF=$E/c QARGI_STATE=$E/s "$DA" medium list >"$T/o" 2>&1; rc=$?

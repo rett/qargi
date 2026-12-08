@@ -97,6 +97,7 @@ compares them with that page.
 | [`skill-meta-invalid`](#skill-meta-invalid) | packs | 1 | live | The front matter of a skill is the portable subset that the one strict reader reads |
 | [`medium-invalid`](#medium-invalid) | packs | 1 | live | A medium pack is the format its one validator reads, and nothing more |
 | [`medium-unapproved`](#medium-unapproved) | packs | 1 | live | A medium's checks run only from content its approval covers |
+| [`medium-member-exec`](#medium-member-exec) | packs | 1 | live | A member's run checks no medium that declares an executable check |
 | [`tool-unlisted-unattended`](#tool-unlisted-unattended) | packs | 1 | live | A tool of a pack the owner did not create has a recorded listing before its policy is always_allow or auto |
 | [`plan-missing`](#plan-missing) | plan | 1 | live | A token covers the plan the person saw |
 | [`plan-stale`](#plan-stale) | plan | 1 | live | A token covers the plan the person saw |
@@ -688,6 +689,16 @@ compares them with that page.
 - Fields: `verb` (verb), `name` (name), `approval` (enum:unapproved,drift).
 - Message: `{verb}: the medium pack {name} is {approval}: its content is not the content its record approves; nothing was run`
 - Next, for a lead: see what changed with qargi medium show {name}; a shipped medium comes back with qargi packs seed (a plan, then the owner's go-ahead)
+- Printed at 1 site; the catalogue lists them.
+
+### medium-member-exec
+
+- Rule: A member's run checks no medium that declares an executable check.
+- Why: a member's run reads the library of a configuration the member can choose and fill, so the record that approves a pack there vouches for itself; an executable check is code, and only the lead's own library may say which code is approved.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name).
+- Message: `{verb}: the medium pack {name} declares an executable check, and a member's run checks no such medium; nothing was run`
+- Next, for a lead: a member reports the spec file in its task output; the lead checks it from its own session, where qargi medium check {name} SPEC_FILE reads the lead's library
 - Printed at 1 site; the catalogue lists them.
 
 ### tool-unlisted-unattended

@@ -2593,6 +2593,8 @@ COMMANDS["medium"] = {
                       [opt("--json", "print one document of kind qargi-medium-check (qargi help json qargi-medium-check) and nothing else on standard output; the exit status is the same")],
                       desc=("The pack is copied into a private temporary directory and the copy must match the pack's approval (its content hash, the executable "
                             "files included), else the refusal medium-unapproved and nothing runs; a pack that breaks a rule of the format is the refusal medium-invalid. "
+                            "In a member's run a medium that declares an executable check is the refusal medium-member-exec, whatever configuration the run names: "
+                            "the member can choose and fill that library, so its approval vouches for itself; the lead checks the spec from its own session. "
                             "Then the spec is checked against the medium's spec.schema.json (the check schema, always first) and, when it matches, each check "
                             "medium.json declares, in order: a built-in one (count, words, derived-text, reading-level, names-consistent, plain-text, with its parameters "
                             "from medium.json) or an executable of the pack's checks/ directory that the approval names. An executable check is not run in this "

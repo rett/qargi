@@ -12,6 +12,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security
 - `qargi medium check` runs no executable check of a medium pack: its result is `not-run`, with the reason, and the spec of a medium that declares one is not checked. A network namespace alone left the check reading and writing the host's files and sockets with the caller's permissions, and able to change the copy it was checked from. An executable check waits for a runner that gives it only the approved inputs, read only, and a scratch of its own; the launcher kept for it keeps only the last 4096 bytes of the output and stops the whole process group after 60 seconds. Built-in checks, which the shipped storybook uses, run as before.
+- `qargi medium check` in a member's run refuses a medium that declares an executable check (new refusal `medium-member-exec`), whatever configuration the run names: the member can choose and fill that library, so its record vouches for itself. The member reports its spec file and the lead checks it. The network namespace helper `unshare` and its probe are taken from `/usr/bin` and `/bin` with a minimal environment, never from the caller's `PATH`.
 
 ## [0.3.22] - 2026-12-08
 

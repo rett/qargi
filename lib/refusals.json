@@ -1475,6 +1475,19 @@
         {"verbs": ["medium check"], "text": "qargi: refused [medium-unapproved] VERB: the medium pack NAME is APPROVAL: its content is not the content its record approves; nothing was run"}
       ]
     },
+    "medium-member-exec": {
+      "rule": "A member's run checks no medium that declares an executable check",
+      "why": "a member's run reads the library of a configuration the member can choose and fill, so the record that approves a pack there vouches for itself; an executable check is code, and only the lead's own library may say which code is approved",
+      "class": "packs",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "name": "name"},
+      "message": "{verb}: the medium pack {name} declares an executable check, and a member's run checks no such medium; nothing was run",
+      "next": {"lead": "a member reports the spec file in its task output; the lead checks it from its own session, where qargi medium check {name} SPEC_FILE reads the lead's library", "host": "a member reports the spec file in its task output; the lead checks it from its own session, where qargi medium check {name} SPEC_FILE reads the lead's library"},
+      "sites": [
+        {"verbs": ["medium check"], "text": "qargi: refused [medium-member-exec] VERB: the medium pack NAME declares an executable check, and a member's run checks no such medium; nothing was run"}
+      ]
+    },
     "tool-unlisted-unattended": {
       "rule": "A tool of a pack the owner did not create has a recorded listing before its policy is always_allow or auto",
       "why": "an unattended policy lets a model call the tools a server offers without asking, which is safe only for a listing somebody has seen; without a recorded listing the tool stays always_ask",

@@ -55,7 +55,8 @@ PATH_RE = re.compile(r"[a-z_][a-z0-9_]*(\[\])?(\.[a-z_][a-z0-9_]*(\[\])?)*\Z")
 MAX_FILES, MAX_BYTES, MAX_JSON, MAX_SPEC = 200, 2000000, 262144, 1 << 20
 MAX_FINDINGS = 20                     # findings kept per check
 EXEC_SECONDS = 60                     # an executable check that runs longer is stopped, with its whole process group, and fails
-EXEC_TAIL = 4096                      # the bytes of an executable check's output that are kept (its last ones); the rest is read and dropped
+SYSTEM_PATH = "/usr/bin:/bin"         # where a helper of an executable check (unshare) is looked for; the caller's PATH never counts
+EXEC_TAIL = 4096                     # the bytes of an executable check's output that are kept (its last ones); the rest is read and dropped
 # Why an executable check is not run. A user and network namespace (no_network) takes the network away, but the check would still read and write
 # with the caller's permissions: every file of the host (the lead's state, the pack library, sign-in files), the host's sockets, and the copy of
 # the pack and the spec it is checked from. An executable check runs only under a runner that gives it the approved inputs read only, a writable
@@ -792,15 +793,17 @@ def run_builtin(c, spec):
 
 def no_network():
     """(the argv prefix that runs a command in a network namespace of its own, None) or (None, why it cannot be made). It takes the network away
-    and nothing else: the part of a runner that exec_runner will need, never a runner on its own (NO_RUNNER)."""
-    u = shutil.which("unshare")
-    if not u:
-        return None, "unshare is not on PATH"
+    and nothing else: the part of a runner that exec_runner will need, never a runner on its own (NO_RUNNER). unshare and the probe it runs come
+    from the system's directories (SYSTEM_PATH) with a minimal environment, never from the caller's PATH: the probe's exit is the evidence."""
+    u, true = shutil.which("unshare", path=SYSTEM_PATH), shutil.which("true", path=SYSTEM_PATH)
+    if not u or not true:
+        return None, "unshare or true is not in %s" % SYSTEM_PATH
     why = ""
     for mapping in ("--map-current-user", "--map-root-user"):
         pre = [u, "--user", mapping, "--net", "--"]
         try:
-            r = subprocess.run(pre + ["true"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=10)
+            r = subprocess.run(pre + [true], env={"PATH": SYSTEM_PATH, "LANG": "C.UTF-8"}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.PIPE, timeout=10)
         except (OSError, subprocess.SubprocessError) as e:
             why = str(e)
             continue
@@ -829,7 +832,7 @@ def run_exec(c, copy, spec_file, work, prefix):
     as is what is left of it when the check exits. With no runner (PREFIX None) the check is not run."""
     if prefix is None:
         return "not-run", []
-    env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": work, "TMPDIR": work}
+    env = {"PATH": SYSTEM_PATH, "LANG": "C.UTF-8", "HOME": work, "TMPDIR": work}
     try:
         proc = subprocess.Popen(prefix + [os.path.join(copy, c["run"]), spec_file], cwd=work, env=env, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
@@ -871,6 +874,18 @@ def run_exec(c, copy, spec_file, work, prefix):
 def media_dir():
     import paths
     return os.path.join(paths.conf(), "packs", "media")
+
+
+def member_run():
+    """True in a member's run (QARGI_MEMBER_RUN, else a working directory in a run directory); a test that cannot be made counts as one. A member's
+    run reads the library of the configuration it names (QARGI_CONF, QARGI_HOME, or the home of its run when it names none), which the member can
+    choose and fill: the record that approves a pack there vouches for itself. So `check` refuses it any medium with an executable check
+    (medium-member-exec), whatever configuration it names; a built-in check reads the spec and runs no code of the pack."""
+    try:
+        import marshal_refs
+        return marshal_refs.in_member_run()
+    except Exception:  # noqa: BLE001  a test that cannot be made counts as a member's run
+        return True
 
 
 def library_names():
@@ -1112,6 +1127,8 @@ def cmd_check(args):
         if found:
             return refuse_invalid(verb, name, found[0])
         m, spec_root = pack["medium"], pack["spec_root"]
+        if any("run" in c for c in m["evidence"]["checks"]) and member_run():
+            return refusal.refuse("medium-member-exec", [("verb", verb), ("name", name)])
         approved_exec = set(record(copy).get("exec") or [])
         results = []
         spec, why = load_json(raw, "the spec")
