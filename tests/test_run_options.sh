@@ -42,6 +42,9 @@ python3 -I "$TOOL/lib/provider.py" check fakeimg >/dev/null 2>&1 && python3 -I "
   && ok "the fake runtimes are valid, the first with the option the shipped definition declares and the second with none" || no "the fake runtimes"
 jq -e --arg o "$OPT" '.dispatch.run_config.options[$o].verified_on == null and .dispatch.run_config.baseline.features[$o] == false' "$SRC/lib/providers/codex.json" >/dev/null \
   && ok "the shipped codex definition declares the option unverified and keeps its baseline off" || no "codex.json: the option"
+jq -e '.dispatch.run_config.options.web_search | .verified_on == null and .set == {web_search: "live"} and .classes == ["read-only", "write"] and .outside_sandbox == true' "$SRC/lib/providers/codex.json" >/dev/null \
+  && jq -e '.dispatch.run_config.baseline.web_search == "disabled"' "$SRC/lib/providers/codex.json" >/dev/null \
+  && ok "the shipped codex definition declares web_search unverified, live for read-only and write runs, and keeps its baseline disabled" || no "codex.json: web_search"
 
 mkproj() { # NAME PROVIDER-JSON [EXTRAS-JSON [PROFILES-JSON]]: stored answers with a repository of their own
   local repo=$T/repo-$1
@@ -410,5 +413,58 @@ EN b2 --runtime fakebind --option "$OPT" --plan "$tok" --approved "$PHRASE" >/de
 "$DA" project set b2 profiles.imgs.options '["image_generation"]' >/dev/null 2>&1
 prep b2 --slug b2b --profile imgs
 { [ "$PREP_RC" = 0 ] && [ -n "$(line RUN_OPTIONS)" ]; } && ok "binding: the four steps the refusal names approve it again, and a run is prepared" || no "b2b: rc=$PREP_RC $PREP"
+
+# --- web_search: an option a read-only run may get (its classes name read-only), with its phrase in the plan, the prepare output and the task block
+WOPT=web_search
+WPHRASE='hosted web search sends queries outside the sandbox'
+mkfake fakeweb
+mkproj w1 '{"local":"fakeweb"}' null '{"res":{"base":"reviewer","tier":"balanced","options":["web_search"]},"rev":{"base":"reviewer","tier":"balanced"}}'
+out=$(EN w1 --runtime fakeweb --option "$WOPT" 2>&1); rc=$?; tok=$(tokof_ "$out")
+{ [ "$rc" = 0 ] && [ -n "$tok" ] && grep -qx '    web_search = "live"' <<<"$out" \
+  && grep -q '^for read-only and write runs: read-only, write; a read-only run whose profile selects it gets it too, outside its read-only barrier, and its prepare writes an audit line (local:read-only-option)' <<<"$out" \
+  && grep -q '^outside the sandbox: the tool this opens runs outside the sandbox of fakeweb' <<<"$out" && grep -q '^writes: nothing on the host; the hosted tool fetches pages$' <<<"$out" \
+  && grep -q '^verified: no (verified_on is null): codex-cli 0.174.0' <<<"$out" && grep -q '^profiles that could select it now: res, rev; a profile of base worker or reviewer selects it' <<<"$out" \
+  && grep -q "^the owner.s approval words must contain: \"$WPHRASE\"$" <<<"$out" && [ "$(opts_of w1)" = '"none"' ]; } \
+  && ok "web_search plan: the TOML line it adds, its classes (read-only and write), outside the sandbox, unverified, the reviewer profiles that could select it and the phrase; nothing stored" \
+  || no "web_search plan: rc=$rc $out"
+EN w1 --runtime fakeweb --option "$WOPT" --plan "$tok" --approved "yes, go ahead" >"$T/o" 2>"$T/e"; rc=$?
+{ [ "$rc" = 1 ] && grep -q '"code":"runtime-option-unacknowledged"' "$T/e" && [ "$(opts_of w1)" = '"none"' ]; } \
+  && ok "web_search: an approval without the phrase is refused (runtime-option-unacknowledged) and stores nothing" || no "web_search no phrase: rc=$rc $(cat "$T/e")"
+EN w1 --runtime fakeweb --option "$WOPT" --plan "$tok" --approved "yes: $WPHRASE, for the research profile" >"$T/o" 2>"$T/e"; rc=$?
+{ [ "$rc" = 0 ] && [ "$(opts_of w1)" = '{"local":{"fakeweb":["web_search"]}}' ]; } && ok "web_search: words that carry the phrase enable it" || no "web_search enable: rc=$rc $(cat "$T/e")"
+"$DA" project validate w1 >/dev/null 2>&1 && ok "validate: a reviewer profile that selects web_search is valid" || no "validate w1: $("$DA" project validate w1 2>&1)"
+# a reviewer profile that selects image_generation beside it is not (the answers are edited by hand: the verbs refuse to store them)
+jq '.profiles.wimg = {base: "reviewer", tier: "balanced", options: ["web_search", "image_generation"]}' "$T/c/projects/w1.json" > "$T/w1.json" && mv "$T/w1.json" "$T/c/projects/w1.json"
+out=$("$DA" project validate w1 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -q 'profiles.wimg.options: the profile is on the base reviewer, a read-only run, which never gets a run option whose declaration names no read-only class (image_generation)' <<<"$out" \
+  && ! grep -q 'profiles.res' <<<"$out"; } && ok "validate: a reviewer profile may not select image_generation" || no "validate wimg: rc=$rc $out"
+before=$(grep -c '"verb":"local:read-only-option"' "$T/s/audit.log")
+prep w1 --slug w1a --role review --profile res
+{ [ "$PREP_RC" = 0 ] && [ "$(line CLASS)" = read-only ] && [ "$(line RUN_OPTIONS)" = 'web_search (hosted, outside the sandbox, may spend)' ] \
+  && [ "$(line RUN_OPTIONS_PHRASE)" = "web_search: $WPHRASE" ]; } && ok "prepare: a read-only run of a profile that selects web_search is prepared, with RUN_OPTIONS= and RUN_OPTIONS_PHRASE=" || no "prepare res: rc=$PREP_RC $PREP"
+{ [ "$(grep -c '"verb":"local:read-only-option"' "$T/s/audit.log")" = $((before + 1)) ] \
+  && tail -1 "$T/s/audit.log" | jq -e --arg r "$RUN" '.verb == "local:read-only-option" and .detail == "w1 runtime fakeweb options web_search run " + $r' >/dev/null; } \
+  && ok "prepare: the read-only run with web_search leaves one audit line, local:read-only-option" || no "audit w1a: $(tail -1 "$T/s/audit.log")"
+RUNW=$RUN
+out=$("$DA" local run "$RUNW" 2>&1); rc=$?
+WWANT=$(jq -cS '.web_search = "live"' <<<"$BASE")
+{ [ "$rc" = 0 ] && grep -qx 'RUN_OPTIONS=web_search (hosted, outside the sandbox, may spend)' <<<"$out" && [ "$(toml_json "$RUNW/home/.codex/config.toml")" = "$WWANT" ] \
+  && jq -e '.run_config.options == ["web_search"]' "$RUNW/dispatch.json" >/dev/null; } \
+  && ok "run config: the read-only run gets the baseline with web_search live and nothing else changed" || no "run res: rc=$rc $out $(toml_json "$RUNW/home/.codex/config.toml" 2>&1)"
+prep w1 --slug w1b --role review --profile rev
+out=$("$DA" local run "$RUN" 2>&1); rc=$?
+{ [ "$PREP_RC" = 0 ] && ! grep -q RUN_OPTIONS <<<"$PREP" && [ "$rc" = 0 ] && [ "$(toml_json "$RUN/home/.codex/config.toml")" = "$(jq -cS . <<<"$BASE")" ] \
+  && [ "$(jq -r .web_search <<<"$BASE")" = disabled ]; } && ok "run config: a read-only run of a profile that selects none keeps web_search disabled" || no "run rev: rc=$PREP_RC/$rc $PREP $out"
+# image_generation stays for write runs only: a read-only profile that selects it beside web_search is refused (the answers are edited by hand: validate refuses them)
+ro_set w1 fakeweb '["web_search","image_generation"]'
+before=$(made)
+prep w1 --slug w1c --role review --profile wimg
+{ [ "$PREP_RC" = 1 ] && [ "$(refusal_code "$PREP")" = runtime-option-class ] && grep -q 'the option image_generation of the runtime fakeweb is for write runs, and this run is read-only' <<<"$PREP" \
+  && [ "$(made)" = "$before" ]; } && ok "runtime-option-class: image_generation on a read-only run is still refused, beside web_search, and nothing is made" || no "wimg: rc=$PREP_RC $PREP"
+# a changed declaration of web_search after the enable is refused at prepare
+jq '.dispatch.run_config.options.web_search.set = {"web_search": "cached"}' "$TOOL/lib/providers/fakeweb.json" > "$T/fakeweb.json" && mv "$T/fakeweb.json" "$TOOL/lib/providers/fakeweb.json"
+prep w1 --slug w1d --role review --profile res
+{ [ "$PREP_RC" = 2 ] && grep -q 'the definition of the runtime fakeweb changed the option web_search since the owner approved it' <<<"$PREP"; } \
+  && ok "binding: web_search changed after the approval is refused at prepare (exit 2)" || no "web_search drift: rc=$PREP_RC $PREP"
 
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILED"; exit 1; }

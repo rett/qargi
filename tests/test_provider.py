@@ -1136,13 +1136,22 @@ class Schema2(unittest.TestCase):
         # the shipped definition declares its option as data, unverified, for a write run, and keeps the feature off in the baseline
         cx = P.definition("codex", "local")
         rc = cx["dispatch"]["run_config"]
-        self.assertEqual(list(rc["options"]), ["image_generation"])
+        self.assertEqual(list(rc["options"]), ["image_generation", "web_search"])
         o = rc["options"]["image_generation"]
         self.assertEqual((o["set"], o["classes"], o["outside_sandbox"], o["spends"], o["verified_on"]), ({"features": {"image_generation": True}}, ["write"], True, "unknown", None))
         self.assertEqual(o["phrase"], "hosted image generation runs outside the sandbox")
         self.assertIs(rc["baseline"]["features"]["image_generation"], False)
         self.assertEqual([m for lvl, m in P.validate2(cx, "codex") if lvl == "fail"], [])
-        self.assertEqual(list(P.declared_options(cx)), ["image_generation"])
+        self.assertEqual(list(P.declared_options(cx)), ["image_generation", "web_search"])
+        # and its hosted web search: off in the baseline, live for the runs of either class whose profile selects it, unverified
+        w = rc["options"]["web_search"]
+        self.assertEqual(rc["baseline"]["web_search"], "disabled")
+        self.assertEqual((w["set"], w["classes"], w["outside_sandbox"], w["spends"], w["verified_on"]), ({"web_search": "live"}, ["read-only", "write"], True, "unknown", None))
+        self.assertEqual(w["phrase"], "hosted web search sends queries outside the sandbox")
+        self.assertEqual(w["writes"], "nothing on the host; the hosted tool fetches pages")
+        self.assertIn("codex-cli 0.174.0", w["source"])
+        self.assertIn("the member's shell network stays denied", w["note"])
+        self.assertEqual(sorted(w), sorted(P.OPTION_KEYS))
 
     def test_an_exclusion_form_needs_the_keys_that_form_reads(self):
         def excl(e):
