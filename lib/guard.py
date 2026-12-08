@@ -36,9 +36,10 @@ Skills: only a person, through qargi's own skills, changes a skill, so the guard
     review apply|save|widen (also through lib/review.sh, and a review verb held in a variable), team run and task;
   - the verbs that change one: qargi skill|tool new|import|seal|remove|unlink|link|enable|disable|update|set-origin (update with --set-origin too), qargi skill accept|unaccept
     (they record which skills the owner accepts, in <packs>/accepted.json), qargi discover
-    install, qargi packs apply|seed|link|unlink|member-skills, qargi project link|unlink (they link the project's skills, agents and memory into the
+    install, qargi packs apply|seed|link|unlink|member-skills|render|load (render writes a render directory, load the verified copies of the packs in
+    the state; lib/packs.sh refuses both in a member run too), qargi project link|unlink (they link the project's skills, agents and memory into the
     checkout and the runtime's memory directory, which changes what a session loads) and qargi import (it restores the pack library; also through lib/transfer.py).
-    Read-only verbs (list, show, check, effective, search, render, export) stay allowed. The verb is found after wrappers, inside `sh|bash -c STRING` and
+    Read-only verbs (list, show, check, effective, search, manifest, export) stay allowed. The verb is found after wrappers, inside `sh|bash -c STRING` and
     `eval STRING`, in the program a shell reads on its standard input (below), inside $(...) and backticks, and when the script is named directly or sourced (packs.sh, discover.py, and the scripts the shell
     verbs call: env_apply.py is env apply in any use (qargi env plan and apply run the project's dry-run and bootstrap commands: project code; env.py is env,
     found like linker.py, so env show stays open), jsonplan.py (the --json wrapper) is the verb it is given, packs_link.py is packs link|unlink and project_link.py is project link|unlink in any use, packs_audit.py store is skill accept|unaccept, marshal_handoff.py is marshal handoff,
@@ -71,7 +72,7 @@ Skills: only a person, through qargi's own skills, changes a skill, so the guard
     its skills, tools and members from: what `packs apply --target RUNTIME` makes), the providers/ directory of the state, its capabilities/, research/ and packs/
     directories (the lead's records of capability needs, research and the pack origins' last check; the library's transaction directory .txn and its lock .lock
     are in the pack library, protected with it), its backups/checkout/ directory (where an archive of a checkout's unmanaged files moves them, with its
-    record), the memory tiers (<root>/memory and
+    record), its plans/ directory (the record of each plan a verb printed a token for), the memory tiers (<root>/memory and
     ~/.qargi/memory), ~/.config/anthropic, the lead's own git configuration (~/.gitconfig, ~/.config/git, ~/.git: `git config --global|--system`, `--file` outside
     the clone and `git init` of the home directory included) and the lead's session files (lead_files: ~/.claude/settings.json, settings.local.json, CLAUDE.md,
     commands/, hooks/, ~/.claude.json, the shell startup files such as ~/.bashrc, ~/.ssh/config and authorized_keys), and the files the shell of the session's runtime
@@ -103,7 +104,7 @@ and, with --push, pushes it) and `qargi release step` (it marks a project's afte
 lib/release.sh and lib/release_sign.py; the other release verbs stay allowed (they need a plan token and approval of their own).
 Changelog: `qargi changelog renumber` without --check (it rewrites the changelog of a work tree) is the lead's, found like the skill verbs, also through
 lib/changelog.sh and lib/changelog_numbers.py and when a word is held in a variable; `renumber --check` only reads and stays allowed.
-Capabilities, research and pack origins: `qargi capability need|interpret|decide|brief|close` (they record or decide a need in the lead's records, with an audit
+Capabilities, research and pack origins: `qargi capability need|interpret|decide|brief|close|supersede` (they record or decide a need in the lead's records, with an audit
 line) are the lead's, found like the skill verbs, also through lib/capability.py, as a verb held in a variable (capability is an area whose built verb is refused)
 and through xargs; `capability list|show` only read and stay allowed. Research is the lead's in every spelling: `qargi research`, `qargi discover research`,
 lib/research.py and lib/research_fetch.py in any use. Any qargi verb given --online (also --online=VALUE, and abbreviated down to --o) reaches outside hosts and
@@ -487,11 +488,12 @@ SCRIPTS = ("qargi", "packs.sh", "discover.py", "cloud.py", "upgrade.sh", "marsha
            "memory.sh", "tierwrite.sh", "tierplan.py", "memplan.py", "packs_link.py", "project_link.py", "gated_answers.py", "project.sh", "packs_audit.py", "marshal_handoff.py", "linker.py", "render.py", "local_run.py", "local.sh", "release.sh", "release_sign.py",
            "agent.sh", "team.sh", "env.py", "env_apply.py", "branch.sh", "changelog.sh", "changelog_numbers.py", "upstream.sh", "backlog.sh", "backlog.py", "campaign.py", "ref.sh", "jsonplan.py",
            "install.sh", "install_record.py", "history.py", "history_write.py", "suite.sh", "suite_queue.py", "review.sh", "transfer.py",
-           "capability.py", "research.py", "research_fetch.py", "packs_origin.py", "packs_txn.py", "packs_run_draft.py", "checkout_exclude.py")
+           "capability.py", "research.py", "research_fetch.py", "packs_origin.py", "packs_txn.py", "packs_run_draft.py", "checkout_exclude.py", "refusal.py")
 # the command and the scripts behind the refused verbs (packs_link.py is packs link|unlink, packs_audit.py store is skill accept|unaccept,
 # capability.py is qargi capability, research.py and research_fetch.py are research, packs_origin.py, packs_txn.py and packs_run_draft.py
 # are the acquisition, the library transaction and the draft import behind skill|tool import|update|seal, checkout_exclude.py writes the
-# checkout's exclude file and packs_audit.py archive-plan|archive-apply moves a checkout's unmanaged files: refused by name whether the file exists yet or not,
+# checkout's exclude file and packs_audit.py archive-plan|archive-apply moves a checkout's unmanaged files, refusal.py basis store|scratch writes the
+# plan records of STATE/plans (its other verbs print or read): refused by name whether the file exists yet or not,
 # marshal_handoff.py is marshal handoff: the shell verbs call them, and a member could call them directly with a hand-made inputs file;
 # linker.py, the link engine packs_link.py calls, is packs link, render.py renders member definitions and runs the command a definition names,
 # and install_record.py is the install engine install.sh runs: its uninstall and apply remove and relink what the install records list; review.sh is
@@ -566,7 +568,7 @@ MEMORY_READ = ("tiers", "check", "get", "lint")
 PROVIDER_READ = ("", "list", "show", "effective", "require-barrier", "skills-dirs", "of", "layout", "require-skills", "launch", "addenda", "notes", "model", "runtimes", "reads-warning")   # the provider verbs that only read; the rest, and any verb added later, change the definitions or run code (check, adapter-run)
 BUILT_VERB_AREAS = {"skill", "tool", "packs", "discover", "project", "local", "cloud", "memory", "review", "capability"}   # a verb the shell builds in these is refused: one of the verbs that change something may be what it builds
 ORIGIN_VERBS = ("update", "set-origin")                       # the skill|tool verbs that change a library pack from its origin (update, update --set-origin), refused beside SKILL_VERBS
-CAPABILITY_READ = ("", "list", "show")                        # the capability verbs that only read; need, interpret, decide, brief, close and any verb added later record or decide a need
+CAPABILITY_READ = ("", "list", "show")                        # the capability verbs that only read; need, interpret, decide, brief, close, supersede and any verb added later record or decide a need
 ONLINE = "--online"                                           # the option that lets a verb reach outside hosts: refused in any qargi verb, also abbreviated (--onl) or with a value
 ONLINE_OPEN = {("discover", "search"), ("discover", "show"), ("packs", "outdated")}   # the open verbs that take it: a word the guard cannot read, or xargs, could bring it
 ARCHIVE = "--archive-unmanaged"                               # packs check with it plans and moves a checkout's unmanaged files (packs_audit.py archive-plan|archive-apply)
@@ -4039,6 +4041,7 @@ def _protected_roots():
     roots.update(resume_roots(P, home))
     roots.update(intake_roots(P, home))
     roots.update(backup_roots(P, home))
+    roots.update(plans_roots(P, home))
     roots.update(journal_roots(P, home))
     roots.update(memory_roots(P, home))
     roots.update(shell_setup_roots())
@@ -4139,6 +4142,13 @@ def backup_roots(P=None, home=None):
     return state_sub(os.path.join("backups", "checkout"), P, home)
 
 
+def plans_roots(P=None, home=None):
+    """The plans/ directory of the state: the record of each plan a verb printed a token for (STATE/plans/TOKEN.json, written by lib/refusal.py),
+    which `qargi plan show` prints and the refusal of a stale token reads to name what moved. A member does not write it: a planted or changed record
+    would tell the lead a plan that no verb made."""
+    return state_sub("plans", P, home)
+
+
 def switch_roots(P=None, home=None):
     """The marshal/ directory of the state: the per-project `.enabled` switch files of the shared-refs backend."""
     return state_sub("marshal", P, home)
@@ -4224,6 +4234,9 @@ def refusal_text(what, dest, root):
     if root in backup_roots():
         return OwnReason("%s on %s would change %s, the lead's backups of a checkout's unmanaged files and the record of their archive (backups/checkout/ of the "
                          "state); a member does not write them: report the unmanaged files in your task output" % (what, dest, root))
+    if root in plans_roots():
+        return OwnReason("%s on %s would change %s, the lead's stored plans (plans/ of the state: qargi plan show prints them, and a stale token's refusal "
+                         "reads them); a member does not write them: report the plan and its token in your task output" % (what, dest, root))
     if root in switch_roots() and name.endswith(".signers"):
         return MarshalReason("%s on %s would change %s, the marshal's allowed signers (the keys whose records are accepted); %s"
                              % (what, dest, root, MARSHAL_NOTE))
@@ -7170,6 +7183,18 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
     if name == "packs_audit.py" and words[:1] and words[0].startswith("archive"):   # archive-plan and archive-apply move a checkout's unmanaged files into the lead's backups; inventory reads
         return OwnReason("packs_audit.py %s plans or moves the unmanaged files of a checkout into the lead's backups (qargi packs check --archive-unmanaged, from a plan and a "
                          "token) and is the lead's to run (packs_audit.py inventory only reads and is allowed); report the unmanaged files in your task output" % words[0])
+    if name == "refusal.py":
+        # basis store writes a plan record (STATE/plans/TOKEN.json, context lead, which qargi plan show presents as the lead's evidence) and basis scratch the
+        # copy a dry run compares with; refuse, notice, check, page, sites and basis moved print or read. A verb the guard cannot read (a variable, a
+        # substitution, a glob) could be either, and so could the standard input of xargs where no verb, or no word after basis, is written out
+        unread = [t for t in words[:2] if any(c in t for c in UNREADABLE)]
+        first, second = (words + ["", ""])[:2]
+        if (first == "basis" and second not in ("moved",)) or (unread and (first == "basis" or unread[0] == first)) \
+                or (via_xargs and (not words or first == "basis" or xargs_rep == "" or (xargs_rep and xargs_rep in first))):
+            return OwnReason("lib/refusal.py %s writes a plan record in the lead's state (STATE/plans), which qargi plan show presents as the lead's evidence, and "
+                             "is the lead's to run (refusal.py refuse, notice, check, page, sites and basis moved only print or read and are allowed, but a verb "
+                             "written out); report in your task output the plan you need" % (" ".join(words[:2]) or "(no verb)"))
+        return None
     if name == "capability.py":
         words = ["capability"] + words
     if name == "campaign.py" or (name in ("qargi", "jsonplan.py") and words[:1] == ["campaign"]):
@@ -7305,7 +7330,7 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         return OwnReason("qargi %s fetches from outside hosts and writes the lead's research records (STATE/research), and is the lead's to run; report in your task "
                          "output what you need researched" % ("research" if area == "research" else "discover research"))
     if area == "capability" and (via_xargs or verb not in CAPABILITY_READ):
-        # need, interpret, decide, brief and close record or decide a need in the lead's records, with an audit line; list and show only read. Through xargs the
+        # need, interpret, decide, brief, close and supersede record or decide a need in the lead's records, with an audit line; list and show only read. Through xargs the
         # verb, or --online, comes from the standard input
         return OwnReason("qargi capability %s records or decides a capability need in the lead's records (STATE/capabilities) and is the lead's to run (qargi capability "
                          "list and show only read and are allowed, but not through xargs); state the need in your task output" % (verb or "(no verb)"))
@@ -7417,7 +7442,8 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
     if (area, verb) in LEAD_VERBS or area == "task":
         return ("qargi %s%s is the lead's (it prepares, verifies or removes runs and agents, or dispatches work, with the lead's credentials and its own record) and is not "
                 "available to an agent; report what you need in your task output" % (area, " " + verb if verb else ""))
-    if (area in ("skill", "tool") and verb in SKILL_VERBS) or (area, verb) in (("packs", "member-skills"), ("discover", "install"), ("packs", "apply"), ("packs", "seed"), ("packs", "link"), ("packs", "unlink"), ("local", "run")) \
+    if (area in ("skill", "tool") and verb in SKILL_VERBS) or (area, verb) in (("packs", "member-skills"), ("discover", "install"), ("packs", "apply"), ("packs", "seed"), ("packs", "link"), ("packs", "unlink"),
+                                                                     ("packs", "render"), ("packs", "load"), ("local", "run")) \
             or (area == "import" and name in ("qargi", "transfer.py")) or (area == "cloud" and verb in ("set", "unset", "login")) or area == "upgrade":
         if area == "upgrade":
             return "qargi upgrade changes the installed tool and its skills and is not available to an agent"
@@ -7425,6 +7451,9 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
             return "qargi cloud %s changes which cloud workspace a project uses and is not available to an agent" % verb
         if area == "local":
             return "qargi local run starts the runtime's command for the lead, with the environment it names, and is not available to an agent"
+        if area == "packs" and verb in ("render", "load"):
+            return ("qargi packs %s writes the packs a role gets (%s) and is not available to an agent"
+                    % (verb, "a render directory" if verb == "render" else "their verified copies in the state"))
         return "%s changes a skill and is not available to an agent" % ("qargi import" if area == "import" else "qargi %s %s" % (area, verb))
     return None
 

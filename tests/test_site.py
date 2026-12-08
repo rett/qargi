@@ -791,7 +791,15 @@ class Build(unittest.TestCase):
         topics = self.page("reference/topics/index.html")
         for t, (title, paras) in C.TOPICS.items():
             self.assertIn('id="topic-%s"' % t, topics)
-        env = self.page("reference/environment/index.html")
+        self.assertTrue(C.SUBTOPICS)
+        for t, subs in C.SUBTOPICS.items():          # a subtopic (qargi help guard barriers) is on the page too, under its topic, with every paragraph
+            for s, (title, paras) in subs.items():
+                at = topics.index('<h3 id="topic-%s-%s">' % (t, s))
+                self.assertGreater(at, topics.index('id="topic-%s"' % t))
+                self.assertIn("<code>qargi help %s %s</code>" % (t, s), topics)
+                for p in paras:
+                    self.assertIn("<p>%s</p>" % S.esc(p), topics)
+        env =self.page("reference/environment/index.html")
         for k, _ in C.ENVIRONMENT:
             self.assertIn("<code>%s</code>" % k, env)
         files = self.page("reference/files/index.html")

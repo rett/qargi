@@ -104,6 +104,17 @@ h0=$(git -C "$U" rev-parse release/0.3.0)
 t=$($REL push 0.3.0 | tok); out=$(PATH=$T/shim:$PATH $REL push 0.3.0 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc != 0 ] && grep -q "would change the tree" <<<"$out" && [ "$(git -C "$U" rev-parse release/0.3.0)" = "$h0" ] && ! git -C "$T/un.git" rev-parse -q --verify refs/heads/release/0.3.0 >/dev/null && ok "a join that changes the tree is refused: nothing moved, nothing pushed" || no "tree check: rc=$rc $out"
 [ -z "$(find "$T/s" -maxdepth 1 -name 'release-wt.*')" ] && ok "no temporary worktree is left" || no "left: $(find "$T/s" -maxdepth 1 -name 'release-wt.*')"
+# a join edited to carry a draft (.qargi-drafts/) is held to the draft rule of every merge into a branch that is not an agent branch: refused by name
+cat > "$shim" <<G
+#!/usr/bin/env bash
+"$realgit" "\$@" || exit \$?
+case " \$* " in *" -s ours "*) d=\$2; mkdir -p "\$d/.qargi-drafts/skills/j"; echo draft > "\$d/.qargi-drafts/skills/j/SKILL.md"; "$realgit" -C "\$d" add -A; "$realgit" -C "\$d" commit -q --amend --no-edit;; esac
+G
+t=$($REL push 0.3.0 | tok); out=$(PATH=$T/shim:$PATH $REL push 0.3.0 --plan "$t" --approved go 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q 'refused \[draft-not-mergeable\] release push: master adds .qargi-drafts/skills/j/SKILL.md under .qargi-drafts/; nothing was merged' <<<"$out" \
+  && [ "$(git -C "$U" rev-parse release/0.3.0)" = "$h0" ] && ! git -C "$T/un.git" rev-parse -q --verify refs/heads/release/0.3.0 >/dev/null \
+  && [ -z "$(find "$T/s" -maxdepth 1 -name 'release-wt.*')" ]; } \
+  && ok "a join that carries a draft is refused draft-not-mergeable: nothing moved, nothing pushed, no worktree left" || no "draft join: rc=$rc $out"
 
 # --- the join uses the master the plan showed, not the one there is when it is made
 m3=$(git -C "$U" rev-parse master); h0=$(git -C "$U" rev-parse release/0.3.0)
@@ -179,6 +190,28 @@ out=$($REL push 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(git -C "$N" rev-parse release/0.2.0)" = "$h0" ] && [ "$(git -C "$N" rev-list --count develop..release/0.2.0)" = 1 ] && ok "push added no commit" || no "normal push: rc=$rc $out"
 t=$($REL finish 0.2.0 | tok); out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && git -C "$N" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && [ "$(git -C "$N" rev-parse master^2)" = "$h0" ] && ok "the normal finish is unchanged" || no "normal finish: rc=$rc $out"
+
+# --- a release fix commit that carries a draft (.qargi-drafts/) never reaches origin: release push checks the head it would send, related histories or not,
+# before the plan is offered (no token), and a token made before the draft was committed is refused by the same rule; nothing is pushed
+for kind in related unrelated; do
+  mk "d$kind" "$kind"; export QARGI_PROJECT="d$kind"; D=$T/d$kind
+  $REL verify 0.2.0 >/dev/null 2>&1
+  rstart 0.2.0 --date 2026-01-02 >/dev/null 2>&1 || no "start d$kind: $(rstart 0.2.0 --date 2026-01-02 2>&1)"
+  t=$($REL push 0.2.0 | tok)
+  w=$($REL fix 0.2.0 | sed -n 's/^worktree: //p'); mkdir -p "$w/.qargi-drafts/skills/x"; echo draft > "$w/.qargi-drafts/skills/x/SKILL.md"
+  git -C "$w" add -A && git -C "$w" commit -q -m "a fix that carries a draft"; hd=$(git -C "$D" rev-parse release/0.2.0)
+  out=$($REL push 0.2.0 2>&1); rc=$?
+  { [ $rc = 1 ] && grep -q '^qargi-refusal/1 {"code":"draft-not-mergeable","exit":1,"verb":"release push"' <<<"$out" && grep -q "release/0.2.0 adds .qargi-drafts/skills/x/SKILL.md under .qargi-drafts/" <<<"$out" \
+    && grep -q "the head ${hd:0:12} of release/0.2.0 carries them; nothing was pushed" <<<"$out" && [ -z "$(tok <<<"$out")" ]; } \
+    && ok "push ($kind histories): a release fix commit that carries a draft is refused before any plan, naming the path" || no "push with a draft ($kind): rc=$rc $out"
+  out=$($REL push 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
+  { [ $rc = 1 ] && grep -q '"code":"draft-not-mergeable"' <<<"$out" && [ "$(git -C "$D" rev-parse release/0.2.0)" = "$hd" ] \
+    && ! git -C "$T/d$kind.git" rev-parse -q --verify refs/heads/release/0.2.0 >/dev/null; } \
+    && ok "and with a token and the owner's words: nothing moved, origin has no release branch" || no "push apply with a draft ($kind): rc=$rc $out"
+  git -C "$w" rm -q -r .qargi-drafts && git -C "$w" commit -q -m "drop the draft"
+  out=$($REL push 0.2.0 2>&1); rc=$?
+  [ $rc = 0 ] && [ -n "$(tok <<<"$out")" ] && ok "with the draft dropped again the push plan is made ($kind)" || no "push after dropping the draft ($kind): rc=$rc $out"
+done
 
 rm -rf "$T"
 exit $fail

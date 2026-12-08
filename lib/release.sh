@@ -307,6 +307,8 @@ join_history() {
   out=$(git -C "$WT" -c core.hooksPath=/dev/null merge -q --no-ff --no-gpg-sign -s ours --allow-unrelated-histories -m "Join the history of master" -m "master and $BR had no merge base. This merge keeps the tree of $BR as it was (-s ours), so the release changes nothing; it only makes the later merge into master an ordinary --no-ff merge." "$m" 2>&1) \
     || { cleanup; die "joining the history of master failed: $out"$'\n'"nothing was changed"; }
   JOINED=$(git -C "$WT" rev-parse HEAD); t1=$(git -C "$WT" rev-parse 'HEAD^{tree}')
+  # the join as built carries no draft (.qargi-drafts/) into the branch, whatever edited it: refused by name before the tree check (the exit trap removes WT)
+  merge_draft_gate "$old" "$JOINED" "release push" master "$KIND-$VER-join"
   if [ "$t0" != "$t1" ] || [ "$(git -C "$WT" rev-parse 'HEAD^1')" != "$old" ] || [ "$(git -C "$WT" rev-parse 'HEAD^2')" != "$m" ]; then
     cleanup; die "the join with master would change the tree of $BR (${t0:0:7} before, ${t1:0:7} after) or is not a merge of $BR and master: refused, nothing was changed"
   fi
@@ -314,6 +316,17 @@ join_history() {
   g update-ref "refs/heads/$BR" "$JOINED" "$old" || die "could not move $BR to the join commit (it moved meanwhile?); nothing was pushed"
   journal_ref "$REPO" "refs/heads/$BR" "$old" "$JOINED" "$KIND:join"
   wt_follow "$BR" "$JOINED"
+}
+# push_draft_gate HEAD -> refuses (draft-not-mergeable, exit 1, nothing pushed) when the commit HEAD, the head release push sends to origin/BR, adds or changes a
+# path under .qargi-drafts/ since it parted from master (draft_gate; every path of HEAD when the two share no history, or when there is no master): a release fix
+# commit that carries a draft would otherwise reach origin before finish refuses it, and a push cannot be taken back. It is run on the pinned head before the plan
+# is offered (so also before an apply's gate) and again on the head that is pushed, the join commit included, right before the push.
+# shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
+push_draft_gate() {
+  REFUSE_MORE="the head ${1:0:12} of $BR carries them; nothing was pushed"
+  if branch_exists master; then draft_gate "$1" master "release push" "$BR"
+  else draft_diff_gate "release push" "$BR" "$BR" "$(empty_tree)" "$1"; fi
+  REFUSE_MORE=''
 }
 # join_blocker BRANCH -> prints why the join would be refused for a checked-out BRANCH (nothing when it will not): need_free_wt lets only a clean worktree
 # under qargi's worktree root hold it
@@ -388,11 +401,13 @@ after_rec_write() {
   mkdir -p "$(dirname "$AFTERREC")"
   (
     local tmp
+    lock_open9 "$AFTERREC.lock"
     flock 9 || exit 1
+    lock_ok 9 "$AFTERREC.lock"
     tmp=$(mktemp "$AFTERREC.XXXXXX") || exit 1
     if jq "$@" > "$tmp" && mv "$tmp" "$AFTERREC"; then exit 0; fi
     rm -f "$tmp"; exit 1
-  ) 9> "$AFTERREC.lock"
+  )
 }
 after_steps_record() {
   local st
@@ -2111,6 +2126,7 @@ case $verb in
     g remote get-url origin >/dev/null 2>&1 || die "the repository has no origin remote to push $BR to"
     ref_lock_check "refs/heads/$BR" "qargi release push $VER${HOTFIX:+ --hotfix}"   # a lock file a killed hold left: named before anything is planned
     join='' msha=''; if branch_exists master && no_merge_base master "$BR"; then join=1; msha=$(sha_of master); fi   # the plan joins the history of master first (the master it shows)
+    push_draft_gate "$h"   # the head the plan pins carries no draft (.qargi-drafts/): refused before any plan, related histories or not
     site_dest; pdest=$SD_DEST pfp=$SD_FP   # the push addresses of origin: the token covers them (their fingerprint too), and they are read again right before the push
     tok=$( { printf '%s\n%s\n%s\n%s\n' "$PROJ" "$BR" "$h" "$SD_LINE"; [ -z "$join" ] || printf 'join\n%s\n' "$msha"; } | tee "$PSF" | plan_token --basis "project:name branch:ref head:sha push-dest:name join:label master:sha" --verb "release push" --target "$PROJ:$VER")
     echo "push: yes, to origin/$BR (no other branch is pushed; a plain push, never forced)"
@@ -2150,6 +2166,7 @@ case $verb in
       REFUSE_MORE="$BR was not pushed$([ -z "$join" ] || echo " (it is at the join commit ${h:0:7} here)"): run qargi release push $VER${HOTFIX:+ --hotfix} again for a plan of the push to origin as it is now"
       refuse plan-stale moved=push-dest
     fi
+    push_draft_gate "$h"   # again on the head that is pushed (the join commit when there is one), right before the push
     # the branch is pushed by its name with -u, as before (a pre-push hook sees its ref, and git sets the upstream), and held at the head the plan showed while git
     # pushes it (push_hold), so the push sends that head and the report is read against it (push_outcome)
     if ! push_hold "refs/heads/$BR" "$h"; then

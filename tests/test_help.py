@@ -215,9 +215,13 @@ class Render(unittest.TestCase):
                     self.assertLessEqual(len(line), 100, "%s %s: %r" % (cmd, v, line))
         for t in C.TOPICS:
             self.assertTrue(H.show_topic(t))
+        for t, subs in C.SUBTOPICS.items():
+            for k in subs:
+                self.assertTrue(H.show_topic(t, k))
 
     def test_topics_name_only_commands_and_verbs_that_exist(self):
-        for t, (_, paras) in C.TOPICS.items():
+        texts = [(t, paras) for t, (_, paras) in C.TOPICS.items()] + [("%s %s" % (t, k), v[1]) for t, subs in C.SUBTOPICS.items() for k, v in subs.items()]
+        for t, paras in texts:
             for m in re.finditer(r"(?<![\w./~])qargi ([a-z][a-z-]*)(?: ([a-z][a-z-]*))?", " ".join(paras)):
                 cmd, verb = m.groups()
                 if cmd == "ships":                      # prose: "the member definition qargi ships"
@@ -292,7 +296,7 @@ class Render(unittest.TestCase):
         self.assertIn("guard", C.TOPICS)
         title, paras = C.TOPICS["guard"]
         text = " ".join(paras)
-        self.assertLessEqual(len(text.split()), 940)
+        self.assertLessEqual(len(text.split()), 611)         # the topic stays short: the barrier of each runtime and the protected places are the subtopic below
         for needle in ("QARGI_NESTED", "plan token", "OUT", "local verify", "report", "push", "quotes", "heredoc", "substitution",
                        "Wrapper options", "except for the read-only class's writes, an unknown one is judged with and without the next word", "source -p DIR NAME",
                        "($(, ${ or a backtick; not a plain $NAME)", "The install record is install.json, install.d and install.lock.", "best-effort",
@@ -304,6 +308,42 @@ class Render(unittest.TestCase):
         r = subprocess.run([BIN, "help", "guard"], capture_output=True, text=True, stdin=subprocess.DEVNULL, env=dict(os.environ, QARGI_HOME=tempfile.mkdtemp()))
         self.assertEqual(r.returncode, 0)
         self.assertIn("local verify", r.stdout)
+        self.assertIn("qargi help guard SUBTOPIC", r.stdout)             # the topic lists its subtopic
+        self.assertIn("barriers", r.stdout)
+
+    def test_the_guard_barriers_subtopic_is_read_on_its_own_listed_completed_and_in_the_man_page(self):
+        """The per-runtime barrier and the protected places of the guard are the subtopic `qargi help guard barriers`, not part of the topic: it has a ceiling of its own, an
+        unknown subtopic of a topic that has some exits 2 naming them, a topic without subtopics ignores a further word as it always did, and the man page and the
+        completion know it."""
+        self.assertEqual(list(C.SUBTOPICS), ["guard"])
+        self.assertLessEqual(set(C.SUBTOPICS), set(C.TOPICS))
+        title, paras = C.SUBTOPICS["guard"]["barriers"]
+        text = " ".join(paras)
+        self.assertLessEqual(len(text.split()), 330)
+        for needle in ("A guard hook, where the adapter installs qargi __guard", "member-lead-verb (exit 2)", "A sandbox holds a member of a runtime that has no hook",
+                       "CONF/packs/.txn and .lock", "STATE/research (cache, reports, fetch log, quotes)", "never handed research quote text"):
+            self.assertIn(needle, text)
+        self.assertNotIn(paras[0][:40], " ".join(C.TOPICS["guard"][1]))      # said once: the topic does not repeat it
+        env = dict(os.environ, QARGI_HOME=tempfile.mkdtemp())
+        r = subprocess.run([BIN, "help", "guard", "barriers"], capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(title, r.stdout)
+        self.assertIn("A sandbox holds a member", " ".join(r.stdout.split()))
+        self.assertNotIn("Setting QARGI_NESTED", r.stdout)               # the subtopic, not the topic
+        r = subprocess.run([BIN, "help", "guard", "nothing"], capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("no subtopic 'nothing'", r.stderr)
+        self.assertIn("barriers", r.stderr)
+        r = subprocess.run([BIN, "help", "naming", "anything"], capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env)
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(r.stdout, H.show_topic("naming") + "\n")
+        self.assertEqual([c for c, _ in H.complete_described(["help", "guard", ""])], ["barriers"])
+        self.assertEqual([c for c, _ in H.complete_described(["help", "guard", "barriers", ""])], [])
+        self.assertEqual([c for c, _ in H.complete_described(["help", "naming", ""])], [])
+        page = slurp(os.path.join(ROOT, "man", "qargi.1"))
+        self.assertIn("\n.SS GUARD BARRIERS\n", page)
+        for para in paras:
+            self.assertIn(H.esc(para), page, "the guard barriers subtopic is not in man/qargi.1 as man() writes it")
 
     def test_doctor_and_handoff_help_say_what_the_install_check_warns_of_and_how_the_note_is_laid_out(self):
         doctor = " ".join(C.COMMANDS["doctor"]["desc"].split())
@@ -404,7 +444,7 @@ class Render(unittest.TestCase):
     GUARD_TOPIC_EXEMPT = {}
 
     def test_the_guard_topic_names_every_verb_the_guard_refuses(self):
-        text = " ".join(C.TOPICS["guard"][1])
+        text = " ".join(C.TOPICS["guard"][1] + C.SUBTOPICS["guard"]["barriers"][1])      # the topic and its subtopic
         words = set(re.findall(r"[a-z][a-z-]*", text))
         refused = set(G.SKILL_VERBS) | set(G.PROJECT_VERBS) | set(G.MEMORY_VERBS) | {"claim", "set", "renew", "release", "take", "takeover", "finish", "enable", "disable"} | set(G.MARSHAL_SIGNING)
         src = slurp(os.path.join(LIB, "guard.py"))
@@ -418,7 +458,7 @@ class Render(unittest.TestCase):
         refused |= set(G.ORIGIN_VERBS)                                     # skill|tool update, and update --set-origin
         capability = set(C.COMMANDS["capability"]["verbs"])
         self.assertTrue(set(G.CAPABILITY_READ) - {""} < capability, "the reading verbs of capability moved")
-        refused |= capability - set(G.CAPABILITY_READ)                    # capability need, interpret, decide, brief and close, and any verb added later
+        refused |= capability - set(G.CAPABILITY_READ)                    # capability need, interpret, decide, brief, close and supersede, and any verb added later
         missing = sorted(v for v in refused if v not in words and v not in self.GUARD_TOPIC_EXEMPT)
         self.assertFalse(missing, "the guard topic does not name %s (add them to the topic, or to GUARD_TOPIC_EXEMPT with a reason)" % missing)
         for area in ("discover", "import", "upgrade", "release", "cloud", "local", "feature", "memory", "marshal", "provider"):
@@ -430,7 +470,7 @@ class Render(unittest.TestCase):
         self.assertIn(G.ARCHIVE, text, "the topic does not name %s, which the guard refuses with packs check" % G.ARCHIVE)
         self.assertIn(G.ONLINE, text)
         self.assertEqual(sorted(G.ORIGIN_VERBS), ["set-origin", "update"])
-        self.assertIn("capability need, interpret, decide, brief and close (list and show read)", flat)
+        self.assertIn("capability need, interpret, decide, brief, close and supersede (list and show read)", flat)
         # the barrier of each runtime (spec 5.3): the hook, the native refusal of the verb and the sandbox, and the places and text the guard protects
         for needle in ("A guard hook, where the adapter installs qargi __guard", "refuse a member's run themselves, on every runtime", "member-lead-verb (exit 2)", "A sandbox holds a member of a runtime that has no hook",
                        "no network", "CONF/packs/.txn and .lock", "STATE/capabilities", "STATE/research (cache, reports, fetch log, quotes)", "STATE/packs", "STATE/backups/checkout",

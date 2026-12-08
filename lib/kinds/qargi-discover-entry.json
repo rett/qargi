@@ -1,0 +1,183 @@
+{
+  "registry": 2,
+  "kind": "qargi-discover-entry",
+  "schema": 1,
+  "status": "draft",
+  "since": "0.3.22",
+  "stream": "stdout",
+  "verbs": [
+    "discover show ID --json",
+    "discover show ID --json --online"
+  ],
+  "about": "One entry, as `qargi discover show ID --json` prints it: an entry of the catalog or the library, or an online entry (SOURCE:NAME of a source of catalog/sources.json) from the local cache or, with `--online`, its source. Of an online entry only typed values are kept: no text its source wrote. `install` says how the entry installs, in the keys of its kind (a skill's url, path and name; a server's name, url, tools and needs_secret; a package's packages; an agent tool's tool). A summary, a risk note and a verify line are text for reading; a reader never parses them.",
+  "writes": {
+    "discover show ID --json": [],
+    "discover show ID --json --online": [
+      {
+        "target": "audit-log",
+        "when": "with --online: the research lines that open and close the online operation"
+      },
+      {
+        "target": "research-cache",
+        "when": "with --online: the typed values of each page fetched, and a line for each request"
+      }
+    ]
+  },
+  "forms": {
+    "ignore": [],
+    "precedence": [
+      "--online"
+    ]
+  },
+  "document": {
+    "type": "object",
+    "required": [
+      "schema",
+      "kind",
+      "id",
+      "entry_kind",
+      "name",
+      "source",
+      "summary",
+      "online",
+      "cached",
+      "fetched",
+      "version",
+      "roles",
+      "stack",
+      "compatible_providers",
+      "risk",
+      "risk_note",
+      "install",
+      "verify",
+      "scope_hint"
+    ],
+    "properties": {
+      "schema": {
+        "const": 1
+      },
+      "kind": {
+        "const": "qargi-discover-entry"
+      },
+      "id": {
+        "type": "string"
+      },
+      "entry_kind": {
+        "enum": [
+          "skill",
+          "mcp",
+          "package",
+          "agent-tool"
+        ],
+        "x-open": true
+      },
+      "name": {
+        "type": "string"
+      },
+      "source": {
+        "type": "string",
+        "description": "catalog, library, or the id of the online source."
+      },
+      "summary": {
+        "type": "string",
+        "x-text": true
+      },
+      "online": {
+        "type": "boolean"
+      },
+      "cached": {
+        "type": "boolean",
+        "description": "An online entry answered from the local cache."
+      },
+      "fetched": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-text": true,
+        "description": "When an online entry's page was fetched, in UTC; null for any other entry, or when it is not known."
+      },
+      "version": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "The version an online entry names; null when none."
+      },
+      "roles": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        },
+        "description": "For each role the catalog recommends it for, how much: necessary, recommended or optional."
+      },
+      "stack": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "The stacks of a repository the entry fits; empty for any."
+      },
+      "compatible_providers": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "items": {
+          "type": "string"
+        },
+        "description": "The providers the entry declares; null when it declares none."
+      },
+      "risk": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "The risk of the entry (low, medium or high in the catalog); null where none is given."
+      },
+      "risk_note": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-text": true
+      },
+      "install": {
+        "type": "object",
+        "additionalProperties": {
+          "type": [
+            "string",
+            "boolean",
+            "array",
+            "object",
+            "integer",
+            "null"
+          ]
+        },
+        "description": "How the entry installs; see `about`."
+      },
+      "verify": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-text": true,
+        "description": "How to check the entry works, in words; null when the catalog gives none."
+      },
+      "scope_hint": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "The scope the catalog suggests (user, user-role, project or project-role); null when none."
+      }
+    }
+  },
+  "history": [
+    {
+      "schema": 1,
+      "since": "0.3.22",
+      "change": "first draft"
+    }
+  ]
+}

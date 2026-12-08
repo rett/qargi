@@ -314,7 +314,9 @@ _LOADER = (
     "sys.path.insert(0, lib)\n"
     "import commands as C\n"
     "keys = ('TAGLINE', 'INTRO', 'COMMANDS', 'GROUPS', 'TOPICS', 'ENVIRONMENT', 'FILES', 'WORKFLOW')\n"
-    "print(json.dumps({k: getattr(C, k) for k in keys}))\n"
+    "d = {k: getattr(C, k) for k in keys}\n"
+    "d['SUBTOPICS'] = getattr(C, 'SUBTOPICS', {})\n"
+    "print(json.dumps(d))\n"
 )
 
 
@@ -327,6 +329,7 @@ class Cmds:
         self.commands = data["COMMANDS"]
         self.groups = [(t, list(cs)) for t, cs in data["GROUPS"]]
         self.topics = data["TOPICS"]
+        self.subtopics = data.get("SUBTOPICS") or {}      # TOPIC: {SUBTOPIC: [title, [paragraphs]]}, qargi help TOPIC SUBTOPIC; a source may have none
         self.environment = data["ENVIRONMENT"]
         self.files = data["FILES"]
         self.workflow = data["WORKFLOW"]
@@ -828,6 +831,12 @@ def reference_pages(src, prog):
         heads.append((2, sid, ttitle))
         body.append(h_html(2, sid, esc(ttitle)))
         body += ["<p>%s</p>" % esc(p) for p in paras]
+        for s, (stitle, sparas) in c.subtopics.get(t, {}).items():
+            ssid = "topic-%s-%s" % (t, s)
+            heads.append((3, ssid, stitle))
+            body.append(h_html(3, ssid, esc(stitle)))
+            body.append("<p>Printed by <code>%s</code>.</p>" % esc("%s help %s %s" % (prog, t, s)))
+            body += ["<p>%s</p>" % esc(p) for p in sparas]
     pages.append(Page("reference/topics/", "reference", "Reference: help topics",
                       ("The qargi help topics: the ideas behind the commands, such as roles, approvals, the guard, naming, memory and who may push, as qargi help prints them."
                        if own else "The %s help topics: the ideas behind the commands, as %s help prints them." % (prog, prog)),

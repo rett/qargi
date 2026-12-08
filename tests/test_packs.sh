@@ -163,7 +163,15 @@ echo "$out" | grep -q "custom skills:.*alpha-write" && ok "the apply plan lists 
 $DA packs apply alpha-write --asked "test" --approved x >/dev/null 2>&1 && no "applied without the plan token" || ok "apply refuses without the plan token"
 rm -f "$T/update.args"; out=$($DA packs apply alpha-write --asked "test" --plan "$tok" --approved "  " 2>&1); rc=$?
 { [ "$rc" = 2 ] && [ ! -e "$T/update.args" ] && grep -q "owner's words" <<<"$out"; } && ok "apply refuses --approved of blanks alone and does not touch the agent" || no "blank apply (rc=$rc): $out"
+[ ! -e "$T/s/packs/applied/alpha-write.json" ] && ok "a refused apply writes no apply record" || no "an apply record after a refused apply"
 $DA packs apply alpha-write --asked "test" --plan "$tok" --approved "test" >/dev/null 2>&1 && ok "apply runs with the token" || no "apply failed"
+# the apply record: each pack the instance got, with the approved hash it was rendered from (qargi capability close reads it for the cloud surface)
+ar=$T/s/packs/applied/alpha-write.json
+{ [ "$(stat -c %a "$ar" 2>/dev/null)" = 600 ] && [ "$(jq -r '[.schema, .instance, .project, .role, .agent, .version] | map(tostring) | join(" ")' "$ar")" = "1 alpha-write alpha write agent_x 5" ] \
+  && [ "$(jq -r '.packs[] | select(.kind == "skill" and .name == "alpha-write") | .sha256' "$ar")" = "$(jq -r .sha256 "$T/c/packs/skills/alpha-write/.pack.json")" ] \
+  && [ "$(jq -r '.packs[] | select(.kind == "tool" and .name == "issues") | .sha256' "$ar")" = "$(jq -r .sha256 "$T/c/packs/tools/issues.pack.json")" ] \
+  && [ -z "$(find "$T/s/packs/applied" -name '.*.tmp')" ]; } \
+  && ok "the apply records each pack it gave the instance with its approved hash (STATE/packs/applied/INSTANCE.json, mode 600)" || no "apply record: $(cat "$ar" 2>&1)"
 # the token binds each rendered file's path, mode and digest, and the render lives in a directory of this invocation alone
 [ ! -e "$T/s/packs/alpha-write/out" ] && ok "the cloud apply renders into a directory of its own invocation, not a shared one" || no "a shared render directory: $T/s/packs/alpha-write/out"
 apt() { $DA packs apply alpha-write --asked "test" | sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p'; }
@@ -174,6 +182,27 @@ chmod 644 "$T/c/packs/skills/alpha-write/refs/a.md"; mv "$T/c/packs/skills/alpha
   && ok "the apply token moves with a file's executable bit and with its name, the bytes the same" || no "apply tokens: $t1 $t2 $t3"
 rm -rf "$T/c/packs/skills/alpha-write/refs"; seal alpha-write
 u=$(cat "$T/update.args" 2>/dev/null)
+# the skills are staged for the upload by a checked copy: a copy that fails (a file it cannot read) ends the apply with exit 1, before anything is uploaded
+# or the agent changed, and no apply record is written
+tS=$(apt); mkdir -p "$T/cpfail"
+printf '#!/bin/sh\ncase "$*" in */apply/skills/*) echo "cp: cannot open a file for reading: Permission denied" >&2; exit 1;; esac\nexec %s "$@"\n' "$(command -v cp)" > "$T/cpfail/cp"
+chmod +x "$T/cpfail/cp"; rm -f "$T/update.args" "$T/calls.log" "$T/s/packs/applied/alpha-write.json"
+out=$(PATH=$T/cpfail:$PATH $DA packs apply alpha-write --asked "test" --plan "$tS" --approved "test" 2>&1); rc=$?
+{ [ -n "$tS" ] && [ $rc = 1 ] && grep -q "could not stage the custom skills of the render for the upload; nothing was uploaded" <<<"$out" && [ ! -e "$T/update.args" ] \
+  && ! grep -q '^apply ' "$T/calls.log" 2>/dev/null && [ ! -e "$T/s/packs/applied/alpha-write.json" ]; } \
+  && ok "a staging copy that fails ends the apply (exit 1): nothing uploaded, the agent unchanged, no apply record" || no "staging copy (rc=$rc): $out; calls: $(cat "$T/calls.log" 2>&1)"
+# the apply record names the deployment, the agent and the version read back, and is written under the instance's lock into a temporary file of
+# its own: a replacement that fails removes the record there before (capability close then reads unknown, never yes from the earlier apply)
+tR=$(apt); $DA packs apply alpha-write --asked "test" --plan "$tR" --approved "test" >/dev/null 2>&1
+{ [ "$(jq -r '[.deployment, .agent, .version] | map(tostring) | join(" ")' "$ar" 2>&1)" = "depl_x agent_x 5" ] && [ -f "$T/s/packs/applied/.alpha-write.lock" ]; } \
+  && ok "the apply record names the deployment, the agent and the version the deployment pins, written under the instance's lock" || no "apply record target: $(cat "$ar" 2>&1)"
+mkdir -p "$T/mvfail"
+printf '#!/bin/sh\ncase "$*" in */packs/applied/*) echo "mv: cannot move: No space left on device" >&2; exit 1;; esac\nexec %s "$@"\n' "$(command -v mv)" > "$T/mvfail/mv"
+chmod +x "$T/mvfail/mv"; tR=$(apt)
+out=$(PATH=$T/mvfail:$PATH $DA packs apply alpha-write --asked "test" --plan "$tR" --approved "test" 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q "could not be written (the one there before is removed); capability close reads the cloud delivery as unknown" <<<"$out" && [ ! -e "$ar" ] \
+  && [ -z "$(find "$T/s/packs/applied" -name '.*.tmp')" ]; } \
+  && ok "an apply record that cannot replace the one there before removes it and leaves no temporary file" || no "failed record replacement (rc=$rc): $out; $(ls -a "$T/s/packs/applied")"
 grep -q -- '--skill' <<<"$u" && grep -q '"type":"custom"' <<<"$u" && grep -q 'skill_alpha-write' <<<"$u" && grep -q '"skill_id":"pdf"' <<<"$u" && ok "the agent gets its anthropic and custom skills" || no "skills in the update: $u"
 
 # --- QARGI_NESTED does not stand in for the plan token of a skill-changing verb

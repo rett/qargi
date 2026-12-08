@@ -6,7 +6,7 @@
   "since": "0.3.21",
   "stream": "stdout",
   "verbs": ["capability show CAP --json"],
-  "about": "One capability of a project: a need that the owner, the lead, the project's init or a member's noticed note stated, folded from the events of `STATE/capabilities/PROJECT.jsonl` into its current state. `state` goes from `open` to `decided` and then to `satisfied`, `declined` or `superseded`; research is an attribute, not a state. `need`, the `why` of a decision and evidence text are written by the owner or the lead and stored cleaned; a reader never parses them. `terms` are the only text that may leave the host in a research query, and are typed, never derived from the need. `targets` are derived from the project's runtimes, one for each role and runtime. `closure` says per target whether the pack is linked and eligible, and whether it was delivered (`yes`, `no`, or `unknown` where qargi has no record); `satisfied` needs linked and eligible on every target, and delivery does not gate it.",
+  "about": "One capability of a project: a need that the owner, the lead, the project's init or a member's noticed note stated, folded from the events of `STATE/capabilities/PROJECT.jsonl` into its current state. `state` goes from `open` to `decided` and then to `satisfied`, `declined` or `superseded`; research is an attribute, not a state. `need`, the `why` of a decision and evidence text are written by the owner or the lead and stored cleaned; a reader never parses them. `terms` are the only text that may leave the host in a research query, and are typed, never derived from the need. `targets` are derived from the project's runtimes, one for each role and runtime. `closure` says per target whether the pack is linked and eligible, and whether it was delivered (`yes`, `no`, or `unknown` where qargi has no record); `satisfied` needs linked and eligible on every target, and delivery does not gate it. `superseded` names the capability that took the place of one that was open or decided.",
   "writes": {
     "capability show CAP --json": []
   },
@@ -30,7 +30,8 @@
       "candidates": {"type": "array", "items": {"$ref": "#/$defs/candidate"}, "x-ordered": true, "description": "The candidates `capability interpret` listed, library first and author last; empty before an interpretation."},
       "research": {"$ref": "#/$defs/research", "description": "The research report selected for the capability; null when none is."},
       "decision": {"$ref": "#/$defs/decision", "description": "The decision; null while the capability is open."},
-      "closure": {"type": "array", "items": {"$ref": "#/$defs/closure"}, "description": "One entry for each target as the last `capability close` found it; empty before one."}
+      "closure": {"type": "array", "items": {"$ref": "#/$defs/closure"}, "description": "One entry for each target as the last `capability close` found it; empty before one."},
+      "superseded": {"$ref": "#/$defs/superseded", "x-since": "0.3.22", "description": "The capability that took its place (`capability supersede CAP --by CAP2`), why and when; null while it is not superseded."}
     },
     "$defs": {
       "target": {
@@ -82,6 +83,15 @@
         "properties": {
           "candidate": {"type": ["string", "null"], "description": "The id of the chosen candidate; null for `decline`."},
           "action": {"enum": ["link", "install", "import", "author", "package", "agent-tool", "decline"]},
+          "why": {"type": "string", "x-text": true},
+          "at": {"type": "string", "x-text": true}
+        }
+      },
+      "superseded": {
+        "type": ["object", "null"],
+        "required": ["by", "why", "at"],
+        "properties": {
+          "by": {"type": "string", "pattern": "^cap-[0-9a-f]{8}$", "description": "The capability of the same project that takes its place."},
           "why": {"type": "string", "x-text": true},
           "at": {"type": "string", "x-text": true}
         }

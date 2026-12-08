@@ -33,7 +33,7 @@ class Surface(unittest.TestCase):
         self.assertEqual(missing, [])
 
     def test_every_verb_of_the_new_surface_completes(self):
-        self.assertEqual(offered("capability", ""), {"need", "list", "show", "interpret", "decide", "brief", "close"})
+        self.assertEqual(offered("capability", ""), {"need", "list", "show", "interpret", "decide", "brief", "close", "supersede"})
         self.assertLessEqual({"sources", "search", "recommend", "show", "install", "research"}, offered("discover", ""))
         for kind in ("skill", "tool"):
             self.assertLessEqual({"import", "seal", "update", "lint", "show", "list"}, offered(kind, ""), kind)
@@ -80,7 +80,7 @@ class Surface(unittest.TestCase):
 
     def test_the_verbs_are_listed_with_a_description_for_zsh_and_fish(self):
         described = dict(H.complete_described(["capability", ""]))
-        self.assertEqual(set(described), {"need", "list", "show", "interpret", "decide", "brief", "close"})
+        self.assertEqual(set(described), {"need", "list", "show", "interpret", "decide", "brief", "close", "supersede"})
         self.assertTrue(all(described.values()))
         self.assertTrue(all(dict(H.complete_described(["packs", "outdated", "--"])).values()))
 

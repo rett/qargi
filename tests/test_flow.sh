@@ -467,6 +467,24 @@ out=$($F park 2>&1); rc=$?
 rm "$R5/linkdir"; git -C "$R5" merge -q --ff-only develop
 [ -z "$(git -C "$O5" for-each-ref refs/heads/scratch)" ] && ok "the parking branch is never pushed" || no "scratch pushed"
 $F park >/dev/null 2>&1 && jq '.repo.parking_branch = "rest"' "$T/c/projects/app5.json" > "$T/c/projects/app5.new" && mv "$T/c/projects/app5.new" "$T/c/projects/app5.json" && $F park >/dev/null 2>&1 && [ "$(git -C "$R5" branch --show-current)" = rest ] && ok "repo.parking_branch names another branch" || no "custom parking branch"
+# a develop that carries a draft (.qargi-drafts/, here a commit made on it by hand) is never followed by the parking branch, which is not an agent branch: a finish
+# leaves it where it was with a line that names the path, and park refuses (draft-not-mergeable) before the ref moves, for a new parking branch too
+w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R5" worktree add -q --detach "$w" develop
+mkdir -p "$w/.qargi-drafts/skills/x"; echo draft > "$w/.qargi-drafts/skills/x/SKILL.md"; git -C "$w" add -A; git -C "$w" commit -q -m "a draft on develop by hand"
+git -C "$R5" update-ref refs/heads/develop "$(git -C "$w" rev-parse HEAD)"; git -C "$R5" worktree remove --force "$w"
+feat p5; t=$($F finish p5 | tok); d_old=$(git -C "$R5" rev-parse rest)
+out=$($F finish p5 --plan "$t" --approved go 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q "parking branch rest: not advanced (develop adds 1 path(s) under .qargi-drafts/ that rest lacks (.qargi-drafts/skills/x/SKILL.md)" <<<"$out" \
+  && [ "$(git -C "$R5" rev-parse rest)" = "$d_old" ] && [ ! -e "$R5/.qargi-drafts" ]; } \
+  && ok "a finish does not fast-forward the parking branch to a develop that carries a draft, and says why" || no "follow with a draft rc=$rc: $out"
+out=$($F park 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q '^qargi-refusal/1 {"code":"draft-not-mergeable","exit":1,"verb":"feature park"' <<<"$out" && grep -q "develop adds .qargi-drafts/skills/x/SKILL.md under .qargi-drafts/" <<<"$out" \
+  && grep -q "rest was not moved and nothing was checked out" <<<"$out" && [ "$(git -C "$R5" rev-parse rest)" = "$d_old" ] && [ "$(git -C "$R5" branch --show-current)" = rest ] && [ ! -e "$R5/.qargi-drafts" ]; } \
+  && ok "park refuses a develop that carries a draft: the parking branch and the main checkout stay as they were" || no "park with a draft rc=$rc: $out"
+jq '.repo.parking_branch = "fresh"' "$T/c/projects/app5.json" > "$T/c/projects/app5.new" && mv "$T/c/projects/app5.new" "$T/c/projects/app5.json"
+out=$($F park 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q '"code":"draft-not-mergeable"' <<<"$out" && ! git -C "$R5" rev-parse -q --verify refs/heads/fresh >/dev/null && [ "$(git -C "$R5" branch --show-current)" = rest ]; } \
+  && ok "and a parking branch that does not exist yet is not created at such a develop" || no "park new branch with a draft rc=$rc: $out"
 # --- branch lifecycle answers: branches.delete_merged and branches.push_features
 R6=$T/app6; O6=$T/origin6.git; git init -q -b master "$R6"; git init -q --bare "$O6"
 echo 0.1.0 > "$R6/VERSION"; git -C "$R6" add -A && git -C "$R6" commit -q -m one && git -C "$R6" branch develop && git -C "$R6" remote add origin "$O6" && git -C "$R6" push -q origin master develop
@@ -705,5 +723,13 @@ t=$($F finish ff | tok); out=$($F finish ff --resolved --plan "$t" --approved go
 { [ -n "$t" ] && [ $rc = 1 ] && grep -q 'refused \[draft-not-mergeable\] feature finish: feature/ff adds .qargi-drafts/tools/r.tool.json under .qargi-drafts/' <<<"$out" \
   && [ "$(git -C "$R10" rev-parse develop)" = "$d10" ] && [ "$(git -C "$R10" rev-parse feature/ff)" = "$hff" ] && [ ! -e "$T/s/finish-intent/app10-feature-ff.json" ]; } \
   && ok "feature finish: a kept resolution of its merge that adds a draft is refused before the intent record, develop and the feature unmoved" || no "resolved draft finish rc=$rc: $out"
+# feature sync is a merge into a feature, held to the same rule: a draft that reached develop (a commit made on develop itself) is not carried into a feature
+$F start sy >/dev/null 2>&1; hsy=$(git -C "$R10" rev-parse feature/sy)
+w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R10" worktree add -q "$w" develop; mkdir -p "$w/.qargi-drafts/skills/sy"; printf -- '---\nname: sy\n---\n' > "$w/.qargi-drafts/skills/sy/SKILL.md"
+echo sy > "$w/sy.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "a draft on develop"; git -C "$R10" worktree remove --force "$w"
+out=$($F sync sy 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q 'refused \[draft-not-mergeable\] feature sync: develop adds .qargi-drafts/skills/sy/SKILL.md under .qargi-drafts/; nothing was merged' <<<"$out" \
+  && [ "$(git -C "$R10" rev-parse feature/sy)" = "$hsy" ] && [ ! -e "$T/s/conflicts/app10-feature-sy-sync" ]; } \
+  && ok "feature sync refuses a merge of develop that carries a draft into the feature, the feature unmoved" || no "draft sync rc=$rc: $out"
 rm -rf "$T"
 exit $fail

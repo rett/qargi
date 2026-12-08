@@ -1,0 +1,121 @@
+{
+  "registry": 2,
+  "kind": "qargi-capability-brief",
+  "schema": 1,
+  "status": "draft",
+  "since": "0.3.22",
+  "stream": "stdout",
+  "verbs": [
+    "capability brief CAP --json"
+  ],
+  "about": "The task that has a member draft the pack of a capability decided for authoring, as `qargi capability brief CAP --json` prints it; nothing is dispatched. `role`, `done` and `scope` are made by qargi from the validated name and kind, and are what the task block takes; `task` holds the lines of the TASK, the need in the lead's words among them, and `dispatch`, `agent` and `take_in` the commands that dispatch it, choose the member and take the draft in, with their placeholders in capitals. `need`, `task`, `dispatch`, `agent` and `take_in` are text for reading; a reader never parses them.",
+  "writes": {
+    "capability brief CAP --json": []
+  },
+  "forms": {
+    "ignore": [
+      "--project",
+      "--name",
+      "--kind",
+      "--scripts"
+    ],
+    "precedence": []
+  },
+  "document": {
+    "type": "object",
+    "required": [
+      "schema",
+      "kind",
+      "project",
+      "id",
+      "role",
+      "pack_kind",
+      "name",
+      "need",
+      "task",
+      "done",
+      "scope",
+      "dispatch",
+      "agent",
+      "take_in"
+    ],
+    "properties": {
+      "schema": {
+        "const": 1
+      },
+      "kind": {
+        "const": "qargi-capability-brief"
+      },
+      "project": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9]{0,23}$"
+      },
+      "id": {
+        "type": "string",
+        "pattern": "^cap-[0-9a-f]{8}$"
+      },
+      "role": {
+        "enum": [
+          "write",
+          "build"
+        ],
+        "description": "write, or build for a skill that carries scripts."
+      },
+      "pack_kind": {
+        "enum": [
+          "skill",
+          "tool"
+        ]
+      },
+      "name": {
+        "type": "string",
+        "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+        "description": "The pack to draft."
+      },
+      "need": {
+        "type": "string",
+        "x-text": true,
+        "description": "The need in the lead's words, as stored."
+      },
+      "task": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "x-text": true
+        },
+        "x-ordered": true,
+        "description": "The lines of the TASK."
+      },
+      "done": {
+        "type": "string",
+        "description": "The DONE check: qargi skill lint or qargi tool lint --draft of the draft."
+      },
+      "scope": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "The SCOPE: the paths under .qargi-drafts/ the member may change."
+      },
+      "dispatch": {
+        "type": "string",
+        "x-text": true
+      },
+      "agent": {
+        "type": "string",
+        "x-text": true
+      },
+      "take_in": {
+        "type": "string",
+        "x-text": true
+      }
+    }
+  },
+  "history": [
+    {
+      "schema": 1,
+      "since": "0.3.22",
+      "change": "first draft"
+    }
+  ]
+}

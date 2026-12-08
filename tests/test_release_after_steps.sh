@@ -96,6 +96,13 @@ if [ "$(id -u)" != 0 ]; then
   [ $rc = 1 ] && grep -q "could not write the step record" <<<"$out" && grep -q "can be written and that the record is valid JSON" <<<"$out" && ! grep -q "another command" <<<"$out" && ! grep -q "jq:" <<<"$out" \
     && cmp -s "$rec" "$T/rec.keep" && ok "a step record that cannot be written is refused in plain words, exit 1, and the record is unchanged" || no "write failure: rc=$rc $out"
 fi
+# the record's lock is opened for appending and checked: a lock that is a hard link of another file is refused (exit 1), that file keeps its bytes and the
+# record is unchanged
+echo keep > "$T/other"; ln -f "$T/other" "$rec.lock"
+out=$(sf 0.2.0 "tag the docs repository" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -q "the lock $rec.lock is not a regular file of this user with one name" <<<"$out" && [ "$(cat "$T/other")" = keep ] && cmp -s "$rec" "$T/rec.keep"; } \
+  && ok "a step record whose lock is a hard link of another file is refused, and neither file changes" || no "hard-linked lock: rc=$rc $out; other: $(cat "$T/other")"
+rm -f "$rec.lock"
 # the other command wins the race: a jq that marks the step done just before the locked write reads the record
 REALJQ=$(command -v jq); mkdir -p "$T/shim"
 cat > "$T/shim/jq" <<J

@@ -64,10 +64,10 @@
       "message": "verify.environment differs from the declaration qargi last accepted, or the change loosens it",
       "next": {"lead": "restore the answers, or change it with qargi project set PROJECT verify.environment JSON; a loosening takes a plan token and the owner's words", "host": "restore the answers, or change it with qargi project set PROJECT verify.environment JSON; a loosening takes a plan token and the owner's words"},
       "sites": [
-        {"verbs": ["project set", "project unset"], "text": "qargi: verify-env-change-unapproved: PATH would loosen the approved verify.environment (REASON); it takes a plan token and the owner's words"},
+        {"verbs": ["project set", "project unset"], "text": "qargi: verify-env-change-unapproved: PATH would loosen the approved verify.environment (REASON); it takes a plan token and the owner's words; nothing changed"},
         {"verbs": ["project set", "project unset"], "text": "qargi: the plan token or the approval given does not cover this change (both --plan and --approved are needed, and the token is for this declaration)"},
-        {"verbs": ["project set"], "text": "plan token: TOKEN   (apply with: qargi project set NAME PATH VALUE --plan TOKEN --approved \"<the owner's words>\"); nothing changed"},
-        {"verbs": ["project unset"], "text": "plan token: TOKEN   (apply with: qargi project unset NAME PATH --plan TOKEN --approved \"<the owner's words>\"); nothing changed"},
+        {"verbs": ["project set"], "text": "plan token: TOKEN   (apply with: qargi project set NAME PATH VALUE --plan TOKEN --approved \"<the owner's words>\")"},
+        {"verbs": ["project unset"], "text": "plan token: TOKEN   (apply with: qargi project unset NAME PATH --plan TOKEN --approved \"<the owner's words>\")"},
         {"verbs": ["project init", "project new", "project attach"], "text": "qargi: verify-env-change-unapproved: the answers would change verify.environment from the approved declaration (HASH) to another (HASH); the approved one is DECLARATION; leave verify.environment as stored, or change it with: qargi project set NAME verify.environment JSON (a loosening takes a plan token and the owner's words); nothing stored"},
         {"verbs": ["feature verify", "feature finish", "release start", "release verify", "release finish"], "text": "qargi: verify-env-change-unapproved: verify.environment in the answers of PROJECT differs from the declaration qargi last accepted (answers HASH, accepted HASH). Restore the answers, or change it with qargi project set PROJECT verify.environment JSON (a loosening needs a plan token and the owner's words). Nothing was run or changed."},
         {"verbs": ["feature verify", "feature finish", "release start", "release verify", "release finish"], "text": "qargi: verify-env-change-unapproved: the accepted declarations of verify.environment cannot be read: FOUND"}
@@ -1277,7 +1277,7 @@
       "message": "{verb}: the records of project {project} hold no capability {cap}",
       "next": {"lead": "qargi capability list --project {project} lists the capabilities with their ids; run {verb} again with one of them; nothing was changed", "host": "qargi capability list --project {project} lists the capabilities with their ids; run {verb} again with one of them; nothing was changed"},
       "sites": [
-        {"verbs": ["capability show", "capability interpret", "capability decide", "capability brief", "capability close", "discover install", "skill import", "tool import", "skill update", "tool update"], "text": "qargi: refused [capability-unknown] VERB: the records of project PROJECT hold no capability CAP"}
+        {"verbs": ["capability show", "capability interpret", "capability decide", "capability brief", "capability close", "capability supersede", "discover install", "skill import", "tool import", "skill update", "tool update"], "text": "qargi: refused [capability-unknown] VERB: the records of project PROJECT hold no capability CAP"}
       ]
     },
     "capability-state": {
@@ -1290,7 +1290,7 @@
       "message": "{verb} does not apply to capability {cap}, which is {state}",
       "next": {"lead": "qargi capability show {cap} prints its state and its decision; a need that a closed capability does not cover is a new one (qargi capability need); nothing was changed", "host": "qargi capability show {cap} prints its state and its decision; a need that a closed capability does not cover is a new one (qargi capability need); nothing was changed"},
       "sites": [
-        {"verbs": ["capability interpret", "capability decide", "capability brief", "capability close"], "text": "qargi: refused [capability-state] VERB does not apply to capability CAP, which is STATE"}
+        {"verbs": ["capability interpret", "capability decide", "capability brief", "capability close", "capability supersede"], "text": "qargi: refused [capability-state] VERB does not apply to capability CAP, which is STATE"}
       ]
     },
     "capability-action": {
@@ -1537,7 +1537,7 @@
       "message": "{verb}: {branch} adds {files} under .qargi-drafts/; nothing was merged",
       "next": {"lead": "import the draft with qargi skill import or qargi tool import --from-run RUN, drop the draft from the branch (or delete the scratch branch), then run {verb} again", "host": "import the draft with qargi skill import or qargi tool import --from-run RUN, drop the draft from the branch (or delete the scratch branch), then run {verb} again"},
       "sites": [
-        {"verbs": ["feature merge", "feature finish", "release finish"], "text": "qargi: refused [draft-not-mergeable] VERB: BRANCH adds FILES under .qargi-drafts/; nothing was merged"}
+        {"verbs": ["feature merge", "feature sync", "feature finish", "feature park", "release push", "release finish", "upstream sync"], "text": "qargi: refused [draft-not-mergeable] VERB: BRANCH adds FILES under .qargi-drafts/; nothing was merged"}
       ]
     },
     "checkout-tracked-conflict": {
@@ -1550,7 +1550,7 @@
       "message": "{verb}: the repository tracks {path}; nothing was written over it",
       "next": {"lead": "leave the repository's file as it is (qargi packs check PROJECT reports it as tracked), or remove it from the repository in a commit of its own, then run {verb} again", "host": "leave the repository's file as it is (qargi packs check PROJECT reports it as tracked), or remove it from the repository in a commit of its own, then run {verb} again"},
       "sites": [
-        {"verbs": ["packs link", "project link", "agent add", "agent rename", "agent refresh", "install.sh --project"], "text": "qargi: refused [checkout-tracked-conflict] VERB: the repository tracks PATH; nothing was written over it"}
+        {"verbs": ["packs link", "packs unlink", "project link", "project unlink", "agent add", "agent rename", "agent refresh", "agent remove", "project remove", "install.sh --project"], "text": "qargi: refused [checkout-tracked-conflict] VERB: the repository tracks PATH; nothing was written over it"}
       ]
     },
     "research-source-unreachable": {

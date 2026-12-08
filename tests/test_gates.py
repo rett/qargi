@@ -281,7 +281,7 @@ COORD_ALLOWED = {
     "project": "template show list validate profile", "agent": "list models for", "role": "list show prompt card check", "feature": "list status verify",
     "marshal": "status check handoff", "upstream": "status review", "campaign": "show check log", "backlog": "graph list", "flow": "plan", "history": "", "suite": "status", "release": "plan status",
     "doctor": "", "env": "show check", "instances": "list show", "skill": "list show effective check lint", "tool": "list show effective check lint",
-    "packs": "check outdated", "capability": "list show", "status": "", "report": "", "watch": "", "methodology": "list show check files deployment", "cloud": "list show check",
+    "packs": "check outdated manifest", "capability": "list show", "status": "", "report": "", "watch": "", "methodology": "list show check files deployment", "cloud": "list show check",
     "provider": "list show check addenda notes model", "noticed": "list", "team": "brief check contract", "memory": "lint get tiers check",
     "canon": "check plan audit", "credential": "check", "discover": "sources search recommend show", "lead": "usage compact-check status",
     "supervise": "status hooks", "local": "list prepare run verify clean", "review": "check", "plan": "show",
@@ -412,7 +412,8 @@ class ActorVerbTable(unittest.TestCase):
                           (["local", "clean", "--applied", "--scratch", "/x"], "--applied"), (["local", "clean", "--stale", "3", "--scratch", "/x", "--yes"], "--stale"),
                           (["local", "clean", "--orphans"], "--orphans"), (["local", "clean", "/x", "--yes"], "--yes"),
                           (["doctor", "--push"], "--push"), (["feature", "status", "alpha", "--push=origin"], "--push"),
-                          (["packs", "outdated", "--online"], "--online"), (["packs", "outdated", "alpha", "--online"], "--online")):
+                          (["packs", "outdated", "--online"], "--online"), (["packs", "outdated", "alpha", "--online"], "--online"),
+                          (["packs", "check", "alpha", "--archive-unmanaged"], "--archive-unmanaged")):   # its plan moves checkout files: the lead's
             rc, err = gate(argv)
             self.assertEqual(rc, 2, argv)
             self.assertIn(why, err)

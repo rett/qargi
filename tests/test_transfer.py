@@ -231,6 +231,20 @@ class Export(Env):
         return p
 
 
+class OptionValue(Env):
+    """An option that takes a value, given last with none, is a usage error (exit 2) of export and import, never a traceback."""
+    def test_an_option_given_last_without_its_value_is_a_usage_error(self):
+        calls = [["export", o] for o in ("--project", "--only", "--out", "--password-file")]
+        calls += [["import", os.path.join(self.t, "a.tar.gz"), o] for o in ("--only", "--project", "--mode", "--password-file")]
+        for args in calls:
+            with self.subTest(args=args):
+                r = self.qargi(args)
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertIn("qargi: %s needs a value (qargi help %s)" % (args[-1], args[0]), r.stderr)
+                self.assertNotIn("Traceback", r.stderr)
+                self.assertFalse(os.path.exists(os.path.join(self.t, "a.tar.gz")))
+
+
 class Import(Env):
     def target(self):
         t, conf, state, fake = self.fresh_target()
