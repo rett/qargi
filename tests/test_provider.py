@@ -1148,7 +1148,10 @@ class Schema2(unittest.TestCase):
         self.assertEqual(rc["baseline"]["web_search"], "disabled")
         self.assertEqual((w["set"], w["classes"], w["outside_sandbox"], w["spends"], w["verified_on"]), ({"web_search": "live"}, ["read-only", "write"], True, "unknown", None))
         self.assertEqual(w["phrase"], "hosted web search sends queries outside the sandbox")
-        self.assertEqual(w["writes"], "nothing on the host; the hosted tool fetches pages")
+        self.assertTrue(w["writes"].startswith("nothing on the host; the hosted tool fetches pages, and "), w["writes"])
+        self.assertIn("third-party hosts", w["writes"])
+        for word in ("third-party hosts", "untrusted input", "steer the member", "open-page calls at all is not verified"):
+            self.assertIn(word, w["note"], word)
         self.assertIn("codex-cli 0.174.0", w["source"])
         self.assertIn("the member's shell network stays denied", w["note"])
         self.assertEqual(sorted(w), sorted(P.OPTION_KEYS))
