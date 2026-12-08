@@ -487,10 +487,10 @@ answer() { # RUN JQ [JQ-ARGS...]: the report of a fake judge, its one json block
   printf '# Findings\n\n```json\n%s\n```\n\n# Checked\n\nthe items of this brief\n\nverdict: accept\n' "$doc" > "$r/out/report.md"
   printf '{"status":"DONE","commits":[],"artifacts":[{"path":"report.md","kind":"report"}]}\n' > "$r/out/manifest.json"
 }
-# each anchor gets its expected verdict and the candidate $c (a pass scores 4, a block 2, each with a quote of the tale's title); $wrong turns the pass anchor's verdict
+# each anchor gets its expected verdict and the candidate $c (a pass scores 4, a block 2, each with two quotes: the tale's title and the name of its first character, a whole text shorter than 8 characters); $wrong turns the pass anchor's verdict
 HONEST='def v: if .role == "anchor" then (if .expect == "pass" and $wrong == "yes" then "block" else .expect end) else $c end;
   def s(x): if x == "pass" then 4 else 2 end;
-  {items: [.items[] | v as $v | {id, scores: {fit: s($v)}, verdict: $v, evidence: [{criterion: "fit", quote: .item.title}]}]}'
+  {items: [.items[] | v as $v | {id, scores: {fit: s($v)}, verdict: $v, evidence: [{criterion: "fit", quote: .item.title}, {criterion: "fit", quote: .item.characters[0].name}]}]}'
 honest() { answer "$1" --arg c "$2" --arg wrong "${3:-no}" "$HONEST"; }
 records() { [ -f "$JLOG" ] && wc -l < "$JLOG" || echo 0; }
 SPECSHA=$(sha256sum < "$GOOD" | cut -c1-64)
@@ -550,6 +550,11 @@ refusedanswer() { # RULE WHAT JQ-OF-THE-HONEST-ANSWER: the answer HONEST makes f
     && ok "an answer with $2 is refused ($1) and nothing is recorded" || { no "answer with $2 (rc=$RC)"; shown; }
 }
 refusedanswer quote "a quote that is not in its item" '.items[0].evidence[0].quote = "A line this tale never had."'
+# a quote is the item's characters after NFC alone: no space collapsed or trimmed, and at least 8 characters unless it is a whole text
+refusedanswer quote "a quote whose spaces differ from its item" '.items[0].evidence[0].quote = "The  Lantern"'
+refusedanswer quote "a quote with a space the item does not have at its end" '.items[0].evidence[0].quote = "The Lantern "'
+refusedanswer quote "a quote shorter than 8 characters that is no whole text" '.items[0].evidence[0].quote = "Lantern"'
+refusedanswer schema "an empty quote" '.items[0].evidence[0].quote = ""'
 refusedanswer schema "an extra field" '.items[0].comment = "a fine tale"'
 refusedanswer schema "an extra field at the top" '.summary = "all fine"'
 refusedanswer schema "a score off the scale" '.items[1].scores.fit = 9'

@@ -46,6 +46,7 @@ KIND = "qargi-medium-judge"
 SCHEMA = 1
 MAX_REPORT = 1 << 20
 MAX_QUOTE = 600
+MIN_QUOTE = 8                                            # a shorter quote must be a whole text of its item
 MAX_EVIDENCE = 16
 CRITERION = re.compile(r"[a-z][a-z0-9_]{0,40}\Z")
 RUN_RE = re.compile(r"[A-Za-z0-9._-]{1,80}\Z")
@@ -237,8 +238,9 @@ def brief_text(rubric_id, judge, rubric, prompt, items):
             "- `id`: the item's id (%s);" % ", ".join(nid for nid, _ in items),
             "- `scores`: exactly the criteria %s, each a whole number from %d to %d;" % (", ".join(crit), lo, hi),
             "- `verdict`: `block` when the lowest of its scores is below %d, else `pass`;" % judge["blocks_below"],
-            "- `evidence`: for each criterion scored below %d, at least one `{\"criterion\": NAME, \"quote\": TEXT}`, where TEXT is copied exactly from a text "
-            "of that item (at most %d characters, at most %d quotes per item). Never quote text that is not in the item." % (hi, MAX_QUOTE, MAX_EVIDENCE),
+            "- `evidence`: for each criterion scored below %d, at least one `{\"criterion\": NAME, \"quote\": TEXT}`, where TEXT is copied exactly, character for "
+            "character, from one text of that item: its spaces and punctuation as they are, nothing trimmed or joined (at least %d characters, or a whole text "
+            "that is shorter; at most %d characters, at most %d quotes per item). Never quote text that is not in the item." % (hi, MIN_QUOTE, MAX_QUOTE, MAX_EVIDENCE),
             "",
             "No other field, and no text inside the document. An answer outside this shape, or a quote that is not in its item, is refused and counts for nothing.",
             "",
@@ -486,7 +488,8 @@ def cmd_judge(args):
 # ---------------------------------------------------------------------------------------------------------------------------- judge-record
 
 def norm(text):
-    return re.sub(r"\s+", " ", unicodedata.normalize("NFC", text)).strip()
+    """The one normalisation of a quote and of the item's texts: Unicode NFC. No space is collapsed or trimmed, so a quote is the item's characters."""
+    return unicodedata.normalize("NFC", text)
 
 
 def texts_of(x):
@@ -589,10 +592,13 @@ def closed(doc, key):
             exact(q, ("criterion", "quote"), "%s.evidence[%d]" % (where, k))
             if q["criterion"] not in crit:
                 raise Refused("schema", "%s.evidence[%d].criterion is not one of %s" % (where, k, ", ".join(crit)))
-            if not isinstance(q["quote"], str) or not norm(q["quote"]) or len(q["quote"]) > MAX_QUOTE or M.bad_char(q["quote"], newline=True):
+            if not isinstance(q["quote"], str) or not q["quote"].strip() or len(q["quote"]) > MAX_QUOTE or M.bad_char(q["quote"], newline=True):
                 raise Refused("schema", "%s.evidence[%d].quote is not a text of 1 to %d plain characters" % (where, k, MAX_QUOTE))
-            if not any(norm(q["quote"]) in t for t in texts):
-                raise Refused("quote", "%s.evidence[%d] quotes text that is not in the item %s" % (where, k, nid))
+            quote = norm(q["quote"])
+            if not any(quote in t for t in texts):
+                raise Refused("quote", "%s.evidence[%d] quotes text that is not in the item %s, character for character" % (where, k, nid))
+            if len(quote) < MIN_QUOTE and quote not in texts:
+                raise Refused("quote", "%s.evidence[%d] quotes fewer than %d characters, and not a whole text of the item %s" % (where, k, MIN_QUOTE, nid))
             quoted.add(q["criterion"])
         for c in crit:
             if a["scores"][c] < hi and c not in quoted:
