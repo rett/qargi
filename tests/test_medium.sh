@@ -845,6 +845,34 @@ NRUN=$RUN
 run "$QA" local verify "$NRUN"
 { [ "$RC" = 1 ] && has 'the spec file .*book\.json cannot be read' && has '^medium check: storybook: not checked' && ! verified "$NRUN"; } \
   && ok "and a run that returned no book.json fails" || { no "verify without a book (rc=$RC)"; shown; }
+# the pack is read once at verify, into a private copy bound to the content hash prepare recorded: an approved pack that takes the library's place
+# while verify runs (here, right after the first lint) decides nothing, and the checks are those of the content the run was prepared with
+SBK=$T/sb-kept; STRICT=$T/sb-strict; rm -rf "$SBK" "$STRICT"; cp -r "$LIB/media/storybook" "$SBK"; cp -r "$SBK" "$STRICT"
+jq '.evidence.checks[0].params.max = 2' "$SBK/medium.json" > "$STRICT/medium.json"
+jq --arg h "$(python3 -I lib/packs_check.py hash "$STRICT")" '.sha256 = $h' "$SBK/.pack.json" > "$STRICT/.pack.json"
+mkdir -p "$T/swapclone"; cp "$BOOK" "$T/swapclone/book.json"
+OUT=$(python3 -I - "$ROOT/lib" "$LIB/media/storybook" "$STRICT" "$SBHASH" "$T/swapclone" 2>&1 <<'PY'
+import shutil, sys
+sys.path.insert(0, sys.argv[1])
+import medium as M
+import medium_task as MT
+lib, strict, want, clone = sys.argv[2:6]
+orig, swapped = M.lint, []
+def lint(root, name=None):
+    found = orig(root, name)
+    if not swapped:
+        swapped.append(root)
+        shutil.rmtree(lib)
+        shutil.copytree(strict, lib)
+    return found
+M.lint = lint
+sys.exit(MT.main(["verify", "storybook", want, clone]))
+PY
+); RC=$?
+{ [ "$RC" = 0 ] && has "^medium check: storybook: checked \(spec book\.json, medium content $SBHASH\)\$" && has '^page-count +pass' \
+  && [ "$(python3 -I lib/packs_check.py hash "$LIB/media/storybook")" != "$SBHASH" ]; } \
+  && ok "an approved pack put in the library's place during verify decides nothing: the spec is checked by the content prepare recorded" || { no "pack swapped during verify (rc=$RC)"; shown; }
+rm -rf "$LIB/media/storybook"; cp -r "$SBK" "$LIB/media/storybook"
 printf 'x' >> "$LIB/media/storybook/review/template"
 member_book "$NRUN" '.'
 run "$QA" local verify "$NRUN"

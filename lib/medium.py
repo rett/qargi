@@ -1234,79 +1234,87 @@ def cmd_check(args):
     except OSError as e:
         sys.stderr.write("qargi: %s: the spec file %s cannot be read (%s)\n" % (verb, esc(spec_file), esc(e.strerror or e)))
         return 1
-    import refusal
     work = tempfile.mkdtemp(prefix="qargi-medium.")
     try:
         copy = os.path.join(work, "pack")
         bad = copy_pack(p, copy)
         if bad:
             return refuse_invalid(verb, name, bad)
-        want, have = C.approved_of(copy), C.content_hash(copy)
-        if not want or want != have:
-            return refusal.refuse("medium-unapproved", [("verb", verb), ("name", name), ("approval", "drift" if want else "unapproved")])
-        found, pack = lint(copy, name)
-        if found:
-            return refuse_invalid(verb, name, found[0])
-        m, spec_root = pack["medium"], pack["spec_root"]
-        if any("run" in c for c in m["evidence"]["checks"]) and member_run():
-            return refusal.refuse("medium-member-exec", [("verb", verb), ("name", name)])
-        approved_exec = set(record(copy).get("exec") or [])
-        results = []
-        spec, why = load_json(raw, "the spec")
-        bad = []
-        if why:
-            bad.append(("", why))
-        else:
-            validate(spec, spec_root, spec_root, "", bad)
-        results.append({"name": "schema", "source": "schema", "builtin": None, "gate": True, "result": "fail" if bad else "pass", "measure": None,
-                        "findings": [{"where": esc(w) or "the spec", "text": t} for w, t in bad[:MAX_FINDINGS]]})
-        prefix, why_not = (None, None)
-        if any("run" in c for c in m["evidence"]["checks"]) and not bad:
-            prefix, why_not = exec_runner()
-        spec_copy = os.path.join(work, m["produce"]["spec"])
-        with open(spec_copy, "wb") as f:
-            f.write(raw)
-        os.chmod(spec_copy, 0o400)
-        for c in m["evidence"]["checks"]:
-            row = {"name": c["name"], "source": "exec" if "run" in c else "builtin", "builtin": c.get("builtin"), "gate": gates(c), "measure": None, "findings": []}
-            if bad:
-                row["result"] = "not-run"
-                row["findings"] = [{"where": "the spec", "text": "not run: the spec does not match spec.schema.json"}]
-            elif "run" in c:
-                if c["run"] not in approved_exec:
-                    row["result"], row["findings"] = "not-run", [{"where": c["run"], "text": "the pack's approval does not name this executable"}]
-                else:
-                    row["result"], row["findings"] = run_exec(c, copy, spec_copy, work, prefix)
-                    if prefix is None:
-                        row["findings"] = [{"where": c["run"], "text": "not run: %s" % why_not}]
-            else:
-                row["result"], row["measure"], row["findings"] = run_builtin(c, spec)
-            if not row["gate"] and row["result"] == "fail":
-                row["result"] = "report"                  # a check that does not gate reports what it found and decides nothing
-            results.append(row)
-        checked = all(r["result"] in ("pass", "report") for r in results)
-        doc = {"schema": 1, "kind": "qargi-medium-check",
-               "medium": {"name": m["name"], "version": m["version"], "content": have, "approval": "approved"},
-               "spec": {"path": spec_file, "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)},
-               "checks": results, "checked": checked, "judged": False, "accepted": False}
-        if as_json:
-            sys.stdout.write(json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
-            return 0 if checked else 1
-        print(esc("medium %s %s (content %s, approved)" % (m["name"], m["version"], have)))
-        print(esc("spec %s sha256 %s (%d bytes)" % (spec_file, doc["spec"]["sha256"], len(raw))))
-        for r in results:
-            extra = ""
-            if r["measure"] is not None:
-                extra = "  %s %.2f" % (c_formula(m, r["name"]), r["measure"] / 100)
-            print(("%-20s %s%s%s" % (esc(r["name"]), r["result"], "" if r["gate"] else " (gates nothing)", extra)).rstrip())
-            for x in r["findings"]:
-                print(esc("  %s: %s" % (x["where"], x["text"])))
-        failed = sum(1 for r in results if r["gate"] and r["result"] != "pass")
-        print("state: %s; judged: no (a judge's record is apart from the checks: qargi medium judged NAME); accepted: no (the owner's decision)"
-              % ("checked" if checked else "not checked (%d of %d gating checks did not pass)" % (failed, sum(1 for r in results if r["gate"]))))
-        return 0 if checked else 1
+        return check_copy(verb, name, copy, raw, spec_file, as_json)
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def check_copy(verb, name, copy, raw, spec_file, as_json=False):
+    """The checks of the spec bytes raw (named spec_file in the output) from copy, a private copy of the pack (copy_pack) in a directory of its own,
+    which also takes the spec's copy: the copy's approval, its lint, then the schema and each declared check, all read from that copy and never
+    from the library again. Prints the result and returns the exit status of `medium check`."""
+    import refusal
+    work = os.path.dirname(copy)
+    want, have = C.approved_of(copy), C.content_hash(copy)
+    if not want or want != have:
+        return refusal.refuse("medium-unapproved", [("verb", verb), ("name", name), ("approval", "drift" if want else "unapproved")])
+    found, pack = lint(copy, name)
+    if found:
+        return refuse_invalid(verb, name, found[0])
+    m, spec_root = pack["medium"], pack["spec_root"]
+    if any("run" in c for c in m["evidence"]["checks"]) and member_run():
+        return refusal.refuse("medium-member-exec", [("verb", verb), ("name", name)])
+    approved_exec = set(record(copy).get("exec") or [])
+    results = []
+    spec, why = load_json(raw, "the spec")
+    bad = []
+    if why:
+        bad.append(("", why))
+    else:
+        validate(spec, spec_root, spec_root, "", bad)
+    results.append({"name": "schema", "source": "schema", "builtin": None, "gate": True, "result": "fail" if bad else "pass", "measure": None,
+                    "findings": [{"where": esc(w) or "the spec", "text": t} for w, t in bad[:MAX_FINDINGS]]})
+    prefix, why_not = (None, None)
+    if any("run" in c for c in m["evidence"]["checks"]) and not bad:
+        prefix, why_not = exec_runner()
+    spec_copy = os.path.join(work, m["produce"]["spec"])
+    with open(spec_copy, "wb") as f:
+        f.write(raw)
+    os.chmod(spec_copy, 0o400)
+    for c in m["evidence"]["checks"]:
+        row = {"name": c["name"], "source": "exec" if "run" in c else "builtin", "builtin": c.get("builtin"), "gate": gates(c), "measure": None, "findings": []}
+        if bad:
+            row["result"] = "not-run"
+            row["findings"] = [{"where": "the spec", "text": "not run: the spec does not match spec.schema.json"}]
+        elif "run" in c:
+            if c["run"] not in approved_exec:
+                row["result"], row["findings"] = "not-run", [{"where": c["run"], "text": "the pack's approval does not name this executable"}]
+            else:
+                row["result"], row["findings"] = run_exec(c, copy, spec_copy, work, prefix)
+                if prefix is None:
+                    row["findings"] = [{"where": c["run"], "text": "not run: %s" % why_not}]
+        else:
+            row["result"], row["measure"], row["findings"] = run_builtin(c, spec)
+        if not row["gate"] and row["result"] == "fail":
+            row["result"] = "report"                  # a check that does not gate reports what it found and decides nothing
+        results.append(row)
+    checked = all(r["result"] in ("pass", "report") for r in results)
+    doc = {"schema": 1, "kind": "qargi-medium-check",
+           "medium": {"name": m["name"], "version": m["version"], "content": have, "approval": "approved"},
+           "spec": {"path": spec_file, "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)},
+           "checks": results, "checked": checked, "judged": False, "accepted": False}
+    if as_json:
+        sys.stdout.write(json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
+        return 0 if checked else 1
+    print(esc("medium %s %s (content %s, approved)" % (m["name"], m["version"], have)))
+    print(esc("spec %s sha256 %s (%d bytes)" % (spec_file, doc["spec"]["sha256"], len(raw))))
+    for r in results:
+        extra = ""
+        if r["measure"] is not None:
+            extra = "  %s %.2f" % (c_formula(m, r["name"]), r["measure"] / 100)
+        print(("%-20s %s%s%s" % (esc(r["name"]), r["result"], "" if r["gate"] else " (gates nothing)", extra)).rstrip())
+        for x in r["findings"]:
+            print(esc("  %s: %s" % (x["where"], x["text"])))
+    failed = sum(1 for r in results if r["gate"] and r["result"] != "pass")
+    print("state: %s; judged: no (a judge's record is apart from the checks: qargi medium judged NAME); accepted: no (the owner's decision)"
+          % ("checked" if checked else "not checked (%d of %d gating checks did not pass)" % (failed, sum(1 for r in results if r["gate"]))))
+    return 0 if checked else 1
 
 
 def c_formula(m, name):

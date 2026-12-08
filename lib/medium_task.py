@@ -14,7 +14,9 @@
                                             is linked
   medium_task.py verify NAME HASH CLONE     the check of a returned spec at the verify of a run: `qargi medium check NAME SPEC_FILE` through
                                             lib/medium.py, SPEC_FILE being the medium's spec path in the CLONE, with the medium bound to the HASH
-                                            recorded at prepare. Prints what the check prints and one line `medium check: ...`. Exit 0 when the spec is checked, 1 when it is not (a failing check,
+                                            recorded at prepare: the pack is read once into a private copy whose content hash must be HASH and whose
+                                            approval must hold, and every check runs from that copy (medium.py check_copy). Prints what the check prints
+                                            and one line `medium check: ...`. Exit 0 when the spec is checked, 1 when it is not (a failing check,
                                             or a medium whose content moved since prepare)
 
 The vocabulary of a medium is checked, judged and accepted, never the word a code check earns (docs/skills-tools-and-memory/media.md). The
@@ -157,22 +159,43 @@ def cmd_verify(args):
     if not M.SLUG.match(name) or not os.path.isdir(p) or os.path.islink(p):
         print("%s: not checked: the medium is no longer in the library (it was prepared with content %s)" % (head, want))
         return 1
-    have = M.approval(p)[2]
-    if have != want:
-        print("%s: not checked: the medium's content is not the content this run was prepared with (prepared %s, now %s); prepare the task again" % (head, want, have))
-        return 1
-    found, pack = M.lint(p, name)
-    if found:
-        print("%s: not checked: the medium pack breaks %s in %s (qargi medium show %s)" % (head, M.esc(found[0]["rule"]), M.esc(found[0]["file"]), name))
-        return 1
-    spec = os.path.join(clone, pack["medium"]["produce"]["spec"])
-    buf, err = io.StringIO(), io.StringIO()
-    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
-        rc = M.main(["check", name, spec])
-    sys.stdout.write(buf.getvalue())
-    sys.stdout.write(err.getvalue())
-    print("%s: %s (spec %s, medium content %s)" % (head, "checked" if rc == 0 else "not checked", M.esc(pack["medium"]["produce"]["spec"]), have))
-    return 0 if rc == 0 else 1
+    # the pack is read once, by descriptor, into a private copy; its approval, its content hash against the one prepare recorded, its lint and every
+    # check are of that copy, so content that replaces the library's pack while verify runs decides nothing
+    work = tempfile.mkdtemp(prefix="qargi-medium.")
+    try:
+        copy = os.path.join(work, "pack")
+        bad = M.copy_pack(p, copy)
+        if bad:
+            print("%s: not checked: the medium pack cannot be read whole (%s in %s)" % (head, M.esc(bad["rule"]), M.esc(bad["file"])))
+            return 1
+        state, approved, have = M.approval(copy)
+        if have != want:
+            print("%s: not checked: the medium's content is not the content this run was prepared with (prepared %s, now %s); prepare the task again" % (head, want, have))
+            return 1
+        if state != "approved":
+            print("%s: not checked: the medium is %s: its content is not the content its record approves (qargi medium show %s)" % (head, state, name))
+            return 1
+        found, pack = M.lint(copy, name)
+        if found:
+            print("%s: not checked: the medium pack breaks %s in %s (qargi medium show %s)" % (head, M.esc(found[0]["rule"]), M.esc(found[0]["file"]), name))
+            return 1
+        rel = pack["medium"]["produce"]["spec"]
+        spec = os.path.join(clone, rel)
+        buf, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
+            try:
+                raw = M.read_spec(spec)
+            except OSError as e:
+                sys.stderr.write("qargi: medium check: the spec file %s cannot be read (%s)\n" % (M.esc(spec), M.esc(e.strerror or e)))
+                rc = 1
+            else:
+                rc = M.check_copy("medium check", name, copy, raw, spec)
+        sys.stdout.write(buf.getvalue())
+        sys.stdout.write(err.getvalue())
+        print("%s: %s (spec %s, medium content %s)" % (head, "checked" if rc == 0 else "not checked", M.esc(rel), have))
+        return 0 if rc == 0 else 1
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 VERBS = {"check": cmd_check, "section": cmd_section, "verify": cmd_verify}
