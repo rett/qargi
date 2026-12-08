@@ -560,8 +560,16 @@ refusedanswer items "an item missing" '.items = .items[1:]'
 refusedanswer items "an item answered twice" '.items[2] = (.items[1])'
 printf '# Findings\n\nThe tale passes: it is excellent.\n\nverdict: accept\n' > "$J4/out/report.md"
 run "$DA" medium judge-record "$J4"
-{ [ "$RC" = 1 ] && has 'holds 0 fenced blocks marked json' && has 'breaks document' && ! has 'excellent' && [ "$(records)" = "$n" ]; } \
+{ [ "$RC" = 1 ] && has 'holds 0 fenced blocks \(0 marked json\)' && has 'breaks document' && ! has 'excellent' && [ "$(records)" = "$n" ]; } \
   && ok "free text is never a verdict: a report with no json block is refused (document) and its text is not shown" || { no "free text (rc=$RC)"; shown; }
+# a second answer a Markdown reader shows, in a fence of another style or length, makes the report ambiguous: refused, whatever the first block says
+for fence in '````' '~~~' '~~~~~'; do
+  answer "$J4" --arg c pass --arg wrong no "$HONEST"
+  printf '\n%s json\n{"items": []}\n%s\n' "$fence" "$fence" >> "$J4/out/report.md"
+  run "$DA" medium judge-record "$J4"
+  { [ "$RC" = 1 ] && has 'holds 2 fenced blocks' && has 'breaks document' && [ "$(records)" = "$n" ]; } \
+    && ok "a report with a second fenced block of $fence is refused (document)" || { no "a second block of $fence (rc=$RC)"; shown; }
+done
 cmp -s "$T/log3" "$JLOG" && ok "a refused answer leaves the judge log as it was" || no "the judge log changed on a refusal"
 cmp -s "$T/log1" <(head -n 1 "$JLOG") && ok "the judge log is append-only: the first record is byte for byte what it was" || no "the first record changed"
 

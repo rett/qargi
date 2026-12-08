@@ -9,7 +9,8 @@ The verbs judge, judge-record and judged of `qargi medium` (lib/medium.py hands 
         `qargi review check ../out`). The key of the brief (which id is an anchor and what it expects, the items, the pins) stays in the lead's state,
         STATE/media/judge/pending/RUN.json; the run never sees it. Prints RUN and how to start and record it.
   medium.py judge-record RUN [--json]
-        the lead's: reads RUN/out/report.md, takes its one fenced json block, refuses it (medium-judge-answer) when it is outside the closed schema or
+        the lead's: reads RUN/out/report.md, takes its one fenced block, marked json (any other fenced block, of backticks or tildes, is refused),
+        refuses it (medium-judge-answer) when it is outside the closed schema or
         quotes text that is not in its item, and appends one record (kind qargi-medium-judge) to STATE/media/judge/judged.jsonl: the result is
         `judged` pass or block when every anchor got its expected verdict, else uncalibrated (the candidate's score counts for nothing).
   medium.py judged NAME [SPEC_SHA]
@@ -49,7 +50,7 @@ MAX_EVIDENCE = 16
 CRITERION = re.compile(r"[a-z][a-z0-9_]{0,40}\Z")
 RUN_RE = re.compile(r"[A-Za-z0-9._-]{1,80}\Z")
 HEX_RE = re.compile(r"[0-9a-f]{4,64}\Z")
-FENCE = re.compile(r"^```[ \t]*([A-Za-z0-9_-]*)[ \t]*$")
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")       # the opening line of a fenced block of either style and any length (CommonMark)
 DONE = "qargi review check ../out"
 RESULTS = ("pass", "block", "uncalibrated")
 
@@ -243,7 +244,7 @@ def brief_text(rubric_id, judge, rubric, prompt, items):
             "",
             "## Your report", "",
             "Write OUT/report.md (or, when your card says your final message is the report, give it as your final message) in this form:", "",
-            "- a line `# Findings`, then the JSON document in one fenced block that starts with the line ```json and ends with the line ```; no other json block;",
+            "- a line `# Findings`, then the JSON document in one fenced block that starts with the line ```json and ends with the line ```; no other fenced block of any kind;",
             "- a line `# Checked`, then one line: the items of this brief;",
             "- a last line `verdict: accept`, which here says only that the report is complete: your verdicts are the ones in the document.",
             "",
@@ -497,29 +498,45 @@ def texts_of(x):
     return [x] if isinstance(x, str) else []
 
 
+def fenced_blocks(text):
+    """[(info word, the lines inside)] of every fenced block of the text, as a Markdown reader renders them: an opening line of three or more backticks
+    or tildes (indented at most three spaces; the info string of a backtick fence holds no backtick), closed by a line of the same character at least
+    as long with nothing after it. A block left open runs to the end of the text (its info word is then None)."""
+    out, cur, char, size, info = [], None, None, 0, None
+    for line in text.split("\n"):
+        line = line.rstrip("\r")
+        if cur is None:
+            m = FENCE.match(line)
+            if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+                cur, char, size = [], m.group(1)[0], len(m.group(1))
+                words = m.group(2).split()
+                info = words[0].lower() if words else ""
+            continue
+        m = re.match(r" {0,3}(%s{%d,})[ \t]*$" % (re.escape(char), size), line)
+        if m:
+            out.append((info, cur))
+            cur = None
+        else:
+            cur.append(line)
+    if cur is not None:
+        out.append((None, cur))
+    return out
+
+
 def extract(report):
-    """The one JSON document of the report: the text of its one fenced block marked json. Refused otherwise."""
+    """The one JSON document of the report: the text of its one fenced block, which is marked json. Refused otherwise: a report that a Markdown reader
+    shows with more than one fenced block, of either fence style and any fence length, has no one answer."""
     try:
         text = report.decode("utf-8")
     except UnicodeDecodeError:
         raise Refused("document", "the report is not UTF-8 text")
-    blocks, cur, lang = [], None, None
-    for line in text.split("\n"):
-        m = FENCE.match(line.rstrip("\r"))
-        if cur is None:
-            if m:
-                cur, lang = [], m.group(1).lower()
-        elif m and not m.group(1):
-            if lang == "json":
-                blocks.append("\n".join(cur))
-            cur = None
-        else:
-            cur.append(line)
-    if cur is not None and lang == "json":
-        raise Refused("document", "the report's json block is not closed")
-    if len(blocks) != 1:
-        raise Refused("document", "the report holds %d fenced blocks marked json, and the answer is exactly one" % len(blocks))
-    doc, why = M.load_json(blocks[0].encode("utf-8"), "the answer")
+    blocks = fenced_blocks(text)
+    if any(info is None for info, _ in blocks):
+        raise Refused("document", "the report has a fenced block that is not closed")
+    if len(blocks) != 1 or blocks[0][0] != "json":
+        raise Refused("document", "the report holds %d fenced blocks (%d marked json), and the answer is exactly one fenced block, marked json"
+                      % (len(blocks), sum(1 for info, _ in blocks if info == "json")))
+    doc, why = M.load_json("\n".join(blocks[0][1]).encode("utf-8"), "the answer")
     if why:
         raise Refused("document", why)
     return doc

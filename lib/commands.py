@@ -2651,7 +2651,8 @@ COMMANDS["medium"] = {
         "judge-record": verb("Record a judge's answer: validate it against the closed schema and append it to the lead's judge log (the lead's)", [("RUN", "dir")],
                              [opt("--json", "print the record, one document of kind qargi-medium-judge (qargi help json qargi-medium-judge), and nothing else on standard output")],
                              desc=("Reads RUN/out/report.md and takes its one fenced block marked json. The answer is refused (medium-judge-answer, exit 1, nothing "
-                                   "recorded) when there is no such block or more than one, when it is not one strict JSON document, when it has a field outside the "
+                                   "recorded) when there is no such block, or any other fenced block (of backticks or tildes, of any length), when it is not one "
+                                   "strict JSON document, when it has a field outside the "
                                    "schema or misses one, when an item of the brief is missing or answered twice, when a score is off the scale, when a verdict does "
                                    "not follow from the lowest score, when a criterion scored below the top has no quote, or when a quote is not text of its item. "
                                    "Free text is never shown as a verdict. Every anchor must get its expected verdict for the candidate's verdict to count: then the "
