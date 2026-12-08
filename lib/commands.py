@@ -2641,11 +2641,14 @@ COMMANDS["medium"] = {
                        opt("--producer", "the runtime that produced the spec, when known: the record says whether the judge is of the same family", "RUNTIME")],
                       desc=("The spec is read as medium check reads it and must pass the schema step (a spec the schema refuses is never judged). The rubric, its "
                             "judge prompt and its anchors are read from a private copy of the approved pack (medium-unapproved, medium-invalid as for check). The "
-                            "brief holds the rubric, the prompt, the anchors and the candidate, shuffled by a recorded seed under neutral ids (item-1, item-2 ...), "
+                            "brief holds the rubric, the prompt, the anchors and the candidate, shuffled under neutral ids (item-1, item-2 ...), "
                             "without labels, and the closed answer schema: per item its id, a score per criterion, the verdict pass or block and quotes from the "
                             "item. It holds nothing of how the spec was made. The run is prepared through qargi local prepare, role review (read-only), DONE "
-                            "qargi review check ../out, with the brief as its task; the key of the brief (which id is an anchor, the items and the pins) stays in "
-                            "the lead's state (STATE/media/judge/pending), which the run never gets. It prints RUN, the pins, how to start the run and then "
+                            "qargi review check ../out, with the brief as its task. The key of the brief (which id is an anchor) is not written while the judge "
+                            "works: the order comes from a seed that is an HMAC of a nonce under the lead's salt (STATE/media/judge/salt, mode 600), and the "
+                            "pending file (STATE/media/judge/pending, named by an HMAC of the run's path) keeps the pins, the nonce, the candidate's text and a "
+                            "commitment to the key; judge-record rebuilds the key and records only when it matches. A process of the lead's user can still read "
+                            "the salt and the pack's anchors: see media.md. It prints RUN, the pins, how to start the run and then "
                             "qargi medium judge-record RUN. A judge is advice: it may block an item and never accepts one. A member's run is refused (exit 2)."),
                       examples=["qargi medium judge storybook book.json --rubric age-fit-continuity --scratch ~/.cache/qargi-runs"]),
         "judge-record": verb("Record a judge's answer: validate it against the closed schema and append it to the lead's judge log (the lead's)", [("RUN", "dir")],

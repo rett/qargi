@@ -481,7 +481,25 @@ JPATH=$T/tool/bin:$PATH        # the DONE of a judge's run, qargi review check .
 JLOG=$T/s/media/judge/judged.jsonl
 judge() { run env PATH="$JPATH" "$DA" medium judge "$@"; }
 jrun() { sed -n 's/^RUN=//p' <<<"$OUT"; }
-key() { cat "$T/s/media/judge/pending/$(basename "$1").json"; }
+key() { # RUN: the key of the brief of RUN as a fake judge that reads the pack rebuilds it: each item of the brief matched to an anchor of the pack by its
+  # content, else the candidate (the lead's state keeps no key while the judge works, so the test reads none either)
+  python3 -I - "$1/task.md" "$LIB/media/tale/rubrics/fit/anchors" <<'PY'
+import json, os, re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+anchors = {}
+for n in sorted(os.listdir(sys.argv[2])):
+    with open(os.path.join(sys.argv[2], n), encoding="utf-8") as f:
+        a = json.load(f)
+    anchors[json.dumps(a["item"], sort_keys=True)] = ("anchors/" + n, a["expect"])
+items = []
+for nid, body in re.findall(r"^### (item-[0-9]+)\n\n```json\n(.*?)\n```$", text, re.M | re.S):
+    item = json.loads(body)
+    f, e = anchors.get(json.dumps(item, sort_keys=True), (None, None))
+    items.append({"id": nid, "role": "anchor" if f else "candidate", "file": f, "expect": e, "item": item})
+print(json.dumps({"items": items}))
+PY
+}
+pending() { ls -t "$T/s/media/judge/pending/"*.json | head -n 1; }   # the newest pending file: of the run prepared last
 answer() { # RUN JQ [JQ-ARGS...]: the report of a fake judge, its one json block made by JQ from the key of the brief, and the manifest beside it
   local r=$1 doc; shift
   doc=$(key "$r" | jq "$@") || return 1
@@ -510,10 +528,17 @@ TASKB=$(sed -n '/^TASK:$/,/^DONE: /p' "$J1/task.md")
 { ! grep -qi 'final message ends with' <<<"$TASKB" && grep -q 'When your final message is the report, it is the report above whole' <<<"$TASKB" \
   && grep -q 'the line `verdict: accept` last' <<<"$TASKB"; } \
   && ok "the brief's instruction for a final message keeps the verdict line last" || { no "final message instruction"; grep -i 'final message' <<<"$TASKB"; }
-{ [ "$(key "$J1" | jq -S -c '[.items[] | select(.role=="candidate") | .item]')" = "$(jq -S -c '[.]' "$GOOD")" ] && [ "$(key "$J1" | jq -r .spec.sha256)" = "$SPECSHA" ] \
-  && key "$J1" | jq -e '(.seed|type)=="number" and ([.items[].role] | sort) == ["anchor","anchor","candidate"]' >/dev/null \
-  && [ "$(stat -c %a "$T/s/media/judge/pending/$(basename "$J1").json")" = 600 ] && [ "$(stat -c %a "$T/s/media")" = 700 ]; } \
-  && ok "the key of the brief (the candidate's spec, its sha256, the seed, which id is an anchor) stays in the lead's state, mode 600" || { no "key of the brief"; key "$J1" | head -20; }
+# while the judge works the lead's state keeps the pins and a commitment to the key of the brief, never the key: no seed and no item's role or
+# expected verdict, in a file (mode 600) that no path of the run names, beside the lead's salt (mode 600)
+PEND=$(pending)
+{ [ "$(find "$T/s/media/judge/pending" -type f | wc -l)" = 1 ] && [ ! -e "$T/s/media/judge/pending/$(basename "$J1").json" ] \
+  && jq -e --arg s "$SPECSHA" --arg r "$J1" '.run == $r and .spec.sha256 == $s and (.commitment | test("^[0-9a-f]{64}$")) and (.nonce | test("^[0-9a-f]{32}$"))
+       and (has("seed") or has("items") | not)' "$PEND" >/dev/null \
+  && ! grep -Eq '"(expect|role|seed)"|anchors/' "$PEND" \
+  && [ "$(stat -c %a "$PEND")" = 600 ] && [ "$(stat -c %a "$T/s/media/judge/salt")" = 600 ] && [ "$(stat -c %a "$T/s/media")" = 700 ] \
+  && ! grep -rqF "$(basename "$PEND" .json)" "$J1" \
+  && [ "$(key "$J1" | jq -S -c '[.items[] | select(.role=="candidate") | .item]')" = "$(jq -S -c '[.]' "$GOOD")" ]; } \
+  && ok "the lead's state keeps a commitment to the key of the brief, never the key, in a file no path of the run names" || { no "pending file of the judge"; head -c 600 "$PEND"; ls -l "$T/s/media/judge/pending"; }
 
 honest "$J1" pass
 run "$DA" review check "$J1"
@@ -529,10 +554,10 @@ judge tale "$GOOD" --rubric fit --scratch "$T/scr" --repo "$R" --producer claude
 J2=$(jrun); honest "$J2" block
 run "$DA" medium judge-record "$J2" --json
 DOC=$OUT
-{ [ "$RC" = 0 ] && $JK validate qargi-medium-judge - <<<"$DOC" 2>"$T/v" && jq -e --arg s "$SPECSHA" --argjson seed "$(key "$J2" | jq .seed)" \
+{ [ "$RC" = 0 ] && $JK validate qargi-medium-judge - <<<"$DOC" 2>"$T/v" && jq -e --arg s "$SPECSHA" --argjson ids "$(key "$J2" | jq -c '[.items[].id]')" \
     --arg p "$(sha256sum < "$LIB/media/tale/rubrics/fit/judge-prompt.md" | cut -c1-64)" --arg c "$(jq -r .sha256 "$LIB/media/tale/.pack.json")" \
     '.judged=="block" and .counts and .accepted==false and .candidate.verdict=="block" and .candidate.score==2 and .anchors.agreed==2 and .anchors.total==2
-     and .spec.sha256==$s and .rubric.prompt_sha256==$p and .medium.content==$c and .order.seed==$seed and (.order.ids|length)==3
+     and .spec.sha256==$s and .rubric.prompt_sha256==$p and .medium.content==$c and (.order.seed|type)=="number" and .order.ids==$ids
      and .judge.runtime=="claude-code" and .judge.family=="claude" and .judge.model_reported=="unknown" and .judge.profile=="review"
      and .producer=={runtime:"claude-code",family:"claude"} and .independence=="same-family"' <<<"$DOC" >/dev/null; } \
   && ok "--json prints a valid qargi-medium-judge record: judged block, pinned to the pack, the prompt, the spec and the seed, same-family with the producer" \
@@ -544,6 +569,19 @@ run "$DA" medium judge-record "$J3"
 { [ "$RC" = 0 ] && has '^judged: uncalibrated \(anchors 1/2\) rubric fit@' && has 'expected pass, judged block  \(wrong\)' && has 'does not count' && has 'independence different-family' && noword; } \
   && ok "an anchor judged wrong leaves the record uncalibrated: the candidate's pass counts for nothing" || { no "record uncalibrated (rc=$RC)"; shown; }
 [ "$(tail -n 1 "$JLOG" | jq -r '.judged + " " + (.counts|tostring) + " " + .candidate.verdict')" = "uncalibrated false pass" ] && ok "the record keeps the candidate's verdict and says it does not count" || no "uncalibrated record: $(tail -n 1 "$JLOG")"
+
+# the key is rebuilt at judge-record and counts only when it matches the commitment: a changed pending file, or a pack that moved since, records nothing
+judge tale "$GOOD" --rubric fit --scratch "$T/scr" --repo "$R"
+J5=$(jrun); honest "$J5" pass; P5=$(pending); cp "$P5" "$T/p5"; n=$(records)
+jq '.nonce = "00000000000000000000000000000000"' "$T/p5" > "$P5"
+run "$DA" medium judge-record "$J5"
+{ [ "$RC" = 1 ] && has 'cannot be rebuilt: it does not match the commitment' && [ "$(records)" = "$n" ]; } \
+  && ok "a pending file whose nonce was changed rebuilds no key, and nothing is recorded" || { no "record with a changed nonce (rc=$RC)"; shown; }
+cp "$T/p5" "$P5"; cp -r "$LIB/media/tale" "$T/tale-kept"; printf 'x' >> "$LIB/media/tale/rubrics/fit/rubric.md"
+run "$DA" medium judge-record "$J5"
+{ [ "$RC" = 1 ] && has 'is not the approved content the judge was prepared with' && [ "$(records)" = "$n" ]; } \
+  && ok "a pack that moved since the judge was prepared rebuilds no key, and nothing is recorded" || { no "record after the pack moved (rc=$RC)"; shown; }
+rm -rf "$LIB/media/tale"; mv "$T/tale-kept" "$LIB/media/tale"
 
 # answers outside the closed schema are refused, and nothing is recorded
 judge tale "$GOOD" --rubric fit --scratch "$T/scr" --repo "$R"

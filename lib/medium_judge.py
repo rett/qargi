@@ -6,10 +6,14 @@ The verbs judge, judge-record and judged of `qargi medium` (lib/medium.py hands 
         the lead's: validates the spec (the schema step of `medium check`), reads the rubric, its judge prompt and its anchors from a private copy
         of the approved pack, writes the judge brief (the rubric, the prompt, the anchors and the candidate shuffled under neutral ids by a recorded
         seed, the closed answer schema) to a task file and prepares a read-only review run with it (`qargi local prepare --role review`, DONE
-        `qargi review check ../out`). The key of the brief (which id is an anchor and what it expects, the items, the pins) stays in the lead's state,
-        STATE/media/judge/pending/RUN.json; the run never sees it. Prints RUN and how to start and record it.
+        `qargi review check ../out`). The key of the brief (which id is an anchor and what it expects) is never written while the judge works: the
+        seed of the order is an HMAC of a nonce under the lead's salt (STATE/media/judge/salt, mode 600), and the pending file of the run
+        (STATE/media/judge/pending/NAME.json, NAME an HMAC of the run's path under the salt, so no path the run holds names it) keeps the nonce, the
+        pins, the candidate's text and a commitment to the key (an HMAC of the key under the salt), never the seed or which id is which. Prints RUN and
+        how to start and record it.
   medium.py judge-record RUN [--json]
-        the lead's: reads RUN/out/report.md, takes its one fenced block, marked json (any other fenced block, of backticks or tildes, is refused),
+        the lead's: rebuilds the key of the brief from the pending file, the salt and a private copy of the pinned pack (refused unless it matches the
+        commitment), reads RUN/out/report.md, takes its one fenced block, marked json (any other fenced block, of backticks or tildes, is refused),
         refuses it (medium-judge-answer) when it is outside the closed schema or
         quotes text that is not in its item, and appends one record (kind qargi-medium-judge) to STATE/media/judge/judged.jsonl: the result is
         `judged` pass or block when every anchor got its expected verdict, else uncalibrated (the candidate's score counts for nothing).
@@ -25,6 +29,7 @@ runtime is of the producer's family when the producer is named (--producer); it 
 The log is append-only: one line per record, written by one write(2) on a descriptor opened with O_APPEND under an flock on the file, and fsynced
 (the writer of lib/history.py). A run is recorded once."""
 import hashlib
+import hmac
 import json
 import os
 import random
@@ -88,8 +93,59 @@ def log_path():
     return os.path.join(judge_dir(), "judged.jsonl")
 
 
-def pending_path(run_name):
-    return os.path.join(judge_dir(), "pending", run_name + ".json")
+def pending_path(run, salt):
+    """The pending file of the judge of the run directory run (its real path): named by an HMAC of the path under the lead's salt, so the run's name,
+    and every path the run holds, names no file of the judge's state."""
+    name = hmac.new(salt, b"pending\0" + run.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+    return os.path.join(judge_dir(), "pending", name + ".json")
+
+
+def salt_path():
+    return os.path.join(judge_dir(), "salt")
+
+
+def lead_salt():
+    """The lead's judge salt (32 bytes): STATE/media/judge/salt, 64 hex digits made once from the system's random source, mode 600, owned by the lead's
+    user. OSError when it cannot be made or read, or is readable by another user."""
+    p = salt_path()
+    try:
+        raw = read_small(p, 256, "the judge salt")
+    except FileNotFoundError:
+        try:
+            write_private(p, secrets.token_hex(32) + "\n")
+        except FileExistsError:
+            pass                                          # made beside this call: read it
+        raw = read_small(p, 256, "the judge salt")
+    st = os.stat(p, follow_symlinks=False)
+    if stat.S_IMODE(st.st_mode) & 0o077 or st.st_uid != os.geteuid():
+        raise OSError(0, "the judge salt %s is not the lead's alone (mode 600, the lead's user)" % p)
+    text = raw.decode("ascii", "replace").strip()
+    if not re.fullmatch(r"[0-9a-f]{64}", text):
+        raise OSError(0, "the judge salt %s is not 64 hex digits" % p)
+    return bytes.fromhex(text)
+
+
+def seed_of(salt, nonce):
+    """The seed of the order of the brief's items: 52 bits of an HMAC of the nonce under the salt. Without the salt the nonce says nothing of it."""
+    return int.from_bytes(hmac.new(salt, b"seed\0" + nonce.encode("ascii"), hashlib.sha256).digest()[:8], "big") & ((1 << 52) - 1)
+
+
+def entries_of(files, rbase, spec, seed):
+    """The items of the brief in their order: the anchors of the rubric (by file name) and the candidate, shuffled by the seed, named item-1, item-2 ...
+    The same files, spec and seed give the same entries: judge makes them, judge-record makes them again."""
+    entries = []
+    for rel in sorted(r for r in files if r.startswith(rbase + "anchors/")):
+        a, _ = M.load_json(files[rel][0], rel)
+        entries.append({"role": "anchor", "file": rel[len(rbase):], "expect": a["expect"], "item": a["item"]})
+    entries.append({"role": "candidate", "file": None, "expect": None, "item": spec})
+    random.Random(seed).shuffle(entries)
+    return [{"id": "item-%d" % i, "role": e["role"], "file": e["file"], "expect": e["expect"], "item": e["item"]} for i, e in enumerate(entries, 1)]
+
+
+def commitment(salt, seed, entries):
+    """The commitment to the key of the brief: an HMAC under the salt of the seed and the entries (ids, roles, files, expected verdicts, items)."""
+    text = json.dumps({"seed": seed, "items": entries}, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hmac.new(salt, text.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def make_dirs(path):
@@ -450,19 +506,18 @@ def cmd_judge(args):
         base = opts.get("--base") or default_base(answers)
         if not base:
             raise M.Usage("%s: the project %s names no review base and no long-lived branch: give --base BRANCH" % (verb, project))
-        # the items: the anchors and the candidate, shuffled by a recorded seed, under neutral ids
+        try:
+            salt = lead_salt()
+        except OSError as e:
+            say("%s: the judge salt cannot be made or read (%s); nothing was prepared" % (verb, e.strerror or e))
+            return 1
+        # the items: the anchors and the candidate, shuffled by a seed that only the salt and the nonce give, under neutral ids
         rbase = "rubrics/%s/" % rubric_id
         rubric = files[rbase + "rubric.md"][0].decode("utf-8")
         prompt_raw = files[rbase + "judge-prompt.md"][0]
-        entries = []
-        for rel in sorted(r for r in files if r.startswith(rbase + "anchors/")):
-            a, _ = M.load_json(files[rel][0], rel)
-            entries.append({"role": "anchor", "file": rel[len(rbase):], "expect": a["expect"], "item": a["item"]})
-        entries.append({"role": "candidate", "file": None, "expect": None, "item": spec})
-        seed = secrets.randbits(52)
-        random.Random(seed).shuffle(entries)
-        for i, e in enumerate(entries, 1):
-            e["id"] = "item-%d" % i
+        nonce = secrets.token_hex(16)
+        seed = seed_of(salt, nonce)
+        entries = entries_of(files, rbase, spec, seed)
         brief = brief_text(rubric_id, judge, rubric, prompt_raw.decode("utf-8"), [(e["id"], e["item"]) for e in entries])
         brief_file = os.path.join(work, "judge-brief.md")
         with open(brief_file, "w", encoding="utf-8") as f:
@@ -493,7 +548,8 @@ def cmd_judge(args):
         runtime = reg.get("runtime") if isinstance(reg.get("runtime"), str) else own_runtime(answers)
         model = kv.get("MODEL") or (reg.get("model") if isinstance(reg.get("model"), str) else None)
         producer = opts.get("--producer")
-        key = {"schema": 1, "run": run, "run_name": os.path.basename(run), "project": project, "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        # what is kept while the judge works: the pins, the nonce, the candidate's text and the commitment to the key; never the seed or which id is which
+        key = {"schema": 2, "run": run, "run_name": os.path.basename(run), "project": project, "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                "medium": {"name": m["name"], "version": m["version"], "content": have},
                "rubric": {"id": rubric_id, "sha256": tree_hash(files, rbase), "prompt_sha256": hashlib.sha256(prompt_raw).hexdigest(),
                           "anchors_sha256": tree_hash(files, rbase + "anchors/"), "scale": judge["scale"], "blocks_below": judge["blocks_below"],
@@ -502,17 +558,17 @@ def cmd_judge(args):
                "judge": {"profile": reg.get("profile") or kv.get("PROFILE") or None, "runtime": runtime, "family": family(runtime),
                          "model_requested": model if model and model != "-" else None},
                "producer": {"runtime": producer, "family": family(producer)} if producer else None,
-               "seed": seed, "brief_sha256": hashlib.sha256(brief.encode("utf-8")).hexdigest(),
-               "items": [{"id": e["id"], "role": e["role"], "file": e["file"], "expect": e["expect"], "item": e["item"]} for e in entries]}
+               "nonce": nonce, "commitment": commitment(salt, seed, entries), "candidate_text": raw.decode("utf-8"),
+               "brief_sha256": hashlib.sha256(brief.encode("utf-8")).hexdigest()}
         try:
-            write_private(pending_path(key["run_name"]), json.dumps(key, indent=1, sort_keys=True, ensure_ascii=False) + "\n")
+            write_private(pending_path(run, salt), json.dumps(key, indent=1, sort_keys=True, ensure_ascii=False) + "\n")
         except OSError as e:
             say("%s: the key of the judge's brief could not be kept in the lead's state (%s); the run %s was prepared and cannot be recorded: "
                 "remove it with qargi local clean %s --discard" % (verb, e.strerror or e, run, run))
             return 1
         anchors = sum(1 for e in entries if e["role"] == "anchor")
         print("RUN=%s" % run)
-        print(M.esc("judge brief: medium %s %s, rubric %s@%s, %d items under neutral ids (%d anchors and the candidate, in an order of a recorded seed), spec sha256 %s"
+        print(M.esc("judge brief: medium %s %s, rubric %s@%s, %d items under neutral ids (%d anchors and the candidate, in an order the key keeps), spec sha256 %s"
                     % (m["name"], m["version"], rubric_id, key["rubric"]["sha256"][:12], len(entries), anchors, key["spec"]["sha256"])))
         print(M.esc("judge: profile %s, runtime %s, model %s; a read-only review run of project %s from %s; DONE %s"
                     % (key["judge"]["profile"] or "-", runtime or "unknown", key["judge"]["model_requested"] or "unknown", project, base, DONE)))
@@ -661,6 +717,51 @@ def state_line(rec):
         rec["judged"], rec["anchors"]["agreed"], rec["anchors"]["total"], rec["rubric"]["id"], rec["rubric"]["sha256"][:12], model, j["model_reported"])
 
 
+def rebuild(pend, salt):
+    """(the key of the brief, None), rebuilt from the pending file pend: the seed from its nonce and the salt, the anchors from a private copy of the
+    medium as it is in the library, which must still be the pinned approved content, and the candidate from the text kept. The key counts only when
+    its commitment is the one made at judge: (None, the reason) otherwise, as when the pack moved since or the pending file was changed."""
+    try:
+        name, rubric_id = pend["medium"]["name"], pend["rubric"]["id"]
+        text, nonce = pend["candidate_text"], pend["nonce"]
+        if not (M.SLUG.match(name) and M.SLUG.match(rubric_id) and isinstance(text, str) and isinstance(nonce, str) and re.fullmatch(r"[0-9a-f]{32}", nonce)):
+            return None, "the pending file is not one judge wrote"
+    except (KeyError, TypeError):
+        return None, "the pending file is not one judge wrote"
+    p = os.path.join(M.media_dir(), name)
+    if not os.path.isdir(p) or os.path.islink(p):
+        return None, "the medium %s is no longer in the library" % name
+    work = tempfile.mkdtemp(prefix="qargi-judge.")
+    try:
+        copy = os.path.join(work, "pack")
+        if M.copy_pack(p, copy):
+            return None, "the medium %s cannot be read whole" % name
+        want, have = M.C.approved_of(copy), M.C.content_hash(copy)
+        if not want or want != have or have != pend["medium"]["content"]:
+            return None, "the medium %s is not the approved content the judge was prepared with (%s): prepare the judge again" % (name, pend["medium"]["content"])
+        found, pack = M.lint(copy, name)
+        if found:
+            return None, "the medium %s breaks %s" % (name, found[0]["rule"])
+        files, rbase = pack["files"], "rubrics/%s/" % rubric_id
+        if tree_hash(files, rbase) != pend["rubric"]["sha256"]:
+            return None, "the rubric %s is not the pinned one" % rubric_id
+        raw = text.encode("utf-8")
+        if hashlib.sha256(raw).hexdigest() != pend["spec"]["sha256"]:
+            return None, "the candidate's text is not the pinned spec"
+        spec, why = M.load_json(raw, "the spec")
+        if why:
+            return None, "the candidate's text is not the pinned spec"
+        seed = seed_of(salt, nonce)
+        entries = entries_of(files, rbase, spec, seed)
+        if not hmac.compare_digest(commitment(salt, seed, entries), str(pend.get("commitment"))):
+            return None, "it does not match the commitment made when the judge was prepared"
+        key = dict(pend)
+        key.update({"seed": seed, "items": entries})
+        return key, None
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def cmd_record(args):
     as_json = "--json" in args
     rest = [a for a in args if a != "--json"]
@@ -675,15 +776,23 @@ def cmd_record(args):
     if not RUN_RE.match(name):
         raise M.Usage("%s: %s is not a run directory" % (verb, M.esc(rest[0])))
     try:
-        key = json.loads(read_small(pending_path(name), M.MAX_SPEC * 4, "the key of the brief").decode("utf-8"))
+        salt = lead_salt()
+        pend = json.loads(read_small(pending_path(run, salt), M.MAX_SPEC * 4, "the pending file of the judge").decode("utf-8"))
     except FileNotFoundError:
         say("%s: no judge's brief was prepared for %s (qargi medium judge prepares one); nothing was recorded" % (verb, run))
         return 1
     except (OSError, ValueError) as e:
-        say("%s: the key of the brief of %s cannot be read (%s); nothing was recorded" % (verb, run, getattr(e, "strerror", None) or e))
+        say("%s: the pending file of the judge of %s cannot be read (%s); nothing was recorded" % (verb, run, getattr(e, "strerror", None) or e))
         return 1
-    if key.get("run") != run:
-        say("%s: the key of the brief names the run %s, not %s; nothing was recorded" % (verb, key.get("run"), run))
+    if not isinstance(pend, dict) or pend.get("schema") != 2 or pend.get("run") != run:
+        say("%s: the pending file of the judge is not the one of %s; nothing was recorded" % (verb, run))
+        return 1
+    try:
+        key, why = rebuild(pend, salt)
+    except (KeyError, TypeError, ValueError, AttributeError):
+        key, why = None, "the pending file is not one judge wrote"
+    if why:
+        say("%s: the key of the brief of %s cannot be rebuilt: %s; nothing was recorded" % (verb, run, why))
         return 1
     try:
         report = read_small(os.path.join(run, "out", "report.md"), MAX_REPORT, "the report")
