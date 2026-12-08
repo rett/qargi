@@ -1665,6 +1665,12 @@ exec env -i HOME="$RUN/home" PATH="\$PATH" LANG=C.UTF-8 TERM=dumb \\
 WRAP
     chmod 755 "$RUN/git"
     lc_lock "$RUN" || die "cannot lock prepared run"
+    # a read-only run that gets an option whose tool runs outside the sandbox leaves one audit line: its read-only barrier does not hold that tool.
+    # The line is written before the run is initialised and registered, and a line that cannot be written undoes the run (fails closed): a registered
+    # run never exists without it. (audit_log dies on a failure, so it runs in a subshell and the failure is read from its status.)
+    if [ "$CLASS" = read-only ] && [ -n "$ROOUT" ]; then
+      ( audit_log "local:read-only-option" "$CPJ runtime $R options $ROOUT run $RUN" ) || { prep_undo; fail "the audit line of the read-only run's option ($ROOUT) could not be written, so the run was not made and nothing was registered"; }
+    fi
     irc=0
     jq -nc --rawfile refs "$RUN/refs.before" --argjson epoch "$(cat "$RUN/started")" --arg base "$BASE" --arg base_sha "$BSHA" --argjson tmp "$TMPEV" --argjson request "$REQUEST" \
       '{refs:$refs,epoch:$epoch,base:$base,base_sha:$base_sha,tmp:$tmp,request:$request}' | lc init "$RUN" >/dev/null || irc=$?
@@ -1684,10 +1690,6 @@ WRAP
       || fail "could not add the run $RUN to the lead's registry of runs $DA_STATE/local-runs.jsonl (its lock, or the append, failed); the run directory is there but not recorded"
     chmod 600 "$DA_STATE/local-runs.jsonl" 2>/dev/null || true
     render_warning "$REPO" "$URL"
-    # a read-only run that gets an option whose tool runs outside the sandbox leaves one audit line: its read-only barrier does not hold that tool
-    if [ "$CLASS" = read-only ] && [ -n "$ROOUT" ]; then
-      audit_log "local:read-only-option" "$CPJ runtime $R options $ROOUT run $RUN"
-    fi
     if [ -n "$TASKF" ]; then
       taskblock_write "$RUN" "$ROLE" "$CLASS" "$REPO" "$URL" "$BASE" "$BSHA" "$TMPD" "$DONE" "$TASKF" ${SCOPES[@]+"${SCOPES[@]}"} || die "could not write $RUN/task.md"
     fi

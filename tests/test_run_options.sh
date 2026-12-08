@@ -455,6 +455,14 @@ prep w1 --slug w1b --role review --profile rev
 out=$("$DA" local run "$RUN" 2>&1); rc=$?
 { [ "$PREP_RC" = 0 ] && ! grep -q RUN_OPTIONS <<<"$PREP" && [ "$rc" = 0 ] && [ "$(toml_json "$RUN/home/.codex/config.toml")" = "$(jq -cS . <<<"$BASE")" ] \
   && [ "$(jq -r .web_search <<<"$BASE")" = disabled ]; } && ok "run config: a read-only run of a profile that selects none keeps web_search disabled" || no "run rev: rc=$PREP_RC/$rc $PREP $out"
+# the audit line comes before the run exists: when it cannot be written, nothing is registered and nothing is left (fail closed)
+regn=$(wc -l < "$T/s/local-runs.jsonl"); before=$(made)
+mv "$T/s/audit.log" "$T/s/audit.log.keep" && mkdir "$T/s/audit.log"
+prep w1 --slug w1x --role review --profile res
+rmdir "$T/s/audit.log" && mv "$T/s/audit.log.keep" "$T/s/audit.log"
+{ [ "$PREP_RC" = 1 ] && grep -q 'could not append to the audit log' <<<"$PREP" && grep -q 'nothing was registered' <<<"$PREP" \
+  && [ -z "$RUN" ] && [ "$(wc -l < "$T/s/local-runs.jsonl")" = "$regn" ] && [ "$(made)" = "$before" ]; } \
+  && ok "audit: a read-only run whose option audit line cannot be written is not made and not registered (fails closed)" || no "audit fail-closed: rc=$PREP_RC regn=$regn/$(wc -l < "$T/s/local-runs.jsonl") made=$before/$(made) $PREP"
 # image_generation stays for write runs only: a read-only profile that selects it beside web_search is refused (the answers are edited by hand: validate refuses them)
 ro_set w1 fakeweb '["web_search","image_generation"]'
 before=$(made)
