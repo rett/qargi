@@ -43,7 +43,7 @@
       "properties": {
         "modality": {"enum": ["text", "image", "audio"]},
         "unit": {"enum": ["calls", "images", "characters", "seconds"]},
-        "constraints": {"type": "object", "additionalProperties": {"type": ["string", "integer", "boolean"]}}
+        "constraints": {"type": "object", "properties": {}, "additionalProperties": false, "description": "Closed: this stage defines no constraint, so the object is empty; a constraint is named here before a pack may declare it."}
       }
     },
     "check": {

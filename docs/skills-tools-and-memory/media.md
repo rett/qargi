@@ -55,7 +55,7 @@ Unknown fields are refused at every level.
 | `name`, `version`, `description` | the pack's name (its directory's), a version `X.Y.Z` and one sentence |
 | `media_types` | the media types the medium produces (`application/json`) |
 | `produce` | `mode` (`patch`: the output is text through the patch chain; `render`: a spec rendered on the trusted side, a later stage), `modality` (`text`, `image`, `audio`), `requires_skills` (pack names), `roles` (of `build`, `write`, `review`, `test`) and `spec`, the file name of the production spec |
-| `generator_needs` | with mode `render` only, and required there: the modality, the `unit` the trusted side counts (`calls`, `images`, `characters`, `seconds`) and constraints; never a model, a price or a cap |
+| `generator_needs` | with mode `render` only, and required there: the modality, the `unit` the trusted side counts (`calls`, `images`, `characters`, `seconds`) and `constraints`, an empty object in this stage, which defines no constraint and refuses any field in it; never a model, a price or a cap |
 | `evidence` | `hashes` (`sha256`), `checks` (below), `provenance` (`embedded` `preserve` or `none`, `sidecar` `required` or `none`, `signature` `off` or `ssh`), `previews` and `judges`: each with its `rubric`, `scale` (low and high), `anchors_pass_rate` (the share of anchors, in percent, the judge must reproduce before its scores count), `independence` and `blocks_below` |
 | `review` | the spec `fields` you see, the `decisions` you can make (`accept`, `reject`, `redo`) and `template` (`review/template`) |
 | `acceptance` | `by` is always `owner`; `grain` (`single` or `set`) and `requires`, the states an item reaches before you are asked |

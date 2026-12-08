@@ -240,6 +240,7 @@ refused credential-field "a credential-looking field in the spec schema" "jq '.p
 refused credential-field "a value that looks like a secret" "printf 'ghp_%s\n' 0123456789abcdefghijABCDEFGHIJ >> rubrics/fit/rubric.md"
 refused own-cap "a cap the pack sets itself" "mj '.evidence.budget_cents = 500'"
 refused own-cap "a unit cap the pack sets itself" "mj '.generator_needs = {modality: \"image\", unit: \"images\", constraints: {}, max_units: 3} | .produce.mode = \"render\"'"
+refused schema "a generator constraint this stage does not define" "mj '.generator_needs = {modality: \"image\", unit: \"images\", constraints: {unspecified_field: 1}} | .produce.mode = \"render\"'"
 refused own-acceptance "an acceptance the pack gives itself" "mj '.acceptance.auto_accept = true'"
 refused schema "an acceptance by anyone but the owner" "mj '.acceptance.by = \"judge\"'"
 refused undeclared-exec "an executable no check declares" "mkdir -p checks && printf '#!/bin/sh\nexit 0\n' > checks/extra && chmod 755 checks/extra"
