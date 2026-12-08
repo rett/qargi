@@ -422,7 +422,7 @@ mkproj w1 '{"local":"fakeweb"}' null '{"res":{"base":"reviewer","tier":"balanced
 out=$(EN w1 --runtime fakeweb --option "$WOPT" 2>&1); rc=$?; tok=$(tokof_ "$out")
 { [ "$rc" = 0 ] && [ -n "$tok" ] && grep -qx '    web_search = "live"' <<<"$out" \
   && grep -q '^for read-only and write runs: read-only, write; a read-only run whose profile selects it gets it too, outside its read-only barrier, and its prepare writes an audit line (local:read-only-option)' <<<"$out" \
-  && grep -q '^outside the sandbox: the tool this opens runs outside the sandbox of fakeweb' <<<"$out" && grep -q '^writes: nothing on the host; the hosted tool fetches pages$' <<<"$out" \
+  && grep -q '^outside the sandbox: the tool this opens runs outside the sandbox of fakeweb' <<<"$out" && grep -q '^writes: nothing on the host; the hosted tool fetches pages, and the model may name pages that the vendor fetches from third-party hosts, so words of the task and of the repository can reach those hosts$' <<<"$out" && grep -q '^note: .*untrusted input that can try to steer the member' <<<"$out" \
   && grep -q '^verified: no (verified_on is null): codex-cli 0.174.0' <<<"$out" && grep -q '^profiles that could select it now: res, rev; a profile of base worker or reviewer selects it' <<<"$out" \
   && grep -q "^the owner.s approval words must contain: \"$WPHRASE\"$" <<<"$out" && [ "$(opts_of w1)" = '"none"' ]; } \
   && ok "web_search plan: the TOML line it adds, its classes (read-only and write), outside the sandbox, unverified, the reviewer profiles that could select it and the phrase; nothing stored" \
