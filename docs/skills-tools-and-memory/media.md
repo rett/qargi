@@ -4,6 +4,8 @@ qargi governs code through one chain: a member returns patches, the lead re-runs
 
 A **medium pack** describes one medium as data: how it is produced, which evidence decides it, how you review it and what may leave the machine. This page describes the format, its validator, the read-only verbs, the task attribute `--medium` and the judge of the first stage. In this stage a medium is text that goes through the patch chain unchanged (mode `patch`): there is no generator call, no spend and no binary file yet, and a judge runs as a read-only review that you start.
 
+A binary item of a medium, such as an image, never goes into git or into a patch: a text pointer does, and the bytes live in the lead's content-addressed store. [The artifact store](artifacts.md) describes the store, the pointer and `qargi artifact import`, `check`, `show` and `list`.
+
 - [The three states](#the-three-states)
 - [The pack](#the-pack)
 - [medium.json](#mediumjson)
@@ -57,7 +59,7 @@ Unknown fields are refused at every level.
 | `name`, `version`, `description` | the pack's name (its directory's), a version `X.Y.Z` and one sentence |
 | `media_types` | the media types the medium produces (`application/json`) |
 | `produce` | `mode` (`patch`: the output is text through the patch chain; `render`: a spec rendered on the trusted side, a later stage), `modality` (`text`, `image`, `audio`), `requires_skills` (pack names), `roles` (of `build`, `write`, `review`, `test`) and `spec`, the file name of the production spec |
-| `generator_needs` | with mode `render` only, and required there: the modality, the `unit` the trusted side counts (`calls`, `images`, `characters`, `seconds`) and `constraints`, an empty object in this stage, which defines no constraint and refuses any field in it; never a model, a price or a cap |
+| `generator_needs` | with mode `render` only, and required there: the modality, the `unit` the trusted side counts (`calls`, `images`, `characters`, `seconds`) and `constraints`, which may hold only `width` and `height`, each `{"min": N, "max": M}` in pixels (1 to 65535, min at most max), the bounds `qargi artifact check --medium` checks an image against ([The artifact store](artifacts.md#checking-a-pointer)); any other field is refused; never a model, a price or a cap |
 | `evidence` | `hashes` (`sha256`), `checks` (below), `provenance` (`embedded` `preserve` or `none`, `sidecar` `required` or `none`, `signature` `off` or `ssh`), `previews` and `judges`: each with its `rubric`, `criteria` (the names of what the judge scores, each on the scale, as the judge prompt names them), `scale` (low and high), `anchors_pass_rate` (the share of anchors, in percent, the judge must reproduce before its scores count: in this stage always `100`, as `judge-record` counts a score only when every anchor got its verdict; any other value is refused, so the pack never declares a rate the runner does not apply), `independence` and `blocks_below` |
 | `review` | the spec `fields` you see, the `decisions` you can make (`accept`, `reject`, `redo`) and `template` (`review/template`) |
 | `acceptance` | `by` is always `owner`; `grain` (`single` or `set`) and `requires`, the states an item reaches before you are asked |
@@ -159,4 +161,4 @@ The registry line of the run records the medium and its content hash (`medium`, 
 
 ## What comes later
 
-The later stages are each a task of their own, and none changes the code chain: the import, seal and link of a medium; images and voice with a content-addressed store and a small pointer file in git for each binary; a render on the lead's side with a unit cap in your approved plan and a ledger; a judge whose runtime reports the model that answered; a review page and acceptance by your token over the hashes.
+The later stages are each a task of their own, and none changes the code chain: the import, seal and link of a medium; voice, in the [artifact store](artifacts.md) that holds images now, with a small pointer file in git for each binary, and a retention verb for that store; a render on the lead's side with a unit cap in your approved plan and a ledger; a judge whose runtime reports the model that answered; a review page and acceptance by your token over the hashes.

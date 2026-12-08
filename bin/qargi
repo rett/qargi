@@ -47,6 +47,12 @@ case $area in
       case $_a in -h|--help) exec python3 -I -c "$PYMOD_SRC" "$lib" help show medium ${_v:+"$_v"};; esac
     done
     exec python3 -B -I "$lib/medium.py" "$@";;
+  artifact) # The artifact store (qargi artifact check reads a pointer; import, show and list are the lead's, in STATE/artifacts): no project or state setup, and its own --json, so before the JSON wrapper too.
+    _v=${1:-}; case $_v in -*) _v='';; esac
+    for _a in "$@"; do
+      case $_a in -h|--help) exec python3 -I -c "$PYMOD_SRC" "$lib" help show artifact ${_v:+"$_v"};; esac
+    done
+    exec python3 -B -I "$lib/artifact.py" "$@";;
   history) # The history of the whole-suite runs and the review reports (qargi history): it names the project itself and prints its own --json documents, so before the JSON wrapper too.
     for _a in "$@"; do
       case $_a in -h|--help) exec python3 -I -c "$PYMOD_SRC" "$lib" help show history;; esac

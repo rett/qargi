@@ -1,0 +1,29 @@
+{
+  "registry": 2,
+  "kind": "qargi-artifact-pointer",
+  "schema": 1,
+  "status": "draft",
+  "since": "0.3.23",
+  "stream": "none",
+  "verbs": ["artifact check POINTER_FILE"],
+  "about": "The text pointer of one binary item of a medium (an image in this stage): a small JSON file committed in the project's repository at PATH.pointer.json, beside the place the item belongs, and carried by the patch chain like any text. The binary itself never goes into git or into a patch: its bytes live in the lead's artifact store (STATE/artifacts), found by `sha256`. qargi never prints a pointer (`qargi artifact import` prints the fields to write); `qargi artifact check` reads one. The check is stricter than this shape: a pointer holds exactly these fields, `size` is within the bound of its media type, and `derived_from` names no digest twice and never its own.",
+  "writes": {
+    "artifact check POINTER_FILE": []
+  },
+  "forms": {"ignore": ["--medium"], "precedence": []},
+  "document": {
+    "type": "object",
+    "required": ["schema", "kind", "path", "sha256", "size", "media_type", "production_record_sha256", "derived_from"],
+    "properties": {
+      "schema": {"const": 1},
+      "kind": {"const": "qargi-artifact-pointer"},
+      "path": {"type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}(/[A-Za-z0-9_][A-Za-z0-9._-]{0,127}){0,31}$", "x-text": true, "description": "Where the item belongs in the repository, relative to its root: printable ASCII names joined by /, none starting with a dot (so no . or .. part and no hidden file). The pointer file is this path with .pointer.json added."},
+      "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The SHA-256 of the item's bytes: the name of its object in the store."},
+      "size": {"type": "integer", "description": "The item's size in bytes, at least 1 and at most the bound of its media type."},
+      "media_type": {"enum": ["image/png", "image/jpeg", "image/webp"], "description": "The format the bytes parse as."},
+      "production_record_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$", "description": "The SHA-256 of the record of how the item was made (a later stage writes it), or null."},
+      "derived_from": {"type": "array", "items": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "x-ordered": true, "description": "The digests of the items this one was made from, at most 64; empty for an item made from a spec alone."}
+    }
+  },
+  "history": [{"schema": 1, "since": "0.3.23", "change": "first draft"}]
+}

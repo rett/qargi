@@ -100,6 +100,9 @@ check records what it verified and may run a pack's code, and adapter-run runs t
 Medium: `qargi medium list|show|check|lint` only read (MEDIUM_READ) and stay allowed; any other medium verb, and one added later, is refused (it would change
 a medium pack of the library, which is protected with the rest of it, or it is a judge's: judge prepares a run, judge-record writes the lead's judge log and
 judged reads it, STATE/media, which is protected as the history is; a read of STATE/media/judge is refused too: Judge state below).
+Artifact: `qargi artifact check` only reads a pointer (ARTIFACT_READ) and stays allowed (lib/artifact.py reads no store in a member's run, and only a pointer of the
+run's own clone); import, show and list, and any verb added later, are refused: they write or read the lead's artifact store, STATE/artifacts, which is
+protected from a member's writes and reads (Artifact store below).
 Release: `qargi release publish` (it creates the GitHub release of a tag), `qargi release sign` (it signs the release files with the
 lead's key), `qargi release site` (it commits the built documentation site on the lead's site branch), `qargi release assets` (it runs the
 project's release.assets_command, project code, in a worktree of the tag), `qargi release fix` (it makes a worktree on the release branch
@@ -223,6 +226,12 @@ Judge state: the lead's judge salt (STATE/media/judge/salt, mode 600), the pendi
   media/judge, at media/ above it or at any directory above that (the state, the home directory). ls, stat and test of it, and cd into it, stay allowed. This holds
   a member on a runtime whose hook runs the guard; a member of a runtime without the hook (a Codex member) is held by its sandbox, which confines its writes, not
   its reads (docs/skills-tools-and-memory/media.md).
+Artifact store: the lead's artifact store (STATE/artifacts: the objects of a medium's binary items and the index of their imports) is written by qargi artifact
+  import alone and read by the lead: a write into it is refused as a write into the history is, and a read below it is refused as a read below media/judge is,
+  with its own reason (Stored), the same words, links, variables, recursive readers and searches, among them a search that starts at artifacts/ or at a directory
+  above it while the store is there (the state, the home directory). Unlike research/ and media/, the directory above it is the state itself, so a word with a
+  variable after the state (STATE/$X) is not refused for it. ls, stat and test of it, and cd into it, stay allowed. A member checks a pointer with qargi artifact
+  check, which reads no store in a member's run; the lead runs the check against the store (docs/skills-tools-and-memory/artifacts.md).
 Residual for marshal handoff: xargs in front of it is refused (its arguments come from standard input), but other ways to build a command line the
 guard does not parse (a shell loop that reads a file, `parallel`, a script written earlier) are not seen; the redirect form `... < args` into a
 loop is accepted as residual, and `qargi local verify` and the lead's review of the output are what catch a note written by a member.
@@ -509,6 +518,8 @@ SCRIPTS = ("qargi", "packs.sh", "discover.py", "cloud.py", "upgrade.sh", "marsha
 # and install_record.py is the install engine install.sh runs: its uninstall and apply remove and relink what the install records list; review.sh is
 # qargi review, transfer.py is qargi export and import and medium.py is qargi medium (its judge verbs are the lead's), read as AREA VERB)
 OWN_ONLY = ("linker.py", "render.py", "env.py", "install.sh", "install_record.py", "history.py", "history_write.py", "suite.sh", "suite_queue.py", "medium.py")   # names a project may use too: only the file of the tool is the script (own_script)
+# artifact.py is qargi artifact (import, show and list are the lead's, read as AREA VERB); a project may have a file of that name too
+SCRIPTS, OWN_ONLY = SCRIPTS + ("artifact.py",), OWN_ONLY + ("artifact.py",)
 ROOT_SCRIPTS = ("install.sh",)                                       # of those, the ones at the top of the tool, not in its lib directory
 # Known limit, by design: the scripts are recognized by the NAME the command gives. `python3 LINK` where LINK is a symlink to lib/linker.py or
 # lib/render.py, a copy of them under another name, and `python3 -c 'import linker'` (with lib on the path) are not recognized. A check on the
@@ -580,7 +591,9 @@ BUILT_VERB_AREAS = {"skill", "tool", "packs", "discover", "project", "local", "c
 ORIGIN_VERBS = ("update", "set-origin")                       # the skill|tool verbs that change a library pack from its origin (update, update --set-origin), refused beside SKILL_VERBS
 MEDIUM_READ = ("", "list", "show", "check", "lint")           # the medium verbs that only read (lib/medium.py); any verb added later (import, seal, link) changes the pack library
 CAPABILITY_READ = ("", "list", "show")                        # the capability verbs that only read; need, interpret, decide, brief, close, supersede and any verb added later record or decide a need
-ONLINE = "--online"                                           # the option that lets a verb reach outside hosts: refused in any qargi verb, also abbreviated (--onl) or with a value
+ARTIFACT_READ = ("", "check")                                 # the artifact verb open to a member (lib/artifact.py reads no store in a member's run); import, show, list and any verb added later are the lead's
+BUILT_VERB_AREAS = BUILT_VERB_AREAS | {"artifact"}
+ONLINE ="--online"                                           # the option that lets a verb reach outside hosts: refused in any qargi verb, also abbreviated (--onl) or with a value
 ONLINE_OPEN = {("discover", "search"), ("discover", "show"), ("packs", "outdated")}   # the open verbs that take it: a word the guard cannot read, or xargs, could bring it
 ARCHIVE = "--archive-unmanaged"                               # packs check with it plans and moves a checkout's unmanaged files (packs_audit.py archive-plan|archive-apply)
 ENV_LEAD = ("plan", "apply")                                   # the verbs of qargi env that run a project's commands (lib/env_apply.py)
@@ -4045,6 +4058,7 @@ def _protected_roots():
     roots.update(feature_roots(P, home))
     roots.update(state_sub("campaigns", P, home))
     roots.update(state_sub("media", P, home))                  # the judge salt, the pending files and the judge log (lib/medium_judge.py); a read of media/judge is refused too (Judged)
+    roots.update(state_sub("artifacts", P, home))              # the artifact store (lib/artifact.py): its objects and its index; a read below it is refused too (Stored)
     roots.update(switch_roots(P, home))
     roots.update(lead_state_roots(P, home))
     roots.update(saved_runs_roots(P, home))
@@ -4316,15 +4330,18 @@ def has_key_file(d):
 
 # --- what a member is never handed: the research quote text (lib/research.py keeps it in STATE/research/quotes, reports and cache) and the lead's judge state
 # (lib/medium_judge.py keeps the judge salt, the pending files the key of a judge's brief is rebuilt from, and the judge log in STATE/media/judge). A read below
-# any of these sealed directories is refused as a read of the key is, each with a reason of its own
+# any of these sealed directories is refused as a read of the key is, each with a reason of its own; so is a read below the lead's artifact store (STATE/artifacts,
+# lib/artifact.py), which a member never reads
 
 _SEALED = []
 
 
 class Sealed(str):
     """What key_named gives back for a word that reads a sealed directory of the state and not the signing key: the word, marked for the reason of that directory
-    (WHAT, the end of the sentence after the program and the word)."""
+    (WHAT, the end of the sentence after the program and the word). PARENT: a search, or a word with a variable, that starts at the directory right above it
+    reaches it (below_sealed); false where that directory is the state itself."""
     WHAT = ""
+    PARENT = True
 
     def refusal(self, prog, tool=None):
         return OwnReason("%s on %s %s" % (tool or prog or "a redirection", self, self.WHAT))
@@ -4343,23 +4360,33 @@ class Judged(Sealed):
             "runs the judge's verbs")
 
 
+class Stored(Sealed):
+    """A word that reads the lead's artifact store (STATE/artifacts: its objects and the index of their imports)."""
+    WHAT = ("would read the lead's artifact store (artifacts of the state: the objects and their index), or names a path there the guard cannot read to the end; "
+            "a member never reads the store: check a pointer with qargi artifact check, which reads no store in a member's run, report the file in your task "
+            "output, and the lead imports it and checks it against the store")
+    PARENT = False                     # the directory above it is the state itself: STATE/$X is no word that reads the store
+
+
 def sealed_dirs():
     """The sealed directories of the state (real paths), each with the class of its reason, the quote text first: research/quotes (the files --quotes writes),
     research/reports (each report keeps its bounded quotes, text and all) and research/cache (each cached page keeps the quotes its parser kept), Quoted; and
-    media/judge (the judge salt, mode 600, the pending files, each with the nonce and the commitment of a judge's brief, and the judge log), Judged. Found like
-    the other state directories (once per call)."""
+    media/judge (the judge salt, mode 600, the pending files, each with the nonce and the commitment of a judge's brief, and the judge log), Judged; and
+    artifacts (the objects of the artifact store and their index), Stored. Found like the other state directories (once per call)."""
     if not _SEALED:
         found = {}
         for d in ("quotes", "reports", "cache"):
             found.update(dict.fromkeys(state_sub(os.path.join("research", d)), Quoted))
         for q in state_sub(os.path.join("media", "judge")):
             found.setdefault(q, Judged)
+        for q in state_sub("artifacts"):
+            found.setdefault(q, Stored)
         _SEALED.append(found)
     return _SEALED[0]
 
 
 def is_sealed(full):
-    """The reason class (Quoted, Judged) when the real path full lies below a sealed directory, else None (the directory itself holds no text: ls and cd stay
+    """The reason class (Quoted, Judged, Stored) when the real path full lies below a sealed directory, else None (the directory itself holds no text: ls and cd stay
     allowed)."""
     return next((k for q, k in sealed_dirs().items() if full != q and inside(full, q)), None)
 
@@ -4372,9 +4399,9 @@ def holds_sealed(full):
 
 def below_sealed(full):
     """The reason class when a search that walks down from the real path full reaches a sealed directory from where it starts: the directory itself, a directory
-    below one, or the directory right above it (research/, media/), else None. A search that starts higher (the state, the home directory) reaches them too,
-    unlike a search above the key's directory: the recursive checks ask holds_sealed for that."""
-    return next((k for q, k in sealed_dirs().items() if inside(full, q) or full == os.path.dirname(q)), None)
+    below one, or the directory right above it (research/, media/; not the state above artifacts/: Stored.PARENT), else None. A search that starts higher (the
+    state, the home directory) reaches them too, unlike a search above the key's directory: the recursive checks ask holds_sealed for that."""
+    return next((k for q, k in sealed_dirs().items() if inside(full, q) or (k.PARENT and full == os.path.dirname(q))), None)
 
 
 def near_sealed(real):
@@ -7264,6 +7291,8 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
         words = ["cloud"] + words
     if name == "medium.py":                              # qargi medium VERB runs lib/medium.py VERB: list, show, check and lint read; the judge's verbs are the lead's
         words = ["medium"] + words
+    if name == "artifact.py":                            # qargi artifact VERB runs lib/artifact.py VERB: check reads a pointer; import, show and list are the lead's
+        words = ["artifact"] + words
     if name == "upgrade.sh":
         words = ["upgrade"] + words
     if name == "marshal.sh":
@@ -7380,6 +7409,10 @@ def skill_verb_reading(prog, rest, via_xargs, here, exe, at, strip, quoted_ops=T
                              "a spec never sees or shapes its judge); report the spec file in your task output" % verb)
         return ("qargi medium %s changes a medium pack in the library and is not available to an agent (qargi medium list, show, check and lint only read and are allowed, "
                 "but not through xargs)" % (verb or "(no verb)"))
+    if area == "artifact" and (via_xargs or verb not in ARTIFACT_READ):
+        # check reads a pointer and, in a member's run, no store; import, show, list and any verb added later write or read the lead's store (through xargs the verb comes from the input)
+        return OwnReason("qargi artifact %s is the lead's: it writes or reads the lead's artifact store (STATE/artifacts), which a member never reads (qargi artifact check "
+                         "of a pointer in your clone is allowed, but not through xargs); report the file in your task output and the lead imports it" % (verb or "(no verb)"))
     if (area, verb) in ONLINE_OPEN and (via_xargs or any(any(c in t for c in UNREADABLE) for t in argv)):
         return OwnReason("qargi %s %s with a word the guard cannot read (a variable, a substitution, a brace or a glob, or the input of xargs) could be given %s, which reaches "
                          "outside hosts and is the lead's to do; write the words out" % (area, verb, ONLINE))

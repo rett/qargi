@@ -115,6 +115,8 @@ The forms of every kind, pinned and draft, with what each may write (`qargi help
 | `qargi-pack-manifest` | `packs manifest PROJECT ROLE --json` | nothing |
 | `qargi-medium-check` | `medium check NAME SPEC_FILE --json` | nothing |
 | `qargi-medium-judge` | `medium judge-record RUN --json` | `judge-log` |
+| `qargi-artifact-pointer` | `artifact check POINTER_FILE` | nothing |
+| `qargi-artifact-check` | `artifact check POINTER_FILE --json` | nothing |
 
 `qargi-setup` is on every form whose script loads `lib/lib.sh` without `DA_NOSETUP`, or runs the project load of the flow without `QARGI_DRY=1`: that is every form above but the `--no-write` ones, which set both, the refusal line, and the verbs that run natively in Python (`flow plan check`, `history`). A marshal handoff reads the shared records like a dry run does, from the cache this machine holds: it makes no lock file, no observation cache and no acceptance marks, so on a machine whose cache no `marshal status` has touched it leaves nothing behind but what the setup makes. That includes the packs library, which the render check of the packs in the note (`qargi packs check`) makes when it is missing, as any packs verb does.
 
@@ -193,6 +195,8 @@ The draft is not pinned: it has no fixtures, and its integer may be raised witho
 | `qargi-pack-manifest` | 1 | `packs manifest [--all] --json`, `packs manifest PROJECT ROLE --json` | standard output |
 | `qargi-medium-check` | 1 | `medium check NAME SPEC_FILE --json` | standard output |
 | `qargi-medium-judge` | 1 | `medium judge-record RUN --json` | standard output |
+| `qargi-artifact-pointer` | 1 | `artifact check POINTER_FILE` reads it; nothing prints it | none (read, never printed) |
+| `qargi-artifact-check` | 1 | `artifact check POINTER_FILE [--medium NAME] --json` | standard output |
 
 Six draft kinds of 0.3.21 are printed by the verbs of the table above: `qargi-capability` and `qargi-capability-list` (the capabilities of a project, `capability show` and `list`), `qargi-research-report` (the signals of research on one candidate, with no text a source wrote, `discover research ID --json` from the stored report), `qargi-packs-outdated` (`packs outdated`, offline from the last online check), `qargi-skill-check` (`skill lint DIR --json`, the check of a skill's front matter alone on standard output) and `qargi-checkout-inventory` (`packs check PROJECT --json`, what the runtimes read in a checkout). A verb that describes `--json` for itself in `lib/commands.py` prints its own document; the others of the research and pack verbs take the flag as any verb does and give the wrapper's object. Like every draft they have no fixtures until they are pinned.
 
@@ -220,6 +224,10 @@ The verb only reads. No file content, no credential and no path outside the libr
 ### The record of a judge
 
 `qargi medium judge-record RUN --json` prints the draft kind `qargi-medium-judge` (schema 1, since 0.3.23): the record it appended to the lead's judge log (`judge-log`), alone on standard output; an answer that is refused (`medium-judge-answer`) prints no document and appends nothing. `judged` is `pass` or `block` when every anchor got its expected verdict (`counts` true), else `uncalibrated`, and the candidate's verdict then counts for nothing; `accepted` is always false, as a judge never accepts an item. The record pins `medium` (the approved content hash), `rubric` (`sha256` of the rubric's directory, `prompt_sha256`, `anchors_sha256`, the scale, `blocks_below` and the criteria), `spec` (`sha256` of the bytes the brief held), `judge` (`profile`, `runtime`, `family`, `model_requested` and `model_reported`, which is `unknown` as no runtime reports the model that answered) and `order` (the seed of the shuffle and the neutral ids in the order of the brief). `producer` is the runtime named with `--producer` and its family, or null, and `independence` is `different-family`, `same-family` or `unknown`. `anchors` holds each anchor's expected verdict and the judge's, `candidate` its scores, its lowest score, its verdict and its quotes. `report_sha256` binds the record to the report it was read from; the report's text is not stored. See [Judges](../skills-tools-and-memory/media.md#judges).
+
+### An artifact pointer and its check
+
+A pointer (draft kind `qargi-artifact-pointer`, schema 1, since 0.3.23) is a file in the project's repository, never printed: `path` (where the item belongs, relative to the repository root), `sha256`, `size`, `media_type` (`image/png`, `image/jpeg` or `image/webp`), `production_record_sha256` (or null) and `derived_from` (digests). `qargi artifact check POINTER_FILE [--medium NAME] --json` prints the draft kind `qargi-artifact-check` (schema 1, since 0.3.23): `pointer` (`path` as the call named it, `sha256` and `bytes` of the pointer file read), `item` (the pointer's fields, or null when the file is not a pointer), `medium` (`name`, `version`, `content`, or null), `reads_store` (false in a member's run), `checks` (`pointer`, `name`, `store`, `size`, `format`, then `media-type` and `dimensions` with a medium; each `pass`, `fail` or `not-run` with its findings), `width` and `height` (from the bytes, or null), `checked`, and `judged` and `accepted`, false in this schema. The verb writes nothing. See [The artifact store](../skills-tools-and-memory/artifacts.md).
 
 ## The refusal codes of the three verbs
 
