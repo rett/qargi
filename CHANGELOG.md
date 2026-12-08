@@ -6,6 +6,14 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The `codex` definition declares a second run option, `web_search`: off by default (the baseline keeps `web_search = "disabled"`), it sets `web_search = "live"`, the hosted search of Codex, for the read-only and write runs whose profile selects it, so an owner can give a read-only research profile web search. The owner enables it per project with `qargi provider enable PROJECT --runtime codex --option web_search` (a plan, a token and approval words that carry `hosted web search sends queries outside the sandbox`); the search sends model-chosen queries, which may carry words of the task and the repository, to the hosted tool, while the member's shell network stays denied. It is not verified in a live run.
+
+### Changed
+
+- A run option's `classes` (`dispatch.run_config.options.NAME.classes`) now decide which runs may select it: `write` is always among them, and an option that also names `read-only` may be selected by a profile of the `reviewer` base (`qargi project validate` accepts it), whose read-only run then gets it; an option for write runs only is still refused to a read-only run at prepare (`runtime-option-class`). An option's `set` may also turn on a text setting the baseline holds as `disabled`, with another word (such as `live`). `qargi local prepare` prints `RUN_OPTIONS_PHRASE=` (each option of the run with its phrase), the task block carries the same as `RUN_OPTIONS:`, and a read-only run that gets an option whose tool runs outside the sandbox leaves one audit line, `local:read-only-option`. The enable plan states the option's classes.
+
 ## [0.3.22] - 2026-12-08
 
 ### Added

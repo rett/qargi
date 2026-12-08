@@ -1063,7 +1063,7 @@ class Schema2(unittest.TestCase):
     def test_the_options_of_a_run_file_only_flip_settings_of_the_baseline_for_the_classes_the_definition_names(self):
         mcp = {"file": "c.toml", "format": "toml", "root_pointer": "/servers", "entry": {"url": "{url}"}, "permission_rule": "mcp__{server}__{tool}",
                "tool_lists": {"allow": "/enabled_tools"}}
-        base = {"ask": "never", "features": {"img": False, "apps": False, "on": True}, "n": 3, "roots": ["a"], "net": {"mode": "off"}}
+        base = {"ask": "never", "features": {"img": False, "apps": False, "on": True}, "n": 3, "roots": ["a"], "net": {"mode": "off"}, "search": "disabled"}
         opt = {"set": {"features": {"img": True}}, "classes": ["write"], "outside_sandbox": True, "spends": "unknown", "writes": "the files the member saves",
                "phrase": "hosted images run outside the sandbox", "verified_on": None, "source": "offline", "note": "a hosted tool"}
 
@@ -1096,6 +1096,15 @@ class Schema2(unittest.TestCase):
         bad({"img": dict(opt, set={"roots": ["b"]})}, 'roots is ["b"] where the baseline holds ["a"]: ' + only)         # a list over a list
         bad({"img": dict(opt, set={"roots": True})}, 'roots is true where the baseline holds ["a"]: ' + only)
         bad({"img": dict(opt, set={"net": {"mode": "on"}})}, "net/mode is 'on' where the baseline holds 'off': " + only)   # a nested table, a string leaf
+        # a text the baseline holds as disabled is turned on with another word (a mode such as live), and with nothing else
+        self.assertEqual(fails(d({"img": dict(opt, set={"search": "live"})}), "mylocal"), [])
+        self.assertEqual(fails(d({"img": dict(opt, set={"search": "cached", "features": {"img": True}})}), "mylocal"), [])
+        on = "an option turns a setting the baseline holds as disabled on with another word"
+        bad({"img": dict(opt, set={"search": "disabled"})}, "search is 'disabled' where the baseline holds 'disabled': " + on)   # disabled to disabled sets nothing
+        bad({"img": dict(opt, set={"search": True})}, "search is true where the baseline holds 'disabled': " + on)             # not a word
+        bad({"img": dict(opt, set={"search": ""})}, "search is '' where the baseline holds 'disabled': " + on)
+        bad({"img": dict(opt, set={"search": "Live Now"})}, "search is 'Live Now' where the baseline holds 'disabled': " + on)
+        bad({"img": dict(opt, set={"search": {"mode": "live"}})}, "search is an object where the baseline holds 'disabled'")
         bad({"img": dict(opt, set={"net": {"mode": {"x": True}}})}, "net/mode is an object where the baseline holds 'off'")
         bad({"img": dict(opt, set={"features": True})}, "features is true where the baseline holds {")   # a leaf over a table
         bad({"img": dict(opt, set={"n": {"a": 1}})}, "is an object where the baseline holds 3")
@@ -1103,9 +1112,15 @@ class Schema2(unittest.TestCase):
         bad({"img": {k: v for k, v in opt.items() if k != "phrase"}}, "img: missing required property 'phrase'")      # no phrase
         bad({"img": dict(opt, phrase="Hosted Images")}, "img.phrase: 'Hosted Images' is not words in lower case")
         bad({"img": dict(opt, phrase="")}, "img.phrase: '' is not words in lower case")
-        bad({"img": dict(opt, classes=["read-only"])}, 'img.classes: ["read-only"] is not a non-empty list of classes drawn from write')   # a class other than write
-        bad({"img": dict(opt, classes=["write", "read-only"])}, "an option is for a write run only")
-        bad({"img": dict(opt, classes=[])}, "img.classes: [] is not a non-empty list")
+        # the classes: write always, read-only too only for an option a read-only run may get
+        self.assertEqual(fails(d({"img": dict(opt, classes=["read-only", "write"])}), "mylocal"), [])
+        self.assertEqual(fails(d({"img": dict(opt, classes=["write", "read-only"])}), "mylocal"), [])
+        held = "that holds write: an option is for write runs, and for read-only runs too only when it names read-only"
+        bad({"img": dict(opt, classes=["read-only"])}, 'img.classes: ["read-only"] is not a list of distinct classes drawn from read-only, write ' + held)   # never without write
+        bad({"img": dict(opt, classes=["write", "write"])}, 'img.classes: ["write", "write"] is not a list of distinct classes')
+        bad({"img": dict(opt, classes=["write", "lead"])}, 'img.classes: ["write", "lead"] is not a list of distinct classes drawn from read-only, write')
+        bad({"img": dict(opt, classes="read-only write")}, "img.classes: 'read-only write' is not a list of distinct classes")
+        bad({"img": dict(opt, classes=[])}, "img.classes: [] is not a list of distinct classes")
         bad({"img": dict(opt, spends="maybe")}, "img.spends: 'maybe' is not one of no, yes, unknown")
         bad({"img": dict(opt, outside_sandbox="yes")}, "img.outside_sandbox: 'yes' is not true or false")
         bad({"img": dict(opt, colour="red")}, "img.colour: additional property is not allowed")
@@ -1121,13 +1136,22 @@ class Schema2(unittest.TestCase):
         # the shipped definition declares its option as data, unverified, for a write run, and keeps the feature off in the baseline
         cx = P.definition("codex", "local")
         rc = cx["dispatch"]["run_config"]
-        self.assertEqual(list(rc["options"]), ["image_generation"])
+        self.assertEqual(list(rc["options"]), ["image_generation", "web_search"])
         o = rc["options"]["image_generation"]
         self.assertEqual((o["set"], o["classes"], o["outside_sandbox"], o["spends"], o["verified_on"]), ({"features": {"image_generation": True}}, ["write"], True, "unknown", None))
         self.assertEqual(o["phrase"], "hosted image generation runs outside the sandbox")
         self.assertIs(rc["baseline"]["features"]["image_generation"], False)
         self.assertEqual([m for lvl, m in P.validate2(cx, "codex") if lvl == "fail"], [])
-        self.assertEqual(list(P.declared_options(cx)), ["image_generation"])
+        self.assertEqual(list(P.declared_options(cx)), ["image_generation", "web_search"])
+        # and its hosted web search: off in the baseline, live for the runs of either class whose profile selects it, unverified
+        w = rc["options"]["web_search"]
+        self.assertEqual(rc["baseline"]["web_search"], "disabled")
+        self.assertEqual((w["set"], w["classes"], w["outside_sandbox"], w["spends"], w["verified_on"]), ({"web_search": "live"}, ["read-only", "write"], True, "unknown", None))
+        self.assertEqual(w["phrase"], "hosted web search sends queries outside the sandbox")
+        self.assertEqual(w["writes"], "nothing on the host; the hosted tool fetches pages")
+        self.assertIn("codex-cli 0.174.0", w["source"])
+        self.assertIn("the member's shell network stays denied", w["note"])
+        self.assertEqual(sorted(w), sorted(P.OPTION_KEYS))
 
     def test_an_exclusion_form_needs_the_keys_that_form_reads(self):
         def excl(e):

@@ -508,7 +508,7 @@
     },
     "runtime-option-class": {
       "rule": "A run option is for the run classes its definition names",
-      "why": "an option of a runtime opens a tool outside the member's sandbox, which the read-only barrier of a runtime does not hold, so a read-only run never gets one whatever its profile says",
+      "why": "an option of a runtime opens a tool outside the member's sandbox, which the read-only barrier of a runtime does not hold, so a read-only run gets only an option whose declaration names read-only among its classes, whatever its profile says",
       "class": "project-rule",
       "exit": 1,
       "status": "live",

@@ -559,7 +559,8 @@ if prof is not None:
                 bad.append("%s.effort: %s is not an effort level of the runtime %s" % (p, pf["effort"], pf["runtime"]))
         if "purpose" in pf: need(isinstance(pf["purpose"], str) and len(pf["purpose"]) <= 300, "%s.purpose: a string of at most 300 characters" % p)
         # a profile selects among the options the project enabled for the runtime the profile runs on (models.run_options.local.RUNTIME, set by qargi provider
-        # enable PROJECT --runtime NAME --option OPT): a plain list, never a way to enable one. A profile of the reviewer base is a read-only run, which never gets one
+        # enable PROJECT --runtime NAME --option OPT): a plain list, never a way to enable one. A profile of the reviewer base is a read-only run, which gets only an
+        # option whose declaration names read-only among its classes (dispatch.run_config.options.OPT.classes; a definition that cannot be read names none)
         if "options" in pf:
             ol = pf["options"]
             rt_o = pf["runtime"] if isinstance(pf.get("runtime"), str) else _own_local
@@ -567,7 +568,12 @@ if prof is not None:
                 bad.append("%s.options: a list of distinct option names the project enabled for the runtime of the profile (qargi provider enable PROJECT --runtime NAME --option OPT)" % p)
             elif ol:
                 if b and md["bases"].get(b, {}).get("class") == "read-only":
-                    bad.append("%s.options: the profile is on the base %s, a read-only run, which never gets a run option" % (p, b))
+                    try: _decl_o = provider.declared_options(provider.definition(rt_o, "local")) if rt_o else {}
+                    except (provider.ProviderError, OSError, ValueError): _decl_o = {}
+                    for x in ol:
+                        _cl = (_decl_o.get(x) or {}).get("classes") if isinstance(_decl_o.get(x), dict) else None
+                        if not (isinstance(_cl, list) and "read-only" in _cl):
+                            bad.append("%s.options: the profile is on the base %s, a read-only run, which never gets a run option whose declaration names no read-only class (%s)" % (p, b, x))
                 for x in ol:
                     if x not in _ro_local.get(rt_o, []):
                         bad.append("%s.options: %s is not enabled for the runtime %s of this project (qargi provider enable PROJECT --runtime %s --option %s)" % (p, x, rt_o or "of the project", rt_o or "NAME", x))

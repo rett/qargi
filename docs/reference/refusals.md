@@ -865,7 +865,7 @@ compares them with that page.
 ### runtime-option-class
 
 - Rule: A run option is for the run classes its definition names.
-- Why: an option of a runtime opens a tool outside the member's sandbox, which the read-only barrier of a runtime does not hold, so a read-only run never gets one whatever its profile says.
+- Why: an option of a runtime opens a tool outside the member's sandbox, which the read-only barrier of a runtime does not hold, so a read-only run gets only an option whose declaration names read-only among its classes, whatever its profile says.
 - Exit 1, live.
 - Fields: `name` (label), `option` (name).
 - Message: `the option {option} of the runtime {name} is for write runs, and this run is read-only`
