@@ -66,7 +66,7 @@ A judge needs a rubric directory with `rubric.md`, `judge-prompt.md` and anchors
 
 ## The checks
 
-`qargi medium check NAME SPEC_FILE` first checks the spec against `spec.schema.json` (the check `schema`, always first; a spec with a duplicate key, or one that is not JSON, fails it). When the schema check fails, no other check runs. Then each check `medium.json` declares runs, in its order. A check gates (its failure leaves the spec not checked) unless it says `"gate": false`; a check that does not gate reports.
+`qargi medium check NAME SPEC_FILE` reads the spec file once, by descriptor, each part of its path opened without following a link: a symbolic link anywhere in the path, a file with a second name (a hard link), anything but a regular file and a file over 1 MiB are refused before a byte of it is read (name a file behind a linked directory by a path without the link, such as a relative one). The pack is read the same way, bounded by its size limit, into the private copy its checks run from. The check first checks the spec against `spec.schema.json` (the check `schema`, always first; a spec with a duplicate key, or one that is not JSON, fails it). When the schema check fails, no other check runs. Then each check `medium.json` declares runs, in its order. A check gates (its failure leaves the spec not checked) unless it says `"gate": false`; a check that does not gate reports.
 
 The built-in checks take their parameters from `medium.json`:
 

@@ -2591,7 +2591,9 @@ COMMANDS["medium"] = {
                            "When the pack breaks a rule of the format each finding is printed as an invalid line and the exit status is 1.")),
         "check": verb("Check a spec file against a medium: its schema, then the medium's mechanical checks (read only)", [("NAME", "none"), ("SPEC_FILE", "file")],
                       [opt("--json", "print one document of kind qargi-medium-check (qargi help json qargi-medium-check) and nothing else on standard output; the exit status is the same")],
-                      desc=("The pack is copied into a private temporary directory and the copy must match the pack's approval (its content hash, the executable "
+                      desc=("The spec file is read once, by descriptor, each part of its path opened without following a link: a symbolic link anywhere in "
+                            "the path, a file with a second name, anything but a regular file and a file over 1 MiB are refused (exit 1). "
+                            "The pack is read the same way, bounded, and copied into a private temporary directory; the copy must match the pack's approval (its content hash, the executable "
                             "files included), else the refusal medium-unapproved and nothing runs; a pack that breaks a rule of the format is the refusal medium-invalid. "
                             "In a member's run a medium that declares an executable check is the refusal medium-member-exec, whatever configuration the run names: "
                             "the member can choose and fill that library, so its approval vouches for itself; the lead checks the spec from its own session. "

@@ -336,55 +336,112 @@ def key_findings(doc, file):
 
 # ---------------------------------------------------------------------------------------------------------------------------- the pack
 
-def read_tree(root):
-    """({relative path: bytes} of the regular files, [findings]) of the pack directory root: nothing followed; a link, a special file, a file
-    with a second name and an empty directory are findings (rule entry); the top-level .pack.json (the library's record) is left out."""
-    files, out = {}, []
-    total = 0
-    try:
-        st = os.lstat(root)
-    except OSError as e:
-        return {}, [finding("entry", ".", "the pack cannot be read (%s)" % (e.strerror or e))]
-    if not stat.S_ISDIR(st.st_mode):
-        return {}, [finding("entry", ".", "a medium pack is a directory, and this is %s" % ("a symbolic link" if stat.S_ISLNK(st.st_mode) else "not one"))]
-    stack = [""]
-    while stack:
-        rel = stack.pop()
-        here = os.path.join(root, rel) if rel else root
+READ_WHY = {"changed": "changed while it was read", "unreadable": "cannot be read", "not-regular": "is not a regular file, which a pack may not hold",
+            "hard-link": "has a second name (a hard link), which a pack may not hold"}
+MAX_DEPTH = 8                         # directories below a pack's own; the layout needs three
+
+
+class Tree:
+    """The pack directory ROOT read once, through descriptors (lib/packs_manifest.py read_at): the directory is opened without following a link,
+    and every entry below it from the directory above it, by lstat first; a regular file is read through a descriptor that must still be the
+    entry lstat judged, unchanged by the read, of one name, and within what is left of the pack's size. Nothing is opened again by its path.
+    files {relative path: (bytes, executable)}, dirs [relative paths], record (the bytes of the top-level .pack.json, the library's record, or
+    None) and findings (rule entry or size): a link, a special file, a file with a second name, a name that is not UTF-8 or holds a control
+    character, an empty directory, a directory too deep, an entry that changed while it was read, and the first file past MAX_FILES or
+    MAX_BYTES, after which nothing more is read."""
+
+    def __init__(self, root):
+        import packs_manifest as PM
+        self.PM, self.files, self.dirs, self.record, self.findings, self.total, self.full = PM, {}, [], None, [], 0, False
         try:
-            names = sorted(os.listdir(here))
+            st = os.lstat(root)
         except OSError as e:
-            out.append(finding("entry", rel or ".", "cannot be read (%s)" % (e.strerror or e)))
-            continue
-        if rel and not names:
-            out.append(finding("entry", rel, "an empty directory"))
+            self.findings.append(finding("entry", ".", "the pack cannot be read (%s)" % (e.strerror or e)))
+            return
+        if not stat.S_ISDIR(st.st_mode):
+            self.findings.append(finding("entry", ".", "a medium pack is a directory, and this is %s" % ("a symbolic link" if stat.S_ISLNK(st.st_mode) else "not one")))
+            return
+        try:
+            fd = os.open(root, PM.DIR_FLAGS)
+        except OSError as e:
+            self.findings.append(finding("entry", ".", "the pack cannot be read (%s)" % (e.strerror or e)))
+            return
+        try:
+            if not PM.same_file(os.fstat(fd), st):
+                self.findings.append(finding("entry", ".", READ_WHY["changed"]))
+                return
+            self.walk(fd, "", 0)
+        finally:
+            os.close(fd)
+
+    def walk(self, dfd, prefix, depth):
+        PM = self.PM
+        before = os.fstat(dfd)
+        try:
+            names = sorted(os.listdir(dfd))
+        except OSError as e:
+            self.findings.append(finding("entry", prefix.rstrip("/") or ".", "cannot be read (%s)" % (e.strerror or e)))
+            return
+        if prefix and not names:
+            self.findings.append(finding("entry", prefix.rstrip("/"), "an empty directory"))
         for n in names:
-            r = (rel + "/" if rel else "") + n
-            if r == ".pack.json":
+            if self.full:
+                return
+            rel = prefix + n
+            if not PM.safe_name(n):
+                self.findings.append(finding("entry", PM.shown(rel), "has a name that is not UTF-8 or holds a control character"))
                 continue
             try:
-                s = os.lstat(os.path.join(root, r))
+                lst = os.stat(n, dir_fd=dfd, follow_symlinks=False)
             except OSError:
-                out.append(finding("entry", r, "cannot be read"))
+                self.findings.append(finding("entry", rel, READ_WHY["unreadable"]))
                 continue
-            if stat.S_ISDIR(s.st_mode):
-                stack.append(r)
-            elif not stat.S_ISREG(s.st_mode):
-                out.append(finding("entry", r, "is %s, which a pack may not hold" % ("a symbolic link" if stat.S_ISLNK(s.st_mode) else "not a regular file")))
-            elif s.st_nlink != 1:
-                out.append(finding("entry", r, "has a second name (a hard link), which a pack may not hold"))
-            elif len(files) >= MAX_FILES or total + s.st_size > MAX_BYTES:
-                out.append(finding("size", r, "the pack holds more than %d files or %d bytes" % (MAX_FILES, MAX_BYTES)))
-                return files, out
-            else:
-                try:
-                    with open(os.path.join(root, r), "rb") as f:
-                        files[r] = (f.read(), bool(s.st_mode & 0o111))
-                except OSError as e:
-                    out.append(finding("entry", r, "cannot be read (%s)" % (e.strerror or e)))
+            if rel == ".pack.json":
+                why, _, _, _, data = PM.read_at(dfd, n, lst, limit=PM.RECORD_MAX, one_link=True) if stat.S_ISREG(lst.st_mode) else ("not-regular",) + (None,) * 4
+                if why:
+                    self.findings.append(finding("entry", rel, READ_WHY[why]))
+                else:
+                    self.record = data
+            elif stat.S_ISDIR(lst.st_mode):
+                if depth >= MAX_DEPTH:
+                    self.findings.append(finding("entry", rel, "is more than %d directories deep" % MAX_DEPTH))
                     continue
-                total += len(files[r][0])
-    return files, out
+                try:
+                    sub = os.open(n, PM.DIR_FLAGS, dir_fd=dfd)
+                except OSError:
+                    self.findings.append(finding("entry", rel, READ_WHY["changed"]))
+                    continue
+                try:
+                    if not PM.same_file(os.fstat(sub), lst):
+                        self.findings.append(finding("entry", rel, READ_WHY["changed"]))
+                        continue
+                    self.dirs.append(rel)
+                    self.walk(sub, rel + "/", depth + 1)
+                finally:
+                    os.close(sub)
+            elif not stat.S_ISREG(lst.st_mode):
+                self.findings.append(finding("entry", rel, "is %s, which a pack may not hold" % ("a symbolic link" if stat.S_ISLNK(lst.st_mode) else "not a regular file")))
+            elif lst.st_nlink != 1:
+                self.findings.append(finding("entry", rel, READ_WHY["hard-link"]))
+            elif len(self.files) >= MAX_FILES or self.total + lst.st_size > MAX_BYTES:
+                self.findings.append(finding("size", rel, "the pack holds more than %d files or %d bytes" % (MAX_FILES, MAX_BYTES)))
+                self.full = True
+                return
+            else:
+                why, fst, _, size, data = PM.read_at(dfd, n, lst, limit=MAX_BYTES - self.total, one_link=True)
+                if why:
+                    self.findings.append(finding("entry", rel, READ_WHY[why]))
+                    continue
+                self.files[rel] = (data, bool(fst.st_mode & 0o111))
+                self.total += size
+        if not self.full and PM.ident(os.fstat(dfd)) != PM.ident(before):
+            self.findings.append(finding("entry", prefix.rstrip("/") or ".", READ_WHY["changed"]))
+
+
+def read_tree(root):
+    """({relative path: (bytes, executable)} of the regular files, [findings]) of the pack directory root (Tree); its record is left out."""
+    t = Tree(root)
+    return t.files, t.findings
 
 
 def text_of(files, rel, out, rule="layout"):
@@ -913,24 +970,21 @@ def record(p):
 
 
 def copy_pack(src, dst):
-    """Copy the pack (its directories, its regular files with their executable bit, and its record) into the new directory dst; a finding
-    (rule entry) for anything else, nothing followed."""
+    """Copy the pack (its directories, its regular files with their executable bit, and its record), read once by descriptor and bounded (Tree),
+    into the new directory dst. The first finding of the read when it has one, and then nothing is written."""
+    t = Tree(src)
+    if t.findings:
+        return t.findings[0]
     os.mkdir(dst, 0o700)
-    for dp, dns, fns in os.walk(src, followlinks=False):
-        rel = os.path.relpath(dp, src)
-        for n in sorted(dns + fns):
-            s = os.lstat(os.path.join(dp, n))
-            r = os.path.normpath(os.path.join(rel, n))
-            if stat.S_ISDIR(s.st_mode):
-                os.mkdir(os.path.join(dst, r), 0o700)
-            elif stat.S_ISREG(s.st_mode) and s.st_nlink == 1:
-                with open(os.path.join(dp, n), "rb") as f:
-                    data = f.read()
-                fd = os.open(os.path.join(dst, r), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o700 if s.st_mode & 0o111 else 0o600)
-                with os.fdopen(fd, "wb") as f:
-                    f.write(data)
-            else:
-                return finding("entry", r, "is not a directory or a regular file of one name")
+    for r in t.dirs:                              # in walk order: a directory before what is below it
+        os.mkdir(os.path.join(dst, r), 0o700)
+    out = [(r, data, 0o700 if x else 0o600) for r, (data, x) in t.files.items()]
+    if t.record is not None:
+        out.append((".pack.json", t.record, 0o600))
+    for r, data, mode in out:
+        fd = os.open(os.path.join(dst, r), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
     return None
 
 
@@ -1092,6 +1146,44 @@ def cmd_lint(args):
     return 0
 
 
+def read_spec(path):
+    """The bytes of the spec file PATH, read once by descriptor, or OSError with the reason. Each part of the path is opened from the one before
+    (from / for an absolute path, else from the current directory) without following a link, so a symbolic link anywhere in it is refused; the
+    file must be a regular file of one name, at most MAX_SPEC bytes, and the descriptor read must still be the entry lstat judged, unchanged by
+    the read (lib/packs_manifest.py read_at). A pipe or a device is never opened for reading."""
+    import packs_manifest as PM
+    parts = [x for x in path.split("/") if x not in ("", ".")]
+    if not parts:
+        raise OSError(0, "it names no file")
+    dfd = os.open("/" if path.startswith("/") else ".", PM.DIR_FLAGS)
+    try:
+        for part in parts[:-1]:
+            try:
+                nfd = os.open(part, PM.DIR_FLAGS, dir_fd=dfd)
+            except OSError as e:
+                try:
+                    link = stat.S_ISLNK(os.stat(part, dir_fd=dfd, follow_symlinks=False).st_mode)
+                except OSError:
+                    link = False
+                raise OSError(0, "its path goes through %s, a symbolic link" % esc(part) if link else (e.strerror or str(e))) from None
+            os.close(dfd)
+            dfd = nfd
+        lst = os.stat(parts[-1], dir_fd=dfd, follow_symlinks=False)
+        if stat.S_ISLNK(lst.st_mode):
+            raise OSError(0, "it is a symbolic link")
+        if not stat.S_ISREG(lst.st_mode):
+            raise OSError(0, "not a regular file")
+        if lst.st_size > MAX_SPEC:
+            raise OSError(0, "larger than %d bytes" % MAX_SPEC)
+        why, _, _, _, raw = PM.read_at(dfd, parts[-1], lst, limit=MAX_SPEC, one_link=True)
+        if why:
+            raise OSError(0, {"hard-link": "it has a second name (a hard link)", "not-regular": "not a regular file",
+                              "changed": "it changed while it was read"}.get(why, "it cannot be read"))
+        return raw
+    finally:
+        os.close(dfd)
+
+
 def cmd_check(args):
     as_json = "--json" in args
     rest = [a for a in args if a != "--json"]
@@ -1103,13 +1195,7 @@ def cmd_check(args):
     if p is None:
         return 1
     try:
-        st = os.stat(spec_file)
-        if not stat.S_ISREG(st.st_mode):
-            raise OSError(0, "not a regular file")
-        if st.st_size > MAX_SPEC:
-            raise OSError(0, "larger than %d bytes" % MAX_SPEC)
-        with open(spec_file, "rb") as f:
-            raw = f.read(MAX_SPEC + 1)
+        raw = read_spec(spec_file)
     except OSError as e:
         sys.stderr.write("qargi: %s: the spec file %s cannot be read (%s)\n" % (verb, esc(spec_file), esc(e.strerror or e)))
         return 1

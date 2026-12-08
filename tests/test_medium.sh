@@ -114,6 +114,21 @@ run "$DA" medium check tale "$T/dup.json"
 { [ "$RC" = 1 ] && has "^schema +fail" && has "appears twice" && has '^state: not checked'; } && ok "a spec with a duplicate key fails the schema check" || { no "duplicate key (rc=$RC)"; shown; }
 run "$DA" medium check tale "$T/nonesuch.json"
 { [ "$RC" = 1 ] && has 'cannot be read'; } && ok "a missing spec file exits 1" || { no "missing spec (rc=$RC)"; shown; }
+# The spec is read by descriptor, each part of its path opened without following a link: a link, a linked directory, a file with a second
+# name and a special file are refused before a byte is read, and a pipe does not block the verb.
+ln -s "$GOOD" "$T/link.json"
+run "$DA" medium check tale "$T/link.json"
+{ [ "$RC" = 1 ] && has 'cannot be read \(.*symbolic link' && ! has '^schema '; } && ok "a spec that is a symbolic link is not read" || { no "linked spec (rc=$RC)"; shown; }
+ln -s "$FX" "$T/fxlink"
+run "$DA" medium check tale "$T/fxlink/tale-good.json"
+{ [ "$RC" = 1 ] && has 'cannot be read \(.*symbolic link' && ! has '^schema '; } && ok "a spec reached through a linked directory is not read" || { no "spec through a link (rc=$RC)"; shown; }
+cp "$GOOD" "$T/first.json"; ln "$T/first.json" "$T/second.json"
+run "$DA" medium check tale "$T/second.json"
+{ [ "$RC" = 1 ] && has 'cannot be read \(.*second name' && ! has '^schema '; } && ok "a spec with a second name (a hard link) is not read" || { no "hard-linked spec (rc=$RC)"; shown; }
+mkfifo "$T/pipe.json"
+run timeout 20 "$DA" medium check tale "$T/pipe.json"
+{ [ "$RC" = 1 ] && has 'cannot be read \(not a regular file'; } && ok "a spec that is a pipe is refused without blocking" || { no "pipe spec (rc=$RC)"; shown; }
+(cd "$FX" && run "$DA" medium check tale tale-good.json && [ "$RC" = 0 ]) && ok "a spec named by a relative path is read from the current directory" || no "relative spec"
 
 # --- 5. an executable check: not run in this stage, approved or not. No runner here gives it only the approved inputs, a scratch of its own and
 # no file or socket of the host, so it is not-run with the reason, and a spec of a medium with one is never checked. The launcher kept for the
@@ -188,6 +203,12 @@ run "$DA" medium check tale "$GOOD"
 cp "$T/rec.keep" "$rec"
 run "$DA" medium check tale "$GOOD"
 [ "$RC" = 0 ] && ok "restored, it is checked again" || { no "restored (rc=$RC)"; shown; }
+# The copy is read by descriptor and bounded: a file that takes the pack past its size is refused before the copy reads it whole.
+head -c 3000000 /dev/zero > "$LIB/media/tale/rubrics/fit/big.md"
+run "$DA" medium check tale "$GOOD"
+{ [ "$RC" = 1 ] && has 'refused \[medium-invalid\] medium check: the medium pack tale breaks size in rubrics/fit/big.md' && ! has '^schema '; } \
+  && ok "a library pack past the size limit is refused before it is copied whole" || { no "oversized pack (rc=$RC)"; shown; }
+rm "$LIB/media/tale/rubrics/fit/big.md"
 
 # --- 7. the validator: a valid pack, and each refusal
 run "$DA" medium lint "$FX/tale"
