@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- The instruction-file budget of a runtime. A definition declares `dispatch.instruction_budget` (`files`, `max_bytes`, `config_key`; the schema and `qargi provider check` validate it), and `codex` declares `AGENTS.override.md` and `AGENTS.md`, 32768 bytes, `project_doc_max_bytes`: Codex reads no more of the file, and the tail of a longer one never reached a member, silently. `qargi local prepare` now prints one `qargi: warning:` line naming the file, its size and the budget when the clone's file is longer, and writes it in a `NOTES` section of the task block; it never raises the budget. The project answer `models.instruction_budget.RUNTIME` (bytes, 1 to 262144, set with `qargi project set`, validated and bound in the prepared request) makes each run of that runtime write the key into its configuration file (`--dry-run` prints `RUN_CONFIG_INSTRUCTION_BUDGET=`, `RUN/dispatch.json` records `run_config.instruction_budget`); a project without it gets the same configuration file as before.
+
 ## [0.3.22] - 2026-12-08
 
 ### Added
