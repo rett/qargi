@@ -288,7 +288,8 @@ def brief_text(rubric_id, judge, rubric, prompt, items):
             "- a last line `verdict: accept`, which here says only that the report is complete: your verdicts are the ones in the document.",
             "",
             "Beside it write OUT/manifest.json: {\"status\": \"DONE\", \"commits\": [], \"artifacts\": [{\"path\": \"report.md\", \"kind\": \"report\"}]}. "
-            "Then run the DONE check. Your final message ends with the JSON document."]
+            "Then run the DONE check. When your final message is the report, it is the report above whole: the JSON block under `# Findings`, and the "
+            "line `verdict: accept` last, after `# Checked`."]
     return "\n".join(out) + "\n"
 
 

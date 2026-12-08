@@ -506,6 +506,10 @@ TASKB=$(sed -n '/^TASK:$/,/^DONE: /p' "$J1/task.md")
 { grep -q '^### item-1$' <<<"$TASKB" && grep -q '^### item-3$' <<<"$TASKB" && grep -q 'on the one criterion fit' <<<"$TASKB" && grep -q '^# Fit$' <<<"$TASKB" \
   && ! grep -Eqi 'anchor|expect|candidate|good\.json|bad\.json|producer' <<<"$TASKB"; } \
   && ok "the brief holds the rubric, the judge prompt and three items under neutral ids, with no label and nothing of the producer" || { no "brief"; echo "$TASKB" | head -30; }
+# a report given as the final message is the report whole, its verdict line last (review check's rule): the brief never asks it to end with the JSON
+{ ! grep -qi 'final message ends with' <<<"$TASKB" && grep -q 'When your final message is the report, it is the report above whole' <<<"$TASKB" \
+  && grep -q 'the line `verdict: accept` last' <<<"$TASKB"; } \
+  && ok "the brief's instruction for a final message keeps the verdict line last" || { no "final message instruction"; grep -i 'final message' <<<"$TASKB"; }
 { [ "$(key "$J1" | jq -S -c '[.items[] | select(.role=="candidate") | .item]')" = "$(jq -S -c '[.]' "$GOOD")" ] && [ "$(key "$J1" | jq -r .spec.sha256)" = "$SPECSHA" ] \
   && key "$J1" | jq -e '(.seed|type)=="number" and ([.items[].role] | sort) == ["anchor","anchor","candidate"]' >/dev/null \
   && [ "$(stat -c %a "$T/s/media/judge/pending/$(basename "$J1").json")" = 600 ] && [ "$(stat -c %a "$T/s/media")" = 700 ]; } \
