@@ -2,7 +2,7 @@
 # qargi medium: the medium pack format, its one validator (lib/medium.py lint) and the read-only verbs list, show, check and lint. The tool is
 # copied to a temporary directory with fixture media (tests/fixtures/media) and their baseline manifest, seeded with qargi packs seed, so the
 # shipped text is under the test's control. Covers: a valid pack, each refusal of the validator, a good spec passing every check and each bad one
-# failing the right check, the output never using the word a code check earns, the guard allowing the read verbs and refusing any other, and no
+# failing the right check (the shipped storybook too, section 9), the output never using the word a code check earns, the guard allowing the read verbs and refusing any other, and no
 # state change from the read verbs. Offline, hermetic.
 # Run: bash tests/test_medium.sh
 set -u
@@ -241,5 +241,71 @@ g=1; for c in "qargi medium import ./tale" "qargi medium seal tale" "qargi mediu
   guard "$c" && { g=0; no "the guard allowed: $c"; }; done
 [ "$g" = 1 ] && ok "the guard refuses every other medium verb, a built one, and packs seed"
 guard "printf x > $LIB/media/tale/medium.json" && no "the guard allowed a write into a library medium" || ok "the guard refuses a write into a medium of the library"
+
+# --- 9. the shipped storybook (packs/media/storybook): a valid pack, seeded with the baseline; a good book is checked and each bad one fails the check it breaks
+SB=$ROOT/packs/media/storybook
+run "$DA" medium lint "$SB"
+{ [ "$RC" = 0 ] && has '^medium lint: ok$'; } && ok "the shipped storybook is a valid medium pack" || { no "storybook lint (rc=$RC)"; shown; }
+jq -e '.packs[] | select(.name=="storybook") | .kind=="medium" and .compatible_providers==["any"]' "$ROOT/packs/baseline.json" >/dev/null \
+  && ok "packs/baseline.json lists storybook as a medium for any runtime" || no "baseline entry of storybook"
+jq -e '.produce.mode=="patch" and (has("generator_needs")|not) and .egress.allowed==["pages[].illustration_brief","pages[].narration_text"] and .egress.everything_else=="stays"
+  and .acceptance.by=="owner" and (.rights|has("terms_ref") and has("terms_date"))' "$SB/medium.json" >/dev/null \
+  && ok "storybook is mode patch, lets only the illustration briefs and the narration leave, is accepted by the owner and records terms and their date" || no "storybook declaration"
+jq -e '.properties.names.const=="fictional" and (.required|index("names")) and (.["$defs"].page.required==["text","illustration_brief","narration_text"])
+  and (.properties.audience.properties|has("age_band")) and (.["$defs"].character.required==["name","description"])' "$SB/spec.schema.json" >/dev/null \
+  && ok "book.json has a title, an age band, pages of text, brief and narration, a character sheet, and fictional names only" || no "storybook spec schema"
+A=$SB/rubrics/age-fit-continuity/anchors
+{ [ "$(jq -s 'map(select(.expect=="pass")) | length' "$A"/*.json)" -ge 2 ] && [ "$(jq -s 'map(select(.expect=="block")) | length' "$A"/*.json)" -ge 2 ] \
+  && [ -s "$SB/rubrics/age-fit-continuity/judge-prompt.md" ] && [ -s "$SB/rubrics/age-fit-continuity/rubric.md" ]; } \
+  && ok "the rubric age-fit-continuity has a judge prompt and at least two pass and two block anchors" || no "storybook rubric and anchors"
+[ -z "$(find "$SB" -type f -perm /111)" ] && [ ! -e "$SB/checks" ] && ok "the shipped storybook holds no executable: its checks are built in" || no "storybook holds an executable"
+fresh; run "$ROOT/bin/qargi" packs seed --install
+{ [ "$RC" = 0 ] && has '^seeded medium storybook \(content [0-9a-f]{16}\)' && [ -f "$LIB/media/storybook/.pack.json" ] \
+  && [ "$(jq -r .sha256 "$LIB/media/storybook/.pack.json")" = "$(python3 -I lib/packs_check.py hash "$LIB/media/storybook")" ]; } \
+  && ok "packs seed --install stores the shipped storybook with its approval" || { no "seed storybook (rc=$RC)"; shown; }
+QA=$ROOT/bin/qargi
+run "$QA" medium show storybook
+{ [ "$RC" = 0 ] && has '^medium storybook 1\.0\.0: ' && has 'age-fit-continuity +scale 1 to 5, blocks below 3, anchors 2 pass and 2 block' \
+  && has '^egress .*only pages\[\]\.illustration_brief, pages\[\]\.narration_text may leave the machine' && has '^rights: terms none, dated none; recorded per item: terms_ref, terms_date' \
+  && has '^  reading-level +report ' && noword; } && ok "medium show storybook shows its checks, its judge, egress and rights" || { no "show storybook (rc=$RC)"; shown; }
+BOOK=$FX/book-good.json
+run "$QA" medium check storybook "$BOOK"
+{ [ "$RC" = 0 ] && has '^state: checked; judged: no' && noword; } && ok "a good book passes every check of storybook" || { no "good book (rc=$RC)"; shown; }
+run "$QA" medium check storybook "$BOOK" --json
+{ [ "$RC" = 0 ] && $JK validate qargi-medium-check - <<<"$OUT" 2>/dev/null \
+  && jq -e '[.checks[].name]==["schema","page-count","words-per-page","narration","reading-level","character-names","plain-text"] and ([.checks[] | select(.gate) | .result] | all(.=="pass"))' <<<"$OUT" >/dev/null; } \
+  && ok "its document lists the schema check and the six checks of storybook, every gate passed" || { no "good book --json (rc=$RC)"; echo "$OUT" | head -20; }
+for a in "$A"/*.json; do
+  [ "$(jq -r .expect "$a")" = pass ] || continue
+  jq .item "$a" > "$T/anchor.json"; run "$QA" medium check storybook "$T/anchor.json"
+  [ "$RC" = 0 ] && ok "the pass anchor $(basename "$a") passes the mechanical checks" || { no "anchor $(basename "$a") (rc=$RC)"; shown; }
+done
+jq .item "$A/bad-1.json" > "$T/anchor.json"; run "$QA" medium check storybook "$T/anchor.json" --json
+{ [ "$RC" = 0 ] && jq -e '.checks[] | select(.name=="reading-level") | .result=="report" and .measure > 1000' <<<"$OUT" >/dev/null; } \
+  && ok "a block anchor for age fit passes every mechanical check and reports a high reading level: a judge, not a check, blocks it" || { no "bad-1 anchor (rc=$RC)"; echo "$OUT" | head; }
+sbad() { # name jq-program check: the book the program makes from the good one fails CHECK alone
+  jq "$2" "$BOOK" > "$T/book-$1.json"
+  run "$QA" medium check storybook "$T/book-$1.json" --json
+  local failed
+  failed=$(jq -r '[.checks[] | select(.result=="fail") | .name] | join(",")' <<<"$OUT" 2>/dev/null)
+  { [ "$RC" = 1 ] && [ "$failed" = "$3" ] && jq -e '.checked == false' <<<"$OUT" >/dev/null && noword; } \
+    && ok "bad book $1 fails $3 alone" || { no "bad book $1: failed [$failed], want [$3] (rc=$RC)"; echo "$OUT" | grep -A3 '"fail"' | head -12 | sed 's/^/       | /'; }
+}
+sbad real-names '.names = "real"' schema
+sbad no-brief 'del(.pages[1].illustration_brief)' schema
+sbad unknown-age '.audience.age_band = "adult"' schema
+sbad one-page '.pages = [.pages[0]]' page-count
+sbad seventeen-pages '.pages as $p | .pages = [range(17) | $p[0]]' page-count
+sbad long-page '.pages[0].text = "Pip and Juno " + ([range(60)] | map("ran") | join(" ")) + "." | .pages[0].narration_text = .pages[0].text' words-per-page
+sbad narration '.pages[1].narration_text = "The wind took the kite. Pip cried and cried."' narration
+sbad misspelled '.pages[1].text = "The wind took the kite away from Pipp." | .pages[1].narration_text = .pages[1].text' character-names
+sbad brief-name '.pages[2].illustration_brief = "The kite hangs in the third tree, and Juna points at it."' character-names
+sbad unnamed-character '.characters += [{name: "Bramble", description: "a hedgehog who never appears"}]' character-names
+sbad control '.pages[0].text = "Pip and Juno ran up the hill\u0007 with a yellow kite." | .pages[0].narration_text = .pages[0].text' plain-text
+sbad bidi '.pages[2].illustration_brief = "Juno points at the third tree ⁧where the kite hangs."' plain-text
+jq '.pages[0].text = "Pip and Juno contemplated extraordinarily complicated meteorological observations." | .pages[0].narration_text = .pages[0].text' "$BOOK" > "$T/book-hard.json"
+run "$QA" medium check storybook "$T/book-hard.json" --json
+{ [ "$RC" = 0 ] && jq -e '.checked and (.checks[] | select(.name=="reading-level") | .result=="report" and (.gate|not))' <<<"$OUT" >/dev/null; } \
+  && ok "a harder text raises the reported reading level and gates nothing" || { no "reading level report (rc=$RC)"; echo "$OUT" | head; }
 
 [ "$fail" = 0 ] && echo "all ok" || { echo "FAILED"; exit 1; }

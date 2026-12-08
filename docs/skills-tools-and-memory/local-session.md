@@ -80,7 +80,7 @@ A tool pack is a JSON file: the `name` of the pack (lower-case letters, digits, 
 
 ## Baseline packs
 
-qargi ships eleven skills of its own in `packs/` (listed in `packs/baseline.json`, one `skills/NAME/SKILL.md` each), written to be portable.
+qargi ships eleven skills of its own in `packs/` (listed in `packs/baseline.json`, one `skills/NAME/SKILL.md` each), written to be portable. It also ships one medium pack, `storybook` (`packs/media/storybook`), which `qargi packs seed` stores beside them; a medium is no skill and reaches no session ([Media and medium packs](media.md)).
 
 - `shellcheck-gate`: lint every shell file you add or change with shellcheck and quote the verdict among the gates.
 - `keep-a-changelog`: record each user-visible change under Unreleased in `CHANGELOG.md`, in the same commit.

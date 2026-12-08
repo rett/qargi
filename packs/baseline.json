@@ -66,6 +66,12 @@
       "name": "skill-authoring",
       "propose": "a capability decided as author, a draft under .qargi-drafts/",
       "compatible_providers": ["any"]
+    },
+    {
+      "kind": "medium",
+      "name": "storybook",
+      "propose": "a picture book's text and production spec (book.json)",
+      "compatible_providers": ["any"]
     }
   ]
 }

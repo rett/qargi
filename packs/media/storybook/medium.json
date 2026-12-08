@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "name": "storybook",
+  "version": "1.0.0",
+  "description": "A picture book for young children, as text: its pages, the brief of each illustration, the narration of each page and the sheet of its characters, all invented.",
+  "media_types": ["application/json"],
+  "produce": {"mode": "patch", "modality": "text", "requires_skills": [], "roles": ["write"], "spec": "book.json"},
+  "evidence": {
+    "hashes": "sha256",
+    "checks": [
+      {"name": "page-count", "builtin": "count", "params": {"path": "pages", "min": 2, "max": 16}, "about": "a picture book has 2 to 16 pages"},
+      {"name": "words-per-page", "builtin": "words", "params": {"path": "pages[].text", "min": 1, "max": 60}, "about": "each page holds 1 to 60 words of text"},
+      {"name": "narration", "builtin": "derived-text", "params": {"items": "pages", "field": "narration_text", "from": "text", "rule": "normalized"}, "about": "the narration of a page says the words of its text, case and punctuation aside"},
+      {"name": "reading-level", "builtin": "reading-level", "params": {"path": "pages[].text", "formula": "flesch-kincaid-grade"}, "about": "the grade of the text, reported and never a gate"},
+      {"name": "character-names", "builtin": "names-consistent", "params": {"names": "characters[].name", "texts": ["pages[].text", "pages[].illustration_brief", "pages[].narration_text"]}, "about": "each character is named in the book and always spelled as the sheet spells it"},
+      {"name": "plain-text", "builtin": "plain-text", "params": {"allow_newline": false}, "about": "no control, bidirectional or invisible formatting character anywhere"}
+    ],
+    "provenance": {"embedded": "none", "sidecar": "none", "signature": "off"},
+    "previews": [],
+    "judges": [
+      {"rubric": "age-fit-continuity", "scale": [1, 5], "anchors_pass_rate": 100, "independence": "different-family-or-recorded", "blocks_below": 3}
+    ]
+  },
+  "review": {
+    "fields": ["title", "audience.age_band", "characters[].name", "characters[].description", "pages[].text", "pages[].illustration_brief", "pages[].narration_text"],
+    "decisions": ["accept", "reject", "redo"],
+    "template": "review/template"
+  },
+  "acceptance": {"by": "owner", "grain": "set", "requires": ["checked", "judged"]},
+  "egress": {"allowed": ["pages[].illustration_brief", "pages[].narration_text"], "everything_else": "stays"},
+  "rights": {"terms_ref": null, "terms_date": null, "record": ["terms_ref", "terms_date", "generator", "model"], "consent_required_for": ["voice-reference", "likeness"]}
+}

@@ -10,6 +10,7 @@ A **medium pack** describes one medium as data: how it is produced, which eviden
 - [The checks](#the-checks)
 - [What a pack can never do](#what-a-pack-can-never-do)
 - [The verbs](#the-verbs)
+- [The storybook medium](#the-storybook-medium)
 - [What comes later](#what-comes-later)
 
 ## The three states
@@ -98,6 +99,15 @@ Every verb reads and changes nothing: no file of the library, the state or a pro
 - `qargi medium show NAME`: what the medium produces, each check and whether it gates, the judges with their anchors, review, acceptance, egress, rights and the approval; a pack that breaks a rule shows each finding and exits 1.
 - `qargi medium check NAME SPEC_FILE [--json]`: the checks above. Exit 0 when the spec is checked, 1 when it is not or the pack is refused. `--json` prints the document of kind `qargi-medium-check` ([JSON output](../reference/json-output.md#the-checks-of-a-medium)).
 - `qargi medium lint DIR [--name NAME]`: the validator on a pack directory before it is shipped or seeded; `FAIL FILE [RULE] text` per finding, then `medium lint: ok` or `fail`.
+
+## The storybook medium
+
+qargi ships one medium, `storybook` (`packs/media/storybook`): a picture book for young children, as text. `qargi packs seed` stores it in the library with the shipped skills. A member writes `book.json`, which goes through the patch chain like any text, and `qargi medium check storybook book.json` checks it.
+
+- **The spec** (`spec.schema.json`): `title`; `audience.age_band` (`0-2`, `3-5`, `6-8` or `9-12`); `names`, which must be `fictional`: every name in the book is invented, and a book that names a real person is not this medium, because its text would leave the machine under an egress rule only you can give; `characters`, each with a `name` and a `description`; and `pages`, each with its `text`, the `illustration_brief` of its picture and its `narration_text`.
+- **The checks**: 2 to 16 pages (`page-count`); 1 to 60 words of text on each page (`words-per-page`); the narration of each page says the words of its text, case and punctuation aside (`narration`, rule `normalized`); the reading level of the text, reported and never a gate (`reading-level`); each character named in the book and spelled as the sheet spells it, in the text, the briefs and the narration (`character-names`); and no control, bidirectional or invisible formatting character, a newline included (`plain-text`).
+- **The judge** (data only in this stage): the rubric `age-fit-continuity` scores age fit and continuity from 1 to 5, and a book scored below 3 is blocked. Its anchors are two books a judge must pass and two it must block: one whose words are far beyond its age band, and one whose fox becomes a bear. Both of these pass every mechanical check, which is why a judge is needed and why its scores count only once it reproduces the anchors.
+- **Review, acceptance, egress and rights**: you see the title, the age band, the characters and every page; you accept the book as a set, once it is checked and judged; only the illustration briefs and the narration may leave the machine in a later stage, everything else stays; each item records the generator's terms and their date (none yet), and a reference voice or a likeness needs a consent record.
 
 ## What comes later
 
