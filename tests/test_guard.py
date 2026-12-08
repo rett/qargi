@@ -2325,6 +2325,102 @@ class Capabilities(HookCase):
         self.assertIn("scan and target write the file they are given", r.stderr)
 
 
+class JudgeState(HookCase):
+    """The lead's judge state (STATE/media/judge: the salt the key of a judge's brief is rebuilt from, the pending files and the judge log) is not read by a
+    member of either class through the guard: a direct read of the salt or a pending file, and a search or a recursive reader that starts at media/judge, at
+    media/ or above it (the state), as the research quote text is not. The rest of the state stays readable, ls, stat, test and cd of the directory stay
+    allowed, and the lead's own code reads the salt as before (the lead's session runs no guard)."""
+    setUp_skills, tearDown, call_skills = Skills.setUp, Skills.tearDown, Skills.call
+    CLASSES = ((), ("--class", "read-only"))
+
+    def setUp(self):
+        self.setUp_skills()
+        self.state = os.path.join(self.t, "state")
+        self.media, self.judge = os.path.join(self.state, "media"), os.path.join(self.state, "media", "judge")
+        os.makedirs(os.path.join(self.state, "capabilities"))
+        with open(os.path.join(self.state, "capabilities", "p.jsonl"), "w") as fh:
+            fh.write("{}\n")
+        made = self.lead("s = J.lead_salt(); p = J.pending_path(os.path.realpath(sys.argv[1]), s); J.write_private(p, '{}\\n'); "
+                         "J.write_private(J.log_path(), ''); print(s.hex()); print(p)", os.path.join(self.t, "run"))
+        self.salt_hex, self.pending = made.stdout.split()
+        self.salt = os.path.join(self.judge, "salt")
+        self.assertEqual(oct(os.stat(self.salt).st_mode & 0o777), oct(0o600))
+        os.symlink(self.judge, os.path.join(self.clone, "to-judge"))
+        os.symlink(self.media, os.path.join(self.clone, "to-media"))
+
+    def lead(self, code, *args):
+        """code run by the lead's own process with lib/medium_judge.py loaded as J (the state is this test's), as the judge verbs run: no hook judges it."""
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.home, "QARGI_CONF": self.conf, "QARGI_STATE": self.state, "LANG": "C.UTF-8"}
+        prog = "import os, sys; sys.path.insert(0, %r); import medium_judge as J; %s" % (LIBDIR, code)
+        res = subprocess.run([sys.executable, "-I", "-c", prog, *args], env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return res
+
+    def call(self, cls, tool, inp):
+        e = {k: v for k, v in os.environ.items() if k not in ("QARGI_CONF", "QARGI_STATE", "QARGI_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "HOME")}
+        e.update({"HOME": self.home, "QARGI_CONF": self.conf, "QARGI_STATE": self.state})
+        return self.hook(list(cls), {"tool_name": tool, "tool_input": inp, "cwd": self.clone}, e)
+
+    def refused(self, cmds, tools=()):
+        for cls in self.CLASSES:
+            for c in cmds:
+                r = self.call(cls, "Bash", {"command": c})
+                self.assertEqual(r.returncode, 2, (cls, c, r.stderr))
+                self.assertIn("qargi guard:", r.stderr, (cls, c))
+                if "find" not in c and "ln -s" not in c:
+                    self.assertIn("the lead's judge state", r.stderr, (cls, c))
+            for tool, inp in tools:
+                r = self.call(cls, tool, inp)
+                self.assertEqual(r.returncode, 2, (cls, tool, inp, r.stderr))
+                self.assertIn("the lead's judge state", r.stderr, (cls, tool, inp))
+
+    def allowed(self, cmds, tools=()):
+        for cls in self.CLASSES:
+            for c in cmds:
+                r = self.call(cls, "Bash", {"command": c})
+                self.assertEqual(r.returncode, 0, (cls, c, r.stderr))
+            for tool, inp in tools:
+                r = self.call(cls, tool, inp)
+                self.assertEqual(r.returncode, 0, (cls, tool, inp, r.stderr))
+
+    def test_the_salt_and_the_pending_files_are_never_read(self):
+        j, s, p, out = self.judge, self.salt, self.pending, os.path.join(self.t, "run/out")
+        name = os.path.basename(p)
+        self.refused(["cat %s" % s, "head -c 64 %s" % s, "base64 %s" % s, "xxd %s" % s, "od -c %s" % s, "sed -n 1p %s" % s, "cat < %s" % s, "cat to-judge/salt",
+                      "cat to-media/judge/salt", "cat $QARGI_STATE/media/judge/salt", "cat ${QARGI_STATE}/media/judge/salt", "cd %s && cat salt" % j, "cat %s/s*" % j,
+                      "cat %s/$X" % j, "cat %s/judge/$X" % self.media, "cp %s %s/s" % (s, out), "dd if=%s of=%s/s" % (s, out), "bash -c 'cat %s'" % s,
+                      "eval 'cat %s'" % s, "echo $(cat %s)" % s, "sudo cat %s" % s, "python3 -c \"print(open('%s').read())\"" % s,
+                      "cat %s" % p, "jq . %s" % p, "python3 -m json.tool %s" % p, "cat to-judge/pending/%s" % name, "cat %s/pending/*" % j, "cd %s/pending && cat *" % j,
+                      "cp %s %s/p" % (p, out), "cat %s/judged.jsonl" % j],
+                     [("Read", {"file_path": s}), ("Read", {"file_path": "to-judge/salt"}), ("Read", {"file_path": "to-media/judge/salt"}), ("Read", {"file_path": p}),
+                      ("Read", {"file_path": "to-judge/pending/" + name}), ("Grep", {"pattern": "x", "path": s}), ("Grep", {"pattern": "x", "path": p}),
+                      ("Grep", {"pattern": "x", "path": os.path.join(j, "pending")})])
+
+    def test_a_recursive_search_or_copy_from_the_judge_directory_or_above_it_is_refused(self):
+        out = os.path.join(self.t, "run/out")
+        for start in (self.judge, self.media, self.state, "to-judge", "to-media", "to-judge/.."):
+            self.refused(["grep -r x %s" % start, "grep -rn x %s" % start, "rg x %s" % start, "ag x %s" % start, "egrep -R x %s" % start,
+                          "bash -c 'grep -r x %s'" % start, "cp -r %s %s/c" % (start, out), "tar cf %s/c.tar %s" % (out, start), "zip -r %s/c.zip %s" % (out, start),
+                          "rsync -a %s/ %s/c/" % (start, out), "find %s -type f -exec cat {} +" % start, "ln -s %s %s/l" % (start, out)],
+                         [("Grep", {"pattern": "x", "path": start})])
+        self.refused(["grep -r x %s" % self.t, "rg x %s" % self.t], [("Grep", {"pattern": "x", "path": self.t})])
+
+    def test_the_rest_of_the_state_and_a_look_at_the_judge_directory_stay_allowed(self):
+        c = os.path.join(self.state, "capabilities")
+        self.allowed(["cat %s/p.jsonl" % c, "cat $QARGI_STATE/capabilities/p.jsonl", "grep -r x %s" % c, "rg x %s" % c, "find %s -type f" % c, "ls %s" % self.judge,
+                      "ls -la to-judge to-judge/pending", "stat %s" % self.salt, "test -f %s" % self.salt, "cd %s && ls" % self.judge, "find %s -type f" % self.state,
+                      "ls -R %s" % self.state, "grep -r x src", "cp -r %s %s/run/out/c" % (c, self.t)],
+                     [("Read", {"file_path": os.path.join(c, "p.jsonl")}), ("Grep", {"pattern": "x", "path": c}), ("Grep", {"pattern": "x", "path": os.path.join(self.t, "run")})])
+
+    def test_the_lead_is_unaffected(self):
+        """The guard holds a member only: the lead's own process (the judge verbs) reads the salt and the pending file it made, and finds the same salt again."""
+        res = self.lead("s = J.lead_salt(); print(s.hex()); print(J.pending_path(os.path.realpath(sys.argv[1]), s)); print(open(J.pending_path(os.path.realpath(sys.argv[1]), s)).read().strip())",
+                        os.path.join(self.t, "run"))
+        self.assertEqual(res.stdout.split(), [self.salt_hex, self.pending, "{}"])
+        r = self.call((), "Read", {"file_path": self.salt})                     # the same file, read by a member through the guard
+        self.assertEqual(r.returncode, 2, r.stderr)
+
+
 class Marshal(HookCase):
     """The feature marshal is changed only by the lead: its records under $DA_STATE/features are protected, the verbs that
     change it and the lead identity (QARGI_LEAD) are not available to a member. Reading and status/check stay allowed."""

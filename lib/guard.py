@@ -99,7 +99,7 @@ PROVIDER_READ, list, show, effective, require-barrier, skills-dirs, of, layout, 
 check records what it verified and may run a pack's code, and adapter-run runs the adapter, so both are refused with their own reasons).
 Medium: `qargi medium list|show|check|lint` only read (MEDIUM_READ) and stay allowed; any other medium verb, and one added later, is refused (it would change
 a medium pack of the library, which is protected with the rest of it, or it is a judge's: judge prepares a run, judge-record writes the lead's judge log and
-judged reads it, STATE/media, which is protected as the history is).
+judged reads it, STATE/media, which is protected as the history is; a read of STATE/media/judge is refused too: Judge state below).
 Release: `qargi release publish` (it creates the GitHub release of a tag), `qargi release sign` (it signs the release files with the
 lead's key), `qargi release site` (it commits the built documentation site on the lead's site branch), `qargi release assets` (it runs the
 project's release.assets_command, project code, in a worktree of the tag), `qargi release fix` (it makes a worktree on the release branch
@@ -217,6 +217,12 @@ Research quotes: a member is never handed research quote text, and lib/research.
   (the state, the home directory: unlike a search above the key's directory, it walks into them), and a word with a variable or a substitution after one of
   them or research/. ls, stat and test of them, and cd into them, stay allowed, and so does research/fetch.log, which holds no quote. The guard holds a member
   only: the lead's own session is not guarded here. The limits of the key's reading hold here too.
+Judge state: the lead's judge salt (STATE/media/judge/salt, mode 600), the pending files of the judges at work (STATE/media/judge/pending/) and the judge log beside
+  them are what the key of a judge's brief is rebuilt from, so lib/medium_judge.py writes the key nowhere while a judge works. A read below media/judge is refused
+  as a read below research/quotes is, with its own reason: the same words, links, variables, recursive readers and searches, among them a search that starts at
+  media/judge, at media/ above it or at any directory above that (the state, the home directory). ls, stat and test of it, and cd into it, stay allowed. This holds
+  a member on a runtime whose hook runs the guard; a member of a runtime without the hook (a Codex member) is held by its sandbox, which confines its writes, not
+  its reads (docs/skills-tools-and-memory/media.md).
 Residual for marshal handoff: xargs in front of it is refused (its arguments come from standard input), but other ways to build a command line the
 guard does not parse (a shell loop that reads a file, `parallel`, a script written earlier) are not seen; the redirect form `... < args` into a
 loop is accepted as residual, and `qargi local verify` and the lead's review of the output are what catch a note written by a member.
@@ -4038,7 +4044,7 @@ def _protected_roots():
     roots.update(providers_state_roots(P, home))
     roots.update(feature_roots(P, home))
     roots.update(state_sub("campaigns", P, home))
-    roots.update(state_sub("media", P, home))                  # the judge log and the keys of the judges' briefs (lib/medium_judge.py)
+    roots.update(state_sub("media", P, home))                  # the judge salt, the pending files and the judge log (lib/medium_judge.py); a read of media/judge is refused too (Judged)
     roots.update(switch_roots(P, home))
     roots.update(lead_state_roots(P, home))
     roots.update(saved_runs_roots(P, home))
@@ -4298,7 +4304,7 @@ def below_key_dir(full):
 def near_key(real, linked=False):
     """keep of glob_walk for the key checks: every plain entry of a credentials directory or of a directory above one (one of them can be the key, the directory
     that holds it or one above it), none elsewhere (a plain entry there is no key and holds none; a link there is followed)."""
-    return True if any(inside(d, real) for d in key_dirs()) or near_quote(real) else None
+    return True if any(inside(d, real) for d in key_dirs()) or near_sealed(real) else None
 
 
 def has_key_file(d):
@@ -4308,52 +4314,72 @@ def has_key_file(d):
         return False
 
 
-# --- the research quote text: a member is never handed it, so a read below STATE/research/quotes, reports or cache (lib/research.py keeps quote text in all
-# three) is refused as a read of the key is
+# --- what a member is never handed: the research quote text (lib/research.py keeps it in STATE/research/quotes, reports and cache) and the lead's judge state
+# (lib/medium_judge.py keeps the judge salt, the pending files the key of a judge's brief is rebuilt from, and the judge log in STATE/media/judge). A read below
+# any of these sealed directories is refused as a read of the key is, each with a reason of its own
 
-_QUOTE_DIRS = []
-
-
-class Quoted(str):
-    """What key_named gives back for a word that reads the research quote text (STATE/research/quotes, reports or cache) and not the signing key: the word, marked for
-    its own reason."""
+_SEALED = []
 
 
-def quote_dirs():
-    """The directories of the state that hold research quote text (real paths): research/quotes (the files --quotes writes), research/reports (each report keeps its
-    bounded quotes, text and all) and research/cache (each cached page keeps the quotes its parser kept), found like the other state directories (once per call)."""
-    if not _QUOTE_DIRS:
-        _QUOTE_DIRS.append(set().union(*(state_sub(os.path.join("research", d)) for d in ("quotes", "reports", "cache"))))
-    return _QUOTE_DIRS[0]
+class Sealed(str):
+    """What key_named gives back for a word that reads a sealed directory of the state and not the signing key: the word, marked for the reason of that directory
+    (WHAT, the end of the sentence after the program and the word)."""
+    WHAT = ""
+
+    def refusal(self, prog, tool=None):
+        return OwnReason("%s on %s %s" % (tool or prog or "a redirection", self, self.WHAT))
 
 
-def is_quote(full):
-    """True when the real path full lies below a directory that holds quote text (the directory itself is no quote: ls and cd stay allowed)."""
-    return any(full != q and inside(full, q) for q in quote_dirs())
+class Quoted(Sealed):
+    """A word that reads the research quote text (STATE/research/quotes, reports or cache)."""
+    WHAT = ("would read research quote text (research/quotes, reports or cache of the state), or names a path there the guard cannot read to the end; "
+            "a member is never handed quote text: report in your task output what you need from the research, and the lead gives you its signals and counts")
 
 
-def holds_quote(full):
-    """True when the real path full is a directory that holds quote text and is there, or a directory above one: a recursive reader named on it carries the quotes
-    along."""
-    return any(inside(q, full) and os.path.isdir(q) for q in quote_dirs())
+class Judged(Sealed):
+    """A word that reads the lead's judge state (STATE/media/judge: the judge salt, the pending files and the judge log)."""
+    WHAT = ("would read the lead's judge state (media/judge of the state: the judge salt, the pending files and the judge log), or names a path there the guard "
+            "cannot read to the end; a member never reads what the key of a judge's brief is rebuilt from: report in your task output what you need, and the lead "
+            "runs the judge's verbs")
 
 
-def below_quote(full):
-    """True when a search that walks down from the real path full reaches quote text from where it starts: a directory that holds it, a directory below one, or
-    research/ above them. A search that starts higher (the state, the home directory) reaches them too, unlike a search above the key's directory: the recursive
-    checks ask holds_quote for that."""
-    return any(inside(full, q) or full == os.path.dirname(q) for q in quote_dirs())
+def sealed_dirs():
+    """The sealed directories of the state (real paths), each with the class of its reason, the quote text first: research/quotes (the files --quotes writes),
+    research/reports (each report keeps its bounded quotes, text and all) and research/cache (each cached page keeps the quotes its parser kept), Quoted; and
+    media/judge (the judge salt, mode 600, the pending files, each with the nonce and the commitment of a judge's brief, and the judge log), Judged. Found like
+    the other state directories (once per call)."""
+    if not _SEALED:
+        found = {}
+        for d in ("quotes", "reports", "cache"):
+            found.update(dict.fromkeys(state_sub(os.path.join("research", d)), Quoted))
+        for q in state_sub(os.path.join("media", "judge")):
+            found.setdefault(q, Judged)
+        _SEALED.append(found)
+    return _SEALED[0]
 
 
-def near_quote(real):
-    """near_key for the quotes: every plain entry of a directory that holds quote text, of a directory below one or of a directory above one."""
-    return any(inside(real, q) or inside(q, real) for q in quote_dirs())
+def is_sealed(full):
+    """The reason class (Quoted, Judged) when the real path full lies below a sealed directory, else None (the directory itself holds no text: ls and cd stay
+    allowed)."""
+    return next((k for q, k in sealed_dirs().items() if full != q and inside(full, q)), None)
 
 
-def quote_refusal_text(prog, word, tool=None):
-    return OwnReason("%s on %s would read research quote text (research/quotes, reports or cache of the state), or names a path there the guard cannot read to the end; "
-                     "a member is never handed quote text: report in your task output what you need from the research, and the lead gives you its signals and counts"
-                     % (tool or prog or "a redirection", word))
+def holds_sealed(full):
+    """The reason class when the real path full is a sealed directory that is there, or a directory above one (a recursive reader named on it carries what it
+    holds along), else None."""
+    return next((k for q, k in sealed_dirs().items() if inside(q, full) and os.path.isdir(q)), None)
+
+
+def below_sealed(full):
+    """The reason class when a search that walks down from the real path full reaches a sealed directory from where it starts: the directory itself, a directory
+    below one, or the directory right above it (research/, media/), else None. A search that starts higher (the state, the home directory) reaches them too,
+    unlike a search above the key's directory: the recursive checks ask holds_sealed for that."""
+    return next((k for q, k in sealed_dirs().items() if inside(full, q) or full == os.path.dirname(q)), None)
+
+
+def near_sealed(real):
+    """near_key for the sealed directories: every plain entry of one, of a directory below one or of a directory above one."""
+    return any(inside(real, q) or inside(q, real) for q in sealed_dirs())
 
 
 def glob_walk(pattern, here=None, keep=None, missing=False):
@@ -4811,8 +4837,9 @@ def key_named(word, here, recursive, assigned=None):
                         dirs = [resolve(here, name(head) + "/" if head or b.startswith("/") else ".")]
                     if any(below_key_dir(x) for x in dirs):
                         return shown
-                    if any(below_quote(x) for x in dirs):
-                        return Quoted(shown)                  # QUOTES/$X, research/$X: the name it builds could be a quote
+                    kind = next(filter(None, map(below_sealed, dirs)), None)
+                    if kind:
+                        return kind(shown)                    # QUOTES/$X, research/$X, media/judge/$X: the name it builds could be a quote or the judge salt
             b = extglob_as_glob(b)
             if "${" in b:
                 base = os.path.basename(TRIMMED.sub("x", b))      # ${f%%:*}, ${f%/*}, ${f##*/}: the * and the / belong to the pattern, not to the path
@@ -4822,14 +4849,16 @@ def key_named(word, here, recursive, assigned=None):
             for name, pattern in views:
                 if any(d + os.sep + KEY_PREFIX in name(plain) for d in key_dirs()):     # a path inside text, e.g. python -c "open('...')"
                     return shown
-                if any(q + os.sep in name(plain) for q in quote_dirs()):
-                    return Quoted(shown)
+                kind = next((k for q, k in sealed_dirs().items() if q + os.sep in name(plain)), None)
+                if kind:
+                    return kind(shown)
                 paths = [real for _, real in glob_walk(pattern(b), here, near_key)] if has_glob(b) else []      # every link it matches, and the plain entries near the key
                 for full in [resolve(here, name(b))] + paths:
                     if is_key(full) or (recursive == "tree" and holds_key(full)) or (recursive == "below" and below_key_dir(full)):
                         return shown
-                    if is_quote(full) or (recursive in ("tree", "below") and holds_quote(full)) or (recursive == "below" and below_quote(full)):
-                        return Quoted(shown)
+                    kind = is_sealed(full) or (recursive in ("tree", "below") and holds_sealed(full)) or (recursive == "below" and below_sealed(full))
+                    if kind:
+                        return kind(shown)
     return None
 
 
@@ -4902,8 +4931,8 @@ def key_read(toks, i, here, assigned=None):
         if k in skip:
             continue
         named = key_named(t, here, mode, assigned)
-        if isinstance(named, Quoted):
-            return quote_refusal_text(prog, named)
+        if isinstance(named, Sealed):
+            return named.refusal(prog)
         if named:
             return key_unsure_text(prog, named) if UNREAD.search(named) or unresolved_directory(named) else key_refusal_text(prog, named)
     return None
@@ -4992,8 +5021,9 @@ def skill_refusal(call):
         return many_names(call.name, fp, os.path.join(call.cwd, os.path.expanduser(fp))) if fp else None     # a second name of a file is that file (hard_linked)
     if call.kind in ("read", "search"):                  # the read tools: the signing key, alone or in a directory the search reaches
         full = resolve(call.cwd, fp) if fp else ""
-        if full and (is_quote(full) or (call.kind == "search" and (below_quote(full) or holds_quote(full)))):
-            return quote_refusal_text(call.name, fp)
+        kind = full and (is_sealed(full) or (call.kind == "search" and (below_sealed(full) or holds_sealed(full))))
+        if kind:
+            return kind(fp).refusal(call.name)
         return key_refusal_text(call.name, fp) if full and (is_key(full) or (call.kind == "search" and below_key_dir(full))) else None
     if call.kind != "shell":
         return None
@@ -5033,8 +5063,9 @@ def separator_path_refusal(command, here):
             return refusal_text("a command", w, root)
         if is_key(full) or below_key_dir(full):
             return key_refusal_text("", w, "a command")
-        if is_quote(full) or below_quote(full):
-            return quote_refusal_text("", w, "a command")
+        kind = is_sealed(full) or below_sealed(full)
+        if kind:
+            return kind(w).refusal("", "a command")
     return None
 
 
@@ -8124,7 +8155,7 @@ def clear_caches():
     _BRACE_WORK[0] = 0
     _HOLD[0] = HOLD_DIRS
     _QUOTED_LEAD[0] = False
-    for cache in (_RESOURCE_DIRS, _ROOTS, _KEY_DIRS, _QUOTE_DIRS, _STATE):          # read from the library, the environment and the state: a judge that outlives one call must not keep them
+    for cache in (_RESOURCE_DIRS, _ROOTS, _KEY_DIRS, _SEALED, _STATE):          # read from the library, the environment and the state: a judge that outlives one call must not keep them
         cache.clear()
     for f in (line_assignments, real_dir, resolve, run_like, in_a_clone, run_dir, protected, key_named, ability_of, run_class, brace_expand, run_tmps, tmp_run, pass_writes,
               command_program, program_effects):
