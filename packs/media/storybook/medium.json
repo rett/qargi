@@ -27,6 +27,6 @@
     "template": "review/template"
   },
   "acceptance": {"by": "owner", "grain": "set", "requires": ["checked", "judged"]},
-  "egress": {"allowed": ["pages[].illustration_brief", "pages[].narration_text"], "everything_else": "stays"},
+  "egress": {"allowed": ["pages[].illustration_brief", "pages[].narration_text"], "judge": ["title", "audience.age_band", "names", "characters[].name", "characters[].description", "pages[].text", "pages[].illustration_brief", "pages[].narration_text"], "everything_else": "stays"},
   "rights": {"terms_ref": null, "terms_date": null, "record": ["terms_ref", "terms_date", "generator", "model"], "consent_required_for": ["voice-reference", "likeness"]}
 }

@@ -640,7 +640,7 @@ def lint(root, name=None):
                 spec_root = None
     # the paths the pack names
     if spec_root is not None:
-        for where, paths in (("egress.allowed", medium["egress"]["allowed"]), ("review.fields", medium["review"]["fields"]),
+        for where, paths in (("egress.allowed", medium["egress"]["allowed"]), ("egress.judge", medium["egress"].get("judge", [])), ("review.fields", medium["review"]["fields"]),
                              ("evidence.previews", [p["from"] for p in medium["evidence"]["previews"]])):
             for p in paths:
                 if schema_at(spec_root, p) is None:
@@ -1147,6 +1147,8 @@ def cmd_show(args):
         print("acceptance: by the owner only, %s, once the item is %s" % ("each item on its own" if ac["grain"] == "single" else "as a set", " and ".join(ac["requires"])))
         eg = m["egress"]
         print("egress (a later stage): only %s may leave the machine; everything else stays" % (", ".join(eg["allowed"]) or "nothing"))
+        print("egress to a judge: %s" % ("a judge, whose runtime sends its brief to a hosted model, may receive %s; a candidate with another field is not judged"
+                                         % ", ".join(eg["judge"]) if eg.get("judge") else "none declared: no hosted judge receives a candidate of this medium"))
         rt = m["rights"]
         print(esc("rights: terms %s, dated %s; recorded per item: %s; consent required for: %s" % (rt["terms_ref"] or "none", rt["terms_date"] or "none",
                                                                                               ", ".join(rt["record"]) or "nothing", ", ".join(rt["consent_required_for"]) or "nothing")))

@@ -21,6 +21,6 @@
   },
   "review": {"fields": ["title", "pages[].text"], "decisions": ["accept", "reject", "redo"], "template": "review/template"},
   "acceptance": {"by": "owner", "grain": "set", "requires": ["checked"]},
-  "egress": {"allowed": ["pages[].narration_text"], "everything_else": "stays"},
+  "egress": {"allowed": ["pages[].narration_text"], "judge": ["title", "pages[].text", "pages[].narration_text", "characters[].name"], "everything_else": "stays"},
   "rights": {"terms_ref": null, "terms_date": null, "record": ["terms_ref", "terms_date"], "consent_required_for": []}
 }

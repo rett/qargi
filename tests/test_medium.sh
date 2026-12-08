@@ -321,6 +321,7 @@ jq '.["$defs"].title = {type: "string", minLength: 1} | .properties.title = {"$r
 run "$DA" medium lint "$d"
 { [ "$RC" = 0 ] && has '^medium lint: ok$'; } && ok "an annotation beside \$ref is allowed" || { no "annotation beside \$ref (rc=$RC)"; shown; }
 refused spec-path "an egress field the spec does not have" "mj '.egress.allowed = [\"pages[].secret_notes\"]'"
+refused spec-path "a judge egress field the spec does not have" "mj '.egress.judge = [\"pages[].secret_notes\"]'"
 refused review-template "a review template with markup" "printf '<script>x</script>\n' >> review/template"
 refused review-template "a review template that loads an address" "printf 'see https://example.invalid/\n' >> review/template"
 refused review-template "a placeholder that is no field of the spec" "printf '{{pages[].nothing}}\n' >> review/template"
@@ -432,6 +433,11 @@ run "$QA" medium show storybook
   && has '^egress .*only pages\[\]\.illustration_brief, pages\[\]\.narration_text may leave the machine' && has '^rights: terms none, dated none; recorded per item: terms_ref, terms_date' \
   && has '^  reading-level +report ' && noword; } && ok "medium show storybook shows its checks, its judge, egress and rights" || { no "show storybook (rc=$RC)"; shown; }
 BOOK=$FX/book-good.json
+# what a hosted judge receives of a book: the egress the owner sees in the pack review, and every field of a good book is in it
+{ has '^egress to a judge: a judge, whose runtime sends its brief to a hosted model, may receive title, audience\.age_band, names, characters\[\]\.name, characters\[\]\.description, pages\[\]\.text, pages\[\]\.illustration_brief, pages\[\]\.narration_text; ' \
+  && [ "$(python3 -I -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import medium_judge as J
+m = json.load(open(sys.argv[2])); print(J.outside_egress(json.load(open(sys.argv[3])), m["egress"]["judge"]))' "$ROOT/lib" "$SB/medium.json" "$BOOK")" = "[]" ]; } \
+  && ok "the storybook declares the fields a hosted judge receives, and a good book holds no other" || { no "storybook judge egress"; shown; }
 run "$QA" medium check storybook "$BOOK"
 { [ "$RC" = 0 ] && has '^state: checked; judged: no' && noword; } && ok "a good book passes every check of storybook" || { no "good book (rc=$RC)"; shown; }
 run "$QA" medium check storybook "$BOOK" --json
@@ -683,6 +689,22 @@ judge tale "$T/bad-schema.json" --rubric fit --scratch "$T/scr2" --repo "$R"
 { [ "$RC" = 1 ] && has 'is not judged' && [ -z "$(ls "$T/scr2")" ]; } && ok "a spec that fails the schema step is not judged, and no run is prepared" || { no "judge of a bad spec (rc=$RC)"; shown; }
 judge tale "$GOOD" --rubric nosuch --scratch "$T/scr2" --repo "$R"
 { [ "$RC" = 1 ] && has 'has no judge of rubric nosuch' && [ -z "$(ls "$T/scr2")" ]; } && ok "a rubric the medium does not judge with is refused" || { no "unknown rubric (rc=$RC)"; shown; }
+# egress: a judge's brief holds the whole candidate and goes to a hosted model, so a candidate with a field outside egress.judge is never judged, and
+# nothing is redacted. Variants of tale, each approved by its own content hash: one that lets no field reach a judge, one that keeps the narration back.
+tvariant() { # NAME JQ: a copy of the library's tale named NAME, its medium.json edited by JQ, approved by its own content hash
+  local d=$LIB/media/$1; rm -rf "$d"; cp -r "$LIB/media/tale" "$d"
+  jq --arg n "$1" "$2 | .name = \$n" "$d/medium.json" > "$d/m.tmp" && mv "$d/m.tmp" "$d/medium.json"
+  jq --arg h "$(python3 -I lib/packs_check.py hash "$d")" '.sha256 = $h' "$d/.pack.json" > "$d/p.tmp" && mv "$d/p.tmp" "$d/.pack.json"
+}
+tvariant tale-nojudge 'del(.egress.judge)'
+judge tale-nojudge "$GOOD" --rubric fit --scratch "$T/scr2" --repo "$R"
+{ [ "$RC" = 1 ] && has 'refused \[medium-egress\] medium judge: the candidate holds title, a field the medium tale-nojudge does not let reach a hosted judge' \
+  && has 'egress\.judge: none' && [ -z "$(ls "$T/scr2")" ]; } && ok "a medium that declares no judge egress is never judged (medium-egress), and no run is prepared" || { no "judge without egress.judge (rc=$RC)"; shown; }
+tvariant tale-nonarr '.egress.judge -= ["pages[].narration_text"]'
+judge tale-nonarr "$GOOD" --rubric fit --scratch "$T/scr2" --repo "$R"
+{ [ "$RC" = 1 ] && has 'the candidate holds pages\[\]\.narration_text, which the medium tale-nonarr does not let reach a hosted judge' && has 'refused \[medium-egress\]' \
+  && [ -z "$(ls "$T/scr2")" ]; } && ok "a candidate with a field the medium keeps back from a judge is refused, never sent with the field cut out" || { no "judge with a field kept back (rc=$RC)"; shown; }
+rm -rf "$LIB/media/tale-nojudge" "$LIB/media/tale-nonarr"
 
 # judged lists the records
 run "$DA" medium judged tale

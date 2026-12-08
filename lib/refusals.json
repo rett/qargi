@@ -1501,6 +1501,19 @@
         {"verbs": ["medium judge-record"], "text": "qargi: refused [medium-judge-answer] VERB: the judge's answer in run RUN breaks RULE; nothing was recorded"}
       ]
     },
+    "medium-egress": {
+      "rule": "A judge receives only the fields the medium lets reach a hosted judge",
+      "why": "a judge's brief holds the whole candidate, and the runtime a judge runs on sends it to a hosted model; the medium's egress declaration is what the owner approved to leave the machine, so a field outside egress.judge is never sent, and a field cut out silently would be judged on a text nobody wrote",
+      "class": "packs",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "name": "name", "field": "path"},
+      "message": "{verb}: the candidate holds {field}, a field the medium {name} does not let reach a hosted judge (egress.judge); nothing was prepared",
+      "next": {"lead": "keep the field out of the spec, or add it to egress.judge in the medium pack, which needs the owner's approval of the new content (qargi medium show {name} lists what a judge may receive)", "host": "keep the field out of the spec, or add it to egress.judge in the medium pack, which needs the owner's approval of the new content (qargi medium show {name} lists what a judge may receive)"},
+      "sites": [
+        {"verbs": ["medium judge"], "text": "qargi: refused [medium-egress] VERB: the candidate holds FIELD, a field the medium NAME does not let reach a hosted judge (egress.judge); nothing was prepared"}
+      ]
+    },
     "medium-unknown": {
       "rule": "A task names a medium that is in the lead's library",
       "why": "a task block that names a medium nobody approved would hand a member a spec format and checks the lead cannot run; the medium is read from the lead's own library, by its name, before anything is made",

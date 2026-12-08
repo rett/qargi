@@ -99,6 +99,7 @@ compares them with that page.
 | [`medium-unapproved`](#medium-unapproved) | packs | 1 | live | A medium's checks run only from content its approval covers |
 | [`medium-member-exec`](#medium-member-exec) | packs | 1 | live | A member's run checks no medium that declares an executable check |
 | [`medium-judge-answer`](#medium-judge-answer) | packs | 1 | live | A judge's answer is one JSON document of the closed schema, quoting only its items |
+| [`medium-egress`](#medium-egress) | packs | 1 | live | A judge receives only the fields the medium lets reach a hosted judge |
 | [`medium-unknown`](#medium-unknown) | packs | 1 | live | A task names a medium that is in the lead's library |
 | [`medium-role`](#medium-role) | packs | 1 | live | A medium is produced only by the roles its pack names |
 | [`medium-mode`](#medium-mode) | packs | 1 | live | A task takes a medium only by a mode this build has |
@@ -713,6 +714,16 @@ compares them with that page.
 - Fields: `verb` (verb), `run` (name), `rule` (label).
 - Message: `{verb}: the judge's answer in run {run} breaks {rule}; nothing was recorded`
 - Next, for a lead: read the line above the refusal for what broke the rule; prepare the judge again with qargi medium judge (a new run) rather than edit the answer
+- Printed at 1 site; the catalogue lists them.
+
+### medium-egress
+
+- Rule: A judge receives only the fields the medium lets reach a hosted judge.
+- Why: a judge's brief holds the whole candidate, and the runtime a judge runs on sends it to a hosted model; the medium's egress declaration is what the owner approved to leave the machine, so a field outside egress.judge is never sent, and a field cut out silently would be judged on a text nobody wrote.
+- Exit 1, live.
+- Fields: `verb` (verb), `name` (name), `field` (path).
+- Message: `{verb}: the candidate holds {field}, a field the medium {name} does not let reach a hosted judge (egress.judge); nothing was prepared`
+- Next, for a lead: keep the field out of the spec, or add it to egress.judge in the medium pack, which needs the owner's approval of the new content (qargi medium show {name} lists what a judge may receive)
 - Printed at 1 site; the catalogue lists them.
 
 ### medium-unknown

@@ -123,6 +123,7 @@
       "required": ["allowed", "everything_else"],
       "properties": {
         "allowed": {"type": "array", "maxItems": 16, "uniqueItems": true, "items": {"$ref": "#/$defs/path"}, "description": "The spec fields that may leave the machine in a later stage, and nothing else."},
+        "judge": {"type": "array", "maxItems": 32, "uniqueItems": true, "items": {"$ref": "#/$defs/path"}, "description": "The spec fields a judge may receive. A judge's brief holds the whole candidate, and every runtime qargi dispatches a judge to sends the brief to a hosted model, so qargi medium judge refuses a candidate with a field outside this list (medium-egress) and redacts nothing. A field names itself and every field below it. Absent or empty: no hosted judge."},
         "everything_else": {"const": "stays"}
       }
     },

@@ -465,6 +465,25 @@ def collected_report(run):
                 pass
 
 
+def leaf_paths(x, prefix=""):
+    """The field paths of a parsed spec that hold a value (names joined by dots, [] for the items of an array), each once, in order."""
+    out = []
+    if isinstance(x, dict):
+        for k, v in x.items():
+            out += leaf_paths(v, "%s.%s" % (prefix, k) if prefix else k)
+    elif isinstance(x, list):
+        for v in x:
+            out += leaf_paths(v, prefix + "[]")
+    else:
+        out.append(prefix)
+    return list(dict.fromkeys(out))
+
+
+def outside_egress(spec, declared):
+    """The fields of the spec that the medium's egress.judge does not let reach a hosted judge: a declared path covers itself and every path below it."""
+    return [p for p in leaf_paths(spec) if not any(p == d or p.startswith(d + ".") or p.startswith(d + "[]") for d in declared)]
+
+
 def family(runtime):
     import history as H
     return H.vendor_of(runtime)
@@ -546,6 +565,14 @@ def cmd_judge(args):
                 sys.stderr.write(M.esc("  %s: %s" % (w or "the spec", t)) + "\n")
             say("%s: the spec does not match the spec.schema.json of %s, so it is not judged (qargi medium check %s SPEC_FILE); nothing was prepared" % (verb, name, name))
             return 1
+        # egress: the brief holds the whole candidate, and the judge's runtime sends it to a hosted model (no runtime qargi dispatches to declares a
+        # model on the machine), so every field of the candidate must be one the medium lets reach a judge; nothing is redacted
+        outside = outside_egress(spec, m["egress"].get("judge") or [])
+        if outside:
+            say("%s: the candidate holds %s, which the medium %s does not let reach a hosted judge (egress.judge: %s); the brief would send the whole "
+                "candidate, and qargi redacts nothing" % (verb, ", ".join(outside[:6]) + (" and %d more" % (len(outside) - 6) if len(outside) > 6 else ""),
+                                                          name, ", ".join(m["egress"].get("judge") or []) or "none"))
+            return refusal.refuse("medium-egress", [("verb", verb), ("name", name), ("field", outside[0])])
         # the repository of the run: a read-only run is prepared from a stored project's repository, as any review
         repo = opts.get("--repo")
         if repo is None:
