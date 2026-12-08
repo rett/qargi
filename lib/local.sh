@@ -1388,7 +1388,7 @@ taskblock_check() {
 
 # taskblock_write RUN ROLE CLASS REPO URL BASE BSHA TMP DONE TASKFILE SCOPE...: RUN/task.md, the sections in a fixed order: ROLE, ABILITY (the role's text), TASK,
 # DONE, PROFILE (the repository's profile, CONFIG/profiles/<repository>.md, when there is one), BASE, BASE_SHA, SCOPE (paths comma separated; none without any), then the paths,
-# SUBMODULES (the submodules checked out for the role, when there are any) and CARD: the role's card (lib/rolecard.py, with the run's real paths), what the guard and the
+# SUBMODULES (the submodules checked out for the role, when there are any), RUN_OPTIONS (the run options of its profile, each with its phrase, when there are any) and CARD: the role's card (lib/rolecard.py, with the run's real paths), what the guard and the
 # verbs hold the role to, so that a member reads a limit before it is refused by it. The card is chosen by the runtime the run is prepared for (R, empty for a repository
 # in no project) and the role's class, from the runtime's definition as the project (CPJ) composes it: a read-only role whose runtime returns the member's final message as
 # the report is told so, and to write nothing (rolecard.py run-card). The card is one block with no blank line in it (the memory packet, when prepare adds one,
@@ -1408,6 +1408,7 @@ taskblock_write() {
     printf '\nBASE: %s\nBASE_SHA: %s\nSCOPE: %s\nRUN_DIR: %s\nCLONE: %s/clone\nOUT: %s/out\nTMP: %s\nGIT: %s/git\nCONTRACT: %s/contract\n' \
       "$base" "$bsha" "${sc:-none}" "$run" "$run" "$run" "$tmpd" "$run" "$run"
     [ -z "${SUBS:-}" ] || printf 'SUBMODULES: %s\n' "${SUBS#SUBMODULES=}"
+    [ -z "${ROPHR:-}" ] || printf 'RUN_OPTIONS: %s (each option of this run with what it opens; a hosted tool sends what you give it outside the sandbox)\n' "$ROPHR"
     printf '\nCARD:\n%s\n' "$card"
   } > "$out" && mv -f "$out" "$run/task.md"
 }
@@ -1517,7 +1518,7 @@ case $verb in
     fi
     # Command profiles apply to implicit role selections too. Resolve before RUN,
     # TMP or a clone exists, then commit the request in the lifecycle authority.
-    REQUEST=null CMODE='' OVMODEL='' OVEFFORT='' ROPTS=''
+    REQUEST=null CMODE='' OVMODEL='' OVEFFORT='' ROPTS='' ROPHR='' ROOUT=''
     if [ -n "$R" ]; then
       # Mode comes from the runtime alone; an in-session selection must retain
       # its existing extension handling. Command resolution composes below.
@@ -1535,10 +1536,12 @@ case $verb in
         REQANS=$(python3 -I "$(dirname "$0")/prepared_request.py" "${reqargs[@]}" </dev/null) || exit $?   # 2 for a request that cannot be made, 1 for a refusal (runtime-option-class)
         # the request and the words of its RUN_OPTIONS= line come from the one prepare: the line says what the request binds
         REQUEST=$(jq -c .request <<<"$REQANS"); ROPTS=$(jq -r .options <<<"$REQANS")
+        ROPHR=$(jq -r '.phrases // ""' <<<"$REQANS"); ROOUT=$(jq -r '(.outside // []) | join(" ")' <<<"$REQANS")
         PROFILE=$(jq -r .profile <<<"$REQUEST"); MEMBER=$(jq -r .base <<<"$REQUEST")
         MODEL=$(jq -r .model <<<"$REQUEST"); EFFORT=$(jq -r .effort <<<"$REQUEST")
         OVMODEL=$MODEL OVEFFORT=$EFFORT
-        # ROPTS: the run options of the profile (profiles.NAME.options, enabled by qargi provider enable PROJECT --runtime NAME --option OPT), the words of the RUN_OPTIONS= line, empty when there are none
+        # ROPTS: the run options of the profile (profiles.NAME.options, enabled by qargi provider enable PROJECT --runtime NAME --option OPT), the words of the RUN_OPTIONS= line, empty when there are none;
+        # ROPHR: each with the phrase of its declaration (RUN_OPTIONS_PHRASE= and the task block); ROOUT: the ones whose tool runs outside the sandbox
       fi
     fi
     if [ "$CMODE" != command ] && { [ -n "$SELECTOR" ] || [ -n "$OVERRIDE" ]; }; then
@@ -1681,6 +1684,10 @@ WRAP
       || fail "could not add the run $RUN to the lead's registry of runs $DA_STATE/local-runs.jsonl (its lock, or the append, failed); the run directory is there but not recorded"
     chmod 600 "$DA_STATE/local-runs.jsonl" 2>/dev/null || true
     render_warning "$REPO" "$URL"
+    # a read-only run that gets an option whose tool runs outside the sandbox leaves one audit line: its read-only barrier does not hold that tool
+    if [ "$CLASS" = read-only ] && [ -n "$ROOUT" ]; then
+      audit_log "local:read-only-option" "$CPJ runtime $R options $ROOUT run $RUN"
+    fi
     if [ -n "$TASKF" ]; then
       taskblock_write "$RUN" "$ROLE" "$CLASS" "$REPO" "$URL" "$BASE" "$BSHA" "$TMPD" "$DONE" "$TASKF" ${SCOPES[@]+"${SCOPES[@]}"} || die "could not write $RUN/task.md"
     fi
@@ -1691,6 +1698,7 @@ WRAP
     [ -z "$MEMBER" ] || { echo "MEMBER=$MEMBER"; echo "MODEL=$MODEL"; echo "EFFORT=$EFFORT"; }
     [ -z "$HASX" ] || echo "RUNTIME=$R"   # a project with extra runtimes names the runtime of every run, its own too
     [ -z "$ROPTS" ] || echo "RUN_OPTIONS=$ROPTS"   # only a run whose profile selects an option the project enabled
+    [ -z "$ROPHR" ] || echo "RUN_OPTIONS_PHRASE=$ROPHR"   # and the phrase of each: what the owner approved it as opening
     echo "CLONE=$RUN/clone"
     echo "OUT=$RUN/out"
     echo "TMP=$TMPD"

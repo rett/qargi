@@ -131,8 +131,10 @@ mkfake fakeno_opts 'del(.dispatch.run_config.options)'
 out=$(EN g1 --runtime fakeimg --option nosuchopt 2>&1); rc=$?
 { [ "$rc" = 2 ] && grep -q 'declares no option named nosuchopt' <<<"$out" && grep -q 'image_generation' <<<"$out" && ! grep -q '^plan token' <<<"$out"; } \
   && ok "an option the definition does not declare does not exist (exit 2, no token)" || no "undeclared: rc=$rc $out"
-# a definition that provider check refuses has no plan: an empty phrase (grep -w "" matches anything), a missing phrase or set, a set outside the rule
-for bad in '.phrase = ""' 'del(.phrase)' 'del(.set)' '.set = {"features": {"newkey": true}}' '.set = {"approval_policy": "on-request"}' '.set = {"web_search": "live"}' '.set = {"sandbox_workspace_write": {"exclude_slash_tmp": false}}'; do
+# a definition that provider check refuses has no plan: an empty phrase (grep -w "" matches anything), a missing phrase or set, a set outside the rule (a text the
+# baseline holds as disabled is turned on only with another word), classes without write or with a class that is not one
+for bad in '.phrase = ""' 'del(.phrase)' 'del(.set)' '.set = {"features": {"newkey": true}}' '.set = {"approval_policy": "on-request"}' '.set = {"web_search": true}' '.set = {"web_search": "disabled"}' '.set = {"sandbox_workspace_write": {"exclude_slash_tmp": false}}' \
+           '.classes = ["read-only"]' '.classes = ["write", "admin"]'; do
   mkfake fakebad ".dispatch.run_config.options.image_generation |= ($bad)"
   mkproj g6 '{"local":"fakebad"}'
   out=$(EN g6 --runtime fakebad --option "$OPT" 2>&1); rc=$?

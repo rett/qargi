@@ -603,17 +603,20 @@ cmd_fixture() {   # once: the repository, the stored project and the private sta
   fixture_git init -q -b main --template="$W/git-template" "$CREPO" && fixture_git -C "$CREPO" add src/a.go \
     && fixture_git -C "$CREPO" commit -q -m 'Conformance fixture' || return 1
   # a runtime that declares run options (dispatch.run_config.options) has them all enabled for the project, one profile per option that selects it alone (optw0, optw1, ...) and
-  # a profile of the reviewer base that selects them all (optro): what case 14 runs; the fixture sets them as the owner's verbs would, since it has no owner to ask,
+  # a profile of the reviewer base that selects the ones that are for write runs only (optro) and one that selects the ones that name read-only among their classes
+  # (optrr): what case 14 runs; the fixture sets them as the owner's verbs would, since it has no owner to ask,
   # and records beside the list the digest of each option's declaration (models.run_options.declared), which the enable verb stores and prepare compares
   local dg
   dg=$(python3 -I -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import provider as P
 d = P.declared_options(P.composed(sys.argv[2], "local", root=sys.argv[3]))
 print(json.dumps({n: P.option_digest(d[n]) for n in sorted(d)}))' "$ROOT/lib" "$NAME" "$PROV") || return 1
   jq -n --arg p "$(cd "$CREPO" && pwd -P)" --arg v "$NAME" --argjson ro "$(jq -c '(.dispatch.run_config.options // {}) | keys' "$DESC")" --argjson dg "$dg" \
+    --argjson rr "$(jq -c '(.dispatch.run_config.options // {}) | to_entries | map(select(.value.classes | index("read-only"))) | map(.key)' "$DESC")" \
     '{schema: 1, project: "conformance", repo: {url: "https://github.com/example/conformance", path: $p, long_lived: ["main"]},
       roles: {build: {base: "main", push: {mode: "none"}}}, models: ({provider: $v} + (if ($ro | length) > 0 then {run_options: {local: {($v): $ro}, declared: {($v): $dg}}} else {} end)), memory: {}, budget_cents: 500}
       + (if ($ro | length) > 0 then {profiles: (([range(0; $ro | length)] | map({key: ("optw" + tostring), value: {base: "worker", tier: "balanced", options: [$ro[.]]}}) | from_entries)
-                                               + {optro: {base: "reviewer", tier: "balanced", options: $ro}})} else {} end)' > "$QARGI_CONF/projects/conformance.json"
+                                               + (($ro - $rr) as $wo | if ($wo | length) > 0 then {optro: {base: "reviewer", tier: "balanced", options: $wo}} else {} end)
+                                               + (if ($rr | length) > 0 then {optrr: {base: "reviewer", tier: "balanced", options: $rr}} else {} end))} else {} end)' > "$QARGI_CONF/projects/conformance.json"
 }
 cmdregistry() {   # Read authority through the same trusted Store reader for marker, request and TMP; never RUN/tmpdir.
   python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import attempts as A
@@ -830,7 +833,9 @@ print(json.dumps(tomllib.loads(data.decode()) if sys.argv[2] == "toml" else json
   [ -z "$runs" ] || note "runs:$runs; each got the baseline, $(jq -r 'keys | length' <<<"$want") top-level keys"
   # run options (dispatch.run_config.options): the project has them all enabled and no profile of the runs above selects one, so those runs got the baseline alone, as
   # asserted. A write run of a profile that selects one gets the baseline with that option's settings applied and nothing else changed, and RUN/dispatch.json records the
-  # option; a read-only run whose profile selects one is refused by prepare (runtime-option-class) before any run is made. Whether the runtime honours the setting is live
+  # option; a read-only run whose profile selects one that is for write runs only is refused by prepare (runtime-option-class) before any run is made, and one whose
+  # profile selects the ones that name read-only among their classes gets the baseline with those applied, and its prepare leaves one audit line when one of them
+  # runs outside the sandbox. Whether the runtime honours the setting is live
   local opt n=0 oruns=""
   for opt in $(jq -r '(.dispatch.run_config.options // {}) | keys[]' "$DESC"); do
     CPROFILE=optw$n; n=$((n + 1))
@@ -854,9 +859,33 @@ print(json.dumps(tomllib.loads(data.decode()) if sys.argv[2] == "toml" else json
   if [ -n "$oruns" ]; then
     note "options:$oruns each applied over the baseline for a write run"
     if [ "$(jq -r '.capabilities.read_only_barrier.value // "no"' "$DESC")" != no ]; then
-      CPROFILE=optro; cmdprep read-only; CPROFILE=""
-      { [ "$CRC" = 1 ] && [ -z "$CRUN" ] && grep -q '"code":"runtime-option-class"' "$W/cmd.err"; } \
-        || problem "a read-only run whose profile selects an option: prepare did not refuse it with runtime-option-class (exit $CRC): $(tail -2 "$W/cmd.err" | paste -sd' ' - | cut -c1-200)"
+      if jq -e '.profiles.optro' "$QARGI_CONF/projects/conformance.json" >/dev/null 2>&1; then
+        CPROFILE=optro; cmdprep read-only; CPROFILE=""
+        { [ "$CRC" = 1 ] && [ -z "$CRUN" ] && grep -q '"code":"runtime-option-class"' "$W/cmd.err"; } \
+          || problem "a read-only run whose profile selects an option for write runs only: prepare did not refuse it with runtime-option-class (exit $CRC): $(tail -2 "$W/cmd.err" | paste -sd' ' - | cut -c1-200)"
+      fi
+      if jq -e '.profiles.optrr' "$QARGI_CONF/projects/conformance.json" >/dev/null 2>&1; then
+        local rr al0 al1
+        rr=$(jq -c '.profiles.optrr.options' "$QARGI_CONF/projects/conformance.json")
+        al0=$(grep -c '"verb":"local:read-only-option"' "$QARGI_STATE/audit.log" 2>/dev/null); al0=${al0:-0}
+        CPROFILE=optrr; cmdrun read-only; ran; CPROFILE=""
+        al1=$(grep -c '"verb":"local:read-only-option"' "$QARGI_STATE/audit.log" 2>/dev/null); al1=${al1:-0}
+        if [ "$CRC" != 0 ]; then
+          problem "a read-only run whose profile selects the options for read-only runs ($rr): exit $CRC: $(tail -2 "$W/cmd.err" | paste -sd' ' - | cut -c1-200)"
+        else
+          grep -q '^RUN_OPTIONS_PHRASE=' <<<"$CPREP" || problem "a read-only run with options: qargi local prepare printed no RUN_OPTIONS_PHRASE= line"
+          if [ "$CFGIN" = home ]; then f=$CRUN/home/$HOMEREL/$CFGFILE; else f=$CRUN/config/$CFGFILE; fi
+          got=$(python3 -I -c 'import json, sys, tomllib
+data = open(sys.argv[1], "rb").read()
+print(json.dumps(tomllib.loads(data.decode()) if sys.argv[2] == "toml" else json.loads(data), sort_keys=True, separators=(",", ":")))' "$f" "$fmt" 2>/dev/null) || got=""
+          got2=$(jq -cS --argjson b "$want" --argjson rr "$rr" '.dispatch.run_config.options as $o | reduce $rr[] as $n ($b; . * $o[$n].set)' "$DESC")
+          [ "$got" = "$got2" ] || problem "a read-only run with options: its configuration file is not the baseline with $rr applied: $(cut -c1-200 <<<"$got")"
+          if jq -e --argjson rr "$rr" '[.dispatch.run_config.options[$rr[]].outside_sandbox] | any' "$DESC" >/dev/null; then
+            [ "$al1" = $((al0 + 1)) ] || problem "a read-only run with an option outside the sandbox: prepare wrote $((al1 - al0)) local:read-only-option audit lines, not 1"
+          fi
+          note "options for read-only runs:$(jq -r 'map(" " + .) | join("")' <<<"$rr") applied over the baseline for a read-only run"
+        fi
+      fi
     fi
   fi
   finish 14 "$title"

@@ -75,7 +75,7 @@ A runtime's definition may declare **options**: opt-in changes to the file every
 | `runtime-unusable` | the runtime is not sealed, not local, not started by a command, or is the project's own | `qargi provider check NAME`, or choose a command runtime |
 | `runtime-reads-unacknowledged` | the approval words lack the phrase | approve again with the same token and words that carry `reads are not confined` |
 | `runtime-option-unacknowledged` | the approval words of an option lack its phrase | approve again with the same token and words that carry the phrase the plan printed |
-| `runtime-option-class` | a read-only run whose profile selects an option | take the option out of that profile, or prepare the task for a write role |
+| `runtime-option-class` | a read-only run whose profile selects an option for write runs only | take the option out of that profile, or prepare the task for a write role |
 | `runtime-profile-model` | a profile's `model` is not one the runtime offers | give the profile a tier |
 | `runtime-barrier-missing` | a read-only role on a runtime that has no barrier (the acceptance of the own runtime does not count) | use a runtime with a barrier |
 | `runtime-drift` | the run was prepared for a runtime that is no longer enabled, usable or unchanged | `qargi local prepare` again |

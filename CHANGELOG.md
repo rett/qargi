@@ -6,6 +6,10 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- A run option's `classes` (`dispatch.run_config.options.NAME.classes`) now decide which runs may select it: `write` is always among them, and an option that also names `read-only` may be selected by a profile of the `reviewer` base (`qargi project validate` accepts it), whose read-only run then gets it; an option for write runs only is still refused to a read-only run at prepare (`runtime-option-class`). An option's `set` may also turn on a text setting the baseline holds as `disabled`, with another word (such as `live`). `qargi local prepare` prints `RUN_OPTIONS_PHRASE=` (each option of the run with its phrase), the task block carries the same as `RUN_OPTIONS:`, and a read-only run that gets an option whose tool runs outside the sandbox leaves one audit line, `local:read-only-option`. The enable plan states the option's classes.
+
 ## [0.3.22] - 2026-12-08
 
 ### Added
