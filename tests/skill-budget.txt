@@ -4,7 +4,7 @@
 agents/member.body.md 137 # raised: qualify guard claims through selected runtime contract addenda while retaining the standard opening; lowered: the body points at the contract the task block carries; the ls OUT/patches line moved to the write part
 agents/member.md 202 # raised: regenerate the distribution member template with runtime guard qualification and the standard opening; lowered: the same as the body
 contract/core.md 256 # new: the core of the member contract, inlined in every task block (one task, own clone, never push, no backlog, the final report's shape)
-contract/read-only.md 364 # new: the read-only part of the member contract (checks a reviewer runs, the report and its two ways to OUT, the reviewer DONE), moved from contract.md and output-format.md
+contract/read-only.md 458 # new: the read-only part of the member contract (checks a reviewer runs, the report and its two ways to OUT, the reviewer DONE), moved from contract.md and output-format.md; raised: the rules the split dropped for a reviewer restored (lint and secret scan with what the card prevents under # Checked, coordinator-only gates, TMPDIR, no stash, profile example rules, no skipped check), from an advisor review
 contract/write.md 971 # new: the write part of the member contract (commits, SCOPE, order of work, checks and gates, the output files and manifest), moved from contract.md and output-format.md
 lib/providers/claude-code.json:notes 302 # raised: the anonymous identity is the instance id, not user@host (one word); lowered: the member-out topic no longer sends a member to a shell heredoc
 lib/providers/claude-code/local-run.md 51 # lowered: a refused Write of a report file is answered by the final message, not a heredoc

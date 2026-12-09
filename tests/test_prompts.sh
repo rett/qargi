@@ -44,6 +44,14 @@ has $W 'commit it before starting the next' && has $W 'independently reviewable 
 has $W 'supplied by the lead in TASK only' && has $W 'exact BASE_SHA and matching check and input definitions' && has $W 'reference, SHA and provenance in report deviations\[\]' && has $W 'never gates\[\] pass' && ok "baseline evidence is bound to the SHA and definitions and reported as context" || no "baseline evidence binding"
 has $W 'DONE verbatim on final HEAD' && has $W 'rerun it after any later change' && has $W 'Members do not run the whole suite' && has $RO 'members do not run the whole suite' && has $W 'Repository or profile required whole-project lint' && ok "final DONE and lint authority are explicit" || no "final DONE or lint authority"
 
+# P4b: the rules the contract held for every class before it was split stay in both class parts (adapted to a run that writes nothing): lint and the
+# secret scan, coordinator-only gates, TMPDIR, no stash, the profile's example rules and no skipped check
+for k in 'without a profile lint gate' 'secret scanner over BASE_SHA..HEAD' 'coordinator-only gates are' 'Never assign TMPDIR' 'git stash' 'follow profile example rules' 'skip a test or check to make DONE pass|skip a check to make DONE pass'; do
+  has $W "$k" && has $RO "$k" && ok "both class parts of the contract hold: $k" || no "a class part of the contract lacks: $k"
+done
+has $RO 'run the applicable pack, profile and repository lint' && has $RO 'under `# Checked`, record any of them your card prevents and a scanner that is missing, never as passed' \
+  && ok "the read-only part has a reviewer run the lint and the secret scan, and record under # Checked what the card prevents or a missing scanner" || no "the read-only part's lint and secret-scan rule"
+
 # P5: one review vocabulary, in every text that describes a report
 F=contract/read-only.md
 has $F 'severity high\|medium\|low' && has $F '# Checked' && has $F 'ends with one line: `verdict: accept` or `verdict: revise`' && ok "the output format gives the report shape: severity high|medium|low, # Checked, a last verdict line" || no "the output format's read-only paragraph"

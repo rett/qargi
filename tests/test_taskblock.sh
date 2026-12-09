@@ -225,4 +225,28 @@ grep -q 'RUN_DIR/task.md' skills/qargi-verify/SKILL.md && ok "qargi-verify compa
 fd=$(sed -n "s/.*--done '\([^']*\)'.*/\1/p" skills/qargi-flow/SKILL.md | head -1)
 [ -n "$fd" ] && PATH=$PWD/bin:$PATH prep --slug flowdone --task-file "$T/task.txt" --done "$fd" >/dev/null 2>&1 && grep -qxF "DONE: $fd" "$RUN/task.md" && ok "the DONE of the advisor sign-off in qargi-flow ('$fd') is accepted by prepare" || no "the advisor DONE of qargi-flow ('$fd') is not a command prepare accepts"
 
+# --- the contract texts are read once, before anything is made: a core or a class part that cannot be read (a directory in its place: no read of it
+# succeeds, whoever runs the test) fails prepare, and no run directory is left and none is registered
+copy_tool "$PWD" "$T/tool"; QC=$T/tool/bin/qargi
+regsum() { sha256sum < "$T/s/local-runs.jsonl"; }
+for part in core.md write.md; do
+  mv "$T/tool/contract/$part" "$T/part.orig"; mkdir "$T/tool/contract/$part"
+  before=$(runs); reg=$(regsum)
+  out=$($QC local prepare --repo "$R" --base main --scratch "$T" --slug "ct-${part%.md}" --task-file "$T/task.txt" --done 'bash tests/check.sh' 2>&1); rc=$?
+  { [ "$rc" != 0 ] && grep -q "could not read the contract.s .*contract/$part; nothing was made" <<<"$out" && [ "$(runs)" = "$before" ] && [ "$(regsum)" = "$reg" ]; } \
+    && ok "contract/$part that cannot be read fails prepare, naming it, with no run directory left and none registered" || no "unreadable $part: rc=$rc runs $before/$(runs) $out"
+  rmdir "$T/tool/contract/$part"; mv "$T/part.orig" "$T/tool/contract/$part"
+done
+$QC local prepare --repo "$R" --base main --scratch "$T" --slug ct-ok --task-file "$T/task.txt" --done 'bash tests/check.sh' >/dev/null 2>&1 && ok "(and the copy of the tool prepares when they are back)" || no "copy of the tool: prepare failed"
+# a contract text the block would carry with a line of its own that starts DONE: or SCOPE: (the core, the class part, the runtime's addenda) is refused before
+# the run is made: no run directory, no line in the registry, so no open run is left to keep a feature from finishing
+for c in "contract/core.md:DONE: true" "contract/write.md:SCOPE: lib/" "lib/providers/claude-code/local-run.md:DONE: true"; do
+  f=$T/tool/${c%%:*}; cp "$f" "$T/text.orig"; printf '\n%s\n' "${c#*:}" >> "$f"
+  before=$(runs); reg=$(regsum)
+  out=$($QC local prepare --repo "$R" --base main --scratch "$T" --slug ct-line --task-file "$T/task.txt" --done 'bash tests/check.sh' 2>&1); rc=$?
+  { [ "$rc" != 0 ] && grep -q 'has a line that starts SCOPE: or DONE:.*nothing was made' <<<"$out" && [ "$(runs)" = "$before" ] && [ "$(regsum)" = "$reg" ]; } \
+    && ok "a '${c#*:}' line in ${c%%:*} is refused before the run is made: no run directory, the registry unchanged" || no "${c%%:*}: rc=$rc runs $before/$(runs) $out"
+  cp "$T/text.orig" "$f"
+done
+
 exit $fail

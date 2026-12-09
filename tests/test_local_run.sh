@@ -138,14 +138,34 @@ grep -q '^You are a qargi member: a task-scoped worker' <<<"$out" && grep -q '^T
   && ok "dry run: the prompt is the member body and the task block, with the class qargi recorded" || no "dry prompt: $out"
 grep -q '{skills_dir}' <<<"$out" && no "the member body still has {skills_dir}" || ok "the member body's {skills_dir} is filled"
 [ ! -e "$RUN/dispatch.json" ] && [ ! -e "$OUT/transcript" ] && [ ! -e "$RUN/prompt" ] && ok "dry run writes nothing" || no "dry run wrote: $(ls "$RUN" "$OUT")"
-# a block that states the run's paths as prepare writes them (before TASK): the footer names the class and points at those lines, so each path is said once
-grep -q "^CLONE=$CLONE\$" <<<"$out" && ok "a block with no path lines gets the paths in the footer" || no "footer paths: $out"
+# the contract and the paths are said once: a block whose prepared header (the lines before its line TASK:) carries the run's contract for its class and the
+# path lines as prepare writes them is given as it is, and the footer names the class only; any other block gets the run's contract before it and the paths after it
+CORE1=$(head -n 1 "$RUN/contract/core.md")
+given() { grep -qx '## Contract of this run (class write)' <<<"$1" && grep -qxF "$CORE1" <<<"$1" && grep -qF "$(head -n 1 "$RUN/contract/write.md")" <<<"$1"; }
+recorded() { grep -q "^CLONE=$CLONE\$" <<<"$1" && grep -q "^RUN_DIR=$RUN\$" <<<"$1" && grep -q "^OUT=$OUT\$" <<<"$1" && grep -q '^GIT=' <<<"$1" && grep -q '^TMP=' <<<"$1"; }
+{ recorded "$out" && given "$out"; } && ok "a block with no path lines and no contract gets the recorded paths in the footer and the run's contract for its class" || no "footer paths: $out"
 ftmp=$(jq -r --arg r "$RUN" 'select(.run == $r) | .tmpdir' "$T/s/local-runs.jsonl" | tail -1)
-printf 'RUN_DIR: %s\nCLONE: %s\nOUT: %s\nTMP: %s\nGIT: %s/git\n\nTASK: change the thing\n\nDONE: true\n' "$RUN" "$CLONE" "$OUT" "$ftmp" "$RUN" > "$RUN/task.md"
+contract() { cat "$RUN/contract/core.md"; printf '\n'; cat "$RUN/contract/write.md"; [ ! -f "$RUN/contract/runtime-addenda.md" ] || { printf '\n'; cat "$RUN/contract/runtime-addenda.md"; }; }
+paths() { printf 'RUN_DIR: %s\nCLONE: %s\nOUT: %s\nTMP: %s\nGIT: %s/git\n' "$RUN" "$CLONE" "$OUT" "$ftmp" "$RUN"; }
+{ contract; printf '\nROLE: build (class write)\n\n'; paths; printf '\nTASK:\nchange the thing\n\nDONE: true\n'; } > "$RUN/task.md"
 out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q '^CLASS=write$' <<<"$out" && grep -qF "The paths are the block's RUN_DIR, CLONE, OUT, TMP and GIT lines, before TASK." <<<"$out" \
-  && [ "$(grep -c -e "^CLONE: $CLONE\$" -e '^CLONE=' -e '^RUN_DIR=' -e '^TMP=' <<<"$out")" = 1 ]; } \
-  && ok "a block that states the paths: the footer says the class and does not repeat them" || no "footer with block paths: rc=$rc $out"
+  && [ "$(grep -c -e "^CLONE: $CLONE\$" -e '^CLONE=' -e '^RUN_DIR=' -e '^TMP=' <<<"$out")" = 1 ] && ! grep -q '^## Contract of this run' <<<"$out" && [ "$(grep -cxF "$CORE1" <<<"$out")" = 1 ]; } \
+  && ok "a prepared block with the contract and the paths before TASK: the footer says the class, and neither is repeated" || no "footer with block paths: rc=$rc $out"
+# the paths quoted only in the task's text are no prepared header: the recorded paths are given
+{ contract; printf '\nROLE: build (class write)\n\nTASK:\nwork as these lines say:\n'; paths; printf '\nDONE: true\n'; } > "$RUN/task.md"
+out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
+{ [ "$rc" = 0 ] && recorded "$out" && ! grep -qF "The paths are the block's" <<<"$out"; } \
+  && ok "a block that quotes the paths only inside TASK gets the recorded paths in the footer" || no "paths inside TASK: rc=$rc $out"
+# a header with the paths but without the contract of the run's class: the contract and the paths are given
+{ printf 'ROLE: build (class write)\n\n'; paths; printf '\nTASK:\nchange the thing\n\nDONE: true\n'; } > "$RUN/task.md"
+out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
+{ [ "$rc" = 0 ] && recorded "$out" && given "$out" && ! grep -qF "The paths are the block's" <<<"$out"; } \
+  && ok "a block whose header has the paths but not the contract gets the run's contract and the recorded paths" || no "no contract: rc=$rc $out"
+# the contract of the other class is not the run's: a header with the read-only part gets the write part and the paths
+{ cat "$RUN/contract/core.md"; printf '\n'; cat "$T/tool/contract/read-only.md"; printf '\nROLE: build (class write)\n\n'; paths; printf '\nTASK:\nchange the thing\n\nDONE: true\n'; } > "$RUN/task.md"
+out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
+{ [ "$rc" = 0 ] && recorded "$out" && given "$out"; } && ok "a block that carries the contract of another class gets the contract of the run's class" || no "other class: rc=$rc $out"
 task
 grep -qxF "COMMAND=$(realpath "$T/bin/fakellm")" <<<"$out" && grep -q '^PROMPT_VIA=stdin' <<<"$out" && grep -q '^ENV_PASS=FAKE_KEY,FAKE_MODE' <<<"$out" && ok "dry run names the command (the absolute path it runs), the prompt route and the environment passed (names only)" || no "dry fields: $out"
 

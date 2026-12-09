@@ -85,7 +85,8 @@ The wrapper uses a run-specific home, disables global and system Git configurati
 The task block (`RUN/task.md`, written by `taskblock_write` in `lib/local.sh`) puts the text that is the same for every run of a role first, so a
 runtime can cache it, and holds no path of the run there: the contract's core, the part of the run's class (`contract/write.md` or `contract/read-only.md`) and
 the runtime's contract addenda, then `ROLE` with `ABILITY` (the role's text) and `PROFILE`. The part of the run follows: `CARD`, the base and the run's
-paths (said once; a command runtime's prompt names the class after the block and points at those lines instead of repeating them), `SUBMODULES`, `NOTES`,
+paths (said once; a command runtime's prompt names the class after the block and points at those lines instead of repeating them when the lines before
+`TASK:` carry the contract of the run's class and the paths, and gives any other block the run's contract before it and the recorded paths after it), `SUBMODULES`, `NOTES`,
 `MEMORY`, `TASK`, and last `DONE`, the line `qargi review check` compares the manifest with. The core tells the member to read the repository's agent
 instructions first, the profile's rule as well.
 

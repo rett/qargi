@@ -126,6 +126,31 @@ WANT=$(jq -cS --argjson n 65536 ".$KEY = \$n" <<<"$BASE")
   && ok "run config: the baseline plus $KEY = 65536 at the root, nothing else changed (mode 600)" || no "run config: rc=$rc $(toml_json "$CFG" 2>&1) $out"
 jq -e --argjson b "$BASE" --arg k "$KEY" '.run_config.instruction_budget == {key: $k, bytes: 65536} and .run_config.baseline == $b and (.run_config.baseline | has($k) | not)' "$RUN2/dispatch.json" >/dev/null \
   && ok "dispatch.json: run_config.instruction_budget records the key and the bytes, run_config.baseline stays the definition's" || no "dispatch.json: $(jq -c .run_config "$RUN2/dispatch.json")"
+# the budget written is the one the drift check held equal with the prepared request: the owner changes the answer after that check and before the configuration
+# file is planned (a write between the two reads, made here by wrapping the check), and the plan still has the prepared 65536, never the new answer
+out=$(python3 -I - "$TOOL/lib" "$RUN2" "$T/c/projects/big.json" <<'PY' 2>&1
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import local_run as R
+import prepared_request as PR
+run, answers = sys.argv[2], sys.argv[3]
+checked = PR.current
+def current(*args, **kw):
+    got = checked(*args, **kw)                       # the drift check passed against the answers as prepared
+    with open(answers) as f:
+        d = json.load(f)
+    d["models"]["instruction_budget"]["fakeinst"] = 1
+    with open(answers, "w") as f:
+        json.dump(d, f)                              # then the answer changes, before the configuration file is planned
+    return got
+PR.current = current
+plan = R.build(run, "big", "fakeinst", "write", None, None, None, None, [], dry=True)
+print(json.dumps(plan["run_config"]["instruction_budget"]))
+PY
+); rc=$?
+{ [ "$rc" = 0 ] && [ "$(tail -n 1 <<<"$out")" = '{"key": "project_doc_max_bytes", "bytes": 65536}' ] && [ "$(jq -c '.models.instruction_budget' "$T/c/projects/big.json")" = '{"fakeinst":1}' ]; } \
+  && ok "the plan takes the budget from the prepared request the drift check validated, not from the answer changed after it" || no "budget after the check: rc=$rc $out"
+"$DA" project set big models.instruction_budget.fakeinst 65536 >/dev/null 2>&1 || no "restore the answer"
 
 "$DA" project set big models.instruction_budget.fakeinst 20000 >/dev/null 2>&1
 prep big --slug b3
