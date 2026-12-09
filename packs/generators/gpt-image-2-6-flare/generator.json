@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "name": "gpt-image-2-6-flare",
   "version": "1.0.0",
   "description": "GPT-Image-2.6 Flare, the hosted image model of OpenAI, priced per million tokens; go for illustrations with the generated art disclosed and cleared references.",
@@ -9,6 +9,7 @@
     "hosts": ["api.openai.com"],
     "regions": ["global"],
     "notes": [
+      "The pack states no broker rules (no rules field): the render broker has none for this service, so the pack describes it and cannot be rendered through the broker.",
       "Batch support for this exact model was unverified, so none is assumed.",
       "The formerly common GPT Image 1.5 endpoint shut down on 1 December 2026: a plan pins the endpoint and the price basis it was made with."
     ]
@@ -71,7 +72,7 @@
       {"url": "https://developers.openai.com/api/docs/guides/image-generation", "accessed": "2026-12-08"}
     ]
   },
-  "credential": {"credential_ref": "openai"},
+  "credential": {"credential_ref": "openai", "kind": "api-key"},
   "provenance": {
     "c2pa_expected": true,
     "watermark": "synthid",
