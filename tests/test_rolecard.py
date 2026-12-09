@@ -293,12 +293,12 @@ class RoleText(unittest.TestCase):
     def test_the_member_texts_name_the_heading_the_task_block_has(self):
         """The task block carries the role's text under ABILITY: (taskblock_write in lib/local.sh); a member told to look for ROLE_TEXT looks for a heading that is not there."""
         with open(os.path.join(LIB, "local.sh"), encoding="utf-8") as f:
-            self.assertRegex(f.read(), r"printf 'ROLE: %s \(class %s\)\\n\\nABILITY:\\n'", "the heading the task block writes")
+            self.assertRegex(f.read(), r"printf '(\\n)?ROLE: %s \(class %s\)\\n\\nABILITY:\\n'", "the heading the task block writes")
         for rel in ("agents/member.body.md", "agents/member.md"):
             text = self.read(rel)
             self.assertIn("carries the role's instructions (ABILITY)", text, rel)
             self.assertNotIn("ROLE_TEXT", text, rel)
-        text = self.read("contract/contract.md")
+        text = self.read("contract/core.md")
         self.assertIn("ROLE (system prompt in the cloud, ABILITY locally)", text, "the contract names the heading too")
         self.assertNotIn("ROLE_TEXT", text)
 

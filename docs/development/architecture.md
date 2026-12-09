@@ -62,8 +62,8 @@ on `refs/qargi/r2/done/NAME`, of the project's remote (`lib/marshal_refs.py`). B
 - Packs are skills and tools with a content hash, imported, sealed and linked by scope. `packs/` ships eleven skills, including opt-in [release documentation review guidance](../../packs/skills/release-docs-review/SKILL.md). Distribution and informational proposal hints leave activation to the existing approval workflow.
 - A methodology (`methodologies/NAME/methodology.json` and `scaffold/`) is data read by `project new|attach|adopt`; see
   [Flow](../flow/README.md#methodologies) for what it configures.
-- `skills/`, `roles/`, `contract/` and `agents/` are prompts: the lead's skills, the role texts, the member contract and the
-  neutral member definition. They are text, tested for size and duplicated sentences (`tests/skill-budget.txt`).
+- `skills/`, `roles/`, `contract/` and `agents/` are prompts: the lead's skills, the role texts, the member contract (a core
+  and a part per class, write or read-only, which the task block carries) and the neutral member definition. They are text, tested for size and duplicated sentences (`tests/skill-budget.txt`).
 
 ## The life of a local run
 

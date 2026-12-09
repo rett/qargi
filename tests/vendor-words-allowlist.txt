@@ -12,7 +12,7 @@ skills/qargi-providers/definition.md:1
 
 # The member template of the Claude member file (the adapter's template, the same lines as the render) and the file name CLAUDE.md that repositories use.
 agents/member.md:1
-contract/contract.md:1
+contract/core.md:1
 
 # The gitflow and plain methodologies scaffold the CLAUDE.md file a repository keeps for its agents (the copy entry names the file), and gitflow
 # ignores the local files of a session of the runtime it was first written for in its gitignore. Neither is configurable yet.
