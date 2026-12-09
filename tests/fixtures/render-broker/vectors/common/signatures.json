@@ -1,0 +1,1273 @@
+{
+  "checks": [
+    {
+      "digest": "sha256:c926112a7f4a946d9df7ecb92bd9bfa2758ee8c39153ecd38497e13da5e9ec50",
+      "expect": "valid",
+      "key": "gate",
+      "name": "launch-gate",
+      "record": {
+        "attempt_id": "att-sig",
+        "declared": {
+          "unit": "image",
+          "worst_case_units": 1
+        },
+        "endpoint": {
+          "origin": "https://api.bfl.ai",
+          "path": "/v1/flux-3.1-quality"
+        },
+        "envelope": {
+          "id": "renv-test-0001",
+          "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+        },
+        "format": "render-launch/1",
+        "generator": {
+          "model": "flux-3.1-quality",
+          "pack": "flux-3-1",
+          "pack_sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+        },
+        "intent_id": "intent-sig",
+        "issued_at": "2026-12-09T10:00:00Z",
+        "medium": {
+          "name": "illustration",
+          "sha256": "sha256:08e768c72c1660b74c6dd788e151a1b8dbe88ad136cdad960964517bd6aca070",
+          "spec_sha256": "sha256:ad8b9731a41f4dc7254c98e9d2988ad456edd8108823c8fdfecc921af981f234"
+        },
+        "operation": {
+          "kind": "submit-poll-fetch/1",
+          "wall_clock_seconds": 300
+        },
+        "output_slots": [
+          {
+            "media_types": [
+              "image/png"
+            ],
+            "slot": "intent-sig-image-1"
+          }
+        ],
+        "prior_receipt": null,
+        "request": {
+          "body": {
+            "height": 1024,
+            "num_images": 1,
+            "output_format": "png",
+            "prompt": "A small fictional fox reading under a tree, watercolour",
+            "reference_images": [
+              {
+                "data_b64": "iVBORw0KGgpGQUtFLVJFRi0x",
+                "media_type": "image/png",
+                "sha256": "sha256:7b124fdf79b0e3e372fe353a41368bee2d28531f96c2b80e754dd91578c8c651"
+              }
+            ],
+            "seed": 7,
+            "width": 1024
+          },
+          "media_type": "application/json",
+          "sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+        },
+        "signature": {
+          "alg": "ed25519",
+          "key_id": "SHA256:L/rg8WyRSduK2/sVN3mg153dXDl1iMGb4up9BtPTL38",
+          "value": "C2a/W2tBDx1sUaVq8ttaZEFBvbTgloJX7l67G3XFt/5MNC4LrFzQiuoIWwQL+gB/DmEAOGEuAJNKiccpFxW3DA=="
+        }
+      },
+      "verify": "ed25519"
+    },
+    {
+      "digest": "sha256:49e4d7d605529b0ae364d7166e1db767d1a57a4288ad74c2e34e20ea651ca9bc",
+      "expect": "invalid",
+      "key": "gate",
+      "name": "launch-rogue",
+      "record": {
+        "attempt_id": "att-sig",
+        "declared": {
+          "unit": "image",
+          "worst_case_units": 1
+        },
+        "endpoint": {
+          "origin": "https://api.bfl.ai",
+          "path": "/v1/flux-3.1-quality"
+        },
+        "envelope": {
+          "id": "renv-test-0001",
+          "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+        },
+        "format": "render-launch/1",
+        "generator": {
+          "model": "flux-3.1-quality",
+          "pack": "flux-3-1",
+          "pack_sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+        },
+        "intent_id": "intent-sig",
+        "issued_at": "2026-12-09T10:00:00Z",
+        "medium": {
+          "name": "illustration",
+          "sha256": "sha256:08e768c72c1660b74c6dd788e151a1b8dbe88ad136cdad960964517bd6aca070",
+          "spec_sha256": "sha256:ad8b9731a41f4dc7254c98e9d2988ad456edd8108823c8fdfecc921af981f234"
+        },
+        "operation": {
+          "kind": "submit-poll-fetch/1",
+          "wall_clock_seconds": 300
+        },
+        "output_slots": [
+          {
+            "media_types": [
+              "image/png"
+            ],
+            "slot": "intent-sig-image-1"
+          }
+        ],
+        "prior_receipt": {
+          "sequence": 1,
+          "sha256": "sha256:51bf0e812082376ac4a63ac32a9abee1191e86efacb1d3447da6a3d401b52cf5"
+        },
+        "request": {
+          "body": {
+            "height": 1024,
+            "num_images": 1,
+            "output_format": "png",
+            "prompt": "A small fictional fox reading under a tree, watercolour",
+            "reference_images": [
+              {
+                "data_b64": "iVBORw0KGgpGQUtFLVJFRi0x",
+                "media_type": "image/png",
+                "sha256": "sha256:7b124fdf79b0e3e372fe353a41368bee2d28531f96c2b80e754dd91578c8c651"
+              }
+            ],
+            "seed": 7,
+            "width": 1024
+          },
+          "media_type": "application/json",
+          "sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+        },
+        "signature": {
+          "alg": "ed25519",
+          "key_id": "SHA256:xVrYmIMo+6TYLbY4m9SPAPytfi2mMLJIXL1Qo8VSx7A",
+          "value": "26pkM+ZBvol5bQcgBozV2YLOVobzS2TiYQyYmAsyaTCdtm9nh+j68uV7pEFVZA30bczGyEkrM9QZVYay6SI9BA=="
+        }
+      },
+      "verify": "ed25519"
+    },
+    {
+      "digest": "sha256:51bf0e812082376ac4a63ac32a9abee1191e86efacb1d3447da6a3d401b52cf5",
+      "expect": "valid",
+      "key": "broker",
+      "name": "receipt-broker",
+      "record": {
+        "attempt_id": "att-sig",
+        "broker_version": "0.0.0-draft3",
+        "code": "PROVIDER_NO_ANSWER",
+        "cost": null,
+        "cumulative": {
+          "calls": 1,
+          "reserved_open": 1,
+          "settled": 0
+        },
+        "delivery": null,
+        "envelope": {
+          "id": "renv-test-0001",
+          "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+        },
+        "envelope_state": "open",
+        "format": "render-receipt/1",
+        "intent_id": "intent-sig",
+        "key_label": "flux-prepaid-test",
+        "kind": "attempt",
+        "model": "flux-3.1-quality",
+        "output_slots": [
+          "intent-sig-image-1"
+        ],
+        "outputs": [],
+        "owner_record_sha256": null,
+        "packs": {
+          "generator": {
+            "name": "flux-3-1",
+            "sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+          },
+          "medium": {
+            "name": "illustration",
+            "sha256": "sha256:08e768c72c1660b74c6dd788e151a1b8dbe88ad136cdad960964517bd6aca070",
+            "spec_sha256": "sha256:ad8b9731a41f4dc7254c98e9d2988ad456edd8108823c8fdfecc921af981f234"
+          }
+        },
+        "previous_sha256": null,
+        "provider": {
+          "http_status": null,
+          "job_ref": null
+        },
+        "request": {
+          "declared_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770",
+          "launch_sha256": "sha256:c926112a7f4a946d9df7ecb92bd9bfa2758ee8c39153ecd38497e13da5e9ec50",
+          "sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+        },
+        "sequence": 1,
+        "signature": {
+          "alg": "ed25519",
+          "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+          "value": "vZx1cGcjm+S7pEikIqjBT11TyVrhi1UI3bpfYSLZCLu3KoOjG2wbKE+O3+7nMyIe82C6nU13kjM7040USKdyAw=="
+        },
+        "status": "uncertain",
+        "stop_detail": null,
+        "terms": {
+          "declared_on": "2026-12-08",
+          "plan_tier": "prepaid-credits",
+          "source": "owner-declared",
+          "url": "https://bfl.ai/legal/flux-api-service-terms"
+        },
+        "time": "2026-12-09T10:00:00Z",
+        "units": {
+          "declared": 1,
+          "derived": 1,
+          "overrun": 0,
+          "reserved": 1,
+          "settled": 0,
+          "unit": "image"
+        },
+        "usage": {
+          "readings": [],
+          "source": "derived"
+        }
+      },
+      "verify": "ed25519"
+    },
+    {
+      "digest": "sha256:b3a7e98532e988c24604a42301e02d0b4316672a5f9a54ed16030ded1fd4c8c8",
+      "expect": "invalid",
+      "key": "broker",
+      "name": "receipt-forged",
+      "record": {
+        "attempt_id": "att-sig",
+        "broker_version": "0.0.0-draft3",
+        "code": "PROVIDER_NO_ANSWER",
+        "cost": null,
+        "cumulative": {
+          "calls": 1,
+          "reserved_open": 1,
+          "settled": 0
+        },
+        "delivery": null,
+        "envelope": {
+          "id": "renv-test-0001",
+          "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+        },
+        "envelope_state": "open",
+        "format": "render-receipt/1",
+        "intent_id": "intent-sig",
+        "key_label": "flux-prepaid-test",
+        "kind": "attempt",
+        "model": "flux-3.1-quality",
+        "output_slots": [
+          "intent-sig-image-1"
+        ],
+        "outputs": [],
+        "owner_record_sha256": null,
+        "packs": {
+          "generator": {
+            "name": "flux-3-1",
+            "sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+          },
+          "medium": {
+            "name": "illustration",
+            "sha256": "sha256:08e768c72c1660b74c6dd788e151a1b8dbe88ad136cdad960964517bd6aca070",
+            "spec_sha256": "sha256:ad8b9731a41f4dc7254c98e9d2988ad456edd8108823c8fdfecc921af981f234"
+          }
+        },
+        "previous_sha256": null,
+        "provider": {
+          "http_status": null,
+          "job_ref": null
+        },
+        "request": {
+          "declared_sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770",
+          "launch_sha256": "sha256:c926112a7f4a946d9df7ecb92bd9bfa2758ee8c39153ecd38497e13da5e9ec50",
+          "sha256": "sha256:262996c5268d6c7aa77c0aeafe9f071606d91e587c6732faa626cd35759a3770"
+        },
+        "sequence": 1,
+        "signature": {
+          "alg": "ed25519",
+          "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+          "value": "vZx1cGcjm+S7pEikIqjBT11TyVrhi1UI3bpfYSLZCLu3KoOjG2wbKE+O3+7nMyIe82C6nU13kjM7040USKdyAw=="
+        },
+        "status": "uncertain",
+        "stop_detail": null,
+        "terms": {
+          "declared_on": "2026-12-08",
+          "plan_tier": "prepaid-credits",
+          "source": "owner-declared",
+          "url": "https://bfl.ai/legal/flux-api-service-terms"
+        },
+        "time": "2026-12-09T10:00:00Z",
+        "units": {
+          "declared": 1,
+          "derived": 1,
+          "overrun": 0,
+          "reserved": 0,
+          "settled": 0,
+          "unit": "image"
+        },
+        "usage": {
+          "readings": [],
+          "source": "derived"
+        }
+      },
+      "verify": "ed25519"
+    },
+    {
+      "digest": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d",
+      "expect": "valid",
+      "name": "envelope-owner",
+      "namespace": "render-envelope",
+      "record": {
+        "bounds": {
+          "max_images_per_call": 4,
+          "max_mp_tier": 2,
+          "max_reference_images": 4,
+          "output_formats": [
+            "jpeg",
+            "png"
+          ]
+        },
+        "broker_key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+        "caps": {
+          "aggregate_units": 8,
+          "max_calls": 10,
+          "per_call_units": 4
+        },
+        "ceiling": {
+          "kind": "prepaid-balance"
+        },
+        "credential": {
+          "kind": "api-key",
+          "label": "flux-prepaid-test",
+          "prepaid": {
+            "auto_top_up": false,
+            "declared": true,
+            "source": "owner-declared"
+          }
+        },
+        "estimate": {
+          "as_of": "2026-12-08",
+          "currency": "USD",
+          "estimate_only": true,
+          "per_unit": "0.030"
+        },
+        "expires_at": "2026-12-15T00:00:00Z",
+        "format": "render-envelope/1",
+        "gate_key": {
+          "alg": "ed25519",
+          "key_id": "SHA256:L/rg8WyRSduK2/sVN3mg153dXDl1iMGb4up9BtPTL38",
+          "public": "xk1WGrUDbHQMqGmZJ86DIjV9YJe5wGYJRJiSS//LCBQ="
+        },
+        "generator": {
+          "model": "flux-3.1-quality",
+          "operation": "submit-poll-fetch/1",
+          "pack": "flux-3-1",
+          "pack_sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+        },
+        "hosts": {
+          "download": [
+            "download-1.test.invalid"
+          ],
+          "poll": [
+            "api.bfl.ai"
+          ],
+          "submit": [
+            "api.bfl.ai"
+          ]
+        },
+        "id": "renv-test-0001",
+        "issued_at": "2026-12-08T09:00:00Z",
+        "not_before": "2026-12-08T00:00:00Z",
+        "predecessor": null,
+        "purpose": "ordinary",
+        "signature": {
+          "alg": "sshsig",
+          "key_id": "SHA256:uHQeZTo2SMtxspZlYxzz04emuufDTsan4aG7KJwYbv0",
+          "namespace": "render-envelope",
+          "principal": "owner@test.invalid",
+          "value": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgLAPzJ8e8fRRaEz79xOm4++fQfU\npmZsxUq3Q3plXABPYAAAAPcmVuZGVyLWVudmVsb3BlAAAAAAAAAAZzaGE1MTIAAABTAAAA\nC3NzaC1lZDI1NTE5AAAAQFXSX5yr1FwksygJLIM2N5qxjTfgXyoL3XPKYiJZp3M9L5Q66z\nJpBx+l2YHetBK03RPD7mw0PKWkVmonrSLrXAE=\n-----END SSH SIGNATURE-----\n"
+        },
+        "unit": "image",
+        "work_item": "work-item-0001"
+      },
+      "ssh_keygen": {
+        "expect_exit_zero": true,
+        "principal": "owner@test.invalid",
+        "signed_bytes_hex": "7b22626f756e6473223a7b226d61785f696d616765735f7065725f63616c6c223a342c226d61785f6d705f74696572223a322c226d61785f7265666572656e63655f696d61676573223a342c226f75747075745f666f726d617473223a5b226a706567222c22706e67225d7d2c2262726f6b65725f6b65795f6964223a225348413235363a72574e72736c4b70795837706b75787a304346386e6a426f5951307746344e672b5145624368397a673841222c2263617073223a7b226167677265676174655f756e697473223a382c226d61785f63616c6c73223a31302c227065725f63616c6c5f756e697473223a347d2c226365696c696e67223a7b226b696e64223a22707265706169642d62616c616e6365227d2c2263726564656e7469616c223a7b226b696e64223a226170692d6b6579222c226c6162656c223a22666c75782d707265706169642d74657374222c2270726570616964223a7b226175746f5f746f705f7570223a66616c73652c226465636c61726564223a747275652c22736f75726365223a226f776e65722d6465636c61726564227d7d2c22657374696d617465223a7b2261735f6f66223a22323032362d31322d3038222c2263757272656e6379223a22555344222c22657374696d6174655f6f6e6c79223a747275652c227065725f756e6974223a22302e303330227d2c22657870697265735f6174223a22323032362d31322d31355430303a30303a30305a222c22666f726d6174223a2272656e6465722d656e76656c6f70652f31222c22676174655f6b6579223a7b22616c67223a2265643235353139222c226b65795f6964223a225348413235363a4c2f7267385779525364754b322f73564e336d673135336458446c31694d476234757039427450544c3338222c227075626c6963223a22786b3157477255446248514d71476d5a4a383644496a5639594a65357747594a524a6953532f2f4c4342513d227d2c2267656e657261746f72223a7b226d6f64656c223a22666c75782d332e312d7175616c697479222c226f7065726174696f6e223a227375626d69742d706f6c6c2d66657463682f31222c227061636b223a22666c75782d332d31222c227061636b5f736861323536223a227368613235363a39353661353963346335363334626266616538363633373936366461373837326639613837663730336138313332353633653538613337633065313231333236227d2c22686f737473223a7b22646f776e6c6f6164223a5b22646f776e6c6f61642d312e746573742e696e76616c6964225d2c22706f6c6c223a5b226170692e62666c2e6169225d2c227375626d6974223a5b226170692e62666c2e6169225d7d2c226964223a2272656e762d746573742d30303031222c226973737565645f6174223a22323032362d31322d30385430393a30303a30305a222c226e6f745f6265666f7265223a22323032362d31322d30385430303a30303a30305a222c227072656465636573736f72223a6e756c6c2c22707572706f7365223a226f7264696e617279222c22756e6974223a22696d616765222c22776f726b5f6974656d223a22776f726b2d6974656d2d30303031227d"
+      },
+      "verify": "sshsig"
+    },
+    {
+      "digest": "sha256:205f3c6b32b2bd91a1a7a54b6e2be3d3799bcb53dbccb0e0b0767e5724c3f2f6",
+      "expect": "OWNER_SIGNATURE",
+      "name": "envelope-tampered",
+      "namespace": "render-envelope",
+      "record": {
+        "bounds": {
+          "max_images_per_call": 4,
+          "max_mp_tier": 2,
+          "max_reference_images": 4,
+          "output_formats": [
+            "jpeg",
+            "png"
+          ]
+        },
+        "broker_key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+        "caps": {
+          "aggregate_units": 800,
+          "max_calls": 10,
+          "per_call_units": 4
+        },
+        "ceiling": {
+          "kind": "prepaid-balance"
+        },
+        "credential": {
+          "kind": "api-key",
+          "label": "flux-prepaid-test",
+          "prepaid": {
+            "auto_top_up": false,
+            "declared": true,
+            "source": "owner-declared"
+          }
+        },
+        "estimate": {
+          "as_of": "2026-12-08",
+          "currency": "USD",
+          "estimate_only": true,
+          "per_unit": "0.030"
+        },
+        "expires_at": "2026-12-15T00:00:00Z",
+        "format": "render-envelope/1",
+        "gate_key": {
+          "alg": "ed25519",
+          "key_id": "SHA256:L/rg8WyRSduK2/sVN3mg153dXDl1iMGb4up9BtPTL38",
+          "public": "xk1WGrUDbHQMqGmZJ86DIjV9YJe5wGYJRJiSS//LCBQ="
+        },
+        "generator": {
+          "model": "flux-3.1-quality",
+          "operation": "submit-poll-fetch/1",
+          "pack": "flux-3-1",
+          "pack_sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+        },
+        "hosts": {
+          "download": [
+            "download-1.test.invalid"
+          ],
+          "poll": [
+            "api.bfl.ai"
+          ],
+          "submit": [
+            "api.bfl.ai"
+          ]
+        },
+        "id": "renv-test-0001",
+        "issued_at": "2026-12-08T09:00:00Z",
+        "not_before": "2026-12-08T00:00:00Z",
+        "predecessor": null,
+        "purpose": "ordinary",
+        "signature": {
+          "alg": "sshsig",
+          "key_id": "SHA256:uHQeZTo2SMtxspZlYxzz04emuufDTsan4aG7KJwYbv0",
+          "namespace": "render-envelope",
+          "principal": "owner@test.invalid",
+          "value": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgLAPzJ8e8fRRaEz79xOm4++fQfU\npmZsxUq3Q3plXABPYAAAAPcmVuZGVyLWVudmVsb3BlAAAAAAAAAAZzaGE1MTIAAABTAAAA\nC3NzaC1lZDI1NTE5AAAAQFXSX5yr1FwksygJLIM2N5qxjTfgXyoL3XPKYiJZp3M9L5Q66z\nJpBx+l2YHetBK03RPD7mw0PKWkVmonrSLrXAE=\n-----END SSH SIGNATURE-----\n"
+        },
+        "unit": "image",
+        "work_item": "work-item-0001"
+      },
+      "ssh_keygen": {
+        "expect_exit_zero": false,
+        "principal": "owner@test.invalid",
+        "signed_bytes_hex": "7b22626f756e6473223a7b226d61785f696d616765735f7065725f63616c6c223a342c226d61785f6d705f74696572223a322c226d61785f7265666572656e63655f696d61676573223a342c226f75747075745f666f726d617473223a5b226a706567222c22706e67225d7d2c2262726f6b65725f6b65795f6964223a225348413235363a72574e72736c4b70795837706b75787a304346386e6a426f5951307746344e672b5145624368397a673841222c2263617073223a7b226167677265676174655f756e697473223a3830302c226d61785f63616c6c73223a31302c227065725f63616c6c5f756e697473223a347d2c226365696c696e67223a7b226b696e64223a22707265706169642d62616c616e6365227d2c2263726564656e7469616c223a7b226b696e64223a226170692d6b6579222c226c6162656c223a22666c75782d707265706169642d74657374222c2270726570616964223a7b226175746f5f746f705f7570223a66616c73652c226465636c61726564223a747275652c22736f75726365223a226f776e65722d6465636c61726564227d7d2c22657374696d617465223a7b2261735f6f66223a22323032362d31322d3038222c2263757272656e6379223a22555344222c22657374696d6174655f6f6e6c79223a747275652c227065725f756e6974223a22302e303330227d2c22657870697265735f6174223a22323032362d31322d31355430303a30303a30305a222c22666f726d6174223a2272656e6465722d656e76656c6f70652f31222c22676174655f6b6579223a7b22616c67223a2265643235353139222c226b65795f6964223a225348413235363a4c2f7267385779525364754b322f73564e336d673135336458446c31694d476234757039427450544c3338222c227075626c6963223a22786b3157477255446248514d71476d5a4a383644496a5639594a65357747594a524a6953532f2f4c4342513d227d2c2267656e657261746f72223a7b226d6f64656c223a22666c75782d332e312d7175616c697479222c226f7065726174696f6e223a227375626d69742d706f6c6c2d66657463682f31222c227061636b223a22666c75782d332d31222c227061636b5f736861323536223a227368613235363a39353661353963346335363334626266616538363633373936366461373837326639613837663730336138313332353633653538613337633065313231333236227d2c22686f737473223a7b22646f776e6c6f6164223a5b22646f776e6c6f61642d312e746573742e696e76616c6964225d2c22706f6c6c223a5b226170692e62666c2e6169225d2c227375626d6974223a5b226170692e62666c2e6169225d7d2c226964223a2272656e762d746573742d30303031222c226973737565645f6174223a22323032362d31322d30385430393a30303a30305a222c226e6f745f6265666f7265223a22323032362d31322d30385430303a30303a30305a222c227072656465636573736f72223a6e756c6c2c22707572706f7365223a226f7264696e617279222c22756e6974223a22696d616765222c22776f726b5f6974656d223a22776f726b2d6974656d2d30303031227d"
+      },
+      "verify": "sshsig"
+    },
+    {
+      "digest": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d",
+      "expect": "OWNER_NAMESPACE",
+      "name": "envelope-wrong-namespace",
+      "namespace": "render-envelope",
+      "record": {
+        "bounds": {
+          "max_images_per_call": 4,
+          "max_mp_tier": 2,
+          "max_reference_images": 4,
+          "output_formats": [
+            "jpeg",
+            "png"
+          ]
+        },
+        "broker_key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+        "caps": {
+          "aggregate_units": 8,
+          "max_calls": 10,
+          "per_call_units": 4
+        },
+        "ceiling": {
+          "kind": "prepaid-balance"
+        },
+        "credential": {
+          "kind": "api-key",
+          "label": "flux-prepaid-test",
+          "prepaid": {
+            "auto_top_up": false,
+            "declared": true,
+            "source": "owner-declared"
+          }
+        },
+        "estimate": {
+          "as_of": "2026-12-08",
+          "currency": "USD",
+          "estimate_only": true,
+          "per_unit": "0.030"
+        },
+        "expires_at": "2026-12-15T00:00:00Z",
+        "format": "render-envelope/1",
+        "gate_key": {
+          "alg": "ed25519",
+          "key_id": "SHA256:L/rg8WyRSduK2/sVN3mg153dXDl1iMGb4up9BtPTL38",
+          "public": "xk1WGrUDbHQMqGmZJ86DIjV9YJe5wGYJRJiSS//LCBQ="
+        },
+        "generator": {
+          "model": "flux-3.1-quality",
+          "operation": "submit-poll-fetch/1",
+          "pack": "flux-3-1",
+          "pack_sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+        },
+        "hosts": {
+          "download": [
+            "download-1.test.invalid"
+          ],
+          "poll": [
+            "api.bfl.ai"
+          ],
+          "submit": [
+            "api.bfl.ai"
+          ]
+        },
+        "id": "renv-test-0001",
+        "issued_at": "2026-12-08T09:00:00Z",
+        "not_before": "2026-12-08T00:00:00Z",
+        "predecessor": null,
+        "purpose": "ordinary",
+        "signature": {
+          "alg": "sshsig",
+          "key_id": "SHA256:uHQeZTo2SMtxspZlYxzz04emuufDTsan4aG7KJwYbv0",
+          "namespace": "render-envelope",
+          "principal": "owner@test.invalid",
+          "value": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgLAPzJ8e8fRRaEz79xOm4++fQfU\npmZsxUq3Q3plXABPYAAAAEZmlsZQAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUx\nOQAAAEAYSemojfipuSnYqauUewQt5Gac6JdrLPvTj8cL27YKBiXCVqBc/xrrzbbRFb0Vff\ndw173HDnP1y15MkxmngxgH\n-----END SSH SIGNATURE-----\n"
+        },
+        "unit": "image",
+        "work_item": "work-item-0001"
+      },
+      "ssh_keygen": {
+        "expect_exit_zero": false,
+        "principal": "owner@test.invalid",
+        "signed_bytes_hex": "7b22626f756e6473223a7b226d61785f696d616765735f7065725f63616c6c223a342c226d61785f6d705f74696572223a322c226d61785f7265666572656e63655f696d61676573223a342c226f75747075745f666f726d617473223a5b226a706567222c22706e67225d7d2c2262726f6b65725f6b65795f6964223a225348413235363a72574e72736c4b70795837706b75787a304346386e6a426f5951307746344e672b5145624368397a673841222c2263617073223a7b226167677265676174655f756e697473223a382c226d61785f63616c6c73223a31302c227065725f63616c6c5f756e697473223a347d2c226365696c696e67223a7b226b696e64223a22707265706169642d62616c616e6365227d2c2263726564656e7469616c223a7b226b696e64223a226170692d6b6579222c226c6162656c223a22666c75782d707265706169642d74657374222c2270726570616964223a7b226175746f5f746f705f7570223a66616c73652c226465636c61726564223a747275652c22736f75726365223a226f776e65722d6465636c61726564227d7d2c22657374696d617465223a7b2261735f6f66223a22323032362d31322d3038222c2263757272656e6379223a22555344222c22657374696d6174655f6f6e6c79223a747275652c227065725f756e6974223a22302e303330227d2c22657870697265735f6174223a22323032362d31322d31355430303a30303a30305a222c22666f726d6174223a2272656e6465722d656e76656c6f70652f31222c22676174655f6b6579223a7b22616c67223a2265643235353139222c226b65795f6964223a225348413235363a4c2f7267385779525364754b322f73564e336d673135336458446c31694d476234757039427450544c3338222c227075626c6963223a22786b3157477255446248514d71476d5a4a383644496a5639594a65357747594a524a6953532f2f4c4342513d227d2c2267656e657261746f72223a7b226d6f64656c223a22666c75782d332e312d7175616c697479222c226f7065726174696f6e223a227375626d69742d706f6c6c2d66657463682f31222c227061636b223a22666c75782d332d31222c227061636b5f736861323536223a227368613235363a39353661353963346335363334626266616538363633373936366461373837326639613837663730336138313332353633653538613337633065313231333236227d2c22686f737473223a7b22646f776e6c6f6164223a5b22646f776e6c6f61642d312e746573742e696e76616c6964225d2c22706f6c6c223a5b226170692e62666c2e6169225d2c227375626d6974223a5b226170692e62666c2e6169225d7d2c226964223a2272656e762d746573742d30303031222c226973737565645f6174223a22323032362d31322d30385430393a30303a30305a222c226e6f745f6265666f7265223a22323032362d31322d30385430303a30303a30305a222c227072656465636573736f72223a6e756c6c2c22707572706f7365223a226f7264696e617279222c22756e6974223a22696d616765222c22776f726b5f6974656d223a22776f726b2d6974656d2d30303031227d"
+      },
+      "verify": "sshsig"
+    },
+    {
+      "digest": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d",
+      "expect": "OWNER_PRINCIPAL",
+      "name": "envelope-wrong-principal",
+      "namespace": "render-envelope",
+      "record": {
+        "bounds": {
+          "max_images_per_call": 4,
+          "max_mp_tier": 2,
+          "max_reference_images": 4,
+          "output_formats": [
+            "jpeg",
+            "png"
+          ]
+        },
+        "broker_key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+        "caps": {
+          "aggregate_units": 8,
+          "max_calls": 10,
+          "per_call_units": 4
+        },
+        "ceiling": {
+          "kind": "prepaid-balance"
+        },
+        "credential": {
+          "kind": "api-key",
+          "label": "flux-prepaid-test",
+          "prepaid": {
+            "auto_top_up": false,
+            "declared": true,
+            "source": "owner-declared"
+          }
+        },
+        "estimate": {
+          "as_of": "2026-12-08",
+          "currency": "USD",
+          "estimate_only": true,
+          "per_unit": "0.030"
+        },
+        "expires_at": "2026-12-15T00:00:00Z",
+        "format": "render-envelope/1",
+        "gate_key": {
+          "alg": "ed25519",
+          "key_id": "SHA256:L/rg8WyRSduK2/sVN3mg153dXDl1iMGb4up9BtPTL38",
+          "public": "xk1WGrUDbHQMqGmZJ86DIjV9YJe5wGYJRJiSS//LCBQ="
+        },
+        "generator": {
+          "model": "flux-3.1-quality",
+          "operation": "submit-poll-fetch/1",
+          "pack": "flux-3-1",
+          "pack_sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+        },
+        "hosts": {
+          "download": [
+            "download-1.test.invalid"
+          ],
+          "poll": [
+            "api.bfl.ai"
+          ],
+          "submit": [
+            "api.bfl.ai"
+          ]
+        },
+        "id": "renv-test-0001",
+        "issued_at": "2026-12-08T09:00:00Z",
+        "not_before": "2026-12-08T00:00:00Z",
+        "predecessor": null,
+        "purpose": "ordinary",
+        "signature": {
+          "alg": "sshsig",
+          "key_id": "SHA256:uHQeZTo2SMtxspZlYxzz04emuufDTsan4aG7KJwYbv0",
+          "namespace": "render-envelope",
+          "principal": "someone@test.invalid",
+          "value": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgLAPzJ8e8fRRaEz79xOm4++fQfU\npmZsxUq3Q3plXABPYAAAAPcmVuZGVyLWVudmVsb3BlAAAAAAAAAAZzaGE1MTIAAABTAAAA\nC3NzaC1lZDI1NTE5AAAAQFXSX5yr1FwksygJLIM2N5qxjTfgXyoL3XPKYiJZp3M9L5Q66z\nJpBx+l2YHetBK03RPD7mw0PKWkVmonrSLrXAE=\n-----END SSH SIGNATURE-----\n"
+        },
+        "unit": "image",
+        "work_item": "work-item-0001"
+      },
+      "ssh_keygen": {
+        "expect_exit_zero": false,
+        "principal": "someone@test.invalid",
+        "signed_bytes_hex": "7b22626f756e6473223a7b226d61785f696d616765735f7065725f63616c6c223a342c226d61785f6d705f74696572223a322c226d61785f7265666572656e63655f696d61676573223a342c226f75747075745f666f726d617473223a5b226a706567222c22706e67225d7d2c2262726f6b65725f6b65795f6964223a225348413235363a72574e72736c4b70795837706b75787a304346386e6a426f5951307746344e672b5145624368397a673841222c2263617073223a7b226167677265676174655f756e697473223a382c226d61785f63616c6c73223a31302c227065725f63616c6c5f756e697473223a347d2c226365696c696e67223a7b226b696e64223a22707265706169642d62616c616e6365227d2c2263726564656e7469616c223a7b226b696e64223a226170692d6b6579222c226c6162656c223a22666c75782d707265706169642d74657374222c2270726570616964223a7b226175746f5f746f705f7570223a66616c73652c226465636c61726564223a747275652c22736f75726365223a226f776e65722d6465636c61726564227d7d2c22657374696d617465223a7b2261735f6f66223a22323032362d31322d3038222c2263757272656e6379223a22555344222c22657374696d6174655f6f6e6c79223a747275652c227065725f756e6974223a22302e303330227d2c22657870697265735f6174223a22323032362d31322d31355430303a30303a30305a222c22666f726d6174223a2272656e6465722d656e76656c6f70652f31222c22676174655f6b6579223a7b22616c67223a2265643235353139222c226b65795f6964223a225348413235363a4c2f7267385779525364754b322f73564e336d673135336458446c31694d476234757039427450544c3338222c227075626c6963223a22786b3157477255446248514d71476d5a4a383644496a5639594a65357747594a524a6953532f2f4c4342513d227d2c2267656e657261746f72223a7b226d6f64656c223a22666c75782d332e312d7175616c697479222c226f7065726174696f6e223a227375626d69742d706f6c6c2d66657463682f31222c227061636b223a22666c75782d332d31222c227061636b5f736861323536223a227368613235363a39353661353963346335363334626266616538363633373936366461373837326639613837663730336138313332353633653538613337633065313231333236227d2c22686f737473223a7b22646f776e6c6f6164223a5b22646f776e6c6f61642d312e746573742e696e76616c6964225d2c22706f6c6c223a5b226170692e62666c2e6169225d2c227375626d6974223a5b226170692e62666c2e6169225d7d2c226964223a2272656e762d746573742d30303031222c226973737565645f6174223a22323032362d31322d30385430393a30303a30305a222c226e6f745f6265666f7265223a22323032362d31322d30385430303a30303a30305a222c227072656465636573736f72223a6e756c6c2c22707572706f7365223a226f7264696e617279222c22756e6974223a22696d616765222c22776f726b5f6974656d223a22776f726b2d6974656d2d30303031227d"
+      },
+      "verify": "sshsig"
+    },
+    {
+      "digest": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d",
+      "expect": "OWNER_KEY",
+      "name": "envelope-rogue-key",
+      "namespace": "render-envelope",
+      "record": {
+        "bounds": {
+          "max_images_per_call": 4,
+          "max_mp_tier": 2,
+          "max_reference_images": 4,
+          "output_formats": [
+            "jpeg",
+            "png"
+          ]
+        },
+        "broker_key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+        "caps": {
+          "aggregate_units": 8,
+          "max_calls": 10,
+          "per_call_units": 4
+        },
+        "ceiling": {
+          "kind": "prepaid-balance"
+        },
+        "credential": {
+          "kind": "api-key",
+          "label": "flux-prepaid-test",
+          "prepaid": {
+            "auto_top_up": false,
+            "declared": true,
+            "source": "owner-declared"
+          }
+        },
+        "estimate": {
+          "as_of": "2026-12-08",
+          "currency": "USD",
+          "estimate_only": true,
+          "per_unit": "0.030"
+        },
+        "expires_at": "2026-12-15T00:00:00Z",
+        "format": "render-envelope/1",
+        "gate_key": {
+          "alg": "ed25519",
+          "key_id": "SHA256:L/rg8WyRSduK2/sVN3mg153dXDl1iMGb4up9BtPTL38",
+          "public": "xk1WGrUDbHQMqGmZJ86DIjV9YJe5wGYJRJiSS//LCBQ="
+        },
+        "generator": {
+          "model": "flux-3.1-quality",
+          "operation": "submit-poll-fetch/1",
+          "pack": "flux-3-1",
+          "pack_sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+        },
+        "hosts": {
+          "download": [
+            "download-1.test.invalid"
+          ],
+          "poll": [
+            "api.bfl.ai"
+          ],
+          "submit": [
+            "api.bfl.ai"
+          ]
+        },
+        "id": "renv-test-0001",
+        "issued_at": "2026-12-08T09:00:00Z",
+        "not_before": "2026-12-08T00:00:00Z",
+        "predecessor": null,
+        "purpose": "ordinary",
+        "signature": {
+          "alg": "sshsig",
+          "key_id": "SHA256:xVrYmIMo+6TYLbY4m9SPAPytfi2mMLJIXL1Qo8VSx7A",
+          "namespace": "render-envelope",
+          "principal": "owner@test.invalid",
+          "value": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgRCN5BWpsmhZGa2r3KMFRrjk8EG\nzxZkw3z4obtMiIFA4AAAAPcmVuZGVyLWVudmVsb3BlAAAAAAAAAAZzaGE1MTIAAABTAAAA\nC3NzaC1lZDI1NTE5AAAAQKNGjKad33JUifHE3Fn/FtzTCiIBWOURv4fp05Pd9Rj4BBCf7n\nLnQ7yBtZQFWzddlYL+d9EDOV2IcCPSWvFXwAU=\n-----END SSH SIGNATURE-----\n"
+        },
+        "unit": "image",
+        "work_item": "work-item-0001"
+      },
+      "ssh_keygen": {
+        "expect_exit_zero": false,
+        "principal": "owner@test.invalid",
+        "signed_bytes_hex": "7b22626f756e6473223a7b226d61785f696d616765735f7065725f63616c6c223a342c226d61785f6d705f74696572223a322c226d61785f7265666572656e63655f696d61676573223a342c226f75747075745f666f726d617473223a5b226a706567222c22706e67225d7d2c2262726f6b65725f6b65795f6964223a225348413235363a72574e72736c4b70795837706b75787a304346386e6a426f5951307746344e672b5145624368397a673841222c2263617073223a7b226167677265676174655f756e697473223a382c226d61785f63616c6c73223a31302c227065725f63616c6c5f756e697473223a347d2c226365696c696e67223a7b226b696e64223a22707265706169642d62616c616e6365227d2c2263726564656e7469616c223a7b226b696e64223a226170692d6b6579222c226c6162656c223a22666c75782d707265706169642d74657374222c2270726570616964223a7b226175746f5f746f705f7570223a66616c73652c226465636c61726564223a747275652c22736f75726365223a226f776e65722d6465636c61726564227d7d2c22657374696d617465223a7b2261735f6f66223a22323032362d31322d3038222c2263757272656e6379223a22555344222c22657374696d6174655f6f6e6c79223a747275652c227065725f756e6974223a22302e303330227d2c22657870697265735f6174223a22323032362d31322d31355430303a30303a30305a222c22666f726d6174223a2272656e6465722d656e76656c6f70652f31222c22676174655f6b6579223a7b22616c67223a2265643235353139222c226b65795f6964223a225348413235363a4c2f7267385779525364754b322f73564e336d673135336458446c31694d476234757039427450544c3338222c227075626c6963223a22786b3157477255446248514d71476d5a4a383644496a5639594a65357747594a524a6953532f2f4c4342513d227d2c2267656e657261746f72223a7b226d6f64656c223a22666c75782d332e312d7175616c697479222c226f7065726174696f6e223a227375626d69742d706f6c6c2d66657463682f31222c227061636b223a22666c75782d332d31222c227061636b5f736861323536223a227368613235363a39353661353963346335363334626266616538363633373936366461373837326639613837663730336138313332353633653538613337633065313231333236227d2c22686f737473223a7b22646f776e6c6f6164223a5b22646f776e6c6f61642d312e746573742e696e76616c6964225d2c22706f6c6c223a5b226170692e62666c2e6169225d2c227375626d6974223a5b226170692e62666c2e6169225d7d2c226964223a2272656e762d746573742d30303031222c226973737565645f6174223a22323032362d31322d30385430393a30303a30305a222c226e6f745f6265666f7265223a22323032362d31322d30385430303a30303a30305a222c227072656465636573736f72223a6e756c6c2c22707572706f7365223a226f7264696e617279222c22756e6974223a22696d616765222c22776f726b5f6974656d223a22776f726b2d6974656d2d30303031227d"
+      },
+      "verify": "sshsig"
+    },
+    {
+      "digest": "sha256:ce36b6dcff77c56547d671b6102c24b704c38c9878cf27d3ef1236ee249e2c94",
+      "expect": "valid",
+      "name": "reconcile-owner",
+      "namespace": "render-reconcile",
+      "record": {
+        "attempt": {
+          "attempt_id": "att-sig",
+          "prior_receipt": {
+            "sequence": 1,
+            "sha256": "sha256:51bf0e812082376ac4a63ac32a9abee1191e86efacb1d3447da6a3d401b52cf5"
+          }
+        },
+        "decision": {
+          "charged_units": 1,
+          "reopen_stop": null,
+          "repeat_intent": false
+        },
+        "envelope": {
+          "id": "renv-test-0001",
+          "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+        },
+        "evidence": {
+          "kind": "provider-statement",
+          "reference": "statement 2026-12 line 14",
+          "sha256": "sha256:9b3c5294671c474c19402900812b9afced894b98a56da8f2ceae0f95c2a94d0a"
+        },
+        "format": "render-reconcile/1",
+        "head": {
+          "sequence": 1,
+          "sha256": "sha256:51bf0e812082376ac4a63ac32a9abee1191e86efacb1d3447da6a3d401b52cf5"
+        },
+        "issued_at": "2026-12-09T12:00:00Z",
+        "signature": {
+          "alg": "sshsig",
+          "key_id": "SHA256:uHQeZTo2SMtxspZlYxzz04emuufDTsan4aG7KJwYbv0",
+          "namespace": "render-reconcile",
+          "principal": "owner@test.invalid",
+          "value": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgLAPzJ8e8fRRaEz79xOm4++fQfU\npmZsxUq3Q3plXABPYAAAAQcmVuZGVyLXJlY29uY2lsZQAAAAAAAAAGc2hhNTEyAAAAUwAA\nAAtzc2gtZWQyNTUxOQAAAEBVaFJjQ+2PRT+RuQDiw1B2h3MdRAEv9ZwlmFxzAJlVkiGnru\nrf1Zg3h/qrFW6uI2BbzzpQV7sN7kU1NuPmXZEC\n-----END SSH SIGNATURE-----\n"
+        }
+      },
+      "ssh_keygen": {
+        "expect_exit_zero": true,
+        "principal": "owner@test.invalid",
+        "signed_bytes_hex": "7b22617474656d7074223a7b22617474656d70745f6964223a226174742d736967222c227072696f725f72656365697074223a7b2273657175656e6365223a312c22736861323536223a227368613235363a35316266306538313230383233373661633461363361633332613961626565313139316538366566616362316433343437646136613364343031623532636635227d7d2c226465636973696f6e223a7b22636861726765645f756e697473223a312c2272656f70656e5f73746f70223a6e756c6c2c227265706561745f696e74656e74223a66616c73657d2c22656e76656c6f7065223a7b226964223a2272656e762d746573742d30303031222c22736861323536223a227368613235363a39313137343530366463306335666262636365363535363030393831333731303635333139303165646536316161323936653762356463366238316234323364227d2c2265766964656e6365223a7b226b696e64223a2270726f76696465722d73746174656d656e74222c227265666572656e6365223a2273746174656d656e7420323032362d3132206c696e65203134222c22736861323536223a227368613235363a39623363353239343637316334373463313934303239303038313262396166636564383934623938613536646138663263656165306639356332613934643061227d2c22666f726d6174223a2272656e6465722d7265636f6e63696c652f31222c2268656164223a7b2273657175656e6365223a312c22736861323536223a227368613235363a35316266306538313230383233373661633461363361633332613961626565313139316538366566616362316433343437646136613364343031623532636635227d2c226973737565645f6174223a22323032362d31322d30395431323a30303a30305a227d"
+      },
+      "verify": "sshsig"
+    },
+    {
+      "digest": "sha256:4dcb634228d102582638b6cae743a7d6e26ab125e660523475cc7d26b5f3d07d",
+      "expect": "valid",
+      "name": "qualify-owner",
+      "namespace": "render-qualify",
+      "record": {
+        "evidence": [
+          {
+            "dated": "2026-12-08",
+            "kind": "trial-receipt",
+            "reference": "FIXTURE owner-capped prepaid trial 1",
+            "sha256": "sha256:f3c8da2aeaf47cd8d67961ae4def1c4e3fb76ae488a448d11d3aaa0aaf045395"
+          }
+        ],
+        "facts": [
+          "model-id",
+          "request-schema",
+          "billing-rule",
+          "references-billing",
+          "tiers",
+          "response-mapping",
+          "zero-charge-outcomes",
+          "recovery-non-billable",
+          "origins"
+        ],
+        "format": "render-qualify/1",
+        "issued_at": "2026-12-08T08:00:00Z",
+        "model": "flux-3.1-quality",
+        "origins": {
+          "download": [
+            "download-1.test.invalid",
+            "download-2.test.invalid"
+          ],
+          "poll": [
+            "api-eu.test.invalid",
+            "api.bfl.ai"
+          ],
+          "submit": [
+            "api-eu.test.invalid",
+            "api.bfl.ai"
+          ]
+        },
+        "pack": {
+          "name": "flux-3-1",
+          "sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+        },
+        "signature": {
+          "alg": "sshsig",
+          "key_id": "SHA256:uHQeZTo2SMtxspZlYxzz04emuufDTsan4aG7KJwYbv0",
+          "namespace": "render-qualify",
+          "principal": "owner@test.invalid",
+          "value": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgLAPzJ8e8fRRaEz79xOm4++fQfU\npmZsxUq3Q3plXABPYAAAAOcmVuZGVyLXF1YWxpZnkAAAAAAAAABnNoYTUxMgAAAFMAAAAL\nc3NoLWVkMjU1MTkAAABANJyOoQ+obVo7Ua3boJXNBf/BHovJYYTGUZjOoEnbuPeHAsKUzO\niDEyqiYNnoxtfeqwTJfXNGjYEx50EpwbalBw==\n-----END SSH SIGNATURE-----\n"
+        },
+        "terms": {
+          "declared_on": "2026-12-08",
+          "plan_tier": "prepaid-credits",
+          "url": "https://bfl.ai/legal/flux-api-service-terms"
+        }
+      },
+      "ssh_keygen": {
+        "expect_exit_zero": true,
+        "principal": "owner@test.invalid",
+        "signed_bytes_hex": "7b2265766964656e6365223a5b7b226461746564223a22323032362d31322d3038222c226b696e64223a22747269616c2d72656365697074222c227265666572656e6365223a2246495854555245206f776e65722d636170706564207072657061696420747269616c2031222c22736861323536223a227368613235363a66336338646132616561663437636438643637393631616534646566316334653366623736616534383861343438643131643361616130616166303435333935227d5d2c226661637473223a5b226d6f64656c2d6964222c22726571756573742d736368656d61222c2262696c6c696e672d72756c65222c227265666572656e6365732d62696c6c696e67222c227469657273222c22726573706f6e73652d6d617070696e67222c227a65726f2d6368617267652d6f7574636f6d6573222c227265636f766572792d6e6f6e2d62696c6c61626c65222c226f726967696e73225d2c22666f726d6174223a2272656e6465722d7175616c6966792f31222c226973737565645f6174223a22323032362d31322d30385430383a30303a30305a222c226d6f64656c223a22666c75782d332e312d7175616c697479222c226f726967696e73223a7b22646f776e6c6f6164223a5b22646f776e6c6f61642d312e746573742e696e76616c6964222c22646f776e6c6f61642d322e746573742e696e76616c6964225d2c22706f6c6c223a5b226170692d65752e746573742e696e76616c6964222c226170692e62666c2e6169225d2c227375626d6974223a5b226170692d65752e746573742e696e76616c6964222c226170692e62666c2e6169225d7d2c227061636b223a7b226e616d65223a22666c75782d332d31222c22736861323536223a227368613235363a39353661353963346335363334626266616538363633373936366461373837326639613837663730336138313332353633653538613337633065313231333236227d2c227465726d73223a7b226465636c617265645f6f6e223a22323032362d31322d3038222c22706c616e5f74696572223a22707265706169642d63726564697473222c2275726c223a2268747470733a2f2f62666c2e61692f6c6567616c2f666c75782d6170692d736572766963652d7465726d73227d7d"
+      },
+      "verify": "sshsig"
+    },
+    {
+      "digest": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d",
+      "expect": "OWNER_NAMESPACE",
+      "name": "envelope-in-reconcile-context",
+      "namespace": "render-reconcile",
+      "record": {
+        "bounds": {
+          "max_images_per_call": 4,
+          "max_mp_tier": 2,
+          "max_reference_images": 4,
+          "output_formats": [
+            "jpeg",
+            "png"
+          ]
+        },
+        "broker_key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+        "caps": {
+          "aggregate_units": 8,
+          "max_calls": 10,
+          "per_call_units": 4
+        },
+        "ceiling": {
+          "kind": "prepaid-balance"
+        },
+        "credential": {
+          "kind": "api-key",
+          "label": "flux-prepaid-test",
+          "prepaid": {
+            "auto_top_up": false,
+            "declared": true,
+            "source": "owner-declared"
+          }
+        },
+        "estimate": {
+          "as_of": "2026-12-08",
+          "currency": "USD",
+          "estimate_only": true,
+          "per_unit": "0.030"
+        },
+        "expires_at": "2026-12-15T00:00:00Z",
+        "format": "render-envelope/1",
+        "gate_key": {
+          "alg": "ed25519",
+          "key_id": "SHA256:L/rg8WyRSduK2/sVN3mg153dXDl1iMGb4up9BtPTL38",
+          "public": "xk1WGrUDbHQMqGmZJ86DIjV9YJe5wGYJRJiSS//LCBQ="
+        },
+        "generator": {
+          "model": "flux-3.1-quality",
+          "operation": "submit-poll-fetch/1",
+          "pack": "flux-3-1",
+          "pack_sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+        },
+        "hosts": {
+          "download": [
+            "download-1.test.invalid"
+          ],
+          "poll": [
+            "api.bfl.ai"
+          ],
+          "submit": [
+            "api.bfl.ai"
+          ]
+        },
+        "id": "renv-test-0001",
+        "issued_at": "2026-12-08T09:00:00Z",
+        "not_before": "2026-12-08T00:00:00Z",
+        "predecessor": null,
+        "purpose": "ordinary",
+        "signature": {
+          "alg": "sshsig",
+          "key_id": "SHA256:uHQeZTo2SMtxspZlYxzz04emuufDTsan4aG7KJwYbv0",
+          "namespace": "render-envelope",
+          "principal": "owner@test.invalid",
+          "value": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgLAPzJ8e8fRRaEz79xOm4++fQfU\npmZsxUq3Q3plXABPYAAAAPcmVuZGVyLWVudmVsb3BlAAAAAAAAAAZzaGE1MTIAAABTAAAA\nC3NzaC1lZDI1NTE5AAAAQFXSX5yr1FwksygJLIM2N5qxjTfgXyoL3XPKYiJZp3M9L5Q66z\nJpBx+l2YHetBK03RPD7mw0PKWkVmonrSLrXAE=\n-----END SSH SIGNATURE-----\n"
+        },
+        "unit": "image",
+        "work_item": "work-item-0001"
+      },
+      "ssh_keygen": {
+        "expect_exit_zero": false,
+        "principal": "owner@test.invalid",
+        "signed_bytes_hex": "7b22626f756e6473223a7b226d61785f696d616765735f7065725f63616c6c223a342c226d61785f6d705f74696572223a322c226d61785f7265666572656e63655f696d61676573223a342c226f75747075745f666f726d617473223a5b226a706567222c22706e67225d7d2c2262726f6b65725f6b65795f6964223a225348413235363a72574e72736c4b70795837706b75787a304346386e6a426f5951307746344e672b5145624368397a673841222c2263617073223a7b226167677265676174655f756e697473223a382c226d61785f63616c6c73223a31302c227065725f63616c6c5f756e697473223a347d2c226365696c696e67223a7b226b696e64223a22707265706169642d62616c616e6365227d2c2263726564656e7469616c223a7b226b696e64223a226170692d6b6579222c226c6162656c223a22666c75782d707265706169642d74657374222c2270726570616964223a7b226175746f5f746f705f7570223a66616c73652c226465636c61726564223a747275652c22736f75726365223a226f776e65722d6465636c61726564227d7d2c22657374696d617465223a7b2261735f6f66223a22323032362d31322d3038222c2263757272656e6379223a22555344222c22657374696d6174655f6f6e6c79223a747275652c227065725f756e6974223a22302e303330227d2c22657870697265735f6174223a22323032362d31322d31355430303a30303a30305a222c22666f726d6174223a2272656e6465722d656e76656c6f70652f31222c22676174655f6b6579223a7b22616c67223a2265643235353139222c226b65795f6964223a225348413235363a4c2f7267385779525364754b322f73564e336d673135336458446c31694d476234757039427450544c3338222c227075626c6963223a22786b3157477255446248514d71476d5a4a383644496a5639594a65357747594a524a6953532f2f4c4342513d227d2c2267656e657261746f72223a7b226d6f64656c223a22666c75782d332e312d7175616c697479222c226f7065726174696f6e223a227375626d69742d706f6c6c2d66657463682f31222c227061636b223a22666c75782d332d31222c227061636b5f736861323536223a227368613235363a39353661353963346335363334626266616538363633373936366461373837326639613837663730336138313332353633653538613337633065313231333236227d2c22686f737473223a7b22646f776e6c6f6164223a5b22646f776e6c6f61642d312e746573742e696e76616c6964225d2c22706f6c6c223a5b226170692e62666c2e6169225d2c227375626d6974223a5b226170692e62666c2e6169225d7d2c226964223a2272656e762d746573742d30303031222c226973737565645f6174223a22323032362d31322d30385430393a30303a30305a222c226e6f745f6265666f7265223a22323032362d31322d30385430303a30303a30305a222c227072656465636573736f72223a6e756c6c2c22707572706f7365223a226f7264696e617279222c22756e6974223a22696d616765222c22776f726b5f6974656d223a22776f726b2d6974656d2d30303031227d"
+      },
+      "verify": "sshsig"
+    },
+    {
+      "digest": "sha256:ce36b6dcff77c56547d671b6102c24b704c38c9878cf27d3ef1236ee249e2c94",
+      "expect": "OWNER_NAMESPACE",
+      "name": "reconcile-in-envelope-context",
+      "namespace": "render-envelope",
+      "record": {
+        "attempt": {
+          "attempt_id": "att-sig",
+          "prior_receipt": {
+            "sequence": 1,
+            "sha256": "sha256:51bf0e812082376ac4a63ac32a9abee1191e86efacb1d3447da6a3d401b52cf5"
+          }
+        },
+        "decision": {
+          "charged_units": 1,
+          "reopen_stop": null,
+          "repeat_intent": false
+        },
+        "envelope": {
+          "id": "renv-test-0001",
+          "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+        },
+        "evidence": {
+          "kind": "provider-statement",
+          "reference": "statement 2026-12 line 14",
+          "sha256": "sha256:9b3c5294671c474c19402900812b9afced894b98a56da8f2ceae0f95c2a94d0a"
+        },
+        "format": "render-reconcile/1",
+        "head": {
+          "sequence": 1,
+          "sha256": "sha256:51bf0e812082376ac4a63ac32a9abee1191e86efacb1d3447da6a3d401b52cf5"
+        },
+        "issued_at": "2026-12-09T12:00:00Z",
+        "signature": {
+          "alg": "sshsig",
+          "key_id": "SHA256:uHQeZTo2SMtxspZlYxzz04emuufDTsan4aG7KJwYbv0",
+          "namespace": "render-reconcile",
+          "principal": "owner@test.invalid",
+          "value": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgLAPzJ8e8fRRaEz79xOm4++fQfU\npmZsxUq3Q3plXABPYAAAAQcmVuZGVyLXJlY29uY2lsZQAAAAAAAAAGc2hhNTEyAAAAUwAA\nAAtzc2gtZWQyNTUxOQAAAEBVaFJjQ+2PRT+RuQDiw1B2h3MdRAEv9ZwlmFxzAJlVkiGnru\nrf1Zg3h/qrFW6uI2BbzzpQV7sN7kU1NuPmXZEC\n-----END SSH SIGNATURE-----\n"
+        }
+      },
+      "ssh_keygen": {
+        "expect_exit_zero": false,
+        "principal": "owner@test.invalid",
+        "signed_bytes_hex": "7b22617474656d7074223a7b22617474656d70745f6964223a226174742d736967222c227072696f725f72656365697074223a7b2273657175656e6365223a312c22736861323536223a227368613235363a35316266306538313230383233373661633461363361633332613961626565313139316538366566616362316433343437646136613364343031623532636635227d7d2c226465636973696f6e223a7b22636861726765645f756e697473223a312c2272656f70656e5f73746f70223a6e756c6c2c227265706561745f696e74656e74223a66616c73657d2c22656e76656c6f7065223a7b226964223a2272656e762d746573742d30303031222c22736861323536223a227368613235363a39313137343530366463306335666262636365363535363030393831333731303635333139303165646536316161323936653762356463366238316234323364227d2c2265766964656e6365223a7b226b696e64223a2270726f76696465722d73746174656d656e74222c227265666572656e6365223a2273746174656d656e7420323032362d3132206c696e65203134222c22736861323536223a227368613235363a39623363353239343637316334373463313934303239303038313262396166636564383934623938613536646138663263656165306639356332613934643061227d2c22666f726d6174223a2272656e6465722d7265636f6e63696c652f31222c2268656164223a7b2273657175656e6365223a312c22736861323536223a227368613235363a35316266306538313230383233373661633461363361633332613961626565313139316538366566616362316433343437646136613364343031623532636635227d2c226973737565645f6174223a22323032362d31322d30395431323a30303a30305a227d"
+      },
+      "verify": "sshsig"
+    },
+    {
+      "digest": "sha256:4dcb634228d102582638b6cae743a7d6e26ab125e660523475cc7d26b5f3d07d",
+      "expect": "OWNER_NAMESPACE",
+      "name": "qualify-in-envelope-context",
+      "namespace": "render-envelope",
+      "record": {
+        "evidence": [
+          {
+            "dated": "2026-12-08",
+            "kind": "trial-receipt",
+            "reference": "FIXTURE owner-capped prepaid trial 1",
+            "sha256": "sha256:f3c8da2aeaf47cd8d67961ae4def1c4e3fb76ae488a448d11d3aaa0aaf045395"
+          }
+        ],
+        "facts": [
+          "model-id",
+          "request-schema",
+          "billing-rule",
+          "references-billing",
+          "tiers",
+          "response-mapping",
+          "zero-charge-outcomes",
+          "recovery-non-billable",
+          "origins"
+        ],
+        "format": "render-qualify/1",
+        "issued_at": "2026-12-08T08:00:00Z",
+        "model": "flux-3.1-quality",
+        "origins": {
+          "download": [
+            "download-1.test.invalid",
+            "download-2.test.invalid"
+          ],
+          "poll": [
+            "api-eu.test.invalid",
+            "api.bfl.ai"
+          ],
+          "submit": [
+            "api-eu.test.invalid",
+            "api.bfl.ai"
+          ]
+        },
+        "pack": {
+          "name": "flux-3-1",
+          "sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+        },
+        "signature": {
+          "alg": "sshsig",
+          "key_id": "SHA256:uHQeZTo2SMtxspZlYxzz04emuufDTsan4aG7KJwYbv0",
+          "namespace": "render-qualify",
+          "principal": "owner@test.invalid",
+          "value": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgLAPzJ8e8fRRaEz79xOm4++fQfU\npmZsxUq3Q3plXABPYAAAAOcmVuZGVyLXF1YWxpZnkAAAAAAAAABnNoYTUxMgAAAFMAAAAL\nc3NoLWVkMjU1MTkAAABANJyOoQ+obVo7Ua3boJXNBf/BHovJYYTGUZjOoEnbuPeHAsKUzO\niDEyqiYNnoxtfeqwTJfXNGjYEx50EpwbalBw==\n-----END SSH SIGNATURE-----\n"
+        },
+        "terms": {
+          "declared_on": "2026-12-08",
+          "plan_tier": "prepaid-credits",
+          "url": "https://bfl.ai/legal/flux-api-service-terms"
+        }
+      },
+      "ssh_keygen": {
+        "expect_exit_zero": false,
+        "principal": "owner@test.invalid",
+        "signed_bytes_hex": "7b2265766964656e6365223a5b7b226461746564223a22323032362d31322d3038222c226b696e64223a22747269616c2d72656365697074222c227265666572656e6365223a2246495854555245206f776e65722d636170706564207072657061696420747269616c2031222c22736861323536223a227368613235363a66336338646132616561663437636438643637393631616534646566316334653366623736616534383861343438643131643361616130616166303435333935227d5d2c226661637473223a5b226d6f64656c2d6964222c22726571756573742d736368656d61222c2262696c6c696e672d72756c65222c227265666572656e6365732d62696c6c696e67222c227469657273222c22726573706f6e73652d6d617070696e67222c227a65726f2d6368617267652d6f7574636f6d6573222c227265636f766572792d6e6f6e2d62696c6c61626c65222c226f726967696e73225d2c22666f726d6174223a2272656e6465722d7175616c6966792f31222c226973737565645f6174223a22323032362d31322d30385430383a30303a30305a222c226d6f64656c223a22666c75782d332e312d7175616c697479222c226f726967696e73223a7b22646f776e6c6f6164223a5b22646f776e6c6f61642d312e746573742e696e76616c6964222c22646f776e6c6f61642d322e746573742e696e76616c6964225d2c22706f6c6c223a5b226170692d65752e746573742e696e76616c6964222c226170692e62666c2e6169225d2c227375626d6974223a5b226170692d65752e746573742e696e76616c6964222c226170692e62666c2e6169225d7d2c227061636b223a7b226e616d65223a22666c75782d332d31222c22736861323536223a227368613235363a39353661353963346335363334626266616538363633373936366461373837326639613837663730336138313332353633653538613337633065313231333236227d2c227465726d73223a7b226465636c617265645f6f6e223a22323032362d31322d3038222c22706c616e5f74696572223a22707265706169642d63726564697473222c2275726c223a2268747470733a2f2f62666c2e61692f6c6567616c2f666c75782d6170692d736572766963652d7465726d73227d7d"
+      },
+      "verify": "sshsig"
+    },
+    {
+      "digest": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d",
+      "expect": "OWNER_NAMESPACE",
+      "name": "envelope-in-qualify-context",
+      "namespace": "render-qualify",
+      "record": {
+        "bounds": {
+          "max_images_per_call": 4,
+          "max_mp_tier": 2,
+          "max_reference_images": 4,
+          "output_formats": [
+            "jpeg",
+            "png"
+          ]
+        },
+        "broker_key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+        "caps": {
+          "aggregate_units": 8,
+          "max_calls": 10,
+          "per_call_units": 4
+        },
+        "ceiling": {
+          "kind": "prepaid-balance"
+        },
+        "credential": {
+          "kind": "api-key",
+          "label": "flux-prepaid-test",
+          "prepaid": {
+            "auto_top_up": false,
+            "declared": true,
+            "source": "owner-declared"
+          }
+        },
+        "estimate": {
+          "as_of": "2026-12-08",
+          "currency": "USD",
+          "estimate_only": true,
+          "per_unit": "0.030"
+        },
+        "expires_at": "2026-12-15T00:00:00Z",
+        "format": "render-envelope/1",
+        "gate_key": {
+          "alg": "ed25519",
+          "key_id": "SHA256:L/rg8WyRSduK2/sVN3mg153dXDl1iMGb4up9BtPTL38",
+          "public": "xk1WGrUDbHQMqGmZJ86DIjV9YJe5wGYJRJiSS//LCBQ="
+        },
+        "generator": {
+          "model": "flux-3.1-quality",
+          "operation": "submit-poll-fetch/1",
+          "pack": "flux-3-1",
+          "pack_sha256": "sha256:956a59c4c5634bbfae86637966da7872f9a87f703a8132563e58a37c0e121326"
+        },
+        "hosts": {
+          "download": [
+            "download-1.test.invalid"
+          ],
+          "poll": [
+            "api.bfl.ai"
+          ],
+          "submit": [
+            "api.bfl.ai"
+          ]
+        },
+        "id": "renv-test-0001",
+        "issued_at": "2026-12-08T09:00:00Z",
+        "not_before": "2026-12-08T00:00:00Z",
+        "predecessor": null,
+        "purpose": "ordinary",
+        "signature": {
+          "alg": "sshsig",
+          "key_id": "SHA256:uHQeZTo2SMtxspZlYxzz04emuufDTsan4aG7KJwYbv0",
+          "namespace": "render-envelope",
+          "principal": "owner@test.invalid",
+          "value": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgLAPzJ8e8fRRaEz79xOm4++fQfU\npmZsxUq3Q3plXABPYAAAAPcmVuZGVyLWVudmVsb3BlAAAAAAAAAAZzaGE1MTIAAABTAAAA\nC3NzaC1lZDI1NTE5AAAAQFXSX5yr1FwksygJLIM2N5qxjTfgXyoL3XPKYiJZp3M9L5Q66z\nJpBx+l2YHetBK03RPD7mw0PKWkVmonrSLrXAE=\n-----END SSH SIGNATURE-----\n"
+        },
+        "unit": "image",
+        "work_item": "work-item-0001"
+      },
+      "ssh_keygen": {
+        "expect_exit_zero": false,
+        "principal": "owner@test.invalid",
+        "signed_bytes_hex": "7b22626f756e6473223a7b226d61785f696d616765735f7065725f63616c6c223a342c226d61785f6d705f74696572223a322c226d61785f7265666572656e63655f696d61676573223a342c226f75747075745f666f726d617473223a5b226a706567222c22706e67225d7d2c2262726f6b65725f6b65795f6964223a225348413235363a72574e72736c4b70795837706b75787a304346386e6a426f5951307746344e672b5145624368397a673841222c2263617073223a7b226167677265676174655f756e697473223a382c226d61785f63616c6c73223a31302c227065725f63616c6c5f756e697473223a347d2c226365696c696e67223a7b226b696e64223a22707265706169642d62616c616e6365227d2c2263726564656e7469616c223a7b226b696e64223a226170692d6b6579222c226c6162656c223a22666c75782d707265706169642d74657374222c2270726570616964223a7b226175746f5f746f705f7570223a66616c73652c226465636c61726564223a747275652c22736f75726365223a226f776e65722d6465636c61726564227d7d2c22657374696d617465223a7b2261735f6f66223a22323032362d31322d3038222c2263757272656e6379223a22555344222c22657374696d6174655f6f6e6c79223a747275652c227065725f756e6974223a22302e303330227d2c22657870697265735f6174223a22323032362d31322d31355430303a30303a30305a222c22666f726d6174223a2272656e6465722d656e76656c6f70652f31222c22676174655f6b6579223a7b22616c67223a2265643235353139222c226b65795f6964223a225348413235363a4c2f7267385779525364754b322f73564e336d673135336458446c31694d476234757039427450544c3338222c227075626c6963223a22786b3157477255446248514d71476d5a4a383644496a5639594a65357747594a524a6953532f2f4c4342513d227d2c2267656e657261746f72223a7b226d6f64656c223a22666c75782d332e312d7175616c697479222c226f7065726174696f6e223a227375626d69742d706f6c6c2d66657463682f31222c227061636b223a22666c75782d332d31222c227061636b5f736861323536223a227368613235363a39353661353963346335363334626266616538363633373936366461373837326639613837663730336138313332353633653538613337633065313231333236227d2c22686f737473223a7b22646f776e6c6f6164223a5b22646f776e6c6f61642d312e746573742e696e76616c6964225d2c22706f6c6c223a5b226170692e62666c2e6169225d2c227375626d6974223a5b226170692e62666c2e6169225d7d2c226964223a2272656e762d746573742d30303031222c226973737565645f6174223a22323032362d31322d30385430393a30303a30305a222c226e6f745f6265666f7265223a22323032362d31322d30385430303a30303a30305a222c227072656465636573736f72223a6e756c6c2c22707572706f7365223a226f7264696e617279222c22756e6974223a22696d616765222c22776f726b5f6974656d223a22776f726b2d6974656d2d30303031227d"
+      },
+      "verify": "sshsig"
+    },
+    {
+      "digest": "sha256:1442109b946e9695ab6ebd741e0411cc577d7cc72cd64e185788146509ab5471",
+      "expect": "valid",
+      "name": "release-owner",
+      "namespace": "render-release",
+      "record": {
+        "counters": {
+          "calls": 1,
+          "reserved_open": 1,
+          "settled": 0
+        },
+        "envelope": {
+          "id": "renv-test-0001",
+          "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+        },
+        "evidence": {
+          "kind": "owner-review",
+          "reference": "store review",
+          "sha256": "sha256:77a8163396ec3e2fe0a09be557d06d96d0b6f6a1c0797e029fe4a3c903447783"
+        },
+        "format": "render-release/1",
+        "head": {
+          "sequence": 1,
+          "sha256": "sha256:51bf0e812082376ac4a63ac32a9abee1191e86efacb1d3447da6a3d401b52cf5"
+        },
+        "issued_at": "2026-12-09T12:00:00Z",
+        "signature": {
+          "alg": "sshsig",
+          "key_id": "SHA256:uHQeZTo2SMtxspZlYxzz04emuufDTsan4aG7KJwYbv0",
+          "namespace": "render-release",
+          "principal": "owner@test.invalid",
+          "value": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgLAPzJ8e8fRRaEz79xOm4++fQfU\npmZsxUq3Q3plXABPYAAAAOcmVuZGVyLXJlbGVhc2UAAAAAAAAABnNoYTUxMgAAAFMAAAAL\nc3NoLWVkMjU1MTkAAABAEN6bmI2JMRwcAgfgLJZ2y4b0MznOxDPLxfuPGyakA6OH28paNZ\nqu37ruTQi9PC3sBPBtWtHe3jmxqtOdwpdpBA==\n-----END SSH SIGNATURE-----\n"
+        }
+      },
+      "ssh_keygen": {
+        "expect_exit_zero": true,
+        "principal": "owner@test.invalid",
+        "signed_bytes_hex": "7b22636f756e74657273223a7b2263616c6c73223a312c2272657365727665645f6f70656e223a312c22736574746c6564223a307d2c22656e76656c6f7065223a7b226964223a2272656e762d746573742d30303031222c22736861323536223a227368613235363a39313137343530366463306335666262636365363535363030393831333731303635333139303165646536316161323936653762356463366238316234323364227d2c2265766964656e6365223a7b226b696e64223a226f776e65722d726576696577222c227265666572656e6365223a2273746f726520726576696577222c22736861323536223a227368613235363a37376138313633333936656333653266653061303962653535376430366439366430623666366131633037393765303239666534613363393033343437373833227d2c22666f726d6174223a2272656e6465722d72656c656173652f31222c2268656164223a7b2273657175656e6365223a312c22736861323536223a227368613235363a35316266306538313230383233373661633461363361633332613961626565313139316538366566616362316433343437646136613364343031623532636635227d2c226973737565645f6174223a22323032362d31322d30395431323a30303a30305a227d"
+      },
+      "verify": "sshsig"
+    },
+    {
+      "digest": "sha256:1442109b946e9695ab6ebd741e0411cc577d7cc72cd64e185788146509ab5471",
+      "expect": "OWNER_NAMESPACE",
+      "name": "release-in-reconcile-context",
+      "namespace": "render-reconcile",
+      "record": {
+        "counters": {
+          "calls": 1,
+          "reserved_open": 1,
+          "settled": 0
+        },
+        "envelope": {
+          "id": "renv-test-0001",
+          "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+        },
+        "evidence": {
+          "kind": "owner-review",
+          "reference": "store review",
+          "sha256": "sha256:77a8163396ec3e2fe0a09be557d06d96d0b6f6a1c0797e029fe4a3c903447783"
+        },
+        "format": "render-release/1",
+        "head": {
+          "sequence": 1,
+          "sha256": "sha256:51bf0e812082376ac4a63ac32a9abee1191e86efacb1d3447da6a3d401b52cf5"
+        },
+        "issued_at": "2026-12-09T12:00:00Z",
+        "signature": {
+          "alg": "sshsig",
+          "key_id": "SHA256:uHQeZTo2SMtxspZlYxzz04emuufDTsan4aG7KJwYbv0",
+          "namespace": "render-release",
+          "principal": "owner@test.invalid",
+          "value": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgLAPzJ8e8fRRaEz79xOm4++fQfU\npmZsxUq3Q3plXABPYAAAAOcmVuZGVyLXJlbGVhc2UAAAAAAAAABnNoYTUxMgAAAFMAAAAL\nc3NoLWVkMjU1MTkAAABAEN6bmI2JMRwcAgfgLJZ2y4b0MznOxDPLxfuPGyakA6OH28paNZ\nqu37ruTQi9PC3sBPBtWtHe3jmxqtOdwpdpBA==\n-----END SSH SIGNATURE-----\n"
+        }
+      },
+      "ssh_keygen": {
+        "expect_exit_zero": false,
+        "principal": "owner@test.invalid",
+        "signed_bytes_hex": "7b22636f756e74657273223a7b2263616c6c73223a312c2272657365727665645f6f70656e223a312c22736574746c6564223a307d2c22656e76656c6f7065223a7b226964223a2272656e762d746573742d30303031222c22736861323536223a227368613235363a39313137343530366463306335666262636365363535363030393831333731303635333139303165646536316161323936653762356463366238316234323364227d2c2265766964656e6365223a7b226b696e64223a226f776e65722d726576696577222c227265666572656e6365223a2273746f726520726576696577222c22736861323536223a227368613235363a37376138313633333936656333653266653061303962653535376430366439366430623666366131633037393765303239666534613363393033343437373833227d2c22666f726d6174223a2272656e6465722d72656c656173652f31222c2268656164223a7b2273657175656e6365223a312c22736861323536223a227368613235363a35316266306538313230383233373661633461363361633332613961626565313139316538366566616362316433343437646136613364343031623532636635227d2c226973737565645f6174223a22323032362d31322d30395431323a30303a30305a227d"
+      },
+      "verify": "sshsig"
+    },
+    {
+      "digest": "sha256:ce36b6dcff77c56547d671b6102c24b704c38c9878cf27d3ef1236ee249e2c94",
+      "expect": "OWNER_NAMESPACE",
+      "name": "reconcile-in-release-context",
+      "namespace": "render-release",
+      "record": {
+        "attempt": {
+          "attempt_id": "att-sig",
+          "prior_receipt": {
+            "sequence": 1,
+            "sha256": "sha256:51bf0e812082376ac4a63ac32a9abee1191e86efacb1d3447da6a3d401b52cf5"
+          }
+        },
+        "decision": {
+          "charged_units": 1,
+          "reopen_stop": null,
+          "repeat_intent": false
+        },
+        "envelope": {
+          "id": "renv-test-0001",
+          "sha256": "sha256:91174506dc0c5fbbcce65560098137106531901ede61aa296e7b5dc6b81b423d"
+        },
+        "evidence": {
+          "kind": "provider-statement",
+          "reference": "statement 2026-12 line 14",
+          "sha256": "sha256:9b3c5294671c474c19402900812b9afced894b98a56da8f2ceae0f95c2a94d0a"
+        },
+        "format": "render-reconcile/1",
+        "head": {
+          "sequence": 1,
+          "sha256": "sha256:51bf0e812082376ac4a63ac32a9abee1191e86efacb1d3447da6a3d401b52cf5"
+        },
+        "issued_at": "2026-12-09T12:00:00Z",
+        "signature": {
+          "alg": "sshsig",
+          "key_id": "SHA256:uHQeZTo2SMtxspZlYxzz04emuufDTsan4aG7KJwYbv0",
+          "namespace": "render-reconcile",
+          "principal": "owner@test.invalid",
+          "value": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgLAPzJ8e8fRRaEz79xOm4++fQfU\npmZsxUq3Q3plXABPYAAAAQcmVuZGVyLXJlY29uY2lsZQAAAAAAAAAGc2hhNTEyAAAAUwAA\nAAtzc2gtZWQyNTUxOQAAAEBVaFJjQ+2PRT+RuQDiw1B2h3MdRAEv9ZwlmFxzAJlVkiGnru\nrf1Zg3h/qrFW6uI2BbzzpQV7sN7kU1NuPmXZEC\n-----END SSH SIGNATURE-----\n"
+        }
+      },
+      "ssh_keygen": {
+        "expect_exit_zero": false,
+        "principal": "owner@test.invalid",
+        "signed_bytes_hex": "7b22617474656d7074223a7b22617474656d70745f6964223a226174742d736967222c227072696f725f72656365697074223a7b2273657175656e6365223a312c22736861323536223a227368613235363a35316266306538313230383233373661633461363361633332613961626565313139316538366566616362316433343437646136613364343031623532636635227d7d2c226465636973696f6e223a7b22636861726765645f756e697473223a312c2272656f70656e5f73746f70223a6e756c6c2c227265706561745f696e74656e74223a66616c73657d2c22656e76656c6f7065223a7b226964223a2272656e762d746573742d30303031222c22736861323536223a227368613235363a39313137343530366463306335666262636365363535363030393831333731303635333139303165646536316161323936653762356463366238316234323364227d2c2265766964656e6365223a7b226b696e64223a2270726f76696465722d73746174656d656e74222c227265666572656e6365223a2273746174656d656e7420323032362d3132206c696e65203134222c22736861323536223a227368613235363a39623363353239343637316334373463313934303239303038313262396166636564383934623938613536646138663263656165306639356332613934643061227d2c22666f726d6174223a2272656e6465722d7265636f6e63696c652f31222c2268656164223a7b2273657175656e6365223a312c22736861323536223a227368613235363a35316266306538313230383233373661633461363361633332613961626565313139316538366566616362316433343437646136613364343031623532636635227d2c226973737565645f6174223a22323032362d31322d30395431323a30303a30305a227d"
+      },
+      "verify": "sshsig"
+    }
+  ],
+  "owner_pin": {
+    "key_id": "SHA256:uHQeZTo2SMtxspZlYxzz04emuufDTsan4aG7KJwYbv0",
+    "principal": "owner@test.invalid"
+  },
+  "rule": "formats.md section 3"
+}

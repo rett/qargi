@@ -1,0 +1,1076 @@
+#!/usr/bin/env python3
+"""The gate side of the render broker protocol (draft revision 16): qargi's gate key, the owner-signed envelope it works under, the signed
+requests it sends, the intent journal it keeps and the receipts it verifies. A library: no verb reaches it yet, and no transport is chosen,
+so the broker is any object with one call per gate request (Broker below; the tests use a fake).
+
+  GateKey.load_or_create(state)   the gate's Ed25519 key, made on first use at STATE/render/gate_ed25519 (openssh-key-v1, unencrypted,
+                                  mode 0600 in a directory of mode 0700); a key file that is a link, not a regular file, not the user's,
+                                  or open to the group or others is refused and never read. public_line() and key_id are printable; the
+                                  private part is never printed, returned or put in an exception
+  verify_envelope(...)            an owner-signed render-envelope/1: strict wire parsing, the closed schema (MALFORMED), the owner SSHSIG
+                                  against the pinned principal and fingerprint (render_codec.owner_check), the envelope naming this gate
+                                  key (GATE_KEY_MISMATCH) and, when pinned, the broker key (BROKER_MISMATCH)
+  build_launch, build_status, build_receipts, build_output, build_stop
+                                  the gate's records of sections 4.4 and 4.5, checked against their closed schema before they are signed;
+                                  a launch body is a JSON object, and its digest is the body digest of its canonical bytes (owner decision Q4)
+  Journal                         the intent journal of one envelope: append-only lines, each fsynced before the launch it records is sent,
+                                  chained by digest; a line that does not parse, breaks the chain or is torn fails the whole journal closed
+  verify_receipts(...)            qargi's checks of section 12, in their order and with their codes, with history paging and the stop rule
+  HeldChain                       the receipts verified so far for one envelope, kept at STATE/render/envelopes/HEX/held.json, written
+                                  whole to a temporary file, fsynced and renamed into place
+  Gate                            the above for one envelope and one broker
+
+Every check fails closed: a record, a page, a journal line or a state file that cannot be read exactly as expected is refused, with a code,
+and nothing is assumed in its place."""
+import base64
+import calendar
+import contextlib
+import errno
+import fcntl
+import os
+import re
+import stat
+import time
+
+import render_codec as C
+
+# =============================================================================================== codes
+
+# section 12, in the order the checks run
+RECEIPT_CODES = ("RECEIPT_BAD_SIGNATURE", "RECEIPT_MALFORMED", "ENVELOPE_DIGEST_MISMATCH", "RECEIPT_FORK", "RECEIPT_SEQUENCE_GAP",
+                 "INTENT_MISMATCH", "OUTPUT_MISMATCH")
+
+
+class GateError(Exception):
+    """A refusal of the gate: CODE says which (a code of the protocol, or one of the gate's own below), the text says why."""
+
+    def __init__(self, code, text=""):
+        super().__init__("%s: %s" % (code, text) if text else code)
+        self.code = code
+
+
+# the gate's own codes (never sent to the broker)
+STATE_UNSAFE = "STATE_UNSAFE"                 # the render directory or a file in it is a link, not ours, or open to others
+GATE_KEY_UNSAFE = "GATE_KEY_UNSAFE"           # the key file is a link, not a regular file, or readable by the group or others
+GATE_KEY_INVALID = "GATE_KEY_INVALID"         # the key file does not hold one unencrypted Ed25519 key
+JOURNAL_CORRUPT = "JOURNAL_CORRUPT"           # a journal line does not parse, breaks the chain or is torn
+JOURNAL_CONFLICT = "JOURNAL_CONFLICT"         # an attempt already journaled with another launch
+STATE_CORRUPT = "STATE_CORRUPT"               # the held chain does not parse or does not link
+LAUNCH_REFUSED = "LAUNCH_REFUSED"             # the gate will not launch (a stop it raised is not yet acknowledged)
+
+
+class BrokerUnreachable(Exception):
+    """Raised by a Broker when the broker cannot be reached. The render waits; there is no fallback (formats.md section 11, rule 3)."""
+
+
+class Broker:
+    """What the gate needs of a broker: one call per gate request, each given the signed record and returning the broker's answer as a
+    dict ({"answer": ..., "receipts": [...], "history": [...], "next_sequence": ..., "output": {...}, "code": ...}, the shape of the
+    vectors' answers), or raising BrokerUnreachable. The transport is not decided; a later stage implements this, and parses what the broker
+    sends with render_codec.parse_wire (duplicate members and a byte order mark are visible only in the bytes)."""
+
+    def launch(self, record):
+        raise NotImplementedError
+
+    def status(self, record):
+        raise NotImplementedError
+
+    def receipts(self, record):
+        raise NotImplementedError
+
+    def output(self, record):
+        raise NotImplementedError
+
+    def stop(self, record):
+        raise NotImplementedError
+
+
+def gate_rule(reachable):
+    """What the gate does with a launch (vector q09): send it, or, when the broker cannot be reached, wait with no fallback key and no
+    local broker, and later retransmit the identical signed launch."""
+    if reachable:
+        return {"action": "send"}
+    return {"action": "pending", "fallback_key": False, "local_broker": False, "retry": "exact-retransmission"}
+
+
+# =============================================================================================== closed schemas (sections 2.5, 4)
+
+class SchemaError(ValueError):
+    pass
+
+
+RE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+RE_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+RE_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+RE_KEYID = re.compile(r"SHA256:[A-Za-z0-9+/]{43}")
+RE_HOST = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\.[a-z][a-z0-9-]{0,61}[a-z0-9]")
+RE_DEC = re.compile(r"[0-9]{1,9}(\.[0-9]{1,9})?")
+RE_B64 = re.compile(r"[A-Za-z0-9+/]*={0,2}")
+RE_CODE = re.compile(r"[A-Z_]{3,40}")
+RE_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+RE_CURRENCY = re.compile(r"[A-Z]{3}")
+
+ID = ("re", RE_ID)
+DIG = ("re", RE_DIGEST)
+KEYID = ("re", RE_KEYID)
+HOST = ("re", RE_HOST)
+TIME = ("time",)
+B64 = ("re", RE_B64)
+POS = ("int", 1, C.MAX_INT)
+NAT = ("int", 0, C.MAX_INT)
+CODE = ("re", RE_CODE)
+DATE = ("re", RE_DATE)
+SIG_ED = ("obj", {"alg": ("const", "ed25519"), "key_id": KEYID, "value": B64})
+SIG_SSH = ("obj", {"alg": ("const", "sshsig"), "namespace": ("str", 1, 64), "principal": ("str", 1, 128), "key_id": KEYID,
+                   "value": ("str", 1, 4096)})
+ENV_REF = ("obj", {"id": ID, "sha256": DIG})
+HEADV = ("obj", {"sequence": POS, "sha256": DIG})
+HEAD = ("null_or", HEADV)
+HOSTS = ("obj", {k: ("list", HOST, 1, 8, True) for k in ("submit", "poll", "download")})
+COUNTERS = ("obj", {"calls": NAT, "reserved_open": NAT, "settled": NAT})
+
+SCHEMAS = {
+    "render-envelope/1": ("obj", {
+        "format": ("const", "render-envelope/1"), "id": ID, "work_item": ID,
+        "purpose": ("enum", ["ordinary", "qualification-trial"]),
+        "generator": ("obj", {"pack": ID, "pack_sha256": DIG, "model": ("str", 1, 80), "operation": ("const", "submit-poll-fetch/1")}),
+        "unit": ("enum", ["image", "character", "second", "token"]),
+        "caps": ("obj", {"per_call_units": POS, "aggregate_units": POS, "max_calls": POS}),
+        "bounds": ("obj", {"max_images_per_call": POS, "max_mp_tier": POS, "max_reference_images": NAT,
+                           "output_formats": ("list", ("enum", ["jpeg", "png"]), 1, 2, True)}),
+        "hosts": HOSTS, "not_before": TIME, "expires_at": TIME,
+        "credential": ("obj", {"kind": ("const", "api-key"), "label": ID,
+                               "prepaid": ("obj", {"declared": ("bool",), "auto_top_up": ("bool",),
+                                                   "source": ("const", "owner-declared")})}),
+        "ceiling": ("obj", {"kind": ("const", "prepaid-balance")}),
+        "estimate": ("obj", {"currency": ("re", RE_CURRENCY), "per_unit": ("re", RE_DEC), "as_of": DATE,
+                             "estimate_only": ("const", True)}),
+        "gate_key": ("obj", {"alg": ("const", "ed25519"), "key_id": KEYID, "public": B64}),
+        "predecessor": ("null_or", ("obj", {"id": ID, "sha256": DIG, "spent": COUNTERS})),
+        "broker_key_id": KEYID, "issued_at": TIME, "signature": SIG_SSH}),
+    "render-launch/1": ("obj", {
+        "format": ("const", "render-launch/1"), "attempt_id": ID, "intent_id": ID, "envelope": ENV_REF,
+        "generator": ("obj", {"pack": ID, "pack_sha256": DIG, "model": ("str", 1, 80)}),
+        "operation": ("obj", {"kind": ("str", 1, 40), "wall_clock_seconds": ("int", 1, 3600)}),
+        "endpoint": ("obj", {"origin": ("str", 1, 300), "path": ("str", 1, 300)}),
+        "request": ("obj", {"media_type": ("const", "application/json"), "body": ("object",), "sha256": DIG}),
+        "declared": ("obj", {"unit": ("str", 1, 40), "worst_case_units": POS}),
+        "output_slots": ("list", ("obj", {"slot": ID, "media_types": ("list", ("enum", ["image/png", "image/jpeg"]), 1, 2, True)}),
+                         1, 16, "slot"),
+        "medium": ("obj", {"name": ID, "sha256": DIG, "spec_sha256": DIG}),
+        "prior_receipt": HEAD, "issued_at": TIME, "signature": SIG_ED}),
+    "render-status/1": ("obj", {
+        "format": ("const", "render-status/1"), "attempt_id": ID, "envelope": ENV_REF, "known_head": HEAD, "issued_at": TIME,
+        "signature": SIG_ED}),
+    "render-receipts/1": ("obj", {
+        "format": ("const", "render-receipts/1"), "envelope": ENV_REF, "from_sequence": POS, "issued_at": TIME, "signature": SIG_ED}),
+    "render-output/1": ("obj", {
+        "format": ("const", "render-output/1"), "envelope": ENV_REF, "attempt_id": ID, "slot": ID, "issued_at": TIME,
+        "signature": SIG_ED}),
+    "render-stop/1": ("obj", {
+        "format": ("const", "render-stop/1"), "envelope": ENV_REF, "code": CODE, "at_sequence": ("null_or", POS),
+        "evidence_sha256": ("null_or", DIG), "issued_at": TIME, "signature": SIG_ED}),
+}
+UNITS = ("obj", {"unit": ("str", 1, 40), "declared": ("null_or", POS), "derived": ("null_or", NAT), "reserved": NAT, "settled": NAT,
+                 "overrun": NAT})
+READING = ("obj", {"path": ("str", 1, 80), "unit": ("str", 1, 40), "value": ("str", 1, 64), "valid": ("bool",),
+                   "phase": ("enum", ["submit", "ready"])})
+SCHEMAS["render-receipt/1"] = ("obj", {
+    "format": ("const", "render-receipt/1"), "kind": ("enum", ["attempt", "stop", "reconcile", "release"]),
+    "envelope": ENV_REF, "attempt_id": ("null_or", ID), "intent_id": ("null_or", ID),
+    "sequence": POS, "previous_sha256": ("null_or", DIG),
+    "request": ("null_or", ("obj", {"sha256": DIG, "declared_sha256": DIG, "launch_sha256": DIG})),
+    "packs": ("null_or", ("obj", {"generator": ("obj", {"name": ID, "sha256": DIG}),
+                                  "medium": ("obj", {"name": ID, "sha256": DIG, "spec_sha256": DIG})})),
+    "model": ("null_or", ("str", 1, 80)), "output_slots": ("list", ID, 0, 16),
+    "status": ("null_or", ("enum", ["settled", "uncertain", "refused", "unsupported"])),
+    "code": ("null_or", CODE),
+    "stop_detail": ("null_or", ("obj", {
+        "by": ("enum", ["broker", "qargi", "owner"]), "code": CODE, "at_sequence": ("null_or", POS),
+        "evidence_sha256": ("null_or", DIG),
+        "conflict": ("null_or", ("obj", {"attempt_id": ID, "original_launch_sha256": DIG, "conflicting_launch_sha256": DIG}))})),
+    "owner_record_sha256": ("null_or", DIG),
+    "envelope_state": ("enum", ["open", "stopped"]),
+    "provider": ("null_or", ("obj", {"job_ref": ("null_or", DIG), "http_status": ("null_or", ("int", 100, 599))})),
+    "units": ("null_or", UNITS),
+    "usage": ("obj", {"source": ("enum", ["provider-reported", "derived", "none"]), "readings": ("list", READING, 0, 8)}),
+    "cost": ("null_or", READING),
+    "delivery": ("null_or", ("enum", ["complete", "partial", "none"])),
+    "cumulative": COUNTERS,
+    "outputs": ("list", ("obj", {"slot": ID, "sha256": DIG, "media_type": ("str", 1, 40), "size": NAT}), 0, 16),
+    "terms": ("null_or", ("obj", {"url": ("str", 1, 300), "plan_tier": ("str", 1, 80), "source": ("const", "owner-declared"),
+                                  "declared_on": DATE})),
+    "key_label": ("null_or", ID), "broker_version": ("str", 1, 40), "time": TIME, "signature": SIG_ED})
+
+
+def parse_time(s):
+    """Seconds since the epoch of an RFC 3339 UTC time with seconds and Z; SchemaError for any other spelling or an impossible date."""
+    if not isinstance(s, str) or not RE_TIME.fullmatch(s):
+        raise SchemaError("not a time")
+    try:
+        return calendar.timegm(time.strptime(s, "%Y-%m-%dT%H:%M:%SZ"))
+    except ValueError:
+        raise SchemaError("not a time") from None
+
+
+def validate(value, spec, path="$"):
+    """Closed, whole-string validation of VALUE against SPEC; raises SchemaError naming the path, never another exception."""
+    kind = spec[0]
+
+    def fail(msg="invalid"):
+        raise SchemaError("%s: %s" % (path, msg))
+
+    if kind == "null_or":
+        if value is None:
+            return
+        return validate(value, spec[1], path)
+    if value is None:
+        fail("null")
+    if kind == "str":
+        if not isinstance(value, str) or not spec[1] <= len(value) <= spec[2]:
+            fail()
+    elif kind == "re":
+        if not isinstance(value, str) or not spec[1].fullmatch(value):
+            fail()
+    elif kind == "time":
+        parse_time(value)
+    elif kind == "int":
+        if isinstance(value, bool) or not isinstance(value, int) or not spec[1] <= value <= spec[2]:
+            fail()
+    elif kind == "bool":
+        if not isinstance(value, bool):
+            fail()
+    elif kind == "const":
+        if type(value) is not type(spec[1]) or value != spec[1]:
+            fail()
+    elif kind == "enum":
+        if not isinstance(value, str) or value not in spec[1]:
+            fail()
+    elif kind == "list":
+        if not isinstance(value, list) or not spec[2] <= len(value) <= spec[3]:
+            fail()
+        for i, item in enumerate(value):
+            validate(item, spec[1], "%s[%d]" % (path, i))
+        unique = spec[4] if len(spec) > 4 else None
+        if unique is True:
+            keys = [C.canonical(x) for x in value]
+            if len(set(keys)) != len(keys):
+                fail("duplicate items")
+        elif isinstance(unique, str):
+            keys = [x[unique] for x in value]
+            if len(set(keys)) != len(keys):
+                fail("duplicate %s" % unique)
+    elif kind == "obj":
+        if not isinstance(value, dict):
+            fail("not an object")
+        if set(value) != set(spec[1]):
+            fail("members differ")
+        for k, s in spec[1].items():
+            validate(value[k], s, "%s.%s" % (path, k))
+    elif kind == "object":
+        if not isinstance(value, dict):
+            fail("not an object")
+    else:
+        raise AssertionError(kind)
+
+
+def validate_record(record, fmt):
+    validate(record, SCHEMAS[fmt])
+
+
+OWNER_CODES = {"OWNER_RECONCILED", "OWNER_REOPENED", "OWNER_RELEASED"}
+
+
+def receipt_invariants(r):
+    """The rules by kind and status of section 4.7, on a receipt that passed its schema. Raises SchemaError, never another exception."""
+    def need(cond, msg):
+        if not cond:
+            raise SchemaError("receipt invariant: %s" % msg)
+
+    k, st, u = r["kind"], r["status"], r["units"]
+    attempt_fields = ("attempt_id", "intent_id", "request", "packs", "model")
+    if k in ("stop", "release"):
+        need(all(r[f] is None for f in attempt_fields + ("status", "units", "provider", "cost", "delivery")), "%s carries attempt fields" % k)
+        need(r["outputs"] == [] and r["output_slots"] == [] and r["usage"]["source"] == "none", "%s usage" % k)
+        if k == "stop":
+            need(r["stop_detail"] is not None and r["code"] is not None and r["envelope_state"] == "stopped"
+                 and r["owner_record_sha256"] is None and r["code"] not in OWNER_CODES, "stop detail")
+        else:
+            need(r["stop_detail"] is None and r["code"] == "OWNER_RELEASED" and r["owner_record_sha256"] is not None, "release fields")
+        return
+    if k == "reconcile" and r["attempt_id"] is None:
+        need(all(r[f] is None for f in attempt_fields + ("status", "units", "provider", "cost", "delivery"))
+             and r["code"] == "OWNER_REOPENED" and r["owner_record_sha256"] is not None and r["stop_detail"] is None
+             and r["outputs"] == [], "reopen-only reconcile")
+        return
+    need(all(r[f] is not None for f in attempt_fields + ("status", "units")), "attempt fields")
+    need(r["stop_detail"] is None, "attempt stop_detail")
+    if k == "reconcile":
+        need(st == "settled" and u["reserved"] == 0 and r["code"] == "OWNER_RECONCILED" and r["delivery"] is not None
+             and r["owner_record_sha256"] is not None, "reconcile units")
+        return
+    need(r["owner_record_sha256"] is None, "attempt owner record")
+    need(r["code"] not in OWNER_CODES and r["code"] != "RECEIPT_CAP_REACHED", "attempt carries an owner or stop-only code")
+    if st in ("refused", "unsupported"):
+        need(u["reserved"] == 0 and u["settled"] == 0 and u["overrun"] == 0 and r["outputs"] == [] and r["delivery"] is None
+             and r["code"] is not None, "refusal units")
+        need(r["provider"] is not None or r["usage"]["source"] == "none", "refusal usage")
+    elif st == "uncertain":
+        need(u["derived"] is not None and u["reserved"] == u["derived"] and u["reserved"] > 0 and u["settled"] == 0
+             and r["code"] is not None and r["provider"] is not None, "uncertain units")
+        need((r["delivery"] is not None) == (r["code"] == "USAGE_UNREADABLE"), "uncertain delivery")
+        need(r["delivery"] is not None or r["outputs"] == [], "uncertain outputs")
+    else:
+        need(r["provider"] is not None and r["delivery"] is not None and u["reserved"] == 0, "settled fields")
+
+
+def now():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def wire_sequence(v):
+    """V when it is a valid positive wire integer (an int, not a bool, 1 to 2^53-1), else None: the stop rule of section 12."""
+    return v if isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= C.MAX_INT else None
+
+
+def _as_record(data):
+    """A record given as wire bytes (parsed strictly) or as a parsed object (checked against the wire rules); WireError otherwise."""
+    if isinstance(data, (bytes, bytearray)):
+        return C.parse_record(data)
+    if not isinstance(data, dict):
+        raise C.WireError("a record is a JSON object")
+    C.check_value(data)
+    return data
+
+
+# =============================================================================================== the render directory and its files
+
+def render_dir(state=None):
+    """STATE/render, STATE being the state directory qargi uses (lib/paths.py) unless one is given."""
+    if state is None:
+        import paths
+        state = paths.state()
+    return os.path.join(state, "render")
+
+
+def _check_private(st, what, code=STATE_UNSAFE):
+    if st.st_uid != os.geteuid():
+        raise GateError(code, "%s is not the user's" % what)
+    if st.st_mode & 0o077:
+        raise GateError(code, "%s is open to the group or others (mode %o)" % (what, stat.S_IMODE(st.st_mode)))
+
+
+class _Dir:
+    """An open directory of the render tree: made with mode 0700 when missing, opened without following a link, and refused when it is a
+    link, not a directory, not the user's, or open to the group or others. Every file in it is opened relative to it."""
+
+    def __init__(self, path, parent_fd=None, name=None):
+        self.path = path
+        if parent_fd is None:
+            os.makedirs(os.path.dirname(path) or ".", mode=0o700, exist_ok=True)
+            where, base = None, path
+        else:
+            where, base = parent_fd, name
+        try:
+            os.mkdir(base, 0o700, dir_fd=where)
+        except FileExistsError:
+            pass
+        try:
+            self.fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=where)
+        except OSError as e:
+            if e.errno in (errno.ELOOP, errno.ENOTDIR):
+                raise GateError(STATE_UNSAFE, "%s is a link or not a directory" % path) from None
+            raise
+        try:
+            st = os.fstat(self.fd)
+            if not stat.S_ISDIR(st.st_mode):
+                raise GateError(STATE_UNSAFE, "%s is not a directory" % path)
+            _check_private(st, path)
+        except BaseException:
+            os.close(self.fd)
+            raise
+
+    def sub(self, name):
+        return _Dir(os.path.join(self.path, name), self.fd, name)
+
+    def close(self):
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def open_file(self, name, flags, mode=0o600, code=STATE_UNSAFE):
+        """Open NAME in this directory without following a link and without blocking on a pipe; refuse anything but a regular file of the
+        user's that the group and others cannot reach. Returns the descriptor, or None when it does not exist and O_CREAT is not given."""
+        try:
+            fd = os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, mode, dir_fd=self.fd)
+        except FileNotFoundError:
+            if flags & os.O_CREAT:
+                raise
+            return None
+        except OSError as e:
+            if e.errno == errno.ELOOP:
+                raise GateError(code, "%s is a symbolic link" % os.path.join(self.path, name)) from None
+            raise
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise GateError(code, "%s is not a regular file" % os.path.join(self.path, name))
+            _check_private(st, os.path.join(self.path, name), code)
+        except BaseException:
+            os.close(fd)
+            raise
+        return fd
+
+    def read(self, name, code=STATE_UNSAFE, limit=None, too_large=STATE_CORRUPT):
+        """The bytes of NAME, or None when it does not exist."""
+        fd = self.open_file(name, os.O_RDONLY, code=code)
+        if fd is None:
+            return None
+        try:
+            return _read_all(fd, limit, too_large)
+        finally:
+            os.close(fd)
+
+    def write_atomic(self, name, data):
+        """Replace NAME with DATA whole: a new file of mode 0600 in this directory, written, fsynced, renamed over NAME, then the directory
+        fsynced. A reader sees the old bytes or the new ones, never a part."""
+        tmp = ".%s.%d.%s" % (name, os.getpid(), os.urandom(6).hex())
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=self.fd)
+        try:
+            try:
+                os.fchmod(fd, 0o600)
+                _write_all(fd, data)
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            os.replace(tmp, name, src_dir_fd=self.fd, dst_dir_fd=self.fd)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp, dir_fd=self.fd)
+            raise
+        os.fsync(self.fd)
+
+    @contextlib.contextmanager
+    def lock(self):
+        """An exclusive lock on this directory's `lock` file for the time of the block."""
+        fd = self.open_file("lock", os.O_RDWR | os.O_CREAT)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(fd)
+
+
+def _read_all(fd, limit=None, code=STATE_CORRUPT):
+    chunks, n = [], 0
+    while True:
+        b = os.read(fd, 1 << 16)
+        if not b:
+            return b"".join(chunks)
+        n += len(b)
+        if limit is not None and n > limit:
+            raise GateError(code, "a file is larger than %d bytes" % limit)
+        chunks.append(b)
+
+
+def _write_all(fd, data):
+    view = memoryview(data)
+    while view:
+        n = os.write(fd, view)
+        view = view[n:]
+
+
+# =============================================================================================== the gate key
+
+KEY_NAME = "gate_ed25519"
+KEY_COMMENT = "qargi-render-gate"
+
+
+class GateKey:
+    """qargi's gate key (Ed25519). The seed stays inside: it is never printed, returned, pickled or named in an error."""
+    __slots__ = ("_seed", "public", "key_id")
+
+    def __init__(self, seed):
+        C.selftest()
+        object.__setattr__(self, "_seed", bytes(seed))
+        object.__setattr__(self, "public", C.ed25519_public(self._seed))
+        object.__setattr__(self, "key_id", C.key_id(self.public))
+
+    def __setattr__(self, name, value):
+        raise AttributeError("a gate key does not change")
+
+    def __repr__(self):
+        return "GateKey(%s)" % self.key_id
+
+    def __reduce__(self):
+        raise TypeError("a gate key is not serialised")
+
+    @classmethod
+    def from_seed(cls, seed):
+        return cls(C._seed_bytes(seed))
+
+    @classmethod
+    def load_or_create(cls, state=None):
+        """The key at STATE/render/gate_ed25519, made on first use. A file that is a link, not a regular file, not the user's, or open to
+        the group or others is refused (GATE_KEY_UNSAFE) before it is read; one that does not hold one unencrypted Ed25519 key is refused
+        (GATE_KEY_INVALID). Two processes that make it at once get the same key: each writes its own file and links it to the name, and the
+        one that finds the name taken reads the other's."""
+        with _Dir(render_dir(state)) as d:
+            data = d.read(KEY_NAME, code=GATE_KEY_UNSAFE, limit=4096, too_large=GATE_KEY_INVALID)
+            if data is None:
+                data = cls._create(d)
+            try:
+                return cls(C.openssh_private_seed(data.decode("ascii")))
+            except (ValueError, UnicodeDecodeError):
+                raise GateError(GATE_KEY_INVALID, "%s does not hold one unencrypted Ed25519 key"
+                                % os.path.join(d.path, KEY_NAME)) from None
+
+    @staticmethod
+    def _create(d):
+        data = C.openssh_private_key(os.urandom(32), KEY_COMMENT).encode("ascii")
+        tmp = ".%s.%d.%s" % (KEY_NAME, os.getpid(), os.urandom(6).hex())
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=d.fd)
+        try:
+            try:
+                os.fchmod(fd, 0o600)
+                _write_all(fd, data)
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            try:
+                os.link(tmp, KEY_NAME, src_dir_fd=d.fd, dst_dir_fd=d.fd, follow_symlinks=False)
+            except FileExistsError:
+                data = None
+        finally:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp, dir_fd=d.fd)
+        os.fsync(d.fd)
+        if data is None:
+            data = d.read(KEY_NAME, code=GATE_KEY_UNSAFE, limit=4096, too_large=GATE_KEY_INVALID)
+            if data is None:
+                raise GateError(GATE_KEY_INVALID, "the key file vanished while it was made")
+        return data
+
+    def public_line(self):
+        """The OpenSSH public key line, safe to print and to give the owner for the envelope."""
+        return C.ssh_public_line(self.public, KEY_COMMENT)
+
+    def envelope_member(self):
+        """The `gate_key` member an envelope names this key with."""
+        return {"alg": "ed25519", "key_id": self.key_id, "public": base64.b64encode(self.public).decode()}
+
+    def sign(self, record):
+        return C.sign_ed(record, self._seed)
+
+
+# =============================================================================================== the envelope
+
+def check_pin(pin, what="owner pin"):
+    if not (isinstance(pin, dict) and isinstance(pin.get("principal"), str) and pin["principal"]
+            and isinstance(pin.get("key_id"), str) and RE_KEYID.fullmatch(pin["key_id"])):
+        raise ValueError("the %s is {\"principal\", \"key_id\"}" % what)
+
+
+def verify_envelope(data, owner_pin, gate_key, broker_key_id=None):
+    """The owner-signed render-envelope/1 in DATA (wire bytes or a parsed record), or GateError: MALFORMED (wire rules or the closed schema),
+    the owner signature's code (section 3, against OWNER_PIN), GATE_KEY_MISMATCH when it does not name GATE_KEY (key id and public key),
+    BROKER_MISMATCH when BROKER_KEY_ID is given and the envelope names another broker key."""
+    check_pin(owner_pin)
+    try:
+        record = _as_record(data)
+        validate_record(record, "render-envelope/1")
+    except (C.WireError, SchemaError) as e:
+        raise GateError("MALFORMED", str(e)) from None
+    code = C.owner_check(record, owner_pin, "render-envelope")
+    if code:
+        raise GateError(code, "the owner signature of the envelope")
+    named = record["gate_key"]
+    try:
+        public = C.b64decode_strict(named["public"])
+    except ValueError:
+        public = None
+    if named["key_id"] != gate_key.key_id or public != gate_key.public:
+        raise GateError("GATE_KEY_MISMATCH", "the envelope names gate key %s, this gate's key is %s" % (named["key_id"], gate_key.key_id))
+    if broker_key_id is not None and record["broker_key_id"] != broker_key_id:
+        raise GateError("BROKER_MISMATCH", "the envelope names broker key %s" % record["broker_key_id"])
+    return record
+
+
+def envelope_ref(envelope):
+    return {"id": envelope["id"], "sha256": C.record_digest(envelope)}
+
+
+# =============================================================================================== the gate's records (sections 4.4, 4.5)
+
+def _signed(key, record, fmt):
+    record = dict(record, signature={"alg": "ed25519", "key_id": key.key_id, "value": ""})
+    try:
+        C.check_value(record)
+        validate_record(record, fmt)
+    except (C.WireError, SchemaError) as e:
+        raise GateError("MALFORMED", "the %s the gate would sign: %s" % (fmt, e)) from None
+    return key.sign(record)
+
+
+def build_launch(key, envelope, *, attempt_id, intent_id, operation, endpoint, body, worst_case_units, output_slots, medium,
+                 prior_receipt=None, issued_at=None):
+    """A signed render-launch/1 under ENVELOPE (a verified envelope record). BODY is a JSON object (canonical JSON object bodies only,
+    owner decision Q4); request.sha256 is its body digest. The generator and the unit come from the envelope; the endpoint's origin must be
+    https and one of the envelope's submit hosts (HOST_NOT_ALLOWED)."""
+    if not isinstance(body, dict):
+        raise GateError("MALFORMED", "a launch body is a JSON object")
+    origin = endpoint.get("origin") if isinstance(endpoint, dict) else None
+    if not isinstance(origin, str) or not origin.startswith("https://") or origin[len("https://"):] not in envelope["hosts"]["submit"]:
+        raise GateError("HOST_NOT_ALLOWED", "the endpoint's origin is not https to a submit host of the envelope")
+    try:
+        sha = C.body_digest(body)
+    except C.WireError as e:
+        raise GateError("MALFORMED", "the launch body: %s" % e) from None
+    gen = envelope["generator"]
+    return _signed(key, {
+        "format": "render-launch/1", "attempt_id": attempt_id, "intent_id": intent_id, "envelope": envelope_ref(envelope),
+        "generator": {"pack": gen["pack"], "pack_sha256": gen["pack_sha256"], "model": gen["model"]},
+        "operation": operation, "endpoint": endpoint,
+        "request": {"media_type": "application/json", "body": body, "sha256": sha},
+        "declared": {"unit": envelope["unit"], "worst_case_units": worst_case_units},
+        "output_slots": output_slots, "medium": medium, "prior_receipt": prior_receipt,
+        "issued_at": issued_at or now()}, "render-launch/1")
+
+
+def build_status(key, ref, attempt_id, known_head, issued_at=None):
+    return _signed(key, {"format": "render-status/1", "envelope": ref, "attempt_id": attempt_id, "known_head": known_head,
+                         "issued_at": issued_at or now()}, "render-status/1")
+
+
+def build_receipts(key, ref, from_sequence, issued_at=None):
+    return _signed(key, {"format": "render-receipts/1", "envelope": ref, "from_sequence": from_sequence,
+                         "issued_at": issued_at or now()}, "render-receipts/1")
+
+
+def build_output(key, ref, attempt_id, slot, issued_at=None):
+    return _signed(key, {"format": "render-output/1", "envelope": ref, "attempt_id": attempt_id, "slot": slot,
+                         "issued_at": issued_at or now()}, "render-output/1")
+
+
+def build_stop(key, ref, code, at_sequence=None, evidence_sha256=None, issued_at=None):
+    """A signed render-stop/1. AT_SEQUENCE is kept only when it is a valid positive wire integer, else null, so the stop is always one the
+    broker accepts (section 12, vectors q15 and 65)."""
+    return _signed(key, {"format": "render-stop/1", "envelope": ref, "code": code, "at_sequence": wire_sequence(at_sequence),
+                         "evidence_sha256": evidence_sha256, "issued_at": issued_at or now()}, "render-stop/1")
+
+
+# =============================================================================================== the intent journal
+
+JOURNAL_NAME = "journal.jsonl"
+JOURNAL_FORMAT = "qargi-render-journal/1"
+JOURNAL_ENTRY = ("obj", {"attempt_id": ID, "intent_id": ID, "launch_sha256": DIG, "request_sha256": DIG, "generator_sha256": DIG,
+                         "envelope": ENV_REF, "launch": ("object",)})
+
+
+def _journal_entry(launch):
+    return {"attempt_id": launch["attempt_id"], "intent_id": launch["intent_id"], "launch_sha256": C.record_digest(launch),
+            "request_sha256": launch["request"]["sha256"], "generator_sha256": launch["generator"]["pack_sha256"],
+            "envelope": launch["envelope"], "launch": launch}
+
+
+class Journal:
+    """The intent journal of one envelope (ENVDIR/journal.jsonl): one canonical JSON line per launch, appended and fsynced before the launch
+    is first sent. A line is {"format", "seq", "prev", "entry"}: seq counts from 1, prev is the record digest of the line before (null for
+    the first), and entry holds the attempt, the intent, the launch digest, the declared body digest, the pack hash and the signed launch
+    itself, so that a retransmission sends the identical bytes. Reading checks every line: strict JSON in canonical form, the chain, the
+    entry's schema, the launch's schema and that its digests are the entry's, the envelope, and one launch per attempt; a final line without
+    its newline is a torn write. Any failure refuses the whole journal (JOURNAL_CORRUPT): the gate then neither launches nor verifies."""
+
+    def __init__(self, envdir, ref):
+        self.dir, self.ref = envdir, ref
+
+    def _parse(self, data):
+        entries, prev = {}, None
+        if data and not data.endswith(b"\n"):
+            raise GateError(JOURNAL_CORRUPT, "the last line of the journal is torn")
+        lines = data.split(b"\n")[:-1] if data else []
+        for n, line in enumerate(lines, 1):
+            try:
+                rec = C.parse_record(line)
+                if C.canonical(rec) != line:
+                    raise SchemaError("a line not in canonical form")
+                validate(rec, ("obj", {"format": ("const", JOURNAL_FORMAT), "seq": POS, "prev": ("null_or", DIG),
+                                       "entry": JOURNAL_ENTRY}))
+                e = rec["entry"]
+                validate_record(e["launch"], "render-launch/1")
+            except (C.WireError, SchemaError) as ex:
+                raise GateError(JOURNAL_CORRUPT, "line %d: %s" % (n, ex)) from None
+            if rec["seq"] != n or rec["prev"] != prev:
+                raise GateError(JOURNAL_CORRUPT, "line %d does not follow the line before" % n)
+            if e != _journal_entry(e["launch"]) or e["envelope"] != self.ref:
+                raise GateError(JOURNAL_CORRUPT, "line %d does not match its launch or the envelope" % n)
+            if e["attempt_id"] in entries:
+                raise GateError(JOURNAL_CORRUPT, "line %d journals attempt %s again" % (n, e["attempt_id"]))
+            entries[e["attempt_id"]] = e
+            prev = C.record_digest(rec)
+        return entries, prev, len(lines)
+
+    def entries(self):
+        """attempt id -> entry, read and checked whole."""
+        data = self.dir.read(JOURNAL_NAME)
+        return self._parse(data or b"")[0]
+
+    def record(self, launch):
+        """Journal LAUNCH (a signed render-launch/1 of this envelope) and fsync it; returns its entry. The same launch again is the entry
+        already there (a retransmission); another launch for a journaled attempt is refused (JOURNAL_CONFLICT)."""
+        try:
+            validate_record(launch, "render-launch/1")
+        except SchemaError as e:
+            raise GateError("MALFORMED", str(e)) from None
+        if launch["envelope"] != self.ref:
+            raise GateError("ENVELOPE_DIGEST_MISMATCH", "the launch names another envelope")
+        entry = _journal_entry(launch)
+        with self.dir.lock():
+            fd = self.dir.open_file(JOURNAL_NAME, os.O_RDWR | os.O_APPEND | os.O_CREAT)
+            try:
+                entries, prev, n = self._parse(_read_all(fd))
+                old = entries.get(entry["attempt_id"])
+                if old is not None:
+                    if old["launch_sha256"] != entry["launch_sha256"]:
+                        raise GateError(JOURNAL_CONFLICT, "attempt %s is journaled with another launch" % entry["attempt_id"])
+                    return old
+                line = C.canonical({"format": JOURNAL_FORMAT, "seq": n + 1, "prev": prev, "entry": entry}) + b"\n"
+                _write_all(fd, line)
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            os.fsync(self.dir.fd)
+        return entry
+
+
+# =============================================================================================== the receipt verifier (section 12)
+
+HISTORY_PAGE = 100
+MAX_PAGES = 64                  # 4,096 receipts per envelope (section 9) in pages of 100 is 41 pages
+
+
+class _Malformed(Exception):
+    pass
+
+
+def _check_history_page(answer):
+    """The receipts of a render-receipts/1 answer and its next_sequence, or _Malformed. Every entry must be an object with an integer
+    sequence before anything uses it for ordering or diagnostics (vector q14)."""
+    if not isinstance(answer, dict) or answer.get("answer") != "history":
+        raise _Malformed("not a history page")
+    entries, nxt = answer.get("history"), answer.get("next_sequence")
+    if not isinstance(entries, list) or len(entries) > HISTORY_PAGE:
+        raise _Malformed("the page's receipts are not a list of at most %d" % HISTORY_PAGE)
+    for h in entries:
+        if not isinstance(h, dict) or not _is_int(h.get("sequence")):
+            raise _Malformed("a history entry without an integer sequence")
+    if nxt is not None and wire_sequence(nxt) is None:
+        raise _Malformed("next_sequence is not a positive integer")
+    return entries, nxt
+
+
+def _is_int(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _needs_history(stream, held):
+    """True when the delivery cannot be taken in order onto HELD: some receipt's sequence lies beyond the next one. The gate then catches
+    up (rule 2 of section 11) by reading the history before it takes any receipt of the delivery. Only integer sequences count here; a
+    receipt with any other sequence is refused as malformed when its turn comes."""
+    top = max(held) if held else 0
+    for r in stream:
+        s = r.get("sequence") if isinstance(r, dict) else None
+        if not _is_int(s) or s <= top:
+            continue
+        if s != top + 1:
+            return True
+        top = s
+    return False
+
+
+def verify_receipts(*, broker_public, envelope, journal, held, stream, history=None, delivered=()):
+    """qargi's checks of section 12 over the receipts of one delivery (STREAM, in the order they came), for the envelope ENVELOPE ({"id",
+    "sha256"}), the broker key BROKER_PUBLIC (32 bytes), the journal JOURNAL (attempt id -> {"launch_sha256", "request_sha256",
+    "intent_id", "generator_sha256"}) and HELD (sequence -> receipt already verified; updated in place with each receipt verified).
+    HISTORY is a callable from_sequence -> the broker's answer to render-receipts/1 (or raising BrokerUnreachable), or None when there is
+    no broker to ask. DELIVERED holds {"attempt_id", "slot", "body_b64"} of bytes the broker delivered.
+
+    Each receipt is checked in this order, and the first failure decides the code:
+      1 signature by the pinned broker key                    RECEIPT_BAD_SIGNATURE
+      2 schema and the invariants of section 4.7             RECEIPT_MALFORMED (a value off the wire rules is malformed before 1)
+      3 the envelope binding                                  ENVELOPE_DIGEST_MISMATCH
+      4 sequence: a held sequence with the same digest is an idempotent read, with another digest RECEIPT_FORK; the next sequence must
+        link to the previous receipt (RECEIPT_FORK); a later one is caught up from the history, every entry of every page going through
+        these same steps (the overlap with held receipts and any suffix included); a gap the history cannot fill is RECEIPT_SEQUENCE_GAP
+      5 the journal: launch digest, declared body digest, intent and pack hash        INTENT_MISMATCH
+    then 6: each delivered body rehashes to the latest receipt's output for its slot  OUTPUT_MISMATCH.
+
+    Returns {"verdict", "code", "at_sequence", "head", "send_stop"}: verdict ok or stopped-by-broker (the state of the latest verified
+    receipt, so an owner's reopening opens it again), stop (a check failed: send render-stop/1 with this code and at_sequence, which is
+    the offending sequence only when it is a valid positive wire integer, else null), or pending (the history could not be read because
+    the broker cannot be reached: nothing past the gap is taken, and no stop is sent). Never raises on what the broker sent."""
+
+    def result(verdict, code=None, at=None):
+        return {"verdict": verdict, "code": code, "at_sequence": wire_sequence(at), "head": max(held) if held else None,
+                "send_stop": verdict == "stop"}
+
+    def take(r):
+        try:
+            return _take(r)
+        except (SchemaError, C.WireError, KeyError, TypeError, AttributeError, ValueError):
+            return "RECEIPT_MALFORMED"
+
+    def _take(r):
+        if not isinstance(r, dict):
+            return "RECEIPT_MALFORMED"
+        C.check_value(r)                                                # a value off the wire rules has no canonical bytes to verify
+        if not C.verify_ed(r, broker_public):
+            return "RECEIPT_BAD_SIGNATURE"
+        validate_record(r, "render-receipt/1")
+        receipt_invariants(r)
+        if r["envelope"] != envelope:
+            return "ENVELOPE_DIGEST_MISMATCH"
+        s = r["sequence"]
+        if s in held:
+            return None if C.record_digest(held[s]) == C.record_digest(r) else "RECEIPT_FORK"
+        if s != (max(held) + 1 if held else 1):
+            return "GAP"
+        if r["previous_sha256"] != (C.record_digest(held[s - 1]) if s > 1 else None):
+            return "RECEIPT_FORK"
+        if r["attempt_id"] is not None:
+            j = journal.get(r["attempt_id"])
+            if (not isinstance(j, dict) or r["request"]["launch_sha256"] != j.get("launch_sha256")
+                    or r["request"]["declared_sha256"] != j.get("request_sha256") or r["intent_id"] != j.get("intent_id")
+                    or r["packs"]["generator"]["sha256"] != j.get("generator_sha256")):
+                return "INTENT_MISMATCH"
+        held[s] = r
+        return None
+
+    if not isinstance(stream, list):
+        return result("stop", "RECEIPT_MALFORMED")
+    pages = None
+    if _needs_history(stream, held):
+        pages = []
+        if history is not None:
+            frm = max(held) + 1 if held else 1
+            for _ in range(MAX_PAGES):
+                try:
+                    answer = history(frm)
+                except BrokerUnreachable:
+                    return result("pending")
+                if isinstance(answer, dict) and answer.get("answer") == "error":
+                    if answer.get("code") == "BROKER_DOWN":
+                        return result("pending")
+                    break                                               # the broker serves no history: the gap stays a gap
+                try:
+                    entries, nxt = _check_history_page(answer)
+                except _Malformed:
+                    return result("stop", "RECEIPT_MALFORMED")
+                pages.extend(entries)
+                if nxt is None:
+                    break
+                if nxt <= frm:
+                    return result("stop", "RECEIPT_MALFORMED")
+                frm = nxt
+            else:
+                return result("stop", "RECEIPT_MALFORMED")              # more pages than an envelope can hold
+        pages.sort(key=lambda h: h["sequence"])
+    used = False
+    for r in stream:
+        why = take(r)
+        if why == "GAP" and not used:
+            used = True
+            for h in pages or ():
+                why2 = take(h)
+                if why2:
+                    return result("stop", "RECEIPT_SEQUENCE_GAP" if why2 == "GAP" else why2, h.get("sequence"))
+            why = take(r)
+        if why == "GAP":
+            return result("stop", "RECEIPT_SEQUENCE_GAP", r.get("sequence"))
+        if why:
+            return result("stop", why, r.get("sequence") if isinstance(r, dict) else None)
+    for d in delivered:
+        try:
+            data = C.b64decode_strict(d["body_b64"])
+            ours = [held[s] for s in sorted(held) if held[s]["attempt_id"] == d["attempt_id"]]
+            outs = [o for o in (ours[-1]["outputs"] if ours else []) if o["slot"] == d["slot"]]
+        except (ValueError, KeyError, TypeError):
+            return result("stop", "OUTPUT_MISMATCH")
+        if not outs or outs[0]["sha256"] != C.bytes_digest(data) or outs[0]["size"] != len(data):
+            return result("stop", "OUTPUT_MISMATCH")
+    if held and held[max(held)]["envelope_state"] == "stopped":
+        return result("stopped-by-broker")
+    return result("ok")
+
+
+# =============================================================================================== the held chain
+
+HELD_NAME = "held.json"
+HELD_FORMAT = "qargi-render-held/1"
+QARGI_STOP = ("null_or", ("obj", {"code": CODE, "at_sequence": ("null_or", POS), "head": ("null_or", POS)}))
+
+
+class HeldChain:
+    """The receipts verified so far for one envelope, and the stop the gate raised that the broker has not yet acknowledged, kept at
+    ENVDIR/held.json: {"format", "envelope", "broker_key_id", "receipts", "qargi_stop"}. Written whole and atomically after each
+    verification. Read back strictly: the wire rules and canonical form, the schema of every receipt and its invariants, the envelope and the
+    broker key, sequences 1 to n with each previous_sha256 the digest of the receipt before, and the last receipt's signature, which through
+    the chain of digests covers every receipt before it. Any failure refuses the state (STATE_CORRUPT)."""
+
+    def __init__(self, envdir, ref, broker_public):
+        self.dir, self.ref, self.broker_public = envdir, ref, broker_public
+        self.broker_key_id = C.key_id(broker_public)
+
+    def load(self):
+        """(sequence -> receipt, the qargi stop or None)."""
+        data = self.dir.read(HELD_NAME)
+        if data is None:
+            return {}, None
+        try:
+            rec = C.parse_record(data)
+            if C.canonical(rec) != data:
+                raise SchemaError("not in canonical form")
+            validate(rec, ("obj", {"format": ("const", HELD_FORMAT), "envelope": ENV_REF, "broker_key_id": KEYID,
+                                   "receipts": ("list", ("object",), 0, C.MAX_INT), "qargi_stop": QARGI_STOP}))
+            if rec["envelope"] != self.ref or rec["broker_key_id"] != self.broker_key_id:
+                raise SchemaError("another envelope or broker key")
+            held = {}
+            for i, r in enumerate(rec["receipts"], 1):
+                validate_record(r, "render-receipt/1")
+                receipt_invariants(r)
+                if r["sequence"] != i or r["envelope"] != self.ref:
+                    raise SchemaError("receipt %d is out of place" % i)
+                if r["previous_sha256"] != (C.record_digest(held[i - 1]) if i > 1 else None):
+                    raise SchemaError("receipt %d does not link to the one before" % i)
+                held[i] = r
+            if held and not C.verify_ed(held[len(held)], self.broker_public):
+                raise SchemaError("the head receipt's signature does not verify")
+        except (C.WireError, SchemaError) as e:
+            raise GateError(STATE_CORRUPT, "%s: %s" % (os.path.join(self.dir.path, HELD_NAME), e)) from None
+        return held, rec["qargi_stop"]
+
+    def save(self, held, qargi_stop):
+        rec = {"format": HELD_FORMAT, "envelope": self.ref, "broker_key_id": self.broker_key_id,
+               "receipts": [held[s] for s in sorted(held)], "qargi_stop": qargi_stop}
+        self.dir.write_atomic(HELD_NAME, C.canonical(rec))
+
+
+# =============================================================================================== the gate of one envelope
+
+class Gate:
+    """The gate for one owner-signed envelope and one broker. Its state lives in STATE/render/envelopes/HEX (HEX the envelope's record
+    digest): the journal and the held chain, under one lock."""
+
+    def __init__(self, key, envelope, broker_key, broker, state=None):
+        """KEY: this gate's GateKey. ENVELOPE: a record verify_envelope accepted. BROKER_KEY: the pinned broker key, {"key_id", "public"}
+        (public in base64); the envelope must name it. BROKER: a Broker."""
+        public = C.b64decode_strict(broker_key["public"])
+        if len(public) != 32 or C.key_id(public) != broker_key["key_id"]:
+            raise ValueError("the pinned broker key's id is not its fingerprint")
+        if envelope["broker_key_id"] != broker_key["key_id"]:
+            raise GateError("BROKER_MISMATCH", "the envelope names another broker key")
+        self.key, self.envelope, self.broker = key, envelope, broker
+        self.ref = envelope_ref(envelope)
+        self.broker_public = public
+        with _Dir(render_dir(state)) as root, root.sub("envelopes") as envelopes:
+            self.dir = envelopes.sub(self.ref["sha256"][len("sha256:"):])
+        self.journal = Journal(self.dir, self.ref)
+        self.held = HeldChain(self.dir, self.ref, public)
+
+    @classmethod
+    def open(cls, key, envelope_data, owner_pin, broker_key, broker, state=None):
+        """verify_envelope, then the gate for it."""
+        envelope = verify_envelope(envelope_data, owner_pin, key, broker_key_id=broker_key["key_id"])
+        return cls(key, envelope, broker_key, broker, state)
+
+    def close(self):
+        self.dir.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def state(self):
+        """{"head": {"sequence", "sha256"} or None, "envelope_state": of the latest verified receipt, "qargi_stop": the gate's own stop
+        not yet acknowledged, or None}."""
+        held, stop = self.held.load()
+        return {"head": self._head(held), "envelope_state": held[max(held)]["envelope_state"] if held else "open", "qargi_stop": stop}
+
+    @staticmethod
+    def _head(held):
+        return {"sequence": max(held), "sha256": C.record_digest(held[max(held)])} if held else None
+
+    def launch(self, *, attempt_id, intent_id, operation, endpoint, body, worst_case_units, output_slots, medium, issued_at=None):
+        """Sign a launch, journal it (fsynced) and only then send it. Refused when the gate has a stop of its own the broker has not
+        acknowledged (LAUNCH_REFUSED) or the latest verified receipt has the envelope stopped (ENVELOPE_STOPPED). Returns {"decision":
+        gate_rule(...), "launch": the signed record, "answer": the broker's answer or None}: an unreachable broker leaves the launch
+        journaled, to be retransmitted unchanged (retransmit)."""
+        st = self.state()
+        if st["qargi_stop"] is not None:
+            raise GateError(LAUNCH_REFUSED, "the gate's stop %s is not yet acknowledged by the broker" % st["qargi_stop"]["code"])
+        if st["envelope_state"] == "stopped":
+            raise GateError("ENVELOPE_STOPPED", "the latest verified receipt has the envelope stopped")
+        record = build_launch(self.key, self.envelope, attempt_id=attempt_id, intent_id=intent_id, operation=operation, endpoint=endpoint,
+                              body=body, worst_case_units=worst_case_units, output_slots=output_slots, medium=medium,
+                              prior_receipt=st["head"], issued_at=issued_at)
+        self.journal.record(record)
+        return self._send(record)
+
+    def retransmit(self, attempt_id):
+        """Send the journaled launch of ATTEMPT_ID again, byte for byte the same record."""
+        entry = self.journal.entries().get(attempt_id)
+        if entry is None:
+            raise GateError("ATTEMPT_UNKNOWN", "attempt %s is not journaled" % attempt_id)
+        return self._send(entry["launch"])
+
+    def _send(self, record):
+        try:
+            answer = self.broker.launch(record)
+        except BrokerUnreachable:
+            return {"decision": gate_rule(False), "launch": record, "answer": None}
+        return {"decision": gate_rule(True), "launch": record, "answer": answer}
+
+    def status(self, attempt_id, issued_at=None):
+        return self.broker.status(build_status(self.key, self.ref, attempt_id, self.state()["head"], issued_at))
+
+    def output(self, attempt_id, slot, issued_at=None):
+        return self.broker.output(build_output(self.key, self.ref, attempt_id, slot, issued_at))
+
+    def verify(self, stream, delivered=()):
+        """verify_receipts over STREAM and DELIVERED, with the journal, the held chain and history read from the broker; the held chain is
+        saved, with the stop when one is raised. A stop of the gate's own is acknowledged (cleared) by a later verified stop receipt of
+        the broker that names qargi."""
+        with self.dir.lock():
+            journal = self.journal.entries()
+            held, qstop = self.held.load()
+            before, stop_before = (max(held) if held else 0), qstop
+            verdict = verify_receipts(broker_public=self.broker_public, envelope=self.ref, journal=journal, held=held, stream=stream,
+                                      history=lambda frm: self.broker.receipts(build_receipts(self.key, self.ref, frm)),
+                                      delivered=delivered)
+            if qstop is not None and any(held[s]["kind"] == "stop" and (held[s]["stop_detail"] or {}).get("by") == "qargi"
+                                         for s in held if s > (qstop["head"] or 0)):
+                qstop = None
+            if verdict["verdict"] == "stop":
+                qstop = {"code": verdict["code"], "at_sequence": verdict["at_sequence"], "head": verdict["head"]}
+            if (max(held) if held else 0) != before or qstop != stop_before:
+                self.held.save(held, qstop)
+        return verdict
+
+    def stop_request(self, evidence_sha256=None, issued_at=None):
+        """The signed render-stop/1 for the gate's unacknowledged stop, or None."""
+        qstop = self.state()["qargi_stop"]
+        if qstop is None:
+            return None
+        return build_stop(self.key, self.ref, qstop["code"], qstop["at_sequence"], evidence_sha256, issued_at)
+
+    def send_stop(self, evidence_sha256=None, issued_at=None):
+        record = self.stop_request(evidence_sha256, issued_at)
+        return None if record is None else self.broker.stop(record)

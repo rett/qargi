@@ -1,0 +1,44 @@
+{
+  "ed25519": {
+    "derivation": "seed = sha256(UTF-8 'FAKE TEST KEY render-broker draft role=<role> NEVER USE'); RFC 8032",
+    "keys": {
+      "broker": {
+        "key_id": "SHA256:rWNrslKpyX7pkuxz0CF8njBoYQ0wF4Ng+QEbCh9zg8A",
+        "public": "9K3CAA57Pj5UuUtd1aG6Kw5ESXvIJNgUvUXV1rOSH+8=",
+        "seed_hex": "c6863fba7d358fde49c575111a873e1d8024322cf4f36e7b598659502585837b"
+      },
+      "gate": {
+        "key_id": "SHA256:L/rg8WyRSduK2/sVN3mg153dXDl1iMGb4up9BtPTL38",
+        "public": "xk1WGrUDbHQMqGmZJ86DIjV9YJe5wGYJRJiSS//LCBQ=",
+        "seed_hex": "c7b8789e98790c6472ef77222905ce66ab0b4103f1bd643ee63b3ff37a9d0aa3"
+      },
+      "rogue": {
+        "key_id": "SHA256:xVrYmIMo+6TYLbY4m9SPAPytfi2mMLJIXL1Qo8VSx7A",
+        "public": "RCN5BWpsmhZGa2r3KMFRrjk8EGzxZkw3z4obtMiIFA4=",
+        "seed_hex": "526f8fbabd1f265b1abefb67e3d589b9d277c6387bb8c2407a6a7baf5af51a05"
+      }
+    },
+    "roles": {
+      "broker": "the broker instance key: receipts and registration acknowledgements",
+      "gate": "qargi's gate key: launch, status, receipts, output and stop requests",
+      "rogue": "an untrusted key for negative cases"
+    }
+  },
+  "hardware_key_fixture": "placeholder: see sk-fixture-placeholder.json; no vector depends on it",
+  "owner": {
+    "allowed_signers_file": "owner-ssh/allowed_signers",
+    "generated_by": "ssh-keygen -t ed25519 -N '' (unencrypted, test only)",
+    "key_id": "SHA256:uHQeZTo2SMtxspZlYxzz04emuufDTsan4aG7KJwYbv0",
+    "namespaces": {
+      "render-envelope/1": "render-envelope",
+      "render-job-lookup/1": "render-lookup",
+      "render-qualify/1": "render-qualify",
+      "render-reconcile/1": "render-reconcile",
+      "render-release/1": "render-release"
+    },
+    "principal": "owner@test.invalid",
+    "private_key_file": "owner-ssh/owner-FAKE-TEST-KEY",
+    "ssh_public": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICwD8yfHvH0UWhM+/cTpuPvn0H1KZmbMVKt0N6ZVwAT2 FAKE-TEST-owner@test.invalid"
+  },
+  "warning": "FAKE TEST KEYS. Anyone can sign with them. Never trust them outside these vectors."
+}

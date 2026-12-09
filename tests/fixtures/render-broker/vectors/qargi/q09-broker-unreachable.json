@@ -1,0 +1,15 @@
+{
+  "case": "q09-broker-unreachable",
+  "expected": {
+    "action": "pending",
+    "fallback_key": false,
+    "local_broker": false,
+    "retry": "exact-retransmission"
+  },
+  "inputs": {
+    "broker": "unreachable"
+  },
+  "side": "qargi-gate",
+  "title": "The broker cannot be reached: the render waits, no fallback key; the same signed launch is retransmitted later.",
+  "vector": "render-broker-vector/16"
+}
