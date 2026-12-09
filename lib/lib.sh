@@ -1076,8 +1076,8 @@ prompt_root() {
 # cloud provider is set but does not resolve, and a runtime whose addenda cannot be read (a file missing, not text, a library pack changed since it was
 # sealed), fail the prompt rather than leaving them out.
 cloud_contract() { # class [project]
-  local ct prov part=read-only; ct=$(prompt_root)/contract
-  [ "$1" != write ] || part=write
+  local ct prov part='read-only'; ct=$(prompt_root)/contract
+  [ "$1" != write ] || part='write'
   shift
   { cat "$ct/core.md"; echo; cat "$ct/$part.md"; } || return 1
   prov=$(project_provider_if_set "${1:-}" cloud) || { echo "qargi: the prompt of a cloud agent of project ${1:-} cannot be made: its cloud provider does not resolve, so the contract addenda of its runtime would be left out" >&2; return 1; }
