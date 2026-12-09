@@ -109,7 +109,8 @@ made of comes from the definition's `dispatch` (schema 2, mode `command`); nothi
   dispatch.instruction_budget {files, max_bytes, config_key}: how many bytes of the checkout's instruction file the runtime reads (provider.py
                        instruction_budget_problems). The project answer models.instruction_budget.RUNTIME (bytes) is written at the root of the
                        run's configuration file under config_key, and nothing is written for a project that has no such answer; it is bound in the
-                       prepared request, so a run is refused (drift) when the answer changed since prepare. The prepare of the run warns when the
+                       prepared request, so a run is refused (drift) when the answer changed since prepare, and the value written is the one that
+                       check held equal with the request, never a later read of the answer. The prepare of the run warns when the
                        clone's file is longer than the budget (lib/local.sh).
   dispatch.hidden_paths {prefixes, shown, note}: the places the runtime's sandbox hides from the member's commands (a sandbox that mounts a /dev
                        of its own hides everything under /dev/shm), and, per class, the run paths it shows anyway (the places it binds in,
@@ -1355,12 +1356,13 @@ def apply_set(doc, add):
             doc[k] = v
 
 
-def plan_run_config(disp, doc, run, home, project, cls, runtime, chosen=(), declared=None):
+def plan_run_config(disp, doc, run, home, project, cls, runtime, chosen=(), declared=None, budget=None):
     """None, or the configuration file of the run: {in, file, path, data (bytes or None: no baseline and no tool for the run, the file is removed),
     tools, servers, role, baseline, options ({name: the settings it applies}, {} for a run with none), note}. The role is the one the lead's registry
     records for the run; the class is the run's; chosen are the options of the run's profile (prepared_request.run_options), declared what the definition
-    declares. The file is the baseline with each chosen option's settings applied; `baseline` stays the definition's own. The rules are
-    provider.run_config_problems. Nothing is written here."""
+    declares; budget is the project's instruction-file budget the prepared request binds (prepared_request.current), None without one. The file is the
+    baseline with each chosen option's settings applied and the budget; `baseline` stays the definition's own. The rules are provider.run_config_problems.
+    Nothing is written here, and the project's answers are not read again."""
     rc = disp.get("run_config")
     if rc is None:
         return None
@@ -1379,8 +1381,9 @@ def plan_run_config(disp, doc, run, home, project, cls, runtime, chosen=(), decl
         for add in plan["options"].values():
             apply_set(effective, add)
     # the project's budget for the runtime's instruction file (models.instruction_budget.RUNTIME, bytes) is written at the root of the file under the key the
-    # definition names (dispatch.instruction_budget.config_key); the baseline stays the definition's own, and a project with no such answer gets the file it always had
-    ibytes = P.instruction_budget_of(P.project_answers(project) or {}).get(runtime)
+    # definition names (dispatch.instruction_budget.config_key); the baseline stays the definition's own, and a project with no such answer gets the file it always had.
+    # The value is the one the drift check held equal with the prepared request (budget), never a second read of the answer, which may have changed since
+    ibytes = budget
     if ibytes is not None:
         spec = disp.get("instruction_budget")
         why = P.instruction_budget_problems(disp)
@@ -1755,9 +1758,9 @@ def build(run, project, runtime, cls, task_file, model, effort, timeout, keep, d
     if row is not None and "lifecycle" in row:
         prepared = store.show()["prepared"]
         request = prepared.get("request")
-    chosen, declared = [], {}                                # the options of the profile the run was prepared with, from the prepare that PR.current compares with the request
+    chosen, declared, ibudget = [], {}, None                 # the options of the profile the run was prepared with and its instruction budget, from the prepare that PR.current compares with the request
     if request is not None:
-        chosen, declared = PR.current(request, project, runtime, cls)
+        chosen, declared, ibudget = PR.current(request, project, runtime, cls)
     skills = MS.current(store, prepared, project, runtime) if prepared and request else None
     if prepared and request is None and project:
         MS.need(not MS.enabled(project), 'enabled request has no snapshot; re-prepare')
@@ -1812,7 +1815,7 @@ def build(run, project, runtime, cls, task_file, model, effort, timeout, keep, d
     home = plan_home(disp, run, runtime, doc)
     if home:
         home["project"] = project                        # the refusals of the lane (lane-busy) are made for it
-    rcfg = plan_run_config(disp, doc, run, home, project, cls, runtime, chosen, declared)
+    rcfg = plan_run_config(disp, doc, run, home, project, cls, runtime, chosen, declared, ibudget)
     options_line = PR.options_text(declared, chosen) if chosen else ""
     if cls == "read-only":
         state, text = P.require_barrier(runtime, "local", project)
