@@ -154,8 +154,8 @@ class RunOptions(unittest.TestCase):
             return real(*args, **kw)
         # current() hands over the options of the prepare it compared with the request, and reads them once: nothing reads the answers a second time
         with mock.patch.object(PR, "run_options", counted):
-            chosen, declared = PR.current(request, "demo", "cmdone", "write")
-        self.assertEqual((chosen, list(declared), calls), (["img"], ["img"], ["imgs"]))
+            chosen, declared, budget = PR.current(request, "demo", "cmdone", "write")
+        self.assertEqual((chosen, list(declared), budget, calls), (["img"], ["img"], None, ["imgs"]))
         self.assertEqual(declared["img"]["set"], {"features": {"img": True}})
         # a profile that selects nothing hands over none
         plain = PR.prepare("demo", "cmdone", "build", "write", "plain")

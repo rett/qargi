@@ -768,9 +768,9 @@ cmp -s "$MRUN/medium/spec.schema.json" "$SB/spec.schema.json" && ok "a copy of s
 grep -qF 'egress: only pages[].illustration_brief, pages[].narration_text may leave the machine later' "$TB" \
   && ok "it states the egress rule" || { no "MEDIUM egress"; sed -n '/^MEDIUM:/,/^CARD:/p' "$TB" | head -30; }
 { grep -qE '^  vocabulary: .*checked .*judged .*accepted ' "$TB" && grep -qx '  requires skills: none' "$TB"; } && ok "it names the three states, and the skills the medium requires (none)" || no "MEDIUM vocabulary"
-sed -n '/^MEDIUM:/,/^CARD:/p' "$TB" | grep -qi 'verified' && no "the MEDIUM section uses the word of a code check" || ok "the MEDIUM section never uses the word a code check earns"
-{ [ "$(grep -n '^MEDIUM:' "$TB" | cut -d: -f1)" -lt "$(grep -n '^CARD:' "$TB" | cut -d: -f1)" ] && [ "$(grep -n '^RUN_DIR:' "$TB" | cut -d: -f1)" -lt "$(grep -n '^MEDIUM:' "$TB" | cut -d: -f1)" ] \
-  && ! grep -E '^(SCOPE|DONE|BASE|BASE_SHA):' <(sed -n '/^MEDIUM:/,/^CARD:/p' "$TB") >/dev/null; } && ok "the section stands between the paths and the CARD and starts none of the lines review check reads" || no "MEDIUM section place"
+sed -n '/^MEDIUM:/,/^TASK:/p' "$TB" | grep -qi 'verified' && no "the MEDIUM section uses the word of a code check" || ok "the MEDIUM section never uses the word a code check earns"
+{ [ "$(grep -n '^MEDIUM:' "$TB" | cut -d: -f1)" -lt "$(grep -n '^TASK:' "$TB" | cut -d: -f1)" ] && [ "$(grep -n '^RUN_DIR:' "$TB" | cut -d: -f1)" -lt "$(grep -n '^MEDIUM:' "$TB" | cut -d: -f1)" ] \
+  && ! grep -E '^(SCOPE|DONE|BASE|BASE_SHA):' <(sed -n '/^MEDIUM:/,/^TASK:/p' "$TB") >/dev/null; } && ok "the section stands between the paths and TASK and starts none of the lines review check reads" || no "MEDIUM section place"
 [ "$(regline "$MRUN" | jq -r '.medium + " " + .medium_content')" = "storybook $SBHASH" ] && ok "the registry line records the medium name and its content hash" || no "registry line: $(regline "$MRUN")"
 # a run without --medium: the same task block and registry line but for what the medium adds
 mprep --slug plain --role write

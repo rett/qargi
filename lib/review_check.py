@@ -5,7 +5,7 @@ OUT is the member's output directory (RUN/out; given RUN, whose out directory ex
 SCOPE is a hard limit: the SCOPE line of RUN/task.md (beside OUT) when it records one, with the paths the lead added with `qargi review widen` (QARGI_SCOPE_WIDENED,
 set by review.sh from the lead's registry), else the manifest's scope[]; a patch outside it fails. The paths of a patch are read as git reads them (patch_paths), and a patch whose paths cannot be read fails.
 A patch file that git am would not read as a mail in mbox format (am_format: an StGit series, which names other files, a Mercurial patch) fails.
-The DONE line of RUN/task.md is the check the lead set: a manifest whose done.command is another command fails (a missing done.command is a warning).
+The DONE line that ends RUN/task.md is the check the lead set: a manifest whose done.command is another command fails (a missing done.command is a warning, except in a report-only run, whose manifest the lead writes with an empty one), and so does a task block that does not end with a DONE line (an older or hand-written layout: re-prepare the run), whether the run returns patches, no commits or a report.
 A review run has no patches: report.md (or PREFIXreport.md) with a Findings heading and a last line `verdict: accept` or `verdict: revise`, with manifest.json beside it, is its deliverable.
 A run with no patches whose clone (RUN/clone, beside OUT) holds uncommitted changes to tracked files fails unless its manifest says BLOCKED: a change left
 uncommitted is a refusal, never a finished task (untracked files are a warning). The clone is read with lib/local_run.py worktree_changes."""
@@ -25,17 +25,21 @@ F = lambda m: fails.append("FAIL " + m)
 W = lambda m: warns.append("WARN " + m)
 N = lambda m: notes.append("NOTE " + m)
 def task_done(out):
-    """The command of the `DONE:` line of the run's task block (RUN/task.md, beside OUT; the guard keeps a member from writing it), or None. The block puts the line after
-    the task text and before PROFILE: or BASE:, so the last `DONE:` line followed by a blank line and one of those is the lead's, whatever the task or the profile say."""
+    """(command, None) for the `DONE:` line of the run's task block (RUN/task.md, beside OUT; the guard keeps a member from writing it), (None, cause) for a block
+    that cannot give it, (None, None) for a run with no task block. The block ends with that line, after the task text, so only the line that ends the block is the
+    lead's, whatever the task, the profile or a role say. A block that does not end with it (the layout before the contract split, which put the paths after
+    DONE, or a block written by hand) has no DONE this check can read: it is refused, never read as having none."""
+    path = os.path.join(os.path.dirname(os.path.abspath(out)), "task.md")
     try:
-        lines = open(os.path.join(os.path.dirname(os.path.abspath(out)), "task.md"), errors="replace").read().split("\n")
-    except OSError:
-        return None
-    found = None
-    for k, l in enumerate(lines):
-        if l.startswith("DONE: ") and k + 2 < len(lines) and lines[k + 1] == "" and (lines[k + 2] == "PROFILE:" or lines[k + 2].startswith("BASE: ")):
-            found = l[len("DONE: "):]
-    return found
+        lines = open(path, errors="replace").read().rstrip("\n").split("\n")
+    except FileNotFoundError:
+        return None, None
+    except OSError as e:
+        return None, "the task block %s cannot be read (%s), so the DONE the lead set cannot be compared" % (path, e.__class__.__name__)
+    if lines[-1].startswith("DONE: "):
+        return lines[-1][len("DONE: "):], None
+    return None, ("the task block %s does not end with its `DONE: ` line: an older or hand-written layout, whose DONE this check does not read; "
+                  "re-prepare the run (qargi local prepare --task-file FILE --done CMD)" % path)
 
 def write_facts(report_path, verdict_line, rman):
     """The facts of a report-only run that the history of the project keeps (lib/history.py), written only when the lead's `qargi review check` asks for them
@@ -57,8 +61,11 @@ def write_facts(report_path, verdict_line, rman):
         pass
 
 def done_problem(man, out):
-    """None, or ("FAIL"|"WARN", text): the manifest's done.command against the DONE line of the task block (nothing to compare when the run has no task block)."""
-    want = task_done(out)
+    """None, or ("FAIL"|"WARN", text): the manifest's done.command against the DONE line of the task block (nothing to compare when the run has no task block;
+    a block whose DONE cannot be read fails)."""
+    want, cause = task_done(out)
+    if cause:
+        return ("FAIL", cause)
     if want is None:
         return None
     d = man.get("done") if isinstance(man, dict) else None
@@ -183,6 +190,11 @@ if not patches:
                 F("%s: the last line must be `verdict: accept` or `verdict: revise` (it is: %s)" % (base, last[:60]))
             if not re.search(r"(?mi)^#+\s*checked\b", text):
                 W("%s: no `# Checked` section (what you ran with its exit status; what you only read)" % base)
+            # the DONE of the task block, as for a run with patches: a block of the older layout, or one written by hand, is refused (re-prepare the run).
+            # Only a failure counts: the lead's manifest of a report-only run (package in lib/local_run.py) has an empty done.command, which claims no check
+            dp = done_problem(rman, run)
+            if dp and dp[0] == "FAIL":
+                F(dp[1])
             uncommitted(run, rman.get("status") if isinstance(rman, dict) else None)
             if fails:
                 print("\n".join(fails + warns + notes)); print("%d fail, %d warn" % (len(fails), len(warns))); sys.exit(1)

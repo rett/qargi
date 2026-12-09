@@ -817,5 +817,72 @@ out=$($DA agent for build --project sessionxp 2>&1); rc=$?
 after_json=$(fcj build --project sessionxp); after_json_rc=$?
 { [ "$before_rc" = 0 ] && [ "$before_json_rc" = 0 ] && [ "$rc" = 0 ] && [ "$after_json_rc" = 0 ] && [ "${out%% *}" = worker ] && [ "$out" = "$before" ] && [ "$after_json" = "$before_json" ]; } \
   && ok "in-session resolution keeps the same text and JSON with a missing extension; command mode refuses it" || no "in-session broken extension: rc=$rc $out (before: $before)"
+# A user-level agent file that bears a member's name (what the old flat registry left behind), and a git worktree with no project agents: list says so on
+# standard error and doctor has a check for the file; nothing is written. The user-level directory is the scratch home's, never the real one.
+git init -q "$T/repocp"
+git -C "$T/repocp" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m first
+jq -n --arg p "$T/repocp" '{schema:1,project:"cpyp",repo:{url:"https://github.com/example/cpyp",path:$p,long_lived:["main"]},roles:{build:{base:"main",push:{mode:"none"}}},models:{provider:{local:"claude-code",cloud:"claude-platform"}},memory:{},budget_cents:500}' > "$T/c/projects/cpyp.json"
+$DA agent add copymember --project cpyp --roles build >/dev/null 2>&1 || no "user copies: add copymember"
+UH=$T/home/.claude; U=$UH/agents; M=$T/repocp/.claude/agents/copymember.md
+lerr() { { $DA agent list "$@" >/dev/null; } 2>&1; }
+out=$(lerr --project cpyp); [ ! -e "$UH" ] && ! grep -q 'user-level' <<<"$out" && ok "user copies: none, none is said" || no "no user copy: $out"
+mkdir -p "$U"; cp "$M" "$U/copymember.md"
+out=$(lerr --project cpyp)
+{ grep -q "^qargi: warning: the user-level agent file $U/copymember.md has the name of the member copymember and is equal to the member file $M of project cpyp" <<<"$out" \
+  && grep -q "back it up and refresh it from the member file (cp -p $U/copymember.md $U/copymember.md.bak && cp $M $U/copymember.md)" <<<"$out" \
+  && grep -q "or move it aside (mv $U/copymember.md $U/copymember.md.bak)" <<<"$out" && [ "$(grep -c 'user-level' <<<"$out")" = 1 ]; } \
+  && ok "user copies: a copy equal to the member file is named, with the two ways out" || no "equal user copy: $out"
+printf '\nmodel: older\n' >> "$U/copymember.md"
+out=$(lerr --project cpyp)
+grep -q "the user-level agent file $U/copymember.md has the name of the member copymember and differs from the member file $M of project cpyp" <<<"$out" \
+  && ok "user copies: one that differs says it differs" || no "differing user copy: $out"
+out=$($DA agent list --project cpyp 2>/dev/null); { grep -q "^cpyp  *copymember " <<<"$out" && ! grep -q 'user-level' <<<"$out" && [ "$(wc -l <<<"$out")" = 1 ]; } \
+  && ok "user copies: the table on standard output is as it was" || no "list stdout: $out"
+out=$(lerr --project pbase); ! grep -q 'copymember' <<<"$out" && ok "user copies: a listing of another project does not name it" || no "other project: $out"
+out=$(lerr); grep -q "user-level agent file $U/copymember.md" <<<"$out" && ok "user copies: a listing of every project names it" || no "every project: $out"
+cp "$M" "$T/copymember.mine"; printf 'mine\n' > "$U/other.md"
+before=$(find "$UH" -type f -exec sha256sum {} + | sort)
+$DA agent list >/dev/null 2>&1; $DA agent list --project cpyp >/dev/null 2>&1; $DA doctor cpyp >/dev/null 2>&1
+[ "$(find "$UH" -type f -exec sha256sum {} + | sort)" = "$before" ] && [ ! -e "$U/copymember.md.bak" ] && cmp -s "$M" "$T/copymember.mine" && ok "user copies: list and doctor change nothing" || no "user copies were changed"
+out=$(lerr --project cpyp); ! grep -q 'other.md' <<<"$out" && ok "user copies: a user-level file of another name is not named" || no "other.md named: $out"
+out=$($DA doctor cpyp 2>&1 | grep -A4 'user-agents')
+{ grep -q "^warn  user-agents: 1 user-level agent file bears the name of a registered member" <<<"$out" && grep -q "[~]/.claude/agents/copymember.md (differs from the member file of project cpyp)" <<<"$out" \
+  && grep -q "fix: [~]/.claude/agents/copymember.md (nothing is run for you):" <<<"$out" && grep -q "move it aside: mv $U/copymember.md $U/copymember.md.bak" <<<"$out"; } \
+  && ok "user copies: doctor warns for a copy that differs, with the fix" || no "doctor differing: $out"
+cp "$M" "$U/copymember.md"
+$DA doctor cpyp 2>&1 | grep 'user-agents' | grep -q "equal to the member file now" && ok "user copies: doctor says a copy that is equal is equal" || no "doctor equal: $($DA doctor cpyp 2>&1 | grep user-agents)"
+rm -f "$U/copymember.md" "$U/other.md"
+$DA doctor cpyp 2>&1 | grep -q '^ok  user-agents: no user-level agent file bears the name of a registered member' && ok "user copies: doctor is ok with none" || no "doctor none: $($DA doctor cpyp 2>&1 | grep user-agents)"
+# a git worktree of the project has no .claude/agents: it is flagged, once, and nothing is made there
+git -C "$T/repocp" worktree add -q --detach "$T/wtcopyproj" HEAD >/dev/null 2>&1 || no "worktrees: could not make the worktree"
+out=$(lerr --project cpyp)
+{ grep -q "^qargi: warning: project cpyp: the git worktree $T/wtcopyproj has no .claude/agents, so a session of claude-code started there loads none of the project's members" <<<"$out" \
+  && grep -q "Nothing was changed: .*copy them there, or start the session in the checkout" <<<"$out" && [ ! -e "$T/wtcopyproj/.claude" ] && [ "$(grep -c 'worktree' <<<"$out")" = 1 ]; } \
+  && ok "worktrees: a worktree with no agents is flagged and nothing is made in it" || no "bare worktree: $out"
+mkdir -p "$T/wtcopyproj/.claude/agents"
+out=$(lerr --project cpyp); ! grep -q 'worktree' <<<"$out" && ok "worktrees: one that has the agents directory is not flagged" || no "worktree with agents: $out"
+rmdir "$T/wtcopyproj/.claude/agents" "$T/wtcopyproj/.claude"
+out=$(lerr --project alpha); ! grep -q 'wtcopyproj' <<<"$out" && ok "worktrees: another project's list does not name it" || no "other project worktree: $out"
+$DA agent remove copymember --project cpyp >/dev/null 2>&1; out=$(lerr --project cpyp); ! grep -q 'worktree' <<<"$out" && ok "worktrees: a project with no members has nothing to load, so none is flagged" || no "no members: $out"
+# one member name in two projects, each with its own member file: the refresh command a listing suggests is the requested project's, never another's;
+# a listing of every project, where the files differ, names the choices and gives no copy command
+git init -q "$T/repotwinb"
+jq -n --arg p "$T/repotwinb" '{schema:1,project:"beta",repo:{url:"https://github.com/example/beta",path:$p,long_lived:["main"]},roles:{build:{base:"main",push:{mode:"none"}}},models:{provider:{local:"claude-code",cloud:"claude-platform"}},memory:{},budget_cents:500}' > "$T/c/projects/beta.json"
+$DA agent add twinmember --project alpha --roles build >/dev/null 2>&1 || no "twin copies: add twinmember to alpha"
+$DA agent add twinmember --project beta --roles test >/dev/null 2>&1 || no "twin copies: add twinmember to beta"
+TA=$T/repo/.claude/agents/twinmember.md; TB=$T/repotwinb/.claude/agents/twinmember.md
+{ [ -f "$TA" ] && [ -f "$TB" ] && ! cmp -s "$TA" "$TB"; } || no "twin copies: the two member files should exist and differ"
+mkdir -p "$U"; cp "$TA" "$U/twinmember.md"
+out=$(lerr --project beta)
+{ grep -q "cp -p $U/twinmember.md $U/twinmember.md.bak && cp $TB $U/twinmember.md)" <<<"$out" && ! grep -q "&& cp $TA $U/twinmember.md" <<<"$out"; } \
+  && ok "twin copies: a listing of beta suggests beta's member file" || no "twin beta: $out"
+out=$(lerr --project alpha)
+{ grep -q "cp -p $U/twinmember.md $U/twinmember.md.bak && cp $TA $U/twinmember.md)" <<<"$out" && ! grep -q "&& cp $TB $U/twinmember.md" <<<"$out"; } \
+  && ok "twin copies: a listing of alpha suggests alpha's member file" || no "twin alpha: $out"
+out=$(lerr)
+{ grep -q "user-level agent file $U/twinmember.md" <<<"$out" && grep -q "the member files differ by project (project alpha has $TA; project beta has $TB)" <<<"$out" \
+  && ! grep -q "&& cp $TA $U/twinmember.md" <<<"$out" && ! grep -q "&& cp $TB $U/twinmember.md" <<<"$out" && grep -q "or move it aside (mv $U/twinmember.md $U/twinmember.md.bak)" <<<"$out"; } \
+  && ok "twin copies: a listing of every project names the choices and prints no copy command" || no "twin unscoped: $out"
+rm -f "$U/twinmember.md"; $DA agent remove twinmember --project alpha >/dev/null 2>&1; $DA agent remove twinmember --project beta >/dev/null 2>&1
 rm -rf "$T"
 exit $fail

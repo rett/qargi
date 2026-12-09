@@ -112,7 +112,7 @@ class LintUnit(unittest.TestCase):
 class Texts(unittest.TestCase):
     def test_there_are_texts(self):
         names = {os.path.relpath(p, ROOT) for p in files()}
-        for need in ("contract/contract.md", "roles/build/ROLE.md", "agents/member.md", "agents/member.body.md",
+        for need in ("contract/core.md", "contract/write.md", "contract/read-only.md", "roles/build/ROLE.md", "agents/member.md", "agents/member.body.md",
                      "packs/skills/gitflow-member/SKILL.md"):
             self.assertIn(need, names)
 

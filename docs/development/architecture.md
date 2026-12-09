@@ -62,8 +62,8 @@ on `refs/qargi/r2/done/NAME`, of the project's remote (`lib/marshal_refs.py`). B
 - Packs are skills and tools with a content hash, imported, sealed and linked by scope. `packs/` ships eleven skills, including opt-in [release documentation review guidance](../../packs/skills/release-docs-review/SKILL.md). Distribution and informational proposal hints leave activation to the existing approval workflow.
 - A methodology (`methodologies/NAME/methodology.json` and `scaffold/`) is data read by `project new|attach|adopt`; see
   [Flow](../flow/README.md#methodologies) for what it configures.
-- `skills/`, `roles/`, `contract/` and `agents/` are prompts: the lead's skills, the role texts, the member contract and the
-  neutral member definition. They are text, tested for size and duplicated sentences (`tests/skill-budget.txt`).
+- `skills/`, `roles/`, `contract/` and `agents/` are prompts: the lead's skills, the role texts, the member contract (a core
+  and a part per class, write or read-only, which the task block carries) and the neutral member definition. They are text, tested for size and duplicated sentences (`tests/skill-budget.txt`).
 
 ## The life of a local run
 
@@ -82,7 +82,19 @@ A cloud run replaces step 1 and 2 with `start` and a session of an instance (`li
 
 The wrapper uses a run-specific home, disables global and system Git configuration, clears inherited credentials and disables Git SSH transport and prompts. Together with the disabled push URL, these protections block ordinary pushes through the supplied setup. They do not prove that a push is impossible. Runtime sandbox and guard behavior has its own qualified scope, described for [members and providers](../members-and-providers/README.md) and [Codex](../members-and-providers/codex.md).
 
-The memory packet uses the clone's committed repo tier as its base and directs members to avoid tier writes and propose new or changed notes in the report for the lead to file. It lists other configured tiers and their locations. Filesystem permissions depend on the runtime and run class. A write member can have a writable clone. `lib/tiercontext.py` reports tier availability and uncommitted repo-tier changes. Tier precedence and locations are described in the [memory tiers documentation](../skills-tools-and-memory/memory.md#memory-tiers).
+The task block (`RUN/task.md`, written by `taskblock_write` in `lib/local.sh`) puts the text that is the same for every run of a role first, so a
+runtime can cache it, and holds no path of the run there: the contract's core, the part of the run's class (`contract/write.md` or `contract/read-only.md`) and
+the runtime's contract addenda, then `ROLE` with `ABILITY` (the role's text) and `PROFILE`. The part of the run follows: `CARD`, the base and the run's
+paths (said once; a command runtime's prompt names the class after the block and points at those lines instead of repeating them when the lines before
+`TASK:` carry the contract of the run's class and the paths, one line for each path field and no other, and gives any other block the run's contract before it and the recorded paths after it), `SUBMODULES`, `NOTES`,
+`MEMORY`, `TASK`, and last `DONE`, the line `qargi review check` compares the manifest with. The core tells the member to read the repository's agent
+instructions first, the profile's rule as well.
+
+TODO: make that read order runtime-aware (a runtime that loads the instruction file itself need not read it again) once the instruction files of the
+managed projects fit the runtimes' budgets; until then a file over the budget loses its tail (`qargi local prepare` warns), and the read is the only way
+a member gets it.
+
+The memory packet uses the clone's committed repo tier as its base and directs members to avoid tier writes and propose new or changed notes in the report for the lead to file. It lists the other tiers that exist and their locations. Filesystem permissions depend on the runtime and run class. A write member can have a writable clone. `lib/tiercontext.py` reports tier availability and uncommitted repo-tier changes. Tier precedence and locations are described in the [memory tiers documentation](../skills-tools-and-memory/memory.md#memory-tiers).
 
 ## What is advice and what is checked
 

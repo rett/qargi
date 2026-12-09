@@ -404,7 +404,7 @@ class Render(unittest.TestCase):
         card = subprocess.run([sys.executable, "-I", os.path.join(LIB, "rolecard.py"), "card", "review"], capture_output=True, text=True, check=True).stdout
         card = " ".join(card.split())
         for needle in ("Never assign TMPDIR. Command dispatch sets it to TMP; in-session, check the inherited TMPDIR before a test that writes", "OUT and TMP", "PATH, HOME, TMPDIR, GIT_*, LD_*, BASH_*, PYTHONPATH, NODE_OPTIONS", "see `qargi help guard`",
-                       "A target platform (GOOS, GOARCH)", "Do not run the whole suite",
+                       "A target platform (GOOS, GOARCH)",
                        "A line, even in a heredoc, a quoted string or a commit message, that starts with git push, ssh or gh is refused: write such text with your file tool."):
             self.assertIn(needle, card, "the read-only card does not say %r" % needle)
         role = " ".join(slurp(os.path.join(ROOT, "roles", "review", "ROLE.md")).split())

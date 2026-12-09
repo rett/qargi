@@ -25,7 +25,8 @@ made of comes from the definition's `dispatch` (schema 2, mode `command`); nothi
   dispatch.prompt      {via: stdin|file|arg, file: "prompt.md"}: stdin reads the prompt file, file passes its path ({prompt_file}), arg
                        passes the text ({prompt_arg}, at most 120000 bytes). The file is a plain name inside RUN/prompt/, a directory of
                        its own: it can never be a control file of the run (refs.before, class, dispatch.json ...). The prompt is the neutral member body (agents/member.body.md) and
-                       the task block, with what qargi recorded about the run (class, paths); the runtime has no agent files to carry it.
+                       the task block, with what qargi recorded about the run (class, paths), and the run's contract for its class before a block whose
+                       prepared header does not carry it (compose_prompt); the runtime has no agent files to carry it.
   dispatch.cwd         "{clone}" (default) or a directory inside it.
   dispatch.env_pass    names of environment variables handed on (secrets travel by name, never in argv); GIT_* and QARGI_* are refused,
                        and so is what would hand on the user's own home, search path, code loaders, ssh agent or forge credentials
@@ -103,7 +104,14 @@ made of comes from the definition's `dispatch` (schema 2, mode `command`); nothi
                        is empty when no tool pack gives the role a tool: then nothing is written and a file of that name left there is removed.
                        It is written without following a link a member may have put in the run directory. --dry-run prints its path, the tool
                        names and the baseline (RUN_CONFIG=, RUN_CONFIG_TOOLS=, RUN_CONFIG_BASELINE=, and RUN_CONFIG_OPTIONS= with the settings of the
-                       run's options when it has any), never the servers' addresses. The run prints RUN_OPTIONS= when it has options.
+                       run's options when it has any, and RUN_CONFIG_INSTRUCTION_BUDGET=KEY=BYTES with the project's budget below), never the servers' addresses.
+                       The run prints RUN_OPTIONS= when it has options.
+  dispatch.instruction_budget {files, max_bytes, config_key}: how many bytes of the checkout's instruction file the runtime reads (provider.py
+                       instruction_budget_problems). The project answer models.instruction_budget.RUNTIME (bytes) is written at the root of the
+                       run's configuration file under config_key, and nothing is written for a project that has no such answer; it is bound in the
+                       prepared request, so a run is refused (drift) when the answer changed since prepare, and the value written is the one that
+                       check held equal with the request, never a later read of the answer. The prepare of the run warns when the
+                       clone's file is longer than the budget (lib/local.sh).
   dispatch.hidden_paths {prefixes, shown, note}: the places the runtime's sandbox hides from the member's commands (a sandbox that mounts a /dev
                        of its own hides everything under /dev/shm), and, per class, the run paths it shows anyway (the places it binds in,
                        such as the writable directories of a write class). A run path the member of the class works with (provider.MEMBER_NEEDS:
@@ -385,10 +393,61 @@ def member_body(doc):
     return body.replace("{skills_dir}", skills).rstrip("\n")
 
 
+def block_paths(run, tmp):
+    """The path lines of the run as taskblock_write (lib/local.sh) writes them into RUN/task.md, before TASK."""
+    return ["RUN_DIR: " + run, "CLONE: " + os.path.join(run, "clone"), "OUT: " + os.path.join(run, "out"), "TMP: " + tmp, "GIT: " + os.path.join(run, "git")]
+
+
+# a line that states a path field of the run, read as a member could read it: after any indentation or Markdown marks (a list marker: a dash, a star, a plus
+# or a number with a period or a parenthesis; a quote, a heading's hashes, emphasis or code), with emphasis or code closed after the label (**OUT**:, `OUT`:)
+# and a colon or an equals sign after it
+PATH_FIELD = re.compile(r"(?:[\s>*_`+#-]|\d{1,9}[.)])*(?:RUN_DIR|CLONE|OUT|TMP|GIT)[*_`]*\s*[:=]")
+
+
+def header_paths(head):
+    """The lines of a block header that state a path field of the run (PATH_FIELD), in their order: a stale `OUT:` in a profile or a role's text is one."""
+    return [line for line in head if PATH_FIELD.match(line)]
+
+
+def block_header(task_text):
+    """The lines of a task block before its first line `TASK:`: the part prepare writes (the contract, ROLE, ABILITY, PROFILE, CARD, the base and the paths),
+    never the task's text. None for a block with no such line."""
+    lines = task_text.split("\n")
+    return lines[:lines.index("TASK:")] if "TASK:" in lines else None
+
+
+def run_contract(run, cls):
+    """The contract texts of the run as prepare copied them into RUN/contract: the core, the part of the class and, when the runtime has some, its addenda.
+    A run whose core or class part is missing, empty or unreadable is refused: no member starts without its contract."""
+    texts = []
+    for name, need in (("core.md", True), (cls + ".md", True), ("runtime-addenda.md", False)):
+        path = os.path.join(run, "contract", name)
+        text = read_run_file(path, MAX_TASK, "the contract text " + name).rstrip("\n")
+        if text.strip():
+            texts.append(text)
+        elif need:
+            fail("the contract text %s of the run is missing or empty, so the member would start without its contract; re-prepare the run" % path)
+    return texts
+
+
 def compose_prompt(doc, task_text, cls, run, tmp):
-    rec = "\n".join(["CLASS=" + cls, "RUN_DIR=" + run, "CLONE=" + os.path.join(run, "clone"), "OUT=" + os.path.join(run, "out"),
-                     "TMP=" + tmp, "GIT=" + os.path.join(run, "git")])
-    return (member_body(doc) + "\n\n## Task block\n\n" + task_text.rstrip("\n") +
+    """The member body, the task block, and what qargi recorded for the run. A block whose prepared header (block_header: before TASK, never the task's text)
+    carries the run's contract for its class and states each path in a line of its own as qargi wrote them (the task block of prepare does), with no other
+    line for any path field (header_paths: exactly the recorded lines, in their order), is given as it is, and the footer names the class only: the contract
+    and the paths are said once. Any other block (one given with --task FILE, written by hand, quoting the paths in its task, or with a second line for a path
+    field, such as a stale OUT: in a profile) gets the run's contract for its class before it and the recorded paths after it, so a task text never stands
+    for them and a member is never left to choose between two values."""
+    contract = run_contract(run, cls)
+    head = block_header(task_text)
+    text = "\n".join(head) if head is not None else ""
+    if head is not None and header_paths(head) == block_paths(run, tmp) and all(t in text for t in contract):
+        pre = ""
+        rec = "CLASS=%s\nThe paths are the block's RUN_DIR, CLONE, OUT, TMP and GIT lines, before TASK." % cls
+    else:
+        pre = "\n\n## Contract of this run (class %s)\n\n" % cls + "\n\n".join(contract)
+        rec = "\n".join(["CLASS=" + cls, "RUN_DIR=" + run, "CLONE=" + os.path.join(run, "clone"), "OUT=" + os.path.join(run, "out"),
+                         "TMP=" + tmp, "GIT=" + os.path.join(run, "git")])
+    return (member_body(doc) + pre + "\n\n## Task block\n\n" + task_text.rstrip("\n") +
             "\n\n## Recorded by qargi for this run (these, not the task text, say the class and the paths)\n\n" + rec + "\n")
 
 
@@ -1310,12 +1369,13 @@ def apply_set(doc, add):
             doc[k] = v
 
 
-def plan_run_config(disp, doc, run, home, project, cls, runtime, chosen=(), declared=None):
+def plan_run_config(disp, doc, run, home, project, cls, runtime, chosen=(), declared=None, budget=None):
     """None, or the configuration file of the run: {in, file, path, data (bytes or None: no baseline and no tool for the run, the file is removed),
     tools, servers, role, baseline, options ({name: the settings it applies}, {} for a run with none), note}. The role is the one the lead's registry
     records for the run; the class is the run's; chosen are the options of the run's profile (prepared_request.run_options), declared what the definition
-    declares. The file is the baseline with each chosen option's settings applied; `baseline` stays the definition's own. The rules are
-    provider.run_config_problems. Nothing is written here."""
+    declares; budget is the project's instruction-file budget the prepared request binds (prepared_request.current), None without one. The file is the
+    baseline with each chosen option's settings applied and the budget; `baseline` stays the definition's own. The rules are provider.run_config_problems.
+    Nothing is written here, and the project's answers are not read again."""
     rc = disp.get("run_config")
     if rc is None:
         return None
@@ -1326,13 +1386,29 @@ def plan_run_config(disp, doc, run, home, project, cls, runtime, chosen=(), decl
     mcp = (doc.get("resources") or {}).get("mcp")
     base = rc.get("baseline") or None
     plan = {"in": rc["in"], "file": rc["file"], "path": os.path.join(where, rc["file"]), "data": None, "tools": [], "servers": {}, "role": None,
-            "baseline": base, "options": {n: (declared or {})[n]["set"] for n in chosen}, "note": None}
+            "baseline": base, "options": {n: (declared or {})[n]["set"] for n in chosen}, "instruction_budget": None, "note": None}
     effective = base
     if plan["options"]:
         import copy
         effective = copy.deepcopy(base)
         for add in plan["options"].values():
             apply_set(effective, add)
+    # the project's budget for the runtime's instruction file (models.instruction_budget.RUNTIME, bytes) is written at the root of the file under the key the
+    # definition names (dispatch.instruction_budget.config_key); the baseline stays the definition's own, and a project with no such answer gets the file it always had.
+    # The value is the one the drift check held equal with the prepared request (budget), never a second read of the answer, which may have changed since
+    ibytes = budget
+    if ibytes is not None:
+        spec = disp.get("instruction_budget")
+        why = P.instruction_budget_problems(disp)
+        if why:
+            fail("%s of %s" % (why[0], runtime))
+        if not isinstance(spec, dict):
+            plan["note"] = "models.instruction_budget.%s is set, but the definition of %s declares no instruction budget (dispatch.instruction_budget): nothing is written for it" % (runtime, runtime)
+        else:
+            import copy
+            effective = copy.deepcopy(effective) if effective else {}
+            effective[spec["config_key"]] = ibytes
+            plan["instruction_budget"] = {"key": spec["config_key"], "bytes": ibytes}
     import packs_mcp
     import packs_render
     role = registry_line(run).get("ability")
@@ -1695,9 +1771,9 @@ def build(run, project, runtime, cls, task_file, model, effort, timeout, keep, d
     if row is not None and "lifecycle" in row:
         prepared = store.show()["prepared"]
         request = prepared.get("request")
-    chosen, declared = [], {}                                # the options of the profile the run was prepared with, from the prepare that PR.current compares with the request
+    chosen, declared, ibudget = [], {}, None                 # the options of the profile the run was prepared with and its instruction budget, from the prepare that PR.current compares with the request
     if request is not None:
-        chosen, declared = PR.current(request, project, runtime, cls)
+        chosen, declared, ibudget = PR.current(request, project, runtime, cls)
     skills = MS.current(store, prepared, project, runtime) if prepared and request else None
     if prepared and request is None and project:
         MS.need(not MS.enabled(project), 'enabled request has no snapshot; re-prepare')
@@ -1752,7 +1828,7 @@ def build(run, project, runtime, cls, task_file, model, effort, timeout, keep, d
     home = plan_home(disp, run, runtime, doc)
     if home:
         home["project"] = project                        # the refusals of the lane (lane-busy) are made for it
-    rcfg = plan_run_config(disp, doc, run, home, project, cls, runtime, chosen, declared)
+    rcfg = plan_run_config(disp, doc, run, home, project, cls, runtime, chosen, declared, ibudget)
     options_line = PR.options_text(declared, chosen) if chosen else ""
     if cls == "read-only":
         state, text = P.require_barrier(runtime, "local", project)
@@ -1896,6 +1972,8 @@ def dry(plan, run):
             print("RUN_CONFIG_BASELINE=" + json.dumps(rc["baseline"], sort_keys=True, separators=(",", ":")))
         if rc["options"]:                                  # what each option of the run's profile applies over the baseline
             print("RUN_CONFIG_OPTIONS=" + json.dumps(rc["options"], sort_keys=True, separators=(",", ":")))
+        if rc["instruction_budget"]:                       # the project's budget for the instruction file, written under the definition's key
+            print("RUN_CONFIG_INSTRUCTION_BUDGET=%s=%d" % (rc["instruction_budget"]["key"], rc["instruction_budget"]["bytes"]))
     print("PROMPT_VIA=" + plan["via"])
     print("PROMPT_FILE=" + plan["prompt_file"])
     print("TRANSCRIPT=" + os.path.join(run, "out", "transcript"))
@@ -3136,6 +3214,8 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
             rec["run_config"]["baseline"] = rc["baseline"]
         if rc["options"]:                                  # the names of the options applied over the baseline, only for a run that has some
             rec["run_config"]["options"] = list(rc["options"])
+        if rc["instruction_budget"]:                       # the key and the bytes the project's answer wrote
+            rec["run_config"]["instruction_budget"] = dict(rc["instruction_budget"])
     if report:
         rec["report"] = report
     if manifest:

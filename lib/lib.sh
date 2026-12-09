@@ -1069,14 +1069,20 @@ prompt_root() {
   echo "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.."
 }
 
-# cloud_contract [PROJECT]: the member contract of a cloud prompt: contract.md and output-format.md, then the contract addenda of the runtime the
+# cloud_contract CLASS [PROJECT]: the member contract of a cloud prompt: the core (core.md), the part of the class (write.md or read-only.md: a class
+# that is neither gets the read-only part, as instance_class reads an unknown class), then the contract addenda of the runtime the
 # project uses on the cloud surface (resources.contract_addenda of its definition: its own rules about its surface, which the neutral contract
 # does not name). Without a project, or for a project with no cloud provider set, there is no addendum: no runtime is ever assumed. A project whose
 # cloud provider is set but does not resolve, and a runtime whose addenda cannot be read (a file missing, not text, a library pack changed since it was
-# sealed), fail the prompt rather than leaving them out.
-cloud_contract() { # [project]
-  local ct prov; ct=$(prompt_root)/contract
-  cat "$ct/contract.md" "$ct/output-format.md" || return 1
+# sealed), fail the prompt rather than leaving them out. So does a core or a class part that cannot be read: each read is checked on its own, so the
+# status of a later one never hides it.
+cloud_contract() { # class [project]
+  local ct prov part='read-only'; ct=$(prompt_root)/contract
+  [ "$1" != write ] || part='write'
+  shift
+  cat "$ct/core.md" || return 1
+  echo
+  cat "$ct/$part.md" || return 1
   prov=$(project_provider_if_set "${1:-}" cloud) || { echo "qargi: the prompt of a cloud agent of project ${1:-} cannot be made: its cloud provider does not resolve, so the contract addenda of its runtime would be left out" >&2; return 1; }
   [ -n "$prov" ] || return 0
   pymod provider addenda "$prov" cloud
@@ -1089,7 +1095,7 @@ agent_prompt() { # role [project]
   if is_base "$1"; then cat "$tpl/base-system.md"; return 0; fi
   sed "s/{{ROLE}}/$1/g" "$tpl/cloud-preamble.md"
   # the lead delegates and reports; the worker contract (patches, clones) is the members' own
-  [ "$1" = lead ] || cloud_contract "${2:-}" || return 1
+  [ "$1" = lead ] || cloud_contract "$(instance_class "$1")" "${2:-}" || return 1
   local rd; if rd=$(role_dir "$1"); then echo; cat "$rd/ROLE.md"; fi
   [ ! -f "$rs/contract.md" ] || cat "$rs/contract.md"
   [ "$1" != lead ] || [ -z "${2:-}" ] || lead_teams_block "$2" || return 1
@@ -1097,13 +1103,13 @@ agent_prompt() { # role [project]
 
 # The hashes that say whether a cloud agent's prompt is out of date, with no cloud call. sha is the hash of the whole
 # rendered prompt (what refresh-prompt would push); skill is the hash of the files that change most, the contract as the prompt carries it
-# (cloud_contract: contract/ and the cloud runtime's addenda) and the role text (roles/<role>/ROLE.md). Prints {sha, skill}.
+# (cloud_contract: the core and the class part of contract/ and the cloud runtime's addenda) and the role text (roles/<role>/ROLE.md). Prints {sha, skill}.
 prompt_stamp() { # role project
   # the prompt and the contract are rendered into variables first (a trailing x keeps the final newlines for the hash): a pipeline inside $(...)
   # cannot report the status of its first stage, and the hash of a partial prompt (an addendum that cannot be read) must never be recorded
   local p c sha k
   p=$(agent_prompt "$1" "$2" && printf x) || return 1; p=${p%x}
-  c=$({ cloud_contract "$2" || exit 1; cat "$(role_dir "$1" 2>/dev/null)/ROLE.md" 2>/dev/null; true; } 2>/dev/null && printf x) || return 1; c=${c%x}
+  c=$({ cloud_contract "$(instance_class "$1")" "$2" || exit 1; cat "$(role_dir "$1" 2>/dev/null)/ROLE.md" 2>/dev/null; true; } 2>/dev/null && printf x) || return 1; c=${c%x}
   sha=$(printf '%s' "$p" | sha256sum | cut -c1-16); k=$(printf '%s' "$c" | sha256sum | cut -c1-16)
   jq -nc --arg s "$sha" --arg k "$k" '{sha: $s, skill: $k}'
 }

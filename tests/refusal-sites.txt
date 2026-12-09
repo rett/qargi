@@ -9,7 +9,7 @@
 62 lib/gitflow.sh
 7 lib/lead.sh
 11 lib/lib.sh
-85 lib/local.sh
+83 lib/local.sh
 8 lib/marshal.sh
 4 lib/memory.sh
 40 lib/packs.sh

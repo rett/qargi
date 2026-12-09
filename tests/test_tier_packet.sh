@@ -46,6 +46,10 @@ printf '%s\n' "$mem" | grep -qE '^repo /shared/INDEX\.md: .*s-always\.md' && pri
 printf '%s\n' "$mem" | grep -qE 'b-later|s-later' && no "a row that is not always was listed" || ok "rows that are not always are left out"
 printf '%s\n' "$mem" | grep -qE '^repo +dir +' && printf '%s\n' "$mem" | grep -qE '^cloud +cloud +memstore_FIX1 +present' && ok "the block starts with the tier summary" || no "summary: $mem"
 printf '%s\n' "$mem" | grep -qF 'Do not write any tier: propose new or changed notes in your report; the lead files them.' && ok "it tells the member not to write any tier" || no "rule line"
+# a tier that does not exist has nothing to read: the packet lists the tiers that exist (repo and cloud here), not the missing ones the lead's summary shows
+python3 -I lib/tiercontext.py hook --project alpha 2>/dev/null | jq -r .context | grep -qE '^(project|shared|system) +[a-z]+ .* missing' || no "setup: the lead's summary shows no missing tier"
+{ ! printf '%s\n' "$mem" | awk '$1 ~ /^(repo|cloud|project|shared|system)$/ && $4 == "missing"' | grep -q . && printf '%s\n' "$mem" | grep -q '^Memory tiers of project alpha that exist'; } \
+  && ok "only the tiers that exist are listed" || no "a missing tier is listed: $mem"
 printf '%s' "$mem" | grep -q 'B-ALWAYS-BODY' && no "a note body is in the packet" || ok "only the rows are in the packet, not the notes"
 RUN=$(sed -n 's/^RUN=//p' "$T/out" | head -1)
 grep -rqF 'Always-load' "$RUN" 2>/dev/null && no "the packet was stored in the run directory" || ok "the packet is printed, never stored"

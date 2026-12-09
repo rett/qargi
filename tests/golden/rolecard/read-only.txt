@@ -1,6 +1,5 @@
 Class read-only (a barrier, not a sandbox):
 - Read anything but the lead's keys; write only OUT and TMP (tool caches are not judged).
-- Do not run the whole suite, only the checks covering what you review.
 - The report is OUT/report.md; if the file tool is refused, `qargi local report RUN < FILE` or `--from NAME` (it reads OUT only).
 - To test patches, copy in TMP: `git -C TMP clone CLONE x` (a relative directory lands under -C: TMP/x), then `git -C TMP/x am --keep-cr OUT/NAME.patch`; or `cp -a CLONE TMP/x`. In the copy only push and remote changes are refused.
 - Refused in CLONE: checkout, stash, apply, `git worktree add`, a clone or an init inside it.
