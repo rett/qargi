@@ -25,17 +25,13 @@ F = lambda m: fails.append("FAIL " + m)
 W = lambda m: warns.append("WARN " + m)
 N = lambda m: notes.append("NOTE " + m)
 def task_done(out):
-    """The command of the `DONE:` line of the run's task block (RUN/task.md, beside OUT; the guard keeps a member from writing it), or None. The block puts the line after
-    the task text and before PROFILE: or BASE:, so the last `DONE:` line followed by a blank line and one of those is the lead's, whatever the task or the profile say."""
+    """The command of the `DONE:` line of the run's task block (RUN/task.md, beside OUT; the guard keeps a member from writing it), or None. The block ends with that
+    line, after the task text, so only the line that ends the block is the lead's, whatever the task, the profile or a role say."""
     try:
-        lines = open(os.path.join(os.path.dirname(os.path.abspath(out)), "task.md"), errors="replace").read().split("\n")
+        lines = open(os.path.join(os.path.dirname(os.path.abspath(out)), "task.md"), errors="replace").read().rstrip("\n").split("\n")
     except OSError:
         return None
-    found = None
-    for k, l in enumerate(lines):
-        if l.startswith("DONE: ") and k + 2 < len(lines) and lines[k + 1] == "" and (lines[k + 2] == "PROFILE:" or lines[k + 2].startswith("BASE: ")):
-            found = l[len("DONE: "):]
-    return found
+    return lines[-1][len("DONE: "):] if lines[-1].startswith("DONE: ") else None
 
 def write_facts(report_path, verdict_line, rman):
     """The facts of a report-only run that the history of the project keeps (lib/history.py), written only when the lead's `qargi review check` asks for them

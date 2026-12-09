@@ -1386,13 +1386,17 @@ taskblock_check() {
   ! grep -Eq "$TB_SCOPE_RE" "$rd/ROLE.md" || die "the text of role $role has a line that starts SCOPE:, which review check would read as the limit"
 }
 
-# taskblock_write RUN ROLE CLASS REPO URL BASE BSHA TMP DONE TASKFILE SCOPE...: RUN/task.md, the sections in a fixed order: ROLE, ABILITY (the role's text), TASK,
-# DONE, PROFILE (the repository's profile, CONFIG/profiles/<repository>.md, when there is one), BASE, BASE_SHA, SCOPE (paths comma separated; none without any), then the paths,
-# SUBMODULES (the submodules checked out for the role, when there are any), NOTES (INOTE, the warning of an instruction file longer than the runtime reads, when there is one) and CARD: the role's card (lib/rolecard.py, with the run's real paths), what the guard and the
-# verbs hold the role to, so that a member reads a limit before it is refused by it. The card is chosen by the runtime the run is prepared for (R, empty for a repository
-# in no project) and the role's class, from the runtime's definition as the project (CPJ) composes it: a read-only role whose runtime returns the member's final message as
-# the report is told so, and to write nothing (rolecard.py run-card). The card is one block with no blank line in it (the memory packet, when prepare adds one,
-# follows as a block of its own), and none of its lines reads as SCOPE or DONE to review check.
+# taskblock_write RUN ROLE CLASS REPO URL BASE BSHA TMP DONE TASKFILE SCOPE...: RUN/task.md. It begins with the stable part, the same for every run of the role in the
+# project, so that a runtime can cache it, and holds no path of the run: the contract (the run's copy of the core, the part of the class and the runtime's addenda,
+# RUN/contract: none of them may hold a line that review check reads as SCOPE or DONE), ROLE (with the class), ABILITY (the role's text) and PROFILE (the repository's
+# profile, CONFIG/profiles/<repository>.md, when there is one). The part of this run follows: CARD, the role's card (lib/rolecard.py, with the run's real paths), what
+# the guard and the verbs hold the role to, so that a member reads a limit before it is refused by it; BASE, BASE_SHA, SCOPE (paths comma separated; none without any)
+# and the paths, said once here (SCOPE is the first SCOPE line of the block, which review check reads); SUBMODULES (the submodules checked out for the role, when there
+# are any); NOTES (INOTE, the warning of an instruction file longer than the runtime reads, when there is one); MEMORY (MEMPKT, the memory packet, when prepare has one);
+# TASK (the file) and, last, DONE: review check takes the DONE line that ends the block, so no text of the task, the profile or a role stands for it. The card is chosen
+# by the runtime the run is prepared for (R, empty for a repository in no project) and the role's class, from the runtime's definition as the project (CPJ) composes it:
+# a read-only role whose runtime returns the member's final message as the report is told so, and to write nothing (rolecard.py run-card). The card is one block with
+# no blank line in it, and none of its lines reads as SCOPE or DONE to review check.
 taskblock_write() {
   local run=$1 role=$2 class=$3 repo=$4 url=$5 base=$6 bsha=$7 tmpd=$8 done=$9 f=${10} name pf rd out s card sc=''; shift 10
   for s in "$@"; do s=${s#./}; sc+="${sc:+, }$s"; done
@@ -1400,16 +1404,23 @@ taskblock_write() {
   card=$(python3 -I "$(dirname "$0")/rolecard.py" run-card "$role" "$run" "${R:-}" "${CPJ:-}" </dev/null) || { echo "qargi: could not make the card of role $role" >&2; return 1; }
   if [ -n "$repo" ]; then name=$(basename -- "$repo"); else name=${url%/}; name=${name##*/}; name=${name%.git}; fi
   pf=$DA_CONF/profiles/$name.md
+  for s in core.md "$class.md" runtime-addenda.md; do
+    [ ! -f "$run/contract/$s" ] || ! grep -Eq -e "$TB_SCOPE_RE" -e '^DONE: ' "$run/contract/$s" \
+      || { echo "qargi: the contract text $s has a line that starts SCOPE: or DONE:, which review check would read as the run's own" >&2; return 1; }
+  done
   {
-    printf 'ROLE: %s (class %s)\n\nABILITY:\n' "$role" "$class"; cat "$rd/ROLE.md"
-    printf '\nTASK:\n'; cat "$f"
-    printf '\nDONE: %s\n' "$done"
+    cat "$run/contract/core.md"; printf '\n'; cat "$run/contract/$class.md"
+    [ ! -f "$run/contract/runtime-addenda.md" ] || { printf '\n'; cat "$run/contract/runtime-addenda.md"; }
+    printf '\nROLE: %s (class %s)\n\nABILITY:\n' "$role" "$class"; cat "$rd/ROLE.md"
     if [ -n "$name" ] && [ -f "$pf" ] && [ ! -L "$pf" ] && grep -q '[^[:space:]]' "$pf" && ! grep -Eq "$TB_SCOPE_RE" "$pf"; then printf '\nPROFILE:\n'; cat "$pf"; fi
+    printf '\nCARD:\n%s\n' "$card"
     printf '\nBASE: %s\nBASE_SHA: %s\nSCOPE: %s\nRUN_DIR: %s\nCLONE: %s/clone\nOUT: %s/out\nTMP: %s\nGIT: %s/git\nCONTRACT: %s/contract\n' \
       "$base" "$bsha" "${sc:-none}" "$run" "$run" "$run" "$tmpd" "$run" "$run"
     [ -z "${SUBS:-}" ] || printf 'SUBMODULES: %s\n' "${SUBS#SUBMODULES=}"
     [ -z "${INOTE:-}" ] || printf '\nNOTES:\n- %s\n' "$INOTE"
-    printf '\nCARD:\n%s\n' "$card"
+    [ -z "${MEMPKT:-}" ] || printf '\nMEMORY:\n%s\n' "$MEMPKT"
+    printf '\nTASK:\n'; cat "$f"
+    printf '\nDONE: %s\n' "$done"
   } > "$out" && mv -f "$out" "$run/task.md"
 }
 
@@ -1598,9 +1609,9 @@ case $verb in
     esac
     RUN=$(mktemp -d "$SCR/qargi.XXXXXX")
     mkdir -p "$RUN/out" "$RUN/home" "$RUN/contract"
-    # the member reads the contract from the run: the core's files (the texts, and manifest.example.json that output-format.md points at), then the runtime's addenda
-    # as one more file (CONTRACT below)
-    cp "$(prompt_root)/contract/"*.md "$(prompt_root)/contract/manifest.example.json" "$RUN/contract/" || die "could not copy the contract"
+    # the contract of the run (CONTRACT below): the core, the part of the run's class, the runtime's addenda as one more file, and manifest.example.json
+    # that the write part points at; the task block carries the texts (taskblock_write), the directory keeps the run's copy of them
+    cp "$(prompt_root)/contract/core.md" "$(prompt_root)/contract/$CLASS.md" "$(prompt_root)/contract/manifest.example.json" "$RUN/contract/" || die "could not copy the contract"
     [ -z "$ADDENDA" ] || printf '%s\n' "$ADDENDA" > "$RUN/contract/runtime-addenda.md"
     # a private temporary directory for the run's test sandboxes (SHM above); `clean` removes it, so a run leaves nothing behind in /dev/shm and
     # parallel runs never touch each other's files
@@ -1689,6 +1700,17 @@ WRAP
       || fail "could not add the run $RUN to the lead's registry of runs $DA_STATE/local-runs.jsonl (its lock, or the append, failed); the run directory is there but not recorded"
     chmod 600 "$DA_STATE/local-runs.jsonl" 2>/dev/null || true
     render_warning "$REPO" "$URL"
+    # the memory context packet: the tier summary and the always rows, for a repository that belongs to a stored project. It is made before the task block,
+    # which carries it as MEMORY (before TASK), and printed after the TASK-BLOCK PATHS block. It never changes prepare's result: a failure or a timeout gives none.
+    MEMPKT='' PPROJ=$(project_of "$REPO" "$URL")
+    if [ -n "$PPROJ" ]; then
+      tc=$(dirname "$(readlink -f "$0")")/tiercontext.py
+      prel=$(timeout 3 python3 -I "$tc" repo-rel --project "$PPROJ" 2>/dev/null </dev/null) || prel=''
+      pargs=(--project "$PPROJ" --role "$ROLE")
+      [ -z "$prel" ] || pargs+=(--repo-tier "$RUN/clone/$prel")
+      [ -z "$REPO" ] || [ -z "$prel" ] || pargs+=(--checkout "$REPO")
+      MEMPKT=$(timeout 8 python3 -I "$tc" packet "${pargs[@]}" </dev/null) || MEMPKT=''
+    fi
     if [ -n "$TASKF" ]; then
       taskblock_write "$RUN" "$ROLE" "$CLASS" "$REPO" "$URL" "$BASE" "$BSHA" "$TMPD" "$DONE" "$TASKF" ${SCOPES[@]+"${SCOPES[@]}"} || die "could not write $RUN/task.md"
     fi
@@ -1724,20 +1746,7 @@ WRAP
     echo "GIT=$RUN/git"
     echo "BASE_SHA=$BSHA"
     echo "CONTRACT=$RUN/contract"
-    # the memory context packet: the tier summary and the always rows, for a repository that belongs to a stored project.
-    # It never changes prepare's result: a failure or a timeout prints nothing.
-    PPROJ=$(project_of "$REPO" "$URL")
-    if [ -n "$PPROJ" ]; then
-      tc=$(dirname "$(readlink -f "$0")")/tiercontext.py
-      prel=$(timeout 3 python3 -I "$tc" repo-rel --project "$PPROJ" 2>/dev/null </dev/null) || prel=''
-      pargs=(--project "$PPROJ" --role "$ROLE")
-      [ -z "$prel" ] || pargs+=(--repo-tier "$RUN/clone/$prel")
-      [ -z "$REPO" ] || [ -z "$prel" ] || pargs+=(--checkout "$REPO")
-      if pkt=$(timeout 8 python3 -I "$tc" packet "${pargs[@]}" </dev/null) && [ -n "$pkt" ]; then
-        printf '\nTASK-BLOCK MEMORY\n%s\n' "$pkt"
-        [ -z "$TASKF" ] || printf '\nMEMORY:\n%s\n' "$pkt" >> "$RUN/task.md"   # after SCOPE: the member's block carries the packet the lead no longer pastes
-      fi
-    fi;;
+    [ -z "$MEMPKT" ] || printf '\nTASK-BLOCK MEMORY\n%s\n' "$MEMPKT";;
   verify)
     MINE=''
     # --timings: one `timings:` line at the end (on_exit); the phases are recorded in the run's registry line whether it is given or not

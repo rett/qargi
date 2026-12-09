@@ -168,6 +168,7 @@ class Shipped(Tree):
         self.assertEqual(base["features"], dict.fromkeys(["apps", "plugins", "remote_plugin", "hooks", "computer_use", "browser_use", "in_app_browser",
                                                           "image_generation", "tool_suggest", "skill_mcp_dependency_install"], False))
         self.assertEqual(base["skills"], {"bundled": {"enabled": False}})                    # no bundled skill (an installer, a creator) in a member
+        self.assertEqual(base["tools"], {"experimental_request_user_input": {"enabled": False}})   # no tool that asks a question nobody answers
         self.assertNotIn("mcp_servers", base)                                                # the servers come from the tool packs alone
         self.assertNotIn("projects", base)                                                   # no trust entry: the clone's .codex/ is not loaded
         self.assertEqual(P.run_config_problems(d, cx["resources"]), [])

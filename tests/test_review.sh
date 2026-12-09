@@ -104,7 +104,7 @@ for defect in cardinality body numbering manifest; do
   [ "$rc" = 1 ] && area_warning "$out" && grep -q "^FAIL .*$why" <<<"$out" && ok "an area warning retains the $defect hard failure" || no "wide $defect: rc=$rc $out"
 done
 mkdir -p "$T/wide-done"; cp -r "$T/coherent-code" "$T/wide-done/out"
-printf 'TASK: x\nDONE: bash tests/check.sh\n\nBASE: main\n' > "$T/wide-done/task.md"
+printf 'BASE: main\n\nTASK: x\n\nDONE: bash tests/check.sh\n' > "$T/wide-done/task.md"
 jq '.done.command = "true"' "$T/wide-done/out/manifest.json" > "$T/wide-done/m.json" && mv "$T/wide-done/m.json" "$T/wide-done/out/manifest.json"
 out=$($DA review check "$T/wide-done/out" 2>&1); rc=$?
 [ "$rc" = 1 ] && area_warning "$out" && grep -q "^FAIL .*not the DONE of the task block" <<<"$out" && ok "an area warning does not excuse a different DONE command" || no "wide DONE: rc=$rc $out"
@@ -126,7 +126,7 @@ for k in 1 2 3; do echo "$k" >> "internal/f$k.go"; git add -A; mk "step $k" "Why
 run batch; manifest "$T/batch"; echo "# s" > "$T/batch/series.md"
 out=$($DA review check "$T/batch" 2>&1); rc=$?; [ $rc = 0 ] && echo "$out" | grep -q "WARN all 3 commits.*one batch" && echo "$out" | grep -q "0 fail, 1 warn" && ok "commits made within seconds of each other are a warning, not a note, and do not fail the series" || no "batch warning: rc=$rc $out"
 # the warning cannot be cleared without rewriting history, which the contract forbids: the contract asks for no failure and an explained warning, not for 0 warn
-CT=${DA%/bin/qargi}/contract/contract.md; ! grep -q '0 warn' "$CT" && grep -q 'reports no failure' "$CT" && grep -q 'explain a warn in the report' "$CT" && ok "the contract asks for no failure and an explained warning, not for 0 warn" || no "the contract still asks for 0 warn"
+CT=${DA%/bin/qargi}/contract/write.md; ! grep -q '0 warn' "$CT" && grep -q 'reports no failure' "$CT" && grep -q 'explain a warn in the report' "$CT" && ok "the contract asks for no failure and an explained warning, not for 0 warn" || no "the contract still asks for 0 warn"
 
 # missing commit advice / groups are warnings
 cp -r "$T/good" "$T/nogroups"; jq 'del(.patch_groups) | del(.commit_advice)' "$T/nogroups/manifest.json" > "$T/nogroups/m.json" && mv "$T/nogroups/m.json" "$T/nogroups/manifest.json"

@@ -441,11 +441,14 @@ def compose(c, cap=CAP, per_file=PER_FILE):
 
 
 def packet(c, role, cap=PACKET_CAP):
-    """The text of the dispatch packet; empty when no tier exists at all (every row is missing): there is nothing to tell."""
-    if all(r["status"] == "missing" for r in c["rows"]):
+    """The text of the dispatch packet; empty when no tier exists at all (every row is missing): there is nothing to tell. Only the tiers that exist are listed:
+    a member has nothing to read in a missing one."""
+    present = [r for r in c["rows"] if r["status"] != "missing"]
+    if not present:
         return ""
-    lines = ["Memory tiers of project %s, highest first (a note lives in one tier; the repo tier is your clone's committed copy):" % c["project"]]
-    lines += row_lines(c)
+    repo = "; the repo tier is your clone's committed copy" if any(r["tier"] == "repo" for r in present) else ""
+    lines = ["Memory tiers of project %s that exist, highest first (a note lives in one tier%s):" % (c["project"], repo)]
+    lines += row_lines({"rows": present})
     ref = c["reference"]
     if ref.get("id"):
         lines.append("reference: %s (optional, agents read-only)" % ref["id"])

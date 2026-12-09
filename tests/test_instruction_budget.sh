@@ -86,8 +86,10 @@ grep -q 'raising the budget is the project.s decision: qargi project set PROJECT
   && ok "the warning says that raising the budget is the project's decision and how, with the bound" || no "big: the way"
 { grep -qx 'NOTES:' "$RUN/task.md" && grep -q '^- AGENTS.md is 40000 bytes and the instruction budget of a member of fakeinst is 32768 bytes' "$RUN/task.md"; } \
   && ok "the task block carries the same line in a NOTES section" || no "big: task.md: $(cat "$RUN/task.md")"
-{ [ "$(grep -n '^NOTES:' "$RUN/task.md" | cut -d: -f1)" -lt "$(grep -n '^CARD:' "$RUN/task.md" | cut -d: -f1)" ] && grep -q '^SCOPE: none$' "$RUN/task.md" && grep -c '^SCOPE:' "$RUN/task.md" | grep -qx 1; } \
-  && ok "NOTES comes before the card, and SCOPE and DONE are read as they were" || no "big: order"
+{ [ "$(grep -n '^CARD:' "$RUN/task.md" | cut -d: -f1)" -lt "$(grep -n '^NOTES:' "$RUN/task.md" | cut -d: -f1)" ] \
+    && [ "$(grep -n '^NOTES:' "$RUN/task.md" | cut -d: -f1)" -lt "$(grep -n '^TASK:' "$RUN/task.md" | cut -d: -f1)" ] \
+    && grep -q '^SCOPE: none$' "$RUN/task.md" && grep -c '^SCOPE:' "$RUN/task.md" | grep -qx 1 && tail -n 1 "$RUN/task.md" | grep -q '^DONE: '; } \
+  && ok "NOTES comes after the card and the paths and before TASK; SCOPE is one line, and DONE ends the block" || no "big: order"
 BIGRUN=$RUN
 out=$("$DA" local run "$BIGRUN" 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ "$(toml_json "$BIGRUN/home/.codex/config.toml")" = "$(jq -cS . <<<"$BASE")" ]; } \
