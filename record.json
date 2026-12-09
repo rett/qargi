@@ -4,19 +4,14 @@
  "goal": "Prompt load: reviewer contradiction, codex instruction-file budget, contract split, prompt order and repetition, skill descriptions (from the Ataniq prompt-load review)",
  "plan": "",
  "note": "",
- "status": "active",
- "lead": {
-  "id": "d58d54383df2ace617bc21e9ee9b73f8",
-  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
-  "since": "2026-12-08T21:50:19Z",
-  "worktree": "2cdb56d93550c225"
- },
+ "status": "finished",
+ "lead": null,
  "renewed_at": "2026-12-09T19:53:53Z",
- "finished_at": null,
+ "finished_at": "2026-12-09T20:02:02Z",
  "updated_by": "d58d54383df2ace617bc21e9ee9b73f8",
  "record": 2,
- "rev": 37,
- "updated_at": "2026-12-09T19:53:53Z",
+ "rev": 38,
+ "updated_at": "2026-12-09T20:02:02Z",
  "feature": "prompt-load",
  "project": "qargi"
 }
