@@ -62,7 +62,7 @@ setdone() { jq --arg c "$2" --arg s "${3:-}" '.done.command = $c | if $s == "BLO
   "$1/manifest.json" > "$1/m.json" && mv "$1/m.json" "$1/manifest.json"; }
 setdone "$T/done/out" 'bash tests/check.sh'
 out=$($DA review check "$T/done/out" 2>&1); rc=$?
-[ "$rc" = 0 ] && ! grep -q 'DONE' <<<"$out" && ok "a manifest that quotes the DONE that ends the task block passes" || no "DONE match: rc=$rc $out"
+[ "$rc" = 0 ] && ! grep -qE 'done.command|the DONE of the task block|does not end with its' <<<"$out" && ok "a manifest that quotes the DONE that ends the task block passes" || no "DONE match: rc=$rc $out"
 setdone "$T/done/out" 'true'
 out=$($DA review check "$T/done/out" 2>&1); rc=$?
 [ "$rc" = 1 ] && grep -q '^FAIL the manifest.s done.command (`true`) is not the DONE of the task block (`bash tests/check.sh`)' <<<"$out" \
